@@ -22,8 +22,12 @@ use euv_automation::install_wasm_ai_protocol_bridge;
 use std::{
     cell::RefMut,
     env,
-    sync::mpsc::{Receiver, Sender, TryRecvError, channel},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc::{Receiver, Sender, TryRecvError, channel},
+    },
     thread::{JoinHandle, spawn},
+    time::Instant,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -37,9 +41,11 @@ use std::{
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen::prelude::wasm_bindgen;
 use {
+    chrono::Local,
     euv::*,
     euv_agent_protocol::*,
     euv_agent_runtime::*,
     euv_ui::*,
     lombok_macros::{CustomDebug, Data, New},
+    serde_json::{from_str, to_string_pretty},
 };

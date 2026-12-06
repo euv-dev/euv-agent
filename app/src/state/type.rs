@@ -3,6 +3,14 @@ use super::*;
 /// Result type returned by a background custom-model agent turn execution.
 pub type LlmTurnOutcome = Result<LlmAgentTurnResult, String>;
 
-/// Non-blocking shared slot holding an active background LLM turn receiver.
+/// Non-blocking shared slot holding an active background streaming LLM receiver.
 #[cfg(not(target_arch = "wasm32"))]
-pub type PendingLlmTurnSlot = Rc<RefCell<Option<Receiver<LlmTurnOutcome>>>>;
+pub type PendingLlmTurnSlot = Rc<RefCell<Option<Receiver<LlmStreamEvent>>>>;
+
+/// Shared cooperative cancellation flag slot for an active background LLM stream.
+#[cfg(not(target_arch = "wasm32"))]
+pub type LlmCancelFlagSlot = Rc<RefCell<Option<Arc<AtomicBool>>>>;
+
+/// Shared wall-clock start timestamp slot for the active background LLM stream.
+#[cfg(not(target_arch = "wasm32"))]
+pub type LlmTurnStartSlot = Rc<RefCell<Option<Instant>>>;

@@ -138,6 +138,16 @@ pub(crate) fn draw_app_icon_glyph(
             seg(dl, 4.8, 11.2, 3.6, 13.6);
             seg(dl, 3.6, 13.6, 7.2, 11.2);
         }
+        AppIconGlyph::Clock => {
+            dl.push(DrawCommand::FillRoundedRect {
+                rect: Rect::new(ox + 2.2 * u, oy + 2.2 * u, 11.6 * u, 11.6 * u),
+                color: COLOR_TRANSPARENT,
+                radius: CornerRadius::all(5.8 * u),
+                border: Border::new(sw, color),
+            });
+            seg(dl, 8.0, 4.6, 8.0, 8.0);
+            seg(dl, 8.0, 8.0, 10.8, 9.6);
+        }
         AppIconGlyph::Terminal => {
             dl.push(DrawCommand::FillRoundedRect {
                 rect: Rect::new(ox + 2.0 * u, oy + 2.6 * u, 12.0 * u, 10.8 * u),
@@ -783,6 +793,7 @@ pub(crate) fn mount_workspace_header(
         let active_view: WorkspaceCenterView = center_view_sig.get();
         let context_label: String = match active_view {
             WorkspaceCenterView::Chat => st_ctx.active_thread_title(),
+            WorkspaceCenterView::Schedules => TAB_LABEL_SCHEDULES.to_string(),
             WorkspaceCenterView::Terminal => TAB_LABEL_TERMINAL.to_string(),
             WorkspaceCenterView::Swarm => TAB_LABEL_SWARM.to_string(),
             WorkspaceCenterView::Skills => TAB_LABEL_SKILLS.to_string(),
@@ -932,6 +943,7 @@ pub(crate) fn mount_workspace_header(
         Gap(SPACE_XS)
         FlexShrink(0.0)
     };
+    let (safe_sig, _): (Signal<SafeAreaInsets>, Signal<ThemeMode>) = use_window();
     let top_pad: f32 = safe_top.max(0.0) + 6.0;
     let header_style: Style = style! {
         Width(Length::Percent(100.0))
@@ -959,19 +971,45 @@ pub(crate) fn mount_workspace_header(
             }
         }
     };
+    let ctx_hdr: Context = current_context();
+    let handle_hdr_safe: SceneHandle = ctx_hdr.get_scene().clone();
+    let (hdr_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        Effect::new(move || {
+            let next_top: f32 = safe_sig.get().get_top().max(0.0) + 6.0;
+            handle_hdr_safe.with_write(
+                |tree: &mut SceneTree| {
+                    if let Some(node) = tree.get_node_mut(header_row) {
+                        let _: &mut LayoutStyle = node
+                            .get_mut_style()
+                            .get_mut_layout()
+                            .set_padding(Edges::new(next_top, SPACE_MD, 6.0, SPACE_SM));
+                        tree.mark_dirty(header_row, DIRTY_LAYOUT | DIRTY_PAINT);
+                    }
+                },
+                (),
+            );
+        })
+    });
     let bottom_divider: NodeId = EuvDivider::horizontal(tokens).mount();
     let wrap_style: Style = style! {
         Width(Length::Percent(100.0))
         FlexDirection::Column
         FlexShrink(0.0)
     };
-    view! {
+    let header_wrap: NodeId = view! {
         column {
             style: wrap_style
             { header_row }
             { bottom_divider }
         }
-    }
+    };
+    ctx_hdr.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.attach_scope(header_wrap, hdr_scope);
+        },
+        (),
+    );
+    header_wrap
 }
 
 /// Mounts the unified Center Stage combining Chat, Code Viewer/Editor, Terminal/YOLO, Swarm, and Progressive Rules inside one page.
@@ -1004,6 +1042,7 @@ pub(crate) fn mount_center_stage(
             WorkspaceCenterView::Chat => {
                 mount_chat_panel(&st_body, live_tok, is_compact, vp_height)
             }
+            WorkspaceCenterView::Schedules => mount_schedules_panel(&st_body, live_tok),
             WorkspaceCenterView::Terminal => mount_terminal_panel(&st_body, live_tok),
             WorkspaceCenterView::Swarm => mount_swarm_panel(&st_body, live_tok),
             WorkspaceCenterView::Skills => mount_progressive_panel(&st_body, live_tok),
@@ -1050,7 +1089,27 @@ pub(crate) fn mount_center_stage(
 /// - `NodeId` - Mounted mobile read-only Skills & MCP container handle.
 #[must_use]
 pub(crate) fn mount_mobile_tools_stage(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
-    mount_progressive_panel(state, tokens)
+    let center_sig: Signal<WorkspaceCenterView> = state.get_center_view();
+    let st_tools: AgentClientState = state.clone();
+    let build_tools = move || -> Vec<NodeId> {
+        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let child: NodeId = match center_sig.get() {
+            WorkspaceCenterView::Schedules => mount_schedules_panel(&st_tools, live_tok),
+            _ => mount_progressive_panel(&st_tools, live_tok),
+        };
+        vec![child]
+    };
+    let host_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Height(Length::Percent(100.0))
+        FlexDirection::Column
+    };
+    view! {
+        column {
+            style: host_style
+            bind_children: build_tools
+        }
+    }
 }
 
 /// Attaches a zero-cost lazy portal slot that mounts `build_overlay` only when `open_sig` first becomes `true`.
@@ -1135,9 +1194,17 @@ pub fn mount_agent_root(state: &AgentClientState) -> NodeId {
     let mobile_nav_sig: Signal<String> = state.get_mobile_nav_key();
     let st_nav_watch: AgentClientState = state.clone();
     let st_back: AgentClientState = state.clone();
+    let vp_mode_sig: Signal<WorkspaceViewportMode> = Signal::new(
+        AgentClientState::classify_viewport(vp_sig.get_untracked().get_width()),
+    );
     let (global_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         let _: SystemEventSubscription = on_system_back(move || {
             let _: bool = st_back.pop_top_overlay();
+        });
+        let _: Effect = Effect::new(move || {
+            let next_mode: WorkspaceViewportMode =
+                AgentClientState::classify_viewport(vp_sig.get().get_width());
+            let _: bool = vp_mode_sig.set_if_changed(next_mode);
         });
         let _: Effect = Effect::new(move || {
             set_reduced_motion(reduced_motion_sig.get());
@@ -1154,9 +1221,9 @@ pub fn mount_agent_root(state: &AgentClientState) -> NodeId {
     let mobile_pane_sig: Signal<MobileWorkspacePane> = state.get_mobile_pane();
     let build_responsive_workspace = move || -> Vec<NodeId> {
         let live_tok: ThemeTokens = live_tokens_untracked(tokens);
-        let vp: Size = vp_sig.get();
-        let safe: SafeAreaInsets = safe_area_sig.get();
-        let vp_mode: WorkspaceViewportMode = AgentClientState::classify_viewport(vp.get_width());
+        let vp_mode: WorkspaceViewportMode = vp_mode_sig.get();
+        let vp: Size = vp_sig.get_untracked();
+        let safe: SafeAreaInsets = safe_area_sig.get_untracked();
         let header: NodeId = mount_workspace_header(&st_shell, live_tok, vp_mode, safe.get_top());
         match vp_mode {
             WorkspaceViewportMode::Desktop => {

@@ -125,6 +125,17 @@ pub struct ModelConnectionTestResult {
     pub(crate) message: String,
 }
 
+/// Pending permission approval request surfaced by an agentic LLM tool call for interactive HITL resolution.
+#[derive(Clone, Data, Debug, Default, Deserialize, Eq, New, PartialEq, Serialize)]
+pub struct LlmPendingApproval {
+    /// Engine-issued pending approval identifier (`apr-...`).
+    pub(crate) approval_id: String,
+    /// Target shell command, git clone URL, or workspace-relative file path awaiting confirmation.
+    pub(crate) command_or_path: String,
+    /// Policy rationale explaining why confirmation is required.
+    pub(crate) reason: String,
+}
+
 /// Result of one complete multi-turn agentic LLM execution (including tool calls and dynamic UI).
 #[derive(Clone, Data, Debug, Default, Deserialize, New, PartialEq, Serialize)]
 pub struct LlmAgentTurnResult {
@@ -147,6 +158,9 @@ pub struct LlmAgentTurnResult {
     /// Structured execution trace spans for UI rendering.
     #[new(skip)]
     pub(crate) trace_spans: Vec<DynamicTraceSpan>,
+    /// Pending permission approvals triggered by tool calls during this turn.
+    #[new(skip)]
+    pub(crate) pending_approvals: Vec<LlmPendingApproval>,
     /// True when any workspace files were modified, created, or cloned during this turn.
     #[new(skip)]
     #[get(type(copy))]

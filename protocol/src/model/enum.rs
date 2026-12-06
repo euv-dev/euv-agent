@@ -48,3 +48,14 @@ pub enum LlmMessageRole {
     /// Tool execution result returned back to the model.
     Tool,
 }
+
+/// Incremental streaming event emitted by an asynchronous LLM agent turn.
+#[derive(Clone, Debug, PartialEq)]
+pub enum LlmStreamEvent {
+    /// Incremental assistant Markdown text chunk arrived from the upstream SSE stream.
+    Delta(String),
+    /// Notification that the agent started executing a named workspace tool.
+    ToolStarted(String),
+    /// Terminal completion payload containing the finalized turn result or error string.
+    Completed(Result<LlmAgentTurnResult, String>),
+}

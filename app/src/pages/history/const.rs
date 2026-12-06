@@ -10,6 +10,9 @@ pub const HIST_SEC_THREADS: &str = "THREADS";
 /// Sidebar navigation row label for Agent Chat.
 pub const HIST_NAV_CHAT: &str = "Chat";
 
+/// Sidebar navigation row label for Scheduled Tasks directly under Chat.
+pub const HIST_NAV_SCHEDULES: &str = "Scheduled Tasks";
+
 /// Sidebar navigation row label for Terminal & YOLO Policy console.
 pub const HIST_NAV_TERMINAL: &str = "Terminal";
 

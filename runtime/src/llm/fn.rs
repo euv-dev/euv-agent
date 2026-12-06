@@ -524,9 +524,12 @@ pub fn build_agent_tool_schemas() -> Vec<Value> {
 ///
 /// # Returns
 ///
-/// - `(String, bool)` - Serialized JSON tool output and `true` if workspace files were mutated.
+/// - `(String, bool, Option<LlmPendingApproval>)` - Serialized JSON tool output, mutation flag, and optional pending HITL approval request.
 #[must_use]
-pub fn execute_agent_tool_call(engine: &AgentRuntimeEngine, call: &LlmToolCall) -> (String, bool) {
+pub fn execute_agent_tool_call(
+    engine: &AgentRuntimeEngine,
+    call: &LlmToolCall,
+) -> (String, bool, Option<LlmPendingApproval>) {
     let args: Value =
         from_str::<Value>(call.get_arguments_json()).unwrap_or_else(|_| Value::Object(Map::new()));
     let origin: String = engine.device_info().get_device_id().clone();
@@ -593,6 +596,7 @@ pub fn execute_agent_tool_call(engine: &AgentRuntimeEngine, call: &LlmToolCall) 
             return (
                 to_string(&payload).unwrap_or_else(|_| EMPTY_JSON_OBJ.to_string()),
                 false,
+                None,
             );
         }
         TOOL_RUN_COMMAND => {
@@ -645,8 +649,40 @@ pub fn execute_agent_tool_call(engine: &AgentRuntimeEngine, call: &LlmToolCall) 
             message: format!("unknown tool `{other}`"),
         },
     };
+    let pending_approval: Option<LlmPendingApproval> = match &resp {
+        AgentRpcResponse::CommandResult(res)
+            if res.get_verdict() == PermissionVerdict::RequireApproval =>
+        {
+            res.pending_approval_id().map(|aid: &str| {
+                let reason: String = if res.get_stderr().trim().is_empty() {
+                    format!(
+                        "Command `{}` requires permission approval.",
+                        res.get_command()
+                    )
+                } else {
+                    res.get_stderr().clone()
+                };
+                LlmPendingApproval::new(aid.to_string(), res.get_command().clone(), reason)
+            })
+        }
+        AgentRpcResponse::FileWriteResult(res)
+            if res.get_verdict() == PermissionVerdict::RequireApproval =>
+        {
+            res.pending_approval_id().map(|aid: &str| {
+                LlmPendingApproval::new(
+                    aid.to_string(),
+                    res.get_rel_path().clone(),
+                    format!(
+                        "File write to `{}` requires permission approval.",
+                        res.get_rel_path()
+                    ),
+                )
+            })
+        }
+        _ => None,
+    };
     let serialized: String = to_string(&resp).unwrap_or_else(|_| EMPTY_JSON_OBJ.to_string());
-    (serialized, mutated)
+    (serialized, mutated, pending_approval)
 }
 
 /// Applies provider authentication and custom headers to a native `ureq` POST request builder.
@@ -1085,22 +1121,294 @@ fn parse_gemini_response(parsed: &Value) -> (String, Vec<LlmToolCall>, u32, u32)
 ///
 /// # Returns
 ///
+/// Reads an OpenAI/Anthropic/Gemini Server-Sent Events stream incrementally, forwarding text deltas live via `on_delta`.
+///
+/// # Arguments
+///
+/// - `ProviderWireApi` - Active provider wire protocol.
+/// - `R` - Buffered stream reader over the HTTP response body.
+/// - `&AtomicBool` - Cancellation flag checked between SSE lines.
+/// - `&mut DeltaFn` - Live delta callback invoked for each incoming Markdown text chunk.
+///
+/// # Returns
+///
+/// - `Result<(String, Vec<LlmToolCall>, u32, u32), String>` - Accumulated assistant text, tool calls, prompt tokens, and completion tokens.
+#[cfg(not(target_arch = "wasm32"))]
+fn read_provider_sse_stream<R, DeltaFn>(
+    wire_api: ProviderWireApi,
+    reader: R,
+    cancel_flag: &AtomicBool,
+    on_delta: &mut DeltaFn,
+) -> Result<(String, Vec<LlmToolCall>, u32, u32), String>
+where
+    R: BufRead,
+    DeltaFn: FnMut(&str),
+{
+    let mut full_text: String = String::new();
+    let mut prompt_tokens: u32 = 0;
+    let mut completion_tokens: u32 = 0;
+    let mut openai_calls: BTreeMap<usize, (String, String, String)> = BTreeMap::new();
+    let mut anth_calls: BTreeMap<usize, (String, String, String)> = BTreeMap::new();
+    let mut direct_calls: Vec<LlmToolCall> = Vec::new();
+    let mut responses_final: Option<(String, Vec<LlmToolCall>, u32, u32)> = None;
+    let mut buf_reader: R = reader;
+    let mut line: String = String::new();
+    loop {
+        if cancel_flag.load(Ordering::Acquire) {
+            break;
+        }
+        line.clear();
+        let read_bytes: usize = buf_reader
+            .read_line(&mut line)
+            .map_err(|err: io::Error| format!("read SSE stream failed: {err}"))?;
+        if read_bytes == 0 {
+            break;
+        }
+        let trimmed: &str = line.trim();
+        let Some(data_raw) = trimmed.strip_prefix("data:") else {
+            continue;
+        };
+        let data: &str = data_raw.trim();
+        if data.is_empty() || data == "[DONE]" {
+            continue;
+        }
+        let Ok(val) = from_str::<Value>(data) else {
+            continue;
+        };
+        match wire_api {
+            ProviderWireApi::OpenAiChat => {
+                if let Some(p) = val
+                    .pointer(JPTR_USAGE_PROMPT_TOKENS)
+                    .and_then(|v: &Value| v.as_u64())
+                {
+                    prompt_tokens = p as u32;
+                }
+                if let Some(c) = val
+                    .pointer(JPTR_USAGE_COMPLETION_TOKENS)
+                    .and_then(|v: &Value| v.as_u64())
+                {
+                    completion_tokens = c as u32;
+                }
+                if let Some(delta) = val.pointer("/choices/0/delta") {
+                    if let Some(chunk) = delta.get(JKEY_CONTENT).and_then(|v: &Value| v.as_str())
+                        && !chunk.is_empty()
+                    {
+                        full_text.push_str(chunk);
+                        on_delta(chunk);
+                    }
+                    if let Some(tc_arr) = delta
+                        .get(JKEY_TOOL_CALLS)
+                        .and_then(|v: &Value| v.as_array())
+                    {
+                        for item in tc_arr.iter() {
+                            let idx: usize = item
+                                .get("index")
+                                .and_then(|v: &Value| v.as_u64())
+                                .unwrap_or(0) as usize;
+                            let entry: &mut (String, String, String) =
+                                openai_calls.entry(idx).or_default();
+                            if let Some(id) = item.get(JKEY_ID).and_then(|v: &Value| v.as_str())
+                                && !id.is_empty()
+                            {
+                                entry.0 = id.to_string();
+                            }
+                            if let Some(fn_obj) = item.get(JKEY_FUNCTION) {
+                                if let Some(nm) =
+                                    fn_obj.get(JKEY_NAME).and_then(|v: &Value| v.as_str())
+                                    && !nm.is_empty()
+                                {
+                                    entry.1.push_str(nm);
+                                }
+                                if let Some(ar) =
+                                    fn_obj.get(JKEY_ARGUMENTS).and_then(|v: &Value| v.as_str())
+                                    && !ar.is_empty()
+                                {
+                                    entry.2.push_str(ar);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            ProviderWireApi::OpenAiResponses => {
+                let ev_type: &str = val
+                    .get(JKEY_TYPE)
+                    .and_then(|v: &Value| v.as_str())
+                    .unwrap_or("");
+                if ev_type == "response.output_text.delta"
+                    && let Some(chunk) = val.get("delta").and_then(|v: &Value| v.as_str())
+                    && !chunk.is_empty()
+                {
+                    full_text.push_str(chunk);
+                    on_delta(chunk);
+                } else if ev_type == "response.completed"
+                    && let Some(resp_obj) = val.get("response")
+                {
+                    responses_final = Some(parse_openai_responses_payload(resp_obj));
+                }
+            }
+            ProviderWireApi::AnthropicMessages => {
+                let ev_type: &str = val
+                    .get(JKEY_TYPE)
+                    .and_then(|v: &Value| v.as_str())
+                    .unwrap_or("");
+                if ev_type == "message_start" {
+                    if let Some(p) = val
+                        .pointer("/message/usage/input_tokens")
+                        .and_then(|v: &Value| v.as_u64())
+                    {
+                        prompt_tokens = p as u32;
+                    }
+                } else if ev_type == "message_delta" {
+                    if let Some(c) = val
+                        .pointer("/usage/output_tokens")
+                        .and_then(|v: &Value| v.as_u64())
+                    {
+                        completion_tokens = c as u32;
+                    }
+                } else if ev_type == "content_block_start" {
+                    let idx: usize = val
+                        .get("index")
+                        .and_then(|v: &Value| v.as_u64())
+                        .unwrap_or(0) as usize;
+                    if let Some(block) = val.get("content_block")
+                        && block.get(JKEY_TYPE).and_then(|v: &Value| v.as_str())
+                            == Some(JVAL_TOOL_USE)
+                    {
+                        let id: String = block
+                            .get(JKEY_ID)
+                            .and_then(|v: &Value| v.as_str())
+                            .unwrap_or("")
+                            .to_string();
+                        let name: String = block
+                            .get(JKEY_NAME)
+                            .and_then(|v: &Value| v.as_str())
+                            .unwrap_or("")
+                            .to_string();
+                        let _: Option<(String, String, String)> =
+                            anth_calls.insert(idx, (id, name, String::new()));
+                    }
+                } else if ev_type == "content_block_delta" {
+                    let idx: usize = val
+                        .get("index")
+                        .and_then(|v: &Value| v.as_u64())
+                        .unwrap_or(0) as usize;
+                    if let Some(delta) = val.get("delta") {
+                        let d_type: &str = delta
+                            .get(JKEY_TYPE)
+                            .and_then(|v: &Value| v.as_str())
+                            .unwrap_or("");
+                        if d_type == "text_delta"
+                            && let Some(chunk) =
+                                delta.get(JKEY_TEXT).and_then(|v: &Value| v.as_str())
+                            && !chunk.is_empty()
+                        {
+                            full_text.push_str(chunk);
+                            on_delta(chunk);
+                        } else if d_type == "input_json_delta"
+                            && let Some(part) =
+                                delta.get("partial_json").and_then(|v: &Value| v.as_str())
+                            && let Some(entry) = anth_calls.get_mut(&idx)
+                        {
+                            entry.2.push_str(part);
+                        }
+                    }
+                }
+            }
+            ProviderWireApi::GeminiGenerateContent => {
+                let (chunk_text, chunk_calls, p_tok, c_tok): (String, Vec<LlmToolCall>, u32, u32) =
+                    parse_gemini_response(&val);
+                if !chunk_text.is_empty() {
+                    full_text.push_str(&chunk_text);
+                    on_delta(&chunk_text);
+                }
+                direct_calls.extend(chunk_calls);
+                if p_tok > 0 {
+                    prompt_tokens = p_tok;
+                }
+                if c_tok > 0 {
+                    completion_tokens = c_tok;
+                }
+            }
+        }
+    }
+    if let Some((resp_text, resp_calls, p_tok, c_tok)) = responses_final {
+        let final_out: String = if full_text.is_empty() {
+            resp_text
+        } else {
+            full_text
+        };
+        return Ok((final_out, resp_calls, p_tok, c_tok));
+    }
+    for (idx, (id, name, args)) in openai_calls.into_iter() {
+        if !name.is_empty() {
+            let call_id: String = if id.is_empty() {
+                format!("call_{idx}")
+            } else {
+                id
+            };
+            let args_json: String = if args.trim().is_empty() {
+                EMPTY_JSON_OBJ.to_string()
+            } else {
+                args
+            };
+            direct_calls.push(LlmToolCall::new(call_id, name, args_json));
+        }
+    }
+    for (idx, (id, name, args)) in anth_calls.into_iter() {
+        if !name.is_empty() {
+            let call_id: String = if id.is_empty() {
+                format!("toolu_{idx}")
+            } else {
+                id
+            };
+            let args_json: String = if args.trim().is_empty() {
+                EMPTY_JSON_OBJ.to_string()
+            } else {
+                args
+            };
+            direct_calls.push(LlmToolCall::new(call_id, name, args_json));
+        }
+    }
+    Ok((full_text, direct_calls, prompt_tokens, completion_tokens))
+}
+
+/// Performs one HTTP turn against `profile` with native SSE streaming and automatic non-SSE JSON fallback.
+///
+/// # Arguments
+///
+/// - `&Agent` - Configured `ureq` HTTP client.
+/// - `&ModelProviderProfile` - Active provider profile.
+/// - `&str` - Resolved API key secret.
+/// - `&[LlmChatMessage]` - Conversation history payload.
+/// - `&[Value]` - Tool schema declarations.
+/// - `(bool, &AtomicBool)` - Tuple of `(request_stream, cancel_flag)`.
+/// - `&mut DeltaFn` - Live delta callback invoked with incoming Markdown text chunks.
+///
+/// # Returns
+///
 /// - `Result<(String, Vec<LlmToolCall>, u32, u32), String>` - Assistant text, requested tool calls, prompt tokens, and completion tokens.
 #[cfg(not(target_arch = "wasm32"))]
-fn call_provider_once(
+fn call_provider_once_streaming<DeltaFn>(
     agent: &Agent,
     profile: &ModelProviderProfile,
     resolved_key: &str,
     messages: &[LlmChatMessage],
     tools: &[Value],
-) -> Result<(String, Vec<LlmToolCall>, u32, u32), String> {
+    stream_ctrl: (bool, &AtomicBool),
+    on_delta: &mut DeltaFn,
+) -> Result<(String, Vec<LlmToolCall>, u32, u32), String>
+where
+    DeltaFn: FnMut(&str),
+{
+    let (request_stream, cancel_flag): (bool, &AtomicBool) = stream_ctrl;
     let base: String = profile.normalized_base_url();
     let max_tokens: u32 = if profile.get_max_tokens() == 0 {
         DEFAULT_MODEL_MAX_TOKENS
     } else {
         profile.get_max_tokens()
     };
-    let (url, payload): (String, Value) = match profile.get_wire_api() {
+    let (url, mut payload): (String, Value) = match profile.get_wire_api() {
         ProviderWireApi::OpenAiChat => {
             let wire_msgs: Vec<Value> = messages
                 .iter()
@@ -1408,12 +1716,32 @@ fn call_provider_once(
                     json_obj(vec![(JKEY_PARTS, Value::Array(vec![sys_part]))]),
                 ));
             }
-            (
-                format!("{base}/models/{}:generateContent", profile.get_model_id()),
-                json_obj(body_entries),
-            )
+            let gemini_url: String = if request_stream {
+                format!(
+                    "{base}/models/{}:streamGenerateContent?alt=sse",
+                    profile.get_model_id()
+                )
+            } else {
+                format!("{base}/models/{}:generateContent", profile.get_model_id())
+            };
+            (gemini_url, json_obj(body_entries))
         }
     };
+    if request_stream
+        && !matches!(
+            profile.get_wire_api(),
+            ProviderWireApi::GeminiGenerateContent
+        )
+        && let Some(obj) = payload.as_object_mut()
+    {
+        let _: Option<Value> = obj.insert("stream".to_string(), Value::Bool(true));
+        if profile.get_wire_api() == ProviderWireApi::OpenAiChat {
+            let _: Option<Value> = obj.insert(
+                "stream_options".to_string(),
+                json_obj(vec![("include_usage", Value::Bool(true))]),
+            );
+        }
+    }
     let req_bytes: Vec<u8> =
         to_vec(&payload).map_err(|err: Error| format!("encode LLM payload failed: {err}"))?;
     let req: RequestBuilder<WithBody> = apply_post_headers(agent.post(&url), profile, resolved_key);
@@ -1422,13 +1750,28 @@ fn call_provider_once(
         Err(err) => return Err(format!("HTTP POST `{url}` failed: {err}")),
     };
     let status: u16 = resp.status().as_u16();
+    let content_type: String = resp
+        .headers()
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if !(200..300).contains(&status) {
+        let text_body: String = resp.body_mut().read_to_string().unwrap_or_default();
+        let snippet: String = text_body.chars().take(360).collect();
+        return Err(format!("Upstream HTTP {status} from `{url}`: {snippet}"));
+    }
+    if content_type.contains("text/event-stream") {
+        let reader: BufReader<_> = BufReader::new(resp.body_mut().as_reader());
+        return read_provider_sse_stream(profile.get_wire_api(), reader, cancel_flag, on_delta);
+    }
     let text_body: String = match resp.body_mut().read_to_string() {
         Ok(text) => text,
         Err(err) => return Err(format!("read LLM response failed: {err}")),
     };
-    if !(200..300).contains(&status) {
-        let snippet: String = text_body.chars().take(360).collect();
-        return Err(format!("Upstream HTTP {status} from `{url}`: {snippet}"));
+    if text_body.trim_start().starts_with("data:") || text_body.trim_start().starts_with("event:") {
+        let cursor: io::Cursor<&[u8]> = io::Cursor::new(text_body.as_bytes());
+        return read_provider_sse_stream(profile.get_wire_api(), cursor, cancel_flag, on_delta);
     }
     let parsed: Value = from_str::<Value>(&text_body)
         .map_err(|err: Error| format!("invalid JSON response from `{url}`: {err}"))?;
@@ -1438,26 +1781,36 @@ fn call_provider_once(
         ProviderWireApi::AnthropicMessages => parse_anthropic_response(&parsed),
         ProviderWireApi::GeminiGenerateContent => parse_gemini_response(&parsed),
     };
+    if !result.0.is_empty() {
+        on_delta(result.0.as_str());
+    }
     Ok(result)
 }
 
-/// Runs a complete multi-turn agentic LLM turn against `profile`, executing real workspace tools under active Permission/YOLO rules with strictly zero built-in system prompts.
+/// Runs a complete multi-turn agentic LLM turn against `profile` with live SSE Markdown streaming and tool execution.
 ///
 /// # Arguments
 ///
 /// - `&AgentRuntimeEngine` - Active runtime engine executing workspace tools.
 /// - `&ModelProviderProfile` - User-configured custom model profile.
 /// - `&[LlmChatMessage]` - Conversation message history ending with the latest user turn.
+/// - `&AtomicBool` - Cancellation flag checked between SSE chunks and tool steps.
+/// - `EventFn` - Live streaming event callback receiving incremental Markdown deltas and tool status.
 ///
 /// # Returns
 ///
-/// - `Result<LlmAgentTurnResult, String>` - Final assistant Markdown, token stats, tool trace spans, and mutation flag.
+/// - `Result<LlmAgentTurnResult, String>` - Final assistant Markdown, token stats, pending approvals, and mutation flag.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn run_agent_turn(
+pub fn run_agent_turn_streaming<EventFn>(
     engine: &AgentRuntimeEngine,
     profile: &ModelProviderProfile,
     history: &[LlmChatMessage],
-) -> Result<LlmAgentTurnResult, String> {
+    cancel_flag: &AtomicBool,
+    mut on_event: EventFn,
+) -> Result<LlmAgentTurnResult, String>
+where
+    EventFn: FnMut(LlmStreamEvent),
+{
     profile.validate()?;
     let resolved_key: String = resolve_profile_api_key(profile);
     let cfg: Config = Agent::config_builder()
@@ -1477,11 +1830,30 @@ pub fn run_agent_turn(
     let mut total_tools: usize = 0;
     let mut workspace_mutated: bool = false;
     let mut raw_spans: Vec<(String, f32, DynamicTone)> = Vec::new();
+    let mut pending_approvals: Vec<LlmPendingApproval> = Vec::new();
     let mut final_text: String = String::new();
     for step_idx in 0..MAX_AGENT_TOOL_STEPS {
+        if cancel_flag.load(Ordering::Acquire) {
+            break;
+        }
         let step_start: Instant = Instant::now();
+        let mut step_emitted: bool = false;
         let (text, calls, p_tok, c_tok): (String, Vec<LlmToolCall>, u32, u32) =
-            call_provider_once(&agent, profile, &resolved_key, &convo, &tools)?;
+            call_provider_once_streaming(
+                &agent,
+                profile,
+                &resolved_key,
+                &convo,
+                &tools,
+                (true, cancel_flag),
+                &mut |chunk: &str| {
+                    if !step_emitted && step_idx > 0 && !final_text.is_empty() {
+                        on_event(LlmStreamEvent::Delta("\n\n".to_string()));
+                    }
+                    step_emitted = true;
+                    on_event(LlmStreamEvent::Delta(chunk.to_string()));
+                },
+            )?;
         let step_ms: f32 = step_start.elapsed().as_secs_f32() * 1000.0;
         total_prompt = total_prompt.saturating_add(p_tok);
         total_comp = total_comp.saturating_add(c_tok);
@@ -1490,20 +1862,39 @@ pub fn run_agent_turn(
             step_ms,
             DynamicTone::Primary,
         ));
-        if calls.is_empty() {
-            final_text = text;
+        if calls.is_empty() || cancel_flag.load(Ordering::Acquire) {
+            if !final_text.is_empty() && !text.is_empty() && step_idx > 0 {
+                final_text.push_str("\n\n");
+                final_text.push_str(&text);
+            } else if !text.is_empty() {
+                final_text = text;
+            }
             break;
+        }
+        if !text.is_empty() {
+            if !final_text.is_empty() {
+                final_text.push_str("\n\n");
+            }
+            final_text.push_str(&text);
         }
         let mut assistant_msg: LlmChatMessage =
             LlmChatMessage::new(LlmMessageRole::Assistant, text.clone());
         assistant_msg.set_tool_calls(calls.clone());
         convo.push(assistant_msg);
         for call in calls.iter() {
+            if cancel_flag.load(Ordering::Acquire) {
+                break;
+            }
+            on_event(LlmStreamEvent::ToolStarted(call.get_name().clone()));
             let tool_start: Instant = Instant::now();
-            let (tool_json, mutated): (String, bool) = execute_agent_tool_call(engine, call);
+            let (tool_json, mutated, maybe_approval): (String, bool, Option<LlmPendingApproval>) =
+                execute_agent_tool_call(engine, call);
             let tool_ms: f32 = tool_start.elapsed().as_secs_f32() * 1000.0;
             if mutated {
                 workspace_mutated = true;
+            }
+            if let Some(approval) = maybe_approval {
+                pending_approvals.push(approval);
             }
             total_tools += 1;
             raw_spans.push((
@@ -1516,7 +1907,6 @@ pub fn run_agent_turn(
             tool_msg.set_tool_name(call.get_name().clone());
             convo.push(tool_msg);
         }
-        final_text = text;
     }
     let total_ms: f32 = (turn_start.elapsed().as_secs_f32() * 1000.0).max(0.01);
     let mut offset_acc: f32 = 0.0;
@@ -1538,8 +1928,63 @@ pub fn run_agent_turn(
         total_comp,
     );
     result.set_trace_spans(spans);
+    result.set_pending_approvals(pending_approvals);
     result.set_workspace_mutated(workspace_mutated);
     Ok(result)
+}
+
+/// Runs a complete multi-turn agentic LLM turn against `profile`, executing real workspace tools under active Permission/YOLO rules with strictly zero built-in system prompts.
+///
+/// # Arguments
+///
+/// - `&AgentRuntimeEngine` - Active runtime engine executing workspace tools.
+/// - `&ModelProviderProfile` - User-configured custom model profile.
+/// - `&[LlmChatMessage]` - Conversation message history ending with the latest user turn.
+///
+/// # Returns
+///
+/// - `Result<LlmAgentTurnResult, String>` - Final assistant Markdown, token stats, tool trace spans, and mutation flag.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn run_agent_turn(
+    engine: &AgentRuntimeEngine,
+    profile: &ModelProviderProfile,
+    history: &[LlmChatMessage],
+) -> Result<LlmAgentTurnResult, String> {
+    let cancel_flag: AtomicBool = AtomicBool::new(false);
+    run_agent_turn_streaming(
+        engine,
+        profile,
+        history,
+        &cancel_flag,
+        |_: LlmStreamEvent| {},
+    )
+}
+
+/// WebAssembly stub returning an unsupported error for native streaming LLM execution.
+///
+/// # Arguments
+///
+/// - `&AgentRuntimeEngine` - Active runtime engine (unused on WebAssembly).
+/// - `&ModelProviderProfile` - Target custom model profile (unused on WebAssembly).
+/// - `&[LlmChatMessage]` - Conversation message history (unused on WebAssembly).
+/// - `&AtomicBool` - Cancellation flag (unused on WebAssembly).
+/// - `EventFn` - Streaming event callback (unused on WebAssembly).
+///
+/// # Returns
+///
+/// - `Result<LlmAgentTurnResult, String>` - Always returns `Err(ERR_WASM_LLM_UNSUPPORTED)`.
+#[cfg(target_arch = "wasm32")]
+pub fn run_agent_turn_streaming<EventFn>(
+    _engine: &AgentRuntimeEngine,
+    _profile: &ModelProviderProfile,
+    _history: &[LlmChatMessage],
+    _cancel_flag: &AtomicBool,
+    _on_event: EventFn,
+) -> Result<LlmAgentTurnResult, String>
+where
+    EventFn: FnMut(LlmStreamEvent),
+{
+    Err(ERR_WASM_LLM_UNSUPPORTED.to_string())
 }
 
 /// WebAssembly stub returning an unsupported error for native multi-turn LLM execution.

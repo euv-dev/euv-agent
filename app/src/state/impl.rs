@@ -120,6 +120,10 @@ impl AgentClientState {
             Vec::new(),
             Vec::new(),
         );
+        let schedule_config_path: PathBuf = default_schedule_config_path();
+        let initial_schedules: Vec<ScheduledAgentTask> =
+            load_scheduled_tasks(&schedule_config_path);
+        let init_sched_seq: u64 = (initial_schedules.len() as u64).saturating_add(1);
         let client: Self = Self {
             theme,
             settings_modal_open: Signal::new(false),
@@ -139,6 +143,10 @@ impl AgentClientState {
             model_status_notice: Signal::new(String::new()),
             #[cfg(not(target_arch = "wasm32"))]
             pending_llm_rx: Rc::new(RefCell::new(None)),
+            #[cfg(not(target_arch = "wasm32"))]
+            llm_cancel_flag: Rc::new(RefCell::new(None)),
+            #[cfg(not(target_arch = "wasm32"))]
+            llm_turn_started_at: Rc::new(RefCell::new(None)),
             left_pane_open: Signal::new(true),
             right_pane_open: Signal::new(true),
             tablet_history_drawer_open: Signal::new(false),
@@ -167,8 +175,15 @@ impl AgentClientState {
             active_model: Signal::new(initial_active_model_label),
             chat_messages: Signal::new(Vec::new()),
             dynamic_blocks: Signal::new(Vec::new()),
+            message_blocks: Signal::new(BTreeMap::new()),
+            streaming_msg_content: Signal::new(String::new()),
+            streaming_msg_author: Signal::new(CHAT_AUTHOR_CLIENT.to_string()),
             composer_draft: Signal::new(String::new()),
             composer_streaming: Signal::new(false),
+            composer_telemetry: Signal::new(String::new()),
+            session_total_tokens: Rc::new(Cell::new(0)),
+            last_turn_elapsed_ms: Rc::new(Cell::new(0)),
+            last_context_tokens: Rc::new(Cell::new(0)),
             selected_model_idx: Signal::new(0),
             status_banner: Signal::new(STATUS_READY.to_string()),
             workspace_tree: Signal::new(initial_tree),
@@ -191,6 +206,12 @@ impl AgentClientState {
             swarm_post_input: Signal::new(String::new()),
             swarm_ws_mode_idx: Signal::new(0),
             next_msg_seq: Rc::new(Cell::new(1)),
+            schedule_config_path,
+            scheduled_tasks: Signal::new(initial_schedules),
+            schedule_form_name: Signal::new(String::new()),
+            schedule_form_prompt: Signal::new(String::new()),
+            schedule_form_interval_idx: Signal::new(1),
+            next_schedule_seq: Rc::new(Cell::new(init_sched_seq)),
         };
         client.push_log(LogLevel::Info, LOG_SRC_POLICY, STATUS_READY.to_string());
         client
@@ -221,6 +242,8 @@ impl AgentClientState {
         let active_id: String = self.get_active_thread_id().get_untracked();
         let messages: Vec<ChatMessageData> = self.get_chat_messages().get_untracked();
         let blocks: Vec<DynamicUiBlock> = self.get_dynamic_blocks().get_untracked();
+        let msg_blocks: BTreeMap<String, Vec<DynamicUiBlock>> =
+            self.get_message_blocks().get_untracked();
         let mut threads: Vec<AgentConversationThread> = self.get_threads().get_untracked();
         if let Some(entry) = threads
             .iter_mut()
@@ -246,6 +269,7 @@ impl AgentClientState {
             entry.set_updated_at(current_runtime_timestamp());
             entry.set_messages(messages);
             entry.set_dynamic_blocks(blocks);
+            entry.set_message_blocks(msg_blocks);
         }
         let _: bool = self.get_threads().set(threads);
     }
@@ -273,6 +297,10 @@ impl AgentClientState {
         let _: bool = self.get_active_thread_id().set_if_changed(next_id.clone());
         let _: bool = self.get_chat_messages().set(Vec::new());
         let _: bool = self.get_dynamic_blocks().set(Vec::new());
+        let _: bool = self.get_message_blocks().set(BTreeMap::new());
+        let _: bool = self
+            .get_streaming_msg_content()
+            .set_if_changed(String::new());
         let _: bool = self
             .get_center_view()
             .set_if_changed(WorkspaceCenterView::Chat);
@@ -458,6 +486,9 @@ impl AgentClientState {
                 .get_dynamic_blocks()
                 .set(target.get_dynamic_blocks().clone());
             let _: bool = self
+                .get_message_blocks()
+                .set(target.get_message_blocks().clone());
+            let _: bool = self
                 .get_center_view()
                 .set_if_changed(WorkspaceCenterView::Chat);
             let _: bool = self
@@ -479,7 +510,8 @@ impl AgentClientState {
         let _: bool = self.get_center_view().set_if_changed(view);
         let (pane, key): (MobileWorkspacePane, &str) = match view {
             WorkspaceCenterView::Chat => (MobileWorkspacePane::Chat, MOBILE_TAB_CHAT),
-            WorkspaceCenterView::Terminal
+            WorkspaceCenterView::Schedules
+            | WorkspaceCenterView::Terminal
             | WorkspaceCenterView::Swarm
             | WorkspaceCenterView::Skills => (MobileWorkspacePane::Tools, MOBILE_TAB_TOOLS),
         };
@@ -859,11 +891,51 @@ impl AgentClientState {
             .collect()
     }
 
-    /// Polls any in-flight background LLM agent turn and applies its response, trace spans, dynamic UI, and workspace mutations on the UI thread.
+    /// Signals cooperative cancellation to any active streaming LLM agent turn.
+    pub fn cancel_active_llm_turn(&self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let Self {
+                llm_cancel_flag, ..
+            } = self;
+            if let Some(flag) = llm_cancel_flag.borrow().as_ref() {
+                flag.store(true, Ordering::Release);
+                let _: bool = self
+                    .get_status_banner()
+                    .set_if_changed("Stopping active stream…".to_string());
+            }
+        }
+    }
+
+    /// Returns live elapsed milliseconds for the currently streaming LLM turn (`0` when idle or on WebAssembly).
     ///
     /// # Returns
     ///
-    /// - `bool` - `true` when an LLM turn finished and updated UI state.
+    /// - `u64` - Active stream elapsed milliseconds.
+    #[must_use]
+    fn active_stream_elapsed_ms(&self) -> u64 {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let Self {
+                llm_turn_started_at,
+                ..
+            } = self;
+            llm_turn_started_at
+                .borrow()
+                .map(|started: Instant| started.elapsed().as_millis() as u64)
+                .unwrap_or(0)
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            0
+        }
+    }
+
+    /// Polls any in-flight background streaming LLM agent turn, incrementally appending SSE Markdown deltas and finalizing completed turns on the UI thread.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when streaming deltas or turn completion updated UI state.
     pub fn poll_pending_llm_turn(&self) -> bool {
         #[cfg(target_arch = "wasm32")]
         {
@@ -871,56 +943,117 @@ impl AgentClientState {
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let Self { pending_llm_rx, .. } = self;
-            let outcome: Option<LlmTurnOutcome> = {
-                let mut guard: RefMut<'_, Option<Receiver<LlmTurnOutcome>>> =
+            let Self {
+                pending_llm_rx,
+                llm_cancel_flag,
+                llm_turn_started_at,
+                ..
+            } = self;
+            let mut delta_buf: String = String::new();
+            let mut tool_notice: Option<String> = None;
+            let mut completed_outcome: Option<LlmTurnOutcome> = None;
+            {
+                let mut guard: RefMut<'_, Option<Receiver<LlmStreamEvent>>> =
                     pending_llm_rx.borrow_mut();
-                match guard.as_ref() {
-                    Some(rx) => match rx.try_recv() {
-                        Ok(res) => {
-                            *guard = None;
-                            Some(res)
+                if let Some(rx) = guard.as_ref() {
+                    loop {
+                        match rx.try_recv() {
+                            Ok(LlmStreamEvent::Delta(chunk)) => {
+                                delta_buf.push_str(&chunk);
+                            }
+                            Ok(LlmStreamEvent::ToolStarted(tool_name)) => {
+                                tool_notice = Some(tool_name);
+                            }
+                            Ok(LlmStreamEvent::Completed(outcome)) => {
+                                completed_outcome = Some(outcome);
+                                break;
+                            }
+                            Err(TryRecvError::Empty) => break,
+                            Err(TryRecvError::Disconnected) => {
+                                completed_outcome = Some(Err(
+                                    "LLM worker thread disconnected unexpectedly.".to_string(),
+                                ));
+                                break;
+                            }
                         }
-                        Err(TryRecvError::Empty) => None,
-                        Err(TryRecvError::Disconnected) => {
-                            *guard = None;
-                            Some(Err(
-                                "LLM worker thread disconnected unexpectedly.".to_string()
-                            ))
-                        }
-                    },
-                    None => None,
+                    }
                 }
-            };
-            let Some(turn_result) = outcome else {
+                if completed_outcome.is_some() {
+                    *guard = None;
+                }
+            }
+            if let Some(tool_name) = tool_notice {
+                let _: bool = self
+                    .get_status_banner()
+                    .set_if_changed(format!("Running tool `{tool_name}`…"));
+            }
+            let Some(turn_result) = completed_outcome else {
+                if !delta_buf.is_empty() {
+                    let mut current_buf: String = self.get_streaming_msg_content().get_untracked();
+                    current_buf.push_str(&delta_buf);
+                    let _: bool = self.get_streaming_msg_content().set(current_buf);
+                    self.refresh_composer_telemetry();
+                    return true;
+                }
+                if self.get_composer_streaming().get_untracked() {
+                    self.refresh_composer_telemetry();
+                }
                 return false;
             };
+            *llm_cancel_flag.borrow_mut() = None;
+            *llm_turn_started_at.borrow_mut() = None;
+            let _: bool = self
+                .get_streaming_msg_content()
+                .set_if_changed(String::new());
             let _: bool = self.get_composer_streaming().set_if_changed(false);
             match turn_result {
                 Ok(turn) => {
                     let mut extra_blocks: Vec<DynamicUiBlock> = Vec::new();
-                    if !turn.get_trace_spans().is_empty() && turn.get_tool_calls_executed() > 0 {
-                        extra_blocks.push(DynamicUiBlock::ExecutionTrace {
-                            title: format!(
-                                "{DYN_TITLE_LLM_TRACE} ({} · {} tools · {}ms)",
-                                turn.get_model_id(),
-                                turn.get_tool_calls_executed(),
-                                turn.get_elapsed_ms()
-                            ),
-                            spans: turn.get_trace_spans().clone(),
+                    for pending in turn.get_pending_approvals().iter() {
+                        extra_blocks.push(DynamicUiBlock::ApprovalGate {
+                            approval_id: pending.get_approval_id().clone(),
+                            title: GATE_TITLE_APPROVAL.to_string(),
+                            command_or_path: pending.get_command_or_path().clone(),
+                            risk_summary: pending.get_reason().clone(),
+                            allow_yolo_shortcut: true,
                         });
                     }
                     let author: String = turn.get_model_id().clone();
                     let body: String = if turn.get_assistant_markdown().trim().is_empty() {
-                        format!(
-                            "Completed {} tool call(s) in {}ms.",
-                            turn.get_tool_calls_executed(),
-                            turn.get_elapsed_ms()
-                        )
+                        format!("Completed {} tool call(s).", turn.get_tool_calls_executed())
                     } else {
                         turn.get_assistant_markdown().clone()
                     };
-                    self.push_chat_turn(ChatRole::Assistant, &author, body, extra_blocks);
+                    let p_tok: u64 = u64::from(turn.get_prompt_tokens());
+                    let c_tok: u64 = u64::from(turn.get_completion_tokens());
+                    let turn_tokens: u64 = if p_tok + c_tok > 0 {
+                        p_tok.saturating_add(c_tok)
+                    } else {
+                        Self::estimate_text_tokens(body.as_str())
+                    };
+                    let usage_label: String = if p_tok + c_tok > 0 {
+                        format!(
+                            "↑{} ↓{} tok",
+                            Self::format_compact_tokens(p_tok),
+                            Self::format_compact_tokens(c_tok)
+                        )
+                    } else {
+                        format!("~{} tok", Self::format_compact_tokens(turn_tokens))
+                    };
+                    self.get_last_turn_elapsed_ms().set(turn.get_elapsed_ms());
+                    self.get_session_total_tokens().set(
+                        self.get_session_total_tokens()
+                            .get()
+                            .saturating_add(turn_tokens),
+                    );
+                    self.get_last_context_tokens().set(turn_tokens);
+                    self.push_chat_turn_with_usage(
+                        ChatRole::Assistant,
+                        &author,
+                        body,
+                        extra_blocks,
+                        Some(usage_label),
+                    );
                     self.push_log(
                         LogLevel::Info,
                         LOG_SRC_MODEL,
@@ -1032,6 +1165,151 @@ impl AgentClientState {
         let _: bool = self.get_log_entries().set(entries);
     }
 
+    /// Estimates token count for arbitrary UTF-8 text (CJK ~1.5 chars/token, ASCII ~4 chars/token).
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Source UTF-8 text.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Estimated token count (`>= 1` when non-empty).
+    #[must_use]
+    pub fn estimate_text_tokens(text: &str) -> u64 {
+        let trimmed: &str = text.trim();
+        if trimmed.is_empty() {
+            return 0;
+        }
+        let mut ascii_chars: u64 = 0;
+        let mut non_ascii_chars: u64 = 0;
+        for ch in trimmed.chars() {
+            if ch.is_ascii() {
+                ascii_chars += 1;
+            } else {
+                non_ascii_chars += 1;
+            }
+        }
+        let ascii_tok: u64 = ascii_chars.div_ceil(4);
+        let cjk_tok: u64 = (non_ascii_chars.saturating_mul(2)).div_ceil(3);
+        ascii_tok.saturating_add(cjk_tok).max(1)
+    }
+
+    /// Formats a token count concisely (`940` -> `"940"`, `2450` -> `"2.5k"`).
+    ///
+    /// # Arguments
+    ///
+    /// - `u64` - Token count.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Compact human-readable token count string.
+    #[must_use]
+    pub fn format_compact_tokens(tokens: u64) -> String {
+        if tokens >= 1_000_000 {
+            format!("{:.1}M", (tokens as f64) / 1_000_000.0)
+        } else if tokens >= 1_000 {
+            format!("{:.1}k", (tokens as f64) / 1_000.0)
+        } else {
+            tokens.to_string()
+        }
+    }
+
+    /// Formats elapsed duration concisely (`420` -> `"420ms"`, `1420` -> `"1.4s"`).
+    ///
+    /// # Arguments
+    ///
+    /// - `u64` - Elapsed duration in milliseconds.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Compact human-readable duration string.
+    #[must_use]
+    pub fn format_compact_duration(ms: u64) -> String {
+        if ms >= 1_000 {
+            format!("{:.1}s", (ms as f64) / 1_000.0)
+        } else {
+            format!("{ms}ms")
+        }
+    }
+
+    /// Resolves the approximate context window token limit for the active model.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Context window size in tokens.
+    #[must_use]
+    fn active_context_window_tokens(&self) -> u64 {
+        let model_lower: String = self.get_active_model().get_untracked().to_ascii_lowercase();
+        if model_lower.contains("gemini") {
+            1_000_000
+        } else if model_lower.contains("claude") {
+            200_000
+        } else {
+            128_000
+        }
+    }
+
+    /// Recomputes and updates `composer_telemetry` displayed directly to the left of the Send button.
+    pub fn refresh_composer_telemetry(&self) {
+        let messages: Vec<ChatMessageData> = self.get_chat_messages().get_untracked();
+        let streaming: bool = self.get_composer_streaming().get_untracked();
+        let stream_buf: String = self.get_streaming_msg_content().get_untracked();
+        let stream_est: u64 = if streaming {
+            Self::estimate_text_tokens(stream_buf.as_str())
+        } else {
+            0
+        };
+        let est_ctx: u64 = messages
+            .iter()
+            .map(|m: &ChatMessageData| Self::estimate_text_tokens(m.get_content().as_str()))
+            .sum::<u64>()
+            .saturating_add(stream_est);
+        let last_ctx: u64 = self.get_last_context_tokens().get();
+        let ctx_tokens: u64 = last_ctx.max(est_ctx);
+        let total_tokens: u64 = self
+            .get_session_total_tokens()
+            .get()
+            .saturating_add(stream_est)
+            .max(est_ctx);
+        let elapsed_ms: u64 = if streaming {
+            self.active_stream_elapsed_ms()
+        } else {
+            self.get_last_turn_elapsed_ms().get()
+        };
+        if !streaming && messages.is_empty() && total_tokens == 0 && elapsed_ms == 0 {
+            let _: bool = self.get_composer_telemetry().set_if_changed(String::new());
+            return;
+        }
+        let ctx_limit: u64 = self.active_context_window_tokens().max(1);
+        let pct_f: f64 = ((ctx_tokens as f64) * 100.0) / (ctx_limit as f64);
+        let ctx_pct: String = if ctx_tokens == 0 {
+            "0%".to_string()
+        } else if pct_f < 1.0 {
+            "<1%".to_string()
+        } else {
+            format!("{}%", pct_f.round().min(100.0) as u64)
+        };
+        let tok_str: String = format!("{} tok", Self::format_compact_tokens(total_tokens));
+        let next_caption: String = if streaming {
+            if elapsed_ms > 0 {
+                format!(
+                    "{} · {tok_str} · ctx {ctx_pct}",
+                    Self::format_compact_duration(elapsed_ms)
+                )
+            } else {
+                format!("Streaming… · {tok_str} · ctx {ctx_pct}")
+            }
+        } else if elapsed_ms > 0 {
+            format!(
+                "{} · {tok_str} · ctx {ctx_pct}",
+                Self::format_compact_duration(elapsed_ms)
+            )
+        } else {
+            format!("{tok_str} · ctx {ctx_pct}")
+        };
+        let _: bool = self.get_composer_telemetry().set_if_changed(next_caption);
+    }
+
     /// Appends a chat message and extracts any embedded native `euv-ui` dynamic UI blocks.
     ///
     /// # Arguments
@@ -1047,34 +1325,74 @@ impl AgentClientState {
         content: String,
         extra_blocks: Vec<DynamicUiBlock>,
     ) {
+        self.push_chat_turn_with_usage(role, author, content, extra_blocks, None);
+    }
+
+    /// Appends a chat message with an explicit or estimated per-message token usage caption shown on hover.
+    ///
+    /// # Arguments
+    ///
+    /// - `ChatRole` - Participant role (`User`, `Assistant`, or `System`).
+    /// - `&str` - Display author label.
+    /// - `String` - Raw Markdown content (optionally containing fenced `euv-ui` blocks).
+    /// - `Vec<DynamicUiBlock>` - Additional structured dynamic UI blocks emitted programmatically.
+    /// - `Option<String>` - Optional explicit token usage caption (falls back to estimated tokens when `None`).
+    pub fn push_chat_turn_with_usage(
+        &self,
+        role: ChatRole,
+        author: &str,
+        content: String,
+        extra_blocks: Vec<DynamicUiBlock>,
+        token_usage_override: Option<String>,
+    ) {
         let seq: u64 = self.get_next_msg_seq().get();
         self.get_next_msg_seq().set(seq.saturating_add(1));
+        let msg_id: String = format!("turn-{seq}");
         let parsed: ParsedAiResponse = parse_ai_response_segments(&content);
-        let mut blocks: Vec<DynamicUiBlock> = self.get_dynamic_blocks().get_untracked();
+        let mut turn_blocks: Vec<DynamicUiBlock> = Vec::new();
         for seg in parsed.get_segments().iter() {
             if let ParsedResponseSegment::UiBlock(block) = seg {
-                blocks.push(block.clone());
+                turn_blocks.push(block.clone());
             }
         }
         for block in extra_blocks.into_iter() {
             if validate_dynamic_ui_block(&block).is_ok() {
-                blocks.push(block);
+                turn_blocks.push(block);
             }
         }
-        if blocks.len() > 24 {
-            let overflow: usize = blocks.len() - 24;
-            let _: Vec<DynamicUiBlock> = blocks.drain(0..overflow).collect();
+        if !turn_blocks.is_empty() {
+            let mut blocks: Vec<DynamicUiBlock> = self.get_dynamic_blocks().get_untracked();
+            blocks.extend(turn_blocks.iter().cloned());
+            if blocks.len() > 24 {
+                let overflow: usize = blocks.len() - 24;
+                let _: Vec<DynamicUiBlock> = blocks.drain(0..overflow).collect();
+            }
+            let _: bool = self.get_dynamic_blocks().set(blocks);
+            let mut per_msg: BTreeMap<String, Vec<DynamicUiBlock>> =
+                self.get_message_blocks().get_untracked();
+            let _: Option<Vec<DynamicUiBlock>> = per_msg.insert(msg_id.clone(), turn_blocks);
+            let _: bool = self.get_message_blocks().set(per_msg);
         }
-        let _: bool = self.get_dynamic_blocks().set(blocks);
-        let mut messages: Vec<ChatMessageData> = self.get_chat_messages().get_untracked();
-        messages.push(ChatMessageData::new(
-            format!("turn-{seq}"),
+        let usage_text: String = token_usage_override.unwrap_or_else(|| {
+            let est: u64 = Self::estimate_text_tokens(content.as_str());
+            if est > 0 {
+                format!("~{} tok", Self::format_compact_tokens(est))
+            } else {
+                String::new()
+            }
+        });
+        let mut msg: ChatMessageData = ChatMessageData::new(
+            msg_id,
             role,
             author.to_string(),
             current_runtime_timestamp(),
             content,
-        ));
+        );
+        let _: &mut ChatMessageData = msg.set_token_usage(usage_text);
+        let mut messages: Vec<ChatMessageData> = self.get_chat_messages().get_untracked();
+        messages.push(msg);
         let _: bool = self.get_chat_messages().set(messages);
+        self.refresh_composer_telemetry();
         self.sync_active_thread_snapshot();
     }
 
@@ -1124,14 +1442,36 @@ impl AgentClientState {
     /// - `bool` - `true` to approve and execute, `false` to deny.
     /// - `bool` - When `true`, also switches the active target into YOLO mode.
     pub fn resolve_approval(&self, approval_id: &str, approve: bool, switch_to_yolo: bool) {
+        let mut remaining_blocks: Vec<DynamicUiBlock> = self.get_dynamic_blocks().get_untracked();
+        remaining_blocks.retain(|b: &DynamicUiBlock| match b {
+            DynamicUiBlock::ApprovalGate {
+                approval_id: bid, ..
+            } => bid.as_str() != approval_id,
+            _ => true,
+        });
+        let _: bool = self.get_dynamic_blocks().set(remaining_blocks);
+        let mut per_msg: BTreeMap<String, Vec<DynamicUiBlock>> =
+            self.get_message_blocks().get_untracked();
+        for list in per_msg.values_mut() {
+            list.retain(|b: &DynamicUiBlock| match b {
+                DynamicUiBlock::ApprovalGate {
+                    approval_id: bid, ..
+                } => bid.as_str() != approval_id,
+                _ => true,
+            });
+        }
+        per_msg.retain(|_: &String, list: &mut Vec<DynamicUiBlock>| !list.is_empty());
+        let _: bool = self.get_message_blocks().set(per_msg);
         let resp: AgentRpcResponse = self.dispatch_target_rpc(AgentRpcRequest::ResolveApproval {
             approval_id: approval_id.to_string(),
             approve,
             switch_to_yolo,
         });
+        let mut should_resume_llm: bool = false;
         match resp {
             AgentRpcResponse::CommandResult(outcome) => {
                 self.record_command_outcome(&outcome);
+                should_resume_llm = approve && outcome.get_verdict() == PermissionVerdict::Allow;
             }
             AgentRpcResponse::FileWriteResult(outcome) => {
                 let _: bool = self.get_latest_diff().set(Some(outcome.get_diff().clone()));
@@ -1144,9 +1484,28 @@ impl AgentClientState {
                         outcome.get_bytes_written()
                     ),
                 );
+                self.push_chat_turn(
+                    ChatRole::Assistant,
+                    CHAT_AUTHOR_CLIENT,
+                    format!(
+                        "Approved write to `{}` ({} bytes).",
+                        outcome.get_rel_path(),
+                        outcome.get_bytes_written()
+                    ),
+                    Vec::new(),
+                );
+                should_resume_llm = approve && outcome.get_verdict() == PermissionVerdict::Allow;
             }
             AgentRpcResponse::Error { message, .. } => {
-                self.push_log(LogLevel::Warn, LOG_SRC_POLICY, message);
+                self.push_log(LogLevel::Warn, LOG_SRC_POLICY, message.clone());
+                if !approve {
+                    self.push_chat_turn(
+                        ChatRole::Assistant,
+                        CHAT_AUTHOR_CLIENT,
+                        format!("Denied pending action `{approval_id}`."),
+                        Vec::new(),
+                    );
+                }
             }
             _ => {}
         }
@@ -1158,6 +1517,12 @@ impl AgentClientState {
                 self.dispatch_target_rpc(AgentRpcRequest::SetPermissionMode { mode: cur_mode });
         }
         self.refresh_workspace_tree();
+        self.sync_active_thread_snapshot();
+        if should_resume_llm {
+            self.spawn_llm_turn_from_history(
+                "Permission was approved and the command has completed. Continue and return the final result.",
+            );
+        }
     }
 
     /// Refreshes the directory tree from the active Local or Remote Peer target.
@@ -1885,6 +2250,10 @@ impl AgentClientState {
             AgentCommand::Clear => {
                 let _: bool = self.get_chat_messages().set(Vec::new());
                 let _: bool = self.get_dynamic_blocks().set(Vec::new());
+                let _: bool = self.get_message_blocks().set(BTreeMap::new());
+                let _: bool = self
+                    .get_streaming_msg_content()
+                    .set_if_changed(String::new());
                 self.sync_active_thread_snapshot();
             }
             AgentCommand::Status => {
@@ -2235,7 +2604,7 @@ impl AgentClientState {
             }
             AgentCommand::Prompt(prompt_text) => {
                 let store: ModelConfigStore = self.get_model_store().get_untracked();
-                let Some(profile) = store.active_profile().cloned() else {
+                if store.active_profile().is_none() {
                     let action: DynamicUiBlock = DynamicUiBlock::ActionPanel {
                         title: MSG_NO_MODEL_TITLE.to_string(),
                         subtitle: MSG_NO_MODEL_DESC.to_string(),
@@ -2252,61 +2621,104 @@ impl AgentClientState {
                         vec![action],
                     );
                     return;
-                };
-                let mut llm_history: Vec<LlmChatMessage> = self
-                    .get_chat_messages()
-                    .get_untracked()
-                    .iter()
-                    .filter_map(|msg: &ChatMessageData| match msg.get_role() {
-                        ChatRole::User => Some(LlmChatMessage::new(
-                            LlmMessageRole::User,
-                            msg.get_content().clone(),
-                        )),
-                        ChatRole::Assistant => Some(LlmChatMessage::new(
-                            LlmMessageRole::Assistant,
-                            msg.get_content().clone(),
-                        )),
-                        ChatRole::System => None,
-                    })
-                    .collect();
-                if llm_history.is_empty() {
-                    llm_history.push(LlmChatMessage::new(LlmMessageRole::User, prompt_text));
                 }
-                #[cfg(not(target_arch = "wasm32"))]
-                {
-                    let (tx, rx): (Sender<LlmTurnOutcome>, Receiver<LlmTurnOutcome>) = channel();
-                    let Self { pending_llm_rx, .. } = self;
-                    *pending_llm_rx.borrow_mut() = Some(rx);
-                    let _: bool = self.get_composer_streaming().set_if_changed(true);
-                    let bg_engine: AgentRuntimeEngine = self.get_engine().clone();
-                    let model_label: String = profile.get_model_id().clone();
-                    self.push_log(
-                        LogLevel::Info,
-                        LOG_SRC_MODEL,
-                        format!(
-                            "Dispatching agent turn to {} ({} · {})",
-                            profile.get_name(),
-                            model_label,
-                            profile.get_wire_api().display_label()
-                        ),
-                    );
-                    let _: JoinHandle<()> = spawn(move || {
-                        let res: LlmTurnOutcome =
-                            run_agent_turn(&bg_engine, &profile, &llm_history);
-                        let _: Result<(), _> = tx.send(res);
-                    });
-                }
-                #[cfg(target_arch = "wasm32")]
-                {
-                    let _: &ModelProviderProfile = &profile;
-                    self.push_chat_turn(
-                        ChatRole::Assistant,
-                        CHAT_AUTHOR_CLIENT,
-                        ERR_WASM_LLM_UNSUPPORTED.to_string(),
-                        Vec::new(),
-                    );
-                }
+                self.spawn_llm_turn_from_history(&prompt_text);
             }
+        }
+    }
+
+    /// Dispatches an asynchronous LLM agent turn using the active model profile and current chat history.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Fallback user instruction appended when resuming after an approved command or empty history.
+    fn spawn_llm_turn_from_history(&self, fallback_prompt: &str) {
+        let store: ModelConfigStore = self.get_model_store().get_untracked();
+        let Some(profile) = store.active_profile().cloned() else {
+            return;
+        };
+        let mut llm_history: Vec<LlmChatMessage> = self
+            .get_chat_messages()
+            .get_untracked()
+            .iter()
+            .filter_map(|msg: &ChatMessageData| match msg.get_role() {
+                ChatRole::User => Some(LlmChatMessage::new(
+                    LlmMessageRole::User,
+                    msg.get_content().clone(),
+                )),
+                ChatRole::Assistant => Some(LlmChatMessage::new(
+                    LlmMessageRole::Assistant,
+                    msg.get_content().clone(),
+                )),
+                ChatRole::System => None,
+            })
+            .collect();
+        if llm_history.is_empty()
+            || llm_history
+                .last()
+                .is_some_and(|m: &LlmChatMessage| m.get_role() != LlmMessageRole::User)
+        {
+            llm_history.push(LlmChatMessage::new(
+                LlmMessageRole::User,
+                fallback_prompt.to_string(),
+            ));
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let (tx, rx): (Sender<LlmStreamEvent>, Receiver<LlmStreamEvent>) = channel();
+            let cancel_flag: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+            let Self {
+                pending_llm_rx,
+                llm_cancel_flag,
+                llm_turn_started_at,
+                ..
+            } = self;
+            *pending_llm_rx.borrow_mut() = Some(rx);
+            *llm_cancel_flag.borrow_mut() = Some(Arc::clone(&cancel_flag));
+            *llm_turn_started_at.borrow_mut() = Some(Instant::now());
+            let model_label: String = profile.get_model_id().clone();
+            let _: bool = self
+                .get_streaming_msg_author()
+                .set_if_changed(model_label.clone());
+            let _: bool = self
+                .get_streaming_msg_content()
+                .set_if_changed(String::new());
+            let _: bool = self.get_composer_streaming().set_if_changed(true);
+            self.refresh_composer_telemetry();
+            let bg_engine: AgentRuntimeEngine = self.get_engine().clone();
+            self.push_log(
+                LogLevel::Info,
+                LOG_SRC_MODEL,
+                format!(
+                    "Dispatching streaming agent turn to {} ({} · {})",
+                    profile.get_name(),
+                    model_label,
+                    profile.get_wire_api().display_label()
+                ),
+            );
+            let _: JoinHandle<()> = spawn(move || {
+                let tx_stream: Sender<LlmStreamEvent> = tx.clone();
+                let res: LlmTurnOutcome = run_agent_turn_streaming(
+                    &bg_engine,
+                    &profile,
+                    &llm_history,
+                    &cancel_flag,
+                    move |ev: LlmStreamEvent| {
+                        let _: Result<(), _> = tx_stream.send(ev);
+                    },
+                );
+                let _: Result<(), _> = tx.send(LlmStreamEvent::Completed(res));
+            });
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _: &ModelProviderProfile = &profile;
+            self.push_chat_turn(
+                ChatRole::Assistant,
+                CHAT_AUTHOR_CLIENT,
+                ERR_WASM_LLM_UNSUPPORTED.to_string(),
+                Vec::new(),
+            );
         }
     }
 
@@ -2526,5 +2938,247 @@ impl AgentClientState {
             .find(|t: &&AgentConversationThread| t.get_id().as_str() == active_id.as_str())
             .map(|t: &AgentConversationThread| t.get_title().clone())
             .unwrap_or_else(|| DEFAULT_THREAD_TITLE.to_string())
+    }
+
+    /// Persists the current scheduled task list to disk and updates the reactive signal.
+    ///
+    /// # Arguments
+    ///
+    /// - `Vec<ScheduledAgentTask>` - Updated list of scheduled agent tasks.
+    fn commit_scheduled_tasks(&self, tasks: Vec<ScheduledAgentTask>) {
+        if let Err(err) = save_scheduled_tasks(self.get_schedule_config_path(), &tasks) {
+            self.push_log(
+                LogLevel::Warn,
+                LOG_SRC_SCHED,
+                format!("Failed to persist schedules: {err}"),
+            );
+        }
+        let _: bool = self.get_scheduled_tasks().set(tasks);
+    }
+
+    /// Creates and persists a new recurring scheduled task that periodically invokes the agent with `prompt`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Short human-readable task name.
+    /// - `&str` - Agent prompt or slash command executed on each trigger.
+    /// - `u64` - Recurrence interval in seconds (clamped to at least `1`).
+    ///
+    /// # Returns
+    ///
+    /// - `Result<ScheduledAgentTask, String>` - Newly created armed task or validation error.
+    pub fn add_scheduled_task(
+        &self,
+        name: &str,
+        prompt: &str,
+        interval_secs: u64,
+    ) -> Result<ScheduledAgentTask, String> {
+        let clean_name: String = name.trim().to_string();
+        let clean_prompt: String = prompt.trim().to_string();
+        if clean_name.is_empty() {
+            return Err("Task name cannot be empty.".to_string());
+        }
+        if clean_prompt.is_empty() {
+            return Err("Task prompt or command cannot be empty.".to_string());
+        }
+        let clamped_interval: u64 = interval_secs.max(1);
+        let seq: u64 = self.get_next_schedule_seq().get();
+        self.get_next_schedule_seq().set(seq.saturating_add(1));
+        let now_epoch: u64 = current_epoch_secs();
+        let mut task: ScheduledAgentTask = ScheduledAgentTask::new(
+            format!("{SCHEDULE_ID_PREFIX}{seq}"),
+            clean_name,
+            clean_prompt,
+            clamped_interval,
+            true,
+        );
+        let _: &mut ScheduledAgentTask = task.set_last_run_at(SCHEDULE_LAST_RUN_NEVER.to_string());
+        let _: &mut ScheduledAgentTask =
+            task.set_next_run_epoch_secs(now_epoch.saturating_add(clamped_interval));
+        let _: &mut ScheduledAgentTask = task.set_last_status(SCHEDULE_STATUS_ARMED.to_string());
+        let mut tasks: Vec<ScheduledAgentTask> = self.get_scheduled_tasks().get_untracked();
+        tasks.insert(0, task.clone());
+        self.commit_scheduled_tasks(tasks);
+        self.push_log(
+            LogLevel::Info,
+            LOG_SRC_SCHED,
+            format!(
+                "Scheduled task `{}` ({})",
+                task.get_name(),
+                format_schedule_interval(clamped_interval)
+            ),
+        );
+        Ok(task)
+    }
+
+    /// Creates a new scheduled task directly from the Scheduled Tasks UI form signals and resets the inputs on success.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<ScheduledAgentTask, String>` - Newly created task or validation error message.
+    pub fn add_scheduled_task_from_form(&self) -> Result<ScheduledAgentTask, String> {
+        let name: String = self.get_schedule_form_name().get_untracked();
+        let prompt: String = self.get_schedule_form_prompt().get_untracked();
+        let preset_idx: usize = self.get_schedule_form_interval_idx().get_untracked();
+        let interval_secs: u64 = SCHEDULE_INTERVAL_PRESETS_SECS
+            .get(preset_idx)
+            .copied()
+            .unwrap_or(300);
+        let created: ScheduledAgentTask = self.add_scheduled_task(&name, &prompt, interval_secs)?;
+        let _: bool = self.get_schedule_form_name().set(String::new());
+        let _: bool = self.get_schedule_form_prompt().set(String::new());
+        Ok(created)
+    }
+
+    /// Enables or pauses a scheduled agent task by identifier.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Scheduled task identifier.
+    pub fn toggle_scheduled_task(&self, task_id: &str) {
+        let now_epoch: u64 = current_epoch_secs();
+        let mut tasks: Vec<ScheduledAgentTask> = self.get_scheduled_tasks().get_untracked();
+        if let Some(task) = tasks
+            .iter_mut()
+            .find(|item: &&mut ScheduledAgentTask| item.get_id().as_str() == task_id)
+        {
+            let next_enabled: bool = !task.get_enabled();
+            let _: &mut ScheduledAgentTask = task.set_enabled(next_enabled);
+            if next_enabled {
+                let interval: u64 = task.get_interval_secs().max(1);
+                if task.get_next_run_epoch_secs() <= now_epoch {
+                    let _: &mut ScheduledAgentTask =
+                        task.set_next_run_epoch_secs(now_epoch.saturating_add(interval));
+                }
+                let _: &mut ScheduledAgentTask =
+                    task.set_last_status(SCHEDULE_STATUS_ARMED.to_string());
+            } else {
+                let _: &mut ScheduledAgentTask =
+                    task.set_last_status(SCHEDULE_STATUS_PAUSED.to_string());
+            }
+            self.commit_scheduled_tasks(tasks);
+        }
+    }
+
+    /// Removes a scheduled agent task permanently by identifier.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Scheduled task identifier to delete.
+    pub fn delete_scheduled_task(&self, task_id: &str) {
+        let mut tasks: Vec<ScheduledAgentTask> = self.get_scheduled_tasks().get_untracked();
+        let before: usize = tasks.len();
+        tasks.retain(|item: &ScheduledAgentTask| item.get_id().as_str() != task_id);
+        if tasks.len() != before {
+            self.commit_scheduled_tasks(tasks);
+            self.push_log(
+                LogLevel::Info,
+                LOG_SRC_SCHED,
+                format!("Deleted scheduled task `{task_id}`"),
+            );
+        }
+    }
+
+    /// Immediately wakes the agent to execute a scheduled task's configured prompt and switches to the Chat view.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Scheduled task identifier.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the task existed and dispatched its prompt to the agent.
+    pub fn run_scheduled_task_now(&self, task_id: &str) -> bool {
+        let now_epoch: u64 = current_epoch_secs();
+        let mut tasks: Vec<ScheduledAgentTask> = self.get_scheduled_tasks().get_untracked();
+        let mut trigger_payload: Option<(String, String)> = None;
+        if let Some(task) = tasks
+            .iter_mut()
+            .find(|item: &&mut ScheduledAgentTask| item.get_id().as_str() == task_id)
+        {
+            let interval: u64 = task.get_interval_secs().max(1);
+            let _: &mut ScheduledAgentTask = task.set_last_run_at(current_runtime_timestamp());
+            let _: &mut ScheduledAgentTask =
+                task.set_next_run_epoch_secs(now_epoch.saturating_add(interval));
+            let _: &mut ScheduledAgentTask =
+                task.set_run_count(task.get_run_count().saturating_add(1));
+            let _: &mut ScheduledAgentTask =
+                task.set_last_status(SCHEDULE_STATUS_TRIGGERED.to_string());
+            trigger_payload = Some((task.get_name().clone(), task.get_prompt().clone()));
+        }
+        let Some((task_name, prompt)) = trigger_payload else {
+            return false;
+        };
+        self.commit_scheduled_tasks(tasks);
+        self.push_log(
+            LogLevel::Info,
+            LOG_SRC_SCHED,
+            format!("Manual wake for scheduled task `{task_name}`"),
+        );
+        self.switch_center_view(WorkspaceCenterView::Chat);
+        self.submit_user_input(&prompt);
+        true
+    }
+
+    /// Checks whether any enabled scheduled task is due at the current wall-clock time and invokes the agent automatically.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when a due scheduled task woke up and invoked the agent.
+    pub fn poll_scheduled_tasks(&self) -> bool {
+        if self.get_composer_streaming().get_untracked() {
+            return false;
+        }
+        let now_epoch: u64 = current_epoch_secs();
+        let mut tasks: Vec<ScheduledAgentTask> = self.get_scheduled_tasks().get_untracked();
+        let mut due_payload: Option<(String, String)> = None;
+        for task in tasks.iter_mut() {
+            if !task.get_enabled() {
+                continue;
+            }
+            if task.get_next_run_epoch_secs() <= now_epoch {
+                let interval: u64 = task.get_interval_secs().max(1);
+                let _: &mut ScheduledAgentTask = task.set_last_run_at(current_runtime_timestamp());
+                let _: &mut ScheduledAgentTask =
+                    task.set_next_run_epoch_secs(now_epoch.saturating_add(interval));
+                let _: &mut ScheduledAgentTask =
+                    task.set_run_count(task.get_run_count().saturating_add(1));
+                let _: &mut ScheduledAgentTask =
+                    task.set_last_status(SCHEDULE_STATUS_EXECUTED.to_string());
+                due_payload = Some((task.get_name().clone(), task.get_prompt().clone()));
+                break;
+            }
+        }
+        let Some((task_name, prompt)) = due_payload else {
+            return false;
+        };
+        self.commit_scheduled_tasks(tasks);
+        let banner: String = format!("Scheduled task `{task_name}` triggered");
+        let _: bool = self.get_status_banner().set_if_changed(banner.clone());
+        self.push_log(LogLevel::Info, LOG_SRC_SCHED, banner);
+        self.submit_user_input(&prompt);
+        true
+    }
+
+    /// Computes the delay in milliseconds until the earliest enabled scheduled task is due to wake the event loop.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<u64>` - Milliseconds until the next due schedule, or `None` when no tasks are enabled.
+    #[must_use]
+    pub fn next_scheduled_task_delay_ms(&self) -> Option<u64> {
+        let now_epoch: u64 = current_epoch_secs();
+        let mut min_secs: Option<u64> = None;
+        for task in self.get_scheduled_tasks().get_untracked().iter() {
+            if !task.get_enabled() {
+                continue;
+            }
+            let rem: u64 = task.get_next_run_epoch_secs().saturating_sub(now_epoch);
+            min_secs = Some(match min_secs {
+                Some(cur) => cur.min(rem),
+                None => rem,
+            });
+        }
+        min_secs.map(|rem_secs: u64| rem_secs.saturating_mul(1000).clamp(100, 30_000))
     }
 }

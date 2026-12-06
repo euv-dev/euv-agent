@@ -43,6 +43,9 @@ pub const SHELL_MODAL_SETTINGS_TITLE: &str = "Peer Interop & Settings";
 /// Center workbench tab label for Chat.
 pub const TAB_LABEL_CHAT: &str = "Chat";
 
+/// Center workbench tab label for Scheduled Tasks.
+pub const TAB_LABEL_SCHEDULES: &str = "Scheduled Tasks";
+
 /// Center workbench tab label for Terminal & YOLO.
 pub const TAB_LABEL_TERMINAL: &str = "Exec";
 

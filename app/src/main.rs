@@ -45,7 +45,9 @@ fn run_interactive_agent(app: &mut App, state: &AgentClientState) -> FrameStats 
     let mut rendered_initial: bool = false;
     while app.get_running() {
         let _: bool = state.poll_pending_llm_turn();
+        let _: bool = state.poll_scheduled_tasks();
         let llm_busy: bool = state.get_composer_streaming().get_untracked();
+        let sched_delay_ms: Option<u64> = state.next_scheduled_task_delay_ms();
         let has_remote_peer: bool = state.get_peer_connection().get_untracked().get_connected();
         if has_remote_peer && last_peer_poll.elapsed() >= peer_poll_interval {
             let _: usize = state.poll_remote_events();
@@ -79,21 +81,29 @@ fn run_interactive_agent(app: &mut App, state: &AgentClientState) -> FrameStats 
                 next_deadline = resume_now;
                 continue;
             }
-            let wait_res: Result<bool, PlatformError> = match settle_delay {
-                Some(delay_ms) => {
-                    let mut effective_ms: u64 = if has_remote_peer {
-                        delay_ms.min(PEER_EVENT_POLL_INTERVAL_MS)
-                    } else {
-                        delay_ms
-                    };
-                    if llm_busy {
-                        effective_ms = effective_ms.min(u64::from(LLM_STREAM_POLL_INTERVAL_MS));
-                    }
+            let mut timeout_ms: Option<u64> = settle_delay;
+            if has_remote_peer {
+                timeout_ms = Some(match timeout_ms {
+                    Some(cur) => cur.min(PEER_EVENT_POLL_INTERVAL_MS),
+                    None => PEER_EVENT_POLL_INTERVAL_MS,
+                });
+            }
+            if let Some(sched_ms) = sched_delay_ms {
+                timeout_ms = Some(match timeout_ms {
+                    Some(cur) => cur.min(sched_ms),
+                    None => sched_ms,
+                });
+            }
+            if llm_busy {
+                let llm_ms: u64 = u64::from(LLM_STREAM_POLL_INTERVAL_MS);
+                timeout_ms = Some(match timeout_ms {
+                    Some(cur) => cur.min(llm_ms),
+                    None => llm_ms,
+                });
+            }
+            let wait_res: Result<bool, PlatformError> = match timeout_ms {
+                Some(effective_ms) => {
                     app.wait_idle_events_timeout(effective_ms.min(u32::MAX as u64) as u32)
-                }
-                None if llm_busy => app.wait_idle_events_timeout(LLM_STREAM_POLL_INTERVAL_MS),
-                None if has_remote_peer => {
-                    app.wait_idle_events_timeout(PEER_EVENT_POLL_INTERVAL_MS as u32)
                 }
                 None => app.wait_idle_events(),
             };

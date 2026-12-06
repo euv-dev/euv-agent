@@ -13,9 +13,11 @@ pub enum WorkspaceViewportMode {
 /// Active primary view inside the unified Center Stage without leaving the single workspace page.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 pub enum WorkspaceCenterView {
-    /// Primary Codex-style Agent Chat conversation stream, Dynamic AI UI strip, and Composer.
+    /// Primary Codex-style Agent Chat conversation stream, inline Dynamic AI UI, and Composer.
     #[default]
     Chat,
+    /// Recurring scheduled tasks that periodically wake up and invoke the agent.
+    Schedules,
     /// Command execution console, Local/Remote target switcher, 5-tier YOLO/permission policy, and virtualized log viewer.
     Terminal,
     /// Antigravity Swarm orchestration console, Kanban lanes, and shared `@mention` board.

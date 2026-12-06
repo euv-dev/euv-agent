@@ -22,89 +22,114 @@ pub fn mount_chat_panel(
     let pal: ThemePalette = tokens.get_palette();
     let (safe_sig, _): (Signal<SafeAreaInsets>, Signal<ThemeMode>) = use_window();
     let init_safe: SafeAreaInsets = safe_sig.get_untracked();
-    let chat_thread: NodeId = EuvChatThread::new(state.get_chat_messages(), tokens)
-        .auto_height(true)
-        .empty_title(CHAT_EMPTY_TITLE)
-        .empty_subtitle(CHAT_EMPTY_SUBTITLE)
-        .mount();
-    let blocks_sig: Signal<Vec<DynamicUiBlock>> = state.get_dynamic_blocks();
-    let st_dyn: AgentClientState = state.clone();
-    let build_dynamic_strip = move || -> Vec<NodeId> {
+    let messages_sig: Signal<Vec<ChatMessageData>> = state.get_chat_messages();
+    let msg_blocks_sig: Signal<BTreeMap<String, Vec<DynamicUiBlock>>> = state.get_message_blocks();
+    let streaming_sig: Signal<bool> = state.get_composer_streaming();
+    let stream_content_sig: Signal<String> = state.get_streaming_msg_content();
+    let stream_author_sig: Signal<String> = state.get_streaming_msg_author();
+    let st_stream: AgentClientState = state.clone();
+    let build_message_stream = move || -> Vec<NodeId> {
         let live_tok: ThemeTokens = live_tokens_untracked(tokens);
         let lp: ThemePalette = live_tok.get_palette();
-        let blocks: Vec<DynamicUiBlock> = blocks_sig.get();
-        if blocks.is_empty() {
+        let messages: Vec<ChatMessageData> = messages_sig.get();
+        let blocks_map: BTreeMap<String, Vec<DynamicUiBlock>> = msg_blocks_sig.get();
+        if messages.is_empty() && !streaming_sig.get() {
+            let empty_title_style: Style = style! {
+                FontSize(16.0)
+                FontWeight::SemiBold
+                TextColor(lp.get_foreground())
+            };
+            let empty_sub_style: Style = style! {
+                FontSize(12.5)
+                TextColor(lp.get_muted_foreground())
+                MaxWidth(Length::Px(520.0))
+            };
+            let empty_box_style: Style = style! {
+                Width(Length::Percent(100.0))
+                FlexDirection::Column
+                AlignItems::Center
+                JustifyContent::Center
+                Gap(SPACE_XS)
+                Padding(Edges::new(44.0, SPACE_MD, 32.0, SPACE_MD))
+            };
+            let empty_node: NodeId = view! {
+                column {
+                    style: empty_box_style
+                    text {
+                        style: empty_title_style
+                        { CHAT_EMPTY_TITLE }
+                    }
+                    text {
+                        style: empty_sub_style
+                        { CHAT_EMPTY_SUBTITLE }
+                    }
+                }
+            };
+            return vec![empty_node];
+        }
+        let mut nodes: Vec<NodeId> = Vec::with_capacity(messages.len() + blocks_map.len());
+        for msg in messages.iter() {
+            let content_sig: Signal<String> = Signal::new(msg.get_content().clone());
+            let is_streaming_sig: Signal<bool> = Signal::new(msg.get_is_streaming());
+            let mut msg_widget: EuvChatMessage =
+                EuvChatMessage::new(msg.get_role(), content_sig, is_streaming_sig, live_tok)
+                    .message_id(msg.get_id().clone())
+                    .author(msg.get_author().clone())
+                    .timestamp(msg.get_timestamp().clone())
+                    .attachments(msg.get_attachments().clone())
+                    .tool_calls(msg.get_tool_calls().clone())
+                    .token_usage(msg.get_token_usage().clone());
+            if !msg.get_citations().is_empty() {
+                msg_widget = msg_widget.citations(Signal::new(msg.get_citations().clone()));
+            }
+            nodes.push(msg_widget.mount());
+            if let Some(inline_blocks) = blocks_map.get(msg.get_id()) {
+                for block in inline_blocks.iter() {
+                    nodes.push(mount_dynamic_ui_block(block, &st_stream, live_tok));
+                }
+            }
+        }
+        nodes
+    };
+    let msg_list_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Column
+        Gap(SPACE_SM)
+        FlexShrink(0.0)
+    };
+    let messages_host: NodeId = view! {
+        column {
+            style: msg_list_style
+            bind_children: build_message_stream
+        }
+    };
+    let build_streaming_slot = move || -> Vec<NodeId> {
+        if !streaming_sig.get() {
             return Vec::new();
         }
-        let st_clear: AgentClientState = st_dyn.clone();
-        let on_dismiss = move |_: &UiEvent| {
-            let _: bool = st_clear.get_dynamic_blocks().set(Vec::new());
-        };
-        let dismiss_btn: NodeId = mount_icon_action_btn(
-            AppIconGlyph::Close,
-            EXP_BTN_CLOSE_MODAL,
-            SHELL_ICON_BTN_SM_PX,
+        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let author: String = stream_author_sig.get_untracked();
+        let live_msg: NodeId = EuvChatMessage::new(
+            ChatRole::Assistant,
+            stream_content_sig,
+            streaming_sig,
             live_tok,
-            on_dismiss,
-        );
-        let lbl_style: Style = style! {
-            FontSize(11.5)
-            FontWeight::SemiBold
-            TextColor(lp.get_muted_foreground())
-        };
-        let hdr_style: Style = style! {
-            Width(Length::Percent(100.0))
-            FlexDirection::Row
-            AlignItems::Center
-            JustifyContent::SpaceBetween
-            Padding(Edges::new(2.0, 2.0, 0.0, 2.0))
-        };
-        let hdr_row: NodeId = view! {
-            row {
-                style: hdr_style
-                text {
-                    style: lbl_style
-                    { CHAT_SEC_DYNAMIC_TITLE }
-                }
-                { dismiss_btn }
-            }
-        };
-        let children: Vec<NodeId> = blocks
-            .iter()
-            .map(|block: &DynamicUiBlock| mount_dynamic_ui_block(block, &st_dyn, live_tok))
-            .collect();
-        let inner_style: Style = style! {
-            Width(Length::Percent(100.0))
-            FlexDirection::Column
-            Gap(SPACE_SM)
-            Padding(Edges::new(SPACE_XS, 0.0, SPACE_XS, 0.0))
-        };
-        let dyn_col: NodeId = view! {
-            column {
-                style: inner_style
-                { hdr_row }
-            }
-        };
-        let ctx: Context = current_context();
-        ctx.get_scene().with_write(
-            |tree: &mut SceneTree| {
-                for child in children.iter() {
-                    tree.append_child(dyn_col, *child);
-                }
-            },
-            (),
-        );
-        vec![dyn_col]
+        )
+        .message_id("streaming-live")
+        .author(author)
+        .timestamp("Live")
+        .mount();
+        vec![live_msg]
     };
-    let dyn_host_style: Style = style! {
+    let streaming_host_style: Style = style! {
         Width(Length::Percent(100.0))
         FlexDirection::Column
         FlexShrink(0.0)
     };
-    let dynamic_host: NodeId = view! {
+    let streaming_host: NodeId = view! {
         column {
-            style: dyn_host_style
-            bind_children: build_dynamic_strip
+            style: streaming_host_style
+            bind_children: build_streaming_slot
         }
     };
     let draft_sig: Signal<String> = state.get_composer_draft();
@@ -242,6 +267,7 @@ pub fn mount_chat_panel(
         let _store: ModelConfigStore = store_sig.get();
         let labels: Vec<String> = st_composer.composer_model_labels();
         let st_send: AgentClientState = st_composer.clone();
+        let st_stop: AgentClientState = st_composer.clone();
         let composer: NodeId = EuvChatComposer::new(
             st_composer.get_composer_draft(),
             st_composer.get_composer_streaming(),
@@ -250,8 +276,12 @@ pub fn mount_chat_panel(
         .placeholder(CHAT_COMPOSER_PLACEHOLDER)
         .models(labels)
         .selected_model(st_composer.get_selected_model_idx())
+        .status_text(st_composer.get_composer_telemetry())
         .on_send(move |prompt: &str| {
             st_send.submit_user_input(prompt);
+        })
+        .on_stop(move || {
+            st_stop.cancel_active_llm_turn();
         })
         .mount();
         vec![composer]
@@ -286,6 +316,12 @@ pub fn mount_chat_panel(
         FlexShrink(0.0)
     };
     let mut composer_dock: NodeId = NodeId::default();
+    let mut stream_anchor: NodeId = NodeId::default();
+    let anchor_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Height(Length::Px(1.0))
+        FlexShrink(0.0)
+    };
     let stream_inner_style: Style = style! {
         Width(Length::Percent(100.0))
         FlexDirection::Column
@@ -324,8 +360,12 @@ pub fn mount_chat_panel(
                     style: stream_scroll_style
                     column {
                         style: stream_inner_style
-                        { chat_thread }
-                        { dynamic_host }
+                        { messages_host }
+                        { streaming_host }
+                        column {
+                            node_ref: stream_anchor
+                            style: anchor_style
+                        }
                     }
                 }
                 column {
@@ -339,6 +379,7 @@ pub fn mount_chat_panel(
     };
     let ctx: Context = current_context();
     let handle_safe: SceneHandle = ctx.get_scene().clone();
+    let handle_scroll: SceneHandle = ctx.get_scene().clone();
     let model_idx_sig: Signal<usize> = state.get_selected_model_idx();
     let st_model_watch: AgentClientState = state.clone();
     let (panel_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
@@ -355,6 +396,19 @@ pub fn mount_chat_panel(
                 },
                 (),
             );
+        });
+        let _: Effect = Effect::new(move || {
+            let msg_count: usize = messages_sig.get().len();
+            let is_streaming_now: bool = streaming_sig.get();
+            let stream_len: usize = stream_content_sig.get().len();
+            if msg_count > 0 || is_streaming_now || stream_len > 0 {
+                handle_scroll.with_write(
+                    |tree: &mut SceneTree| {
+                        tree.request_scroll_into_view(stream_anchor);
+                    },
+                    (),
+                );
+            }
         });
         Effect::new(move || {
             let idx: usize = model_idx_sig.get();

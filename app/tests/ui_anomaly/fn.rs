@@ -688,3 +688,317 @@ fn full_feature_and_display_audit_across_all_views_commands_overlays_and_viewpor
     );
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
 }
+
+#[test]
+fn llm_tool_approval_surfaces_gate_resolves_cleanly_and_populates_composer_and_hover_tokens() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("approval-telemetry");
+    seed_sample_workspace(&ws);
+    reset_reactive_runtime();
+    let mut spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1280,
+        820,
+        ws.clone(),
+        PermissionMode::AskAlways,
+    );
+    spec.set_initial_scale(2.0);
+    let (mut app, state): (App, AgentClientState) = create_agent_app_for_platform(spec).unwrap();
+    let call: LlmToolCall = LlmToolCall::new(
+        "call-1".to_string(),
+        TOOL_RUN_COMMAND.to_string(),
+        r#"{"command":"echo approved_ok"}"#.to_string(),
+    );
+    let (_, _, maybe_approval): (String, bool, Option<LlmPendingApproval>) =
+        execute_agent_tool_call(state.get_engine(), &call);
+    let pending: LlmPendingApproval = maybe_approval
+        .expect("AskAlways run_command tool call must surface LlmPendingApproval for UI gate");
+    assert!(!pending.get_approval_id().is_empty());
+    let gate: DynamicUiBlock = DynamicUiBlock::ApprovalGate {
+        approval_id: pending.get_approval_id().clone(),
+        title: GATE_TITLE_APPROVAL.to_string(),
+        command_or_path: pending.get_command_or_path().clone(),
+        risk_summary: pending.get_reason().clone(),
+        allow_yolo_shortcut: true,
+    };
+    state.get_last_turn_elapsed_ms().set(1420);
+    state.get_session_total_tokens().set(2450);
+    state.get_last_context_tokens().set(3840);
+    state.push_chat_turn_with_usage(
+        ChatRole::Assistant,
+        "gpt-5",
+        "Waiting for permission approval.".to_string(),
+        vec![gate],
+        Some("↑1.2k ↓1.3k tok".to_string()),
+    );
+    let _: FrameStats = app.step_frame().unwrap();
+    let telemetry: String = state.get_composer_telemetry().get_untracked();
+    assert!(
+        telemetry.contains("1.4s")
+            && telemetry.contains("2.5k tok")
+            && telemetry.contains("ctx 3%"),
+        "composer telemetry must render elapsed, tokens, and context %, got `{telemetry}`"
+    );
+    let msgs: Vec<ChatMessageData> = state.get_chat_messages().get_untracked();
+    assert_eq!(msgs.last().unwrap().get_token_usage(), "↑1.2k ↓1.3k tok");
+    assert!(
+        state
+            .get_dynamic_blocks()
+            .get_untracked()
+            .iter()
+            .any(|b: &DynamicUiBlock| matches!(b, DynamicUiBlock::ApprovalGate { .. }))
+    );
+    let gate_report: UiAnomalyReport =
+        UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
+    assert_eq!(
+        gate_report.get_error_count(),
+        0,
+        "ApprovalGate + composer telemetry UI anomaly errors: {:?}",
+        gate_report.get_findings()
+    );
+    state.resolve_approval(pending.get_approval_id(), true, false);
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!(
+        !state
+            .get_dynamic_blocks()
+            .get_untracked()
+            .iter()
+            .any(|b: &DynamicUiBlock| matches!(b, DynamicUiBlock::ApprovalGate { .. })),
+        "resolved ApprovalGate must be dismissed from dynamic_blocks"
+    );
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
+
+fn find_text_node_center(app: &App, needle: &str) -> Option<(f32, f32)> {
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            for (idx, node) in tree.get_nodes().iter().enumerate() {
+                if !node.get_alive() {
+                    continue;
+                }
+                let matched_text: bool = match node.get_kind() {
+                    NodeKind::Text(txt) => txt.contains(needle),
+                    _ => false,
+                };
+                let matched_a11y: bool = node
+                    .a11y_props_ref()
+                    .is_some_and(|a: &A11yProps| a.get_label().contains(needle));
+                if matched_text || matched_a11y {
+                    let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                    if let Some(bounds) = tree.node_screen_bounds(nid)
+                        && bounds.get_width() > 0.0
+                        && bounds.get_height() > 0.0
+                    {
+                        return Some((
+                            bounds.get_x() + bounds.get_width() * 0.5,
+                            bounds.get_y() + bounds.get_height() * 0.5,
+                        ));
+                    }
+                }
+            }
+            None
+        },
+        None,
+    )
+}
+
+fn dispatch_click(app: &mut App, x: f32, y: f32) {
+    let wid: WindowId = app.get_window_state().get_id();
+    let ev: PointerEvent = PointerEvent::mouse(x, y);
+    app.dispatch_window_event(WindowEvent::PointerMove(wid, ev));
+    app.dispatch_window_event(WindowEvent::PointerDown(wid, ev));
+    app.dispatch_window_event(WindowEvent::PointerUp(wid, ev));
+}
+
+#[test]
+fn code_block_fullscreen_persists_across_resize_and_safe_area_events() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("code-fullscreen");
+    seed_sample_workspace(&ws);
+    reset_reactive_runtime();
+    let mut spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1320,
+        840,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    spec.set_initial_scale(2.0);
+    let (mut app, state): (App, AgentClientState) = create_agent_app_for_platform(spec).unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    state.open_file_preview("src/lib.rs");
+    let _: FrameStats = app.step_frame().unwrap();
+    let fs_pos: (f32, f32) = find_text_node_center(&app, "Fullscreen")
+        .expect("EuvCodeBlock Fullscreen button must be mounted in the code editor");
+    dispatch_click(&mut app, fs_pos.0, fs_pos.1);
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!(
+        EuvOverlayStack::has_fullscreen(),
+        "clicking EuvCodeBlock Fullscreen button must enter fullscreen overlay"
+    );
+    app.dispatch_window_event(WindowEvent::SafeAreaChanged(
+        wid,
+        SafeAreaInsets::new(28.0, 0.0, 0.0, 0.0),
+    ));
+    app.dispatch_window_event(WindowEvent::Resized(wid, 1400, 880, 2.0));
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!(
+        EuvOverlayStack::has_fullscreen(),
+        "EuvCodeBlock fullscreen portal must survive SafeAreaChanged and Resized events within Desktop mode"
+    );
+    assert!(state.pop_top_overlay());
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!(!EuvOverlayStack::has_fullscreen());
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn inline_dynamic_ui_without_delete_and_streaming_markdown_deltas() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("inline-streaming");
+    seed_sample_workspace(&ws);
+    reset_reactive_runtime();
+    let mut spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1280,
+        820,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    spec.set_initial_scale(2.0);
+    let (mut app, state): (App, AgentClientState) = create_agent_app_for_platform(spec).unwrap();
+    let card: DynamicUiBlock = DynamicUiBlock::Callout {
+        title: "Inline Card Title".to_string(),
+        description: "Rendered inline inside message list without close button".to_string(),
+        tone: DynamicTone::Primary,
+    };
+    state.push_chat_turn(
+        ChatRole::Assistant,
+        "gpt-5",
+        "Check this inline dynamic widget below.".to_string(),
+        vec![card],
+    );
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!(
+        find_text_node_center(&app, "Inline Card Title").is_some(),
+        "inline DynamicUiBlock must render inside the chat message list"
+    );
+    assert!(
+        find_text_node_center(&app, CHAT_SEC_DYNAMIC_TITLE).is_none(),
+        "legacy separate Dynamic AI UI header with close button must not be rendered"
+    );
+    let _: bool = state
+        .get_streaming_msg_author()
+        .set("gpt-5-stream".to_string());
+    let _: bool = state.get_composer_streaming().set(true);
+    let _: bool = state
+        .get_streaming_msg_content()
+        .set("## Streaming Heading\n\n- First ".to_string());
+    state.refresh_composer_telemetry();
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!(
+        find_text_node_center(&app, "Streaming Heading").is_some(),
+        "incremental streaming Markdown heading must render during active SSE stream"
+    );
+    let _: bool = state.get_streaming_msg_content().set(
+        "## Streaming Heading\n\n- First item\n- Second item\n\n```rust\nfn streamed_fn() {}\n```"
+            .to_string(),
+    );
+    state.refresh_composer_telemetry();
+    let _: FrameStats = app.step_frame().unwrap();
+    let stream_report: UiAnomalyReport =
+        UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
+    assert_eq!(
+        stream_report.get_error_count(),
+        0,
+        "Streaming Markdown + inline dynamic UI anomaly errors: {:?}",
+        stream_report.get_findings()
+    );
+    let _: bool = state.get_composer_streaming().set(false);
+    let _: bool = state.get_streaming_msg_content().set(String::new());
+    let _: FrameStats = app.step_frame().unwrap();
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn scheduled_tasks_sidebar_view_and_automatic_periodic_agent_wakeup() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("scheduled-tasks");
+    seed_sample_workspace(&ws);
+    reset_reactive_runtime();
+    let mut spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1280,
+        820,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    spec.set_initial_scale(2.0);
+    let (mut app, state): (App, AgentClientState) = create_agent_app_for_platform(spec).unwrap();
+    let _: FrameStats = app.step_frame().unwrap();
+    let sched_nav_pos: (f32, f32) = find_text_node_center(&app, HIST_NAV_SCHEDULES)
+        .expect("Scheduled Tasks sidebar nav item must appear under Chat");
+    dispatch_click(&mut app, sched_nav_pos.0, sched_nav_pos.1);
+    let _: FrameStats = app.step_frame().unwrap();
+    assert_eq!(
+        state.get_center_view().get_untracked(),
+        WorkspaceCenterView::Schedules
+    );
+    let created: ScheduledAgentTask = state
+        .add_scheduled_task("Auto Status Probe", "/status", 60)
+        .expect("add_scheduled_task must succeed");
+    let task_id: String = created.get_id().clone();
+    let _: FrameStats = app.step_frame().unwrap();
+    let sched_report: UiAnomalyReport =
+        UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
+    assert_eq!(
+        sched_report.get_error_count(),
+        0,
+        "Scheduled Tasks view UI anomaly errors: {:?}",
+        sched_report.get_findings()
+    );
+    let mut tasks: Vec<ScheduledAgentTask> = state.get_scheduled_tasks().get_untracked();
+    if let Some(entry) = tasks
+        .iter_mut()
+        .find(|t: &&mut ScheduledAgentTask| t.get_id().as_str() == task_id.as_str())
+    {
+        let _: &mut ScheduledAgentTask = entry.set_next_run_epoch_secs(0);
+    }
+    let _: bool = state.get_scheduled_tasks().set(tasks);
+    let triggered: bool = state.poll_scheduled_tasks();
+    assert!(
+        triggered,
+        "due scheduled task must wake up and invoke the agent"
+    );
+    let msgs: Vec<ChatMessageData> = state.get_chat_messages().get_untracked();
+    assert!(
+        msgs.iter()
+            .any(|m: &ChatMessageData| m.get_role() == ChatRole::User
+                && m.get_content() == "/status"),
+        "scheduled task wakeup must submit its configured prompt to the agent"
+    );
+    let updated_runs: u64 = state
+        .get_scheduled_tasks()
+        .get_untracked()
+        .iter()
+        .find(|t: &&ScheduledAgentTask| t.get_id().as_str() == task_id.as_str())
+        .map(|t: &ScheduledAgentTask| t.get_run_count())
+        .unwrap_or(0);
+    assert_eq!(updated_runs, 1);
+    state.toggle_scheduled_task(&task_id);
+    assert!(
+        !state
+            .get_scheduled_tasks()
+            .get_untracked()
+            .iter()
+            .find(|t: &&ScheduledAgentTask| t.get_id().as_str() == task_id.as_str())
+            .unwrap()
+            .get_enabled()
+    );
+    state.delete_scheduled_task(&task_id);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}

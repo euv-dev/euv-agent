@@ -202,3 +202,80 @@ pub fn flatten_visible_tree_rows(
     }
     out
 }
+
+/// Returns the current Unix epoch timestamp in seconds across native and WebAssembly targets.
+///
+/// # Returns
+///
+/// - `u64` - Current Unix epoch seconds clamped to non-negative values.
+#[must_use]
+pub fn current_epoch_secs() -> u64 {
+    Local::now().timestamp().max(0) as u64
+}
+
+/// Resolves the default persistent JSON file path for scheduled agent tasks (`~/.euv-agent/schedules.json`).
+///
+/// # Returns
+///
+/// - `PathBuf` - Absolute or relative path to the scheduled tasks configuration file.
+#[must_use]
+pub fn default_schedule_config_path() -> PathBuf {
+    let mut base: PathBuf = default_model_config_path();
+    base.set_file_name(SCHEDULE_FILE_NAME);
+    base
+}
+
+/// Loads persisted recurring scheduled agent tasks from `path`, returning an empty list when absent or unreadable.
+///
+/// # Arguments
+///
+/// - `&Path` - Source JSON file path.
+///
+/// # Returns
+///
+/// - `Vec<ScheduledAgentTask>` - Loaded scheduled task definitions.
+#[must_use]
+pub fn load_scheduled_tasks(path: &Path) -> Vec<ScheduledAgentTask> {
+    let Ok(raw) = fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    from_str::<Vec<ScheduledAgentTask>>(&raw).unwrap_or_default()
+}
+
+/// Persists `tasks` to `path` as formatted JSON, creating parent directories if necessary.
+///
+/// # Arguments
+///
+/// - `&Path` - Destination JSON file path.
+/// - `&[ScheduledAgentTask]` - Scheduled tasks to serialize.
+///
+/// # Returns
+///
+/// - `Result<(), String>` - Success or diagnostic I/O/serialization error.
+pub fn save_scheduled_tasks(path: &Path, tasks: &[ScheduledAgentTask]) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|err: std::io::Error| err.to_string())?;
+    }
+    let json: String = to_string_pretty(tasks).map_err(|err: serde_json::Error| err.to_string())?;
+    fs::write(path, json).map_err(|err: std::io::Error| err.to_string())
+}
+
+/// Formats a schedule recurrence interval in seconds into a concise human-readable label (e.g. `"Every 5m"`).
+///
+/// # Arguments
+///
+/// - `u64` - Recurrence interval in seconds.
+///
+/// # Returns
+///
+/// - `String` - Concise interval label.
+#[must_use]
+pub fn format_schedule_interval(interval_secs: u64) -> String {
+    if interval_secs >= 3600 && interval_secs.is_multiple_of(3600) {
+        format!("Every {}h", interval_secs / 3600)
+    } else if interval_secs >= 60 && interval_secs.is_multiple_of(60) {
+        format!("Every {}m", interval_secs / 60)
+    } else {
+        format!("Every {interval_secs}s")
+    }
+}

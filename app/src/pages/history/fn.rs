@@ -68,8 +68,13 @@ pub fn mount_history_pane(state: &AgentClientState, tokens: ThemeTokens) -> Node
         let lp: ThemePalette = live_tok.get_palette();
         let lg: ThemeGeometry = live_tok.get_geometry();
         let active_view: WorkspaceCenterView = center_sig.get();
-        let nav_defs: [(WorkspaceCenterView, AppIconGlyph, &str); 2] = [
+        let nav_defs: [(WorkspaceCenterView, AppIconGlyph, &str); 3] = [
             (WorkspaceCenterView::Chat, AppIconGlyph::Chat, HIST_NAV_CHAT),
+            (
+                WorkspaceCenterView::Schedules,
+                AppIconGlyph::Clock,
+                HIST_NAV_SCHEDULES,
+            ),
             (
                 WorkspaceCenterView::Skills,
                 AppIconGlyph::Rules,

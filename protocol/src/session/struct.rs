@@ -39,3 +39,34 @@ pub struct WorkspaceSessionSnapshot {
     /// Active Antigravity Swarm session state.
     pub(crate) swarm: SwarmSession,
 }
+
+/// Persisted recurring scheduled task that periodically wakes up the agent with a configured prompt.
+#[derive(Clone, Data, Debug, Default, Deserialize, Eq, New, PartialEq, Serialize)]
+pub struct ScheduledAgentTask {
+    /// Stable unique scheduled task identifier.
+    pub(crate) id: String,
+    /// Human-readable short task title.
+    pub(crate) name: String,
+    /// Agent prompt or slash command executed whenever this schedule triggers.
+    pub(crate) prompt: String,
+    /// Recurrence interval in seconds (minimum `60` seconds).
+    #[get(type(copy))]
+    pub(crate) interval_secs: u64,
+    /// Whether this schedule is actively armed and polling for due runs.
+    #[get(type(copy))]
+    pub(crate) enabled: bool,
+    /// Human-readable timestamp of the most recent execution (`"Never"` before first run).
+    #[new(skip)]
+    pub(crate) last_run_at: String,
+    /// Unix epoch timestamp in seconds when the task is next due to trigger.
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) next_run_epoch_secs: u64,
+    /// Cumulative number of times this scheduled task has executed.
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) run_count: u64,
+    /// Brief status caption from the latest execution.
+    #[new(skip)]
+    pub(crate) last_status: String,
+}

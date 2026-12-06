@@ -13,6 +13,9 @@ pub struct AgentConversationThread {
     pub(crate) messages: Vec<ChatMessageData>,
     /// Stored dynamic AI UI blocks emitted within this thread.
     pub(crate) dynamic_blocks: Vec<DynamicUiBlock>,
+    /// Stored dynamic AI UI blocks grouped by their originating chat message ID.
+    #[new(skip)]
+    pub(crate) message_blocks: BTreeMap<String, Vec<DynamicUiBlock>>,
 }
 
 /// Flattened visible row entry rendered inside the Codex right-hand Code Explorer pane.
@@ -87,11 +90,21 @@ pub struct AgentClientState {
     /// Reactive status notice shown inside the Model Configuration modal.
     #[get(type(copy))]
     pub(crate) model_status_notice: Signal<String>,
-    /// Non-blocking receiver polling the active background LLM agent turn result.
+    /// Non-blocking receiver polling the active background streaming LLM agent turn.
     #[cfg(not(target_arch = "wasm32"))]
     #[debug(skip)]
     #[get(skip)]
     pub(crate) pending_llm_rx: PendingLlmTurnSlot,
+    /// Cooperative cancellation flag stopping an active streaming LLM request.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) llm_cancel_flag: LlmCancelFlagSlot,
+    /// Wall-clock start instant of the currently streaming LLM turn for live elapsed telemetry.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) llm_turn_started_at: LlmTurnStartSlot,
     /// Desktop left Conversation History pane visibility toggle signal.
     #[get(type(copy))]
     pub(crate) left_pane_open: Signal<bool>,
@@ -175,12 +188,30 @@ pub struct AgentClientState {
     /// Reactive list of dynamic native UI blocks emitted by agent/command turns.
     #[get(type(copy))]
     pub(crate) dynamic_blocks: Signal<Vec<DynamicUiBlock>>,
+    /// Reactive map from chat message ID to inline dynamic native UI blocks rendered inside the message stream.
+    #[get(type(copy))]
+    pub(crate) message_blocks: Signal<BTreeMap<String, Vec<DynamicUiBlock>>>,
+    /// Live streaming assistant Markdown buffer incrementally fed by SSE deltas.
+    #[get(type(copy))]
+    pub(crate) streaming_msg_content: Signal<String>,
+    /// Display author label for the active live streaming assistant message.
+    #[get(type(copy))]
+    pub(crate) streaming_msg_author: Signal<String>,
     /// Chat composer draft text signal.
     #[get(type(copy))]
     pub(crate) composer_draft: Signal<String>,
     /// Chat composer streaming flag signal.
     #[get(type(copy))]
     pub(crate) composer_streaming: Signal<bool>,
+    /// Compact reactive telemetry caption rendered to the left of the Send button (elapsed · tokens · context %).
+    #[get(type(copy))]
+    pub(crate) composer_telemetry: Signal<String>,
+    /// Cumulative token consumption recorded across the active session.
+    pub(crate) session_total_tokens: Rc<Cell<u64>>,
+    /// Elapsed wall-clock duration in milliseconds of the most recent completed turn.
+    pub(crate) last_turn_elapsed_ms: Rc<Cell<u64>>,
+    /// Most recent prompt+completion context footprint in tokens.
+    pub(crate) last_context_tokens: Rc<Cell<u64>>,
     /// Selected model index signal for `EuvChatComposer`.
     #[get(type(copy))]
     pub(crate) selected_model_idx: Signal<usize>,
@@ -245,4 +276,20 @@ pub struct AgentClientState {
     pub(crate) swarm_ws_mode_idx: Signal<usize>,
     /// Monotonic message identifier counter.
     pub(crate) next_msg_seq: Rc<Cell<u64>>,
+    /// Persistent local JSON path for saving scheduled agent tasks (`~/.euv-agent/schedules.json`).
+    pub(crate) schedule_config_path: PathBuf,
+    /// Reactive list of recurring scheduled agent tasks.
+    #[get(type(copy))]
+    pub(crate) scheduled_tasks: Signal<Vec<ScheduledAgentTask>>,
+    /// Form input signal for a new scheduled task name.
+    #[get(type(copy))]
+    pub(crate) schedule_form_name: Signal<String>,
+    /// Form input signal for a new scheduled task prompt or slash command.
+    #[get(type(copy))]
+    pub(crate) schedule_form_prompt: Signal<String>,
+    /// Selected preset interval index for the new scheduled task form (`0=1m`, `1=5m`, `2=15m`, `3=30m`, `4=1h`).
+    #[get(type(copy))]
+    pub(crate) schedule_form_interval_idx: Signal<usize>,
+    /// Monotonic sequence counter for newly created scheduled tasks.
+    pub(crate) next_schedule_seq: Rc<Cell<u64>>,
 }

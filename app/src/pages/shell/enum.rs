@@ -13,6 +13,8 @@ pub enum AppIconGlyph {
     Plus,
     /// Chat conversation bubble glyph.
     Chat,
+    /// Scheduled task clock glyph.
+    Clock,
     /// Terminal prompt glyph.
     Terminal,
     /// Antigravity Swarm multi-node glyph.

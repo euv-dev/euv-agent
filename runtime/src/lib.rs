@@ -25,11 +25,11 @@ pub use {
 #[cfg(not(target_arch = "wasm32"))]
 use std::{
     any::Any,
-    io::Write,
+    io::{BufRead, BufReader, Write},
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream},
     process::{Command, Output},
     str::Lines,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::atomic::Ordering,
     thread::{JoinHandle, spawn},
     time::{Duration, Instant},
 };
@@ -41,7 +41,7 @@ use std::{
     io::{self, Read},
     path::{Component, Path, PathBuf},
     str::SplitWhitespace,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, atomic::AtomicBool},
 };
 
 use {

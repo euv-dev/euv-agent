@@ -264,3 +264,33 @@ pub const DYN_TITLE_LLM_TRACE: &str = "Agent Execution Trace";
 
 /// Callout title shown when an upstream LLM HTTP request returns an error.
 pub const MSG_LLM_ERROR_TITLE: &str = "Model Request Failed";
+
+/// Log source tag for scheduled task triggers and persistence.
+pub const LOG_SRC_SCHED: &str = "schedule";
+
+/// Local JSON file storing persisted recurring scheduled agent tasks under `~/.euv-agent/`.
+pub const SCHEDULE_FILE_NAME: &str = "schedules.json";
+
+/// Identifier prefix allocated for newly created scheduled agent tasks.
+pub const SCHEDULE_ID_PREFIX: &str = "sched-";
+
+/// Last-run caption displayed before a scheduled task has executed for the first time.
+pub const SCHEDULE_LAST_RUN_NEVER: &str = "Never";
+
+/// Status label for an armed recurring scheduled task awaiting its next trigger.
+pub const SCHEDULE_STATUS_ARMED: &str = "Armed";
+
+/// Status label for a paused scheduled task.
+pub const SCHEDULE_STATUS_PAUSED: &str = "Paused";
+
+/// Status label recorded when a scheduled task runs automatically on schedule.
+pub const SCHEDULE_STATUS_EXECUTED: &str = "Ran on schedule";
+
+/// Status label recorded when a scheduled task is triggered manually via Run Now.
+pub const SCHEDULE_STATUS_TRIGGERED: &str = "Triggered manually";
+
+/// Preset interval durations in seconds offered by the Scheduled Tasks creation form (`1m`, `5m`, `15m`, `30m`, `1h`).
+pub const SCHEDULE_INTERVAL_PRESETS_SECS: [u64; 5] = [60, 300, 900, 1800, 3600];
+
+/// Display labels corresponding to `SCHEDULE_INTERVAL_PRESETS_SECS`.
+pub const SCHEDULE_INTERVAL_LABELS: [&str; 5] = ["1m", "5m", "15m", "30m", "1h"];
