@@ -46,6 +46,17 @@ pub enum AgentCommand {
     Plan,
     /// Inspect or switch the active model identifier.
     Model(Option<String>),
+    /// Configure and activate a custom model profile directly via `/model set <base_url> <model_id> [api_key] [wire_api]`.
+    ConfigureModel {
+        /// API base URL endpoint.
+        base_url: String,
+        /// Target model identifier.
+        model_id: String,
+        /// Optional API key (may be empty for local endpoints).
+        api_key: String,
+        /// Selected HTTP wire protocol dialect.
+        wire_api: ProviderWireApi,
+    },
     /// Open custom model and provider configuration management.
     Models,
     /// Inspect or set the reasoning effort tier.
@@ -88,6 +99,8 @@ pub enum AgentCommand {
     Rules,
     /// Inspect discovered Tier 0 skills.
     Skills,
+    /// Inspect discovered local MCP servers (read-only).
+    Mcp,
     /// Lazily load a discovered skill into Tier 1.
     LoadSkill(String),
     /// Unload an active Tier 1 skill back to Tier 0 metadata.
@@ -114,6 +127,10 @@ pub enum AgentCommand {
     },
     /// Display peer connection and synchronization status.
     Peers,
+    /// Open Settings and Peer Interop configuration modal.
+    Settings,
+    /// Toggle or explicitly set Light/Dark UI theme mode.
+    Theme(Option<String>),
     /// Display mainstream command reference.
     Help,
     /// Plain user prompt passed cleanly without any built-in prompt injection.

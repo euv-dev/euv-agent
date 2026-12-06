@@ -43,6 +43,21 @@ fn parses_mainstream_agent_commands_yolo_shell_and_swarm() {
             fork: None,
         }))
     );
+    assert_eq!(parse_agent_command("/mcp"), Ok(AgentCommand::Mcp));
+    assert_eq!(parse_agent_command("/settings"), Ok(AgentCommand::Settings));
+    assert_eq!(
+        parse_agent_command("/theme dark"),
+        Ok(AgentCommand::Theme(Some("dark".to_string())))
+    );
+    assert_eq!(
+        parse_agent_command("/model set https://api.example.com/v1 gpt-5 sk-test responses"),
+        Ok(AgentCommand::ConfigureModel {
+            base_url: "https://api.example.com/v1".to_string(),
+            model_id: "gpt-5".to_string(),
+            api_key: "sk-test".to_string(),
+            wire_api: ProviderWireApi::OpenAiResponses,
+        })
+    );
     assert_eq!(
         parse_agent_command("Explain how to compile this project"),
         Ok(AgentCommand::Prompt(

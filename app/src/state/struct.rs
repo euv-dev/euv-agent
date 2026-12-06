@@ -107,6 +107,9 @@ pub struct AgentClientState {
     /// Read-only Code & Git Diff Viewer modal open signal.
     #[get(type(copy))]
     pub(crate) code_modal_open: Signal<bool>,
+    /// Explicit LIFO overlay stack tracking open modals and drawers for strict one-by-one dismissal and z-ordering.
+    #[get(type(copy))]
+    pub(crate) overlay_stack: Signal<Vec<OverlayLayer>>,
     /// Active primary center workbench view (`Chat`, `Code`, `Terminal`, `Swarm`, or `Skills`).
     #[get(type(copy))]
     pub(crate) center_view: Signal<WorkspaceCenterView>,
@@ -205,15 +208,6 @@ pub struct AgentClientState {
     /// Latest computed before/after diff rendered in `EuvDiffViewer`.
     #[get(type(copy))]
     pub(crate) latest_diff: Signal<Option<FileDiffPayload>>,
-    /// Git clone modal open state signal.
-    #[get(type(copy))]
-    pub(crate) clone_modal_open: Signal<bool>,
-    /// Git clone URL input signal.
-    #[get(type(copy))]
-    pub(crate) clone_url_input: Signal<String>,
-    /// Git clone optional destination directory input signal.
-    #[get(type(copy))]
-    pub(crate) clone_dir_input: Signal<String>,
     /// Terminal command input draft signal.
     #[get(type(copy))]
     pub(crate) terminal_cmd_input: Signal<String>,

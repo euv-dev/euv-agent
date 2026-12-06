@@ -144,6 +144,7 @@ impl AgentClientState {
             tablet_history_drawer_open: Signal::new(false),
             mobile_files_drawer_open: Signal::new(false),
             code_modal_open: Signal::new(false),
+            overlay_stack: Signal::new(Vec::new()),
             center_view: Signal::new(WorkspaceCenterView::Chat),
             code_stage_mode: Signal::new(CodeStageMode::Preview),
             mobile_pane: Signal::new(MobileWorkspacePane::Chat),
@@ -177,9 +178,6 @@ impl AgentClientState {
             selected_file_path: Signal::new(None),
             file_preview: Signal::new(None),
             latest_diff: Signal::new(None),
-            clone_modal_open: Signal::new(false),
-            clone_url_input: Signal::new(String::new()),
-            clone_dir_input: Signal::new(String::new()),
             terminal_cmd_input: Signal::new(String::new()),
             log_entries: Signal::new(Vec::new()),
             next_log_id: Rc::new(Cell::new(1)),
@@ -284,8 +282,160 @@ impl AgentClientState {
         let _: bool = self
             .get_mobile_nav_key()
             .set_if_changed(MOBILE_TAB_CHAT.to_string());
-        let _: bool = self.get_tablet_history_drawer_open().set_if_changed(false);
+        self.close_overlay(OverlayLayer::TabletHistoryDrawer);
         next_id
+    }
+
+    /// Returns the open visibility signal bound to `layer`.
+    ///
+    /// # Arguments
+    ///
+    /// - `OverlayLayer` - Target modal or drawer layer.
+    ///
+    /// # Returns
+    ///
+    /// - `Signal<bool>` - Reactive open visibility signal for `layer`.
+    #[must_use]
+    pub fn overlay_signal(&self, layer: OverlayLayer) -> Signal<bool> {
+        match layer {
+            OverlayLayer::TabletHistoryDrawer => self.get_tablet_history_drawer_open(),
+            OverlayLayer::MobileFilesDrawer => self.get_mobile_files_drawer_open(),
+            OverlayLayer::SettingsModal => self.get_settings_modal_open(),
+            OverlayLayer::ModelsModal => self.get_models_modal_open(),
+            OverlayLayer::CodeViewer => self.get_code_modal_open(),
+        }
+    }
+
+    /// Pushes `layer` onto the top of the LIFO overlay stack without closing underlying layers.
+    ///
+    /// # Arguments
+    ///
+    /// - `OverlayLayer` - Modal or drawer layer to open on top of the stack.
+    pub fn push_overlay(&self, layer: OverlayLayer) {
+        let mut stack: Vec<OverlayLayer> = self.get_overlay_stack().get_untracked();
+        stack.retain(|entry: &OverlayLayer| *entry != layer);
+        stack.push(layer);
+        let _: bool = self.get_overlay_stack().set(stack);
+        let _: bool = self.overlay_signal(layer).set_if_changed(true);
+    }
+
+    /// Closes a specific `layer` and removes it from the LIFO overlay stack without affecting other layers.
+    ///
+    /// # Arguments
+    ///
+    /// - `OverlayLayer` - Modal or drawer layer to close.
+    pub fn close_overlay(&self, layer: OverlayLayer) {
+        let mut stack: Vec<OverlayLayer> = self.get_overlay_stack().get_untracked();
+        let before: usize = stack.len();
+        stack.retain(|entry: &OverlayLayer| *entry != layer);
+        if stack.len() != before {
+            let _: bool = self.get_overlay_stack().set(stack);
+        }
+        let _: bool = self.overlay_signal(layer).set_if_changed(false);
+    }
+
+    /// Toggles `layer` on the LIFO overlay stack.
+    ///
+    /// # Arguments
+    ///
+    /// - `OverlayLayer` - Modal or drawer layer to toggle.
+    pub fn toggle_overlay(&self, layer: OverlayLayer) {
+        if self.overlay_signal(layer).get_untracked() {
+            self.close_overlay(layer);
+        } else {
+            self.push_overlay(layer);
+        }
+    }
+
+    /// Returns `true` when `layer` is the topmost active overlay and no framework fullscreen portal sits above it.
+    ///
+    /// # Arguments
+    ///
+    /// - `OverlayLayer` - Layer to check against the top of the stack.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` only when `layer` owns the next Escape/Back dismissal.
+    #[must_use]
+    pub fn is_top_overlay(&self, layer: OverlayLayer) -> bool {
+        if EuvOverlayStack::has_fullscreen() {
+            return false;
+        }
+        self.get_overlay_stack().get_untracked().last().copied() == Some(layer)
+    }
+
+    /// Returns `true` when `layer` is open and currently the topmost layer on the LIFO overlay stack (reactive).
+    ///
+    /// # Arguments
+    ///
+    /// - `OverlayLayer` - Layer to evaluate for active foreground visibility.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when `layer` should be painted as `Display::Flex`.
+    #[must_use]
+    pub fn is_layer_visible(&self, layer: OverlayLayer) -> bool {
+        let is_open: bool = self.overlay_signal(layer).get();
+        if !is_open {
+            return false;
+        }
+        let stack: Vec<OverlayLayer> = self.get_overlay_stack().get();
+        if stack.is_empty() {
+            return true;
+        }
+        stack.last().copied() == Some(layer)
+    }
+
+    /// Computes the reactive z-index for `layer` from its position in the LIFO overlay stack.
+    ///
+    /// # Arguments
+    ///
+    /// - `OverlayLayer` - Layer whose stack depth determines its z-order.
+    ///
+    /// # Returns
+    ///
+    /// - `i32` - Strictly increasing z-index reflecting push order.
+    #[must_use]
+    pub fn overlay_z_index(&self, layer: OverlayLayer) -> i32 {
+        let stack: Vec<OverlayLayer> = self.get_overlay_stack().get();
+        let pos: usize = stack
+            .iter()
+            .position(|entry: &OverlayLayer| *entry == layer)
+            .unwrap_or(0);
+        Z_INDEX_MODAL + ((pos as i32) + 1) * 10
+    }
+
+    /// Dismisses strictly the single topmost active overlay (fullscreen portal first, then LIFO modal/drawer stack).
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` if a single topmost overlay was dismissed; `false` if no overlay was open.
+    pub fn pop_top_overlay(&self) -> bool {
+        if EuvOverlayStack::has_fullscreen() {
+            let _: usize = EuvOverlayStack::dismiss_fullscreen();
+            return true;
+        }
+        let mut stack: Vec<OverlayLayer> = self.get_overlay_stack().get_untracked();
+        if let Some(top) = stack.pop() {
+            let _: bool = self.get_overlay_stack().set(stack);
+            let _: bool = self.overlay_signal(top).set_if_changed(false);
+            return true;
+        }
+        for fallback in [
+            OverlayLayer::CodeViewer,
+            OverlayLayer::ModelsModal,
+            OverlayLayer::SettingsModal,
+            OverlayLayer::MobileFilesDrawer,
+            OverlayLayer::TabletHistoryDrawer,
+        ]
+        .into_iter()
+        {
+            if self.overlay_signal(fallback).get_untracked() {
+                let _: bool = self.overlay_signal(fallback).set_if_changed(false);
+                return true;
+            }
+        }
+        false
     }
 
     /// Switches the workspace to an existing conversation thread from the left history list.
@@ -316,7 +466,7 @@ impl AgentClientState {
             let _: bool = self
                 .get_mobile_nav_key()
                 .set_if_changed(MOBILE_TAB_CHAT.to_string());
-            let _: bool = self.get_tablet_history_drawer_open().set_if_changed(false);
+            self.close_overlay(OverlayLayer::TabletHistoryDrawer);
         }
     }
 
@@ -1054,8 +1204,7 @@ impl AgentClientState {
                     .get_code_stage_mode()
                     .set_if_changed(CodeStageMode::Preview);
                 self.refresh_active_file_git_diff();
-                let _: bool = self.get_mobile_files_drawer_open().set_if_changed(false);
-                let _: bool = self.get_code_modal_open().set_if_changed(true);
+                self.push_overlay(OverlayLayer::CodeViewer);
                 let _: bool = self.get_status_banner().set_if_changed(format!(
                     "Viewing {} ({}, {} lines)",
                     preview.get_rel_path(),
@@ -1068,6 +1217,49 @@ impl AgentClientState {
             }
             _ => {}
         }
+    }
+
+    /// Loads and previews a read-only local document (such as a discovered `SKILL.md` or MCP config file) directly in the Code Viewer.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Absolute or local filesystem path to inspect read-only.
+    /// - `&str` - Concise display label shown in the viewer header.
+    pub fn open_local_file_preview(&self, full_path: &str, display_title: &str) {
+        let Ok(raw) = fs::read_to_string(full_path) else {
+            self.push_log(
+                LogLevel::Error,
+                LOG_SRC_EXEC,
+                format!("Unable to read local document: {full_path}"),
+            );
+            return;
+        };
+        let line_count: usize = raw.lines().count().max(1);
+        let size_bytes: u64 = raw.len() as u64;
+        let lang: String = if full_path.ends_with(".json") {
+            "json".to_string()
+        } else if full_path.ends_with(".toml") {
+            "toml".to_string()
+        } else {
+            "markdown".to_string()
+        };
+        let preview: FilePreviewPayload = FilePreviewPayload::new(
+            display_title.to_string(),
+            lang.clone(),
+            raw,
+            line_count,
+            size_bytes,
+            false,
+        );
+        let _: bool = self.get_latest_diff().set(None);
+        let _: bool = self.get_file_preview().set(Some(preview));
+        let _: bool = self
+            .get_code_stage_mode()
+            .set_if_changed(CodeStageMode::Preview);
+        self.push_overlay(OverlayLayer::CodeViewer);
+        let _: bool = self.get_status_banner().set_if_changed(format!(
+            "Viewing {display_title} ({lang}, {line_count} lines)"
+        ));
     }
 
     /// Computes a read-only Git `HEAD` vs working-tree diff for the currently viewed file without modifying disk.
@@ -1588,8 +1780,51 @@ impl AgentClientState {
                     Vec::new(),
                 );
             }
+            AgentCommand::ConfigureModel {
+                base_url,
+                model_id,
+                api_key,
+                wire_api,
+            } => {
+                let mut store: ModelConfigStore = self.get_model_store().get_untracked();
+                let slug: String = model_id
+                    .chars()
+                    .map(|ch: char| {
+                        if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' {
+                            ch.to_ascii_lowercase()
+                        } else {
+                            '-'
+                        }
+                    })
+                    .collect();
+                let profile_id: String = if slug.trim_matches('-').is_empty() {
+                    format!("model-{}", store.get_profiles().len() + 1)
+                } else {
+                    slug.trim_matches('-').to_string()
+                };
+                let profile: ModelProviderProfile = ModelProviderProfile::with_defaults(
+                    profile_id.clone(),
+                    model_id.clone(),
+                    wire_api,
+                    base_url.clone(),
+                    api_key,
+                    model_id.clone(),
+                );
+                let reply: String = match store.upsert_profile(profile.clone(), true) {
+                    Ok(()) => {
+                        self.commit_model_store(store);
+                        self.load_profile_into_form(&profile);
+                        format!(
+                            "Configured & activated model `{model_id}` at `{base_url}` ({}).",
+                            wire_api.display_label()
+                        )
+                    }
+                    Err(err_msg) => format!("Invalid model configuration: {err_msg}"),
+                };
+                self.push_chat_turn(ChatRole::Assistant, CHAT_AUTHOR_CLIENT, reply, Vec::new());
+            }
             AgentCommand::Models => {
-                let _: bool = self.get_models_modal_open().set_if_changed(true);
+                self.push_overlay(OverlayLayer::ModelsModal);
             }
             AgentCommand::Effort(maybe_effort) => {
                 let label: String = maybe_effort.unwrap_or_else(|| DEFAULT_SWARM_MODEL.to_string());
@@ -1890,6 +2125,68 @@ impl AgentClientState {
                     Vec::new(),
                 );
             }
+            AgentCommand::Mcp => {
+                self.rescan_progressive_rules();
+                let prog: ProgressiveContextState = self.get_progressive_state().get_untracked();
+                let rows: Vec<Vec<String>> = prog
+                    .get_mcp_servers()
+                    .iter()
+                    .map(|srv: &DiscoveredMcpServer| {
+                        let scope_label: &str = match srv.get_scope() {
+                            RuleScope::GlobalUser => "user",
+                            _ => "workspace",
+                        };
+                        let cmd_full: String = if srv.get_args().is_empty() {
+                            srv.get_command_or_url().clone()
+                        } else {
+                            format!("{} {}", srv.get_command_or_url(), srv.get_args().join(" "))
+                        };
+                        vec![
+                            srv.get_name().clone(),
+                            srv.get_transport().clone(),
+                            scope_label.to_string(),
+                            cmd_full,
+                        ]
+                    })
+                    .collect();
+                let count: usize = rows.len();
+                let block: DynamicUiBlock = DynamicUiBlock::DataTable {
+                    title: DYN_TITLE_MCP.to_string(),
+                    columns: vec![
+                        "Server".to_string(),
+                        "Transport".to_string(),
+                        "Scope".to_string(),
+                        "Target".to_string(),
+                    ],
+                    rows,
+                };
+                self.push_chat_turn(
+                    ChatRole::Assistant,
+                    CHAT_AUTHOR_CLIENT,
+                    format!("Discovered **{count}** local MCP server(s) (read-only)."),
+                    vec![block],
+                );
+            }
+            AgentCommand::Settings => {
+                self.push_overlay(OverlayLayer::SettingsModal);
+            }
+            AgentCommand::Theme(maybe_mode) => {
+                let next_mode: ThemeMode = match maybe_mode.as_deref() {
+                    Some(raw) if raw.eq_ignore_ascii_case(THEME_WORD_LIGHT) => ThemeMode::Light,
+                    Some(raw) if raw.eq_ignore_ascii_case(THEME_WORD_DARK) => ThemeMode::Dark,
+                    _ => match self.get_theme().get_mode().get_untracked() {
+                        ThemeMode::Light => ThemeMode::Dark,
+                        ThemeMode::Dark => ThemeMode::Light,
+                    },
+                };
+                let _: bool = self.get_theme().get_mode().set_if_changed(next_mode);
+                self.push_chat_turn(
+                    ChatRole::Assistant,
+                    CHAT_AUTHOR_CLIENT,
+                    format!("Switched UI theme to **{next_mode:?}**."),
+                    Vec::new(),
+                );
+            }
             AgentCommand::Help => {
                 let catalog: Vec<CommandCatalogItem> = default_command_catalog();
                 let rows: Vec<Vec<String>> = catalog
@@ -1990,6 +2287,7 @@ impl AgentClientState {
                 }
                 #[cfg(target_arch = "wasm32")]
                 {
+                    let _: &ModelProviderProfile = &profile;
                     self.push_chat_turn(
                         ChatRole::Assistant,
                         CHAT_AUTHOR_CLIENT,

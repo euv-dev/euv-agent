@@ -44,7 +44,7 @@ pub fn parse_agent_command(raw: &str) -> Result<AgentCommand, String> {
                 _ => Err(ERR_CMD_INVALID_YOLO_ARG.to_string()),
             }
         }
-        CMD_PERMISSIONS | CMD_PERMISSION => {
+        CMD_PERMISSIONS | CMD_PERMISSION | CMD_MODE => {
             if rest.is_empty() {
                 return Ok(AgentCommand::Permissions(None));
             }
@@ -53,12 +53,45 @@ pub fn parse_agent_command(raw: &str) -> Result<AgentCommand, String> {
             };
             Ok(AgentCommand::Permissions(Some(mode)))
         }
+        CMD_ASK => Ok(AgentCommand::Permissions(Some(PermissionMode::AskAlways))),
+        CMD_AUTO => Ok(AgentCommand::Permissions(Some(PermissionMode::AutoSafe))),
         CMD_PLAN => Ok(AgentCommand::Plan),
-        CMD_MODEL => Ok(AgentCommand::Model(if rest.is_empty() {
-            None
-        } else {
-            Some(rest.to_string())
-        })),
+        CMD_MODEL => {
+            if rest.is_empty() {
+                return Ok(AgentCommand::Model(None));
+            }
+            let mut m_tokens: SplitWhitespace<'_> = rest.split_whitespace();
+            let first: &str = m_tokens.next().unwrap_or("");
+            if first.eq_ignore_ascii_case(SUBCMD_SET) {
+                let Some(base_url) = m_tokens.next() else {
+                    return Err(ERR_CMD_MISSING_ARG.to_string());
+                };
+                let Some(model_id) = m_tokens.next() else {
+                    return Err(ERR_CMD_MISSING_ARG.to_string());
+                };
+                let api_key: String = m_tokens
+                    .next()
+                    .map(|val: &str| {
+                        if val == "-" {
+                            String::new()
+                        } else {
+                            val.to_string()
+                        }
+                    })
+                    .unwrap_or_default();
+                let wire_api: ProviderWireApi = m_tokens
+                    .next()
+                    .map(ProviderWireApi::from_str_loose)
+                    .unwrap_or(ProviderWireApi::OpenAiChat);
+                return Ok(AgentCommand::ConfigureModel {
+                    base_url: base_url.to_string(),
+                    model_id: model_id.to_string(),
+                    api_key,
+                    wire_api,
+                });
+            }
+            Ok(AgentCommand::Model(Some(rest.to_string())))
+        }
         CMD_MODELS => Ok(AgentCommand::Models),
         CMD_EFFORT => Ok(AgentCommand::Effort(if rest.is_empty() {
             None
@@ -76,7 +109,7 @@ pub fn parse_agent_command(raw: &str) -> Result<AgentCommand, String> {
         }
         CMD_COMPACT => Ok(AgentCommand::Compact),
         CMD_CLEAR | CMD_RESET | CMD_NEW => Ok(AgentCommand::Clear),
-        CMD_STATUS | CMD_CONTEXT | CMD_COST => Ok(AgentCommand::Status),
+        CMD_STATUS | CMD_CONTEXT | CMD_COST | CMD_USAGE => Ok(AgentCommand::Status),
         CMD_DIFF => Ok(AgentCommand::Diff(if rest.is_empty() {
             None
         } else {
@@ -113,7 +146,7 @@ pub fn parse_agent_command(raw: &str) -> Result<AgentCommand, String> {
                 content: content_part.to_string(),
             })
         }
-        CMD_EXEC => {
+        CMD_EXEC | CMD_RUN => {
             if rest.is_empty() {
                 return Err(ERR_CMD_MISSING_ARG.to_string());
             }
@@ -133,6 +166,7 @@ pub fn parse_agent_command(raw: &str) -> Result<AgentCommand, String> {
         }
         CMD_RULES | CMD_MEMORY => Ok(AgentCommand::Rules),
         CMD_SKILLS => Ok(AgentCommand::Skills),
+        CMD_MCP => Ok(AgentCommand::Mcp),
         CMD_SKILL => {
             let mut tokens: SplitWhitespace<'_> = rest.split_whitespace();
             let Some(verb) = tokens.next() else {
@@ -171,6 +205,12 @@ pub fn parse_agent_command(raw: &str) -> Result<AgentCommand, String> {
             Ok(AgentCommand::HostPeer { bind_addr, token })
         }
         CMD_PEERS | CMD_SYNC => Ok(AgentCommand::Peers),
+        CMD_SETTINGS => Ok(AgentCommand::Settings),
+        CMD_THEME => Ok(AgentCommand::Theme(if rest.is_empty() {
+            None
+        } else {
+            Some(rest.to_string())
+        })),
         CMD_HELP => Ok(AgentCommand::Help),
         _ => Err(ERR_CMD_UNKNOWN.to_string()),
     }
@@ -326,9 +366,14 @@ pub fn default_command_catalog() -> Vec<CommandCatalogItem> {
             ],
         ),
         CommandCatalogItem::new(
-            CMD_PERMISSIONS.to_string(),
-            vec![CMD_PERMISSION.to_string(), CMD_PLAN.to_string()],
-            format!("{CMD_PERMISSIONS} [ask|plan|accept-edits|auto|yolo]"),
+            CMD_MODE.to_string(),
+            vec![
+                CMD_PERMISSIONS.to_string(),
+                CMD_PLAN.to_string(),
+                CMD_ASK.to_string(),
+                CMD_AUTO.to_string(),
+            ],
+            format!("{CMD_MODE} [ask|plan|accept-edits|auto|yolo]"),
             PERM_LABEL_ASK_ALWAYS.to_string(),
             CAT_EXECUTION.to_string(),
             vec![
@@ -383,12 +428,13 @@ pub fn default_command_catalog() -> Vec<CommandCatalogItem> {
         CommandCatalogItem::new(
             CMD_SKILLS.to_string(),
             vec![
+                CMD_MCP.to_string(),
                 CMD_RULES.to_string(),
                 CMD_MEMORY.to_string(),
                 CMD_SKILL.to_string(),
                 CMD_RELOAD.to_string(),
             ],
-            format!("{CMD_SKILL} <load|unload> <id>"),
+            format!("{CMD_SKILLS} | {CMD_MCP} | {CMD_SKILL} <load|unload> <id>"),
             CAT_PROGRESSIVE.to_string(),
             CAT_PROGRESSIVE.to_string(),
             vec![

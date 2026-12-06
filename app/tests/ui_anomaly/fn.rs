@@ -87,9 +87,9 @@ fn desktop_tablet_and_mobile_single_page_codex_workspace_pass_ui_anomaly_auditor
             h,
             modal_report.get_findings()
         );
-        let _: bool = state.get_code_modal_open().set_if_changed(false);
+        state.close_overlay(OverlayLayer::CodeViewer);
         if expected_mode == WorkspaceViewportMode::Mobile {
-            let _: bool = state.get_mobile_files_drawer_open().set_if_changed(true);
+            state.push_overlay(OverlayLayer::MobileFilesDrawer);
             let drawer_stats: FrameStats = app.step_frame().unwrap();
             assert_ne!(drawer_stats.get_frame_hash(), 0);
             let drawer_report: UiAnomalyReport =
@@ -101,9 +101,23 @@ fn desktop_tablet_and_mobile_single_page_codex_workspace_pass_ui_anomaly_auditor
                 drawer_report.get_findings()
             );
             state.open_file_preview("src/lib.rs");
-            assert!(!state.get_mobile_files_drawer_open().get_untracked());
+            assert!(state.get_mobile_files_drawer_open().get_untracked());
             assert!(state.get_code_modal_open().get_untracked());
-            let _: bool = state.get_code_modal_open().set_if_changed(false);
+            let fs_stats: FrameStats = app.step_frame().unwrap();
+            assert_ne!(fs_stats.get_frame_hash(), 0);
+            let fs_report: UiAnomalyReport =
+                UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
+            assert_eq!(
+                fs_report.get_error_count(),
+                0,
+                "Mobile fullscreen code viewer UI anomaly errors: {:?}",
+                fs_report.get_findings()
+            );
+            assert!(state.pop_top_overlay());
+            assert!(!state.get_code_modal_open().get_untracked());
+            assert!(state.get_mobile_files_drawer_open().get_untracked());
+            assert!(state.pop_top_overlay());
+            assert!(!state.get_mobile_files_drawer_open().get_untracked());
         }
         for dark_mode in [false, true] {
             if dark_mode {
@@ -193,7 +207,7 @@ fn custom_models_modal_saves_profiles_and_passes_ui_anomaly_auditor() {
         PRESET_MODEL_DEEPSEEK
     );
     assert!(ws.join("models.json").is_file());
-    let _: bool = state.get_models_modal_open().set_if_changed(true);
+    state.push_overlay(OverlayLayer::ModelsModal);
     let mut stats: FrameStats = app.step_frame().unwrap();
     for _ in 0..30 {
         if !app.has_active_animations() {
@@ -210,6 +224,24 @@ fn custom_models_modal_saves_profiles_and_passes_ui_anomaly_auditor() {
         "Models modal UI anomaly errors: {:?}",
         report.get_findings()
     );
+    state.push_overlay(OverlayLayer::SettingsModal);
+    assert!(state.get_models_modal_open().get_untracked());
+    assert!(state.get_settings_modal_open().get_untracked());
+    let settings_stats: FrameStats = app.step_frame().unwrap();
+    assert_ne!(settings_stats.get_frame_hash(), 0);
+    let settings_report: UiAnomalyReport =
+        UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
+    assert_eq!(
+        settings_report.get_error_count(),
+        0,
+        "Settings modal UI anomaly errors: {:?}",
+        settings_report.get_findings()
+    );
+    assert!(state.pop_top_overlay());
+    assert!(!state.get_settings_modal_open().get_untracked());
+    assert!(state.get_models_modal_open().get_untracked());
+    assert!(state.pop_top_overlay());
+    assert!(!state.get_models_modal_open().get_untracked());
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
 }
 

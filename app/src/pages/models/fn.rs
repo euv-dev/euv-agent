@@ -12,55 +12,24 @@ use super::*;
 /// - `NodeId` - Mounted scrollable custom model configuration container handle.
 #[must_use]
 pub fn mount_models_modal_body(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
-    let mut preset_row: EuvActionRow = EuvActionRow::new();
-    for preset in default_provider_presets().into_iter() {
-        let st_pre: AgentClientState = state.clone();
-        let label: String = preset.get_name().clone();
-        let on_preset = move |_: &UiEvent| {
-            st_pre.apply_provider_preset(&preset);
-        };
-        let btn: NodeId = view! {
-            EuvButton {
-                label: label
-                tokens: tokens
-                outline()
-                small()
-                on_click: on_preset
-            }
-        };
-        preset_row = preset_row.child(btn);
-    }
-    let st_imp: AgentClientState = state.clone();
-    let on_import = move |_: &UiEvent| {
-        st_imp.import_local_agent_configs();
-    };
-    let import_btn: NodeId = view! {
-        EuvButton {
-            label: MOD_BTN_IMPORT.to_string()
-            tokens: tokens
-            small()
-            on_click: on_import
-        }
-    };
-    let presets_bar: NodeId = preset_row.child(import_btn).mount();
-    let presets_section: NodeId = EuvSection::new(MOD_SEC_PRESETS_TITLE.to_string(), tokens)
-        .subtitle(MOD_SEC_PRESETS_SUB)
-        .child(presets_bar)
-        .mount();
     let store_sig: Signal<ModelConfigStore> = state.get_model_store();
     let st_saved: AgentClientState = state.clone();
     let build_saved_rows = move || -> Vec<NodeId> {
         let live_tok: ThemeTokens = live_tokens_untracked(tokens);
         let store: ModelConfigStore = store_sig.get();
         if store.get_profiles().is_empty() {
-            let empty: NodeId = view! {
-                EuvEmpty {
-                    title: MOD_EMPTY_TITLE.to_string()
-                    description: MOD_EMPTY_DESC.to_string()
-                    tokens: live_tok
+            let empty_style: Style = style! {
+                FontSize(12.0)
+                TextColor(live_tok.get_palette().get_muted_foreground())
+                Padding(Edges::new(2.0, 0.0, 2.0, 0.0))
+            };
+            let empty_hint: NodeId = view! {
+                text {
+                    style: empty_style
+                    { MOD_EMPTY_DESC }
                 }
             };
-            return vec![empty];
+            return vec![empty_hint];
         }
         let active_id: &str = store.get_active_profile_id().as_str();
         let mut rows: Vec<NodeId> = Vec::with_capacity(store.get_profiles().len());
@@ -108,15 +77,8 @@ pub fn mount_models_modal_body(state: &AgentClientState, tokens: ThemeTokens) ->
                     on_click: on_edit
                 }
             };
-            let del_btn: NodeId = view! {
-                EuvButton {
-                    label: MOD_BTN_DELETE.to_string()
-                    tokens: live_tok
-                    outline()
-                    small()
-                    on_click: on_del
-                }
-            };
+            let del_btn: NodeId =
+                mount_icon_action_btn(AppIconGlyph::Trash, MOD_BTN_DELETE, 30.0, live_tok, on_del);
             let ctrl_row_style: Style = style! {
                 FlexDirection::Row
                 AlignItems::Center
@@ -188,6 +150,31 @@ pub fn mount_models_modal_body(state: &AgentClientState, tokens: ThemeTokens) ->
             tokens: tokens
         }
     };
+    let pair_cell_style: Style = style! {
+        FlexGrow(1.0)
+        FlexShrink(1.0)
+        MinWidth(Length::Px(0.0))
+        FlexDirection::Column
+    };
+    let pair_row_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Row
+        AlignItems::Start
+        Gap(SPACE_SM)
+    };
+    let id_name_row: NodeId = view! {
+        row {
+            style: pair_row_style
+            column {
+                style: pair_cell_style
+                { id_field }
+            }
+            column {
+                style: pair_cell_style
+                { name_field }
+            }
+        }
+    };
     let wire_seg: NodeId = view! {
         EuvSegmented {
             options: vec![
@@ -200,9 +187,14 @@ pub fn mount_models_modal_body(state: &AgentClientState, tokens: ThemeTokens) ->
             tokens: tokens
         }
     };
-    let wire_row: NodeId = EuvSettingRow::new(MOD_ROW_WIRE_LABEL.to_string(), wire_seg, tokens)
-        .description(MOD_ROW_WIRE_DESC)
-        .mount();
+    let wire_row: NodeId = view! {
+        EuvField {
+            label: MOD_ROW_WIRE_LABEL.to_string()
+            error: String::new()
+            control: wire_seg
+            tokens: tokens
+        }
+    };
     let url_input: NodeId = view! {
         EuvInput {
             value: state.get_model_form_base_url()
@@ -279,6 +271,19 @@ pub fn mount_models_modal_body(state: &AgentClientState, tokens: ThemeTokens) ->
             tokens: tokens
         }
     };
+    let numeric_pair_row: NodeId = view! {
+        row {
+            style: pair_row_style
+            column {
+                style: pair_cell_style
+                { max_tok_field }
+            }
+            column {
+                style: pair_cell_style
+                { temp_field }
+            }
+        }
+    };
     let effort_seg: NodeId = view! {
         EuvSegmented {
             options: vec![
@@ -291,11 +296,14 @@ pub fn mount_models_modal_body(state: &AgentClientState, tokens: ThemeTokens) ->
             tokens: tokens
         }
     };
-    let effort_row: NodeId =
-        EuvSettingRow::new(MOD_ROW_EFFORT_LABEL.to_string(), effort_seg, tokens)
-            .description(MOD_ROW_EFFORT_DESC)
-            .divider(false)
-            .mount();
+    let effort_row: NodeId = view! {
+        EuvField {
+            label: MOD_ROW_EFFORT_LABEL.to_string()
+            error: String::new()
+            control: effort_seg
+            tokens: tokens
+        }
+    };
     let st_save: AgentClientState = state.clone();
     let on_save = move |_: &UiEvent| {
         let _: Result<(), String> = st_save.save_model_form_and_activate();
@@ -415,30 +423,24 @@ pub fn mount_models_modal_body(state: &AgentClientState, tokens: ThemeTokens) ->
         }
     };
     let editor_section: NodeId = EuvSection::new(MOD_SEC_EDITOR_TITLE.to_string(), tokens)
-        .subtitle(MOD_SEC_EDITOR_SUB)
-        .child(id_field)
-        .child(name_field)
+        .child(id_name_row)
         .child(wire_row)
         .child(url_field)
         .child(key_field)
         .child(model_field)
-        .child(max_tok_field)
-        .child(temp_field)
+        .child(numeric_pair_row)
         .child(effort_row)
         .child(form_actions)
         .child(notice_host)
         .mount();
-    let scroll_style: Style = style! {
+    let body_style: Style = style! {
         Width(Length::Percent(100.0))
-        MaxHeight(Length::Px(540.0))
         FlexDirection::Column
-        Gap(SPACE_MD)
-        Overflow::Scroll
+        Gap(SPACE_SM)
     };
     view! {
-        scroll {
-            style: scroll_style
-            { presets_section }
+        column {
+            style: body_style
             { saved_section }
             { editor_section }
             { discovered_host }

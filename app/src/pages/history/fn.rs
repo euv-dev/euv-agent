@@ -18,18 +18,13 @@ pub fn mount_history_pane(state: &AgentClientState, tokens: ThemeTokens) -> Node
     let on_new = move |_: &UiEvent| {
         let _: String = st_new.create_new_thread();
     };
-    let new_btn_style: Style = style! {
-        Width(Length::Percent(100.0))
-    };
-    let new_btn: NodeId = view! {
-        EuvButton {
-            label: HIST_BTN_NEW.to_string()
-            tokens: tokens
-            small()
-            style: Some(new_btn_style)
-            on_click: on_new
-        }
-    };
+    let new_btn: NodeId = mount_icon_action_btn(
+        AppIconGlyph::Plus,
+        HIST_BTN_NEW,
+        SHELL_ICON_BTN_SM_PX,
+        tokens,
+        on_new,
+    );
     let ws_name: String = state.workspace_folder_name();
     let brand_style: Style = style! {
         FontSize(geo.get_font_body())
@@ -37,16 +32,21 @@ pub fn mount_history_pane(state: &AgentClientState, tokens: ThemeTokens) -> Node
         TextColor(pal.get_foreground())
         Overflow::Hidden
         TextOverflow::Ellipsis
+        FlexGrow(1.0)
+        FlexShrink(1.0)
+        MinWidth(Length::Px(0.0))
     };
     let top_header_style: Style = style! {
         Width(Length::Percent(100.0))
-        FlexDirection::Column
+        FlexDirection::Row
+        AlignItems::Center
+        JustifyContent::SpaceBetween
         Gap(SPACE_XS)
         Padding(Edges::new(SPACE_SM, SPACE_SM, SPACE_SM, SPACE_SM))
         FlexShrink(0.0)
     };
     let top_header: NodeId = view! {
-        column {
+        row {
             style: top_header_style
             text {
                 style: brand_style
@@ -68,14 +68,16 @@ pub fn mount_history_pane(state: &AgentClientState, tokens: ThemeTokens) -> Node
         let lp: ThemePalette = live_tok.get_palette();
         let lg: ThemeGeometry = live_tok.get_geometry();
         let active_view: WorkspaceCenterView = center_sig.get();
-        let nav_defs: [(WorkspaceCenterView, &str); 4] = [
-            (WorkspaceCenterView::Chat, HIST_NAV_CHAT),
-            (WorkspaceCenterView::Terminal, HIST_NAV_TERMINAL),
-            (WorkspaceCenterView::Swarm, HIST_NAV_SWARM),
-            (WorkspaceCenterView::Skills, HIST_NAV_RULES),
+        let nav_defs: [(WorkspaceCenterView, AppIconGlyph, &str); 2] = [
+            (WorkspaceCenterView::Chat, AppIconGlyph::Chat, HIST_NAV_CHAT),
+            (
+                WorkspaceCenterView::Skills,
+                AppIconGlyph::Rules,
+                HIST_NAV_RULES,
+            ),
         ];
         let mut nodes: Vec<NodeId> = Vec::with_capacity(nav_defs.len());
-        for (target_view, label_text) in nav_defs.into_iter() {
+        for (target_view, glyph, label_text) in nav_defs.into_iter() {
             let is_active: bool = active_view == target_view;
             let row_bg: Color = if is_active {
                 lp.get_accent()
@@ -97,10 +99,19 @@ pub fn mount_history_pane(state: &AgentClientState, tokens: ThemeTokens) -> Node
                 Height(Length::Px(30.0))
                 FlexDirection::Row
                 AlignItems::Center
+                Gap(SPACE_SM)
                 Padding(Edges::new(0.0, SPACE_SM, 0.0, SPACE_SM))
                 Radius(lg.get_radius_sm())
                 Background(row_bg)
                 CursorIcon::Pointer
+            };
+            let icon_style: Style = style! {
+                Width(Length::Px(15.0))
+                Height(Length::Px(15.0))
+                FlexShrink(0.0)
+            };
+            let paint_nav_icon = move |bounds: Rect, dl: &mut DisplayList| {
+                draw_app_icon_glyph(glyph, bounds, dl, txt_color);
             };
             let txt_style: Style = style! {
                 FontSize(13.0)
@@ -112,14 +123,16 @@ pub fn mount_history_pane(state: &AgentClientState, tokens: ThemeTokens) -> Node
             let st_click: AgentClientState = st_nav.clone();
             let on_click = move |_: &UiEvent| {
                 st_click.switch_center_view(target_view);
-                let _: bool = st_click
-                    .get_tablet_history_drawer_open()
-                    .set_if_changed(false);
+                st_click.close_overlay(OverlayLayer::TabletHistoryDrawer);
             };
             let item: NodeId = view! {
                 row {
                     style: row_style
                     on_click: on_click
+                    canvas {
+                        style: icon_style
+                        painter: paint_nav_icon
+                    }
                     text {
                         style: txt_style
                         { label_text }
@@ -280,53 +293,6 @@ pub fn mount_history_pane(state: &AgentClientState, tokens: ThemeTokens) -> Node
             }
         }
     };
-    let bottom_divider: NodeId = EuvDivider::horizontal(tokens).mount();
-    let models_open_sig: Signal<bool> = state.get_models_modal_open();
-    let on_models = move |_: &UiEvent| {
-        let _: bool = models_open_sig.set_if_changed(true);
-    };
-    let footer_btn_style: Style = style! {
-        FlexGrow(1.0)
-    };
-    let models_btn: NodeId = view! {
-        EuvButton {
-            label: HIST_BTN_MODELS.to_string()
-            tokens: tokens
-            outline()
-            small()
-            style: Some(footer_btn_style)
-            on_click: on_models
-        }
-    };
-    let settings_open_sig: Signal<bool> = state.get_settings_modal_open();
-    let on_settings = move |_: &UiEvent| {
-        let _: bool = settings_open_sig.set_if_changed(true);
-    };
-    let settings_btn: NodeId = view! {
-        EuvButton {
-            label: HIST_BTN_SETTINGS.to_string()
-            tokens: tokens
-            outline()
-            small()
-            style: Some(footer_btn_style)
-            on_click: on_settings
-        }
-    };
-    let footer_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FlexDirection::Row
-        AlignItems::Center
-        Gap(SPACE_XS)
-        Padding(Edges::all(SPACE_SM))
-        FlexShrink(0.0)
-    };
-    let footer_row: NodeId = view! {
-        row {
-            style: footer_style
-            { models_btn }
-            { settings_btn }
-        }
-    };
     let pane_style: Style = style! {
         Width(Length::Percent(100.0))
         Height(Length::Percent(100.0))
@@ -341,8 +307,6 @@ pub fn mount_history_pane(state: &AgentClientState, tokens: ThemeTokens) -> Node
             { mid_divider }
             { threads_heading }
             { thread_scroll }
-            { bottom_divider }
-            { footer_row }
         }
     }
 }

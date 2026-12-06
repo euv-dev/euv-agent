@@ -68,6 +68,24 @@ impl ProgressiveContextState {
         self.recompute_token_totals();
     }
 
+    /// Registers or updates a read-only local MCP server entry without retaining secret env values.
+    ///
+    /// # Arguments
+    ///
+    /// - `DiscoveredMcpServer` - Read-only MCP server metadata descriptor.
+    pub fn register_mcp_server(&mut self, server: DiscoveredMcpServer) {
+        let target_name: String = server.get_name().clone();
+        let target_src: String = server.get_source_path().clone();
+        let list: &mut Vec<DiscoveredMcpServer> = self.get_mut_mcp_servers();
+        if let Some(existing) = list.iter_mut().find(|item: &&mut DiscoveredMcpServer| {
+            item.get_name() == &target_name && item.get_source_path() == &target_src
+        }) {
+            *existing = server;
+        } else {
+            list.push(server);
+        }
+    }
+
     /// Activates a previously discovered skill into Tier 1 with its on-demand Markdown body.
     ///
     /// # Arguments

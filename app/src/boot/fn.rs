@@ -124,8 +124,22 @@ pub fn create_agent_app_with_viewport(
         app.set_exact_physical_viewport(phys_w, phys_h, init_scale);
     }
     let dev_platform: DevicePlatform = map_euv_platform_kind(app.platform_kind());
+    let user_home: Option<PathBuf> = if headless {
+        None
+    } else {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            env::var_os("HOME")
+                .or_else(|| env::var_os("USERPROFILE"))
+                .map(PathBuf::from)
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            None
+        }
+    };
     let state: AgentClientState =
-        AgentClientState::initialize(workspace_root, None, dev_platform, permission_mode);
+        AgentClientState::initialize(workspace_root, user_home, dev_platform, permission_mode);
     let mount_state: AgentClientState = state.clone();
     let _: NodeId = app.mount(move || mount_agent_root(&mount_state));
     Ok((app, state))

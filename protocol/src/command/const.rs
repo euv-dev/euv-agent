@@ -4,6 +4,15 @@ pub const CMD_YOLO: &str = "/yolo";
 /// Slash command trigger inspecting or switching permission mode.
 pub const CMD_PERMISSIONS: &str = "/permissions";
 
+/// Hermes-aligned alias for `/permissions` switching execution mode (`/mode ask|plan|auto|yolo`).
+pub const CMD_MODE: &str = "/mode";
+
+/// Quick Hermes slash command switching to ask-before-write mode.
+pub const CMD_ASK: &str = "/ask";
+
+/// Quick Hermes slash command switching to auto-safe mode.
+pub const CMD_AUTO: &str = "/auto";
+
 /// Alias for `/permissions`.
 pub const CMD_PERMISSION: &str = "/permission";
 
@@ -43,6 +52,9 @@ pub const CMD_CONTEXT: &str = "/context";
 /// Alias for inspecting token usage and cost summary.
 pub const CMD_COST: &str = "/cost";
 
+/// Hermes alias for inspecting session usage and status.
+pub const CMD_USAGE: &str = "/usage";
+
 /// Slash command trigger showing workspace or file diffs.
 pub const CMD_DIFF: &str = "/diff";
 
@@ -70,6 +82,9 @@ pub const CMD_EDIT: &str = "/edit";
 /// Slash command trigger executing a shell command.
 pub const CMD_EXEC: &str = "/exec";
 
+/// Hermes alias for executing a workspace shell command (`/run <cmd>`).
+pub const CMD_RUN: &str = "/run";
+
 /// Slash command trigger executing a git subcommand.
 pub const CMD_GIT: &str = "/git";
 
@@ -84,6 +99,12 @@ pub const CMD_MEMORY: &str = "/memory";
 
 /// Slash command trigger listing discovered Tier 0 skills.
 pub const CMD_SKILLS: &str = "/skills";
+
+/// Slash command trigger inspecting discovered local MCP servers (read-only).
+pub const CMD_MCP: &str = "/mcp";
+
+/// Subcommand verb configuring a model profile directly via `/model set ...`.
+pub const SUBCMD_SET: &str = "set";
 
 /// Slash command trigger loading or unloading an individual skill.
 pub const CMD_SKILL: &str = "/skill";
@@ -111,6 +132,18 @@ pub const CMD_SYNC: &str = "/sync";
 
 /// Slash command trigger displaying supported commands.
 pub const CMD_HELP: &str = "/help";
+
+/// Slash command trigger opening the Settings & Peer Interop modal.
+pub const CMD_SETTINGS: &str = "/settings";
+
+/// Slash command trigger toggling or selecting Light/Dark theme mode (`/theme [light|dark]`).
+pub const CMD_THEME: &str = "/theme";
+
+/// Theme argument token for Light mode.
+pub const THEME_WORD_LIGHT: &str = "light";
+
+/// Theme argument token for Dark mode.
+pub const THEME_WORD_DARK: &str = "dark";
 
 /// Subcommand verb loading a Tier 1 skill.
 pub const SUBCMD_LOAD: &str = "load";

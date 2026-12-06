@@ -42,6 +42,21 @@ pub enum MobileWorkspacePane {
     /// Active agent conversation and composer.
     #[default]
     Chat,
-    /// Compact tools workbench (Terminal, Swarm, Progressive Skills).
+    /// Compact read-only local Skills & MCP inspector.
     Tools,
+}
+
+/// Stack-managed modal and drawer layers closed strictly one-by-one in LIFO order.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum OverlayLayer {
+    /// Tablet slide-over Conversation History drawer.
+    TabletHistoryDrawer,
+    /// Mobile slide-over Code Explorer drawer.
+    MobileFilesDrawer,
+    /// Settings & Peer Interop configuration modal.
+    SettingsModal,
+    /// Atomic Custom Model configuration modal.
+    ModelsModal,
+    /// Read-only Code & Git Diff viewer (wide modal on Desktop/Tablet, fullscreen page on Mobile).
+    CodeViewer,
 }

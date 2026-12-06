@@ -85,6 +85,7 @@ pub fn scan_tier0_metadata(
             );
         }
     }
+    scan_local_mcp_configs(&mut state, workspace_root, user_home);
     state
 }
 
@@ -395,4 +396,297 @@ fn first_heading_or_default(body: &str) -> String {
         }
     }
     DEFAULT_RULE_DESCRIPTION.to_string()
+}
+
+/// Scans standard workspace and user-home MCP configuration files in strictly read-only mode.
+///
+/// # Arguments
+///
+/// - `&mut ProgressiveContextState` - Target progressive state populated with discovered MCP servers.
+/// - `&Path` - Workspace root directory.
+/// - `Option<&Path>` - Optional user home directory (`None` keeps scan workspace-hermetic).
+fn scan_local_mcp_configs(
+    state: &mut ProgressiveContextState,
+    workspace_root: &Path,
+    user_home: Option<&Path>,
+) {
+    for rel_file in WORKSPACE_MCP_CONFIG_FILES.iter() {
+        let full: PathBuf = workspace_root.join(rel_file);
+        if full.is_file() {
+            scan_single_mcp_config(state, &full, RuleScope::WorkspaceRoot);
+        }
+    }
+    if let Some(home_dir) = user_home {
+        for rel_file in USER_MCP_CONFIG_FILES.iter() {
+            let full: PathBuf = home_dir.join(rel_file);
+            if full.is_file() {
+                scan_single_mcp_config(state, &full, RuleScope::GlobalUser);
+            }
+        }
+    }
+}
+
+/// Parses a single JSON or TOML MCP configuration file without retaining secret environment variable values.
+///
+/// # Arguments
+///
+/// - `&mut ProgressiveContextState` - Target progressive state.
+/// - `&Path` - Path to the MCP configuration file on disk.
+/// - `RuleScope` - Scope where the configuration file was discovered.
+fn scan_single_mcp_config(state: &mut ProgressiveContextState, path: &Path, scope: RuleScope) {
+    let Ok(raw) = fs::read_to_string(path) else {
+        return;
+    };
+    let source_path: String = path.to_string_lossy().to_string();
+    let is_toml: bool = path
+        .extension()
+        .and_then(|ext: &OsStr| ext.to_str())
+        .map(|ext: &str| ext.eq_ignore_ascii_case("toml"))
+        .unwrap_or(false);
+    if is_toml {
+        parse_mcp_toml_entries(state, &raw, &source_path, scope);
+    } else {
+        parse_mcp_json_entries(state, &raw, &source_path, scope);
+    }
+}
+
+/// Extracts `mcpServers` or `servers` entries from a JSON MCP configuration document.
+///
+/// # Arguments
+///
+/// - `&mut ProgressiveContextState` - Target progressive state.
+/// - `&str` - Raw JSON configuration text.
+/// - `&str` - Canonical source file path.
+/// - `RuleScope` - Scope where the configuration file was discovered.
+fn parse_mcp_json_entries(
+    state: &mut ProgressiveContextState,
+    raw: &str,
+    source_path: &str,
+    scope: RuleScope,
+) {
+    let Ok(root) = from_str::<Value>(raw) else {
+        return;
+    };
+    let Some(obj) = root.as_object() else {
+        return;
+    };
+    for key in ["mcpServers", "servers"].iter() {
+        let Some(map) = obj.get(*key).and_then(|val: &Value| val.as_object()) else {
+            continue;
+        };
+        let mut names: Vec<&String> = map.keys().collect();
+        names.sort();
+        for name in names.into_iter() {
+            let Some(entry) = map.get(name).and_then(|val: &Value| val.as_object()) else {
+                continue;
+            };
+            let command: String = entry
+                .get("command")
+                .and_then(|v: &Value| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let url: String = entry
+                .get("url")
+                .or_else(|| entry.get("serverUrl"))
+                .or_else(|| entry.get("httpUrl"))
+                .and_then(|v: &Value| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let explicit_type: String = entry
+                .get("type")
+                .or_else(|| entry.get("transport"))
+                .and_then(|v: &Value| v.as_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            let (transport, command_or_url): (String, String) = if !command.is_empty() {
+                (MCP_TRANSPORT_STDIO.to_string(), command)
+            } else if !url.is_empty() {
+                let tr: &str = if explicit_type == MCP_TRANSPORT_SSE {
+                    MCP_TRANSPORT_SSE
+                } else {
+                    MCP_TRANSPORT_HTTP
+                };
+                (tr.to_string(), url)
+            } else if !explicit_type.is_empty() {
+                (explicit_type, String::new())
+            } else {
+                (MCP_TRANSPORT_UNKNOWN.to_string(), String::new())
+            };
+            let args: Vec<String> = entry
+                .get("args")
+                .and_then(|v: &Value| v.as_array())
+                .map(|arr: &Vec<Value>| {
+                    arr.iter()
+                        .filter_map(|item: &Value| item.as_str().map(|s: &str| s.to_string()))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let mut env_keys: Vec<String> = entry
+                .get("env")
+                .and_then(|v: &Value| v.as_object())
+                .map(|env_map: &Map<String, Value>| env_map.keys().cloned().collect())
+                .unwrap_or_default();
+            env_keys.sort();
+            let disabled: bool = entry
+                .get("disabled")
+                .and_then(|v: &Value| v.as_bool())
+                .unwrap_or(false)
+                || entry
+                    .get("enabled")
+                    .and_then(|v: &Value| v.as_bool())
+                    .map(|en: bool| !en)
+                    .unwrap_or(false);
+            let mut server: DiscoveredMcpServer = DiscoveredMcpServer::new(
+                name.clone(),
+                scope,
+                transport,
+                command_or_url,
+                source_path.to_string(),
+            );
+            server.set_args(args);
+            server.set_env_keys(env_keys);
+            server.set_disabled(disabled);
+            state.register_mcp_server(server);
+        }
+    }
+}
+
+/// Extracts `[mcp_servers.<name>]` entries from a TOML configuration file such as `~/.codex/config.toml`.
+///
+/// # Arguments
+///
+/// - `&mut ProgressiveContextState` - Target progressive state.
+/// - `&str` - Raw TOML text.
+/// - `&str` - Canonical source file path.
+/// - `RuleScope` - Scope where the configuration file was discovered.
+fn parse_mcp_toml_entries(
+    state: &mut ProgressiveContextState,
+    raw: &str,
+    source_path: &str,
+    scope: RuleScope,
+) {
+    let mut current_name: Option<String> = None;
+    let mut current_in_env: bool = false;
+    let mut command: String = String::new();
+    let mut url: String = String::new();
+    let mut args: Vec<String> = Vec::new();
+    let mut env_keys: Vec<String> = Vec::new();
+    let mut disabled: bool = false;
+    let flush = |st: &mut ProgressiveContextState,
+                 name_opt: &mut Option<String>,
+                 cmd: &mut String,
+                 u: &mut String,
+                 a: &mut Vec<String>,
+                 ek: &mut Vec<String>,
+                 dis: &mut bool| {
+        if let Some(name) = name_opt.take() {
+            let (transport, target): (String, String) = if !cmd.is_empty() {
+                (MCP_TRANSPORT_STDIO.to_string(), cmd.clone())
+            } else if !u.is_empty() {
+                (MCP_TRANSPORT_HTTP.to_string(), u.clone())
+            } else {
+                (MCP_TRANSPORT_UNKNOWN.to_string(), String::new())
+            };
+            ek.sort();
+            let mut server: DiscoveredMcpServer =
+                DiscoveredMcpServer::new(name, scope, transport, target, source_path.to_string());
+            server.set_args(a.clone());
+            server.set_env_keys(ek.clone());
+            server.set_disabled(*dis);
+            st.register_mcp_server(server);
+        }
+        cmd.clear();
+        u.clear();
+        a.clear();
+        ek.clear();
+        *dis = false;
+    };
+    for line in raw.lines() {
+        let trimmed: &str = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+            let header: &str = trimmed[1..trimmed.len() - 1].trim();
+            if let Some(rest) = header.strip_prefix("mcp_servers.") {
+                if let Some(base_name) = rest.strip_suffix(".env") {
+                    let clean_name: String = base_name.trim_matches('"').to_string();
+                    if current_name.as_deref() != Some(clean_name.as_str()) {
+                        flush(
+                            state,
+                            &mut current_name,
+                            &mut command,
+                            &mut url,
+                            &mut args,
+                            &mut env_keys,
+                            &mut disabled,
+                        );
+                        current_name = Some(clean_name);
+                    }
+                    current_in_env = true;
+                } else {
+                    flush(
+                        state,
+                        &mut current_name,
+                        &mut command,
+                        &mut url,
+                        &mut args,
+                        &mut env_keys,
+                        &mut disabled,
+                    );
+                    current_name = Some(rest.trim_matches('"').to_string());
+                    current_in_env = false;
+                }
+            } else {
+                flush(
+                    state,
+                    &mut current_name,
+                    &mut command,
+                    &mut url,
+                    &mut args,
+                    &mut env_keys,
+                    &mut disabled,
+                );
+                current_in_env = false;
+            }
+            continue;
+        }
+        if current_name.is_none() {
+            continue;
+        }
+        let Some((k_raw, v_raw)) = trimmed.split_once('=') else {
+            continue;
+        };
+        let key: &str = k_raw.trim().trim_matches('"');
+        let val: &str = v_raw.trim();
+        if current_in_env {
+            if !key.is_empty() {
+                env_keys.push(key.to_string());
+            }
+            continue;
+        }
+        if key == "command" {
+            command = val.trim_matches('"').to_string();
+        } else if key == "url" {
+            url = val.trim_matches('"').to_string();
+        } else if (key == "enabled" && val == "false") || (key == "disabled" && val == "true") {
+            disabled = true;
+        } else if key == "args" && val.starts_with('[') && val.ends_with(']') {
+            let inner: &str = &val[1..val.len() - 1];
+            args = inner
+                .split(',')
+                .map(|tok: &str| tok.trim().trim_matches('"').trim_matches('\'').to_string())
+                .filter(|tok: &String| !tok.is_empty())
+                .collect();
+        }
+    }
+    flush(
+        state,
+        &mut current_name,
+        &mut command,
+        &mut url,
+        &mut args,
+        &mut env_keys,
+        &mut disabled,
+    );
 }

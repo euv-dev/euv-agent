@@ -16,8 +16,8 @@ pub const HIST_NAV_TERMINAL: &str = "Terminal";
 /// Sidebar navigation row label for Antigravity Swarm orchestration.
 pub const HIST_NAV_SWARM: &str = "Swarm";
 
-/// Sidebar navigation row label for 3-tier Progressive Rules & Skills.
-pub const HIST_NAV_RULES: &str = "Rules (0 built-in)";
+/// Sidebar navigation row label for read-only Local Skills & MCP inspector.
+pub const HIST_NAV_RULES: &str = "Skills & MCP";
 
 /// Footer button label opening the Custom Models & Providers modal.
 pub const HIST_BTN_MODELS: &str = "Models";

@@ -100,11 +100,34 @@ pub fn mount_settings_modal_body(state: &AgentClientState, tokens: ThemeTokens) 
             bind_children: build_host_badge
         }
     };
+    let pair_cell_style: Style = style! {
+        FlexGrow(1.0)
+        FlexShrink(1.0)
+        MinWidth(Length::Px(0.0))
+        FlexDirection::Column
+    };
+    let pair_row_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Row
+        AlignItems::Start
+        Gap(SPACE_SM)
+    };
+    let host_fields_row: NodeId = view! {
+        row {
+            style: pair_row_style
+            column {
+                style: pair_cell_style
+                { bind_field }
+            }
+            column {
+                style: pair_cell_style
+                { token_field }
+            }
+        }
+    };
     let host_section: NodeId = EuvSection::new(SET_SEC_HOST_TITLE.to_string(), tokens)
-        .subtitle(SET_SEC_HOST_SUB)
         .child(host_badge_host)
-        .child(bind_field)
-        .child(token_field)
+        .child(host_fields_row)
         .child(host_actions)
         .mount();
     let endpoint_input: NodeId = view! {
@@ -170,7 +193,6 @@ pub fn mount_settings_modal_body(state: &AgentClientState, tokens: ThemeTokens) 
         .child(disc_btn)
         .mount();
     let remote_section: NodeId = EuvSection::new(SET_SEC_REMOTE_TITLE.to_string(), tokens)
-        .subtitle(SET_SEC_REMOTE_SUB)
         .child(endpoint_field)
         .child(remote_actions)
         .mount();
@@ -234,21 +256,18 @@ pub fn mount_settings_modal_body(state: &AgentClientState, tokens: ThemeTokens) 
     }
     let scheme_bar: NodeId = scheme_row.mount();
     let appearance_section: NodeId = EuvSection::new(SET_SEC_APPEARANCE_TITLE.to_string(), tokens)
-        .subtitle(SET_SEC_APPEARANCE_SUB)
         .child(dark_row)
         .child(motion_row)
         .child(scheme_bar)
         .mount();
-    let scroll_style: Style = style! {
+    let body_style: Style = style! {
         Width(Length::Percent(100.0))
-        MaxHeight(Length::Px(520.0))
         FlexDirection::Column
-        Gap(SPACE_MD)
-        Overflow::Scroll
+        Gap(SPACE_SM)
     };
     let body_node: NodeId = view! {
-        scroll {
-            style: scroll_style
+        column {
+            style: body_style
             { host_section }
             { remote_section }
             { appearance_section }

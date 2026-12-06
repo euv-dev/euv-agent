@@ -14,11 +14,60 @@ pub const CHAT_PAGE_BADGE: &str = "0 Built-ins";
 pub const CHAT_EMPTY_TITLE: &str = "No built-in prompts or skills loaded";
 
 /// Empty chat state guidance description.
-pub const CHAT_EMPTY_SUBTITLE: &str = "Run /status, /yolo, /skills, /swarm status, /clone <url>, or paste an ```euv-ui dynamic component block.";
+pub const CHAT_EMPTY_SUBTITLE: &str = "All modes and actions run via / commands: /yolo, /mode, /model set, /mcp, /skills, /run, /clone, /swarm, /help.";
 
 /// Composer input placeholder hint.
 pub const CHAT_COMPOSER_PLACEHOLDER: &str =
-    "Message or slash command (/yolo, /permissions, /clone, /read, /swarm, !cmd)...";
+    "Message or /command (/yolo, /mode, /model set, /mcp, /skills, /run, /swarm, /help)...";
+
+/// Hermes slash-command autocomplete entries: `(trigger, usage_hint, instant_exec)`.
+pub const HERMES_SLASH_SUGGESTIONS: [(&str, &str, bool); 17] = [
+    (
+        "/yolo",
+        "/yolo [on|off] — toggle YOLO approval bypass",
+        true,
+    ),
+    (
+        "/mode",
+        "/mode [ask|plan|auto|yolo] — switch execution mode",
+        false,
+    ),
+    ("/plan", "/plan — switch to read-only plan mode", true),
+    ("/ask", "/ask — ask before writes & commands", true),
+    ("/auto", "/auto — auto-approve safe workspace actions", true),
+    (
+        "/model",
+        "/model set <url> <id> [key] — configure or switch model",
+        false,
+    ),
+    ("/models", "/models — open atomic model form", true),
+    ("/mcp", "/mcp — inspect local MCP servers (read-only)", true),
+    (
+        "/skills",
+        "/skills — inspect local skills & rules (read-only)",
+        true,
+    ),
+    ("/clear", "/clear — clear current conversation", true),
+    ("/new", "/new — start a clean thread", true),
+    (
+        "/status",
+        "/status — show model, mode & workspace status",
+        true,
+    ),
+    (
+        "/diff",
+        "/diff [path] — inspect working-tree Git diff",
+        true,
+    ),
+    ("/run", "/run <cmd> — execute workspace command", false),
+    ("/clone", "/clone <url> [dir] — clone Git repository", false),
+    (
+        "/swarm",
+        "/swarm <status|add|post|kill> — manage Swarm",
+        false,
+    ),
+    ("/settings", "/settings — open Peer & Theme settings", true),
+];
 
 /// Section title for live agent conversation and composer.
 pub const CHAT_SEC_THREAD_TITLE: &str = "Conversation & Command Stream";

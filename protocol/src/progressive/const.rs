@@ -70,11 +70,12 @@ pub const WORKSPACE_RULE_DIRS: [(&str, &str); 5] = [
 ];
 
 /// Standard workspace skill root directories containing `<skill>/SKILL.md`.
-pub const WORKSPACE_SKILL_DIRS: [(&str, &str); 4] = [
+pub const WORKSPACE_SKILL_DIRS: [(&str, &str); 5] = [
     (".agents/skills", "agentskills"),
     (".claude/skills", "claude"),
     (".gemini/skills", "antigravity"),
     (".cursor/skills", "cursor"),
+    ("skills", "agentskills"),
 ];
 
 /// GitHub Copilot single-file workspace instruction path.
@@ -84,12 +85,45 @@ pub const COPILOT_INSTRUCTIONS_FILE: &str = ".github/copilot-instructions.md";
 pub const CLINE_RULES_FILE: &str = ".clinerules";
 
 /// User-home relative skill directories discovered in Tier 0 metadata-only mode.
-pub const USER_SKILL_DIRS: [(&str, &str); 4] = [
+pub const USER_SKILL_DIRS: [(&str, &str); 5] = [
     (".agents/skills", "agentskills"),
     (".claude/skills", "claude"),
+    (".codex/skills", "codex"),
     (".gemini/skills", "antigravity"),
     (".gemini/config/skills", "antigravity"),
 ];
+
+/// Workspace-relative MCP server configuration files scanned in read-only inspection mode.
+pub const WORKSPACE_MCP_CONFIG_FILES: [&str; 4] = [
+    ".mcp.json",
+    ".cursor/mcp.json",
+    ".vscode/mcp.json",
+    ".gemini/mcp.json",
+];
+
+/// User-home relative MCP server configuration files scanned in read-only inspection mode.
+pub const USER_MCP_CONFIG_FILES: [&str; 8] = [
+    ".gemini/antigravity/mcp_config.json",
+    ".gemini/antigravity-cli/mcp_config.json",
+    ".gemini/settings.json",
+    ".claude.json",
+    ".claude/settings.json",
+    ".cursor/mcp.json",
+    ".codex/mcp.json",
+    ".codex/config.toml",
+];
+
+/// Read-only transport label for command-spawned stdio MCP servers.
+pub const MCP_TRANSPORT_STDIO: &str = "stdio";
+
+/// Read-only transport label for Streamable HTTP MCP servers.
+pub const MCP_TRANSPORT_HTTP: &str = "http";
+
+/// Read-only transport label for Server-Sent Events MCP servers.
+pub const MCP_TRANSPORT_SSE: &str = "sse";
+
+/// Read-only transport fallback label when no command or URL field is present.
+pub const MCP_TRANSPORT_UNKNOWN: &str = "unknown";
 
 /// User-home relative global rule directories discovered in Tier 0 metadata-only mode.
 pub const USER_RULE_DIRS: [(&str, &str); 3] = [

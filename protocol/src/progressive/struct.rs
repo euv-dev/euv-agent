@@ -68,6 +68,32 @@ pub struct LoadedSkill {
     pub(crate) loaded_resources: BTreeMap<String, String>,
 }
 
+/// Read-only descriptor of a local MCP server discovered from workspace or user agent configurations.
+#[derive(Clone, Data, Debug, Default, Deserialize, Eq, New, PartialEq, Serialize)]
+pub struct DiscoveredMcpServer {
+    /// Configured MCP server identifier.
+    pub(crate) name: String,
+    /// Scope where the configuration file resides (`GlobalUser` or `WorkspaceRoot`).
+    #[get(type(copy))]
+    pub(crate) scope: RuleScope,
+    /// Detected transport mode (`stdio`, `http`, `sse`, or `unknown`).
+    pub(crate) transport: String,
+    /// Executable command or remote server URL.
+    pub(crate) command_or_url: String,
+    /// Optional command-line arguments for stdio MCP servers.
+    #[new(skip)]
+    pub(crate) args: Vec<String>,
+    /// Environment variable key names declared for this server (values are never retained).
+    #[new(skip)]
+    pub(crate) env_keys: Vec<String>,
+    /// Canonical source configuration path where this MCP entry was discovered.
+    pub(crate) source_path: String,
+    /// Whether the server entry is marked disabled in configuration.
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) disabled: bool,
+}
+
 /// Complete progressive rule and skill loading state guaranteeing zero built-in prompts or skills.
 #[derive(Clone, Data, Debug, Default, Deserialize, Eq, New, PartialEq, Serialize)]
 pub struct ProgressiveContextState {
@@ -85,4 +111,8 @@ pub struct ProgressiveContextState {
     /// Aggregate estimated token footprint of currently loaded Tier 1 and Tier 2 bodies.
     #[get(type(copy))]
     pub(crate) total_loaded_tokens: usize,
+    /// Read-only local MCP server entries discovered from standard workspace and user config files.
+    #[new(skip)]
+    #[serde(default)]
+    pub(crate) mcp_servers: Vec<DiscoveredMcpServer>,
 }

@@ -1,30 +1,21 @@
-/// Modal window title for Custom Model & Provider Configuration.
-pub const MOD_MODAL_TITLE: &str = "Custom Models & Providers";
-
-/// Section title for quick-fill mainstream provider presets.
-pub const MOD_SEC_PRESETS_TITLE: &str = "Quick Provider Presets";
-
-/// Section subtitle explaining zero hardcoded keys and 1-click preset fill.
-pub const MOD_SEC_PRESETS_SUB: &str = "Pick a template or import existing Codex / OpenCode / Cline configs, then enter your API Key or {env:VAR} reference";
-
-/// Button label importing local Codex, OpenCode, and Cline provider configurations.
-pub const MOD_BTN_IMPORT: &str = "Import Codex / OpenCode";
+/// Modal window title for Custom Model configuration.
+pub const MOD_MODAL_TITLE: &str = "Model Configuration";
 
 /// Section title for user-saved custom model profiles.
-pub const MOD_SEC_SAVED_TITLE: &str = "Saved Custom Profiles";
+pub const MOD_SEC_SAVED_TITLE: &str = "Saved Profiles";
 
 /// Section subtitle for saved profiles stored in `~/.euv-agent/models.json`.
-pub const MOD_SEC_SAVED_SUB: &str =
-    "Persisted locally in ~/.euv-agent/models.json and synced to the chat model selector";
+pub const MOD_SEC_SAVED_SUB: &str = "Persisted locally in ~/.euv-agent/models.json";
 
 /// Empty-state heading when no custom model profiles have been saved yet.
-pub const MOD_EMPTY_TITLE: &str = "No custom model configured yet";
+pub const MOD_EMPTY_TITLE: &str = "No model configured";
 
 /// Empty-state description guiding the user to save their first custom model.
-pub const MOD_EMPTY_DESC: &str = "Select a preset above or fill any OpenAI-compatible, Codex Responses, Anthropic, or Gemini endpoint below and click Save & Activate";
+pub const MOD_EMPTY_DESC: &str =
+    "Enter Base URL, Model ID, and API Key below or run `/model set <url> <model_id> [api_key]`.";
 
-/// Section title for the Custom Model Profile Editor form.
-pub const MOD_SEC_EDITOR_TITLE: &str = "Configure Provider & Model";
+/// Section title for the atomic model profile editor form.
+pub const MOD_SEC_EDITOR_TITLE: &str = "Endpoint & Model";
 
 /// Section subtitle explaining Base URL, secret env refs, and model discovery.
 pub const MOD_SEC_EDITOR_SUB: &str = "Supports OpenAI Chat (/chat/completions), Codex Responses (/responses), Anthropic (/v1/messages), Gemini, Ollama, and custom proxies";

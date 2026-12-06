@@ -18,19 +18,21 @@ pub use {boot::*, dynamic_renderer::*, pages::*, state::*};
 
 #[cfg(target_arch = "wasm32")]
 use euv_automation::install_wasm_ai_protocol_bridge;
-use std::{
-    cell::{Cell, RefCell, RefMut},
-    collections::{BTreeMap, BTreeSet},
-    ffi::OsStr,
-    path::{Path, PathBuf},
-    rc::Rc,
-    sync::Arc,
-};
 #[cfg(not(target_arch = "wasm32"))]
 use std::{
+    cell::RefMut,
     env,
     sync::mpsc::{Receiver, Sender, TryRecvError, channel},
     thread::{JoinHandle, spawn},
+};
+use std::{
+    cell::{Cell, RefCell},
+    collections::{BTreeMap, BTreeSet},
+    ffi::OsStr,
+    fs,
+    path::{Path, PathBuf},
+    rc::Rc,
+    sync::Arc,
 };
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen::prelude::wasm_bindgen;

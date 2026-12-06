@@ -23,34 +23,21 @@ pub fn mount_code_tree_pane(state: &AgentClientState, tokens: ThemeTokens) -> No
     let build_explorer_content = move || -> Vec<NodeId> {
         let live_tok: ThemeTokens = theme_sig.get();
         let mode: ThemeMode = live_tok.get_mode();
-        let vsc: VscodeExplorerPalette = active_vscode_explorer_palette(mode);
+        let surface_bg: Color = live_tok.get_palette().get_background();
+        let vsc: VscodeExplorerPalette =
+            active_vscode_explorer_palette(mode).with_surface_bg(surface_bg, mode);
         let icon_theme: Arc<VscodeIconTheme> = active_vscode_icon_theme();
         let st_refresh: AgentClientState = st_pane.clone();
         let on_refresh = move |_: &UiEvent| {
             st_refresh.refresh_workspace_tree();
         };
-        let refresh_btn: NodeId = view! {
-            EuvButton {
-                label: EXP_BTN_REFRESH.to_string()
-                tokens: live_tok
-                outline()
-                small()
-                on_click: on_refresh
-            }
-        };
-        let clone_open_sig: Signal<bool> = st_pane.get_clone_modal_open();
-        let on_clone = move |_: &UiEvent| {
-            let _: bool = clone_open_sig.set_if_changed(true);
-        };
-        let clone_btn: NodeId = view! {
-            EuvButton {
-                label: EXP_BTN_CLONE.to_string()
-                tokens: live_tok
-                outline()
-                small()
-                on_click: on_clone
-            }
-        };
+        let refresh_btn: NodeId = mount_icon_action_btn(
+            AppIconGlyph::Refresh,
+            EXP_BTN_REFRESH,
+            SHELL_ICON_BTN_SM_PX,
+            live_tok,
+            on_refresh,
+        );
         let top_title_style: Style = style! {
             FontSize(VSCODE_EXPLORER_HEADER_FONT_SIZE)
             FontWeight::Normal
@@ -64,7 +51,7 @@ pub fn mount_code_tree_pane(state: &AgentClientState, tokens: ThemeTokens) -> No
         };
         let top_bar_style: Style = style! {
             Width(Length::Percent(100.0))
-            Height(Length::Px(34.0))
+            Height(Length::Px(32.0))
             FlexDirection::Row
             AlignItems::Center
             JustifyContent::SpaceBetween
@@ -82,7 +69,6 @@ pub fn mount_code_tree_pane(state: &AgentClientState, tokens: ThemeTokens) -> No
                 row {
                     style: actions_style
                     { refresh_btn }
-                    { clone_btn }
                 }
             }
         };
@@ -431,18 +417,17 @@ pub fn mount_code_viewer_modal(state: &AgentClientState, tokens: ThemeTokens) ->
             tokens: init_tok
         }
     };
+    let st_close: AgentClientState = state.clone();
     let on_close = move |_: &UiEvent| {
-        let _: bool = open.set_if_changed(false);
+        st_close.close_overlay(OverlayLayer::CodeViewer);
     };
-    let close_btn: NodeId = view! {
-        EuvButton {
-            label: EXP_BTN_CLOSE_MODAL.to_string()
-            tokens: init_tok
-            outline()
-            small()
-            on_click: on_close
-        }
-    };
+    let close_btn: NodeId = mount_icon_action_btn(
+        AppIconGlyph::Close,
+        EXP_BTN_CLOSE_MODAL,
+        SHELL_ICON_BTN_SIZE_PX,
+        init_tok,
+        on_close,
+    );
     let preview_sig: Signal<Option<FilePreviewPayload>> = state.get_file_preview();
     let build_file_breadcrumb = move || -> Vec<NodeId> {
         let live_tok: ThemeTokens = live_tokens_untracked(tokens);
@@ -517,8 +502,7 @@ pub fn mount_code_viewer_modal(state: &AgentClientState, tokens: ThemeTokens) ->
     let build_stage_body = move || -> Vec<NodeId> {
         let live_tok: ThemeTokens = live_tokens_untracked(tokens);
         let active_mode: CodeStageMode = mode_sig.get();
-        let vp: Size = vp_sig.get();
-        let code_max_h: f32 = (vp.get_height() * 0.84 - 120.0).max(280.0);
+        let _vp: Size = vp_sig.get();
         let Some(preview) = preview_sig.get() else {
             let empty: NodeId = view! {
                 EuvEmpty {
@@ -531,14 +515,14 @@ pub fn mount_code_viewer_modal(state: &AgentClientState, tokens: ThemeTokens) ->
         };
         match active_mode {
             CodeStageMode::Preview => {
-                let mut code_block: EuvCodeBlock =
-                    EuvCodeBlock::new(preview.get_content().clone(), live_tok);
-                code_block.set_language(preview.get_language().clone());
-                code_block.set_filename(Some(preview.get_rel_path().clone()));
-                code_block.set_show_line_numbers(true);
-                code_block.set_max_height(code_max_h);
-                code_block.set_size_mode(EuvCodeBlockSizeMode::Fixed);
-                vec![code_block.mount()]
+                let code_block: NodeId = EuvCodeBlock::new(preview.get_content().clone(), live_tok)
+                    .language(preview.get_language().clone())
+                    .filename(preview.get_rel_path().clone())
+                    .show_line_numbers(true)
+                    .size_mode(EuvCodeBlockSizeMode::Fixed)
+                    .fill_height(true)
+                    .mount();
+                vec![code_block]
             }
             CodeStageMode::Diff => {
                 let Some(diff) = diff_sig.get() else {
@@ -551,6 +535,12 @@ pub fn mount_code_viewer_modal(state: &AgentClientState, tokens: ThemeTokens) ->
                     };
                     return vec![empty];
                 };
+                let fill_style: Style = style! {
+                    Width(Length::Percent(100.0))
+                    Height(Length::Percent(100.0))
+                    FlexGrow(1.0)
+                    MinHeight(Length::Px(0.0))
+                };
                 let viewer: NodeId = EuvDiffViewer::new(
                     diff.get_old_text().clone(),
                     diff.get_new_text().clone(),
@@ -559,59 +549,79 @@ pub fn mount_code_viewer_modal(state: &AgentClientState, tokens: ThemeTokens) ->
                 .old_title(format!("{DIFF_HEADER_BEFORE} ({})", diff.get_rel_path()))
                 .new_title(format!("{DIFF_HEADER_AFTER} ({})", diff.get_rel_path()))
                 .mode(DiffViewMode::Unified)
+                .style(fill_style)
                 .mount();
                 vec![viewer]
             }
         }
     };
-    let body_scroll_style: Style = style! {
+    let init_mobile: bool = AgentClientState::classify_viewport(vp_sig.get_untracked().get_width())
+        == WorkspaceViewportMode::Mobile;
+    let body_host_style: Style = style! {
         Width(Length::Percent(100.0))
         FlexGrow(1.0)
+        FlexShrink(1.0)
         MinHeight(Length::Px(0.0))
         FlexDirection::Column
-        Padding(Edges::all(SPACE_SM))
+        Padding(if init_mobile { Edges::all(0.0) } else { Edges::all(SPACE_SM) })
         Background(pal.get_background())
-        Overflow::Scroll
-    };
-    let inner_body_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FlexDirection::Column
-        Gap(SPACE_SM)
+        Overflow::Hidden
     };
     let body_host: NodeId = view! {
-        scroll {
-            style: body_scroll_style
-            column {
-                style: inner_body_style
-                bind_children: build_stage_body
-            }
+        column {
+            style: body_host_style
+            bind_children: build_stage_body
         }
+    };
+    let init_portal_pad: Edges = if init_mobile {
+        Edges::new(
+            init_safe.get_top().max(0.0),
+            init_safe.get_right().max(0.0),
+            init_safe.get_bottom().max(0.0),
+            init_safe.get_left().max(0.0),
+        )
+    } else {
+        init_safe_pad
     };
     let portal_style: Style = style! {
         Position::Fixed
         Inset(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         Width(Length::Percent(100.0))
         Height(Length::Percent(100.0))
-        Padding(init_safe_pad)
+        Padding(init_portal_pad)
         JustifyContent::Center
         AlignItems::Center
-        Background(pal.get_overlay())
+        Background(if init_mobile { pal.get_background() } else { pal.get_overlay() })
         if init_open { PointerEvents::Auto } else { PointerEvents::None }
         StopScrollPropagation(true)
-        ZIndex(Z_INDEX_MODAL)
+        ZIndex(Z_INDEX_MODAL + 10)
         if init_open { Display::Flex } else { Display::None }
     };
-    let dialog_style: Style = style! {
-        Width(Length::Percent(94.0))
-        MaxWidth(Length::Px(EXP_CODE_MODAL_MAX_WIDTH))
-        Height(Length::Percent(86.0))
-        MaxHeight(Length::Percent(88.0))
-        FlexDirection::Column
-        Background(pal.get_card())
-        Border::new(geo.get_border_width(), pal.get_border())
-        Radius(geo.get_radius_xl())
-        Overflow::Hidden
-        geo.get_shadow_lg()
+    let dialog_style: Style = if init_mobile {
+        style! {
+            Width(Length::Percent(100.0))
+            MaxWidth(Length::Percent(100.0))
+            Height(Length::Percent(100.0))
+            MaxHeight(Length::Percent(100.0))
+            FlexDirection::Column
+            Background(pal.get_background())
+            Border::new(0.0, COLOR_TRANSPARENT)
+            Radius(0.0)
+            Overflow::Hidden
+        }
+    } else {
+        style! {
+            Width(Length::Percent(95.0))
+            MaxWidth(Length::Px(EXP_CODE_MODAL_MAX_WIDTH))
+            Height(Length::Percent(92.0))
+            MaxHeight(Length::Percent(94.0))
+            FlexDirection::Column
+            Background(pal.get_card())
+            Border::new(geo.get_border_width(), pal.get_border())
+            Radius(geo.get_radius_xl())
+            Overflow::Hidden
+            geo.get_shadow_lg()
+        }
     };
     let dismiss_wrap_style: Style = style! {
         Width(Length::Percent(100.0))
@@ -640,47 +650,136 @@ pub fn mount_code_viewer_modal(state: &AgentClientState, tokens: ThemeTokens) ->
             }
         }
     };
+    let st_dismiss: AgentClientState = state.clone();
     ctx.on_click(dismiss_wrap, move |ui_event: &UiEvent| {
-        if ui_event.get_target() == dismiss_wrap {
-            let _: bool = open.set_if_changed(false);
+        let is_mob: bool = AgentClientState::classify_viewport(vp_sig.get_untracked().get_width())
+            == WorkspaceViewportMode::Mobile;
+        if !is_mob && ui_event.get_target() == dismiss_wrap {
+            st_dismiss.close_overlay(OverlayLayer::CodeViewer);
         }
     });
     for key_target in [dismiss_wrap, dialog].into_iter() {
+        let st_key: AgentClientState = state.clone();
         ctx.on_key(key_target, move |ev: &UiEvent| {
             if matches!(
                 ev.get_kind(),
                 UiEventKind::KeyDown(KeyCode::Escape | KeyCode::Back, _)
-            ) && open.get_untracked()
+            ) && st_key.is_top_overlay(OverlayLayer::CodeViewer)
             {
-                let _: bool = open.set_if_changed(false);
+                let _: bool = st_key.pop_top_overlay();
             }
         });
     }
     let handle_open: SceneHandle = ctx.get_scene().clone();
     let handle_safe: SceneHandle = ctx.get_scene().clone();
+    let handle_z: SceneHandle = ctx.get_scene().clone();
+    let st_z: AgentClientState = state.clone();
+    let st_vis: AgentClientState = state.clone();
     let (modal_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         let _: Effect =
             EuvOverlayStack::bind_signal(open, EXP_CODE_MODAL_OVERLAY_NAME, Z_INDEX_MODAL);
         let _: Effect = Effect::new(move || {
-            let safe: SafeAreaInsets = safe_sig.get();
-            let next_pad: Edges = Edges::new(
-                safe.get_top().max(0.0) + SPACE_MD,
-                safe.get_right().max(0.0) + SPACE_MD,
-                safe.get_bottom().max(0.0) + SPACE_MD,
-                safe.get_left().max(0.0) + SPACE_MD,
+            let next_z: i32 = st_z.overlay_z_index(OverlayLayer::CodeViewer);
+            handle_z.with_write(
+                |tree: &mut SceneTree| {
+                    if let Some(node) = tree.get_node_mut(backdrop) {
+                        let _: &mut LayoutStyle =
+                            node.get_mut_style().get_mut_layout().set_z_index(next_z);
+                        tree.mark_dirty(backdrop, DIRTY_PAINT);
+                    }
+                },
+                (),
             );
+        });
+        let _: Effect = Effect::new(move || {
+            let safe: SafeAreaInsets = safe_sig.get();
+            let cur_vp: Size = vp_sig.get();
+            let is_mob: bool = AgentClientState::classify_viewport(cur_vp.get_width())
+                == WorkspaceViewportMode::Mobile;
+            let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+            let lp: ThemePalette = live_tok.get_palette();
+            let lg: ThemeGeometry = live_tok.get_geometry();
+            let next_pad: Edges = if is_mob {
+                Edges::new(
+                    safe.get_top().max(0.0),
+                    safe.get_right().max(0.0),
+                    safe.get_bottom().max(0.0),
+                    safe.get_left().max(0.0),
+                )
+            } else {
+                Edges::new(
+                    safe.get_top().max(0.0) + SPACE_MD,
+                    safe.get_right().max(0.0) + SPACE_MD,
+                    safe.get_bottom().max(0.0) + SPACE_MD,
+                    safe.get_left().max(0.0) + SPACE_MD,
+                )
+            };
             handle_safe.with_write(
                 |tree: &mut SceneTree| {
                     if let Some(node) = tree.get_node_mut(backdrop) {
-                        node.get_mut_style().get_mut_layout().set_padding(next_pad);
+                        let _: &mut LayoutStyle =
+                            node.get_mut_style().get_mut_layout().set_padding(next_pad);
+                        let _: &mut PaintStyle = node
+                            .get_mut_style()
+                            .get_mut_paint()
+                            .set_background(Some(if is_mob {
+                                lp.get_background()
+                            } else {
+                                lp.get_overlay()
+                            }));
                         tree.mark_dirty(backdrop, DIRTY_LAYOUT | DIRTY_PAINT);
+                    }
+                    if let Some(node) = tree.get_node_mut(dialog) {
+                        if is_mob {
+                            let _: &mut LayoutStyle = node
+                                .get_mut_style()
+                                .get_mut_layout()
+                                .set_width(Length::Percent(100.0))
+                                .set_max_width(Length::Percent(100.0))
+                                .set_height(Length::Percent(100.0))
+                                .set_max_height(Length::Percent(100.0));
+                            let _: &mut PaintStyle = node
+                                .get_mut_style()
+                                .get_mut_paint()
+                                .set_background(Some(lp.get_background()))
+                                .set_border(Border::new(0.0, COLOR_TRANSPARENT))
+                                .set_radius(CornerRadius::default())
+                                .set_shadow(None);
+                        } else {
+                            let _: &mut LayoutStyle = node
+                                .get_mut_style()
+                                .get_mut_layout()
+                                .set_width(Length::Percent(95.0))
+                                .set_max_width(Length::Px(EXP_CODE_MODAL_MAX_WIDTH))
+                                .set_height(Length::Percent(92.0))
+                                .set_max_height(Length::Percent(94.0));
+                            let _: &mut PaintStyle = node
+                                .get_mut_style()
+                                .get_mut_paint()
+                                .set_background(Some(lp.get_card()))
+                                .set_border(Border::new(lg.get_border_width(), lp.get_border()))
+                                .set_radius(CornerRadius::all(lg.get_radius_xl()))
+                                .set_shadow(Some(lg.get_shadow_lg()));
+                        }
+                        tree.mark_dirty(dialog, DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT | DIRTY_PAINT);
+                    }
+                    if let Some(node) = tree.get_node_mut(body_host) {
+                        let _: &mut LayoutStyle = node
+                            .get_mut_style()
+                            .get_mut_layout()
+                            .set_padding(if is_mob {
+                                Edges::all(0.0)
+                            } else {
+                                Edges::all(SPACE_SM)
+                            });
+                        tree.mark_dirty(body_host, DIRTY_LAYOUT | DIRTY_PAINT);
                     }
                 },
                 (),
             );
         });
         Effect::new(move || {
-            let is_open: bool = open.get();
+            let is_open: bool = st_vis.is_layer_visible(OverlayLayer::CodeViewer);
             handle_open.with_write(
                 |tree: &mut SceneTree| {
                     if !is_open {
@@ -747,18 +846,17 @@ pub fn mount_mobile_files_drawer(state: &AgentClientState, tokens: ThemeTokens) 
         init_safe.get_bottom().max(0.0),
         init_safe.get_left().max(0.0),
     );
+    let st_close: AgentClientState = state.clone();
     let on_close = move |_: &UiEvent| {
-        let _: bool = open.set_if_changed(false);
+        st_close.close_overlay(OverlayLayer::MobileFilesDrawer);
     };
-    let close_btn: NodeId = view! {
-        EuvButton {
-            label: EXP_BTN_CLOSE_MODAL.to_string()
-            tokens: init_tok
-            outline()
-            small()
-            on_click: on_close
-        }
-    };
+    let close_btn: NodeId = mount_icon_action_btn(
+        AppIconGlyph::Close,
+        EXP_BTN_CLOSE_MODAL,
+        SHELL_ICON_BTN_SIZE_PX,
+        init_tok,
+        on_close,
+    );
     let title_style: Style = style! {
         FontSize(geo.get_font_body())
         FontWeight::SemiBold
@@ -845,27 +943,45 @@ pub fn mount_mobile_files_drawer(state: &AgentClientState, tokens: ThemeTokens) 
             }
         }
     };
+    let st_dismiss: AgentClientState = state.clone();
     ctx.on_click(dismiss_row, move |ui_event: &UiEvent| {
         if ui_event.get_target() == dismiss_row {
-            let _: bool = open.set_if_changed(false);
+            st_dismiss.close_overlay(OverlayLayer::MobileFilesDrawer);
         }
     });
     for key_target in [dismiss_row, panel].into_iter() {
+        let st_key: AgentClientState = state.clone();
         ctx.on_key(key_target, move |ev: &UiEvent| {
             if matches!(
                 ev.get_kind(),
                 UiEventKind::KeyDown(KeyCode::Escape | KeyCode::Back, _)
-            ) && open.get_untracked()
+            ) && st_key.is_top_overlay(OverlayLayer::MobileFilesDrawer)
             {
-                let _: bool = open.set_if_changed(false);
+                let _: bool = st_key.pop_top_overlay();
             }
         });
     }
     let handle_open: SceneHandle = ctx.get_scene().clone();
     let handle_safe: SceneHandle = ctx.get_scene().clone();
+    let handle_z: SceneHandle = ctx.get_scene().clone();
+    let st_z: AgentClientState = state.clone();
+    let st_vis: AgentClientState = state.clone();
     let (drawer_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         let _: Effect =
             EuvOverlayStack::bind_signal(open, EXP_MOBILE_FILES_OVERLAY_NAME, Z_INDEX_DRAWER);
+        let _: Effect = Effect::new(move || {
+            let next_z: i32 = st_z.overlay_z_index(OverlayLayer::MobileFilesDrawer);
+            handle_z.with_write(
+                |tree: &mut SceneTree| {
+                    if let Some(node) = tree.get_node_mut(backdrop) {
+                        let _: &mut LayoutStyle =
+                            node.get_mut_style().get_mut_layout().set_z_index(next_z);
+                        tree.mark_dirty(backdrop, DIRTY_PAINT);
+                    }
+                },
+                (),
+            );
+        });
         let _: Effect = Effect::new(move || {
             let safe: SafeAreaInsets = safe_sig.get();
             let next_pad: Edges = Edges::new(
@@ -886,7 +1002,7 @@ pub fn mount_mobile_files_drawer(state: &AgentClientState, tokens: ThemeTokens) 
             );
         });
         Effect::new(move || {
-            let is_open: bool = open.get();
+            let is_open: bool = st_vis.is_layer_visible(OverlayLayer::MobileFilesDrawer);
             handle_open.with_write(
                 |tree: &mut SceneTree| {
                     if !is_open {
@@ -925,98 +1041,4 @@ pub fn mount_mobile_files_drawer(state: &AgentClientState, tokens: ThemeTokens) 
         (),
     );
     backdrop
-}
-
-/// Mounts the Git Clone modal form body displayed inside the single-page overlay modal.
-///
-/// # Arguments
-///
-/// - `&AgentClientState` - Shared reactive client state.
-/// - `ThemeTokens` - Active design tokens.
-///
-/// # Returns
-///
-/// - `NodeId` - Mounted modal form container handle.
-#[must_use]
-pub fn mount_clone_modal_body(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
-    let url_input: NodeId = view! {
-        EuvInput {
-            value: state.get_clone_url_input()
-            placeholder: EXP_FIELD_URL_PLACEHOLDER.to_string()
-            tokens: tokens
-        }
-    };
-    let url_field: NodeId = view! {
-        EuvField {
-            label: EXP_FIELD_URL_LABEL.to_string()
-            error: String::new()
-            control: url_input
-            tokens: tokens
-        }
-    };
-    let dir_input: NodeId = view! {
-        EuvInput {
-            value: state.get_clone_dir_input()
-            placeholder: EXP_FIELD_DIR_PLACEHOLDER.to_string()
-            tokens: tokens
-        }
-    };
-    let dir_field: NodeId = view! {
-        EuvField {
-            label: EXP_FIELD_DIR_LABEL.to_string()
-            error: String::new()
-            control: dir_input
-            tokens: tokens
-        }
-    };
-    let st_clone_go: AgentClientState = state.clone();
-    let on_clone_confirm = move |_: &UiEvent| {
-        let url: String = st_clone_go.get_clone_url_input().get_untracked();
-        let dir_raw: String = st_clone_go.get_clone_dir_input().get_untracked();
-        let target_dir: Option<String> = if dir_raw.trim().is_empty() {
-            None
-        } else {
-            Some(dir_raw.trim().to_string())
-        };
-        st_clone_go.clone_repository(&url, target_dir);
-        let _: bool = st_clone_go.get_clone_modal_open().set_if_changed(false);
-    };
-    let confirm_clone_btn: NodeId = view! {
-        EuvButton {
-            label: EXP_BTN_CLONE_CONFIRM.to_string()
-            tokens: tokens
-            small()
-            on_click: on_clone_confirm
-        }
-    };
-    let clone_open_sig: Signal<bool> = state.get_clone_modal_open();
-    let on_clone_cancel = move |_: &UiEvent| {
-        let _: bool = clone_open_sig.set_if_changed(false);
-    };
-    let cancel_clone_btn: NodeId = view! {
-        EuvButton {
-            label: EXP_BTN_CANCEL.to_string()
-            tokens: tokens
-            outline()
-            small()
-            on_click: on_clone_cancel
-        }
-    };
-    let modal_actions: NodeId = EuvActionRow::new()
-        .child(confirm_clone_btn)
-        .child(cancel_clone_btn)
-        .mount();
-    let modal_col_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FlexDirection::Column
-        Gap(SPACE_MD)
-    };
-    view! {
-        column {
-            style: modal_col_style
-            { url_field }
-            { dir_field }
-            { modal_actions }
-        }
-    }
 }

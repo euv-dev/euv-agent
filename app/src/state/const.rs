@@ -140,7 +140,10 @@ pub const DYN_TITLE_STATUS: &str = "Runtime Status";
 pub const DYN_TITLE_HELP: &str = "Mainstream Agent Commands";
 
 /// Default heading for dynamic progressive disclosure summary.
-pub const DYN_TITLE_PROGRESSIVE: &str = "Progressive Rules & Skills";
+pub const DYN_TITLE_PROGRESSIVE: &str = "Local Skills & Rules";
+
+/// Dynamic card heading for read-only local MCP server inspection.
+pub const DYN_TITLE_MCP: &str = "Local MCP Servers";
 
 /// Default heading for dynamic swarm summary card.
 pub const DYN_TITLE_SWARM: &str = "Antigravity Swarm";
@@ -251,7 +254,7 @@ pub const MODEL_UNCONFIGURED_LABEL: &str = "Configure Model (/models)";
 pub const MSG_NO_MODEL_TITLE: &str = "No Custom Model Configured";
 
 /// Callout description prompting the user to add an API provider and model ID.
-pub const MSG_NO_MODEL_DESC: &str = "Open Models (/models) to configure OpenAI, Codex Responses, Anthropic, Gemini, DeepSeek, OpenRouter, Ollama, or any custom Base URL + API Key.";
+pub const MSG_NO_MODEL_DESC: &str = "Run `/model set <base_url> <model_id> [api_key] [openai|responses|anthropic|gemini]` or `/models` to configure your model endpoint.";
 
 /// Action button label inside the missing-model callout card.
 pub const BTN_CONFIGURE_MODEL_NOW: &str = "Configure Model";

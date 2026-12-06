@@ -1,6 +1,6 @@
 use super::*;
 
-/// Mounts the 3-Tier Progressive Rules & Skills Inspector panel inside the single unified workspace verifying zero built-ins.
+/// Mounts the strictly read-only Local Skills & MCP inspector panel verifying zero built-ins and allowing read-only document preview.
 ///
 /// # Arguments
 ///
@@ -9,14 +9,16 @@ use super::*;
 ///
 /// # Returns
 ///
-/// - `NodeId` - Mounted scrollable progressive inspector panel handle.
+/// - `NodeId` - Mounted read-only Skills & MCP inspector container handle.
 #[must_use]
 pub fn mount_progressive_panel(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
-    let zero_alert: NodeId = view! {
-        EuvAlert {
-            title: PROG_ZERO_ALERT_TITLE.to_string()
-            description: PROG_ZERO_ALERT_DESC.to_string()
-            tone: EuvTone::Success
+    let pal: ThemePalette = tokens.get_palette();
+    let geo: ThemeGeometry = tokens.get_geometry();
+    let active_tab: Signal<usize> = Signal::new(0);
+    let tab_seg: NodeId = view! {
+        EuvSegmented {
+            options: vec![PROG_TAB_SKILLS.to_string(), PROG_TAB_MCP.to_string()]
+            selected: active_tab
             tokens: tokens
         }
     };
@@ -24,62 +26,233 @@ pub fn mount_progressive_panel(state: &AgentClientState, tokens: ThemeTokens) ->
     let on_rescan = move |_: &UiEvent| {
         st_rescan.rescan_progressive_rules();
     };
-    let rescan_btn: NodeId = view! {
-        EuvButton {
-            label: PROG_BTN_RESCAN.to_string()
+    let rescan_btn: NodeId = mount_icon_action_btn(
+        AppIconGlyph::Refresh,
+        PROG_BTN_RESCAN,
+        SHELL_ICON_BTN_SIZE_PX,
+        tokens,
+        on_rescan,
+    );
+    let readonly_badge: NodeId = view! {
+        EuvBadge {
+            label: PROG_BADGE_READONLY.to_string()
+            tone: EuvTone::Neutral
             tokens: tokens
-            small()
-            on_click: on_rescan
         }
     };
-    let toolbar: NodeId = EuvToolbar::new(tokens)
-        .surface(true)
-        .left_item(rescan_btn)
-        .mount();
-    let prog_sig: Signal<ProgressiveContextState> = state.get_progressive_state();
-    let build_kpi_children = move || -> Vec<NodeId> {
-        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
-        let prog: ProgressiveContextState = prog_sig.get();
-        let c1: NodeId = view! {
-            EuvStatCard {
-                label: PROG_STAT_BUILTIN.to_string()
-                value: format!("{BUILTIN_SKILL_COUNT} / {BUILTIN_PROMPT_COUNT}")
-                caption: PROG_STAT_BUILTIN_CAP.to_string()
-                tokens: live_tok
-            }
-        };
-        let c2: NodeId = view! {
-            EuvStatCard {
-                label: PROG_STAT_TIER0.to_string()
-                value: prog.get_discovered().len().to_string()
-                caption: format!("{} metadata tokens", prog.get_total_tier0_tokens())
-                tokens: live_tok
-            }
-        };
-        let c3: NodeId = view! {
-            EuvStatCard {
-                label: PROG_STAT_TIER1.to_string()
-                value: prog.get_active_skills().len().to_string()
-                caption: format!("{} loaded body/resource tokens", prog.get_total_loaded_tokens())
-                tokens: live_tok
-            }
-        };
-        vec![EuvStatGrid::new().card(c1).card(c2).card(c3).mount()]
+    let title_style: Style = style! {
+        FontSize(geo.get_font_body())
+        FontWeight::SemiBold
+        TextColor(pal.get_foreground())
     };
-    let kpi_col_style: Style = style! {
+    let left_hdr_style: Style = style! {
+        FlexDirection::Row
+        AlignItems::Center
+        Gap(SPACE_SM)
+    };
+    let seg_wrap_style: Style = style! {
+        Width(Length::Px(156.0))
+        FlexShrink(0.0)
+    };
+    let seg_wrap: NodeId = view! {
+        row {
+            style: seg_wrap_style
+            { tab_seg }
+        }
+    };
+    let right_hdr_style: Style = style! {
+        FlexDirection::Row
+        AlignItems::Center
+        Gap(SPACE_XS)
+        FlexShrink(0.0)
+    };
+    let header_bar_style: Style = style! {
         Width(Length::Percent(100.0))
-        FlexDirection::Column
+        FlexDirection::Row
+        FlexWrap::Wrap
+        AlignItems::Center
+        JustifyContent::SpaceBetween
+        Gap(SPACE_SM)
+        Padding(Edges::new(SPACE_SM, SPACE_MD, SPACE_SM, SPACE_MD))
+        Background(pal.get_background())
+        FlexShrink(0.0)
     };
-    let kpi_host: NodeId = view! {
-        column {
-            style: kpi_col_style
-            bind_children: build_kpi_children
+    let header_bar: NodeId = view! {
+        row {
+            style: header_bar_style
+            row {
+                style: left_hdr_style
+                text {
+                    style: title_style
+                    { PROG_PAGE_TITLE }
+                }
+                { readonly_badge }
+            }
+            row {
+                style: right_hdr_style
+                { seg_wrap }
+                { rescan_btn }
+            }
         }
     };
-    let st_list: AgentClientState = state.clone();
-    let build_discovered_children = move || -> Vec<NodeId> {
+    let header_div: NodeId = EuvDivider::horizontal(tokens).mount();
+    let prog_sig: Signal<ProgressiveContextState> = state.get_progressive_state();
+    let st_view: AgentClientState = state.clone();
+    let build_tab_body = move || -> Vec<NodeId> {
         let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let lp: ThemePalette = live_tok.get_palette();
+        let lg: ThemeGeometry = live_tok.get_geometry();
         let prog: ProgressiveContextState = prog_sig.get();
+        let tab_idx: usize = active_tab.get();
+        if tab_idx == 1 {
+            if prog.get_mcp_servers().is_empty() {
+                let empty: NodeId = view! {
+                    EuvEmpty {
+                        title: PROG_MCP_EMPTY_TITLE.to_string()
+                        description: PROG_MCP_EMPTY_DESC.to_string()
+                        tokens: live_tok
+                    }
+                };
+                return vec![empty];
+            }
+            let mut nodes: Vec<NodeId> = Vec::with_capacity(prog.get_mcp_servers().len());
+            for srv in prog.get_mcp_servers().iter() {
+                let scope_text: &str = match srv.get_scope() {
+                    RuleScope::GlobalUser => PROG_SCOPE_USER,
+                    _ => PROG_SCOPE_WORKSPACE,
+                };
+                let target_line: String = if srv.get_args().is_empty() {
+                    srv.get_command_or_url().clone()
+                } else {
+                    format!("{} {}", srv.get_command_or_url(), srv.get_args().join(" "))
+                };
+                let meta_line: String = if srv.get_env_keys().is_empty() {
+                    srv.get_source_path().clone()
+                } else {
+                    format!(
+                        "env: {} · {}",
+                        srv.get_env_keys().join(", "),
+                        srv.get_source_path()
+                    )
+                };
+                let tr_badge: NodeId = view! {
+                    EuvBadge {
+                        label: srv.get_transport().clone()
+                        tone: EuvTone::Primary
+                        tokens: live_tok
+                    }
+                };
+                let sc_badge: NodeId = view! {
+                    EuvBadge {
+                        label: scope_text.to_string()
+                        tone: EuvTone::Neutral
+                        tokens: live_tok
+                    }
+                };
+                let card_style: Style = style! {
+                    Width(Length::Percent(100.0))
+                    FlexDirection::Column
+                    Gap(4.0)
+                    Padding(Edges::new(SPACE_SM, SPACE_MD, SPACE_SM, SPACE_MD))
+                    Background(lp.get_card())
+                    Border::new(lg.get_border_width(), lp.get_border())
+                    Radius(lg.get_radius_md())
+                    CursorIcon::Pointer
+                };
+                let top_row_style: Style = style! {
+                    Width(Length::Percent(100.0))
+                    FlexDirection::Row
+                    FlexWrap::Wrap
+                    AlignItems::Center
+                    JustifyContent::SpaceBetween
+                    Gap(SPACE_XS)
+                };
+                let badge_row_style: Style = style! {
+                    FlexDirection::Row
+                    AlignItems::Center
+                    Gap(SPACE_XS)
+                };
+                let name_style: Style = style! {
+                    FontSize(13.0)
+                    FontWeight::SemiBold
+                    TextColor(lp.get_foreground())
+                };
+                let target_style: Style = style! {
+                    FontSize(12.0)
+                    TextColor(lp.get_foreground())
+                    Overflow::Hidden
+                    TextOverflow::Ellipsis
+                };
+                let meta_style: Style = style! {
+                    FontSize(11.0)
+                    TextColor(lp.get_muted_foreground())
+                    Overflow::Hidden
+                    TextOverflow::Ellipsis
+                };
+                let src_path: String = srv.get_source_path().clone();
+                let srv_name: String = srv.get_name().clone();
+                let st_click: AgentClientState = st_view.clone();
+                let on_open_cfg = move |_: &UiEvent| {
+                    st_click.open_local_file_preview(&src_path, &srv_name);
+                };
+                let top_row: NodeId = if srv.get_disabled() {
+                    let dis_badge: NodeId = view! {
+                        EuvBadge {
+                            label: PROG_BADGE_DISABLED.to_string()
+                            tone: EuvTone::Warning
+                            tokens: live_tok
+                        }
+                    };
+                    view! {
+                        row {
+                            style: top_row_style
+                            text {
+                                style: name_style
+                                { srv.get_name().clone() }
+                            }
+                            row {
+                                style: badge_row_style
+                                { tr_badge }
+                                { sc_badge }
+                                { dis_badge }
+                            }
+                        }
+                    }
+                } else {
+                    view! {
+                        row {
+                            style: top_row_style
+                            text {
+                                style: name_style
+                                { srv.get_name().clone() }
+                            }
+                            row {
+                                style: badge_row_style
+                                { tr_badge }
+                                { sc_badge }
+                            }
+                        }
+                    }
+                };
+                let item: NodeId = view! {
+                    column {
+                        style: card_style
+                        on_click: on_open_cfg
+                        { top_row }
+                        text {
+                            style: target_style
+                            { target_line }
+                        }
+                        text {
+                            style: meta_style
+                            { meta_line }
+                        }
+                    }
+                };
+                nodes.push(item);
+            }
+            return nodes;
+        }
         if prog.get_discovered().is_empty() {
             let empty: NodeId = view! {
                 EuvEmpty {
@@ -92,168 +265,131 @@ pub fn mount_progressive_panel(state: &AgentClientState, tokens: ThemeTokens) ->
         }
         let mut nodes: Vec<NodeId> = Vec::with_capacity(prog.get_discovered().len());
         for meta in prog.get_discovered().iter() {
-            let skill_id: String = meta.get_id().clone();
-            let is_loaded: bool = prog.get_active_skills().contains_key(&skill_id);
-            let st_action: AgentClientState = st_list.clone();
-            let id_click: String = skill_id.clone();
-            let on_toggle = move |_: &UiEvent| {
-                if is_loaded {
-                    st_action.unload_progressive_skill(&id_click);
-                } else {
-                    st_action.load_progressive_skill(&id_click);
+            let scope_text: &str = match meta.get_scope() {
+                RuleScope::GlobalUser => PROG_SCOPE_USER,
+                _ => PROG_SCOPE_WORKSPACE,
+            };
+            let vendor_badge: NodeId = view! {
+                EuvBadge {
+                    label: meta.get_vendor().display_name().to_string()
+                    tone: EuvTone::Primary
+                    tokens: live_tok
                 }
             };
-            let action_btn: NodeId = if is_loaded {
-                view! {
-                    EuvButton {
-                        label: PROG_BTN_UNLOAD.to_string()
-                        tokens: live_tok
-                        outline()
-                        small()
-                        on_click: on_toggle
-                    }
+            let scope_badge: NodeId = view! {
+                EuvBadge {
+                    label: scope_text.to_string()
+                    tone: EuvTone::Neutral
+                    tokens: live_tok
                 }
-            } else {
-                view! {
-                    EuvButton {
-                        label: PROG_BTN_LOAD.to_string()
-                        tokens: live_tok
-                        small()
-                        on_click: on_toggle
+            };
+            let card_style: Style = style! {
+                Width(Length::Percent(100.0))
+                FlexDirection::Column
+                Gap(4.0)
+                Padding(Edges::new(SPACE_SM, SPACE_MD, SPACE_SM, SPACE_MD))
+                Background(lp.get_card())
+                Border::new(lg.get_border_width(), lp.get_border())
+                Radius(lg.get_radius_md())
+                CursorIcon::Pointer
+            };
+            let top_row_style: Style = style! {
+                Width(Length::Percent(100.0))
+                FlexDirection::Row
+                FlexWrap::Wrap
+                AlignItems::Center
+                JustifyContent::SpaceBetween
+                Gap(SPACE_XS)
+            };
+            let badge_row_style: Style = style! {
+                FlexDirection::Row
+                AlignItems::Center
+                Gap(SPACE_XS)
+            };
+            let name_style: Style = style! {
+                FontSize(13.0)
+                FontWeight::SemiBold
+                TextColor(lp.get_foreground())
+            };
+            let desc_style: Style = style! {
+                FontSize(12.0)
+                TextColor(lp.get_muted_foreground())
+                Overflow::Hidden
+                TextOverflow::Ellipsis
+            };
+            let path_style: Style = style! {
+                FontSize(11.0)
+                TextColor(lp.get_muted_foreground())
+                Overflow::Hidden
+                TextOverflow::Ellipsis
+            };
+            let entry_path: String = meta.get_entry_path().clone();
+            let skill_name: String = meta.get_name().clone();
+            let st_click: AgentClientState = st_view.clone();
+            let on_open_skill = move |_: &UiEvent| {
+                st_click.open_local_file_preview(&entry_path, &skill_name);
+            };
+            let item: NodeId = view! {
+                column {
+                    style: card_style
+                    on_click: on_open_skill
+                    row {
+                        style: top_row_style
+                        text {
+                            style: name_style
+                            { meta.get_name().clone() }
+                        }
+                        row {
+                            style: badge_row_style
+                            { vendor_badge }
+                            { scope_badge }
+                        }
+                    }
+                    text {
+                        style: desc_style
+                        { meta.get_description().clone() }
+                    }
+                    text {
+                        style: path_style
+                        { meta.get_entry_path().clone() }
                     }
                 }
             };
-            let title: String = format!(
-                "{} [{} · ~{} tok]",
-                meta.get_name(),
-                meta.get_vendor().display_name(),
-                meta.get_estimated_meta_tokens()
-            );
-            let row_node: NodeId = EuvSettingRow::new(title, action_btn, live_tok)
-                .description(meta.get_description().clone())
-                .mount();
-            nodes.push(row_node);
+            nodes.push(item);
         }
         nodes
     };
     let list_col_style: Style = style! {
         Width(Length::Percent(100.0))
         FlexDirection::Column
-        Gap(SPACE_XS)
+        Gap(SPACE_SM)
     };
-    let discovered_host: NodeId = view! {
-        column {
-            style: list_col_style
-            bind_children: build_discovered_children
-        }
-    };
-    let discovered_section: NodeId = EuvSection::new(PROG_SEC_DISCOVERED_TITLE.to_string(), tokens)
-        .subtitle(PROG_SEC_DISCOVERED_SUB)
-        .child(discovered_host)
-        .mount();
-    let st_res: AgentClientState = state.clone();
-    let build_loaded_children = move || -> Vec<NodeId> {
-        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
-        let prog: ProgressiveContextState = prog_sig.get();
-        if prog.get_active_skills().is_empty() {
-            let empty: NodeId = view! {
-                EuvEmpty {
-                    title: PROG_ACTIVE_EMPTY_TITLE.to_string()
-                    description: PROG_ACTIVE_EMPTY_DESC.to_string()
-                    tokens: live_tok
-                }
-            };
-            return vec![empty];
-        }
-        let mut cards: Vec<NodeId> = Vec::new();
-        for (skill_id, loaded) in prog.get_active_skills().iter() {
-            let md_node: NodeId = view! {
-                EuvMarkdown {
-                    source: loaded.get_body_markdown().clone()
-                    tokens: live_tok
-                }
-            };
-            let mut res_row: EuvActionRow = EuvActionRow::new();
-            for res_path in loaded.get_metadata().get_resource_paths().iter() {
-                let st_r: AgentClientState = st_res.clone();
-                let s_id: String = skill_id.clone();
-                let r_path: String = res_path.clone();
-                let on_res = move |_: &UiEvent| {
-                    st_r.load_progressive_resource(&s_id, &r_path);
-                };
-                let btn: NodeId = view! {
-                    EuvButton {
-                        label: format!("Tier 2: {res_path}")
-                        tokens: live_tok
-                        outline()
-                        small()
-                        on_click: on_res
-                    }
-                };
-                res_row = res_row.child(btn);
-            }
-            let res_bar: NodeId = res_row.mount();
-            let card_col_style: Style = style! {
-                Width(Length::Percent(100.0))
-                FlexDirection::Column
-                Gap(SPACE_SM)
-            };
-            let body: NodeId = view! {
-                column {
-                    style: card_col_style
-                    { res_bar }
-                    { md_node }
-                }
-            };
-            let card: NodeId = view! {
-                EuvCard {
-                    title: loaded.get_metadata().get_name().clone()
-                    subtitle: format!(
-                        "{} · {} tok · {} Tier 2 loaded",
-                        loaded.get_metadata().get_entry_path(),
-                        loaded.get_loaded_tokens(),
-                        loaded.get_loaded_resources().len()
-                    )
-                    tokens: live_tok
-                    { body }
-                }
-            };
-            cards.push(card);
-        }
-        cards
-    };
-    let loaded_col_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FlexDirection::Column
-        Gap(SPACE_MD)
-    };
-    let loaded_host: NodeId = view! {
-        column {
-            style: loaded_col_style
-            bind_children: build_loaded_children
-        }
-    };
-    let loaded_section: NodeId = EuvSection::new(PROG_SEC_LOADED_TITLE.to_string(), tokens)
-        .subtitle(PROG_SEC_LOADED_SUB)
-        .child(loaded_host)
-        .mount();
     let scroll_style: Style = style! {
         Width(Length::Percent(100.0))
         FlexGrow(1.0)
         MinHeight(Length::Px(0.0))
         FlexDirection::Column
-        Gap(SPACE_MD)
-        Padding(Edges::all(SPACE_SM))
+        Padding(Edges::all(SPACE_MD))
         Overflow::Scroll
     };
+    let outer_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Height(Length::Percent(100.0))
+        FlexDirection::Column
+        Background(pal.get_background())
+    };
     view! {
-        scroll {
-            style: scroll_style
-            { zero_alert }
-            { toolbar }
-            { kpi_host }
-            { discovered_section }
-            { loaded_section }
+        column {
+            style: outer_style
+            { header_bar }
+            { header_div }
+            scroll {
+                style: scroll_style
+                column {
+                    style: list_col_style
+                    bind_children: build_tab_body
+                }
+            }
         }
     }
 }

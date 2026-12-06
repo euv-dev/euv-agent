@@ -10,13 +10,10 @@ pub const EXP_TREE_NO_MATCHES: &str = "No matching files";
 /// Footer label when no file is selected yet.
 pub const EXP_FOOTER_NO_FILE: &str = "Click any file to view (read-only)";
 
-/// Toolbar button label to refresh the workspace directory tree.
-pub const EXP_BTN_REFRESH: &str = "Sync";
+/// Toolbar button accessible label to refresh the workspace directory tree.
+pub const EXP_BTN_REFRESH: &str = "Refresh Explorer";
 
-/// Toolbar button label to open the Git Clone modal.
-pub const EXP_BTN_CLONE: &str = "Clone";
-
-/// Modal button label dismissing the read-only Code Viewer overlay.
+/// Modal button accessible label dismissing the read-only Code Viewer overlay.
 pub const EXP_BTN_CLOSE_MODAL: &str = "Close";
 
 /// Read-only status badge displayed in the Code Viewer modal header.
@@ -53,26 +50,5 @@ pub const EXP_DIFF_EMPTY_TITLE: &str = "No diff available";
 pub const EXP_DIFF_EMPTY_DESC: &str =
     "Select a tracked file in the Explorer tree to inspect working-tree changes against HEAD";
 
-/// Modal title for cloning a remote or local Git repository.
-pub const EXP_CLONE_MODAL_TITLE: &str = "Clone Git Repository";
-
-/// Field label for Git repository URL.
-pub const EXP_FIELD_URL_LABEL: &str = "Repository URL";
-
-/// Field placeholder for Git repository URL.
-pub const EXP_FIELD_URL_PLACEHOLDER: &str = "https://github.com/org/repo.git";
-
-/// Field label for optional destination directory.
-pub const EXP_FIELD_DIR_LABEL: &str = "Destination Directory (optional)";
-
-/// Field placeholder for optional destination directory.
-pub const EXP_FIELD_DIR_PLACEHOLDER: &str = "Leave empty for repository name";
-
-/// Primary modal confirm button label for cloning.
-pub const EXP_BTN_CLONE_CONFIRM: &str = "Clone Repository";
-
-/// Outline modal cancel button label.
-pub const EXP_BTN_CANCEL: &str = "Cancel";
-
-/// Maximum logical width of the wide read-only Code Viewer modal dialog (`1120px`).
-pub const EXP_CODE_MODAL_MAX_WIDTH: f32 = 1120.0;
+/// Maximum logical width of the wide adaptive read-only Code Viewer modal dialog (`1480px`).
+pub const EXP_CODE_MODAL_MAX_WIDTH: f32 = 1480.0;

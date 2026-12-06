@@ -56,3 +56,42 @@ fn progressive_filesystem_loader_enforces_zero_builtins_and_three_tiers() {
     assert_eq!(state.get_total_loaded_tokens(), 0);
     let _: Result<(), io::Error> = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn local_mcp_discovery_reads_json_and_toml_without_exposing_secret_values() {
+    let ws: PathBuf = make_temp_dir("mcp-ws");
+    let home: PathBuf = make_temp_dir("mcp-home");
+    fs::write(
+        ws.join(".mcp.json"),
+        r#"{"mcpServers":{"agy-fast":{"command":"node","args":["dist/mcp.mjs"],"env":{"SECRET_TOKEN":"super-secret-value"}}}}"#,
+    )
+    .unwrap();
+    fs::create_dir_all(home.join(".codex")).unwrap();
+    fs::write(
+        home.join(".codex/config.toml"),
+        "[mcp_servers.remote_api]\nurl = \"https://mcp.example.com/sse\"\n[mcp_servers.remote_api.env]\nAPI_KEY = \"never-leak\"\n",
+    )
+    .unwrap();
+    let state: ProgressiveContextState = scan_tier0_metadata(&ws, Some(&home));
+    assert!(state.has_zero_builtins());
+    assert_eq!(state.get_mcp_servers().len(), 2);
+    let ws_srv: &DiscoveredMcpServer = state
+        .get_mcp_servers()
+        .iter()
+        .find(|s: &&DiscoveredMcpServer| s.get_name() == "agy-fast")
+        .unwrap();
+    assert_eq!(ws_srv.get_transport(), MCP_TRANSPORT_STDIO);
+    assert_eq!(ws_srv.get_command_or_url(), "node");
+    assert_eq!(ws_srv.get_args(), &vec!["dist/mcp.mjs".to_string()]);
+    assert_eq!(ws_srv.get_env_keys(), &vec!["SECRET_TOKEN".to_string()]);
+    let home_srv: &DiscoveredMcpServer = state
+        .get_mcp_servers()
+        .iter()
+        .find(|s: &&DiscoveredMcpServer| s.get_name() == "remote_api")
+        .unwrap();
+    assert_eq!(home_srv.get_transport(), MCP_TRANSPORT_HTTP);
+    assert_eq!(home_srv.get_scope(), RuleScope::GlobalUser);
+    assert_eq!(home_srv.get_env_keys(), &vec!["API_KEY".to_string()]);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&home);
+}

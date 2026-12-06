@@ -172,6 +172,120 @@ pub fn mount_chat_panel(
             bind_children: build_dynamic_strip
         }
     };
+    let draft_sig: Signal<String> = state.get_composer_draft();
+    let st_slash: AgentClientState = state.clone();
+    let build_slash_suggestions = move || -> Vec<NodeId> {
+        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let lp: ThemePalette = live_tok.get_palette();
+        let lg: ThemeGeometry = live_tok.get_geometry();
+        let draft: String = draft_sig.get();
+        let trimmed: &str = draft.trim_start();
+        if !trimmed.starts_with('/') || trimmed.contains('\n') {
+            return Vec::new();
+        }
+        let head_query: String = trimmed
+            .split_whitespace()
+            .next()
+            .unwrap_or("/")
+            .to_ascii_lowercase();
+        let matches: Vec<(&'static str, &'static str, bool)> = HERMES_SLASH_SUGGESTIONS
+            .iter()
+            .copied()
+            .filter(|(cmd, _, _): &(&str, &str, bool)| cmd.starts_with(head_query.as_str()))
+            .take(6)
+            .collect();
+        if matches.is_empty() {
+            return Vec::new();
+        }
+        let mut items: Vec<NodeId> = Vec::with_capacity(matches.len());
+        for (cmd, desc, instant_exec) in matches {
+            let st_pick: AgentClientState = st_slash.clone();
+            let draft_target: Signal<String> = draft_sig;
+            let on_pick = move |_: &UiEvent| {
+                if instant_exec {
+                    let _: bool = draft_target.set_if_changed(String::new());
+                    st_pick.submit_user_input(cmd);
+                } else {
+                    let _: bool = draft_target.set_if_changed(format!("{cmd} "));
+                }
+            };
+            let cmd_style: Style = style! {
+                FontSize(12.0)
+                FontWeight::SemiBold
+                TextColor(lp.get_primary())
+                FlexShrink(0.0)
+            };
+            let desc_style: Style = style! {
+                FontSize(11.5)
+                TextColor(lp.get_muted_foreground())
+                Overflow::Hidden
+                TextOverflow::Ellipsis
+                FlexGrow(1.0)
+                FlexShrink(1.0)
+                MinWidth(Length::Px(0.0))
+            };
+            let item_row_style: Style = style! {
+                Width(Length::Percent(100.0))
+                FlexDirection::Row
+                AlignItems::Center
+                Gap(SPACE_SM)
+                Padding(Edges::new(4.0, SPACE_SM, 4.0, SPACE_SM))
+                Radius(lg.get_radius_sm())
+                CursorIcon::Pointer
+            };
+            let row_node: NodeId = view! {
+                row {
+                    style: item_row_style
+                    on_click: on_pick
+                    text {
+                        style: cmd_style
+                        { cmd }
+                    }
+                    text {
+                        style: desc_style
+                        { desc }
+                    }
+                }
+            };
+            items.push(row_node);
+        }
+        let tray_style: Style = style! {
+            Width(Length::Percent(100.0))
+            FlexDirection::Column
+            Gap(2.0)
+            Padding(Edges::all(4.0))
+            Background(lp.get_card())
+            Border::new(lg.get_border_width(), lp.get_border())
+            Radius(lg.get_radius_md())
+            FlexShrink(0.0)
+        };
+        let tray: NodeId = view! {
+            column {
+                style: tray_style
+            }
+        };
+        let ctx: Context = current_context();
+        ctx.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                for item in items {
+                    tree.append_child(tray, item);
+                }
+            },
+            (),
+        );
+        vec![tray]
+    };
+    let slash_host_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Column
+        FlexShrink(0.0)
+    };
+    let slash_host: NodeId = view! {
+        column {
+            style: slash_host_style
+            bind_children: build_slash_suggestions
+        }
+    };
     let store_sig: Signal<ModelConfigStore> = state.get_model_store();
     let st_composer: AgentClientState = state.clone();
     let build_composer_slot = move || -> Vec<NodeId> {
@@ -260,6 +374,7 @@ pub fn mount_chat_panel(
                     { dynamic_host }
                 }
                 { welcome_host }
+                { slash_host }
                 { composer_host }
             }
         }
