@@ -613,9 +613,9 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "lombok-macros"
-version = "11.2.0"
+version = "11.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3fcfcbbadd9928db824554a844f679a97ff1bb2778144e14594e4d807b294066"
+checksum = "cfcf2928e97827dff7cbcc644a007a0f655d54a25e2707ec37196f9302989fe2"
 dependencies = [
  "proc-macro2",
  "quote",
