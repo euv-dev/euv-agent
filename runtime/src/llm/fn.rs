@@ -453,6 +453,161 @@ pub fn build_progressive_system_context(engine: &AgentRuntimeEngine) -> Option<S
     }
 }
 
+/// Builds a single OpenAI-compatible function tool schema [`Value`] from a [`PluginToolSpec`].
+///
+/// # Arguments
+///
+/// - `&PluginToolSpec` - Active plugin tool specification.
+///
+/// # Returns
+///
+/// - `Value` - OpenAI-compatible function tool schema object.
+#[must_use]
+pub fn build_plugin_tool_schema(spec: &PluginToolSpec) -> Value {
+    let raw_params: &str = spec.get_parameters_schema_json().trim();
+    let params_val: Value = if raw_params.is_empty() {
+        json_obj(vec![
+            (JKEY_TYPE, jstr(JVAL_OBJECT)),
+            (JKEY_PROPERTIES, Value::Object(Map::new())),
+        ])
+    } else {
+        match from_str::<Value>(raw_params) {
+            Ok(val) if val.is_object() => val,
+            _ => json_obj(vec![
+                (JKEY_TYPE, jstr(JVAL_OBJECT)),
+                (JKEY_PROPERTIES, Value::Object(Map::new())),
+            ]),
+        }
+    };
+    json_obj(vec![
+        (JKEY_TYPE, jstr(JVAL_FUNCTION)),
+        (
+            JKEY_FUNCTION,
+            json_obj(vec![
+                (JKEY_NAME, jstr(spec.get_name())),
+                (JKEY_DESCRIPTION, jstr(spec.get_description())),
+                (JKEY_PARAMETERS, params_val),
+            ]),
+        ),
+    ])
+}
+
+/// Builds the combined OpenAI-style tool schema array containing core workspace tools plus active plugin tools.
+///
+/// # Arguments
+///
+/// - `&[PluginToolSpec]` - Active LLM-callable tools contributed by enabled plugins.
+///
+/// # Returns
+///
+/// - `Vec<Value>` - Deduplicated JSON tool definitions preserving core tools first.
+#[must_use]
+pub fn build_agent_tool_schemas_with_plugins(plugin_tools: &[PluginToolSpec]) -> Vec<Value> {
+    let mut schemas: Vec<Value> = build_agent_tool_schemas();
+    let mut seen: HashSet<String> = schemas
+        .iter()
+        .filter_map(|schema: &Value| {
+            schema
+                .pointer(JPTR_FUNCTION_NAME)
+                .and_then(|v: &Value| v.as_str())
+                .map(str::to_string)
+        })
+        .collect();
+    for spec in plugin_tools.iter() {
+        let clean_name: &str = spec.get_name().trim();
+        if !clean_name.is_empty() && seen.insert(clean_name.to_string()) {
+            schemas.push(build_plugin_tool_schema(spec));
+        }
+    }
+    schemas
+}
+
+/// Composes optional system context messages from an explicit user persona and external progressive rules, emitting zero messages when both are empty.
+///
+/// # Arguments
+///
+/// - `&AgentRuntimeEngine` - Active runtime engine.
+/// - `Option<&str>` - Optional user-authored custom system persona (`UserPreferences::custom_system_persona`).
+///
+/// # Returns
+///
+/// - `Vec<LlmChatMessage>` - Zero, one, or two system messages with strictly zero built-in prompts.
+#[must_use]
+pub fn compose_system_context_messages(
+    engine: &AgentRuntimeEngine,
+    custom_system_persona: Option<&str>,
+) -> Vec<LlmChatMessage> {
+    let mut messages: Vec<LlmChatMessage> = Vec::new();
+    if let Some(persona) = custom_system_persona {
+        let trimmed: &str = persona.trim();
+        if !trimmed.is_empty() {
+            messages.push(LlmChatMessage::new(
+                LlmMessageRole::System,
+                trimmed.to_string(),
+            ));
+        }
+    }
+    if let Some(ext_ctx) = build_progressive_system_context(engine) {
+        messages.push(LlmChatMessage::new(LlmMessageRole::System, ext_ctx));
+    }
+    messages
+}
+
+/// Returns `true` when `tool_name` identifies one of the built-in runtime workspace tools.
+///
+/// # Arguments
+///
+/// - `&str` - Tool identifier requested by the model.
+///
+/// # Returns
+///
+/// - `bool` - `true` for core runtime workspace tools, `false` for plugin or unknown tools.
+#[must_use]
+fn is_builtin_runtime_tool(tool_name: &str) -> bool {
+    matches!(
+        tool_name,
+        TOOL_LIST_DIRECTORY
+            | TOOL_READ_FILE
+            | TOOL_WRITE_FILE
+            | TOOL_SEARCH_FILES
+            | TOOL_RUN_COMMAND
+            | TOOL_GIT_CLONE
+            | TOOL_LOAD_SKILL
+    )
+}
+
+/// Executes a single LLM tool call, routing non-core tool names through `plugin_dispatch` before falling back to runtime RPC.
+///
+/// # Arguments
+///
+/// - `&AgentRuntimeEngine` - Active runtime engine executing core workspace tools.
+/// - `&LlmToolCall` - Tool invocation emitted by the LLM.
+/// - `&mut PluginFn` - Callback resolving and executing active plugin tools.
+///
+/// # Returns
+///
+/// - `(String, bool, Option<LlmPendingApproval>)` - Serialized JSON tool output, mutation flag, and optional pending approval.
+#[must_use]
+pub fn execute_agent_tool_call_with_plugin<PluginFn>(
+    engine: &AgentRuntimeEngine,
+    call: &LlmToolCall,
+    plugin_dispatch: &mut PluginFn,
+) -> (String, bool, Option<LlmPendingApproval>)
+where
+    PluginFn: FnMut(&PluginToolCallRequest) -> Option<PluginToolCallResult>,
+{
+    if !is_builtin_runtime_tool(call.get_name()) {
+        let req: PluginToolCallRequest =
+            PluginToolCallRequest::new(call.get_name().clone(), call.get_arguments_json().clone());
+        if let Some(plugin_res) = plugin_dispatch(&req) {
+            let serialized: String =
+                to_string(&plugin_res).unwrap_or_else(|_| EMPTY_JSON_OBJ.to_string());
+            return (serialized, false, None);
+        }
+    }
+    execute_agent_tool_call(engine, call)
+}
+
 /// Builds the OpenAI-style function tool schema array exposing real workspace operations to the LLM.
 ///
 /// # Returns
@@ -1109,18 +1264,6 @@ fn parse_gemini_response(parsed: &Value) -> (String, Vec<LlmToolCall>, u32, u32)
     (text_parts.join("\n"), calls, prompt_tok, comp_tok)
 }
 
-/// Executes one single upstream HTTP completion step for the configured wire protocol.
-///
-/// # Arguments
-///
-/// - `&Agent` - Reusable native HTTP client agent.
-/// - `&ModelProviderProfile` - Active custom model profile.
-/// - `&str` - Resolved API key string.
-/// - `&[LlmChatMessage]` - Serialized conversation messages for this step.
-/// - `&[Value]` - Workspace tool definitions.
-///
-/// # Returns
-///
 /// Reads an OpenAI/Anthropic/Gemini Server-Sent Events stream incrementally, forwarding text deltas live via `on_delta`.
 ///
 /// # Arguments
@@ -1787,30 +1930,36 @@ where
     Ok(result)
 }
 
-/// Runs a complete multi-turn agentic LLM turn against `profile` with live SSE Markdown streaming and tool execution.
+/// Runs a complete multi-turn agentic LLM turn with active plugin tool schemas, optional user persona, live SSE streaming, and plugin tool dispatch.
 ///
 /// # Arguments
 ///
 /// - `&AgentRuntimeEngine` - Active runtime engine executing workspace tools.
 /// - `&ModelProviderProfile` - User-configured custom model profile.
 /// - `&[LlmChatMessage]` - Conversation message history ending with the latest user turn.
+/// - `(&[PluginToolSpec], Option<&str>)` - Tuple of `(active_plugin_tools, optional_custom_system_persona)`.
 /// - `&AtomicBool` - Cancellation flag checked between SSE chunks and tool steps.
 /// - `EventFn` - Live streaming event callback receiving incremental Markdown deltas and tool status.
+/// - `PluginFn` - Callback routing non-core tool calls to active plugins.
 ///
 /// # Returns
 ///
 /// - `Result<LlmAgentTurnResult, String>` - Final assistant Markdown, token stats, pending approvals, and mutation flag.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn run_agent_turn_streaming<EventFn>(
+pub fn run_agent_turn_streaming_with_plugins<EventFn, PluginFn>(
     engine: &AgentRuntimeEngine,
     profile: &ModelProviderProfile,
     history: &[LlmChatMessage],
+    plugin_context: (&[PluginToolSpec], Option<&str>),
     cancel_flag: &AtomicBool,
     mut on_event: EventFn,
+    mut plugin_dispatch: PluginFn,
 ) -> Result<LlmAgentTurnResult, String>
 where
     EventFn: FnMut(LlmStreamEvent),
+    PluginFn: FnMut(&PluginToolCallRequest) -> Option<PluginToolCallResult>,
 {
+    let (plugin_tools, custom_system_persona): (&[PluginToolSpec], Option<&str>) = plugin_context;
     profile.validate()?;
     let resolved_key: String = resolve_profile_api_key(profile);
     let cfg: Config = Agent::config_builder()
@@ -1818,11 +1967,11 @@ where
         .http_status_as_error(false)
         .build();
     let agent: Agent = cfg.into();
-    let tools: Vec<Value> = build_agent_tool_schemas();
+    let tools: Vec<Value> = build_agent_tool_schemas_with_plugins(plugin_tools);
     let mut convo: Vec<LlmChatMessage> = Vec::with_capacity(history.len() + 8);
-    if let Some(ext_ctx) = build_progressive_system_context(engine) {
-        convo.push(LlmChatMessage::new(LlmMessageRole::System, ext_ctx));
-    }
+    let sys_msgs: Vec<LlmChatMessage> =
+        compose_system_context_messages(engine, custom_system_persona);
+    convo.extend(sys_msgs);
     convo.extend(history.iter().cloned());
     let turn_start: Instant = Instant::now();
     let mut total_prompt: u32 = 0;
@@ -1888,7 +2037,7 @@ where
             on_event(LlmStreamEvent::ToolStarted(call.get_name().clone()));
             let tool_start: Instant = Instant::now();
             let (tool_json, mutated, maybe_approval): (String, bool, Option<LlmPendingApproval>) =
-                execute_agent_tool_call(engine, call);
+                execute_agent_tool_call_with_plugin(engine, call, &mut plugin_dispatch);
             let tool_ms: f32 = tool_start.elapsed().as_secs_f32() * 1000.0;
             if mutated {
                 workspace_mutated = true;
@@ -1931,6 +2080,116 @@ where
     result.set_pending_approvals(pending_approvals);
     result.set_workspace_mutated(workspace_mutated);
     Ok(result)
+}
+
+/// WebAssembly stub returning an unsupported error for native plugin-enabled streaming LLM execution.
+///
+/// # Arguments
+///
+/// - `&AgentRuntimeEngine` - Active runtime engine (unused on WebAssembly).
+/// - `&ModelProviderProfile` - Target custom model profile (unused on WebAssembly).
+/// - `&[LlmChatMessage]` - Conversation message history (unused on WebAssembly).
+/// - `(&[PluginToolSpec], Option<&str>)` - Plugin tool schemas and optional persona (unused on WebAssembly).
+/// - `&AtomicBool` - Cancellation flag (unused on WebAssembly).
+/// - `EventFn` - Streaming event callback (unused on WebAssembly).
+/// - `PluginFn` - Plugin tool dispatch callback (unused on WebAssembly).
+///
+/// # Returns
+///
+/// - `Result<LlmAgentTurnResult, String>` - Always returns `Err(ERR_WASM_LLM_UNSUPPORTED)`.
+#[cfg(target_arch = "wasm32")]
+pub fn run_agent_turn_streaming_with_plugins<EventFn, PluginFn>(
+    _engine: &AgentRuntimeEngine,
+    _profile: &ModelProviderProfile,
+    _history: &[LlmChatMessage],
+    _plugin_context: (&[PluginToolSpec], Option<&str>),
+    _cancel_flag: &AtomicBool,
+    _on_event: EventFn,
+    _plugin_dispatch: PluginFn,
+) -> Result<LlmAgentTurnResult, String>
+where
+    EventFn: FnMut(LlmStreamEvent),
+    PluginFn: FnMut(&PluginToolCallRequest) -> Option<PluginToolCallResult>,
+{
+    Err(ERR_WASM_LLM_UNSUPPORTED.to_string())
+}
+
+/// Runs a streaming multi-turn LLM turn wired directly to a [`PluginRegistry`] for active tool schemas and O(1) plugin tool dispatch.
+///
+/// # Arguments
+///
+/// - `&AgentRuntimeEngine` - Active runtime engine executing core workspace tools.
+/// - `&ModelProviderProfile` - User-configured custom model profile.
+/// - `&[LlmChatMessage]` - Conversation message history ending with the latest user turn.
+/// - `&mut PluginRegistry` - Active microkernel plugin registry supplying enabled tools and dispatch.
+/// - `Option<&str>` - Optional user-authored custom system persona (`UserPreferences::custom_system_persona`).
+/// - `&AtomicBool` - Cancellation flag checked between SSE chunks and tool steps.
+/// - `EventFn` - Live streaming event callback receiving incremental Markdown deltas and tool status.
+///
+/// # Returns
+///
+/// - `Result<LlmAgentTurnResult, String>` - Final assistant Markdown, token stats, pending approvals, and mutation flag.
+pub fn run_agent_turn_streaming_with_registry<EventFn>(
+    engine: &AgentRuntimeEngine,
+    profile: &ModelProviderProfile,
+    history: &[LlmChatMessage],
+    registry: &mut PluginRegistry,
+    custom_system_persona: Option<&str>,
+    cancel_flag: &AtomicBool,
+    on_event: EventFn,
+) -> Result<LlmAgentTurnResult, String>
+where
+    EventFn: FnMut(LlmStreamEvent),
+{
+    let plugin_tools: Vec<PluginToolSpec> = registry
+        .active_tools()
+        .into_iter()
+        .map(|(_, spec): (String, PluginToolSpec)| spec)
+        .collect();
+    run_agent_turn_streaming_with_plugins(
+        engine,
+        profile,
+        history,
+        (&plugin_tools, custom_system_persona),
+        cancel_flag,
+        on_event,
+        |req: &PluginToolCallRequest| registry.dispatch_tool_call(req),
+    )
+}
+
+/// Runs a complete multi-turn agentic LLM turn against `profile` with live SSE Markdown streaming and tool execution.
+///
+/// # Arguments
+///
+/// - `&AgentRuntimeEngine` - Active runtime engine executing workspace tools.
+/// - `&ModelProviderProfile` - User-configured custom model profile.
+/// - `&[LlmChatMessage]` - Conversation message history ending with the latest user turn.
+/// - `&AtomicBool` - Cancellation flag checked between SSE chunks and tool steps.
+/// - `EventFn` - Live streaming event callback receiving incremental Markdown deltas and tool status.
+///
+/// # Returns
+///
+/// - `Result<LlmAgentTurnResult, String>` - Final assistant Markdown, token stats, pending approvals, and mutation flag.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn run_agent_turn_streaming<EventFn>(
+    engine: &AgentRuntimeEngine,
+    profile: &ModelProviderProfile,
+    history: &[LlmChatMessage],
+    cancel_flag: &AtomicBool,
+    on_event: EventFn,
+) -> Result<LlmAgentTurnResult, String>
+where
+    EventFn: FnMut(LlmStreamEvent),
+{
+    run_agent_turn_streaming_with_plugins(
+        engine,
+        profile,
+        history,
+        (&[], None),
+        cancel_flag,
+        on_event,
+        |_: &PluginToolCallRequest| None,
+    )
 }
 
 /// Runs a complete multi-turn agentic LLM turn against `profile`, executing real workspace tools under active Permission/YOLO rules with strictly zero built-in system prompts.

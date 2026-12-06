@@ -184,12 +184,125 @@ pub(crate) fn draw_app_icon_glyph(
             seg(dl, 5.4, 8.0, 10.6, 8.0);
             seg(dl, 5.4, 10.6, 9.2, 10.6);
         }
+        AppIconGlyph::Memory => {
+            dl.push(DrawCommand::FillRoundedRect {
+                rect: Rect::new(ox + 2.6 * u, oy + 2.4 * u, 10.8 * u, 4.0 * u),
+                color: COLOR_TRANSPARENT,
+                radius: CornerRadius::all((1.8 * u).max(1.0)),
+                border: Border::new(sw, color),
+            });
+            dl.push(DrawCommand::FillRoundedRect {
+                rect: Rect::new(ox + 2.6 * u, oy + 6.4 * u, 10.8 * u, 3.8 * u),
+                color: COLOR_TRANSPARENT,
+                radius: CornerRadius::all((1.4 * u).max(1.0)),
+                border: Border::new(sw, color),
+            });
+            dl.push(DrawCommand::FillRoundedRect {
+                rect: Rect::new(ox + 2.6 * u, oy + 10.0 * u, 10.8 * u, 3.8 * u),
+                color: COLOR_TRANSPARENT,
+                radius: CornerRadius::all((1.8 * u).max(1.0)),
+                border: Border::new(sw, color),
+            });
+        }
+        AppIconGlyph::Search | AppIconGlyph::Palette => {
+            dl.push(DrawCommand::FillRoundedRect {
+                rect: Rect::new(ox + 2.4 * u, oy + 2.4 * u, 8.2 * u, 8.2 * u),
+                color: COLOR_TRANSPARENT,
+                radius: CornerRadius::all(4.1 * u),
+                border: Border::new(sw, color),
+            });
+            seg(dl, 9.6, 9.6, 13.6, 13.6);
+        }
+        AppIconGlyph::Replay => {
+            dl.push(DrawCommand::FillRoundedRect {
+                rect: Rect::new(ox + 2.4 * u, oy + 2.4 * u, 11.2 * u, 11.2 * u),
+                color: COLOR_TRANSPARENT,
+                radius: CornerRadius::all((2.2 * u).max(1.5)),
+                border: Border::new(sw, color),
+            });
+            seg(dl, 6.2, 5.0, 11.2, 8.0);
+            seg(dl, 11.2, 8.0, 6.2, 11.0);
+            seg(dl, 6.2, 5.0, 6.2, 11.0);
+        }
+        AppIconGlyph::Plugins => {
+            dl.push(DrawCommand::FillRoundedRect {
+                rect: Rect::new(ox + 2.2 * u, oy + 2.2 * u, 5.0 * u, 5.0 * u),
+                color: COLOR_TRANSPARENT,
+                radius: CornerRadius::all((1.2 * u).max(1.0)),
+                border: Border::new(sw, color),
+            });
+            dl.push(DrawCommand::FillRoundedRect {
+                rect: Rect::new(ox + 8.8 * u, oy + 2.2 * u, 5.0 * u, 5.0 * u),
+                color: COLOR_TRANSPARENT,
+                radius: CornerRadius::all((1.2 * u).max(1.0)),
+                border: Border::new(sw, color),
+            });
+            dl.push(DrawCommand::FillRoundedRect {
+                rect: Rect::new(ox + 2.2 * u, oy + 8.8 * u, 5.0 * u, 5.0 * u),
+                color: COLOR_TRANSPARENT,
+                radius: CornerRadius::all((1.2 * u).max(1.0)),
+                border: Border::new(sw, color),
+            });
+            dl.push(DrawCommand::FillRoundedRect {
+                rect: Rect::new(ox + 8.8 * u, oy + 8.8 * u, 5.0 * u, 5.0 * u),
+                color,
+                radius: CornerRadius::all((1.2 * u).max(1.0)),
+                border: Border::default(),
+            });
+        }
+        AppIconGlyph::Lock => {
+            dl.push(DrawCommand::FillRoundedRect {
+                rect: Rect::new(ox + 3.2 * u, oy + 7.2 * u, 9.6 * u, 6.6 * u),
+                color: COLOR_TRANSPARENT,
+                radius: CornerRadius::all((1.6 * u).max(1.0)),
+                border: Border::new(sw, color),
+            });
+            dl.push(DrawCommand::FillRoundedRect {
+                rect: Rect::new(ox + 5.2 * u, oy + 2.4 * u, 5.6 * u, 5.2 * u),
+                color: COLOR_TRANSPARENT,
+                radius: CornerRadius::all((2.6 * u).max(1.5)),
+                border: Border::new(sw, color),
+            });
+        }
+        AppIconGlyph::Sparkles => {
+            seg(dl, 8.0, 2.0, 8.0, 14.0);
+            seg(dl, 2.0, 8.0, 14.0, 8.0);
+            seg(dl, 4.2, 4.2, 11.8, 11.8);
+            seg(dl, 11.8, 4.2, 4.2, 11.8);
+        }
         AppIconGlyph::Sun
         | AppIconGlyph::Moon
         | AppIconGlyph::Refresh
         | AppIconGlyph::Close
         | AppIconGlyph::Menu
         | AppIconGlyph::Trash => {}
+    }
+}
+
+/// Maps a manifest icon string key onto its corresponding vector [`AppIconGlyph`].
+///
+/// # Arguments
+///
+/// - `&str` - Lowercase icon key declared in a `PluginViewSpec` or `PluginManifest`.
+///
+/// # Returns
+///
+/// - `AppIconGlyph` - Resolved native vector icon glyph.
+#[must_use]
+pub fn app_icon_glyph_for_key(key: &str) -> AppIconGlyph {
+    match key.trim().to_ascii_lowercase().as_str() {
+        ICON_KEY_CHAT => AppIconGlyph::Chat,
+        ICON_KEY_CLOCK => AppIconGlyph::Clock,
+        ICON_KEY_MEMORY => AppIconGlyph::Memory,
+        ICON_KEY_SEARCH => AppIconGlyph::Search,
+        ICON_KEY_REPLAY => AppIconGlyph::Replay,
+        ICON_KEY_RULES => AppIconGlyph::Rules,
+        ICON_KEY_TERMINAL => AppIconGlyph::Terminal,
+        ICON_KEY_SWARM => AppIconGlyph::Swarm,
+        ICON_KEY_PLUGINS => AppIconGlyph::Plugins,
+        ICON_KEY_PALETTE => AppIconGlyph::Palette,
+        ICON_KEY_LOCK => AppIconGlyph::Lock,
+        _ => AppIconGlyph::Sparkles,
     }
 }
 
@@ -781,7 +894,8 @@ pub(crate) fn mount_workspace_header(
 ) -> NodeId {
     let pal: ThemePalette = tokens.get_palette();
     let st_ctx: AgentClientState = state.clone();
-    let center_view_sig: Signal<WorkspaceCenterView> = state.get_center_view();
+    let active_vid_sig: Signal<String> = state.get_active_plugin_view_id();
+    let snaps_title_sig: Signal<Vec<PluginStatusSnapshot>> = state.get_plugin_snapshots();
     let active_thread_sig: Signal<String> = state.get_active_thread_id();
     let threads_sig: Signal<Vec<AgentConversationThread>> = state.get_threads();
     let build_context_title = move || -> Vec<NodeId> {
@@ -790,13 +904,21 @@ pub(crate) fn mount_workspace_header(
         let lg: ThemeGeometry = live_tok.get_geometry();
         let _active_tid: String = active_thread_sig.get();
         let _threads: Vec<AgentConversationThread> = threads_sig.get();
-        let active_view: WorkspaceCenterView = center_view_sig.get();
-        let context_label: String = match active_view {
-            WorkspaceCenterView::Chat => st_ctx.active_thread_title(),
-            WorkspaceCenterView::Schedules => TAB_LABEL_SCHEDULES.to_string(),
-            WorkspaceCenterView::Terminal => TAB_LABEL_TERMINAL.to_string(),
-            WorkspaceCenterView::Swarm => TAB_LABEL_SWARM.to_string(),
-            WorkspaceCenterView::Skills => TAB_LABEL_SKILLS.to_string(),
+        let active_vid: String = active_vid_sig.get();
+        let snaps: Vec<PluginStatusSnapshot> = snaps_title_sig.get();
+        let context_label: String = if active_vid == VIEW_ID_CORE_CHAT {
+            st_ctx.active_thread_title()
+        } else {
+            snaps
+                .iter()
+                .find_map(|snap: &PluginStatusSnapshot| {
+                    snap.get_manifest()
+                        .get_views()
+                        .iter()
+                        .find(|v: &&PluginViewSpec| v.get_id().as_str() == active_vid.as_str())
+                        .map(|v: &PluginViewSpec| v.get_title().clone())
+                })
+                .unwrap_or_else(|| active_vid.clone())
         };
         let title_text: String = if context_label.is_empty() {
             APP_BRAND_NAME.to_string()
@@ -913,22 +1035,64 @@ pub(crate) fn mount_workspace_header(
         }
     };
     let right_open_sig: Signal<bool> = state.get_right_pane_open();
-    let st_right_toggle: AgentClientState = state.clone();
-    let on_right_toggle = move |_: &UiEvent| {
-        if vp_mode == WorkspaceViewportMode::Mobile {
-            st_right_toggle.toggle_overlay(OverlayLayer::MobileFilesDrawer);
-        } else {
-            let cur: bool = right_open_sig.get_untracked();
-            let _: bool = right_open_sig.set_if_changed(!cur);
+    let snaps_hdr_sig: Signal<Vec<PluginStatusSnapshot>> = state.get_plugin_snapshots();
+    let st_hdr_plugins: AgentClientState = state.clone();
+    let build_plugin_header_btns = move || -> Vec<NodeId> {
+        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let snaps: Vec<PluginStatusSnapshot> = snaps_hdr_sig.get();
+        let mut btns: Vec<NodeId> = Vec::new();
+        let palette_on: bool = snaps.iter().any(|s: &PluginStatusSnapshot| {
+            s.get_manifest().get_id() == PLUGIN_ID_BUILTIN_COMMAND_PALETTE && s.get_enabled()
+        });
+        if palette_on {
+            let st_pal: AgentClientState = st_hdr_plugins.clone();
+            let on_palette = move |_: &UiEvent| {
+                st_pal.toggle_overlay(OverlayLayer::CommandPalette);
+            };
+            let pal_btn: NodeId = mount_icon_action_btn(
+                AppIconGlyph::Palette,
+                SHELL_BTN_PALETTE,
+                SHELL_ICON_BTN_SIZE_PX,
+                live_tok,
+                on_palette,
+            );
+            btns.push(pal_btn);
+        }
+        let explorer_on: bool = snaps.iter().any(|s: &PluginStatusSnapshot| {
+            s.get_manifest().get_id() == PLUGIN_ID_BUILTIN_EXPLORER && s.get_enabled()
+        });
+        if explorer_on {
+            let st_right_toggle: AgentClientState = st_hdr_plugins.clone();
+            let on_right_toggle = move |_: &UiEvent| {
+                if vp_mode == WorkspaceViewportMode::Mobile {
+                    st_right_toggle.toggle_overlay(OverlayLayer::MobileFilesDrawer);
+                } else {
+                    let cur: bool = right_open_sig.get_untracked();
+                    let _: bool = right_open_sig.set_if_changed(!cur);
+                }
+            };
+            let files_btn: NodeId = mount_icon_action_btn(
+                AppIconGlyph::Files,
+                SHELL_BTN_FILES,
+                SHELL_ICON_BTN_SIZE_PX,
+                live_tok,
+                on_right_toggle,
+            );
+            btns.push(files_btn);
+        }
+        btns
+    };
+    let plugin_hdr_slot_style: Style = style! {
+        FlexDirection::Row
+        AlignItems::Center
+        Gap(SPACE_XS)
+    };
+    let plugin_hdr_slot: NodeId = view! {
+        row {
+            style: plugin_hdr_slot_style
+            bind_children: build_plugin_header_btns
         }
     };
-    let files_btn: NodeId = mount_icon_action_btn(
-        AppIconGlyph::Files,
-        SHELL_BTN_FILES,
-        SHELL_ICON_BTN_SIZE_PX,
-        tokens,
-        on_right_toggle,
-    );
     let left_group_style: Style = style! {
         FlexDirection::Row
         AlignItems::Center
@@ -967,7 +1131,7 @@ pub(crate) fn mount_workspace_header(
                 style: right_group_style
                 { yolo_slot }
                 { theme_btn }
-                { files_btn }
+                { plugin_hdr_slot }
             }
         }
     };
@@ -1032,21 +1196,14 @@ pub(crate) fn mount_center_stage(
     vp_height: f32,
 ) -> NodeId {
     let pal: ThemePalette = tokens.get_palette();
-    let center_sig: Signal<WorkspaceCenterView> = state.get_center_view();
+    let active_vid_sig: Signal<String> = state.get_active_plugin_view_id();
     let is_compact: bool = vp_mode == WorkspaceViewportMode::Mobile;
     let st_body: AgentClientState = state.clone();
     let build_center_body = move || -> Vec<NodeId> {
         let live_tok: ThemeTokens = live_tokens_untracked(tokens);
-        let active: WorkspaceCenterView = center_sig.get();
-        let child: NodeId = match active {
-            WorkspaceCenterView::Chat => {
-                mount_chat_panel(&st_body, live_tok, is_compact, vp_height)
-            }
-            WorkspaceCenterView::Schedules => mount_schedules_panel(&st_body, live_tok),
-            WorkspaceCenterView::Terminal => mount_terminal_panel(&st_body, live_tok),
-            WorkspaceCenterView::Swarm => mount_swarm_panel(&st_body, live_tok),
-            WorkspaceCenterView::Skills => mount_progressive_panel(&st_body, live_tok),
-        };
+        let active_vid: String = active_vid_sig.get();
+        let child: NodeId =
+            mount_plugin_view(&active_vid, &st_body, live_tok, is_compact, vp_height);
         vec![child]
     };
     let body_host_style: Style = style! {
@@ -1073,41 +1230,6 @@ pub(crate) fn mount_center_stage(
         column {
             style: stage_style
             { body_host }
-        }
-    }
-}
-
-/// Mounts the streamlined Mobile read-only Local Skills & MCP inspector view.
-///
-/// # Arguments
-///
-/// - `&AgentClientState` - Shared reactive client state.
-/// - `ThemeTokens` - Active design tokens.
-///
-/// # Returns
-///
-/// - `NodeId` - Mounted mobile read-only Skills & MCP container handle.
-#[must_use]
-pub(crate) fn mount_mobile_tools_stage(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
-    let center_sig: Signal<WorkspaceCenterView> = state.get_center_view();
-    let st_tools: AgentClientState = state.clone();
-    let build_tools = move || -> Vec<NodeId> {
-        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
-        let child: NodeId = match center_sig.get() {
-            WorkspaceCenterView::Schedules => mount_schedules_panel(&st_tools, live_tok),
-            _ => mount_progressive_panel(&st_tools, live_tok),
-        };
-        vec![child]
-    };
-    let host_style: Style = style! {
-        Width(Length::Percent(100.0))
-        Height(Length::Percent(100.0))
-        FlexDirection::Column
-    };
-    view! {
-        column {
-            style: host_style
-            bind_children: build_tools
         }
     }
 }
@@ -1192,10 +1314,20 @@ pub fn mount_agent_root(state: &AgentClientState) -> NodeId {
     let (safe_area_sig, _): (Signal<SafeAreaInsets>, Signal<ThemeMode>) = use_window();
     let reduced_motion_sig: Signal<bool> = state.get_reduced_motion();
     let mobile_nav_sig: Signal<String> = state.get_mobile_nav_key();
+    let snaps_watch_sig: Signal<Vec<PluginStatusSnapshot>> = state.get_plugin_snapshots();
+    let prefs_watch_sig: Signal<UserPreferences> = state.get_user_preferences();
     let st_nav_watch: AgentClientState = state.clone();
     let st_back: AgentClientState = state.clone();
     let vp_mode_sig: Signal<WorkspaceViewportMode> = Signal::new(
         AgentClientState::classify_viewport(vp_sig.get_untracked().get_width()),
+    );
+    let explorer_enabled_sig: Signal<bool> =
+        Signal::new(state.is_plugin_enabled(PLUGIN_ID_BUILTIN_EXPLORER));
+    let sidebar_w_sig: Signal<f32> = Signal::new(
+        state
+            .get_user_preferences()
+            .get_untracked()
+            .get_sidebar_width_px(),
     );
     let (global_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         let _: SystemEventSubscription = on_system_back(move || {
@@ -1205,6 +1337,17 @@ pub fn mount_agent_root(state: &AgentClientState) -> NodeId {
             let next_mode: WorkspaceViewportMode =
                 AgentClientState::classify_viewport(vp_sig.get().get_width());
             let _: bool = vp_mode_sig.set_if_changed(next_mode);
+        });
+        let _: Effect = Effect::new(move || {
+            let snaps: Vec<PluginStatusSnapshot> = snaps_watch_sig.get();
+            let enabled: bool = snaps.iter().any(|s: &PluginStatusSnapshot| {
+                s.get_manifest().get_id() == PLUGIN_ID_BUILTIN_EXPLORER && s.get_enabled()
+            });
+            let _: bool = explorer_enabled_sig.set_if_changed(enabled);
+        });
+        let _: Effect = Effect::new(move || {
+            let width_px: f32 = prefs_watch_sig.get().get_sidebar_width_px();
+            let _: bool = sidebar_w_sig.set_if_changed(width_px);
         });
         let _: Effect = Effect::new(move || {
             set_reduced_motion(reduced_motion_sig.get());
@@ -1228,23 +1371,34 @@ pub fn mount_agent_root(state: &AgentClientState) -> NodeId {
         match vp_mode {
             WorkspaceViewportMode::Desktop => {
                 let show_left: bool = left_open_sig.get();
-                let show_right: bool = right_open_sig.get();
-                let show_code: bool = code_open_sig.get();
+                let show_right: bool = right_open_sig.get() && explorer_enabled_sig.get();
+                let show_code: bool = code_open_sig.get() && explorer_enabled_sig.get();
                 let body_row_style: Style = style! {
                     Width(Length::Percent(100.0))
                     FlexGrow(1.0)
                     MinHeight(Length::Px(0.0))
                     FlexDirection::Row
                 };
+                let st_key_d: AgentClientState = st_shell.clone();
+                let on_key_d = move |ui_event: &UiEvent| {
+                    if let UiEventKind::KeyDown(KeyCode::Character('k' | 'K'), mods) =
+                        ui_event.get_kind()
+                        && (mods.get_meta() || mods.get_ctrl())
+                        && st_key_d.is_plugin_enabled(PLUGIN_ID_BUILTIN_COMMAND_PALETTE)
+                    {
+                        st_key_d.toggle_overlay(OverlayLayer::CommandPalette);
+                    }
+                };
                 let body_row: NodeId = view! {
                     row {
                         style: body_row_style
+                        on_key: on_key_d
                     }
                 };
                 let left_w: f32 = if show_code {
                     210.0
                 } else {
-                    LEFT_HISTORY_WIDTH_PX
+                    sidebar_w_sig.get()
                 };
                 let left_nodes: Option<(NodeId, NodeId)> = if show_left {
                     let left_wrap_style: Style = style! {
@@ -1332,17 +1486,28 @@ pub fn mount_agent_root(state: &AgentClientState) -> NodeId {
                 vec![header, body_row]
             }
             WorkspaceViewportMode::Tablet => {
-                let show_right: bool = right_open_sig.get();
-                let show_code: bool = code_open_sig.get();
+                let show_right: bool = right_open_sig.get() && explorer_enabled_sig.get();
+                let show_code: bool = code_open_sig.get() && explorer_enabled_sig.get();
                 let body_row_style: Style = style! {
                     Width(Length::Percent(100.0))
                     FlexGrow(1.0)
                     MinHeight(Length::Px(0.0))
                     FlexDirection::Row
                 };
+                let st_key_d: AgentClientState = st_shell.clone();
+                let on_key_d = move |ui_event: &UiEvent| {
+                    if let UiEventKind::KeyDown(KeyCode::Character('k' | 'K'), mods) =
+                        ui_event.get_kind()
+                        && (mods.get_meta() || mods.get_ctrl())
+                        && st_key_d.is_plugin_enabled(PLUGIN_ID_BUILTIN_COMMAND_PALETTE)
+                    {
+                        st_key_d.toggle_overlay(OverlayLayer::CommandPalette);
+                    }
+                };
                 let body_row: NodeId = view! {
                     row {
                         style: body_row_style
+                        on_key: on_key_d
                     }
                 };
                 let center_node: NodeId =
@@ -1411,12 +1576,15 @@ pub fn mount_agent_root(state: &AgentClientState) -> NodeId {
             WorkspaceViewportMode::Mobile => {
                 let vp_h: f32 = vp.get_height();
                 let st_m: AgentClientState = st_shell.clone();
+                let active_vid_m: Signal<String> = st_shell.get_active_plugin_view_id();
                 let build_mobile_body = move || -> Vec<NodeId> {
                     let cur_tok: ThemeTokens = live_tokens_untracked(live_tok);
                     let child: NodeId = match mobile_pane_sig.get() {
                         MobileWorkspacePane::History => mount_history_pane(&st_m, cur_tok),
-                        MobileWorkspacePane::Chat => mount_chat_panel(&st_m, cur_tok, true, vp_h),
-                        MobileWorkspacePane::Tools => mount_mobile_tools_stage(&st_m, cur_tok),
+                        MobileWorkspacePane::Chat | MobileWorkspacePane::Tools => {
+                            let vid: String = active_vid_m.get();
+                            mount_plugin_view(&vid, &st_m, cur_tok, true, vp_h)
+                        }
                     };
                     vec![child]
                 };
@@ -1490,6 +1658,21 @@ pub fn mount_agent_root(state: &AgentClientState) -> NodeId {
             )
         },
     );
+    let palette_slot: NodeId = mount_lazy_overlay_slot(
+        state,
+        state.get_command_palette_open(),
+        |st: &AgentClientState, tok: ThemeTokens| {
+            let body: NodeId = mount_command_palette_body(st, tok);
+            mount_compact_config_modal(
+                st,
+                OverlayLayer::CommandPalette,
+                PAL_MODAL_TITLE,
+                SHELL_OVERLAY_PALETTE,
+                body,
+                tok,
+            )
+        },
+    );
     let root_style: Style = style! {
         Width(Length::Percent(100.0))
         Height(Length::Percent(100.0))
@@ -1505,6 +1688,7 @@ pub fn mount_agent_root(state: &AgentClientState) -> NodeId {
             { mobile_files_slot }
             { code_modal_slot }
             { models_slot }
+            { palette_slot }
         }
     };
     attach_live_theme_remap(state, root_node, tokens);

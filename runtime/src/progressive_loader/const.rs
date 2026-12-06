@@ -15,3 +15,6 @@ pub const ERR_READ_SKILL_FAILED: &str = "failed to read progressive skill entry 
 
 /// Fallback error when a requested Tier 2 auxiliary resource does not exist.
 pub const ERR_RESOURCE_NOT_FOUND: &str = "requested Tier 2 progressive resource not found";
+
+/// Namespace prefix applied to Tier 0 skill identifiers contributed by enabled plugins.
+pub const PLUGIN_SKILL_ID_PREFIX: &str = "plugin:";

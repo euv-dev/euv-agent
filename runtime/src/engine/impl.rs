@@ -168,6 +168,54 @@ impl AgentRuntimeEngine {
         }
     }
 
+    /// Registers Tier 0/1/2 skill packs from an enabled plugin directly into this engine's progressive discovery state.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Owning enabled plugin identifier.
+    /// - `&Path` - Local root directory of the plugin.
+    /// - `&[PluginSkillPackSpec]` - Skill pack specifications from the plugin manifest.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Number of valid filesystem-backed plugin skills indexed into Tier 0 metadata.
+    pub fn register_plugin_skill_packs(
+        &self,
+        plugin_id: &str,
+        plugin_root: &Path,
+        packs: &[PluginSkillPackSpec],
+    ) -> usize {
+        let Self { inner } = self;
+        match inner.lock() {
+            Ok(mut guard) => register_plugin_skill_packs(
+                guard.get_mut_progressive(),
+                plugin_id,
+                plugin_root,
+                packs,
+            ),
+            Err(_) => 0,
+        }
+    }
+
+    /// Synchronizes Tier 0/1/2 skill packs from all currently enabled plugins in `registry` into this engine's progressive state.
+    ///
+    /// # Arguments
+    ///
+    /// - `&PluginRegistry` - Active microkernel plugin registry.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Total count of enabled plugin skills indexed into Tier 0 metadata.
+    pub fn sync_registry_skill_packs(&self, registry: &PluginRegistry) -> usize {
+        let Self { inner } = self;
+        match inner.lock() {
+            Ok(mut guard) => {
+                register_enabled_registry_skill_packs(guard.get_mut_progressive(), registry)
+            }
+            Err(_) => 0,
+        }
+    }
+
     /// Dispatches any [`AgentRpcRequest`] against this runtime engine (used identically for local and remote PC/Mobile calls).
     ///
     /// # Arguments

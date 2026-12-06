@@ -12,17 +12,17 @@ pub fn default_plugins_config_path() -> PathBuf {
         && !home.trim().is_empty()
     {
         return PathBuf::from(home)
-            .join(AGENT_CONFIG_DIR_NAME)
+            .join(KERNEL_CONFIG_DIR_NAME)
             .join(PLUGINS_CONFIG_FILE_NAME);
     }
     if let Ok(profile) = env::var(ENV_VAR_USERPROFILE)
         && !profile.trim().is_empty()
     {
         return PathBuf::from(profile)
-            .join(AGENT_CONFIG_DIR_NAME)
+            .join(KERNEL_CONFIG_DIR_NAME)
             .join(PLUGINS_CONFIG_FILE_NAME);
     }
-    PathBuf::from(AGENT_CONFIG_DIR_NAME).join(PLUGINS_CONFIG_FILE_NAME)
+    PathBuf::from(KERNEL_CONFIG_DIR_NAME).join(PLUGINS_CONFIG_FILE_NAME)
 }
 
 /// Returns the relative fallback configuration path on WebAssembly targets.
@@ -33,7 +33,7 @@ pub fn default_plugins_config_path() -> PathBuf {
 #[cfg(target_arch = "wasm32")]
 #[must_use]
 pub fn default_plugins_config_path() -> PathBuf {
-    PathBuf::from(AGENT_CONFIG_DIR_NAME).join(PLUGINS_CONFIG_FILE_NAME)
+    PathBuf::from(KERNEL_CONFIG_DIR_NAME).join(PLUGINS_CONFIG_FILE_NAME)
 }
 
 /// Returns the default managed directory (`~/.euv-agent/plugins`) for dynamically imported external plugins.
@@ -48,17 +48,17 @@ pub fn default_plugins_dir_path() -> PathBuf {
         && !home.trim().is_empty()
     {
         return PathBuf::from(home)
-            .join(AGENT_CONFIG_DIR_NAME)
+            .join(KERNEL_CONFIG_DIR_NAME)
             .join(PLUGINS_DIR_NAME);
     }
     if let Ok(profile) = env::var(ENV_VAR_USERPROFILE)
         && !profile.trim().is_empty()
     {
         return PathBuf::from(profile)
-            .join(AGENT_CONFIG_DIR_NAME)
+            .join(KERNEL_CONFIG_DIR_NAME)
             .join(PLUGINS_DIR_NAME);
     }
-    PathBuf::from(AGENT_CONFIG_DIR_NAME).join(PLUGINS_DIR_NAME)
+    PathBuf::from(KERNEL_CONFIG_DIR_NAME).join(PLUGINS_DIR_NAME)
 }
 
 /// Returns the relative fallback plugins directory path on WebAssembly targets.
@@ -69,7 +69,7 @@ pub fn default_plugins_dir_path() -> PathBuf {
 #[cfg(target_arch = "wasm32")]
 #[must_use]
 pub fn default_plugins_dir_path() -> PathBuf {
-    PathBuf::from(AGENT_CONFIG_DIR_NAME).join(PLUGINS_DIR_NAME)
+    PathBuf::from(KERNEL_CONFIG_DIR_NAME).join(PLUGINS_DIR_NAME)
 }
 
 /// Loads persisted plugin enablement and imported plugin records from `config_path`, returning defaults when absent.

@@ -8,13 +8,16 @@
 mod boot;
 mod dynamic_renderer;
 mod pages;
+mod plugin_ui;
 mod state;
 
 #[cfg(test)]
 #[path = "../tests/mod.rs"]
 mod tests;
 
-pub use {boot::*, dynamic_renderer::*, pages::*, state::*};
+pub use {boot::*, dynamic_renderer::*, pages::*, plugin_ui::*, state::*};
+
+pub use {euv_agent_kernel::*, euv_agent_plugins::*};
 
 #[cfg(target_arch = "wasm32")]
 use euv_automation::install_wasm_ai_protocol_bridge;
@@ -36,7 +39,8 @@ use std::{
     fs,
     path::{Path, PathBuf},
     rc::Rc,
-    sync::Arc,
+    str::SplitWhitespace,
+    sync::{Arc, Mutex},
 };
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen::prelude::wasm_bindgen;

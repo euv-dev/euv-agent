@@ -1,0 +1,749 @@
+use super::*;
+
+/// Creates a shared [`SharedToolExecutor`] backed by `engine` for injection into [`PluginHostContext`].
+///
+/// # Arguments
+///
+/// - `AgentRuntimeEngine` - Active runtime engine enforcing workspace bounds and Permission/YOLO policy.
+///
+/// # Returns
+///
+/// - `SharedToolExecutor` - Shared reference-counted external tool executor handle.
+#[must_use]
+pub fn create_shared_tool_executor(engine: AgentRuntimeEngine) -> SharedToolExecutor {
+    Arc::new(RuntimeExternalToolExecutor::new(engine))
+}
+
+/// Parses and validates raw JSON tool arguments supplied to an external plugin transport.
+///
+/// # Arguments
+///
+/// - `&str` - Invoked tool identifier for error diagnostics.
+/// - `&str` - Raw JSON arguments payload (empty string defaults to `{}`).
+///
+/// # Returns
+///
+/// - `Result<Value, PluginActionError>` - Parsed JSON [`Value`] or [`PluginActionError::ExecutionFailed`].
+pub(crate) fn parse_tool_args_json(
+    tool_name: &str,
+    args_json: &str,
+) -> Result<Value, PluginActionError> {
+    let trimmed: &str = args_json.trim();
+    if trimmed.is_empty() {
+        return Ok(Value::Object(Map::new()));
+    }
+    from_str::<Value>(trimmed).map_err(|err: Error| PluginActionError::ExecutionFailed {
+        detail: format!("invalid JSON arguments for tool '{tool_name}': {err}"),
+    })
+}
+
+/// Builds ordered `(placeholder, replacement)` pairs combining standard host placeholders and top-level JSON argument keys.
+///
+/// # Arguments
+///
+/// - `&str` - Owning plugin identifier.
+/// - `&str` - Raw serialized JSON arguments string.
+/// - `&Value` - Parsed JSON arguments value.
+/// - `&Path` - Active workspace root path.
+///
+/// # Returns
+///
+/// - `Vec<(String, String)>` - Ordered template placeholder bindings.
+pub(crate) fn build_template_var_pairs(
+    plugin_id: &str,
+    args_json: &str,
+    parsed_args: &Value,
+    workspace_root: &Path,
+) -> Vec<(String, String)> {
+    let ws_text: String = workspace_root.to_string_lossy().to_string();
+    let ws_name: String = workspace_root
+        .file_name()
+        .map(|name: &OsStr| name.to_string_lossy().to_string())
+        .filter(|s: &String| !s.is_empty())
+        .unwrap_or_else(|| PLUGIN_EXEC_DEFAULT_WORKSPACE.to_string());
+    let mut pairs: Vec<(String, String)> = vec![
+        (VAR_ARGS_JSON.to_string(), args_json.to_string()),
+        (VAR_ARGS.to_string(), args_json.to_string()),
+        (VAR_WORKSPACE.to_string(), ws_text),
+        (VAR_WORKSPACE_NAME.to_string(), ws_name),
+        (VAR_PLUGIN_ID.to_string(), plugin_id.to_string()),
+    ];
+    if let Some(obj) = parsed_args.as_object() {
+        for (key, val) in obj.iter() {
+            let val_text: String = match val {
+                Value::String(s) => s.clone(),
+                Value::Null => String::new(),
+                Value::Bool(b) => b.to_string(),
+                Value::Number(n) => n.to_string(),
+                other => to_string(other).unwrap_or_default(),
+            };
+            pairs.push((format!("{{{{arg.{key}}}}}"), val_text.clone()));
+            pairs.push((format!("{{{{{key}}}}}"), val_text));
+        }
+    }
+    pairs
+}
+
+/// Renders template placeholders in `template` using owned `(placeholder, replacement)` pairs.
+///
+/// # Arguments
+///
+/// - `&str` - Source template string.
+/// - `&[(String, String)]` - Owned placeholder replacement pairs.
+///
+/// # Returns
+///
+/// - `String` - Interpolated string.
+pub(crate) fn render_template_owned(template: &str, vars: &[(String, String)]) -> String {
+    let refs: Vec<(&str, &str)> = vars
+        .iter()
+        .map(|(k, v): &(String, String)| (k.as_str(), v.as_str()))
+        .collect();
+    render_template_vars(template, &refs)
+}
+
+/// Renders template placeholders inside a declarative [`DynamicUiBlock`] using owned pairs.
+///
+/// # Arguments
+///
+/// - `&DynamicUiBlock` - Source declarative UI block template.
+/// - `&[(String, String)]` - Owned placeholder replacement pairs.
+///
+/// # Returns
+///
+/// - `DynamicUiBlock` - Interpolated native UI block.
+pub(crate) fn render_block_owned(
+    block: &DynamicUiBlock,
+    vars: &[(String, String)],
+) -> DynamicUiBlock {
+    let refs: Vec<(&str, &str)> = vars
+        .iter()
+        .map(|(k, v): &(String, String)| (k.as_str(), v.as_str()))
+        .collect();
+    render_block_template_vars(block, &refs)
+}
+
+/// Executes a pure declarative [`DynamicToolTransport::StaticTemplate`] transport cleanly on all platforms.
+///
+/// # Arguments
+///
+/// - `&str` - Declarative response template.
+/// - `&[DynamicUiBlock]` - Optional declarative UI blocks.
+/// - `&[(String, String)]` - Template placeholder bindings.
+///
+/// # Returns
+///
+/// - `Result<PluginToolCallResult, PluginActionError>` - Rendered tool output and native UI blocks.
+pub(crate) fn execute_static_template_tool(
+    response_template: &str,
+    blocks: &[DynamicUiBlock],
+    vars: &[(String, String)],
+) -> Result<PluginToolCallResult, PluginActionError> {
+    let rendered: String = render_template_owned(response_template, vars);
+    let rendered_blocks: Vec<DynamicUiBlock> = blocks
+        .iter()
+        .map(|blk: &DynamicUiBlock| render_block_owned(blk, vars))
+        .collect();
+    let mut res: PluginToolCallResult = PluginToolCallResult::new(true, rendered);
+    let _: &mut PluginToolCallResult = res.set_blocks(rendered_blocks);
+    Ok(res)
+}
+
+/// Quotes a single CLI argument safely for native shell dispatch while keeping simple flags unquoted.
+///
+/// # Arguments
+///
+/// - `&str` - Rendered argument token.
+///
+/// # Returns
+///
+/// - `String` - Shell-safe argument representation.
+#[cfg(not(target_arch = "wasm32"))]
+fn quote_cli_arg(arg: &str) -> String {
+    if !arg.is_empty()
+        && arg.chars().all(|ch: char| {
+            ch.is_ascii_alphanumeric()
+                || ch == '-'
+                || ch == '_'
+                || ch == '.'
+                || ch == '/'
+                || ch == ':'
+                || ch == '='
+        })
+    {
+        return arg.to_string();
+    }
+    let escaped: String = arg.replace('\'', PLUGIN_SHELL_SINGLE_QUOTE_ESC);
+    format!("'{escaped}'")
+}
+
+/// Formats a structured JSON status payload for permission-gated CLI tool outcomes.
+///
+/// # Arguments
+///
+/// - `&str` - Status keyword (`requires_approval` or `denied`).
+/// - `&str` - Command line string.
+/// - `&str` - Human-readable policy reason.
+/// - `Option<&str>` - Optional pending approval identifier.
+///
+/// # Returns
+///
+/// - `String` - Serialized JSON diagnostic object.
+#[cfg(not(target_arch = "wasm32"))]
+fn format_cli_gate_json(
+    status: &str,
+    command: &str,
+    reason: &str,
+    approval_id: Option<&str>,
+) -> String {
+    let mut map: Map<String, Value> = Map::new();
+    let _: Option<Value> = map.insert(
+        PLUGIN_CLI_STATUS_KEY.to_string(),
+        Value::String(status.to_string()),
+    );
+    let _: Option<Value> = map.insert(
+        PLUGIN_CLI_COMMAND_KEY.to_string(),
+        Value::String(command.to_string()),
+    );
+    let _: Option<Value> = map.insert(
+        PLUGIN_CLI_REASON_KEY.to_string(),
+        Value::String(reason.to_string()),
+    );
+    if let Some(aid) = approval_id {
+        let _: Option<Value> = map.insert(
+            PLUGIN_CLI_APPROVAL_ID_KEY.to_string(),
+            Value::String(aid.to_string()),
+        );
+    }
+    to_string(&Value::Object(map)).unwrap_or_else(|_| EMPTY_JSON_OBJ.to_string())
+}
+
+/// Executes a [`DynamicToolTransport::Cli`] tool strictly through [`AgentRuntimeEngine`] permission/YOLO gating.
+///
+/// # Arguments
+///
+/// - `&AgentRuntimeEngine` - Backing runtime engine enforcing Permission/YOLO policy.
+/// - `&str` - Owning plugin identifier.
+/// - `&str` - Invoked tool name.
+/// - `&DynamicToolTransport` - CLI transport specification.
+/// - `&[(String, String)]` - Template placeholder bindings.
+/// - `PermissionMode` - Host permission posture.
+///
+/// # Returns
+///
+/// - `Result<PluginToolCallResult, PluginActionError>` - Execution output, permission gate payload, or error.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn execute_cli_tool(
+    engine: &AgentRuntimeEngine,
+    plugin_id: &str,
+    tool_name: &str,
+    transport: &DynamicToolTransport,
+    vars: &[(String, String)],
+    permission_mode: PermissionMode,
+) -> Result<PluginToolCallResult, PluginActionError> {
+    let DynamicToolTransport::Cli {
+        program,
+        args_template,
+        cwd_relative,
+        timeout_ms,
+        read_only,
+    } = transport
+    else {
+        return Err(PluginActionError::ExecutionFailed {
+            detail: format!("expected CLI transport for tool '{tool_name}'"),
+        });
+    };
+    let _: u64 = *timeout_ms;
+    let clean_prog: &str = program.trim();
+    if clean_prog.is_empty()
+        || clean_prog.chars().any(char::is_whitespace)
+        || PLUGIN_UNSAFE_PROGRAM_TOKENS
+            .iter()
+            .any(|tok: &&str| clean_prog.contains(tok))
+    {
+        return Err(PluginActionError::ExecutionFailed {
+            detail: format!("invalid CLI program '{clean_prog}' for tool '{tool_name}'"),
+        });
+    }
+    let cwd_opt: Option<String> = if cwd_relative.trim().is_empty() {
+        None
+    } else {
+        let safe_rel: String =
+            sanitize_plugin_rel_path(cwd_relative).map_err(|err: PluginActionError| {
+                PluginActionError::ExecutionFailed {
+                    detail: format!(
+                        "unsafe cwd_relative for tool '{tool_name}': {}",
+                        err.summary()
+                    ),
+                }
+            })?;
+        Some(safe_rel)
+    };
+    let mut parts: Vec<String> = Vec::with_capacity(args_template.len() + 1);
+    parts.push(clean_prog.to_string());
+    for arg_tpl in args_template.iter() {
+        let rendered_arg: String = render_template_owned(arg_tpl, vars);
+        parts.push(quote_cli_arg(&rendered_arg));
+    }
+    let cmd_line: String = parts.join(" ");
+    if permission_mode == PermissionMode::PlanReadOnly && !*read_only {
+        let payload: String = format_cli_gate_json(
+            PLUGIN_CLI_STATUS_DENIED,
+            &cmd_line,
+            MSG_DENIED_BY_POLICY,
+            None,
+        );
+        return Ok(PluginToolCallResult::new(false, payload));
+    }
+    let resp: AgentRpcResponse = engine.dispatch_rpc(AgentRpcRequest::ExecuteCommand {
+        command: cmd_line.clone(),
+        cwd: cwd_opt,
+        harness: AgentHarnessKind::Native,
+        origin_device: format!("{PLUGIN_ORIGIN_PREFIX}{plugin_id}"),
+    });
+    match resp {
+        AgentRpcResponse::CommandResult(outcome) => match outcome.get_verdict() {
+            PermissionVerdict::Allow => {
+                let mut combined: String = outcome.get_stdout().clone();
+                if !outcome.get_stderr().trim().is_empty() {
+                    if !combined.is_empty() && !combined.ends_with('\n') {
+                        combined.push('\n');
+                    }
+                    combined.push_str(outcome.get_stderr());
+                }
+                Ok(PluginToolCallResult::new(
+                    outcome.get_exit_code() == 0,
+                    combined,
+                ))
+            }
+            PermissionVerdict::RequireApproval => {
+                let reason: &str = if outcome.get_stderr().trim().is_empty() {
+                    MSG_AWAITING_APPROVAL
+                } else {
+                    outcome.get_stderr().as_str()
+                };
+                let payload: String = format_cli_gate_json(
+                    PLUGIN_CLI_STATUS_APPROVAL,
+                    outcome.get_command(),
+                    reason,
+                    outcome.pending_approval_id(),
+                );
+                Ok(PluginToolCallResult::new(false, payload))
+            }
+            PermissionVerdict::Deny => {
+                let reason: &str = if outcome.get_stderr().trim().is_empty() {
+                    MSG_DENIED_BY_POLICY
+                } else {
+                    outcome.get_stderr().as_str()
+                };
+                let payload: String = format_cli_gate_json(
+                    PLUGIN_CLI_STATUS_DENIED,
+                    outcome.get_command(),
+                    reason,
+                    None,
+                );
+                Ok(PluginToolCallResult::new(false, payload))
+            }
+        },
+        AgentRpcResponse::Error { message, .. } => {
+            Err(PluginActionError::ExecutionFailed { detail: message })
+        }
+        _ => Err(PluginActionError::ExecutionFailed {
+            detail: format!("unexpected runtime RPC response while executing tool '{tool_name}'"),
+        }),
+    }
+}
+
+/// WebAssembly stub returning [`PluginActionError::UnsupportedOnWasm`] for CLI tool bridges.
+///
+/// # Arguments
+///
+/// - `&AgentRuntimeEngine` - Unused runtime engine on WebAssembly.
+/// - `&str` - Unused plugin identifier.
+/// - `&str` - Unused tool name.
+/// - `&DynamicToolTransport` - Unused CLI transport spec.
+/// - `&[(String, String)]` - Unused template vars.
+/// - `PermissionMode` - Unused permission mode.
+///
+/// # Returns
+///
+/// - `Result<PluginToolCallResult, PluginActionError>` - Always returns `Err(UnsupportedOnWasm)`.
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn execute_cli_tool(
+    engine: &AgentRuntimeEngine,
+    plugin_id: &str,
+    tool_name: &str,
+    transport: &DynamicToolTransport,
+    vars: &[(String, String)],
+    permission_mode: PermissionMode,
+) -> Result<PluginToolCallResult, PluginActionError> {
+    let _: (
+        &AgentRuntimeEngine,
+        &str,
+        &str,
+        &DynamicToolTransport,
+        &[(String, String)],
+        PermissionMode,
+    ) = (
+        engine,
+        plugin_id,
+        tool_name,
+        transport,
+        vars,
+        permission_mode,
+    );
+    Err(PluginActionError::UnsupportedOnWasm {
+        feature: FEATURE_NAME_RUNTIME_CLI.to_string(),
+    })
+}
+
+/// Executes a native HTTP [`DynamicToolTransport::Http`] request supporting `GET`, `POST`, `PUT`, and `DELETE`.
+///
+/// # Arguments
+///
+/// - `&AgentRuntimeEngine` - Backing runtime engine consulted for active permission posture.
+/// - `&str` - Invoked tool name.
+/// - `&DynamicToolTransport` - HTTP transport specification.
+/// - `&[(String, String)]` - Template placeholder bindings.
+/// - `PermissionMode` - Host permission posture.
+///
+/// # Returns
+///
+/// - `Result<PluginToolCallResult, PluginActionError>` - HTTP status-derived tool result or transport error.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn execute_http_tool(
+    engine: &AgentRuntimeEngine,
+    tool_name: &str,
+    transport: &DynamicToolTransport,
+    vars: &[(String, String)],
+    permission_mode: PermissionMode,
+) -> Result<PluginToolCallResult, PluginActionError> {
+    let DynamicToolTransport::Http {
+        method,
+        url_template,
+        headers,
+        body_template,
+        timeout_ms,
+    } = transport
+    else {
+        return Err(PluginActionError::ExecutionFailed {
+            detail: format!("expected HTTP transport for tool '{tool_name}'"),
+        });
+    };
+    let method_upper: String = method.trim().to_ascii_uppercase();
+    let is_mutating: bool = match method_upper.as_str() {
+        PLUGIN_HTTP_METHOD_GET => false,
+        PLUGIN_HTTP_METHOD_POST | PLUGIN_HTTP_METHOD_PUT | PLUGIN_HTTP_METHOD_DELETE => true,
+        other => {
+            return Err(PluginActionError::ExecutionFailed {
+                detail: format!("unsupported HTTP method '{other}' for tool '{tool_name}'"),
+            });
+        }
+    };
+    let effective_mode: PermissionMode = engine.device_info().get_permission_mode();
+    if is_mutating
+        && (permission_mode == PermissionMode::PlanReadOnly
+            || effective_mode == PermissionMode::PlanReadOnly)
+    {
+        return Ok(PluginToolCallResult::new(
+            false,
+            format!("HTTP {method_upper} for tool '{tool_name}' denied in PlanReadOnly mode"),
+        ));
+    }
+    let rendered_url: String = render_template_owned(url_template, vars).trim().to_string();
+    if !rendered_url.starts_with(PLUGIN_HTTP_SCHEME_PREFIX)
+        && !rendered_url.starts_with(PLUGIN_HTTPS_SCHEME_PREFIX)
+    {
+        return Err(PluginActionError::ExecutionFailed {
+            detail: format!(
+                "invalid HTTP URL '{rendered_url}' for tool '{tool_name}'; expected http:// or https://"
+            ),
+        });
+    }
+    let effective_timeout_ms: u64 = if *timeout_ms == 0 {
+        DEFAULT_HTTP_TOOL_TIMEOUT_MS
+    } else {
+        (*timeout_ms).clamp(MIN_HTTP_TOOL_TIMEOUT_MS, MAX_HTTP_TOOL_TIMEOUT_MS)
+    };
+    let cfg: Config = Agent::config_builder()
+        .timeout_global(Some(Duration::from_millis(effective_timeout_ms)))
+        .http_status_as_error(false)
+        .build();
+    let agent: Agent = cfg.into();
+    let has_content_type: bool = headers
+        .keys()
+        .any(|k: &String| k.eq_ignore_ascii_case(PLUGIN_HEADER_CONTENT_TYPE_LOWER));
+    let mut resp: Response<Body> = match method_upper.as_str() {
+        PLUGIN_HTTP_METHOD_GET => {
+            let mut req: RequestBuilder<WithoutBody> = agent.get(&rendered_url);
+            for (hk, hv) in headers.iter() {
+                let rendered_hv: String = render_template_owned(hv, vars);
+                req = req.header(hk.as_str(), rendered_hv.as_str());
+            }
+            match req.call() {
+                Ok(r) => r,
+                Err(err) => {
+                    return Err(PluginActionError::ExecutionFailed {
+                        detail: format!("HTTP GET '{rendered_url}' failed: {err}"),
+                    });
+                }
+            }
+        }
+        PLUGIN_HTTP_METHOD_DELETE => {
+            let mut req: RequestBuilder<WithoutBody> = agent.delete(&rendered_url);
+            for (hk, hv) in headers.iter() {
+                let rendered_hv: String = render_template_owned(hv, vars);
+                req = req.header(hk.as_str(), rendered_hv.as_str());
+            }
+            match req.call() {
+                Ok(r) => r,
+                Err(err) => {
+                    return Err(PluginActionError::ExecutionFailed {
+                        detail: format!("HTTP DELETE '{rendered_url}' failed: {err}"),
+                    });
+                }
+            }
+        }
+        PLUGIN_HTTP_METHOD_POST | PLUGIN_HTTP_METHOD_PUT => {
+            let body_text: String = render_template_owned(body_template, vars);
+            let mut req: RequestBuilder<WithBody> = if method_upper == PLUGIN_HTTP_METHOD_POST {
+                agent.post(&rendered_url)
+            } else {
+                agent.put(&rendered_url)
+            };
+            if !has_content_type && !body_text.is_empty() {
+                req = req.header(HEADER_CONTENT_TYPE, MIME_JSON);
+            }
+            for (hk, hv) in headers.iter() {
+                let rendered_hv: String = render_template_owned(hv, vars);
+                req = req.header(hk.as_str(), rendered_hv.as_str());
+            }
+            match req.send(body_text.as_bytes()) {
+                Ok(r) => r,
+                Err(err) => {
+                    return Err(PluginActionError::ExecutionFailed {
+                        detail: format!("HTTP {method_upper} '{rendered_url}' failed: {err}"),
+                    });
+                }
+            }
+        }
+        _ => {
+            return Err(PluginActionError::ExecutionFailed {
+                detail: format!("unsupported HTTP method '{method_upper}'"),
+            });
+        }
+    };
+    let status: u16 = resp.status().as_u16();
+    let raw_body: String = match resp.body_mut().read_to_string() {
+        Ok(text) => text,
+        Err(err) => {
+            return Err(PluginActionError::ExecutionFailed {
+                detail: format!("read HTTP response for '{rendered_url}' failed: {err}"),
+            });
+        }
+    };
+    let bounded_body: String = raw_body
+        .chars()
+        .take(MAX_HTTP_TOOL_RESPONSE_CHARS)
+        .collect();
+    let ok: bool = (200..300).contains(&status);
+    let output: String = if ok {
+        bounded_body
+    } else {
+        format!("HTTP {status}: {bounded_body}")
+    };
+    Ok(PluginToolCallResult::new(ok, output))
+}
+
+/// WebAssembly stub returning [`PluginActionError::UnsupportedOnWasm`] for native HTTP tool bridges.
+///
+/// # Arguments
+///
+/// - `&AgentRuntimeEngine` - Unused runtime engine on WebAssembly.
+/// - `&str` - Unused tool name.
+/// - `&DynamicToolTransport` - Unused HTTP transport spec.
+/// - `&[(String, String)]` - Unused template vars.
+/// - `PermissionMode` - Unused permission mode.
+///
+/// # Returns
+///
+/// - `Result<PluginToolCallResult, PluginActionError>` - Always returns `Err(UnsupportedOnWasm)`.
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn execute_http_tool(
+    engine: &AgentRuntimeEngine,
+    tool_name: &str,
+    transport: &DynamicToolTransport,
+    vars: &[(String, String)],
+    permission_mode: PermissionMode,
+) -> Result<PluginToolCallResult, PluginActionError> {
+    let _: (
+        &AgentRuntimeEngine,
+        &str,
+        &DynamicToolTransport,
+        &[(String, String)],
+        PermissionMode,
+    ) = (engine, tool_name, transport, vars, permission_mode);
+    Err(PluginActionError::UnsupportedOnWasm {
+        feature: FEATURE_NAME_RUNTIME_HTTP.to_string(),
+    })
+}
+
+/// Resolves workspace MCP server configuration and dispatches a JSON-RPC `tools/call` or returns a clear diagnostic.
+///
+/// # Arguments
+///
+/// - `&AgentRuntimeEngine` - Backing runtime engine providing workspace MCP server discovery.
+/// - `&str` - Invoked tool name.
+/// - `&DynamicToolTransport` - MCP bridge transport specification.
+/// - `&Value` - Validated JSON arguments payload.
+///
+/// # Returns
+///
+/// - `Result<PluginToolCallResult, PluginActionError>` - MCP server response or reachability diagnostic.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn execute_mcp_bridge_tool(
+    engine: &AgentRuntimeEngine,
+    tool_name: &str,
+    transport: &DynamicToolTransport,
+    parsed_args: &Value,
+) -> Result<PluginToolCallResult, PluginActionError> {
+    let DynamicToolTransport::McpBridge {
+        server_name,
+        mcp_transport,
+        command_or_url,
+        args,
+        env_keys,
+    } = transport
+    else {
+        return Err(PluginActionError::ExecutionFailed {
+            detail: format!("expected MCP bridge transport for tool '{tool_name}'"),
+        });
+    };
+    let _: (&Vec<String>, &Vec<String>) = (args, env_keys);
+    let mut effective_transport: String = mcp_transport.trim().to_ascii_lowercase();
+    let mut effective_target: String = command_or_url.trim().to_string();
+    let scan_resp: AgentRpcResponse = engine.dispatch_rpc(AgentRpcRequest::ScanProgressiveRules {
+        workspace_root: None,
+    });
+    if let AgentRpcResponse::ProgressiveState(prog) = scan_resp
+        && let Some(configured) = prog
+            .get_mcp_servers()
+            .iter()
+            .find(|srv: &&DiscoveredMcpServer| srv.get_name() == server_name)
+    {
+        if configured.get_disabled() {
+            return Err(PluginActionError::ExecutionFailed {
+                detail: format!("MCP server '{server_name}' is disabled in workspace config"),
+            });
+        }
+        if effective_target.is_empty() {
+            effective_target = configured.get_command_or_url().clone();
+        }
+        if effective_transport.is_empty() {
+            effective_transport = configured.get_transport().to_ascii_lowercase();
+        }
+    }
+    if effective_target.is_empty() {
+        return Err(PluginActionError::ExecutionFailed {
+            detail: format!(
+                "MCP server '{server_name}' is not configured in workspace MCP settings or plugin manifest"
+            ),
+        });
+    }
+    let is_http_endpoint: bool = effective_transport == MCP_TRANSPORT_HTTP
+        || effective_transport == MCP_TRANSPORT_SSE_TAG
+        || effective_target.starts_with(PLUGIN_HTTP_SCHEME_PREFIX)
+        || effective_target.starts_with(PLUGIN_HTTPS_SCHEME_PREFIX);
+    if !is_http_endpoint {
+        return Err(PluginActionError::ExecutionFailed {
+            detail: format!(
+                "MCP server '{server_name}' ({effective_transport}: '{effective_target}') is unreachable over stdio without an active MCP bridge session"
+            ),
+        });
+    }
+    let mut params_map: Map<String, Value> = Map::new();
+    let _: Option<Value> =
+        params_map.insert(JKEY_NAME.to_string(), Value::String(tool_name.to_string()));
+    let _: Option<Value> = params_map.insert(JKEY_ARGUMENTS.to_string(), parsed_args.clone());
+    let mut rpc_map: Map<String, Value> = Map::new();
+    let _: Option<Value> = rpc_map.insert(
+        MCP_KEY_JSONRPC.to_string(),
+        Value::String(MCP_JSONRPC_VERSION.to_string()),
+    );
+    let _: Option<Value> = rpc_map.insert(JKEY_ID.to_string(), Value::from(1_u64));
+    let _: Option<Value> = rpc_map.insert(
+        MCP_KEY_METHOD.to_string(),
+        Value::String(MCP_METHOD_TOOLS_CALL.to_string()),
+    );
+    let _: Option<Value> = rpc_map.insert(MCP_KEY_PARAMS.to_string(), Value::Object(params_map));
+    let payload_bytes: Vec<u8> = to_vec(&Value::Object(rpc_map)).map_err(|err: Error| {
+        PluginActionError::ExecutionFailed {
+            detail: format!("encode MCP request for '{server_name}' failed: {err}"),
+        }
+    })?;
+    let cfg: Config = Agent::config_builder()
+        .timeout_global(Some(Duration::from_millis(DEFAULT_MCP_HTTP_TIMEOUT_MS)))
+        .http_status_as_error(false)
+        .build();
+    let agent: Agent = cfg.into();
+    let mut resp: Response<Body> = match agent
+        .post(&effective_target)
+        .header(HEADER_CONTENT_TYPE, MIME_JSON)
+        .send(payload_bytes.as_slice())
+    {
+        Ok(r) => r,
+        Err(err) => {
+            return Err(PluginActionError::ExecutionFailed {
+                detail: format!(
+                    "MCP server '{server_name}' at '{effective_target}' is unreachable: {err}"
+                ),
+            });
+        }
+    };
+    let status: u16 = resp.status().as_u16();
+    let body_text: String = match resp.body_mut().read_to_string() {
+        Ok(text) => text,
+        Err(err) => {
+            return Err(PluginActionError::ExecutionFailed {
+                detail: format!("read MCP response from '{server_name}' failed: {err}"),
+            });
+        }
+    };
+    let bounded: String = body_text
+        .chars()
+        .take(MAX_HTTP_TOOL_RESPONSE_CHARS)
+        .collect();
+    let ok: bool = (200..300).contains(&status);
+    let output: String = if ok {
+        bounded
+    } else {
+        format!("MCP HTTP {status} from '{server_name}': {bounded}")
+    };
+    Ok(PluginToolCallResult::new(ok, output))
+}
+
+/// WebAssembly stub returning [`PluginActionError::UnsupportedOnWasm`] for MCP bridge tools.
+///
+/// # Arguments
+///
+/// - `&AgentRuntimeEngine` - Unused runtime engine on WebAssembly.
+/// - `&str` - Unused tool name.
+/// - `&DynamicToolTransport` - Unused MCP transport spec.
+/// - `&Value` - Unused parsed JSON arguments.
+///
+/// # Returns
+///
+/// - `Result<PluginToolCallResult, PluginActionError>` - Always returns `Err(UnsupportedOnWasm)`.
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn execute_mcp_bridge_tool(
+    engine: &AgentRuntimeEngine,
+    tool_name: &str,
+    transport: &DynamicToolTransport,
+    parsed_args: &Value,
+) -> Result<PluginToolCallResult, PluginActionError> {
+    let _: (&AgentRuntimeEngine, &str, &DynamicToolTransport, &Value) =
+        (engine, tool_name, transport, parsed_args);
+    Err(PluginActionError::UnsupportedOnWasm {
+        feature: FEATURE_NAME_RUNTIME_MCP.to_string(),
+    })
+}

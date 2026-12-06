@@ -46,8 +46,10 @@ fn run_interactive_agent(app: &mut App, state: &AgentClientState) -> FrameStats 
     while app.get_running() {
         let _: bool = state.poll_pending_llm_turn();
         let _: bool = state.poll_scheduled_tasks();
+        let _: bool = state.poll_plugin_background_ticks();
         let llm_busy: bool = state.get_composer_streaming().get_untracked();
         let sched_delay_ms: Option<u64> = state.next_scheduled_task_delay_ms();
+        let plugin_delay_ms: Option<u64> = state.next_plugin_tick_delay_ms();
         let has_remote_peer: bool = state.get_peer_connection().get_untracked().get_connected();
         if has_remote_peer && last_peer_poll.elapsed() >= peer_poll_interval {
             let _: usize = state.poll_remote_events();
@@ -92,6 +94,12 @@ fn run_interactive_agent(app: &mut App, state: &AgentClientState) -> FrameStats 
                 timeout_ms = Some(match timeout_ms {
                     Some(cur) => cur.min(sched_ms),
                     None => sched_ms,
+                });
+            }
+            if let Some(plug_ms) = plugin_delay_ms {
+                timeout_ms = Some(match timeout_ms {
+                    Some(cur) => cur.min(plug_ms),
+                    None => plug_ms,
                 });
             }
             if llm_busy {

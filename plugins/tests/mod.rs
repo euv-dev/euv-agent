@@ -1,22 +1,25 @@
-use std::{path::PathBuf, sync::Arc};
+mod catalog;
+mod core_lock;
+mod optional_toggle;
+mod rich_plugins;
+
+use std::{
+    collections::{BTreeMap, HashSet},
+    env, fs, io,
+    path::{Path, PathBuf},
+    process,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+};
 
 use {
-    euv_agent_kernel::{NoopExternalToolExecutor, SharedToolExecutor},
-    euv_agent_protocol::PermissionMode,
+    euv_agent_kernel::{
+        CommandLookupOutcome, NoopExternalToolExecutor, PluginRegistry, SharedToolExecutor,
+    },
+    euv_agent_protocol::*,
+    serde_json::from_str,
 };
 
 use super::*;
-
-#[test]
-fn first_party_catalog_entrypoint_accepts_empty_registry() {
-    let exec: SharedToolExecutor = Arc::new(NoopExternalToolExecutor);
-    let mut reg: PluginRegistry = PluginRegistry::create(
-        PathBuf::from("."),
-        PermissionMode::default(),
-        PathBuf::from("plugins.json"),
-        PathBuf::from("plugins"),
-        exec,
-    );
-    register_all_first_party_plugins(&mut reg);
-    assert!(reg.snapshots().is_empty());
-}

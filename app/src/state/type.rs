@@ -14,3 +14,6 @@ pub type LlmCancelFlagSlot = Rc<RefCell<Option<Arc<AtomicBool>>>>;
 /// Shared wall-clock start timestamp slot for the active background LLM stream.
 #[cfg(not(target_arch = "wasm32"))]
 pub type LlmTurnStartSlot = Rc<RefCell<Option<Instant>>>;
+
+/// Thread-safe shared handle to the microkernel [`PluginRegistry`] used across UI and background LLM turns.
+pub type SharedPluginRegistry = Arc<Mutex<PluginRegistry>>;

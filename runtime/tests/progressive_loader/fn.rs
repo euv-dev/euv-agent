@@ -112,3 +112,74 @@ fn local_mcp_discovery_reads_json_and_toml_without_exposing_secret_values() {
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
     let _: Result<(), io::Error> = fs::remove_dir_all(&home);
 }
+
+#[test]
+fn plugin_skill_packs_register_tier0_and_load_tier1_tier2_without_builtins() {
+    let root: PathBuf = make_temp_dir("plugin-skill-packs");
+    let plugin_dir: PathBuf = root.join("sample-plugin");
+    fs::create_dir_all(plugin_dir.join("skills/references")).unwrap();
+    fs::write(
+        plugin_dir.join("skills/SKILL.md"),
+        "---\nname: rust-audit\ndescription: Rust engineering checklist\n---\n# Rust Audit\nVerify zero unwrap calls.\n",
+    )
+    .unwrap();
+    fs::write(
+        plugin_dir.join("skills/references/rules.md"),
+        "Rule 1: Keep mod.rs comment-free.\n",
+    )
+    .unwrap();
+    let mut state: ProgressiveContextState = ProgressiveContextState::new_clean();
+    let valid_pack: PluginSkillPackSpec = PluginSkillPackSpec::new(
+        "rust-audit".to_string(),
+        "Rust Audit".to_string(),
+        "Tier 0 plugin skill descriptor".to_string(),
+        "skills/SKILL.md".to_string(),
+    );
+    let escape_pack: PluginSkillPackSpec = PluginSkillPackSpec::new(
+        "escape".to_string(),
+        "Escape".to_string(),
+        "Unsafe traversal".to_string(),
+        "../outside.md".to_string(),
+    );
+    let missing_pack: PluginSkillPackSpec = PluginSkillPackSpec::new(
+        "missing".to_string(),
+        "Missing".to_string(),
+        "Missing file".to_string(),
+        "skills/MISSING.md".to_string(),
+    );
+    let count: usize = register_plugin_skill_packs(
+        &mut state,
+        "sample.rust-review",
+        &plugin_dir,
+        &[valid_pack, escape_pack, missing_pack],
+    );
+    assert_eq!(count, 1);
+    assert!(state.has_zero_builtins());
+    assert_eq!(state.get_total_loaded_tokens(), 0);
+    let skill_id: &str = "plugin:sample.rust-review:rust-audit";
+    assert_eq!(
+        state.disclosure_tier_of(skill_id),
+        Some(DisclosureTier::Tier0Metadata)
+    );
+    assert!(load_tier1_skill(&mut state, skill_id).is_ok());
+    assert_eq!(
+        state.disclosure_tier_of(skill_id),
+        Some(DisclosureTier::Tier1Body)
+    );
+    assert!(
+        state
+            .compose_active_instructions()
+            .contains("Verify zero unwrap calls.")
+    );
+    assert!(load_tier2_resource(&mut state, skill_id, "references/rules.md").is_ok());
+    assert_eq!(
+        state.disclosure_tier_of(skill_id),
+        Some(DisclosureTier::Tier2Resource)
+    );
+    assert!(
+        state
+            .compose_active_instructions()
+            .contains("Keep mod.rs comment-free.")
+    );
+    let _: Result<(), io::Error> = fs::remove_dir_all(&root);
+}

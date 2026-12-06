@@ -27,6 +27,8 @@ devtools = ["euv/devtools", "euv-automation/devtools"]
 euv = { workspace = true }
 euv-ui = { workspace = true }
 euv-automation = { workspace = true }
+euv-agent-kernel = { workspace = true }
+euv-agent-plugins = { workspace = true }
 euv-agent-runtime = { workspace = true }
 euv-agent-protocol = { workspace = true }
 

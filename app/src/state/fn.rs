@@ -279,3 +279,74 @@ pub fn format_schedule_interval(interval_secs: u64) -> String {
         format!("Every {interval_secs}s")
     }
 }
+
+/// Returns the current Unix epoch timestamp in milliseconds across native and WebAssembly targets.
+///
+/// # Returns
+///
+/// - `u64` - Current Unix epoch milliseconds clamped to non-negative values.
+#[must_use]
+pub fn current_epoch_ms() -> u64 {
+    Local::now().timestamp_millis().max(0) as u64
+}
+
+/// Resolves a persisted design scheme identifier string to its canonical [`DesignScheme`] variant.
+///
+/// # Arguments
+///
+/// - `&str` - Lowercase or mixed-case scheme name (e.g. `"shadcn"`, `"linear"`, `"cupertino"`).
+///
+/// # Returns
+///
+/// - `DesignScheme` - Matching built-in `euv-ui` scheme or [`DesignScheme::Shadcn`] fallback.
+#[must_use]
+pub fn resolve_design_scheme_by_name(name: &str) -> DesignScheme {
+    let trimmed: &str = name.trim();
+    for scheme in DesignScheme::all().into_iter() {
+        if scheme.as_str().eq_ignore_ascii_case(trimmed) {
+            return scheme;
+        }
+    }
+    DesignScheme::Shadcn
+}
+
+/// Maps a legacy [`WorkspaceCenterView`] enum variant onto its canonical microkernel plugin view ID.
+///
+/// # Arguments
+///
+/// - `WorkspaceCenterView` - Legacy center view enum variant.
+///
+/// # Returns
+///
+/// - `&'static str` - Canonical plugin view identifier.
+#[must_use]
+pub fn view_id_for_center_view(view: WorkspaceCenterView) -> &'static str {
+    match view {
+        WorkspaceCenterView::Chat => VIEW_ID_CORE_CHAT,
+        WorkspaceCenterView::Schedules => VIEW_ID_BUILTIN_SCHEDULES,
+        WorkspaceCenterView::Terminal => VIEW_ID_BUILTIN_TERMINAL,
+        WorkspaceCenterView::Swarm => VIEW_ID_BUILTIN_SWARM,
+        WorkspaceCenterView::Skills => VIEW_ID_BUILTIN_SKILLS,
+    }
+}
+
+/// Maps a microkernel plugin view identifier back onto its corresponding legacy [`WorkspaceCenterView`], if any.
+///
+/// # Arguments
+///
+/// - `&str` - Canonical plugin view identifier.
+///
+/// # Returns
+///
+/// - `Option<WorkspaceCenterView>` - Matching legacy center view or `None` for extended/dynamic plugin views.
+#[must_use]
+pub fn center_view_for_view_id(view_id: &str) -> Option<WorkspaceCenterView> {
+    match view_id {
+        VIEW_ID_CORE_CHAT => Some(WorkspaceCenterView::Chat),
+        VIEW_ID_BUILTIN_SCHEDULES => Some(WorkspaceCenterView::Schedules),
+        VIEW_ID_BUILTIN_TERMINAL => Some(WorkspaceCenterView::Terminal),
+        VIEW_ID_BUILTIN_SWARM => Some(WorkspaceCenterView::Swarm),
+        VIEW_ID_BUILTIN_SKILLS => Some(WorkspaceCenterView::Skills),
+        _ => None,
+    }
+}

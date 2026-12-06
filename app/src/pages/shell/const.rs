@@ -57,3 +57,42 @@ pub const TAB_LABEL_SKILLS: &str = "Rules";
 
 /// Overlay stack registration name for the Tablet and Mobile History drawer.
 pub const SHELL_OVERLAY_TABLET_HISTORY: &str = "TabletHistoryDrawer";
+
+/// Accessible label for the unified `Cmd+K` Command Palette header button.
+pub const SHELL_BTN_PALETTE: &str = "Command Palette";
+
+/// Icon lookup key for Chat views.
+pub const ICON_KEY_CHAT: &str = "chat";
+
+/// Icon lookup key for Scheduled Tasks views.
+pub const ICON_KEY_CLOCK: &str = "clock";
+
+/// Icon lookup key for Long-Term Memory views.
+pub const ICON_KEY_MEMORY: &str = "memory";
+
+/// Icon lookup key for DeepSearch and search views.
+pub const ICON_KEY_SEARCH: &str = "search";
+
+/// Icon lookup key for Replay and Audit views.
+pub const ICON_KEY_REPLAY: &str = "replay";
+
+/// Icon lookup key for Skills and Rules views.
+pub const ICON_KEY_RULES: &str = "rules";
+
+/// Icon lookup key for Terminal views.
+pub const ICON_KEY_TERMINAL: &str = "terminal";
+
+/// Icon lookup key for Swarm views.
+pub const ICON_KEY_SWARM: &str = "swarm";
+
+/// Icon lookup key for Plugins Center views.
+pub const ICON_KEY_PLUGINS: &str = "plugins";
+
+/// Icon lookup key for Command Palette widgets.
+pub const ICON_KEY_PALETTE: &str = "palette";
+
+/// Icon lookup key for Locked core indicators.
+pub const ICON_KEY_LOCK: &str = "lock";
+
+/// Icon lookup key for Sparkles and dynamic plugin views.
+pub const ICON_KEY_SPARKLES: &str = "sparkles";

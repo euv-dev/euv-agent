@@ -9,6 +9,8 @@ mod bridge;
 mod command_exec;
 mod engine;
 mod llm;
+mod plugin_exec;
+mod preferences_store;
 mod progressive_loader;
 mod swarm_runner;
 mod workspace;
@@ -18,8 +20,8 @@ mod workspace;
 mod tests;
 
 pub use {
-    bridge::*, command_exec::*, engine::*, llm::*, progressive_loader::*, swarm_runner::*,
-    workspace::*,
+    bridge::*, command_exec::*, engine::*, llm::*, plugin_exec::*, preferences_store::*,
+    progressive_loader::*, swarm_runner::*, workspace::*,
 };
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -34,7 +36,7 @@ use std::{
     time::{Duration, Instant},
 };
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
     env,
     ffi::OsStr,
     fs::{self, DirEntry, File, Metadata},
@@ -46,6 +48,11 @@ use std::{
 
 use {
     chrono::Local,
+    euv_agent_kernel::{
+        ExternalToolExecutor, PluginRegistry, SharedToolExecutor, VAR_ARGS, VAR_ARGS_JSON,
+        VAR_PLUGIN_ID, VAR_WORKSPACE, VAR_WORKSPACE_NAME, render_block_template_vars,
+        render_template_vars,
+    },
     euv_agent_protocol::*,
     lombok_macros::{Data, New},
     serde_json::{Error, Map, Value, from_str, to_string, to_string_pretty},

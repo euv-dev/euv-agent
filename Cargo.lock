@@ -215,6 +215,8 @@ dependencies = [
  "chrono",
  "console_error_panic_hook",
  "euv",
+ "euv-agent-kernel",
+ "euv-agent-plugins",
  "euv-agent-protocol",
  "euv-agent-runtime",
  "euv-automation",
@@ -243,8 +245,8 @@ version = "0.1.0"
 dependencies = [
  "euv-agent-kernel",
  "euv-agent-protocol",
- "euv-agent-runtime",
  "lombok-macros",
+ "serde",
  "serde_json",
 ]
 
@@ -263,6 +265,7 @@ name = "euv-agent-runtime"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "euv-agent-kernel",
  "euv-agent-protocol",
  "lombok-macros",
  "serde",

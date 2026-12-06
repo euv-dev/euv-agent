@@ -33,4 +33,18 @@ pub enum AppIconGlyph {
     Menu,
     /// Delete trash glyph.
     Trash,
+    /// Long-term memory brain/database glyph.
+    Memory,
+    /// Search / DeepSearch magnifying glass glyph.
+    Search,
+    /// Execution replay / audit timeline glyph.
+    Replay,
+    /// Plugins puzzle/module glyph.
+    Plugins,
+    /// Command palette glyph.
+    Palette,
+    /// Mandatory locked core padlock glyph.
+    Lock,
+    /// Sparkles / dynamic custom plugin glyph.
+    Sparkles,
 }

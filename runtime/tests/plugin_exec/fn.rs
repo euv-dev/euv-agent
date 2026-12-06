@@ -1,0 +1,289 @@
+use super::*;
+
+fn spawn_single_http_server(
+    status_line: &'static str,
+    response_body: &'static str,
+) -> (String, JoinHandle<String>) {
+    let listener: TcpListener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr: String = format!("http://{}", listener.local_addr().unwrap());
+    let handle: JoinHandle<String> = spawn(move || {
+        let Ok((mut stream, _)) = listener.accept() else {
+            return String::new();
+        };
+        let mut buf: [u8; 4096] = [0_u8; 4096];
+        let read_len: usize = stream.read(&mut buf).unwrap_or(0);
+        let req_text: String = String::from_utf8_lossy(&buf[..read_len]).to_string();
+        let resp: String = format!(
+            "HTTP/1.1 {status_line}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response_body}",
+            response_body.len()
+        );
+        let _: Result<(), io::Error> = stream.write_all(resp.as_bytes());
+        let _: Result<(), io::Error> = stream.flush();
+        req_text
+    });
+    (addr, handle)
+}
+
+#[test]
+fn runtime_external_tool_executor_renders_static_template_and_rejects_invalid_args() {
+    let root: PathBuf = make_temp_dir("plugin-exec-static");
+    let engine: AgentRuntimeEngine = AgentRuntimeEngine::create(
+        root.clone(),
+        None,
+        DevicePlatform::MacOs,
+        PermissionMode::AskAlways,
+    );
+    let executor: RuntimeExternalToolExecutor = RuntimeExternalToolExecutor::new(engine);
+    let transport: DynamicToolTransport = DynamicToolTransport::StaticTemplate {
+        response_template:
+            "Hello {{target}} from {{plugin_id}} in {{workspace_name}} ({{args_json}})".to_string(),
+        blocks: vec![DynamicUiBlock::Callout {
+            title: "Greeting for {{arg.target}}".to_string(),
+            description: "Workspace: {{workspace_name}}".to_string(),
+            tone: DynamicTone::Primary,
+        }],
+    };
+    let ok_res: PluginToolCallResult = executor
+        .execute_transport(
+            "sample.hello",
+            "greet_tool",
+            &transport,
+            r#"{"target":"rust"}"#,
+            &root,
+            PermissionMode::AskAlways,
+        )
+        .unwrap();
+    assert!(ok_res.get_ok());
+    assert!(ok_res.get_output().contains("Hello rust from sample.hello"));
+    assert_eq!(ok_res.get_blocks().len(), 1);
+    let invalid_res: Result<PluginToolCallResult, PluginActionError> = executor.execute_transport(
+        "sample.hello",
+        "greet_tool",
+        &transport,
+        "{not-valid-json",
+        &root,
+        PermissionMode::AskAlways,
+    );
+    assert!(matches!(
+        invalid_res,
+        Err(PluginActionError::ExecutionFailed { .. })
+    ));
+    let _: Result<(), io::Error> = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn runtime_external_tool_executor_enforces_cli_permissions_and_runs_allowed_commands() {
+    let root: PathBuf = make_temp_dir("plugin-exec-cli");
+    let ask_engine: AgentRuntimeEngine = AgentRuntimeEngine::create(
+        root.clone(),
+        None,
+        DevicePlatform::MacOs,
+        PermissionMode::AskAlways,
+    );
+    let ask_exec: RuntimeExternalToolExecutor = RuntimeExternalToolExecutor::new(ask_engine);
+    let mutating_cli: DynamicToolTransport = DynamicToolTransport::Cli {
+        program: "touch".to_string(),
+        args_template: vec!["blocked.txt".to_string()],
+        cwd_relative: String::new(),
+        timeout_ms: 5000,
+        read_only: false,
+    };
+    let gated_res: PluginToolCallResult = ask_exec
+        .execute_transport(
+            "community.cli",
+            "touch_file",
+            &mutating_cli,
+            "{}",
+            &root,
+            PermissionMode::AskAlways,
+        )
+        .unwrap();
+    assert!(!gated_res.get_ok());
+    assert!(gated_res.get_output().contains("requires_approval"));
+    assert!(gated_res.get_output().contains("approval_id"));
+    assert!(!root.join("blocked.txt").exists());
+    let plan_engine: AgentRuntimeEngine = AgentRuntimeEngine::create(
+        root.clone(),
+        None,
+        DevicePlatform::MacOs,
+        PermissionMode::PlanReadOnly,
+    );
+    let plan_exec: RuntimeExternalToolExecutor = RuntimeExternalToolExecutor::new(plan_engine);
+    let denied_res: PluginToolCallResult = plan_exec
+        .execute_transport(
+            "community.cli",
+            "touch_file",
+            &mutating_cli,
+            "{}",
+            &root,
+            PermissionMode::PlanReadOnly,
+        )
+        .unwrap();
+    assert!(!denied_res.get_ok());
+    assert!(denied_res.get_output().contains("denied"));
+    assert!(!root.join("blocked.txt").exists());
+    let safe_engine: AgentRuntimeEngine = AgentRuntimeEngine::create(
+        root.clone(),
+        None,
+        DevicePlatform::MacOs,
+        PermissionMode::AutoSafe,
+    );
+    let safe_exec: RuntimeExternalToolExecutor = RuntimeExternalToolExecutor::new(safe_engine);
+    let ro_cli: DynamicToolTransport = DynamicToolTransport::Cli {
+        program: "pwd".to_string(),
+        args_template: Vec::new(),
+        cwd_relative: String::new(),
+        timeout_ms: 5000,
+        read_only: true,
+    };
+    let allowed_res: PluginToolCallResult = safe_exec
+        .execute_transport(
+            "community.cli",
+            "pwd_tool",
+            &ro_cli,
+            "{}",
+            &root,
+            PermissionMode::AutoSafe,
+        )
+        .unwrap();
+    assert!(allowed_res.get_ok());
+    assert!(!allowed_res.get_output().trim().is_empty());
+    let unsafe_cli: DynamicToolTransport = DynamicToolTransport::Cli {
+        program: "echo;ls".to_string(),
+        args_template: Vec::new(),
+        cwd_relative: String::new(),
+        timeout_ms: 5000,
+        read_only: true,
+    };
+    assert!(matches!(
+        safe_exec.execute_transport(
+            "community.cli",
+            "bad_prog",
+            &unsafe_cli,
+            "{}",
+            &root,
+            PermissionMode::Yolo,
+        ),
+        Err(PluginActionError::ExecutionFailed { .. })
+    ));
+    let escape_cwd_cli: DynamicToolTransport = DynamicToolTransport::Cli {
+        program: "pwd".to_string(),
+        args_template: Vec::new(),
+        cwd_relative: "../escape".to_string(),
+        timeout_ms: 5000,
+        read_only: true,
+    };
+    assert!(matches!(
+        safe_exec.execute_transport(
+            "community.cli",
+            "bad_cwd",
+            &escape_cwd_cli,
+            "{}",
+            &root,
+            PermissionMode::Yolo,
+        ),
+        Err(PluginActionError::ExecutionFailed { .. })
+    ));
+    let _: Result<(), io::Error> = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn runtime_external_tool_executor_handles_http_and_mcp_bridge_transports() {
+    let root: PathBuf = make_temp_dir("plugin-exec-http-mcp");
+    let (http_url, http_handle): (String, JoinHandle<String>) =
+        spawn_single_http_server("200 OK", r#"{"status":"ok","source":"mock-http"}"#);
+    let (mcp_url, mcp_handle): (String, JoinHandle<String>) =
+        spawn_single_http_server("200 OK", r#"{"jsonrpc":"2.0","id":1,"result":{"ok":true}}"#);
+    fs::write(
+        root.join(".mcp.json"),
+        format!(r#"{{"mcpServers":{{"local_mcp":{{"url":"{mcp_url}"}}}}}}"#),
+    )
+    .unwrap();
+    let engine: AgentRuntimeEngine = AgentRuntimeEngine::create(
+        root.clone(),
+        None,
+        DevicePlatform::MacOs,
+        PermissionMode::AutoSafe,
+    );
+    let executor: RuntimeExternalToolExecutor = RuntimeExternalToolExecutor::new(engine);
+    let mut headers: BTreeMap<String, String> = BTreeMap::new();
+    let _: Option<String> = headers.insert("X-Plugin-Header".to_string(), "v1".to_string());
+    let http_transport: DynamicToolTransport = DynamicToolTransport::Http {
+        method: "POST".to_string(),
+        url_template: format!("{http_url}/items/{{{{item}}}}"),
+        headers,
+        body_template: r#"{"item":"{{item}}"}"#.to_string(),
+        timeout_ms: 5000,
+    };
+    let http_res: PluginToolCallResult = executor
+        .execute_transport(
+            "community.http",
+            "post_item",
+            &http_transport,
+            r#"{"item":"widget"}"#,
+            &root,
+            PermissionMode::AutoSafe,
+        )
+        .unwrap();
+    assert!(http_res.get_ok());
+    assert!(http_res.get_output().contains("mock-http"));
+    let req_captured: String = http_handle.join().unwrap();
+    assert!(req_captured.contains("POST /items/widget"));
+    assert!(
+        req_captured
+            .to_ascii_lowercase()
+            .contains("x-plugin-header: v1")
+    );
+    let denied_post: PluginToolCallResult = executor
+        .execute_transport(
+            "community.http",
+            "post_item",
+            &http_transport,
+            r#"{"item":"widget"}"#,
+            &root,
+            PermissionMode::PlanReadOnly,
+        )
+        .unwrap();
+    assert!(!denied_post.get_ok());
+    let mcp_transport: DynamicToolTransport = DynamicToolTransport::McpBridge {
+        server_name: "local_mcp".to_string(),
+        mcp_transport: String::new(),
+        command_or_url: String::new(),
+        args: Vec::new(),
+        env_keys: Vec::new(),
+    };
+    let mcp_res: PluginToolCallResult = executor
+        .execute_transport(
+            "community.mcp",
+            "list_widgets",
+            &mcp_transport,
+            r#"{"limit":5}"#,
+            &root,
+            PermissionMode::AutoSafe,
+        )
+        .unwrap();
+    assert!(mcp_res.get_ok());
+    assert!(mcp_res.get_output().contains("jsonrpc"));
+    let mcp_req: String = mcp_handle.join().unwrap();
+    assert!(mcp_req.contains("tools/call"));
+    assert!(mcp_req.contains("list_widgets"));
+    let missing_mcp: DynamicToolTransport = DynamicToolTransport::McpBridge {
+        server_name: "unconfigured_srv".to_string(),
+        mcp_transport: String::new(),
+        command_or_url: String::new(),
+        args: Vec::new(),
+        env_keys: Vec::new(),
+    };
+    assert!(matches!(
+        executor.execute_transport(
+            "community.mcp",
+            "missing_tool",
+            &missing_mcp,
+            "{}",
+            &root,
+            PermissionMode::AutoSafe,
+        ),
+        Err(PluginActionError::ExecutionFailed { .. })
+    ));
+    let _: Result<(), io::Error> = fs::remove_dir_all(&root);
+}

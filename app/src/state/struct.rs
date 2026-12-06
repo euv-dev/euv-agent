@@ -292,4 +292,43 @@ pub struct AgentClientState {
     pub(crate) schedule_form_interval_idx: Signal<usize>,
     /// Monotonic sequence counter for newly created scheduled tasks.
     pub(crate) next_schedule_seq: Rc<Cell<u64>>,
+    /// Thread-safe microkernel plugin registry owning all first-party and dynamically imported plugins.
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) plugin_registry: SharedPluginRegistry,
+    /// Reactive snapshots of all registered plugins driving the sidebar, header, command palette, and Plugins Center.
+    #[get(type(copy))]
+    pub(crate) plugin_snapshots: Signal<Vec<PluginStatusSnapshot>>,
+    /// Active primary plugin view identifier rendered in the Center Stage (default `"core.chat"`).
+    #[get(type(copy))]
+    pub(crate) active_plugin_view_id: Signal<String>,
+    /// Persistent JSON path for saving deep customization preferences (`~/.euv-agent/preferences.json`).
+    pub(crate) preferences_path: PathBuf,
+    /// Reactive deep customization preferences (17 schemes, density, corner radius, font scale, persona, telemetry).
+    #[get(type(copy))]
+    pub(crate) user_preferences: Signal<UserPreferences>,
+    /// Unified `Cmd+K` Command Palette modal open visibility signal.
+    #[get(type(copy))]
+    pub(crate) command_palette_open: Signal<bool>,
+    /// Live search query input inside the `Cmd+K` Command Palette.
+    #[get(type(copy))]
+    pub(crate) command_palette_query: Signal<String>,
+    /// Active filter tab index inside the Plugins Center (`0=All`, `1=Core`, `2=Optional`, `3=Imported`).
+    #[get(type(copy))]
+    pub(crate) plugin_filter_tab: Signal<usize>,
+    /// Live search query filtering plugin cards inside the Plugins Center.
+    #[get(type(copy))]
+    pub(crate) plugin_search_query: Signal<String>,
+    /// Local directory or `plugin.json` path draft input inside the Dynamic Import Drawer.
+    #[get(type(copy))]
+    pub(crate) plugin_import_path_input: Signal<String>,
+    /// Raw `plugin.json` manifest editor draft inside the Dynamic Import Drawer.
+    #[get(type(copy))]
+    pub(crate) plugin_import_json_input: Signal<String>,
+    /// Status feedback banner displayed inside the Plugins Center and Dynamic Import Drawer.
+    #[get(type(copy))]
+    pub(crate) plugin_status_notice: Signal<String>,
+    /// Latest live dynamic UI blocks emitted per plugin view (`view.memory`, `view.deepsearch`, `view.replay`, and imported views).
+    #[get(type(copy))]
+    pub(crate) plugin_view_outputs: Signal<BTreeMap<String, Vec<DynamicUiBlock>>>,
 }

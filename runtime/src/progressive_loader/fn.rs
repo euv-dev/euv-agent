@@ -154,6 +154,111 @@ pub fn load_tier2_resource(
     state.attach_tier2_resource(skill_id, rel_path.to_string(), content)
 }
 
+/// Registers filesystem-backed Tier 0/1/2 skill packs declared by an enabled plugin without adding built-in prompts.
+///
+/// # Arguments
+///
+/// - `&mut ProgressiveContextState` - Target progressive context state receiving Tier 0 metadata.
+/// - `&str` - Owning enabled plugin identifier.
+/// - `&Path` - Canonical local root directory of the plugin containing its skill markdown files.
+/// - `&[PluginSkillPackSpec]` - Skill pack descriptors declared in the plugin manifest.
+///
+/// # Returns
+///
+/// - `usize` - Number of valid filesystem-backed plugin skills indexed into Tier 0 metadata.
+pub fn register_plugin_skill_packs(
+    state: &mut ProgressiveContextState,
+    plugin_id: &str,
+    plugin_root: &Path,
+    packs: &[PluginSkillPackSpec],
+) -> usize {
+    let mut registered: usize = 0;
+    for pack in packs.iter() {
+        let Ok(clean_rel) = sanitize_plugin_rel_path(pack.get_relative_markdown_path()) else {
+            continue;
+        };
+        let entry_file: PathBuf = plugin_root.join(&clean_rel);
+        if !entry_file.is_file() {
+            continue;
+        }
+        let skill_root: &Path = entry_file.parent().unwrap_or(plugin_root);
+        let prefix: String = peek_metadata_prefix(&entry_file);
+        let parsed: ParsedFrontmatter = parse_frontmatter(&prefix);
+        let name: String = if !pack.get_name().trim().is_empty() {
+            pack.get_name().trim().to_string()
+        } else if !parsed.get_name().trim().is_empty() {
+            parsed.get_name().clone()
+        } else {
+            pack.get_id().clone()
+        };
+        let description: String = if !pack.get_description().trim().is_empty() {
+            pack.get_description().trim().to_string()
+        } else if !parsed.get_description().trim().is_empty() {
+            parsed.get_description().clone()
+        } else {
+            first_heading_or_default(parsed.get_body())
+        };
+        let resources: Vec<String> = enumerate_tier2_resources(skill_root);
+        let skill_id: String = format!("{PLUGIN_SKILL_ID_PREFIX}{plugin_id}:{}", pack.get_id());
+        let mut meta: SkillMetadata = SkillMetadata::new(
+            skill_id,
+            name.clone(),
+            description.clone(),
+            AgentRuleVendor::AgentSkills,
+            RuleScope::GlobalUser,
+            entry_file.to_string_lossy().to_string(),
+        );
+        meta.set_root_dir(skill_root.to_string_lossy().to_string());
+        meta.set_estimated_meta_tokens(estimate_tokens(&name) + estimate_tokens(&description));
+        meta.set_resource_paths(resources);
+        meta.set_globs(parsed.get_globs().clone());
+        meta.set_activation(parsed.get_activation());
+        state.register_discovered(meta);
+        registered += 1;
+    }
+    registered
+}
+
+/// Indexes Tier 0 progressive skill packs from all currently enabled plugins in `registry` that have a local source directory.
+///
+/// # Arguments
+///
+/// - `&mut ProgressiveContextState` - Target progressive context state receiving Tier 0 metadata.
+/// - `&PluginRegistry` - Active microkernel plugin registry.
+///
+/// # Returns
+///
+/// - `usize` - Total count of enabled plugin skills indexed into Tier 0 metadata.
+pub fn register_enabled_registry_skill_packs(
+    state: &mut ProgressiveContextState,
+    registry: &PluginRegistry,
+) -> usize {
+    let mut total: usize = 0;
+    for snap in registry.snapshots().iter() {
+        if !snap.get_enabled() {
+            continue;
+        }
+        let manifest: &PluginManifest = snap.get_manifest();
+        if manifest.get_skill_packs().is_empty() {
+            continue;
+        }
+        let Some(entrypoint) = manifest.entrypoint_ref() else {
+            continue;
+        };
+        let src_dir: &str = entrypoint.get_source_dir().trim();
+        if src_dir.is_empty() {
+            continue;
+        }
+        total += register_plugin_skill_packs(
+            state,
+            manifest.get_id(),
+            Path::new(src_dir),
+            manifest.get_skill_packs(),
+        );
+    }
+    total
+}
+
 /// Reads at most `TIER0_METADATA_PEEK_BYTES` from `path` for lightweight Tier 0 metadata indexing.
 ///
 /// # Arguments

@@ -1,5 +1,5 @@
 /// Root hidden configuration directory name under user home (`~/.euv-agent`).
-pub const AGENT_CONFIG_DIR_NAME: &str = ".euv-agent";
+pub const KERNEL_CONFIG_DIR_NAME: &str = ".euv-agent";
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const CONFIG_TMP_EXT: &str = "tmp";

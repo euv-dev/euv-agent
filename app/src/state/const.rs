@@ -294,3 +294,60 @@ pub const SCHEDULE_INTERVAL_PRESETS_SECS: [u64; 5] = [60, 300, 900, 1800, 3600];
 
 /// Display labels corresponding to `SCHEDULE_INTERVAL_PRESETS_SECS`.
 pub const SCHEDULE_INTERVAL_LABELS: [&str; 5] = ["1m", "5m", "15m", "30m", "1h"];
+
+/// Log source tag for microkernel plugin registry and dynamic import events.
+pub const LOG_SRC_PLUGIN: &str = "plugin";
+
+/// Log source tag for persisted user customization preferences.
+pub const LOG_SRC_PREFS: &str = "preferences";
+
+/// Isolated subdirectory name storing session config during headless test runs.
+pub const HEADLESS_SESSION_CONFIG_DIR: &str = ".euv-agent-session";
+
+/// Slash trigger opening the Plugins Manager view.
+pub const CMD_PLUGINS_TRIGGER: &str = "/plugins";
+
+/// Alternate slash trigger opening the Plugins Manager view.
+pub const CMD_PLUGIN_TRIGGER: &str = "/plugin";
+
+/// Slash trigger opening the unified `Cmd+K` Command Palette overlay.
+pub const CMD_PALETTE_TRIGGER: &str = "/palette";
+
+/// Slash trigger prefix enabling a disabled optional plugin directly from chat.
+pub const CMD_PLUGIN_ENABLE_SUBCMD: &str = "enable";
+
+/// Slash trigger prefix disabling an optional plugin directly from chat.
+pub const CMD_PLUGIN_DISABLE_SUBCMD: &str = "disable";
+
+/// Callout heading displayed when a user invokes a command owned by a disabled optional plugin.
+pub const MSG_PLUGIN_DISABLED_TITLE: &str = "Plugin Disabled";
+
+/// Action button label for enabling a disabled optional plugin inline.
+pub const BTN_ENABLE_PLUGIN_NOW: &str = "Enable Plugin";
+
+/// Notice shown after resetting user preferences to defaults.
+pub const MSG_PREFS_RESET_DONE: &str = "Reset appearance and layout preferences to defaults.";
+
+/// Fallback notice shown when a plugin slash command produces no output.
+pub const MSG_PLUGIN_CMD_EMPTY: &str = "Plugin command completed.";
+
+/// Notice shown after successfully importing a dynamic plugin.
+pub const MSG_PLUGIN_IMPORT_OK: &str = "Imported and enabled dynamic plugin";
+
+/// Notice shown after successfully hot-reloading a dynamic plugin.
+pub const MSG_PLUGIN_RELOAD_OK: &str = "Hot-reloaded external plugin";
+
+/// Notice shown after uninstalling an external dynamic plugin.
+pub const MSG_PLUGIN_UNINSTALL_OK: &str = "Uninstalled external plugin";
+
+/// Prefix for plugin slash command enable actions (`"/plugin enable "` ).
+pub const CMD_PLUGIN_ENABLE_PREFIX: &str = "/plugin enable ";
+
+/// Status verb used when a plugin is enabled.
+pub const PLUGIN_VERB_ENABLED: &str = "Enabled";
+
+/// Status verb used when a plugin is disabled.
+pub const PLUGIN_VERB_DISABLED: &str = "Disabled";
+
+/// Notice displayed when `/palette` is invoked while the Command Palette plugin is disabled.
+pub const MSG_PALETTE_DISABLED: &str = "Command Palette plugin is currently disabled.";

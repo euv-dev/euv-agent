@@ -100,3 +100,87 @@ fn model_config_persists_imports_codex_and_opencode_and_runs_real_agent_tool_loo
     srv_handle.join().unwrap();
     let _: Result<(), io::Error> = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn plugin_tool_schemas_custom_persona_and_registry_dispatch_integrate_cleanly() {
+    let root: PathBuf = make_temp_dir("llm-plugin-tools");
+    let engine: AgentRuntimeEngine = AgentRuntimeEngine::create(
+        root.clone(),
+        None,
+        DevicePlatform::MacOs,
+        PermissionMode::AutoSafe,
+    );
+    let empty_sys: Vec<LlmChatMessage> = compose_system_context_messages(&engine, None);
+    assert!(empty_sys.is_empty());
+    let blank_sys: Vec<LlmChatMessage> = compose_system_context_messages(&engine, Some("   \n\t "));
+    assert!(blank_sys.is_empty());
+    let custom_sys: Vec<LlmChatMessage> =
+        compose_system_context_messages(&engine, Some("  Reply as a Rust reviewer.  "));
+    assert_eq!(custom_sys.len(), 1);
+    assert_eq!(custom_sys[0].get_role(), LlmMessageRole::System);
+    assert_eq!(custom_sys[0].get_content(), "Reply as a Rust reviewer.");
+    let custom_tool: PluginToolSpec = PluginToolSpec::new(
+        "sample_wave_greet".to_string(),
+        "Emit a greeting from the Hello Wave plugin.".to_string(),
+        r#"{"type":"object","properties":{"target":{"type":"string"}},"required":["target"]}"#
+            .to_string(),
+        0,
+    );
+    let shadow_tool: PluginToolSpec = PluginToolSpec::new(
+        TOOL_READ_FILE.to_string(),
+        "Attempted duplicate core tool.".to_string(),
+        "{}".to_string(),
+        0,
+    );
+    let base_count: usize = build_agent_tool_schemas().len();
+    let combined: Vec<Value> = build_agent_tool_schemas_with_plugins(&[custom_tool, shadow_tool]);
+    assert_eq!(combined.len(), base_count + 1);
+    assert!(combined.iter().any(|item: &Value| {
+        item.pointer(JPTR_FUNCTION_NAME)
+            .and_then(|v: &Value| v.as_str())
+            == Some("sample_wave_greet")
+    }));
+    let mut registry: PluginRegistry = PluginRegistry::create(
+        root.clone(),
+        PermissionMode::AutoSafe,
+        root.join(".euv-agent/plugins.json"),
+        root.join(".euv-agent/plugins"),
+        create_shared_tool_executor(engine.clone()),
+    );
+    let _: DynamicImportOutcome = registry
+        .import_sample_plugin(SamplePluginKind::Command, true)
+        .unwrap();
+    let mock_step_1: &str = "{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"\",\"tool_calls\":[{\"id\":\"call_plug_1\",\"type\":\"function\",\"function\":{\"name\":\"sample_wave_greet\",\"arguments\":\"{\\\"target\\\":\\\"team\\\"}\"}}]}}],\"usage\":{\"prompt_tokens\":40,\"completion_tokens\":10}}";
+    let mock_step_2: &str = "{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"Plugin tool succeeded.\"}}],\"usage\":{\"prompt_tokens\":60,\"completion_tokens\":12}}";
+    let (mock_url, srv_handle): (String, JoinHandle<()>) =
+        spawn_mock_llm_server(vec![mock_step_1, mock_step_2]);
+    let profile: ModelProviderProfile = ModelProviderProfile::with_defaults(
+        "mock-plugin-openai".to_string(),
+        "Mock Plugin OpenAI".to_string(),
+        ProviderWireApi::OpenAiChat,
+        format!("{mock_url}/v1"),
+        "sk-mock".to_string(),
+        "custom-coder".to_string(),
+    );
+    let cancel_flag: AtomicBool = AtomicBool::new(false);
+    let turn: LlmAgentTurnResult = run_agent_turn_streaming_with_registry(
+        &engine,
+        &profile,
+        &[LlmChatMessage::new(
+            LlmMessageRole::User,
+            "Greet via plugin".to_string(),
+        )],
+        &mut registry,
+        Some("Custom user persona."),
+        &cancel_flag,
+        |_: LlmStreamEvent| {},
+    )
+    .unwrap();
+    assert_eq!(turn.get_tool_calls_executed(), 1);
+    assert!(
+        turn.get_assistant_markdown()
+            .contains("Plugin tool succeeded.")
+    );
+    srv_handle.join().unwrap();
+    let _: Result<(), io::Error> = fs::remove_dir_all(&root);
+}

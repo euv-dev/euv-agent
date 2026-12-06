@@ -61,29 +61,37 @@ pub fn mount_history_pane(state: &AgentClientState, tokens: ThemeTokens) -> Node
         TextColor(pal.get_muted_foreground())
         Padding(Edges::new(SPACE_XS, SPACE_SM, 2.0, SPACE_SM))
     };
-    let center_sig: Signal<WorkspaceCenterView> = state.get_center_view();
+    let active_vid_sig: Signal<String> = state.get_active_plugin_view_id();
+    let snaps_nav_sig: Signal<Vec<PluginStatusSnapshot>> = state.get_plugin_snapshots();
     let st_nav: AgentClientState = state.clone();
     let build_nav_rows = move || -> Vec<NodeId> {
         let live_tok: ThemeTokens = live_tokens_untracked(tokens);
         let lp: ThemePalette = live_tok.get_palette();
         let lg: ThemeGeometry = live_tok.get_geometry();
-        let active_view: WorkspaceCenterView = center_sig.get();
-        let nav_defs: [(WorkspaceCenterView, AppIconGlyph, &str); 3] = [
-            (WorkspaceCenterView::Chat, AppIconGlyph::Chat, HIST_NAV_CHAT),
-            (
-                WorkspaceCenterView::Schedules,
-                AppIconGlyph::Clock,
-                HIST_NAV_SCHEDULES,
-            ),
-            (
-                WorkspaceCenterView::Skills,
-                AppIconGlyph::Rules,
-                HIST_NAV_RULES,
-            ),
-        ];
-        let mut nodes: Vec<NodeId> = Vec::with_capacity(nav_defs.len());
-        for (target_view, glyph, label_text) in nav_defs.into_iter() {
-            let is_active: bool = active_view == target_view;
+        let active_vid: String = active_vid_sig.get();
+        let snaps: Vec<PluginStatusSnapshot> = snaps_nav_sig.get();
+        let mut nav_views: Vec<PluginViewSpec> = Vec::new();
+        for snap in snaps.iter() {
+            if !snap.get_enabled() {
+                continue;
+            }
+            for view_spec in snap.get_manifest().get_views().iter() {
+                if view_spec.get_show_in_sidebar() {
+                    nav_views.push(view_spec.clone());
+                }
+            }
+        }
+        nav_views.sort_by(|a: &PluginViewSpec, b: &PluginViewSpec| {
+            a.get_order()
+                .cmp(&b.get_order())
+                .then_with(|| a.get_id().cmp(b.get_id()))
+        });
+        let mut nodes: Vec<NodeId> = Vec::with_capacity(nav_views.len());
+        for view_spec in nav_views.into_iter() {
+            let target_vid: String = view_spec.get_id().clone();
+            let glyph: AppIconGlyph = app_icon_glyph_for_key(view_spec.get_icon());
+            let label_text: String = view_spec.get_title().clone();
+            let is_active: bool = active_vid == target_vid;
             let row_bg: Color = if is_active {
                 lp.get_accent()
             } else {
@@ -94,7 +102,7 @@ pub fn mount_history_pane(state: &AgentClientState, tokens: ThemeTokens) -> Node
             } else {
                 FontWeight::Normal
             };
-            let txt_color: Color = if is_active {
+            let base_fg: Color = if is_active {
                 lp.get_foreground()
             } else {
                 lp.get_muted_foreground()
@@ -116,18 +124,20 @@ pub fn mount_history_pane(state: &AgentClientState, tokens: ThemeTokens) -> Node
                 FlexShrink(0.0)
             };
             let paint_nav_icon = move |bounds: Rect, dl: &mut DisplayList| {
-                draw_app_icon_glyph(glyph, bounds, dl, txt_color);
+                let cur_tok: ThemeTokens = live_tokens_untracked(live_tok);
+                let fg: Color = remap_theme_color(base_fg, live_tok, cur_tok);
+                draw_app_icon_glyph(glyph, bounds, dl, fg);
             };
             let txt_style: Style = style! {
                 FontSize(13.0)
                 txt_weight
-                TextColor(txt_color)
+                TextColor(base_fg)
                 Overflow::Hidden
                 TextOverflow::Ellipsis
             };
             let st_click: AgentClientState = st_nav.clone();
             let on_click = move |_: &UiEvent| {
-                st_click.switch_center_view(target_view);
+                st_click.select_plugin_view(&target_vid);
                 st_click.close_overlay(OverlayLayer::TabletHistoryDrawer);
             };
             let item: NodeId = view! {
@@ -326,6 +336,51 @@ pub fn mount_history_pane(state: &AgentClientState, tokens: ThemeTokens) -> Node
             }
         }
     };
+    let footer_divider: NodeId = EuvDivider::horizontal(tokens).mount();
+    let st_models: AgentClientState = state.clone();
+    let on_models = move |_: &UiEvent| {
+        st_models.close_overlay(OverlayLayer::TabletHistoryDrawer);
+        st_models.push_overlay(OverlayLayer::ModelsModal);
+    };
+    let models_btn: NodeId = view! {
+        EuvButton {
+            label: HIST_BTN_MODELS.to_string()
+            tokens: tokens
+            ghost()
+            small()
+            on_click: on_models
+        }
+    };
+    let st_settings: AgentClientState = state.clone();
+    let on_settings = move |_: &UiEvent| {
+        st_settings.close_overlay(OverlayLayer::TabletHistoryDrawer);
+        st_settings.push_overlay(OverlayLayer::SettingsModal);
+    };
+    let settings_btn: NodeId = view! {
+        EuvButton {
+            label: HIST_BTN_SETTINGS.to_string()
+            tokens: tokens
+            ghost()
+            small()
+            on_click: on_settings
+        }
+    };
+    let footer_row_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Row
+        AlignItems::Center
+        JustifyContent::SpaceBetween
+        Gap(SPACE_XS)
+        Padding(Edges::new(SPACE_XS, SPACE_SM, SPACE_XS, SPACE_SM))
+        FlexShrink(0.0)
+    };
+    let utility_footer: NodeId = view! {
+        row {
+            style: footer_row_style
+            { models_btn }
+            { settings_btn }
+        }
+    };
     let pane_style: Style = style! {
         Width(Length::Percent(100.0))
         Height(Length::Percent(100.0))
@@ -340,6 +395,8 @@ pub fn mount_history_pane(state: &AgentClientState, tokens: ThemeTokens) -> Node
             { mid_divider }
             { threads_heading }
             { thread_scroll }
+            { footer_divider }
+            { utility_footer }
         }
     }
 }
