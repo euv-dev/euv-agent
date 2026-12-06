@@ -1,21 +1,52 @@
-use super::*;
-
 /// Command palette modal heading title.
 pub const SHELL_CMD_MODAL_TITLE: &str = "Agent Command Palette";
 
 /// Command palette search box placeholder text.
-pub const SHELL_CMD_PLACEHOLDER: &str = "Jump to route or run /yolo, /swarm, /clone, /skills...";
+pub const SHELL_CMD_PLACEHOLDER: &str = "Switch view or run /yolo, /swarm, /clone, /skills...";
 
-/// Command palette quick entry toggling Light and Dark modes.
-pub const SHELL_CMD_TOGGLE_THEME: &str = "Toggle Light / Dark Theme";
+/// Command palette item opening a clean new conversation thread.
+pub const SHELL_CMD_NEW_THREAD: &str = "New Conversation Thread";
 
-/// Command palette quick entry toggling YOLO execution mode.
+/// Command palette item switching Center Stage to Chat.
+pub const SHELL_CMD_VIEW_CHAT: &str = "Workspace: Chat";
+
+/// Command palette item switching Center Stage to Code Viewer.
+pub const SHELL_CMD_VIEW_CODE: &str = "Workspace: Code Viewer & Editor";
+
+/// Command palette item switching Center Stage to Terminal & YOLO.
+pub const SHELL_CMD_VIEW_TERMINAL: &str = "Workspace: Terminal & YOLO Policy";
+
+/// Command palette item switching Center Stage to Antigravity Swarm.
+pub const SHELL_CMD_VIEW_SWARM: &str = "Workspace: Antigravity Swarm";
+
+/// Command palette item switching Center Stage to Progressive Rules.
+pub const SHELL_CMD_VIEW_SKILLS: &str = "Workspace: Progressive Rules (0 Built-ins)";
+
+/// Command palette item opening Git Clone modal.
+pub const SHELL_CMD_OPEN_CLONE: &str = "Clone Git Repository";
+
+/// Command palette item opening Peer Interop & 17-Scheme Settings modal.
+pub const SHELL_CMD_OPEN_SETTINGS: &str = "Open Peer Interop & Theme Settings";
+
+/// Command palette item toggling YOLO execution mode.
 pub const SHELL_CMD_TOGGLE_YOLO: &str = "Toggle YOLO Auto-Approve Mode";
 
-/// Topbar button label for launching the global Command Palette.
+/// Command palette item toggling Light and Dark theme mode.
+pub const SHELL_CMD_TOGGLE_THEME: &str = "Toggle Light / Dark Theme";
+
+/// Topbar button toggling left Conversation History sidebar (Desktop) or slide-over drawer (Tablet).
+pub const SHELL_BTN_HISTORY: &str = "Threads";
+
+/// Topbar button toggling right Code Tree sidebar on Desktop and Tablet.
+pub const SHELL_BTN_FILES: &str = "Files";
+
+/// Topbar button launching the global Command Palette.
 pub const SHELL_BTN_CMD: &str = "Cmd";
 
-/// Topbar button label for toggling Light and Dark theme mode.
+/// Topbar button opening the unified Peer Interop & Settings modal.
+pub const SHELL_BTN_SETTINGS: &str = "Peer";
+
+/// Topbar button toggling Light and Dark theme mode.
 pub const SHELL_BTN_THEME: &str = "Theme";
 
 /// Topbar compact button label when YOLO mode is active.
@@ -24,51 +55,56 @@ pub const SHELL_BTN_YOLO_ON: &str = "YOLO ON";
 /// Topbar compact button label when YOLO mode is off.
 pub const SHELL_BTN_YOLO_OFF: &str = "Safe";
 
-/// Ordered mobile bottom navigation route list.
-pub const MOBILE_BOTTOM_ROUTES: [&str; 5] = [
-    ROUTE_CHAT,
-    ROUTE_EXPLORER,
-    ROUTE_TERMINAL,
-    ROUTE_SWARM,
-    ROUTE_PROGRESSIVE,
-];
+/// Topbar badge confirming zero built-in skills and prompts.
+pub const SHELL_BADGE_ZERO_BUILTINS: &str = "0 Built-ins";
 
-/// Single authoritative route registry table driving sidebar, router, swipe order, and command palette.
-pub const AGENT_ROUTES: [AgentRouteSpec; 6] = [
-    AgentRouteSpec {
-        path: ROUTE_CHAT,
-        label: NAV_LABEL_CHAT,
-        section: NAV_SEC_WORKSPACE,
-        mount: mount_chat_page,
-    },
-    AgentRouteSpec {
-        path: ROUTE_EXPLORER,
-        label: NAV_LABEL_EXPLORER,
-        section: NAV_SEC_WORKSPACE,
-        mount: mount_explorer_page,
-    },
-    AgentRouteSpec {
-        path: ROUTE_TERMINAL,
-        label: NAV_LABEL_TERMINAL,
-        section: NAV_SEC_WORKSPACE,
-        mount: mount_terminal_page,
-    },
-    AgentRouteSpec {
-        path: ROUTE_SWARM,
-        label: NAV_LABEL_SWARM,
-        section: NAV_SEC_AGENT,
-        mount: mount_swarm_page,
-    },
-    AgentRouteSpec {
-        path: ROUTE_PROGRESSIVE,
-        label: NAV_LABEL_PROGRESSIVE,
-        section: NAV_SEC_AGENT,
-        mount: mount_progressive_page,
-    },
-    AgentRouteSpec {
-        path: ROUTE_SETTINGS,
-        label: NAV_LABEL_SETTINGS,
-        section: NAV_SEC_SYSTEM,
-        mount: mount_settings_page,
-    },
-];
+/// Tablet slide-over drawer heading for Conversation History.
+pub const SHELL_DRAWER_HISTORY_TITLE: &str = "Conversation History";
+
+/// Settings modal window title.
+pub const SHELL_MODAL_SETTINGS_TITLE: &str = "Peer Interop & Settings";
+
+/// Center workbench tab label for Chat.
+pub const TAB_LABEL_CHAT: &str = "Chat";
+
+/// Center workbench tab label for Code Viewer.
+pub const TAB_LABEL_CODE: &str = "Code";
+
+/// Center workbench tab label for Terminal & YOLO.
+pub const TAB_LABEL_TERMINAL: &str = "Exec";
+
+/// Center workbench tab label for Antigravity Swarm.
+pub const TAB_LABEL_SWARM: &str = "Swarm";
+
+/// Center workbench tab label for Progressive Rules & Skills.
+pub const TAB_LABEL_SKILLS: &str = "Rules";
+
+/// Mobile bottom navigation label for Conversation History.
+pub const MOBILE_LABEL_HISTORY: &str = "History";
+
+/// Mobile bottom navigation label for Chat.
+pub const MOBILE_LABEL_CHAT: &str = "Chat";
+
+/// Mobile bottom navigation label for Files Tree.
+pub const MOBILE_LABEL_FILES: &str = "Files";
+
+/// Mobile bottom navigation label for Code Viewer.
+pub const MOBILE_LABEL_CODE: &str = "Code";
+
+/// Mobile bottom navigation label for Tools Workbench.
+pub const MOBILE_LABEL_TOOLS: &str = "Tools";
+
+/// Compact icon tag for History in mobile bottom bar.
+pub const MOBILE_ICON_HISTORY: &str = "TH";
+
+/// Compact icon tag for Chat in mobile bottom bar.
+pub const MOBILE_ICON_CHAT: &str = "AI";
+
+/// Compact icon tag for Files Tree in mobile bottom bar.
+pub const MOBILE_ICON_FILES: &str = "FS";
+
+/// Compact icon tag for Code Viewer in mobile bottom bar.
+pub const MOBILE_ICON_CODE: &str = "</>";
+
+/// Compact icon tag for Tools Workbench in mobile bottom bar.
+pub const MOBILE_ICON_TOOLS: &str = "OP";

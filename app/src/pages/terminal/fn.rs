@@ -1,6 +1,6 @@
 use super::*;
 
-/// Mounts the `/terminal` Command Execution, Target Switcher (PC <-> Mobile), Permission/YOLO, and Virtualized Log Console page.
+/// Mounts the unified Center Terminal, Execution Target Switcher (PC <-> Mobile), 5-Tier YOLO/Permission bar, and Virtualized Log Viewer panel.
 ///
 /// # Arguments
 ///
@@ -9,9 +9,9 @@ use super::*;
 ///
 /// # Returns
 ///
-/// - `NodeId` - Mounted `EuvPageScaffold` handle.
+/// - `NodeId` - Mounted terminal workbench panel handle.
 #[must_use]
-pub fn mount_terminal_page(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
+pub fn mount_terminal_panel(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
     let target_idx: Signal<usize> = Signal::new(
         if state.get_execution_target().get_untracked() == ExecutionTarget::RemotePeer {
             1
@@ -91,18 +91,10 @@ pub fn mount_terminal_page(state: &AgentClientState, tokens: ThemeTokens) -> Nod
             }
         })
     });
-    let target_row: NodeId =
-        EuvSettingRow::new(TERM_ROW_TARGET_LABEL.to_string(), target_seg, tokens)
-            .description(TERM_ROW_TARGET_DESC)
-            .mount();
-    let perm_row: NodeId = EuvSettingRow::new(TERM_ROW_PERM_LABEL.to_string(), perm_seg, tokens)
-        .description(TERM_ROW_PERM_DESC)
-        .divider(false)
-        .mount();
-    let policy_section: NodeId = EuvSection::new(TERM_SEC_POLICY_TITLE.to_string(), tokens)
-        .subtitle(TERM_SEC_POLICY_SUB)
-        .child(target_row)
-        .child(perm_row)
+    let policy_bar: NodeId = EuvToolbar::new(tokens)
+        .surface(true)
+        .left_item(target_seg)
+        .right_item(perm_seg)
         .mount();
     let cmd_input: NodeId = view! {
         EuvInput {
@@ -155,33 +147,33 @@ pub fn mount_terminal_page(state: &AgentClientState, tokens: ThemeTokens) -> Nod
         .child(git_btn)
         .child(clear_btn)
         .mount();
-    let run_section: NodeId = EuvSection::new(TERM_SEC_RUN_TITLE.to_string(), tokens)
-        .subtitle(TERM_SEC_RUN_SUB)
-        .child(cmd_input)
-        .child(run_actions)
-        .mount();
     let log_viewer: NodeId = EuvLogViewer::new(state.get_log_entries(), tokens)
         .title(TERM_LOG_VIEWER_TITLE)
-        .viewport_height(320.0)
+        .viewport_height(380.0)
         .follow_tail(true)
         .mount();
-    let logs_section: NodeId = EuvSection::new(TERM_SEC_LOGS_TITLE.to_string(), tokens)
-        .subtitle(TERM_SEC_LOGS_SUB)
-        .child(log_viewer)
-        .mount();
+    let panel_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Height(Length::Percent(100.0))
+        FlexDirection::Column
+        Gap(SPACE_SM)
+        Padding(Edges::all(SPACE_SM))
+    };
+    let panel_node: NodeId = view! {
+        column {
+            style: panel_style
+            { policy_bar }
+            { cmd_input }
+            { run_actions }
+            { log_viewer }
+        }
+    };
     let ctx: Context = current_context();
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
-            tree.attach_scope(policy_section, policy_scope);
+            tree.attach_scope(panel_node, policy_scope);
         },
         (),
     );
-    EuvPageScaffold::new(TERM_PAGE_TITLE.to_string(), tokens)
-        .subtitle(TERM_PAGE_SUBTITLE)
-        .eyebrow(TERM_PAGE_EYEBROW)
-        .badge(TERM_PAGE_BADGE)
-        .child(policy_section)
-        .child(run_section)
-        .child(logs_section)
-        .mount()
+    panel_node
 }

@@ -1,17 +1,18 @@
 use super::*;
 
-/// Mounts the primary `/` Agent Chat, Slash Command, Permission/YOLO, and Dynamic AI UI workspace page.
+/// Mounts the Codex Center Chat panel containing quick commands, scrollable conversation thread, inline Dynamic AI UI blocks, and anchored composer.
 ///
 /// # Arguments
 ///
 /// - `&AgentClientState` - Shared reactive client state.
 /// - `ThemeTokens` - Active design tokens.
+/// - `bool` - `true` on compact mobile screens for tighter thread height.
 ///
 /// # Returns
 ///
-/// - `NodeId` - Mounted `EuvPageScaffold` handle.
+/// - `NodeId` - Mounted chat stage column handle.
 #[must_use]
-pub fn mount_chat_page(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
+pub fn mount_chat_panel(state: &AgentClientState, tokens: ThemeTokens, is_compact: bool) -> NodeId {
     let st_status: AgentClientState = state.clone();
     let on_status = move |_: &UiEvent| {
         st_status.submit_user_input(CMD_STATUS);
@@ -20,6 +21,7 @@ pub fn mount_chat_page(state: &AgentClientState, tokens: ThemeTokens) -> NodeId 
         EuvButton {
             label: CHAT_BTN_STATUS.to_string()
             tokens: tokens
+            outline()
             small()
             on_click: on_status
         }
@@ -48,19 +50,6 @@ pub fn mount_chat_page(state: &AgentClientState, tokens: ThemeTokens) -> NodeId 
             outline()
             small()
             on_click: on_skills
-        }
-    };
-    let st_swarm: AgentClientState = state.clone();
-    let on_swarm = move |_: &UiEvent| {
-        st_swarm.submit_user_input(CMD_SWARM);
-    };
-    let swarm_btn: NodeId = view! {
-        EuvButton {
-            label: CHAT_BTN_SWARM.to_string()
-            tokens: tokens
-            outline()
-            small()
-            on_click: on_swarm
         }
     };
     let st_clear: AgentClientState = state.clone();
@@ -102,20 +91,84 @@ pub fn mount_chat_page(state: &AgentClientState, tokens: ThemeTokens) -> NodeId 
             bind_children: build_target_badge
         }
     };
-    let toolbar: NodeId = EuvToolbar::new(tokens)
-        .surface(true)
-        .left_item(status_btn)
-        .left_item(help_btn)
-        .left_item(skills_btn)
-        .left_item(swarm_btn)
-        .left_item(clear_btn)
-        .right_item(target_badge_host)
-        .mount();
+    let toolbar: NodeId = if is_compact {
+        EuvToolbar::new(tokens)
+            .surface(true)
+            .left_item(status_btn)
+            .left_item(help_btn)
+            .right_item(target_badge_host)
+            .mount()
+    } else {
+        EuvToolbar::new(tokens)
+            .surface(true)
+            .left_item(status_btn)
+            .left_item(help_btn)
+            .left_item(skills_btn)
+            .left_item(clear_btn)
+            .right_item(target_badge_host)
+            .mount()
+    };
+    let thread_height: f32 = if is_compact { 260.0 } else { 360.0 };
     let chat_thread: NodeId = EuvChatThread::new(state.get_chat_messages(), tokens)
-        .max_height(360.0)
+        .max_height(thread_height)
         .empty_title(CHAT_EMPTY_TITLE)
         .empty_subtitle(CHAT_EMPTY_SUBTITLE)
         .mount();
+    let blocks_sig: Signal<Vec<DynamicUiBlock>> = state.get_dynamic_blocks();
+    let st_dyn: AgentClientState = state.clone();
+    let build_dynamic_strip = move || -> Vec<NodeId> {
+        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let blocks: Vec<DynamicUiBlock> = blocks_sig.get();
+        if blocks.is_empty() {
+            return Vec::new();
+        }
+        let children: Vec<NodeId> = blocks
+            .iter()
+            .map(|block: &DynamicUiBlock| mount_dynamic_ui_block(block, &st_dyn, live_tok))
+            .collect();
+        let inner_style: Style = style! {
+            Width(Length::Percent(100.0))
+            FlexDirection::Column
+            Gap(SPACE_SM)
+        };
+        let dyn_scroll_style: Style = style! {
+            Width(Length::Percent(100.0))
+            MaxHeight(Length::Px(if is_compact { 180.0 } else { 240.0 }))
+            Overflow::Scroll
+        };
+        let dyn_col: NodeId = view! {
+            column {
+                style: inner_style
+            }
+        };
+        let ctx: Context = current_context();
+        ctx.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                for child in children.iter() {
+                    tree.append_child(dyn_col, *child);
+                }
+            },
+            (),
+        );
+        let strip: NodeId = view! {
+            scroll {
+                style: dyn_scroll_style
+                { dyn_col }
+            }
+        };
+        vec![strip]
+    };
+    let dyn_host_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Column
+        FlexShrink(1.0)
+    };
+    let dynamic_host: NodeId = view! {
+        column {
+            style: dyn_host_style
+            bind_children: build_dynamic_strip
+        }
+    };
     let harness_labels: Vec<String> = vec![
         HARNESS_LABEL_NATIVE.to_string(),
         HARNESS_LABEL_CLAUDE.to_string(),
@@ -159,52 +212,31 @@ pub fn mount_chat_page(state: &AgentClientState, tokens: ThemeTokens) -> NodeId 
         },
         (),
     );
-    let thread_section: NodeId = EuvSection::new(CHAT_SEC_THREAD_TITLE.to_string(), tokens)
-        .subtitle(CHAT_SEC_THREAD_SUB)
-        .child(toolbar)
-        .child(chat_thread)
-        .child(composer)
-        .mount();
-    let blocks_sig: Signal<Vec<DynamicUiBlock>> = state.get_dynamic_blocks();
-    let st_dyn: AgentClientState = state.clone();
-    let build_dynamic_children = move || -> Vec<NodeId> {
-        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
-        let blocks: Vec<DynamicUiBlock> = blocks_sig.get();
-        if blocks.is_empty() {
-            let empty_node: NodeId = view! {
-                EuvEmpty {
-                    title: CHAT_DYNAMIC_EMPTY_TITLE.to_string()
-                    description: CHAT_DYNAMIC_EMPTY_DESC.to_string()
-                    tokens: live_tok
-                }
-            };
-            return vec![empty_node];
-        }
-        blocks
-            .iter()
-            .map(|block: &DynamicUiBlock| mount_dynamic_ui_block(block, &st_dyn, live_tok))
-            .collect()
-    };
-    let dynamic_col_style: Style = style! {
+    let main_area_style: Style = style! {
         Width(Length::Percent(100.0))
+        FlexGrow(1.0)
+        MinHeight(Length::Px(0.0))
         FlexDirection::Column
-        Gap(SPACE_MD)
+        Gap(SPACE_SM)
     };
-    let dynamic_host: NodeId = view! {
+    let panel_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Height(Length::Percent(100.0))
+        FlexDirection::Column
+        JustifyContent::SpaceBetween
+        Gap(SPACE_SM)
+        Padding(Edges::all(SPACE_SM))
+    };
+    view! {
         column {
-            style: dynamic_col_style
-            bind_children: build_dynamic_children
+            style: panel_style
+            column {
+                style: main_area_style
+                { toolbar }
+                { chat_thread }
+                { dynamic_host }
+            }
+            { composer }
         }
-    };
-    let dynamic_section: NodeId = EuvSection::new(CHAT_SEC_DYNAMIC_TITLE.to_string(), tokens)
-        .subtitle(CHAT_SEC_DYNAMIC_SUB)
-        .child(dynamic_host)
-        .mount();
-    EuvPageScaffold::new(CHAT_PAGE_TITLE.to_string(), tokens)
-        .subtitle(CHAT_PAGE_SUBTITLE)
-        .eyebrow(CHAT_PAGE_EYEBROW)
-        .badge(CHAT_PAGE_BADGE)
-        .child(thread_section)
-        .child(dynamic_section)
-        .mount()
+    }
 }

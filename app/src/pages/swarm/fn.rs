@@ -1,6 +1,6 @@
 use super::*;
 
-/// Mounts the `/swarm` Antigravity Swarm orchestration console with spawn controls, `EuvKanbanBoard`, and shared `@mention` board.
+/// Mounts the Antigravity Swarm workbench panel inside the single unified workspace with spawn controls, Kanban lanes, and `@mention` board.
 ///
 /// # Arguments
 ///
@@ -9,9 +9,9 @@ use super::*;
 ///
 /// # Returns
 ///
-/// - `NodeId` - Mounted `EuvPageScaffold` handle.
+/// - `NodeId` - Mounted scrollable Swarm panel handle.
 #[must_use]
-pub fn mount_swarm_page(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
+pub fn mount_swarm_panel(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
     let name_input: NodeId = view! {
         EuvInput {
             value: state.get_swarm_name_input()
@@ -201,12 +201,21 @@ pub fn mount_swarm_page(state: &AgentClientState, tokens: ThemeTokens) -> NodeId
         .child(post_input)
         .child(post_actions)
         .mount();
-    EuvPageScaffold::new(SWARM_PAGE_TITLE.to_string(), tokens)
-        .subtitle(SWARM_PAGE_SUBTITLE)
-        .eyebrow(SWARM_PAGE_EYEBROW)
-        .badge(SWARM_PAGE_BADGE)
-        .child(spawn_section)
-        .child(kanban_section)
-        .child(board_section)
-        .mount()
+    let scroll_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexGrow(1.0)
+        MinHeight(Length::Px(0.0))
+        FlexDirection::Column
+        Gap(SPACE_MD)
+        Padding(Edges::all(SPACE_SM))
+        Overflow::Scroll
+    };
+    view! {
+        scroll {
+            style: scroll_style
+            { spawn_section }
+            { kanban_section }
+            { board_section }
+        }
+    }
 }

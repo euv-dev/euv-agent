@@ -81,12 +81,33 @@ fn end_to_end_pc_mobile_interop_progressive_yolo_clone_edit_and_swarm() {
     assert!(pc_ws.join("cloned-by-mobile/README.md").is_file());
     mobile_state.open_file_preview("src/lib.rs");
     assert_eq!(
+        mobile_state.get_center_view().get_untracked(),
+        WorkspaceCenterView::Code
+    );
+    assert_eq!(
+        mobile_state.get_code_stage_mode().get_untracked(),
+        CodeStageMode::Preview
+    );
+    assert_eq!(
         mobile_state
             .get_file_preview()
             .get_untracked()
             .unwrap()
             .get_language(),
         "rust"
+    );
+    let first_thread_id: String = pc_state.get_active_thread_id().get_untracked();
+    pc_state.submit_user_input("/status");
+    let first_count: usize = pc_state.get_chat_messages().get_untracked().len();
+    assert!(first_count >= 2);
+    let second_thread_id: String = pc_state.create_new_thread();
+    assert_ne!(second_thread_id, first_thread_id);
+    assert!(pc_state.get_chat_messages().get_untracked().is_empty());
+    assert_eq!(pc_state.get_threads().get_untracked().len(), 2);
+    pc_state.select_thread(&first_thread_id);
+    assert_eq!(
+        pc_state.get_chat_messages().get_untracked().len(),
+        first_count
     );
     mobile_state.write_file_content(
         "src/lib.rs",

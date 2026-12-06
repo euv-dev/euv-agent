@@ -1,0 +1,55 @@
+/// Responsive viewport layout tiers adapting the single-page Codex workspace to Desktop, Tablet, and Mobile screens.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub enum WorkspaceViewportMode {
+    /// Desktop / PC layout (`width >= 1024px`): persistent Left Conversation History + Center Stage + persistent Right Code Tree.
+    #[default]
+    Desktop,
+    /// Tablet layout (`768px <= width < 1024px`): Center Stage + persistent Right Code Tree + slide-over Left Conversation History drawer.
+    Tablet,
+    /// Mobile phone layout (`width < 768px`): safe-area-aware single-pane layout with bottom History / Chat / Files / Code / Tools switcher.
+    Mobile,
+}
+
+/// Active primary view inside the unified Center Stage without leaving the single workspace page.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub enum WorkspaceCenterView {
+    /// Primary Codex-style Agent Chat conversation stream, Dynamic AI UI strip, and Composer.
+    #[default]
+    Chat,
+    /// Code syntax preview, inline editor, and unified diff view opened when clicking a file in the right code tree.
+    Code,
+    /// Command execution console, Local/Remote target switcher, 5-tier YOLO/permission policy, and virtualized log viewer.
+    Terminal,
+    /// Antigravity Swarm orchestration console, Kanban lanes, and shared `@mention` board.
+    Swarm,
+    /// Progressive 3-tier external rule and skill inspector confirming strictly zero built-ins.
+    Skills,
+}
+
+/// Sub-mode inside the Center Code Stage (`Preview`, `Edit`, or `Diff`).
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub enum CodeStageMode {
+    /// Syntax-highlighted Eva code preview with line numbers (default when clicking a file).
+    #[default]
+    Preview,
+    /// Multi-line inline code editor buffer.
+    Edit,
+    /// Live unified before/after diff viewer.
+    Diff,
+}
+
+/// Active primary pane on compact Mobile viewports (`width < 768px`).
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub enum MobileWorkspacePane {
+    /// Conversation history thread list.
+    History,
+    /// Active agent conversation and composer.
+    #[default]
+    Chat,
+    /// Workspace directory tree and git clone launcher.
+    Files,
+    /// Active code file syntax preview, editor, and diff.
+    Code,
+    /// Compact tools workbench (Terminal, Swarm, Progressive Skills).
+    Tools,
+}

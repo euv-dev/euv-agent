@@ -1,6 +1,6 @@
 use super::*;
 
-/// Mounts the `/settings` PC <-> Mobile Peer Interop, Bridge Host, Theme, and Shell Preferences page.
+/// Mounts the unified PC <-> Mobile Peer Interop, Bridge Host, Dark Mode, and 17-Scheme Theme Settings modal body.
 ///
 /// # Arguments
 ///
@@ -9,9 +9,9 @@ use super::*;
 ///
 /// # Returns
 ///
-/// - `NodeId` - Mounted `EuvPageScaffold` handle.
+/// - `NodeId` - Mounted scrollable settings modal body handle.
 #[must_use]
-pub fn mount_settings_page(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
+pub fn mount_settings_modal_body(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
     let bind_input: NodeId = view! {
         EuvInput {
             value: state.get_host_bind_input()
@@ -203,16 +203,6 @@ pub fn mount_settings_page(state: &AgentClientState, tokens: ThemeTokens) -> Nod
     let dark_row: NodeId = EuvSettingRow::new(SET_ROW_DARK_LABEL.to_string(), dark_switch, tokens)
         .description(SET_ROW_DARK_DESC)
         .mount();
-    let fps_switch: NodeId = view! {
-        EuvSwitch {
-            checked: state.get_show_fps_hud()
-            label: String::new()
-            tokens: tokens
-        }
-    };
-    let fps_row: NodeId = EuvSettingRow::new(SET_ROW_FPS_LABEL.to_string(), fps_switch, tokens)
-        .description(SET_ROW_FPS_DESC)
-        .mount();
     let motion_switch: NodeId = view! {
         EuvSwitch {
             checked: state.get_reduced_motion()
@@ -246,23 +236,30 @@ pub fn mount_settings_page(state: &AgentClientState, tokens: ThemeTokens) -> Nod
     let appearance_section: NodeId = EuvSection::new(SET_SEC_APPEARANCE_TITLE.to_string(), tokens)
         .subtitle(SET_SEC_APPEARANCE_SUB)
         .child(dark_row)
-        .child(fps_row)
         .child(motion_row)
         .child(scheme_bar)
         .mount();
+    let scroll_style: Style = style! {
+        Width(Length::Percent(100.0))
+        MaxHeight(Length::Px(520.0))
+        FlexDirection::Column
+        Gap(SPACE_MD)
+        Overflow::Scroll
+    };
+    let body_node: NodeId = view! {
+        scroll {
+            style: scroll_style
+            { host_section }
+            { remote_section }
+            { appearance_section }
+        }
+    };
     let ctx: Context = current_context();
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
-            tree.attach_scope(appearance_section, mode_sync_scope);
+            tree.attach_scope(body_node, mode_sync_scope);
         },
         (),
     );
-    EuvPageScaffold::new(SET_PAGE_TITLE.to_string(), tokens)
-        .subtitle(SET_PAGE_SUBTITLE)
-        .eyebrow(SET_PAGE_EYEBROW)
-        .badge(SET_PAGE_BADGE)
-        .child(host_section)
-        .child(remote_section)
-        .child(appearance_section)
-        .mount()
+    body_node
 }

@@ -30,5 +30,5 @@ use {
     euv_agent_protocol::*,
     euv_agent_runtime::*,
     euv_ui::*,
-    lombok_macros::{CustomDebug, Data, Getter, New},
+    lombok_macros::{CustomDebug, Data, New},
 };

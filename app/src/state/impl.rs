@@ -50,17 +50,30 @@ impl AgentClientState {
             false,
             None,
         );
+        let first_thread_id: String = format!("{DEFAULT_THREAD_ID_PREFIX}1");
+        let first_thread: AgentConversationThread = AgentConversationThread::new(
+            first_thread_id.clone(),
+            DEFAULT_THREAD_TITLE.to_string(),
+            current_runtime_timestamp(),
+            Vec::new(),
+            Vec::new(),
+        );
         let client: Self = Self {
             theme,
-            router: EuvRouter::new(ROUTE_CHAT),
-            router_ready: Rc::new(Cell::new(false)),
-            route: Signal::new(ROUTE_CHAT.to_string()),
             cmd_palette_open: Signal::new(false),
             cmd_palette_query: Signal::new(String::new()),
-            show_fps_hud: Signal::new(true),
-            auto_hide_chrome: Signal::new(true),
+            settings_modal_open: Signal::new(false),
+            left_pane_open: Signal::new(true),
+            right_pane_open: Signal::new(true),
+            tablet_history_drawer_open: Signal::new(false),
+            center_view: Signal::new(WorkspaceCenterView::Chat),
+            code_stage_mode: Signal::new(CodeStageMode::Preview),
+            mobile_pane: Signal::new(MobileWorkspacePane::Chat),
+            mobile_nav_key: Signal::new(MOBILE_TAB_CHAT.to_string()),
+            threads: Signal::new(vec![first_thread]),
+            active_thread_id: Signal::new(first_thread_id),
+            next_thread_seq: Rc::new(Cell::new(2)),
             reduced_motion: Signal::new(false),
-            swipe_routing: Signal::new(true),
             engine,
             bridge_host: Rc::new(RefCell::new(None)),
             execution_target: Signal::new(ExecutionTarget::Local),
@@ -105,51 +118,181 @@ impl AgentClientState {
         client
     }
 
-    /// Returns the ordered sidebar navigation items shared across desktop and mobile drawer views.
-    ///
-    /// # Returns
-    ///
-    /// - `Vec<EuvNavItem>` - Sidebar navigation items.
-    #[must_use]
-    pub fn nav_items() -> Vec<EuvNavItem> {
-        vec![
-            EuvNavItem::new(ROUTE_CHAT.to_string(), NAV_LABEL_CHAT.to_string())
-                .section(NAV_SEC_WORKSPACE),
-            EuvNavItem::new(ROUTE_EXPLORER.to_string(), NAV_LABEL_EXPLORER.to_string())
-                .section(NAV_SEC_WORKSPACE),
-            EuvNavItem::new(ROUTE_TERMINAL.to_string(), NAV_LABEL_TERMINAL.to_string())
-                .section(NAV_SEC_WORKSPACE),
-            EuvNavItem::new(ROUTE_SWARM.to_string(), NAV_LABEL_SWARM.to_string())
-                .section(NAV_SEC_AGENT),
-            EuvNavItem::new(
-                ROUTE_PROGRESSIVE.to_string(),
-                NAV_LABEL_PROGRESSIVE.to_string(),
-            )
-            .section(NAV_SEC_AGENT),
-            EuvNavItem::new(ROUTE_SETTINGS.to_string(), NAV_LABEL_SETTINGS.to_string())
-                .section(NAV_SEC_SYSTEM),
-        ]
-    }
-
-    /// Returns the human-readable breadcrumb caption for `route_path`.
+    /// Classifies a logical viewport width into `Desktop`, `Tablet`, or `Mobile` responsive layout mode.
     ///
     /// # Arguments
     ///
-    /// - `&str` - Active route path string.
+    /// - `f32` - Logical viewport width in pixels.
     ///
     /// # Returns
     ///
-    /// - `String` - Breadcrumb label displayed in the desktop top bar.
+    /// - `WorkspaceViewportMode` - Active responsive workspace tier.
     #[must_use]
-    pub fn breadcrumb_for_route(route_path: &str) -> String {
-        match route_path {
-            ROUTE_EXPLORER => format!("{NAV_SEC_WORKSPACE} / {NAV_LABEL_EXPLORER}"),
-            ROUTE_TERMINAL => format!("{NAV_SEC_WORKSPACE} / {NAV_LABEL_TERMINAL}"),
-            ROUTE_SWARM => format!("{NAV_SEC_AGENT} / {NAV_LABEL_SWARM}"),
-            ROUTE_PROGRESSIVE => format!("{NAV_SEC_AGENT} / {NAV_LABEL_PROGRESSIVE}"),
-            ROUTE_SETTINGS => format!("{NAV_SEC_SYSTEM} / {NAV_LABEL_SETTINGS}"),
-            _ => format!("{NAV_SEC_WORKSPACE} / {NAV_LABEL_CHAT}"),
+    pub fn classify_viewport(width: f32) -> WorkspaceViewportMode {
+        if width >= VIEWPORT_DESKTOP_MIN_PX {
+            WorkspaceViewportMode::Desktop
+        } else if width >= VIEWPORT_TABLET_MIN_PX {
+            WorkspaceViewportMode::Tablet
+        } else {
+            WorkspaceViewportMode::Mobile
         }
+    }
+
+    /// Persists the active chat messages and dynamic UI blocks back into the thread history list.
+    pub fn sync_active_thread_snapshot(&self) {
+        let active_id: String = self.get_active_thread_id().get_untracked();
+        let messages: Vec<ChatMessageData> = self.get_chat_messages().get_untracked();
+        let blocks: Vec<DynamicUiBlock> = self.get_dynamic_blocks().get_untracked();
+        let mut threads: Vec<AgentConversationThread> = self.get_threads().get_untracked();
+        if let Some(entry) = threads
+            .iter_mut()
+            .find(|item: &&mut AgentConversationThread| {
+                item.get_id().as_str() == active_id.as_str()
+            })
+        {
+            if entry.get_title().as_str() == DEFAULT_THREAD_TITLE
+                && let Some(first_user) = messages
+                    .iter()
+                    .find(|msg: &&ChatMessageData| msg.get_role() == ChatRole::User)
+            {
+                let raw: &str = first_user.get_content().trim();
+                let compact: String = raw
+                    .chars()
+                    .take(THREAD_TITLE_MAX_CHARS)
+                    .collect::<String>()
+                    .replace('\n', " ");
+                if !compact.is_empty() {
+                    entry.set_title(compact);
+                }
+            }
+            entry.set_updated_at(current_runtime_timestamp());
+            entry.set_messages(messages);
+            entry.set_dynamic_blocks(blocks);
+        }
+        let _: bool = self.get_threads().set(threads);
+    }
+
+    /// Creates a clean new conversation thread (strictly 0 built-in skills/prompts) and activates it.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Newly allocated thread identifier.
+    pub fn create_new_thread(&self) -> String {
+        self.sync_active_thread_snapshot();
+        let seq: u64 = self.get_next_thread_seq().get();
+        self.get_next_thread_seq().set(seq.saturating_add(1));
+        let next_id: String = format!("{DEFAULT_THREAD_ID_PREFIX}{seq}");
+        let new_thread: AgentConversationThread = AgentConversationThread::new(
+            next_id.clone(),
+            DEFAULT_THREAD_TITLE.to_string(),
+            current_runtime_timestamp(),
+            Vec::new(),
+            Vec::new(),
+        );
+        let mut threads: Vec<AgentConversationThread> = self.get_threads().get_untracked();
+        threads.insert(0, new_thread);
+        let _: bool = self.get_threads().set(threads);
+        let _: bool = self.get_active_thread_id().set_if_changed(next_id.clone());
+        let _: bool = self.get_chat_messages().set(Vec::new());
+        let _: bool = self.get_dynamic_blocks().set(Vec::new());
+        let _: bool = self
+            .get_center_view()
+            .set_if_changed(WorkspaceCenterView::Chat);
+        let _: bool = self
+            .get_mobile_pane()
+            .set_if_changed(MobileWorkspacePane::Chat);
+        let _: bool = self
+            .get_mobile_nav_key()
+            .set_if_changed(MOBILE_TAB_CHAT.to_string());
+        let _: bool = self.get_tablet_history_drawer_open().set_if_changed(false);
+        next_id
+    }
+
+    /// Switches the workspace to an existing conversation thread from the left history list.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Target conversation thread identifier.
+    pub fn select_thread(&self, thread_id: &str) {
+        self.sync_active_thread_snapshot();
+        let threads: Vec<AgentConversationThread> = self.get_threads().get_untracked();
+        if let Some(target) = threads
+            .iter()
+            .find(|item: &&AgentConversationThread| item.get_id().as_str() == thread_id)
+        {
+            let _: bool = self
+                .get_active_thread_id()
+                .set_if_changed(target.get_id().clone());
+            let _: bool = self.get_chat_messages().set(target.get_messages().clone());
+            let _: bool = self
+                .get_dynamic_blocks()
+                .set(target.get_dynamic_blocks().clone());
+            let _: bool = self
+                .get_center_view()
+                .set_if_changed(WorkspaceCenterView::Chat);
+            let _: bool = self
+                .get_mobile_pane()
+                .set_if_changed(MobileWorkspacePane::Chat);
+            let _: bool = self
+                .get_mobile_nav_key()
+                .set_if_changed(MOBILE_TAB_CHAT.to_string());
+            let _: bool = self.get_tablet_history_drawer_open().set_if_changed(false);
+        }
+    }
+
+    /// Switches the active center workbench view and keeps mobile navigation synchronized.
+    ///
+    /// # Arguments
+    ///
+    /// - `WorkspaceCenterView` - Target center workbench view.
+    pub fn switch_center_view(&self, view: WorkspaceCenterView) {
+        let _: bool = self.get_center_view().set_if_changed(view);
+        let (pane, key): (MobileWorkspacePane, &str) = match view {
+            WorkspaceCenterView::Chat => (MobileWorkspacePane::Chat, MOBILE_TAB_CHAT),
+            WorkspaceCenterView::Code => (MobileWorkspacePane::Code, MOBILE_TAB_CODE),
+            WorkspaceCenterView::Terminal
+            | WorkspaceCenterView::Swarm
+            | WorkspaceCenterView::Skills => (MobileWorkspacePane::Tools, MOBILE_TAB_TOOLS),
+        };
+        let _: bool = self.get_mobile_pane().set_if_changed(pane);
+        let _: bool = self.get_mobile_nav_key().set_if_changed(key.to_string());
+    }
+
+    /// Switches the active mobile bottom pane and synchronizes center workbench state.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Mobile tab key (`history`, `chat`, `files`, `code`, or `tools`).
+    pub fn select_mobile_tab(&self, tab_key: &str) {
+        let pane: MobileWorkspacePane = match tab_key {
+            MOBILE_TAB_HISTORY => MobileWorkspacePane::History,
+            MOBILE_TAB_FILES => MobileWorkspacePane::Files,
+            MOBILE_TAB_CODE => {
+                let _: bool = self
+                    .get_center_view()
+                    .set_if_changed(WorkspaceCenterView::Code);
+                MobileWorkspacePane::Code
+            }
+            MOBILE_TAB_TOOLS => {
+                let cur: WorkspaceCenterView = self.get_center_view().get_untracked();
+                if matches!(cur, WorkspaceCenterView::Chat | WorkspaceCenterView::Code) {
+                    let _: bool = self
+                        .get_center_view()
+                        .set_if_changed(WorkspaceCenterView::Terminal);
+                }
+                MobileWorkspacePane::Tools
+            }
+            _ => {
+                let _: bool = self
+                    .get_center_view()
+                    .set_if_changed(WorkspaceCenterView::Chat);
+                MobileWorkspacePane::Chat
+            }
+        };
+        let _: bool = self.get_mobile_pane().set_if_changed(pane);
+        let _: bool = self
+            .get_mobile_nav_key()
+            .set_if_changed(tab_key.to_string());
     }
 
     /// Toggles Light and Dark theme modes cleanly in place.
@@ -270,6 +413,7 @@ impl AgentClientState {
             content,
         ));
         let _: bool = self.get_chat_messages().set(messages);
+        self.sync_active_thread_snapshot();
     }
 
     /// Switches permission mode (including YOLO) on the active Local or Remote Peer target.
@@ -394,6 +538,10 @@ impl AgentClientState {
                     .get_editor_draft()
                     .set_if_changed(preview.get_content().clone());
                 let _: bool = self.get_file_preview().set(Some(preview.clone()));
+                let _: bool = self
+                    .get_code_stage_mode()
+                    .set_if_changed(CodeStageMode::Preview);
+                self.switch_center_view(WorkspaceCenterView::Code);
                 let _: bool = self.get_status_banner().set_if_changed(format!(
                     "Previewing {} ({}, {} lines)",
                     preview.get_rel_path(),
@@ -964,6 +1112,7 @@ impl AgentClientState {
             AgentCommand::Clear => {
                 let _: bool = self.get_chat_messages().set(Vec::new());
                 let _: bool = self.get_dynamic_blocks().set(Vec::new());
+                self.sync_active_thread_snapshot();
             }
             AgentCommand::Status => {
                 let block: DynamicUiBlock = self.build_status_metric_grid();

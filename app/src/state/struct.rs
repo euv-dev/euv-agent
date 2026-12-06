@@ -1,36 +1,66 @@
 use super::*;
 
-/// Shared reactive application state unifying PC & Mobile UI, local runtime, remote peer bridge, progressive rules, permissions/YOLO, code explorer, and Antigravity Swarm.
+/// Persistent conversation thread entry displayed in the left Codex-style history sidebar.
+#[derive(Clone, Data, Debug, Default, New, PartialEq)]
+pub struct AgentConversationThread {
+    /// Stable unique thread identifier.
+    pub(crate) id: String,
+    /// Human-readable thread title derived from the first user turn or default label.
+    pub(crate) title: String,
+    /// Last updated timestamp string.
+    pub(crate) updated_at: String,
+    /// Stored chat message history for this thread.
+    pub(crate) messages: Vec<ChatMessageData>,
+    /// Stored dynamic AI UI blocks emitted within this thread.
+    pub(crate) dynamic_blocks: Vec<DynamicUiBlock>,
+}
+
+/// Shared reactive application state unifying the single-page Codex PC & Mobile workspace, multi-thread history, code tree/preview, progressive rules, permissions/YOLO, peer interop, and Antigravity Swarm.
 #[derive(Clone, CustomDebug, Data)]
 pub struct AgentClientState {
     /// Active reactive theme controller supporting all 17 `euv-ui` schemes in Light and Dark modes.
     pub(crate) theme: UiThemeState,
-    /// Shared SPA router managing lazy `PageRetention::Freeze` routes.
-    #[debug(skip)]
-    pub(crate) router: EuvRouter,
-    /// One-shot flag preventing duplicate route table registration.
-    pub(crate) router_ready: Rc<Cell<bool>>,
-    /// Active route path signal synchronized across sidebar, bottom nav, and command palette.
-    #[get(type(copy))]
-    pub(crate) route: Signal<String>,
     /// Command palette modal open signal.
     #[get(type(copy))]
     pub(crate) cmd_palette_open: Signal<bool>,
     /// Command palette filter query signal.
     #[get(type(copy))]
     pub(crate) cmd_palette_query: Signal<String>,
-    /// Live FPS HUD visibility signal.
+    /// Unified Peer Interop & 17-Scheme Settings modal open signal.
     #[get(type(copy))]
-    pub(crate) show_fps_hud: Signal<bool>,
-    /// Scroll chrome auto-hide signal (compact/mobile viewports).
+    pub(crate) settings_modal_open: Signal<bool>,
+    /// Desktop left Conversation History pane visibility toggle signal.
     #[get(type(copy))]
-    pub(crate) auto_hide_chrome: Signal<bool>,
+    pub(crate) left_pane_open: Signal<bool>,
+    /// Desktop/Tablet right Code Tree pane visibility toggle signal.
+    #[get(type(copy))]
+    pub(crate) right_pane_open: Signal<bool>,
+    /// Tablet slide-over Conversation History drawer open signal.
+    #[get(type(copy))]
+    pub(crate) tablet_history_drawer_open: Signal<bool>,
+    /// Active primary center workbench view (`Chat`, `Code`, `Terminal`, `Swarm`, or `Skills`).
+    #[get(type(copy))]
+    pub(crate) center_view: Signal<WorkspaceCenterView>,
+    /// Active sub-mode inside the center Code view (`Preview`, `Edit`, or `Diff`).
+    #[get(type(copy))]
+    pub(crate) code_stage_mode: Signal<CodeStageMode>,
+    /// Active pane on compact Mobile viewports (`History`, `Chat`, `Files`, `Code`, or `Tools`).
+    #[get(type(copy))]
+    pub(crate) mobile_pane: Signal<MobileWorkspacePane>,
+    /// Active mobile bottom tab key synchronized with `EuvBottomNav`.
+    #[get(type(copy))]
+    pub(crate) mobile_nav_key: Signal<String>,
+    /// Ordered conversation history threads shown in the left Codex sidebar.
+    #[get(type(copy))]
+    pub(crate) threads: Signal<Vec<AgentConversationThread>>,
+    /// Currently active conversation thread identifier.
+    #[get(type(copy))]
+    pub(crate) active_thread_id: Signal<String>,
+    /// Monotonic sequence counter for newly created conversation threads.
+    pub(crate) next_thread_seq: Rc<Cell<u64>>,
     /// Reduced-motion accessibility preference signal.
     #[get(type(copy))]
     pub(crate) reduced_motion: Signal<bool>,
-    /// Mobile swipe route navigation toggle signal.
-    #[get(type(copy))]
-    pub(crate) swipe_routing: Signal<bool>,
     /// Local execution engine hosting workspace, progressive loader, permissions, swarm, and RPC dispatch.
     pub(crate) engine: AgentRuntimeEngine,
     /// Optional running local PC/Mobile peer bridge server handle.

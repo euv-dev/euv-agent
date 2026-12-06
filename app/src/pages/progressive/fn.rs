@@ -1,6 +1,6 @@
 use super::*;
 
-/// Mounts the `/progressive` 3-Tier Progressive Rules & Skills Inspector verifying zero built-ins and on-demand Tier 0/1/2 loading.
+/// Mounts the 3-Tier Progressive Rules & Skills Inspector panel inside the single unified workspace verifying zero built-ins.
 ///
 /// # Arguments
 ///
@@ -9,9 +9,9 @@ use super::*;
 ///
 /// # Returns
 ///
-/// - `NodeId` - Mounted `EuvPageScaffold` handle.
+/// - `NodeId` - Mounted scrollable progressive inspector panel handle.
 #[must_use]
-pub fn mount_progressive_page(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
+pub fn mount_progressive_panel(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
     let zero_alert: NodeId = view! {
         EuvAlert {
             title: PROG_ZERO_ALERT_TITLE.to_string()
@@ -237,14 +237,23 @@ pub fn mount_progressive_page(state: &AgentClientState, tokens: ThemeTokens) -> 
         .subtitle(PROG_SEC_LOADED_SUB)
         .child(loaded_host)
         .mount();
-    EuvPageScaffold::new(PROG_PAGE_TITLE.to_string(), tokens)
-        .subtitle(PROG_PAGE_SUBTITLE)
-        .eyebrow(PROG_PAGE_EYEBROW)
-        .badge(PROG_PAGE_BADGE)
-        .child(zero_alert)
-        .child(toolbar)
-        .child(kpi_host)
-        .child(discovered_section)
-        .child(loaded_section)
-        .mount()
+    let scroll_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexGrow(1.0)
+        MinHeight(Length::Px(0.0))
+        FlexDirection::Column
+        Gap(SPACE_MD)
+        Padding(Edges::all(SPACE_SM))
+        Overflow::Scroll
+    };
+    view! {
+        scroll {
+            style: scroll_style
+            { zero_alert }
+            { toolbar }
+            { kpi_host }
+            { discovered_section }
+            { loaded_section }
+        }
+    }
 }

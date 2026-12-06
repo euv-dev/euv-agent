@@ -1,6 +1,6 @@
 use super::*;
 
-/// Mounts the `/explorer` Code Directory Explorer, Eva Syntax Preview, Inline Code Editor, Diff Viewer, and Git Clone page.
+/// Mounts the persistent right Codex Code Tree pane; clicking any file immediately previews its code in the Center Stage.
 ///
 /// # Arguments
 ///
@@ -9,9 +9,9 @@ use super::*;
 ///
 /// # Returns
 ///
-/// - `NodeId` - Mounted `EuvPageScaffold` handle.
+/// - `NodeId` - Mounted right code tree pane handle.
 #[must_use]
-pub fn mount_explorer_page(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
+pub fn mount_code_tree_pane(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
     let st_refresh: AgentClientState = state.clone();
     let on_refresh = move |_: &UiEvent| {
         st_refresh.refresh_workspace_tree();
@@ -26,7 +26,7 @@ pub fn mount_explorer_page(state: &AgentClientState, tokens: ThemeTokens) -> Nod
         }
     };
     let clone_open_sig: Signal<bool> = state.get_clone_modal_open();
-    let on_open_clone = move |_: &UiEvent| {
+    let on_clone = move |_: &UiEvent| {
         let _: bool = clone_open_sig.set_if_changed(true);
     };
     let clone_btn: NodeId = view! {
@@ -35,41 +35,44 @@ pub fn mount_explorer_page(state: &AgentClientState, tokens: ThemeTokens) -> Nod
             tokens: tokens
             outline()
             small()
-            on_click: on_open_clone
+            on_click: on_clone
         }
     };
-    let st_diff: AgentClientState = state.clone();
-    let on_diff = move |_: &UiEvent| {
-        st_diff.preview_editor_diff();
+    let pal: ThemePalette = tokens.get_palette();
+    let geo: ThemeGeometry = tokens.get_geometry();
+    let title_style: Style = style! {
+        FontSize(geo.get_font_body())
+        FontWeight::SemiBold
+        TextColor(pal.get_foreground())
     };
-    let diff_btn: NodeId = view! {
-        EuvButton {
-            label: EXP_BTN_DIFF.to_string()
-            tokens: tokens
-            outline()
-            small()
-            on_click: on_diff
+    let actions_style: Style = style! {
+        FlexDirection::Row
+        AlignItems::Center
+        Gap(SPACE_XS)
+    };
+    let header_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Row
+        AlignItems::Center
+        JustifyContent::SpaceBetween
+        Padding(Edges::all(SPACE_SM))
+        FlexShrink(0.0)
+    };
+    let header_row: NodeId = view! {
+        row {
+            style: header_style
+            text {
+                style: title_style
+                { EXP_TREE_PANE_TITLE }
+            }
+            row {
+                style: actions_style
+                { refresh_btn }
+                { clone_btn }
+            }
         }
     };
-    let st_save: AgentClientState = state.clone();
-    let on_save = move |_: &UiEvent| {
-        st_save.save_active_file();
-    };
-    let save_btn: NodeId = view! {
-        EuvButton {
-            label: EXP_BTN_SAVE.to_string()
-            tokens: tokens
-            small()
-            on_click: on_save
-        }
-    };
-    let toolbar: NodeId = EuvToolbar::new(tokens)
-        .surface(true)
-        .left_item(refresh_btn)
-        .left_item(clone_btn)
-        .right_item(diff_btn)
-        .right_item(save_btn)
-        .mount();
+    let header_divider: NodeId = EuvDivider::horizontal(tokens).mount();
     let tree_sig: Signal<FileTreeNode> = state.get_workspace_tree();
     let selected_path_sig: Signal<Option<String>> = state.get_selected_file_path();
     let build_tree_children = move || -> Vec<NodeId> {
@@ -98,12 +101,21 @@ pub fn mount_explorer_page(state: &AgentClientState, tokens: ThemeTokens) -> Nod
     let tree_col_style: Style = style! {
         Width(Length::Percent(100.0))
         FlexDirection::Column
-        Gap(SPACE_SM)
+        Padding(Edges::all(SPACE_SM))
     };
-    let tree_host: NodeId = view! {
-        column {
-            style: tree_col_style
-            bind_children: build_tree_children
+    let tree_scroll_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexGrow(1.0)
+        MinHeight(Length::Px(0.0))
+        Overflow::Scroll
+    };
+    let tree_scroll: NodeId = view! {
+        scroll {
+            style: tree_scroll_style
+            column {
+                style: tree_col_style
+                bind_children: build_tree_children
+            }
         }
     };
     let st_open_watch: AgentClientState = state.clone();
@@ -120,13 +132,148 @@ pub fn mount_explorer_page(state: &AgentClientState, tokens: ThemeTokens) -> Nod
             }
         })
     });
-    let tree_section: NodeId = EuvSection::new(EXP_SEC_TREE_TITLE.to_string(), tokens)
-        .subtitle(EXP_SEC_TREE_SUB)
-        .child(tree_host)
-        .mount();
+    let pane_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Height(Length::Percent(100.0))
+        FlexDirection::Column
+        Background(pal.get_background())
+    };
+    let pane_node: NodeId = view! {
+        column {
+            style: pane_style
+            { header_row }
+            { header_divider }
+            { tree_scroll }
+        }
+    };
+    let ctx: Context = current_context();
+    ctx.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.attach_scope(pane_node, select_scope);
+        },
+        (),
+    );
+    pane_node
+}
+
+/// Mounts the Center Stage Code Viewer, Inline Editor, and Unified Diff panel opened when clicking a file in the right code tree.
+///
+/// # Arguments
+///
+/// - `&AgentClientState` - Shared reactive client state.
+/// - `ThemeTokens` - Active design tokens.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted code stage panel handle.
+#[must_use]
+pub fn mount_code_viewer_panel(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
+    let mode_sig: Signal<CodeStageMode> = state.get_code_stage_mode();
+    let mode_idx: Signal<usize> = Signal::new(match mode_sig.get_untracked() {
+        CodeStageMode::Preview => 0,
+        CodeStageMode::Edit => 1,
+        CodeStageMode::Diff => 2,
+    });
+    let mode_seg: NodeId = view! {
+        EuvSegmented {
+            options: vec![
+                EXP_MODE_PREVIEW.to_string(),
+                EXP_MODE_EDIT.to_string(),
+                EXP_MODE_DIFF.to_string(),
+            ]
+            selected: mode_idx
+            tokens: tokens
+        }
+    };
+    let st_diff_watch: AgentClientState = state.clone();
+    let (mode_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        let _: Effect = Effect::new(move || {
+            let ext_idx: usize = match mode_sig.get() {
+                CodeStageMode::Preview => 0,
+                CodeStageMode::Edit => 1,
+                CodeStageMode::Diff => 2,
+            };
+            let _: bool = mode_idx.set_if_changed(ext_idx);
+        });
+        Effect::new(move || {
+            let next_mode: CodeStageMode = match mode_idx.get() {
+                1 => CodeStageMode::Edit,
+                2 => CodeStageMode::Diff,
+                _ => CodeStageMode::Preview,
+            };
+            if mode_sig.get_untracked() != next_mode {
+                let _: bool = mode_sig.set_if_changed(next_mode);
+            }
+            if next_mode == CodeStageMode::Diff {
+                st_diff_watch.preview_editor_diff();
+            }
+        })
+    });
+    let st_save: AgentClientState = state.clone();
+    let on_save = move |_: &UiEvent| {
+        st_save.save_active_file();
+    };
+    let save_btn: NodeId = view! {
+        EuvButton {
+            label: EXP_BTN_SAVE.to_string()
+            tokens: tokens
+            small()
+            on_click: on_save
+        }
+    };
+    let st_back: AgentClientState = state.clone();
+    let on_back = move |_: &UiEvent| {
+        st_back.switch_center_view(WorkspaceCenterView::Chat);
+    };
+    let back_btn: NodeId = view! {
+        EuvButton {
+            label: EXP_BTN_BACK_CHAT.to_string()
+            tokens: tokens
+            outline()
+            small()
+            on_click: on_back
+        }
+    };
     let preview_sig: Signal<Option<FilePreviewPayload>> = state.get_file_preview();
-    let build_preview_children = move || -> Vec<NodeId> {
+    let build_file_badge = move || -> Vec<NodeId> {
         let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let label: String = match preview_sig.get() {
+            Some(preview) => {
+                format!("{} ({})", preview.get_rel_path(), preview.get_language())
+            }
+            None => EXP_EMPTY_TITLE.to_string(),
+        };
+        let badge: NodeId = view! {
+            EuvBadge {
+                label: label
+                tone: EuvTone::Neutral
+                tokens: live_tok
+            }
+        };
+        vec![badge]
+    };
+    let badge_row_style: Style = style! {
+        FlexDirection::Row
+        AlignItems::Center
+    };
+    let file_badge_host: NodeId = view! {
+        row {
+            style: badge_row_style
+            bind_children: build_file_badge
+        }
+    };
+    let toolbar: NodeId = EuvToolbar::new(tokens)
+        .surface(true)
+        .left_item(file_badge_host)
+        .right_item(mode_seg)
+        .right_item(save_btn)
+        .right_item(back_btn)
+        .mount();
+    let draft_sig: Signal<String> = state.get_editor_draft();
+    let diff_sig: Signal<Option<FileDiffPayload>> = state.get_latest_diff();
+    let build_stage_body = move || -> Vec<NodeId> {
+        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let active_mode: CodeStageMode = mode_sig.get();
         let Some(preview) = preview_sig.get() else {
             let empty: NodeId = view! {
                 EuvEmpty {
@@ -137,75 +284,105 @@ pub fn mount_explorer_page(state: &AgentClientState, tokens: ThemeTokens) -> Nod
             };
             return vec![empty];
         };
-        let mut code_block: EuvCodeBlock =
-            EuvCodeBlock::new(preview.get_content().clone(), live_tok);
-        code_block.set_language(preview.get_language().clone());
-        code_block.set_filename(Some(preview.get_rel_path().clone()));
-        code_block.set_show_line_numbers(true);
-        code_block.set_max_height(360.0);
-        code_block.set_size_mode(EuvCodeBlockSizeMode::Fixed);
-        vec![code_block.mount()]
+        match active_mode {
+            CodeStageMode::Preview => {
+                let mut code_block: EuvCodeBlock =
+                    EuvCodeBlock::new(preview.get_content().clone(), live_tok);
+                code_block.set_language(preview.get_language().clone());
+                code_block.set_filename(Some(preview.get_rel_path().clone()));
+                code_block.set_show_line_numbers(true);
+                code_block.set_max_height(560.0);
+                code_block.set_size_mode(EuvCodeBlockSizeMode::Fixed);
+                vec![code_block.mount()]
+            }
+            CodeStageMode::Edit => {
+                let editor_style: Style = style! {
+                    Width(Length::Percent(100.0))
+                    MinHeight(Length::Px(420.0))
+                };
+                let editor: NodeId = view! {
+                    EuvTextarea {
+                        value: draft_sig
+                        placeholder: EXP_EDITOR_PLACEHOLDER.to_string()
+                        tokens: live_tok
+                        style: Some(editor_style)
+                    }
+                };
+                vec![editor]
+            }
+            CodeStageMode::Diff => {
+                let Some(diff) = diff_sig.get() else {
+                    let empty: NodeId = view! {
+                        EuvEmpty {
+                            title: EXP_DIFF_EMPTY_TITLE.to_string()
+                            description: EXP_DIFF_EMPTY_DESC.to_string()
+                            tokens: live_tok
+                        }
+                    };
+                    return vec![empty];
+                };
+                let viewer: NodeId = EuvDiffViewer::new(
+                    diff.get_old_text().clone(),
+                    diff.get_new_text().clone(),
+                    live_tok,
+                )
+                .old_title(format!("{DIFF_HEADER_BEFORE} ({})", diff.get_rel_path()))
+                .new_title(format!("{DIFF_HEADER_AFTER} ({})", diff.get_rel_path()))
+                .mode(DiffViewMode::Unified)
+                .mount();
+                vec![viewer]
+            }
+        }
     };
-    let preview_col_style: Style = style! {
+    let body_col_style: Style = style! {
         Width(Length::Percent(100.0))
+        FlexGrow(1.0)
+        MinHeight(Length::Px(0.0))
         FlexDirection::Column
         Gap(SPACE_SM)
     };
-    let preview_host: NodeId = view! {
+    let body_host: NodeId = view! {
         column {
-            style: preview_col_style
-            bind_children: build_preview_children
+            style: body_col_style
+            bind_children: build_stage_body
         }
     };
-    let preview_section: NodeId = EuvSection::new(EXP_SEC_PREVIEW_TITLE.to_string(), tokens)
-        .subtitle(EXP_SEC_PREVIEW_SUB)
-        .child(preview_host)
-        .mount();
-    let editor_style: Style = style! {
+    let panel_style: Style = style! {
         Width(Length::Percent(100.0))
-        MinHeight(Length::Px(180.0))
-    };
-    let editor_node: NodeId = view! {
-        EuvTextarea {
-            value: state.get_editor_draft()
-            placeholder: EXP_EDITOR_PLACEHOLDER.to_string()
-            tokens: tokens
-            style: Some(editor_style)
-        }
-    };
-    let diff_sig: Signal<Option<FileDiffPayload>> = state.get_latest_diff();
-    let build_diff_children = move || -> Vec<NodeId> {
-        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
-        let Some(diff) = diff_sig.get() else {
-            return Vec::new();
-        };
-        let viewer: NodeId = EuvDiffViewer::new(
-            diff.get_old_text().clone(),
-            diff.get_new_text().clone(),
-            live_tok,
-        )
-        .old_title(format!("{DIFF_HEADER_BEFORE} ({})", diff.get_rel_path()))
-        .new_title(format!("{DIFF_HEADER_AFTER} ({})", diff.get_rel_path()))
-        .mode(DiffViewMode::Unified)
-        .mount();
-        vec![viewer]
-    };
-    let diff_col_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Height(Length::Percent(100.0))
         FlexDirection::Column
         Gap(SPACE_SM)
+        Padding(Edges::all(SPACE_SM))
     };
-    let diff_host: NodeId = view! {
+    let panel_node: NodeId = view! {
         column {
-            style: diff_col_style
-            bind_children: build_diff_children
+            style: panel_style
+            { toolbar }
+            { body_host }
         }
     };
-    let editor_section: NodeId = EuvSection::new(EXP_SEC_EDITOR_TITLE.to_string(), tokens)
-        .subtitle(EXP_SEC_EDITOR_SUB)
-        .child(editor_node)
-        .child(diff_host)
-        .mount();
+    let ctx: Context = current_context();
+    ctx.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.attach_scope(panel_node, mode_scope);
+        },
+        (),
+    );
+    panel_node
+}
+
+/// Mounts the Git Clone modal form body displayed inside the single-page overlay modal.
+///
+/// # Arguments
+///
+/// - `&AgentClientState` - Shared reactive client state.
+/// - `ThemeTokens` - Active design tokens.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted modal form container handle.
+#[must_use]
+pub fn mount_clone_modal_body(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
     let url_input: NodeId = view! {
         EuvInput {
             value: state.get_clone_url_input()
@@ -256,6 +433,7 @@ pub fn mount_explorer_page(state: &AgentClientState, tokens: ThemeTokens) -> Nod
             on_click: on_clone_confirm
         }
     };
+    let clone_open_sig: Signal<bool> = state.get_clone_modal_open();
     let on_clone_cancel = move |_: &UiEvent| {
         let _: bool = clone_open_sig.set_if_changed(false);
     };
@@ -277,37 +455,12 @@ pub fn mount_explorer_page(state: &AgentClientState, tokens: ThemeTokens) -> Nod
         FlexDirection::Column
         Gap(SPACE_MD)
     };
-    let modal_body: NodeId = view! {
+    view! {
         column {
             style: modal_col_style
             { url_field }
             { dir_field }
             { modal_actions }
         }
-    };
-    let clone_modal: NodeId = view! {
-        EuvModal {
-            open: state.get_clone_modal_open()
-            title: EXP_CLONE_MODAL_TITLE.to_string()
-            body: modal_body
-            tokens: tokens
-        }
-    };
-    let ctx: Context = current_context();
-    ctx.get_scene().with_write(
-        |tree: &mut SceneTree| {
-            tree.attach_scope(tree_host, select_scope);
-        },
-        (),
-    );
-    EuvPageScaffold::new(EXP_PAGE_TITLE.to_string(), tokens)
-        .subtitle(EXP_PAGE_SUBTITLE)
-        .eyebrow(EXP_PAGE_EYEBROW)
-        .badge(EXP_PAGE_BADGE)
-        .child(toolbar)
-        .child(tree_section)
-        .child(preview_section)
-        .child(editor_section)
-        .child(clone_modal)
-        .mount()
+    }
 }

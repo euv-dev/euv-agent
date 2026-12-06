@@ -198,3 +198,42 @@ pub const MSG_RELOAD_DONE: &str = "Rescanned external agent rule and skill direc
 
 /// Confirmation message emitted after `/disconnect`.
 pub const MSG_PEER_DISCONNECTED: &str = "Disconnected from remote peer; target set to Local.";
+
+/// Minimum logical viewport width in pixels for the 3-pane Desktop Codex layout.
+pub const VIEWPORT_DESKTOP_MIN_PX: f32 = 1024.0;
+
+/// Minimum logical viewport width in pixels for the 2-pane Tablet layout.
+pub const VIEWPORT_TABLET_MIN_PX: f32 = 768.0;
+
+/// Width in logical pixels of the left Conversation History pane on Desktop viewports.
+pub const LEFT_HISTORY_WIDTH_PX: f32 = 240.0;
+
+/// Width in logical pixels of the right Code Tree pane on Desktop viewports.
+pub const RIGHT_TREE_WIDTH_DESKTOP_PX: f32 = 264.0;
+
+/// Width in logical pixels of the right Code Tree pane on Tablet viewports.
+pub const RIGHT_TREE_WIDTH_TABLET_PX: f32 = 228.0;
+
+/// Default title assigned to a freshly created empty conversation thread.
+pub const DEFAULT_THREAD_TITLE: &str = "New Conversation";
+
+/// Identifier prefix used for generated conversation thread IDs.
+pub const DEFAULT_THREAD_ID_PREFIX: &str = "thread-";
+
+/// Maximum character count preserved when deriving a thread title from its first user prompt.
+pub const THREAD_TITLE_MAX_CHARS: usize = 32;
+
+/// Mobile bottom bar tab identifier for Conversation History.
+pub const MOBILE_TAB_HISTORY: &str = "history";
+
+/// Mobile bottom bar tab identifier for Agent Chat.
+pub const MOBILE_TAB_CHAT: &str = "chat";
+
+/// Mobile bottom bar tab identifier for Code Tree Files.
+pub const MOBILE_TAB_FILES: &str = "files";
+
+/// Mobile bottom bar tab identifier for Code Preview & Editor.
+pub const MOBILE_TAB_CODE: &str = "code";
+
+/// Mobile bottom bar tab identifier for Workbench Tools.
+pub const MOBILE_TAB_TOOLS: &str = "tools";

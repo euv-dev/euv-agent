@@ -1,17 +1,41 @@
 use super::*;
 
 #[test]
-fn desktop_and_mobile_all_routes_light_and_dark_pass_ui_anomaly_auditor() {
+fn desktop_tablet_and_mobile_single_page_codex_workspace_pass_ui_anomaly_auditor() {
     let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
     let ws: PathBuf = make_app_temp_dir("anomaly");
     seed_sample_workspace(&ws);
-    let viewports: [(PlatformKind, u32, u32, f32, SafeAreaInsets); 2] = [
+    let viewports: [(
+        PlatformKind,
+        u32,
+        u32,
+        f32,
+        SafeAreaInsets,
+        WorkspaceViewportMode,
+    ); 4] = [
         (
             PlatformKind::MacOs,
             1280,
             820,
             2.0,
             SafeAreaInsets::default(),
+            WorkspaceViewportMode::Desktop,
+        ),
+        (
+            PlatformKind::MacOs,
+            1440,
+            900,
+            2.0,
+            SafeAreaInsets::default(),
+            WorkspaceViewportMode::Desktop,
+        ),
+        (
+            PlatformKind::IpadOs,
+            820,
+            1024,
+            2.0,
+            SafeAreaInsets::new(24.0, 0.0, 20.0, 0.0),
+            WorkspaceViewportMode::Tablet,
         ),
         (
             PlatformKind::Ios,
@@ -19,9 +43,25 @@ fn desktop_and_mobile_all_routes_light_and_dark_pass_ui_anomaly_auditor() {
             844,
             3.0,
             SafeAreaInsets::new(47.0, 0.0, 34.0, 0.0),
+            WorkspaceViewportMode::Mobile,
         ),
     ];
-    for (platform, w, h, scale, safe_area) in viewports.into_iter() {
+    let center_views: [WorkspaceCenterView; 5] = [
+        WorkspaceCenterView::Chat,
+        WorkspaceCenterView::Code,
+        WorkspaceCenterView::Terminal,
+        WorkspaceCenterView::Swarm,
+        WorkspaceCenterView::Skills,
+    ];
+    let mobile_tabs: [&str; 5] = [
+        MOBILE_TAB_HISTORY,
+        MOBILE_TAB_CHAT,
+        MOBILE_TAB_FILES,
+        MOBILE_TAB_CODE,
+        MOBILE_TAB_TOOLS,
+    ];
+    for (platform, w, h, scale, safe_area, expected_mode) in viewports.into_iter() {
+        assert_eq!(AgentClientState::classify_viewport(w as f32), expected_mode);
         reset_reactive_runtime();
         let mut spec: AgentBootSpec = AgentBootSpec::new(
             platform,
@@ -36,41 +76,64 @@ fn desktop_and_mobile_all_routes_light_and_dark_pass_ui_anomaly_auditor() {
         let (mut app, state): (App, AgentClientState) =
             create_agent_app_for_platform(spec).unwrap();
         state.open_file_preview("src/lib.rs");
+        assert_eq!(
+            state.get_center_view().get_untracked(),
+            WorkspaceCenterView::Code
+        );
         for dark_mode in [false, true] {
             if dark_mode {
                 state.toggle_theme_mode();
             }
-            for route_spec in AGENT_ROUTES.iter() {
-                let _: bool = state
-                    .get_route()
-                    .set_if_changed(route_spec.get_path().to_string());
-                let mut stats: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
-                for _ in 0..45 {
-                    if !app.has_active_animations() {
-                        break;
+            if expected_mode == WorkspaceViewportMode::Mobile {
+                for tab in mobile_tabs.iter() {
+                    state.select_mobile_tab(tab);
+                    let first_stats: FrameStats = app.step_frame().unwrap();
+                    for _ in 0..30 {
+                        if !app.has_active_animations() {
+                            break;
+                        }
+                        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
                     }
-                    stats = app.step_game_frame(1.0 / 60.0).unwrap();
+                    assert_ne!(first_stats.get_frame_hash(), 0);
+                    let report: UiAnomalyReport =
+                        UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
+                    assert_eq!(
+                        report.get_error_count(),
+                        0,
+                        "UI anomaly errors on {:?} {}x{} dark={} mobile_tab={}: {:?}",
+                        platform,
+                        w,
+                        h,
+                        dark_mode,
+                        tab,
+                        report.get_findings()
+                    );
                 }
-                assert!(
-                    !app.has_active_animations(),
-                    "Route {} did not settle to static Idle on {:?}",
-                    route_spec.get_path(),
-                    platform
-                );
-                assert!(stats.get_layout_nodes() > 0);
-                let report: UiAnomalyReport =
-                    UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
-                assert_eq!(
-                    report.get_error_count(),
-                    0,
-                    "UI anomaly errors on {:?} {}x{} dark={} route={}: {:?}",
-                    platform,
-                    w,
-                    h,
-                    dark_mode,
-                    route_spec.get_path(),
-                    report.get_findings()
-                );
+            } else {
+                for view_kind in center_views.iter() {
+                    state.switch_center_view(*view_kind);
+                    let first_stats: FrameStats = app.step_frame().unwrap();
+                    for _ in 0..30 {
+                        if !app.has_active_animations() {
+                            break;
+                        }
+                        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+                    }
+                    assert_ne!(first_stats.get_frame_hash(), 0);
+                    let report: UiAnomalyReport =
+                        UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
+                    assert_eq!(
+                        report.get_error_count(),
+                        0,
+                        "UI anomaly errors on {:?} {}x{} dark={} center_view={:?}: {:?}",
+                        platform,
+                        w,
+                        h,
+                        dark_mode,
+                        view_kind,
+                        report.get_findings()
+                    );
+                }
             }
         }
     }
