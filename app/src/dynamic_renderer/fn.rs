@@ -111,14 +111,32 @@ pub fn mount_dynamic_ui_block(
                 })
                 .collect();
             let grid_node: NodeId = EuvDataGrid::new(schema, rows.clone(), live_tok)
-                .page_size(8)
+                .page_size(24)
                 .selectable(false)
                 .searchable(true)
                 .mount();
+            let geo: ThemeGeometry = live_tok.get_geometry();
+            let table_wrap_style: Style = style! {
+                Width(Length::Percent(100.0))
+                FlexDirection::Column
+                Gap(SPACE_XS)
+                Padding(Edges::new(10.0, 12.0, 10.0, 12.0))
+                Background(palette.get_card())
+                Border::new(geo.get_border_width(), palette.get_border())
+                Radius(geo.get_radius_lg())
+            };
+            let table_title_style: Style = style! {
+                FontSize(13.0)
+                FontWeight::SemiBold
+                TextColor(palette.get_foreground())
+            };
             view! {
-                EuvCard {
-                    title: title.clone()
-                    tokens: live_tok
+                column {
+                    style: table_wrap_style
+                    text {
+                        style: table_title_style
+                        { title.clone() }
+                    }
                     { grid_node }
                 }
             }
@@ -174,14 +192,25 @@ pub fn mount_dynamic_ui_block(
             block_widget.set_filename(Some(filename.clone()));
             block_widget.set_show_line_numbers(true);
             block_widget.set_highlight_lines(highlight_lines.clone());
-            block_widget.set_max_height(320.0);
-            block_widget.set_size_mode(EuvCodeBlockSizeMode::Fixed);
+            block_widget.set_size_mode(EuvCodeBlockSizeMode::AutoExpandHeight);
             let code_node: NodeId = block_widget.mount();
+            let card_style: Style = style! {
+                Width(Length::Percent(100.0))
+                FlexDirection::Column
+                Gap(SPACE_XS)
+            };
+            let title_style: Style = style! {
+                FontSize(12.5)
+                FontWeight::SemiBold
+                TextColor(palette.get_foreground())
+            };
             view! {
-                EuvCard {
-                    title: title.clone()
-                    subtitle: filename.clone()
-                    tokens: live_tok
+                column {
+                    style: card_style
+                    text {
+                        style: title_style
+                        { format!("{title} · {filename}") }
+                    }
                     { code_node }
                 }
             }
@@ -295,11 +324,39 @@ pub fn mount_dynamic_ui_block(
                 action_row = action_row.child(btn_node);
             }
             let row_node: NodeId = action_row.mount();
+            let geo: ThemeGeometry = live_tok.get_geometry();
+            let panel_style: Style = style! {
+                Width(Length::Percent(100.0))
+                FlexDirection::Column
+                Gap(SPACE_XS)
+                Padding(Edges::new(10.0, 14.0, 10.0, 14.0))
+                Background(palette.get_card())
+                Border::new(geo.get_border_width(), palette.get_border())
+                Radius(geo.get_radius_lg())
+            };
+            let title_style: Style = style! {
+                FontSize(13.0)
+                FontWeight::SemiBold
+                TextColor(palette.get_foreground())
+            };
+            let sub_style: Style = style! {
+                FontSize(12.0)
+                TextColor(palette.get_muted_foreground())
+                TextOverflow::Wrap
+            };
             view! {
-                EuvCard {
-                    title: title.clone()
-                    subtitle: subtitle.clone()
-                    tokens: live_tok
+                column {
+                    style: panel_style
+                    text {
+                        style: title_style
+                        { title.clone() }
+                    }
+                    if !subtitle.is_empty() {
+                        text {
+                            style: sub_style
+                            { subtitle.clone() }
+                        }
+                    }
                     { row_node }
                 }
             }

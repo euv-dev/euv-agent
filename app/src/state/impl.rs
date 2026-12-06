@@ -1236,13 +1236,27 @@ impl AgentClientState {
         };
         let line_count: usize = raw.lines().count().max(1);
         let size_bytes: u64 = raw.len() as u64;
-        let lang: String = if full_path.ends_with(".json") {
-            "json".to_string()
-        } else if full_path.ends_with(".toml") {
-            "toml".to_string()
-        } else {
-            "markdown".to_string()
-        };
+        let ext: String = Path::new(full_path)
+            .extension()
+            .and_then(|val: &OsStr| val.to_str())
+            .map(|val: &str| val.to_ascii_lowercase())
+            .unwrap_or_default();
+        let lang: String = match ext.as_str() {
+            "rs" => "rust",
+            "py" => "python",
+            "sh" | "bash" | "zsh" => "bash",
+            "ts" | "tsx" => "typescript",
+            "js" | "mjs" | "jsx" => "javascript",
+            "json" | "jsonc" => "json",
+            "toml" => "toml",
+            "yaml" | "yml" => "yaml",
+            "css" => "css",
+            "html" | "htm" => "html",
+            "sql" => "sql",
+            "txt" => "text",
+            _ => "markdown",
+        }
+        .to_string();
         let preview: FilePreviewPayload = FilePreviewPayload::new(
             display_title.to_string(),
             lang.clone(),
@@ -1650,6 +1664,7 @@ impl AgentClientState {
         if trimmed.is_empty() {
             return;
         }
+        let _: bool = self.get_composer_draft().set(String::new());
         self.push_chat_turn(
             ChatRole::User,
             CHAT_AUTHOR_USER,
@@ -2220,14 +2235,9 @@ impl AgentClientState {
             AgentCommand::Prompt(prompt_text) => {
                 let store: ModelConfigStore = self.get_model_store().get_untracked();
                 let Some(profile) = store.active_profile().cloned() else {
-                    let callout: DynamicUiBlock = DynamicUiBlock::Callout {
-                        title: MSG_NO_MODEL_TITLE.to_string(),
-                        description: MSG_NO_MODEL_DESC.to_string(),
-                        tone: DynamicTone::Warning,
-                    };
                     let action: DynamicUiBlock = DynamicUiBlock::ActionPanel {
                         title: MSG_NO_MODEL_TITLE.to_string(),
-                        subtitle: ERR_NO_ACTIVE_MODEL_PROFILE.to_string(),
+                        subtitle: MSG_NO_MODEL_DESC.to_string(),
                         actions: vec![DynamicActionItem::new(
                             BTN_CONFIGURE_MODEL_NOW.to_string(),
                             CMD_MODELS.to_string(),
@@ -2238,7 +2248,7 @@ impl AgentClientState {
                         ChatRole::Assistant,
                         CHAT_AUTHOR_CLIENT,
                         MSG_NO_MODEL_DESC.to_string(),
-                        vec![callout, action],
+                        vec![action],
                     );
                     return;
                 };

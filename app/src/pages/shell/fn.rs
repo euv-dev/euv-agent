@@ -1192,6 +1192,7 @@ pub fn mount_agent_root(state: &AgentClientState) -> NodeId {
     let st_shell: AgentClientState = state.clone();
     let left_open_sig: Signal<bool> = state.get_left_pane_open();
     let right_open_sig: Signal<bool> = state.get_right_pane_open();
+    let code_open_sig: Signal<bool> = state.get_code_modal_open();
     let mobile_pane_sig: Signal<MobileWorkspacePane> = state.get_mobile_pane();
     let build_responsive_workspace = move || -> Vec<NodeId> {
         let live_tok: ThemeTokens = live_tokens_untracked(tokens);
@@ -1204,6 +1205,7 @@ pub fn mount_agent_root(state: &AgentClientState) -> NodeId {
             WorkspaceViewportMode::Desktop => {
                 let show_left: bool = left_open_sig.get();
                 let show_right: bool = right_open_sig.get();
+                let show_code: bool = code_open_sig.get();
                 let body_row_style: Style = style! {
                     Width(Length::Percent(100.0))
                     FlexGrow(1.0)
@@ -1215,9 +1217,14 @@ pub fn mount_agent_root(state: &AgentClientState) -> NodeId {
                         style: body_row_style
                     }
                 };
+                let left_w: f32 = if show_code {
+                    210.0
+                } else {
+                    LEFT_HISTORY_WIDTH_PX
+                };
                 let left_nodes: Option<(NodeId, NodeId)> = if show_left {
                     let left_wrap_style: Style = style! {
-                        Width(Length::Px(LEFT_HISTORY_WIDTH_PX))
+                        Width(Length::Px(left_w))
                         Height(Length::Percent(100.0))
                         FlexShrink(0.0)
                     };
@@ -1235,9 +1242,14 @@ pub fn mount_agent_root(state: &AgentClientState) -> NodeId {
                 };
                 let center_node: NodeId =
                     mount_center_stage(&st_shell, live_tok, vp_mode, vp.get_height());
+                let tree_w: f32 = if show_code {
+                    220.0
+                } else {
+                    RIGHT_TREE_WIDTH_DESKTOP_PX
+                };
                 let right_nodes: Option<(NodeId, NodeId)> = if show_right {
                     let right_wrap_style: Style = style! {
-                        Width(Length::Px(RIGHT_TREE_WIDTH_DESKTOP_PX))
+                        Width(Length::Px(tree_w))
                         Height(Length::Percent(100.0))
                         FlexShrink(0.0)
                     };
@@ -1246,6 +1258,27 @@ pub fn mount_agent_root(state: &AgentClientState) -> NodeId {
                         column {
                             style: right_wrap_style
                             { inner }
+                        }
+                    };
+                    let divider: NodeId = EuvDivider::vertical(live_tok).mount();
+                    Some((divider, wrap))
+                } else {
+                    None
+                };
+                let code_nodes: Option<(NodeId, NodeId)> = if show_code {
+                    let code_wrap_style: Style = style! {
+                        FlexGrow(1.15)
+                        FlexShrink(1.0)
+                        MinWidth(Length::Px(0.0))
+                        Height(Length::Percent(100.0))
+                        FlexDirection::Column
+                        Overflow::Hidden
+                    };
+                    let editor: NodeId = mount_code_editor_surface(&st_shell, live_tok, false);
+                    let wrap: NodeId = view! {
+                        column {
+                            style: code_wrap_style
+                            { editor }
                         }
                     };
                     let divider: NodeId = EuvDivider::vertical(live_tok).mount();
@@ -1265,6 +1298,10 @@ pub fn mount_agent_root(state: &AgentClientState) -> NodeId {
                             tree.append_child(body_row, right_div);
                             tree.append_child(body_row, right_n);
                         }
+                        if let Some((code_div, code_n)) = code_nodes {
+                            tree.append_child(body_row, code_div);
+                            tree.append_child(body_row, code_n);
+                        }
                     },
                     (),
                 );
@@ -1272,6 +1309,7 @@ pub fn mount_agent_root(state: &AgentClientState) -> NodeId {
             }
             WorkspaceViewportMode::Tablet => {
                 let show_right: bool = right_open_sig.get();
+                let show_code: bool = code_open_sig.get();
                 let body_row_style: Style = style! {
                     Width(Length::Percent(100.0))
                     FlexGrow(1.0)
@@ -1285,9 +1323,14 @@ pub fn mount_agent_root(state: &AgentClientState) -> NodeId {
                 };
                 let center_node: NodeId =
                     mount_center_stage(&st_shell, live_tok, vp_mode, vp.get_height());
+                let tree_w: f32 = if show_code {
+                    190.0
+                } else {
+                    RIGHT_TREE_WIDTH_TABLET_PX
+                };
                 let right_nodes: Option<(NodeId, NodeId)> = if show_right {
                     let right_wrap_style: Style = style! {
-                        Width(Length::Px(RIGHT_TREE_WIDTH_TABLET_PX))
+                        Width(Length::Px(tree_w))
                         Height(Length::Percent(100.0))
                         FlexShrink(0.0)
                     };
@@ -1303,6 +1346,27 @@ pub fn mount_agent_root(state: &AgentClientState) -> NodeId {
                 } else {
                     None
                 };
+                let code_nodes: Option<(NodeId, NodeId)> = if show_code {
+                    let code_wrap_style: Style = style! {
+                        FlexGrow(1.1)
+                        FlexShrink(1.0)
+                        MinWidth(Length::Px(0.0))
+                        Height(Length::Percent(100.0))
+                        FlexDirection::Column
+                        Overflow::Hidden
+                    };
+                    let editor: NodeId = mount_code_editor_surface(&st_shell, live_tok, false);
+                    let wrap: NodeId = view! {
+                        column {
+                            style: code_wrap_style
+                            { editor }
+                        }
+                    };
+                    let divider: NodeId = EuvDivider::vertical(live_tok).mount();
+                    Some((divider, wrap))
+                } else {
+                    None
+                };
                 let ctx: Context = current_context();
                 ctx.get_scene().with_write(
                     |tree: &mut SceneTree| {
@@ -1310,6 +1374,10 @@ pub fn mount_agent_root(state: &AgentClientState) -> NodeId {
                         if let Some((right_div, right_n)) = right_nodes {
                             tree.append_child(body_row, right_div);
                             tree.append_child(body_row, right_n);
+                        }
+                        if let Some((code_div, code_n)) = code_nodes {
+                            tree.append_child(body_row, code_div);
+                            tree.append_child(body_row, code_n);
                         }
                     },
                     (),
@@ -1359,15 +1427,16 @@ pub fn mount_agent_root(state: &AgentClientState) -> NodeId {
                     }
                 };
                 let lg: ThemeGeometry = live_tok.get_geometry();
-                let dock_radius: f32 = lg.get_radius_xl().max(18.0);
+                let dock_radius: f32 = lg.get_radius_lg();
+                let dock_host_pad: Edges = Edges::symmetric(CONTROL_INSET, CONTROL_INSET * 0.5);
                 let bottom_capsule_style: Style = style! {
                     Width(Length::Percent(100.0))
                     MaxWidth(Length::Px(SHELL_MOBILE_NAV_MAX_WIDTH_PX))
                     Height(Length::Px(SHELL_MOBILE_NAV_HEIGHT_PX))
-                    Padding(Edges::all(4.0))
+                    Padding(dock_host_pad)
                     JustifyContent::Center
                     AlignItems::Center
-                    Background(lp.get_card().with_alpha(238))
+                    Background(lp.get_card().with_alpha(252))
                     Border::new(lg.get_border_width(), lp.get_border())
                     Radius(dock_radius)
                     lg.get_shadow_lg()

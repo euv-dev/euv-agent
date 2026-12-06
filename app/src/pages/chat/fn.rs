@@ -1,13 +1,13 @@
 use super::*;
 
-/// Mounts the Codex Center Chat stage with a clean centered reading lane, viewport-scaled conversation scroll area, welcome command pills when empty, inline Dynamic AI UI blocks, and anchored bottom composer.
+/// Mounts the unified Center Chat stage with a single vertical scroll lane (auto-height messages & system command cards with horizontal-only inner scrolling), Hermes `/` slash-command autocomplete tray, and safe-area-padded bottom composer.
 ///
 /// # Arguments
 ///
 /// - `&AgentClientState` - Shared reactive client state.
 /// - `ThemeTokens` - Active design tokens.
-/// - `bool` - `true` on compact mobile screens for tighter padding.
-/// - `f32` - Active viewport logical height used to scale the conversation pane smoothly.
+/// - `bool` - `true` on compact mobile screens where the floating bottom dock sits below the pane.
+/// - `f32` - Active viewport logical height in pixels.
 ///
 /// # Returns
 ///
@@ -17,114 +17,58 @@ pub fn mount_chat_panel(
     state: &AgentClientState,
     tokens: ThemeTokens,
     is_compact: bool,
-    vp_height: f32,
+    _vp_height: f32,
 ) -> NodeId {
     let pal: ThemePalette = tokens.get_palette();
-    let reserved_h: f32 = if is_compact { 270.0 } else { 230.0 };
-    let thread_height: f32 = (vp_height - reserved_h).max(260.0);
+    let (safe_sig, _): (Signal<SafeAreaInsets>, Signal<ThemeMode>) = use_window();
+    let init_safe: SafeAreaInsets = safe_sig.get_untracked();
     let chat_thread: NodeId = EuvChatThread::new(state.get_chat_messages(), tokens)
-        .max_height(thread_height)
+        .auto_height(true)
         .empty_title(CHAT_EMPTY_TITLE)
         .empty_subtitle(CHAT_EMPTY_SUBTITLE)
         .mount();
-    let msg_sig: Signal<Vec<ChatMessageData>> = state.get_chat_messages();
-    let st_quick: AgentClientState = state.clone();
-    let build_welcome_chips = move || -> Vec<NodeId> {
-        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
-        if !msg_sig.get().is_empty() {
-            return Vec::new();
-        }
-        let st_m: AgentClientState = st_quick.clone();
-        let on_models = move |_: &UiEvent| {
-            let _: bool = st_m.get_models_modal_open().set_if_changed(true);
-        };
-        let models_chip: NodeId = view! {
-            EuvButton {
-                label: CMD_MODELS.to_string()
-                tokens: live_tok
-                outline()
-                small()
-                on_click: on_models
-            }
-        };
-        let st_s: AgentClientState = st_quick.clone();
-        let on_status = move |_: &UiEvent| {
-            st_s.submit_user_input(CMD_STATUS);
-        };
-        let status_chip: NodeId = view! {
-            EuvButton {
-                label: CHAT_BTN_STATUS.to_string()
-                tokens: live_tok
-                outline()
-                small()
-                on_click: on_status
-            }
-        };
-        let st_k: AgentClientState = st_quick.clone();
-        let on_skills = move |_: &UiEvent| {
-            st_k.submit_user_input(CMD_SKILLS);
-        };
-        let skills_chip: NodeId = view! {
-            EuvButton {
-                label: CHAT_BTN_SKILLS.to_string()
-                tokens: live_tok
-                outline()
-                small()
-                on_click: on_skills
-            }
-        };
-        let st_h: AgentClientState = st_quick.clone();
-        let on_help = move |_: &UiEvent| {
-            st_h.submit_user_input(CMD_HELP);
-        };
-        let help_chip: NodeId = view! {
-            EuvButton {
-                label: CHAT_BTN_HELP.to_string()
-                tokens: live_tok
-                outline()
-                small()
-                on_click: on_help
-            }
-        };
-        let chip_row_style: Style = style! {
-            Width(Length::Percent(100.0))
-            FlexDirection::Row
-            FlexWrap::Wrap
-            JustifyContent::Center
-            AlignItems::Center
-            Gap(SPACE_XS)
-            Padding(Edges::new(0.0, 0.0, SPACE_XS, 0.0))
-        };
-        let row_node: NodeId = view! {
-            row {
-                style: chip_row_style
-                { models_chip }
-                { status_chip }
-                { skills_chip }
-                { help_chip }
-            }
-        };
-        vec![row_node]
-    };
-    let welcome_host_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FlexDirection::Column
-        FlexShrink(0.0)
-    };
-    let welcome_host: NodeId = view! {
-        column {
-            style: welcome_host_style
-            bind_children: build_welcome_chips
-        }
-    };
     let blocks_sig: Signal<Vec<DynamicUiBlock>> = state.get_dynamic_blocks();
     let st_dyn: AgentClientState = state.clone();
     let build_dynamic_strip = move || -> Vec<NodeId> {
         let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let lp: ThemePalette = live_tok.get_palette();
         let blocks: Vec<DynamicUiBlock> = blocks_sig.get();
         if blocks.is_empty() {
             return Vec::new();
         }
+        let st_clear: AgentClientState = st_dyn.clone();
+        let on_dismiss = move |_: &UiEvent| {
+            let _: bool = st_clear.get_dynamic_blocks().set(Vec::new());
+        };
+        let dismiss_btn: NodeId = mount_icon_action_btn(
+            AppIconGlyph::Close,
+            EXP_BTN_CLOSE_MODAL,
+            SHELL_ICON_BTN_SM_PX,
+            live_tok,
+            on_dismiss,
+        );
+        let lbl_style: Style = style! {
+            FontSize(11.5)
+            FontWeight::SemiBold
+            TextColor(lp.get_muted_foreground())
+        };
+        let hdr_style: Style = style! {
+            Width(Length::Percent(100.0))
+            FlexDirection::Row
+            AlignItems::Center
+            JustifyContent::SpaceBetween
+            Padding(Edges::new(2.0, 2.0, 0.0, 2.0))
+        };
+        let hdr_row: NodeId = view! {
+            row {
+                style: hdr_style
+                text {
+                    style: lbl_style
+                    { CHAT_SEC_DYNAMIC_TITLE }
+                }
+                { dismiss_btn }
+            }
+        };
         let children: Vec<NodeId> = blocks
             .iter()
             .map(|block: &DynamicUiBlock| mount_dynamic_ui_block(block, &st_dyn, live_tok))
@@ -133,15 +77,12 @@ pub fn mount_chat_panel(
             Width(Length::Percent(100.0))
             FlexDirection::Column
             Gap(SPACE_SM)
-        };
-        let dyn_scroll_style: Style = style! {
-            Width(Length::Percent(100.0))
-            MaxHeight(Length::Px(if is_compact { 180.0 } else { 260.0 }))
-            Overflow::Scroll
+            Padding(Edges::new(SPACE_XS, 0.0, SPACE_XS, 0.0))
         };
         let dyn_col: NodeId = view! {
             column {
                 style: inner_style
+                { hdr_row }
             }
         };
         let ctx: Context = current_context();
@@ -153,18 +94,12 @@ pub fn mount_chat_panel(
             },
             (),
         );
-        let strip: NodeId = view! {
-            scroll {
-                style: dyn_scroll_style
-                { dyn_col }
-            }
-        };
-        vec![strip]
+        vec![dyn_col]
     };
     let dyn_host_style: Style = style! {
         Width(Length::Percent(100.0))
         FlexDirection::Column
-        FlexShrink(1.0)
+        FlexShrink(0.0)
     };
     let dynamic_host: NodeId = view! {
         column {
@@ -318,9 +253,98 @@ pub fn mount_chat_panel(
             bind_children: build_composer_slot
         }
     };
+    let lane_pad: f32 = if is_compact { SPACE_SM } else { SPACE_MD };
+    let compute_dock_pad = move |safe: SafeAreaInsets| -> Edges {
+        let bottom_pad: f32 = if is_compact {
+            SPACE_XS
+        } else {
+            safe.get_bottom().max(0.0) + SPACE_MD
+        };
+        Edges::new(
+            SPACE_XS,
+            lane_pad + safe.get_right().max(0.0),
+            bottom_pad,
+            lane_pad + safe.get_left().max(0.0),
+        )
+    };
+    let dock_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Column
+        Gap(SPACE_XS)
+        Padding(compute_dock_pad(init_safe))
+        FlexShrink(0.0)
+    };
+    let mut composer_dock: NodeId = NodeId::default();
+    let stream_inner_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Column
+        Gap(SPACE_SM)
+        Padding(Edges::new(lane_pad, lane_pad, SPACE_SM, lane_pad))
+    };
+    let stream_scroll_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexGrow(1.0)
+        FlexShrink(1.0)
+        MinHeight(Length::Px(0.0))
+        FlexDirection::Column
+        Overflow::Scroll
+    };
+    let reading_lane_style: Style = style! {
+        Width(Length::Percent(100.0))
+        MaxWidth(Length::Px(CENTER_READING_MAX_WIDTH_PX))
+        Height(Length::Percent(100.0))
+        AlignSelf::Center
+        FlexDirection::Column
+        Overflow::Hidden
+    };
+    let panel_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Height(Length::Percent(100.0))
+        FlexDirection::Column
+        AlignItems::Center
+        Background(pal.get_background())
+    };
+    let root: NodeId = view! {
+        column {
+            style: panel_style
+            column {
+                style: reading_lane_style
+                scroll {
+                    style: stream_scroll_style
+                    column {
+                        style: stream_inner_style
+                        { chat_thread }
+                        { dynamic_host }
+                    }
+                }
+                column {
+                    node_ref: composer_dock
+                    style: dock_style
+                    { slash_host }
+                    { composer_host }
+                }
+            }
+        }
+    };
+    let ctx: Context = current_context();
+    let handle_safe: SceneHandle = ctx.get_scene().clone();
     let model_idx_sig: Signal<usize> = state.get_selected_model_idx();
     let st_model_watch: AgentClientState = state.clone();
-    let (model_pick_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+    let (panel_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        let _: Effect = Effect::new(move || {
+            let safe: SafeAreaInsets = safe_sig.get();
+            let next_pad: Edges = compute_dock_pad(safe);
+            handle_safe.with_write(
+                |tree: &mut SceneTree| {
+                    if let Some(node) = tree.get_node_mut(composer_dock) {
+                        let _: &mut LayoutStyle =
+                            node.get_mut_style().get_mut_layout().set_padding(next_pad);
+                        tree.mark_dirty(composer_dock, DIRTY_LAYOUT | DIRTY_PAINT);
+                    }
+                },
+                (),
+            );
+        });
         Effect::new(move || {
             let idx: usize = model_idx_sig.get();
             let store: ModelConfigStore = st_model_watch.get_model_store().get_untracked();
@@ -331,52 +355,11 @@ pub fn mount_chat_panel(
             }
         })
     });
-    let ctx: Context = current_context();
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
-            tree.attach_scope(composer_host, model_pick_scope);
+            tree.attach_scope(root, panel_scope);
         },
         (),
     );
-    let main_area_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FlexGrow(1.0)
-        MinHeight(Length::Px(0.0))
-        FlexDirection::Column
-        Gap(SPACE_SM)
-    };
-    let lane_pad: f32 = if is_compact { SPACE_SM } else { SPACE_MD };
-    let reading_lane_style: Style = style! {
-        Width(Length::Percent(100.0))
-        MaxWidth(Length::Px(CENTER_READING_MAX_WIDTH_PX))
-        Height(Length::Percent(100.0))
-        AlignSelf::Center
-        FlexDirection::Column
-        JustifyContent::SpaceBetween
-        Gap(SPACE_SM)
-        Padding(Edges::new(lane_pad, lane_pad, lane_pad, lane_pad))
-    };
-    let panel_style: Style = style! {
-        Width(Length::Percent(100.0))
-        Height(Length::Percent(100.0))
-        FlexDirection::Column
-        AlignItems::Center
-        Background(pal.get_background())
-    };
-    view! {
-        column {
-            style: panel_style
-            column {
-                style: reading_lane_style
-                column {
-                    style: main_area_style
-                    { chat_thread }
-                    { dynamic_host }
-                }
-                { welcome_host }
-                { slash_host }
-                { composer_host }
-            }
-        }
-    }
+    root
 }

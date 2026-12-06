@@ -347,7 +347,7 @@ fn scan_skill_dir(
     }
 }
 
-/// Enumerates Tier 2 relative resource paths under standard skill subdirectories without reading file contents.
+/// Recursively enumerates all sub-files inside `skill_root` (excluding `SKILL.md` and cache/VCS dirs) without reading file contents.
 ///
 /// # Arguments
 ///
@@ -355,28 +355,67 @@ fn scan_skill_dir(
 ///
 /// # Returns
 ///
-/// - `Vec<String>` - Sorted relative paths inside `references/`, `scripts/`, `templates/`, and `assets/`.
+/// - `Vec<String>` - Sorted normalized relative paths for every sub-file inside the skill folder.
 fn enumerate_tier2_resources(skill_root: &Path) -> Vec<String> {
     let mut found: Vec<String> = Vec::new();
-    for subdir in PROGRESSIVE_RESOURCE_SUBDIRS.iter() {
-        let folder: PathBuf = skill_root.join(subdir);
-        let Ok(entries) = fs::read_dir(&folder) else {
+    collect_skill_subfiles(skill_root, skill_root, 0, &mut found);
+    found.sort();
+    found
+}
+
+/// Recursively walks `cur_dir` collecting safe relative file paths under `skill_root` up to bounded depth and count.
+///
+/// # Arguments
+///
+/// - `&Path` - Owning skill root directory.
+/// - `&Path` - Current directory being traversed.
+/// - `usize` - Current recursion depth (`<= 6`).
+/// - `&mut Vec<String>` - Output list of relative sub-file paths.
+fn collect_skill_subfiles(
+    skill_root: &Path,
+    cur_dir: &Path,
+    depth: usize,
+    found: &mut Vec<String>,
+) {
+    if depth > 6 || found.len() >= 200 {
+        return;
+    }
+    let Ok(entries) = fs::read_dir(cur_dir) else {
+        return;
+    };
+    let mut paths: Vec<PathBuf> = entries
+        .filter_map(|res: Result<DirEntry, io::Error>| res.ok())
+        .map(|entry: DirEntry| entry.path())
+        .collect();
+    paths.sort();
+    for path in paths.into_iter() {
+        if found.len() >= 200 {
+            break;
+        }
+        let name: &str = path
+            .file_name()
+            .and_then(|val: &OsStr| val.to_str())
+            .unwrap_or("");
+        if name.is_empty()
+            || name == ".git"
+            || name == "__pycache__"
+            || name == "node_modules"
+            || name == "target"
+            || name == ".DS_Store"
+        {
             continue;
-        };
-        for entry in entries.flatten() {
-            let path: PathBuf = entry.path();
-            if path.is_file()
-                && let Ok(rel) = path.strip_prefix(skill_root)
-            {
-                let norm: String = rel.to_string_lossy().replace('\\', "/");
-                if is_safe_resource_rel_path(&norm) {
-                    found.push(norm);
-                }
+        }
+        if path.is_dir() {
+            collect_skill_subfiles(skill_root, &path, depth + 1, found);
+        } else if path.is_file()
+            && let Ok(rel) = path.strip_prefix(skill_root)
+        {
+            let norm: String = rel.to_string_lossy().replace('\\', "/");
+            if norm != SKILL_ENTRY_FILE_NAME && is_safe_resource_rel_path(&norm) {
+                found.push(norm);
             }
         }
     }
-    found.sort();
-    found
 }
 
 /// Extracts the first non-empty heading or text line from a Markdown body for fallback Tier 0 descriptions.

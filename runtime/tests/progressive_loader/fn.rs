@@ -26,7 +26,24 @@ fn progressive_filesystem_loader_enforces_zero_builtins_and_three_tiers() {
         "1. Verify build\n2. Verify tests\n",
     )
     .unwrap();
+    fs::create_dir_all(skill_dir.join("docs/nested")).unwrap();
+    fs::write(skill_dir.join("docs/nested/guide.md"), "# Nested Subfile\n").unwrap();
     let mut state: ProgressiveContextState = scan_tier0_metadata(&root, None);
+    let skill_meta: &SkillMetadata = state
+        .get_discovered()
+        .iter()
+        .find(|item: &&SkillMetadata| item.get_id() == "deploy-check")
+        .unwrap();
+    assert!(
+        skill_meta
+            .get_resource_paths()
+            .contains(&"references/checklist.md".to_string())
+    );
+    assert!(
+        skill_meta
+            .get_resource_paths()
+            .contains(&"docs/nested/guide.md".to_string())
+    );
     assert!(state.has_zero_builtins());
     assert!(state.get_discovered().len() >= 3);
     assert_eq!(state.get_total_loaded_tokens(), 0);

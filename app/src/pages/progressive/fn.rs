@@ -97,12 +97,14 @@ pub fn mount_progressive_panel(state: &AgentClientState, tokens: ThemeTokens) ->
     };
     let header_div: NodeId = EuvDivider::horizontal(tokens).mount();
     let prog_sig: Signal<ProgressiveContextState> = state.get_progressive_state();
+    let expanded_skills: Signal<BTreeSet<String>> = Signal::new(BTreeSet::new());
     let st_view: AgentClientState = state.clone();
     let build_tab_body = move || -> Vec<NodeId> {
         let live_tok: ThemeTokens = live_tokens_untracked(tokens);
         let lp: ThemePalette = live_tok.get_palette();
         let lg: ThemeGeometry = live_tok.get_geometry();
         let prog: ProgressiveContextState = prog_sig.get();
+        let expanded_set: BTreeSet<String> = expanded_skills.get();
         let tab_idx: usize = active_tab.get();
         if tab_idx == 1 {
             if prog.get_mcp_servers().is_empty() {
@@ -329,15 +331,72 @@ pub fn mount_progressive_panel(state: &AgentClientState, tokens: ThemeTokens) ->
             let on_open_skill = move |_: &UiEvent| {
                 st_click.open_local_file_preview(&entry_path, &skill_name);
             };
-            let item: NodeId = view! {
-                column {
-                    style: card_style
-                    on_click: on_open_skill
+            let sub_files: Vec<String> = meta.get_resource_paths().clone();
+            let sub_count: usize = sub_files.len();
+            let is_expanded: bool = expanded_set.contains(meta.get_id());
+            let mut card_children: Vec<NodeId> = Vec::new();
+            let title_click_style: Style = style! {
+                FlexGrow(1.0)
+                FlexShrink(1.0)
+                MinWidth(Length::Px(0.0))
+                FlexDirection::Row
+                AlignItems::Center
+                CursorIcon::Pointer
+            };
+            let top_row: NodeId = if sub_count > 0 {
+                let toggle_id: String = meta.get_id().clone();
+                let exp_sig: Signal<BTreeSet<String>> = expanded_skills;
+                let on_toggle_files = move |_: &UiEvent| {
+                    let mut next: BTreeSet<String> = exp_sig.get_untracked();
+                    if !next.remove(&toggle_id) {
+                        let _: bool = next.insert(toggle_id.clone());
+                    }
+                    let _: bool = exp_sig.set(next);
+                };
+                let files_label: String = if is_expanded {
+                    format!("v {sub_count} files")
+                } else {
+                    format!("> {sub_count} files")
+                };
+                let files_btn: NodeId = view! {
+                    EuvButton {
+                        label: files_label
+                        tokens: live_tok
+                        outline()
+                        small()
+                        on_click: on_toggle_files
+                    }
+                };
+                view! {
                     row {
                         style: top_row_style
-                        text {
-                            style: name_style
-                            { meta.get_name().clone() }
+                        row {
+                            style: title_click_style
+                            on_click: on_open_skill
+                            text {
+                                style: name_style
+                                { meta.get_name().clone() }
+                            }
+                        }
+                        row {
+                            style: badge_row_style
+                            { files_btn }
+                            { vendor_badge }
+                            { scope_badge }
+                        }
+                    }
+                }
+            } else {
+                view! {
+                    row {
+                        style: top_row_style
+                        row {
+                            style: title_click_style
+                            on_click: on_open_skill
+                            text {
+                                style: name_style
+                                { meta.get_name().clone() }
+                            }
                         }
                         row {
                             style: badge_row_style
@@ -345,16 +404,100 @@ pub fn mount_progressive_panel(state: &AgentClientState, tokens: ThemeTokens) ->
                             { scope_badge }
                         }
                     }
-                    text {
-                        style: desc_style
-                        { meta.get_description().clone() }
-                    }
-                    text {
-                        style: path_style
-                        { meta.get_entry_path().clone() }
-                    }
                 }
             };
+            let desc_node: NodeId = view! {
+                text {
+                    style: desc_style
+                    { meta.get_description().clone() }
+                }
+            };
+            let path_node: NodeId = view! {
+                text {
+                    style: path_style
+                    { meta.get_entry_path().clone() }
+                }
+            };
+            card_children.push(top_row);
+            card_children.push(desc_node);
+            card_children.push(path_node);
+            if is_expanded && !sub_files.is_empty() {
+                let sub_list_style: Style = style! {
+                    Width(Length::Percent(100.0))
+                    FlexDirection::Column
+                    Gap(2.0)
+                    Padding(Edges::new(SPACE_XS, 0.0, 0.0, SPACE_SM))
+                };
+                let sub_list: NodeId = view! {
+                    column {
+                        style: sub_list_style
+                    }
+                };
+                let root_dir: String = meta.get_root_dir().clone();
+                let skill_prefix: String = meta.get_name().clone();
+                let mut sub_rows: Vec<NodeId> = Vec::with_capacity(sub_files.len());
+                for rel in sub_files.into_iter() {
+                    let full_sub: String = Path::new(&root_dir)
+                        .join(&rel)
+                        .to_string_lossy()
+                        .to_string();
+                    let display_lbl: String = format!("{skill_prefix}/{rel}");
+                    let st_sub: AgentClientState = st_view.clone();
+                    let on_open_sub = move |_: &UiEvent| {
+                        st_sub.open_local_file_preview(&full_sub, &display_lbl);
+                    };
+                    let sub_row_style: Style = style! {
+                        Width(Length::Percent(100.0))
+                        FlexDirection::Row
+                        AlignItems::Center
+                        Padding(Edges::new(3.0, SPACE_XS, 3.0, SPACE_XS))
+                        Radius(lg.get_radius_sm())
+                        Background(lp.get_background())
+                        CursorIcon::Pointer
+                    };
+                    let sub_txt_style: Style = style! {
+                        FontSize(11.5)
+                        TextColor(lp.get_foreground())
+                        Overflow::Hidden
+                        TextOverflow::Ellipsis
+                    };
+                    let row_node: NodeId = view! {
+                        row {
+                            style: sub_row_style
+                            on_click: on_open_sub
+                            text {
+                                style: sub_txt_style
+                                { rel }
+                            }
+                        }
+                    };
+                    sub_rows.push(row_node);
+                }
+                let sub_ctx: Context = current_context();
+                sub_ctx.get_scene().with_write(
+                    |tree: &mut SceneTree| {
+                        for row_n in sub_rows.into_iter() {
+                            tree.append_child(sub_list, row_n);
+                        }
+                    },
+                    (),
+                );
+                card_children.push(sub_list);
+            }
+            let item: NodeId = view! {
+                column {
+                    style: card_style
+                }
+            };
+            let item_ctx: Context = current_context();
+            item_ctx.get_scene().with_write(
+                |tree: &mut SceneTree| {
+                    for child in card_children.into_iter() {
+                        tree.append_child(item, child);
+                    }
+                },
+                (),
+            );
             nodes.push(item);
         }
         nodes

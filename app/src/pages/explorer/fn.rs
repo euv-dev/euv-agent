@@ -311,37 +311,37 @@ pub fn mount_code_tree_pane(state: &AgentClientState, tokens: ThemeTokens) -> No
     }
 }
 
-/// Mounts the wide read-only Code & Git Diff Viewer modal overlay triggered directly when clicking any file in Explorer (Desktop, Tablet, or Mobile Drawer).
+/// Mounts the VS Code-style full-height read-only Code & Git Diff editor pane reused directly to the right of the File Tree on Desktop/Tablet and full-screen on Mobile.
 ///
 /// # Arguments
 ///
 /// - `&AgentClientState` - Shared reactive client state.
 /// - `ThemeTokens` - Active design tokens.
+/// - `bool` - `true` when mounted inside the Mobile direct full-screen view.
 ///
 /// # Returns
 ///
-/// - `NodeId` - Mounted fixed-position read-only Code Viewer modal portal handle.
+/// - `NodeId` - Mounted full-height read-only code editor surface handle.
 #[must_use]
-pub fn mount_code_viewer_modal(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
-    let mut ctx: Context = current_context();
+pub fn mount_code_editor_surface(
+    state: &AgentClientState,
+    tokens: ThemeTokens,
+    is_mobile: bool,
+) -> NodeId {
     let init_tok: ThemeTokens = live_tokens_untracked(tokens);
     let pal: ThemePalette = init_tok.get_palette();
-    let geo: ThemeGeometry = init_tok.get_geometry();
-    let open: Signal<bool> = state.get_code_modal_open();
-    let init_open: bool = open.get_untracked();
-    let safe_sig: Signal<SafeAreaInsets> = ctx.get_safe_area();
-    let vp_sig: Signal<Size> = use_viewport_size();
-    let init_safe: SafeAreaInsets = safe_sig.get_untracked();
-    let init_safe_pad: Edges = Edges::new(
-        init_safe.get_top().max(0.0) + SPACE_MD,
-        init_safe.get_right().max(0.0) + SPACE_MD,
-        init_safe.get_bottom().max(0.0) + SPACE_MD,
-        init_safe.get_left().max(0.0) + SPACE_MD,
-    );
     let mode_sig: Signal<CodeStageMode> = state.get_code_stage_mode();
+    let diff_sig: Signal<Option<FileDiffPayload>> = state.get_latest_diff();
     let st_mode_btns: AgentClientState = state.clone();
     let build_mode_buttons = move || -> Vec<NodeId> {
         let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let has_changes: bool = diff_sig
+            .get()
+            .as_ref()
+            .is_some_and(|d: &FileDiffPayload| d.get_old_text() != d.get_new_text());
+        if !has_changes {
+            return Vec::new();
+        }
         let active_mode: CodeStageMode = mode_sig.get();
         let st_preview: AgentClientState = st_mode_btns.clone();
         let on_preview = move |_: &UiEvent| {
@@ -410,21 +410,19 @@ pub fn mount_code_viewer_modal(state: &AgentClientState, tokens: ThemeTokens) ->
             bind_children: build_mode_buttons
         }
     };
-    let readonly_badge: NodeId = view! {
-        EuvBadge {
-            label: EXP_BADGE_READ_ONLY.to_string()
-            tone: EuvTone::Neutral
-            tokens: init_tok
-        }
-    };
     let st_close: AgentClientState = state.clone();
     let on_close = move |_: &UiEvent| {
         st_close.close_overlay(OverlayLayer::CodeViewer);
     };
+    let close_size: f32 = if is_mobile {
+        SHELL_ICON_BTN_SIZE_PX
+    } else {
+        SHELL_ICON_BTN_SM_PX
+    };
     let close_btn: NodeId = mount_icon_action_btn(
         AppIconGlyph::Close,
         EXP_BTN_CLOSE_MODAL,
-        SHELL_ICON_BTN_SIZE_PX,
+        close_size,
         init_tok,
         on_close,
     );
@@ -439,7 +437,7 @@ pub fn mount_code_viewer_modal(state: &AgentClientState, tokens: ThemeTokens) ->
             None => EXP_EMPTY_TITLE.to_string(),
         };
         let crumb_style: Style = style! {
-            FontSize(13.0)
+            FontSize(12.5)
             FontWeight::SemiBold
             TextColor(lp.get_foreground())
             Overflow::Hidden
@@ -475,12 +473,12 @@ pub fn mount_code_viewer_modal(state: &AgentClientState, tokens: ThemeTokens) ->
     };
     let header_bar_style: Style = style! {
         Width(Length::Percent(100.0))
+        Height(Length::Px(if is_mobile { 40.0 } else { 32.0 }))
         FlexDirection::Row
-        FlexWrap::Wrap
         AlignItems::Center
         JustifyContent::SpaceBetween
         Gap(SPACE_SM)
-        Padding(Edges::new(SPACE_SM, SPACE_MD, SPACE_SM, SPACE_MD))
+        Padding(Edges::new(0.0, SPACE_SM, 0.0, SPACE_SM))
         Background(pal.get_card())
         FlexShrink(0.0)
         Overflow::Hidden
@@ -491,18 +489,15 @@ pub fn mount_code_viewer_modal(state: &AgentClientState, tokens: ThemeTokens) ->
             { file_crumb_host }
             row {
                 style: right_bar_style
-                { readonly_badge }
                 { mode_seg }
                 { close_btn }
             }
         }
     };
     let bar_divider: NodeId = EuvDivider::horizontal(init_tok).mount();
-    let diff_sig: Signal<Option<FileDiffPayload>> = state.get_latest_diff();
     let build_stage_body = move || -> Vec<NodeId> {
         let live_tok: ThemeTokens = live_tokens_untracked(tokens);
         let active_mode: CodeStageMode = mode_sig.get();
-        let _vp: Size = vp_sig.get();
         let Some(preview) = preview_sig.get() else {
             let empty: NodeId = view! {
                 EuvEmpty {
@@ -555,15 +550,13 @@ pub fn mount_code_viewer_modal(state: &AgentClientState, tokens: ThemeTokens) ->
             }
         }
     };
-    let init_mobile: bool = AgentClientState::classify_viewport(vp_sig.get_untracked().get_width())
-        == WorkspaceViewportMode::Mobile;
     let body_host_style: Style = style! {
         Width(Length::Percent(100.0))
         FlexGrow(1.0)
         FlexShrink(1.0)
         MinHeight(Length::Px(0.0))
         FlexDirection::Column
-        Padding(if init_mobile { Edges::all(0.0) } else { Edges::all(SPACE_SM) })
+        Padding(Edges::all(0.0))
         Background(pal.get_background())
         Overflow::Hidden
     };
@@ -573,103 +566,95 @@ pub fn mount_code_viewer_modal(state: &AgentClientState, tokens: ThemeTokens) ->
             bind_children: build_stage_body
         }
     };
-    let init_portal_pad: Edges = if init_mobile {
-        Edges::new(
-            init_safe.get_top().max(0.0),
-            init_safe.get_right().max(0.0),
-            init_safe.get_bottom().max(0.0),
-            init_safe.get_left().max(0.0),
-        )
-    } else {
-        init_safe_pad
+    let surface_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Height(Length::Percent(100.0))
+        FlexDirection::Column
+        Background(pal.get_background())
+        Overflow::Hidden
     };
+    view! {
+        column {
+            style: surface_style
+            { header_bar }
+            { bar_divider }
+            { body_host }
+        }
+    }
+}
+
+/// Mounts the Mobile-only direct full-screen Code Viewer overlay (Desktop/Tablet instead dock `mount_code_editor_surface` directly to the right of the File Tree with no modal popup).
+///
+/// # Arguments
+///
+/// - `&AgentClientState` - Shared reactive client state.
+/// - `ThemeTokens` - Active design tokens.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted Mobile direct full-screen code viewer portal handle.
+#[must_use]
+pub fn mount_code_viewer_modal(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
+    let mut ctx: Context = current_context();
+    let init_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let pal: ThemePalette = init_tok.get_palette();
+    let open: Signal<bool> = state.get_code_modal_open();
+    let safe_sig: Signal<SafeAreaInsets> = ctx.get_safe_area();
+    let vp_sig: Signal<Size> = use_viewport_size();
+    let init_safe: SafeAreaInsets = safe_sig.get_untracked();
+    let init_mobile: bool = AgentClientState::classify_viewport(vp_sig.get_untracked().get_width())
+        == WorkspaceViewportMode::Mobile;
+    let init_show: bool = init_mobile && open.get_untracked();
+    let init_portal_pad: Edges = Edges::new(
+        init_safe.get_top().max(0.0),
+        init_safe.get_right().max(0.0),
+        init_safe.get_bottom().max(0.0),
+        init_safe.get_left().max(0.0),
+    );
+    let surface: NodeId = mount_code_editor_surface(state, init_tok, true);
     let portal_style: Style = style! {
         Position::Fixed
         Inset(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         Width(Length::Percent(100.0))
         Height(Length::Percent(100.0))
         Padding(init_portal_pad)
-        JustifyContent::Center
-        AlignItems::Center
-        Background(if init_mobile { pal.get_background() } else { pal.get_overlay() })
-        if init_open { PointerEvents::Auto } else { PointerEvents::None }
+        FlexDirection::Column
+        Background(pal.get_background())
+        if init_show { PointerEvents::Auto } else { PointerEvents::None }
         StopScrollPropagation(true)
         ZIndex(Z_INDEX_MODAL + 10)
-        if init_open { Display::Flex } else { Display::None }
+        if init_show { Display::Flex } else { Display::None }
     };
-    let dialog_style: Style = if init_mobile {
-        style! {
-            Width(Length::Percent(100.0))
-            MaxWidth(Length::Percent(100.0))
-            Height(Length::Percent(100.0))
-            MaxHeight(Length::Percent(100.0))
-            FlexDirection::Column
-            Background(pal.get_background())
-            Border::new(0.0, COLOR_TRANSPARENT)
-            Radius(0.0)
-            Overflow::Hidden
-        }
-    } else {
-        style! {
-            Width(Length::Percent(95.0))
-            MaxWidth(Length::Px(EXP_CODE_MODAL_MAX_WIDTH))
-            Height(Length::Percent(92.0))
-            MaxHeight(Length::Percent(94.0))
-            FlexDirection::Column
-            Background(pal.get_card())
-            Border::new(geo.get_border_width(), pal.get_border())
-            Radius(geo.get_radius_xl())
-            Overflow::Hidden
-            geo.get_shadow_lg()
-        }
-    };
-    let dismiss_wrap_style: Style = style! {
+    let page_style: Style = style! {
         Width(Length::Percent(100.0))
         Height(Length::Percent(100.0))
         FlexDirection::Column
-        JustifyContent::Center
-        AlignItems::Center
+        Background(pal.get_background())
+        Overflow::Hidden
     };
-    let mut dismiss_wrap: NodeId = NodeId::default();
-    let mut dialog: NodeId = NodeId::default();
+    let mut page_node: NodeId = NodeId::default();
     let backdrop: NodeId = view! {
         portal {
             style: portal_style
             column {
-                node_ref: dismiss_wrap
-                style: dismiss_wrap_style
-                column {
-                    node_ref: dialog
-                    style: dialog_style
-                    role: A11yRole::Dialog
-                    a11y_label: EXP_CODE_MODAL_A11Y.to_string()
-                    { header_bar }
-                    { bar_divider }
-                    { body_host }
-                }
+                node_ref: page_node
+                style: page_style
+                role: A11yRole::Dialog
+                a11y_label: EXP_CODE_MODAL_A11Y.to_string()
+                { surface }
             }
         }
     };
-    let st_dismiss: AgentClientState = state.clone();
-    ctx.on_click(dismiss_wrap, move |ui_event: &UiEvent| {
-        let is_mob: bool = AgentClientState::classify_viewport(vp_sig.get_untracked().get_width())
-            == WorkspaceViewportMode::Mobile;
-        if !is_mob && ui_event.get_target() == dismiss_wrap {
-            st_dismiss.close_overlay(OverlayLayer::CodeViewer);
+    let st_key: AgentClientState = state.clone();
+    ctx.on_key(page_node, move |ev: &UiEvent| {
+        if matches!(
+            ev.get_kind(),
+            UiEventKind::KeyDown(KeyCode::Escape | KeyCode::Back, _)
+        ) && st_key.is_top_overlay(OverlayLayer::CodeViewer)
+        {
+            let _: bool = st_key.pop_top_overlay();
         }
     });
-    for key_target in [dismiss_wrap, dialog].into_iter() {
-        let st_key: AgentClientState = state.clone();
-        ctx.on_key(key_target, move |ev: &UiEvent| {
-            if matches!(
-                ev.get_kind(),
-                UiEventKind::KeyDown(KeyCode::Escape | KeyCode::Back, _)
-            ) && st_key.is_top_overlay(OverlayLayer::CodeViewer)
-            {
-                let _: bool = st_key.pop_top_overlay();
-            }
-        });
-    }
     let handle_open: SceneHandle = ctx.get_scene().clone();
     let handle_safe: SceneHandle = ctx.get_scene().clone();
     let handle_z: SceneHandle = ctx.get_scene().clone();
@@ -693,93 +678,27 @@ pub fn mount_code_viewer_modal(state: &AgentClientState, tokens: ThemeTokens) ->
         });
         let _: Effect = Effect::new(move || {
             let safe: SafeAreaInsets = safe_sig.get();
-            let cur_vp: Size = vp_sig.get();
-            let is_mob: bool = AgentClientState::classify_viewport(cur_vp.get_width())
-                == WorkspaceViewportMode::Mobile;
-            let live_tok: ThemeTokens = live_tokens_untracked(tokens);
-            let lp: ThemePalette = live_tok.get_palette();
-            let lg: ThemeGeometry = live_tok.get_geometry();
-            let next_pad: Edges = if is_mob {
-                Edges::new(
-                    safe.get_top().max(0.0),
-                    safe.get_right().max(0.0),
-                    safe.get_bottom().max(0.0),
-                    safe.get_left().max(0.0),
-                )
-            } else {
-                Edges::new(
-                    safe.get_top().max(0.0) + SPACE_MD,
-                    safe.get_right().max(0.0) + SPACE_MD,
-                    safe.get_bottom().max(0.0) + SPACE_MD,
-                    safe.get_left().max(0.0) + SPACE_MD,
-                )
-            };
+            let next_pad: Edges = Edges::new(
+                safe.get_top().max(0.0),
+                safe.get_right().max(0.0),
+                safe.get_bottom().max(0.0),
+                safe.get_left().max(0.0),
+            );
             handle_safe.with_write(
                 |tree: &mut SceneTree| {
                     if let Some(node) = tree.get_node_mut(backdrop) {
                         let _: &mut LayoutStyle =
                             node.get_mut_style().get_mut_layout().set_padding(next_pad);
-                        let _: &mut PaintStyle = node
-                            .get_mut_style()
-                            .get_mut_paint()
-                            .set_background(Some(if is_mob {
-                                lp.get_background()
-                            } else {
-                                lp.get_overlay()
-                            }));
                         tree.mark_dirty(backdrop, DIRTY_LAYOUT | DIRTY_PAINT);
-                    }
-                    if let Some(node) = tree.get_node_mut(dialog) {
-                        if is_mob {
-                            let _: &mut LayoutStyle = node
-                                .get_mut_style()
-                                .get_mut_layout()
-                                .set_width(Length::Percent(100.0))
-                                .set_max_width(Length::Percent(100.0))
-                                .set_height(Length::Percent(100.0))
-                                .set_max_height(Length::Percent(100.0));
-                            let _: &mut PaintStyle = node
-                                .get_mut_style()
-                                .get_mut_paint()
-                                .set_background(Some(lp.get_background()))
-                                .set_border(Border::new(0.0, COLOR_TRANSPARENT))
-                                .set_radius(CornerRadius::default())
-                                .set_shadow(None);
-                        } else {
-                            let _: &mut LayoutStyle = node
-                                .get_mut_style()
-                                .get_mut_layout()
-                                .set_width(Length::Percent(95.0))
-                                .set_max_width(Length::Px(EXP_CODE_MODAL_MAX_WIDTH))
-                                .set_height(Length::Percent(92.0))
-                                .set_max_height(Length::Percent(94.0));
-                            let _: &mut PaintStyle = node
-                                .get_mut_style()
-                                .get_mut_paint()
-                                .set_background(Some(lp.get_card()))
-                                .set_border(Border::new(lg.get_border_width(), lp.get_border()))
-                                .set_radius(CornerRadius::all(lg.get_radius_xl()))
-                                .set_shadow(Some(lg.get_shadow_lg()));
-                        }
-                        tree.mark_dirty(dialog, DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT | DIRTY_PAINT);
-                    }
-                    if let Some(node) = tree.get_node_mut(body_host) {
-                        let _: &mut LayoutStyle = node
-                            .get_mut_style()
-                            .get_mut_layout()
-                            .set_padding(if is_mob {
-                                Edges::all(0.0)
-                            } else {
-                                Edges::all(SPACE_SM)
-                            });
-                        tree.mark_dirty(body_host, DIRTY_LAYOUT | DIRTY_PAINT);
                     }
                 },
                 (),
             );
         });
         Effect::new(move || {
-            let is_open: bool = st_vis.is_layer_visible(OverlayLayer::CodeViewer);
+            let is_mob: bool = AgentClientState::classify_viewport(vp_sig.get().get_width())
+                == WorkspaceViewportMode::Mobile;
+            let is_open: bool = is_mob && st_vis.is_layer_visible(OverlayLayer::CodeViewer);
             handle_open.with_write(
                 |tree: &mut SceneTree| {
                     if !is_open {

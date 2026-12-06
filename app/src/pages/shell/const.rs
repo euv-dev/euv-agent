@@ -37,8 +37,8 @@ pub const SHELL_MOBILE_NAV_FLOAT_SIDE_PX: f32 = 14.0;
 /// Floating mobile bottom navigation capsule maximum width in logical pixels (`420px`).
 pub const SHELL_MOBILE_NAV_MAX_WIDTH_PX: f32 = 420.0;
 
-/// Floating mobile bottom navigation capsule height in logical pixels (`54px`).
-pub const SHELL_MOBILE_NAV_HEIGHT_PX: f32 = 54.0;
+/// Floating mobile bottom navigation capsule height in logical pixels (`60px`, matching `euv-ui` `EuvAppShell`).
+pub const SHELL_MOBILE_NAV_HEIGHT_PX: f32 = 60.0;
 
 /// Maximum logical width of compact configuration modals (`640px`).
 pub const SHELL_CONFIG_MODAL_MAX_WIDTH_PX: f32 = 640.0;
