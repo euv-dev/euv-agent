@@ -1,6 +1,216 @@
 use super::*;
 
-/// Mounts the unified `Cmd+K` Command Palette body searching enabled plugin views and slash commands.
+/// Returns `true` when every character of `needle` appears in order inside `haystack`.
+///
+/// # Arguments
+///
+/// - `&str` - Lowercased candidate string.
+/// - `&str` - Lowercased query token.
+///
+/// # Returns
+///
+/// - `bool` - `true` when `needle` is an ordered subsequence of `haystack`.
+fn palette_is_subsequence(haystack: &str, needle: &str) -> bool {
+    let targets: Vec<char> = needle.chars().collect();
+    if targets.is_empty() {
+        return true;
+    }
+    let mut cursor: usize = 0;
+    for ch in haystack.chars() {
+        if ch == targets[cursor] {
+            cursor += 1;
+            if cursor == targets.len() {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Evaluates fast case-insensitive fuzzy matching across substring, token, and ordered subsequence matches.
+///
+/// # Arguments
+///
+/// - `&str` - Candidate text combining item title, description, and category metadata.
+/// - `&str` - Trimmed, lowercased user query string.
+///
+/// # Returns
+///
+/// - `bool` - `true` when the candidate matches the fuzzy query.
+fn palette_fuzzy_matches(haystack: &str, query: &str) -> bool {
+    if query.is_empty() {
+        return true;
+    }
+    let hay: String = haystack.to_ascii_lowercase();
+    if hay.contains(query) {
+        return true;
+    }
+    let mut has_token: bool = false;
+    for token in query.split_whitespace() {
+        has_token = true;
+        if !hay.contains(token) && !palette_is_subsequence(&hay, token) {
+            return false;
+        }
+    }
+    has_token
+}
+
+/// Mounts a compact uppercase section heading separating grouped Command Palette results.
+///
+/// # Arguments
+///
+/// - `&str` - Uppercase section title text.
+/// - `ThemeTokens` - Active design tokens.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted section heading text node handle.
+fn mount_palette_section_header(title: &str, tokens: ThemeTokens) -> NodeId {
+    let pal: ThemePalette = tokens.get_palette();
+    let hdr_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(10.5)
+        FontWeight::SemiBold
+        TextColor(pal.get_muted_foreground())
+        Padding(Edges::new(SPACE_XS, SPACE_SM, 2.0, SPACE_SM))
+        FlexShrink(0.0)
+    };
+    let label: String = title.to_string();
+    view! {
+        text {
+            style: hdr_style
+            { label }
+        }
+    }
+}
+
+/// Mounts a single ghost-hover Command Palette action row with theme-remapped glyph, title, muted description, and category pill.
+///
+/// # Arguments
+///
+/// - `AppIconGlyph` - Vector glyph identifying the item category or plugin view.
+/// - `String` - Primary row label.
+/// - `String` - Concise muted inline description.
+/// - `String` - Compact trailing pill label.
+/// - `EuvTone` - Semantic tone applied to the trailing pill badge.
+/// - `ThemeTokens` - Active design tokens.
+/// - `F` - Click callback invoked when the row is selected.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted interactive palette row handle.
+fn mount_palette_row<F>(
+    glyph: AppIconGlyph,
+    title: String,
+    subtitle: String,
+    pill_label: String,
+    pill_tone: EuvTone,
+    tokens: ThemeTokens,
+    on_click: F,
+) -> NodeId
+where
+    F: Fn(&UiEvent) + 'static,
+{
+    let pal: ThemePalette = tokens.get_palette();
+    let geo: ThemeGeometry = tokens.get_geometry();
+    let base_fg: Color = pal.get_muted_foreground();
+    let row_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Height(Length::Px(36.0))
+        FlexDirection::Row
+        AlignItems::Center
+        JustifyContent::SpaceBetween
+        Gap(SPACE_SM)
+        Padding(Edges::new(0.0, SPACE_SM, 0.0, SPACE_SM))
+        Radius(geo.get_radius_sm())
+        Background(COLOR_TRANSPARENT)
+        CursorIcon::Pointer
+        FlexShrink(0.0)
+    };
+    let left_group_style: Style = style! {
+        FlexDirection::Row
+        AlignItems::Center
+        Gap(SPACE_SM)
+        FlexGrow(1.0)
+        FlexShrink(1.0)
+        MinWidth(Length::Px(0.0))
+    };
+    let icon_style: Style = style! {
+        Width(Length::Px(15.0))
+        Height(Length::Px(15.0))
+        FlexShrink(0.0)
+        PointerEvents::None
+    };
+    let paint_icon = move |bounds: Rect, dl: &mut DisplayList| {
+        let cur_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let fg: Color = remap_theme_color(base_fg, tokens, cur_tok);
+        draw_app_icon_glyph(glyph, bounds, dl, fg);
+    };
+    let title_style: Style = style! {
+        FontSize(geo.get_font_body())
+        FontWeight::Medium
+        TextColor(pal.get_foreground())
+        FlexShrink(0.0)
+    };
+    let sub_style: Style = style! {
+        FontSize((geo.get_font_body() - 1.5).max(11.5))
+        TextColor(pal.get_muted_foreground())
+        Overflow::Hidden
+        TextOverflow::Ellipsis
+        FlexGrow(1.0)
+        FlexShrink(1.0)
+        MinWidth(Length::Px(0.0))
+    };
+    let pill_node: NodeId = view! {
+        EuvBadge {
+            label: pill_label
+            tone: pill_tone
+            tokens: tokens
+        }
+    };
+    let a11y_title: String = title.clone();
+    let row_node: NodeId = view! {
+        row {
+            style: row_style
+            role: A11yRole::Button
+            a11y_label: a11y_title
+            on_click: on_click
+            row {
+                style: left_group_style
+                canvas {
+                    style: icon_style
+                    painter: paint_icon
+                }
+                text {
+                    style: title_style
+                    { title }
+                }
+                text {
+                    style: sub_style
+                    { subtitle }
+                }
+            }
+            { pill_node }
+        }
+    };
+    let hover_paint: PaintStyle = style! {
+        Background(pal.get_accent())
+        Radius(geo.get_radius_sm())
+    }
+    .get_paint();
+    let ctx: Context = current_context();
+    ctx.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            if let Some(node) = tree.get_node_mut(row_node) {
+                let _: &mut SceneNode = node.set_hover_style(Some(hover_paint));
+            }
+        },
+        (),
+    );
+    row_node
+}
+
+/// Mounts the unified `Cmd+K` Command Palette body with instant fuzzy filtering across enabled views, slash commands, optional plugin toggles, saved custom models, and quick workspace actions.
 ///
 /// # Arguments
 ///
@@ -13,7 +223,21 @@ use super::*;
 #[must_use]
 pub fn mount_command_palette_body(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
     let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let pal: ThemePalette = live_tok.get_palette();
+    let geo: ThemeGeometry = live_tok.get_geometry();
     let query_sig: Signal<String> = state.get_command_palette_query();
+    let search_icon_fg: Color = pal.get_muted_foreground();
+    let search_icon_style: Style = style! {
+        Width(Length::Px(16.0))
+        Height(Length::Px(16.0))
+        FlexShrink(0.0)
+        PointerEvents::None
+    };
+    let paint_search = move |bounds: Rect, dl: &mut DisplayList| {
+        let cur_tok: ThemeTokens = live_tokens_untracked(live_tok);
+        let fg: Color = remap_theme_color(search_icon_fg, live_tok, cur_tok);
+        draw_app_icon_glyph(AppIconGlyph::Search, bounds, dl, fg);
+    };
     let search_input: NodeId = view! {
         EuvInput {
             value: query_sig
@@ -21,75 +245,125 @@ pub fn mount_command_palette_body(state: &AgentClientState, tokens: ThemeTokens)
             tokens: live_tok
         }
     };
+    let input_wrap_style: Style = style! {
+        FlexGrow(1.0)
+        FlexShrink(1.0)
+        MinWidth(Length::Px(0.0))
+        FlexDirection::Column
+    };
+    let esc_style: Style = style! {
+        Width(Length::FitContent)
+        FontSize(10.5)
+        FontWeight::SemiBold
+        TextColor(pal.get_muted_foreground())
+        Background(pal.get_muted())
+        Border::new(geo.get_border_width(), pal.get_border())
+        Radius(geo.get_radius_sm())
+        Padding(Edges::new(3.0, 6.0, 3.0, 6.0))
+        FlexShrink(0.0)
+    };
+    let search_row_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Row
+        AlignItems::Center
+        Gap(SPACE_SM)
+        FlexShrink(0.0)
+    };
+    let search_bar: NodeId = view! {
+        row {
+            style: search_row_style
+            canvas {
+                style: search_icon_style
+                painter: paint_search
+            }
+            column {
+                style: input_wrap_style
+                { search_input }
+            }
+            text {
+                style: esc_style
+                { PAL_ESC_BADGE }
+            }
+        }
+    };
+    let top_divider: NodeId = EuvDivider::horizontal(live_tok).mount();
     let snaps_sig: Signal<Vec<PluginStatusSnapshot>> = state.get_plugin_snapshots();
+    let store_sig: Signal<ModelConfigStore> = state.get_model_store();
+    let mode_sig: Signal<ThemeMode> = state.get_theme().get_mode();
+    let scheme_sig: Signal<DesignScheme> = state.get_theme().get_scheme();
+    let match_count_sig: Signal<usize> = Signal::new(0);
     let st_items: AgentClientState = state.clone();
     let build_results = move || -> Vec<NodeId> {
+        let _mode_track: ThemeMode = mode_sig.get();
+        let _scheme_track: DesignScheme = scheme_sig.get();
         let cur_tok: ThemeTokens = live_tokens_untracked(tokens);
         let cp: ThemePalette = cur_tok.get_palette();
         let cg: ThemeGeometry = cur_tok.get_geometry();
         let needle: String = query_sig.get().trim().to_ascii_lowercase();
         let snaps: Vec<PluginStatusSnapshot> = snaps_sig.get();
-        let mut rows: Vec<NodeId> = Vec::new();
+        let store: ModelConfigStore = store_sig.get();
+        let mut view_specs: Vec<(PluginViewSpec, String)> = Vec::new();
+        for snap in snaps.iter() {
+            if !snap.get_enabled() {
+                continue;
+            }
+            let plugin_name: String = snap.get_manifest().get_name().clone();
+            for view_spec in snap.get_manifest().get_views().iter() {
+                if view_spec.get_show_in_sidebar() {
+                    view_specs.push((view_spec.clone(), plugin_name.clone()));
+                }
+            }
+        }
+        view_specs.sort_by(
+            |a: &(PluginViewSpec, String), b: &(PluginViewSpec, String)| {
+                a.0.get_order()
+                    .cmp(&b.0.get_order())
+                    .then_with(|| a.0.get_id().cmp(b.0.get_id()))
+            },
+        );
+        let mut view_rows: Vec<NodeId> = Vec::new();
+        for (view_spec, plugin_name) in view_specs.into_iter() {
+            let hay: String = format!(
+                "{} {} {}",
+                view_spec.get_title(),
+                plugin_name,
+                view_spec.get_id()
+            );
+            if !palette_fuzzy_matches(&hay, &needle) {
+                continue;
+            }
+            let target_vid: String = view_spec.get_id().clone();
+            let st_nav: AgentClientState = st_items.clone();
+            let on_pick = move |_: &UiEvent| {
+                st_nav.select_plugin_view(&target_vid);
+                st_nav.close_overlay(OverlayLayer::CommandPalette);
+            };
+            let glyph: AppIconGlyph = app_icon_glyph_for_key(view_spec.get_icon());
+            view_rows.push(mount_palette_row(
+                glyph,
+                view_spec.get_title().clone(),
+                plugin_name,
+                PAL_PILL_VIEW.to_string(),
+                EuvTone::Primary,
+                cur_tok,
+                on_pick,
+            ));
+        }
+        let mut cmd_rows: Vec<NodeId> = Vec::new();
         for snap in snaps.iter() {
             if !snap.get_enabled() {
                 continue;
             }
             let m: &PluginManifest = snap.get_manifest();
-            for view_spec in m.get_views().iter() {
-                if !view_spec.get_show_in_sidebar() {
-                    continue;
-                }
-                let hay: String =
-                    format!("{} {}", view_spec.get_title(), m.get_name()).to_ascii_lowercase();
-                if !needle.is_empty() && !hay.contains(&needle) {
-                    continue;
-                }
-                let target_vid: String = view_spec.get_id().clone();
-                let st_nav: AgentClientState = st_items.clone();
-                let on_pick = move |_: &UiEvent| {
-                    st_nav.select_plugin_view(&target_vid);
-                    st_nav.close_overlay(OverlayLayer::CommandPalette);
-                };
-                let row_style: Style = style! {
-                    Width(Length::Percent(100.0))
-                    Height(Length::Px(34.0))
-                    FlexDirection::Row
-                    AlignItems::Center
-                    JustifyContent::SpaceBetween
-                    Padding(Edges::new(0.0, SPACE_SM, 0.0, SPACE_SM))
-                    Radius(cg.get_radius_sm())
-                    CursorIcon::Pointer
-                };
-                let title_style: Style = style! {
-                    FontSize(cg.get_font_body())
-                    TextColor(cp.get_foreground())
-                };
-                let meta_style: Style = style! {
-                    FontSize((cg.get_font_body() - 2.0).max(11.0))
-                    TextColor(cp.get_muted_foreground())
-                };
-                let row_title: String = view_spec.get_title().clone();
-                let row_meta: String = m.get_name().clone();
-                let item: NodeId = view! {
-                    row {
-                        style: row_style
-                        on_click: on_pick
-                        text {
-                            style: title_style
-                            { row_title }
-                        }
-                        text {
-                            style: meta_style
-                            { row_meta }
-                        }
-                    }
-                };
-                rows.push(item);
-            }
             for cmd in m.get_commands().iter() {
-                let hay: String =
-                    format!("{} {}", cmd.get_trigger(), cmd.get_description()).to_ascii_lowercase();
-                if !needle.is_empty() && !hay.contains(&needle) {
+                let hay: String = format!(
+                    "{} {} {} {}",
+                    cmd.get_trigger(),
+                    cmd.get_usage(),
+                    cmd.get_description(),
+                    m.get_name()
+                );
+                if !palette_fuzzy_matches(&hay, &needle) {
                     continue;
                 }
                 let trigger_str: String = cmd.get_trigger().clone();
@@ -98,63 +372,307 @@ pub fn mount_command_palette_body(state: &AgentClientState, tokens: ThemeTokens)
                     st_cmd.close_overlay(OverlayLayer::CommandPalette);
                     st_cmd.submit_user_input(&trigger_str);
                 };
-                let row_style: Style = style! {
-                    Width(Length::Percent(100.0))
-                    Height(Length::Px(34.0))
-                    FlexDirection::Row
-                    AlignItems::Center
-                    JustifyContent::SpaceBetween
-                    Padding(Edges::new(0.0, SPACE_SM, 0.0, SPACE_SM))
-                    Radius(cg.get_radius_sm())
-                    CursorIcon::Pointer
-                };
-                let title_style: Style = style! {
-                    FontSize(cg.get_font_body())
-                    TextColor(cp.get_foreground())
-                };
-                let meta_style: Style = style! {
-                    FontSize((cg.get_font_body() - 2.0).max(11.0))
-                    TextColor(cp.get_muted_foreground())
-                };
-                let cmd_lbl: String = cmd.get_trigger().clone();
-                let cmd_desc: String = cmd.get_description().clone();
-                let item: NodeId = view! {
-                    row {
-                        style: row_style
-                        on_click: on_run
-                        text {
-                            style: title_style
-                            { cmd_lbl }
-                        }
-                        text {
-                            style: meta_style
-                            { cmd_desc }
-                        }
-                    }
-                };
-                rows.push(item);
+                cmd_rows.push(mount_palette_row(
+                    AppIconGlyph::Terminal,
+                    cmd.get_trigger().clone(),
+                    cmd.get_description().clone(),
+                    PAL_PILL_CMD.to_string(),
+                    EuvTone::Neutral,
+                    cur_tok,
+                    on_run,
+                ));
             }
         }
-        if rows.is_empty() {
-            let empty_style: Style = style! {
-                FontSize((cg.get_font_body() - 2.0).max(11.0))
+        let mut plugin_rows: Vec<NodeId> = Vec::new();
+        for snap in snaps.iter() {
+            if snap.get_locked() {
+                continue;
+            }
+            let m: &PluginManifest = snap.get_manifest();
+            let is_on: bool = snap.get_enabled();
+            let verb: &str = if is_on {
+                PAL_PLUGIN_DISABLE_PREFIX
+            } else {
+                PAL_PLUGIN_ENABLE_PREFIX
+            };
+            let row_title: String = format!("{verb} {}", m.get_name());
+            let hay: String = format!(
+                "{row_title} {} {} {}",
+                m.get_id(),
+                m.get_description(),
+                PAL_SEC_PLUGINS
+            );
+            if !palette_fuzzy_matches(&hay, &needle) {
+                continue;
+            }
+            let plugin_id: String = m.get_id().clone();
+            let st_tog: AgentClientState = st_items.clone();
+            let on_toggle = move |_: &UiEvent| {
+                let _: Result<(), PluginActionError> = st_tog.toggle_plugin(&plugin_id, !is_on);
+            };
+            let (pill_text, pill_tone): (&str, EuvTone) = if is_on {
+                (PAL_PILL_PLUGIN_ON, EuvTone::Success)
+            } else {
+                (PAL_PILL_PLUGIN_OFF, EuvTone::Neutral)
+            };
+            plugin_rows.push(mount_palette_row(
+                app_icon_glyph_for_key(m.get_icon()),
+                row_title,
+                m.get_description().clone(),
+                pill_text.to_string(),
+                pill_tone,
+                cur_tok,
+                on_toggle,
+            ));
+        }
+        let mut model_rows: Vec<NodeId> = Vec::new();
+        let active_model_id: &str = store.get_active_profile_id().as_str();
+        for profile in store.get_profiles().iter() {
+            let hay: String = format!(
+                "{} {} {} {}",
+                profile.get_name(),
+                profile.get_model_id(),
+                profile.get_wire_api().display_label(),
+                PAL_SEC_MODELS
+            );
+            if !palette_fuzzy_matches(&hay, &needle) {
+                continue;
+            }
+            let pid: String = profile.get_id().clone();
+            let is_active: bool = pid.as_str() == active_model_id;
+            let st_mod: AgentClientState = st_items.clone();
+            let on_select = move |_: &UiEvent| {
+                let _: bool = st_mod.select_model_profile(&pid);
+                st_mod.close_overlay(OverlayLayer::CommandPalette);
+            };
+            let (pill_text, pill_tone): (&str, EuvTone) = if is_active {
+                (PAL_PILL_MODEL_ACTIVE, EuvTone::Success)
+            } else {
+                (PAL_PILL_MODEL, EuvTone::Neutral)
+            };
+            let sub: String = format!(
+                "{} · {}",
+                profile.get_model_id(),
+                profile.get_wire_api().display_label()
+            );
+            model_rows.push(mount_palette_row(
+                AppIconGlyph::Cpu,
+                profile.get_name().clone(),
+                sub,
+                pill_text.to_string(),
+                pill_tone,
+                cur_tok,
+                on_select,
+            ));
+        }
+        let mut action_rows: Vec<NodeId> = Vec::new();
+        let hay_new: String = format!("{PAL_ACT_NEW_THREAD} {PAL_ACT_NEW_THREAD_DESC}");
+        if palette_fuzzy_matches(&hay_new, &needle) {
+            let st_act: AgentClientState = st_items.clone();
+            let on_new = move |_: &UiEvent| {
+                let _: String = st_act.create_new_thread();
+                st_act.close_overlay(OverlayLayer::CommandPalette);
+            };
+            action_rows.push(mount_palette_row(
+                AppIconGlyph::Plus,
+                PAL_ACT_NEW_THREAD.to_string(),
+                PAL_ACT_NEW_THREAD_DESC.to_string(),
+                PAL_PILL_ACTION.to_string(),
+                EuvTone::Neutral,
+                cur_tok,
+                on_new,
+            ));
+        }
+        let hay_theme: String = format!("{PAL_ACT_TOGGLE_THEME} {PAL_ACT_TOGGLE_THEME_DESC}");
+        if palette_fuzzy_matches(&hay_theme, &needle) {
+            let st_act: AgentClientState = st_items.clone();
+            let theme_glyph: AppIconGlyph = if mode_sig.get_untracked() == ThemeMode::Dark {
+                AppIconGlyph::Sun
+            } else {
+                AppIconGlyph::Moon
+            };
+            let on_theme = move |_: &UiEvent| {
+                st_act.toggle_theme_mode();
+                st_act.close_overlay(OverlayLayer::CommandPalette);
+            };
+            action_rows.push(mount_palette_row(
+                theme_glyph,
+                PAL_ACT_TOGGLE_THEME.to_string(),
+                PAL_ACT_TOGGLE_THEME_DESC.to_string(),
+                PAL_PILL_ACTION.to_string(),
+                EuvTone::Neutral,
+                cur_tok,
+                on_theme,
+            ));
+        }
+        let hay_models: String = format!("{PAL_ACT_OPEN_MODELS} {PAL_ACT_OPEN_MODELS_DESC}");
+        if palette_fuzzy_matches(&hay_models, &needle) {
+            let st_act: AgentClientState = st_items.clone();
+            let on_models = move |_: &UiEvent| {
+                st_act.close_overlay(OverlayLayer::CommandPalette);
+                st_act.push_overlay(OverlayLayer::ModelsModal);
+            };
+            action_rows.push(mount_palette_row(
+                AppIconGlyph::Cpu,
+                PAL_ACT_OPEN_MODELS.to_string(),
+                PAL_ACT_OPEN_MODELS_DESC.to_string(),
+                PAL_PILL_ACTION.to_string(),
+                EuvTone::Neutral,
+                cur_tok,
+                on_models,
+            ));
+        }
+        let hay_settings: String = format!("{PAL_ACT_OPEN_SETTINGS} {PAL_ACT_OPEN_SETTINGS_DESC}");
+        if palette_fuzzy_matches(&hay_settings, &needle) {
+            let st_act: AgentClientState = st_items.clone();
+            let on_settings = move |_: &UiEvent| {
+                st_act.close_overlay(OverlayLayer::CommandPalette);
+                st_act.push_overlay(OverlayLayer::SettingsModal);
+            };
+            action_rows.push(mount_palette_row(
+                AppIconGlyph::Gear,
+                PAL_ACT_OPEN_SETTINGS.to_string(),
+                PAL_ACT_OPEN_SETTINGS_DESC.to_string(),
+                PAL_PILL_ACTION.to_string(),
+                EuvTone::Neutral,
+                cur_tok,
+                on_settings,
+            ));
+        }
+        let hay_sample: String = format!("{PAL_ACT_IMPORT_SAMPLE} {PAL_ACT_IMPORT_SAMPLE_DESC}");
+        if palette_fuzzy_matches(&hay_sample, &needle) {
+            let st_act: AgentClientState = st_items.clone();
+            let on_sample = move |_: &UiEvent| {
+                let _: Result<DynamicImportOutcome, PluginActionError> =
+                    st_act.import_sample_plugin(SamplePluginKind::Command, true);
+                st_act.select_plugin_view(VIEW_ID_CORE_PLUGINS);
+                st_act.close_overlay(OverlayLayer::CommandPalette);
+            };
+            action_rows.push(mount_palette_row(
+                AppIconGlyph::Sparkles,
+                PAL_ACT_IMPORT_SAMPLE.to_string(),
+                PAL_ACT_IMPORT_SAMPLE_DESC.to_string(),
+                PAL_PILL_ACTION.to_string(),
+                EuvTone::Primary,
+                cur_tok,
+                on_sample,
+            ));
+        }
+        let total_matches: usize = view_rows.len()
+            + cmd_rows.len()
+            + plugin_rows.len()
+            + model_rows.len()
+            + action_rows.len();
+        let _: bool = match_count_sig.set_if_changed(total_matches);
+        if total_matches == 0 {
+            let empty_title_style: Style = style! {
+                FontSize(cg.get_font_body())
+                FontWeight::Medium
+                TextColor(cp.get_foreground())
+            };
+            let empty_sub_style: Style = style! {
+                FontSize((cg.get_font_body() - 1.5).max(11.5))
                 TextColor(cp.get_muted_foreground())
-                Padding(Edges::all(SPACE_SM))
+            };
+            let empty_box_style: Style = style! {
+                Width(Length::Percent(100.0))
+                FlexDirection::Column
+                AlignItems::Center
+                Gap(SPACE_XS)
+                Padding(Edges::new(SPACE_LG, SPACE_MD, SPACE_LG, SPACE_MD))
+                Background(cp.get_muted())
+                Radius(cg.get_radius_md())
             };
             let empty_node: NodeId = view! {
-                text {
-                    style: empty_style
-                    { PAL_EMPTY_RESULTS }
+                column {
+                    style: empty_box_style
+                    text {
+                        style: empty_title_style
+                        { PAL_EMPTY_RESULTS }
+                    }
+                    text {
+                        style: empty_sub_style
+                        { PAL_EMPTY_SUB }
+                    }
                 }
             };
             return vec![empty_node];
         }
-        rows
+        let mut sections: Vec<NodeId> = Vec::with_capacity(total_matches + 5);
+        if !view_rows.is_empty() {
+            sections.push(mount_palette_section_header(PAL_SEC_VIEWS, cur_tok));
+            sections.extend(view_rows);
+        }
+        if !cmd_rows.is_empty() {
+            sections.push(mount_palette_section_header(PAL_SEC_COMMANDS, cur_tok));
+            sections.extend(cmd_rows);
+        }
+        if !plugin_rows.is_empty() {
+            sections.push(mount_palette_section_header(PAL_SEC_PLUGINS, cur_tok));
+            sections.extend(plugin_rows);
+        }
+        if !model_rows.is_empty() {
+            sections.push(mount_palette_section_header(PAL_SEC_MODELS, cur_tok));
+            sections.extend(model_rows);
+        }
+        if !action_rows.is_empty() {
+            sections.push(mount_palette_section_header(PAL_SEC_ACTIONS, cur_tok));
+            sections.extend(action_rows);
+        }
+        sections
     };
     let list_style: Style = style! {
         Width(Length::Percent(100.0))
         FlexDirection::Column
         Gap(2.0)
+    };
+    let scroll_style: Style = style! {
+        Width(Length::Percent(100.0))
+        MaxHeight(Length::Px(360.0))
+        FlexDirection::Column
+        Overflow::Scroll
+    };
+    let build_footer = move || -> Vec<NodeId> {
+        let _mode_track: ThemeMode = mode_sig.get();
+        let _scheme_track: DesignScheme = scheme_sig.get();
+        let cur_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let cp: ThemePalette = cur_tok.get_palette();
+        let count: usize = match_count_sig.get();
+        let hint_style: Style = style! {
+            FontSize(11.0)
+            TextColor(cp.get_muted_foreground())
+            Overflow::Hidden
+            TextOverflow::Ellipsis
+            FlexGrow(1.0)
+            FlexShrink(1.0)
+            MinWidth(Length::Px(0.0))
+        };
+        let count_text: String = format!("{count} results");
+        let count_badge: NodeId = view! {
+            EuvBadge {
+                label: count_text
+                tone: EuvTone::Neutral
+                tokens: cur_tok
+            }
+        };
+        let hint_node: NodeId = view! {
+            text {
+                style: hint_style
+                { PAL_HINT_KEYS }
+            }
+        };
+        vec![hint_node, count_badge]
+    };
+    let footer_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Row
+        AlignItems::Center
+        JustifyContent::SpaceBetween
+        Gap(SPACE_SM)
+        Padding(Edges::new(6.0, SPACE_SM, 6.0, SPACE_SM))
+        Background(pal.get_muted())
+        Radius(geo.get_radius_sm())
+        FlexShrink(0.0)
     };
     let wrap_style: Style = style! {
         Width(Length::Percent(100.0))
@@ -164,10 +682,18 @@ pub fn mount_command_palette_body(state: &AgentClientState, tokens: ThemeTokens)
     view! {
         column {
             style: wrap_style
-            { search_input }
-            column {
-                style: list_style
-                bind_children: build_results
+            { search_bar }
+            { top_divider }
+            scroll {
+                style: scroll_style
+                column {
+                    style: list_style
+                    bind_children: build_results
+                }
+            }
+            row {
+                style: footer_style
+                bind_children: build_footer
             }
         }
     }

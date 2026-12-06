@@ -1,12 +1,588 @@
 use super::*;
 
-/// Mounts the unified Center Chat stage with a single vertical scroll lane (auto-height messages & system command cards with horizontal-only inner scrolling), Hermes `/` slash-command autocomplete tray, and safe-area-padded bottom composer.
+/// Computes logical spacing tuples `(lane_pad, msg_gap, card_pad)` from [`UiDensity`] and viewport compactness.
+///
+/// # Arguments
+///
+/// - `UiDensity` - Active user density preference.
+/// - `bool` - `true` on compact mobile viewports.
+///
+/// # Returns
+///
+/// - `(f32, f32, f32)` - Logical `(lane_pad, msg_gap, card_pad)` pixel measurements.
+fn chat_density_metrics(density: UiDensity, is_compact: bool) -> (f32, f32, f32) {
+    match density {
+        UiDensity::Compact => (if is_compact { 6.0 } else { 10.0 }, 6.0, 10.0),
+        UiDensity::Comfortable => (if is_compact { SPACE_SM } else { SPACE_MD }, SPACE_SM, 14.0),
+        UiDensity::Spacious => (if is_compact { SPACE_MD } else { 20.0 }, 14.0, 18.0),
+    }
+}
+
+/// Resolves surface corner radius for welcome and quick-connect cards from [`CornerRadiusPreset`].
+///
+/// # Arguments
+///
+/// - `CornerRadiusPreset` - Active user corner radius preset.
+/// - `ThemeGeometry` - Active theme geometry tokens.
+///
+/// # Returns
+///
+/// - `f32` - Resolved card corner radius in logical pixels.
+fn chat_card_radius(preset: CornerRadiusPreset, geo: ThemeGeometry) -> f32 {
+    match preset {
+        CornerRadiusPreset::Sharp => 4.0,
+        CornerRadiusPreset::Balanced => geo.get_radius_lg(),
+        CornerRadiusPreset::Rounded => 14.0,
+    }
+}
+
+/// Resolves the reading lane `MaxWidth` [`Length`] from [`ReadingLaneWidth`].
+///
+/// # Arguments
+///
+/// - `ReadingLaneWidth` - Active reading lane width preset.
+///
+/// # Returns
+///
+/// - `Length` - Target reading lane maximum width.
+fn chat_reading_lane_max_width(width: ReadingLaneWidth) -> Length {
+    match width.max_width_px() {
+        Some(px) => Length::Px(px),
+        None => Length::Percent(100.0),
+    }
+}
+
+/// Filters the raw composer telemetry caption according to the user's [`TelemetryVisibility`] preferences.
+///
+/// # Arguments
+///
+/// - `&str` - Raw telemetry caption (`"{elapsed} · {tok} · ctx {pct}"`).
+/// - `TelemetryVisibility` - Active telemetry visibility switches.
+///
+/// # Returns
+///
+/// - `String` - Filtered telemetry caption left of the Send button.
+fn filter_composer_telemetry(raw: &str, tele: TelemetryVisibility) -> String {
+    if raw.is_empty() {
+        return String::new();
+    }
+    let show_elapsed: bool = tele.get_show_elapsed_time();
+    let show_comp: bool = tele.get_show_composer_telemetry();
+    if show_elapsed && show_comp {
+        return raw.to_string();
+    }
+    if !show_elapsed && !show_comp {
+        return String::new();
+    }
+    let mut kept: Vec<&str> = Vec::new();
+    for segment in raw.split(CHAT_TELE_SEP) {
+        let trimmed: &str = segment.trim();
+        let is_token_or_ctx: bool =
+            trimmed.contains(CHAT_TELE_TOK_MARKER) || trimmed.starts_with(CHAT_TELE_CTX_MARKER);
+        if is_token_or_ctx {
+            if show_comp {
+                kept.push(trimmed);
+            }
+        } else if show_elapsed {
+            kept.push(trimmed);
+        }
+    }
+    kept.join(CHAT_TELE_SEP)
+}
+
+/// Mounts one sleek interactive Starter Action Card inside the Editorial Welcome Stage.
+///
+/// # Arguments
+///
+/// - `AppIconGlyph` - Vector glyph painted inside the card icon tile.
+/// - `&str` - Card headline text.
+/// - `&str` - Concise card description text.
+/// - `bool` - `true` on compact mobile viewports (stacks 1-column full width).
+/// - `&UserPreferences` - Active deep customization preferences.
+/// - `ThemeTokens` - Active design tokens.
+/// - `F` - Click handler closure executed when the starter card is clicked.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted interactive starter card node handle.
+fn mount_starter_action_card<F>(
+    glyph: AppIconGlyph,
+    title: &str,
+    description: &str,
+    is_compact: bool,
+    prefs: &UserPreferences,
+    tokens: ThemeTokens,
+    on_click: F,
+) -> NodeId
+where
+    F: Fn(&UiEvent) + 'static,
+{
+    let pal: ThemePalette = tokens.get_palette();
+    let geo: ThemeGeometry = tokens.get_geometry();
+    let (_, _, card_pad): (f32, f32, f32) = chat_density_metrics(prefs.get_density(), is_compact);
+    let card_radius: f32 = chat_card_radius(prefs.get_corner_radius(), geo);
+    let scale: f32 = prefs.get_font_scale().factor();
+    let card_border: Border = Border::new(geo.get_border_width(), pal.get_border());
+    let basis_len: Length = if is_compact {
+        Length::Percent(100.0)
+    } else {
+        Length::Px(260.0)
+    };
+    let min_w: Length = if is_compact {
+        Length::Percent(100.0)
+    } else {
+        Length::Px(230.0)
+    };
+    let card_style: Style = style! {
+        FlexGrow(1.0)
+        FlexShrink(1.0)
+        FlexBasis(basis_len)
+        MinWidth(min_w)
+        FlexDirection::Row
+        AlignItems::Start
+        Gap(SPACE_SM)
+        Padding(Edges::all(card_pad))
+        Background(pal.get_card())
+        Border::new(card_border.get_width(), card_border.get_color())
+        Radius(card_radius)
+        CursorIcon::Pointer
+    };
+    let icon_tile_style: Style = style! {
+        Width(Length::Px(32.0))
+        Height(Length::Px(32.0))
+        FlexDirection::Row
+        AlignItems::Center
+        JustifyContent::Center
+        Background(pal.get_muted())
+        Border::new(geo.get_border_width(), pal.get_border())
+        Radius(geo.get_radius_md())
+        FlexShrink(0.0)
+        PointerEvents::None
+    };
+    let icon_base_fg: Color = pal.get_primary();
+    let icon_style: Style = style! {
+        Width(Length::Px(16.0))
+        Height(Length::Px(16.0))
+        PointerEvents::None
+    };
+    let paint_icon = move |bounds: Rect, dl: &mut DisplayList| {
+        let cur_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let fg: Color = remap_theme_color(icon_base_fg, tokens, cur_tok);
+        draw_app_icon_glyph(glyph, bounds, dl, fg);
+    };
+    let text_col_style: Style = style! {
+        FlexDirection::Column
+        Gap(2.0)
+        FlexGrow(1.0)
+        FlexShrink(1.0)
+        MinWidth(Length::Px(0.0))
+    };
+    let title_style: Style = style! {
+        FontSize((13.5 * scale).max(12.0))
+        FontWeight::SemiBold
+        TextColor(pal.get_foreground())
+    };
+    let desc_style: Style = style! {
+        FontSize((12.0 * scale).max(11.0))
+        TextColor(pal.get_muted_foreground())
+    };
+    let title_str: String = title.to_string();
+    let a11y_str: String = title_str.clone();
+    let desc_str: String = description.to_string();
+    let card_node: NodeId = view! {
+        row {
+            style: card_style
+            role: A11yRole::Button
+            a11y_label: a11y_str
+            on_click: on_click
+            row {
+                style: icon_tile_style
+                canvas {
+                    style: icon_style
+                    painter: paint_icon
+                }
+            }
+            column {
+                style: text_col_style
+                text {
+                    style: title_style
+                    { title_str }
+                }
+                text {
+                    style: desc_style
+                    { desc_str }
+                }
+            }
+        }
+    };
+    let hover_paint: PaintStyle = style! {
+        Background(pal.get_accent())
+        Border::new(card_border.get_width(), card_border.get_color())
+        Radius(card_radius)
+    }
+    .get_paint();
+    let ctx: Context = current_context();
+    ctx.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            if let Some(node) = tree.get_node_mut(card_node) {
+                let _: &mut SceneNode = node.set_hover_style(Some(hover_paint));
+            }
+        },
+        (),
+    );
+    card_node
+}
+
+/// Mounts the inline Quick-Connect Model Card with 1-click provider preset pills when no custom model profile is active.
+///
+/// # Arguments
+///
+/// - `&AgentClientState` - Shared reactive client state.
+/// - `&UserPreferences` - Active customization preferences.
+/// - `bool` - `true` on compact mobile viewports.
+/// - `ThemeTokens` - Active design tokens.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted Quick-Connect Model Card node handle.
+fn mount_quick_connect_card(
+    state: &AgentClientState,
+    prefs: &UserPreferences,
+    is_compact: bool,
+    tokens: ThemeTokens,
+) -> NodeId {
+    let pal: ThemePalette = tokens.get_palette();
+    let geo: ThemeGeometry = tokens.get_geometry();
+    let (_, _, card_pad): (f32, f32, f32) = chat_density_metrics(prefs.get_density(), is_compact);
+    let card_radius: f32 = chat_card_radius(prefs.get_corner_radius(), geo);
+    let scale: f32 = prefs.get_font_scale().factor();
+    let all_presets: Vec<ProviderPresetSpec> = default_provider_presets();
+    let wanted_presets: [(&str, &str); 6] = [
+        (PRESET_ID_OPENAI, CHAT_PRESET_LBL_OPENAI),
+        (PRESET_ID_CODEX, CHAT_PRESET_LBL_CODEX),
+        (PRESET_ID_ANTHROPIC, CHAT_PRESET_LBL_ANTHROPIC),
+        (PRESET_ID_GEMINI, CHAT_PRESET_LBL_GEMINI),
+        (PRESET_ID_OPENROUTER, CHAT_PRESET_LBL_OPENROUTER),
+        (PRESET_ID_OLLAMA, CHAT_PRESET_LBL_OLLAMA),
+    ];
+    let mut pill_row: EuvActionRow = EuvActionRow::new();
+    for (preset_id, short_label) in wanted_presets.into_iter() {
+        if let Some(found) = all_presets
+            .iter()
+            .find(|p: &&ProviderPresetSpec| p.get_id().as_str() == preset_id)
+        {
+            let preset_clone: ProviderPresetSpec = found.clone();
+            let st_pick: AgentClientState = state.clone();
+            let on_preset = move |_: &UiEvent| {
+                st_pick.apply_provider_preset(&preset_clone);
+                st_pick.push_overlay(OverlayLayer::ModelsModal);
+            };
+            let btn: NodeId = view! {
+                EuvButton {
+                    label: short_label.to_string()
+                    tokens: tokens
+                    outline()
+                    small()
+                    on_click: on_preset
+                }
+            };
+            pill_row = pill_row.child(btn);
+        }
+    }
+    let st_cfg: AgentClientState = state.clone();
+    let on_cfg = move |_: &UiEvent| {
+        st_cfg.push_overlay(OverlayLayer::ModelsModal);
+    };
+    let configure_btn: NodeId = view! {
+        EuvButton {
+            label: CHAT_BTN_CONFIGURE_MODEL.to_string()
+            tokens: tokens
+            small()
+            on_click: on_cfg
+        }
+    };
+    let presets_node: NodeId = pill_row.mount();
+    let actions_node: NodeId = EuvActionRow::new().child(configure_btn).mount();
+    let cpu_fg: Color = pal.get_primary();
+    let cpu_icon_style: Style = style! {
+        Width(Length::Px(16.0))
+        Height(Length::Px(16.0))
+        FlexShrink(0.0)
+        PointerEvents::None
+    };
+    let paint_cpu = move |bounds: Rect, dl: &mut DisplayList| {
+        let cur_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let fg: Color = remap_theme_color(cpu_fg, tokens, cur_tok);
+        draw_app_icon_glyph(AppIconGlyph::Cpu, bounds, dl, fg);
+    };
+    let title_style: Style = style! {
+        FontSize((14.0 * scale).max(12.5))
+        FontWeight::SemiBold
+        TextColor(pal.get_foreground())
+    };
+    let sub_style: Style = style! {
+        FontSize((12.0 * scale).max(11.0))
+        TextColor(pal.get_muted_foreground())
+    };
+    let badge_node: NodeId = view! {
+        EuvBadge {
+            label: CHAT_QC_BADGE.to_string()
+            tone: EuvTone::Primary
+            tokens: tokens
+        }
+    };
+    let hdr_left_style: Style = style! {
+        FlexDirection::Row
+        AlignItems::Center
+        Gap(SPACE_XS)
+    };
+    let hdr_row_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Row
+        AlignItems::Center
+        JustifyContent::SpaceBetween
+        Gap(SPACE_SM)
+    };
+    let card_style: Style = style! {
+        Width(Length::Percent(100.0))
+        MaxWidth(Length::Px(640.0))
+        FlexDirection::Column
+        Gap(SPACE_SM)
+        Padding(Edges::all(card_pad))
+        Background(pal.get_card())
+        Border::new(geo.get_border_width(), pal.get_border())
+        Radius(card_radius)
+    };
+    view! {
+        column {
+            style: card_style
+            row {
+                style: hdr_row_style
+                row {
+                    style: hdr_left_style
+                    canvas {
+                        style: cpu_icon_style
+                        painter: paint_cpu
+                    }
+                    text {
+                        style: title_style
+                        { CHAT_QC_TITLE }
+                    }
+                }
+                { badge_node }
+            }
+            text {
+                style: sub_style
+                { CHAT_QC_SUB }
+            }
+            { presets_node }
+            { actions_node }
+        }
+    }
+}
+
+/// Mounts the Editorial Welcome Stage displayed when the active thread has no messages yet.
+///
+/// # Arguments
+///
+/// - `&AgentClientState` - Shared reactive client state.
+/// - `&ModelConfigStore` - Snapshot of configured custom model profiles.
+/// - `&[PluginStatusSnapshot]` - Current plugin enablement snapshots.
+/// - `&UserPreferences` - Active customization preferences.
+/// - `bool` - `true` on compact mobile viewports.
+/// - `ThemeTokens` - Active design tokens.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted editorial welcome container node handle.
+fn mount_editorial_welcome_stage(
+    state: &AgentClientState,
+    store: &ModelConfigStore,
+    snaps: &[PluginStatusSnapshot],
+    prefs: &UserPreferences,
+    is_compact: bool,
+    tokens: ThemeTokens,
+) -> NodeId {
+    let pal: ThemePalette = tokens.get_palette();
+    let geo: ThemeGeometry = tokens.get_geometry();
+    let scale: f32 = prefs.get_font_scale().factor();
+    let card_radius: f32 = chat_card_radius(prefs.get_corner_radius(), geo);
+    let enabled_count: usize = snaps
+        .iter()
+        .filter(|s: &&PluginStatusSnapshot| s.get_enabled())
+        .count();
+    let ws_name: String = state.workspace_folder_name();
+    let hero_sub_text: String = format!(
+        "Workspace: {ws_name} · {enabled_count} plugins active · 0 built-in prompts · Cmd+K"
+    );
+    let hero_fg: Color = pal.get_primary();
+    let hero_icon_style: Style = style! {
+        Width(Length::Px(20.0))
+        Height(Length::Px(20.0))
+        PointerEvents::None
+    };
+    let paint_hero = move |bounds: Rect, dl: &mut DisplayList| {
+        let cur_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let fg: Color = remap_theme_color(hero_fg, tokens, cur_tok);
+        draw_app_icon_glyph(AppIconGlyph::Sparkles, bounds, dl, fg);
+    };
+    let hero_tile_style: Style = style! {
+        Width(Length::Px(42.0))
+        Height(Length::Px(42.0))
+        FlexDirection::Row
+        AlignItems::Center
+        JustifyContent::Center
+        Background(pal.get_muted())
+        Border::new(geo.get_border_width(), pal.get_border())
+        Radius(card_radius)
+        FlexShrink(0.0)
+    };
+    let headline_style: Style = style! {
+        FontSize((21.0 * scale).max(18.0))
+        FontWeight::SemiBold
+        TextColor(pal.get_foreground())
+    };
+    let sub_style: Style = style! {
+        FontSize((12.5 * scale).max(11.5))
+        TextColor(pal.get_muted_foreground())
+    };
+    let hero_col_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Column
+        AlignItems::Center
+        Gap(SPACE_XS)
+    };
+    let hero_node: NodeId = view! {
+        column {
+            style: hero_col_style
+            row {
+                style: hero_tile_style
+                canvas {
+                    style: hero_icon_style
+                    painter: paint_hero
+                }
+            }
+            text {
+                style: headline_style
+                { CHAT_WELCOME_HEADLINE }
+            }
+            text {
+                style: sub_style
+                { hero_sub_text }
+            }
+        }
+    };
+    let st_diff: AgentClientState = state.clone();
+    let card_diff: NodeId = mount_starter_action_card(
+        AppIconGlyph::Files,
+        CHAT_STARTER_DIFF_TITLE,
+        CHAT_STARTER_DIFF_DESC,
+        is_compact,
+        prefs,
+        tokens,
+        move |_: &UiEvent| {
+            st_diff.submit_user_input(CHAT_CMD_DIFF);
+        },
+    );
+    let st_search: AgentClientState = state.clone();
+    let card_search: NodeId = mount_starter_action_card(
+        AppIconGlyph::Search,
+        CHAT_STARTER_SEARCH_TITLE,
+        CHAT_STARTER_SEARCH_DESC,
+        is_compact,
+        prefs,
+        tokens,
+        move |_: &UiEvent| {
+            if st_search.is_plugin_enabled(PLUGIN_ID_BUILTIN_DEEPSEARCH) {
+                st_search.select_plugin_view(VIEW_ID_DEEPSEARCH);
+            } else {
+                st_search.submit_user_input(CHAT_CMD_DEEPSEARCH);
+            }
+        },
+    );
+    let st_mem: AgentClientState = state.clone();
+    let card_memory: NodeId = mount_starter_action_card(
+        AppIconGlyph::Memory,
+        CHAT_STARTER_MEMORY_TITLE,
+        CHAT_STARTER_MEMORY_DESC,
+        is_compact,
+        prefs,
+        tokens,
+        move |_: &UiEvent| {
+            if st_mem.is_plugin_enabled(PLUGIN_ID_BUILTIN_MEMORY) {
+                st_mem.select_plugin_view(VIEW_ID_MEMORY);
+            } else {
+                st_mem.submit_user_input(CHAT_CMD_MEMORY);
+            }
+        },
+    );
+    let st_plug: AgentClientState = state.clone();
+    let card_plugins: NodeId = mount_starter_action_card(
+        AppIconGlyph::Plugins,
+        CHAT_STARTER_PLUGINS_TITLE,
+        CHAT_STARTER_PLUGINS_DESC,
+        is_compact,
+        prefs,
+        tokens,
+        move |_: &UiEvent| {
+            st_plug.select_plugin_view(VIEW_ID_CORE_PLUGINS);
+        },
+    );
+    let cards_grid_style: Style = style! {
+        Width(Length::Percent(100.0))
+        MaxWidth(Length::Px(640.0))
+        FlexDirection::Row
+        FlexWrap::Wrap
+        Gap(SPACE_SM)
+    };
+    let starters_grid: NodeId = view! {
+        row {
+            style: cards_grid_style
+            { card_diff }
+            { card_search }
+            { card_memory }
+            { card_plugins }
+        }
+    };
+    let top_pad: f32 = if is_compact { 20.0 } else { 32.0 };
+    let wrap_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Column
+        AlignItems::Center
+        Gap(SPACE_MD)
+        Padding(Edges::new(top_pad, SPACE_XS, SPACE_MD, SPACE_XS))
+    };
+    let stage: NodeId = view! {
+        column {
+            style: wrap_style
+            { hero_node }
+        }
+    };
+    let quick_connect_opt: Option<NodeId> = if store.active_profile().is_none() {
+        Some(mount_quick_connect_card(state, prefs, is_compact, tokens))
+    } else {
+        None
+    };
+    let ctx: Context = current_context();
+    ctx.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            if let Some(qc_node) = quick_connect_opt {
+                tree.append_child(stage, qc_node);
+            }
+            tree.append_child(stage, starters_grid);
+        },
+        (),
+    );
+    stage
+}
+
+/// Mounts the unified Center Chat stage with Editorial Welcome Stage, Quick-Connect Model Card, live `UserPreferences` lane/density/telemetry wiring, dynamic plugin `/` autocomplete, inline per-message `DynamicUiBlock`s, live SSE streaming Markdown, and wired message copy actions.
 ///
 /// # Arguments
 ///
 /// - `&AgentClientState` - Shared reactive client state.
 /// - `ThemeTokens` - Active design tokens.
-/// - `bool` - `true` on compact mobile screens where the floating bottom dock sits below the pane.
+/// - `bool` - `true` on compact mobile screens.
 /// - `f32` - Active viewport logical height in pixels.
 ///
 /// # Returns
@@ -22,55 +598,44 @@ pub fn mount_chat_panel(
     let pal: ThemePalette = tokens.get_palette();
     let (safe_sig, _): (Signal<SafeAreaInsets>, Signal<ThemeMode>) = use_window();
     let init_safe: SafeAreaInsets = safe_sig.get_untracked();
+    let prefs_sig: Signal<UserPreferences> = state.get_user_preferences();
+    let init_prefs: UserPreferences = prefs_sig.get_untracked();
     let messages_sig: Signal<Vec<ChatMessageData>> = state.get_chat_messages();
     let msg_blocks_sig: Signal<BTreeMap<String, Vec<DynamicUiBlock>>> = state.get_message_blocks();
     let streaming_sig: Signal<bool> = state.get_composer_streaming();
     let stream_content_sig: Signal<String> = state.get_streaming_msg_content();
     let stream_author_sig: Signal<String> = state.get_streaming_msg_author();
+    let store_sig: Signal<ModelConfigStore> = state.get_model_store();
+    let snaps_sig: Signal<Vec<PluginStatusSnapshot>> = state.get_plugin_snapshots();
+    let raw_telemetry_sig: Signal<String> = state.get_composer_telemetry();
+    let filtered_telemetry_sig: Signal<String> = Signal::new(filter_composer_telemetry(
+        &raw_telemetry_sig.get_untracked(),
+        init_prefs.get_telemetry(),
+    ));
     let st_stream: AgentClientState = state.clone();
     let build_message_stream = move || -> Vec<NodeId> {
         let live_tok: ThemeTokens = live_tokens_untracked(tokens);
-        let lp: ThemePalette = live_tok.get_palette();
         let messages: Vec<ChatMessageData> = messages_sig.get();
         let blocks_map: BTreeMap<String, Vec<DynamicUiBlock>> = msg_blocks_sig.get();
+        let prefs: UserPreferences = prefs_sig.get();
         if messages.is_empty() && !streaming_sig.get() {
-            let empty_title_style: Style = style! {
-                FontSize(16.0)
-                FontWeight::SemiBold
-                TextColor(lp.get_foreground())
-            };
-            let empty_sub_style: Style = style! {
-                FontSize(12.5)
-                TextColor(lp.get_muted_foreground())
-                MaxWidth(Length::Px(520.0))
-            };
-            let empty_box_style: Style = style! {
-                Width(Length::Percent(100.0))
-                FlexDirection::Column
-                AlignItems::Center
-                JustifyContent::Center
-                Gap(SPACE_XS)
-                Padding(Edges::new(44.0, SPACE_MD, 32.0, SPACE_MD))
-            };
-            let empty_node: NodeId = view! {
-                column {
-                    style: empty_box_style
-                    text {
-                        style: empty_title_style
-                        { CHAT_EMPTY_TITLE }
-                    }
-                    text {
-                        style: empty_sub_style
-                        { CHAT_EMPTY_SUBTITLE }
-                    }
-                }
-            };
-            return vec![empty_node];
+            let store: ModelConfigStore = store_sig.get();
+            let snaps: Vec<PluginStatusSnapshot> = snaps_sig.get();
+            return vec![mount_editorial_welcome_stage(
+                &st_stream, &store, &snaps, &prefs, is_compact, live_tok,
+            )];
         }
+        let show_msg_tokens: bool = prefs.get_telemetry().get_show_message_tokens();
         let mut nodes: Vec<NodeId> = Vec::with_capacity(messages.len() + blocks_map.len());
         for msg in messages.iter() {
             let content_sig: Signal<String> = Signal::new(msg.get_content().clone());
             let is_streaming_sig: Signal<bool> = Signal::new(msg.get_is_streaming());
+            let usage_str: String = if show_msg_tokens {
+                msg.get_token_usage().clone()
+            } else {
+                String::new()
+            };
+            let st_copy: AgentClientState = st_stream.clone();
             let mut msg_widget: EuvChatMessage =
                 EuvChatMessage::new(msg.get_role(), content_sig, is_streaming_sig, live_tok)
                     .message_id(msg.get_id().clone())
@@ -78,7 +643,15 @@ pub fn mount_chat_panel(
                     .timestamp(msg.get_timestamp().clone())
                     .attachments(msg.get_attachments().clone())
                     .tool_calls(msg.get_tool_calls().clone())
-                    .token_usage(msg.get_token_usage().clone());
+                    .token_usage(usage_str)
+                    .on_copy(move |raw: &str| {
+                        let _: bool = current_context().copy_to_clipboard(raw);
+                        st_copy.push_log(
+                            LogLevel::Info,
+                            CHAT_LOG_SRC_COPY,
+                            CHAT_LOG_COPIED.to_string(),
+                        );
+                    });
             if !msg.get_citations().is_empty() {
                 msg_widget = msg_widget.citations(Signal::new(msg.get_citations().clone()));
             }
@@ -91,10 +664,12 @@ pub fn mount_chat_panel(
         }
         nodes
     };
+    let (init_lane_pad, init_msg_gap, _): (f32, f32, f32) =
+        chat_density_metrics(init_prefs.get_density(), is_compact);
     let msg_list_style: Style = style! {
         Width(Length::Percent(100.0))
         FlexDirection::Column
-        Gap(SPACE_SM)
+        Gap(init_msg_gap)
         FlexShrink(0.0)
     };
     let messages_host: NodeId = view! {
@@ -103,21 +678,31 @@ pub fn mount_chat_panel(
             bind_children: build_message_stream
         }
     };
+    let st_live_copy: AgentClientState = state.clone();
     let build_streaming_slot = move || -> Vec<NodeId> {
         if !streaming_sig.get() {
             return Vec::new();
         }
         let live_tok: ThemeTokens = live_tokens_untracked(tokens);
         let author: String = stream_author_sig.get_untracked();
+        let st_copy: AgentClientState = st_live_copy.clone();
         let live_msg: NodeId = EuvChatMessage::new(
             ChatRole::Assistant,
             stream_content_sig,
             streaming_sig,
             live_tok,
         )
-        .message_id("streaming-live")
+        .message_id(CHAT_STREAMING_MSG_ID)
         .author(author)
-        .timestamp("Live")
+        .timestamp(CHAT_STREAMING_TIMESTAMP)
+        .on_copy(move |raw: &str| {
+            let _: bool = current_context().copy_to_clipboard(raw);
+            st_copy.push_log(
+                LogLevel::Info,
+                CHAT_LOG_SRC_COPY,
+                CHAT_LOG_COPIED.to_string(),
+            );
+        })
         .mount();
         vec![live_msg]
     };
@@ -148,25 +733,60 @@ pub fn mount_chat_panel(
             .next()
             .unwrap_or("/")
             .to_ascii_lowercase();
-        let matches: Vec<(&'static str, &'static str, bool)> = HERMES_SLASH_SUGGESTIONS
-            .iter()
-            .copied()
-            .filter(|(cmd, _, _): &(&str, &str, bool)| cmd.starts_with(head_query.as_str()))
-            .take(6)
-            .collect();
-        if matches.is_empty() {
+        let snaps: Vec<PluginStatusSnapshot> = snaps_sig.get();
+        let mut seen: BTreeSet<String> = BTreeSet::new();
+        let mut merged: Vec<(String, String, bool, String)> = Vec::new();
+        for snap in snaps.iter() {
+            if !snap.get_enabled() {
+                continue;
+            }
+            let plugin_name: String = snap.get_manifest().get_name().clone();
+            for cmd in snap.get_manifest().get_commands().iter() {
+                let trig_low: String = cmd.get_trigger().to_ascii_lowercase();
+                if !trig_low.starts_with(head_query.as_str()) || !seen.insert(trig_low) {
+                    continue;
+                }
+                let desc_line: String = if cmd.get_usage().trim().is_empty() {
+                    cmd.get_description().clone()
+                } else {
+                    format!("{} — {}", cmd.get_usage(), cmd.get_description())
+                };
+                let instant: bool = !cmd.get_usage().contains('<');
+                merged.push((
+                    cmd.get_trigger().clone(),
+                    desc_line,
+                    instant,
+                    plugin_name.clone(),
+                ));
+            }
+        }
+        for (cmd, desc, instant_exec) in HERMES_SLASH_SUGGESTIONS.iter().copied() {
+            let trig_low: String = cmd.to_ascii_lowercase();
+            if !trig_low.starts_with(head_query.as_str()) || !seen.insert(trig_low) {
+                continue;
+            }
+            merged.push((
+                cmd.to_string(),
+                desc.to_string(),
+                instant_exec,
+                CHAT_SLASH_SOURCE_CORE.to_string(),
+            ));
+        }
+        merged.truncate(8);
+        if merged.is_empty() {
             return Vec::new();
         }
-        let mut items: Vec<NodeId> = Vec::with_capacity(matches.len());
-        for (cmd, desc, instant_exec) in matches {
+        let mut items: Vec<NodeId> = Vec::with_capacity(merged.len());
+        for (cmd, desc, instant_exec, source_name) in merged.into_iter() {
             let st_pick: AgentClientState = st_slash.clone();
             let draft_target: Signal<String> = draft_sig;
+            let cmd_action: String = cmd.clone();
             let on_pick = move |_: &UiEvent| {
                 if instant_exec {
                     let _: bool = draft_target.set(String::new());
-                    st_pick.submit_user_input(cmd);
+                    st_pick.submit_user_input(&cmd_action);
                 } else {
-                    let _: bool = draft_target.set(format!("{cmd} "));
+                    let _: bool = draft_target.set(format!("{cmd_action} "));
                 }
             };
             let cmd_style: Style = style! {
@@ -183,6 +803,16 @@ pub fn mount_chat_panel(
                 FlexGrow(1.0)
                 FlexShrink(1.0)
                 MinWidth(Length::Px(0.0))
+            };
+            let src_pill_style: Style = style! {
+                Width(Length::FitContent)
+                FontSize(10.5)
+                FontWeight::Medium
+                TextColor(lp.get_muted_foreground())
+                Background(lp.get_muted())
+                Radius(lg.get_radius_sm())
+                Padding(Edges::new(2.0, 6.0, 2.0, 6.0))
+                FlexShrink(0.0)
             };
             let item_row_style: Style = style! {
                 Width(Length::Percent(100.0))
@@ -204,6 +834,10 @@ pub fn mount_chat_panel(
                     text {
                         style: desc_style
                         { desc }
+                    }
+                    text {
+                        style: src_pill_style
+                        { source_name }
                     }
                 }
             };
@@ -260,7 +894,6 @@ pub fn mount_chat_panel(
             bind_children: build_slash_suggestions
         }
     };
-    let store_sig: Signal<ModelConfigStore> = state.get_model_store();
     let st_composer: AgentClientState = state.clone();
     let build_composer_slot = move || -> Vec<NodeId> {
         let live_tok: ThemeTokens = live_tokens_untracked(tokens);
@@ -276,7 +909,7 @@ pub fn mount_chat_panel(
         .placeholder(CHAT_COMPOSER_PLACEHOLDER)
         .models(labels)
         .selected_model(st_composer.get_selected_model_idx())
-        .status_text(st_composer.get_composer_telemetry())
+        .status_text(filtered_telemetry_sig)
         .on_send(move |prompt: &str| {
             st_send.submit_user_input(prompt);
         })
@@ -297,8 +930,8 @@ pub fn mount_chat_panel(
             bind_children: build_composer_slot
         }
     };
-    let lane_pad: f32 = if is_compact { SPACE_SM } else { SPACE_MD };
-    let compute_dock_pad = move |safe: SafeAreaInsets| -> Edges {
+    let compute_dock_pad = move |safe: SafeAreaInsets, density: UiDensity| -> Edges {
+        let (lane_pad, _, _): (f32, f32, f32) = chat_density_metrics(density, is_compact);
         let bottom_pad: f32 =
             safe.get_bottom().max(0.0) + if is_compact { SPACE_SM } else { SPACE_MD };
         Edges::new(
@@ -312,9 +945,11 @@ pub fn mount_chat_panel(
         Width(Length::Percent(100.0))
         FlexDirection::Column
         Gap(SPACE_XS)
-        Padding(compute_dock_pad(init_safe))
+        Padding(compute_dock_pad(init_safe, init_prefs.get_density()))
         FlexShrink(0.0)
     };
+    let mut reading_lane_node: NodeId = NodeId::default();
+    let mut stream_inner_node: NodeId = NodeId::default();
     let mut composer_dock: NodeId = NodeId::default();
     let mut stream_anchor: NodeId = NodeId::default();
     let anchor_style: Style = style! {
@@ -325,8 +960,8 @@ pub fn mount_chat_panel(
     let stream_inner_style: Style = style! {
         Width(Length::Percent(100.0))
         FlexDirection::Column
-        Gap(SPACE_SM)
-        Padding(Edges::new(lane_pad, lane_pad, SPACE_SM, lane_pad))
+        Gap(init_msg_gap)
+        Padding(Edges::new(init_lane_pad, init_lane_pad, SPACE_SM, init_lane_pad))
     };
     let stream_scroll_style: Style = style! {
         Width(Length::Percent(100.0))
@@ -338,7 +973,7 @@ pub fn mount_chat_panel(
     };
     let reading_lane_style: Style = style! {
         Width(Length::Percent(100.0))
-        MaxWidth(Length::Px(CENTER_READING_MAX_WIDTH_PX))
+        MaxWidth(chat_reading_lane_max_width(init_prefs.get_reading_lane_width()))
         Height(Length::Percent(100.0))
         AlignSelf::Center
         FlexDirection::Column
@@ -355,10 +990,12 @@ pub fn mount_chat_panel(
         column {
             style: panel_style
             column {
+                node_ref: reading_lane_node
                 style: reading_lane_style
                 scroll {
                     style: stream_scroll_style
                     column {
+                        node_ref: stream_inner_node
                         style: stream_inner_style
                         { messages_host }
                         { streaming_host }
@@ -378,19 +1015,44 @@ pub fn mount_chat_panel(
         }
     };
     let ctx: Context = current_context();
-    let handle_safe: SceneHandle = ctx.get_scene().clone();
+    let handle_prefs: SceneHandle = ctx.get_scene().clone();
     let handle_scroll: SceneHandle = ctx.get_scene().clone();
     let model_idx_sig: Signal<usize> = state.get_selected_model_idx();
     let st_model_watch: AgentClientState = state.clone();
     let (panel_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         let _: Effect = Effect::new(move || {
             let safe: SafeAreaInsets = safe_sig.get();
-            let next_pad: Edges = compute_dock_pad(safe);
-            handle_safe.with_write(
+            let prefs: UserPreferences = prefs_sig.get();
+            let next_max_w: Length = chat_reading_lane_max_width(prefs.get_reading_lane_width());
+            let (lane_pad, msg_gap, _): (f32, f32, f32) =
+                chat_density_metrics(prefs.get_density(), is_compact);
+            let next_dock_pad: Edges = compute_dock_pad(safe, prefs.get_density());
+            let next_inner_pad: Edges = Edges::new(lane_pad, lane_pad, SPACE_SM, lane_pad);
+            handle_prefs.with_write(
                 |tree: &mut SceneTree| {
-                    if let Some(node) = tree.get_node_mut(composer_dock) {
+                    if let Some(node) = tree.get_node_mut(reading_lane_node) {
+                        let _: &mut LayoutStyle = node
+                            .get_mut_style()
+                            .get_mut_layout()
+                            .set_max_width(next_max_w);
+                        tree.mark_dirty(reading_lane_node, DIRTY_LAYOUT | DIRTY_PAINT);
+                    }
+                    if let Some(node) = tree.get_node_mut(stream_inner_node) {
+                        let layout: &mut LayoutStyle = node.get_mut_style().get_mut_layout();
+                        let _: &mut LayoutStyle = layout.set_padding(next_inner_pad);
+                        let _: &mut LayoutStyle = layout.set_row_gap(msg_gap);
+                        tree.mark_dirty(stream_inner_node, DIRTY_LAYOUT | DIRTY_PAINT);
+                    }
+                    if let Some(node) = tree.get_node_mut(messages_host) {
                         let _: &mut LayoutStyle =
-                            node.get_mut_style().get_mut_layout().set_padding(next_pad);
+                            node.get_mut_style().get_mut_layout().set_row_gap(msg_gap);
+                        tree.mark_dirty(messages_host, DIRTY_LAYOUT | DIRTY_PAINT);
+                    }
+                    if let Some(node) = tree.get_node_mut(composer_dock) {
+                        let _: &mut LayoutStyle = node
+                            .get_mut_style()
+                            .get_mut_layout()
+                            .set_padding(next_dock_pad);
                         tree.mark_dirty(composer_dock, DIRTY_LAYOUT | DIRTY_PAINT);
                     }
                 },
@@ -398,10 +1060,17 @@ pub fn mount_chat_panel(
             );
         });
         let _: Effect = Effect::new(move || {
+            let raw: String = raw_telemetry_sig.get();
+            let tele: TelemetryVisibility = prefs_sig.get().get_telemetry();
+            let next_caption: String = filter_composer_telemetry(&raw, tele);
+            let _: bool = filtered_telemetry_sig.set_if_changed(next_caption);
+        });
+        let _: Effect = Effect::new(move || {
             let msg_count: usize = messages_sig.get().len();
             let is_streaming_now: bool = streaming_sig.get();
             let stream_len: usize = stream_content_sig.get().len();
-            if msg_count > 0 || is_streaming_now || stream_len > 0 {
+            let has_messages_or_stream: bool = msg_count > 0 || is_streaming_now;
+            if has_messages_or_stream || stream_len > 0 {
                 handle_scroll.with_write(
                     |tree: &mut SceneTree| {
                         tree.request_scroll_into_view(stream_anchor);

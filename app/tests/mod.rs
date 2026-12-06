@@ -2,6 +2,7 @@ mod common;
 mod dynamic_ui_render;
 mod e2e_workflows;
 mod perf;
+mod plugins_e2e;
 mod theme_parity;
 mod ui_anomaly;
 
