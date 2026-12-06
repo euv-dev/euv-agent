@@ -1,0 +1,212 @@
+use super::*;
+
+/// Mounts the `/swarm` Antigravity Swarm orchestration console with spawn controls, `EuvKanbanBoard`, and shared `@mention` board.
+///
+/// # Arguments
+///
+/// - `&AgentClientState` - Shared reactive client state.
+/// - `ThemeTokens` - Active design tokens.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted `EuvPageScaffold` handle.
+#[must_use]
+pub fn mount_swarm_page(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
+    let name_input: NodeId = view! {
+        EuvInput {
+            value: state.get_swarm_name_input()
+            placeholder: SWARM_PLACEHOLDER_NAME.to_string()
+            tokens: tokens
+        }
+    };
+    let name_field: NodeId = view! {
+        EuvField {
+            label: SWARM_FIELD_NAME.to_string()
+            error: String::new()
+            control: name_input
+            tokens: tokens
+        }
+    };
+    let brief_input: NodeId = view! {
+        EuvInput {
+            value: state.get_swarm_brief_input()
+            placeholder: SWARM_PLACEHOLDER_BRIEF.to_string()
+            tokens: tokens
+        }
+    };
+    let brief_field: NodeId = view! {
+        EuvField {
+            label: SWARM_FIELD_BRIEF.to_string()
+            error: String::new()
+            control: brief_input
+            tokens: tokens
+        }
+    };
+    let tasks_input: NodeId = view! {
+        EuvInput {
+            value: state.get_swarm_tasks_input()
+            placeholder: SWARM_PLACEHOLDER_TASKS.to_string()
+            tokens: tokens
+        }
+    };
+    let tasks_field: NodeId = view! {
+        EuvField {
+            label: SWARM_FIELD_TASKS.to_string()
+            error: String::new()
+            control: tasks_input
+            tokens: tokens
+        }
+    };
+    let ws_seg: NodeId = view! {
+        EuvSegmented {
+            options: vec![
+                SWARM_WS_INHERIT.to_string(),
+                SWARM_WS_SHARE.to_string(),
+                SWARM_WS_BRANCH.to_string(),
+            ]
+            selected: state.get_swarm_ws_mode_idx()
+            tokens: tokens
+        }
+    };
+    let ws_row: NodeId = EuvSettingRow::new(SWARM_ROW_WS_LABEL.to_string(), ws_seg, tokens)
+        .description(SWARM_ROW_WS_DESC)
+        .divider(false)
+        .mount();
+    let st_spawn: AgentClientState = state.clone();
+    let on_spawn = move |_: &UiEvent| {
+        let name: String = st_spawn.get_swarm_name_input().get_untracked();
+        let brief: String = st_spawn.get_swarm_brief_input().get_untracked();
+        let tasks_raw: String = st_spawn.get_swarm_tasks_input().get_untracked();
+        let tasks: Vec<String> = tasks_raw
+            .split(',')
+            .map(|part: &str| part.trim().to_string())
+            .filter(|part: &String| !part.is_empty())
+            .collect();
+        let workspace: SwarmWorkspaceMode = match st_spawn.get_swarm_ws_mode_idx().get_untracked() {
+            1 => SwarmWorkspaceMode::Share,
+            2 => SwarmWorkspaceMode::Branch,
+            _ => SwarmWorkspaceMode::Inherit,
+        };
+        st_spawn.dispatch_swarm_command(
+            SwarmCommand::Add {
+                name: name.trim().to_string(),
+                workspace,
+                brief,
+                count: 1,
+                tasks,
+                fork: None,
+            },
+            SWARM_COORDINATOR_NAME,
+        );
+    };
+    let spawn_btn: NodeId = view! {
+        EuvButton {
+            label: SWARM_BTN_SPAWN.to_string()
+            tokens: tokens
+            small()
+            on_click: on_spawn
+        }
+    };
+    let spawn_actions: NodeId = EuvActionRow::new().child(spawn_btn).mount();
+    let spawn_section: NodeId = EuvSection::new(SWARM_SEC_SPAWN_TITLE.to_string(), tokens)
+        .subtitle(SWARM_SEC_SPAWN_SUB)
+        .child(name_field)
+        .child(brief_field)
+        .child(tasks_field)
+        .child(ws_row)
+        .child(spawn_actions)
+        .mount();
+    let kanban: NodeId = EuvKanbanBoard::new(state.get_swarm_kanban_columns(), tokens).mount();
+    let kanban_section: NodeId = EuvSection::new(SWARM_SEC_KANBAN_TITLE.to_string(), tokens)
+        .subtitle(SWARM_SEC_KANBAN_SUB)
+        .child(kanban)
+        .mount();
+    let swarm_sig: Signal<SwarmSession> = state.get_swarm_session();
+    let build_board_children = move || -> Vec<NodeId> {
+        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let session: SwarmSession = swarm_sig.get();
+        if session.get_board().is_empty() {
+            let empty: NodeId = view! {
+                EuvEmpty {
+                    title: SWARM_BOARD_EMPTY_TITLE.to_string()
+                    description: SWARM_BOARD_EMPTY_DESC.to_string()
+                    tokens: live_tok
+                }
+            };
+            return vec![empty];
+        }
+        let items: Vec<EuvTimelineItem> = session
+            .get_board()
+            .iter()
+            .map(|msg: &SwarmBoardMessage| {
+                EuvTimelineItem::new(
+                    format!("@{}", msg.get_sender()),
+                    msg.get_timestamp().clone(),
+                    msg.get_body().clone(),
+                )
+            })
+            .collect();
+        let timeline: NodeId = view! {
+            EuvTimeline {
+                items: items
+                tokens: live_tok
+            }
+        };
+        vec![timeline]
+    };
+    let board_col_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Column
+        Gap(SPACE_SM)
+    };
+    let board_host: NodeId = view! {
+        column {
+            style: board_col_style
+            bind_children: build_board_children
+        }
+    };
+    let post_input: NodeId = view! {
+        EuvInput {
+            value: state.get_swarm_post_input()
+            placeholder: SWARM_POST_PLACEHOLDER.to_string()
+            tokens: tokens
+        }
+    };
+    let st_post: AgentClientState = state.clone();
+    let on_post = move |_: &UiEvent| {
+        let body: String = st_post.get_swarm_post_input().get_untracked();
+        if !body.trim().is_empty() {
+            st_post.dispatch_swarm_command(
+                SwarmCommand::Post {
+                    sender: SWARM_COORDINATOR_NAME.to_string(),
+                    message: body,
+                },
+                SWARM_COORDINATOR_NAME,
+            );
+            let _: bool = st_post.get_swarm_post_input().set_if_changed(String::new());
+        }
+    };
+    let post_btn: NodeId = view! {
+        EuvButton {
+            label: SWARM_BTN_POST.to_string()
+            tokens: tokens
+            small()
+            on_click: on_post
+        }
+    };
+    let post_actions: NodeId = EuvActionRow::new().child(post_btn).mount();
+    let board_section: NodeId = EuvSection::new(SWARM_SEC_BOARD_TITLE.to_string(), tokens)
+        .subtitle(SWARM_SEC_BOARD_SUB)
+        .child(board_host)
+        .child(post_input)
+        .child(post_actions)
+        .mount();
+    EuvPageScaffold::new(SWARM_PAGE_TITLE.to_string(), tokens)
+        .subtitle(SWARM_PAGE_SUBTITLE)
+        .eyebrow(SWARM_PAGE_EYEBROW)
+        .badge(SWARM_PAGE_BADGE)
+        .child(spawn_section)
+        .child(kanban_section)
+        .child(board_section)
+        .mount()
+}

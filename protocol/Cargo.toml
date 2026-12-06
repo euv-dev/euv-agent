@@ -1,0 +1,22 @@
+[package]
+name = "euv-agent-protocol"
+version.workspace = true
+readme.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+description = """Cross-platform agent client protocol, progressive disclosure models, mainstream command/permission engine, dynamic UI schema, Antigravity Swarm state machine, and PC-mobile RPC contracts."""
+keywords = ["agent", "protocol", "swarm", "ui", "cross-platform"]
+categories = ["development-tools", "gui"]
+exclude = ["target", "sh", ".github", "Cargo.lock"]
+autotests = false
+
+[lib]
+crate-type = ["rlib"]
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+serde_yaml = { workspace = true }
+lombok-macros = { workspace = true }

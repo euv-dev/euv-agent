@@ -1,0 +1,40 @@
+use super::*;
+
+/// Internal mutable runtime state guarded by `Mutex` inside [`AgentRuntimeEngine`].
+#[derive(Clone, Data, Debug, New)]
+pub(crate) struct RuntimeInner {
+    /// Local device identity metadata.
+    pub(crate) device: PeerDeviceInfo,
+    /// Active workspace root path.
+    pub(crate) workspace_root: PathBuf,
+    /// Optional user home path for global progressive rule discovery.
+    #[new(skip)]
+    #[get(skip)]
+    pub(crate) user_home: Option<PathBuf>,
+    /// Active permission policy and audit trail (supporting YOLO mode).
+    pub(crate) permission: PermissionPolicy,
+    /// Progressive 3-tier disclosure state (zero built-ins).
+    pub(crate) progressive: ProgressiveContextState,
+    /// Active Antigravity Swarm session state.
+    pub(crate) swarm: SwarmSession,
+    /// Pending gated operations indexed by approval identifier.
+    #[new(skip)]
+    pub(crate) deferred_ops: BTreeMap<String, DeferredOperation>,
+    /// Synchronized chat messages exchanged across PC and Mobile peers.
+    #[new(skip)]
+    pub(crate) shared_chat: Vec<AgentMessageRecord>,
+    /// Ordered ring buffer of peer sync events.
+    #[new(skip)]
+    pub(crate) events: Vec<PeerSyncEvent>,
+    /// Next monotonic sync event sequence identifier.
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) next_event_seq: u64,
+}
+
+/// Thread-safe unified execution engine driving both local UI actions and remote PC/Mobile RPC calls.
+#[derive(Clone, Debug)]
+pub struct AgentRuntimeEngine {
+    /// Synchronized runtime state handle shared across UI and peer bridge worker threads.
+    pub(crate) inner: Arc<Mutex<RuntimeInner>>,
+}

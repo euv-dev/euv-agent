@@ -1,0 +1,33 @@
+use super::*;
+
+/// Formats the current wall-clock time as `HH:MM:SS` for deterministic audit and event logs.
+///
+/// # Returns
+///
+/// - `String` - Formatted timestamp string.
+#[must_use]
+pub fn current_runtime_timestamp() -> String {
+    Local::now().format(RUNTIME_TS_FORMAT).to_string()
+}
+
+/// Detects the current host [`DevicePlatform`] at compile time.
+///
+/// # Returns
+///
+/// - `DevicePlatform` - Active OS platform classification.
+#[must_use]
+pub fn detect_host_platform() -> DevicePlatform {
+    if cfg!(target_arch = "wasm32") {
+        DevicePlatform::Web
+    } else if cfg!(target_os = "macos") {
+        DevicePlatform::MacOs
+    } else if cfg!(target_os = "windows") {
+        DevicePlatform::Windows
+    } else if cfg!(target_os = "ios") {
+        DevicePlatform::Ios
+    } else if cfg!(target_os = "android") {
+        DevicePlatform::Android
+    } else {
+        DevicePlatform::Linux
+    }
+}

@@ -1,0 +1,42 @@
+[package]
+name = "euv-agent-app"
+version.workspace = true
+readme.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+description = """Native cross-platform PC and Mobile Agent Client built with euv and euv-ui featuring zero built-in prompts, progressive skill loading, YOLO command control, dynamic AI UI rendering, and Antigravity Swarm."""
+keywords = ["agent", "euv", "gui", "mobile", "swarm"]
+categories = ["gui", "development-tools", "wasm"]
+exclude.workspace = true
+autotests = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "euv-agent"
+path = "src/main.rs"
+
+[features]
+default = []
+devtools = ["euv/devtools", "euv-automation/devtools"]
+
+[dependencies]
+euv = { workspace = true }
+euv-ui = { workspace = true }
+euv-automation = { workspace = true }
+euv-agent-runtime = { workspace = true }
+euv-agent-protocol = { workspace = true }
+
+chrono = { workspace = true }
+serde_json = { workspace = true }
+lombok-macros = { workspace = true }
+
+[target.'cfg(target_arch="wasm32")'.dependencies]
+js-sys = { workspace = true }
+web-sys = { workspace = true }
+wasm-bindgen = { workspace = true }
+wasm-bindgen-futures = { workspace = true }
+console_error_panic_hook = { workspace = true }

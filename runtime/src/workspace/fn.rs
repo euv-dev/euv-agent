@@ -1,0 +1,405 @@
+use super::*;
+
+/// Detects the syntax highlighting language identifier for `file_path` from its file extension.
+///
+/// # Arguments
+///
+/// - `&str` - Relative or absolute file path.
+///
+/// # Returns
+///
+/// - `&'static str` - Language identifier recognized by `EuvCodeBlock`.
+#[must_use]
+pub fn detect_code_language(file_path: &str) -> &'static str {
+    let ext: String = Path::new(file_path)
+        .extension()
+        .and_then(|val: &OsStr| val.to_str())
+        .map(|val: &str| val.to_ascii_lowercase())
+        .unwrap_or_default();
+    match ext.as_str() {
+        "rs" => LANG_RUST,
+        "ts" | "tsx" => LANG_TYPESCRIPT,
+        "js" | "jsx" | "mjs" | "cjs" => LANG_JAVASCRIPT,
+        "py" => LANG_PYTHON,
+        EXT_JSON => LANG_JSON,
+        EXT_TOML => LANG_TOML,
+        EXT_YAML | "yml" => LANG_YAML,
+        "md" | "mdc" => LANG_MARKDOWN,
+        EXT_BASH | "sh" | "zsh" => LANG_BASH,
+        EXT_HTML | "htm" => LANG_HTML,
+        "css" => LANG_CSS,
+        "go" => LANG_GO,
+        "sql" => LANG_SQL,
+        EXT_SWIFT => LANG_SWIFT,
+        "kt" | "kts" => LANG_KOTLIN,
+        EXT_JAVA => LANG_JAVA,
+        "c" | "h" | "cc" | "cpp" | "hpp" => LANG_CPP,
+        _ => LANG_TEXT,
+    }
+}
+
+/// Resolves `rel_path` strictly inside `workspace_root`, rejecting absolute paths and `..` traversal.
+///
+/// # Arguments
+///
+/// - `&Path` - Canonical workspace root directory.
+/// - `&str` - Workspace-relative path string.
+///
+/// # Returns
+///
+/// - `Result<PathBuf, String>` - Safe resolved path inside `workspace_root` or traversal error.
+pub fn resolve_workspace_path(workspace_root: &Path, rel_path: &str) -> Result<PathBuf, String> {
+    let trimmed: &str = rel_path.trim().trim_start_matches("./");
+    let candidate: PathBuf = if trimmed.is_empty() || trimmed == "." {
+        workspace_root.to_path_buf()
+    } else {
+        let rel: &Path = Path::new(trimmed);
+        if rel.is_absolute() {
+            return Err(ERR_PATH_OUTSIDE_WORKSPACE.to_string());
+        }
+        let mut clean: PathBuf = workspace_root.to_path_buf();
+        for comp in rel.components() {
+            match comp {
+                Component::Normal(part) => clean.push(part),
+                Component::CurDir => {}
+                Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
+                    return Err(ERR_PATH_OUTSIDE_WORKSPACE.to_string());
+                }
+            }
+        }
+        clean
+    };
+    if let (Ok(canon_root), Ok(canon_target)) = (
+        fs::canonicalize(workspace_root),
+        fs::canonicalize(&candidate),
+    ) && !canon_target.starts_with(&canon_root)
+    {
+        return Err(ERR_PATH_OUTSIDE_WORKSPACE.to_string());
+    }
+    Ok(candidate)
+}
+
+/// Recursively builds a sorted workspace directory tree suitable for `EuvTree` rendering.
+///
+/// # Arguments
+///
+/// - `&Path` - Workspace root directory.
+/// - `&str` - Optional relative subdirectory path (`""` for workspace root).
+/// - `usize` - Maximum recursion depth.
+///
+/// # Returns
+///
+/// - `Result<FileTreeNode, String>` - Hierarchical workspace directory tree or error.
+pub fn list_directory_tree(
+    workspace_root: &Path,
+    rel_subpath: &str,
+    max_depth: usize,
+) -> Result<FileTreeNode, String> {
+    let start_path: PathBuf = resolve_workspace_path(workspace_root, rel_subpath)?;
+    if !start_path.exists() {
+        return Err(ERR_PATH_NOT_FOUND.to_string());
+    }
+    let mut visited: usize = 0;
+    build_tree_node(
+        workspace_root,
+        &start_path,
+        0,
+        max_depth.max(1),
+        &mut visited,
+    )
+}
+
+/// Recursive helper populating one `FileTreeNode` with bounded entry count and deterministic sorting.
+///
+/// # Arguments
+///
+/// - `&Path` - Workspace root used to compute normalized relative paths.
+/// - `&Path` - Current filesystem entry path.
+/// - `usize` - Current recursion depth.
+/// - `usize` - Maximum allowed depth.
+/// - `&mut usize` - Shared visited node counter enforcing `MAX_TREE_ENTRIES`.
+///
+/// # Returns
+///
+/// - `Result<FileTreeNode, String>` - Constructed node or filesystem error.
+fn build_tree_node(
+    workspace_root: &Path,
+    current: &Path,
+    depth: usize,
+    max_depth: usize,
+    visited: &mut usize,
+) -> Result<FileTreeNode, String> {
+    *visited = visited.saturating_add(1);
+    let meta: Metadata =
+        fs::metadata(current).map_err(|err: io::Error| format!("metadata error: {err}"))?;
+    let is_dir: bool = meta.is_dir();
+    let name: String = current
+        .file_name()
+        .and_then(|val: &OsStr| val.to_str())
+        .map(|val: &str| val.to_string())
+        .unwrap_or_else(|| DEFAULT_WORKSPACE_LABEL.to_string());
+    let rel_path: String = current
+        .strip_prefix(workspace_root)
+        .ok()
+        .map(|rel: &Path| rel.to_string_lossy().replace('\\', "/"))
+        .unwrap_or_default();
+    let mut children: Vec<FileTreeNode> = Vec::new();
+    if is_dir && depth < max_depth && *visited < MAX_TREE_ENTRIES {
+        let mut raw_entries: Vec<PathBuf> = Vec::new();
+        if let Ok(read_dir) = fs::read_dir(current) {
+            for entry in read_dir.flatten() {
+                let entry_name: String = entry.file_name().to_string_lossy().to_string();
+                if IGNORED_WORKSPACE_DIRS.contains(&entry_name.as_str()) {
+                    continue;
+                }
+                raw_entries.push(entry.path());
+            }
+        }
+        raw_entries.sort_by(|left: &PathBuf, right: &PathBuf| {
+            let left_dir: bool = left.is_dir();
+            let right_dir: bool = right.is_dir();
+            right_dir.cmp(&left_dir).then_with(|| left.cmp(right))
+        });
+        for child_path in raw_entries.into_iter() {
+            if *visited >= MAX_TREE_ENTRIES {
+                break;
+            }
+            if let Ok(child_node) =
+                build_tree_node(workspace_root, &child_path, depth + 1, max_depth, visited)
+            {
+                children.push(child_node);
+            }
+        }
+    }
+    Ok(FileTreeNode::new(
+        name,
+        rel_path,
+        is_dir,
+        if is_dir { 0 } else { meta.len() },
+        children,
+    ))
+}
+
+/// Reads a workspace source file with byte-cap safety and automatic syntax language detection.
+///
+/// # Arguments
+///
+/// - `&Path` - Workspace root directory.
+/// - `&str` - Workspace-relative file path.
+/// - `usize` - Maximum byte length returned (`0` falls back to `DEFAULT_MAX_PREVIEW_BYTES`).
+///
+/// # Returns
+///
+/// - `Result<FilePreviewPayload, String>` - Preview payload or filesystem error.
+pub fn read_workspace_file(
+    workspace_root: &Path,
+    rel_path: &str,
+    max_bytes: usize,
+) -> Result<FilePreviewPayload, String> {
+    let resolved: PathBuf = resolve_workspace_path(workspace_root, rel_path)?;
+    if !resolved.exists() {
+        return Err(ERR_PATH_NOT_FOUND.to_string());
+    }
+    let meta: Metadata =
+        fs::metadata(&resolved).map_err(|err: io::Error| format!("metadata error: {err}"))?;
+    if meta.is_dir() {
+        return Err(ERR_PATH_IS_DIRECTORY.to_string());
+    }
+    let cap: usize = if max_bytes == 0 {
+        DEFAULT_MAX_PREVIEW_BYTES
+    } else {
+        max_bytes
+    };
+    let raw_bytes: Vec<u8> =
+        fs::read(&resolved).map_err(|err: io::Error| format!("read error: {err}"))?;
+    let truncated: bool = raw_bytes.len() > cap;
+    let slice: &[u8] = if truncated {
+        &raw_bytes[..cap]
+    } else {
+        raw_bytes.as_slice()
+    };
+    let content: String = String::from_utf8_lossy(slice).to_string();
+    let line_count: usize = if content.is_empty() {
+        0
+    } else {
+        content.lines().count()
+    };
+    let norm_rel: String = rel_path.trim().replace('\\', "/");
+    let language: String = detect_code_language(&norm_rel).to_string();
+    Ok(FilePreviewPayload::new(
+        norm_rel,
+        language,
+        content,
+        line_count,
+        meta.len(),
+        truncated,
+    ))
+}
+
+/// Computes a deterministic line-level diff summary between `old_text` and `new_text`.
+///
+/// # Arguments
+///
+/// - `&str` - Workspace-relative file path.
+/// - `&str` - Original file content.
+/// - `&str` - Proposed or written replacement content.
+///
+/// # Returns
+///
+/// - `FileDiffPayload` - Full before/after text plus added and removed line counts.
+#[must_use]
+pub fn compute_line_diff(rel_path: &str, old_text: &str, new_text: &str) -> FileDiffPayload {
+    let old_lines: Vec<&str> = old_text.lines().collect();
+    let new_lines: Vec<&str> = new_text.lines().collect();
+    let mut old_counts: HashMap<&str, usize> = HashMap::with_capacity(old_lines.len());
+    for line in old_lines.iter() {
+        let entry: &mut usize = old_counts.entry(*line).or_insert(0);
+        *entry += 1;
+    }
+    let mut shared: usize = 0;
+    for line in new_lines.iter() {
+        if let Some(count) = old_counts.get_mut(*line)
+            && *count > 0
+        {
+            *count -= 1;
+            shared += 1;
+        }
+    }
+    let added: usize = new_lines.len().saturating_sub(shared);
+    let removed: usize = old_lines.len().saturating_sub(shared);
+    FileDiffPayload::new(
+        rel_path.trim().replace('\\', "/"),
+        old_text.to_string(),
+        new_text.to_string(),
+        added,
+        removed,
+    )
+}
+
+/// Atomically writes `new_content` to `rel_path` inside `workspace_root` and returns the resulting diff.
+///
+/// # Arguments
+///
+/// - `&Path` - Workspace root directory.
+/// - `&str` - Workspace-relative destination path.
+/// - `&str` - Complete UTF-8 replacement content.
+///
+/// # Returns
+///
+/// - `Result<(usize, FileDiffPayload), String>` - Written byte count and computed diff payload.
+pub fn write_workspace_file_atomic(
+    workspace_root: &Path,
+    rel_path: &str,
+    new_content: &str,
+) -> Result<(usize, FileDiffPayload), String> {
+    let resolved: PathBuf = resolve_workspace_path(workspace_root, rel_path)?;
+    if let Some(parent) = resolved.parent() {
+        fs::create_dir_all(parent).map_err(|err: io::Error| format!("mkdir error: {err}"))?;
+    }
+    let old_text: String = if resolved.is_file() {
+        fs::read_to_string(&resolved).unwrap_or_default()
+    } else {
+        String::new()
+    };
+    let tmp_name: String = format!(
+        "{}{ATOMIC_WRITE_TMP_SUFFIX}",
+        resolved
+            .file_name()
+            .and_then(|val: &OsStr| val.to_str())
+            .unwrap_or(DEFAULT_WORKSPACE_LABEL)
+    );
+    let tmp_path: PathBuf = resolved.with_file_name(tmp_name);
+    fs::write(&tmp_path, new_content.as_bytes())
+        .map_err(|err: io::Error| format!("write error: {err}"))?;
+    fs::rename(&tmp_path, &resolved).map_err(|err: io::Error| format!("rename error: {err}"))?;
+    let diff: FileDiffPayload = compute_line_diff(rel_path, &old_text, new_content);
+    Ok((new_content.len(), diff))
+}
+
+/// Searches workspace text files for case-insensitive occurrences of `query` up to `max_hits`.
+///
+/// # Arguments
+///
+/// - `&Path` - Workspace root directory.
+/// - `&str` - Non-empty substring search query.
+/// - `usize` - Maximum number of matching lines returned.
+///
+/// # Returns
+///
+/// - `Result<Vec<String>, String>` - Formatted `rel_path:line: content` hits.
+pub fn search_workspace_text(
+    workspace_root: &Path,
+    query: &str,
+    max_hits: usize,
+) -> Result<Vec<String>, String> {
+    let needle: String = query.trim().to_ascii_lowercase();
+    if needle.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut hits: Vec<String> = Vec::new();
+    let cap: usize = max_hits.max(1);
+    search_dir_recursive(workspace_root, workspace_root, &needle, cap, &mut hits);
+    Ok(hits)
+}
+
+/// Recursive helper scanning source files for `needle` while skipping ignored directories.
+///
+/// # Arguments
+///
+/// - `&Path` - Workspace root for relative path formatting.
+/// - `&Path` - Current directory being traversed.
+/// - `&str` - Lowercase search needle.
+/// - `usize` - Maximum hits limit.
+/// - `&mut Vec<String>` - Output accumulator for formatted hits.
+fn search_dir_recursive(
+    workspace_root: &Path,
+    dir: &Path,
+    needle: &str,
+    max_hits: usize,
+    hits: &mut Vec<String>,
+) {
+    if hits.len() >= max_hits {
+        return;
+    }
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    let mut sorted_paths: Vec<PathBuf> = entries
+        .filter_map(|entry: Result<DirEntry, io::Error>| entry.ok())
+        .map(|entry: DirEntry| entry.path())
+        .collect();
+    sorted_paths.sort();
+    for path in sorted_paths.into_iter() {
+        if hits.len() >= max_hits {
+            break;
+        }
+        let name: String = path
+            .file_name()
+            .and_then(|val: &OsStr| val.to_str())
+            .unwrap_or_default()
+            .to_string();
+        if IGNORED_WORKSPACE_DIRS.contains(&name.as_str()) {
+            continue;
+        }
+        if path.is_dir() {
+            search_dir_recursive(workspace_root, &path, needle, max_hits, hits);
+        } else if let Ok(meta) = fs::metadata(&path)
+            && meta.len() <= MAX_SEARCH_FILE_BYTES
+            && let Ok(text) = fs::read_to_string(&path)
+        {
+            let rel: String = path
+                .strip_prefix(workspace_root)
+                .ok()
+                .map(|val: &Path| val.to_string_lossy().replace('\\', "/"))
+                .unwrap_or_else(|| name.clone());
+            for (idx, line) in text.lines().enumerate() {
+                if line.to_ascii_lowercase().contains(needle) {
+                    hits.push(format!("{rel}:{}: {}", idx + 1, line.trim()));
+                    if hits.len() >= max_hits {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+}

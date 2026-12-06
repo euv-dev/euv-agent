@@ -1,0 +1,149 @@
+use super::*;
+
+/// Shared reactive application state unifying PC & Mobile UI, local runtime, remote peer bridge, progressive rules, permissions/YOLO, code explorer, and Antigravity Swarm.
+#[derive(Clone, CustomDebug, Data)]
+pub struct AgentClientState {
+    /// Active reactive theme controller supporting all 17 `euv-ui` schemes in Light and Dark modes.
+    pub(crate) theme: UiThemeState,
+    /// Shared SPA router managing lazy `PageRetention::Freeze` routes.
+    #[debug(skip)]
+    pub(crate) router: EuvRouter,
+    /// One-shot flag preventing duplicate route table registration.
+    pub(crate) router_ready: Rc<Cell<bool>>,
+    /// Active route path signal synchronized across sidebar, bottom nav, and command palette.
+    #[get(type(copy))]
+    pub(crate) route: Signal<String>,
+    /// Command palette modal open signal.
+    #[get(type(copy))]
+    pub(crate) cmd_palette_open: Signal<bool>,
+    /// Command palette filter query signal.
+    #[get(type(copy))]
+    pub(crate) cmd_palette_query: Signal<String>,
+    /// Live FPS HUD visibility signal.
+    #[get(type(copy))]
+    pub(crate) show_fps_hud: Signal<bool>,
+    /// Scroll chrome auto-hide signal (compact/mobile viewports).
+    #[get(type(copy))]
+    pub(crate) auto_hide_chrome: Signal<bool>,
+    /// Reduced-motion accessibility preference signal.
+    #[get(type(copy))]
+    pub(crate) reduced_motion: Signal<bool>,
+    /// Mobile swipe route navigation toggle signal.
+    #[get(type(copy))]
+    pub(crate) swipe_routing: Signal<bool>,
+    /// Local execution engine hosting workspace, progressive loader, permissions, swarm, and RPC dispatch.
+    pub(crate) engine: AgentRuntimeEngine,
+    /// Optional running local PC/Mobile peer bridge server handle.
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) bridge_host: Rc<RefCell<Option<PeerBridgeServer>>>,
+    /// Active execution target (`Local` vs `RemotePeer`).
+    #[get(type(copy))]
+    pub(crate) execution_target: Signal<ExecutionTarget>,
+    /// Configured local peer bridge bind address input signal.
+    #[get(type(copy))]
+    pub(crate) host_bind_input: Signal<String>,
+    /// Active advertised local bridge URL signal (`"Stopped"` when inactive).
+    #[get(type(copy))]
+    pub(crate) host_bridge_url: Signal<String>,
+    /// Shared pairing token input signal used by host and remote client.
+    #[get(type(copy))]
+    pub(crate) peer_token_input: Signal<String>,
+    /// Remote peer HTTP endpoint URL input signal.
+    #[get(type(copy))]
+    pub(crate) peer_endpoint_input: Signal<String>,
+    /// Reactive remote peer connection status snapshot.
+    #[get(type(copy))]
+    pub(crate) peer_connection: Signal<PeerConnectionConfig>,
+    /// Last polled remote peer sync sequence number.
+    #[get(type(copy))]
+    pub(crate) last_peer_event_seq: Signal<u64>,
+    /// Active permission policy snapshot (supporting YOLO and pending approval queue).
+    #[get(type(copy))]
+    pub(crate) permission_policy: Signal<PermissionPolicy>,
+    /// Active mainstream agent CLI harness selection.
+    #[get(type(copy))]
+    pub(crate) active_harness: Signal<AgentHarnessKind>,
+    /// Active model display identifier string.
+    #[get(type(copy))]
+    pub(crate) active_model: Signal<String>,
+    /// Reactive chat conversation history rendered in `EuvChatThread`.
+    #[get(type(copy))]
+    pub(crate) chat_messages: Signal<Vec<ChatMessageData>>,
+    /// Reactive list of dynamic native UI blocks emitted by agent/command turns.
+    #[get(type(copy))]
+    pub(crate) dynamic_blocks: Signal<Vec<DynamicUiBlock>>,
+    /// Chat composer draft text signal.
+    #[get(type(copy))]
+    pub(crate) composer_draft: Signal<String>,
+    /// Chat composer streaming flag signal.
+    #[get(type(copy))]
+    pub(crate) composer_streaming: Signal<bool>,
+    /// Selected model index signal for `EuvChatComposer`.
+    #[get(type(copy))]
+    pub(crate) selected_model_idx: Signal<usize>,
+    /// Reactive status banner caption shown across views.
+    #[get(type(copy))]
+    pub(crate) status_banner: Signal<String>,
+    /// Current workspace root directory tree rendered in `EuvTree`.
+    #[get(type(copy))]
+    pub(crate) workspace_tree: Signal<FileTreeNode>,
+    /// Currently selected workspace file path in Code Explorer.
+    #[get(type(copy))]
+    pub(crate) selected_file_path: Signal<Option<String>>,
+    /// Loaded source preview of the currently selected file.
+    #[get(type(copy))]
+    pub(crate) file_preview: Signal<Option<FilePreviewPayload>>,
+    /// Editable buffer synchronized with the selected file for inline code modifications.
+    #[get(type(copy))]
+    pub(crate) editor_draft: Signal<String>,
+    /// Latest computed before/after diff rendered in `EuvDiffViewer`.
+    #[get(type(copy))]
+    pub(crate) latest_diff: Signal<Option<FileDiffPayload>>,
+    /// Git clone modal open state signal.
+    #[get(type(copy))]
+    pub(crate) clone_modal_open: Signal<bool>,
+    /// Git clone URL input signal.
+    #[get(type(copy))]
+    pub(crate) clone_url_input: Signal<String>,
+    /// Git clone optional destination directory input signal.
+    #[get(type(copy))]
+    pub(crate) clone_dir_input: Signal<String>,
+    /// Terminal command input draft signal.
+    #[get(type(copy))]
+    pub(crate) terminal_cmd_input: Signal<String>,
+    /// Virtualized structured execution log entries rendered in `EuvLogViewer`.
+    #[get(type(copy))]
+    pub(crate) log_entries: Signal<Vec<LogEntry>>,
+    /// Monotonic log entry counter.
+    pub(crate) next_log_id: Rc<Cell<u64>>,
+    /// Progressive 3-tier disclosure snapshot (zero built-ins).
+    #[get(type(copy))]
+    pub(crate) progressive_state: Signal<ProgressiveContextState>,
+    /// Selected progressive skill identifier for Tier 1/2 preview.
+    #[get(type(copy))]
+    pub(crate) selected_skill_id: Signal<String>,
+    /// Active Antigravity Swarm session snapshot.
+    #[get(type(copy))]
+    pub(crate) swarm_session: Signal<SwarmSession>,
+    /// Reactive Kanban columns derived from `swarm_session` for `EuvKanbanBoard`.
+    #[get(type(copy))]
+    pub(crate) swarm_kanban_columns: Signal<Vec<EuvKanbanColumn>>,
+    /// Swarm worker spawn name input signal.
+    #[get(type(copy))]
+    pub(crate) swarm_name_input: Signal<String>,
+    /// Swarm worker assignment brief input signal.
+    #[get(type(copy))]
+    pub(crate) swarm_brief_input: Signal<String>,
+    /// Swarm sharded tasks CSV input signal.
+    #[get(type(copy))]
+    pub(crate) swarm_tasks_input: Signal<String>,
+    /// Swarm board message post input signal.
+    #[get(type(copy))]
+    pub(crate) swarm_post_input: Signal<String>,
+    /// Selected Swarm workspace isolation mode index (`0 = inherit`, `1 = share`, `2 = branch`).
+    #[get(type(copy))]
+    pub(crate) swarm_ws_mode_idx: Signal<usize>,
+    /// Monotonic message identifier counter.
+    pub(crate) next_msg_seq: Rc<Cell<u64>>,
+}

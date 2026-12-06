@@ -1,0 +1,253 @@
+use std::{
+    env,
+    path::PathBuf,
+    thread::sleep,
+    time::{Duration, Instant},
+};
+
+use {
+    euv::{App, FrameStats, PlatformError, RenderMode, install_panic_forensics_hook},
+    euv_agent_app::{
+        AGENT_MIN_FRAME_DT_SECS, APP_DEFAULT_HEIGHT, APP_DEFAULT_WIDTH, AgentClientState,
+        CLI_FLAG_CONNECT, CLI_FLAG_HARDWARE, CLI_FLAG_HEADLESS, CLI_FLAG_HOST, CLI_FLAG_HYBRID,
+        CLI_FLAG_INTERACTIVE, CLI_FLAG_SOFTWARE, CLI_FLAG_TOKEN, CLI_FLAG_WORKSPACE, CLI_FLAG_YOLO,
+        DEFAULT_PAIRING_TOKEN, ENV_AGENT_INSPECTOR_ADDR, PEER_EVENT_POLL_INTERVAL_MS,
+        create_agent_app_with_viewport, run_headless_agent_smoke,
+    },
+    euv_agent_protocol::PermissionMode,
+    euv_automation::{DEV_AI_INSPECTOR_ADDR, DevAutomationBridge},
+};
+
+/// Runs the interactive native event loop with zero-wakeup event-driven idle sleep and optional `devtools` bridge polling.
+///
+/// # Arguments
+///
+/// - `&mut App` - Live native `euv` application instance.
+/// - `&AgentClientState` - Shared reactive client state.
+///
+/// # Returns
+///
+/// - `FrameStats` - Final rendered frame telemetry.
+fn run_interactive_agent(app: &mut App, state: &AgentClientState) -> FrameStats {
+    let explicit_bridge_env: bool = env::var(ENV_AGENT_INSPECTOR_ADDR)
+        .ok()
+        .is_some_and(|text_val: String| !text_val.trim().is_empty());
+    let bind_addr: String = env::var(ENV_AGENT_INSPECTOR_ADDR)
+        .ok()
+        .filter(|text_val: &String| !text_val.trim().is_empty())
+        .unwrap_or_else(|| DEV_AI_INSPECTOR_ADDR.to_string());
+    let mut dev_bridge: DevAutomationBridge = DevAutomationBridge::start(&bind_addr);
+    let mut last_stats: FrameStats = FrameStats::default();
+    let mut prev_tick: Instant = Instant::now();
+    let mut next_deadline: Instant = prev_tick;
+    let mut last_peer_poll: Instant = prev_tick;
+    let peer_poll_interval: Duration = Duration::from_millis(PEER_EVENT_POLL_INTERVAL_MS);
+    let mut rendered_initial: bool = false;
+    while app.get_running() {
+        let has_remote_peer: bool = state.get_peer_connection().get_untracked().get_connected();
+        if has_remote_peer && last_peer_poll.elapsed() >= peer_poll_interval {
+            let _: usize = state.poll_remote_events();
+            last_peer_poll = Instant::now();
+        }
+        let bridge_requires_poll: bool = DevAutomationBridge::is_enabled() && explicit_bridge_env;
+        if !app.should_pump_frames() {
+            match app.wait_background_events() {
+                Ok(stats) => {
+                    last_stats = stats;
+                }
+                Err(err) => {
+                    eprintln!("{err}");
+                    break;
+                }
+            }
+            let resume_now: Instant = Instant::now();
+            prev_tick = resume_now;
+            next_deadline = resume_now;
+            continue;
+        }
+        let idle_sleep: bool = rendered_initial && !app.has_pending_work() && !bridge_requires_poll;
+        if idle_sleep {
+            let settle_delay: Option<u64> = app.idle_settle_delay_ms();
+            if settle_delay.is_some()
+                && app.has_idle_settle_elapsed()
+                && app.transition_to_idle_if_settled()
+            {
+                let resume_now: Instant = Instant::now();
+                prev_tick = resume_now;
+                next_deadline = resume_now;
+                continue;
+            }
+            let wait_res: Result<bool, PlatformError> = match settle_delay {
+                Some(delay_ms) => {
+                    let effective_ms: u64 = if has_remote_peer {
+                        delay_ms.min(PEER_EVENT_POLL_INTERVAL_MS)
+                    } else {
+                        delay_ms
+                    };
+                    app.wait_idle_events_timeout(effective_ms.min(u32::MAX as u64) as u32)
+                }
+                None if has_remote_peer => {
+                    app.wait_idle_events_timeout(PEER_EVENT_POLL_INTERVAL_MS as u32)
+                }
+                None => app.wait_idle_events(),
+            };
+            match wait_res {
+                Ok(received) => {
+                    if settle_delay.is_some()
+                        && !app.has_pending_work()
+                        && (!received || app.has_idle_settle_elapsed())
+                    {
+                        let _: bool = app.transition_to_idle_if_settled();
+                    }
+                }
+                Err(err) => {
+                    eprintln!("{err}");
+                    break;
+                }
+            }
+            let resume_now: Instant = Instant::now();
+            prev_tick = resume_now;
+            next_deadline = resume_now;
+            continue;
+        }
+        let frame_start: Instant = Instant::now();
+        let dt: f32 = frame_start
+            .duration_since(prev_tick)
+            .as_secs_f32()
+            .clamp(AGENT_MIN_FRAME_DT_SECS, 0.05);
+        prev_tick = frame_start;
+        match app.step_game_frame(dt) {
+            Ok(stats) => {
+                rendered_initial = true;
+                last_stats = stats;
+            }
+            Err(err) => {
+                eprintln!("{err}");
+                break;
+            }
+        }
+        let _: usize = dev_bridge.poll(app);
+        if let Some(fps_cap) = app.fps_limit() {
+            let target_hz: f64 = f64::from(fps_cap.max(1));
+            let target: Duration = Duration::from_secs_f64(1.0 / target_hz);
+            next_deadline = next_deadline.checked_add(target).unwrap_or(frame_start);
+            let now: Instant = Instant::now();
+            if now >= next_deadline {
+                if now.duration_since(next_deadline) > target {
+                    next_deadline = now;
+                }
+            } else {
+                sleep(next_deadline.duration_since(now));
+            }
+        } else {
+            next_deadline = frame_start;
+        }
+    }
+    state.stop_local_peer_host();
+    last_stats
+}
+
+/// Prints formatted frame rendering statistics to stdout.
+///
+/// # Arguments
+///
+/// - `&FrameStats` - Frame telemetry snapshot.
+fn print_frame_stats(stats: &FrameStats) {
+    println!(
+        "backend={:?} draw_commands={} draw_batches={} layout_nodes={} frame_hash={:#018x}",
+        stats.get_active_backend(),
+        stats.get_draw_commands(),
+        stats.get_draw_batches(),
+        stats.get_layout_nodes(),
+        stats.get_frame_hash()
+    );
+}
+
+/// Parses optional value following a named CLI flag.
+///
+/// # Arguments
+///
+/// - `&[String]` - Raw process argument vector.
+/// - `&str` - Flag name to locate.
+///
+/// # Returns
+///
+/// - `Option<String>` - Value immediately following `flag` if present.
+fn find_flag_value(args: &[String], flag: &str) -> Option<String> {
+    args.iter()
+        .position(|arg: &String| arg == flag)
+        .and_then(|idx: usize| args.get(idx + 1))
+        .cloned()
+}
+
+/// Entry point for the cross-platform `euv-agent` native client binary.
+fn main() {
+    install_panic_forensics_hook();
+    let args: Vec<String> = env::args().collect();
+    let workspace_root: PathBuf = find_flag_value(&args, CLI_FLAG_WORKSPACE)
+        .map(PathBuf::from)
+        .unwrap_or_else(|| match env::current_dir() {
+            Ok(dir) => dir,
+            Err(_) => PathBuf::from("."),
+        });
+    let headless: bool = args.iter().any(|arg: &String| arg == CLI_FLAG_HEADLESS);
+    let interactive: bool = args.iter().any(|arg: &String| arg == CLI_FLAG_INTERACTIVE);
+    let yolo: bool = args.iter().any(|arg: &String| arg == CLI_FLAG_YOLO);
+    let mode: RenderMode = if args.iter().any(|arg: &String| arg == CLI_FLAG_SOFTWARE) {
+        RenderMode::Software
+    } else if args.iter().any(|arg: &String| arg == CLI_FLAG_HARDWARE) {
+        RenderMode::Hardware
+    } else if args.iter().any(|arg: &String| arg == CLI_FLAG_HYBRID) {
+        RenderMode::Hybrid
+    } else {
+        RenderMode::Auto
+    };
+    if headless {
+        match run_headless_agent_smoke(mode, workspace_root) {
+            Ok(stats) => print_frame_stats(&stats),
+            Err(err) => eprintln!("{err}"),
+        }
+        return;
+    }
+    let perm_mode: PermissionMode = if yolo {
+        PermissionMode::Yolo
+    } else {
+        PermissionMode::AutoSafe
+    };
+    let host_addr: Option<String> = find_flag_value(&args, CLI_FLAG_HOST);
+    let pair_token: String =
+        find_flag_value(&args, CLI_FLAG_TOKEN).unwrap_or_else(|| DEFAULT_PAIRING_TOKEN.to_string());
+    let connect_url: Option<String> = find_flag_value(&args, CLI_FLAG_CONNECT);
+    match create_agent_app_with_viewport(
+        false,
+        mode,
+        APP_DEFAULT_WIDTH,
+        APP_DEFAULT_HEIGHT,
+        1.0,
+        workspace_root,
+        perm_mode,
+    ) {
+        Ok((mut app, state)) => {
+            if let Some(addr) = host_addr {
+                match state.start_local_peer_host(&addr, pair_token.clone()) {
+                    Ok(url) => println!("peer_host={url}"),
+                    Err(err) => eprintln!("{err}"),
+                }
+            }
+            if let Some(remote_url) = connect_url {
+                match state.connect_remote_peer(&remote_url, &pair_token) {
+                    Ok(info) => println!("peer_connected={}", info.get_display_name()),
+                    Err(err) => eprintln!("{err}"),
+                }
+            }
+            if interactive {
+                let stats: FrameStats = run_interactive_agent(&mut app, &state);
+                print_frame_stats(&stats);
+            } else if let Ok(stats) = app.run_frames(Some(1)) {
+                print_frame_stats(&stats);
+                state.stop_local_peer_host();
+            }
+        }
+        Err(err) => eprintln!("{err}"),
+    }
+}

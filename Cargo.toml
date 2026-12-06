@@ -1,0 +1,77 @@
+[workspace]
+members = ["protocol", "runtime", "app"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+readme = "README.md"
+edition = "2024"
+authors = ["vshengbro"]
+license = "MIT"
+repository = "https://github.com/vshengbro/euv-agent.git"
+exclude = ["target", "sh", ".github"]
+
+[workspace.dependencies]
+euv = { path = "../euv" }
+euv-ui = { path = "../euv/ui" }
+euv-automation = { path = "../euv/automation" }
+euv-agent-runtime = { path = "runtime", version = "0.1.0" }
+euv-agent-protocol = { path = "protocol", version = "0.1.0" }
+
+chrono = "0.4.45"
+js-sys = "0.3.107"
+serde_yaml = "0.9.33"
+serde_json = "1.0.154"
+lombok-macros = "11.2.0"
+wasm-bindgen = "0.2.130"
+wasm-bindgen-futures = "0.4.80"
+console_error_panic_hook = "0.1.7"
+serde = { version = "1.0.229", features = ["derive"] }
+web-sys = { version = "0.3.107", features = [
+    "Event",
+    "Window",
+    "DomRect",
+    "Element",
+    "Storage",
+    "Document",
+    "Location",
+    "Response",
+    "EventSource",
+    "EventTarget",
+    "HtmlElement",
+    "Performance",
+    "RequestInit",
+    "RequestMode",
+    "MessageEvent",
+    "PointerEvent",
+    "KeyboardEvent",
+    "HtmlCanvasElement",
+] }
+
+[profile.dev]
+incremental = false
+opt-level = 3
+lto = true
+panic = "unwind"
+debug = false
+debug-assertions = true
+codegen-units = 1
+strip = "debuginfo"
+
+[profile.release]
+incremental = false
+opt-level = 3
+lto = true
+panic = "unwind"
+debug = false
+debug-assertions = false
+codegen-units = 1
+strip = "debuginfo"
+
+[profile.fast]
+inherits = "dev"
+incremental = true
+opt-level = 1
+lto = false
+codegen-units = 16
+debug = false

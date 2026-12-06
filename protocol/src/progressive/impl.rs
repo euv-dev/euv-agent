@@ -1,0 +1,242 @@
+use super::*;
+
+/// Behavioral methods for [`AgentRuleVendor`].
+impl AgentRuleVendor {
+    /// Returns the concise human-readable vendor display label.
+    ///
+    /// # Returns
+    ///
+    /// - `&'static str` - Canonical vendor display title.
+    #[must_use]
+    pub fn display_name(&self) -> &'static str {
+        match self {
+            Self::AgentSkills => VENDOR_LABEL_AGENTSKILLS,
+            Self::ClaudeCode => VENDOR_LABEL_CLAUDE,
+            Self::Codex => VENDOR_LABEL_CODEX,
+            Self::Antigravity => VENDOR_LABEL_ANTIGRAVITY,
+            Self::GeminiCli => VENDOR_LABEL_GEMINI,
+            Self::Cursor => VENDOR_LABEL_CURSOR,
+            Self::Windsurf => VENDOR_LABEL_WINDSURF,
+            Self::Copilot => VENDOR_LABEL_COPILOT,
+            Self::Cline => VENDOR_LABEL_CLINE,
+            Self::OpenCode => VENDOR_LABEL_OPENCODE,
+        }
+    }
+}
+
+/// Behavioral methods for [`ProgressiveContextState`].
+impl ProgressiveContextState {
+    /// Creates an empty progressive loading state with zero built-in prompts and zero built-in skills.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Clean empty progressive context state.
+    #[must_use]
+    pub fn new_clean() -> Self {
+        Self::new(Vec::new(), Vec::new(), Vec::new(), BTreeMap::new(), 0, 0)
+    }
+
+    /// Verifies the core client invariant that zero built-in prompts and zero built-in skills exist.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` only when both built-in lists are strictly empty.
+    #[must_use]
+    pub fn has_zero_builtins(&self) -> bool {
+        self.get_builtin_prompts().is_empty()
+            && self.get_builtin_skills().is_empty()
+            && BUILTIN_PROMPT_COUNT == 0
+            && BUILTIN_SKILL_COUNT == 0
+    }
+
+    /// Registers or updates a Tier 0 skill or rule metadata entry without loading its body.
+    ///
+    /// # Arguments
+    ///
+    /// - `SkillMetadata` - Discovered Tier 0 metadata record.
+    pub fn register_discovered(&mut self, meta: SkillMetadata) {
+        let target_id: String = meta.get_id().clone();
+        let list: &mut Vec<SkillMetadata> = self.get_mut_discovered();
+        if let Some(existing) = list
+            .iter_mut()
+            .find(|item: &&mut SkillMetadata| item.get_id() == &target_id)
+        {
+            *existing = meta;
+        } else {
+            list.push(meta);
+        }
+        self.recompute_token_totals();
+    }
+
+    /// Activates a previously discovered skill into Tier 1 with its on-demand Markdown body.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Discovered skill identifier.
+    /// - `String` - Full Tier 1 Markdown instructions loaded from disk.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), String>` - `Ok(())` on success or an error if the skill is not discovered.
+    pub fn activate_tier1(&mut self, skill_id: &str, body_markdown: String) -> Result<(), String> {
+        let maybe_meta: Option<SkillMetadata> = self
+            .get_discovered()
+            .iter()
+            .find(|item: &&SkillMetadata| item.get_id() == skill_id)
+            .cloned();
+        let Some(meta) = maybe_meta else {
+            return Err(ERR_SKILL_NOT_DISCOVERED.to_string());
+        };
+        let body_tokens: usize = estimate_tokens(&body_markdown);
+        let loaded: LoadedSkill =
+            LoadedSkill::new(meta, body_markdown, body_tokens, BTreeMap::new());
+        let _: Option<LoadedSkill> = self
+            .get_mut_active_skills()
+            .insert(skill_id.to_string(), loaded);
+        self.recompute_token_totals();
+        Ok(())
+    }
+
+    /// Attaches a lazily fetched Tier 2 resource document to an active Tier 1 skill.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Active Tier 1 skill identifier.
+    /// - `String` - Safe relative path under the skill root.
+    /// - `String` - Raw resource file contents.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), String>` - `Ok(())` on success or validation/state error.
+    pub fn attach_tier2_resource(
+        &mut self,
+        skill_id: &str,
+        rel_path: String,
+        content: String,
+    ) -> Result<(), String> {
+        if !is_safe_resource_rel_path(&rel_path) {
+            return Err(ERR_INVALID_RESOURCE_PATH.to_string());
+        }
+        let Some(skill) = self.get_mut_active_skills().get_mut(skill_id) else {
+            return Err(ERR_SKILL_NOT_LOADED.to_string());
+        };
+        let _: Option<String> = skill.get_mut_loaded_resources().insert(rel_path, content);
+        let body_tokens: usize = estimate_tokens(skill.get_body_markdown());
+        let resource_tokens: usize = skill
+            .get_loaded_resources()
+            .values()
+            .map(|text: &String| estimate_tokens(text))
+            .sum();
+        skill.set_loaded_tokens(body_tokens.saturating_add(resource_tokens));
+        self.recompute_token_totals();
+        Ok(())
+    }
+
+    /// Unloads an active skill and its Tier 2 resources from working context while retaining Tier 0 metadata.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Skill identifier to unload.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` if the skill was active and removed.
+    pub fn unload_skill(&mut self, skill_id: &str) -> bool {
+        let removed: bool = self.get_mut_active_skills().remove(skill_id).is_some();
+        if removed {
+            self.recompute_token_totals();
+        }
+        removed
+    }
+
+    /// Returns the highest active progressive disclosure tier for `skill_id`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Skill identifier to inspect.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<DisclosureTier>` - Current disclosure tier or `None` if undiscovered.
+    #[must_use]
+    pub fn disclosure_tier_of(&self, skill_id: &str) -> Option<DisclosureTier> {
+        if let Some(active) = self.get_active_skills().get(skill_id) {
+            if !active.get_loaded_resources().is_empty() {
+                return Some(DisclosureTier::Tier2Resource);
+            }
+            return Some(DisclosureTier::Tier1Body);
+        }
+        if self
+            .get_discovered()
+            .iter()
+            .any(|item: &SkillMetadata| item.get_id() == skill_id)
+        {
+            return Some(DisclosureTier::Tier0Metadata);
+        }
+        None
+    }
+
+    /// Returns identifiers of discovered rules whose activation condition matches `rel_path`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Workspace-relative path of the active file.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<String>` - Matching rule identifiers in discovery order.
+    #[must_use]
+    pub fn matching_rule_ids_for_file(&self, rel_path: &str) -> Vec<String> {
+        let mut matched: Vec<String> = Vec::new();
+        for item in self.get_discovered().iter() {
+            let is_match: bool = match item.get_activation() {
+                RuleActivationKind::AlwaysOn => true,
+                RuleActivationKind::GlobMatched => item
+                    .get_globs()
+                    .iter()
+                    .any(|pattern: &String| matches_glob_pattern(pattern, rel_path)),
+                RuleActivationKind::ModelDecision | RuleActivationKind::ManualOnly => false,
+            };
+            if is_match {
+                matched.push(item.get_id().clone());
+            }
+        }
+        matched
+    }
+
+    /// Composes currently active Tier 1 and Tier 2 instructions strictly without injecting built-in prompts.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Concatenated external instructions, or an empty string when none are loaded.
+    #[must_use]
+    pub fn compose_active_instructions(&self) -> String {
+        if self.get_active_skills().is_empty() {
+            return String::new();
+        }
+        let mut sections: Vec<String> = Vec::new();
+        for skill in self.get_active_skills().values() {
+            sections.push(skill.get_body_markdown().clone());
+            for resource_body in skill.get_loaded_resources().values() {
+                sections.push(resource_body.clone());
+            }
+        }
+        sections.join(INSTRUCTION_SECTION_SEP)
+    }
+
+    /// Recalculates aggregate Tier 0 and Tier 1/2 token counters after state mutations.
+    fn recompute_token_totals(&mut self) {
+        let tier0: usize = self
+            .get_discovered()
+            .iter()
+            .map(|item: &SkillMetadata| item.get_estimated_meta_tokens())
+            .sum();
+        let loaded: usize = self
+            .get_active_skills()
+            .values()
+            .map(|item: &LoadedSkill| item.get_loaded_tokens())
+            .sum();
+        self.set_total_tier0_tokens(tier0);
+        self.set_total_loaded_tokens(loaded);
+    }
+}

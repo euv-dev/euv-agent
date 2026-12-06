@@ -1,0 +1,34 @@
+//! euv-agent-app
+//!
+//! Native cross-platform PC and Mobile Agent Client built with euv and euv-ui,
+//! featuring zero built-in skills or prompts, mainstream progressive disclosure,
+//! YOLO permission control, native dynamic AI UI rendering, Antigravity Swarm,
+//! and bidirectional PC-mobile workspace interop.
+
+mod boot;
+mod dynamic_renderer;
+mod pages;
+mod state;
+
+#[cfg(test)]
+#[path = "../tests/mod.rs"]
+mod tests;
+
+pub use {boot::*, dynamic_renderer::*, pages::*, state::*};
+
+#[cfg(target_arch = "wasm32")]
+use euv_automation::install_wasm_ai_protocol_bridge;
+use std::{
+    cell::{Cell, RefCell},
+    path::PathBuf,
+    rc::Rc,
+};
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen::prelude::wasm_bindgen;
+use {
+    euv::*,
+    euv_agent_protocol::*,
+    euv_agent_runtime::*,
+    euv_ui::*,
+    lombok_macros::{CustomDebug, Data, Getter, New},
+};

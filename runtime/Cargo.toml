@@ -1,0 +1,24 @@
+[package]
+name = "euv-agent-runtime"
+version.workspace = true
+readme.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+description = """Cross-platform agent client execution runtime providing progressive filesystem rule loading, repository cloning, file inspection and editing, command execution, Swarm worktrees, and PC-mobile peer interop."""
+keywords = ["agent", "runtime", "swarm", "git", "cross-platform"]
+categories = ["development-tools", "network-programming"]
+exclude = ["target", "sh", ".github", "Cargo.lock"]
+autotests = false
+
+[lib]
+crate-type = ["rlib"]
+
+[dependencies]
+euv-agent-protocol = { workspace = true }
+
+serde = { workspace = true }
+chrono = { workspace = true }
+serde_json = { workspace = true }
+lombok-macros = { workspace = true }

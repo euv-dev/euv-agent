@@ -1,0 +1,210 @@
+/// Slash command trigger toggling or configuring YOLO mode.
+pub const CMD_YOLO: &str = "/yolo";
+
+/// Slash command trigger inspecting or switching permission mode.
+pub const CMD_PERMISSIONS: &str = "/permissions";
+
+/// Alias for `/permissions`.
+pub const CMD_PERMISSION: &str = "/permission";
+
+/// Slash command trigger switching to read-only plan mode.
+pub const CMD_PLAN: &str = "/plan";
+
+/// Slash command trigger selecting or displaying the active model.
+pub const CMD_MODEL: &str = "/model";
+
+/// Slash command trigger configuring reasoning effort level.
+pub const CMD_EFFORT: &str = "/effort";
+
+/// Slash command trigger switching mainstream agent CLI harness.
+pub const CMD_HARNESS: &str = "/harness";
+
+/// Slash command trigger compacting conversation history.
+pub const CMD_COMPACT: &str = "/compact";
+
+/// Slash command trigger clearing the active session.
+pub const CMD_CLEAR: &str = "/clear";
+
+/// Alias for `/clear`.
+pub const CMD_RESET: &str = "/reset";
+
+/// Alias for starting a fresh session.
+pub const CMD_NEW: &str = "/new";
+
+/// Slash command trigger printing runtime status and context metrics.
+pub const CMD_STATUS: &str = "/status";
+
+/// Alias for inspecting progressive context budget.
+pub const CMD_CONTEXT: &str = "/context";
+
+/// Alias for inspecting token usage and cost summary.
+pub const CMD_COST: &str = "/cost";
+
+/// Slash command trigger showing workspace or file diffs.
+pub const CMD_DIFF: &str = "/diff";
+
+/// Slash command trigger cloning a git repository into the workspace.
+pub const CMD_CLONE: &str = "/clone";
+
+/// Slash command trigger listing a directory.
+pub const CMD_LS: &str = "/ls";
+
+/// Slash command trigger displaying a directory tree.
+pub const CMD_TREE: &str = "/tree";
+
+/// Slash command trigger reading and previewing a code file.
+pub const CMD_READ: &str = "/read";
+
+/// Alias for `/read`.
+pub const CMD_OPEN: &str = "/open";
+
+/// Alias for `/read`.
+pub const CMD_PREVIEW: &str = "/preview";
+
+/// Slash command trigger editing a workspace file.
+pub const CMD_EDIT: &str = "/edit";
+
+/// Slash command trigger executing a shell command.
+pub const CMD_EXEC: &str = "/exec";
+
+/// Slash command trigger executing a git subcommand.
+pub const CMD_GIT: &str = "/git";
+
+/// Slash command trigger searching code in the workspace.
+pub const CMD_SEARCH: &str = "/search";
+
+/// Slash command trigger inspecting discovered progressive rules.
+pub const CMD_RULES: &str = "/rules";
+
+/// Alias for `/rules` aligned with Claude Code and Gemini CLI.
+pub const CMD_MEMORY: &str = "/memory";
+
+/// Slash command trigger listing discovered Tier 0 skills.
+pub const CMD_SKILLS: &str = "/skills";
+
+/// Slash command trigger loading or unloading an individual skill.
+pub const CMD_SKILL: &str = "/skill";
+
+/// Slash command trigger rescanning workspace and user rules/skills.
+pub const CMD_RELOAD: &str = "/reload";
+
+/// Slash command trigger controlling Antigravity Swarm mode.
+pub const CMD_SWARM: &str = "/swarm";
+
+/// Slash command trigger connecting to a remote PC or Mobile peer node.
+pub const CMD_CONNECT: &str = "/connect";
+
+/// Slash command trigger disconnecting from the active remote peer.
+pub const CMD_DISCONNECT: &str = "/disconnect";
+
+/// Slash command trigger starting or inspecting the local peer bridge host.
+pub const CMD_HOST: &str = "/host";
+
+/// Slash command trigger inspecting connected peer status.
+pub const CMD_PEERS: &str = "/peers";
+
+/// Alias for triggering peer state synchronization.
+pub const CMD_SYNC: &str = "/sync";
+
+/// Slash command trigger displaying supported commands.
+pub const CMD_HELP: &str = "/help";
+
+/// Subcommand verb loading a Tier 1 skill.
+pub const SUBCMD_LOAD: &str = "load";
+
+/// Subcommand verb unloading a Tier 1 skill.
+pub const SUBCMD_UNLOAD: &str = "unload";
+
+/// Swarm subcommand verb querying roster and board status.
+pub const SWARM_SUB_STATUS: &str = "status";
+
+/// Swarm subcommand verb setting the swarm title.
+pub const SWARM_SUB_TITLE: &str = "title";
+
+/// Swarm subcommand verb spawning workers.
+pub const SWARM_SUB_ADD: &str = "add";
+
+/// Swarm subcommand verb posting on the shared board.
+pub const SWARM_SUB_POST: &str = "post";
+
+/// Swarm subcommand verb killing a worker.
+pub const SWARM_SUB_KILL: &str = "kill";
+
+/// Swarm subcommand verb listing available models.
+pub const SWARM_SUB_MODELS: &str = "models";
+
+/// Flag setting swarm worker workspace isolation mode.
+pub const SWARM_FLAG_WORKSPACE: &str = "--workspace";
+
+/// Flag setting homogeneous worker copy count.
+pub const SWARM_FLAG_COUNT: &str = "--count";
+
+/// Flag setting sharded task list (comma-separated).
+pub const SWARM_FLAG_TASKS: &str = "--tasks";
+
+/// Flag setting conversation fork source member.
+pub const SWARM_FLAG_FORK: &str = "--fork";
+
+/// Flag setting public worker assignment brief.
+pub const SWARM_FLAG_BRIEF: &str = "--brief";
+
+/// Positive boolean text token for `/yolo on`.
+pub const BOOL_WORD_ON: &str = "on";
+
+/// Positive boolean text token for `/yolo true`.
+pub const BOOL_WORD_TRUE: &str = "true";
+
+/// Positive boolean text token for `/yolo enable`.
+pub const BOOL_WORD_ENABLE: &str = "enable";
+
+/// Negative boolean text token for `/yolo off`.
+pub const BOOL_WORD_OFF: &str = "off";
+
+/// Negative boolean text token for `/yolo false`.
+pub const BOOL_WORD_FALSE: &str = "false";
+
+/// Negative boolean text token for `/yolo disable`.
+pub const BOOL_WORD_DISABLE: &str = "disable";
+
+/// Category name for execution and permission commands.
+pub const CAT_EXECUTION: &str = "Execution & Permissions";
+
+/// Category name for workspace code operations.
+pub const CAT_WORKSPACE: &str = "Workspace & Code";
+
+/// Category name for progressive rules and skills commands.
+pub const CAT_PROGRESSIVE: &str = "Progressive Loading";
+
+/// Category name for Antigravity Swarm commands.
+pub const CAT_SWARM: &str = "Antigravity Swarm";
+
+/// Category name for PC-Mobile peer interop commands.
+pub const CAT_INTEROP: &str = "PC <-> Mobile Interop";
+
+/// Category name for session management commands.
+pub const CAT_SESSION: &str = "Session & Context";
+
+/// Error returned when a slash command is missing a required argument.
+pub const ERR_CMD_MISSING_ARG: &str = "missing required command argument";
+
+/// Error returned when an unrecognized permission mode is supplied.
+pub const ERR_CMD_INVALID_PERM: &str =
+    "unrecognized permission mode; expected ask, plan, accept-edits, auto, or yolo";
+
+/// Error returned when an unrecognized harness name is supplied.
+pub const ERR_CMD_INVALID_HARNESS: &str =
+    "unrecognized harness; expected native, claude, codex, gemini, agy, or opencode";
+
+/// Error returned when an unrecognized swarm subcommand or flag value is supplied.
+pub const ERR_CMD_INVALID_SWARM: &str =
+    "invalid /swarm usage; expected status, title, add, post, kill, or models";
+
+/// Error returned when an unrecognized slash command is entered.
+pub const ERR_CMD_UNKNOWN: &str =
+    "unknown slash command; run /help to view mainstream supported commands";
+
+/// Error returned when `/skill` subcommand is neither `load` nor `unload`.
+pub const ERR_CMD_INVALID_SKILL_OP: &str = "expected `/skill load <id>` or `/skill unload <id>`";
+
+/// Error returned when `/yolo` receives an unrecognized toggle argument.
+pub const ERR_CMD_INVALID_YOLO_ARG: &str = "expected `/yolo`, `/yolo on`, or `/yolo off`";

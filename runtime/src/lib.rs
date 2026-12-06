@@ -1,0 +1,51 @@
+//! euv-agent-runtime
+//!
+//! Cross-platform agent client execution runtime providing progressive 3-tier
+//! filesystem rule/skill discovery, repository cloning, file browsing and atomic editing,
+//! permission-gated command execution, Antigravity Swarm worktree orchestration,
+//! and authenticated PC-mobile peer-to-peer interop.
+
+mod bridge;
+mod command_exec;
+mod engine;
+mod progressive_loader;
+mod swarm_runner;
+mod workspace;
+
+#[cfg(test)]
+#[path = "../tests/mod.rs"]
+mod tests;
+
+pub use {
+    bridge::*, command_exec::*, engine::*, progressive_loader::*, swarm_runner::*, workspace::*,
+};
+
+#[cfg(not(target_arch = "wasm32"))]
+use std::{
+    any::Any,
+    io::Write,
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream},
+    process::{Command, Output},
+    str::Lines,
+    sync::atomic::{AtomicBool, Ordering},
+    thread::{JoinHandle, spawn},
+    time::{Duration, Instant},
+};
+use std::{
+    collections::{BTreeMap, HashMap},
+    ffi::OsStr,
+    fs::{self, DirEntry, File, Metadata},
+    io::{self, Read},
+    path::{Component, Path, PathBuf},
+    str::SplitWhitespace,
+    sync::{Arc, Mutex},
+};
+
+#[cfg(not(target_arch = "wasm32"))]
+use serde_json::{Error, from_slice, to_vec};
+use {
+    chrono::Local,
+    euv_agent_protocol::*,
+    lombok_macros::{Data, New},
+    serde_json::to_string,
+};

@@ -1,0 +1,17 @@
+/// Maximum bytes inspected from the start of a file during Tier 0 metadata-only discovery.
+pub const TIER0_METADATA_PEEK_BYTES: usize = 4096;
+
+/// Markdown file extension recognized inside progressive rule directories.
+pub const RULE_EXT_MD: &str = "md";
+
+/// Cursor MDC rule file extension recognized inside `.cursor/rules`.
+pub const RULE_EXT_MDC: &str = "mdc";
+
+/// Fallback description label when a discovered workspace rule omits frontmatter description.
+pub const DEFAULT_RULE_DESCRIPTION: &str = "Workspace progressive instruction file";
+
+/// Fallback error when a discovered skill entry cannot be read from disk.
+pub const ERR_READ_SKILL_FAILED: &str = "failed to read progressive skill entry from disk";
+
+/// Fallback error when a requested Tier 2 auxiliary resource does not exist.
+pub const ERR_RESOURCE_NOT_FOUND: &str = "requested Tier 2 progressive resource not found";

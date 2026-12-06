@@ -1,0 +1,398 @@
+use super::*;
+
+/// Performs Tier 0 metadata-only progressive discovery across mainstream agent rule and skill roots without loading bodies.
+///
+/// # Arguments
+///
+/// - `&Path` - Workspace root directory to scan.
+/// - `Option<&Path>` - Optional user home directory for global user rules and skills (`None` keeps scan workspace-hermetic).
+///
+/// # Returns
+///
+/// - `ProgressiveContextState` - Discovered Tier 0 index with strictly zero built-ins and zero Tier 1 bodies loaded.
+#[must_use]
+pub fn scan_tier0_metadata(
+    workspace_root: &Path,
+    user_home: Option<&Path>,
+) -> ProgressiveContextState {
+    let mut state: ProgressiveContextState = ProgressiveContextState::new_clean();
+    for (rel_file, vendor_tag) in WORKSPACE_RULE_FILES.iter() {
+        let full: PathBuf = workspace_root.join(rel_file);
+        if full.is_file() {
+            register_rule_file(
+                &mut state,
+                &full,
+                rel_file,
+                vendor_from_tag(vendor_tag),
+                RuleScope::WorkspaceRoot,
+                RuleActivationKind::AlwaysOn,
+            );
+        }
+    }
+    let copilot_path: PathBuf = workspace_root.join(COPILOT_INSTRUCTIONS_FILE);
+    if copilot_path.is_file() {
+        register_rule_file(
+            &mut state,
+            &copilot_path,
+            COPILOT_INSTRUCTIONS_FILE,
+            AgentRuleVendor::Copilot,
+            RuleScope::WorkspaceRoot,
+            RuleActivationKind::AlwaysOn,
+        );
+    }
+    let cline_path: PathBuf = workspace_root.join(CLINE_RULES_FILE);
+    if cline_path.is_file() {
+        register_rule_file(
+            &mut state,
+            &cline_path,
+            CLINE_RULES_FILE,
+            AgentRuleVendor::Cline,
+            RuleScope::WorkspaceRoot,
+            RuleActivationKind::AlwaysOn,
+        );
+    }
+    for (rel_dir, vendor_tag) in WORKSPACE_RULE_DIRS.iter() {
+        scan_rule_dir(
+            &mut state,
+            &workspace_root.join(rel_dir),
+            vendor_from_tag(vendor_tag),
+            RuleScope::WorkspaceRoot,
+        );
+    }
+    for (rel_dir, vendor_tag) in WORKSPACE_SKILL_DIRS.iter() {
+        scan_skill_dir(
+            &mut state,
+            &workspace_root.join(rel_dir),
+            vendor_from_tag(vendor_tag),
+            RuleScope::WorkspaceRoot,
+        );
+    }
+    if let Some(home_dir) = user_home {
+        for (rel_dir, vendor_tag) in USER_RULE_DIRS.iter() {
+            scan_rule_dir(
+                &mut state,
+                &home_dir.join(rel_dir),
+                vendor_from_tag(vendor_tag),
+                RuleScope::GlobalUser,
+            );
+        }
+        for (rel_dir, vendor_tag) in USER_SKILL_DIRS.iter() {
+            scan_skill_dir(
+                &mut state,
+                &home_dir.join(rel_dir),
+                vendor_from_tag(vendor_tag),
+                RuleScope::GlobalUser,
+            );
+        }
+    }
+    state
+}
+
+/// Lazily loads a previously discovered Tier 0 skill or rule body into Tier 1 working context.
+///
+/// # Arguments
+///
+/// - `&mut ProgressiveContextState` - Progressive context state holding the Tier 0 index.
+/// - `&str` - Discovered skill or rule identifier.
+///
+/// # Returns
+///
+/// - `Result<(), String>` - `Ok(())` on success or discovery/filesystem error.
+pub fn load_tier1_skill(state: &mut ProgressiveContextState, skill_id: &str) -> Result<(), String> {
+    let maybe_path: Option<String> = state
+        .get_discovered()
+        .iter()
+        .find(|item: &&SkillMetadata| item.get_id() == skill_id)
+        .map(|item: &SkillMetadata| item.get_entry_path().clone());
+    let Some(entry_path) = maybe_path else {
+        return Err(ERR_SKILL_NOT_DISCOVERED.to_string());
+    };
+    let raw: String = fs::read_to_string(&entry_path)
+        .map_err(|_: io::Error| ERR_READ_SKILL_FAILED.to_string())?;
+    let parsed: ParsedFrontmatter = parse_frontmatter(&raw);
+    let body: String = if parsed.get_body().trim().is_empty() {
+        raw
+    } else {
+        parsed.get_body().clone()
+    };
+    state.activate_tier1(skill_id, body)
+}
+
+/// Lazily loads a Tier 2 auxiliary resource (`references/*`, `scripts/*`, `templates/*`, `assets/*`) on demand.
+///
+/// # Arguments
+///
+/// - `&mut ProgressiveContextState` - Progressive context state with `skill_id` already active in Tier 1.
+/// - `&str` - Active skill identifier.
+/// - `&str` - Safe relative path under the skill root directory.
+///
+/// # Returns
+///
+/// - `Result<(), String>` - `Ok(())` on success or safety/filesystem error.
+pub fn load_tier2_resource(
+    state: &mut ProgressiveContextState,
+    skill_id: &str,
+    rel_path: &str,
+) -> Result<(), String> {
+    if !is_safe_resource_rel_path(rel_path) {
+        return Err(ERR_INVALID_RESOURCE_PATH.to_string());
+    }
+    let maybe_root: Option<String> = state
+        .get_active_skills()
+        .get(skill_id)
+        .map(|loaded: &LoadedSkill| loaded.get_metadata().get_root_dir().clone());
+    let Some(root_dir) = maybe_root else {
+        return Err(ERR_SKILL_NOT_LOADED.to_string());
+    };
+    let resolved: PathBuf = resolve_workspace_path(Path::new(&root_dir), rel_path)?;
+    if !resolved.is_file() {
+        return Err(ERR_RESOURCE_NOT_FOUND.to_string());
+    }
+    let content: String =
+        fs::read_to_string(&resolved).map_err(|_: io::Error| ERR_RESOURCE_NOT_FOUND.to_string())?;
+    state.attach_tier2_resource(skill_id, rel_path.to_string(), content)
+}
+
+/// Reads at most `TIER0_METADATA_PEEK_BYTES` from `path` for lightweight Tier 0 metadata indexing.
+///
+/// # Arguments
+///
+/// - `&Path` - Source markdown file path.
+///
+/// # Returns
+///
+/// - `String` - Prefix UTF-8 string containing YAML frontmatter and initial header lines.
+fn peek_metadata_prefix(path: &Path) -> String {
+    let Ok(mut file) = File::open(path) else {
+        return String::new();
+    };
+    let mut buf: Vec<u8> = vec![0_u8; TIER0_METADATA_PEEK_BYTES];
+    let Ok(read_len) = file.read(&mut buf) else {
+        return String::new();
+    };
+    buf.truncate(read_len);
+    String::from_utf8_lossy(&buf).to_string()
+}
+
+/// Indexes a single standalone rule file into Tier 0 metadata without retaining its full body.
+///
+/// # Arguments
+///
+/// - `&mut ProgressiveContextState` - Target progressive state.
+/// - `&Path` - Absolute path to the rule file.
+/// - `&str` - Display label or workspace-relative path.
+/// - `AgentRuleVendor` - Owning mainstream agent specification.
+/// - `RuleScope` - Scope precedence level.
+/// - `RuleActivationKind` - Default activation posture when frontmatter specifies none.
+fn register_rule_file(
+    state: &mut ProgressiveContextState,
+    file_path: &Path,
+    fallback_name: &str,
+    vendor: AgentRuleVendor,
+    scope: RuleScope,
+    default_activation: RuleActivationKind,
+) {
+    let prefix: String = peek_metadata_prefix(file_path);
+    let parsed: ParsedFrontmatter = parse_frontmatter(&prefix);
+    let name: String = if parsed.get_name().is_empty() {
+        fallback_name.to_string()
+    } else {
+        parsed.get_name().clone()
+    };
+    let description: String = if parsed.get_description().is_empty() {
+        first_heading_or_default(parsed.get_body())
+    } else {
+        parsed.get_description().clone()
+    };
+    let activation: RuleActivationKind =
+        if !parsed.get_globs().is_empty() || !parsed.get_fields().is_empty() {
+            parsed.get_activation()
+        } else {
+            default_activation
+        };
+    let root_dir: String = file_path
+        .parent()
+        .map(|parent: &Path| parent.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let id: String = format!(
+        "{}:{fallback_name}",
+        vendor.display_name().to_ascii_lowercase()
+    );
+    let mut meta: SkillMetadata = SkillMetadata::new(
+        id,
+        name.clone(),
+        description.clone(),
+        vendor,
+        scope,
+        file_path.to_string_lossy().to_string(),
+    );
+    meta.set_root_dir(root_dir);
+    meta.set_estimated_meta_tokens(estimate_tokens(&name) + estimate_tokens(&description));
+    meta.set_globs(parsed.get_globs().clone());
+    meta.set_activation(activation);
+    state.register_discovered(meta);
+}
+
+/// Scans a vendor rules directory (`.cursor/rules`, `.claude/rules`, `.gemini/rules`) for `.md`/`.mdc` entries.
+///
+/// # Arguments
+///
+/// - `&mut ProgressiveContextState` - Target progressive state.
+/// - `&Path` - Directory containing progressive rule files.
+/// - `AgentRuleVendor` - Owning mainstream agent vendor.
+/// - `RuleScope` - Scope precedence level.
+fn scan_rule_dir(
+    state: &mut ProgressiveContextState,
+    dir: &Path,
+    vendor: AgentRuleVendor,
+    scope: RuleScope,
+) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    let mut paths: Vec<PathBuf> = entries
+        .filter_map(|res: Result<DirEntry, io::Error>| res.ok())
+        .map(|entry: DirEntry| entry.path())
+        .collect();
+    paths.sort();
+    for path in paths.into_iter() {
+        if !path.is_file() {
+            continue;
+        }
+        let ext: String = path
+            .extension()
+            .and_then(|val: &OsStr| val.to_str())
+            .map(|val: &str| val.to_ascii_lowercase())
+            .unwrap_or_default();
+        if ext != RULE_EXT_MD && ext != RULE_EXT_MDC {
+            continue;
+        }
+        let stem: String = path
+            .file_name()
+            .and_then(|val: &OsStr| val.to_str())
+            .unwrap_or(DEFAULT_RULE_DESCRIPTION)
+            .to_string();
+        register_rule_file(
+            state,
+            &path,
+            &stem,
+            vendor,
+            scope,
+            RuleActivationKind::ModelDecision,
+        );
+    }
+}
+
+/// Scans a vendor skills directory (`<root>/<skill>/SKILL.md`) and indexes Tier 0 metadata plus Tier 2 resource paths.
+///
+/// # Arguments
+///
+/// - `&mut ProgressiveContextState` - Target progressive state.
+/// - `&Path` - Parent skills directory.
+/// - `AgentRuleVendor` - Owning mainstream agent vendor.
+/// - `RuleScope` - Scope precedence level.
+fn scan_skill_dir(
+    state: &mut ProgressiveContextState,
+    dir: &Path,
+    vendor: AgentRuleVendor,
+    scope: RuleScope,
+) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    let mut dirs: Vec<PathBuf> = entries
+        .filter_map(|res: Result<DirEntry, io::Error>| res.ok())
+        .map(|entry: DirEntry| entry.path())
+        .filter(|path: &PathBuf| path.is_dir())
+        .collect();
+    dirs.sort();
+    for skill_root in dirs.into_iter() {
+        let entry_file: PathBuf = skill_root.join(SKILL_ENTRY_FILE_NAME);
+        if !entry_file.is_file() {
+            continue;
+        }
+        let dir_name: String = skill_root
+            .file_name()
+            .and_then(|val: &OsStr| val.to_str())
+            .unwrap_or(SKILL_ENTRY_FILE_NAME)
+            .to_string();
+        let prefix: String = peek_metadata_prefix(&entry_file);
+        let parsed: ParsedFrontmatter = parse_frontmatter(&prefix);
+        let name: String = if parsed.get_name().is_empty() {
+            dir_name.clone()
+        } else {
+            parsed.get_name().clone()
+        };
+        let description: String = if parsed.get_description().is_empty() {
+            first_heading_or_default(parsed.get_body())
+        } else {
+            parsed.get_description().clone()
+        };
+        let resources: Vec<String> = enumerate_tier2_resources(&skill_root);
+        let mut meta: SkillMetadata = SkillMetadata::new(
+            name.clone(),
+            name.clone(),
+            description.clone(),
+            vendor,
+            scope,
+            entry_file.to_string_lossy().to_string(),
+        );
+        meta.set_root_dir(skill_root.to_string_lossy().to_string());
+        meta.set_estimated_meta_tokens(estimate_tokens(&name) + estimate_tokens(&description));
+        meta.set_resource_paths(resources);
+        meta.set_globs(parsed.get_globs().clone());
+        meta.set_activation(parsed.get_activation());
+        state.register_discovered(meta);
+    }
+}
+
+/// Enumerates Tier 2 relative resource paths under standard skill subdirectories without reading file contents.
+///
+/// # Arguments
+///
+/// - `&Path` - Owning skill root directory.
+///
+/// # Returns
+///
+/// - `Vec<String>` - Sorted relative paths inside `references/`, `scripts/`, `templates/`, and `assets/`.
+fn enumerate_tier2_resources(skill_root: &Path) -> Vec<String> {
+    let mut found: Vec<String> = Vec::new();
+    for subdir in PROGRESSIVE_RESOURCE_SUBDIRS.iter() {
+        let folder: PathBuf = skill_root.join(subdir);
+        let Ok(entries) = fs::read_dir(&folder) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path: PathBuf = entry.path();
+            if path.is_file()
+                && let Ok(rel) = path.strip_prefix(skill_root)
+            {
+                let norm: String = rel.to_string_lossy().replace('\\', "/");
+                if is_safe_resource_rel_path(&norm) {
+                    found.push(norm);
+                }
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+/// Extracts the first non-empty heading or text line from a Markdown body for fallback Tier 0 descriptions.
+///
+/// # Arguments
+///
+/// - `&str` - Markdown body prefix.
+///
+/// # Returns
+///
+/// - `String` - Concise single-line description.
+fn first_heading_or_default(body: &str) -> String {
+    for line in body.lines() {
+        let trimmed: &str = line.trim().trim_start_matches('#').trim();
+        if !trimmed.is_empty() {
+            return trimmed.chars().take(120).collect();
+        }
+    }
+    DEFAULT_RULE_DESCRIPTION.to_string()
+}
