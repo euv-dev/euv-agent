@@ -228,6 +228,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "euv-agent-kernel"
+version = "0.1.0"
+dependencies = [
+ "euv-agent-protocol",
+ "lombok-macros",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "euv-agent-plugins"
+version = "0.1.0"
+dependencies = [
+ "euv-agent-kernel",
+ "euv-agent-protocol",
+ "euv-agent-runtime",
+ "lombok-macros",
+ "serde_json",
+]
+
+[[package]]
 name = "euv-agent-protocol"
 version = "0.1.0"
 dependencies = [

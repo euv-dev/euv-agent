@@ -1,0 +1,58 @@
+use super::*;
+
+/// Fine-grained visibility switches for composer and turn telemetry indicators.
+#[derive(Clone, Copy, Data, Debug, Deserialize, Eq, New, PartialEq, Serialize)]
+#[serde(default)]
+pub struct TelemetryVisibility {
+    /// Show compact live composer telemetry caption (elapsed time and context usage).
+    #[get(type(copy))]
+    pub(crate) show_composer_telemetry: bool,
+    /// Show per-message token consumption metadata.
+    #[get(type(copy))]
+    pub(crate) show_message_tokens: bool,
+    /// Show wall-clock turn elapsed duration.
+    #[get(type(copy))]
+    pub(crate) show_elapsed_time: bool,
+    /// Show active progressive skills badge in the workspace chrome.
+    #[get(type(copy))]
+    pub(crate) show_active_skills_badge: bool,
+}
+
+/// Persisted deep customization preferences stored atomically at `~/.euv-agent/preferences.json`.
+#[derive(Clone, Data, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(default)]
+pub struct UserPreferences {
+    /// Active `euv-ui` design language identifier across all 17 built-in schemes.
+    pub(crate) design_scheme: String,
+    /// Active appearance mode string (`"light"` or `"dark"`).
+    pub(crate) theme_mode: String,
+    /// Spacing and control density preset.
+    #[get(type(copy))]
+    pub(crate) density: UiDensity,
+    /// Corner radius geometry preset.
+    #[get(type(copy))]
+    pub(crate) corner_radius: CornerRadiusPreset,
+    /// Global typography scale preset.
+    #[get(type(copy))]
+    pub(crate) font_scale: FontScalePreset,
+    /// Default desktop left sidebar width in logical pixels (`220.0..=340.0`).
+    #[get(type(copy))]
+    pub(crate) sidebar_width_px: f32,
+    /// Whether the left sidebar starts open on Desktop boot.
+    #[get(type(copy))]
+    pub(crate) default_left_pane_open: bool,
+    /// Whether the right Code Explorer pane starts open on Desktop/Tablet boot.
+    #[get(type(copy))]
+    pub(crate) default_right_pane_open: bool,
+    /// Maximum reading lane width preset for chat and workbench cards.
+    #[get(type(copy))]
+    pub(crate) reading_lane_width: ReadingLaneWidth,
+    /// Explicit user-authored system persona or instructions (empty by default: zero built-in prompts).
+    pub(crate) custom_system_persona: String,
+    /// Fine-grained telemetry visibility switches.
+    #[get(type(copy))]
+    pub(crate) telemetry: TelemetryVisibility,
+    /// Reduced-motion accessibility preference.
+    #[get(type(copy))]
+    pub(crate) reduced_motion: bool,
+}

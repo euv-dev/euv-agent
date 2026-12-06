@@ -8,6 +8,8 @@ mod command;
 mod dynamic_ui;
 mod model;
 mod permission;
+mod plugin;
+mod preferences;
 mod progressive;
 mod rpc;
 mod session;
@@ -18,8 +20,8 @@ mod swarm;
 mod tests;
 
 pub use {
-    command::*, dynamic_ui::*, model::*, permission::*, progressive::*, rpc::*, session::*,
-    swarm::*,
+    command::*, dynamic_ui::*, model::*, permission::*, plugin::*, preferences::*, progressive::*,
+    rpc::*, session::*, swarm::*,
 };
 
 use std::{

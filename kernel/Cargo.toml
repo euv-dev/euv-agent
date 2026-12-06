@@ -1,0 +1,23 @@
+[package]
+name = "euv-agent-kernel"
+version.workspace = true
+readme.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+description = """Microkernel plugin SDK, O(1) capability registry with mandatory core lock enforcement, synchronous event bus, and runtime dynamic plugin import engine for euv-agent."""
+keywords = ["agent", "plugin", "microkernel", "sdk", "wasm"]
+categories = ["development-tools", "gui"]
+exclude = ["target", "sh", ".github", "Cargo.lock"]
+autotests = false
+
+[lib]
+crate-type = ["rlib"]
+
+[dependencies]
+euv-agent-protocol = { workspace = true }
+
+serde = { workspace = true }
+serde_json = { workspace = true }
+lombok-macros = { workspace = true }

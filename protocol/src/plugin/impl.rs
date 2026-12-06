@@ -1,0 +1,183 @@
+use super::*;
+
+/// Convenience helpers for [`PluginManifest`].
+impl PluginManifest {
+    /// Returns `true` when this plugin is a mandatory locked core plugin that cannot be disabled.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` for [`PluginLockPolicy::MandatoryLocked`], `false` otherwise.
+    #[must_use]
+    pub fn is_required(&self) -> bool {
+        self.get_lock_policy() == PluginLockPolicy::MandatoryLocked
+    }
+
+    /// Returns `true` when this plugin originated from a runtime external dynamic import.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` for [`PluginOrigin::ExternalDynamic`].
+    #[must_use]
+    pub fn is_external(&self) -> bool {
+        self.get_origin() == PluginOrigin::ExternalDynamic
+    }
+
+    /// Returns `true` when this manifest declares `capability`.
+    ///
+    /// # Arguments
+    ///
+    /// - `PluginCapability` - Capability flag to query.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` if `capability` is present in the manifest.
+    #[must_use]
+    pub fn has_capability(&self, capability: PluginCapability) -> bool {
+        self.get_capabilities().contains(&capability)
+    }
+
+    /// Returns the number of sidebar-visible views contributed by this manifest.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Count of sidebar-visible views.
+    #[must_use]
+    pub fn sidebar_view_count(&self) -> usize {
+        self.get_views()
+            .iter()
+            .filter(|view: &&PluginViewSpec| view.get_show_in_sidebar())
+            .count()
+    }
+
+    /// Returns a reference to the optional theme pack contributed by this manifest.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&PluginThemePack>` - Optional theme pack reference.
+    #[must_use]
+    pub fn theme_pack_ref(&self) -> Option<&PluginThemePack> {
+        let Self { theme_pack, .. } = self;
+        theme_pack.as_ref()
+    }
+
+    /// Returns a reference to the optional dynamic entrypoint metadata.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&PluginDynamicEntrypoint>` - Optional entrypoint metadata reference.
+    #[must_use]
+    pub fn entrypoint_ref(&self) -> Option<&PluginDynamicEntrypoint> {
+        let Self { entrypoint, .. } = self;
+        entrypoint.as_ref()
+    }
+}
+
+/// Safe optional field accessor for [`PluginToolSpec`].
+impl PluginToolSpec {
+    /// Returns a reference to the optional external dynamic execution transport.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&DynamicToolTransport>` - Optional tool transport reference.
+    #[must_use]
+    pub fn transport_ref(&self) -> Option<&DynamicToolTransport> {
+        let Self { transport, .. } = self;
+        transport.as_ref()
+    }
+}
+
+/// Safe optional field accessor for [`PluginCommandResult`].
+impl PluginCommandResult {
+    /// Returns the optional view identifier requested for focus after command completion.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&str>` - Optional view identifier slice.
+    #[must_use]
+    pub fn focus_view_id_ref(&self) -> Option<&str> {
+        let Self { focus_view_id, .. } = self;
+        focus_view_id.as_deref()
+    }
+}
+
+/// Safe optional field accessor for [`ImportedPluginRecord`].
+impl ImportedPluginRecord {
+    /// Returns the optional inline raw `plugin.json` text retained for portable restore.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&str>` - Optional raw JSON text slice.
+    #[must_use]
+    pub fn inline_manifest_json_ref(&self) -> Option<&str> {
+        let Self {
+            inline_manifest_json,
+            ..
+        } = self;
+        inline_manifest_json.as_deref()
+    }
+}
+
+/// Safe optional field accessor for [`PluginStatusSnapshot`].
+impl PluginStatusSnapshot {
+    /// Returns the optional most recent plugin error caption.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&str>` - Optional diagnostic error caption.
+    #[must_use]
+    pub fn last_error_ref(&self) -> Option<&str> {
+        let Self { last_error, .. } = self;
+        last_error.as_deref()
+    }
+}
+
+/// Default schema-versioned configuration for [`PluginRegistryConfig`].
+impl Default for PluginRegistryConfig {
+    /// Creates an empty plugin registry configuration stamped with [`PLUGIN_MANIFEST_SCHEMA_VERSION`].
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Clean default plugin registry config.
+    fn default() -> Self {
+        Self {
+            schema_version: PLUGIN_MANIFEST_SCHEMA_VERSION,
+            enabled_overrides: BTreeMap::new(),
+            imported_plugins: Vec::new(),
+        }
+    }
+}
+
+/// Human-readable error formatting helpers for [`PluginActionError`].
+impl PluginActionError {
+    /// Formats this plugin error into a concise user-facing diagnostic message.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Human-readable error summary.
+    #[must_use]
+    pub fn summary(&self) -> String {
+        match self {
+            Self::NotFound { plugin_id } => format!("Plugin '{plugin_id}' was not found."),
+            Self::DuplicateId { plugin_id } => {
+                format!("Plugin '{plugin_id}' is already registered.")
+            }
+            Self::CorePluginLocked { plugin_id } => {
+                format!("Core plugin '{plugin_id}' is mandatory and cannot be disabled or removed.")
+            }
+            Self::CannotUninstallBuiltin { plugin_id } => {
+                format!("Built-in plugin '{plugin_id}' cannot be uninstalled; disable it instead.")
+            }
+            Self::InvalidManifest { reason } => format!("Invalid plugin manifest: {reason}"),
+            Self::ReservedTriggerConflict { trigger, owner_id } => {
+                format!("Slash trigger '{trigger}' is reserved by core plugin '{owner_id}'.")
+            }
+            Self::IoFailure { detail } => format!("Plugin storage error: {detail}"),
+            Self::ExecutionFailed { detail } => format!("Plugin execution failed: {detail}"),
+            Self::UnsupportedOnWasm { feature } => {
+                format!(
+                    "Plugin feature '{feature}' requires native runtime and is unavailable on WebAssembly."
+                )
+            }
+        }
+    }
+}

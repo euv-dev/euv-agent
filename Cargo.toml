@@ -1,5 +1,5 @@
 [workspace]
-members = ["protocol", "runtime", "app"]
+members = ["protocol", "kernel", "runtime", "plugins", "app"]
 resolver = "3"
 
 [workspace.package]
@@ -15,6 +15,8 @@ exclude = ["target", "sh", ".github"]
 euv = { path = "../euv" }
 euv-ui = { path = "../euv/ui" }
 euv-automation = { path = "../euv/automation" }
+euv-agent-kernel = { path = "kernel", version = "0.1.0" }
+euv-agent-plugins = { path = "plugins", version = "0.1.0" }
 euv-agent-runtime = { path = "runtime", version = "0.1.0" }
 euv-agent-protocol = { path = "protocol", version = "0.1.0" }
 
