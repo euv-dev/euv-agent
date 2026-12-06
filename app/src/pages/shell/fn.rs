@@ -59,23 +59,60 @@ pub(crate) fn mount_workspace_header(
     safe_top: f32,
 ) -> NodeId {
     let pal: ThemePalette = tokens.get_palette();
-    let geo: ThemeGeometry = tokens.get_geometry();
-    let brand_style: Style = style! {
-        FontSize(geo.get_font_heading())
-        FontWeight::Bold
-        TextColor(pal.get_foreground())
+    let st_ctx: AgentClientState = state.clone();
+    let center_view_sig: Signal<WorkspaceCenterView> = state.get_center_view();
+    let active_thread_sig: Signal<String> = state.get_active_thread_id();
+    let threads_sig: Signal<Vec<AgentConversationThread>> = state.get_threads();
+    let sel_file_sig: Signal<Option<String>> = state.get_selected_file_path();
+    let build_context_title = move || -> Vec<NodeId> {
+        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let lp: ThemePalette = live_tok.get_palette();
+        let lg: ThemeGeometry = live_tok.get_geometry();
+        let _active_tid: String = active_thread_sig.get();
+        let _threads: Vec<AgentConversationThread> = threads_sig.get();
+        let active_view: WorkspaceCenterView = center_view_sig.get();
+        let sel_file: Option<String> = sel_file_sig.get();
+        let context_label: String = match active_view {
+            WorkspaceCenterView::Chat => st_ctx.active_thread_title(),
+            WorkspaceCenterView::Code => sel_file
+                .filter(|s: &String| !s.is_empty())
+                .unwrap_or_else(|| TAB_LABEL_CODE.to_string()),
+            WorkspaceCenterView::Terminal => TAB_LABEL_TERMINAL.to_string(),
+            WorkspaceCenterView::Swarm => TAB_LABEL_SWARM.to_string(),
+            WorkspaceCenterView::Skills => TAB_LABEL_SKILLS.to_string(),
+        };
+        let title_text: String = if vp_mode == WorkspaceViewportMode::Mobile {
+            APP_BRAND_NAME.to_string()
+        } else {
+            context_label
+        };
+        let title_style: Style = style! {
+            FontSize(lg.get_font_body())
+            FontWeight::SemiBold
+            TextColor(lp.get_foreground())
+            Overflow::Hidden
+            TextOverflow::Ellipsis
+            FlexShrink(1.0)
+            MinWidth(Length::Px(0.0))
+        };
+        let node: NodeId = view! {
+            text {
+                style: title_style
+                { title_text }
+            }
+        };
+        vec![node]
+    };
+    let title_host_style: Style = style! {
+        FlexDirection::Row
+        AlignItems::Center
+        FlexShrink(1.0)
+        MinWidth(Length::Px(0.0))
     };
     let brand_node: NodeId = view! {
-        text {
-            style: brand_style
-            { APP_BRAND_NAME }
-        }
-    };
-    let zero_badge: NodeId = view! {
-        EuvBadge {
-            label: SHELL_BADGE_ZERO_BUILTINS.to_string()
-            tone: EuvTone::Success
-            tokens: tokens
+        row {
+            style: title_host_style
+            bind_children: build_context_title
         }
     };
     let st_left_toggle: AgentClientState = state.clone();
@@ -188,19 +225,6 @@ pub(crate) fn mount_workspace_header(
             bind_children: build_model_btn_slot
         }
     };
-    let cmd_open: Signal<bool> = state.get_cmd_palette_open();
-    let on_cmd = move |_: &UiEvent| {
-        let _: bool = cmd_open.set_if_changed(true);
-    };
-    let cmd_btn: NodeId = view! {
-        EuvButton {
-            label: SHELL_BTN_CMD.to_string()
-            tokens: tokens
-            outline()
-            small()
-            on_click: on_cmd
-        }
-    };
     let settings_open: Signal<bool> = state.get_settings_modal_open();
     let on_settings = move |_: &UiEvent| {
         let _: bool = settings_open.set_if_changed(true);
@@ -245,19 +269,24 @@ pub(crate) fn mount_workspace_header(
         FlexDirection::Row
         AlignItems::Center
         Gap(SPACE_SM)
+        FlexGrow(1.0)
+        FlexShrink(1.0)
+        MinWidth(Length::Px(0.0))
     };
     let right_group_style: Style = style! {
         FlexDirection::Row
         AlignItems::Center
         Gap(SPACE_XS)
+        FlexShrink(0.0)
     };
-    let top_pad: f32 = safe_top.max(0.0) + SPACE_XS;
+    let top_pad: f32 = safe_top.max(0.0) + 6.0;
     let header_style: Style = style! {
         Width(Length::Percent(100.0))
         FlexDirection::Row
         AlignItems::Center
         JustifyContent::SpaceBetween
-        Padding(Edges::new(top_pad, SPACE_MD, SPACE_XS, SPACE_MD))
+        Gap(SPACE_SM)
+        Padding(Edges::new(top_pad, SPACE_MD, 6.0, SPACE_SM))
         Background(pal.get_card())
         FlexShrink(0.0)
     };
@@ -270,14 +299,11 @@ pub(crate) fn mount_workspace_header(
                         style: left_group_style
                         { history_btn }
                         { brand_node }
-                        { zero_badge }
                     }
                     row {
                         style: right_group_style
                         { model_btn_slot }
                         { yolo_slot }
-                        { cmd_btn }
-                        { settings_btn }
                         { theme_btn }
                         { files_btn }
                     }
@@ -344,7 +370,8 @@ pub(crate) fn mount_workspace_header(
 ///
 /// - `&AgentClientState` - Shared reactive client state.
 /// - `ThemeTokens` - Active design tokens.
-/// - `bool` - `true` on compact viewports.
+/// - `WorkspaceViewportMode` - Active responsive breakpoint tier.
+/// - `f32` - Active viewport logical height in pixels.
 ///
 /// # Returns
 ///
@@ -353,10 +380,55 @@ pub(crate) fn mount_workspace_header(
 pub(crate) fn mount_center_stage(
     state: &AgentClientState,
     tokens: ThemeTokens,
-    is_compact: bool,
+    vp_mode: WorkspaceViewportMode,
+    vp_height: f32,
 ) -> NodeId {
     let pal: ThemePalette = tokens.get_palette();
     let center_sig: Signal<WorkspaceCenterView> = state.get_center_view();
+    let is_compact: bool = vp_mode == WorkspaceViewportMode::Mobile;
+    let st_body: AgentClientState = state.clone();
+    let build_center_body = move || -> Vec<NodeId> {
+        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let active: WorkspaceCenterView = center_sig.get();
+        let child: NodeId = match active {
+            WorkspaceCenterView::Chat => {
+                mount_chat_panel(&st_body, live_tok, is_compact, vp_height)
+            }
+            WorkspaceCenterView::Code => mount_code_viewer_panel(&st_body, live_tok, vp_height),
+            WorkspaceCenterView::Terminal => mount_terminal_panel(&st_body, live_tok),
+            WorkspaceCenterView::Swarm => mount_swarm_panel(&st_body, live_tok),
+            WorkspaceCenterView::Skills => mount_progressive_panel(&st_body, live_tok),
+        };
+        vec![child]
+    };
+    let body_host_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexGrow(1.0)
+        MinHeight(Length::Px(0.0))
+        FlexDirection::Column
+    };
+    let body_host: NodeId = view! {
+        column {
+            style: body_host_style
+            bind_children: build_center_body
+        }
+    };
+    let stage_style: Style = style! {
+        FlexGrow(1.0)
+        MinWidth(Length::Px(0.0))
+        Height(Length::Percent(100.0))
+        FlexDirection::Column
+        Background(pal.get_background())
+        Overflow::Hidden
+    };
+    if vp_mode == WorkspaceViewportMode::Desktop {
+        return view! {
+            column {
+                style: stage_style
+                { body_host }
+            }
+        };
+    }
     let tab_idx: Signal<usize> = Signal::new(match center_sig.get_untracked() {
         WorkspaceCenterView::Chat => 0,
         WorkspaceCenterView::Code => 1,
@@ -418,38 +490,6 @@ pub(crate) fn mount_center_stage(
         }
     };
     let strip_divider: NodeId = EuvDivider::horizontal(tokens).mount();
-    let st_body: AgentClientState = state.clone();
-    let build_center_body = move || -> Vec<NodeId> {
-        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
-        let active: WorkspaceCenterView = center_sig.get();
-        let child: NodeId = match active {
-            WorkspaceCenterView::Chat => mount_chat_panel(&st_body, live_tok, is_compact),
-            WorkspaceCenterView::Code => mount_code_viewer_panel(&st_body, live_tok),
-            WorkspaceCenterView::Terminal => mount_terminal_panel(&st_body, live_tok),
-            WorkspaceCenterView::Swarm => mount_swarm_panel(&st_body, live_tok),
-            WorkspaceCenterView::Skills => mount_progressive_panel(&st_body, live_tok),
-        };
-        vec![child]
-    };
-    let body_host_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FlexGrow(1.0)
-        MinHeight(Length::Px(0.0))
-        FlexDirection::Column
-    };
-    let body_host: NodeId = view! {
-        column {
-            style: body_host_style
-            bind_children: build_center_body
-        }
-    };
-    let stage_style: Style = style! {
-        FlexGrow(1.0)
-        MinWidth(Length::Px(0.0))
-        Height(Length::Percent(100.0))
-        FlexDirection::Column
-        Background(pal.get_background())
-    };
     let stage_node: NodeId = view! {
         column {
             style: stage_style
@@ -558,96 +598,6 @@ pub(crate) fn mount_mobile_tools_stage(state: &AgentClientState, tokens: ThemeTo
         (),
     );
     container
-}
-
-/// Lazily mounts the global `EuvCommand` + `EuvModal` command palette on first open.
-///
-/// # Arguments
-///
-/// - `&AgentClientState` - Shared reactive client state.
-/// - `ThemeTokens` - Active design tokens.
-///
-/// # Returns
-///
-/// - `NodeId` - Mounted command palette modal handle.
-#[must_use]
-pub(crate) fn mount_agent_cmd_palette_modal(
-    state: &AgentClientState,
-    tokens: ThemeTokens,
-) -> NodeId {
-    let cmd_open: Signal<bool> = state.get_cmd_palette_open();
-    let cmd_query: Signal<String> = state.get_cmd_palette_query();
-    let items: Vec<String> = vec![
-        SHELL_CMD_NEW_THREAD.to_string(),
-        SHELL_CMD_OPEN_MODELS.to_string(),
-        SHELL_CMD_VIEW_CHAT.to_string(),
-        SHELL_CMD_VIEW_CODE.to_string(),
-        SHELL_CMD_VIEW_TERMINAL.to_string(),
-        SHELL_CMD_VIEW_SWARM.to_string(),
-        SHELL_CMD_VIEW_SKILLS.to_string(),
-        SHELL_CMD_OPEN_CLONE.to_string(),
-        SHELL_CMD_OPEN_SETTINGS.to_string(),
-        SHELL_CMD_TOGGLE_YOLO.to_string(),
-        SHELL_CMD_TOGGLE_THEME.to_string(),
-    ];
-    let selected: Signal<Option<usize>> = Signal::new(None);
-    let st_sel: AgentClientState = state.clone();
-    let cmd_list: NodeId = view! {
-        EuvCommand {
-            items: items
-            selected: selected
-            tokens: tokens
-            query: cmd_query
-            placeholder: SHELL_CMD_PLACEHOLDER
-            frameless: true
-        }
-    };
-    let (cmd_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
-        Effect::new(move || {
-            if let Some(idx) = selected.get() {
-                match idx {
-                    0 => {
-                        let _: String = st_sel.create_new_thread();
-                    }
-                    1 => {
-                        let _: bool = st_sel.get_models_modal_open().set_if_changed(true);
-                    }
-                    2 => st_sel.switch_center_view(WorkspaceCenterView::Chat),
-                    3 => st_sel.switch_center_view(WorkspaceCenterView::Code),
-                    4 => st_sel.switch_center_view(WorkspaceCenterView::Terminal),
-                    5 => st_sel.switch_center_view(WorkspaceCenterView::Swarm),
-                    6 => st_sel.switch_center_view(WorkspaceCenterView::Skills),
-                    7 => {
-                        let _: bool = st_sel.get_clone_modal_open().set_if_changed(true);
-                    }
-                    8 => {
-                        let _: bool = st_sel.get_settings_modal_open().set_if_changed(true);
-                    }
-                    9 => st_sel.toggle_yolo(None),
-                    _ => st_sel.toggle_theme_mode(),
-                }
-                let _: bool = selected.set_if_changed(None);
-                let _: bool = cmd_open.set_if_changed(false);
-            }
-        })
-    });
-    let modal: NodeId = view! {
-        EuvModal {
-            open: cmd_open
-            title: SHELL_CMD_MODAL_TITLE.to_string()
-            body: cmd_list
-            tokens: tokens
-        }
-    };
-    attach_live_theme_remap(state, modal, tokens);
-    let ctx: Context = current_context();
-    ctx.get_scene().with_write(
-        |tree: &mut SceneTree| {
-            tree.attach_scope(modal, cmd_scope);
-        },
-        (),
-    );
-    modal
 }
 
 /// Attaches a zero-cost lazy portal slot that mounts `build_overlay` only when `open_sig` first becomes `true`.
@@ -784,7 +734,8 @@ pub fn mount_agent_root(state: &AgentClientState) -> NodeId {
                 } else {
                     None
                 };
-                let center_node: NodeId = mount_center_stage(&st_shell, live_tok, false);
+                let center_node: NodeId =
+                    mount_center_stage(&st_shell, live_tok, vp_mode, vp.get_height());
                 let right_nodes: Option<(NodeId, NodeId)> = if show_right {
                     let right_wrap_style: Style = style! {
                         Width(Length::Px(RIGHT_TREE_WIDTH_DESKTOP_PX))
@@ -833,7 +784,8 @@ pub fn mount_agent_root(state: &AgentClientState) -> NodeId {
                         style: body_row_style
                     }
                 };
-                let center_node: NodeId = mount_center_stage(&st_shell, live_tok, false);
+                let center_node: NodeId =
+                    mount_center_stage(&st_shell, live_tok, vp_mode, vp.get_height());
                 let right_nodes: Option<(NodeId, NodeId)> = if show_right {
                     let right_wrap_style: Style = style! {
                         Width(Length::Px(RIGHT_TREE_WIDTH_TABLET_PX))
@@ -866,14 +818,15 @@ pub fn mount_agent_root(state: &AgentClientState) -> NodeId {
                 vec![header, body_row]
             }
             WorkspaceViewportMode::Mobile => {
+                let vp_h: f32 = vp.get_height();
                 let st_m: AgentClientState = st_shell.clone();
                 let build_mobile_body = move || -> Vec<NodeId> {
                     let cur_tok: ThemeTokens = live_tokens_untracked(live_tok);
                     let child: NodeId = match mobile_pane_sig.get() {
                         MobileWorkspacePane::History => mount_history_pane(&st_m, cur_tok),
-                        MobileWorkspacePane::Chat => mount_chat_panel(&st_m, cur_tok, true),
+                        MobileWorkspacePane::Chat => mount_chat_panel(&st_m, cur_tok, true, vp_h),
                         MobileWorkspacePane::Files => mount_code_tree_pane(&st_m, cur_tok),
-                        MobileWorkspacePane::Code => mount_code_viewer_panel(&st_m, cur_tok),
+                        MobileWorkspacePane::Code => mount_code_viewer_panel(&st_m, cur_tok, vp_h),
                         MobileWorkspacePane::Tools => mount_mobile_tools_stage(&st_m, cur_tok),
                     };
                     vec![child]
@@ -963,11 +916,6 @@ pub fn mount_agent_root(state: &AgentClientState) -> NodeId {
             bind_children: build_responsive_workspace
         }
     };
-    let cmd_slot: NodeId = mount_lazy_overlay_slot(
-        state,
-        state.get_cmd_palette_open(),
-        mount_agent_cmd_palette_modal,
-    );
     let clone_slot: NodeId = mount_lazy_overlay_slot(
         state,
         state.get_clone_modal_open(),
@@ -1046,7 +994,6 @@ pub fn mount_agent_root(state: &AgentClientState) -> NodeId {
         column {
             style: root_style
             { workspace_shell }
-            { cmd_slot }
             { clone_slot }
             { settings_slot }
             { tablet_history_slot }

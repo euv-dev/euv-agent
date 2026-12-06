@@ -200,3 +200,73 @@ fn headless_smoke_renders_deterministic_frame_hash() {
     assert_eq!(first.get_frame_hash(), second.get_frame_hash());
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
 }
+
+#[test]
+fn right_code_tree_displays_clean_basenames_supports_collapse_and_filter() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("code-tree-ux");
+    seed_sample_workspace(&ws);
+    let deep_dir: PathBuf = ws.join("app").join("src").join("pages").join("models");
+    fs::create_dir_all(&deep_dir).unwrap();
+    fs::write(
+        deep_dir.join("custom_provider_panel.rs"),
+        "pub fn panel() {}\n",
+    )
+    .unwrap();
+    let mut spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1440,
+        900,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    spec.set_initial_scale(2.0);
+    let (mut app, state): (App, AgentClientState) = create_agent_app_for_platform(spec).unwrap();
+    let tree: FileTreeNode = state.get_workspace_tree().get_untracked();
+    let expanded: BTreeSet<String> = state.get_expanded_dirs().get_untracked();
+    let initial_rows: Vec<CodeTreeVisibleRow> = flatten_visible_tree_rows(&tree, &expanded, "");
+    assert!(
+        initial_rows
+            .iter()
+            .all(|r: &CodeTreeVisibleRow| { !r.get_display_name().contains('/') })
+    );
+    let src_row: &CodeTreeVisibleRow = initial_rows
+        .iter()
+        .find(|r: &&CodeTreeVisibleRow| r.get_rel_path() == "src/lib.rs")
+        .unwrap();
+    assert_eq!(src_row.get_display_name(), "lib.rs");
+    state.toggle_tree_dir("src");
+    let collapsed_rows: Vec<CodeTreeVisibleRow> =
+        flatten_visible_tree_rows(&tree, &state.get_expanded_dirs().get_untracked(), "");
+    assert!(
+        !collapsed_rows
+            .iter()
+            .any(|r: &CodeTreeVisibleRow| r.get_rel_path() == "src/lib.rs")
+    );
+    let filtered_rows: Vec<CodeTreeVisibleRow> = flatten_visible_tree_rows(
+        &tree,
+        &state.get_expanded_dirs().get_untracked(),
+        "custom_provider",
+    );
+    assert_eq!(filtered_rows.len(), 1);
+    assert_eq!(
+        filtered_rows[0].get_display_name(),
+        "custom_provider_panel.rs"
+    );
+    assert_eq!(filtered_rows[0].get_parent_dir(), "app/src/pages/models");
+    let _: bool = state
+        .get_tree_filter_query()
+        .set("custom_provider".to_string());
+    let stats: FrameStats = app.step_frame().unwrap();
+    assert_ne!(stats.get_frame_hash(), 0);
+    let report: UiAnomalyReport =
+        UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
+    assert_eq!(
+        report.get_error_count(),
+        0,
+        "Filtered code tree UI anomaly errors: {:?}",
+        report.get_findings()
+    );
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}

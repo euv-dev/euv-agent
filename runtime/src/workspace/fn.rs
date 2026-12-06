@@ -403,3 +403,71 @@ fn search_dir_recursive(
         }
     }
 }
+
+/// Reads the committed `HEAD` revision of `rel_path` inside `workspace_root` for read-only Git diff inspection.
+///
+/// # Arguments
+///
+/// - `&Path` - Workspace root directory.
+/// - `&str` - Workspace-relative POSIX file path.
+///
+/// # Returns
+///
+/// - `Option<String>` - Committed UTF-8 file text from `HEAD`, or `None` if untracked or unavailable.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+pub fn read_git_head_file(workspace_root: &Path, rel_path: &str) -> Option<String> {
+    let trimmed: &str = rel_path.trim().trim_start_matches('/');
+    if trimmed.is_empty() || trimmed.contains("..") {
+        return None;
+    }
+    let spec: String = format!("HEAD:{trimmed}");
+    let out: Output = Command::new(WORKSPACE_GIT_BIN)
+        .arg(WORKSPACE_GIT_SHOW)
+        .arg(&spec)
+        .current_dir(workspace_root)
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    String::from_utf8(out.stdout).ok()
+}
+
+/// WebAssembly stub returning `None` for local Git `HEAD` blob reads.
+///
+/// # Arguments
+///
+/// - `&Path` - Workspace root directory (unused on WebAssembly).
+/// - `&str` - Workspace-relative file path (unused on WebAssembly).
+///
+/// # Returns
+///
+/// - `Option<String>` - Always returns `None` on WebAssembly.
+#[cfg(target_arch = "wasm32")]
+#[must_use]
+pub fn read_git_head_file(_workspace_root: &Path, _rel_path: &str) -> Option<String> {
+    None
+}
+
+/// Computes a read-only [`FileDiffPayload`] comparing committed Git `HEAD` against `current_text` for `rel_path`.
+///
+/// # Arguments
+///
+/// - `&Path` - Workspace root directory.
+/// - `&str` - Workspace-relative POSIX file path.
+/// - `&str` - Current working-tree UTF-8 content on disk.
+///
+/// # Returns
+///
+/// - `FileDiffPayload` - Read-only diff payload between `HEAD` (or `current_text` when untracked) and `current_text`.
+#[must_use]
+pub fn compute_workspace_git_diff(
+    workspace_root: &Path,
+    rel_path: &str,
+    current_text: &str,
+) -> FileDiffPayload {
+    let old_text: String =
+        read_git_head_file(workspace_root, rel_path).unwrap_or_else(|| current_text.to_string());
+    compute_line_diff(rel_path, &old_text, current_text)
+}

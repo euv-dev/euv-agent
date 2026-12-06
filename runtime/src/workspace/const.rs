@@ -103,3 +103,9 @@ pub const EXT_SWIFT: &str = "swift";
 
 /// Extension literal for Java source files.
 pub const EXT_JAVA: &str = "java";
+
+/// Git executable binary name used for read-only HEAD diff inspection.
+pub const WORKSPACE_GIT_BIN: &str = "git";
+
+/// Git subcommand reading committed file blobs from `HEAD`.
+pub const WORKSPACE_GIT_SHOW: &str = "show";

@@ -1,119 +1,122 @@
 use super::*;
 
-/// Mounts the Codex Center Chat panel containing quick commands, scrollable conversation thread, inline Dynamic AI UI blocks, and anchored composer.
+/// Mounts the Codex Center Chat stage with a clean centered reading lane, viewport-scaled conversation scroll area, welcome command pills when empty, inline Dynamic AI UI blocks, and anchored bottom composer.
 ///
 /// # Arguments
 ///
 /// - `&AgentClientState` - Shared reactive client state.
 /// - `ThemeTokens` - Active design tokens.
-/// - `bool` - `true` on compact mobile screens for tighter thread height.
+/// - `bool` - `true` on compact mobile screens for tighter padding.
+/// - `f32` - Active viewport logical height used to scale the conversation pane smoothly.
 ///
 /// # Returns
 ///
 /// - `NodeId` - Mounted chat stage column handle.
 #[must_use]
-pub fn mount_chat_panel(state: &AgentClientState, tokens: ThemeTokens, is_compact: bool) -> NodeId {
-    let st_status: AgentClientState = state.clone();
-    let on_status = move |_: &UiEvent| {
-        st_status.submit_user_input(CMD_STATUS);
-    };
-    let status_btn: NodeId = view! {
-        EuvButton {
-            label: CHAT_BTN_STATUS.to_string()
-            tokens: tokens
-            outline()
-            small()
-            on_click: on_status
-        }
-    };
-    let st_help: AgentClientState = state.clone();
-    let on_help = move |_: &UiEvent| {
-        st_help.submit_user_input(CMD_HELP);
-    };
-    let help_btn: NodeId = view! {
-        EuvButton {
-            label: CHAT_BTN_HELP.to_string()
-            tokens: tokens
-            outline()
-            small()
-            on_click: on_help
-        }
-    };
-    let st_skills: AgentClientState = state.clone();
-    let on_skills = move |_: &UiEvent| {
-        st_skills.submit_user_input(CMD_SKILLS);
-    };
-    let skills_btn: NodeId = view! {
-        EuvButton {
-            label: CHAT_BTN_SKILLS.to_string()
-            tokens: tokens
-            outline()
-            small()
-            on_click: on_skills
-        }
-    };
-    let st_clear: AgentClientState = state.clone();
-    let on_clear = move |_: &UiEvent| {
-        st_clear.submit_user_input(CMD_CLEAR);
-    };
-    let clear_btn: NodeId = view! {
-        EuvButton {
-            label: CHAT_BTN_CLEAR.to_string()
-            tokens: tokens
-            outline()
-            small()
-            on_click: on_clear
-        }
-    };
-    let target_sig: Signal<ExecutionTarget> = state.get_execution_target();
-    let build_target_badge = move || -> Vec<NodeId> {
-        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
-        let (label, tone): (&str, EuvTone) = match target_sig.get() {
-            ExecutionTarget::Local => (TARGET_LABEL_LOCAL, EuvTone::Neutral),
-            ExecutionTarget::RemotePeer => (TARGET_LABEL_REMOTE, EuvTone::Success),
-        };
-        let badge: NodeId = view! {
-            EuvBadge {
-                label: label.to_string()
-                tone: tone
-                tokens: live_tok
-            }
-        };
-        vec![badge]
-    };
-    let badge_host_style: Style = style! {
-        FlexDirection::Row
-        AlignItems::Center
-    };
-    let target_badge_host: NodeId = view! {
-        row {
-            style: badge_host_style
-            bind_children: build_target_badge
-        }
-    };
-    let toolbar: NodeId = if is_compact {
-        EuvToolbar::new(tokens)
-            .surface(true)
-            .left_item(status_btn)
-            .left_item(help_btn)
-            .right_item(target_badge_host)
-            .mount()
-    } else {
-        EuvToolbar::new(tokens)
-            .surface(true)
-            .left_item(status_btn)
-            .left_item(help_btn)
-            .left_item(skills_btn)
-            .left_item(clear_btn)
-            .right_item(target_badge_host)
-            .mount()
-    };
-    let thread_height: f32 = if is_compact { 260.0 } else { 360.0 };
+pub fn mount_chat_panel(
+    state: &AgentClientState,
+    tokens: ThemeTokens,
+    is_compact: bool,
+    vp_height: f32,
+) -> NodeId {
+    let pal: ThemePalette = tokens.get_palette();
+    let reserved_h: f32 = if is_compact { 270.0 } else { 230.0 };
+    let thread_height: f32 = (vp_height - reserved_h).max(260.0);
     let chat_thread: NodeId = EuvChatThread::new(state.get_chat_messages(), tokens)
         .max_height(thread_height)
         .empty_title(CHAT_EMPTY_TITLE)
         .empty_subtitle(CHAT_EMPTY_SUBTITLE)
         .mount();
+    let msg_sig: Signal<Vec<ChatMessageData>> = state.get_chat_messages();
+    let st_quick: AgentClientState = state.clone();
+    let build_welcome_chips = move || -> Vec<NodeId> {
+        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+        if !msg_sig.get().is_empty() {
+            return Vec::new();
+        }
+        let st_m: AgentClientState = st_quick.clone();
+        let on_models = move |_: &UiEvent| {
+            let _: bool = st_m.get_models_modal_open().set_if_changed(true);
+        };
+        let models_chip: NodeId = view! {
+            EuvButton {
+                label: CMD_MODELS.to_string()
+                tokens: live_tok
+                outline()
+                small()
+                on_click: on_models
+            }
+        };
+        let st_s: AgentClientState = st_quick.clone();
+        let on_status = move |_: &UiEvent| {
+            st_s.submit_user_input(CMD_STATUS);
+        };
+        let status_chip: NodeId = view! {
+            EuvButton {
+                label: CHAT_BTN_STATUS.to_string()
+                tokens: live_tok
+                outline()
+                small()
+                on_click: on_status
+            }
+        };
+        let st_k: AgentClientState = st_quick.clone();
+        let on_skills = move |_: &UiEvent| {
+            st_k.submit_user_input(CMD_SKILLS);
+        };
+        let skills_chip: NodeId = view! {
+            EuvButton {
+                label: CHAT_BTN_SKILLS.to_string()
+                tokens: live_tok
+                outline()
+                small()
+                on_click: on_skills
+            }
+        };
+        let st_h: AgentClientState = st_quick.clone();
+        let on_help = move |_: &UiEvent| {
+            st_h.submit_user_input(CMD_HELP);
+        };
+        let help_chip: NodeId = view! {
+            EuvButton {
+                label: CHAT_BTN_HELP.to_string()
+                tokens: live_tok
+                outline()
+                small()
+                on_click: on_help
+            }
+        };
+        let chip_row_style: Style = style! {
+            Width(Length::Percent(100.0))
+            FlexDirection::Row
+            FlexWrap::Wrap
+            JustifyContent::Center
+            AlignItems::Center
+            Gap(SPACE_XS)
+            Padding(Edges::new(0.0, 0.0, SPACE_XS, 0.0))
+        };
+        let row_node: NodeId = view! {
+            row {
+                style: chip_row_style
+                { models_chip }
+                { status_chip }
+                { skills_chip }
+                { help_chip }
+            }
+        };
+        vec![row_node]
+    };
+    let welcome_host_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Column
+        FlexShrink(0.0)
+    };
+    let welcome_host: NodeId = view! {
+        column {
+            style: welcome_host_style
+            bind_children: build_welcome_chips
+        }
+    };
     let blocks_sig: Signal<Vec<DynamicUiBlock>> = state.get_dynamic_blocks();
     let st_dyn: AgentClientState = state.clone();
     let build_dynamic_strip = move || -> Vec<NodeId> {
@@ -133,7 +136,7 @@ pub fn mount_chat_panel(state: &AgentClientState, tokens: ThemeTokens, is_compac
         };
         let dyn_scroll_style: Style = style! {
             Width(Length::Percent(100.0))
-            MaxHeight(Length::Px(if is_compact { 180.0 } else { 240.0 }))
+            MaxHeight(Length::Px(if is_compact { 180.0 } else { 260.0 }))
             Overflow::Scroll
         };
         let dyn_col: NodeId = view! {
@@ -228,24 +231,37 @@ pub fn mount_chat_panel(state: &AgentClientState, tokens: ThemeTokens, is_compac
         FlexDirection::Column
         Gap(SPACE_SM)
     };
+    let lane_pad: f32 = if is_compact { SPACE_SM } else { SPACE_MD };
+    let reading_lane_style: Style = style! {
+        Width(Length::Percent(100.0))
+        MaxWidth(Length::Px(CENTER_READING_MAX_WIDTH_PX))
+        Height(Length::Percent(100.0))
+        AlignSelf::Center
+        FlexDirection::Column
+        JustifyContent::SpaceBetween
+        Gap(SPACE_SM)
+        Padding(Edges::new(lane_pad, lane_pad, lane_pad, lane_pad))
+    };
     let panel_style: Style = style! {
         Width(Length::Percent(100.0))
         Height(Length::Percent(100.0))
         FlexDirection::Column
-        JustifyContent::SpaceBetween
-        Gap(SPACE_SM)
-        Padding(Edges::all(SPACE_SM))
+        AlignItems::Center
+        Background(pal.get_background())
     };
     view! {
         column {
             style: panel_style
             column {
-                style: main_area_style
-                { toolbar }
-                { chat_thread }
-                { dynamic_host }
+                style: reading_lane_style
+                column {
+                    style: main_area_style
+                    { chat_thread }
+                    { dynamic_host }
+                }
+                { welcome_host }
+                { composer_host }
             }
-            { composer_host }
         }
     }
 }

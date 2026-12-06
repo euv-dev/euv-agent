@@ -23,10 +23,10 @@ pub const APP_BRAND_NAME: &str = "euv-agent";
 pub const APP_WINDOW_TITLE: &str = "euv-agent — Cross-Platform Agent Client";
 
 /// Default desktop window logical width in pixels.
-pub const APP_DEFAULT_WIDTH: u32 = 1280;
+pub const APP_DEFAULT_WIDTH: u32 = 1440;
 
 /// Default desktop window logical height in pixels.
-pub const APP_DEFAULT_HEIGHT: u32 = 820;
+pub const APP_DEFAULT_HEIGHT: u32 = 900;
 
 /// Minimum host viewport dimension supporting compact mobile and wearable tests.
 pub const APP_MIN_VIEWPORT_DIM: u32 = 320;
@@ -206,13 +206,22 @@ pub const VIEWPORT_DESKTOP_MIN_PX: f32 = 1024.0;
 pub const VIEWPORT_TABLET_MIN_PX: f32 = 768.0;
 
 /// Width in logical pixels of the left Conversation History pane on Desktop viewports.
-pub const LEFT_HISTORY_WIDTH_PX: f32 = 240.0;
+pub const LEFT_HISTORY_WIDTH_PX: f32 = 252.0;
 
 /// Width in logical pixels of the right Code Tree pane on Desktop viewports.
-pub const RIGHT_TREE_WIDTH_DESKTOP_PX: f32 = 264.0;
+pub const RIGHT_TREE_WIDTH_DESKTOP_PX: f32 = 320.0;
 
 /// Width in logical pixels of the right Code Tree pane on Tablet viewports.
-pub const RIGHT_TREE_WIDTH_TABLET_PX: f32 = 228.0;
+pub const RIGHT_TREE_WIDTH_TABLET_PX: f32 = 276.0;
+
+/// Maximum logical reading width in pixels for the centered Codex chat lane.
+pub const CENTER_READING_MAX_WIDTH_PX: f32 = 840.0;
+
+/// Maximum indentation steps applied in the right Code Tree so deep filenames never truncate.
+pub const CODE_TREE_MAX_INDENT_DEPTH: usize = 6;
+
+/// Horizontal pixel indentation per directory depth level in the right Code Tree.
+pub const CODE_TREE_INDENT_STEP_PX: f32 = 12.0;
 
 /// Default title assigned to a freshly created empty conversation thread.
 pub const DEFAULT_THREAD_TITLE: &str = "New Conversation";

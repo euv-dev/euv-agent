@@ -31,6 +31,7 @@ impl AgentClientState {
             AgentRpcResponse::DirectoryTree(tree) => tree,
             _ => FileTreeNode::default(),
         };
+        let initial_expanded: BTreeSet<String> = collect_default_expanded_dirs(&initial_tree);
         let initial_progressive: ProgressiveContextState =
             match engine.dispatch_rpc(AgentRpcRequest::ScanProgressiveRules {
                 workspace_root: None,
@@ -118,8 +119,6 @@ impl AgentClientState {
         );
         let client: Self = Self {
             theme,
-            cmd_palette_open: Signal::new(false),
-            cmd_palette_query: Signal::new(String::new()),
             settings_modal_open: Signal::new(false),
             models_modal_open: Signal::new(false),
             model_config_path,
@@ -167,9 +166,10 @@ impl AgentClientState {
             selected_model_idx: Signal::new(0),
             status_banner: Signal::new(STATUS_READY.to_string()),
             workspace_tree: Signal::new(initial_tree),
+            tree_filter_query: Signal::new(String::new()),
+            expanded_dirs: Signal::new(initial_expanded),
             selected_file_path: Signal::new(None),
             file_preview: Signal::new(None),
-            editor_draft: Signal::new(String::new()),
             latest_diff: Signal::new(None),
             clone_modal_open: Signal::new(false),
             clone_url_input: Signal::new(String::new()),
@@ -1047,16 +1047,14 @@ impl AgentClientState {
                 let _: bool = self
                     .get_selected_file_path()
                     .set_if_changed(Some(preview.get_rel_path().clone()));
-                let _: bool = self
-                    .get_editor_draft()
-                    .set_if_changed(preview.get_content().clone());
                 let _: bool = self.get_file_preview().set(Some(preview.clone()));
                 let _: bool = self
                     .get_code_stage_mode()
                     .set_if_changed(CodeStageMode::Preview);
                 self.switch_center_view(WorkspaceCenterView::Code);
+                self.refresh_active_file_git_diff();
                 let _: bool = self.get_status_banner().set_if_changed(format!(
-                    "Previewing {} ({}, {} lines)",
+                    "Viewing {} ({}, {} lines)",
                     preview.get_rel_path(),
                     preview.get_language(),
                     preview.get_line_count()
@@ -1069,28 +1067,16 @@ impl AgentClientState {
         }
     }
 
-    /// Computes a live diff preview for the current editor draft without writing to disk.
-    pub fn preview_editor_diff(&self) {
-        let Some(rel_path) = self.get_selected_file_path().get_untracked() else {
+    /// Computes a read-only Git `HEAD` vs working-tree diff for the currently viewed file without modifying disk.
+    pub fn refresh_active_file_git_diff(&self) {
+        let Some(preview) = self.get_file_preview().get_untracked() else {
             return;
         };
-        let draft: String = self.get_editor_draft().get_untracked();
-        let resp: AgentRpcResponse = self.dispatch_target_rpc(AgentRpcRequest::DiffFile {
-            path: rel_path,
-            proposed_content: draft,
-        });
-        if let AgentRpcResponse::DiffResult(diff) = resp {
-            let _: bool = self.get_latest_diff().set(Some(diff));
-        }
-    }
-
-    /// Saves the current editor buffer atomically to the active Local or Remote Peer target.
-    pub fn save_active_file(&self) {
-        let Some(rel_path) = self.get_selected_file_path().get_untracked() else {
-            return;
-        };
-        let content: String = self.get_editor_draft().get_untracked();
-        self.write_file_content(&rel_path, content);
+        let rel_path: String = preview.get_rel_path().clone();
+        let ws_root_str: String = self.get_engine().device_info().get_workspace_root().clone();
+        let diff: FileDiffPayload =
+            compute_workspace_git_diff(Path::new(&ws_root_str), &rel_path, preview.get_content());
+        let _: bool = self.get_latest_diff().set(Some(diff));
     }
 
     /// Writes `content` to `rel_path` on the active target, updating preview, diff, and approval gates.
@@ -1660,7 +1646,7 @@ impl AgentClientState {
                 if let Some(path) = maybe_path {
                     self.open_file_preview(&path);
                 }
-                self.preview_editor_diff();
+                self.refresh_active_file_git_diff();
                 if let Some(diff) = self.get_latest_diff().get_untracked() {
                     let block: DynamicUiBlock = DynamicUiBlock::DiffPreview {
                         title: format!("{DYN_TITLE_FILE_DIFF}: {}", diff.get_rel_path()),
@@ -2181,5 +2167,52 @@ impl AgentClientState {
                 ),
             ],
         }
+    }
+
+    /// Toggles expand/collapse state for directory `rel_path` in the right Code Explorer.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Workspace-relative directory path to toggle.
+    pub fn toggle_tree_dir(&self, rel_path: &str) {
+        let mut dirs: BTreeSet<String> = self.get_expanded_dirs().get_untracked();
+        if dirs.contains(rel_path) {
+            let _: bool = dirs.remove(rel_path);
+        } else {
+            let _: bool = dirs.insert(rel_path.to_string());
+        }
+        let _: bool = self.get_expanded_dirs().set_if_changed(dirs);
+    }
+
+    /// Returns the clean workspace folder basename displayed in the Codex sidebar and header.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Workspace directory basename or fallback brand name.
+    #[must_use]
+    pub fn workspace_folder_name(&self) -> String {
+        let root_str: String = self.get_engine().device_info().get_workspace_root().clone();
+        Path::new(&root_str)
+            .file_name()
+            .and_then(|s: &OsStr| s.to_str())
+            .filter(|s: &&str| !s.trim().is_empty())
+            .unwrap_or(APP_BRAND_NAME)
+            .to_string()
+    }
+
+    /// Returns the active conversation thread title for the Codex center header.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Active thread title string.
+    #[must_use]
+    pub fn active_thread_title(&self) -> String {
+        let active_id: String = self.get_active_thread_id().get_untracked();
+        self.get_threads()
+            .get_untracked()
+            .iter()
+            .find(|t: &&AgentConversationThread| t.get_id().as_str() == active_id.as_str())
+            .map(|t: &AgentConversationThread| t.get_title().clone())
+            .unwrap_or_else(|| DEFAULT_THREAD_TITLE.to_string())
     }
 }

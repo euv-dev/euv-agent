@@ -26,15 +26,13 @@ pub enum WorkspaceCenterView {
     Skills,
 }
 
-/// Sub-mode inside the Center Code Stage (`Preview`, `Edit`, or `Diff`).
+/// Sub-mode inside the read-only Center Code Stage (`Preview` or `Diff`).
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 pub enum CodeStageMode {
-    /// Syntax-highlighted Eva code preview with line numbers (default when clicking a file).
+    /// Read-only syntax-highlighted Eva code preview with line numbers (default when clicking a file).
     #[default]
     Preview,
-    /// Multi-line inline code editor buffer.
-    Edit,
-    /// Live unified before/after diff viewer.
+    /// Read-only unified/side-by-side Git diff viewer comparing `HEAD` against the current file.
     Diff,
 }
 

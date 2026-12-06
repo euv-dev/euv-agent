@@ -15,17 +15,34 @@ pub struct AgentConversationThread {
     pub(crate) dynamic_blocks: Vec<DynamicUiBlock>,
 }
 
+/// Flattened visible row entry rendered inside the Codex right-hand Code Explorer pane.
+#[derive(Clone, Data, Debug, Default, New, PartialEq)]
+pub struct CodeTreeVisibleRow {
+    /// Workspace-relative file or directory path used as selection and click key.
+    pub(crate) rel_path: String,
+    /// Clean filename or directory basename displayed without redundant parent path prefixes.
+    pub(crate) display_name: String,
+    /// Optional muted parent directory path displayed under matched files during search filtering.
+    pub(crate) parent_dir: String,
+    /// Zero-based visual indentation depth inside the tree.
+    #[get(type(copy))]
+    pub(crate) depth: usize,
+    /// Whether this entry represents a collapsible directory.
+    #[get(type(copy))]
+    pub(crate) is_dir: bool,
+    /// Whether this directory is currently expanded.
+    #[get(type(copy))]
+    pub(crate) is_expanded: bool,
+    /// Byte size for regular files (`0` for directories).
+    #[get(type(copy))]
+    pub(crate) file_size: u64,
+}
+
 /// Shared reactive application state unifying the single-page Codex PC & Mobile workspace, multi-thread history, code tree/preview, progressive rules, permissions/YOLO, peer interop, and Antigravity Swarm.
 #[derive(Clone, CustomDebug, Data)]
 pub struct AgentClientState {
     /// Active reactive theme controller supporting all 17 `euv-ui` schemes in Light and Dark modes.
     pub(crate) theme: UiThemeState,
-    /// Command palette modal open signal.
-    #[get(type(copy))]
-    pub(crate) cmd_palette_open: Signal<bool>,
-    /// Command palette filter query signal.
-    #[get(type(copy))]
-    pub(crate) cmd_palette_query: Signal<String>,
     /// Unified Peer Interop & 17-Scheme Settings modal open signal.
     #[get(type(copy))]
     pub(crate) settings_modal_open: Signal<bool>,
@@ -161,18 +178,21 @@ pub struct AgentClientState {
     /// Reactive status banner caption shown across views.
     #[get(type(copy))]
     pub(crate) status_banner: Signal<String>,
-    /// Current workspace root directory tree rendered in `EuvTree`.
+    /// Current workspace root directory tree rendered in the right Code Explorer.
     #[get(type(copy))]
     pub(crate) workspace_tree: Signal<FileTreeNode>,
+    /// Instant filename/path filter query for the right Code Explorer.
+    #[get(type(copy))]
+    pub(crate) tree_filter_query: Signal<String>,
+    /// Set of expanded workspace-relative directory paths in the right Code Explorer.
+    #[get(type(copy))]
+    pub(crate) expanded_dirs: Signal<BTreeSet<String>>,
     /// Currently selected workspace file path in Code Explorer.
     #[get(type(copy))]
     pub(crate) selected_file_path: Signal<Option<String>>,
-    /// Loaded source preview of the currently selected file.
+    /// Loaded read-only source preview of the currently selected file.
     #[get(type(copy))]
     pub(crate) file_preview: Signal<Option<FilePreviewPayload>>,
-    /// Editable buffer synchronized with the selected file for inline code modifications.
-    #[get(type(copy))]
-    pub(crate) editor_draft: Signal<String>,
     /// Latest computed before/after diff rendered in `EuvDiffViewer`.
     #[get(type(copy))]
     pub(crate) latest_diff: Signal<Option<FileDiffPayload>>,
