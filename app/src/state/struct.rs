@@ -187,6 +187,9 @@ pub struct AgentClientState {
     /// Current workspace root directory tree rendered in the right Code Explorer.
     #[get(type(copy))]
     pub(crate) workspace_tree: Signal<FileTreeNode>,
+    /// Live Git decoration statuses (`M`/`A`/`U`/`D`/`R`/`!`/`Ignored`) mapped by relative POSIX path.
+    #[get(type(copy))]
+    pub(crate) git_statuses: Signal<BTreeMap<String, VscodeGitStatus>>,
     /// Instant filename/path filter query for the right Code Explorer.
     #[get(type(copy))]
     pub(crate) tree_filter_query: Signal<String>,

@@ -93,7 +93,10 @@ pub fn collect_default_expanded_dirs(root: &FileTreeNode) -> BTreeSet<String> {
     let mut expanded: BTreeSet<String> = BTreeSet::new();
     let _: bool = expanded.insert(String::new());
     for child in root.get_children().iter() {
-        if child.get_is_dir() && !child.get_rel_path().is_empty() {
+        if child.get_is_dir()
+            && !child.get_rel_path().is_empty()
+            && !child.get_children().is_empty()
+        {
             let _: bool = expanded.insert(child.get_rel_path().clone());
         }
     }

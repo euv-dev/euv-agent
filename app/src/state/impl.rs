@@ -22,6 +22,9 @@ impl AgentClientState {
         mode: PermissionMode,
     ) -> Self {
         let theme: UiThemeState = use_theme(DesignScheme::Shadcn, ThemeMode::Light);
+        let initial_git_porcelain: String = read_workspace_git_porcelain(&workspace_root);
+        let initial_git_statuses: BTreeMap<String, VscodeGitStatus> =
+            parse_vscode_git_porcelain(&initial_git_porcelain);
         let engine: AgentRuntimeEngine =
             AgentRuntimeEngine::create(workspace_root, user_home, platform, mode);
         let initial_tree: FileTreeNode = match engine.dispatch_rpc(AgentRpcRequest::ListDirectory {
@@ -168,6 +171,7 @@ impl AgentClientState {
             selected_model_idx: Signal::new(0),
             status_banner: Signal::new(STATUS_READY.to_string()),
             workspace_tree: Signal::new(initial_tree),
+            git_statuses: Signal::new(initial_git_statuses),
             tree_filter_query: Signal::new(String::new()),
             expanded_dirs: Signal::new(initial_expanded),
             selected_file_path: Signal::new(None),
@@ -1020,6 +1024,10 @@ impl AgentClientState {
             }
             _ => {}
         }
+        let ws_root: PathBuf = self.get_engine().workspace_root();
+        let porcelain: String = read_workspace_git_porcelain(&ws_root);
+        let statuses: BTreeMap<String, VscodeGitStatus> = parse_vscode_git_porcelain(&porcelain);
+        let _: bool = self.get_git_statuses().set(statuses);
     }
 
     /// Loads and previews a source file from the active Local or Remote Peer target.

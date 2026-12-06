@@ -1,227 +1,7 @@
 use super::*;
 
-/// Resolves the exact VS Code Light Modern or Dark Modern Explorer color palette for `mode`.
-///
-/// # Arguments
-///
-/// - `ThemeMode` - Active light or dark theme mode.
-///
-/// # Returns
-///
-/// - `VsCodeTreePalette` - Resolved 1:1 VS Code Explorer color token set.
-#[must_use]
-pub fn resolve_vscode_tree_palette(mode: ThemeMode) -> VsCodeTreePalette {
-    match mode {
-        ThemeMode::Light => VsCodeTreePalette {
-            sidebar_bg: Color::hex(VSC_LIGHT_BG),
-            border: Color::hex(VSC_LIGHT_BORDER),
-            row_fg: Color::hex(VSC_LIGHT_FG),
-            muted_fg: Color::hex(VSC_LIGHT_MUTED),
-            chevron_fg: Color::hex(VSC_LIGHT_MUTED),
-            hover_bg: Color::hex(VSC_LIGHT_HOVER_BG),
-            active_bg: Color::hex(VSC_LIGHT_ACTIVE_BG),
-            active_fg: Color::hex(VSC_ACTIVE_FG),
-            active_border: Color::hex(VSC_LIGHT_ACTIVE_BORDER),
-            indent_guide: Color::hex(VSC_LIGHT_GUIDE),
-            folder_icon: Color::hex(VSC_LIGHT_FOLDER_ICON),
-            folder_open_icon: Color::hex(VSC_LIGHT_FOLDER_OPEN_ICON),
-        },
-        ThemeMode::Dark => VsCodeTreePalette {
-            sidebar_bg: Color::hex(VSC_DARK_BG),
-            border: Color::hex(VSC_DARK_BORDER),
-            row_fg: Color::hex(VSC_DARK_FG),
-            muted_fg: Color::hex(VSC_DARK_MUTED),
-            chevron_fg: Color::hex(VSC_DARK_CHEVRON),
-            hover_bg: Color::hex(VSC_DARK_HOVER_BG),
-            active_bg: Color::hex(VSC_DARK_ACTIVE_BG),
-            active_fg: Color::hex(VSC_ACTIVE_FG),
-            active_border: Color::hex(VSC_DARK_ACTIVE_BORDER),
-            indent_guide: Color::hex(VSC_DARK_GUIDE),
-            folder_icon: Color::hex(VSC_DARK_FOLDER_ICON),
-            folder_open_icon: Color::hex(VSC_DARK_FOLDER_OPEN_ICON),
-        },
-    }
-}
-
-/// Resolves the VS Code-style language accent color for a file icon from its filename and theme mode.
-///
-/// # Arguments
-///
-/// - `&str` - File basename (e.g. `"main.rs"` or `"Cargo.toml"`).
-/// - `ThemeMode` - Active light or dark theme mode.
-/// - `VsCodeTreePalette` - Active Explorer palette for default neutral tint.
-///
-/// # Returns
-///
-/// - `Color` - Language-appropriate vector icon accent color.
-#[must_use]
-fn resolve_vscode_file_icon_color(
-    filename: &str,
-    mode: ThemeMode,
-    vsc: VsCodeTreePalette,
-) -> Color {
-    let lower: String = filename.to_ascii_lowercase();
-    let is_dark: bool = mode == ThemeMode::Dark;
-    if lower.ends_with(VSC_EXT_RS) {
-        Color::hex(if is_dark {
-            VSC_ICON_RUST_DARK
-        } else {
-            VSC_ICON_RUST_LIGHT
-        })
-    } else if lower.ends_with(VSC_EXT_TOML) {
-        Color::hex(if is_dark {
-            VSC_ICON_TOML_DARK
-        } else {
-            VSC_ICON_TOML_LIGHT
-        })
-    } else if lower.ends_with(VSC_EXT_JSON) {
-        Color::hex(if is_dark {
-            VSC_ICON_JSON_DARK
-        } else {
-            VSC_ICON_JSON_LIGHT
-        })
-    } else if lower.ends_with(VSC_EXT_MD) {
-        Color::hex(if is_dark {
-            VSC_ICON_MD_DARK
-        } else {
-            VSC_ICON_MD_LIGHT
-        })
-    } else if lower.ends_with(VSC_EXT_TS)
-        || lower.ends_with(VSC_EXT_TSX)
-        || lower.ends_with(VSC_EXT_JS)
-        || lower.ends_with(VSC_EXT_JSX)
-    {
-        Color::hex(if is_dark {
-            VSC_ICON_TS_DARK
-        } else {
-            VSC_ICON_TS_LIGHT
-        })
-    } else if lower.ends_with(VSC_EXT_PY) {
-        Color::hex(if is_dark {
-            VSC_ICON_PY_DARK
-        } else {
-            VSC_ICON_PY_LIGHT
-        })
-    } else if lower.ends_with(VSC_EXT_YML) || lower.ends_with(VSC_EXT_YAML) {
-        Color::hex(if is_dark {
-            VSC_ICON_YAML_DARK
-        } else {
-            VSC_ICON_YAML_LIGHT
-        })
-    } else if lower.ends_with(VSC_EXT_SH) {
-        Color::hex(if is_dark {
-            VSC_ICON_SH_DARK
-        } else {
-            VSC_ICON_SH_LIGHT
-        })
-    } else {
-        vsc.get_muted_fg()
-    }
-}
-
-/// Draws a crisp 16x16 VS Code vector folder or language-coded file icon directly into `display_list`.
-///
-/// # Arguments
-///
-/// - `bool` - `true` for a directory icon, `false` for a file document icon.
-/// - `bool` - `true` when the directory is expanded.
-/// - `Rect` - Target logical 16x16 icon bounds.
-/// - `&mut DisplayList` - Destination vector draw command list.
-/// - `Color` - Foreground stroke and accent color.
-fn draw_vscode_tree_icon(
-    is_dir: bool,
-    is_expanded: bool,
-    bounds: Rect,
-    display_list: &mut DisplayList,
-    color: Color,
-) {
-    let w: f32 = bounds.get_width().max(8.0);
-    let h: f32 = bounds.get_height().max(8.0);
-    let side: f32 = w.min(h);
-    let ox: f32 = bounds.get_x() + (w - side) * 0.5;
-    let oy: f32 = bounds.get_y() + (h - side) * 0.5;
-    let u: f32 = side / 16.0;
-    let stroke: f32 = (side * 0.085).clamp(1.1, 1.5);
-    if is_dir {
-        let fill_tint: Color = color.with_alpha(if is_expanded { 48 } else { 36 });
-        display_list.push(DrawCommand::FillRoundedRect {
-            rect: Rect::new(ox + 1.5 * u, oy + 3.0 * u, 5.5 * u, 2.4 * u),
-            color: fill_tint,
-            radius: CornerRadius::new(1.5 * u, 1.5 * u, 0.0, 0.0),
-            border: Border::new(stroke, color),
-        });
-        let body_y: f32 = if is_expanded { 6.2 } else { 5.0 };
-        let body_h: f32 = if is_expanded { 7.3 } else { 8.5 };
-        display_list.push(DrawCommand::FillRoundedRect {
-            rect: Rect::new(ox + 1.5 * u, oy + body_y * u, 13.0 * u, body_h * u),
-            color: fill_tint,
-            radius: CornerRadius::all(1.6 * u),
-            border: Border::new(stroke, color),
-        });
-        if is_expanded {
-            display_list.push(DrawCommand::Line {
-                from: Point::new(ox + 2.2 * u, oy + 6.2 * u),
-                to: Point::new(ox + 13.8 * u, oy + 6.2 * u),
-                color,
-                width: stroke,
-            });
-        }
-    } else {
-        display_list.push(DrawCommand::FillRoundedRect {
-            rect: Rect::new(ox + 3.0 * u, oy + 1.8 * u, 10.0 * u, 12.4 * u),
-            color: color.with_alpha(20),
-            radius: CornerRadius::all(1.4 * u),
-            border: Border::new(stroke, color),
-        });
-        display_list.push(DrawCommand::Line {
-            from: Point::new(ox + 9.2 * u, oy + 1.8 * u),
-            to: Point::new(ox + 13.0 * u, oy + 5.6 * u),
-            color,
-            width: stroke,
-        });
-        display_list.push(DrawCommand::Line {
-            from: Point::new(ox + 5.2 * u, oy + 8.0 * u),
-            to: Point::new(ox + 10.8 * u, oy + 8.0 * u),
-            color,
-            width: stroke,
-        });
-        display_list.push(DrawCommand::Line {
-            from: Point::new(ox + 5.2 * u, oy + 10.8 * u),
-            to: Point::new(ox + 9.4 * u, oy + 10.8 * u),
-            color,
-            width: stroke,
-        });
-    }
-}
-
-/// Draws vertical 1px VS Code indentation guide rails inside a tree row's left indentation gutter.
-///
-/// # Arguments
-///
-/// - `usize` - Clamped nesting depth count (`>= 1`).
-/// - `Rect` - Gutter canvas bounding box covering `0..depth * VSC_TREE_INDENT_STEP`.
-/// - `&mut DisplayList` - Destination vector draw command list.
-/// - `Color` - Indent guide stroke color (`tree.indentGuidesStroke`).
-fn draw_vscode_indent_guides(
-    depth: usize,
-    bounds: Rect,
-    display_list: &mut DisplayList,
-    guide_color: Color,
-) {
-    let top: f32 = bounds.get_y();
-    let bot: f32 = top + bounds.get_height();
-    for level in 0..depth {
-        let guide_x: f32 = bounds.get_x() + (level as f32) * VSC_TREE_INDENT_STEP + 7.5;
-        display_list.push(DrawCommand::Line {
-            from: Point::new(guide_x, top),
-            to: Point::new(guide_x, bot),
-            color: guide_color,
-            width: 1.0,
-        });
-    }
-}
-
-/// Mounts the 1:1 VS Code Light Modern / Dark Modern Explorer directory tree pane; clicking any file opens the wide read-only Code Viewer Modal.
+/// Mounts the 1:1 VS Code Explorer directory tree pane backed directly by `euv-ui`'s `vscode_explorer`
+/// component (dynamic `vscode-icons` SVG icons, Eva Light/Dark Bold theme palette, and live Git decorations).
 ///
 /// # Arguments
 ///
@@ -235,6 +15,7 @@ fn draw_vscode_indent_guides(
 pub fn mount_code_tree_pane(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
     let theme_sig: Memo<ThemeTokens> = state.get_theme().get_tokens();
     let tree_sig: Signal<FileTreeNode> = state.get_workspace_tree();
+    let git_sig: Signal<BTreeMap<String, VscodeGitStatus>> = state.get_git_statuses();
     let expanded_sig: Signal<BTreeSet<String>> = state.get_expanded_dirs();
     let filter_sig: Signal<String> = state.get_tree_filter_query();
     let selected_path_sig: Signal<Option<String>> = state.get_selected_file_path();
@@ -242,7 +23,8 @@ pub fn mount_code_tree_pane(state: &AgentClientState, tokens: ThemeTokens) -> No
     let build_explorer_content = move || -> Vec<NodeId> {
         let live_tok: ThemeTokens = theme_sig.get();
         let mode: ThemeMode = live_tok.get_mode();
-        let vsc: VsCodeTreePalette = resolve_vscode_tree_palette(mode);
+        let vsc: VscodeExplorerPalette = active_vscode_explorer_palette(mode);
+        let icon_theme: Arc<VscodeIconTheme> = active_vscode_icon_theme();
         let st_refresh: AgentClientState = st_pane.clone();
         let on_refresh = move |_: &UiEvent| {
             st_refresh.refresh_workspace_tree();
@@ -270,9 +52,9 @@ pub fn mount_code_tree_pane(state: &AgentClientState, tokens: ThemeTokens) -> No
             }
         };
         let top_title_style: Style = style! {
-            FontSize(VSC_TREE_HEADER_FONT_SIZE)
+            FontSize(VSCODE_EXPLORER_HEADER_FONT_SIZE)
             FontWeight::Normal
-            TextColor(vsc.get_muted_fg())
+            TextColor(vsc.get_section_fg())
         };
         let actions_style: Style = style! {
             FlexDirection::Row
@@ -315,9 +97,9 @@ pub fn mount_code_tree_pane(state: &AgentClientState, tokens: ThemeTokens) -> No
             draw_disclosure_chevron(true, bounds, dl, sec_chev_col);
         };
         let section_title_style: Style = style! {
-            FontSize(VSC_TREE_HEADER_FONT_SIZE)
+            FontSize(VSCODE_EXPLORER_HEADER_FONT_SIZE)
             FontWeight::Bold
-            TextColor(vsc.get_row_fg())
+            TextColor(vsc.get_section_fg())
             Overflow::Hidden
             TextOverflow::Ellipsis
             FlexShrink(1.0)
@@ -325,12 +107,12 @@ pub fn mount_code_tree_pane(state: &AgentClientState, tokens: ThemeTokens) -> No
         };
         let section_hdr_style: Style = style! {
             Width(Length::Percent(100.0))
-            Height(Length::Px(22.0))
+            Height(Length::Px(VSCODE_EXPLORER_ROW_HEIGHT))
             FlexDirection::Row
             AlignItems::Center
             Gap(4.0)
             Padding(Edges::new(0.0, 8.0, 0.0, 6.0))
-            Background(vsc.get_sidebar_bg())
+            Background(vsc.get_section_bg())
             Border::new(1.0, vsc.get_border())
             FlexShrink(0.0)
         };
@@ -393,9 +175,10 @@ pub fn mount_code_tree_pane(state: &AgentClientState, tokens: ThemeTokens) -> No
             let expanded: BTreeSet<String> = expanded_sig.get();
             let query: String = filter_sig.get();
             let active_sel: Option<String> = selected_path_sig.get();
-            let rows: Vec<CodeTreeVisibleRow> =
+            let git_map: BTreeMap<String, VscodeGitStatus> = git_sig.get();
+            let flat_rows: Vec<CodeTreeVisibleRow> =
                 flatten_visible_tree_rows(&root_node, &expanded, &query);
-            if rows.is_empty() {
+            if flat_rows.is_empty() {
                 let no_match_style: Style = style! {
                     FontSize(12.0)
                     TextColor(vsc.get_muted_fg())
@@ -409,258 +192,44 @@ pub fn mount_code_tree_pane(state: &AgentClientState, tokens: ThemeTokens) -> No
                 };
                 return vec![no_match];
             }
-            let ctx: Context = current_context();
-            let mut out: Vec<NodeId> = Vec::with_capacity(rows.len());
-            for entry in rows.into_iter() {
-                let rel_path: String = entry.get_rel_path().clone();
-                let display_name: String = entry.get_display_name().clone();
-                let parent_dir: String = entry.get_parent_dir().clone();
-                let is_dir: bool = entry.get_is_dir();
-                let is_expanded: bool = entry.get_is_expanded();
-                let is_selected: bool = !is_dir && active_sel.as_deref() == Some(rel_path.as_str());
-                let clamped_depth: usize = entry.get_depth().min(CODE_TREE_MAX_INDENT_DEPTH);
-                let row_bg: Color = if is_selected {
-                    vsc.get_active_bg()
-                } else {
-                    COLOR_TRANSPARENT
-                };
-                let fg_col: Color = if is_selected {
-                    vsc.get_active_fg()
-                } else {
-                    vsc.get_row_fg()
-                };
-                let chev_col: Color = if is_selected {
-                    vsc.get_active_fg()
-                } else {
-                    vsc.get_chevron_fg()
-                };
-                let icon_col: Color = if is_selected {
-                    vsc.get_active_fg()
-                } else if is_dir {
-                    if is_expanded {
-                        vsc.get_folder_open_icon()
-                    } else {
-                        vsc.get_folder_icon()
-                    }
-                } else {
-                    resolve_vscode_file_icon_color(&display_name, mode, vsc)
-                };
-                let name_style: Style = style! {
-                    FlexGrow(1.0)
-                    FlexShrink(1.0)
-                    MinWidth(Length::Px(0.0))
-                    FontSize(VSC_TREE_FONT_SIZE)
-                    FontWeight::Normal
-                    LineHeight(1.35)
-                    TextColor(fg_col)
-                    Overflow::Hidden
-                    TextOverflow::Ellipsis
-                    TextSelectMode::None
-                };
-                let st_click: AgentClientState = st_rows.clone();
-                let click_path: String = rel_path.clone();
-                let on_click = move |_: &UiEvent| {
+            let vscode_rows: Vec<EuvVscodeExplorerRow> = flat_rows
+                .into_iter()
+                .map(|entry: CodeTreeVisibleRow| {
+                    let rel: String = entry.get_rel_path().clone();
+                    let status: VscodeGitStatus =
+                        git_map.get(&rel).copied().unwrap_or(VscodeGitStatus::Clean);
+                    EuvVscodeExplorerRow::new(
+                        rel,
+                        entry.get_display_name().clone(),
+                        entry.get_parent_dir().clone(),
+                        entry.get_depth(),
+                        entry.get_is_dir(),
+                        entry.get_is_expanded(),
+                        status,
+                    )
+                })
+                .collect();
+            let st_click: AgentClientState = st_rows.clone();
+            mount_vscode_explorer_rows(
+                &vscode_rows,
+                active_sel.as_deref(),
+                mode,
+                vsc,
+                &icon_theme,
+                move |path: &str, is_dir: bool| {
                     if is_dir {
-                        st_click.toggle_tree_dir(&click_path);
+                        st_click.toggle_tree_dir(path);
                     } else {
-                        st_click.open_file_preview(&click_path);
+                        st_click.open_file_preview(path);
                     }
-                };
-                let icon_box_style: Style = style! {
-                    Width(Length::Px(VSC_TREE_ICON_SIZE))
-                    Height(Length::Px(VSC_TREE_ICON_SIZE))
-                    FlexShrink(0.0)
-                    AlignSelf::Center
-                };
-                let paint_item_icon = move |bounds: Rect, dl: &mut DisplayList| {
-                    draw_vscode_tree_icon(is_dir, is_expanded, bounds, dl, icon_col);
-                };
-                let row_node: NodeId = if parent_dir.is_empty() {
-                    let mut row_style: Style = style! {
-                        Width(Length::Percent(100.0))
-                        Height(Length::Px(VSC_TREE_ROW_HEIGHT))
-                        FlexDirection::Row
-                        AlignItems::Center
-                        Gap(4.0)
-                        Padding(Edges::new(0.0, 8.0, 0.0, VSC_TREE_BASE_PAD_LEFT))
-                        Background(row_bg)
-                        Overflow::Hidden
-                        CursorIcon::Pointer
-                        TextSelectMode::None
-                    };
-                    if is_selected {
-                        let _: &mut PaintStyle = row_style
-                            .get_mut_paint()
-                            .set_border(Border::new(1.0, vsc.get_active_border()));
-                    }
-                    let chev_node: NodeId = if is_dir {
-                        let paint_chev = move |bounds: Rect, dl: &mut DisplayList| {
-                            draw_disclosure_chevron(is_expanded, bounds, dl, chev_col);
-                        };
-                        view! {
-                            canvas {
-                                style: icon_box_style
-                                painter: paint_chev
-                            }
-                        }
-                    } else {
-                        let spacer_style: Style = style! {
-                            Width(Length::Px(VSC_TREE_ICON_SIZE))
-                            Height(Length::Px(1.0))
-                            FlexShrink(0.0)
-                        };
-                        view! {
-                            view {
-                                style: spacer_style
-                            }
-                        }
-                    };
-                    let built: NodeId = if clamped_depth > 0 {
-                        let guide_w: f32 = (clamped_depth as f32) * VSC_TREE_INDENT_STEP;
-                        let guide_style: Style = style! {
-                            Width(Length::Px(guide_w))
-                            Height(Length::Px(VSC_TREE_ROW_HEIGHT))
-                            FlexShrink(0.0)
-                        };
-                        let guide_col: Color = vsc.get_indent_guide();
-                        let paint_guides = move |bounds: Rect, dl: &mut DisplayList| {
-                            draw_vscode_indent_guides(clamped_depth, bounds, dl, guide_col);
-                        };
-                        view! {
-                            row {
-                                style: row_style
-                                on_click: on_click
-                                canvas {
-                                    style: guide_style
-                                    painter: paint_guides
-                                }
-                                { chev_node }
-                                canvas {
-                                    style: icon_box_style
-                                    painter: paint_item_icon
-                                }
-                                text {
-                                    style: name_style
-                                    { display_name }
-                                }
-                            }
-                        }
-                    } else {
-                        view! {
-                            row {
-                                style: row_style
-                                on_click: on_click
-                                { chev_node }
-                                canvas {
-                                    style: icon_box_style
-                                    painter: paint_item_icon
-                                }
-                                text {
-                                    style: name_style
-                                    { display_name }
-                                }
-                            }
-                        }
-                    };
-                    if !is_selected {
-                        let mut hover_paint: PaintStyle = row_style.get_paint();
-                        let _: &mut PaintStyle =
-                            hover_paint.set_background(Some(vsc.get_hover_bg()));
-                        ctx.get_scene().with_write(
-                            |tree: &mut SceneTree| {
-                                if let Some(scene_node) = tree.get_node_mut(built) {
-                                    let _: &mut SceneNode =
-                                        scene_node.set_hover_style(Some(hover_paint));
-                                }
-                            },
-                            (),
-                        );
-                    }
-                    built
-                } else {
-                    let parent_col: Color = if is_selected {
-                        vsc.get_active_fg()
-                    } else {
-                        vsc.get_muted_fg()
-                    };
-                    let parent_style: Style = style! {
-                        Width(Length::Percent(100.0))
-                        FontSize(11.0)
-                        FontWeight::Normal
-                        TextColor(parent_col)
-                        Overflow::Hidden
-                        TextOverflow::Ellipsis
-                        TextSelectMode::None
-                    };
-                    let text_col_style: Style = style! {
-                        FlexGrow(1.0)
-                        FlexShrink(1.0)
-                        MinWidth(Length::Px(0.0))
-                        FlexDirection::Column
-                        Gap(1.0)
-                    };
-                    let mut hit_row_style: Style = style! {
-                        Width(Length::Percent(100.0))
-                        FlexDirection::Row
-                        AlignItems::Center
-                        Gap(6.0)
-                        Padding(Edges::new(4.0, 8.0, 4.0, 10.0))
-                        Background(row_bg)
-                        Overflow::Hidden
-                        CursorIcon::Pointer
-                        TextSelectMode::None
-                    };
-                    if is_selected {
-                        let _: &mut PaintStyle = hit_row_style
-                            .get_mut_paint()
-                            .set_border(Border::new(1.0, vsc.get_active_border()));
-                    }
-                    let built: NodeId = view! {
-                        row {
-                            style: hit_row_style
-                            on_click: on_click
-                            canvas {
-                                style: icon_box_style
-                                painter: paint_item_icon
-                            }
-                            column {
-                                style: text_col_style
-                                text {
-                                    style: name_style
-                                    { display_name }
-                                }
-                                text {
-                                    style: parent_style
-                                    { parent_dir }
-                                }
-                            }
-                        }
-                    };
-                    if !is_selected {
-                        let mut hover_paint: PaintStyle = hit_row_style.get_paint();
-                        let _: &mut PaintStyle =
-                            hover_paint.set_background(Some(vsc.get_hover_bg()));
-                        ctx.get_scene().with_write(
-                            |tree: &mut SceneTree| {
-                                if let Some(scene_node) = tree.get_node_mut(built) {
-                                    let _: &mut SceneNode =
-                                        scene_node.set_hover_style(Some(hover_paint));
-                                }
-                            },
-                            (),
-                        );
-                    }
-                    built
-                };
-                out.push(row_node);
-            }
-            out
+                },
+            )
         };
         let tree_col_style: Style = style! {
             Width(Length::Percent(100.0))
             FlexDirection::Column
             Gap(0.0)
-            Padding(Edges::new(2.0, 0.0, 4.0, 0.0))
+            Padding(Edges::new(2.0, VSCODE_EXPLORER_ROW_INSET_X, 4.0, VSCODE_EXPLORER_ROW_INSET_X))
             Background(vsc.get_sidebar_bg())
         };
         let tree_scroll_style: Style = style! {

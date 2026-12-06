@@ -1,4 +1,17 @@
-/// Directory names skipped during recursive workspace directory tree scans.
+/// Directory names completely hidden from Explorer tree scans.
+pub const HIDDEN_WORKSPACE_DIRS: [&str; 2] = [".git", ".euv-swarm"];
+
+/// Heavy build or dependency directories shown collapsed in Explorer without recursive traversal.
+pub const COLLAPSED_IGNORED_DIRS: [&str; 6] = [
+    "target",
+    "node_modules",
+    "dist",
+    "www",
+    "build",
+    ".euv-updates",
+];
+
+/// Directory names skipped during recursive workspace text grep scans.
 pub const IGNORED_WORKSPACE_DIRS: [&str; 6] = [
     ".git",
     "target",
@@ -109,3 +122,15 @@ pub const WORKSPACE_GIT_BIN: &str = "git";
 
 /// Git subcommand reading committed file blobs from `HEAD`.
 pub const WORKSPACE_GIT_SHOW: &str = "show";
+
+/// Git subcommand inspecting working-tree and index status decorations.
+pub const WORKSPACE_GIT_STATUS: &str = "status";
+
+/// Git flag requesting machine-readable v1 porcelain status output.
+pub const WORKSPACE_GIT_PORCELAIN_FLAG: &str = "--porcelain=v1";
+
+/// Git flag including matching `.gitignore`-d directories and files (`!!`).
+pub const WORKSPACE_GIT_IGNORED_FLAG: &str = "--ignored=matching";
+
+/// Git flag expanding untracked directories to individual file paths.
+pub const WORKSPACE_GIT_UNTRACKED_FLAG: &str = "-uall";

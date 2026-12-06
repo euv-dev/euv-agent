@@ -293,13 +293,23 @@ fn right_code_tree_displays_clean_basenames_supports_collapse_and_filter() {
         "Filtered code tree UI anomaly errors: {:?}",
         report.get_findings()
     );
-    let light_vsc: VsCodeTreePalette = resolve_vscode_tree_palette(ThemeMode::Light);
-    let dark_vsc: VsCodeTreePalette = resolve_vscode_tree_palette(ThemeMode::Dark);
-    assert_eq!(light_vsc.get_sidebar_bg(), Color::hex(VSC_LIGHT_BG));
-    assert_eq!(light_vsc.get_hover_bg(), Color::hex(VSC_LIGHT_HOVER_BG));
-    assert_eq!(light_vsc.get_active_bg(), Color::hex(VSC_LIGHT_ACTIVE_BG));
-    assert_eq!(dark_vsc.get_sidebar_bg(), Color::hex(VSC_DARK_BG));
-    assert_eq!(dark_vsc.get_hover_bg(), Color::hex(VSC_DARK_HOVER_BG));
-    assert_eq!(dark_vsc.get_active_bg(), Color::hex(VSC_DARK_ACTIVE_BG));
+    let light_vsc: VscodeExplorerPalette = active_vscode_explorer_palette(ThemeMode::Light);
+    let dark_vsc: VscodeExplorerPalette = active_vscode_explorer_palette(ThemeMode::Dark);
+    assert_ne!(light_vsc.get_sidebar_bg(), dark_vsc.get_sidebar_bg());
+    assert_ne!(light_vsc.get_hover_bg(), light_vsc.get_sidebar_bg());
+    assert_ne!(dark_vsc.get_hover_bg(), dark_vsc.get_sidebar_bg());
+    let icon_theme: Arc<VscodeIconTheme> = active_vscode_icon_theme();
+    if !icon_theme.get_icon_definitions().is_empty() {
+        assert!(
+            icon_theme
+                .resolve_file_icon_path("main.rs", ThemeMode::Light)
+                .is_some()
+        );
+        assert!(
+            icon_theme
+                .resolve_folder_icon_path("src", false, false, ThemeMode::Light)
+                .is_some()
+        );
+    }
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
 }

@@ -20,10 +20,11 @@ pub use {boot::*, dynamic_renderer::*, pages::*, state::*};
 use euv_automation::install_wasm_ai_protocol_bridge;
 use std::{
     cell::{Cell, RefCell, RefMut},
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     ffi::OsStr,
     path::{Path, PathBuf},
     rc::Rc,
+    sync::Arc,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use std::{

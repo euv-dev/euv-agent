@@ -144,12 +144,13 @@ fn build_tree_node(
         .map(|rel: &Path| rel.to_string_lossy().replace('\\', "/"))
         .unwrap_or_default();
     let mut children: Vec<FileTreeNode> = Vec::new();
-    if is_dir && depth < max_depth && *visited < MAX_TREE_ENTRIES {
+    let is_collapsed_ignored: bool = depth > 0 && COLLAPSED_IGNORED_DIRS.contains(&name.as_str());
+    if is_dir && !is_collapsed_ignored && depth < max_depth && *visited < MAX_TREE_ENTRIES {
         let mut raw_entries: Vec<PathBuf> = Vec::new();
         if let Ok(read_dir) = fs::read_dir(current) {
             for entry in read_dir.flatten() {
                 let entry_name: String = entry.file_name().to_string_lossy().to_string();
-                if IGNORED_WORKSPACE_DIRS.contains(&entry_name.as_str()) {
+                if HIDDEN_WORKSPACE_DIRS.contains(&entry_name.as_str()) {
                     continue;
                 }
                 raw_entries.push(entry.path());
@@ -448,6 +449,49 @@ pub fn read_git_head_file(workspace_root: &Path, rel_path: &str) -> Option<Strin
 #[must_use]
 pub fn read_git_head_file(_workspace_root: &Path, _rel_path: &str) -> Option<String> {
     None
+}
+
+/// Reads live `git status --porcelain=v1 --ignored=matching -uall` output for `workspace_root`.
+///
+/// # Arguments
+///
+/// - `&Path` - Workspace root directory.
+///
+/// # Returns
+///
+/// - `String` - Raw porcelain status lines, or empty string when not a Git repository.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+pub fn read_workspace_git_porcelain(workspace_root: &Path) -> String {
+    let Ok(out): Result<Output, io::Error> = Command::new(WORKSPACE_GIT_BIN)
+        .arg(WORKSPACE_GIT_STATUS)
+        .arg(WORKSPACE_GIT_PORCELAIN_FLAG)
+        .arg(WORKSPACE_GIT_IGNORED_FLAG)
+        .arg(WORKSPACE_GIT_UNTRACKED_FLAG)
+        .current_dir(workspace_root)
+        .output()
+    else {
+        return String::new();
+    };
+    if !out.status.success() {
+        return String::new();
+    }
+    String::from_utf8_lossy(&out.stdout).to_string()
+}
+
+/// WebAssembly stub returning an empty Git status string when native Git CLI is unavailable.
+///
+/// # Arguments
+///
+/// - `&Path` - Workspace root directory (unused on WebAssembly).
+///
+/// # Returns
+///
+/// - `String` - Always returns an empty string on WebAssembly.
+#[cfg(target_arch = "wasm32")]
+#[must_use]
+pub fn read_workspace_git_porcelain(_workspace_root: &Path) -> String {
+    String::new()
 }
 
 /// Computes a read-only [`FileDiffPayload`] comparing committed Git `HEAD` against `current_text` for `rel_path`.
