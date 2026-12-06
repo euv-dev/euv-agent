@@ -16,8 +16,6 @@ pub enum WorkspaceCenterView {
     /// Primary Codex-style Agent Chat conversation stream, Dynamic AI UI strip, and Composer.
     #[default]
     Chat,
-    /// Code syntax preview, inline editor, and unified diff view opened when clicking a file in the right code tree.
-    Code,
     /// Command execution console, Local/Remote target switcher, 5-tier YOLO/permission policy, and virtualized log viewer.
     Terminal,
     /// Antigravity Swarm orchestration console, Kanban lanes, and shared `@mention` board.
@@ -26,7 +24,7 @@ pub enum WorkspaceCenterView {
     Skills,
 }
 
-/// Sub-mode inside the read-only Center Code Stage (`Preview` or `Diff`).
+/// Sub-mode inside the read-only Code Viewer Modal (`Preview` or `Diff`).
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 pub enum CodeStageMode {
     /// Read-only syntax-highlighted Eva code preview with line numbers (default when clicking a file).
@@ -44,10 +42,6 @@ pub enum MobileWorkspacePane {
     /// Active agent conversation and composer.
     #[default]
     Chat,
-    /// Workspace directory tree and git clone launcher.
-    Files,
-    /// Active code file syntax preview, editor, and diff.
-    Code,
     /// Compact tools workbench (Terminal, Swarm, Progressive Skills).
     Tools,
 }

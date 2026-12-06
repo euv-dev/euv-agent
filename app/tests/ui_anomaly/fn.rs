@@ -46,20 +46,13 @@ fn desktop_tablet_and_mobile_single_page_codex_workspace_pass_ui_anomaly_auditor
             WorkspaceViewportMode::Mobile,
         ),
     ];
-    let center_views: [WorkspaceCenterView; 5] = [
+    let center_views: [WorkspaceCenterView; 4] = [
         WorkspaceCenterView::Chat,
-        WorkspaceCenterView::Code,
         WorkspaceCenterView::Terminal,
         WorkspaceCenterView::Swarm,
         WorkspaceCenterView::Skills,
     ];
-    let mobile_tabs: [&str; 5] = [
-        MOBILE_TAB_HISTORY,
-        MOBILE_TAB_CHAT,
-        MOBILE_TAB_FILES,
-        MOBILE_TAB_CODE,
-        MOBILE_TAB_TOOLS,
-    ];
+    let mobile_tabs: [&str; 3] = [MOBILE_TAB_HISTORY, MOBILE_TAB_CHAT, MOBILE_TAB_TOOLS];
     for (platform, w, h, scale, safe_area, expected_mode) in viewports.into_iter() {
         assert_eq!(AgentClientState::classify_viewport(w as f32), expected_mode);
         reset_reactive_runtime();
@@ -76,10 +69,42 @@ fn desktop_tablet_and_mobile_single_page_codex_workspace_pass_ui_anomaly_auditor
         let (mut app, state): (App, AgentClientState) =
             create_agent_app_for_platform(spec).unwrap();
         state.open_file_preview("src/lib.rs");
+        assert!(state.get_code_modal_open().get_untracked());
         assert_eq!(
             state.get_center_view().get_untracked(),
-            WorkspaceCenterView::Code
+            WorkspaceCenterView::Chat
         );
+        let modal_stats: FrameStats = app.step_frame().unwrap();
+        assert_ne!(modal_stats.get_frame_hash(), 0);
+        let modal_report: UiAnomalyReport =
+            UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
+        assert_eq!(
+            modal_report.get_error_count(),
+            0,
+            "Code modal UI anomaly errors on {:?} {}x{}: {:?}",
+            platform,
+            w,
+            h,
+            modal_report.get_findings()
+        );
+        let _: bool = state.get_code_modal_open().set_if_changed(false);
+        if expected_mode == WorkspaceViewportMode::Mobile {
+            let _: bool = state.get_mobile_files_drawer_open().set_if_changed(true);
+            let drawer_stats: FrameStats = app.step_frame().unwrap();
+            assert_ne!(drawer_stats.get_frame_hash(), 0);
+            let drawer_report: UiAnomalyReport =
+                UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
+            assert_eq!(
+                drawer_report.get_error_count(),
+                0,
+                "Mobile files drawer UI anomaly errors: {:?}",
+                drawer_report.get_findings()
+            );
+            state.open_file_preview("src/lib.rs");
+            assert!(!state.get_mobile_files_drawer_open().get_untracked());
+            assert!(state.get_code_modal_open().get_untracked());
+            let _: bool = state.get_code_modal_open().set_if_changed(false);
+        }
         for dark_mode in [false, true] {
             if dark_mode {
                 state.toggle_theme_mode();
@@ -268,5 +293,13 @@ fn right_code_tree_displays_clean_basenames_supports_collapse_and_filter() {
         "Filtered code tree UI anomaly errors: {:?}",
         report.get_findings()
     );
+    let light_vsc: VsCodeTreePalette = resolve_vscode_tree_palette(ThemeMode::Light);
+    let dark_vsc: VsCodeTreePalette = resolve_vscode_tree_palette(ThemeMode::Dark);
+    assert_eq!(light_vsc.get_sidebar_bg(), Color::hex(VSC_LIGHT_BG));
+    assert_eq!(light_vsc.get_hover_bg(), Color::hex(VSC_LIGHT_HOVER_BG));
+    assert_eq!(light_vsc.get_active_bg(), Color::hex(VSC_LIGHT_ACTIVE_BG));
+    assert_eq!(dark_vsc.get_sidebar_bg(), Color::hex(VSC_DARK_BG));
+    assert_eq!(dark_vsc.get_hover_bg(), Color::hex(VSC_DARK_HOVER_BG));
+    assert_eq!(dark_vsc.get_active_bg(), Color::hex(VSC_DARK_ACTIVE_BG));
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
 }

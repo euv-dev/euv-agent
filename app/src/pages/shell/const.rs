@@ -1,7 +1,7 @@
 /// Topbar button toggling left Conversation History sidebar (Desktop) or slide-over drawer (Tablet).
 pub const SHELL_BTN_HISTORY: &str = "Threads";
 
-/// Topbar button toggling right Code Tree sidebar on Desktop and Tablet.
+/// Topbar button toggling right Code Tree sidebar (Desktop/Tablet) or slide-over Files drawer (Mobile).
 pub const SHELL_BTN_FILES: &str = "Files";
 
 /// Topbar button opening the Custom Models & Providers configuration modal.
@@ -22,14 +22,14 @@ pub const SHELL_BTN_YOLO_OFF: &str = "Safe";
 /// Tablet slide-over drawer heading for Conversation History.
 pub const SHELL_DRAWER_HISTORY_TITLE: &str = "Conversation History";
 
+/// Mobile slide-over drawer heading for the VS Code Explorer directory tree.
+pub const SHELL_DRAWER_FILES_TITLE: &str = "Files Explorer";
+
 /// Settings modal window title.
 pub const SHELL_MODAL_SETTINGS_TITLE: &str = "Peer Interop & Settings";
 
 /// Center workbench tab label for Chat.
 pub const TAB_LABEL_CHAT: &str = "Chat";
-
-/// Center workbench tab label for read-only Code Viewer.
-pub const TAB_LABEL_CODE: &str = "Code";
 
 /// Center workbench tab label for Terminal & YOLO.
 pub const TAB_LABEL_TERMINAL: &str = "Exec";
@@ -46,12 +46,6 @@ pub const MOBILE_LABEL_HISTORY: &str = "History";
 /// Mobile bottom navigation label for Chat.
 pub const MOBILE_LABEL_CHAT: &str = "Chat";
 
-/// Mobile bottom navigation label for Files Tree.
-pub const MOBILE_LABEL_FILES: &str = "Files";
-
-/// Mobile bottom navigation label for Code Viewer.
-pub const MOBILE_LABEL_CODE: &str = "Code";
-
 /// Mobile bottom navigation label for Tools Workbench.
 pub const MOBILE_LABEL_TOOLS: &str = "Tools";
 
@@ -60,12 +54,6 @@ pub const MOBILE_ICON_HISTORY: &str = "TH";
 
 /// Compact icon tag for Chat in mobile bottom bar.
 pub const MOBILE_ICON_CHAT: &str = "AI";
-
-/// Compact icon tag for Files Tree in mobile bottom bar.
-pub const MOBILE_ICON_FILES: &str = "FS";
-
-/// Compact icon tag for Code Viewer in mobile bottom bar.
-pub const MOBILE_ICON_CODE: &str = "</>";
 
 /// Compact icon tag for Tools Workbench in mobile bottom bar.
 pub const MOBILE_ICON_TOOLS: &str = "OP";

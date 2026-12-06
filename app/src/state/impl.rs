@@ -139,6 +139,8 @@ impl AgentClientState {
             left_pane_open: Signal::new(true),
             right_pane_open: Signal::new(true),
             tablet_history_drawer_open: Signal::new(false),
+            mobile_files_drawer_open: Signal::new(false),
+            code_modal_open: Signal::new(false),
             center_view: Signal::new(WorkspaceCenterView::Chat),
             code_stage_mode: Signal::new(CodeStageMode::Preview),
             mobile_pane: Signal::new(MobileWorkspacePane::Chat),
@@ -323,7 +325,6 @@ impl AgentClientState {
         let _: bool = self.get_center_view().set_if_changed(view);
         let (pane, key): (MobileWorkspacePane, &str) = match view {
             WorkspaceCenterView::Chat => (MobileWorkspacePane::Chat, MOBILE_TAB_CHAT),
-            WorkspaceCenterView::Code => (MobileWorkspacePane::Code, MOBILE_TAB_CODE),
             WorkspaceCenterView::Terminal
             | WorkspaceCenterView::Swarm
             | WorkspaceCenterView::Skills => (MobileWorkspacePane::Tools, MOBILE_TAB_TOOLS),
@@ -336,20 +337,13 @@ impl AgentClientState {
     ///
     /// # Arguments
     ///
-    /// - `&str` - Mobile tab key (`history`, `chat`, `files`, `code`, or `tools`).
+    /// - `&str` - Mobile tab key (`history`, `chat`, or `tools`).
     pub fn select_mobile_tab(&self, tab_key: &str) {
         let pane: MobileWorkspacePane = match tab_key {
             MOBILE_TAB_HISTORY => MobileWorkspacePane::History,
-            MOBILE_TAB_FILES => MobileWorkspacePane::Files,
-            MOBILE_TAB_CODE => {
-                let _: bool = self
-                    .get_center_view()
-                    .set_if_changed(WorkspaceCenterView::Code);
-                MobileWorkspacePane::Code
-            }
             MOBILE_TAB_TOOLS => {
                 let cur: WorkspaceCenterView = self.get_center_view().get_untracked();
-                if matches!(cur, WorkspaceCenterView::Chat | WorkspaceCenterView::Code) {
+                if cur == WorkspaceCenterView::Chat {
                     let _: bool = self
                         .get_center_view()
                         .set_if_changed(WorkspaceCenterView::Terminal);
@@ -1051,8 +1045,9 @@ impl AgentClientState {
                 let _: bool = self
                     .get_code_stage_mode()
                     .set_if_changed(CodeStageMode::Preview);
-                self.switch_center_view(WorkspaceCenterView::Code);
                 self.refresh_active_file_git_diff();
+                let _: bool = self.get_mobile_files_drawer_open().set_if_changed(false);
+                let _: bool = self.get_code_modal_open().set_if_changed(true);
                 let _: bool = self.get_status_banner().set_if_changed(format!(
                     "Viewing {} ({}, {} lines)",
                     preview.get_rel_path(),

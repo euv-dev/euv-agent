@@ -101,6 +101,12 @@ pub struct AgentClientState {
     /// Tablet slide-over Conversation History drawer open signal.
     #[get(type(copy))]
     pub(crate) tablet_history_drawer_open: Signal<bool>,
+    /// Mobile slide-over Code Directory Tree drawer open signal.
+    #[get(type(copy))]
+    pub(crate) mobile_files_drawer_open: Signal<bool>,
+    /// Read-only Code & Git Diff Viewer modal open signal.
+    #[get(type(copy))]
+    pub(crate) code_modal_open: Signal<bool>,
     /// Active primary center workbench view (`Chat`, `Code`, `Terminal`, `Swarm`, or `Skills`).
     #[get(type(copy))]
     pub(crate) center_view: Signal<WorkspaceCenterView>,

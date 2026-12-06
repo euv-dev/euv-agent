@@ -80,9 +80,11 @@ fn end_to_end_pc_mobile_interop_progressive_yolo_clone_edit_and_swarm() {
     );
     assert!(pc_ws.join("cloned-by-mobile/README.md").is_file());
     mobile_state.open_file_preview("src/lib.rs");
+    assert!(mobile_state.get_code_modal_open().get_untracked());
+    assert!(!mobile_state.get_mobile_files_drawer_open().get_untracked());
     assert_eq!(
         mobile_state.get_center_view().get_untracked(),
-        WorkspaceCenterView::Code
+        WorkspaceCenterView::Chat
     );
     assert_eq!(
         mobile_state.get_code_stage_mode().get_untracked(),

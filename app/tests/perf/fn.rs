@@ -25,9 +25,8 @@ fn benchmark_desktop_and_mobile_frame_latency_and_streaming_placeholder() {
         let mut active_total_ms: f64 = 0.0;
         let mut idle_total_ms: f64 = 0.0;
         let mut frames: usize = 0;
-        let views: [WorkspaceCenterView; 5] = [
+        let views: [WorkspaceCenterView; 4] = [
             WorkspaceCenterView::Chat,
-            WorkspaceCenterView::Code,
             WorkspaceCenterView::Terminal,
             WorkspaceCenterView::Swarm,
             WorkspaceCenterView::Skills,

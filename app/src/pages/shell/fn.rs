@@ -63,7 +63,6 @@ pub(crate) fn mount_workspace_header(
     let center_view_sig: Signal<WorkspaceCenterView> = state.get_center_view();
     let active_thread_sig: Signal<String> = state.get_active_thread_id();
     let threads_sig: Signal<Vec<AgentConversationThread>> = state.get_threads();
-    let sel_file_sig: Signal<Option<String>> = state.get_selected_file_path();
     let build_context_title = move || -> Vec<NodeId> {
         let live_tok: ThemeTokens = live_tokens_untracked(tokens);
         let lp: ThemePalette = live_tok.get_palette();
@@ -71,12 +70,8 @@ pub(crate) fn mount_workspace_header(
         let _active_tid: String = active_thread_sig.get();
         let _threads: Vec<AgentConversationThread> = threads_sig.get();
         let active_view: WorkspaceCenterView = center_view_sig.get();
-        let sel_file: Option<String> = sel_file_sig.get();
         let context_label: String = match active_view {
             WorkspaceCenterView::Chat => st_ctx.active_thread_title(),
-            WorkspaceCenterView::Code => sel_file
-                .filter(|s: &String| !s.is_empty())
-                .unwrap_or_else(|| TAB_LABEL_CODE.to_string()),
             WorkspaceCenterView::Terminal => TAB_LABEL_TERMINAL.to_string(),
             WorkspaceCenterView::Swarm => TAB_LABEL_SWARM.to_string(),
             WorkspaceCenterView::Skills => TAB_LABEL_SKILLS.to_string(),
@@ -252,9 +247,15 @@ pub(crate) fn mount_workspace_header(
         }
     };
     let right_open_sig: Signal<bool> = state.get_right_pane_open();
+    let mobile_files_sig: Signal<bool> = state.get_mobile_files_drawer_open();
     let on_right_toggle = move |_: &UiEvent| {
-        let cur: bool = right_open_sig.get_untracked();
-        let _: bool = right_open_sig.set_if_changed(!cur);
+        if vp_mode == WorkspaceViewportMode::Mobile {
+            let cur: bool = mobile_files_sig.get_untracked();
+            let _: bool = mobile_files_sig.set_if_changed(!cur);
+        } else {
+            let cur: bool = right_open_sig.get_untracked();
+            let _: bool = right_open_sig.set_if_changed(!cur);
+        }
     };
     let files_btn: NodeId = view! {
         EuvButton {
@@ -340,9 +341,9 @@ pub(crate) fn mount_workspace_header(
                     }
                     row {
                         style: right_group_style
+                        { files_btn }
                         { model_btn_slot }
                         { yolo_slot }
-                        { settings_btn }
                         { theme_btn }
                     }
                 }
@@ -394,7 +395,6 @@ pub(crate) fn mount_center_stage(
             WorkspaceCenterView::Chat => {
                 mount_chat_panel(&st_body, live_tok, is_compact, vp_height)
             }
-            WorkspaceCenterView::Code => mount_code_viewer_panel(&st_body, live_tok, vp_height),
             WorkspaceCenterView::Terminal => mount_terminal_panel(&st_body, live_tok),
             WorkspaceCenterView::Swarm => mount_swarm_panel(&st_body, live_tok),
             WorkspaceCenterView::Skills => mount_progressive_panel(&st_body, live_tok),
@@ -431,16 +431,14 @@ pub(crate) fn mount_center_stage(
     }
     let tab_idx: Signal<usize> = Signal::new(match center_sig.get_untracked() {
         WorkspaceCenterView::Chat => 0,
-        WorkspaceCenterView::Code => 1,
-        WorkspaceCenterView::Terminal => 2,
-        WorkspaceCenterView::Swarm => 3,
-        WorkspaceCenterView::Skills => 4,
+        WorkspaceCenterView::Terminal => 1,
+        WorkspaceCenterView::Swarm => 2,
+        WorkspaceCenterView::Skills => 3,
     });
     let tab_seg: NodeId = view! {
         EuvSegmented {
             options: vec![
                 TAB_LABEL_CHAT.to_string(),
-                TAB_LABEL_CODE.to_string(),
                 TAB_LABEL_TERMINAL.to_string(),
                 TAB_LABEL_SWARM.to_string(),
                 TAB_LABEL_SKILLS.to_string(),
@@ -454,19 +452,17 @@ pub(crate) fn mount_center_stage(
         let _: Effect = Effect::new(move || {
             let ext_idx: usize = match center_sig.get() {
                 WorkspaceCenterView::Chat => 0,
-                WorkspaceCenterView::Code => 1,
-                WorkspaceCenterView::Terminal => 2,
-                WorkspaceCenterView::Swarm => 3,
-                WorkspaceCenterView::Skills => 4,
+                WorkspaceCenterView::Terminal => 1,
+                WorkspaceCenterView::Swarm => 2,
+                WorkspaceCenterView::Skills => 3,
             };
             let _: bool = tab_idx.set_if_changed(ext_idx);
         });
         Effect::new(move || {
             let next_view: WorkspaceCenterView = match tab_idx.get() {
-                1 => WorkspaceCenterView::Code,
-                2 => WorkspaceCenterView::Terminal,
-                3 => WorkspaceCenterView::Swarm,
-                4 => WorkspaceCenterView::Skills,
+                1 => WorkspaceCenterView::Terminal,
+                2 => WorkspaceCenterView::Swarm,
+                3 => WorkspaceCenterView::Skills,
                 _ => WorkspaceCenterView::Chat,
             };
             if st_sync.get_center_view().get_untracked() != next_view {
@@ -825,8 +821,6 @@ pub fn mount_agent_root(state: &AgentClientState) -> NodeId {
                     let child: NodeId = match mobile_pane_sig.get() {
                         MobileWorkspacePane::History => mount_history_pane(&st_m, cur_tok),
                         MobileWorkspacePane::Chat => mount_chat_panel(&st_m, cur_tok, true, vp_h),
-                        MobileWorkspacePane::Files => mount_code_tree_pane(&st_m, cur_tok),
-                        MobileWorkspacePane::Code => mount_code_viewer_panel(&st_m, cur_tok, vp_h),
                         MobileWorkspacePane::Tools => mount_mobile_tools_stage(&st_m, cur_tok),
                     };
                     vec![child]
@@ -851,10 +845,6 @@ pub fn mount_agent_root(state: &AgentClientState) -> NodeId {
                     .section(MOBILE_ICON_HISTORY),
                     EuvNavItem::new(MOBILE_TAB_CHAT.to_string(), MOBILE_LABEL_CHAT.to_string())
                         .section(MOBILE_ICON_CHAT),
-                    EuvNavItem::new(MOBILE_TAB_FILES.to_string(), MOBILE_LABEL_FILES.to_string())
-                        .section(MOBILE_ICON_FILES),
-                    EuvNavItem::new(MOBILE_TAB_CODE.to_string(), MOBILE_LABEL_CODE.to_string())
-                        .section(MOBILE_ICON_CODE),
                     EuvNavItem::new(MOBILE_TAB_TOOLS.to_string(), MOBILE_LABEL_TOOLS.to_string())
                         .section(MOBILE_ICON_TOOLS),
                 ];
@@ -967,6 +957,13 @@ pub fn mount_agent_root(state: &AgentClientState) -> NodeId {
             drawer
         },
     );
+    let mobile_files_slot: NodeId = mount_lazy_overlay_slot(
+        state,
+        state.get_mobile_files_drawer_open(),
+        mount_mobile_files_drawer,
+    );
+    let code_modal_slot: NodeId =
+        mount_lazy_overlay_slot(state, state.get_code_modal_open(), mount_code_viewer_modal);
     let models_slot: NodeId = mount_lazy_overlay_slot(
         state,
         state.get_models_modal_open(),
@@ -997,6 +994,8 @@ pub fn mount_agent_root(state: &AgentClientState) -> NodeId {
             { clone_slot }
             { settings_slot }
             { tablet_history_slot }
+            { mobile_files_slot }
+            { code_modal_slot }
             { models_slot }
         }
     };

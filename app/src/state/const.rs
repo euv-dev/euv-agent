@@ -238,12 +238,6 @@ pub const MOBILE_TAB_HISTORY: &str = "history";
 /// Mobile bottom bar tab identifier for Agent Chat.
 pub const MOBILE_TAB_CHAT: &str = "chat";
 
-/// Mobile bottom bar tab identifier for Code Tree Files.
-pub const MOBILE_TAB_FILES: &str = "files";
-
-/// Mobile bottom bar tab identifier for Code Preview & Editor.
-pub const MOBILE_TAB_CODE: &str = "code";
-
 /// Mobile bottom bar tab identifier for Workbench Tools.
 pub const MOBILE_TAB_TOOLS: &str = "tools";
 
