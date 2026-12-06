@@ -13,6 +13,9 @@ pub const CMD_PLAN: &str = "/plan";
 /// Slash command trigger selecting or displaying the active model.
 pub const CMD_MODEL: &str = "/model";
 
+/// Slash command trigger opening the custom model and provider configuration panel.
+pub const CMD_MODELS: &str = "/models";
+
 /// Slash command trigger configuring reasoning effort level.
 pub const CMD_EFFORT: &str = "/effort";
 

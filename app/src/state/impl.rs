@@ -50,6 +50,64 @@ impl AgentClientState {
             false,
             None,
         );
+        let model_config_path: PathBuf = default_model_config_path();
+        let initial_model_store: ModelConfigStore = load_model_config_store(&model_config_path);
+        let initial_active_model_label: String = initial_model_store
+            .active_profile()
+            .map(|p: &ModelProviderProfile| p.get_model_id().clone())
+            .unwrap_or_else(|| MODEL_UNCONFIGURED_LABEL.to_string());
+        let seed_profile: Option<ModelProviderProfile> =
+            initial_model_store.active_profile().cloned();
+        let init_form_id: String = seed_profile
+            .as_ref()
+            .map(|p: &ModelProviderProfile| p.get_id().clone())
+            .unwrap_or_else(|| PRESET_ID_OPENAI.to_string());
+        let init_form_name: String = seed_profile
+            .as_ref()
+            .map(|p: &ModelProviderProfile| p.get_name().clone())
+            .unwrap_or_else(|| PRESET_NAME_OPENAI.to_string());
+        let init_form_wire: usize = seed_profile
+            .as_ref()
+            .map(|p: &ModelProviderProfile| match p.get_wire_api() {
+                ProviderWireApi::OpenAiChat => 0,
+                ProviderWireApi::OpenAiResponses => 1,
+                ProviderWireApi::AnthropicMessages => 2,
+                ProviderWireApi::GeminiGenerateContent => 3,
+            })
+            .unwrap_or(0);
+        let init_form_url: String = seed_profile
+            .as_ref()
+            .map(|p: &ModelProviderProfile| p.get_base_url().clone())
+            .unwrap_or_else(|| PRESET_URL_OPENAI.to_string());
+        let init_form_key: String = seed_profile
+            .as_ref()
+            .map(|p: &ModelProviderProfile| p.get_api_key().clone())
+            .unwrap_or_else(|| PRESET_KEY_OPENAI.to_string());
+        let init_form_model: String = seed_profile
+            .as_ref()
+            .map(|p: &ModelProviderProfile| p.get_model_id().clone())
+            .unwrap_or_else(|| PRESET_MODEL_OPENAI.to_string());
+        let init_form_max_tok: String = seed_profile
+            .as_ref()
+            .map(|p: &ModelProviderProfile| p.get_max_tokens().to_string())
+            .unwrap_or_else(|| DEFAULT_MODEL_MAX_TOKENS.to_string());
+        let init_form_temp: String = seed_profile
+            .as_ref()
+            .map(|p: &ModelProviderProfile| format!("{:.2}", p.get_temperature()))
+            .unwrap_or_else(|| format!("{DEFAULT_MODEL_TEMPERATURE:.2}"));
+        let init_form_effort: usize = seed_profile
+            .as_ref()
+            .map(|p: &ModelProviderProfile| match p.get_reasoning_effort() {
+                ReasoningEffort::Default => 0,
+                ReasoningEffort::Low => 1,
+                ReasoningEffort::Medium => 2,
+                ReasoningEffort::High => 3,
+            })
+            .unwrap_or(0);
+        let init_discovered: Vec<String> = seed_profile
+            .as_ref()
+            .map(|p: &ModelProviderProfile| p.get_available_models().clone())
+            .unwrap_or_default();
         let first_thread_id: String = format!("{DEFAULT_THREAD_ID_PREFIX}1");
         let first_thread: AgentConversationThread = AgentConversationThread::new(
             first_thread_id.clone(),
@@ -63,6 +121,22 @@ impl AgentClientState {
             cmd_palette_open: Signal::new(false),
             cmd_palette_query: Signal::new(String::new()),
             settings_modal_open: Signal::new(false),
+            models_modal_open: Signal::new(false),
+            model_config_path,
+            model_store: Signal::new(initial_model_store),
+            model_form_id: Signal::new(init_form_id),
+            model_form_name: Signal::new(init_form_name),
+            model_form_wire_idx: Signal::new(init_form_wire),
+            model_form_base_url: Signal::new(init_form_url),
+            model_form_api_key: Signal::new(init_form_key),
+            model_form_model_id: Signal::new(init_form_model),
+            model_form_max_tokens: Signal::new(init_form_max_tok),
+            model_form_temperature: Signal::new(init_form_temp),
+            model_form_effort_idx: Signal::new(init_form_effort),
+            model_discovered_list: Signal::new(init_discovered),
+            model_status_notice: Signal::new(String::new()),
+            #[cfg(not(target_arch = "wasm32"))]
+            pending_llm_rx: Rc::new(RefCell::new(None)),
             left_pane_open: Signal::new(true),
             right_pane_open: Signal::new(true),
             tablet_history_drawer_open: Signal::new(false),
@@ -85,7 +159,7 @@ impl AgentClientState {
             last_peer_event_seq: Signal::new(0),
             permission_policy: Signal::new(initial_policy),
             active_harness: Signal::new(AgentHarnessKind::Native),
-            active_model: Signal::new(DEFAULT_SWARM_MODEL.to_string()),
+            active_model: Signal::new(initial_active_model_label),
             chat_messages: Signal::new(Vec::new()),
             dynamic_blocks: Signal::new(Vec::new()),
             composer_draft: Signal::new(String::new()),
@@ -293,6 +367,445 @@ impl AgentClientState {
         let _: bool = self
             .get_mobile_nav_key()
             .set_if_changed(tab_key.to_string());
+    }
+
+    /// Builds a candidate [`ModelProviderProfile`] from the current Model Configuration form signals.
+    ///
+    /// # Returns
+    ///
+    /// - `ModelProviderProfile` - Draft profile assembled from form inputs.
+    #[must_use]
+    pub fn draft_profile_from_form(&self) -> ModelProviderProfile {
+        let wire_api: ProviderWireApi = match self.get_model_form_wire_idx().get_untracked() {
+            1 => ProviderWireApi::OpenAiResponses,
+            2 => ProviderWireApi::AnthropicMessages,
+            3 => ProviderWireApi::GeminiGenerateContent,
+            _ => ProviderWireApi::OpenAiChat,
+        };
+        let effort: ReasoningEffort = match self.get_model_form_effort_idx().get_untracked() {
+            1 => ReasoningEffort::Low,
+            2 => ReasoningEffort::Medium,
+            3 => ReasoningEffort::High,
+            _ => ReasoningEffort::Default,
+        };
+        let max_tokens: u32 = self
+            .get_model_form_max_tokens()
+            .get_untracked()
+            .trim()
+            .parse::<u32>()
+            .unwrap_or(DEFAULT_MODEL_MAX_TOKENS);
+        let temperature: f32 = self
+            .get_model_form_temperature()
+            .get_untracked()
+            .trim()
+            .parse::<f32>()
+            .unwrap_or(DEFAULT_MODEL_TEMPERATURE)
+            .clamp(0.0, 2.0);
+        let raw_id: String = self.get_model_form_id().get_untracked().trim().to_string();
+        let raw_name: String = self
+            .get_model_form_name()
+            .get_untracked()
+            .trim()
+            .to_string();
+        let effective_id: String = if raw_id.is_empty() {
+            raw_name
+                .to_ascii_lowercase()
+                .chars()
+                .map(|ch: char| {
+                    if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' {
+                        ch
+                    } else {
+                        '-'
+                    }
+                })
+                .collect()
+        } else {
+            raw_id
+        };
+        let mut profile: ModelProviderProfile = ModelProviderProfile::with_defaults(
+            effective_id,
+            raw_name,
+            wire_api,
+            self.get_model_form_base_url()
+                .get_untracked()
+                .trim()
+                .to_string(),
+            self.get_model_form_api_key()
+                .get_untracked()
+                .trim()
+                .to_string(),
+            self.get_model_form_model_id()
+                .get_untracked()
+                .trim()
+                .to_string(),
+        );
+        profile.set_max_tokens(max_tokens);
+        profile.set_temperature(temperature);
+        profile.set_reasoning_effort(effort);
+        profile.set_available_models(self.get_model_discovered_list().get_untracked());
+        profile
+    }
+
+    /// Populates the custom model form from a quick-fill [`ProviderPresetSpec`].
+    ///
+    /// # Arguments
+    ///
+    /// - `&ProviderPresetSpec` - Selected provider preset template.
+    pub fn apply_provider_preset(&self, preset: &ProviderPresetSpec) {
+        let wire_idx: usize = match preset.get_wire_api() {
+            ProviderWireApi::OpenAiChat => 0,
+            ProviderWireApi::OpenAiResponses => 1,
+            ProviderWireApi::AnthropicMessages => 2,
+            ProviderWireApi::GeminiGenerateContent => 3,
+        };
+        let _: bool = self
+            .get_model_form_id()
+            .set_if_changed(preset.get_id().clone());
+        let _: bool = self
+            .get_model_form_name()
+            .set_if_changed(preset.get_name().clone());
+        let _: bool = self.get_model_form_wire_idx().set_if_changed(wire_idx);
+        let _: bool = self
+            .get_model_form_base_url()
+            .set_if_changed(preset.get_base_url().clone());
+        let _: bool = self
+            .get_model_form_api_key()
+            .set_if_changed(preset.get_api_key_template().clone());
+        let _: bool = self
+            .get_model_form_model_id()
+            .set_if_changed(preset.get_default_model_id().clone());
+        let _: bool = self.get_model_discovered_list().set(Vec::new());
+        let _: bool = self.get_model_status_notice().set_if_changed(format!(
+            "Loaded preset: {} ({})",
+            preset.get_name(),
+            preset.get_wire_api().display_label()
+        ));
+    }
+
+    /// Loads an existing saved [`ModelProviderProfile`] into the Model Configuration editor form.
+    ///
+    /// # Arguments
+    ///
+    /// - `&ModelProviderProfile` - Saved profile to inspect or edit.
+    pub fn load_profile_into_form(&self, profile: &ModelProviderProfile) {
+        let wire_idx: usize = match profile.get_wire_api() {
+            ProviderWireApi::OpenAiChat => 0,
+            ProviderWireApi::OpenAiResponses => 1,
+            ProviderWireApi::AnthropicMessages => 2,
+            ProviderWireApi::GeminiGenerateContent => 3,
+        };
+        let effort_idx: usize = match profile.get_reasoning_effort() {
+            ReasoningEffort::Default => 0,
+            ReasoningEffort::Low => 1,
+            ReasoningEffort::Medium => 2,
+            ReasoningEffort::High => 3,
+        };
+        let _: bool = self
+            .get_model_form_id()
+            .set_if_changed(profile.get_id().clone());
+        let _: bool = self
+            .get_model_form_name()
+            .set_if_changed(profile.get_name().clone());
+        let _: bool = self.get_model_form_wire_idx().set_if_changed(wire_idx);
+        let _: bool = self
+            .get_model_form_base_url()
+            .set_if_changed(profile.get_base_url().clone());
+        let _: bool = self
+            .get_model_form_api_key()
+            .set_if_changed(profile.get_api_key().clone());
+        let _: bool = self
+            .get_model_form_model_id()
+            .set_if_changed(profile.get_model_id().clone());
+        let _: bool = self
+            .get_model_form_max_tokens()
+            .set_if_changed(profile.get_max_tokens().to_string());
+        let _: bool = self
+            .get_model_form_temperature()
+            .set_if_changed(format!("{:.2}", profile.get_temperature()));
+        let _: bool = self.get_model_form_effort_idx().set_if_changed(effort_idx);
+        let _: bool = self
+            .get_model_discovered_list()
+            .set(profile.get_available_models().clone());
+    }
+
+    /// Synchronizes `active_model` and `selected_model_idx` signals from `store` and persists to disk.
+    ///
+    /// # Arguments
+    ///
+    /// - `ModelConfigStore` - Updated model configuration store.
+    fn commit_model_store(&self, store: ModelConfigStore) {
+        if let Err(err_msg) = save_model_config_store(self.get_model_config_path(), &store) {
+            self.push_log(LogLevel::Error, LOG_SRC_MODEL, err_msg);
+        }
+        let active_label: String = store
+            .active_profile()
+            .map(|p: &ModelProviderProfile| p.get_model_id().clone())
+            .unwrap_or_else(|| MODEL_UNCONFIGURED_LABEL.to_string());
+        let active_idx: usize = store
+            .get_profiles()
+            .iter()
+            .position(|p: &ModelProviderProfile| {
+                p.get_id().as_str() == store.get_active_profile_id().as_str()
+            })
+            .unwrap_or(0);
+        let _: bool = self.get_active_model().set_if_changed(active_label);
+        let _: bool = self.get_selected_model_idx().set_if_changed(active_idx);
+        let _: bool = self.get_model_store().set(store);
+    }
+
+    /// Validates, saves, and activates the custom model profile currently entered in the editor form.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), String>` - `Ok(())` on save or validation error.
+    pub fn save_model_form_and_activate(&self) -> Result<(), String> {
+        let profile: ModelProviderProfile = self.draft_profile_from_form();
+        let label: String = format!("{} ({})", profile.get_name(), profile.get_model_id());
+        let mut store: ModelConfigStore = self.get_model_store().get_untracked();
+        if let Err(err_msg) = store.upsert_profile(profile, true) {
+            let _: bool = self
+                .get_model_status_notice()
+                .set_if_changed(err_msg.clone());
+            return Err(err_msg);
+        }
+        self.commit_model_store(store);
+        let msg: String = format!("Saved and activated custom model: {label}");
+        let _: bool = self.get_model_status_notice().set_if_changed(msg.clone());
+        self.push_log(LogLevel::Info, LOG_SRC_MODEL, msg);
+        Ok(())
+    }
+
+    /// Activates an existing saved custom model profile by ID or name and persists the selection.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Profile ID or display name.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when a matching profile was activated.
+    pub fn select_model_profile(&self, query: &str) -> bool {
+        let mut store: ModelConfigStore = self.get_model_store().get_untracked();
+        if !store.select_profile(query) {
+            return false;
+        }
+        if let Some(active) = store.active_profile().cloned() {
+            self.load_profile_into_form(&active);
+            let _: bool = self.get_model_status_notice().set_if_changed(format!(
+                "Active model: {} ({})",
+                active.get_name(),
+                active.get_model_id()
+            ));
+        }
+        self.commit_model_store(store);
+        true
+    }
+
+    /// Deletes a saved custom model profile by ID and persists the updated configuration store.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Profile ID to remove.
+    pub fn delete_model_profile(&self, profile_id: &str) {
+        let mut store: ModelConfigStore = self.get_model_store().get_untracked();
+        if store.remove_profile(profile_id) {
+            self.commit_model_store(store);
+            let _: bool = self
+                .get_model_status_notice()
+                .set_if_changed(format!("Deleted model profile `{profile_id}`."));
+        }
+    }
+
+    /// Queries the upstream provider `/models` endpoint using current form inputs and populates selectable model chips.
+    pub fn fetch_models_from_form(&self) {
+        let profile: ModelProviderProfile = self.draft_profile_from_form();
+        match fetch_provider_models(&profile) {
+            Ok(models) => {
+                let count: usize = models.len();
+                let _: bool = self.get_model_discovered_list().set(models);
+                let msg: String = format!(
+                    "Fetched {count} model(s) from {}. Click any model chip below to select it.",
+                    profile.normalized_base_url()
+                );
+                let _: bool = self.get_model_status_notice().set_if_changed(msg.clone());
+                self.push_log(LogLevel::Info, LOG_SRC_MODEL, msg);
+            }
+            Err(err_msg) => {
+                let _: bool = self
+                    .get_model_status_notice()
+                    .set_if_changed(err_msg.clone());
+                self.push_log(LogLevel::Error, LOG_SRC_MODEL, err_msg);
+            }
+        }
+    }
+
+    /// Tests connectivity and authentication against the current form's custom provider endpoint.
+    pub fn test_connection_from_form(&self) {
+        let profile: ModelProviderProfile = self.draft_profile_from_form();
+        let probe: ModelConnectionTestResult = test_provider_connection(&profile);
+        let msg: String = probe.get_message().clone();
+        let _: bool = self.get_model_status_notice().set_if_changed(msg.clone());
+        let level: LogLevel = if probe.get_ok() {
+            LogLevel::Info
+        } else {
+            LogLevel::Error
+        };
+        self.push_log(level, LOG_SRC_MODEL, msg);
+    }
+
+    /// Imports custom model providers discovered in local `~/.codex/config.toml`, `~/.config/opencode/opencode.json`, and `~/.cline/data/settings/providers.json`.
+    pub fn import_local_agent_configs(&self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        let home_dir: Option<PathBuf> = env::var("HOME")
+            .or_else(|_: env::VarError| env::var("USERPROFILE"))
+            .ok()
+            .map(PathBuf::from);
+        #[cfg(target_arch = "wasm32")]
+        let home_dir: Option<PathBuf> = None;
+        let Some(home) = home_dir else {
+            let _: bool = self.get_model_status_notice().set_if_changed(
+                "Unable to locate user home directory for config import.".to_string(),
+            );
+            return;
+        };
+        let discovered: Vec<ModelProviderProfile> = import_external_agent_model_configs(&home);
+        if discovered.is_empty() {
+            let _: bool = self.get_model_status_notice().set_if_changed(
+                "No custom providers found in ~/.codex, ~/.config/opencode, or ~/.cline."
+                    .to_string(),
+            );
+            return;
+        }
+        let imported_count: usize = discovered.len();
+        let mut store: ModelConfigStore = self.get_model_store().get_untracked();
+        for profile in discovered.into_iter() {
+            let _: Result<(), String> = store.upsert_profile(profile, false);
+        }
+        if let Some(active) = store.active_profile().cloned() {
+            self.load_profile_into_form(&active);
+        }
+        self.commit_model_store(store);
+        let msg: String = format!(
+            "Imported {imported_count} custom model profile(s) from local Codex/OpenCode/Cline configs."
+        );
+        let _: bool = self.get_model_status_notice().set_if_changed(msg.clone());
+        self.push_log(LogLevel::Info, LOG_SRC_MODEL, msg);
+    }
+
+    /// Builds ordered model profile labels for the bottom `EuvChatComposer` dropdown.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<String>` - Display labels of configured custom models (or a setup prompt if empty).
+    #[must_use]
+    pub fn composer_model_labels(&self) -> Vec<String> {
+        let store: ModelConfigStore = self.get_model_store().get_untracked();
+        if store.get_profiles().is_empty() {
+            return vec![MODEL_UNCONFIGURED_LABEL.to_string()];
+        }
+        store
+            .get_profiles()
+            .iter()
+            .map(|p: &ModelProviderProfile| format!("{} · {}", p.get_name(), p.get_model_id()))
+            .collect()
+    }
+
+    /// Polls any in-flight background LLM agent turn and applies its response, trace spans, dynamic UI, and workspace mutations on the UI thread.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when an LLM turn finished and updated UI state.
+    pub fn poll_pending_llm_turn(&self) -> bool {
+        #[cfg(target_arch = "wasm32")]
+        {
+            false
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let Self { pending_llm_rx, .. } = self;
+            let outcome: Option<LlmTurnOutcome> = {
+                let mut guard: RefMut<'_, Option<Receiver<LlmTurnOutcome>>> =
+                    pending_llm_rx.borrow_mut();
+                match guard.as_ref() {
+                    Some(rx) => match rx.try_recv() {
+                        Ok(res) => {
+                            *guard = None;
+                            Some(res)
+                        }
+                        Err(TryRecvError::Empty) => None,
+                        Err(TryRecvError::Disconnected) => {
+                            *guard = None;
+                            Some(Err(
+                                "LLM worker thread disconnected unexpectedly.".to_string()
+                            ))
+                        }
+                    },
+                    None => None,
+                }
+            };
+            let Some(turn_result) = outcome else {
+                return false;
+            };
+            let _: bool = self.get_composer_streaming().set_if_changed(false);
+            match turn_result {
+                Ok(turn) => {
+                    let mut extra_blocks: Vec<DynamicUiBlock> = Vec::new();
+                    if !turn.get_trace_spans().is_empty() && turn.get_tool_calls_executed() > 0 {
+                        extra_blocks.push(DynamicUiBlock::ExecutionTrace {
+                            title: format!(
+                                "{DYN_TITLE_LLM_TRACE} ({} · {} tools · {}ms)",
+                                turn.get_model_id(),
+                                turn.get_tool_calls_executed(),
+                                turn.get_elapsed_ms()
+                            ),
+                            spans: turn.get_trace_spans().clone(),
+                        });
+                    }
+                    let author: String = turn.get_model_id().clone();
+                    let body: String = if turn.get_assistant_markdown().trim().is_empty() {
+                        format!(
+                            "Completed {} tool call(s) in {}ms.",
+                            turn.get_tool_calls_executed(),
+                            turn.get_elapsed_ms()
+                        )
+                    } else {
+                        turn.get_assistant_markdown().clone()
+                    };
+                    self.push_chat_turn(ChatRole::Assistant, &author, body, extra_blocks);
+                    self.push_log(
+                        LogLevel::Info,
+                        LOG_SRC_MODEL,
+                        format!(
+                            "Model {} responded in {}ms ({} tools, {} in / {} out tok)",
+                            turn.get_model_id(),
+                            turn.get_elapsed_ms(),
+                            turn.get_tool_calls_executed(),
+                            turn.get_prompt_tokens(),
+                            turn.get_completion_tokens()
+                        ),
+                    );
+                    if turn.get_workspace_mutated() {
+                        self.refresh_workspace_tree();
+                        self.rescan_progressive_rules();
+                    }
+                }
+                Err(err_msg) => {
+                    let err_block: DynamicUiBlock = DynamicUiBlock::Callout {
+                        title: MSG_LLM_ERROR_TITLE.to_string(),
+                        description: err_msg.clone(),
+                        tone: DynamicTone::Destructive,
+                    };
+                    self.push_chat_turn(
+                        ChatRole::Assistant,
+                        CHAT_AUTHOR_CLIENT,
+                        format!("Model request error: {err_msg}"),
+                        vec![err_block],
+                    );
+                    self.push_log(LogLevel::Error, LOG_SRC_MODEL, err_msg);
+                }
+            }
+            true
+        }
     }
 
     /// Toggles Light and Dark theme modes cleanly in place.
@@ -1058,16 +1571,36 @@ impl AgentClientState {
                 );
             }
             AgentCommand::Model(maybe_model) => {
-                if let Some(model_name) = maybe_model {
-                    let _: bool = self.get_active_model().set_if_changed(model_name);
+                if let Some(model_arg) = maybe_model
+                    && !self.select_model_profile(&model_arg)
+                {
+                    let mut store: ModelConfigStore = self.get_model_store().get_untracked();
+                    let active_id: String = store.get_active_profile_id().clone();
+                    if let Some(active) =
+                        store
+                            .get_mut_profiles()
+                            .iter_mut()
+                            .find(|p: &&mut ModelProviderProfile| {
+                                p.get_id().as_str() == active_id.as_str()
+                            })
+                    {
+                        active.set_model_id(model_arg.clone());
+                        let _: bool = self.get_model_form_model_id().set_if_changed(model_arg);
+                        self.commit_model_store(store);
+                    } else {
+                        let _: bool = self.get_active_model().set_if_changed(model_arg);
+                    }
                 }
                 let active: String = self.get_active_model().get_untracked();
                 self.push_chat_turn(
                     ChatRole::Assistant,
                     CHAT_AUTHOR_CLIENT,
-                    format!("Active model: `{active}`."),
+                    format!("Active model: `{active}` (run `/models` to manage custom providers)."),
                     Vec::new(),
                 );
+            }
+            AgentCommand::Models => {
+                let _: bool = self.get_models_modal_open().set_if_changed(true);
             }
             AgentCommand::Effort(maybe_effort) => {
                 let label: String = maybe_effort.unwrap_or_else(|| DEFAULT_SWARM_MODEL.to_string());
@@ -1399,28 +1932,82 @@ impl AgentClientState {
                 );
             }
             AgentCommand::Prompt(prompt_text) => {
-                let parsed: ParsedAiResponse = parse_ai_response_segments(&prompt_text);
-                let mut ui_blocks: Vec<DynamicUiBlock> = Vec::new();
-                for seg in parsed.get_segments().iter() {
-                    if let ParsedResponseSegment::UiBlock(block) = seg {
-                        ui_blocks.push(block.clone());
-                    }
+                let store: ModelConfigStore = self.get_model_store().get_untracked();
+                let Some(profile) = store.active_profile().cloned() else {
+                    let callout: DynamicUiBlock = DynamicUiBlock::Callout {
+                        title: MSG_NO_MODEL_TITLE.to_string(),
+                        description: MSG_NO_MODEL_DESC.to_string(),
+                        tone: DynamicTone::Warning,
+                    };
+                    let action: DynamicUiBlock = DynamicUiBlock::ActionPanel {
+                        title: MSG_NO_MODEL_TITLE.to_string(),
+                        subtitle: ERR_NO_ACTIVE_MODEL_PROFILE.to_string(),
+                        actions: vec![DynamicActionItem::new(
+                            BTN_CONFIGURE_MODEL_NOW.to_string(),
+                            CMD_MODELS.to_string(),
+                            DynamicButtonVariant::Primary,
+                        )],
+                    };
+                    self.push_chat_turn(
+                        ChatRole::Assistant,
+                        CHAT_AUTHOR_CLIENT,
+                        MSG_NO_MODEL_DESC.to_string(),
+                        vec![callout, action],
+                    );
+                    return;
+                };
+                let mut llm_history: Vec<LlmChatMessage> = self
+                    .get_chat_messages()
+                    .get_untracked()
+                    .iter()
+                    .filter_map(|msg: &ChatMessageData| match msg.get_role() {
+                        ChatRole::User => Some(LlmChatMessage::new(
+                            LlmMessageRole::User,
+                            msg.get_content().clone(),
+                        )),
+                        ChatRole::Assistant => Some(LlmChatMessage::new(
+                            LlmMessageRole::Assistant,
+                            msg.get_content().clone(),
+                        )),
+                        ChatRole::System => None,
+                    })
+                    .collect();
+                if llm_history.is_empty() {
+                    llm_history.push(LlmChatMessage::new(LlmMessageRole::User, prompt_text));
                 }
-                let prog: ProgressiveContextState = self.get_progressive_state().get_untracked();
-                let loaded_count: usize = prog.get_active_skills().len();
-                let harness: AgentHarnessKind = self.get_active_harness().get_untracked();
-                let mode: PermissionMode = self.get_permission_policy().get_untracked().get_mode();
-                let response_md: String = format!(
-                    "Dispatched prompt cleanly with **0 built-in prompts**, **{loaded_count}** progressive Tier 1/2 skill(s), harness **{}**, mode **{}**.",
-                    harness.display_label(),
-                    mode.display_label()
-                );
-                self.push_chat_turn(
-                    ChatRole::Assistant,
-                    CHAT_AUTHOR_CLIENT,
-                    response_md,
-                    ui_blocks,
-                );
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    let (tx, rx): (Sender<LlmTurnOutcome>, Receiver<LlmTurnOutcome>) = channel();
+                    let Self { pending_llm_rx, .. } = self;
+                    *pending_llm_rx.borrow_mut() = Some(rx);
+                    let _: bool = self.get_composer_streaming().set_if_changed(true);
+                    let bg_engine: AgentRuntimeEngine = self.get_engine().clone();
+                    let model_label: String = profile.get_model_id().clone();
+                    self.push_log(
+                        LogLevel::Info,
+                        LOG_SRC_MODEL,
+                        format!(
+                            "Dispatching agent turn to {} ({} · {})",
+                            profile.get_name(),
+                            model_label,
+                            profile.get_wire_api().display_label()
+                        ),
+                    );
+                    let _: JoinHandle<()> = spawn(move || {
+                        let res: LlmTurnOutcome =
+                            run_agent_turn(&bg_engine, &profile, &llm_history);
+                        let _: Result<(), _> = tx.send(res);
+                    });
+                }
+                #[cfg(target_arch = "wasm32")]
+                {
+                    self.push_chat_turn(
+                        ChatRole::Assistant,
+                        CHAT_AUTHOR_CLIENT,
+                        ERR_WASM_LLM_UNSUPPORTED.to_string(),
+                        Vec::new(),
+                    );
+                }
             }
         }
     }

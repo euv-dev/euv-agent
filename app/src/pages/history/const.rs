@@ -4,6 +4,9 @@ pub const HIST_PANE_TITLE: &str = "Threads";
 /// Primary compact button label starting a clean new conversation thread.
 pub const HIST_BTN_NEW: &str = "+ New";
 
+/// Footer button label opening the Custom Models & Providers modal.
+pub const HIST_BTN_MODELS: &str = "Models";
+
 /// Footer button label opening the Git Clone modal.
 pub const HIST_BTN_CLONE: &str = "Clone";
 

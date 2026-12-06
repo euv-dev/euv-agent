@@ -1,0 +1,154 @@
+use super::*;
+
+/// User-defined custom LLM provider and model profile persisted in local configuration.
+#[derive(Clone, Data, Debug, Default, Deserialize, New, PartialEq, Serialize)]
+pub struct ModelProviderProfile {
+    /// Stable unique profile identifier (for example `"my-deepseek"` or `"ollama"`).
+    pub(crate) id: String,
+    /// Human-readable display name shown in pickers and settings.
+    pub(crate) name: String,
+    /// Wire protocol spoken by `base_url`.
+    #[get(type(copy))]
+    pub(crate) wire_api: ProviderWireApi,
+    /// Provider endpoint root URL without `/chat/completions` suffix.
+    pub(crate) base_url: String,
+    /// Raw API key or `{env:VAR_NAME}` environment variable reference.
+    pub(crate) api_key: String,
+    /// Exact model identifier sent in upstream API payloads.
+    pub(crate) model_id: String,
+    /// Dynamically discovered or user-pinned model IDs available on this provider.
+    #[new(skip)]
+    #[serde(default)]
+    pub(crate) available_models: Vec<String>,
+    /// Context window token capacity.
+    #[new(skip)]
+    #[get(type(copy))]
+    #[serde(default)]
+    pub(crate) context_window: u32,
+    /// Maximum output tokens per turn.
+    #[new(skip)]
+    #[get(type(copy))]
+    #[serde(default)]
+    pub(crate) max_tokens: u32,
+    /// Sampling temperature (`0.0..=2.0`).
+    #[new(skip)]
+    #[get(type(copy))]
+    #[serde(default)]
+    pub(crate) temperature: f32,
+    /// Optional reasoning effort hint.
+    #[new(skip)]
+    #[get(type(copy))]
+    #[serde(default)]
+    pub(crate) reasoning_effort: ReasoningEffort,
+    /// Optional extra HTTP headers forwarded on every upstream request.
+    #[new(skip)]
+    #[serde(default)]
+    pub(crate) custom_headers: BTreeMap<String, String>,
+}
+
+/// Persistent collection of custom model profiles and the active selection.
+#[derive(Clone, Data, Debug, Default, Deserialize, New, PartialEq, Serialize)]
+pub struct ModelConfigStore {
+    /// Identifier of the currently selected [`ModelProviderProfile`].
+    pub(crate) active_profile_id: String,
+    /// Ordered user-configured provider and model profiles.
+    pub(crate) profiles: Vec<ModelProviderProfile>,
+}
+
+/// Quick-fill provider template matching mainstream Agent client presets.
+#[derive(Clone, Data, Debug, Default, Deserialize, Eq, New, PartialEq, Serialize)]
+pub struct ProviderPresetSpec {
+    /// Default profile identifier.
+    pub(crate) id: String,
+    /// Preset display name.
+    pub(crate) name: String,
+    /// Target wire protocol.
+    #[get(type(copy))]
+    pub(crate) wire_api: ProviderWireApi,
+    /// Canonical endpoint Base URL.
+    pub(crate) base_url: String,
+    /// Default environment variable placeholder for the API key.
+    pub(crate) api_key_template: String,
+    /// Suggested starter model identifier.
+    pub(crate) default_model_id: String,
+}
+
+/// Single tool invocation emitted by an LLM during an agentic turn.
+#[derive(Clone, Data, Debug, Default, Deserialize, Eq, New, PartialEq, Serialize)]
+pub struct LlmToolCall {
+    /// Provider-assigned tool call correlation identifier.
+    pub(crate) call_id: String,
+    /// Tool function name (for example `"read_file"`, `"write_file"`, `"run_command"`).
+    pub(crate) name: String,
+    /// JSON-serialized tool arguments string.
+    pub(crate) arguments_json: String,
+}
+
+/// Single message turn exchanged with an upstream LLM API.
+#[derive(Clone, Data, Debug, Default, Deserialize, Eq, New, PartialEq, Serialize)]
+pub struct LlmChatMessage {
+    /// Conversation participant role.
+    #[get(type(copy))]
+    pub(crate) role: LlmMessageRole,
+    /// Text content payload.
+    pub(crate) content: String,
+    /// Optional tool calls emitted on an assistant turn.
+    #[new(skip)]
+    #[serde(default)]
+    pub(crate) tool_calls: Vec<LlmToolCall>,
+    /// Correlation identifier when `role == LlmMessageRole::Tool`.
+    #[new(skip)]
+    #[serde(default)]
+    pub(crate) tool_call_id: String,
+    /// Tool name when `role == LlmMessageRole::Tool`.
+    #[new(skip)]
+    #[serde(default)]
+    pub(crate) tool_name: String,
+}
+
+/// Result of testing connectivity and authentication against a custom model provider.
+#[derive(Clone, Data, Debug, Default, Deserialize, Eq, New, PartialEq, Serialize)]
+pub struct ModelConnectionTestResult {
+    /// `true` when the provider responded cleanly to the probe.
+    #[get(type(copy))]
+    pub(crate) ok: bool,
+    /// HTTP status code (`0` on transport failure).
+    #[get(type(copy))]
+    pub(crate) status_code: u16,
+    /// Measured round-trip probe latency in milliseconds.
+    #[get(type(copy))]
+    pub(crate) latency_ms: u64,
+    /// Number of discovered models returned by the endpoint (if supported).
+    #[get(type(copy))]
+    pub(crate) discovered_models: usize,
+    /// Human-readable status summary or diagnostic message.
+    pub(crate) message: String,
+}
+
+/// Result of one complete multi-turn agentic LLM execution (including tool calls and dynamic UI).
+#[derive(Clone, Data, Debug, Default, Deserialize, New, PartialEq, Serialize)]
+pub struct LlmAgentTurnResult {
+    /// Final assistant Markdown text returned by the model.
+    pub(crate) assistant_markdown: String,
+    /// Active model identifier that produced this turn.
+    pub(crate) model_id: String,
+    /// Number of tool calls executed during this agent turn.
+    #[get(type(copy))]
+    pub(crate) tool_calls_executed: usize,
+    /// Total elapsed wall-clock latency in milliseconds.
+    #[get(type(copy))]
+    pub(crate) elapsed_ms: u64,
+    /// Approximate or provider-reported prompt tokens.
+    #[get(type(copy))]
+    pub(crate) prompt_tokens: u32,
+    /// Approximate or provider-reported completion tokens.
+    #[get(type(copy))]
+    pub(crate) completion_tokens: u32,
+    /// Structured execution trace spans for UI rendering.
+    #[new(skip)]
+    pub(crate) trace_spans: Vec<DynamicTraceSpan>,
+    /// True when any workspace files were modified, created, or cloned during this turn.
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) workspace_mutated: bool,
+}

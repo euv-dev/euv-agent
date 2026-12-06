@@ -6,6 +6,7 @@
 
 mod command;
 mod dynamic_ui;
+mod model;
 mod permission;
 mod progressive;
 mod rpc;
@@ -16,7 +17,10 @@ mod swarm;
 #[path = "../tests/mod.rs"]
 mod tests;
 
-pub use {command::*, dynamic_ui::*, permission::*, progressive::*, rpc::*, session::*, swarm::*};
+pub use {
+    command::*, dynamic_ui::*, model::*, permission::*, progressive::*, rpc::*, session::*,
+    swarm::*,
+};
 
 use std::{
     collections::BTreeMap,

@@ -1,6 +1,7 @@
 mod bridge_interop;
 mod command_exec;
 mod common;
+mod llm_client;
 mod progressive_loader;
 mod swarm_runner;
 mod workspace;

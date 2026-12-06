@@ -8,6 +8,7 @@
 mod bridge;
 mod command_exec;
 mod engine;
+mod llm;
 mod progressive_loader;
 mod swarm_runner;
 mod workspace;
@@ -17,7 +18,8 @@ mod workspace;
 mod tests;
 
 pub use {
-    bridge::*, command_exec::*, engine::*, progressive_loader::*, swarm_runner::*, workspace::*,
+    bridge::*, command_exec::*, engine::*, llm::*, progressive_loader::*, swarm_runner::*,
+    workspace::*,
 };
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -33,6 +35,7 @@ use std::{
 };
 use std::{
     collections::{BTreeMap, HashMap},
+    env,
     ffi::OsStr,
     fs::{self, DirEntry, File, Metadata},
     io::{self, Read},
@@ -41,11 +44,19 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-#[cfg(not(target_arch = "wasm32"))]
-use serde_json::{Error, from_slice, to_vec};
 use {
     chrono::Local,
     euv_agent_protocol::*,
     lombok_macros::{Data, New},
-    serde_json::to_string,
+    serde_json::{Error, Map, Value, from_str, to_string, to_string_pretty},
+};
+#[cfg(not(target_arch = "wasm32"))]
+use {
+    serde_json::{from_slice, to_vec},
+    ureq::{
+        Agent, Body, RequestBuilder,
+        config::Config,
+        http::Response,
+        typestate::{WithBody, WithoutBody},
+    },
 };

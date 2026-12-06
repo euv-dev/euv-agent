@@ -141,6 +141,54 @@ fn desktop_tablet_and_mobile_single_page_codex_workspace_pass_ui_anomaly_auditor
 }
 
 #[test]
+fn custom_models_modal_saves_profiles_and_passes_ui_anomaly_auditor() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("models-ui");
+    seed_sample_workspace(&ws);
+    let mut spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1280,
+        820,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    spec.set_initial_scale(2.0);
+    let (mut app, mut state): (App, AgentClientState) =
+        create_agent_app_for_platform(spec).unwrap();
+    state.set_model_config_path(ws.join("models.json"));
+    let presets: Vec<ProviderPresetSpec> = default_provider_presets();
+    state.apply_provider_preset(&presets[4]);
+    let _: bool = state
+        .get_model_form_api_key()
+        .set("sk-demo-test".to_string());
+    state.save_model_form_and_activate().unwrap();
+    assert_eq!(
+        state.get_active_model().get_untracked(),
+        PRESET_MODEL_DEEPSEEK
+    );
+    assert!(ws.join("models.json").is_file());
+    let _: bool = state.get_models_modal_open().set_if_changed(true);
+    let mut stats: FrameStats = app.step_frame().unwrap();
+    for _ in 0..30 {
+        if !app.has_active_animations() {
+            break;
+        }
+        stats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    assert_ne!(stats.get_frame_hash(), 0);
+    let report: UiAnomalyReport =
+        UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
+    assert_eq!(
+        report.get_error_count(),
+        0,
+        "Models modal UI anomaly errors: {:?}",
+        report.get_findings()
+    );
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
+
+#[test]
 fn headless_smoke_renders_deterministic_frame_hash() {
     let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
     let ws: PathBuf = make_app_temp_dir("smoke");

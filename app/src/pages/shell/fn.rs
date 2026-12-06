@@ -153,6 +153,41 @@ pub(crate) fn mount_workspace_header(
             bind_children: build_yolo_slot
         }
     };
+    let models_open: Signal<bool> = state.get_models_modal_open();
+    let active_model_sig: Signal<String> = state.get_active_model();
+    let build_model_btn_slot = move || -> Vec<NodeId> {
+        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let cur_model: String = active_model_sig.get();
+        let label: String = if cur_model == MODEL_UNCONFIGURED_LABEL || cur_model.is_empty() {
+            SHELL_BTN_MODELS.to_string()
+        } else {
+            cur_model.chars().take(18).collect()
+        };
+        let open_sig: Signal<bool> = models_open;
+        let on_models_click = move |_: &UiEvent| {
+            let _: bool = open_sig.set_if_changed(true);
+        };
+        let btn: NodeId = view! {
+            EuvButton {
+                label: label
+                tokens: live_tok
+                outline()
+                small()
+                on_click: on_models_click
+            }
+        };
+        vec![btn]
+    };
+    let model_slot_style: Style = style! {
+        FlexDirection::Row
+        AlignItems::Center
+    };
+    let model_btn_slot: NodeId = view! {
+        row {
+            style: model_slot_style
+            bind_children: build_model_btn_slot
+        }
+    };
     let cmd_open: Signal<bool> = state.get_cmd_palette_open();
     let on_cmd = move |_: &UiEvent| {
         let _: bool = cmd_open.set_if_changed(true);
@@ -239,6 +274,7 @@ pub(crate) fn mount_workspace_header(
                     }
                     row {
                         style: right_group_style
+                        { model_btn_slot }
                         { yolo_slot }
                         { cmd_btn }
                         { settings_btn }
@@ -259,6 +295,7 @@ pub(crate) fn mount_workspace_header(
                     }
                     row {
                         style: right_group_style
+                        { model_btn_slot }
                         { yolo_slot }
                         { settings_btn }
                         { theme_btn }
@@ -277,6 +314,7 @@ pub(crate) fn mount_workspace_header(
                     }
                     row {
                         style: right_group_style
+                        { model_btn_slot }
                         { yolo_slot }
                         { settings_btn }
                         { theme_btn }
@@ -541,6 +579,7 @@ pub(crate) fn mount_agent_cmd_palette_modal(
     let cmd_query: Signal<String> = state.get_cmd_palette_query();
     let items: Vec<String> = vec![
         SHELL_CMD_NEW_THREAD.to_string(),
+        SHELL_CMD_OPEN_MODELS.to_string(),
         SHELL_CMD_VIEW_CHAT.to_string(),
         SHELL_CMD_VIEW_CODE.to_string(),
         SHELL_CMD_VIEW_TERMINAL.to_string(),
@@ -570,18 +609,21 @@ pub(crate) fn mount_agent_cmd_palette_modal(
                     0 => {
                         let _: String = st_sel.create_new_thread();
                     }
-                    1 => st_sel.switch_center_view(WorkspaceCenterView::Chat),
-                    2 => st_sel.switch_center_view(WorkspaceCenterView::Code),
-                    3 => st_sel.switch_center_view(WorkspaceCenterView::Terminal),
-                    4 => st_sel.switch_center_view(WorkspaceCenterView::Swarm),
-                    5 => st_sel.switch_center_view(WorkspaceCenterView::Skills),
-                    6 => {
+                    1 => {
+                        let _: bool = st_sel.get_models_modal_open().set_if_changed(true);
+                    }
+                    2 => st_sel.switch_center_view(WorkspaceCenterView::Chat),
+                    3 => st_sel.switch_center_view(WorkspaceCenterView::Code),
+                    4 => st_sel.switch_center_view(WorkspaceCenterView::Terminal),
+                    5 => st_sel.switch_center_view(WorkspaceCenterView::Swarm),
+                    6 => st_sel.switch_center_view(WorkspaceCenterView::Skills),
+                    7 => {
                         let _: bool = st_sel.get_clone_modal_open().set_if_changed(true);
                     }
-                    7 => {
+                    8 => {
                         let _: bool = st_sel.get_settings_modal_open().set_if_changed(true);
                     }
-                    8 => st_sel.toggle_yolo(None),
+                    9 => st_sel.toggle_yolo(None),
                     _ => st_sel.toggle_theme_mode(),
                 }
                 let _: bool = selected.set_if_changed(None);
@@ -977,6 +1019,23 @@ pub fn mount_agent_root(state: &AgentClientState) -> NodeId {
             drawer
         },
     );
+    let models_slot: NodeId = mount_lazy_overlay_slot(
+        state,
+        state.get_models_modal_open(),
+        |st: &AgentClientState, tok: ThemeTokens| {
+            let body: NodeId = mount_models_modal_body(st, tok);
+            let modal: NodeId = view! {
+                EuvModal {
+                    open: st.get_models_modal_open()
+                    title: MOD_MODAL_TITLE.to_string()
+                    body: body
+                    tokens: tok
+                }
+            };
+            attach_live_theme_remap(st, modal, tok);
+            modal
+        },
+    );
     let root_style: Style = style! {
         Width(Length::Percent(100.0))
         Height(Length::Percent(100.0))
@@ -991,6 +1050,7 @@ pub fn mount_agent_root(state: &AgentClientState) -> NodeId {
             { clone_slot }
             { settings_slot }
             { tablet_history_slot }
+            { models_slot }
         }
     };
     attach_live_theme_remap(state, root_node, tokens);

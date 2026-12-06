@@ -22,6 +22,9 @@ pub const SHELL_CMD_VIEW_SWARM: &str = "Workspace: Antigravity Swarm";
 /// Command palette item switching Center Stage to Progressive Rules.
 pub const SHELL_CMD_VIEW_SKILLS: &str = "Workspace: Progressive Rules (0 Built-ins)";
 
+/// Command palette item opening Custom Models & Providers configuration modal.
+pub const SHELL_CMD_OPEN_MODELS: &str = "Configure Custom Models & Providers (/models)";
+
 /// Command palette item opening Git Clone modal.
 pub const SHELL_CMD_OPEN_CLONE: &str = "Clone Git Repository";
 
@@ -42,6 +45,9 @@ pub const SHELL_BTN_FILES: &str = "Files";
 
 /// Topbar button launching the global Command Palette.
 pub const SHELL_BTN_CMD: &str = "Cmd";
+
+/// Topbar button opening the Custom Models & Providers configuration modal.
+pub const SHELL_BTN_MODELS: &str = "Models";
 
 /// Topbar button opening the unified Peer Interop & Settings modal.
 pub const SHELL_BTN_SETTINGS: &str = "Peer";

@@ -169,46 +169,55 @@ pub fn mount_chat_panel(state: &AgentClientState, tokens: ThemeTokens, is_compac
             bind_children: build_dynamic_strip
         }
     };
-    let harness_labels: Vec<String> = vec![
-        HARNESS_LABEL_NATIVE.to_string(),
-        HARNESS_LABEL_CLAUDE.to_string(),
-        HARNESS_LABEL_CODEX.to_string(),
-        HARNESS_LABEL_GEMINI.to_string(),
-        HARNESS_LABEL_AGY.to_string(),
-        HARNESS_LABEL_OPENCODE.to_string(),
-    ];
-    let st_send: AgentClientState = state.clone();
-    let composer: NodeId = EuvChatComposer::new(
-        state.get_composer_draft(),
-        state.get_composer_streaming(),
-        tokens,
-    )
-    .placeholder(CHAT_COMPOSER_PLACEHOLDER)
-    .models(harness_labels)
-    .selected_model(state.get_selected_model_idx())
-    .on_send(move |prompt: &str| {
-        st_send.submit_user_input(prompt);
-    })
-    .mount();
+    let store_sig: Signal<ModelConfigStore> = state.get_model_store();
+    let st_composer: AgentClientState = state.clone();
+    let build_composer_slot = move || -> Vec<NodeId> {
+        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let _store: ModelConfigStore = store_sig.get();
+        let labels: Vec<String> = st_composer.composer_model_labels();
+        let st_send: AgentClientState = st_composer.clone();
+        let composer: NodeId = EuvChatComposer::new(
+            st_composer.get_composer_draft(),
+            st_composer.get_composer_streaming(),
+            live_tok,
+        )
+        .placeholder(CHAT_COMPOSER_PLACEHOLDER)
+        .models(labels)
+        .selected_model(st_composer.get_selected_model_idx())
+        .on_send(move |prompt: &str| {
+            st_send.submit_user_input(prompt);
+        })
+        .mount();
+        vec![composer]
+    };
+    let composer_wrap_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Column
+        FlexShrink(0.0)
+    };
+    let composer_host: NodeId = view! {
+        column {
+            style: composer_wrap_style
+            bind_children: build_composer_slot
+        }
+    };
     let model_idx_sig: Signal<usize> = state.get_selected_model_idx();
-    let harness_sig: Signal<AgentHarnessKind> = state.get_active_harness();
-    let (harness_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+    let st_model_watch: AgentClientState = state.clone();
+    let (model_pick_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         Effect::new(move || {
-            let next_harness: AgentHarnessKind = match model_idx_sig.get() {
-                1 => AgentHarnessKind::ClaudeCode,
-                2 => AgentHarnessKind::Codex,
-                3 => AgentHarnessKind::GeminiCli,
-                4 => AgentHarnessKind::Antigravity,
-                5 => AgentHarnessKind::OpenCode,
-                _ => AgentHarnessKind::Native,
-            };
-            let _: bool = harness_sig.set_if_changed(next_harness);
+            let idx: usize = model_idx_sig.get();
+            let store: ModelConfigStore = st_model_watch.get_model_store().get_untracked();
+            if let Some(chosen) = store.get_profiles().get(idx)
+                && chosen.get_id().as_str() != store.get_active_profile_id().as_str()
+            {
+                let _: bool = st_model_watch.select_model_profile(chosen.get_id());
+            }
         })
     });
     let ctx: Context = current_context();
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
-            tree.attach_scope(composer, harness_scope);
+            tree.attach_scope(composer_host, model_pick_scope);
         },
         (),
     );
@@ -236,7 +245,7 @@ pub fn mount_chat_panel(state: &AgentClientState, tokens: ThemeTokens, is_compac
                 { chat_thread }
                 { dynamic_host }
             }
-            { composer }
+            { composer_host }
         }
     }
 }

@@ -11,8 +11,8 @@ use {
         AGENT_MIN_FRAME_DT_SECS, APP_DEFAULT_HEIGHT, APP_DEFAULT_WIDTH, AgentClientState,
         CLI_FLAG_CONNECT, CLI_FLAG_HARDWARE, CLI_FLAG_HEADLESS, CLI_FLAG_HOST, CLI_FLAG_HYBRID,
         CLI_FLAG_INTERACTIVE, CLI_FLAG_SOFTWARE, CLI_FLAG_TOKEN, CLI_FLAG_WORKSPACE, CLI_FLAG_YOLO,
-        DEFAULT_PAIRING_TOKEN, ENV_AGENT_INSPECTOR_ADDR, PEER_EVENT_POLL_INTERVAL_MS,
-        create_agent_app_with_viewport, run_headless_agent_smoke,
+        DEFAULT_PAIRING_TOKEN, ENV_AGENT_INSPECTOR_ADDR, LLM_STREAM_POLL_INTERVAL_MS,
+        PEER_EVENT_POLL_INTERVAL_MS, create_agent_app_with_viewport, run_headless_agent_smoke,
     },
     euv_agent_protocol::PermissionMode,
     euv_automation::{DEV_AI_INSPECTOR_ADDR, DevAutomationBridge},
@@ -44,6 +44,8 @@ fn run_interactive_agent(app: &mut App, state: &AgentClientState) -> FrameStats 
     let peer_poll_interval: Duration = Duration::from_millis(PEER_EVENT_POLL_INTERVAL_MS);
     let mut rendered_initial: bool = false;
     while app.get_running() {
+        let _: bool = state.poll_pending_llm_turn();
+        let llm_busy: bool = state.get_composer_streaming().get_untracked();
         let has_remote_peer: bool = state.get_peer_connection().get_untracked().get_connected();
         if has_remote_peer && last_peer_poll.elapsed() >= peer_poll_interval {
             let _: usize = state.poll_remote_events();
@@ -79,13 +81,17 @@ fn run_interactive_agent(app: &mut App, state: &AgentClientState) -> FrameStats 
             }
             let wait_res: Result<bool, PlatformError> = match settle_delay {
                 Some(delay_ms) => {
-                    let effective_ms: u64 = if has_remote_peer {
+                    let mut effective_ms: u64 = if has_remote_peer {
                         delay_ms.min(PEER_EVENT_POLL_INTERVAL_MS)
                     } else {
                         delay_ms
                     };
+                    if llm_busy {
+                        effective_ms = effective_ms.min(u64::from(LLM_STREAM_POLL_INTERVAL_MS));
+                    }
                     app.wait_idle_events_timeout(effective_ms.min(u32::MAX as u64) as u32)
                 }
+                None if llm_busy => app.wait_idle_events_timeout(LLM_STREAM_POLL_INTERVAL_MS),
                 None if has_remote_peer => {
                     app.wait_idle_events_timeout(PEER_EVENT_POLL_INTERVAL_MS as u32)
                 }

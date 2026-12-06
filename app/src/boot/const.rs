@@ -36,3 +36,6 @@ pub const AGENT_MIN_FRAME_DT_SECS: f32 = 1.0e-6;
 
 /// Millisecond throttle interval between remote peer sync polls when paired over LAN/loopback.
 pub const PEER_EVENT_POLL_INTERVAL_MS: u64 = 500;
+
+/// Millisecond wait cap while an upstream LLM agent turn is streaming on a background worker thread.
+pub const LLM_STREAM_POLL_INTERVAL_MS: u32 = 30;

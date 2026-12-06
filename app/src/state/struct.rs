@@ -29,6 +29,52 @@ pub struct AgentClientState {
     /// Unified Peer Interop & 17-Scheme Settings modal open signal.
     #[get(type(copy))]
     pub(crate) settings_modal_open: Signal<bool>,
+    /// Custom Model & Provider Configuration modal open signal.
+    #[get(type(copy))]
+    pub(crate) models_modal_open: Signal<bool>,
+    /// Persistent local JSON path for saving custom model profiles (`~/.euv-agent/models.json`).
+    pub(crate) model_config_path: PathBuf,
+    /// Reactive store of user-configured custom model providers and active selection.
+    #[get(type(copy))]
+    pub(crate) model_store: Signal<ModelConfigStore>,
+    /// Form input signal for custom model profile ID.
+    #[get(type(copy))]
+    pub(crate) model_form_id: Signal<String>,
+    /// Form input signal for custom model profile display name.
+    #[get(type(copy))]
+    pub(crate) model_form_name: Signal<String>,
+    /// Form segmented index signal for wire protocol (`0=OpenAiChat`, `1=Responses`, `2=Anthropic`, `3=Gemini`).
+    #[get(type(copy))]
+    pub(crate) model_form_wire_idx: Signal<usize>,
+    /// Form input signal for provider Base URL.
+    #[get(type(copy))]
+    pub(crate) model_form_base_url: Signal<String>,
+    /// Form input signal for API key or `{env:VAR}` reference.
+    #[get(type(copy))]
+    pub(crate) model_form_api_key: Signal<String>,
+    /// Form input signal for target upstream model ID.
+    #[get(type(copy))]
+    pub(crate) model_form_model_id: Signal<String>,
+    /// Form input signal for max output tokens string.
+    #[get(type(copy))]
+    pub(crate) model_form_max_tokens: Signal<String>,
+    /// Form input signal for sampling temperature string.
+    #[get(type(copy))]
+    pub(crate) model_form_temperature: Signal<String>,
+    /// Form segmented index signal for reasoning effort (`0=Default`, `1=Low`, `2=Medium`, `3=High`).
+    #[get(type(copy))]
+    pub(crate) model_form_effort_idx: Signal<usize>,
+    /// Dynamically discovered model IDs fetched from the provider `/models` endpoint.
+    #[get(type(copy))]
+    pub(crate) model_discovered_list: Signal<Vec<String>>,
+    /// Reactive status notice shown inside the Model Configuration modal.
+    #[get(type(copy))]
+    pub(crate) model_status_notice: Signal<String>,
+    /// Non-blocking receiver polling the active background LLM agent turn result.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) pending_llm_rx: PendingLlmTurnSlot,
     /// Desktop left Conversation History pane visibility toggle signal.
     #[get(type(copy))]
     pub(crate) left_pane_open: Signal<bool>,

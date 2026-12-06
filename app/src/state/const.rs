@@ -237,3 +237,24 @@ pub const MOBILE_TAB_CODE: &str = "code";
 
 /// Mobile bottom bar tab identifier for Workbench Tools.
 pub const MOBILE_TAB_TOOLS: &str = "tools";
+
+/// Log source tag for custom model configuration and upstream LLM API turns.
+pub const LOG_SRC_MODEL: &str = "model";
+
+/// Composer fallback label shown when no custom model profile has been configured yet.
+pub const MODEL_UNCONFIGURED_LABEL: &str = "Configure Model (/models)";
+
+/// Callout title shown when user sends a prompt without any custom model configured.
+pub const MSG_NO_MODEL_TITLE: &str = "No Custom Model Configured";
+
+/// Callout description prompting the user to add an API provider and model ID.
+pub const MSG_NO_MODEL_DESC: &str = "Open Models (/models) to configure OpenAI, Codex Responses, Anthropic, Gemini, DeepSeek, OpenRouter, Ollama, or any custom Base URL + API Key.";
+
+/// Action button label inside the missing-model callout card.
+pub const BTN_CONFIGURE_MODEL_NOW: &str = "Configure Model";
+
+/// Title for dynamic execution trace card displaying LLM steps and tool calls.
+pub const DYN_TITLE_LLM_TRACE: &str = "Agent Execution Trace";
+
+/// Callout title shown when an upstream LLM HTTP request returns an error.
+pub const MSG_LLM_ERROR_TITLE: &str = "Model Request Failed";

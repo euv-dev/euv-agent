@@ -59,6 +59,7 @@ pub fn parse_agent_command(raw: &str) -> Result<AgentCommand, String> {
         } else {
             Some(rest.to_string())
         })),
+        CMD_MODELS => Ok(AgentCommand::Models),
         CMD_EFFORT => Ok(AgentCommand::Effort(if rest.is_empty() {
             None
         } else {

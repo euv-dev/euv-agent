@@ -156,6 +156,19 @@ pub fn mount_history_pane(state: &AgentClientState, tokens: ThemeTokens) -> Node
         }
     };
     let bottom_divider: NodeId = EuvDivider::horizontal(tokens).mount();
+    let models_open_sig: Signal<bool> = state.get_models_modal_open();
+    let on_models = move |_: &UiEvent| {
+        let _: bool = models_open_sig.set_if_changed(true);
+    };
+    let models_btn: NodeId = view! {
+        EuvButton {
+            label: HIST_BTN_MODELS.to_string()
+            tokens: tokens
+            outline()
+            small()
+            on_click: on_models
+        }
+    };
     let clone_open_sig: Signal<bool> = state.get_clone_modal_open();
     let on_clone = move |_: &UiEvent| {
         let _: bool = clone_open_sig.set_if_changed(true);
@@ -194,6 +207,7 @@ pub fn mount_history_pane(state: &AgentClientState, tokens: ThemeTokens) -> Node
     let footer_row: NodeId = view! {
         row {
             style: footer_style
+            { models_btn }
             { clone_btn }
             { settings_btn }
         }

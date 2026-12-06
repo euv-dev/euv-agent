@@ -46,6 +46,8 @@ pub enum AgentCommand {
     Plan,
     /// Inspect or switch the active model identifier.
     Model(Option<String>),
+    /// Open custom model and provider configuration management.
+    Models,
     /// Inspect or set the reasoning effort tier.
     Effort(Option<String>),
     /// Inspect or switch the target mainstream agent CLI harness.

@@ -1,0 +1,1563 @@
+use super::*;
+
+/// Constructs a JSON object [`Value`] from key-value pairs without string-literal macros.
+///
+/// # Arguments
+///
+/// - `Vec<(&str, Value)>` - Ordered object field entries.
+///
+/// # Returns
+///
+/// - `Value` - Constructed JSON object value.
+fn json_obj(entries: Vec<(&str, Value)>) -> Value {
+    let mut map: Map<String, Value> = Map::with_capacity(entries.len());
+    for (key, val) in entries.into_iter() {
+        let _: Option<Value> = map.insert(key.to_string(), val);
+    }
+    Value::Object(map)
+}
+
+/// Converts a string slice into a [`Value::String`].
+///
+/// # Arguments
+///
+/// - `&str` - Source string slice.
+///
+/// # Returns
+///
+/// - `Value` - JSON string value.
+fn jstr(text: &str) -> Value {
+    Value::String(text.to_string())
+}
+
+/// Builds a single OpenAI-compatible function tool schema [`Value`].
+///
+/// # Arguments
+///
+/// - `&str` - Tool identifier name.
+/// - `&str` - Tool description shown to the model.
+/// - `Vec<(&str, &str, &str)>` - Parameter triples `(name, json_type, description)`.
+/// - `&[&str]` - Required parameter names.
+///
+/// # Returns
+///
+/// - `Value` - OpenAI function tool schema object.
+fn build_tool_schema(
+    name: &str,
+    description: &str,
+    properties: Vec<(&str, &str, &str)>,
+    required: &[&str],
+) -> Value {
+    let mut prop_entries: Vec<(&str, Value)> = Vec::with_capacity(properties.len());
+    for (p_name, p_type, p_desc) in properties.into_iter() {
+        prop_entries.push((
+            p_name,
+            json_obj(vec![
+                (JKEY_TYPE, jstr(p_type)),
+                (JKEY_DESCRIPTION, jstr(p_desc)),
+            ]),
+        ));
+    }
+    let mut param_entries: Vec<(&str, Value)> = vec![
+        (JKEY_TYPE, jstr(JVAL_OBJECT)),
+        (JKEY_PROPERTIES, json_obj(prop_entries)),
+    ];
+    if !required.is_empty() {
+        let req_arr: Vec<Value> = required.iter().map(|r: &&str| jstr(r)).collect();
+        param_entries.push((JKEY_REQUIRED, Value::Array(req_arr)));
+    }
+    json_obj(vec![
+        (JKEY_TYPE, jstr(JVAL_FUNCTION)),
+        (
+            JKEY_FUNCTION,
+            json_obj(vec![
+                (JKEY_NAME, jstr(name)),
+                (JKEY_DESCRIPTION, jstr(description)),
+                (JKEY_PARAMETERS, json_obj(param_entries)),
+            ]),
+        ),
+    ])
+}
+
+/// Returns the default persistent path (`~/.euv-agent/models.json`) for storing custom model configurations.
+///
+/// # Returns
+///
+/// - `PathBuf` - Resolved local JSON configuration file path.
+#[must_use]
+pub fn default_model_config_path() -> PathBuf {
+    if let Ok(home) = env::var(ENV_VAR_HOME)
+        && !home.trim().is_empty()
+    {
+        return PathBuf::from(home)
+            .join(AGENT_CONFIG_DIR_NAME)
+            .join(MODEL_CONFIG_FILE_NAME);
+    }
+    if let Ok(profile) = env::var(ENV_VAR_USERPROFILE)
+        && !profile.trim().is_empty()
+    {
+        return PathBuf::from(profile)
+            .join(AGENT_CONFIG_DIR_NAME)
+            .join(MODEL_CONFIG_FILE_NAME);
+    }
+    PathBuf::from(AGENT_CONFIG_DIR_NAME).join(MODEL_CONFIG_FILE_NAME)
+}
+
+/// Loads persisted custom model configurations from `config_path`, returning an empty clean store if absent.
+///
+/// # Arguments
+///
+/// - `&Path` - Path to the `models.json` file.
+///
+/// # Returns
+///
+/// - `ModelConfigStore` - Loaded custom model profiles or clean empty store.
+#[must_use]
+pub fn load_model_config_store(config_path: &Path) -> ModelConfigStore {
+    let Ok(raw) = fs::read_to_string(config_path) else {
+        return ModelConfigStore::default();
+    };
+    from_str::<ModelConfigStore>(&raw).unwrap_or_default()
+}
+
+/// Atomically saves `store` to `config_path` creating parent directories as needed.
+///
+/// # Arguments
+///
+/// - `&Path` - Destination `models.json` file path.
+/// - `&ModelConfigStore` - Model configuration store to persist.
+///
+/// # Returns
+///
+/// - `Result<(), String>` - `Ok(())` on durable write or filesystem error message.
+pub fn save_model_config_store(config_path: &Path, store: &ModelConfigStore) -> Result<(), String> {
+    if let Some(parent) = config_path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent)
+            .map_err(|err: io::Error| format!("create config dir failed: {err}"))?;
+    }
+    let json_text: String = to_string_pretty(store)
+        .map_err(|err: Error| format!("serialize models config failed: {err}"))?;
+    let tmp_path: PathBuf = config_path.with_extension(CONFIG_TMP_EXT);
+    fs::write(&tmp_path, json_text.as_bytes())
+        .map_err(|err: io::Error| format!("write temp models config failed: {err}"))?;
+    fs::rename(&tmp_path, config_path)
+        .map_err(|err: io::Error| format!("commit models config failed: {err}"))
+}
+
+/// Resolves the runtime API key string for `profile`, expanding `{env:VAR}` or `$VAR` references safely from environment variables.
+///
+/// # Arguments
+///
+/// - `&ModelProviderProfile` - Target provider profile.
+///
+/// # Returns
+///
+/// - `String` - Resolved bearer/API key value (empty if unset).
+#[must_use]
+pub fn resolve_profile_api_key(profile: &ModelProviderProfile) -> String {
+    let raw: &str = profile.get_api_key().trim();
+    if let Some(var_name) = parse_env_secret_reference(raw) {
+        return env::var(&var_name).unwrap_or_default();
+    }
+    raw.to_string()
+}
+
+/// Imports user-configured custom model providers from existing Codex (`~/.codex/config.toml`), OpenCode (`~/.config/opencode/opencode.json`), and Cline (`~/.cline/data/settings/providers.json`) files under `user_home`.
+///
+/// # Arguments
+///
+/// - `&Path` - User home directory to inspect.
+///
+/// # Returns
+///
+/// - `Vec<ModelProviderProfile>` - Validated profiles discovered from local external agent configs.
+#[must_use]
+pub fn import_external_agent_model_configs(user_home: &Path) -> Vec<ModelProviderProfile> {
+    let mut imported: Vec<ModelProviderProfile> = Vec::new();
+    let codex_path: PathBuf = user_home.join(EXTERNAL_CODEX_CONFIG_REL);
+    if let Ok(toml_raw) = fs::read_to_string(&codex_path) {
+        imported.extend(parse_codex_toml_providers(&toml_raw));
+    }
+    let opencode_path: PathBuf = user_home.join(EXTERNAL_OPENCODE_CONFIG_REL);
+    if let Ok(json_raw) = fs::read_to_string(&opencode_path) {
+        imported.extend(parse_opencode_json_providers(&json_raw));
+    }
+    let cline_path: PathBuf = user_home.join(EXTERNAL_CLINE_CONFIG_REL);
+    if let Ok(json_raw) = fs::read_to_string(&cline_path) {
+        imported.extend(parse_cline_json_providers(&json_raw));
+    }
+    imported
+}
+
+/// Parses `[model_providers.<id>]` tables from a Codex `config.toml` file.
+///
+/// # Arguments
+///
+/// - `&str` - Raw `config.toml` content.
+///
+/// # Returns
+///
+/// - `Vec<ModelProviderProfile>` - Discovered Codex custom provider profiles.
+#[must_use]
+pub fn parse_codex_toml_providers(raw: &str) -> Vec<ModelProviderProfile> {
+    let mut top_model: String = String::new();
+    let mut current_id: Option<String> = None;
+    let mut table_map: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
+    for line in raw.lines() {
+        let trimmed: &str = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+            let header: &str = trimmed.trim_start_matches('[').trim_end_matches(']').trim();
+            if let Some(prov_id) = header.strip_prefix(CODEX_PROVIDER_PREFIX) {
+                let clean_id: String = prov_id.trim().trim_matches('"').to_string();
+                current_id = Some(clean_id);
+            } else {
+                current_id = None;
+            }
+            continue;
+        }
+        if let Some((k_raw, v_raw)) = trimmed.split_once('=') {
+            let key: String = k_raw.trim().to_string();
+            let val: String = v_raw
+                .split('#')
+                .next()
+                .unwrap_or("")
+                .trim()
+                .trim_matches('"')
+                .trim_matches('\'')
+                .to_string();
+            if let Some(ref pid) = current_id {
+                let entry: &mut BTreeMap<String, String> =
+                    table_map.entry(pid.clone()).or_default();
+                let _: Option<String> = entry.insert(key, val);
+            } else if key == JKEY_MODEL {
+                top_model = val;
+            }
+        }
+    }
+    let mut out: Vec<ModelProviderProfile> = Vec::new();
+    for (pid, fields) in table_map.into_iter() {
+        let Some(base_url) = fields.get(JKEY_BASE_URL).cloned() else {
+            continue;
+        };
+        let name: String = fields
+            .get(JKEY_NAME)
+            .cloned()
+            .unwrap_or_else(|| pid.clone());
+        let api_key: String = fields
+            .get(JKEY_ENV_KEY)
+            .map(|env_k: &String| format!("{ENV_SECRET_PREFIX}{env_k}{ENV_SECRET_SUFFIX}"))
+            .or_else(|| fields.get(JKEY_API_KEY).cloned())
+            .unwrap_or_default();
+        let wire_api: ProviderWireApi = fields
+            .get(JKEY_WIRE_API)
+            .map(|w: &String| ProviderWireApi::from_str_loose(w))
+            .unwrap_or(ProviderWireApi::OpenAiResponses);
+        let model_id: String = fields
+            .get(JKEY_MODEL)
+            .cloned()
+            .filter(|m: &String| !m.is_empty())
+            .unwrap_or_else(|| {
+                if top_model.is_empty() {
+                    PRESET_MODEL_CODEX.to_string()
+                } else {
+                    top_model.clone()
+                }
+            });
+        let profile: ModelProviderProfile =
+            ModelProviderProfile::with_defaults(pid, name, wire_api, base_url, api_key, model_id);
+        if profile.validate().is_ok() {
+            out.push(profile);
+        }
+    }
+    out
+}
+
+/// Parses `provider.<id>` definitions from an OpenCode `opencode.json` file.
+///
+/// # Arguments
+///
+/// - `&str` - Raw JSON content.
+///
+/// # Returns
+///
+/// - `Vec<ModelProviderProfile>` - Discovered OpenCode provider profiles.
+#[must_use]
+pub fn parse_opencode_json_providers(raw: &str) -> Vec<ModelProviderProfile> {
+    let Ok(root) = from_str::<Value>(raw) else {
+        return Vec::new();
+    };
+    let Some(providers) = root.get(JKEY_PROVIDER).and_then(|v: &Value| v.as_object()) else {
+        return Vec::new();
+    };
+    let mut out: Vec<ModelProviderProfile> = Vec::new();
+    for (pid, cfg) in providers.iter() {
+        let Some(opts) = cfg.get(JKEY_OPTIONS).and_then(|v: &Value| v.as_object()) else {
+            continue;
+        };
+        let Some(base_url) = opts
+            .get(JKEY_BASE_URL_UPPER)
+            .or_else(|| opts.get(JKEY_BASE_URL))
+            .and_then(|v: &Value| v.as_str())
+        else {
+            continue;
+        };
+        let api_key: String = opts
+            .get(JKEY_API_KEY_CAMEL)
+            .or_else(|| opts.get(JKEY_API_KEY))
+            .and_then(|v: &Value| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        let name: String = cfg
+            .get(JKEY_NAME)
+            .and_then(|v: &Value| v.as_str())
+            .unwrap_or(pid.as_str())
+            .to_string();
+        let npm_pkg: &str = cfg
+            .get(JKEY_NPM)
+            .and_then(|v: &Value| v.as_str())
+            .unwrap_or("");
+        let wire_api: ProviderWireApi = ProviderWireApi::from_str_loose(npm_pkg);
+        let available: Vec<String> = cfg
+            .get(JKEY_MODELS)
+            .and_then(|v: &Value| v.as_object())
+            .map(|m: &Map<String, Value>| m.keys().cloned().collect())
+            .unwrap_or_default();
+        let model_id: String = available
+            .first()
+            .cloned()
+            .unwrap_or_else(|| PRESET_MODEL_CUSTOM.to_string());
+        let mut profile: ModelProviderProfile = ModelProviderProfile::with_defaults(
+            pid.clone(),
+            name,
+            wire_api,
+            base_url.to_string(),
+            api_key,
+            model_id,
+        );
+        profile.set_available_models(available);
+        if profile.validate().is_ok() {
+            out.push(profile);
+        }
+    }
+    out
+}
+
+/// Parses `providers.<id>` entries from a Cline `providers.json` file.
+///
+/// # Arguments
+///
+/// - `&str` - Raw JSON content.
+///
+/// # Returns
+///
+/// - `Vec<ModelProviderProfile>` - Discovered Cline provider profiles.
+#[must_use]
+pub fn parse_cline_json_providers(raw: &str) -> Vec<ModelProviderProfile> {
+    let Ok(root) = from_str::<Value>(raw) else {
+        return Vec::new();
+    };
+    let Some(providers) = root.get(JKEY_PROVIDERS).and_then(|v: &Value| v.as_object()) else {
+        return Vec::new();
+    };
+    let mut out: Vec<ModelProviderProfile> = Vec::new();
+    for (pid, cfg) in providers.iter() {
+        let Some(base_url) = cfg
+            .get(JKEY_BASE_URL_CAMEL)
+            .or_else(|| cfg.get(JKEY_BASE_URL))
+            .and_then(|v: &Value| v.as_str())
+        else {
+            continue;
+        };
+        let api_key: String = cfg
+            .get(JKEY_API_KEY_CAMEL)
+            .or_else(|| cfg.get(JKEY_API_KEY))
+            .and_then(|v: &Value| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        let model_id: String = cfg
+            .get(JKEY_MODEL)
+            .or_else(|| cfg.get(JKEY_MODEL_ID))
+            .and_then(|v: &Value| v.as_str())
+            .unwrap_or(PRESET_MODEL_CUSTOM)
+            .to_string();
+        let wire_api: ProviderWireApi = ProviderWireApi::from_str_loose(pid);
+        let profile: ModelProviderProfile = ModelProviderProfile::with_defaults(
+            pid.clone(),
+            pid.clone(),
+            wire_api,
+            base_url.to_string(),
+            api_key,
+            model_id,
+        );
+        if profile.validate().is_ok() {
+            out.push(profile);
+        }
+    }
+    out
+}
+
+/// Builds the optional progressive external system context message; returns `None` when zero external rules or skills are active (strictly zero built-in prompts).
+///
+/// # Arguments
+///
+/// - `&AgentRuntimeEngine` - Active runtime engine.
+///
+/// # Returns
+///
+/// - `Option<String>` - External progressive context string or `None` when empty.
+#[must_use]
+pub fn build_progressive_system_context(engine: &AgentRuntimeEngine) -> Option<String> {
+    let resp: AgentRpcResponse = engine.dispatch_rpc(AgentRpcRequest::ScanProgressiveRules {
+        workspace_root: None,
+    });
+    let AgentRpcResponse::ProgressiveState(prog) = resp else {
+        return None;
+    };
+    if prog.get_discovered().is_empty() && prog.get_active_skills().is_empty() {
+        return None;
+    }
+    let mut sections: Vec<String> = Vec::new();
+    if !prog.get_discovered().is_empty() {
+        let mut lines: Vec<String> = Vec::with_capacity(prog.get_discovered().len() + 1);
+        lines.push(PROG_TIER0_CONTEXT_HEADING.to_string());
+        for meta in prog.get_discovered().iter() {
+            lines.push(format!(
+                "- {} [{}]: {}",
+                meta.get_id(),
+                meta.get_vendor().display_name(),
+                meta.get_description()
+            ));
+        }
+        sections.push(lines.join("\n"));
+    }
+    for (skill_id, loaded) in prog.get_active_skills().iter() {
+        sections.push(format!(
+            "Active external skill `{skill_id}`:\n{}",
+            loaded.get_body_markdown()
+        ));
+        for (res_path, res_body) in loaded.get_loaded_resources().iter() {
+            sections.push(format!(
+                "Active external skill `{skill_id}` resource `{res_path}`:\n{res_body}"
+            ));
+        }
+    }
+    if sections.is_empty() {
+        None
+    } else {
+        Some(sections.join("\n\n"))
+    }
+}
+
+/// Builds the OpenAI-style function tool schema array exposing real workspace operations to the LLM.
+///
+/// # Returns
+///
+/// - `Vec<Value>` - JSON tool definitions.
+#[must_use]
+pub fn build_agent_tool_schemas() -> Vec<Value> {
+    vec![
+        build_tool_schema(
+            TOOL_LIST_DIRECTORY,
+            TOOL_DESC_LIST_DIRECTORY,
+            vec![
+                (JKEY_PATH, JVAL_STRING, PARAM_DESC_DIR_PATH),
+                (JKEY_MAX_DEPTH, JVAL_INTEGER, PARAM_DESC_MAX_DEPTH),
+            ],
+            &[],
+        ),
+        build_tool_schema(
+            TOOL_READ_FILE,
+            TOOL_DESC_READ_FILE,
+            vec![(JKEY_PATH, JVAL_STRING, PARAM_DESC_FILE_PATH)],
+            &[JKEY_PATH],
+        ),
+        build_tool_schema(
+            TOOL_WRITE_FILE,
+            TOOL_DESC_WRITE_FILE,
+            vec![
+                (JKEY_PATH, JVAL_STRING, PARAM_DESC_FILE_PATH),
+                (JKEY_CONTENT, JVAL_STRING, PARAM_DESC_FILE_CONTENT),
+            ],
+            &[JKEY_PATH, JKEY_CONTENT],
+        ),
+        build_tool_schema(
+            TOOL_SEARCH_FILES,
+            TOOL_DESC_SEARCH_FILES,
+            vec![(JKEY_QUERY, JVAL_STRING, PARAM_DESC_SEARCH_QUERY)],
+            &[JKEY_QUERY],
+        ),
+        build_tool_schema(
+            TOOL_RUN_COMMAND,
+            TOOL_DESC_RUN_COMMAND,
+            vec![(JKEY_COMMAND, JVAL_STRING, PARAM_DESC_SHELL_COMMAND)],
+            &[JKEY_COMMAND],
+        ),
+        build_tool_schema(
+            TOOL_GIT_CLONE,
+            TOOL_DESC_GIT_CLONE,
+            vec![
+                (JKEY_URL, JVAL_STRING, PARAM_DESC_GIT_URL),
+                (JKEY_TARGET_DIR, JVAL_STRING, PARAM_DESC_TARGET_DIR),
+            ],
+            &[JKEY_URL],
+        ),
+        build_tool_schema(
+            TOOL_LOAD_SKILL,
+            TOOL_DESC_LOAD_SKILL,
+            vec![(JKEY_SKILL_ID, JVAL_STRING, PARAM_DESC_SKILL_ID)],
+            &[JKEY_SKILL_ID],
+        ),
+    ]
+}
+
+/// Executes a single LLM-requested tool call against `engine` respecting active Permission/YOLO rules.
+///
+/// # Arguments
+///
+/// - `&AgentRuntimeEngine` - Active runtime engine.
+/// - `&LlmToolCall` - Tool invocation emitted by the LLM.
+///
+/// # Returns
+///
+/// - `(String, bool)` - Serialized JSON tool output and `true` if workspace files were mutated.
+#[must_use]
+pub fn execute_agent_tool_call(engine: &AgentRuntimeEngine, call: &LlmToolCall) -> (String, bool) {
+    let args: Value =
+        from_str::<Value>(call.get_arguments_json()).unwrap_or_else(|_| Value::Object(Map::new()));
+    let origin: String = engine.device_info().get_device_id().clone();
+    let mut mutated: bool = false;
+    let resp: AgentRpcResponse = match call.get_name().as_str() {
+        TOOL_LIST_DIRECTORY => {
+            let path: String = args
+                .get(JKEY_PATH)
+                .and_then(|v: &Value| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let max_depth: usize = args
+                .get(JKEY_MAX_DEPTH)
+                .and_then(|v: &Value| v.as_u64())
+                .map(|n: u64| n as usize)
+                .unwrap_or(3);
+            engine.dispatch_rpc(AgentRpcRequest::ListDirectory { path, max_depth })
+        }
+        TOOL_READ_FILE => {
+            let path: String = args
+                .get(JKEY_PATH)
+                .and_then(|v: &Value| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            engine.dispatch_rpc(AgentRpcRequest::ReadFile {
+                path,
+                max_bytes: DEFAULT_MAX_PREVIEW_BYTES,
+            })
+        }
+        TOOL_WRITE_FILE => {
+            let path: String = args
+                .get(JKEY_PATH)
+                .and_then(|v: &Value| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let content: String = args
+                .get(JKEY_CONTENT)
+                .and_then(|v: &Value| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let out: AgentRpcResponse = engine.dispatch_rpc(AgentRpcRequest::WriteFile {
+                path,
+                content,
+                origin_device: origin,
+            });
+            if let AgentRpcResponse::FileWriteResult(ref res) = out
+                && res.get_verdict() == PermissionVerdict::Allow
+            {
+                mutated = true;
+            }
+            out
+        }
+        TOOL_SEARCH_FILES => {
+            let query: String = args
+                .get(JKEY_QUERY)
+                .and_then(|v: &Value| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let ws_root: String = engine.device_info().get_workspace_root().clone();
+            let hits: Vec<String> =
+                search_workspace_text(Path::new(&ws_root), &query, 40).unwrap_or_default();
+            let match_vals: Vec<Value> = hits.into_iter().map(Value::String).collect();
+            let payload: Value = json_obj(vec![(JKEY_MATCHES, Value::Array(match_vals))]);
+            return (
+                to_string(&payload).unwrap_or_else(|_| EMPTY_JSON_OBJ.to_string()),
+                false,
+            );
+        }
+        TOOL_RUN_COMMAND => {
+            let command: String = args
+                .get(JKEY_COMMAND)
+                .and_then(|v: &Value| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            engine.dispatch_rpc(AgentRpcRequest::ExecuteCommand {
+                command,
+                cwd: None,
+                harness: AgentHarnessKind::Native,
+                origin_device: origin,
+            })
+        }
+        TOOL_GIT_CLONE => {
+            let url: String = args
+                .get(JKEY_URL)
+                .and_then(|v: &Value| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let target_dir: Option<String> = args
+                .get(JKEY_TARGET_DIR)
+                .and_then(|v: &Value| v.as_str())
+                .filter(|s: &&str| !s.trim().is_empty())
+                .map(|s: &str| s.to_string());
+            let out: AgentRpcResponse = engine.dispatch_rpc(AgentRpcRequest::GitClone {
+                url,
+                target_dir,
+                origin_device: origin,
+            });
+            if let AgentRpcResponse::CommandResult(ref res) = out
+                && res.get_verdict() == PermissionVerdict::Allow
+                && res.get_exit_code() == 0
+            {
+                mutated = true;
+            }
+            out
+        }
+        TOOL_LOAD_SKILL => {
+            let skill_id: String = args
+                .get(JKEY_SKILL_ID)
+                .and_then(|v: &Value| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            engine.dispatch_rpc(AgentRpcRequest::LoadProgressiveSkill { skill_id })
+        }
+        other => AgentRpcResponse::Error {
+            code: RPC_ERR_BAD_REQUEST.to_string(),
+            message: format!("unknown tool `{other}`"),
+        },
+    };
+    let serialized: String = to_string(&resp).unwrap_or_else(|_| EMPTY_JSON_OBJ.to_string());
+    (serialized, mutated)
+}
+
+/// Applies provider authentication and custom headers to a native `ureq` POST request builder.
+///
+/// # Arguments
+///
+/// - `RequestBuilder<WithBody>` - Outgoing HTTP POST builder.
+/// - `&ModelProviderProfile` - Target provider profile.
+/// - `&str` - Resolved runtime API key string.
+///
+/// # Returns
+///
+/// - `RequestBuilder<WithBody>` - Request builder with protocol and custom headers applied.
+#[cfg(not(target_arch = "wasm32"))]
+fn apply_post_headers(
+    mut req: RequestBuilder<WithBody>,
+    profile: &ModelProviderProfile,
+    resolved_key: &str,
+) -> RequestBuilder<WithBody> {
+    req = req.header(HEADER_CONTENT_TYPE, MIME_JSON);
+    match profile.get_wire_api() {
+        ProviderWireApi::OpenAiChat | ProviderWireApi::OpenAiResponses => {
+            if !resolved_key.is_empty() {
+                req = req.header(
+                    HEADER_AUTHORIZATION,
+                    format!("{AUTH_BEARER_PREFIX}{resolved_key}"),
+                );
+            }
+        }
+        ProviderWireApi::AnthropicMessages => {
+            if !resolved_key.is_empty() {
+                req = req.header(HEADER_ANTHROPIC_KEY, resolved_key);
+            }
+            req = req.header(HEADER_ANTHROPIC_VERSION, ANTHROPIC_API_VERSION);
+        }
+        ProviderWireApi::GeminiGenerateContent => {
+            if !resolved_key.is_empty() {
+                req = req.header(HEADER_GEMINI_KEY, resolved_key);
+            }
+        }
+    }
+    for (hk, hv) in profile.get_custom_headers().iter() {
+        req = req.header(hk.as_str(), hv.as_str());
+    }
+    req
+}
+
+/// Fetches available model IDs from the user's configured custom provider endpoint (`GET /models`).
+///
+/// # Arguments
+///
+/// - `&ModelProviderProfile` - Target provider profile.
+///
+/// # Returns
+///
+/// - `Result<Vec<String>, String>` - Sorted discovered model identifiers or diagnostic error.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn fetch_provider_models(profile: &ModelProviderProfile) -> Result<Vec<String>, String> {
+    profile.validate()?;
+    let base: String = profile.normalized_base_url();
+    let key: String = resolve_profile_api_key(profile);
+    let url: String = match profile.get_wire_api() {
+        ProviderWireApi::AnthropicMessages => {
+            if base.ends_with(ANTHROPIC_V1_SUFFIX) {
+                format!("{base}/models")
+            } else {
+                format!("{base}/v1/models")
+            }
+        }
+        _ => format!("{base}/models"),
+    };
+    let cfg: Config = Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(LLM_PROBE_TIMEOUT_SECS)))
+        .http_status_as_error(false)
+        .build();
+    let agent: Agent = cfg.into();
+    let mut req: RequestBuilder<WithoutBody> = agent.get(&url);
+    match profile.get_wire_api() {
+        ProviderWireApi::OpenAiChat | ProviderWireApi::OpenAiResponses => {
+            if !key.is_empty() {
+                req = req.header(HEADER_AUTHORIZATION, format!("{AUTH_BEARER_PREFIX}{key}"));
+            }
+        }
+        ProviderWireApi::AnthropicMessages => {
+            if !key.is_empty() {
+                req = req.header(HEADER_ANTHROPIC_KEY, key.as_str());
+            }
+            req = req.header(HEADER_ANTHROPIC_VERSION, ANTHROPIC_API_VERSION);
+        }
+        ProviderWireApi::GeminiGenerateContent => {
+            if !key.is_empty() {
+                req = req.header(HEADER_GEMINI_KEY, key.as_str());
+            }
+        }
+    }
+    for (hk, hv) in profile.get_custom_headers().iter() {
+        req = req.header(hk.as_str(), hv.as_str());
+    }
+    let mut resp: Response<Body> = match req.call() {
+        Ok(r) => r,
+        Err(err) => return Err(format!("HTTP GET `{url}` failed: {err}")),
+    };
+    let status: u16 = resp.status().as_u16();
+    let body_text: String = match resp.body_mut().read_to_string() {
+        Ok(text) => text,
+        Err(err) => return Err(format!("read models response failed: {err}")),
+    };
+    if !(200..300).contains(&status) {
+        let snippet: String = body_text.chars().take(240).collect();
+        return Err(format!("HTTP {status} from `{url}`: {snippet}"));
+    }
+    let parsed: Value = from_str::<Value>(&body_text)
+        .map_err(|err: Error| format!("invalid JSON from `{url}`: {err}"))?;
+    let mut ids: Vec<String> = Vec::new();
+    if let Some(arr) = parsed.get(JKEY_DATA).and_then(|v: &Value| v.as_array()) {
+        for item in arr.iter() {
+            if let Some(id_str) = item.get(JKEY_ID).and_then(|v: &Value| v.as_str()) {
+                ids.push(id_str.to_string());
+            }
+        }
+    }
+    if let Some(arr) = parsed.get(JKEY_MODELS).and_then(|v: &Value| v.as_array()) {
+        for item in arr.iter() {
+            if let Some(name_str) = item.get(JKEY_NAME).and_then(|v: &Value| v.as_str()) {
+                let clean: &str = name_str
+                    .strip_prefix(GEMINI_MODELS_PREFIX)
+                    .unwrap_or(name_str);
+                ids.push(clean.to_string());
+            } else if let Some(id_str) = item.get(JKEY_ID).and_then(|v: &Value| v.as_str()) {
+                ids.push(id_str.to_string());
+            }
+        }
+    }
+    ids.sort();
+    ids.dedup();
+    Ok(ids)
+}
+
+/// WebAssembly stub returning an unsupported error for native HTTP model discovery.
+///
+/// # Arguments
+///
+/// - `&ModelProviderProfile` - Target provider profile (unused on WebAssembly).
+///
+/// # Returns
+///
+/// - `Result<Vec<String>, String>` - Always returns `Err(ERR_WASM_LLM_UNSUPPORTED)`.
+#[cfg(target_arch = "wasm32")]
+pub fn fetch_provider_models(_profile: &ModelProviderProfile) -> Result<Vec<String>, String> {
+    Err(ERR_WASM_LLM_UNSUPPORTED.to_string())
+}
+
+/// Tests connectivity and authentication against `profile`, returning HTTP status, round-trip latency, and discovered model count.
+///
+/// # Arguments
+///
+/// - `&ModelProviderProfile` - Target custom model profile to probe.
+///
+/// # Returns
+///
+/// - `ModelConnectionTestResult` - Structured probe outcome.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+pub fn test_provider_connection(profile: &ModelProviderProfile) -> ModelConnectionTestResult {
+    let started: Instant = Instant::now();
+    match fetch_provider_models(profile) {
+        Ok(models) => {
+            let latency_ms: u64 = started.elapsed().as_millis() as u64;
+            let count: usize = models.len();
+            ModelConnectionTestResult::new(
+                true,
+                200,
+                latency_ms,
+                count,
+                format!(
+                    "Connected to {} ({latency_ms}ms · {count} models discovered)",
+                    profile.get_name()
+                ),
+            )
+        }
+        Err(err_msg) => {
+            let latency_ms: u64 = started.elapsed().as_millis() as u64;
+            ModelConnectionTestResult::new(false, 0, latency_ms, 0, err_msg)
+        }
+    }
+}
+
+/// WebAssembly stub returning an unsupported connection probe result.
+///
+/// # Arguments
+///
+/// - `&ModelProviderProfile` - Target provider profile (unused on WebAssembly).
+///
+/// # Returns
+///
+/// - `ModelConnectionTestResult` - Failed probe result explaining native runtime requirement.
+#[cfg(target_arch = "wasm32")]
+#[must_use]
+pub fn test_provider_connection(_profile: &ModelProviderProfile) -> ModelConnectionTestResult {
+    ModelConnectionTestResult::new(false, 0, 0, 0, ERR_WASM_LLM_UNSUPPORTED.to_string())
+}
+
+/// Parses one OpenAI `/chat/completions` JSON response into `(text, tool_calls, prompt_tokens, completion_tokens)`.
+///
+/// # Arguments
+///
+/// - `&Value` - Decoded OpenAI Chat Completions JSON response.
+///
+/// # Returns
+///
+/// - `(String, Vec<LlmToolCall>, u32, u32)` - Assistant text, tool calls, prompt tokens, and completion tokens.
+#[cfg(not(target_arch = "wasm32"))]
+fn parse_openai_chat_response(parsed: &Value) -> (String, Vec<LlmToolCall>, u32, u32) {
+    let prompt_tok: u32 = parsed
+        .pointer(JPTR_USAGE_PROMPT_TOKENS)
+        .and_then(|v: &Value| v.as_u64())
+        .unwrap_or(0) as u32;
+    let comp_tok: u32 = parsed
+        .pointer(JPTR_USAGE_COMPLETION_TOKENS)
+        .and_then(|v: &Value| v.as_u64())
+        .unwrap_or(0) as u32;
+    let Some(msg) = parsed.pointer(JPTR_CHOICES_0_MESSAGE) else {
+        return (String::new(), Vec::new(), prompt_tok, comp_tok);
+    };
+    let text: String = msg
+        .get(JKEY_CONTENT)
+        .and_then(|v: &Value| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let mut calls: Vec<LlmToolCall> = Vec::new();
+    if let Some(arr) = msg.get(JKEY_TOOL_CALLS).and_then(|v: &Value| v.as_array()) {
+        for (idx, item) in arr.iter().enumerate() {
+            let call_id: String = item
+                .get(JKEY_ID)
+                .and_then(|v: &Value| v.as_str())
+                .map(|s: &str| s.to_string())
+                .unwrap_or_else(|| format!("call-{idx}"));
+            let name: String = item
+                .pointer(JPTR_FUNCTION_NAME)
+                .and_then(|v: &Value| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let args_json: String = item
+                .pointer(JPTR_FUNCTION_ARGUMENTS)
+                .and_then(|v: &Value| v.as_str())
+                .unwrap_or(EMPTY_JSON_OBJ)
+                .to_string();
+            if !name.is_empty() {
+                calls.push(LlmToolCall::new(call_id, name, args_json));
+            }
+        }
+    }
+    (text, calls, prompt_tok, comp_tok)
+}
+
+/// Parses one OpenAI `/responses` (Codex) JSON response into `(text, tool_calls, prompt_tokens, completion_tokens)`.
+///
+/// # Arguments
+///
+/// - `&Value` - Decoded OpenAI Responses JSON payload.
+///
+/// # Returns
+///
+/// - `(String, Vec<LlmToolCall>, u32, u32)` - Assistant text, tool calls, input tokens, and output tokens.
+#[cfg(not(target_arch = "wasm32"))]
+fn parse_openai_responses_payload(parsed: &Value) -> (String, Vec<LlmToolCall>, u32, u32) {
+    let prompt_tok: u32 = parsed
+        .pointer(JPTR_USAGE_INPUT_TOKENS)
+        .and_then(|v: &Value| v.as_u64())
+        .unwrap_or(0) as u32;
+    let comp_tok: u32 = parsed
+        .pointer(JPTR_USAGE_OUTPUT_TOKENS)
+        .and_then(|v: &Value| v.as_u64())
+        .unwrap_or(0) as u32;
+    let mut text_parts: Vec<String> = Vec::new();
+    let mut calls: Vec<LlmToolCall> = Vec::new();
+    if let Some(top_text) = parsed
+        .get(JKEY_OUTPUT_TEXT)
+        .and_then(|v: &Value| v.as_str())
+        && !top_text.is_empty()
+    {
+        text_parts.push(top_text.to_string());
+    }
+    if let Some(outputs) = parsed.get(JKEY_OUTPUT).and_then(|v: &Value| v.as_array()) {
+        for (idx, item) in outputs.iter().enumerate() {
+            let kind: &str = item
+                .get(JKEY_TYPE)
+                .and_then(|v: &Value| v.as_str())
+                .unwrap_or("");
+            if kind == JVAL_MESSAGE
+                && let Some(content) = item.get(JKEY_CONTENT).and_then(|v: &Value| v.as_array())
+            {
+                for part in content.iter() {
+                    if let Some(txt) = part.get(JKEY_TEXT).and_then(|v: &Value| v.as_str()) {
+                        text_parts.push(txt.to_string());
+                    }
+                }
+            } else if kind == JVAL_FUNCTION_CALL {
+                let call_id: String = item
+                    .get(JKEY_CALL_ID)
+                    .or_else(|| item.get(JKEY_ID))
+                    .and_then(|v: &Value| v.as_str())
+                    .map(|s: &str| s.to_string())
+                    .unwrap_or_else(|| format!("resp-call-{idx}"));
+                let name: String = item
+                    .get(JKEY_NAME)
+                    .and_then(|v: &Value| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let args: String = item
+                    .get(JKEY_ARGUMENTS)
+                    .and_then(|v: &Value| v.as_str())
+                    .unwrap_or(EMPTY_JSON_OBJ)
+                    .to_string();
+                if !name.is_empty() {
+                    calls.push(LlmToolCall::new(call_id, name, args));
+                }
+            }
+        }
+    }
+    (text_parts.join("\n"), calls, prompt_tok, comp_tok)
+}
+
+/// Parses one Anthropic `/v1/messages` JSON response into `(text, tool_calls, prompt_tokens, completion_tokens)`.
+///
+/// # Arguments
+///
+/// - `&Value` - Decoded Anthropic Messages JSON payload.
+///
+/// # Returns
+///
+/// - `(String, Vec<LlmToolCall>, u32, u32)` - Assistant text, tool calls, input tokens, and output tokens.
+#[cfg(not(target_arch = "wasm32"))]
+fn parse_anthropic_response(parsed: &Value) -> (String, Vec<LlmToolCall>, u32, u32) {
+    let prompt_tok: u32 = parsed
+        .pointer(JPTR_USAGE_INPUT_TOKENS)
+        .and_then(|v: &Value| v.as_u64())
+        .unwrap_or(0) as u32;
+    let comp_tok: u32 = parsed
+        .pointer(JPTR_USAGE_OUTPUT_TOKENS)
+        .and_then(|v: &Value| v.as_u64())
+        .unwrap_or(0) as u32;
+    let mut text_parts: Vec<String> = Vec::new();
+    let mut calls: Vec<LlmToolCall> = Vec::new();
+    if let Some(blocks) = parsed.get(JKEY_CONTENT).and_then(|v: &Value| v.as_array()) {
+        for (idx, block) in blocks.iter().enumerate() {
+            let kind: &str = block
+                .get(JKEY_TYPE)
+                .and_then(|v: &Value| v.as_str())
+                .unwrap_or("");
+            if kind == JVAL_TEXT
+                && let Some(txt) = block.get(JKEY_TEXT).and_then(|v: &Value| v.as_str())
+            {
+                text_parts.push(txt.to_string());
+            } else if kind == JVAL_TOOL_USE {
+                let call_id: String = block
+                    .get(JKEY_ID)
+                    .and_then(|v: &Value| v.as_str())
+                    .map(|s: &str| s.to_string())
+                    .unwrap_or_else(|| format!("anth-call-{idx}"));
+                let name: String = block
+                    .get(JKEY_NAME)
+                    .and_then(|v: &Value| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let args: String = block
+                    .get(JKEY_INPUT)
+                    .map(|v: &Value| to_string(v).unwrap_or_else(|_| EMPTY_JSON_OBJ.to_string()))
+                    .unwrap_or_else(|| EMPTY_JSON_OBJ.to_string());
+                if !name.is_empty() {
+                    calls.push(LlmToolCall::new(call_id, name, args));
+                }
+            }
+        }
+    }
+    (text_parts.join("\n"), calls, prompt_tok, comp_tok)
+}
+
+/// Parses one Google Gemini `generateContent` JSON response into `(text, tool_calls, prompt_tokens, completion_tokens)`.
+///
+/// # Arguments
+///
+/// - `&Value` - Decoded Gemini `generateContent` JSON payload.
+///
+/// # Returns
+///
+/// - `(String, Vec<LlmToolCall>, u32, u32)` - Assistant text, tool calls, prompt tokens, and candidate tokens.
+#[cfg(not(target_arch = "wasm32"))]
+fn parse_gemini_response(parsed: &Value) -> (String, Vec<LlmToolCall>, u32, u32) {
+    let prompt_tok: u32 = parsed
+        .pointer(JPTR_GEMINI_PROMPT_TOKENS)
+        .and_then(|v: &Value| v.as_u64())
+        .unwrap_or(0) as u32;
+    let comp_tok: u32 = parsed
+        .pointer(JPTR_GEMINI_CANDIDATE_TOKENS)
+        .and_then(|v: &Value| v.as_u64())
+        .unwrap_or(0) as u32;
+    let mut text_parts: Vec<String> = Vec::new();
+    let mut calls: Vec<LlmToolCall> = Vec::new();
+    if let Some(parts) = parsed
+        .pointer(JPTR_GEMINI_CANDIDATES_0_PARTS)
+        .and_then(|v: &Value| v.as_array())
+    {
+        for (idx, part) in parts.iter().enumerate() {
+            if let Some(txt) = part.get(JKEY_TEXT).and_then(|v: &Value| v.as_str()) {
+                text_parts.push(txt.to_string());
+            }
+            if let Some(fc) = part.get(JKEY_FUNCTION_CALL) {
+                let name: String = fc
+                    .get(JKEY_NAME)
+                    .and_then(|v: &Value| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let args: String = fc
+                    .get(JKEY_ARGS)
+                    .map(|v: &Value| to_string(v).unwrap_or_else(|_| EMPTY_JSON_OBJ.to_string()))
+                    .unwrap_or_else(|| EMPTY_JSON_OBJ.to_string());
+                if !name.is_empty() {
+                    calls.push(LlmToolCall::new(format!("gem-call-{idx}"), name, args));
+                }
+            }
+        }
+    }
+    (text_parts.join("\n"), calls, prompt_tok, comp_tok)
+}
+
+/// Executes one single upstream HTTP completion step for the configured wire protocol.
+///
+/// # Arguments
+///
+/// - `&Agent` - Reusable native HTTP client agent.
+/// - `&ModelProviderProfile` - Active custom model profile.
+/// - `&str` - Resolved API key string.
+/// - `&[LlmChatMessage]` - Serialized conversation messages for this step.
+/// - `&[Value]` - Workspace tool definitions.
+///
+/// # Returns
+///
+/// - `Result<(String, Vec<LlmToolCall>, u32, u32), String>` - Assistant text, requested tool calls, prompt tokens, and completion tokens.
+#[cfg(not(target_arch = "wasm32"))]
+fn call_provider_once(
+    agent: &Agent,
+    profile: &ModelProviderProfile,
+    resolved_key: &str,
+    messages: &[LlmChatMessage],
+    tools: &[Value],
+) -> Result<(String, Vec<LlmToolCall>, u32, u32), String> {
+    let base: String = profile.normalized_base_url();
+    let max_tokens: u32 = if profile.get_max_tokens() == 0 {
+        DEFAULT_MODEL_MAX_TOKENS
+    } else {
+        profile.get_max_tokens()
+    };
+    let (url, payload): (String, Value) = match profile.get_wire_api() {
+        ProviderWireApi::OpenAiChat => {
+            let wire_msgs: Vec<Value> = messages
+                .iter()
+                .map(|m: &LlmChatMessage| match m.get_role() {
+                    LlmMessageRole::System => json_obj(vec![
+                        (JKEY_ROLE, jstr(JVAL_SYSTEM)),
+                        (JKEY_CONTENT, jstr(m.get_content())),
+                    ]),
+                    LlmMessageRole::User => json_obj(vec![
+                        (JKEY_ROLE, jstr(JVAL_USER)),
+                        (JKEY_CONTENT, jstr(m.get_content())),
+                    ]),
+                    LlmMessageRole::Assistant => {
+                        if m.get_tool_calls().is_empty() {
+                            json_obj(vec![
+                                (JKEY_ROLE, jstr(JVAL_ASSISTANT)),
+                                (JKEY_CONTENT, jstr(m.get_content())),
+                            ])
+                        } else {
+                            let tc_json: Vec<Value> = m
+                                .get_tool_calls()
+                                .iter()
+                                .map(|tc: &LlmToolCall| {
+                                    json_obj(vec![
+                                        (JKEY_ID, jstr(tc.get_call_id())),
+                                        (JKEY_TYPE, jstr(JVAL_FUNCTION)),
+                                        (
+                                            JKEY_FUNCTION,
+                                            json_obj(vec![
+                                                (JKEY_NAME, jstr(tc.get_name())),
+                                                (JKEY_ARGUMENTS, jstr(tc.get_arguments_json())),
+                                            ]),
+                                        ),
+                                    ])
+                                })
+                                .collect();
+                            json_obj(vec![
+                                (JKEY_ROLE, jstr(JVAL_ASSISTANT)),
+                                (JKEY_CONTENT, jstr(m.get_content())),
+                                (JKEY_TOOL_CALLS, Value::Array(tc_json)),
+                            ])
+                        }
+                    }
+                    LlmMessageRole::Tool => json_obj(vec![
+                        (JKEY_ROLE, jstr(JVAL_TOOL)),
+                        (JKEY_TOOL_CALL_ID, jstr(m.get_tool_call_id())),
+                        (JKEY_CONTENT, jstr(m.get_content())),
+                    ]),
+                })
+                .collect();
+            let mut body_entries: Vec<(&str, Value)> = vec![
+                (JKEY_MODEL, jstr(profile.get_model_id())),
+                (JKEY_MESSAGES, Value::Array(wire_msgs)),
+                (JKEY_MAX_TOKENS, Value::from(max_tokens)),
+                (JKEY_TEMPERATURE, Value::from(profile.get_temperature())),
+                (JKEY_TOOLS, Value::Array(tools.to_vec())),
+            ];
+            if profile.get_reasoning_effort() != ReasoningEffort::Default {
+                body_entries.push((
+                    JKEY_REASONING_EFFORT,
+                    jstr(profile.get_reasoning_effort().as_str()),
+                ));
+            }
+            (format!("{base}/chat/completions"), json_obj(body_entries))
+        }
+        ProviderWireApi::OpenAiResponses => {
+            let mut input_items: Vec<Value> = Vec::new();
+            let mut instructions_parts: Vec<String> = Vec::new();
+            for m in messages.iter() {
+                match m.get_role() {
+                    LlmMessageRole::System => instructions_parts.push(m.get_content().clone()),
+                    LlmMessageRole::User => {
+                        input_items.push(json_obj(vec![
+                            (JKEY_ROLE, jstr(JVAL_USER)),
+                            (JKEY_CONTENT, jstr(m.get_content())),
+                        ]));
+                    }
+                    LlmMessageRole::Assistant => {
+                        if !m.get_content().is_empty() {
+                            input_items.push(json_obj(vec![
+                                (JKEY_ROLE, jstr(JVAL_ASSISTANT)),
+                                (JKEY_CONTENT, jstr(m.get_content())),
+                            ]));
+                        }
+                        for tc in m.get_tool_calls().iter() {
+                            input_items.push(json_obj(vec![
+                                (JKEY_TYPE, jstr(JVAL_FUNCTION_CALL)),
+                                (JKEY_CALL_ID, jstr(tc.get_call_id())),
+                                (JKEY_NAME, jstr(tc.get_name())),
+                                (JKEY_ARGUMENTS, jstr(tc.get_arguments_json())),
+                            ]));
+                        }
+                    }
+                    LlmMessageRole::Tool => {
+                        input_items.push(json_obj(vec![
+                            (JKEY_TYPE, jstr(JVAL_FUNCTION_CALL_OUTPUT)),
+                            (JKEY_CALL_ID, jstr(m.get_tool_call_id())),
+                            (JKEY_OUTPUT, jstr(m.get_content())),
+                        ]));
+                    }
+                }
+            }
+            let resp_tools: Vec<Value> = tools
+                .iter()
+                .filter_map(|t: &Value| {
+                    let f: &Value = t.get(JKEY_FUNCTION)?;
+                    Some(json_obj(vec![
+                        (JKEY_TYPE, jstr(JVAL_FUNCTION)),
+                        (JKEY_NAME, f.get(JKEY_NAME).cloned().unwrap_or(Value::Null)),
+                        (
+                            JKEY_DESCRIPTION,
+                            f.get(JKEY_DESCRIPTION).cloned().unwrap_or(Value::Null),
+                        ),
+                        (
+                            JKEY_PARAMETERS,
+                            f.get(JKEY_PARAMETERS).cloned().unwrap_or(Value::Null),
+                        ),
+                    ]))
+                })
+                .collect();
+            let mut body_entries: Vec<(&str, Value)> = vec![
+                (JKEY_MODEL, jstr(profile.get_model_id())),
+                (JKEY_INPUT, Value::Array(input_items)),
+                (JKEY_MAX_OUTPUT_TOKENS, Value::from(max_tokens)),
+                (JKEY_TOOLS, Value::Array(resp_tools)),
+            ];
+            if !instructions_parts.is_empty() {
+                body_entries.push((JKEY_INSTRUCTIONS, jstr(&instructions_parts.join("\n\n"))));
+            }
+            (format!("{base}/responses"), json_obj(body_entries))
+        }
+        ProviderWireApi::AnthropicMessages => {
+            let mut sys_parts: Vec<String> = Vec::new();
+            let mut wire_msgs: Vec<Value> = Vec::new();
+            for m in messages.iter() {
+                match m.get_role() {
+                    LlmMessageRole::System => sys_parts.push(m.get_content().clone()),
+                    LlmMessageRole::User => {
+                        wire_msgs.push(json_obj(vec![
+                            (JKEY_ROLE, jstr(JVAL_USER)),
+                            (JKEY_CONTENT, jstr(m.get_content())),
+                        ]));
+                    }
+                    LlmMessageRole::Assistant => {
+                        if m.get_tool_calls().is_empty() {
+                            wire_msgs.push(json_obj(vec![
+                                (JKEY_ROLE, jstr(JVAL_ASSISTANT)),
+                                (JKEY_CONTENT, jstr(m.get_content())),
+                            ]));
+                        } else {
+                            let mut blocks: Vec<Value> = Vec::new();
+                            if !m.get_content().is_empty() {
+                                blocks.push(json_obj(vec![
+                                    (JKEY_TYPE, jstr(JVAL_TEXT)),
+                                    (JKEY_TEXT, jstr(m.get_content())),
+                                ]));
+                            }
+                            for tc in m.get_tool_calls().iter() {
+                                let inp: Value = from_str::<Value>(tc.get_arguments_json())
+                                    .unwrap_or_else(|_| Value::Object(Map::new()));
+                                blocks.push(json_obj(vec![
+                                    (JKEY_TYPE, jstr(JVAL_TOOL_USE)),
+                                    (JKEY_ID, jstr(tc.get_call_id())),
+                                    (JKEY_NAME, jstr(tc.get_name())),
+                                    (JKEY_INPUT, inp),
+                                ]));
+                            }
+                            wire_msgs.push(json_obj(vec![
+                                (JKEY_ROLE, jstr(JVAL_ASSISTANT)),
+                                (JKEY_CONTENT, Value::Array(blocks)),
+                            ]));
+                        }
+                    }
+                    LlmMessageRole::Tool => {
+                        let tool_block: Value = json_obj(vec![
+                            (JKEY_TYPE, jstr(JVAL_TOOL_RESULT)),
+                            (JKEY_TOOL_USE_ID, jstr(m.get_tool_call_id())),
+                            (JKEY_CONTENT, jstr(m.get_content())),
+                        ]);
+                        wire_msgs.push(json_obj(vec![
+                            (JKEY_ROLE, jstr(JVAL_USER)),
+                            (JKEY_CONTENT, Value::Array(vec![tool_block])),
+                        ]));
+                    }
+                }
+            }
+            let anth_tools: Vec<Value> = tools
+                .iter()
+                .filter_map(|t: &Value| {
+                    let f: &Value = t.get(JKEY_FUNCTION)?;
+                    Some(json_obj(vec![
+                        (JKEY_NAME, f.get(JKEY_NAME).cloned().unwrap_or(Value::Null)),
+                        (
+                            JKEY_DESCRIPTION,
+                            f.get(JKEY_DESCRIPTION).cloned().unwrap_or(Value::Null),
+                        ),
+                        (
+                            JKEY_INPUT_SCHEMA,
+                            f.get(JKEY_PARAMETERS).cloned().unwrap_or(Value::Null),
+                        ),
+                    ]))
+                })
+                .collect();
+            let mut body_entries: Vec<(&str, Value)> = vec![
+                (JKEY_MODEL, jstr(profile.get_model_id())),
+                (JKEY_MAX_TOKENS, Value::from(max_tokens)),
+                (JKEY_MESSAGES, Value::Array(wire_msgs)),
+                (JKEY_TOOLS, Value::Array(anth_tools)),
+            ];
+            if !sys_parts.is_empty() {
+                body_entries.push((JKEY_SYSTEM, jstr(&sys_parts.join("\n\n"))));
+            }
+            let endpoint: String = if base.ends_with(ANTHROPIC_V1_SUFFIX) {
+                format!("{base}/messages")
+            } else {
+                format!("{base}/v1/messages")
+            };
+            (endpoint, json_obj(body_entries))
+        }
+        ProviderWireApi::GeminiGenerateContent => {
+            let mut sys_parts: Vec<String> = Vec::new();
+            let mut contents: Vec<Value> = Vec::new();
+            for m in messages.iter() {
+                match m.get_role() {
+                    LlmMessageRole::System => sys_parts.push(m.get_content().clone()),
+                    LlmMessageRole::User => {
+                        let part: Value = json_obj(vec![(JKEY_TEXT, jstr(m.get_content()))]);
+                        contents.push(json_obj(vec![
+                            (JKEY_ROLE, jstr(JVAL_USER)),
+                            (JKEY_PARTS, Value::Array(vec![part])),
+                        ]));
+                    }
+                    LlmMessageRole::Assistant => {
+                        let mut parts: Vec<Value> = Vec::new();
+                        if !m.get_content().is_empty() {
+                            parts.push(json_obj(vec![(JKEY_TEXT, jstr(m.get_content()))]));
+                        }
+                        for tc in m.get_tool_calls().iter() {
+                            let args_val: Value = from_str::<Value>(tc.get_arguments_json())
+                                .unwrap_or_else(|_| Value::Object(Map::new()));
+                            parts.push(json_obj(vec![(
+                                JKEY_FUNCTION_CALL,
+                                json_obj(vec![
+                                    (JKEY_NAME, jstr(tc.get_name())),
+                                    (JKEY_ARGS, args_val),
+                                ]),
+                            )]));
+                        }
+                        contents.push(json_obj(vec![
+                            (JKEY_ROLE, jstr(JVAL_MODEL)),
+                            (JKEY_PARTS, Value::Array(parts)),
+                        ]));
+                    }
+                    LlmMessageRole::Tool => {
+                        let resp_val: Value =
+                            from_str::<Value>(m.get_content()).unwrap_or_else(|_| {
+                                json_obj(vec![(JKEY_OUTPUT, jstr(m.get_content()))])
+                            });
+                        let fn_resp_part: Value = json_obj(vec![(
+                            JKEY_FUNCTION_RESPONSE,
+                            json_obj(vec![
+                                (JKEY_NAME, jstr(m.get_tool_name())),
+                                (JKEY_RESPONSE, resp_val),
+                            ]),
+                        )]);
+                        contents.push(json_obj(vec![
+                            (JKEY_ROLE, jstr(JVAL_USER)),
+                            (JKEY_PARTS, Value::Array(vec![fn_resp_part])),
+                        ]));
+                    }
+                }
+            }
+            let fn_decls: Vec<Value> = tools
+                .iter()
+                .filter_map(|t: &Value| {
+                    let f: &Value = t.get(JKEY_FUNCTION)?;
+                    Some(json_obj(vec![
+                        (JKEY_NAME, f.get(JKEY_NAME).cloned().unwrap_or(Value::Null)),
+                        (
+                            JKEY_DESCRIPTION,
+                            f.get(JKEY_DESCRIPTION).cloned().unwrap_or(Value::Null),
+                        ),
+                        (
+                            JKEY_PARAMETERS,
+                            f.get(JKEY_PARAMETERS).cloned().unwrap_or(Value::Null),
+                        ),
+                    ]))
+                })
+                .collect();
+            let tool_wrapper: Value =
+                json_obj(vec![(JKEY_FUNCTION_DECLARATIONS, Value::Array(fn_decls))]);
+            let gen_cfg: Value = json_obj(vec![
+                (JKEY_MAX_OUTPUT_TOKENS_CAMEL, Value::from(max_tokens)),
+                (JKEY_TEMPERATURE, Value::from(profile.get_temperature())),
+            ]);
+            let mut body_entries: Vec<(&str, Value)> = vec![
+                (JKEY_CONTENTS, Value::Array(contents)),
+                (JKEY_TOOLS, Value::Array(vec![tool_wrapper])),
+                (JKEY_GENERATION_CONFIG, gen_cfg),
+            ];
+            if !sys_parts.is_empty() {
+                let sys_part: Value = json_obj(vec![(JKEY_TEXT, jstr(&sys_parts.join("\n\n")))]);
+                body_entries.push((
+                    JKEY_SYSTEM_INSTRUCTION,
+                    json_obj(vec![(JKEY_PARTS, Value::Array(vec![sys_part]))]),
+                ));
+            }
+            (
+                format!("{base}/models/{}:generateContent", profile.get_model_id()),
+                json_obj(body_entries),
+            )
+        }
+    };
+    let req_bytes: Vec<u8> =
+        to_vec(&payload).map_err(|err: Error| format!("encode LLM payload failed: {err}"))?;
+    let req: RequestBuilder<WithBody> = apply_post_headers(agent.post(&url), profile, resolved_key);
+    let mut resp: Response<Body> = match req.send(req_bytes.as_slice()) {
+        Ok(r) => r,
+        Err(err) => return Err(format!("HTTP POST `{url}` failed: {err}")),
+    };
+    let status: u16 = resp.status().as_u16();
+    let text_body: String = match resp.body_mut().read_to_string() {
+        Ok(text) => text,
+        Err(err) => return Err(format!("read LLM response failed: {err}")),
+    };
+    if !(200..300).contains(&status) {
+        let snippet: String = text_body.chars().take(360).collect();
+        return Err(format!("Upstream HTTP {status} from `{url}`: {snippet}"));
+    }
+    let parsed: Value = from_str::<Value>(&text_body)
+        .map_err(|err: Error| format!("invalid JSON response from `{url}`: {err}"))?;
+    let result: (String, Vec<LlmToolCall>, u32, u32) = match profile.get_wire_api() {
+        ProviderWireApi::OpenAiChat => parse_openai_chat_response(&parsed),
+        ProviderWireApi::OpenAiResponses => parse_openai_responses_payload(&parsed),
+        ProviderWireApi::AnthropicMessages => parse_anthropic_response(&parsed),
+        ProviderWireApi::GeminiGenerateContent => parse_gemini_response(&parsed),
+    };
+    Ok(result)
+}
+
+/// Runs a complete multi-turn agentic LLM turn against `profile`, executing real workspace tools under active Permission/YOLO rules with strictly zero built-in system prompts.
+///
+/// # Arguments
+///
+/// - `&AgentRuntimeEngine` - Active runtime engine executing workspace tools.
+/// - `&ModelProviderProfile` - User-configured custom model profile.
+/// - `&[LlmChatMessage]` - Conversation message history ending with the latest user turn.
+///
+/// # Returns
+///
+/// - `Result<LlmAgentTurnResult, String>` - Final assistant Markdown, token stats, tool trace spans, and mutation flag.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn run_agent_turn(
+    engine: &AgentRuntimeEngine,
+    profile: &ModelProviderProfile,
+    history: &[LlmChatMessage],
+) -> Result<LlmAgentTurnResult, String> {
+    profile.validate()?;
+    let resolved_key: String = resolve_profile_api_key(profile);
+    let cfg: Config = Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(LLM_HTTP_TIMEOUT_SECS)))
+        .http_status_as_error(false)
+        .build();
+    let agent: Agent = cfg.into();
+    let tools: Vec<Value> = build_agent_tool_schemas();
+    let mut convo: Vec<LlmChatMessage> = Vec::with_capacity(history.len() + 8);
+    if let Some(ext_ctx) = build_progressive_system_context(engine) {
+        convo.push(LlmChatMessage::new(LlmMessageRole::System, ext_ctx));
+    }
+    convo.extend(history.iter().cloned());
+    let turn_start: Instant = Instant::now();
+    let mut total_prompt: u32 = 0;
+    let mut total_comp: u32 = 0;
+    let mut total_tools: usize = 0;
+    let mut workspace_mutated: bool = false;
+    let mut raw_spans: Vec<(String, f32, DynamicTone)> = Vec::new();
+    let mut final_text: String = String::new();
+    for step_idx in 0..MAX_AGENT_TOOL_STEPS {
+        let step_start: Instant = Instant::now();
+        let (text, calls, p_tok, c_tok): (String, Vec<LlmToolCall>, u32, u32) =
+            call_provider_once(&agent, profile, &resolved_key, &convo, &tools)?;
+        let step_ms: f32 = step_start.elapsed().as_secs_f32() * 1000.0;
+        total_prompt = total_prompt.saturating_add(p_tok);
+        total_comp = total_comp.saturating_add(c_tok);
+        raw_spans.push((
+            format!("llm.step.{} ({})", step_idx + 1, profile.get_model_id()),
+            step_ms,
+            DynamicTone::Primary,
+        ));
+        if calls.is_empty() {
+            final_text = text;
+            break;
+        }
+        let mut assistant_msg: LlmChatMessage =
+            LlmChatMessage::new(LlmMessageRole::Assistant, text.clone());
+        assistant_msg.set_tool_calls(calls.clone());
+        convo.push(assistant_msg);
+        for call in calls.iter() {
+            let tool_start: Instant = Instant::now();
+            let (tool_json, mutated): (String, bool) = execute_agent_tool_call(engine, call);
+            let tool_ms: f32 = tool_start.elapsed().as_secs_f32() * 1000.0;
+            if mutated {
+                workspace_mutated = true;
+            }
+            total_tools += 1;
+            raw_spans.push((
+                format!("tool.{}", call.get_name()),
+                tool_ms,
+                DynamicTone::Success,
+            ));
+            let mut tool_msg: LlmChatMessage = LlmChatMessage::new(LlmMessageRole::Tool, tool_json);
+            tool_msg.set_tool_call_id(call.get_call_id().clone());
+            tool_msg.set_tool_name(call.get_name().clone());
+            convo.push(tool_msg);
+        }
+        final_text = text;
+    }
+    let total_ms: f32 = (turn_start.elapsed().as_secs_f32() * 1000.0).max(0.01);
+    let mut offset_acc: f32 = 0.0;
+    let mut spans: Vec<DynamicTraceSpan> = Vec::with_capacity(raw_spans.len());
+    for (name, dur_ms, tone) in raw_spans.into_iter() {
+        let rel_offset: f32 = (offset_acc / total_ms).clamp(0.0, 0.99);
+        let rel_width: f32 = (dur_ms / total_ms).clamp(0.01, 1.0 - rel_offset);
+        offset_acc += dur_ms;
+        spans.push(DynamicTraceSpan::new(
+            name, dur_ms, rel_offset, rel_width, tone,
+        ));
+    }
+    let mut result: LlmAgentTurnResult = LlmAgentTurnResult::new(
+        final_text,
+        profile.get_model_id().clone(),
+        total_tools,
+        turn_start.elapsed().as_millis() as u64,
+        total_prompt,
+        total_comp,
+    );
+    result.set_trace_spans(spans);
+    result.set_workspace_mutated(workspace_mutated);
+    Ok(result)
+}
+
+/// WebAssembly stub returning an unsupported error for native multi-turn LLM execution.
+///
+/// # Arguments
+///
+/// - `&AgentRuntimeEngine` - Active runtime engine (unused on WebAssembly).
+/// - `&ModelProviderProfile` - Target custom model profile (unused on WebAssembly).
+/// - `&[LlmChatMessage]` - Conversation message history (unused on WebAssembly).
+///
+/// # Returns
+///
+/// - `Result<LlmAgentTurnResult, String>` - Always returns `Err(ERR_WASM_LLM_UNSUPPORTED)`.
+#[cfg(target_arch = "wasm32")]
+pub fn run_agent_turn(
+    _engine: &AgentRuntimeEngine,
+    _profile: &ModelProviderProfile,
+    _history: &[LlmChatMessage],
+) -> Result<LlmAgentTurnResult, String> {
+    Err(ERR_WASM_LLM_UNSUPPORTED.to_string())
+}
