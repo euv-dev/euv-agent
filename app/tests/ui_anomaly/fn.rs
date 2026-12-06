@@ -345,3 +345,346 @@ fn right_code_tree_displays_clean_basenames_supports_collapse_and_filter() {
     }
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
 }
+
+#[test]
+fn right_code_editor_pane_scrolls_horizontally_and_shows_reachable_scrollbar_on_wide_tall_file() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("code-hscroll");
+    seed_sample_workspace(&ws);
+    let mut wide_lines: Vec<String> = Vec::with_capacity(140);
+    for idx in 1..=140usize {
+        wide_lines.push(format!(
+            "pub fn wide_function_line_{idx:03}(alpha_param: &str, beta_param: &str, gamma_param: &str, delta_param: &str, epsilon_param: usize) -> usize {{ alpha_param.len() + beta_param.len() + gamma_param.len() + delta_param.len() + epsilon_param }}"
+        ));
+    }
+    fs::write(ws.join("src/wide_tall.rs"), wide_lines.join("\n")).unwrap();
+    let mut spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1280,
+        820,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    spec.set_initial_scale(2.0);
+    let (mut app, state): (App, AgentClientState) = create_agent_app_for_platform(spec).unwrap();
+    state.open_file_preview("src/wide_tall.rs");
+    let _: FrameStats = app.step_frame().unwrap();
+    let h_scroll_info: Option<(NodeId, Rect, f32, f32)> = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut best: Option<(NodeId, Rect, f32, f32)> = None;
+            for (idx, node) in tree.get_nodes().iter().enumerate() {
+                if !node.get_alive() || !matches!(node.get_kind(), NodeKind::ScrollView) {
+                    continue;
+                }
+                let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                if !tree.is_node_visible(nid) {
+                    continue;
+                }
+                let lb: LayoutBox = node.get_layout_box();
+                let vw: f32 = lb.get_content_bounds().get_width();
+                let cw: f32 = lb.get_content_size().get_width();
+                let max_x: f32 = (cw - vw).max(0.0);
+                if max_x > 40.0
+                    && let Some(r) = tree.node_screen_bounds(nid)
+                    && r.get_x() > 400.0
+                {
+                    best = Some((nid, r, vw, cw));
+                    break;
+                }
+            }
+            best
+        },
+        None,
+    );
+    let (h_node, h_rect, vw, cw): (NodeId, Rect, f32, f32) =
+        h_scroll_info.expect("right code editor must expose a horizontally scrollable view");
+    assert!(
+        cw > vw + 100.0,
+        "code content_width ({cw}) must exceed viewport_width ({vw})"
+    );
+    let wid: WindowId = app.get_window_state().get_id();
+    let hover_pt: Point = Point::new(h_rect.get_x() + 60.0, (h_rect.get_y() + 80.0).min(760.0));
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(hover_pt.get_x(), hover_pt.get_y()),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(160.0, 0.0)));
+    for _ in 0..25 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let sx: f32 = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(h_node)
+                .expect("h_node")
+                .get_layout_box()
+                .get_scroll_offset()
+                .get_x()
+        },
+        0.0,
+    );
+    assert!(
+        sx > 80.0,
+        "horizontal scroll over right code editor must advance scroll_x, got {sx} (rect={h_rect:?}, vw={vw}, cw={cw})"
+    );
+    let bottom_sb_y: f32 = 820.0 - 4.0;
+    let bottom_sb_x: f32 = h_rect.get_x() + vw * 0.7;
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::mouse(bottom_sb_x, bottom_sb_y),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::mouse(bottom_sb_x, bottom_sb_y),
+    ));
+    for _ in 0..25 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let sx_after_sb: f32 = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(h_node)
+                .expect("h_node")
+                .get_layout_box()
+                .get_scroll_offset()
+                .get_x()
+        },
+        0.0,
+    );
+    assert!(
+        sx_after_sb > sx + 20.0,
+        "clicking visible bottom horizontal scrollbar track must scroll horizontally on tall files: before={sx}, after={sx_after_sb}, h_rect={h_rect:?}"
+    );
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn full_feature_and_display_audit_across_all_views_commands_overlays_and_viewports() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("full-audit");
+    seed_sample_workspace(&ws);
+    let skill_dir: PathBuf = ws.join(".agents/skills/demo-skill");
+    fs::create_dir_all(skill_dir.join("references")).unwrap();
+    fs::write(
+        skill_dir.join("SKILL.md"),
+        "---\nname: demo-skill\ndescription: Demo skill with sub-files\n---\n# Demo Skill\n",
+    )
+    .unwrap();
+    fs::write(
+        skill_dir.join("references/guide.rs"),
+        "pub fn guide_helper() -> usize { 42 }\n",
+    )
+    .unwrap();
+    fs::write(
+        ws.join(".mcp.json"),
+        r#"{"mcpServers":{"local-demo":{"command":"npx","args":["-y","demo-mcp"]}}}"#,
+    )
+    .unwrap();
+    reset_reactive_runtime();
+    let mut desk_spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1280,
+        820,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    desk_spec.set_initial_scale(2.0);
+    let (mut app, state): (App, AgentClientState) =
+        create_agent_app_for_platform(desk_spec).unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    let _: FrameStats = app.step_frame().unwrap();
+    for cmd in [
+        "/help",
+        "/status",
+        "/model",
+        "/yolo on",
+        "/yolo off",
+        "/skills",
+        "/mcp",
+    ] {
+        state.submit_user_input(cmd);
+        assert!(state.get_composer_draft().get_untracked().is_empty());
+        let _: FrameStats = app.step_frame().unwrap();
+        let report: UiAnomalyReport =
+            UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
+        assert_eq!(
+            report.get_error_count(),
+            0,
+            "Desktop command `{cmd}` UI anomaly errors: {:?}",
+            report.get_findings()
+        );
+    }
+    state.submit_user_input("/models");
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!(state.get_models_modal_open().get_untracked());
+    state.submit_user_input("/settings");
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!(state.get_settings_modal_open().get_untracked());
+    assert!(state.get_models_modal_open().get_untracked());
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Escape, Modifiers::default(), false),
+    ));
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!(!state.get_settings_modal_open().get_untracked());
+    assert!(state.get_models_modal_open().get_untracked());
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Escape, Modifiers::default(), false),
+    ));
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!(!state.get_models_modal_open().get_untracked());
+    state.switch_center_view(WorkspaceCenterView::Skills);
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!(
+        state
+            .get_progressive_state()
+            .get_untracked()
+            .get_discovered()
+            .iter()
+            .any(|m: &SkillMetadata| {
+                m.get_name() == "demo-skill"
+                    && m.get_resource_paths()
+                        .iter()
+                        .any(|p: &String| p.contains("references/guide.rs"))
+            })
+    );
+    state.open_local_file_preview(
+        skill_dir
+            .join("references/guide.rs")
+            .to_string_lossy()
+            .as_ref(),
+        "demo-skill/references/guide.rs",
+    );
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!(state.get_code_modal_open().get_untracked());
+    let skill_report: UiAnomalyReport =
+        UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
+    assert_eq!(
+        skill_report.get_error_count(),
+        0,
+        "Desktop Skills + sub-file editor UI anomaly errors: {:?}",
+        skill_report.get_findings()
+    );
+    state.switch_center_view(WorkspaceCenterView::Chat);
+    state.close_overlay(OverlayLayer::CodeViewer);
+    let _: FrameStats = app.step_frame().unwrap();
+    let composer_input: NodeId = app
+        .get_scene()
+        .with_read(
+            |tree: &SceneTree| {
+                for (idx, node) in tree.get_nodes().iter().enumerate() {
+                    if node.get_alive()
+                        && matches!(node.get_kind(), NodeKind::Input(inp) if inp.get_multiline())
+                    {
+                        return Some(NodeId::new(idx as u32, node.get_generation()));
+                    }
+                }
+                None
+            },
+            None,
+        )
+        .expect("chat composer multiline input");
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            let _ = tree.update_focus(Some(composer_input));
+        },
+        (),
+    );
+    app.dispatch_window_event(WindowEvent::Ime(
+        wid,
+        ImeEvent::Preedit("zhongwen".to_string(), Some((8, 8))),
+    ));
+    app.dispatch_window_event(WindowEvent::Ime(
+        wid,
+        ImeEvent::Commit("中文测试".to_string()),
+    ));
+    app.dispatch_window_event(WindowEvent::TextInput(wid, "\u{F700}\u{F702}".to_string()));
+    let _: FrameStats = app.step_frame().unwrap();
+    assert_eq!(state.get_composer_draft().get_untracked(), "中文测试");
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Enter, Modifiers::default(), false),
+    ));
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!(state.get_composer_draft().get_untracked().is_empty());
+    reset_reactive_runtime();
+    let mut mob_spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::Ios,
+        RenderMode::Software,
+        390,
+        844,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    mob_spec.set_initial_scale(3.0);
+    mob_spec.set_safe_area(SafeAreaInsets::new(47.0, 0.0, 34.0, 0.0));
+    let (mut mob_app, mob_state): (App, AgentClientState) =
+        create_agent_app_for_platform(mob_spec).unwrap();
+    let mob_wid: WindowId = mob_app.get_window_state().get_id();
+    let _: FrameStats = mob_app.step_frame().unwrap();
+    let has_bottom_nav: bool = mob_app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_nodes().iter().any(|n: &SceneNode| {
+                n.get_alive()
+                    && n.a11y_props_ref()
+                        .is_some_and(|a: &A11yProps| a.get_role() == A11yRole::Navigation)
+            })
+        },
+        false,
+    );
+    assert!(
+        !has_bottom_nav,
+        "Mobile must not render a bottom navigation bar"
+    );
+    let mob_composer_bottom: f32 = mob_app.get_scene().with_read(
+        |tree: &SceneTree| {
+            for (idx, n) in tree.get_nodes().iter().enumerate() {
+                if n.get_alive()
+                    && n.a11y_props_ref().is_some_and(|a: &A11yProps| {
+                        a.get_label().contains("composer") || a.get_label().contains("Composer")
+                    })
+                {
+                    let nid: NodeId = NodeId::new(idx as u32, n.get_generation());
+                    return tree
+                        .node_screen_bounds(nid)
+                        .map(|r: Rect| r.bottom())
+                        .unwrap_or(9999.0);
+                }
+            }
+            0.0
+        },
+        9999.0,
+    );
+    assert!(
+        mob_composer_bottom <= 844.0 - 34.0 + 1.0,
+        "Mobile composer bottom ({mob_composer_bottom}) must stay above OS bottom safe area (810.0)"
+    );
+    mob_state.push_overlay(OverlayLayer::MobileFilesDrawer);
+    mob_state.open_file_preview("src/lib.rs");
+    let _: FrameStats = mob_app.step_frame().unwrap();
+    assert!(mob_state.get_code_modal_open().get_untracked());
+    assert!(mob_state.get_mobile_files_drawer_open().get_untracked());
+    mob_app.dispatch_window_event(WindowEvent::KeyDown(
+        mob_wid,
+        KeyEvent::new(KeyCode::Escape, Modifiers::default(), false),
+    ));
+    let _: FrameStats = mob_app.step_frame().unwrap();
+    assert!(!mob_state.get_code_modal_open().get_untracked());
+    assert!(mob_state.get_mobile_files_drawer_open().get_untracked());
+    mob_app.dispatch_window_event(WindowEvent::KeyDown(
+        mob_wid,
+        KeyEvent::new(KeyCode::Escape, Modifiers::default(), false),
+    ));
+    let _: FrameStats = mob_app.step_frame().unwrap();
+    assert!(!mob_state.get_mobile_files_drawer_open().get_untracked());
+    let mob_report: UiAnomalyReport =
+        UiAnomalyAuditor::audit_app(&mob_app, &UiAnomalyAuditConfig::default());
+    assert_eq!(
+        mob_report.get_error_count(),
+        0,
+        "Mobile full flow UI anomaly errors: {:?}",
+        mob_report.get_findings()
+    );
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}

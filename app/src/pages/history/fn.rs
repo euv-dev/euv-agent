@@ -139,6 +139,20 @@ pub fn mount_history_pane(state: &AgentClientState, tokens: ThemeTokens) -> Node
                     }
                 }
             };
+            let nav_hover: PaintStyle = style! {
+                Background(lp.get_accent())
+                Radius(lg.get_radius_sm())
+            }
+            .get_paint();
+            let nav_ctx: Context = current_context();
+            nav_ctx.get_scene().with_write(
+                |tree: &mut SceneTree| {
+                    if let Some(node) = tree.get_node_mut(item) {
+                        let _: &mut SceneNode = node.set_hover_style(Some(nav_hover));
+                    }
+                },
+                (),
+            );
             nodes.push(item);
         }
         nodes
@@ -268,6 +282,20 @@ pub fn mount_history_pane(state: &AgentClientState, tokens: ThemeTokens) -> Node
                     }
                 }
             };
+            let row_hover: PaintStyle = style! {
+                Background(lp.get_accent())
+                Radius(lg.get_radius_sm())
+            }
+            .get_paint();
+            let row_ctx: Context = current_context();
+            row_ctx.get_scene().with_write(
+                |tree: &mut SceneTree| {
+                    if let Some(node) = tree.get_node_mut(item_node) {
+                        let _: &mut SceneNode = node.set_hover_style(Some(row_hover));
+                    }
+                },
+                (),
+            );
             rows.push(item_node);
         }
         rows

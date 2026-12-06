@@ -327,9 +327,15 @@ pub fn mount_progressive_panel(state: &AgentClientState, tokens: ThemeTokens) ->
             };
             let entry_path: String = meta.get_entry_path().clone();
             let skill_name: String = meta.get_name().clone();
-            let st_click: AgentClientState = st_view.clone();
+            let st_click_title: AgentClientState = st_view.clone();
+            let entry_title: String = entry_path.clone();
+            let name_title: String = skill_name.clone();
             let on_open_skill = move |_: &UiEvent| {
-                st_click.open_local_file_preview(&entry_path, &skill_name);
+                st_click_title.open_local_file_preview(&entry_title, &name_title);
+            };
+            let st_click_body: AgentClientState = st_view.clone();
+            let on_open_skill_body = move |_: &UiEvent| {
+                st_click_body.open_local_file_preview(&entry_path, &skill_name);
             };
             let sub_files: Vec<String> = meta.get_resource_paths().clone();
             let sub_count: usize = sub_files.len();
@@ -406,21 +412,28 @@ pub fn mount_progressive_panel(state: &AgentClientState, tokens: ThemeTokens) ->
                     }
                 }
             };
-            let desc_node: NodeId = view! {
-                text {
-                    style: desc_style
-                    { meta.get_description().clone() }
-                }
+            let body_click_style: Style = style! {
+                Width(Length::Percent(100.0))
+                FlexDirection::Column
+                Gap(2.0)
+                CursorIcon::Pointer
             };
-            let path_node: NodeId = view! {
-                text {
-                    style: path_style
-                    { meta.get_entry_path().clone() }
+            let meta_body: NodeId = view! {
+                column {
+                    style: body_click_style
+                    on_click: on_open_skill_body
+                    text {
+                        style: desc_style
+                        { meta.get_description().clone() }
+                    }
+                    text {
+                        style: path_style
+                        { meta.get_entry_path().clone() }
+                    }
                 }
             };
             card_children.push(top_row);
-            card_children.push(desc_node);
-            card_children.push(path_node);
+            card_children.push(meta_body);
             if is_expanded && !sub_files.is_empty() {
                 let sub_list_style: Style = style! {
                     Width(Length::Percent(100.0))
@@ -471,6 +484,20 @@ pub fn mount_progressive_panel(state: &AgentClientState, tokens: ThemeTokens) ->
                             }
                         }
                     };
+                    let sub_hover: PaintStyle = style! {
+                        Background(lp.get_accent())
+                        Radius(lg.get_radius_sm())
+                    }
+                    .get_paint();
+                    let sub_row_ctx: Context = current_context();
+                    sub_row_ctx.get_scene().with_write(
+                        |tree: &mut SceneTree| {
+                            if let Some(node) = tree.get_node_mut(row_node) {
+                                let _: &mut SceneNode = node.set_hover_style(Some(sub_hover));
+                            }
+                        },
+                        (),
+                    );
                     sub_rows.push(row_node);
                 }
                 let sub_ctx: Context = current_context();

@@ -138,10 +138,10 @@ pub fn mount_chat_panel(
             let draft_target: Signal<String> = draft_sig;
             let on_pick = move |_: &UiEvent| {
                 if instant_exec {
-                    let _: bool = draft_target.set_if_changed(String::new());
+                    let _: bool = draft_target.set(String::new());
                     st_pick.submit_user_input(cmd);
                 } else {
-                    let _: bool = draft_target.set_if_changed(format!("{cmd} "));
+                    let _: bool = draft_target.set(format!("{cmd} "));
                 }
             };
             let cmd_style: Style = style! {
@@ -182,6 +182,20 @@ pub fn mount_chat_panel(
                     }
                 }
             };
+            let hover_paint: PaintStyle = style! {
+                Background(lp.get_accent())
+                Radius(lg.get_radius_sm())
+            }
+            .get_paint();
+            let row_ctx: Context = current_context();
+            row_ctx.get_scene().with_write(
+                |tree: &mut SceneTree| {
+                    if let Some(node) = tree.get_node_mut(row_node) {
+                        let _: &mut SceneNode = node.set_hover_style(Some(hover_paint));
+                    }
+                },
+                (),
+            );
             items.push(row_node);
         }
         let tray_style: Style = style! {
@@ -255,11 +269,8 @@ pub fn mount_chat_panel(
     };
     let lane_pad: f32 = if is_compact { SPACE_SM } else { SPACE_MD };
     let compute_dock_pad = move |safe: SafeAreaInsets| -> Edges {
-        let bottom_pad: f32 = if is_compact {
-            SPACE_XS
-        } else {
-            safe.get_bottom().max(0.0) + SPACE_MD
-        };
+        let bottom_pad: f32 =
+            safe.get_bottom().max(0.0) + if is_compact { SPACE_SM } else { SPACE_MD };
         Edges::new(
             SPACE_XS,
             lane_pad + safe.get_right().max(0.0),

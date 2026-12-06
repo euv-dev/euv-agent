@@ -415,18 +415,7 @@ pub(crate) fn mount_compact_config_modal(
             st_dismiss.close_overlay(layer);
         }
     });
-    for key_target in [dismiss_wrap, dialog].into_iter() {
-        let st_key: AgentClientState = state.clone();
-        ctx.on_key(key_target, move |ev: &UiEvent| {
-            if matches!(
-                ev.get_kind(),
-                UiEventKind::KeyDown(KeyCode::Escape | KeyCode::Back, _)
-            ) && st_key.is_top_overlay(layer)
-            {
-                let _: bool = st_key.pop_top_overlay();
-            }
-        });
-    }
+    let _ = dialog;
     let handle_open: SceneHandle = ctx.get_scene().clone();
     let handle_safe: SceneHandle = ctx.get_scene().clone();
     let handle_z: SceneHandle = ctx.get_scene().clone();
@@ -637,18 +626,7 @@ pub(crate) fn mount_tablet_history_drawer(state: &AgentClientState, tokens: Them
             st_dismiss.close_overlay(OverlayLayer::TabletHistoryDrawer);
         }
     });
-    for key_target in [dismiss_row, panel].into_iter() {
-        let st_key: AgentClientState = state.clone();
-        ctx.on_key(key_target, move |ev: &UiEvent| {
-            if matches!(
-                ev.get_kind(),
-                UiEventKind::KeyDown(KeyCode::Escape | KeyCode::Back, _)
-            ) && st_key.is_top_overlay(OverlayLayer::TabletHistoryDrawer)
-            {
-                let _: bool = st_key.pop_top_overlay();
-            }
-        });
-    }
+    let _ = panel;
     let handle_open: SceneHandle = ctx.get_scene().clone();
     let handle_safe: SceneHandle = ctx.get_scene().clone();
     let handle_z: SceneHandle = ctx.get_scene().clone();
@@ -809,7 +787,7 @@ pub(crate) fn mount_workspace_header(
             WorkspaceCenterView::Swarm => TAB_LABEL_SWARM.to_string(),
             WorkspaceCenterView::Skills => TAB_LABEL_SKILLS.to_string(),
         };
-        let title_text: String = if vp_mode == WorkspaceViewportMode::Mobile {
+        let title_text: String = if context_label.is_empty() {
             APP_BRAND_NAME.to_string()
         } else {
             context_label
@@ -849,17 +827,14 @@ pub(crate) fn mount_workspace_header(
             let cur: bool = st_left_toggle.get_left_pane_open().get_untracked();
             let _: bool = st_left_toggle.get_left_pane_open().set_if_changed(!cur);
         }
-        WorkspaceViewportMode::Tablet => {
+        WorkspaceViewportMode::Tablet | WorkspaceViewportMode::Mobile => {
             st_left_toggle.toggle_overlay(OverlayLayer::TabletHistoryDrawer);
         }
-        WorkspaceViewportMode::Mobile => {
-            st_left_toggle.select_mobile_tab(MOBILE_TAB_HISTORY);
-        }
     };
-    let left_glyph: AppIconGlyph = if vp_mode == WorkspaceViewportMode::Tablet {
-        AppIconGlyph::Menu
-    } else {
+    let left_glyph: AppIconGlyph = if vp_mode == WorkspaceViewportMode::Desktop {
         AppIconGlyph::Sidebar
+    } else {
+        AppIconGlyph::Menu
     };
     let history_btn: NodeId = mount_icon_action_btn(
         left_glyph,
@@ -968,40 +943,19 @@ pub(crate) fn mount_workspace_header(
         Background(pal.get_card())
         FlexShrink(0.0)
     };
-    let header_row: NodeId = match vp_mode {
-        WorkspaceViewportMode::Desktop | WorkspaceViewportMode::Tablet => {
-            view! {
-                row {
-                    style: header_style
-                    row {
-                        style: left_group_style
-                        { history_btn }
-                        { brand_node }
-                    }
-                    row {
-                        style: right_group_style
-                        { yolo_slot }
-                        { theme_btn }
-                        { files_btn }
-                    }
-                }
+    let header_row: NodeId = view! {
+        row {
+            style: header_style
+            row {
+                style: left_group_style
+                { history_btn }
+                { brand_node }
             }
-        }
-        WorkspaceViewportMode::Mobile => {
-            view! {
-                row {
-                    style: header_style
-                    row {
-                        style: left_group_style
-                        { brand_node }
-                    }
-                    row {
-                        style: right_group_style
-                        { yolo_slot }
-                        { theme_btn }
-                        { files_btn }
-                    }
-                }
+            row {
+                style: right_group_style
+                { yolo_slot }
+                { theme_btn }
+                { files_btn }
             }
         }
     };
@@ -1180,7 +1134,11 @@ pub fn mount_agent_root(state: &AgentClientState) -> NodeId {
     let reduced_motion_sig: Signal<bool> = state.get_reduced_motion();
     let mobile_nav_sig: Signal<String> = state.get_mobile_nav_key();
     let st_nav_watch: AgentClientState = state.clone();
+    let st_back: AgentClientState = state.clone();
     let (global_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        let _: SystemEventSubscription = on_system_back(move || {
+            let _: bool = st_back.pop_top_overlay();
+        });
         let _: Effect = Effect::new(move || {
             set_reduced_motion(reduced_motion_sig.get());
         });
@@ -1196,7 +1154,6 @@ pub fn mount_agent_root(state: &AgentClientState) -> NodeId {
     let mobile_pane_sig: Signal<MobileWorkspacePane> = state.get_mobile_pane();
     let build_responsive_workspace = move || -> Vec<NodeId> {
         let live_tok: ThemeTokens = live_tokens_untracked(tokens);
-        let lp: ThemePalette = live_tok.get_palette();
         let vp: Size = vp_sig.get();
         let safe: SafeAreaInsets = safe_area_sig.get();
         let vp_mode: WorkspaceViewportMode = AgentClientState::classify_viewport(vp.get_width());
@@ -1408,68 +1365,7 @@ pub fn mount_agent_root(state: &AgentClientState) -> NodeId {
                         bind_children: build_mobile_body
                     }
                 };
-                let bottom_items: Vec<EuvNavItem> = vec![
-                    EuvNavItem::new(
-                        MOBILE_TAB_HISTORY.to_string(),
-                        MOBILE_LABEL_HISTORY.to_string(),
-                    )
-                    .section(MOBILE_ICON_HISTORY),
-                    EuvNavItem::new(MOBILE_TAB_CHAT.to_string(), MOBILE_LABEL_CHAT.to_string())
-                        .section(MOBILE_ICON_CHAT),
-                    EuvNavItem::new(MOBILE_TAB_TOOLS.to_string(), MOBILE_LABEL_TOOLS.to_string())
-                        .section(MOBILE_ICON_TOOLS),
-                ];
-                let bottom_nav: NodeId = view! {
-                    EuvBottomNav {
-                        items: bottom_items
-                        active_route: st_shell.get_mobile_nav_key()
-                        tokens: live_tok
-                    }
-                };
-                let lg: ThemeGeometry = live_tok.get_geometry();
-                let dock_radius: f32 = lg.get_radius_lg();
-                let dock_host_pad: Edges = Edges::symmetric(CONTROL_INSET, CONTROL_INSET * 0.5);
-                let bottom_capsule_style: Style = style! {
-                    Width(Length::Percent(100.0))
-                    MaxWidth(Length::Px(SHELL_MOBILE_NAV_MAX_WIDTH_PX))
-                    Height(Length::Px(SHELL_MOBILE_NAV_HEIGHT_PX))
-                    Padding(dock_host_pad)
-                    JustifyContent::Center
-                    AlignItems::Center
-                    Background(lp.get_card().with_alpha(252))
-                    Border::new(lg.get_border_width(), lp.get_border())
-                    Radius(dock_radius)
-                    lg.get_shadow_lg()
-                    Overflow::Hidden
-                    FlexShrink(0.0)
-                };
-                let bottom_nav_capsule: NodeId = view! {
-                    row {
-                        style: bottom_capsule_style
-                        { bottom_nav }
-                    }
-                };
-                let bot_pad: f32 = safe.get_bottom().max(0.0) + SHELL_MOBILE_NAV_FLOAT_BOTTOM_PX;
-                let bottom_float_wrap_style: Style = style! {
-                    Width(Length::Percent(100.0))
-                    FlexDirection::Column
-                    AlignItems::Center
-                    Padding(Edges::new(
-                        SPACE_XS,
-                        SHELL_MOBILE_NAV_FLOAT_SIDE_PX,
-                        bot_pad,
-                        SHELL_MOBILE_NAV_FLOAT_SIDE_PX,
-                    ))
-                    Background(COLOR_TRANSPARENT)
-                    FlexShrink(0.0)
-                };
-                let bottom_bar: NodeId = view! {
-                    column {
-                        style: bottom_float_wrap_style
-                        { bottom_nav_capsule }
-                    }
-                };
-                vec![header, mobile_body, bottom_bar]
+                vec![header, mobile_body]
             }
         }
     };

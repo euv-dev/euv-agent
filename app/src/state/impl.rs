@@ -485,6 +485,7 @@ impl AgentClientState {
         };
         let _: bool = self.get_mobile_pane().set_if_changed(pane);
         let _: bool = self.get_mobile_nav_key().set_if_changed(key.to_string());
+        self.close_overlay(OverlayLayer::TabletHistoryDrawer);
     }
 
     /// Switches the active mobile bottom pane and synchronizes center workbench state.

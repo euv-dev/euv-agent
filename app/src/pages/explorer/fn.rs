@@ -595,7 +595,7 @@ pub fn mount_code_editor_surface(
 /// - `NodeId` - Mounted Mobile direct full-screen code viewer portal handle.
 #[must_use]
 pub fn mount_code_viewer_modal(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
-    let mut ctx: Context = current_context();
+    let ctx: Context = current_context();
     let init_tok: ThemeTokens = live_tokens_untracked(tokens);
     let pal: ThemePalette = init_tok.get_palette();
     let open: Signal<bool> = state.get_code_modal_open();
@@ -645,16 +645,7 @@ pub fn mount_code_viewer_modal(state: &AgentClientState, tokens: ThemeTokens) ->
             }
         }
     };
-    let st_key: AgentClientState = state.clone();
-    ctx.on_key(page_node, move |ev: &UiEvent| {
-        if matches!(
-            ev.get_kind(),
-            UiEventKind::KeyDown(KeyCode::Escape | KeyCode::Back, _)
-        ) && st_key.is_top_overlay(OverlayLayer::CodeViewer)
-        {
-            let _: bool = st_key.pop_top_overlay();
-        }
-    });
+    let _ = page_node;
     let handle_open: SceneHandle = ctx.get_scene().clone();
     let handle_safe: SceneHandle = ctx.get_scene().clone();
     let handle_z: SceneHandle = ctx.get_scene().clone();
@@ -868,18 +859,7 @@ pub fn mount_mobile_files_drawer(state: &AgentClientState, tokens: ThemeTokens) 
             st_dismiss.close_overlay(OverlayLayer::MobileFilesDrawer);
         }
     });
-    for key_target in [dismiss_row, panel].into_iter() {
-        let st_key: AgentClientState = state.clone();
-        ctx.on_key(key_target, move |ev: &UiEvent| {
-            if matches!(
-                ev.get_kind(),
-                UiEventKind::KeyDown(KeyCode::Escape | KeyCode::Back, _)
-            ) && st_key.is_top_overlay(OverlayLayer::MobileFilesDrawer)
-            {
-                let _: bool = st_key.pop_top_overlay();
-            }
-        });
-    }
+    let _ = panel;
     let handle_open: SceneHandle = ctx.get_scene().clone();
     let handle_safe: SceneHandle = ctx.get_scene().clone();
     let handle_z: SceneHandle = ctx.get_scene().clone();
