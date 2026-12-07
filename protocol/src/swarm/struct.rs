@@ -119,3 +119,218 @@ pub struct SwarmSession {
     #[get(type(copy))]
     pub(crate) next_msg_id: u64,
 }
+
+/// User-configured or dynamically created reusable sub-agent profile.
+#[derive(Clone, Data, Debug, Deserialize, Eq, New, PartialEq, Serialize)]
+#[serde(default)]
+pub struct SubAgentProfile {
+    /// Stable unique profile identifier (lowercase slug).
+    pub(crate) id: String,
+    /// Roster name used when spawning or `@mention`ing this sub-agent.
+    pub(crate) name: String,
+    /// Concise functional role label (for example `Researcher`, `Coder`, `Reviewer`).
+    pub(crate) role: String,
+    /// Human-readable summary describing what this sub-agent owns.
+    #[new(skip)]
+    pub(crate) description: String,
+    /// Optional custom [`ModelProviderProfile`] ID (empty inherits the active model).
+    #[new(skip)]
+    pub(crate) model_profile_id: String,
+    /// Custom system instructions injected when this sub-agent executes a turn.
+    #[new(skip)]
+    pub(crate) system_prompt: String,
+    /// Workspace isolation strategy (`Inherit`, `Share`, `Branch`).
+    #[get(type(copy))]
+    pub(crate) workspace_mode: SwarmWorkspaceMode,
+    /// When `true`, forces read-only execution (`PermissionMode::PlanReadOnly`).
+    #[get(type(copy))]
+    pub(crate) read_only: bool,
+    /// Optional allow-list of permitted tool names (empty permits all workspace/plugin tools).
+    #[new(skip)]
+    pub(crate) allowed_tools: Vec<String>,
+    /// Maximum tool-calling iterations permitted per turn (`1..=64`, default `12`).
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) max_tool_steps: usize,
+    /// Whether this profile is currently enabled for spawning and auto-routing.
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) enabled: bool,
+    /// Whether this sub-agent may spawn helper sub-agents or hand off to peers.
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) can_delegate: bool,
+}
+
+/// Persistent collection of user-defined sub-agent profiles and collaboration guardrails (strictly zero built-in prompts on default).
+#[derive(Clone, Data, Debug, Deserialize, Eq, New, PartialEq, Serialize)]
+#[serde(default)]
+pub struct SubAgentConfigStore {
+    /// Ordered user-configured or dynamically registered sub-agent profiles.
+    pub(crate) profiles: Vec<SubAgentProfile>,
+    /// Maximum concurrent background sub-agents (`1..=16`, default `4`).
+    #[get(type(copy))]
+    pub(crate) max_concurrent_agents: usize,
+    /// Maximum peer-to-peer `@mention` collaboration hops per round (`1..=20`, default `6`).
+    #[get(type(copy))]
+    pub(crate) max_handoff_hops: usize,
+    /// Whether board posts automatically wake and route `@mentioned` sub-agents (default `true`).
+    #[get(type(copy))]
+    pub(crate) auto_route_mentions: bool,
+}
+
+/// Recorded peer-to-peer `@mention` handoff event emitted during a multi-agent collaboration round.
+#[derive(Clone, Data, Debug, Default, Deserialize, Eq, New, PartialEq, Serialize)]
+pub struct SubAgentHandoffEvent {
+    /// Shared board message sequence number that triggered or recorded this handoff.
+    #[get(type(copy))]
+    pub(crate) seq: u64,
+    /// Roster name of the sending agent.
+    pub(crate) from_agent: String,
+    /// Roster name of the receiving agent.
+    pub(crate) to_agent: String,
+    /// Message or summary handed off between the agents.
+    pub(crate) message: String,
+    /// One-based collaboration hop counter bounded by `max_handoff_hops`.
+    #[get(type(copy))]
+    pub(crate) hop: usize,
+    /// Formatted event timestamp string.
+    pub(crate) timestamp: String,
+}
+
+/// Concrete request payload for dispatching a sub-agent turn (synchronously or asynchronously).
+#[derive(Clone, Data, Debug, Default, Deserialize, Eq, New, PartialEq, Serialize)]
+pub struct SubAgentDispatchRequest {
+    /// Target sub-agent roster name.
+    pub(crate) agent_name: String,
+    /// Sub-agent functional role label.
+    pub(crate) role: String,
+    /// Specific task brief or handoff instructions.
+    pub(crate) brief: String,
+    /// Optional model profile ID override (empty inherits active model).
+    #[new(skip)]
+    pub(crate) model_profile_id: String,
+    /// Custom system prompt applied to this sub-agent turn.
+    #[new(skip)]
+    pub(crate) system_prompt: String,
+    /// Workspace isolation strategy (`Inherit`, `Share`, `Branch`).
+    #[get(type(copy))]
+    pub(crate) workspace_mode: SwarmWorkspaceMode,
+    /// Whether this dispatch enforces read-only execution.
+    #[get(type(copy))]
+    pub(crate) read_only: bool,
+    /// Maximum tool-calling iterations permitted during this turn.
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) max_tool_steps: usize,
+    /// Roster name of the requester (`coordinator` or delegating agent).
+    pub(crate) requested_by: String,
+}
+
+/// Result summary emitted by a single sub-agent execution turn.
+#[derive(Clone, Data, Debug, Default, Deserialize, Eq, New, PartialEq, Serialize)]
+pub struct SubAgentTurnOutcome {
+    /// Roster name of the sub-agent that executed the turn.
+    pub(crate) agent_name: String,
+    /// `true` when the turn succeeded without fatal runtime error.
+    #[get(type(copy))]
+    pub(crate) ok: bool,
+    /// Assistant Markdown output emitted by the sub-agent.
+    pub(crate) output: String,
+    /// Diagnostic error message when `ok` is `false`.
+    pub(crate) error: String,
+    /// Deduplicated `@mention` targets extracted from `output`.
+    pub(crate) mentions: Vec<String>,
+    /// Shared board sequence number recorded for this reply (`0` if not posted).
+    #[get(type(copy))]
+    pub(crate) board_seq: u64,
+    /// Wall-clock duration in milliseconds for this turn.
+    #[get(type(copy))]
+    pub(crate) duration_ms: u64,
+}
+
+/// Live status and output record tracked for an asynchronously scheduled sub-agent task.
+#[derive(Clone, Data, Debug, Default, Deserialize, Eq, New, PartialEq, Serialize)]
+pub struct AsyncSubAgentTaskRecord {
+    /// Unique monotonic task identifier (for example `"task-1"`).
+    pub(crate) task_id: String,
+    /// Target sub-agent roster name.
+    pub(crate) agent_name: String,
+    /// Functional role of the dispatched sub-agent.
+    pub(crate) role: String,
+    /// Assignment brief supplied when the task was queued.
+    pub(crate) brief: String,
+    /// Current lifecycle state (`Queued`, `Running`, `Waiting`, `Completed`, `Failed`, `TimedOut`, `Cancelled`).
+    #[get(type(copy))]
+    pub(crate) state: AsyncSubAgentTaskState,
+    /// Captured final output once the task completes.
+    #[new(skip)]
+    pub(crate) output: String,
+    /// Captured error diagnostic when the task fails or is cancelled.
+    #[new(skip)]
+    pub(crate) error: String,
+    /// Formatted timestamp when the task was created.
+    pub(crate) created_at: String,
+    /// Formatted timestamp when the task entered a terminal state.
+    #[new(skip)]
+    pub(crate) finished_at: String,
+    /// Elapsed wall-clock duration in milliseconds once terminal.
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) duration_ms: u64,
+}
+
+/// Aggregated outcome returned when waiting on one or more asynchronous sub-agent tasks.
+#[derive(Clone, Data, Debug, Default, Deserialize, Eq, New, PartialEq, Serialize)]
+pub struct AsyncSubAgentWaitResult {
+    /// Target task records that reached a terminal state before returning.
+    pub(crate) completed: Vec<AsyncSubAgentTaskRecord>,
+    /// Target task IDs still non-terminal when returning (`Any` early wakeup or timeout).
+    pub(crate) pending_task_ids: Vec<String>,
+    /// `true` when the wait barrier returned because its timeout elapsed.
+    #[get(type(copy))]
+    pub(crate) timed_out: bool,
+}
+
+/// Structured sub-agent directive parsed from an AI Markdown fenced block (`subagent` / `agent-spawn`).
+#[derive(Clone, Data, Debug, Deserialize, Eq, New, PartialEq, Serialize)]
+#[serde(default)]
+pub struct AiSubAgentDirective {
+    /// Requested action verb (`Define`, `Spawn`, `DispatchBatch`, `Wait`).
+    #[get(type(copy))]
+    pub(crate) action: AiSubAgentDirectiveAction,
+    /// Target sub-agent roster name.
+    pub(crate) name: String,
+    /// Optional functional role label for dynamic agent creation.
+    pub(crate) role: String,
+    /// Task brief assigned to the spawned sub-agent.
+    pub(crate) brief: String,
+    /// Optional custom system prompt for a dynamically defined sub-agent.
+    #[new(skip)]
+    pub(crate) system_prompt: String,
+    /// Optional model profile ID override.
+    #[new(skip)]
+    pub(crate) model_profile_id: String,
+    /// Workspace isolation strategy (`Inherit`, `Share`, `Branch`).
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) workspace_mode: SwarmWorkspaceMode,
+    /// Whether the dynamically defined or spawned sub-agent runs read-only.
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) read_only: bool,
+    /// Wait barrier mode when `action == AiSubAgentDirectiveAction::Wait`.
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) wait_mode: AsyncSubAgentWaitMode,
+    /// Wait timeout in milliseconds when `action == AiSubAgentDirectiveAction::Wait`.
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) timeout_ms: u64,
+    /// Target async task IDs when `action == AiSubAgentDirectiveAction::Wait`.
+    #[new(skip)]
+    pub(crate) task_ids: Vec<String>,
+    /// Nested child directives when `action == AiSubAgentDirectiveAction::DispatchBatch`.
+    #[new(skip)]
+    pub(crate) agents: Vec<AiSubAgentDirective>,
+}

@@ -33,6 +33,10 @@ impl Default for UserPreferences {
             custom_system_persona: String::new(),
             telemetry: TelemetryVisibility::default(),
             reduced_motion: false,
+            auto_compact_enabled: DEFAULT_AUTO_COMPACT_ENABLED,
+            auto_compact_threshold_pct: DEFAULT_AUTO_COMPACT_THRESHOLD_PCT,
+            auto_compact_keep_recent_turns: DEFAULT_AUTO_COMPACT_KEEP_RECENT_TURNS,
+            context_window_override_tokens: DEFAULT_CONTEXT_WINDOW_OVERRIDE_TOKENS,
         }
     }
 }
@@ -114,6 +118,26 @@ impl UserPreferences {
             DEFAULT_SIDEBAR_WIDTH_PX
         };
         let _: &mut Self = out.set_sidebar_width_px(clean_w);
+        let clean_threshold: u8 = out.get_auto_compact_threshold_pct().clamp(
+            MIN_AUTO_COMPACT_THRESHOLD_PCT,
+            MAX_AUTO_COMPACT_THRESHOLD_PCT,
+        );
+        let _: &mut Self = out.set_auto_compact_threshold_pct(clean_threshold);
+        let clean_keep: usize = out.get_auto_compact_keep_recent_turns().clamp(
+            MIN_AUTO_COMPACT_KEEP_RECENT_TURNS,
+            MAX_AUTO_COMPACT_KEEP_RECENT_TURNS,
+        );
+        let _: &mut Self = out.set_auto_compact_keep_recent_turns(clean_keep);
+        let raw_window: u64 = out.get_context_window_override_tokens();
+        let clean_window: u64 = if raw_window == 0 {
+            0
+        } else {
+            raw_window.clamp(
+                MIN_CONTEXT_WINDOW_OVERRIDE_TOKENS,
+                MAX_CONTEXT_WINDOW_OVERRIDE_TOKENS,
+            )
+        };
+        let _: &mut Self = out.set_context_window_override_tokens(clean_window);
         out
     }
 }

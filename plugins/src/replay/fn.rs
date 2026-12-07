@@ -53,15 +53,25 @@ pub fn build_execution_trace_spans(spans: &[ReplaySpanRecord]) -> Vec<DynamicTra
     }
     let total_ms: f32 = spans
         .iter()
-        .map(|s: &ReplaySpanRecord| s.get_duration_ms().max(1.0))
+        .map(|s: &ReplaySpanRecord| {
+            let raw: f32 = s.get_duration_ms();
+            if raw.is_finite() { raw.max(1.0) } else { 1.0 }
+        })
         .sum::<f32>()
         .max(1.0);
     let mut cursor_ms: f32 = 0.0;
     let mut out: Vec<DynamicTraceSpan> = Vec::with_capacity(spans.len());
     for span in spans.iter() {
-        let dur: f32 = span.get_duration_ms().max(1.0);
-        let offset_frac: f32 = (cursor_ms / total_ms).clamp(0.0, 1.0);
-        let width_frac: f32 = (dur / total_ms).clamp(0.04, 1.0 - offset_frac);
+        let raw_dur: f32 = span.get_duration_ms();
+        let dur: f32 = if raw_dur.is_finite() {
+            raw_dur.max(1.0)
+        } else {
+            1.0
+        };
+        let offset_frac: f32 = (cursor_ms / total_ms).clamp(0.0, 0.99);
+        let max_width: f32 = (1.0 - offset_frac).max(0.001);
+        let min_width: f32 = 0.04_f32.min(max_width);
+        let width_frac: f32 = (dur / total_ms).clamp(min_width, max_width);
         cursor_ms += dur;
         let tone: DynamicTone = if !span.get_ok() {
             DynamicTone::Destructive

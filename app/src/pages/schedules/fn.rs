@@ -1,6 +1,6 @@
 use super::*;
 
-/// Mounts the Scheduled Tasks center workbench panel allowing users to create, toggle, run immediately, and delete recurring agent tasks.
+/// Mounts the minimalist Scheduled Tasks center workbench panel with a 1-line header, collapsible compact task creator, and scannable task list rows.
 ///
 /// # Arguments
 ///
@@ -12,87 +12,208 @@ use super::*;
 /// - `NodeId` - Mounted scrollable Scheduled Tasks panel handle.
 #[must_use]
 pub fn mount_schedules_panel(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
-    let pal: ThemePalette = tokens.get_palette();
+    let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let pal: ThemePalette = live_tok.get_palette();
+    let geo: ThemeGeometry = live_tok.get_geometry();
+    let creator_open: Signal<bool> = Signal::new(false);
     let form_notice: Signal<String> = Signal::new(String::new());
-    let name_input: NodeId = view! {
-        EuvInput {
-            value: state.get_schedule_form_name()
-            placeholder: SCHED_FIELD_NAME_PLACEHOLDER.to_string()
-            tokens: tokens
+    let heading_style: Style = style! {
+        FontSize(geo.get_font_heading() + 1.0)
+        FontWeight::SemiBold
+        TextColor(pal.get_foreground())
+    };
+    let build_new_toggle = move || -> Vec<NodeId> {
+        let cur_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let is_open: bool = creator_open.get();
+        let on_toggle = move |_: &UiEvent| {
+            let _: bool = creator_open.set_if_changed(!is_open);
+        };
+        let btn: NodeId = if is_open {
+            view! {
+                EuvButton {
+                    label: SCHED_BTN_CLOSE_CREATOR.to_string()
+                    tokens: cur_tok
+                    outline()
+                    small()
+                    on_click: on_toggle
+                }
+            }
+        } else {
+            view! {
+                EuvButton {
+                    label: SCHED_BTN_NEW_TASK.to_string()
+                    tokens: cur_tok
+                    small()
+                    on_click: on_toggle
+                }
+            }
+        };
+        vec![btn]
+    };
+    let toggle_slot_style: Style = style! {
+        FlexDirection::Row
+        AlignItems::Center
+        FlexShrink(0.0)
+    };
+    let hdr_row_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Row
+        FlexWrap::Wrap
+        AlignItems::Center
+        JustifyContent::SpaceBetween
+        Gap(SPACE_SM)
+    };
+    let header_row: NodeId = view! {
+        row {
+            style: hdr_row_style
+            text {
+                style: heading_style
+                { SCHED_PAGE_TITLE }
+            }
+            row {
+                style: toggle_slot_style
+                bind_children: build_new_toggle
+            }
         }
     };
-    let name_field: NodeId = view! {
-        EuvField {
-            label: SCHED_FIELD_NAME_LABEL.to_string()
-            error: String::new()
-            control: name_input
-            tokens: tokens
+    let st_creator: AgentClientState = state.clone();
+    let build_creator_drawer = move || -> Vec<NodeId> {
+        if !creator_open.get() {
+            return Vec::new();
         }
+        let cur_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let cp: ThemePalette = cur_tok.get_palette();
+        let cg: ThemeGeometry = cur_tok.get_geometry();
+        let name_input: NodeId = view! {
+            EuvInput {
+                value: st_creator.get_schedule_form_name()
+                placeholder: SCHED_FIELD_NAME_PLACEHOLDER.to_string()
+                tokens: cur_tok
+            }
+        };
+        let prompt_input: NodeId = view! {
+            EuvInput {
+                value: st_creator.get_schedule_form_prompt()
+                placeholder: SCHED_FIELD_PROMPT_PLACEHOLDER.to_string()
+                tokens: cur_tok
+            }
+        };
+        let interval_options: Vec<String> = SCHEDULE_INTERVAL_LABELS
+            .iter()
+            .map(|s: &&str| (*s).to_string())
+            .collect();
+        let interval_seg: NodeId = view! {
+            EuvSegmented {
+                options: interval_options
+                selected: st_creator.get_schedule_form_interval_idx()
+                tokens: cur_tok
+            }
+        };
+        let st_add: AgentClientState = st_creator.clone();
+        let notice_add: Signal<String> = form_notice;
+        let on_add = move |_: &UiEvent| match st_add.add_scheduled_task_from_form() {
+            Ok(created) => {
+                let _: bool = notice_add.set(format!(
+                    "Added `{}` ({})",
+                    created.get_name(),
+                    format_schedule_interval(created.get_interval_secs())
+                ));
+                let _: bool = creator_open.set_if_changed(false);
+            }
+            Err(err_msg) => {
+                let _: bool = notice_add.set(err_msg);
+            }
+        };
+        let add_btn: NodeId = view! {
+            EuvButton {
+                label: SCHED_BTN_ADD.to_string()
+                tokens: cur_tok
+                small()
+                on_click: on_add
+            }
+        };
+        let name_wrap_style: Style = style! {
+            FlexGrow(1.0)
+            FlexShrink(1.0)
+            MinWidth(Length::Px(160.0))
+            FlexDirection::Column
+        };
+        let prompt_wrap_style: Style = style! {
+            FlexGrow(1.6)
+            FlexShrink(1.0)
+            MinWidth(Length::Px(220.0))
+            FlexDirection::Column
+        };
+        let fields_row_style: Style = style! {
+            Width(Length::Percent(100.0))
+            FlexDirection::Row
+            FlexWrap::Wrap
+            AlignItems::Center
+            Gap(SPACE_SM)
+        };
+        let seg_wrap_style: Style = style! {
+            Width(Length::Px(SCHED_INTERVAL_SEG_WIDTH_PX))
+            MaxWidth(Length::Percent(100.0))
+            FlexShrink(1.0)
+            FlexDirection::Column
+        };
+        let controls_row_style: Style = style! {
+            Width(Length::Percent(100.0))
+            FlexDirection::Row
+            FlexWrap::Wrap
+            AlignItems::Center
+            JustifyContent::SpaceBetween
+            Gap(SPACE_SM)
+        };
+        let creator_card_style: Style = style! {
+            Width(Length::Percent(100.0))
+            FlexDirection::Column
+            Gap(SPACE_SM)
+            Padding(Edges::all(SPACE_MD))
+            Background(cp.get_card())
+            Border::new(cg.get_border_width(), cp.get_border())
+            Radius(cg.get_radius_md())
+        };
+        let card: NodeId = view! {
+            column {
+                style: creator_card_style
+                row {
+                    style: fields_row_style
+                    column {
+                        style: name_wrap_style
+                        { name_input }
+                    }
+                    column {
+                        style: prompt_wrap_style
+                        { prompt_input }
+                    }
+                }
+                row {
+                    style: controls_row_style
+                    column {
+                        style: seg_wrap_style
+                        { interval_seg }
+                    }
+                    { add_btn }
+                }
+            }
+        };
+        vec![card]
     };
-    let prompt_input: NodeId = view! {
-        EuvInput {
-            value: state.get_schedule_form_prompt()
-            placeholder: SCHED_FIELD_PROMPT_PLACEHOLDER.to_string()
-            tokens: tokens
-        }
-    };
-    let prompt_field: NodeId = view! {
-        EuvField {
-            label: SCHED_FIELD_PROMPT_LABEL.to_string()
-            error: String::new()
-            control: prompt_input
-            tokens: tokens
-        }
-    };
-    let interval_options: Vec<String> = SCHEDULE_INTERVAL_LABELS
-        .iter()
-        .map(|s: &&str| (*s).to_string())
-        .collect();
-    let interval_seg: NodeId = view! {
-        EuvSegmented {
-            options: interval_options
-            selected: state.get_schedule_form_interval_idx()
-            tokens: tokens
-        }
-    };
-    let interval_field: NodeId = view! {
-        EuvField {
-            label: SCHED_FIELD_INTERVAL_LABEL.to_string()
-            error: String::new()
-            control: interval_seg
-            tokens: tokens
-        }
-    };
-    let st_add: AgentClientState = state.clone();
-    let notice_add: Signal<String> = form_notice;
-    let on_add = move |_: &UiEvent| match st_add.add_scheduled_task_from_form() {
-        Ok(created) => {
-            let _: bool = notice_add.set(format!(
-                "Added `{}` ({})",
-                created.get_name(),
-                format_schedule_interval(created.get_interval_secs())
-            ));
-        }
-        Err(err_msg) => {
-            let _: bool = notice_add.set(err_msg);
-        }
-    };
-    let add_btn: NodeId = view! {
-        EuvButton {
-            label: SCHED_BTN_ADD.to_string()
-            tokens: tokens
-            on_click: on_add
-        }
+    let creator_host_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Column
     };
     let build_notice = move || -> Vec<NodeId> {
-        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let cur_tok: ThemeTokens = live_tokens_untracked(tokens);
         let msg: String = form_notice.get();
-        if msg.is_empty() {
+        if msg.trim().is_empty() {
             return Vec::new();
         }
         let notice_style: Style = style! {
+            Width(Length::Percent(100.0))
             FontSize(12.0)
-            TextColor(live_tok.get_palette().get_muted_foreground())
+            TextColor(cur_tok.get_palette().get_muted_foreground())
         };
         let node: NodeId = view! {
             text {
@@ -102,61 +223,23 @@ pub fn mount_schedules_panel(state: &AgentClientState, tokens: ThemeTokens) -> N
         };
         vec![node]
     };
-    let action_row_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FlexDirection::Row
-        AlignItems::Center
-        Gap(SPACE_SM)
-    };
     let notice_host_style: Style = style! {
-        FlexGrow(1.0)
-        FlexShrink(1.0)
-        MinWidth(Length::Px(0.0))
-        FlexDirection::Row
-        AlignItems::Center
-    };
-    let form_body_style: Style = style! {
         Width(Length::Percent(100.0))
         FlexDirection::Column
-        Gap(SPACE_SM)
     };
-    let form_body: NodeId = view! {
-        column {
-            style: form_body_style
-            { name_field }
-            { prompt_field }
-            { interval_field }
-            row {
-                style: action_row_style
-                { add_btn }
-                row {
-                    style: notice_host_style
-                    bind_children: build_notice
-                }
-            }
-        }
-    };
-    let create_section: NodeId = EuvSection::new(SCHED_SEC_CREATE_TITLE.to_string(), tokens)
-        .subtitle(SCHED_SEC_CREATE_SUB)
-        .child(form_body)
-        .mount();
     let tasks_sig: Signal<Vec<ScheduledAgentTask>> = state.get_scheduled_tasks();
     let st_list: AgentClientState = state.clone();
     let build_task_cards = move || -> Vec<NodeId> {
-        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
-        let lp: ThemePalette = live_tok.get_palette();
-        let lg: ThemeGeometry = live_tok.get_geometry();
+        let cur_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let lp: ThemePalette = cur_tok.get_palette();
+        let lg: ThemeGeometry = cur_tok.get_geometry();
         let tasks: Vec<ScheduledAgentTask> = tasks_sig.get();
         if tasks.is_empty() {
-            let empty_style: Style = style! {
-                FontSize(12.5)
-                TextColor(lp.get_muted_foreground())
-                Padding(Edges::new(SPACE_SM, 0.0, SPACE_SM, 0.0))
-            };
             let empty_node: NodeId = view! {
-                text {
-                    style: empty_style
-                    { SCHED_EMPTY_LABEL }
+                EuvEmpty {
+                    title: SCHED_EMPTY_TITLE.to_string()
+                    description: SCHED_EMPTY_LABEL.to_string()
+                    tokens: cur_tok
                 }
             };
             return vec![empty_node];
@@ -177,14 +260,14 @@ pub fn mount_schedules_panel(state: &AgentClientState, tokens: ThemeTokens) -> N
                     } else {
                         EuvTone::Neutral
                     }
-                    tokens: live_tok
+                    tokens: cur_tok
                 }
             };
             let interval_badge: NodeId = view! {
                 EuvBadge {
                     label: format_schedule_interval(task.get_interval_secs())
                     tone: EuvTone::Primary
-                    tokens: live_tok
+                    tokens: cur_tok
                 }
             };
             let tid_run: String = task.get_id().clone();
@@ -195,7 +278,7 @@ pub fn mount_schedules_panel(state: &AgentClientState, tokens: ThemeTokens) -> N
             let run_btn: NodeId = view! {
                 EuvButton {
                     label: SCHED_BTN_RUN_NOW.to_string()
-                    tokens: live_tok
+                    tokens: cur_tok
                     small()
                     on_click: on_run
                 }
@@ -212,7 +295,7 @@ pub fn mount_schedules_panel(state: &AgentClientState, tokens: ThemeTokens) -> N
                     } else {
                         SCHED_BTN_RESUME.to_string()
                     }
-                    tokens: live_tok
+                    tokens: cur_tok
                     outline()
                     small()
                     on_click: on_toggle
@@ -227,14 +310,13 @@ pub fn mount_schedules_panel(state: &AgentClientState, tokens: ThemeTokens) -> N
                 AppIconGlyph::Trash,
                 SCHED_BTN_DELETE,
                 SHELL_ICON_BTN_SIZE_PX,
-                live_tok,
+                cur_tok,
                 on_del,
             );
             let title_style: Style = style! {
                 FontSize(13.5)
                 FontWeight::SemiBold
                 TextColor(lp.get_foreground())
-                FlexGrow(1.0)
                 FlexShrink(1.0)
                 MinWidth(Length::Px(0.0))
                 Overflow::Hidden
@@ -269,31 +351,34 @@ pub fn mount_schedules_panel(state: &AgentClientState, tokens: ThemeTokens) -> N
                 FontSize(11.5)
                 TextColor(lp.get_muted_foreground())
             };
-            let top_row_style: Style = style! {
-                Width(Length::Percent(100.0))
+            let left_info_style: Style = style! {
                 FlexDirection::Row
+                FlexWrap::Wrap
                 AlignItems::Center
-                JustifyContent::SpaceBetween
-                Gap(SPACE_XS)
+                Gap(6.0)
+                FlexGrow(1.0)
+                FlexShrink(1.0)
+                MinWidth(Length::Px(140.0))
             };
-            let badges_row_style: Style = style! {
+            let right_actions_style: Style = style! {
                 FlexDirection::Row
                 AlignItems::Center
                 Gap(SPACE_XS)
                 FlexShrink(0.0)
             };
-            let btn_row_style: Style = style! {
+            let top_row_style: Style = style! {
                 Width(Length::Percent(100.0))
                 FlexDirection::Row
+                FlexWrap::Wrap
                 AlignItems::Center
-                JustifyContent::End
+                JustifyContent::SpaceBetween
                 Gap(SPACE_XS)
             };
             let card_style: Style = style! {
                 Width(Length::Percent(100.0))
                 FlexDirection::Column
-                Gap(SPACE_XS)
-                Padding(Edges::all(SPACE_SM))
+                Gap(4.0)
+                Padding(Edges::new(10.0, SPACE_MD, 10.0, SPACE_MD))
                 Background(lp.get_card())
                 Border::new(lg.get_border_width(), lp.get_border())
                 Radius(lg.get_radius_md())
@@ -303,14 +388,20 @@ pub fn mount_schedules_panel(state: &AgentClientState, tokens: ThemeTokens) -> N
                     style: card_style
                     row {
                         style: top_row_style
-                        text {
-                            style: title_style
-                            { task.get_name().clone() }
-                        }
                         row {
-                            style: badges_row_style
+                            style: left_info_style
+                            text {
+                                style: title_style
+                                { task.get_name().clone() }
+                            }
                             { interval_badge }
                             { status_badge }
+                        }
+                        row {
+                            style: right_actions_style
+                            { run_btn }
+                            { toggle_btn }
+                            { del_btn }
                         }
                     }
                     text {
@@ -320,12 +411,6 @@ pub fn mount_schedules_panel(state: &AgentClientState, tokens: ThemeTokens) -> N
                     text {
                         style: meta_style
                         { meta_text }
-                    }
-                    row {
-                        style: btn_row_style
-                        { run_btn }
-                        { toggle_btn }
-                        { del_btn }
                     }
                 }
             };
@@ -337,30 +422,6 @@ pub fn mount_schedules_panel(state: &AgentClientState, tokens: ThemeTokens) -> N
         Width(Length::Percent(100.0))
         FlexDirection::Column
         Gap(SPACE_SM)
-    };
-    let list_host: NodeId = view! {
-        column {
-            style: list_col_style
-            bind_children: build_task_cards
-        }
-    };
-    let list_section: NodeId = EuvSection::new(SCHED_SEC_LIST_TITLE.to_string(), tokens)
-        .subtitle(SCHED_SEC_LIST_SUB)
-        .child(list_host)
-        .mount();
-    let heading_style: Style = style! {
-        FontSize(18.0)
-        FontWeight::SemiBold
-        TextColor(pal.get_foreground())
-    };
-    let sub_style: Style = style! {
-        FontSize(12.5)
-        TextColor(pal.get_muted_foreground())
-    };
-    let hdr_col_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FlexDirection::Column
-        Gap(4.0)
     };
     let (safe_sig, _): (Signal<SafeAreaInsets>, Signal<ThemeMode>) = use_window();
     let init_safe: SafeAreaInsets = safe_sig.get_untracked();
@@ -375,7 +436,7 @@ pub fn mount_schedules_panel(state: &AgentClientState, tokens: ThemeTokens) -> N
         MaxWidth(Length::Px(CENTER_READING_MAX_WIDTH_PX))
         AlignSelf::Center
         FlexDirection::Column
-        Gap(SPACE_MD)
+        Gap(SPACE_SM)
         Padding(init_pad)
     };
     let scroll_style: Style = style! {
@@ -392,19 +453,19 @@ pub fn mount_schedules_panel(state: &AgentClientState, tokens: ThemeTokens) -> N
             column {
                 node_ref: inner_col
                 style: inner_col_style
+                { header_row }
                 column {
-                    style: hdr_col_style
-                    text {
-                        style: heading_style
-                        { SCHED_PAGE_TITLE }
-                    }
-                    text {
-                        style: sub_style
-                        { SCHED_PAGE_SUBTITLE }
-                    }
+                    style: creator_host_style
+                    bind_children: build_creator_drawer
                 }
-                { create_section }
-                { list_section }
+                column {
+                    style: notice_host_style
+                    bind_children: build_notice
+                }
+                column {
+                    style: list_col_style
+                    bind_children: build_task_cards
+                }
             }
         }
     };

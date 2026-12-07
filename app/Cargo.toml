@@ -32,6 +32,7 @@ euv-agent-plugins = { workspace = true }
 euv-agent-runtime = { workspace = true }
 euv-agent-protocol = { workspace = true }
 
+tokio = { workspace = true }
 chrono = { workspace = true }
 serde_json = { workspace = true }
 lombok-macros = { workspace = true }

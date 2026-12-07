@@ -16,8 +16,8 @@ pub const SET_TAB_APPEARANCE: &str = "Appearance";
 /// Settings tab label for Layout and Telemetry controls.
 pub const SET_TAB_LAYOUT: &str = "Layout";
 
-/// Settings tab label for Custom System Persona configuration.
-pub const SET_TAB_PERSONA: &str = "Persona";
+/// Settings tab label for Context Compression and Custom System Persona configuration.
+pub const SET_TAB_PERSONA: &str = "Context";
 
 /// Settings tab label for Peer Interop and Permission controls.
 pub const SET_TAB_PEER: &str = "Peer Interop";
@@ -67,28 +67,49 @@ pub const SET_BTN_SYNC: &str = "Sync Events";
 /// Outline button disconnecting remote peer.
 pub const SET_BTN_DISCONNECT: &str = "Disconnect";
 
-/// Section title for permissions and YOLO posture inside Peer Interop tab.
-pub const SET_SEC_PERM_TITLE: &str = "Permissions & YOLO Posture";
+/// Section title for execution safety and approval controls inside the Peer Interop tab.
+pub const SET_SEC_PERM_TITLE: &str = "Execution Safety & Approvals";
 
-/// Section subtitle for permission posture.
+/// Section subtitle for execution safety and approval controls.
 pub const SET_SEC_PERM_SUB: &str =
-    "Control execution approval gates across local and paired remote workspaces";
+    "Choose how file writes and shell commands are approved across local and remote workspaces";
 
-/// Field label for 5-tier execution permission mode selector.
-pub const SET_FIELD_PERM_LABEL: &str = "Execution Permission Mode";
+/// Field label for the 3-tier execution approval policy selector.
+pub const SET_FIELD_PERM_LABEL: &str = "Approval Policy";
 
-/// Setting row label for quick YOLO approval bypass toggle.
-pub const SET_ROW_YOLO_LABEL: &str = "YOLO Auto-Approve Bypass";
+/// Segmented option label for strict interactive confirmation (`AskAlways`).
+pub const SET_OPT_APPROVAL_ASK: &str = "Ask";
 
-/// Setting row description for YOLO bypass toggle.
-pub const SET_ROW_YOLO_DESC: &str =
-    "Bypasses interactive write and command prompts (equivalent to /yolo on)";
+/// Segmented option label for recommended safe auto-approval (`AutoSafe`).
+pub const SET_OPT_APPROVAL_AUTO: &str = "Auto";
+
+/// Segmented option label for full autonomous execution (`Yolo`).
+pub const SET_OPT_APPROVAL_YOLO: &str = "YOLO";
+
+/// Guidance caption displayed when the `Ask` approval tier is active.
+pub const SET_APPROVAL_HINT_ASK: &str = "Confirm every file write and shell command before running";
+
+/// Guidance caption displayed when the `Auto` approval tier is active.
+pub const SET_APPROVAL_HINT_AUTO: &str = "Auto-approve safe workspace actions (Recommended)";
+
+/// Guidance caption displayed when the `YOLO` approval tier is active.
+pub const SET_APPROVAL_HINT_YOLO: &str = "Full autonomous execution without approval prompts";
+
+/// Guidance caption displayed when orthogonal read-only Plan Mode is active.
+pub const SET_APPROVAL_HINT_PLAN: &str =
+    "Read-only planning active — all file writes and shell commands are blocked";
+
+/// Setting row label for the orthogonal read-only Plan Mode toggle.
+pub const SET_ROW_PLAN_LABEL: &str = "Plan Mode (Read-Only)";
+
+/// Setting row description for the orthogonal read-only Plan Mode toggle.
+pub const SET_ROW_PLAN_DESC: &str = "Block all file writes and shell commands while planning";
 
 /// Section title for 17-scheme euv-ui theme and runtime chrome settings.
 pub const SET_SEC_APPEARANCE_TITLE: &str = "Theme Mode & Motion";
 
 /// Section subtitle for appearance settings.
-pub const SET_SEC_APPEARANCE_SUB: &str = "Synchronized live across all 34 light/dark theme pairs and persisted to ~/.euv-agent/preferences.json";
+pub const SET_SEC_APPEARANCE_SUB: &str = "Synchronized live across all 34 light/dark theme pairs and persisted to ~/.euv-agent/config.json";
 
 /// Section title for the 17-Scheme live preview swatch grid.
 pub const SET_SEC_SCHEMES_TITLE: &str = "17 Design Schemes";
@@ -258,7 +279,113 @@ pub const SET_FIELD_PERSONA_LABEL: &str = "System Instructions";
 pub const SET_FIELD_PERSONA_PLACEHOLDER: &str = "Leave empty for 0 built-in prompts, or enter preferred coding style, language, and review conventions...";
 
 /// Guidance caption explaining zero built-in prompt transparency.
-pub const SET_PERSONA_GUIDANCE: &str = "Persisted locally in ~/.euv-agent/preferences.json. Clearing this box restores strictly 0 built-in system prompts.";
+pub const SET_PERSONA_GUIDANCE: &str = "Persisted locally in ~/.euv-agent/config.json. Clearing this box restores strictly 0 built-in system prompts.";
+
+/// Section title for automatic context compression and threshold configuration.
+pub const SET_SEC_COMPACT_TITLE: &str = "Automatic Context Compression";
+
+/// Section subtitle for automatic context compression controls.
+pub const SET_SEC_COMPACT_SUB: &str = "Automatically summarize older conversation turns before hitting the active model context window";
+
+/// Setting row label for enabling automatic context compression.
+pub const SET_ROW_AUTO_COMPACT_LABEL: &str = "Auto-Compact Context";
+
+/// Setting row description for enabling automatic context compression.
+pub const SET_ROW_AUTO_COMPACT_DESC: &str =
+    "Summarizes older turns once context occupancy reaches the configured threshold";
+
+/// Field label for the auto-compact occupancy threshold selector.
+pub const SET_FIELD_COMPACT_THRESHOLD_LABEL: &str = "Trigger Threshold (%)";
+
+/// Preset auto-compact threshold percentages (`50`, `65`, `75`, `85`, `90`).
+pub const SET_COMPACT_THRESHOLD_PRESETS: [u8; 5] = [50, 65, 75, 85, 90];
+
+/// Segmented option label for 50% threshold.
+pub const SET_OPT_THRESHOLD_50: &str = "50%";
+
+/// Segmented option label for 65% threshold.
+pub const SET_OPT_THRESHOLD_65: &str = "65%";
+
+/// Segmented option label for 75% threshold.
+pub const SET_OPT_THRESHOLD_75: &str = "75%";
+
+/// Segmented option label for 85% threshold.
+pub const SET_OPT_THRESHOLD_85: &str = "85%";
+
+/// Segmented option label for 90% threshold.
+pub const SET_OPT_THRESHOLD_90: &str = "90%";
+
+/// Field label for the preserved recent turns count selector.
+pub const SET_FIELD_COMPACT_KEEP_LABEL: &str = "Keep Recent Turns Verbatim";
+
+/// Preset recent turn counts retained verbatim during compaction (`4`, `8`, `12`, `20`).
+pub const SET_COMPACT_KEEP_PRESETS: [usize; 4] = [4, 8, 12, 20];
+
+/// Segmented option label for keeping 4 recent turns.
+pub const SET_OPT_KEEP_4: &str = "4";
+
+/// Segmented option label for keeping 8 recent turns.
+pub const SET_OPT_KEEP_8: &str = "8";
+
+/// Segmented option label for keeping 12 recent turns.
+pub const SET_OPT_KEEP_12: &str = "12";
+
+/// Segmented option label for keeping 20 recent turns.
+pub const SET_OPT_KEEP_20: &str = "20";
+
+/// Field label for the optional context window token override selector.
+pub const SET_FIELD_CTX_WINDOW_LABEL: &str = "Context Window Override";
+
+/// Preset context window token limits (`0` = auto-detect, `32K`, `128K`, `200K`, `1M`).
+pub const SET_CTX_WINDOW_PRESETS: [u64; 5] = [0, 32_768, 128_000, 200_000, 1_000_000];
+
+/// Segmented option label for automatic model context window detection.
+pub const SET_OPT_WINDOW_AUTO: &str = "Auto";
+
+/// Segmented option label for 32K context window override.
+pub const SET_OPT_WINDOW_32K: &str = "32K";
+
+/// Segmented option label for 128K context window override.
+pub const SET_OPT_WINDOW_128K: &str = "128K";
+
+/// Segmented option label for 200K context window override.
+pub const SET_OPT_WINDOW_200K: &str = "200K";
+
+/// Segmented option label for 1M context window override.
+pub const SET_OPT_WINDOW_1M: &str = "1M";
+
+/// Button label manually triggering context compaction from Settings.
+pub const SET_BTN_COMPACT_NOW: &str = "Compact Now";
+
+/// Trigger label passed to `compact_active_conversation` for manual UI clicks.
+pub const SET_COMPACT_TRIGGER_MANUAL: &str = "manual";
+
+/// Section title for unified portable configuration and 2nd-level secrets vault paths.
+pub const SET_SEC_STORAGE_TITLE: &str = "Portable Config & Secrets Vault";
+
+/// Section subtitle explaining single-file config portability and automatic secret redaction.
+pub const SET_SEC_STORAGE_SUB: &str = "All non-secret settings live in one portable config.json; API keys and pairing tokens are redacted into a 0600 sibling vault";
+
+/// Row label for the unified portable config file path.
+pub const SET_ROW_CONFIG_PATH_LABEL: &str = "Unified Config File";
+
+/// Badge label describing the redacted portable config file.
+pub const SET_BADGE_CONFIG_REDACTED: &str = "Redacted · Portable";
+
+/// Row label for the 2nd-level local secrets vault file path.
+pub const SET_ROW_SECRETS_PATH_LABEL: &str = "2nd-Level Secrets Vault";
+
+/// Badge label describing the local 0600 secrets vault.
+pub const SET_BADGE_SECRETS_VAULT: &str = "0600 · Local Only";
+
+/// Button label copying a storage file path to the clipboard.
+pub const SET_BTN_COPY_PATH: &str = "Copy Path";
+
+/// Log source tag recorded when copying a settings storage path.
+pub const SET_LOG_SRC_SETTINGS: &str = "settings";
+
+/// Log message recorded when copying a config or vault path to the clipboard.
+pub const SET_LOG_PATH_COPIED: &str = "Copied storage file path to clipboard";
 
 /// Badge label shown when custom persona is empty.
 pub const SET_PERSONA_BADGE_ZERO: &str = "0 built-in prompts active";

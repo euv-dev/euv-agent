@@ -20,6 +20,7 @@ mod schedules;
 mod skills;
 mod swarm;
 mod terminal;
+mod voice;
 
 #[cfg(test)]
 #[path = "../tests/mod.rs"]
@@ -28,13 +29,15 @@ mod tests;
 pub use {
     catalog::*, command_palette::*, common::*, core_chat::*, core_models::*, core_permissions::*,
     core_plugins::*, core_theme::*, deepsearch::*, explorer::*, memory::*, peer_bridge::*,
-    replay::*, schedules::*, skills::*, swarm::*, terminal::*,
+    replay::*, schedules::*, skills::*, swarm::*, terminal::*, voice::*,
 };
 
 use std::{
     collections::HashSet,
     path::{Path, PathBuf},
     str::SplitWhitespace,
+    sync::{Arc, atomic::AtomicBool},
+    time::Duration,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use std::{
@@ -43,7 +46,7 @@ use std::{
     fs::{self, ReadDir},
     io,
     path::Component,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -53,6 +56,12 @@ use {
         AgentPlugin, BoxedAgentPlugin, PluginEventKind, PluginHostContext, PluginRegistry,
     },
     euv_agent_protocol::*,
+    euv_agent_runtime::{
+        AsyncSubAgentScheduler, SUBAGENTS_CONFIG_FILE_NAME, VoiceEngineHandle,
+        builtin_voice_model_catalog, default_subagents_config_path, default_voice_models_dir,
+        load_subagent_config_store, load_voice_config, save_subagent_config_store,
+        transcribe_audio_file,
+    },
     lombok_macros::{Data, Getter, New},
     serde::{Deserialize, Serialize},
     serde_json::{Value, from_str, to_string},

@@ -12,7 +12,8 @@ use {
         CLI_FLAG_CONNECT, CLI_FLAG_HARDWARE, CLI_FLAG_HEADLESS, CLI_FLAG_HOST, CLI_FLAG_HYBRID,
         CLI_FLAG_INTERACTIVE, CLI_FLAG_SOFTWARE, CLI_FLAG_TOKEN, CLI_FLAG_WORKSPACE, CLI_FLAG_YOLO,
         DEFAULT_PAIRING_TOKEN, ENV_AGENT_INSPECTOR_ADDR, LLM_STREAM_POLL_INTERVAL_MS,
-        PEER_EVENT_POLL_INTERVAL_MS, create_agent_app_with_viewport, run_headless_agent_smoke,
+        PEER_EVENT_POLL_INTERVAL_MS, SUBAGENT_POLL_INTERVAL_MS, VOICE_POLL_INTERVAL_MS,
+        create_agent_app_with_viewport, run_headless_agent_smoke,
     },
     euv_agent_protocol::PermissionMode,
     euv_automation::{DEV_AI_INSPECTOR_ADDR, DevAutomationBridge},
@@ -47,7 +48,13 @@ fn run_interactive_agent(app: &mut App, state: &AgentClientState) -> FrameStats 
         let _: bool = state.poll_pending_llm_turn();
         let _: bool = state.poll_scheduled_tasks();
         let _: bool = state.poll_plugin_background_ticks();
+        let _: bool = state.poll_voice_events();
+        let _: bool = state.poll_async_subagents();
         let llm_busy: bool = state.get_composer_streaming().get_untracked();
+        let voice_active: bool = state.get_voice_busy().get_untracked()
+            || state.get_voice_is_recording().get_untracked()
+            || state.get_voice_is_speaking().get_untracked();
+        let subagent_active: bool = state.subagent_scheduler().active_task_count() > 0;
         let sched_delay_ms: Option<u64> = state.next_scheduled_task_delay_ms();
         let plugin_delay_ms: Option<u64> = state.next_plugin_tick_delay_ms();
         let has_remote_peer: bool = state.get_peer_connection().get_untracked().get_connected();
@@ -107,6 +114,18 @@ fn run_interactive_agent(app: &mut App, state: &AgentClientState) -> FrameStats 
                 timeout_ms = Some(match timeout_ms {
                     Some(cur) => cur.min(llm_ms),
                     None => llm_ms,
+                });
+            }
+            if voice_active {
+                timeout_ms = Some(match timeout_ms {
+                    Some(cur) => cur.min(VOICE_POLL_INTERVAL_MS),
+                    None => VOICE_POLL_INTERVAL_MS,
+                });
+            }
+            if subagent_active {
+                timeout_ms = Some(match timeout_ms {
+                    Some(cur) => cur.min(SUBAGENT_POLL_INTERVAL_MS),
+                    None => SUBAGENT_POLL_INTERVAL_MS,
                 });
             }
             let wait_res: Result<bool, PlatformError> = match timeout_ms {

@@ -40,7 +40,7 @@ use std::{
     path::{Path, PathBuf},
     rc::Rc,
     str::SplitWhitespace,
-    sync::{Arc, Mutex},
+    sync::Arc,
 };
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen::prelude::wasm_bindgen;
@@ -52,4 +52,5 @@ use {
     euv_ui::*,
     lombok_macros::{CustomDebug, Data, New},
     serde_json::{from_str, to_string_pretty},
+    tokio::sync::{RwLock, RwLockReadGuard, RwLockWriteGuard},
 };

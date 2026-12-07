@@ -270,6 +270,32 @@ pub(crate) fn draw_app_icon_glyph(
             seg(dl, 4.2, 4.2, 11.8, 11.8);
             seg(dl, 11.8, 4.2, 4.2, 11.8);
         }
+        AppIconGlyph::Voice => {
+            dl.push(DrawCommand::FillRoundedRect {
+                rect: Rect::new(ox + 5.8 * u, oy + 2.0 * u, 4.4 * u, 6.8 * u),
+                color: COLOR_TRANSPARENT,
+                radius: CornerRadius::all((2.2 * u).max(1.5)),
+                border: Border::new(sw, color),
+            });
+            seg(dl, 4.0, 7.2, 4.0, 9.4);
+            seg(dl, 4.0, 9.4, 8.0, 11.2);
+            seg(dl, 8.0, 11.2, 12.0, 9.4);
+            seg(dl, 12.0, 9.4, 12.0, 7.2);
+            seg(dl, 8.0, 11.2, 8.0, 13.8);
+            seg(dl, 5.4, 13.8, 10.6, 13.8);
+        }
+        AppIconGlyph::Volume => {
+            seg(dl, 2.2, 6.2, 5.2, 6.2);
+            seg(dl, 5.2, 6.2, 8.6, 3.2);
+            seg(dl, 8.6, 3.2, 8.6, 12.8);
+            seg(dl, 8.6, 12.8, 5.2, 9.8);
+            seg(dl, 5.2, 9.8, 2.2, 9.8);
+            seg(dl, 2.2, 9.8, 2.2, 6.2);
+            seg(dl, 10.6, 5.8, 11.8, 8.0);
+            seg(dl, 11.8, 8.0, 10.6, 10.2);
+            seg(dl, 12.6, 4.2, 14.2, 8.0);
+            seg(dl, 14.2, 8.0, 12.6, 11.8);
+        }
         AppIconGlyph::Sun
         | AppIconGlyph::Moon
         | AppIconGlyph::Refresh
@@ -302,6 +328,8 @@ pub fn app_icon_glyph_for_key(key: &str) -> AppIconGlyph {
         ICON_KEY_PLUGINS => AppIconGlyph::Plugins,
         ICON_KEY_PALETTE => AppIconGlyph::Palette,
         ICON_KEY_LOCK => AppIconGlyph::Lock,
+        ICON_KEY_VOICE => AppIconGlyph::Voice,
+        ICON_KEY_VOLUME => AppIconGlyph::Volume,
         _ => AppIconGlyph::Sparkles,
     }
 }

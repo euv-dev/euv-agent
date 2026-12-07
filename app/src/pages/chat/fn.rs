@@ -544,13 +544,13 @@ fn mount_editorial_welcome_stage(
             { card_plugins }
         }
     };
-    let top_pad: f32 = if is_compact { 20.0 } else { 32.0 };
     let wrap_style: Style = style! {
         Width(Length::Percent(100.0))
         FlexDirection::Column
         AlignItems::Center
         Gap(SPACE_MD)
-        Padding(Edges::new(top_pad, SPACE_XS, SPACE_MD, SPACE_XS))
+        Padding(Edges::new(SPACE_XS, SPACE_XS, SPACE_MD, SPACE_XS))
+        FlexShrink(0.0)
     };
     let stage: NodeId = view! {
         column {
@@ -574,6 +574,119 @@ fn mount_editorial_welcome_stage(
         (),
     );
     stage
+}
+
+/// Mounts a compact theme-tokenized icon pill button for the chat voice control strip.
+///
+/// # Arguments
+///
+/// - `AppIconGlyph` - Vector icon glyph painted inside the pill.
+/// - `&str` - Visible pill label text.
+/// - `&str` - Accessibility button label.
+/// - `bool` - `true` to emphasize active recording or playback state using primary tokens.
+/// - `ThemeTokens` - Active design tokens.
+/// - `ClickFn` - Click event callback.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted pill button node handle.
+fn mount_voice_pill_button<ClickFn>(
+    glyph: AppIconGlyph,
+    label: &str,
+    a11y_label: &str,
+    is_active: bool,
+    tokens: ThemeTokens,
+    on_click_fn: ClickFn,
+) -> NodeId
+where
+    ClickFn: Fn(&UiEvent) + 'static,
+{
+    let pal: ThemePalette = tokens.get_palette();
+    let geo: ThemeGeometry = tokens.get_geometry();
+    let bg_color: Color = if is_active {
+        pal.get_primary()
+    } else {
+        pal.get_card()
+    };
+    let fg_color: Color = if is_active {
+        pal.get_primary_foreground()
+    } else {
+        pal.get_foreground()
+    };
+    let border_color: Color = if is_active {
+        pal.get_primary()
+    } else {
+        pal.get_border()
+    };
+    let hover_bg: Color = if is_active {
+        pal.get_primary()
+    } else {
+        pal.get_accent()
+    };
+    let icon_style: Style = style! {
+        Width(Length::Px(13.0))
+        Height(Length::Px(13.0))
+        FlexShrink(0.0)
+        PointerEvents::None
+    };
+    let paint_icon = move |bounds: Rect, dl: &mut DisplayList| {
+        let cur_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let fg: Color = remap_theme_color(fg_color, tokens, cur_tok);
+        draw_app_icon_glyph(glyph, bounds, dl, fg);
+    };
+    let lbl_style: Style = style! {
+        FontSize(12.0)
+        FontWeight::Medium
+        TextColor(fg_color)
+        FlexShrink(0.0)
+    };
+    let pill_style: Style = style! {
+        Width(Length::FitContent)
+        Height(Length::Px(28.0))
+        FlexDirection::Row
+        AlignItems::Center
+        Gap(6.0)
+        Padding(Edges::new(0.0, 10.0, 0.0, 10.0))
+        Background(bg_color)
+        Border::new(geo.get_border_width(), border_color)
+        Radius(RADIUS_PILL)
+        FlexShrink(0.0)
+        CursorIcon::Pointer
+    };
+    let label_owned: String = label.to_string();
+    let a11y_owned: String = a11y_label.to_string();
+    let pill_node: NodeId = view! {
+        row {
+            style: pill_style
+            role: A11yRole::Button
+            a11y_label: a11y_owned
+            on_click: on_click_fn
+            canvas {
+                style: icon_style
+                painter: paint_icon
+            }
+            text {
+                style: lbl_style
+                { label_owned }
+            }
+        }
+    };
+    let hover_paint: PaintStyle = style! {
+        Background(hover_bg)
+        Border::new(geo.get_border_width(), border_color)
+        Radius(RADIUS_PILL)
+    }
+    .get_paint();
+    let ctx: Context = current_context();
+    ctx.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            if let Some(node) = tree.get_node_mut(pill_node) {
+                let _: &mut SceneNode = node.set_hover_style(Some(hover_paint));
+            }
+        },
+        (),
+    );
+    pill_node
 }
 
 /// Mounts the unified Center Chat stage with Editorial Welcome Stage, Quick-Connect Model Card, live `UserPreferences` lane/density/telemetry wiring, dynamic plugin `/` autocomplete, inline per-message `DynamicUiBlock`s, live SSE streaming Markdown, and wired message copy actions.
@@ -635,6 +748,9 @@ pub fn mount_chat_panel(
             } else {
                 String::new()
             };
+            let msg_item_style: Style = style! {
+                FlexShrink(0.0)
+            };
             let st_copy: AgentClientState = st_stream.clone();
             let mut msg_widget: EuvChatMessage =
                 EuvChatMessage::new(msg.get_role(), content_sig, is_streaming_sig, live_tok)
@@ -644,6 +760,7 @@ pub fn mount_chat_panel(
                     .attachments(msg.get_attachments().clone())
                     .tool_calls(msg.get_tool_calls().clone())
                     .token_usage(usage_str)
+                    .style(msg_item_style)
                     .on_copy(move |raw: &str| {
                         let _: bool = current_context().copy_to_clipboard(raw);
                         st_copy.push_log(
@@ -686,6 +803,9 @@ pub fn mount_chat_panel(
         let live_tok: ThemeTokens = live_tokens_untracked(tokens);
         let author: String = stream_author_sig.get_untracked();
         let st_copy: AgentClientState = st_live_copy.clone();
+        let live_item_style: Style = style! {
+            FlexShrink(0.0)
+        };
         let live_msg: NodeId = EuvChatMessage::new(
             ChatRole::Assistant,
             stream_content_sig,
@@ -695,6 +815,7 @@ pub fn mount_chat_panel(
         .message_id(CHAT_STREAMING_MSG_ID)
         .author(author)
         .timestamp(CHAT_STREAMING_TIMESTAMP)
+        .style(live_item_style)
         .on_copy(move |raw: &str| {
             let _: bool = current_context().copy_to_clipboard(raw);
             st_copy.push_log(
@@ -894,6 +1015,122 @@ pub fn mount_chat_panel(
             bind_children: build_slash_suggestions
         }
     };
+    let voice_recording_sig: Signal<bool> = state.get_voice_is_recording();
+    let voice_speaking_sig: Signal<bool> = state.get_voice_is_speaking();
+    let voice_busy_sig: Signal<bool> = state.get_voice_busy();
+    let voice_notice_sig: Signal<String> = state.get_voice_notice();
+    let st_voice_strip: AgentClientState = state.clone();
+    let build_voice_strip = move || -> Vec<NodeId> {
+        let snaps: Vec<PluginStatusSnapshot> = snaps_sig.get();
+        let voice_enabled: bool = snaps.iter().any(|snap: &PluginStatusSnapshot| {
+            snap.get_manifest().get_id() == PLUGIN_ID_BUILTIN_VOICE && snap.get_enabled()
+        });
+        if !voice_enabled {
+            return Vec::new();
+        }
+        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let lp: ThemePalette = live_tok.get_palette();
+        let is_recording: bool = voice_recording_sig.get();
+        let is_busy: bool = voice_busy_sig.get();
+        let is_speaking: bool = voice_speaking_sig.get();
+        let notice: String = voice_notice_sig.get();
+        let messages: Vec<ChatMessageData> = messages_sig.get();
+        let latest_assistant_text: Option<String> = messages
+            .iter()
+            .rev()
+            .find(|msg: &&ChatMessageData| {
+                msg.get_role() == ChatRole::Assistant && !msg.get_content().trim().is_empty()
+            })
+            .map(|msg: &ChatMessageData| msg.get_content().clone());
+        let mic_label: &str = if is_recording {
+            CHAT_VOICE_BTN_RECORDING
+        } else if is_busy {
+            CHAT_VOICE_BTN_TRANSCRIBING
+        } else {
+            CHAT_VOICE_BTN_DICTATE
+        };
+        let st_mic: AgentClientState = st_voice_strip.clone();
+        let mic_pill: NodeId = mount_voice_pill_button(
+            AppIconGlyph::Voice,
+            mic_label,
+            CHAT_VOICE_A11Y_MIC,
+            is_recording,
+            live_tok,
+            move |_: &UiEvent| {
+                st_mic.toggle_voice_recording();
+            },
+        );
+        let speak_label: &str = if is_speaking {
+            CHAT_VOICE_BTN_STOP_SPEAKING
+        } else {
+            CHAT_VOICE_BTN_SPEAK_LATEST
+        };
+        let st_speak: AgentClientState = st_voice_strip.clone();
+        let speak_text_opt: Option<String> = latest_assistant_text;
+        let speak_pill: NodeId = mount_voice_pill_button(
+            AppIconGlyph::Volume,
+            speak_label,
+            CHAT_VOICE_A11Y_SPEAK,
+            is_speaking,
+            live_tok,
+            move |_: &UiEvent| {
+                if st_speak.get_voice_is_speaking().get_untracked() {
+                    st_speak.stop_voice_speaking();
+                } else if let Some(ref txt) = speak_text_opt {
+                    st_speak.speak_text_now(txt);
+                }
+            },
+        );
+        let has_notice: bool = !notice.trim().is_empty();
+        let notice_style: Style = style! {
+            FontSize(11.5)
+            TextColor(lp.get_muted_foreground())
+            Overflow::Hidden
+            TextOverflow::Ellipsis
+            FlexGrow(1.0)
+            FlexShrink(1.0)
+            MinWidth(Length::Px(0.0))
+        };
+        let strip_row_style: Style = style! {
+            Width(Length::Percent(100.0))
+            FlexDirection::Row
+            AlignItems::Center
+            FlexWrap::Wrap
+            Gap(SPACE_XS)
+            FlexShrink(0.0)
+        };
+        let strip: NodeId = view! {
+            row {
+                style: strip_row_style
+                role: A11yRole::Group
+                a11y_label: CHAT_VOICE_A11Y_BAR.to_string()
+                { mic_pill }
+                { speak_pill }
+                if has_notice {
+                    text {
+                        style: notice_style
+                        { notice }
+                    }
+                }
+            }
+        };
+        vec![strip]
+    };
+    let voice_initially_enabled: bool = state.is_plugin_enabled(PLUGIN_ID_BUILTIN_VOICE);
+    let voice_host_style: Style = style! {
+        Width(Length::Percent(100.0))
+        if voice_initially_enabled { Display::Flex } else { Display::None }
+        FlexDirection::Column
+        FlexShrink(0.0)
+    };
+    let mut voice_host_node: NodeId = NodeId::default();
+    let voice_host: NodeId = view! {
+        column {
+            node_ref: voice_host_node
+            style: voice_host_style
+            bind_children: build_voice_strip
+        }
+    };
     let st_composer: AgentClientState = state.clone();
     let build_composer_slot = move || -> Vec<NodeId> {
         let live_tok: ThemeTokens = live_tokens_untracked(tokens);
@@ -962,6 +1199,7 @@ pub fn mount_chat_panel(
         FlexDirection::Column
         Gap(init_msg_gap)
         Padding(Edges::new(init_lane_pad, init_lane_pad, SPACE_SM, init_lane_pad))
+        FlexShrink(0.0)
     };
     let stream_scroll_style: Style = style! {
         Width(Length::Percent(100.0))
@@ -1009,6 +1247,7 @@ pub fn mount_chat_panel(
                     node_ref: composer_dock
                     style: dock_style
                     { slash_host }
+                    { voice_host }
                     { composer_host }
                 }
             }
@@ -1017,9 +1256,33 @@ pub fn mount_chat_panel(
     let ctx: Context = current_context();
     let handle_prefs: SceneHandle = ctx.get_scene().clone();
     let handle_scroll: SceneHandle = ctx.get_scene().clone();
+    let handle_voice_vis: SceneHandle = ctx.get_scene().clone();
     let model_idx_sig: Signal<usize> = state.get_selected_model_idx();
     let st_model_watch: AgentClientState = state.clone();
     let (panel_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        let _: Effect = Effect::new(move || {
+            let snaps: Vec<PluginStatusSnapshot> = snaps_sig.get();
+            let voice_on: bool = snaps.iter().any(|snap: &PluginStatusSnapshot| {
+                snap.get_manifest().get_id() == PLUGIN_ID_BUILTIN_VOICE && snap.get_enabled()
+            });
+            handle_voice_vis.with_write(
+                |tree: &mut SceneTree| {
+                    if let Some(node) = tree.get_node_mut(voice_host_node) {
+                        let _: &mut LayoutStyle = node
+                            .get_mut_style()
+                            .get_mut_layout()
+                            .set_display(if voice_on {
+                                Display::Flex
+                            } else {
+                                Display::None
+                            });
+                        let dirty_layout_sub: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                        tree.mark_dirty(voice_host_node, dirty_layout_sub | DIRTY_PAINT);
+                    }
+                },
+                (),
+            );
+        });
         let _: Effect = Effect::new(move || {
             let safe: SafeAreaInsets = safe_sig.get();
             let prefs: UserPreferences = prefs_sig.get();

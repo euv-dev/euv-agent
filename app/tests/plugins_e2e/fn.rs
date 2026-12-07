@@ -110,7 +110,7 @@ fn plugins_center_core_lock_mobile_no_bottom_nav_and_ui_anomalies() {
         spec.set_safe_area(safe_area);
         let (mut app, state): (App, AgentClientState) =
             create_agent_app_for_platform(spec).unwrap();
-        assert_eq!(state.get_plugin_snapshots().get_untracked().len(), 15);
+        assert_eq!(state.get_plugin_snapshots().get_untracked().len(), 16);
         for core_id in core_ids.into_iter() {
             assert!(state.is_plugin_enabled(core_id));
             assert_eq!(
@@ -392,7 +392,7 @@ fn command_palette_and_deep_customization_studio_pass_e2e_and_anomalies() {
         .set_corner_radius(CornerRadiusPreset::Rounded)
         .set_font_scale(FontScalePreset::Scale110)
         .set_reading_lane_width(ReadingLaneWidth::Wide)
-        .set_sidebar_width_px(300.0)
+        .set_sidebar_width_px(292.0)
         .set_custom_system_persona("Concise Rust architect".to_string())
         .set_telemetry(next_tel);
     state.update_preferences(next_prefs);
@@ -404,14 +404,16 @@ fn command_palette_and_deep_customization_studio_pass_e2e_and_anomalies() {
         state.get_theme().get_mode().get_untracked(),
         ThemeMode::Dark
     );
-    let loaded_back: UserPreferences = load_user_preferences(state.get_preferences_path());
+    let (loaded_bundle, _): (ClientConfigBundle, SecretVaultStore) =
+        load_client_config_bundle(state.get_client_config_path());
+    let loaded_back: UserPreferences = loaded_bundle.get_preferences().clone();
     assert_eq!(loaded_back.get_design_scheme(), "linear");
     assert!(loaded_back.is_dark_mode());
     assert_eq!(loaded_back.get_density(), UiDensity::Compact);
     assert_eq!(loaded_back.get_corner_radius(), CornerRadiusPreset::Rounded);
     assert_eq!(loaded_back.get_font_scale(), FontScalePreset::Scale110);
     assert_eq!(loaded_back.get_reading_lane_width(), ReadingLaneWidth::Wide);
-    assert_eq!(loaded_back.get_sidebar_width_px(), 300.0);
+    assert_eq!(loaded_back.get_sidebar_width_px(), 292.0);
     assert_eq!(
         loaded_back.get_custom_system_persona(),
         "Concise Rust architect"

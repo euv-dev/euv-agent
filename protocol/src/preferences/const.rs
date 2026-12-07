@@ -36,3 +36,33 @@ pub const DEFAULT_SIDEBAR_WIDTH_PX: f32 = 260.0;
 
 /// Standard reading lane max width in logical pixels.
 pub const READING_LANE_STANDARD_PX: f32 = 840.0;
+
+/// Default flag enabling automatic context compaction when context occupancy reaches threshold.
+pub const DEFAULT_AUTO_COMPACT_ENABLED: bool = true;
+
+/// Default context occupancy percentage threshold triggering automatic context compaction (`75%`).
+pub const DEFAULT_AUTO_COMPACT_THRESHOLD_PCT: u8 = 75;
+
+/// Minimum allowed automatic context compaction occupancy threshold percentage (`30%`).
+pub const MIN_AUTO_COMPACT_THRESHOLD_PCT: u8 = 30;
+
+/// Maximum allowed automatic context compaction occupancy threshold percentage (`95%`).
+pub const MAX_AUTO_COMPACT_THRESHOLD_PCT: u8 = 95;
+
+/// Default number of most recent conversation turns preserved verbatim during compaction (`8`).
+pub const DEFAULT_AUTO_COMPACT_KEEP_RECENT_TURNS: usize = 8;
+
+/// Minimum allowed recent conversation turns preserved verbatim during compaction (`2`).
+pub const MIN_AUTO_COMPACT_KEEP_RECENT_TURNS: usize = 2;
+
+/// Maximum allowed recent conversation turns preserved verbatim during compaction (`40`).
+pub const MAX_AUTO_COMPACT_KEEP_RECENT_TURNS: usize = 40;
+
+/// Default context window override token budget (`0` = auto-detect from active model).
+pub const DEFAULT_CONTEXT_WINDOW_OVERRIDE_TOKENS: u64 = 0;
+
+/// Minimum allowed non-zero context window override token budget (`4,096`).
+pub const MIN_CONTEXT_WINDOW_OVERRIDE_TOKENS: u64 = 4_096;
+
+/// Maximum allowed non-zero context window override token budget (`2,000,000`).
+pub const MAX_CONTEXT_WINDOW_OVERRIDE_TOKENS: u64 = 2_000_000;

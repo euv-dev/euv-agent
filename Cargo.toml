@@ -15,6 +15,7 @@ exclude = ["target", "sh", ".github"]
 euv = { path = "../euv" }
 euv-ui = { path = "../euv/ui" }
 euv-automation = { path = "../euv/automation" }
+http-request = { path = "../hyperlane/request" }
 euv-agent-kernel = { path = "kernel", version = "0.1.0" }
 euv-agent-plugins = { path = "plugins", version = "0.1.0" }
 euv-agent-runtime = { path = "runtime", version = "0.1.0" }
@@ -29,10 +30,7 @@ wasm-bindgen = "0.2.130"
 wasm-bindgen-futures = "0.4.80"
 console_error_panic_hook = "0.1.7"
 serde = { version = "1.0.229", features = ["derive"] }
-ureq = { version = "3.5.0", default-features = false, features = [
-    "json",
-    "rustls",
-] }
+tokio = { version = "1.54.1", default-features = false, features = ["sync"] }
 web-sys = { version = "0.3.107", features = [
     "Event",
     "Window",

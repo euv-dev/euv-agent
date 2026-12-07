@@ -19,13 +19,67 @@ fn resolve_memory_path_for_registry(config_path: &Path) -> PathBuf {
     default_memory_store_path()
 }
 
-/// Registers all 15 first-party plugins (5 mandatory locked core + 10 optional toggleable) into `registry`.
+/// Resolves an isolated [`VoiceEngineHandle`] rooted alongside `config_path`, or falls back to `~/.euv-agent/`.
+///
+/// # Arguments
+///
+/// - `&Path` - Configured `plugins.json` file path from [`PluginRegistry`].
+///
+/// # Returns
+///
+/// - `VoiceEngineHandle` - Initialized thread-safe voice runtime handle.
+#[must_use]
+fn resolve_voice_engine_for_registry(config_path: &Path) -> VoiceEngineHandle {
+    if let Some(parent) = config_path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        let voice_cfg_path: PathBuf = parent.join(VOICE_CONFIG_FILE_NAME);
+        let voice_models_dir: PathBuf = parent
+            .join(VOICE_MODELS_PARENT_DIR)
+            .join(VOICE_MODELS_SUBDIR_NAME);
+        let cfg: VoiceConfig = load_voice_config(&voice_cfg_path);
+        return VoiceEngineHandle::new(cfg, voice_models_dir);
+    }
+    let cfg: VoiceConfig = VoiceConfig::default().sanitized();
+    VoiceEngineHandle::new(cfg, default_voice_models_dir())
+}
+
+/// Registers all 16 first-party plugins (5 mandatory locked core + 11 optional toggleable) into `registry`.
 ///
 /// # Arguments
 ///
 /// - `&mut PluginRegistry` - Target microkernel plugin registry.
 pub fn register_all_first_party_plugins(registry: &mut PluginRegistry) {
+    let subagents_path: PathBuf = registry
+        .get_config_path()
+        .parent()
+        .filter(|p: &&Path| !p.as_os_str().is_empty())
+        .map(|parent: &Path| parent.join(SUBAGENTS_CONFIG_FILE_NAME))
+        .unwrap_or_else(default_subagents_config_path);
+    let scheduler: AsyncSubAgentScheduler =
+        AsyncSubAgentScheduler::with_store(load_subagent_config_store(&subagents_path));
+    register_all_first_party_plugins_with_scheduler(registry, scheduler);
+}
+
+/// Registers all 16 first-party plugins into `registry`, sharing `scheduler` with `SwarmPlugin`.
+///
+/// # Arguments
+///
+/// - `&mut PluginRegistry` - Target microkernel plugin registry.
+/// - `AsyncSubAgentScheduler` - Shared asynchronous sub-agent scheduler owned by the host application.
+pub fn register_all_first_party_plugins_with_scheduler(
+    registry: &mut PluginRegistry,
+    scheduler: AsyncSubAgentScheduler,
+) {
     let memory_path: PathBuf = resolve_memory_path_for_registry(registry.get_config_path());
+    let voice_engine: VoiceEngineHandle =
+        resolve_voice_engine_for_registry(registry.get_config_path());
+    let subagents_path: PathBuf = registry
+        .get_config_path()
+        .parent()
+        .filter(|p: &&Path| !p.as_os_str().is_empty())
+        .map(|parent: &Path| parent.join(SUBAGENTS_CONFIG_FILE_NAME))
+        .unwrap_or_else(default_subagents_config_path);
     let plugins: Vec<BoxedAgentPlugin> = vec![
         Box::new(CoreChatPlugin::create()),
         Box::new(CoreModelsPlugin::create()),
@@ -36,12 +90,13 @@ pub fn register_all_first_party_plugins(registry: &mut PluginRegistry) {
         Box::new(SchedulesPlugin::create()),
         Box::new(SkillsPlugin::create()),
         Box::new(TerminalPlugin::create()),
-        Box::new(SwarmPlugin::create()),
+        Box::new(SwarmPlugin::with_scheduler(scheduler, subagents_path)),
         Box::new(PeerBridgePlugin::create()),
         Box::new(CommandPalettePlugin::create()),
         Box::new(MemoryPlugin::with_storage_path(memory_path)),
         Box::new(DeepSearchPlugin::create()),
         Box::new(ReplayPlugin::create()),
+        Box::new(VoicePlugin::with_engine(voice_engine)),
     ];
     for plugin in plugins.into_iter() {
         let _: Result<(), PluginActionError> = registry.register_plugin(plugin);

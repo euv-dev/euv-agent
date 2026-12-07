@@ -231,3 +231,208 @@ fn replay_plugin_records_hooks_and_emits_metric_grid_and_execution_trace() {
     assert!(eval_list_res.get_markdown().contains("2 run(s)"));
     let _: Result<(), io::Error> = fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn voice_plugin_status_commands_toggle_and_tool_schemas_work_cleanly() {
+    let tmp: PathBuf = make_rich_tmp_dir("euv-plugins-voice");
+    let mut reg: PluginRegistry = create_rich_registry(&tmp, &tmp);
+    assert!(reg.is_enabled(PLUGIN_ID_BUILTIN_VOICE));
+    let tools: Vec<(String, PluginToolSpec)> = reg.active_tools();
+    assert!(
+        tools
+            .iter()
+            .any(|(_, t): &(String, PluginToolSpec)| t.get_name().as_str() == TOOL_TEXT_TO_SPEECH)
+    );
+    assert!(
+        tools
+            .iter()
+            .any(|(_, t): &(String, PluginToolSpec)| t.get_name().as_str() == TOOL_SPEECH_TO_TEXT)
+    );
+    let voice_req: PluginCommandRequest =
+        PluginCommandRequest::new(CMD_VOICE.to_string(), String::new(), CMD_VOICE.to_string());
+    let voice_res: PluginCommandResult = reg.dispatch_command(&voice_req).unwrap();
+    assert!(voice_res.get_ok());
+    assert_eq!(voice_res.focus_view_id_ref(), Some(VIEW_ID_VOICE));
+    assert!(
+        voice_res
+            .get_blocks()
+            .iter()
+            .any(|b: &DynamicUiBlock| matches!(b, DynamicUiBlock::MetricGrid { .. }))
+    );
+    let table_rows: usize = voice_res
+        .get_blocks()
+        .iter()
+        .find_map(|b: &DynamicUiBlock| match b {
+            DynamicUiBlock::DataTable { rows, .. } => Some(rows.len()),
+            _ => None,
+        })
+        .unwrap_or(0);
+    assert!(table_rows >= 9);
+    let listen_req: PluginCommandRequest = PluginCommandRequest::new(
+        CMD_LISTEN.to_string(),
+        "status".to_string(),
+        "/listen status".to_string(),
+    );
+    let listen_res: PluginCommandResult = reg.dispatch_command(&listen_req).unwrap();
+    assert!(listen_res.get_ok());
+    assert_eq!(listen_res.focus_view_id_ref(), Some(VIEW_ID_VOICE));
+    let tts_missing: PluginToolCallRequest =
+        PluginToolCallRequest::new(TOOL_TEXT_TO_SPEECH.to_string(), "{}".to_string());
+    let tts_missing_res: PluginToolCallResult = reg.dispatch_tool_call(&tts_missing).unwrap();
+    assert!(!tts_missing_res.get_ok());
+    let stt_missing: PluginToolCallRequest = PluginToolCallRequest::new(
+        TOOL_SPEECH_TO_TEXT.to_string(),
+        r#"{"audio_path":"/nonexistent/euv_voice_missing.wav"}"#.to_string(),
+    );
+    let stt_missing_res: PluginToolCallResult = reg.dispatch_tool_call(&stt_missing).unwrap();
+    assert!(!stt_missing_res.get_ok());
+    reg.disable_plugin(PLUGIN_ID_BUILTIN_VOICE).unwrap();
+    assert!(!reg.is_enabled(PLUGIN_ID_BUILTIN_VOICE));
+    assert!(reg.find_enabled_view(VIEW_ID_VOICE).is_none());
+    reg.enable_plugin(PLUGIN_ID_BUILTIN_VOICE).unwrap();
+    assert!(reg.is_enabled(PLUGIN_ID_BUILTIN_VOICE));
+    assert!(reg.find_enabled_view(VIEW_ID_VOICE).is_some());
+    let skewed: Vec<DynamicTraceSpan> = build_execution_trace_spans(&[
+        ReplaySpanRecord::new(
+            "span-1".to_string(),
+            "llm.turn".to_string(),
+            "step-1".to_string(),
+            "slow model".to_string(),
+            10_000.0,
+            true,
+            1_000,
+        ),
+        ReplaySpanRecord::new(
+            "span-2".to_string(),
+            "tool.end".to_string(),
+            "fast".to_string(),
+            "quick tool".to_string(),
+            1.0,
+            true,
+            11_000,
+        ),
+    ]);
+    assert_eq!(skewed.len(), 2);
+    for span in skewed.iter() {
+        assert!(span.get_offset_frac().is_finite());
+        assert!(span.get_width_frac().is_finite() && span.get_width_frac() > 0.0);
+    }
+    let _: Result<(), io::Error> = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn swarm_plugin_agent_commands_dynamic_tools_and_async_wait_work_cleanly() {
+    let tmp: PathBuf = make_rich_tmp_dir("euv-plugins-swarm");
+    let cfg_path: PathBuf = tmp.join("subagents.json");
+    let exec: SharedToolExecutor = Arc::new(NoopExternalToolExecutor);
+    let mut reg: PluginRegistry = PluginRegistry::create(
+        tmp.clone(),
+        PermissionMode::default(),
+        tmp.join(PLUGINS_CONFIG_FILE_NAME),
+        tmp.join(PLUGINS_DIR_NAME),
+        exec,
+    );
+    reg.register_plugin(Box::new(SwarmPlugin::with_config_path(cfg_path.clone())))
+        .unwrap();
+    let tools: Vec<(String, PluginToolSpec)> = reg.active_tools();
+    for expected_tool in [
+        "subagent_list_profiles",
+        "subagent_define",
+        "subagent_spawn",
+        "subagent_spawn_async",
+        "subagent_wait",
+        "subagent_status",
+        "subagent_cancel",
+        "subagent_message",
+        "subagent_board_read",
+    ] {
+        assert!(
+            tools
+                .iter()
+                .any(|(_, spec): &(String, PluginToolSpec)| spec.get_name() == expected_tool)
+        );
+    }
+    let tpl_req: PluginCommandRequest = PluginCommandRequest::new(
+        "/agent".to_string(),
+        "template researcher".to_string(),
+        "/agent template researcher".to_string(),
+    );
+    let tpl_res: PluginCommandResult = reg.dispatch_command(&tpl_req).unwrap();
+    assert!(tpl_res.get_ok());
+    assert_eq!(tpl_res.focus_view_id_ref(), Some(VIEW_ID_BUILTIN_SWARM));
+    assert!(cfg_path.is_file());
+    let add_req: PluginCommandRequest = PluginCommandRequest::new(
+        "/agent".to_string(),
+        "add architect Architect Design clean boundaries".to_string(),
+        "/agent add architect Architect Design clean boundaries".to_string(),
+    );
+    let add_res: PluginCommandResult = reg.dispatch_command(&add_req).unwrap();
+    assert!(add_res.get_ok());
+    let list_req: PluginCommandRequest = PluginCommandRequest::new(
+        "/agent".to_string(),
+        "list".to_string(),
+        "/agent list".to_string(),
+    );
+    let list_res: PluginCommandResult = reg.dispatch_command(&list_req).unwrap();
+    assert!(list_res.get_ok());
+    assert!(list_res.get_markdown().contains("2 configured"));
+    let collab_req: PluginCommandRequest = PluginCommandRequest::new(
+        "/agent".to_string(),
+        "collab architect,researcher Audit multi-agent board".to_string(),
+        "/agent collab architect,researcher Audit multi-agent board".to_string(),
+    );
+    let collab_res: PluginCommandResult = reg.dispatch_command(&collab_req).unwrap();
+    assert!(collab_res.get_ok());
+    let def_tool: PluginToolCallRequest = PluginToolCallRequest::new(
+        "subagent_define".to_string(),
+        r#"{"name":"auditor","role":"Reviewer","read_only":true,"workspace_mode":"inherit","system_prompt":"Audit carefully."}"#.to_string(),
+    );
+    let def_res: PluginToolCallResult = reg.dispatch_tool_call(&def_tool).unwrap();
+    assert!(def_res.get_ok());
+    let def_prof: SubAgentProfile = from_str(def_res.get_output()).unwrap();
+    assert_eq!(def_prof.get_name(), "auditor");
+    assert!(def_prof.get_read_only());
+    let spawn_async_tool: PluginToolCallRequest = PluginToolCallRequest::new(
+        "subagent_spawn_async".to_string(),
+        r#"{"name":"auditor","brief":"Verify sub-agent isolation"}"#.to_string(),
+    );
+    let spawn_async_res: PluginToolCallResult = reg.dispatch_tool_call(&spawn_async_tool).unwrap();
+    assert!(spawn_async_res.get_ok());
+    let task_rec: AsyncSubAgentTaskRecord = from_str(spawn_async_res.get_output()).unwrap();
+    let wait_tool: PluginToolCallRequest = PluginToolCallRequest::new(
+        "subagent_wait".to_string(),
+        format!(
+            r#"{{"task_ids":["{}"],"mode":"all","timeout_ms":5000}}"#,
+            task_rec.get_task_id()
+        ),
+    );
+    let wait_res: PluginToolCallResult = reg.dispatch_tool_call(&wait_tool).unwrap();
+    assert!(wait_res.get_ok());
+    let wait_out: AsyncSubAgentWaitResult = from_str(wait_res.get_output()).unwrap();
+    assert!(!wait_out.get_timed_out());
+    assert_eq!(wait_out.get_completed().len(), 1);
+    assert_eq!(
+        wait_out.get_completed()[0].get_state(),
+        AsyncSubAgentTaskState::Completed
+    );
+    let msg_tool: PluginToolCallRequest = PluginToolCallRequest::new(
+        "subagent_message".to_string(),
+        r#"{"from":"architect","to":"auditor","text":"Please inspect handoff"}"#.to_string(),
+    );
+    let msg_res: PluginToolCallResult = reg.dispatch_tool_call(&msg_tool).unwrap();
+    assert!(msg_res.get_ok());
+    let read_tool: PluginToolCallRequest = PluginToolCallRequest::new(
+        "subagent_board_read".to_string(),
+        r#"{"since_seq":0,"limit":20}"#.to_string(),
+    );
+    let read_res: PluginToolCallResult = reg.dispatch_tool_call(&read_tool).unwrap();
+    assert!(read_res.get_ok());
+    let board_msgs: Vec<SwarmBoardMessage> = from_str(read_res.get_output()).unwrap();
+    assert!(
+        board_msgs
+            .iter()
+            .any(|m: &SwarmBoardMessage| m.get_sender() == "architect"
+                && m.get_mentions().iter().any(|t: &String| t == "auditor"))
+    );
+    let _: Result<(), io::Error> = fs::remove_dir_all(&tmp);
+}

@@ -55,6 +55,437 @@ impl SwarmWorkspaceMode {
     }
 }
 
+/// Behavioral methods for [`AsyncSubAgentTaskState`].
+impl AsyncSubAgentTaskState {
+    /// Returns the human-readable status label for UI badges and tables.
+    ///
+    /// # Returns
+    ///
+    /// - `&'static str` - Status display label.
+    #[must_use]
+    pub fn display_label(&self) -> &'static str {
+        match self {
+            Self::Queued => ASYNC_TASK_LABEL_QUEUED,
+            Self::Running => ASYNC_TASK_LABEL_RUNNING,
+            Self::Waiting => ASYNC_TASK_LABEL_WAITING,
+            Self::Completed => ASYNC_TASK_LABEL_COMPLETED,
+            Self::Failed => ASYNC_TASK_LABEL_FAILED,
+            Self::TimedOut => ASYNC_TASK_LABEL_TIMED_OUT,
+            Self::Cancelled => ASYNC_TASK_LABEL_CANCELLED,
+        }
+    }
+
+    /// Returns the canonical lowercase wire identifier for this task state.
+    ///
+    /// # Returns
+    ///
+    /// - `&'static str` - Wire state string.
+    #[must_use]
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Queued => ASYNC_TASK_STATE_QUEUED,
+            Self::Running => ASYNC_TASK_STATE_RUNNING,
+            Self::Waiting => ASYNC_TASK_STATE_WAITING,
+            Self::Completed => ASYNC_TASK_STATE_COMPLETED,
+            Self::Failed => ASYNC_TASK_STATE_FAILED,
+            Self::TimedOut => ASYNC_TASK_STATE_TIMED_OUT,
+            Self::Cancelled => ASYNC_TASK_STATE_CANCELLED,
+        }
+    }
+
+    /// Returns `true` when this task state is terminal and will no longer change.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` for `Completed`, `Failed`, `TimedOut`, or `Cancelled`.
+    #[must_use]
+    pub fn is_terminal(&self) -> bool {
+        matches!(
+            self,
+            Self::Completed | Self::Failed | Self::TimedOut | Self::Cancelled
+        )
+    }
+}
+
+/// Behavioral methods for [`AsyncSubAgentWaitMode`].
+impl AsyncSubAgentWaitMode {
+    /// Parses a wait barrier mode string (`"all"` or `"any"`), defaulting to `All`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - User or tool wait mode string.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Parsed wait barrier mode.
+    #[must_use]
+    pub fn from_str_loose(raw: &str) -> Self {
+        let normalized: String = raw.trim().to_ascii_lowercase();
+        if normalized == ASYNC_WAIT_MODE_ANY {
+            Self::Any
+        } else {
+            Self::All
+        }
+    }
+
+    /// Returns the canonical lowercase string identifier for this wait mode.
+    ///
+    /// # Returns
+    ///
+    /// - `&'static str` - `"all"` or `"any"`.
+    #[must_use]
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::All => ASYNC_WAIT_MODE_ALL,
+            Self::Any => ASYNC_WAIT_MODE_ANY,
+        }
+    }
+}
+
+/// Behavioral methods for [`AiSubAgentDirectiveAction`].
+impl AiSubAgentDirectiveAction {
+    /// Parses an AI directive action verb loosely.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Action verb string (`define`, `spawn`, `dispatch_batch`, `wait`).
+    ///
+    /// # Returns
+    ///
+    /// - `Option<Self>` - Matching directive action if recognized.
+    #[must_use]
+    pub fn from_str_loose(raw: &str) -> Option<Self> {
+        let normalized: String = raw.trim().to_ascii_lowercase();
+        match normalized.as_str() {
+            AI_DIRECTIVE_DEFINE => Some(Self::Define),
+            AI_DIRECTIVE_SPAWN => Some(Self::Spawn),
+            AI_DIRECTIVE_DISPATCH_BATCH | AI_DIRECTIVE_BATCH_ALIAS => Some(Self::DispatchBatch),
+            AI_DIRECTIVE_WAIT => Some(Self::Wait),
+            _ => None,
+        }
+    }
+
+    /// Returns the canonical lowercase action verb string.
+    ///
+    /// # Returns
+    ///
+    /// - `&'static str` - Canonical action string.
+    #[must_use]
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Define => AI_DIRECTIVE_DEFINE,
+            Self::Spawn => AI_DIRECTIVE_SPAWN,
+            Self::DispatchBatch => AI_DIRECTIVE_DISPATCH_BATCH,
+            Self::Wait => AI_DIRECTIVE_WAIT,
+        }
+    }
+}
+
+/// Default implementation for [`SubAgentProfile`].
+impl Default for SubAgentProfile {
+    /// Creates an enabled empty sub-agent profile with default step limits and zero built-in prompt text.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Clean default profile.
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            name: String::new(),
+            role: String::new(),
+            description: String::new(),
+            model_profile_id: String::new(),
+            system_prompt: String::new(),
+            workspace_mode: SwarmWorkspaceMode::Inherit,
+            read_only: false,
+            allowed_tools: Vec::new(),
+            max_tool_steps: SUBAGENT_DEFAULT_MAX_TOOL_STEPS,
+            enabled: true,
+            can_delegate: false,
+        }
+    }
+}
+
+/// Validation and sanitization operations for [`SubAgentProfile`].
+impl SubAgentProfile {
+    /// Returns a normalized, range-clamped copy of this sub-agent profile safe for persistence and runtime execution.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Sanitized sub-agent profile.
+    #[must_use]
+    pub fn sanitized(&self) -> Self {
+        let raw_name: &str = if self.get_name().trim().is_empty() {
+            self.get_id().trim()
+        } else {
+            self.get_name().trim()
+        };
+        let norm_name: String = normalize_subagent_name(raw_name);
+        let norm_id: String = if self.get_id().trim().is_empty() {
+            norm_name.clone()
+        } else {
+            normalize_subagent_name(self.get_id())
+        };
+        let role: String = if self.get_role().trim().is_empty() {
+            SUBAGENT_ROLE_GENERAL.to_string()
+        } else {
+            self.get_role().trim().to_string()
+        };
+        let mut dedup_tools: Vec<String> = Vec::new();
+        for tool in self.get_allowed_tools().iter() {
+            let trimmed: &str = tool.trim();
+            if !trimmed.is_empty()
+                && !dedup_tools
+                    .iter()
+                    .any(|existing: &String| existing == trimmed)
+            {
+                dedup_tools.push(trimmed.to_string());
+            }
+        }
+        let raw_steps: usize = self.get_max_tool_steps();
+        let clamped_steps: usize = if raw_steps == 0 {
+            SUBAGENT_DEFAULT_MAX_TOOL_STEPS
+        } else {
+            raw_steps.clamp(SUBAGENT_MIN_TOOL_STEPS, SUBAGENT_MAX_TOOL_STEPS)
+        };
+        let mut out: Self = Self::new(
+            norm_id,
+            norm_name,
+            role,
+            self.get_workspace_mode(),
+            self.get_read_only(),
+        );
+        let _: &mut Self = out
+            .set_description(self.get_description().trim().to_string())
+            .set_model_profile_id(self.get_model_profile_id().trim().to_string())
+            .set_system_prompt(self.get_system_prompt().trim().to_string())
+            .set_allowed_tools(dedup_tools)
+            .set_max_tool_steps(clamped_steps)
+            .set_enabled(self.get_enabled())
+            .set_can_delegate(self.get_can_delegate());
+        out
+    }
+}
+
+/// Default implementation for [`SubAgentConfigStore`] with strictly zero built-in profiles or prompts.
+impl Default for SubAgentConfigStore {
+    /// Creates an empty sub-agent configuration store with safe concurrency and handoff limits.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Clean empty sub-agent store.
+    fn default() -> Self {
+        Self {
+            profiles: Vec::new(),
+            max_concurrent_agents: SUBAGENT_DEFAULT_MAX_CONCURRENT,
+            max_handoff_hops: SUBAGENT_DEFAULT_MAX_HANDOFF_HOPS,
+            auto_route_mentions: true,
+        }
+    }
+}
+
+/// Query, mutation, and sanitization methods for [`SubAgentConfigStore`].
+impl SubAgentConfigStore {
+    /// Returns a deduplicated, range-clamped copy of this configuration store.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Sanitized sub-agent configuration store.
+    #[must_use]
+    pub fn sanitized(&self) -> Self {
+        let mut seen_names: Vec<String> = Vec::new();
+        let mut cleaned_profiles: Vec<SubAgentProfile> = Vec::new();
+        for profile in self.get_profiles().iter() {
+            let clean: SubAgentProfile = profile.sanitized();
+            if !seen_names
+                .iter()
+                .any(|existing: &String| existing == clean.get_name())
+            {
+                seen_names.push(clean.get_name().clone());
+                cleaned_profiles.push(clean);
+            }
+        }
+        let raw_concurrent: usize = self.get_max_concurrent_agents();
+        let clamped_concurrent: usize = if raw_concurrent == 0 {
+            SUBAGENT_DEFAULT_MAX_CONCURRENT
+        } else {
+            raw_concurrent.clamp(SUBAGENT_MIN_CONCURRENT, SUBAGENT_MAX_CONCURRENT)
+        };
+        let raw_hops: usize = self.get_max_handoff_hops();
+        let clamped_hops: usize = if raw_hops == 0 {
+            SUBAGENT_DEFAULT_MAX_HANDOFF_HOPS
+        } else {
+            raw_hops.clamp(SUBAGENT_MIN_HANDOFF_HOPS, SUBAGENT_MAX_HANDOFF_HOPS)
+        };
+        Self::new(
+            cleaned_profiles,
+            clamped_concurrent,
+            clamped_hops,
+            self.get_auto_route_mentions(),
+        )
+    }
+
+    /// Finds a configured sub-agent profile by its `id` or roster `name` (case-insensitive).
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Profile identifier or roster name.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&SubAgentProfile>` - Matching profile reference when present.
+    #[must_use]
+    pub fn find_profile(&self, id_or_name: &str) -> Option<&SubAgentProfile> {
+        let target: String = id_or_name.trim().to_ascii_lowercase();
+        if target.is_empty() {
+            return None;
+        }
+        self.get_profiles().iter().find(|prof: &&SubAgentProfile| {
+            prof.get_id().eq_ignore_ascii_case(&target)
+                || prof.get_name().eq_ignore_ascii_case(&target)
+        })
+    }
+
+    /// Inserts or replaces a sanitized sub-agent profile matched by `id` or `name`.
+    ///
+    /// # Arguments
+    ///
+    /// - `SubAgentProfile` - Profile to insert or update.
+    pub fn upsert_profile(&mut self, profile: SubAgentProfile) {
+        let clean: SubAgentProfile = profile.sanitized();
+        let maybe_idx: Option<usize> =
+            self.get_profiles()
+                .iter()
+                .position(|existing: &SubAgentProfile| {
+                    existing.get_id() == clean.get_id() || existing.get_name() == clean.get_name()
+                });
+        match maybe_idx {
+            Some(idx) => {
+                self.get_mut_profiles()[idx] = clean;
+            }
+            None => {
+                self.get_mut_profiles().push(clean);
+            }
+        }
+    }
+
+    /// Removes a sub-agent profile by `id` or `name`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Profile identifier or roster name.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when a matching profile was removed.
+    pub fn remove_profile(&mut self, id_or_name: &str) -> bool {
+        let target: String = id_or_name.trim().to_ascii_lowercase();
+        let before: usize = self.get_profiles().len();
+        self.get_mut_profiles().retain(|prof: &SubAgentProfile| {
+            !prof.get_id().eq_ignore_ascii_case(&target)
+                && !prof.get_name().eq_ignore_ascii_case(&target)
+        });
+        self.get_profiles().len() != before
+    }
+
+    /// Returns references to all currently enabled sub-agent profiles.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<&SubAgentProfile>` - Enabled sub-agent profile references.
+    #[must_use]
+    pub fn enabled_profiles(&self) -> Vec<&SubAgentProfile> {
+        self.get_profiles()
+            .iter()
+            .filter(|prof: &&SubAgentProfile| prof.get_enabled())
+            .collect()
+    }
+}
+
+/// Construction helpers for [`SubAgentDispatchRequest`].
+impl SubAgentDispatchRequest {
+    /// Builds a [`SubAgentDispatchRequest`] from a [`SubAgentProfile`], task brief, and requester actor.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SubAgentProfile` - Configured sub-agent profile.
+    /// - `String` - Assignment brief or handoff message.
+    /// - `String` - Requesting roster actor (`coordinator` or delegating sub-agent).
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Populated dispatch request ready for synchronous or asynchronous execution.
+    #[must_use]
+    pub fn from_profile(profile: &SubAgentProfile, brief: String, requested_by: String) -> Self {
+        let clean: SubAgentProfile = profile.sanitized();
+        let mut req: Self = Self::new(
+            clean.get_name().clone(),
+            clean.get_role().clone(),
+            brief,
+            clean.get_workspace_mode(),
+            clean.get_read_only(),
+            requested_by,
+        );
+        let _: &mut Self = req
+            .set_model_profile_id(clean.get_model_profile_id().clone())
+            .set_system_prompt(clean.get_system_prompt().clone())
+            .set_max_tool_steps(clean.get_max_tool_steps());
+        req
+    }
+}
+
+/// Default implementation for [`AiSubAgentDirective`].
+impl Default for AiSubAgentDirective {
+    /// Creates a default `Spawn` directive with standard timeout and inherit workspace mode.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Default directive payload.
+    fn default() -> Self {
+        Self {
+            action: AiSubAgentDirectiveAction::Spawn,
+            name: String::new(),
+            role: String::new(),
+            brief: String::new(),
+            system_prompt: String::new(),
+            model_profile_id: String::new(),
+            workspace_mode: SwarmWorkspaceMode::Inherit,
+            read_only: false,
+            wait_mode: AsyncSubAgentWaitMode::All,
+            timeout_ms: SUBAGENT_DEFAULT_WAIT_TIMEOUT_MS,
+            task_ids: Vec::new(),
+            agents: Vec::new(),
+        }
+    }
+}
+
+/// Conversion helpers for [`AiSubAgentDirective`].
+impl AiSubAgentDirective {
+    /// Converts this directive into a sanitized [`SubAgentProfile`] suitable for dynamic registration.
+    ///
+    /// # Returns
+    ///
+    /// - `SubAgentProfile` - Sanitized sub-agent profile populated from this directive.
+    #[must_use]
+    pub fn to_subagent_profile(&self) -> SubAgentProfile {
+        let mut prof: SubAgentProfile = SubAgentProfile::new(
+            self.get_name().clone(),
+            self.get_name().clone(),
+            self.get_role().clone(),
+            self.get_workspace_mode(),
+            self.get_read_only(),
+        );
+        let _: &mut SubAgentProfile = prof
+            .set_description(self.get_brief().clone())
+            .set_model_profile_id(self.get_model_profile_id().clone())
+            .set_system_prompt(self.get_system_prompt().clone())
+            .set_max_tool_steps(SUBAGENT_DEFAULT_MAX_TOOL_STEPS)
+            .set_enabled(true)
+            .set_can_delegate(true);
+        prof.sanitized()
+    }
+}
+
 /// Accessor helpers for optional fields on [`SwarmMember`].
 impl SwarmMember {
     /// Returns the optional member name whose conversation history was forked.

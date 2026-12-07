@@ -1,4 +1,5 @@
 mod common;
+mod config_bundle;
 mod dynamic_ui_render;
 mod e2e_workflows;
 mod perf;

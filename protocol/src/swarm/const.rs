@@ -66,3 +66,155 @@ pub const ERR_SWARM_EMPTY_BODY: &str = "swarm brief and board messages cannot be
 
 /// Default work group title created for newly spawned worker groups.
 pub const SWARM_DEFAULT_GROUP_STATUS: &str = "active";
+
+/// Default maximum tool-calling steps allowed per sub-agent turn.
+pub const SUBAGENT_DEFAULT_MAX_TOOL_STEPS: usize = 12;
+
+/// Minimum clamped tool-calling steps per sub-agent turn.
+pub const SUBAGENT_MIN_TOOL_STEPS: usize = 1;
+
+/// Maximum clamped tool-calling steps per sub-agent turn.
+pub const SUBAGENT_MAX_TOOL_STEPS: usize = 64;
+
+/// Default maximum concurrent background sub-agents executed simultaneously.
+pub const SUBAGENT_DEFAULT_MAX_CONCURRENT: usize = 4;
+
+/// Minimum clamped concurrent sub-agent capacity.
+pub const SUBAGENT_MIN_CONCURRENT: usize = 1;
+
+/// Maximum clamped concurrent sub-agent capacity.
+pub const SUBAGENT_MAX_CONCURRENT: usize = 16;
+
+/// Default maximum peer-to-peer `@mention` collaboration handoff hops per round.
+pub const SUBAGENT_DEFAULT_MAX_HANDOFF_HOPS: usize = 6;
+
+/// Minimum clamped collaboration handoff hops per round.
+pub const SUBAGENT_MIN_HANDOFF_HOPS: usize = 1;
+
+/// Maximum clamped collaboration handoff hops per round.
+pub const SUBAGENT_MAX_HANDOFF_HOPS: usize = 20;
+
+/// Default asynchronous wait timeout in milliseconds (`60s`).
+pub const SUBAGENT_DEFAULT_WAIT_TIMEOUT_MS: u64 = 60_000;
+
+/// Starter template kind identifier for a read-only researcher sub-agent.
+pub const SUBAGENT_TEMPLATE_RESEARCHER: &str = "researcher";
+
+/// Starter template kind identifier for a branch-isolated coder sub-agent.
+pub const SUBAGENT_TEMPLATE_CODER: &str = "coder";
+
+/// Starter template kind identifier for a read-only code reviewer sub-agent.
+pub const SUBAGENT_TEMPLATE_REVIEWER: &str = "reviewer";
+
+/// Starter template kind identifier for an integration/test verifier sub-agent.
+pub const SUBAGENT_TEMPLATE_VERIFIER: &str = "verifier";
+
+/// Canonical lowercase tag for the `Queued` async sub-agent task state.
+pub const ASYNC_TASK_STATE_QUEUED: &str = "queued";
+
+/// Canonical lowercase tag for the `Running` async sub-agent task state.
+pub const ASYNC_TASK_STATE_RUNNING: &str = "running";
+
+/// Canonical lowercase tag for the `Waiting` async sub-agent task state.
+pub const ASYNC_TASK_STATE_WAITING: &str = "waiting";
+
+/// Canonical lowercase tag for the `Completed` async sub-agent task state.
+pub const ASYNC_TASK_STATE_COMPLETED: &str = "completed";
+
+/// Canonical lowercase tag for the `Failed` async sub-agent task state.
+pub const ASYNC_TASK_STATE_FAILED: &str = "failed";
+
+/// Canonical lowercase tag for the `TimedOut` async sub-agent task state.
+pub const ASYNC_TASK_STATE_TIMED_OUT: &str = "timed_out";
+
+/// Canonical lowercase tag for the `Cancelled` async sub-agent task state.
+pub const ASYNC_TASK_STATE_CANCELLED: &str = "cancelled";
+
+/// Display label for `Queued` async sub-agent task state.
+pub const ASYNC_TASK_LABEL_QUEUED: &str = "Queued";
+
+/// Display label for `Running` async sub-agent task state.
+pub const ASYNC_TASK_LABEL_RUNNING: &str = "Running";
+
+/// Display label for `Waiting` async sub-agent task state.
+pub const ASYNC_TASK_LABEL_WAITING: &str = "Waiting";
+
+/// Display label for `Completed` async sub-agent task state.
+pub const ASYNC_TASK_LABEL_COMPLETED: &str = "Completed";
+
+/// Display label for `Failed` async sub-agent task state.
+pub const ASYNC_TASK_LABEL_FAILED: &str = "Failed";
+
+/// Display label for `TimedOut` async sub-agent task state.
+pub const ASYNC_TASK_LABEL_TIMED_OUT: &str = "Timed Out";
+
+/// Display label for `Cancelled` async sub-agent task state.
+pub const ASYNC_TASK_LABEL_CANCELLED: &str = "Cancelled";
+
+/// Canonical lowercase identifier for waiting on all target async tasks.
+pub const ASYNC_WAIT_MODE_ALL: &str = "all";
+
+/// Canonical lowercase identifier for waking when any target async task completes.
+pub const ASYNC_WAIT_MODE_ANY: &str = "any";
+
+/// Canonical AI Markdown directive action defining a sub-agent profile.
+pub const AI_DIRECTIVE_DEFINE: &str = "define";
+
+/// Canonical AI Markdown directive action spawning a single sub-agent.
+pub const AI_DIRECTIVE_SPAWN: &str = "spawn";
+
+/// Canonical AI Markdown directive action dispatching a batch of sub-agents.
+pub const AI_DIRECTIVE_DISPATCH_BATCH: &str = "dispatch_batch";
+
+/// Canonical AI Markdown directive action waiting for async task IDs.
+pub const AI_DIRECTIVE_WAIT: &str = "wait";
+
+/// Markdown code-fence info tag for inline sub-agent JSON directives.
+pub const AI_FENCE_TAG_SUBAGENT: &str = "subagent";
+
+/// Alternate Markdown code-fence info tag for inline sub-agent spawn directives.
+pub const AI_FENCE_TAG_AGENT_SPAWN: &str = "agent-spawn";
+
+pub(crate) const SUBAGENT_FALLBACK_NAME: &str = "agent";
+
+pub(crate) const SUBAGENT_ROLE_GENERAL: &str = "Specialist";
+
+pub(crate) const SUBAGENT_ROLE_RESEARCHER: &str = "Researcher";
+
+pub(crate) const SUBAGENT_DESC_RESEARCHER: &str =
+    "Read-only codebase explorer gathering files, symbols, and architecture facts.";
+
+pub(crate) const SUBAGENT_PROMPT_RESEARCHER: &str = "You are a read-only researcher sub-agent. Inspect files, search symbols, cite exact paths and line numbers, and hand off findings via @mention without modifying workspace files.";
+
+pub(crate) const SUBAGENT_ROLE_CODER: &str = "Coder";
+
+pub(crate) const SUBAGENT_DESC_CODER: &str =
+    "Implementation specialist editing code inside an isolated shared workspace.";
+
+pub(crate) const SUBAGENT_PROMPT_CODER: &str = "You are an implementation coder sub-agent. Make focused, minimal, standards-compliant edits within your owned files, verify builds, and @mention @reviewer or @coordinator when done.";
+
+pub(crate) const SUBAGENT_ROLE_REVIEWER: &str = "Reviewer";
+
+pub(crate) const SUBAGENT_DESC_REVIEWER: &str =
+    "Read-only code reviewer auditing correctness, edge cases, and standards compliance.";
+
+pub(crate) const SUBAGENT_PROMPT_REVIEWER: &str = "You are a read-only reviewer sub-agent. Audit diffs for correctness, safety, edge cases, and standards violations. Report concrete findings via @mention to the author or @coordinator.";
+
+pub(crate) const SUBAGENT_ROLE_VERIFIER: &str = "Verifier";
+
+pub(crate) const SUBAGENT_DESC_VERIFIER: &str =
+    "Verification specialist running tests, linters, and cross-target checks.";
+
+pub(crate) const SUBAGENT_PROMPT_VERIFIER: &str = "You are a verification sub-agent. Run formatting, clippy, unit tests, and target checks, then post objective pass/fail evidence to @coordinator.";
+
+pub(crate) const TOOL_NAME_READ_FILE: &str = "read_file";
+
+pub(crate) const TOOL_NAME_LIST_DIR: &str = "list_directory";
+
+pub(crate) const TOOL_NAME_SEARCH: &str = "deepsearch_workspace";
+
+pub(crate) const TOOL_NAME_RUN_CMD: &str = "run_command";
+
+pub(crate) const CODE_FENCE_MARKER: &str = "```";
+
+pub(crate) const AI_DIRECTIVE_BATCH_ALIAS: &str = "batch";

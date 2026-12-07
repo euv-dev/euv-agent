@@ -1,6 +1,6 @@
 use super::*;
 
-/// Resolves vertical page padding, card padding, and spacing gap from [`UiDensity`].
+/// Resolves compact top-aligned page padding, card padding, and spacing gap from [`UiDensity`].
 ///
 /// # Arguments
 ///
@@ -12,9 +12,9 @@ use super::*;
 #[must_use]
 fn resolve_pui_density_metrics(density: UiDensity) -> (f32, f32, f32) {
     match density {
-        UiDensity::Compact => (12.0, 10.0, 8.0),
-        UiDensity::Comfortable => (16.0, 14.0, 12.0),
-        UiDensity::Spacious => (22.0, 18.0, 16.0),
+        UiDensity::Compact => (10.0, 10.0, 8.0),
+        UiDensity::Comfortable => (12.0, 12.0, 10.0),
+        UiDensity::Spacious => (16.0, 14.0, 12.0),
     }
 }
 
@@ -32,12 +32,75 @@ fn resolve_pui_density_metrics(density: UiDensity) -> (f32, f32, f32) {
 fn resolve_pui_card_radius(geo: ThemeGeometry, preset: CornerRadiusPreset) -> f32 {
     match preset {
         CornerRadiusPreset::Sharp => 4.0,
-        CornerRadiusPreset::Balanced => geo.get_radius_lg(),
-        CornerRadiusPreset::Rounded => 14.0,
+        CornerRadiusPreset::Balanced => geo.get_radius_md(),
+        CornerRadiusPreset::Rounded => 12.0,
     }
 }
 
-/// Mounts a compact `FitContent` metadata chip inside dynamic plugin headers and workbenches.
+/// Maps a persisted TTS playback rate to its nearest segmented preset index (`0..=3`).
+///
+/// # Arguments
+///
+/// - `f32` - Configured playback rate multiplier.
+///
+/// # Returns
+///
+/// - `usize` - Closest preset index into [`PUI_VOICE_RATE_VALUES`].
+#[must_use]
+fn voice_rate_to_index(rate: f32) -> usize {
+    let mut best_idx: usize = 1;
+    let mut best_diff: f32 = f32::MAX;
+    for (idx, val) in PUI_VOICE_RATE_VALUES.iter().enumerate() {
+        let diff: f32 = (rate - *val).abs();
+        if diff < best_diff {
+            best_diff = diff;
+            best_idx = idx;
+        }
+    }
+    best_idx
+}
+
+/// Maps a persisted STT language string to its segmented preset index (`0..=2`).
+///
+/// # Arguments
+///
+/// - `&str` - Persisted language tag (`zh-CN`, `en-US`, or `auto`).
+///
+/// # Returns
+///
+/// - `usize` - Matching index into [`PUI_VOICE_LANG_OPTIONS`].
+#[must_use]
+fn voice_lang_to_index(lang: &str) -> usize {
+    let trimmed: &str = lang.trim();
+    if trimmed.eq_ignore_ascii_case(PUI_VOICE_LANG_OPTIONS[1]) {
+        1
+    } else if trimmed.eq_ignore_ascii_case(PUI_VOICE_LANG_OPTIONS[2]) {
+        2
+    } else {
+        0
+    }
+}
+
+/// Returns `true` when `notice` represents a voice error or permission diagnostic.
+///
+/// # Arguments
+///
+/// - `&str` - Reactive voice notice message.
+///
+/// # Returns
+///
+/// - `bool` - `true` for destructive alert styling, `false` for informational styling.
+#[must_use]
+fn is_voice_error_notice(notice: &str) -> bool {
+    let lower: String = notice.to_ascii_lowercase();
+    lower.contains(PUI_VOICE_ERR_FAILED)
+        || lower.contains(PUI_VOICE_ERR_ERROR)
+        || lower.contains(PUI_VOICE_ERR_DENIED)
+        || lower.contains(PUI_VOICE_ERR_UNAVAILABLE)
+        || lower.contains(PUI_VOICE_ERR_NOT_FOUND)
+}
+
+/// Mounts a compact `FitContent` metadata chip used on model cards and external dynamic plugin views.
 ///
 /// # Arguments
 ///
@@ -77,142 +140,710 @@ fn mount_pui_chip(label: String, tokens: ThemeTokens) -> NodeId {
     }
 }
 
-/// Mounts a 40px rounded vector icon tile with live 34-theme color remapping.
+/// Mounts a compact pill boolean toggle button for Voice Studio options with bit-exact hover invariance.
 ///
 /// # Arguments
 ///
-/// - `AppIconGlyph` - Vector glyph drawn inside the tile.
-/// - `f32` - Outer corner radius in logical pixels.
+/// - `&str` - Human-readable toggle option label.
+/// - `bool` - Current enabled state.
+/// - `ThemeTokens` - Active design tokens.
+/// - `F` - Click event handler toggling the option.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted compact pill toggle handle.
+#[must_use]
+fn mount_voice_bool_toggle<F>(label: &str, is_on: bool, tokens: ThemeTokens, on_toggle: F) -> NodeId
+where
+    F: Fn(&UiEvent) + 'static,
+{
+    let pal: ThemePalette = tokens.get_palette();
+    let geo: ThemeGeometry = tokens.get_geometry();
+    let dot_bg: Color = if is_on {
+        pal.get_primary()
+    } else {
+        pal.get_switch_track_off()
+    };
+    let state_word: &str = if is_on {
+        PUI_VOICE_STATE_ON
+    } else {
+        PUI_VOICE_STATE_OFF
+    };
+    let idle_bg: Color = if is_on {
+        pal.get_muted()
+    } else {
+        COLOR_TRANSPARENT
+    };
+    let dot_style: Style = style! {
+        Width(Length::Px(8.0))
+        Height(Length::Px(8.0))
+        Background(dot_bg)
+        Radius(RADIUS_PILL)
+        PointerEvents::None
+        FlexShrink(0.0)
+    };
+    let lbl_style: Style = style! {
+        FontSize(12.0)
+        FontWeight::Medium
+        TextColor(pal.get_foreground())
+        PointerEvents::None
+    };
+    let state_style: Style = style! {
+        FontSize(10.5)
+        FontWeight::SemiBold
+        TextColor(pal.get_muted_foreground())
+        PointerEvents::None
+    };
+    let pill_style: Style = style! {
+        Width(Length::FitContent)
+        FlexDirection::Row
+        AlignItems::Center
+        Gap(6.0)
+        Padding(Edges::new(4.0, 9.0, 4.0, 8.0))
+        Background(idle_bg)
+        Border::new(geo.get_border_width(), pal.get_border())
+        Radius(RADIUS_PILL)
+        CursorIcon::Pointer
+        FlexShrink(0.0)
+    };
+    let hover_paint: PaintStyle = style! {
+        Background(pal.get_accent())
+        Border::new(geo.get_border_width(), pal.get_border())
+        Radius(RADIUS_PILL)
+    }
+    .get_paint();
+    let label_owned: String = label.to_string();
+    let a11y_text: String = format!("{label} ({state_word})");
+    let btn: NodeId = view! {
+        row {
+            style: pill_style
+            role: A11yRole::Switch
+            a11y_label: a11y_text
+            on_click: on_toggle
+            view {
+                style: dot_style
+            }
+            text {
+                style: lbl_style
+                { label_owned }
+            }
+            text {
+                style: state_style
+                { state_word }
+            }
+        }
+    };
+    let ctx: Context = current_context();
+    ctx.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            if let Some(node) = tree.get_node_mut(btn) {
+                let _: &mut SceneNode = node.set_hover_style(Some(hover_paint));
+            }
+        },
+        (),
+    );
+    btn
+}
+
+/// Mounts the shared live `DynamicUiBlock` output host for a plugin view with a quiet 1-line empty hint.
+///
+/// # Arguments
+///
+/// - `&AgentClientState` - Shared reactive client state.
+/// - `String` - Owning plugin identifier key into `plugin_view_outputs`.
+/// - `Vec<DynamicUiBlock>` - Fallback declarative blocks declared by the view manifest.
+/// - `&'static str` - Concise single-line empty guidance hint when no blocks are present.
+/// - `f32` - Vertical gap between emitted blocks in logical pixels.
 /// - `ThemeTokens` - Active design tokens.
 ///
 /// # Returns
 ///
-/// - `NodeId` - Mounted header icon tile handle.
+/// - `NodeId` - Mounted reactive live output container handle.
 #[must_use]
-fn mount_pui_header_icon(glyph: AppIconGlyph, radius_px: f32, tokens: ThemeTokens) -> NodeId {
-    let pal: ThemePalette = tokens.get_palette();
-    let geo: ThemeGeometry = tokens.get_geometry();
-    let base_fg: Color = pal.get_primary();
-    let tile_style: Style = style! {
-        Width(Length::Px(PUI_HEADER_ICON_PX))
-        Height(Length::Px(PUI_HEADER_ICON_PX))
-        FlexDirection::Row
-        AlignItems::Center
-        JustifyContent::Center
-        Background(pal.get_muted())
-        Border::new(geo.get_border_width(), pal.get_border())
-        Radius(concentric_radius(radius_px, 2.0))
-        FlexShrink(0.0)
+fn mount_plugin_output_stream(
+    state: &AgentClientState,
+    plugin_id: String,
+    default_blocks: Vec<DynamicUiBlock>,
+    empty_hint: &'static str,
+    gap_px: f32,
+    tokens: ThemeTokens,
+) -> NodeId {
+    let outputs_sig: Signal<BTreeMap<String, Vec<DynamicUiBlock>>> =
+        state.get_plugin_view_outputs();
+    let st_blocks: AgentClientState = state.clone();
+    let build_live_blocks = move || -> Vec<NodeId> {
+        let cur_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let cur_pal: ThemePalette = cur_tok.get_palette();
+        let map: BTreeMap<String, Vec<DynamicUiBlock>> = outputs_sig.get();
+        let active_blocks: Vec<DynamicUiBlock> = map
+            .get(&plugin_id)
+            .cloned()
+            .filter(|list: &Vec<DynamicUiBlock>| !list.is_empty())
+            .unwrap_or_else(|| default_blocks.clone());
+        if active_blocks.is_empty() {
+            let hint_style: Style = style! {
+                Width(Length::Percent(100.0))
+                FontSize(12.5)
+                TextColor(cur_pal.get_muted_foreground())
+                Padding(Edges::new(SPACE_XS, 0.0, SPACE_XS, 0.0))
+            };
+            let hint_node: NodeId = view! {
+                text {
+                    style: hint_style
+                    { empty_hint }
+                }
+            };
+            return vec![hint_node];
+        }
+        active_blocks
+            .iter()
+            .map(|blk: &DynamicUiBlock| mount_dynamic_ui_block(blk, &st_blocks, cur_tok))
+            .collect()
     };
-    let canvas_style: Style = style! {
-        Width(Length::Px(20.0))
-        Height(Length::Px(20.0))
-        PointerEvents::None
-    };
-    let paint_glyph = move |bounds: Rect, dl: &mut DisplayList| {
-        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
-        let fg: Color = remap_theme_color(base_fg, tokens, live_tok);
-        draw_app_icon_glyph(glyph, bounds, dl, fg);
+    let blocks_col_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Column
+        Gap(gap_px)
     };
     view! {
+        column {
+            style: blocks_col_style
+            bind_children: build_live_blocks
+        }
+    }
+}
+
+/// Wraps `children` inside a top-aligned, safe-area-aware vertical `scroll` stage obeying `UserPreferences` lane width and density.
+///
+/// # Arguments
+///
+/// - `&AgentClientState` - Shared reactive client state.
+/// - `Vec<NodeId>` - Ordered top-to-bottom child nodes inside the centered reading lane.
+/// - `ThemeTokens` - Active design tokens.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted scrollable plugin page root handle.
+#[must_use]
+fn mount_minimal_plugin_scroll_stage(
+    state: &AgentClientState,
+    children: Vec<NodeId>,
+    tokens: ThemeTokens,
+) -> NodeId {
+    let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let pal: ThemePalette = live_tok.get_palette();
+    let prefs_sig: Signal<UserPreferences> = state.get_user_preferences();
+    let init_prefs: UserPreferences = prefs_sig.get_untracked();
+    let (page_pad, _, gap_px): (f32, f32, f32) =
+        resolve_pui_density_metrics(init_prefs.get_density());
+    let (safe_sig, _): (Signal<SafeAreaInsets>, Signal<ThemeMode>) = use_window();
+    let init_safe: SafeAreaInsets = safe_sig.get_untracked();
+    let init_pad: Edges = Edges::new(
+        page_pad,
+        page_pad + init_safe.get_right().max(0.0),
+        page_pad + init_safe.get_bottom().max(0.0),
+        page_pad + init_safe.get_left().max(0.0),
+    );
+    let lane_max_w: Length = match init_prefs.get_reading_lane_width().max_width_px() {
+        Some(px) => Length::Px(px.max(PUI_MAX_WIDTH_DEFAULT_PX)),
+        None => Length::Percent(100.0),
+    };
+    let content_col_style: Style = style! {
+        Width(Length::Percent(100.0))
+        MaxWidth(lane_max_w)
+        AlignSelf::Center
+        FlexDirection::Column
+        Gap(gap_px)
+        Padding(init_pad)
+    };
+    let scroll_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexGrow(1.0)
+        MinHeight(Length::Px(0.0))
+        FlexDirection::Column
+        Overflow::Scroll
+    };
+    let outer_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Height(Length::Percent(100.0))
+        FlexDirection::Column
+        Background(pal.get_background())
+    };
+    let mut content_col: NodeId = NodeId::default();
+    let root: NodeId = view! {
+        column {
+            style: outer_style
+            scroll {
+                style: scroll_style
+                column {
+                    node_ref: content_col
+                    style: content_col_style
+                }
+            }
+        }
+    };
+    let ctx: Context = current_context();
+    ctx.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            for child in children.into_iter() {
+                tree.append_child(content_col, child);
+            }
+        },
+        (),
+    );
+    let handle_layout: SceneHandle = ctx.get_scene().clone();
+    let (layout_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        Effect::new(move || {
+            let safe: SafeAreaInsets = safe_sig.get();
+            let prefs: UserPreferences = prefs_sig.get();
+            let (next_page_pad, _, next_gap): (f32, f32, f32) =
+                resolve_pui_density_metrics(prefs.get_density());
+            let next_pad: Edges = Edges::new(
+                next_page_pad,
+                next_page_pad + safe.get_right().max(0.0),
+                next_page_pad + safe.get_bottom().max(0.0),
+                next_page_pad + safe.get_left().max(0.0),
+            );
+            let next_max_w: Length = match prefs.get_reading_lane_width().max_width_px() {
+                Some(px) => Length::Px(px.max(PUI_MAX_WIDTH_DEFAULT_PX)),
+                None => Length::Percent(100.0),
+            };
+            handle_layout.with_write(
+                |tree: &mut SceneTree| {
+                    if let Some(node) = tree.get_node_mut(content_col) {
+                        let layout: &mut LayoutStyle = node.get_mut_style().get_mut_layout();
+                        let _: &mut LayoutStyle = layout.set_padding(next_pad);
+                        let _: &mut LayoutStyle = layout.set_row_gap(next_gap);
+                        let _: &mut LayoutStyle = layout.set_column_gap(next_gap);
+                        let _: &mut LayoutStyle = layout.set_max_width(next_max_w);
+                        tree.mark_dirty(content_col, DIRTY_LAYOUT | DIRTY_PAINT);
+                    }
+                },
+                (),
+            );
+        })
+    });
+    ctx.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.attach_scope(root, layout_scope);
+        },
+        (),
+    );
+    root
+}
+
+/// Mounts one minimalist catalog card for a built-in, downloadable local neural, or cloud voice model.
+///
+/// # Arguments
+///
+/// - `&BuiltInVoiceModelSpec` - Catalog model descriptor to display.
+/// - `bool` - Whether this model is currently selected as active.
+/// - `bool` - Whether local neural weights are installed on disk.
+/// - `f32` - Card corner radius in logical pixels.
+/// - `&AgentClientState` - Shared reactive client state.
+/// - `ThemeTokens` - Active design tokens.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted voice model card handle.
+#[must_use]
+fn mount_voice_model_card(
+    spec: &BuiltInVoiceModelSpec,
+    is_active: bool,
+    is_installed: bool,
+    card_radius: f32,
+    state: &AgentClientState,
+    tokens: ThemeTokens,
+) -> NodeId {
+    let pal: ThemePalette = tokens.get_palette();
+    let geo: ThemeGeometry = tokens.get_geometry();
+    let langs_label: String = spec.get_languages().join(" · ");
+    let size_label: String = if spec.get_is_os_builtin() {
+        PUI_VOICE_SIZE_OS_BUILTIN.to_string()
+    } else {
+        spec.get_size_label().clone()
+    };
+    let lang_chip: NodeId = mount_pui_chip(langs_label, tokens);
+    let size_chip: NodeId = mount_pui_chip(size_label, tokens);
+    let mut right_nodes: Vec<NodeId> = Vec::new();
+    let needs_download: bool = !spec.get_is_os_builtin() && !spec.get_download_url().is_empty();
+    if needs_download {
+        if is_installed {
+            let inst_badge: NodeId = view! {
+                EuvBadge {
+                    label: PUI_VOICE_BADGE_INSTALLED.to_string()
+                    tone: EuvTone::Success
+                    tokens: tokens
+                }
+            };
+            right_nodes.push(inst_badge);
+        } else {
+            let dl_id: String = spec.get_id().clone();
+            let st_dl: AgentClientState = state.clone();
+            let on_dl = move |_: &UiEvent| {
+                st_dl.download_voice_model_async(&dl_id);
+            };
+            let dl_btn: NodeId = view! {
+                EuvButton {
+                    label: PUI_VOICE_BTN_DOWNLOAD.to_string()
+                    tokens: tokens
+                    outline()
+                    small()
+                    on_click: on_dl
+                }
+            };
+            right_nodes.push(dl_btn);
+        }
+    }
+    if is_active {
+        let active_badge: NodeId = view! {
+            EuvBadge {
+                label: PUI_VOICE_BADGE_ACTIVE.to_string()
+                tone: EuvTone::Primary
+                tokens: tokens
+            }
+        };
+        right_nodes.push(active_badge);
+    } else {
+        let pick_id: String = spec.get_id().clone();
+        let kind: VoiceModelKind = spec.get_kind();
+        let st_use: AgentClientState = state.clone();
+        let on_use = move |_: &UiEvent| match kind {
+            VoiceModelKind::Tts => st_use.select_tts_model(&pick_id),
+            VoiceModelKind::Stt => st_use.select_stt_model(&pick_id),
+        };
+        let use_btn: NodeId = view! {
+            EuvButton {
+                label: PUI_VOICE_BTN_USE.to_string()
+                tokens: tokens
+                outline()
+                small()
+                on_click: on_use
+            }
+        };
+        right_nodes.push(use_btn);
+    }
+    let right_style: Style = style! {
+        FlexDirection::Row
+        AlignItems::Center
+        Gap(SPACE_XS)
+        FlexShrink(0.0)
+    };
+    let right_row: NodeId = view! {
         row {
-            style: tile_style
-            canvas {
-                style: canvas_style
-                painter: paint_glyph
+            style: right_style
+        }
+    };
+    let ctx: Context = current_context();
+    ctx.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            for node in right_nodes.into_iter() {
+                tree.append_child(right_row, node);
+            }
+        },
+        (),
+    );
+    let name_style: Style = style! {
+        FontSize(13.5)
+        FontWeight::SemiBold
+        TextColor(pal.get_foreground())
+        FlexShrink(1.0)
+        MinWidth(Length::Px(0.0))
+        Overflow::Hidden
+        TextOverflow::Ellipsis
+    };
+    let desc_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(12.0)
+        TextColor(pal.get_muted_foreground())
+    };
+    let left_style: Style = style! {
+        FlexDirection::Row
+        FlexWrap::Wrap
+        AlignItems::Center
+        Gap(6.0)
+        FlexGrow(1.0)
+        FlexShrink(1.0)
+        MinWidth(Length::Px(160.0))
+    };
+    let top_row_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Row
+        FlexWrap::Wrap
+        AlignItems::Center
+        JustifyContent::SpaceBetween
+        Gap(SPACE_XS)
+    };
+    let card_border: Border = if is_active {
+        Border::new(geo.get_border_width(), pal.get_primary())
+    } else {
+        Border::new(geo.get_border_width(), pal.get_border())
+    };
+    let card_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Column
+        Gap(4.0)
+        Padding(Edges::new(10.0, SPACE_MD, 10.0, SPACE_MD))
+        Background(pal.get_card())
+        card_border
+        Radius(card_radius)
+    };
+    view! {
+        column {
+            style: card_style
+            row {
+                style: top_row_style
+                row {
+                    style: left_style
+                    text {
+                        style: name_style
+                        { spec.get_name().clone() }
+                    }
+                    { lang_chip }
+                    { size_chip }
+                }
+                { right_row }
+            }
+            text {
+                style: desc_style
+                { spec.get_description().clone() }
             }
         }
     }
 }
 
-/// Mounts the specialized Long-Term Memory interactive workbench (`view.memory`) with inline Remember, Recall, and Refresh controls.
+/// Mounts the minimalist Linear-grade Voice Studio view (`view.voice`) with 1-line live controls, compact TTS/STT test bars, and grouped built-in model catalog cards.
 ///
 /// # Arguments
 ///
 /// - `&AgentClientState` - Shared reactive client state.
-/// - `f32` - Card padding in logical pixels.
-/// - `f32` - Card corner radius in logical pixels.
 /// - `ThemeTokens` - Active design tokens.
 ///
 /// # Returns
 ///
-/// - `NodeId` - Mounted Long-Term Memory workbench card handle.
+/// - `NodeId` - Mounted minimalist Voice Studio view handle.
 #[must_use]
-fn mount_memory_workbench_card(
-    state: &AgentClientState,
-    card_pad: f32,
-    card_radius: f32,
-    tokens: ThemeTokens,
-) -> NodeId {
-    let pal: ThemePalette = tokens.get_palette();
-    let geo: ThemeGeometry = tokens.get_geometry();
-    let fact_sig: Signal<String> = Signal::new(String::new());
-    let recall_sig: Signal<String> = Signal::new(String::new());
-    let fact_input: NodeId = view! {
-        EuvInput {
-            value: fact_sig
-            placeholder: PUI_MEM_ADD_PLACEHOLDER.to_string()
-            tokens: tokens
-        }
+fn mount_minimal_voice_view(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
+    let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let pal: ThemePalette = live_tok.get_palette();
+    let geo: ThemeGeometry = live_tok.get_geometry();
+    let init_prefs: UserPreferences = state.get_user_preferences().get_untracked();
+    let (_, card_pad, _): (f32, f32, f32) = resolve_pui_density_metrics(init_prefs.get_density());
+    let card_radius: f32 = resolve_pui_card_radius(geo, init_prefs.get_corner_radius());
+    let cfg_sig: Signal<VoiceConfig> = state.get_voice_config();
+    let status_sig: Signal<VoiceEngineStatus> = state.get_voice_status();
+    let speaking_sig: Signal<bool> = state.get_voice_is_speaking();
+    let recording_sig: Signal<bool> = state.get_voice_is_recording();
+    let busy_sig: Signal<bool> = state.get_voice_busy();
+    let notice_sig: Signal<String> = state.get_voice_notice();
+    let init_cfg: VoiceConfig = cfg_sig.get_untracked();
+    let title_style: Style = style! {
+        FontSize((geo.get_font_heading() + 1.0) * init_prefs.get_font_scale().factor())
+        FontWeight::SemiBold
+        TextColor(pal.get_foreground())
     };
-    let st_rem: AgentClientState = state.clone();
-    let on_remember = move |_: &UiEvent| {
-        let text: String = fact_sig.get_untracked();
-        let trimmed: &str = text.trim();
-        if trimmed.is_empty() {
-            return;
-        }
-        let cmd: String = format!("{PUI_CMD_REMEMBER_PREFIX}{trimmed}");
-        let _: bool = st_rem.dispatch_plugin_command(&cmd);
-        let _: bool = fact_sig.set_if_changed(String::new());
-    };
-    let rem_btn: NodeId = view! {
-        EuvButton {
-            label: PUI_MEM_BTN_REMEMBER.to_string()
-            tokens: tokens
-            small()
-            on_click: on_remember
-        }
-    };
-    let recall_input: NodeId = view! {
-        EuvInput {
-            value: recall_sig
-            placeholder: PUI_MEM_RECALL_PLACEHOLDER.to_string()
-            tokens: tokens
-        }
-    };
-    let st_rec: AgentClientState = state.clone();
-    let on_recall = move |_: &UiEvent| {
-        let query: String = recall_sig.get_untracked();
-        let trimmed: &str = query.trim();
-        let cmd: String = if trimmed.is_empty() {
-            PUI_CMD_MEMORY_LIST.to_string()
-        } else {
-            format!("{PUI_CMD_RECALL_PREFIX}{trimmed}")
+    let st_hdr: AgentClientState = state.clone();
+    let build_header_actions = move || -> Vec<NodeId> {
+        let cur_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let is_rec: bool = recording_sig.get();
+        let is_spk: bool = speaking_sig.get();
+        let is_busy: bool = busy_sig.get();
+        let mut nodes: Vec<NodeId> = Vec::with_capacity(3);
+        let st_mic: AgentClientState = st_hdr.clone();
+        let on_mic = move |_: &UiEvent| {
+            st_mic.toggle_voice_recording();
         };
-        let _: bool = st_rec.dispatch_plugin_command(&cmd);
+        let mic_btn: NodeId = if is_rec {
+            view! {
+                EuvButton {
+                    label: PUI_VOICE_BTN_STOP_MIC.to_string()
+                    tokens: cur_tok
+                    destructive()
+                    small()
+                    on_click: on_mic
+                }
+            }
+        } else if is_busy {
+            view! {
+                EuvButton {
+                    label: PUI_VOICE_BTN_BUSY.to_string()
+                    tokens: cur_tok
+                    outline()
+                    small()
+                    on_click: on_mic
+                }
+            }
+        } else {
+            view! {
+                EuvButton {
+                    label: PUI_VOICE_BTN_RECORD.to_string()
+                    tokens: cur_tok
+                    small()
+                    on_click: on_mic
+                }
+            }
+        };
+        nodes.push(mic_btn);
+        if is_spk {
+            let st_stop: AgentClientState = st_hdr.clone();
+            let on_stop = move |_: &UiEvent| {
+                st_stop.stop_voice_speaking();
+            };
+            let stop_btn: NodeId = view! {
+                EuvButton {
+                    label: PUI_VOICE_BTN_STOP_SPEAK.to_string()
+                    tokens: cur_tok
+                    outline()
+                    small()
+                    on_click: on_stop
+                }
+            };
+            nodes.push(stop_btn);
+        }
+        let st_ref: AgentClientState = st_hdr.clone();
+        let on_ref = move |_: &UiEvent| {
+            st_ref.refresh_voice_status();
+        };
+        let ref_btn: NodeId = mount_icon_action_btn(
+            AppIconGlyph::Refresh,
+            PUI_VOICE_BTN_REFRESH,
+            SHELL_ICON_BTN_SIZE_PX,
+            cur_tok,
+            on_ref,
+        );
+        nodes.push(ref_btn);
+        nodes
     };
-    let rec_btn: NodeId = view! {
-        EuvButton {
-            label: PUI_MEM_BTN_RECALL.to_string()
-            tokens: tokens
-            outline()
-            small()
-            on_click: on_recall
+    let hdr_actions_style: Style = style! {
+        FlexDirection::Row
+        FlexWrap::Wrap
+        AlignItems::Center
+        Gap(SPACE_XS)
+        FlexShrink(0.0)
+    };
+    let hdr_row_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Row
+        FlexWrap::Wrap
+        AlignItems::Center
+        JustifyContent::SpaceBetween
+        Gap(SPACE_SM)
+    };
+    let header_row: NodeId = view! {
+        row {
+            style: hdr_row_style
+            text {
+                style: title_style
+                { PUI_VOICE_TITLE }
+            }
+            row {
+                style: hdr_actions_style
+                bind_children: build_header_actions
+            }
         }
     };
-    let st_ref: AgentClientState = state.clone();
-    let on_refresh = move |_: &UiEvent| {
-        let _: bool = st_ref.dispatch_plugin_command(PUI_CMD_MEMORY_LIST);
+    let speak_sig: Signal<String> = Signal::new(String::new());
+    let stt_path_sig: Signal<String> = Signal::new(String::new());
+    let rate_idx: Signal<usize> = Signal::new(voice_rate_to_index(init_cfg.get_tts_rate()));
+    let lang_idx: Signal<usize> = Signal::new(voice_lang_to_index(init_cfg.get_stt_language()));
+    let speak_input: NodeId = view! {
+        EuvInput {
+            value: speak_sig
+            placeholder: PUI_VOICE_TTS_PLACEHOLDER.to_string()
+            tokens: live_tok
+        }
     };
-    let ref_btn: NodeId = view! {
+    let st_speak: AgentClientState = state.clone();
+    let on_speak = move |_: &UiEvent| {
+        let text: String = speak_sig.get_untracked();
+        if !text.trim().is_empty() {
+            st_speak.speak_text_now(text.trim());
+        }
+    };
+    let speak_btn: NodeId = view! {
         EuvButton {
-            label: PUI_MEM_BTN_REFRESH.to_string()
-            tokens: tokens
+            label: PUI_VOICE_BTN_SPEAK.to_string()
+            tokens: live_tok
+            small()
+            on_click: on_speak
+        }
+    };
+    let rate_seg: NodeId = view! {
+        EuvSegmented {
+            options: PUI_VOICE_RATE_OPTIONS
+            .iter()
+            .map(|s: &&str| (*s).to_string())
+            .collect()
+            selected: rate_idx
+            tokens: live_tok
+        }
+    };
+    let st_auto_spk: AgentClientState = state.clone();
+    let build_auto_speak_slot = move || -> Vec<NodeId> {
+        let cur_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let is_on: bool = cfg_sig.get().get_auto_speak_replies();
+        let st_t: AgentClientState = st_auto_spk.clone();
+        let on_t = move |_: &UiEvent| {
+            let mut next: VoiceConfig = st_t.get_voice_config().get_untracked();
+            let _: &mut VoiceConfig = next.set_auto_speak_replies(!is_on);
+            st_t.update_voice_config(next);
+        };
+        vec![mount_voice_bool_toggle(
+            PUI_VOICE_OPT_AUTO_SPEAK,
+            is_on,
+            cur_tok,
+            on_t,
+        )]
+    };
+    let stt_input: NodeId = view! {
+        EuvInput {
+            value: stt_path_sig
+            placeholder: PUI_VOICE_STT_PLACEHOLDER.to_string()
+            tokens: live_tok
+        }
+    };
+    let st_stt: AgentClientState = state.clone();
+    let on_transcribe = move |_: &UiEvent| {
+        let path_val: String = stt_path_sig.get_untracked();
+        if !path_val.trim().is_empty() {
+            st_stt.transcribe_voice_file_async(path_val.trim());
+        }
+    };
+    let transcribe_btn: NodeId = view! {
+        EuvButton {
+            label: PUI_VOICE_BTN_TRANSCRIBE.to_string()
+            tokens: live_tok
             outline()
             small()
-            on_click: on_refresh
+            on_click: on_transcribe
         }
+    };
+    let lang_seg: NodeId = view! {
+        EuvSegmented {
+            options: PUI_VOICE_LANG_OPTIONS
+            .iter()
+            .map(|s: &&str| (*s).to_string())
+            .collect()
+            selected: lang_idx
+            tokens: live_tok
+        }
+    };
+    let st_auto_sub: AgentClientState = state.clone();
+    let build_auto_submit_slot = move || -> Vec<NodeId> {
+        let cur_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let is_on: bool = cfg_sig.get().get_auto_submit_dictation();
+        let st_t: AgentClientState = st_auto_sub.clone();
+        let on_t = move |_: &UiEvent| {
+            let mut next: VoiceConfig = st_t.get_voice_config().get_untracked();
+            let _: &mut VoiceConfig = next.set_auto_submit_dictation(!is_on);
+            st_t.update_voice_config(next);
+        };
+        vec![mount_voice_bool_toggle(
+            PUI_VOICE_OPT_AUTO_SUBMIT,
+            is_on,
+            cur_tok,
+            on_t,
+        )]
     };
     let input_wrap_style: Style = style! {
         FlexGrow(1.0)
@@ -220,56 +851,40 @@ fn mount_memory_workbench_card(
         MinWidth(Length::Px(200.0))
         FlexDirection::Column
     };
-    let row_style: Style = style! {
+    let bar_row_style: Style = style! {
         Width(Length::Percent(100.0))
         FlexDirection::Row
         FlexWrap::Wrap
         AlignItems::Center
         Gap(SPACE_SM)
     };
-    let add_row: NodeId = view! {
-        row {
-            style: row_style
-            column {
-                style: input_wrap_style
-                { fact_input }
-            }
-            { rem_btn }
-        }
+    let rate_wrap_style: Style = style! {
+        Width(Length::Px(PUI_VOICE_RATE_SEG_WIDTH_PX))
+        MaxWidth(Length::Percent(100.0))
+        FlexShrink(1.0)
+        FlexDirection::Column
     };
-    let add_field: NodeId = view! {
-        EuvField {
-            label: PUI_MEM_ADD_LABEL.to_string()
-            error: String::new()
-            control: add_row
-            tokens: tokens
-        }
+    let lang_wrap_style: Style = style! {
+        Width(Length::Px(PUI_VOICE_LANG_SEG_WIDTH_PX))
+        MaxWidth(Length::Percent(100.0))
+        FlexShrink(1.0)
+        FlexDirection::Column
     };
-    let recall_row: NodeId = view! {
-        row {
-            style: row_style
-            column {
-                style: input_wrap_style
-                { recall_input }
-            }
-            { rec_btn }
-            { ref_btn }
-        }
+    let opt_slot_style: Style = style! {
+        FlexDirection::Row
+        AlignItems::Center
+        FlexShrink(0.0)
     };
-    let recall_field: NodeId = view! {
-        EuvField {
-            label: PUI_MEM_RECALL_LABEL.to_string()
-            error: String::new()
-            control: recall_row
-            tokens: tokens
-        }
+    let opts_row_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Row
+        FlexWrap::Wrap
+        AlignItems::Center
+        JustifyContent::SpaceBetween
+        Gap(SPACE_SM)
     };
-    let heading_style: Style = style! {
-        FontSize(geo.get_font_heading())
-        FontWeight::SemiBold
-        TextColor(pal.get_foreground())
-    };
-    let card_style: Style = style! {
+    let mid_div: NodeId = EuvDivider::horizontal(live_tok).mount();
+    let test_card_style: Style = style! {
         Width(Length::Percent(100.0))
         FlexDirection::Column
         Gap(SPACE_SM)
@@ -277,48 +892,245 @@ fn mount_memory_workbench_card(
         Background(pal.get_card())
         Border::new(geo.get_border_width(), pal.get_border())
         Radius(card_radius)
-        geo.get_shadow_xs()
     };
-    view! {
+    let test_card: NodeId = view! {
         column {
-            style: card_style
-            text {
-                style: heading_style
-                { PUI_MEM_WORKBENCH_TITLE }
+            style: test_card_style
+            row {
+                style: bar_row_style
+                column {
+                    style: input_wrap_style
+                    { speak_input }
+                }
+                { speak_btn }
             }
-            { add_field }
-            { recall_field }
+            row {
+                style: opts_row_style
+                column {
+                    style: rate_wrap_style
+                    { rate_seg }
+                }
+                row {
+                    style: opt_slot_style
+                    bind_children: build_auto_speak_slot
+                }
+            }
+            { mid_div }
+            row {
+                style: bar_row_style
+                column {
+                    style: input_wrap_style
+                    { stt_input }
+                }
+                { transcribe_btn }
+            }
+            row {
+                style: opts_row_style
+                column {
+                    style: lang_wrap_style
+                    { lang_seg }
+                }
+                row {
+                    style: opt_slot_style
+                    bind_children: build_auto_submit_slot
+                }
+            }
         }
-    }
+    };
+    let build_notice = move || -> Vec<NodeId> {
+        let cur_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let msg: String = notice_sig.get();
+        if msg.trim().is_empty() {
+            return Vec::new();
+        }
+        let tone: EuvTone = if is_voice_error_notice(&msg) {
+            EuvTone::Destructive
+        } else {
+            EuvTone::Primary
+        };
+        let alert: NodeId = view! {
+            EuvAlert {
+                title: PUI_VOICE_TITLE.to_string()
+                description: msg
+                tone: tone
+                tokens: cur_tok
+            }
+        };
+        vec![alert]
+    };
+    let notice_host_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Column
+    };
+    let notice_host: NodeId = view! {
+        column {
+            style: notice_host_style
+            bind_children: build_notice
+        }
+    };
+    let st_catalog: AgentClientState = state.clone();
+    let prefs_sig: Signal<UserPreferences> = state.get_user_preferences();
+    let build_catalog = move || -> Vec<NodeId> {
+        let cur_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let cp: ThemePalette = cur_tok.get_palette();
+        let cg: ThemeGeometry = cur_tok.get_geometry();
+        let prefs: UserPreferences = prefs_sig.get();
+        let rad: f32 = resolve_pui_card_radius(cg, prefs.get_corner_radius());
+        let cfg: VoiceConfig = cfg_sig.get();
+        let status: VoiceEngineStatus = status_sig.get();
+        let installed: &[String] = status.get_installed_model_ids();
+        let all_models: Vec<BuiltInVoiceModelSpec> = builtin_voice_model_catalog();
+        let sec_style: Style = style! {
+            FontSize(11.0)
+            FontWeight::SemiBold
+            TextColor(cp.get_muted_foreground())
+            Padding(Edges::new(4.0, 0.0, 0.0, 0.0))
+        };
+        let mut nodes: Vec<NodeId> = Vec::with_capacity(all_models.len() + 2);
+        nodes.push(view! {
+            text {
+                style: sec_style
+                { PUI_VOICE_SEC_TTS }
+            }
+        });
+        for spec in all_models
+            .iter()
+            .filter(|m: &&BuiltInVoiceModelSpec| m.get_kind() == VoiceModelKind::Tts)
+        {
+            let is_active: bool = spec.get_id().as_str() == cfg.get_active_tts_model_id().as_str();
+            let is_inst: bool = installed.iter().any(|id: &String| id == spec.get_id());
+            nodes.push(mount_voice_model_card(
+                spec,
+                is_active,
+                is_inst,
+                rad,
+                &st_catalog,
+                cur_tok,
+            ));
+        }
+        nodes.push(view! {
+            text {
+                style: sec_style
+                { PUI_VOICE_SEC_STT }
+            }
+        });
+        for spec in all_models
+            .iter()
+            .filter(|m: &&BuiltInVoiceModelSpec| m.get_kind() == VoiceModelKind::Stt)
+        {
+            let is_active: bool = spec.get_id().as_str() == cfg.get_active_stt_model_id().as_str();
+            let is_inst: bool = installed.iter().any(|id: &String| id == spec.get_id());
+            nodes.push(mount_voice_model_card(
+                spec,
+                is_active,
+                is_inst,
+                rad,
+                &st_catalog,
+                cur_tok,
+            ));
+        }
+        nodes
+    };
+    let catalog_col_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Column
+        Gap(SPACE_SM)
+    };
+    let catalog_host: NodeId = view! {
+        column {
+            style: catalog_col_style
+            bind_children: build_catalog
+        }
+    };
+    let root: NodeId = mount_minimal_plugin_scroll_stage(
+        state,
+        vec![header_row, test_card, notice_host, catalog_host],
+        live_tok,
+    );
+    let st_sync: AgentClientState = state.clone();
+    let (voice_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        let _: Effect = Effect::new(move || {
+            let cur_cfg: VoiceConfig = cfg_sig.get();
+            let _: bool = rate_idx.set_if_changed(voice_rate_to_index(cur_cfg.get_tts_rate()));
+            let _: bool = lang_idx.set_if_changed(voice_lang_to_index(cur_cfg.get_stt_language()));
+        });
+        let st_rate: AgentClientState = st_sync.clone();
+        let _: Effect = Effect::new(move || {
+            let idx: usize = rate_idx.get();
+            let target_rate: f32 = PUI_VOICE_RATE_VALUES
+                .get(idx)
+                .copied()
+                .unwrap_or(VOICE_TTS_RATE_DEFAULT);
+            let mut cur: VoiceConfig = st_rate.get_voice_config().get_untracked();
+            if (cur.get_tts_rate() - target_rate).abs() > 0.01 {
+                let _: &mut VoiceConfig = cur.set_tts_rate(target_rate);
+                st_rate.update_voice_config(cur);
+            }
+        });
+        Effect::new(move || {
+            let idx: usize = lang_idx.get();
+            let target_lang: &str = PUI_VOICE_LANG_OPTIONS
+                .get(idx)
+                .copied()
+                .unwrap_or(VOICE_DEFAULT_STT_LANGUAGE);
+            let mut cur: VoiceConfig = st_sync.get_voice_config().get_untracked();
+            if cur.get_stt_language().as_str() != target_lang {
+                let _: &mut VoiceConfig = cur.set_stt_language(target_lang.to_string());
+                st_sync.update_voice_config(cur);
+            }
+        })
+    });
+    let ctx: Context = current_context();
+    ctx.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.attach_scope(root, voice_scope);
+        },
+        (),
+    );
+    root
 }
 
-/// Mounts the specialized Multi-Source DeepSearch interactive workbench (`view.deepsearch`) with query input and 1-click workspace sample chips.
+/// Mounts the minimalist Linear/Raycast-style DeepSearch view (`view.deepsearch`) with a 1-line title, single search bar, conditional example chips, and direct evidence stream.
 ///
 /// # Arguments
 ///
 /// - `&AgentClientState` - Shared reactive client state.
-/// - `f32` - Card padding in logical pixels.
-/// - `f32` - Card corner radius in logical pixels.
+/// - `String` - Owning plugin identifier (`builtin.deepsearch`).
+/// - `Vec<DynamicUiBlock>` - Optional fallback blocks.
 /// - `ThemeTokens` - Active design tokens.
 ///
 /// # Returns
 ///
-/// - `NodeId` - Mounted DeepSearch workbench card handle.
+/// - `NodeId` - Mounted minimalist DeepSearch view handle.
 #[must_use]
-fn mount_deepsearch_workbench_card(
+fn mount_minimal_deepsearch_view(
     state: &AgentClientState,
-    card_pad: f32,
-    card_radius: f32,
+    plugin_id: String,
+    default_blocks: Vec<DynamicUiBlock>,
     tokens: ThemeTokens,
 ) -> NodeId {
-    let pal: ThemePalette = tokens.get_palette();
-    let geo: ThemeGeometry = tokens.get_geometry();
+    let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let pal: ThemePalette = live_tok.get_palette();
+    let geo: ThemeGeometry = live_tok.get_geometry();
+    let init_prefs: UserPreferences = state.get_user_preferences().get_untracked();
+    let (_, _, gap_px): (f32, f32, f32) = resolve_pui_density_metrics(init_prefs.get_density());
+    let title_style: Style = style! {
+        FontSize((geo.get_font_heading() + 1.0) * init_prefs.get_font_scale().factor())
+        FontWeight::SemiBold
+        TextColor(pal.get_foreground())
+    };
+    let header_row: NodeId = view! {
+        text {
+            style: title_style
+            { PUI_DS_WORKBENCH_TITLE }
+        }
+    };
     let query_sig: Signal<String> = Signal::new(String::new());
     let query_input: NodeId = view! {
         EuvInput {
             value: query_sig
             placeholder: PUI_DS_QUERY_PLACEHOLDER.to_string()
-            tokens: tokens
+            tokens: live_tok
         }
     };
     let st_run: AgentClientState = state.clone();
@@ -333,36 +1145,14 @@ fn mount_deepsearch_workbench_card(
         let cmd: String = format!("{PUI_CMD_DEEPSEARCH_PREFIX}{target}");
         let _: bool = st_run.dispatch_plugin_command(&cmd);
     };
-    let run_btn: NodeId = view! {
+    let search_btn: NodeId = view! {
         EuvButton {
             label: PUI_DS_BTN_RUN.to_string()
-            tokens: tokens
+            tokens: live_tok
             small()
             on_click: on_run
         }
     };
-    let mut quick_row: EuvActionRow = EuvActionRow::new();
-    let sample_terms: [&str; 3] = [PUI_DS_SAMPLE_1, PUI_DS_SAMPLE_2, PUI_DS_SAMPLE_3];
-    for term in sample_terms.into_iter() {
-        let st_pick: AgentClientState = state.clone();
-        let q_target: Signal<String> = query_sig;
-        let on_pick = move |_: &UiEvent| {
-            let _: bool = q_target.set_if_changed(term.to_string());
-            let cmd: String = format!("{PUI_CMD_DEEPSEARCH_PREFIX}{term}");
-            let _: bool = st_pick.dispatch_plugin_command(&cmd);
-        };
-        let chip_btn: NodeId = view! {
-            EuvButton {
-                label: term.to_string()
-                tokens: tokens
-                outline()
-                small()
-                on_click: on_pick
-            }
-        };
-        quick_row = quick_row.child(chip_btn);
-    }
-    let quick_actions: NodeId = quick_row.mount();
     let input_wrap_style: Style = style! {
         FlexGrow(1.0)
         FlexShrink(1.0)
@@ -376,79 +1166,279 @@ fn mount_deepsearch_workbench_card(
         AlignItems::Center
         Gap(SPACE_SM)
     };
-    let heading_style: Style = style! {
-        FontSize(geo.get_font_heading())
-        FontWeight::SemiBold
-        TextColor(pal.get_foreground())
+    let search_bar: NodeId = view! {
+        row {
+            style: search_row_style
+            column {
+                style: input_wrap_style
+                { query_input }
+            }
+            { search_btn }
+        }
     };
-    let quick_lbl_style: Style = style! {
-        FontSize(11.0)
-        FontWeight::SemiBold
-        TextColor(pal.get_muted_foreground())
+    let outputs_sig: Signal<BTreeMap<String, Vec<DynamicUiBlock>>> =
+        state.get_plugin_view_outputs();
+    let pid_for_chips: String = plugin_id.clone();
+    let st_chips: AgentClientState = state.clone();
+    let build_example_chips = move || -> Vec<NodeId> {
+        let cur_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let has_output: bool = outputs_sig
+            .get()
+            .get(&pid_for_chips)
+            .is_some_and(|list: &Vec<DynamicUiBlock>| !list.is_empty());
+        if has_output {
+            return Vec::new();
+        }
+        let mut quick_row: EuvActionRow = EuvActionRow::new();
+        let sample_terms: [&str; 3] = [PUI_DS_SAMPLE_1, PUI_DS_SAMPLE_2, PUI_DS_SAMPLE_3];
+        for term in sample_terms.into_iter() {
+            let st_pick: AgentClientState = st_chips.clone();
+            let q_target: Signal<String> = query_sig;
+            let on_pick = move |_: &UiEvent| {
+                let _: bool = q_target.set_if_changed(term.to_string());
+                let cmd: String = format!("{PUI_CMD_DEEPSEARCH_PREFIX}{term}");
+                let _: bool = st_pick.dispatch_plugin_command(&cmd);
+            };
+            let chip_btn: NodeId = view! {
+                EuvButton {
+                    label: term.to_string()
+                    tokens: cur_tok
+                    outline()
+                    small()
+                    on_click: on_pick
+                }
+            };
+            quick_row = quick_row.child(chip_btn);
+        }
+        vec![quick_row.mount()]
     };
-    let card_style: Style = style! {
+    let chips_host_style: Style = style! {
         Width(Length::Percent(100.0))
         FlexDirection::Column
-        Gap(SPACE_SM)
-        Padding(Edges::all(card_pad))
-        Background(pal.get_card())
-        Border::new(geo.get_border_width(), pal.get_border())
-        Radius(card_radius)
-        geo.get_shadow_xs()
     };
-    view! {
+    let chips_host: NodeId = view! {
         column {
-            style: card_style
-            text {
-                style: heading_style
-                { PUI_DS_WORKBENCH_TITLE }
-            }
-            row {
-                style: search_row_style
-                column {
-                    style: input_wrap_style
-                    { query_input }
-                }
-                { run_btn }
-            }
-            text {
-                style: quick_lbl_style
-                { PUI_DS_QUICK_LABEL }
-            }
-            { quick_actions }
+            style: chips_host_style
+            bind_children: build_example_chips
         }
-    }
+    };
+    let output_stream: NodeId = mount_plugin_output_stream(
+        state,
+        plugin_id,
+        default_blocks,
+        PUI_DS_EMPTY_HINT,
+        gap_px,
+        live_tok,
+    );
+    mount_minimal_plugin_scroll_stage(
+        state,
+        vec![header_row, search_bar, chips_host, output_stream],
+        live_tok,
+    )
 }
 
-/// Mounts the specialized Execution Ledger and Agent Evals interactive workbench (`view.replay`).
+/// Mounts the minimalist Linear/Raycast-style Long-Term Memory view (`view.memory`) with a 1-line header, inline Save bar, compact Filter bar, and direct memory stream.
 ///
 /// # Arguments
 ///
 /// - `&AgentClientState` - Shared reactive client state.
-/// - `f32` - Card padding in logical pixels.
-/// - `f32` - Card corner radius in logical pixels.
+/// - `String` - Owning plugin identifier (`builtin.memory`).
+/// - `Vec<DynamicUiBlock>` - Optional fallback blocks.
 /// - `ThemeTokens` - Active design tokens.
 ///
 /// # Returns
 ///
-/// - `NodeId` - Mounted Replay and Evals workbench card handle.
+/// - `NodeId` - Mounted minimalist Memory view handle.
 #[must_use]
-fn mount_replay_workbench_card(
+fn mount_minimal_memory_view(
     state: &AgentClientState,
-    card_pad: f32,
-    card_radius: f32,
+    plugin_id: String,
+    default_blocks: Vec<DynamicUiBlock>,
     tokens: ThemeTokens,
 ) -> NodeId {
-    let pal: ThemePalette = tokens.get_palette();
-    let geo: ThemeGeometry = tokens.get_geometry();
+    let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let pal: ThemePalette = live_tok.get_palette();
+    let geo: ThemeGeometry = live_tok.get_geometry();
+    let init_prefs: UserPreferences = state.get_user_preferences().get_untracked();
+    let (_, _, gap_px): (f32, f32, f32) = resolve_pui_density_metrics(init_prefs.get_density());
+    let title_style: Style = style! {
+        FontSize((geo.get_font_heading() + 1.0) * init_prefs.get_font_scale().factor())
+        FontWeight::SemiBold
+        TextColor(pal.get_foreground())
+    };
+    let st_ref: AgentClientState = state.clone();
+    let on_refresh = move |_: &UiEvent| {
+        let _: bool = st_ref.dispatch_plugin_command(PUI_CMD_MEMORY_LIST);
+    };
+    let refresh_btn: NodeId = mount_icon_action_btn(
+        AppIconGlyph::Refresh,
+        PUI_MEM_BTN_REFRESH,
+        SHELL_ICON_BTN_SIZE_PX,
+        live_tok,
+        on_refresh,
+    );
+    let hdr_row_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Row
+        AlignItems::Center
+        JustifyContent::SpaceBetween
+        Gap(SPACE_SM)
+    };
+    let header_row: NodeId = view! {
+        row {
+            style: hdr_row_style
+            text {
+                style: title_style
+                { PUI_MEM_WORKBENCH_TITLE }
+            }
+            { refresh_btn }
+        }
+    };
+    let fact_sig: Signal<String> = Signal::new(String::new());
+    let recall_sig: Signal<String> = Signal::new(String::new());
+    let fact_input: NodeId = view! {
+        EuvInput {
+            value: fact_sig
+            placeholder: PUI_MEM_ADD_PLACEHOLDER.to_string()
+            tokens: live_tok
+        }
+    };
+    let st_rem: AgentClientState = state.clone();
+    let on_remember = move |_: &UiEvent| {
+        let text: String = fact_sig.get_untracked();
+        let trimmed: &str = text.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        let cmd: String = format!("{PUI_CMD_REMEMBER_PREFIX}{trimmed}");
+        let _: bool = st_rem.dispatch_plugin_command(&cmd);
+        let _: bool = fact_sig.set_if_changed(String::new());
+    };
+    let save_btn: NodeId = view! {
+        EuvButton {
+            label: PUI_MEM_BTN_REMEMBER.to_string()
+            tokens: live_tok
+            small()
+            on_click: on_remember
+        }
+    };
+    let recall_input: NodeId = view! {
+        EuvInput {
+            value: recall_sig
+            placeholder: PUI_MEM_RECALL_PLACEHOLDER.to_string()
+            tokens: live_tok
+        }
+    };
+    let st_rec: AgentClientState = state.clone();
+    let on_recall = move |_: &UiEvent| {
+        let query: String = recall_sig.get_untracked();
+        let trimmed: &str = query.trim();
+        let cmd: String = if trimmed.is_empty() {
+            PUI_CMD_MEMORY_LIST.to_string()
+        } else {
+            format!("{PUI_CMD_RECALL_PREFIX}{trimmed}")
+        };
+        let _: bool = st_rec.dispatch_plugin_command(&cmd);
+    };
+    let filter_btn: NodeId = view! {
+        EuvButton {
+            label: PUI_MEM_BTN_RECALL.to_string()
+            tokens: live_tok
+            outline()
+            small()
+            on_click: on_recall
+        }
+    };
+    let input_wrap_style: Style = style! {
+        FlexGrow(1.0)
+        FlexShrink(1.0)
+        MinWidth(Length::Px(200.0))
+        FlexDirection::Column
+    };
+    let bar_row_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Row
+        FlexWrap::Wrap
+        AlignItems::Center
+        Gap(SPACE_SM)
+    };
+    let add_bar: NodeId = view! {
+        row {
+            style: bar_row_style
+            column {
+                style: input_wrap_style
+                { fact_input }
+            }
+            { save_btn }
+        }
+    };
+    let filter_bar: NodeId = view! {
+        row {
+            style: bar_row_style
+            column {
+                style: input_wrap_style
+                { recall_input }
+            }
+            { filter_btn }
+        }
+    };
+    let output_stream: NodeId = mount_plugin_output_stream(
+        state,
+        plugin_id,
+        default_blocks,
+        PUI_MEM_EMPTY_HINT,
+        gap_px,
+        live_tok,
+    );
+    mount_minimal_plugin_scroll_stage(
+        state,
+        vec![header_row, add_bar, filter_bar, output_stream],
+        live_tok,
+    )
+}
+
+/// Mounts the minimalist Linear/Raycast-style Replay and Evals view (`view.replay`) with a 1-line header, collapsible `+ Record` eval drawer, and direct timeline output.
+///
+/// # Arguments
+///
+/// - `&AgentClientState` - Shared reactive client state.
+/// - `String` - Owning plugin identifier (`builtin.replay`).
+/// - `Vec<DynamicUiBlock>` - Optional fallback blocks.
+/// - `ThemeTokens` - Active design tokens.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted minimalist Replay and Evals view handle.
+#[must_use]
+fn mount_minimal_replay_view(
+    state: &AgentClientState,
+    plugin_id: String,
+    default_blocks: Vec<DynamicUiBlock>,
+    tokens: ThemeTokens,
+) -> NodeId {
+    let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let pal: ThemePalette = live_tok.get_palette();
+    let geo: ThemeGeometry = live_tok.get_geometry();
+    let init_prefs: UserPreferences = state.get_user_preferences().get_untracked();
+    let (_, card_pad, gap_px): (f32, f32, f32) =
+        resolve_pui_density_metrics(init_prefs.get_density());
+    let card_radius: f32 = resolve_pui_card_radius(geo, init_prefs.get_corner_radius());
+    let record_open: Signal<bool> = Signal::new(false);
+    let suite_sig: Signal<String> = Signal::new(String::new());
+    let score_sig: Signal<String> = Signal::new(PUI_RPL_DEFAULT_SCORE.to_string());
+    let title_style: Style = style! {
+        FontSize((geo.get_font_heading() + 1.0) * init_prefs.get_font_scale().factor())
+        FontWeight::SemiBold
+        TextColor(pal.get_foreground())
+    };
     let st_replay: AgentClientState = state.clone();
     let on_replay = move |_: &UiEvent| {
         let _: bool = st_replay.dispatch_plugin_command(PUI_CMD_REPLAY_SHOW);
     };
-    let replay_btn: NodeId = view! {
+    let refresh_btn: NodeId = view! {
         EuvButton {
             label: PUI_RPL_BTN_REFRESH.to_string()
-            tokens: tokens
+            tokens: live_tok
             small()
             on_click: on_replay
         }
@@ -460,316 +1450,209 @@ fn mount_replay_workbench_card(
     let evals_btn: NodeId = view! {
         EuvButton {
             label: PUI_RPL_BTN_EVALS.to_string()
-            tokens: tokens
+            tokens: live_tok
             outline()
             small()
             on_click: on_evals
         }
     };
-    let top_actions: NodeId = EuvActionRow::new()
-        .child(replay_btn)
-        .child(evals_btn)
-        .mount();
-    let suite_sig: Signal<String> = Signal::new(String::new());
-    let score_sig: Signal<String> = Signal::new(PUI_RPL_DEFAULT_SCORE.to_string());
-    let suite_input: NodeId = view! {
-        EuvInput {
-            value: suite_sig
-            placeholder: PUI_RPL_SUITE_PLACEHOLDER.to_string()
-            tokens: tokens
-        }
+    let build_record_toggle = move || -> Vec<NodeId> {
+        let cur_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let is_open: bool = record_open.get();
+        let on_toggle = move |_: &UiEvent| {
+            let _: bool = record_open.set_if_changed(!is_open);
+        };
+        let lbl: &str = if is_open {
+            PUI_RPL_BTN_CLOSE_RECORD
+        } else {
+            PUI_RPL_BTN_RECORD
+        };
+        let btn: NodeId = view! {
+            EuvButton {
+                label: lbl.to_string()
+                tokens: cur_tok
+                outline()
+                small()
+                on_click: on_toggle
+            }
+        };
+        vec![btn]
     };
-    let score_input: NodeId = view! {
-        EuvInput {
-            value: score_sig
-            placeholder: PUI_RPL_SCORE_PLACEHOLDER.to_string()
-            tokens: tokens
+    let toggle_slot_style: Style = style! {
+        FlexDirection::Row
+        AlignItems::Center
+        FlexShrink(0.0)
+    };
+    let actions_style: Style = style! {
+        FlexDirection::Row
+        FlexWrap::Wrap
+        AlignItems::Center
+        Gap(SPACE_XS)
+        FlexShrink(0.0)
+    };
+    let hdr_row_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Row
+        FlexWrap::Wrap
+        AlignItems::Center
+        JustifyContent::SpaceBetween
+        Gap(SPACE_SM)
+    };
+    let header_row: NodeId = view! {
+        row {
+            style: hdr_row_style
+            text {
+                style: title_style
+                { PUI_RPL_WORKBENCH_TITLE }
+            }
+            row {
+                style: actions_style
+                { refresh_btn }
+                { evals_btn }
+                row {
+                    style: toggle_slot_style
+                    bind_children: build_record_toggle
+                }
+            }
         }
     };
     let st_rec: AgentClientState = state.clone();
-    let on_record = move |_: &UiEvent| {
-        let suite: String = suite_sig.get_untracked();
-        let trimmed_suite: &str = suite.trim();
-        if trimmed_suite.is_empty() {
-            return;
+    let build_record_drawer = move || -> Vec<NodeId> {
+        if !record_open.get() {
+            return Vec::new();
         }
-        let raw_score: String = score_sig.get_untracked();
-        let clean_score: &str = if raw_score.trim().is_empty() {
-            PUI_RPL_DEFAULT_SCORE
-        } else {
-            raw_score.trim()
+        let cur_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let cp: ThemePalette = cur_tok.get_palette();
+        let cg: ThemeGeometry = cur_tok.get_geometry();
+        let suite_input: NodeId = view! {
+            EuvInput {
+                value: suite_sig
+                placeholder: PUI_RPL_SUITE_PLACEHOLDER.to_string()
+                tokens: cur_tok
+            }
         };
-        let cmd: String = format!("{PUI_CMD_EVALS_ADD_PREFIX}{trimmed_suite} {clean_score}");
-        let _: bool = st_rec.dispatch_plugin_command(&cmd);
-        let _: bool = suite_sig.set_if_changed(String::new());
-    };
-    let record_btn: NodeId = view! {
-        EuvButton {
-            label: PUI_RPL_BTN_RECORD.to_string()
-            tokens: tokens
-            outline()
-            small()
-            on_click: on_record
-        }
-    };
-    let suite_wrap_style: Style = style! {
-        FlexGrow(1.0)
-        FlexShrink(1.0)
-        MinWidth(Length::Px(180.0))
-        FlexDirection::Column
-    };
-    let score_wrap_style: Style = style! {
-        Width(Length::Px(110.0))
-        FlexShrink(0.0)
-        FlexDirection::Column
-    };
-    let rec_row_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FlexDirection::Row
-        FlexWrap::Wrap
-        AlignItems::Center
-        Gap(SPACE_SM)
-    };
-    let rec_row: NodeId = view! {
-        row {
-            style: rec_row_style
-            column {
-                style: suite_wrap_style
-                { suite_input }
+        let score_input: NodeId = view! {
+            EuvInput {
+                value: score_sig
+                placeholder: PUI_RPL_SCORE_PLACEHOLDER.to_string()
+                tokens: cur_tok
             }
-            column {
-                style: score_wrap_style
-                { score_input }
+        };
+        let st_save: AgentClientState = st_rec.clone();
+        let on_save = move |_: &UiEvent| {
+            let suite: String = suite_sig.get_untracked();
+            let trimmed_suite: &str = suite.trim();
+            if trimmed_suite.is_empty() {
+                return;
             }
-            { record_btn }
-        }
+            let raw_score: String = score_sig.get_untracked();
+            let clean_score: &str = if raw_score.trim().is_empty() {
+                PUI_RPL_DEFAULT_SCORE
+            } else {
+                raw_score.trim()
+            };
+            let cmd: String = format!("{PUI_CMD_EVALS_ADD_PREFIX}{trimmed_suite} {clean_score}");
+            let _: bool = st_save.dispatch_plugin_command(&cmd);
+            let _: bool = suite_sig.set_if_changed(String::new());
+            let _: bool = record_open.set_if_changed(false);
+        };
+        let save_btn: NodeId = view! {
+            EuvButton {
+                label: PUI_RPL_BTN_SAVE_EVAL.to_string()
+                tokens: cur_tok
+                small()
+                on_click: on_save
+            }
+        };
+        let suite_wrap_style: Style = style! {
+            FlexGrow(1.0)
+            FlexShrink(1.0)
+            MinWidth(Length::Px(180.0))
+            FlexDirection::Column
+        };
+        let score_wrap_style: Style = style! {
+            Width(Length::Px(104.0))
+            FlexShrink(0.0)
+            FlexDirection::Column
+        };
+        let drawer_style: Style = style! {
+            Width(Length::Percent(100.0))
+            FlexDirection::Row
+            FlexWrap::Wrap
+            AlignItems::Center
+            Gap(SPACE_SM)
+            Padding(Edges::all(card_pad))
+            Background(cp.get_card())
+            Border::new(cg.get_border_width(), cp.get_border())
+            Radius(card_radius)
+        };
+        let drawer: NodeId = view! {
+            row {
+                style: drawer_style
+                column {
+                    style: suite_wrap_style
+                    { suite_input }
+                }
+                column {
+                    style: score_wrap_style
+                    { score_input }
+                }
+                { save_btn }
+            }
+        };
+        vec![drawer]
     };
-    let rec_field: NodeId = view! {
-        EuvField {
-            label: PUI_RPL_RECORD_LABEL.to_string()
-            error: String::new()
-            control: rec_row
-            tokens: tokens
-        }
-    };
-    let heading_style: Style = style! {
-        FontSize(geo.get_font_heading())
-        FontWeight::SemiBold
-        TextColor(pal.get_foreground())
-    };
-    let divider: NodeId = EuvDivider::horizontal(tokens).mount();
-    let card_style: Style = style! {
+    let drawer_host_style: Style = style! {
         Width(Length::Percent(100.0))
         FlexDirection::Column
-        Gap(SPACE_SM)
-        Padding(Edges::all(card_pad))
-        Background(pal.get_card())
-        Border::new(geo.get_border_width(), pal.get_border())
-        Radius(card_radius)
-        geo.get_shadow_xs()
     };
-    view! {
+    let drawer_host: NodeId = view! {
         column {
-            style: card_style
-            text {
-                style: heading_style
-                { PUI_RPL_WORKBENCH_TITLE }
-            }
-            { top_actions }
-            { divider }
-            { rec_field }
-        }
-    }
-}
-
-/// Mounts the universal command trigger and metadata card for dynamically imported external plugin views.
-///
-/// # Arguments
-///
-/// - `&PluginManifest` - Manifest describing the external plugin's commands, tools, and metadata.
-/// - `&AgentClientState` - Shared reactive client state.
-/// - `f32` - Card padding in logical pixels.
-/// - `f32` - Card corner radius in logical pixels.
-/// - `ThemeTokens` - Active design tokens.
-///
-/// # Returns
-///
-/// - `NodeId` - Mounted external plugin commands card handle.
-#[must_use]
-fn mount_generic_plugin_commands_card(
-    manifest: &PluginManifest,
-    state: &AgentClientState,
-    card_pad: f32,
-    card_radius: f32,
-    tokens: ThemeTokens,
-) -> NodeId {
-    let pal: ThemePalette = tokens.get_palette();
-    let geo: ThemeGeometry = tokens.get_geometry();
-    let mut cmd_row: EuvActionRow = EuvActionRow::new();
-    for (idx, cmd_spec) in manifest.get_commands().iter().enumerate() {
-        let trigger_str: String = cmd_spec.get_trigger().clone();
-        let label_str: String = cmd_spec.get_trigger().clone();
-        let st_cmd: AgentClientState = state.clone();
-        let on_run_cmd = move |_: &UiEvent| {
-            let _: bool = st_cmd.dispatch_plugin_command(&trigger_str);
-        };
-        let btn: NodeId = if idx == 0 {
-            view! {
-                EuvButton {
-                    label: label_str
-                    tokens: tokens
-                    small()
-                    on_click: on_run_cmd
-                }
-            }
-        } else {
-            view! {
-                EuvButton {
-                    label: label_str
-                    tokens: tokens
-                    outline()
-                    small()
-                    on_click: on_run_cmd
-                }
-            }
-        };
-        cmd_row = cmd_row.child(btn);
-    }
-    let cmd_bar: NodeId = cmd_row.mount();
-    let mut meta_chips: Vec<NodeId> = vec![
-        mount_pui_chip(format!("ID: {}", manifest.get_id()), tokens),
-        mount_pui_chip(format!("Author: {}", manifest.get_author()), tokens),
-        mount_pui_chip(
-            format!("Commands: {}", manifest.get_commands().len()),
-            tokens,
-        ),
-        mount_pui_chip(format!("Tools: {}", manifest.get_tools().len()), tokens),
-    ];
-    if !manifest.get_skill_packs().is_empty() {
-        meta_chips.push(mount_pui_chip(
-            format!("Skills: {}", manifest.get_skill_packs().len()),
-            tokens,
-        ));
-    }
-    let chips_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FlexDirection::Row
-        FlexWrap::Wrap
-        AlignItems::Center
-        Gap(6.0)
-    };
-    let chips_row: NodeId = view! {
-        row {
-            style: chips_style
+            style: drawer_host_style
+            bind_children: build_record_drawer
         }
     };
-    let ctx: Context = current_context();
-    ctx.get_scene().with_write(
-        |tree: &mut SceneTree| {
-            for chip in meta_chips.into_iter() {
-                tree.append_child(chips_row, chip);
-            }
-        },
-        (),
+    let output_stream: NodeId = mount_plugin_output_stream(
+        state,
+        plugin_id,
+        default_blocks,
+        PUI_RPL_EMPTY_HINT,
+        gap_px,
+        live_tok,
     );
-    let heading_style: Style = style! {
-        FontSize(geo.get_font_heading())
-        FontWeight::SemiBold
-        TextColor(pal.get_foreground())
-    };
-    let card_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FlexDirection::Column
-        Gap(SPACE_SM)
-        Padding(Edges::all(card_pad))
-        Background(pal.get_card())
-        Border::new(geo.get_border_width(), pal.get_border())
-        Radius(card_radius)
-        geo.get_shadow_xs()
-    };
-    view! {
-        column {
-            style: card_style
-            text {
-                style: heading_style
-                { PUI_SEC_COMMANDS }
-            }
-            { chips_row }
-            { cmd_bar }
-        }
-    }
+    mount_minimal_plugin_scroll_stage(
+        state,
+        vec![header_row, drawer_host, output_stream],
+        live_tok,
+    )
 }
 
-/// Mounts the active center stage view identified by `view_id`, routing compiled views and external dynamic plugin views lazily.
+/// Mounts the universal view for dynamically imported external plugins preserving origin/reload actions, quick slash commands, and live GPU `DynamicUiBlock` output.
 ///
 /// # Arguments
 ///
-/// - `&str` - Active canonical plugin view identifier (e.g. `"core.chat"`, `"core.plugins"`, `"view.memory"`, or dynamic view ID).
+/// - `&PluginStatusSnapshot` - Snapshot for the imported plugin.
+/// - `&PluginViewSpec` - Contributed sidebar view descriptor.
 /// - `&AgentClientState` - Shared reactive client state.
-/// - `ThemeTokens` - Active design tokens.
-/// - `bool` - `true` when mounted inside a compact mobile viewport.
-/// - `f32` - Current logical viewport height in pixels.
-///
-/// # Returns
-///
-/// - `NodeId` - Mounted native `euv-ui` view node handle.
-#[must_use]
-pub fn mount_plugin_view(
-    view_id: &str,
-    state: &AgentClientState,
-    tokens: ThemeTokens,
-    is_compact: bool,
-    vp_height: f32,
-) -> NodeId {
-    match view_id {
-        VIEW_ID_CORE_CHAT => mount_chat_panel(state, tokens, is_compact, vp_height),
-        VIEW_ID_BUILTIN_SCHEDULES => mount_schedules_panel(state, tokens),
-        VIEW_ID_BUILTIN_SKILLS => mount_progressive_panel(state, tokens),
-        VIEW_ID_BUILTIN_TERMINAL => mount_terminal_panel(state, tokens),
-        VIEW_ID_BUILTIN_SWARM => mount_swarm_panel(state, tokens),
-        VIEW_ID_CORE_PLUGINS => mount_plugins_panel(state, tokens),
-        _ => mount_dynamic_plugin_view(state, view_id, tokens),
-    }
-}
-
-/// Mounts a first-class native GPU plugin view for rich first-party plugins (`view.memory`, `view.deepsearch`, `view.replay`) and dynamically imported external plugins.
-///
-/// # Arguments
-///
-/// - `&AgentClientState` - Shared reactive client state.
-/// - `&str` - Target plugin view identifier.
 /// - `ThemeTokens` - Active design tokens.
 ///
 /// # Returns
 ///
-/// - `NodeId` - Mounted scrollable dynamic plugin view handle.
+/// - `NodeId` - Mounted external dynamic plugin view handle.
 #[must_use]
-pub fn mount_dynamic_plugin_view(
+fn mount_external_dynamic_plugin_view(
+    snap: &PluginStatusSnapshot,
+    view_spec: &PluginViewSpec,
     state: &AgentClientState,
-    view_id: &str,
     tokens: ThemeTokens,
 ) -> NodeId {
     let live_tok: ThemeTokens = live_tokens_untracked(tokens);
     let pal: ThemePalette = live_tok.get_palette();
     let geo: ThemeGeometry = live_tok.get_geometry();
     let init_prefs: UserPreferences = state.get_user_preferences().get_untracked();
-    let (page_pad, card_pad, gap_px): (f32, f32, f32) =
+    let (_, card_pad, gap_px): (f32, f32, f32) =
         resolve_pui_density_metrics(init_prefs.get_density());
     let card_radius: f32 = resolve_pui_card_radius(geo, init_prefs.get_corner_radius());
-    let snaps: Vec<PluginStatusSnapshot> = state.get_plugin_snapshots().get_untracked();
-    let matched: Option<(PluginStatusSnapshot, PluginViewSpec)> =
-        snaps.into_iter().find_map(|snap: PluginStatusSnapshot| {
-            let found_view: Option<PluginViewSpec> = snap
-                .get_manifest()
-                .get_views()
-                .iter()
-                .find(|v: &&PluginViewSpec| v.get_id().as_str() == view_id)
-                .cloned();
-            found_view.map(|view_spec: PluginViewSpec| (snap, view_spec))
-        });
-    let Some((snap, view_spec)) = matched else {
-        return mount_chat_panel(state, live_tok, false, PUI_FALLBACK_VP_HEIGHT_PX);
-    };
     let manifest: &PluginManifest = snap.get_manifest();
     let plugin_id: String = manifest.get_id().clone();
     let heading: String = if view_spec.get_title().trim().is_empty() {
@@ -777,16 +1660,10 @@ pub fn mount_dynamic_plugin_view(
     } else {
         view_spec.get_title().clone()
     };
-    let subtitle_text: String = format!(
-        "{} · v{} · {}",
-        manifest.get_name(),
-        manifest.get_version(),
-        manifest.get_description()
-    );
-    let badge_label: String = if manifest.is_external() {
-        PUI_BADGE_IMPORTED.to_string()
+    let badge_label: &str = if manifest.is_external() {
+        PUI_BADGE_IMPORTED
     } else {
-        PUI_BADGE_BUILTIN.to_string()
+        PUI_BADGE_BUILTIN
     };
     let badge_tone: EuvTone = if manifest.is_external() {
         EuvTone::Primary
@@ -795,41 +1672,15 @@ pub fn mount_dynamic_plugin_view(
     };
     let origin_badge: NodeId = view! {
         EuvBadge {
-            label: badge_label
+            label: badge_label.to_string()
             tone: badge_tone
             tokens: live_tok
         }
     };
-    let icon_key: &str = if view_spec.get_icon().trim().is_empty() {
-        manifest.get_icon()
-    } else {
-        view_spec.get_icon()
-    };
-    let header_icon: NodeId =
-        mount_pui_header_icon(app_icon_glyph_for_key(icon_key), card_radius, live_tok);
     let title_style: Style = style! {
-        FontSize(geo.get_font_title() * init_prefs.get_font_scale().factor())
+        FontSize((geo.get_font_heading() + 1.0) * init_prefs.get_font_scale().factor())
         FontWeight::SemiBold
         TextColor(pal.get_foreground())
-    };
-    let sub_style: Style = style! {
-        FontSize((geo.get_font_body() - 1.5).max(11.0))
-        TextColor(pal.get_muted_foreground())
-    };
-    let header_left_text_style: Style = style! {
-        FlexDirection::Column
-        Gap(2.0)
-        FlexGrow(1.0)
-        FlexShrink(1.0)
-        MinWidth(Length::Px(0.0))
-    };
-    let header_left_style: Style = style! {
-        FlexDirection::Row
-        AlignItems::Center
-        Gap(SPACE_SM)
-        FlexGrow(1.0)
-        FlexShrink(1.0)
-        MinWidth(Length::Px(0.0))
     };
     let header_right_style: Style = style! {
         FlexDirection::Row
@@ -837,7 +1688,10 @@ pub fn mount_dynamic_plugin_view(
         Gap(SPACE_XS)
         FlexShrink(0.0)
     };
-    let mut header_right_children: Vec<NodeId> = vec![origin_badge];
+    let mut header_right_children: Vec<NodeId> = vec![
+        mount_pui_chip(format!("v{}", manifest.get_version()), live_tok),
+        origin_badge,
+    ];
     if snap.get_can_reload() {
         let st_reload: AgentClientState = state.clone();
         let reload_pid: String = plugin_id.clone();
@@ -880,166 +1734,155 @@ pub fn mount_dynamic_plugin_view(
     let header_row: NodeId = view! {
         row {
             style: header_row_style
-            row {
-                style: header_left_style
-                { header_icon }
-                column {
-                    style: header_left_text_style
-                    text {
-                        style: title_style
-                        { heading }
-                    }
-                    text {
-                        style: sub_style
-                        { subtitle_text }
-                    }
-                }
+            text {
+                style: title_style
+                { heading }
             }
             { header_right }
         }
     };
-    let workbench_card: NodeId = match view_id {
-        VIEW_ID_MEMORY => mount_memory_workbench_card(state, card_pad, card_radius, live_tok),
-        VIEW_ID_DEEPSEARCH => {
-            mount_deepsearch_workbench_card(state, card_pad, card_radius, live_tok)
-        }
-        VIEW_ID_REPLAY => mount_replay_workbench_card(state, card_pad, card_radius, live_tok),
-        _ => mount_generic_plugin_commands_card(manifest, state, card_pad, card_radius, live_tok),
-    };
-    let sec_lbl_style: Style = style! {
-        FontSize((geo.get_font_body() - 2.0).max(11.0))
-        FontWeight::SemiBold
-        TextColor(pal.get_muted_foreground())
-    };
-    let outputs_sig: Signal<BTreeMap<String, Vec<DynamicUiBlock>>> =
-        state.get_plugin_view_outputs();
-    let default_blocks: Vec<DynamicUiBlock> = view_spec.get_default_blocks().clone();
-    let st_blocks: AgentClientState = state.clone();
-    let pid_key: String = plugin_id;
-    let build_live_blocks = move || -> Vec<NodeId> {
-        let cur_tok: ThemeTokens = live_tokens_untracked(tokens);
-        let map: BTreeMap<String, Vec<DynamicUiBlock>> = outputs_sig.get();
-        let active_blocks: Vec<DynamicUiBlock> = map
-            .get(&pid_key)
-            .cloned()
-            .filter(|list: &Vec<DynamicUiBlock>| !list.is_empty())
-            .unwrap_or_else(|| default_blocks.clone());
-        if active_blocks.is_empty() {
-            let empty_node: NodeId = view! {
-                EuvEmpty {
-                    title: PUI_EMPTY_TITLE.to_string()
-                    description: PUI_EMPTY_HINT.to_string()
-                    tokens: cur_tok
-                }
-            };
-            return vec![empty_node];
-        }
-        active_blocks
-            .iter()
-            .map(|blk: &DynamicUiBlock| mount_dynamic_ui_block(blk, &st_blocks, cur_tok))
-            .collect()
-    };
-    let (safe_sig, _): (Signal<SafeAreaInsets>, Signal<ThemeMode>) = use_window();
-    let init_safe: SafeAreaInsets = safe_sig.get_untracked();
-    let init_content_pad: Edges = Edges::new(
-        page_pad,
-        page_pad + init_safe.get_right().max(0.0),
-        page_pad + init_safe.get_bottom().max(0.0),
-        page_pad + init_safe.get_left().max(0.0),
-    );
-    let prefs_sig: Signal<UserPreferences> = state.get_user_preferences();
-    let blocks_col_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FlexDirection::Column
-        Gap(gap_px)
-    };
-    let lane_max_w: Length = match init_prefs.get_reading_lane_width().max_width_px() {
-        Some(px) => Length::Px(px.max(PUI_MAX_WIDTH_DEFAULT_PX)),
-        None => Length::Percent(100.0),
-    };
-    let content_col_style: Style = style! {
-        Width(Length::Percent(100.0))
-        MaxWidth(lane_max_w)
-        AlignSelf::Center
-        FlexDirection::Column
-        Gap(gap_px)
-        Padding(init_content_pad)
-    };
-    let divider: NodeId = EuvDivider::horizontal(live_tok).mount();
-    let scroll_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FlexGrow(1.0)
-        MinHeight(Length::Px(0.0))
-        Overflow::Scroll
-    };
-    let outer_style: Style = style! {
-        Width(Length::Percent(100.0))
-        Height(Length::Percent(100.0))
-        FlexDirection::Column
-        AlignItems::Center
-        Background(pal.get_background())
-    };
-    let mut content_col: NodeId = NodeId::default();
-    let root: NodeId = view! {
-        column {
-            style: outer_style
-            scroll {
-                style: scroll_style
-                column {
-                    node_ref: content_col
-                    style: content_col_style
-                    { header_row }
-                    { divider }
-                    { workbench_card }
-                    text {
-                        style: sec_lbl_style
-                        { PUI_SEC_OUTPUTS }
-                    }
-                    column {
-                        style: blocks_col_style
-                        bind_children: build_live_blocks
-                    }
+    let mut cmd_row: EuvActionRow = EuvActionRow::new();
+    for (idx, cmd_spec) in manifest.get_commands().iter().enumerate() {
+        let trigger_str: String = cmd_spec.get_trigger().clone();
+        let label_str: String = cmd_spec.get_trigger().clone();
+        let st_cmd: AgentClientState = state.clone();
+        let on_run_cmd = move |_: &UiEvent| {
+            let _: bool = st_cmd.dispatch_plugin_command(&trigger_str);
+        };
+        let btn: NodeId = if idx == 0 {
+            view! {
+                EuvButton {
+                    label: label_str
+                    tokens: live_tok
+                    small()
+                    on_click: on_run_cmd
                 }
             }
+        } else {
+            view! {
+                EuvButton {
+                    label: label_str
+                    tokens: live_tok
+                    outline()
+                    small()
+                    on_click: on_run_cmd
+                }
+            }
+        };
+        cmd_row = cmd_row.child(btn);
+    }
+    let cmd_bar: NodeId = cmd_row.mount();
+    let desc_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(12.5)
+        TextColor(pal.get_muted_foreground())
+    };
+    let cmd_card_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Column
+        Gap(SPACE_SM)
+        Padding(Edges::all(card_pad))
+        Background(pal.get_card())
+        Border::new(geo.get_border_width(), pal.get_border())
+        Radius(card_radius)
+    };
+    let cmd_card: NodeId = view! {
+        column {
+            style: cmd_card_style
+            text {
+                style: desc_style
+                { manifest.get_description().clone() }
+            }
+            { cmd_bar }
         }
     };
-    let handle_layout: SceneHandle = ctx.get_scene().clone();
-    let (layout_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
-        Effect::new(move || {
-            let safe: SafeAreaInsets = safe_sig.get();
-            let prefs: UserPreferences = prefs_sig.get();
-            let (next_page_pad, _, next_gap): (f32, f32, f32) =
-                resolve_pui_density_metrics(prefs.get_density());
-            let next_pad: Edges = Edges::new(
-                next_page_pad,
-                next_page_pad + safe.get_right().max(0.0),
-                next_page_pad + safe.get_bottom().max(0.0),
-                next_page_pad + safe.get_left().max(0.0),
-            );
-            let next_max_w: Length = match prefs.get_reading_lane_width().max_width_px() {
-                Some(px) => Length::Px(px.max(PUI_MAX_WIDTH_DEFAULT_PX)),
-                None => Length::Percent(100.0),
-            };
-            handle_layout.with_write(
-                |tree: &mut SceneTree| {
-                    if let Some(node) = tree.get_node_mut(content_col) {
-                        let layout: &mut LayoutStyle = node.get_mut_style().get_mut_layout();
-                        let _: &mut LayoutStyle = layout.set_padding(next_pad);
-                        let _: &mut LayoutStyle = layout.set_row_gap(next_gap);
-                        let _: &mut LayoutStyle = layout.set_column_gap(next_gap);
-                        let _: &mut LayoutStyle = layout.set_max_width(next_max_w);
-                        tree.mark_dirty(content_col, DIRTY_LAYOUT | DIRTY_PAINT);
-                    }
-                },
-                (),
-            );
-        })
-    });
-    ctx.get_scene().with_write(
-        |tree: &mut SceneTree| {
-            tree.attach_scope(root, layout_scope);
-        },
-        (),
+    let output_stream: NodeId = mount_plugin_output_stream(
+        state,
+        plugin_id,
+        view_spec.get_default_blocks().clone(),
+        PUI_EMPTY_HINT,
+        gap_px,
+        live_tok,
     );
-    root
+    mount_minimal_plugin_scroll_stage(state, vec![header_row, cmd_card, output_stream], live_tok)
+}
+
+/// Mounts the active center stage view identified by `view_id`, routing compiled views and external dynamic plugin views lazily.
+///
+/// # Arguments
+///
+/// - `&str` - Active canonical plugin view identifier (e.g. `"core.chat"`, `"core.plugins"`, `"view.memory"`, `"view.voice"`, or dynamic view ID).
+/// - `&AgentClientState` - Shared reactive client state.
+/// - `ThemeTokens` - Active design tokens.
+/// - `bool` - `true` when mounted inside a compact mobile viewport.
+/// - `f32` - Current logical viewport height in pixels.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted native `euv-ui` view node handle.
+#[must_use]
+pub fn mount_plugin_view(
+    view_id: &str,
+    state: &AgentClientState,
+    tokens: ThemeTokens,
+    is_compact: bool,
+    vp_height: f32,
+) -> NodeId {
+    match view_id {
+        VIEW_ID_CORE_CHAT => mount_chat_panel(state, tokens, is_compact, vp_height),
+        VIEW_ID_BUILTIN_SCHEDULES => mount_schedules_panel(state, tokens),
+        VIEW_ID_BUILTIN_SKILLS => mount_progressive_panel(state, tokens),
+        VIEW_ID_BUILTIN_TERMINAL => mount_terminal_panel(state, tokens),
+        VIEW_ID_BUILTIN_SWARM => mount_swarm_panel(state, tokens),
+        VIEW_ID_CORE_PLUGINS => mount_plugins_panel(state, tokens),
+        VIEW_ID_VOICE => mount_minimal_voice_view(state, tokens),
+        _ => mount_dynamic_plugin_view(state, view_id, tokens),
+    }
+}
+
+/// Mounts a top-aligned, clutter-free native GPU plugin view for `view.voice`, `view.memory`, `view.deepsearch`, `view.replay`, and dynamically imported external plugins.
+///
+/// # Arguments
+///
+/// - `&AgentClientState` - Shared reactive client state.
+/// - `&str` - Target plugin view identifier.
+/// - `ThemeTokens` - Active design tokens.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted scrollable dynamic plugin view handle.
+#[must_use]
+pub fn mount_dynamic_plugin_view(
+    state: &AgentClientState,
+    view_id: &str,
+    tokens: ThemeTokens,
+) -> NodeId {
+    let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+    if view_id == VIEW_ID_VOICE {
+        return mount_minimal_voice_view(state, live_tok);
+    }
+    let snaps: Vec<PluginStatusSnapshot> = state.get_plugin_snapshots().get_untracked();
+    let matched: Option<(PluginStatusSnapshot, PluginViewSpec)> =
+        snaps.into_iter().find_map(|snap: PluginStatusSnapshot| {
+            let found_view: Option<PluginViewSpec> = snap
+                .get_manifest()
+                .get_views()
+                .iter()
+                .find(|v: &&PluginViewSpec| v.get_id().as_str() == view_id)
+                .cloned();
+            found_view.map(|view_spec: PluginViewSpec| (snap, view_spec))
+        });
+    let Some((snap, view_spec)) = matched else {
+        return mount_chat_panel(state, live_tok, false, PUI_FALLBACK_VP_HEIGHT_PX);
+    };
+    let plugin_id: String = snap.get_manifest().get_id().clone();
+    let default_blocks: Vec<DynamicUiBlock> = view_spec.get_default_blocks().clone();
+    match view_id {
+        VIEW_ID_DEEPSEARCH => {
+            mount_minimal_deepsearch_view(state, plugin_id, default_blocks, live_tok)
+        }
+        VIEW_ID_MEMORY => mount_minimal_memory_view(state, plugin_id, default_blocks, live_tok),
+        VIEW_ID_REPLAY => mount_minimal_replay_view(state, plugin_id, default_blocks, live_tok),
+        _ => mount_external_dynamic_plugin_view(&snap, &view_spec, state, live_tok),
+    }
 }

@@ -21,3 +21,53 @@ pub const SWARM_BRANCH_PREFIX: &str = "swarm/";
 
 /// Git directory marker name indicating a repository root.
 pub const GIT_DIR_MARKER: &str = ".git";
+
+/// Persistent local JSON filename storing user sub-agent configurations (`~/.euv-agent/subagents.json`).
+pub const SUBAGENTS_CONFIG_FILE_NAME: &str = "subagents.json";
+
+/// Prefix for monotonic asynchronous sub-agent task identifiers (`task-1`, `task-2`, ...).
+pub const ASYNC_TASK_ID_PREFIX: &str = "task-";
+
+/// Diagnostic message recorded when an asynchronous sub-agent task is cancelled.
+pub const ERR_SUBAGENT_CANCELLED: &str = "sub-agent task cancelled";
+
+/// Diagnostic message recorded when an asynchronous sub-agent worker panics.
+pub const ERR_SUBAGENT_PANICKED: &str = "sub-agent task panicked during execution";
+
+/// Diagnostic returned when attempting native LLM sub-agent execution on WebAssembly.
+pub const ERR_SUBAGENT_WASM_UNSUPPORTED: &str =
+    "real sub-agent LLM execution requires a native runtime target";
+
+/// Diagnostic returned when no configured model provider profile exists for a sub-agent turn.
+pub const ERR_SUBAGENT_NO_MODEL: &str =
+    "no configured model provider profile available for sub-agent execution";
+
+/// Diagnostic returned when a requested sub-agent profile cannot be located.
+pub const ERR_SUBAGENT_PROFILE_NOT_FOUND: &str = "sub-agent profile not found";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const SUBAGENTS_TMP_EXT: &str = "tmp";
+
+pub(crate) const FENCE_TRIPLE_BACKTICK: &str = "```";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const SCHEDULER_WORKER_THREADS: usize = 2;
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const SCHEDULER_THREAD_NAME: &str = "euv-subagent";
+
+pub(crate) const COLLAB_READONLY_RULE: &str =
+    "Execution policy: READ-ONLY. Never modify workspace files or run mutating commands.";
+
+pub(crate) const COLLAB_HANDOFF_RULE: &str = "Collaboration protocol: Address peer sub-agents via @name (or @coordinator when reporting final deliverables).";
+
+pub(crate) const COLLAB_BOARD_EMPTY: &str = "(no unread board messages)";
+
+pub(crate) const DEFAULT_DYNAMIC_ROLE: &str = "Specialist";
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) const DEFAULT_SCHEDULER_TS: &str = "00:00:00";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const ERR_SCHEDULER_RUNTIME_UNAVAILABLE: &str =
+    "async sub-agent tokio runtime unavailable";

@@ -20,9 +20,11 @@ euv-agent-kernel = { workspace = true }
 euv-agent-protocol = { workspace = true }
 
 serde = { workspace = true }
+tokio = { workspace = true }
 chrono = { workspace = true }
 serde_json = { workspace = true }
 lombok-macros = { workspace = true }
 
 [target.'cfg(not(target_arch="wasm32"))'.dependencies]
-ureq = { workspace = true }
+http-request = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "sync", "time"] }

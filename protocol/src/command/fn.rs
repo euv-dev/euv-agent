@@ -107,7 +107,11 @@ pub fn parse_agent_command(raw: &str) -> Result<AgentCommand, String> {
             };
             Ok(AgentCommand::Harness(Some(kind)))
         }
-        CMD_COMPACT => Ok(AgentCommand::Compact),
+        CMD_COMPACT => Ok(AgentCommand::Compact(if rest.is_empty() {
+            None
+        } else {
+            Some(rest.to_string())
+        })),
         CMD_CLEAR | CMD_RESET | CMD_NEW => Ok(AgentCommand::Clear),
         CMD_STATUS | CMD_CONTEXT | CMD_COST | CMD_USAGE => Ok(AgentCommand::Status),
         CMD_DIFF => Ok(AgentCommand::Diff(if rest.is_empty() {

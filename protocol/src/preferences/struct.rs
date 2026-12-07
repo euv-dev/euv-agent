@@ -55,4 +55,16 @@ pub struct UserPreferences {
     /// Reduced-motion accessibility preference.
     #[get(type(copy))]
     pub(crate) reduced_motion: bool,
+    /// Whether automatic context compaction triggers when occupancy reaches `auto_compact_threshold_pct`.
+    #[get(type(copy))]
+    pub(crate) auto_compact_enabled: bool,
+    /// Context occupancy percentage (`30..=95`) triggering automatic context compaction.
+    #[get(type(copy))]
+    pub(crate) auto_compact_threshold_pct: u8,
+    /// Number of latest conversation turns (`2..=40`) retained verbatim during context compaction.
+    #[get(type(copy))]
+    pub(crate) auto_compact_keep_recent_turns: usize,
+    /// Optional explicit context window token budget override (`0` = auto-detect from active model; otherwise `4_096..=2_000_000`).
+    #[get(type(copy))]
+    pub(crate) context_window_override_tokens: u64,
 }

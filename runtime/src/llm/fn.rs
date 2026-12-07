@@ -146,7 +146,7 @@ pub fn save_model_config_store(config_path: &Path, store: &ModelConfigStore) -> 
         .map_err(|err: io::Error| format!("commit models config failed: {err}"))
 }
 
-/// Resolves the runtime API key string for `profile`, expanding `{env:VAR}` or `$VAR` references safely from environment variables.
+/// Resolves the runtime API key string for `profile`, expanding `{secret:<key_id>}` from `secrets.json` as well as `{env:VAR}` or `$VAR` references safely.
 ///
 /// # Arguments
 ///
@@ -157,11 +157,7 @@ pub fn save_model_config_store(config_path: &Path, store: &ModelConfigStore) -> 
 /// - `String` - Resolved bearer/API key value (empty if unset).
 #[must_use]
 pub fn resolve_profile_api_key(profile: &ModelProviderProfile) -> String {
-    let raw: &str = profile.get_api_key().trim();
-    if let Some(var_name) = parse_env_secret_reference(raw) {
-        return env::var(&var_name).unwrap_or_default();
-    }
-    raw.to_string()
+    resolve_secret_value_default(profile.get_api_key())
 }
 
 /// Imports user-configured custom model providers from existing Codex (`~/.codex/config.toml`), OpenCode (`~/.config/opencode/opencode.json`), and Cline (`~/.cline/data/settings/providers.json`) files under `user_home`.
@@ -945,28 +941,50 @@ pub fn execute_agent_tool_call(
     (serialized, mutated, pending_approval)
 }
 
-/// Applies provider authentication and custom headers to a native `ureq` POST request builder.
+/// Builds a configured native `http-request` [`HttpClient`] for LLM requests with connect/read timeouts, compression decoding, keep-alive pooling, and bounded redirects.
 ///
 /// # Arguments
 ///
-/// - `RequestBuilder<WithBody>` - Outgoing HTTP POST builder.
-/// - `&ModelProviderProfile` - Target provider profile.
-/// - `&str` - Resolved runtime API key string.
+/// - `u64` - Overall request timeout in seconds.
 ///
 /// # Returns
 ///
-/// - `RequestBuilder<WithBody>` - Request builder with protocol and custom headers applied.
+/// - `HttpClient` - Configured synchronous HTTP client instance.
 #[cfg(not(target_arch = "wasm32"))]
-fn apply_post_headers(
-    mut req: RequestBuilder<WithBody>,
+fn build_llm_http_client(timeout_secs: u64) -> HttpClient {
+    let timeout_ms: u64 = timeout_secs.saturating_mul(1000);
+    let connect_ms: u64 = LLM_CONNECT_TIMEOUT_MS.min(timeout_ms);
+    HttpClient::builder()
+        .timeout(timeout_ms)
+        .connect_timeout(connect_ms)
+        .keep_alive(true)
+        .decode(true)
+        .redirect(LLM_MAX_REDIRECTS)
+        .build()
+}
+
+/// Applies provider authentication, optional JSON content-type, and custom headers to a native `http-request` request builder.
+///
+/// # Arguments
+///
+/// - `&mut RequestBuilder` - Outgoing HTTP request builder.
+/// - `&ModelProviderProfile` - Target provider profile.
+/// - `&str` - Resolved runtime API key string.
+/// - `bool` - Whether to attach `Content-Type: application/json`.
+#[cfg(not(target_arch = "wasm32"))]
+fn apply_request_headers(
+    req: &mut RequestBuilder,
     profile: &ModelProviderProfile,
     resolved_key: &str,
-) -> RequestBuilder<WithBody> {
-    req = req.header(HEADER_CONTENT_TYPE, MIME_JSON);
+    include_json_content_type: bool,
+) {
+    if include_json_content_type {
+        let _: &mut RequestBuilder = req.header(HEADER_CONTENT_TYPE, MIME_JSON);
+    }
     match profile.get_wire_api() {
         ProviderWireApi::OpenAiChat | ProviderWireApi::OpenAiResponses => {
             if !resolved_key.is_empty() {
-                req = req.header(
+                let _: &mut RequestBuilder = req.header(
                     HEADER_AUTHORIZATION,
                     format!("{AUTH_BEARER_PREFIX}{resolved_key}"),
                 );
@@ -974,20 +992,20 @@ fn apply_post_headers(
         }
         ProviderWireApi::AnthropicMessages => {
             if !resolved_key.is_empty() {
-                req = req.header(HEADER_ANTHROPIC_KEY, resolved_key);
+                let _: &mut RequestBuilder = req.header(HEADER_ANTHROPIC_KEY, resolved_key);
             }
-            req = req.header(HEADER_ANTHROPIC_VERSION, ANTHROPIC_API_VERSION);
+            let _: &mut RequestBuilder =
+                req.header(HEADER_ANTHROPIC_VERSION, ANTHROPIC_API_VERSION);
         }
         ProviderWireApi::GeminiGenerateContent => {
             if !resolved_key.is_empty() {
-                req = req.header(HEADER_GEMINI_KEY, resolved_key);
+                let _: &mut RequestBuilder = req.header(HEADER_GEMINI_KEY, resolved_key);
             }
         }
     }
     for (hk, hv) in profile.get_custom_headers().iter() {
-        req = req.header(hk.as_str(), hv.as_str());
+        let _: &mut RequestBuilder = req.header(hk.as_str(), hv.as_str());
     }
-    req
 }
 
 /// Fetches available model IDs from the user's configured custom provider endpoint (`GET /models`).
@@ -1014,42 +1032,14 @@ pub fn fetch_provider_models(profile: &ModelProviderProfile) -> Result<Vec<Strin
         }
         _ => format!("{base}/models"),
     };
-    let cfg: Config = Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(LLM_PROBE_TIMEOUT_SECS)))
-        .http_status_as_error(false)
-        .build();
-    let agent: Agent = cfg.into();
-    let mut req: RequestBuilder<WithoutBody> = agent.get(&url);
-    match profile.get_wire_api() {
-        ProviderWireApi::OpenAiChat | ProviderWireApi::OpenAiResponses => {
-            if !key.is_empty() {
-                req = req.header(HEADER_AUTHORIZATION, format!("{AUTH_BEARER_PREFIX}{key}"));
-            }
-        }
-        ProviderWireApi::AnthropicMessages => {
-            if !key.is_empty() {
-                req = req.header(HEADER_ANTHROPIC_KEY, key.as_str());
-            }
-            req = req.header(HEADER_ANTHROPIC_VERSION, ANTHROPIC_API_VERSION);
-        }
-        ProviderWireApi::GeminiGenerateContent => {
-            if !key.is_empty() {
-                req = req.header(HEADER_GEMINI_KEY, key.as_str());
-            }
-        }
-    }
-    for (hk, hv) in profile.get_custom_headers().iter() {
-        req = req.header(hk.as_str(), hv.as_str());
-    }
-    let mut resp: Response<Body> = match req.call() {
-        Ok(r) => r,
-        Err(err) => return Err(format!("HTTP GET `{url}` failed: {err}")),
-    };
-    let status: u16 = resp.status().as_u16();
-    let body_text: String = match resp.body_mut().read_to_string() {
-        Ok(text) => text,
-        Err(err) => return Err(format!("read models response failed: {err}")),
-    };
+    let client: HttpClient = build_llm_http_client(LLM_PROBE_TIMEOUT_SECS);
+    let mut req: RequestBuilder = client.get(&url);
+    apply_request_headers(&mut req, profile, &key, false);
+    let resp: HttpResponse = req
+        .send()
+        .map_err(|err: RequestError| format!("HTTP GET `{url}` failed: {err}"))?;
+    let status: usize = resp.get_status_code();
+    let body_text: String = resp.text();
     if !(200..300).contains(&status) {
         let snippet: String = body_text.chars().take(240).collect();
         return Err(format!("HTTP {status} from `{url}`: {snippet}"));
@@ -1369,7 +1359,7 @@ fn parse_gemini_response(parsed: &Value) -> (String, Vec<LlmToolCall>, u32, u32)
     (text_parts.join("\n"), calls, prompt_tok, comp_tok)
 }
 
-/// Reads an OpenAI/Anthropic/Gemini Server-Sent Events stream incrementally, forwarding text deltas live via `on_delta`.
+/// Reads an OpenAI/Anthropic/Gemini Server-Sent Events stream incrementally using lossy UTF-8 byte framing, forwarding text deltas live via `on_delta`.
 ///
 /// # Arguments
 ///
@@ -1382,7 +1372,7 @@ fn parse_gemini_response(parsed: &Value) -> (String, Vec<LlmToolCall>, u32, u32)
 ///
 /// - `Result<(String, Vec<LlmToolCall>, u32, u32), String>` - Accumulated assistant text, tool calls, prompt tokens, and completion tokens.
 #[cfg(not(target_arch = "wasm32"))]
-fn read_provider_sse_stream<R, DeltaFn>(
+pub fn read_provider_sse_stream<R, DeltaFn>(
     wire_api: ProviderWireApi,
     reader: R,
     cancel_flag: &AtomicBool,
@@ -1400,24 +1390,27 @@ where
     let mut direct_calls: Vec<LlmToolCall> = Vec::new();
     let mut responses_final: Option<(String, Vec<LlmToolCall>, u32, u32)> = None;
     let mut buf_reader: R = reader;
-    let mut line: String = String::new();
+    let mut raw_line: Vec<u8> = Vec::new();
     loop {
         if cancel_flag.load(Ordering::Acquire) {
             break;
         }
-        line.clear();
-        let read_bytes: usize = buf_reader
-            .read_line(&mut line)
-            .map_err(|err: io::Error| format!("read SSE stream failed: {err}"))?;
+        raw_line.clear();
+        let read_bytes: usize = match buf_reader.read_until(b'\n', &mut raw_line) {
+            Ok(n) => n,
+            Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+            Err(err) => return Err(format!("SSE stream interrupted: {err}")),
+        };
         if read_bytes == 0 {
             break;
         }
-        let trimmed: &str = line.trim();
-        let Some(data_raw) = trimmed.strip_prefix("data:") else {
+        let line_cow: std::borrow::Cow<'_, str> = String::from_utf8_lossy(&raw_line);
+        let trimmed: &str = line_cow.trim();
+        let Some(data_raw) = trimmed.strip_prefix(SSE_DATA_PREFIX) else {
             continue;
         };
         let data: &str = data_raw.trim();
-        if data.is_empty() || data == "[DONE]" {
+        if data.is_empty() || data == SSE_DONE_SENTINEL {
             continue;
         }
         let Ok(val) = from_str::<Value>(data) else {
@@ -1437,7 +1430,7 @@ where
                 {
                     completion_tokens = c as u32;
                 }
-                if let Some(delta) = val.pointer("/choices/0/delta") {
+                if let Some(delta) = val.pointer(JPTR_CHOICES_0_DELTA) {
                     if let Some(chunk) = delta.get(JKEY_CONTENT).and_then(|v: &Value| v.as_str())
                         && !chunk.is_empty()
                     {
@@ -1449,10 +1442,25 @@ where
                         .and_then(|v: &Value| v.as_array())
                     {
                         for item in tc_arr.iter() {
-                            let idx: usize = item
-                                .get("index")
+                            let explicit_idx: Option<usize> = item
+                                .get(JKEY_INDEX)
                                 .and_then(|v: &Value| v.as_u64())
-                                .unwrap_or(0) as usize;
+                                .map(|n: u64| usize::try_from(n).unwrap_or(usize::MAX));
+                            let has_id: bool = item
+                                .get(JKEY_ID)
+                                .and_then(|v: &Value| v.as_str())
+                                .is_some_and(|s: &str| !s.is_empty());
+                            let idx: usize = explicit_idx.unwrap_or_else(|| {
+                                if has_id {
+                                    openai_calls
+                                        .keys()
+                                        .next_back()
+                                        .map(|k: &usize| k.saturating_add(1))
+                                        .unwrap_or(0)
+                                } else {
+                                    openai_calls.keys().next_back().copied().unwrap_or(0)
+                                }
+                            });
                             let entry: &mut (String, String, String) =
                                 openai_calls.entry(idx).or_default();
                             if let Some(id) = item.get(JKEY_ID).and_then(|v: &Value| v.as_str())
@@ -1483,14 +1491,14 @@ where
                     .get(JKEY_TYPE)
                     .and_then(|v: &Value| v.as_str())
                     .unwrap_or("");
-                if ev_type == "response.output_text.delta"
-                    && let Some(chunk) = val.get("delta").and_then(|v: &Value| v.as_str())
+                if ev_type == SSE_EV_RESPONSE_TEXT_DELTA
+                    && let Some(chunk) = val.get(JKEY_DELTA).and_then(|v: &Value| v.as_str())
                     && !chunk.is_empty()
                 {
                     full_text.push_str(chunk);
                     on_delta(chunk);
-                } else if ev_type == "response.completed"
-                    && let Some(resp_obj) = val.get("response")
+                } else if ev_type == SSE_EV_RESPONSE_COMPLETED
+                    && let Some(resp_obj) = val.get(JKEY_RESPONSE)
                 {
                     responses_final = Some(parse_openai_responses_payload(resp_obj));
                 }
@@ -1500,26 +1508,27 @@ where
                     .get(JKEY_TYPE)
                     .and_then(|v: &Value| v.as_str())
                     .unwrap_or("");
-                if ev_type == "message_start" {
+                if ev_type == SSE_EV_MESSAGE_START {
                     if let Some(p) = val
-                        .pointer("/message/usage/input_tokens")
+                        .pointer(JPTR_ANTHROPIC_MSG_INPUT_TOKENS)
                         .and_then(|v: &Value| v.as_u64())
                     {
                         prompt_tokens = p as u32;
                     }
-                } else if ev_type == "message_delta" {
+                } else if ev_type == SSE_EV_MESSAGE_DELTA {
                     if let Some(c) = val
-                        .pointer("/usage/output_tokens")
+                        .pointer(JPTR_USAGE_OUTPUT_TOKENS)
                         .and_then(|v: &Value| v.as_u64())
                     {
                         completion_tokens = c as u32;
                     }
-                } else if ev_type == "content_block_start" {
+                } else if ev_type == SSE_EV_CONTENT_BLOCK_START {
                     let idx: usize = val
-                        .get("index")
+                        .get(JKEY_INDEX)
                         .and_then(|v: &Value| v.as_u64())
-                        .unwrap_or(0) as usize;
-                    if let Some(block) = val.get("content_block")
+                        .map(|n: u64| usize::try_from(n).unwrap_or(usize::MAX))
+                        .unwrap_or(0);
+                    if let Some(block) = val.get(JKEY_CONTENT_BLOCK)
                         && block.get(JKEY_TYPE).and_then(|v: &Value| v.as_str())
                             == Some(JVAL_TOOL_USE)
                     {
@@ -1536,26 +1545,28 @@ where
                         let _: Option<(String, String, String)> =
                             anth_calls.insert(idx, (id, name, String::new()));
                     }
-                } else if ev_type == "content_block_delta" {
+                } else if ev_type == SSE_EV_CONTENT_BLOCK_DELTA {
                     let idx: usize = val
-                        .get("index")
+                        .get(JKEY_INDEX)
                         .and_then(|v: &Value| v.as_u64())
-                        .unwrap_or(0) as usize;
-                    if let Some(delta) = val.get("delta") {
+                        .map(|n: u64| usize::try_from(n).unwrap_or(usize::MAX))
+                        .unwrap_or(0);
+                    if let Some(delta) = val.get(JKEY_DELTA) {
                         let d_type: &str = delta
                             .get(JKEY_TYPE)
                             .and_then(|v: &Value| v.as_str())
                             .unwrap_or("");
-                        if d_type == "text_delta"
+                        if d_type == SSE_DELTA_TEXT
                             && let Some(chunk) =
                                 delta.get(JKEY_TEXT).and_then(|v: &Value| v.as_str())
                             && !chunk.is_empty()
                         {
                             full_text.push_str(chunk);
                             on_delta(chunk);
-                        } else if d_type == "input_json_delta"
-                            && let Some(part) =
-                                delta.get("partial_json").and_then(|v: &Value| v.as_str())
+                        } else if d_type == SSE_DELTA_INPUT_JSON
+                            && let Some(part) = delta
+                                .get(JKEY_PARTIAL_JSON)
+                                .and_then(|v: &Value| v.as_str())
                             && let Some(entry) = anth_calls.get_mut(&idx)
                         {
                             entry.2.push_str(part);
@@ -2016,11 +2027,61 @@ pub fn build_provider_request_payload(
     (url, payload)
 }
 
-/// Performs one HTTP turn against `profile` with native SSE streaming and automatic non-SSE JSON fallback.
+/// Normalizes raw execution trace spans into panic-free relative timeline windows within `[0.0, 1.0]`.
 ///
 /// # Arguments
 ///
-/// - `&Agent` - Configured `ureq` HTTP client.
+/// - `Vec<(String, f32, DynamicTone)>` - Ordered tuples of `(span_name, duration_ms, tone)`.
+/// - `f32` - Total elapsed turn duration in milliseconds.
+///
+/// # Returns
+///
+/// - `Vec<DynamicTraceSpan>` - Clamped trace spans guaranteed never to violate `min <= max` floating-point bounds.
+#[must_use]
+pub fn build_normalized_trace_spans(
+    raw_spans: Vec<(String, f32, DynamicTone)>,
+    total_ms: f32,
+) -> Vec<DynamicTraceSpan> {
+    let safe_total: f32 = if total_ms.is_finite() && total_ms > 0.01 {
+        total_ms
+    } else {
+        0.01
+    };
+    let mut offset_acc: f32 = 0.0;
+    let mut spans: Vec<DynamicTraceSpan> = Vec::with_capacity(raw_spans.len());
+    for (name, raw_dur_ms, tone) in raw_spans.into_iter() {
+        let dur_ms: f32 = if raw_dur_ms.is_finite() && raw_dur_ms >= 0.0 {
+            raw_dur_ms
+        } else {
+            0.0
+        };
+        let raw_offset: f32 = if offset_acc.is_finite() {
+            offset_acc / safe_total
+        } else {
+            0.0
+        };
+        let rel_offset: f32 = raw_offset.clamp(0.0, 0.98);
+        let max_width: f32 = (1.0 - rel_offset).max(0.001);
+        let min_width: f32 = 0.01_f32.min(max_width);
+        let raw_width: f32 = dur_ms / safe_total;
+        let rel_width: f32 = if raw_width.is_finite() {
+            raw_width.clamp(min_width, max_width)
+        } else {
+            min_width
+        };
+        offset_acc += dur_ms;
+        spans.push(DynamicTraceSpan::new(
+            name, dur_ms, rel_offset, rel_width, tone,
+        ));
+    }
+    spans
+}
+
+/// Performs one HTTP turn against `profile` using `http-request` with SSE payload parsing and automatic JSON fallback.
+///
+/// # Arguments
+///
+/// - `&HttpClient` - Configured `http-request` HTTP client.
 /// - `&ModelProviderProfile` - Active provider profile.
 /// - `&str` - Resolved API key secret.
 /// - `&[LlmChatMessage]` - Conversation history payload.
@@ -2033,7 +2094,7 @@ pub fn build_provider_request_payload(
 /// - `Result<(String, Vec<LlmToolCall>, u32, u32), String>` - Assistant text, requested tool calls, prompt tokens, and completion tokens.
 #[cfg(not(target_arch = "wasm32"))]
 fn call_provider_once_streaming<DeltaFn>(
-    agent: &Agent,
+    client: &HttpClient,
     profile: &ModelProviderProfile,
     resolved_key: &str,
     messages: &[LlmChatMessage],
@@ -2049,33 +2110,28 @@ where
         build_provider_request_payload(profile, messages, tools, request_stream);
     let req_bytes: Vec<u8> =
         to_vec(&payload).map_err(|err: Error| format!("encode LLM payload failed: {err}"))?;
-    let req: RequestBuilder<WithBody> = apply_post_headers(agent.post(&url), profile, resolved_key);
-    let mut resp: Response<Body> = match req.send(req_bytes.as_slice()) {
-        Ok(r) => r,
-        Err(err) => return Err(format!("HTTP POST `{url}` failed: {err}")),
-    };
-    let status: u16 = resp.status().as_u16();
-    let content_type: String = resp
-        .headers()
-        .get("content-type")
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("")
-        .to_ascii_lowercase();
+    let mut req: RequestBuilder = client.post(&url);
+    apply_request_headers(&mut req, profile, resolved_key, true);
+    let _: &mut RequestBuilder = req.body(req_bytes);
+    let resp: HttpResponse = req
+        .send()
+        .map_err(|err: RequestError| format!("HTTP POST `{url}` failed: {err}"))?;
+    let status: usize = resp.get_status_code();
+    let content_type: String = resp.content_type().unwrap_or("").to_ascii_lowercase();
     if !(200..300).contains(&status) {
-        let text_body: String = resp.body_mut().read_to_string().unwrap_or_default();
+        let text_body: String = resp.text();
         let snippet: String = text_body.chars().take(360).collect();
         return Err(format!("Upstream HTTP {status} from `{url}`: {snippet}"));
     }
-    if content_type.contains("text/event-stream") {
-        let reader: BufReader<_> = BufReader::new(resp.body_mut().as_reader());
-        return read_provider_sse_stream(profile.get_wire_api(), reader, cancel_flag, on_delta);
+    let raw_bytes: &[u8] = resp.bytes();
+    if content_type.contains(MIME_EVENT_STREAM) {
+        let cursor: io::Cursor<&[u8]> = io::Cursor::new(raw_bytes);
+        return read_provider_sse_stream(profile.get_wire_api(), cursor, cancel_flag, on_delta);
     }
-    let text_body: String = match resp.body_mut().read_to_string() {
-        Ok(text) => text,
-        Err(err) => return Err(format!("read LLM response failed: {err}")),
-    };
-    if text_body.trim_start().starts_with("data:") || text_body.trim_start().starts_with("event:") {
-        let cursor: io::Cursor<&[u8]> = io::Cursor::new(text_body.as_bytes());
+    let text_body: String = resp.text();
+    let trimmed_body: &str = text_body.trim_start();
+    if trimmed_body.starts_with(SSE_DATA_PREFIX) || trimmed_body.starts_with(SSE_EVENT_PREFIX) {
+        let cursor: io::Cursor<&[u8]> = io::Cursor::new(raw_bytes);
         return read_provider_sse_stream(profile.get_wire_api(), cursor, cancel_flag, on_delta);
     }
     let parsed: Value = from_str::<Value>(&text_body)
@@ -2124,11 +2180,7 @@ where
     let (plugin_tools, custom_system_persona): (&[PluginToolSpec], Option<&str>) = plugin_context;
     profile.validate()?;
     let resolved_key: String = resolve_profile_api_key(profile);
-    let cfg: Config = Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(LLM_HTTP_TIMEOUT_SECS)))
-        .http_status_as_error(false)
-        .build();
-    let agent: Agent = cfg.into();
+    let client: HttpClient = build_llm_http_client(LLM_HTTP_TIMEOUT_SECS);
     let tools: Vec<Value> = build_agent_tool_schemas_with_plugins(plugin_tools);
     let mut convo: Vec<LlmChatMessage> = Vec::with_capacity(history.len() + 8);
     let sys_msgs: Vec<LlmChatMessage> =
@@ -2153,7 +2205,7 @@ where
         let mut step_emitted: bool = false;
         let (text, calls, p_tok, c_tok): (String, Vec<LlmToolCall>, u32, u32) =
             call_provider_once_streaming(
-                &agent,
+                &client,
                 profile,
                 &resolved_key,
                 &convo,
@@ -2231,21 +2283,12 @@ where
             convo.push(tool_msg);
         }
         if step_paused_for_approval {
-            suspended_convo = convo[sys_len..].to_vec();
+            suspended_convo = convo.get(sys_len..).unwrap_or(&[]).to_vec();
             break;
         }
     }
     let total_ms: f32 = (turn_start.elapsed().as_secs_f32() * 1000.0).max(0.01);
-    let mut offset_acc: f32 = 0.0;
-    let mut spans: Vec<DynamicTraceSpan> = Vec::with_capacity(raw_spans.len());
-    for (name, dur_ms, tone) in raw_spans.into_iter() {
-        let rel_offset: f32 = (offset_acc / total_ms).clamp(0.0, 0.99);
-        let rel_width: f32 = (dur_ms / total_ms).clamp(0.01, 1.0 - rel_offset);
-        offset_acc += dur_ms;
-        spans.push(DynamicTraceSpan::new(
-            name, dur_ms, rel_offset, rel_width, tone,
-        ));
-    }
+    let spans: Vec<DynamicTraceSpan> = build_normalized_trace_spans(raw_spans, total_ms);
     let mut result: LlmAgentTurnResult = LlmAgentTurnResult::new(
         final_text,
         profile.get_model_id().clone(),

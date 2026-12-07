@@ -1,3 +1,5 @@
+use super::*;
+
 /// Responsive viewport layout tiers adapting the single-page Codex workspace to Desktop, Tablet, and Mobile screens.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 pub enum WorkspaceViewportMode {
@@ -63,4 +65,25 @@ pub enum OverlayLayer {
     CodeViewer,
     /// Unified `Cmd+K` Command Palette fuzzy-searching enabled plugin commands, views, models, and files.
     CommandPalette,
+}
+
+/// Asynchronous event emitted by background voice TTS, STT, and model download threads.
+#[derive(Clone, Debug, PartialEq)]
+pub enum VoiceAsyncEvent {
+    /// Background TTS playback launch or synthesis completed.
+    SynthesisFinished(Result<VoiceSynthesisResult, String>),
+    /// Background STT transcription completed.
+    TranscriptionFinished {
+        /// Transcription output or error diagnostic.
+        outcome: Result<VoiceTranscriptionResult, String>,
+        /// Whether recognized text should be inserted into the active chat composer draft.
+        apply_to_composer: bool,
+    },
+    /// Background local neural model weight download completed.
+    ModelDownloadFinished {
+        /// Downloaded catalog model identifier.
+        model_id: String,
+        /// Final local weight file path or error diagnostic.
+        outcome: Result<PathBuf, String>,
+    },
 }

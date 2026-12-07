@@ -93,7 +93,55 @@ impl AgentRuntimeEngine {
         inner.set_user_home(user_home);
         inner.set_next_event_seq(1);
         Self {
-            inner: Arc::new(Mutex::new(inner)),
+            inner: Arc::new(RwLock::new(inner)),
+        }
+    }
+
+    /// Acquires a shared read guard on the internal `tokio::sync::RwLock`.
+    ///
+    /// # Returns
+    ///
+    /// - `RwLockReadGuard<'_, RuntimeInner>` - Shared read guard over internal runtime state.
+    fn read_inner(&self) -> RwLockReadGuard<'_, RuntimeInner> {
+        let Self { inner } = self;
+        if let Ok(guard) = inner.try_read() {
+            return guard;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if Handle::try_current().is_ok() {
+                block_in_place(|| inner.blocking_read())
+            } else {
+                inner.blocking_read()
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            inner.try_read().expect(ERR_RUNTIME_LOCK_POISONED)
+        }
+    }
+
+    /// Acquires an exclusive write guard on the internal `tokio::sync::RwLock`.
+    ///
+    /// # Returns
+    ///
+    /// - `RwLockWriteGuard<'_, RuntimeInner>` - Exclusive write guard over internal runtime state.
+    fn write_inner(&self) -> RwLockWriteGuard<'_, RuntimeInner> {
+        let Self { inner } = self;
+        if let Ok(guard) = inner.try_write() {
+            return guard;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if Handle::try_current().is_ok() {
+                block_in_place(|| inner.blocking_write())
+            } else {
+                inner.blocking_write()
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            inner.try_write().expect(ERR_RUNTIME_LOCK_POISONED)
         }
     }
 
@@ -103,10 +151,8 @@ impl AgentRuntimeEngine {
     ///
     /// - `String` - Reachable HTTP bridge URL.
     pub fn set_bridge_url(&self, bridge_url: String) {
-        let Self { inner } = self;
-        if let Ok(mut guard) = inner.lock() {
-            guard.get_mut_device().set_bridge_url(bridge_url);
-        }
+        let mut guard: RwLockWriteGuard<'_, RuntimeInner> = self.write_inner();
+        guard.get_mut_device().set_bridge_url(bridge_url);
     }
 
     /// Returns a cloned snapshot of this node's device identity and active permission posture.
@@ -116,11 +162,8 @@ impl AgentRuntimeEngine {
     /// - `PeerDeviceInfo` - Current device metadata snapshot.
     #[must_use]
     pub fn device_info(&self) -> PeerDeviceInfo {
-        let Self { inner } = self;
-        match inner.lock() {
-            Ok(guard) => guard.get_device().clone(),
-            Err(_) => PeerDeviceInfo::default(),
-        }
+        let guard: RwLockReadGuard<'_, RuntimeInner> = self.read_inner();
+        guard.get_device().clone()
     }
 
     /// Returns the currently active workspace root directory path.
@@ -130,11 +173,8 @@ impl AgentRuntimeEngine {
     /// - `PathBuf` - Configured workspace root directory.
     #[must_use]
     pub fn workspace_root(&self) -> PathBuf {
-        let Self { inner } = self;
-        match inner.lock() {
-            Ok(guard) => guard.get_workspace_root().clone(),
-            Err(_) => PathBuf::new(),
-        }
+        let guard: RwLockReadGuard<'_, RuntimeInner> = self.read_inner();
+        guard.get_workspace_root().clone()
     }
 
     /// Updates the workspace root directory and immediately rescans Tier 0 progressive metadata.
@@ -143,15 +183,13 @@ impl AgentRuntimeEngine {
     ///
     /// - `PathBuf` - New workspace root path.
     pub fn set_workspace_root(&self, next_root: PathBuf) {
-        let Self { inner } = self;
-        if let Ok(mut guard) = inner.lock() {
-            let ws_text: String = next_root.to_string_lossy().to_string();
-            guard.set_workspace_root(next_root.clone());
-            guard.get_mut_device().set_workspace_root(ws_text);
-            let scanned: ProgressiveContextState =
-                scan_tier0_metadata(&next_root, guard.user_home_path());
-            guard.set_progressive(scanned);
-        }
+        let mut guard: RwLockWriteGuard<'_, RuntimeInner> = self.write_inner();
+        let ws_text: String = next_root.to_string_lossy().to_string();
+        guard.set_workspace_root(next_root.clone());
+        guard.get_mut_device().set_workspace_root(ws_text);
+        let scanned: ProgressiveContextState =
+            scan_tier0_metadata(&next_root, guard.user_home_path());
+        guard.set_progressive(scanned);
     }
 
     /// Returns the shared chat messages recorded on this node.
@@ -161,11 +199,8 @@ impl AgentRuntimeEngine {
     /// - `Vec<AgentMessageRecord>` - Cloned shared chat turns.
     #[must_use]
     pub fn shared_chat_snapshot(&self) -> Vec<AgentMessageRecord> {
-        let Self { inner } = self;
-        match inner.lock() {
-            Ok(guard) => guard.get_shared_chat().clone(),
-            Err(_) => Vec::new(),
-        }
+        let guard: RwLockReadGuard<'_, RuntimeInner> = self.read_inner();
+        guard.get_shared_chat().clone()
     }
 
     /// Registers Tier 0/1/2 skill packs from an enabled plugin directly into this engine's progressive discovery state.
@@ -185,16 +220,8 @@ impl AgentRuntimeEngine {
         plugin_root: &Path,
         packs: &[PluginSkillPackSpec],
     ) -> usize {
-        let Self { inner } = self;
-        match inner.lock() {
-            Ok(mut guard) => register_plugin_skill_packs(
-                guard.get_mut_progressive(),
-                plugin_id,
-                plugin_root,
-                packs,
-            ),
-            Err(_) => 0,
-        }
+        let mut guard: RwLockWriteGuard<'_, RuntimeInner> = self.write_inner();
+        register_plugin_skill_packs(guard.get_mut_progressive(), plugin_id, plugin_root, packs)
     }
 
     /// Synchronizes Tier 0/1/2 skill packs from all currently enabled plugins in `registry` into this engine's progressive state.
@@ -207,13 +234,8 @@ impl AgentRuntimeEngine {
     ///
     /// - `usize` - Total count of enabled plugin skills indexed into Tier 0 metadata.
     pub fn sync_registry_skill_packs(&self, registry: &PluginRegistry) -> usize {
-        let Self { inner } = self;
-        match inner.lock() {
-            Ok(mut guard) => {
-                register_enabled_registry_skill_packs(guard.get_mut_progressive(), registry)
-            }
-            Err(_) => 0,
-        }
+        let mut guard: RwLockWriteGuard<'_, RuntimeInner> = self.write_inner();
+        register_enabled_registry_skill_packs(guard.get_mut_progressive(), registry)
     }
 
     /// Dispatches any [`AgentRpcRequest`] against this runtime engine (used identically for local and remote PC/Mobile calls).
@@ -323,14 +345,8 @@ impl AgentRuntimeEngine {
         content: &str,
         origin_device: &str,
     ) -> AgentRpcResponse {
-        let Self { inner } = self;
         let (root, verdict, approval_id): (PathBuf, PermissionVerdict, Option<String>) = {
-            let Ok(mut guard) = inner.lock() else {
-                return AgentRpcResponse::Error {
-                    code: RPC_ERR_EXECUTION_FAILED.to_string(),
-                    message: ERR_RUNTIME_LOCK_POISONED.to_string(),
-                };
-            };
+            let mut guard: RwLockWriteGuard<'_, RuntimeInner> = self.write_inner();
             let ts: String = current_runtime_timestamp();
             let (verdict, approval_id): (PermissionVerdict, Option<String>) = guard
                 .get_mut_permission()
@@ -358,14 +374,13 @@ impl AgentRuntimeEngine {
         }
         match write_workspace_file_atomic(&root, path, content) {
             Ok((bytes_written, diff)) => {
-                if let Ok(mut guard) = inner.lock() {
-                    guard.push_event(
-                        origin_device,
-                        PeerSyncEventKind::FileModified,
-                        format!("Saved {path} ({bytes_written} B)"),
-                        String::new(),
-                    );
-                }
+                let mut guard: RwLockWriteGuard<'_, RuntimeInner> = self.write_inner();
+                guard.push_event(
+                    origin_device,
+                    PeerSyncEventKind::FileModified,
+                    format!("Saved {path} ({bytes_written} B)"),
+                    String::new(),
+                );
                 AgentRpcResponse::FileWriteResult(FileWriteOutcome::new(
                     path.to_string(),
                     bytes_written,
@@ -398,14 +413,8 @@ impl AgentRuntimeEngine {
         target_dir: Option<&str>,
         origin_device: &str,
     ) -> AgentRpcResponse {
-        let Self { inner } = self;
         let (root, verdict, approval_id): (PathBuf, PermissionVerdict, Option<String>) = {
-            let Ok(mut guard) = inner.lock() else {
-                return AgentRpcResponse::Error {
-                    code: RPC_ERR_EXECUTION_FAILED.to_string(),
-                    message: ERR_RUNTIME_LOCK_POISONED.to_string(),
-                };
-            };
+            let mut guard: RwLockWriteGuard<'_, RuntimeInner> = self.write_inner();
             let ts: String = current_runtime_timestamp();
             let (verdict, approval_id): (PermissionVerdict, Option<String>) = guard
                 .get_mut_permission()
@@ -442,14 +451,13 @@ impl AgentRuntimeEngine {
         }
         match execute_git_clone(&root, url, target_dir) {
             Ok(outcome) => {
-                if let Ok(mut guard) = inner.lock() {
-                    guard.push_event(
-                        origin_device,
-                        PeerSyncEventKind::RepoCloned,
-                        format!("Cloned {url} (exit {})", outcome.get_exit_code()),
-                        String::new(),
-                    );
-                }
+                let mut guard: RwLockWriteGuard<'_, RuntimeInner> = self.write_inner();
+                guard.push_event(
+                    origin_device,
+                    PeerSyncEventKind::RepoCloned,
+                    format!("Cloned {url} (exit {})", outcome.get_exit_code()),
+                    String::new(),
+                );
                 AgentRpcResponse::CommandResult(outcome)
             }
             Err(message) => AgentRpcResponse::Error {
@@ -478,7 +486,6 @@ impl AgentRuntimeEngine {
         harness: AgentHarnessKind,
         origin_device: &str,
     ) -> AgentRpcResponse {
-        let Self { inner } = self;
         let category: OperationCategory = if harness == AgentHarnessKind::Native {
             classify_shell_operation(command)
         } else {
@@ -490,12 +497,7 @@ impl AgentRuntimeEngine {
             PermissionVerdict,
             Option<String>,
         ) = {
-            let Ok(mut guard) = inner.lock() else {
-                return AgentRpcResponse::Error {
-                    code: RPC_ERR_EXECUTION_FAILED.to_string(),
-                    message: ERR_RUNTIME_LOCK_POISONED.to_string(),
-                };
-            };
+            let mut guard: RwLockWriteGuard<'_, RuntimeInner> = self.write_inner();
             let ts: String = current_runtime_timestamp();
             let active_mode: PermissionMode = guard.get_permission().get_mode();
             let (verdict, approval_id): (PermissionVerdict, Option<String>) = guard
@@ -551,14 +553,13 @@ impl AgentRuntimeEngine {
         }
         match execute_shell_command(&resolved_cwd, command, harness, mode) {
             Ok(outcome) => {
-                if let Ok(mut guard) = inner.lock() {
-                    guard.push_event(
-                        origin_device,
-                        PeerSyncEventKind::CommandFinished,
-                        format!("Executed `{command}` (exit {})", outcome.get_exit_code()),
-                        String::new(),
-                    );
-                }
+                let mut guard: RwLockWriteGuard<'_, RuntimeInner> = self.write_inner();
+                guard.push_event(
+                    origin_device,
+                    PeerSyncEventKind::CommandFinished,
+                    format!("Executed `{command}` (exit {})", outcome.get_exit_code()),
+                    String::new(),
+                );
                 AgentRpcResponse::CommandResult(outcome)
             }
             Err(message) => AgentRpcResponse::Error {
@@ -578,13 +579,7 @@ impl AgentRuntimeEngine {
     ///
     /// - `AgentRpcResponse` - Updated `PermissionState` or error.
     fn handle_set_permission_mode(&self, mode: PermissionMode) -> AgentRpcResponse {
-        let Self { inner } = self;
-        let Ok(mut guard) = inner.lock() else {
-            return AgentRpcResponse::Error {
-                code: RPC_ERR_EXECUTION_FAILED.to_string(),
-                message: ERR_RUNTIME_LOCK_POISONED.to_string(),
-            };
-        };
+        let mut guard: RwLockWriteGuard<'_, RuntimeInner> = self.write_inner();
         guard.get_mut_permission().switch_mode(mode);
         guard.get_mut_device().set_permission_mode(mode);
         guard.get_mut_device().set_yolo_enabled(mode.is_yolo());
@@ -615,14 +610,8 @@ impl AgentRuntimeEngine {
         approve: bool,
         switch_to_yolo: bool,
     ) -> AgentRpcResponse {
-        let Self { inner } = self;
         let (root, mode, deferred): (PathBuf, PermissionMode, Option<DeferredOperation>) = {
-            let Ok(mut guard) = inner.lock() else {
-                return AgentRpcResponse::Error {
-                    code: RPC_ERR_EXECUTION_FAILED.to_string(),
-                    message: ERR_RUNTIME_LOCK_POISONED.to_string(),
-                };
-            };
+            let mut guard: RwLockWriteGuard<'_, RuntimeInner> = self.write_inner();
             let resolved: Option<PendingApproval> = guard
                 .get_mut_permission()
                 .resolve_pending(approval_id, approve && switch_to_yolo);
@@ -664,14 +653,13 @@ impl AgentRuntimeEngine {
                 origin_device,
             } => match write_workspace_file_atomic(&root, &path, &content) {
                 Ok((bytes_written, diff)) => {
-                    if let Ok(mut guard) = inner.lock() {
-                        guard.push_event(
-                            &origin_device,
-                            PeerSyncEventKind::FileModified,
-                            format!("Approved write {path} ({bytes_written} B)"),
-                            String::new(),
-                        );
-                    }
+                    let mut guard: RwLockWriteGuard<'_, RuntimeInner> = self.write_inner();
+                    guard.push_event(
+                        &origin_device,
+                        PeerSyncEventKind::FileModified,
+                        format!("Approved write {path} ({bytes_written} B)"),
+                        String::new(),
+                    );
                     AgentRpcResponse::FileWriteResult(FileWriteOutcome::new(
                         path,
                         bytes_written,
@@ -691,14 +679,13 @@ impl AgentRuntimeEngine {
                 origin_device,
             } => match execute_git_clone(&root, &url, target_dir.as_deref()) {
                 Ok(outcome) => {
-                    if let Ok(mut guard) = inner.lock() {
-                        guard.push_event(
-                            &origin_device,
-                            PeerSyncEventKind::RepoCloned,
-                            format!("Approved clone {url} (exit {})", outcome.get_exit_code()),
-                            String::new(),
-                        );
-                    }
+                    let mut guard: RwLockWriteGuard<'_, RuntimeInner> = self.write_inner();
+                    guard.push_event(
+                        &origin_device,
+                        PeerSyncEventKind::RepoCloned,
+                        format!("Approved clone {url} (exit {})", outcome.get_exit_code()),
+                        String::new(),
+                    );
                     AgentRpcResponse::CommandResult(outcome)
                 }
                 Err(message) => AgentRpcResponse::Error {
@@ -718,14 +705,13 @@ impl AgentRuntimeEngine {
                     .unwrap_or(root);
                 match execute_shell_command(&effective_cwd, &command, harness, mode) {
                     Ok(outcome) => {
-                        if let Ok(mut guard) = inner.lock() {
-                            guard.push_event(
-                                &origin_device,
-                                PeerSyncEventKind::CommandFinished,
-                                format!("Approved `{command}` (exit {})", outcome.get_exit_code()),
-                                String::new(),
-                            );
-                        }
+                        let mut guard: RwLockWriteGuard<'_, RuntimeInner> = self.write_inner();
+                        guard.push_event(
+                            &origin_device,
+                            PeerSyncEventKind::CommandFinished,
+                            format!("Approved `{command}` (exit {})", outcome.get_exit_code()),
+                            String::new(),
+                        );
                         AgentRpcResponse::CommandResult(outcome)
                     }
                     Err(message) => AgentRpcResponse::Error {
@@ -747,13 +733,7 @@ impl AgentRuntimeEngine {
     ///
     /// - `AgentRpcResponse` - Fresh Tier 0 `ProgressiveState`.
     fn handle_scan_progressive(&self, workspace_override: Option<String>) -> AgentRpcResponse {
-        let Self { inner } = self;
-        let Ok(mut guard) = inner.lock() else {
-            return AgentRpcResponse::Error {
-                code: RPC_ERR_EXECUTION_FAILED.to_string(),
-                message: ERR_RUNTIME_LOCK_POISONED.to_string(),
-            };
-        };
+        let mut guard: RwLockWriteGuard<'_, RuntimeInner> = self.write_inner();
         if let Some(next_ws) = workspace_override
             && !next_ws.trim().is_empty()
         {
@@ -787,13 +767,7 @@ impl AgentRuntimeEngine {
     ///
     /// - `AgentRpcResponse` - Updated `ProgressiveState` or error.
     fn handle_load_progressive_skill(&self, skill_id: &str) -> AgentRpcResponse {
-        let Self { inner } = self;
-        let Ok(mut guard) = inner.lock() else {
-            return AgentRpcResponse::Error {
-                code: RPC_ERR_EXECUTION_FAILED.to_string(),
-                message: ERR_RUNTIME_LOCK_POISONED.to_string(),
-            };
-        };
+        let mut guard: RwLockWriteGuard<'_, RuntimeInner> = self.write_inner();
         if let Err(message) = load_tier1_skill(guard.get_mut_progressive(), skill_id) {
             return AgentRpcResponse::Error {
                 code: RPC_ERR_EXECUTION_FAILED.to_string(),
@@ -821,13 +795,7 @@ impl AgentRuntimeEngine {
     ///
     /// - `AgentRpcResponse` - Updated `ProgressiveState` or error.
     fn handle_load_progressive_resource(&self, skill_id: &str, rel_path: &str) -> AgentRpcResponse {
-        let Self { inner } = self;
-        let Ok(mut guard) = inner.lock() else {
-            return AgentRpcResponse::Error {
-                code: RPC_ERR_EXECUTION_FAILED.to_string(),
-                message: ERR_RUNTIME_LOCK_POISONED.to_string(),
-            };
-        };
+        let mut guard: RwLockWriteGuard<'_, RuntimeInner> = self.write_inner();
         if let Err(message) = load_tier2_resource(guard.get_mut_progressive(), skill_id, rel_path) {
             return AgentRpcResponse::Error {
                 code: RPC_ERR_EXECUTION_FAILED.to_string(),
@@ -854,13 +822,7 @@ impl AgentRuntimeEngine {
     ///
     /// - `AgentRpcResponse` - Updated `ProgressiveState`.
     fn handle_unload_progressive_skill(&self, skill_id: &str) -> AgentRpcResponse {
-        let Self { inner } = self;
-        let Ok(mut guard) = inner.lock() else {
-            return AgentRpcResponse::Error {
-                code: RPC_ERR_EXECUTION_FAILED.to_string(),
-                message: ERR_RUNTIME_LOCK_POISONED.to_string(),
-            };
-        };
+        let mut guard: RwLockWriteGuard<'_, RuntimeInner> = self.write_inner();
         let _: bool = guard.get_mut_progressive().unload_skill(skill_id);
         let dev_id: String = guard.get_device().get_device_id().clone();
         guard.push_event(
@@ -878,13 +840,7 @@ impl AgentRuntimeEngine {
     ///
     /// - `AgentRpcResponse` - Current `SwarmState` or lock error.
     fn handle_swarm_status(&self) -> AgentRpcResponse {
-        let Self { inner } = self;
-        let Ok(guard) = inner.lock() else {
-            return AgentRpcResponse::Error {
-                code: RPC_ERR_EXECUTION_FAILED.to_string(),
-                message: ERR_RUNTIME_LOCK_POISONED.to_string(),
-            };
-        };
+        let guard: RwLockReadGuard<'_, RuntimeInner> = self.read_inner();
         AgentRpcResponse::SwarmState(guard.get_swarm().clone())
     }
 
@@ -899,13 +855,7 @@ impl AgentRuntimeEngine {
     ///
     /// - `AgentRpcResponse` - Updated `SwarmState` or error.
     fn handle_swarm_dispatch(&self, command: SwarmCommand, actor: &str) -> AgentRpcResponse {
-        let Self { inner } = self;
-        let Ok(mut guard) = inner.lock() else {
-            return AgentRpcResponse::Error {
-                code: RPC_ERR_EXECUTION_FAILED.to_string(),
-                message: ERR_RUNTIME_LOCK_POISONED.to_string(),
-            };
-        };
+        let mut guard: RwLockWriteGuard<'_, RuntimeInner> = self.write_inner();
         let ts: String = current_runtime_timestamp();
         let base_root: PathBuf = guard.get_workspace_root().clone();
         let base_str: String = base_root.to_string_lossy().to_string();
@@ -1028,13 +978,7 @@ impl AgentRuntimeEngine {
     ///
     /// - `AgentRpcResponse` - Incremental `Events` acknowledgment.
     fn handle_push_chat(&self, sender: String, content: String) -> AgentRpcResponse {
-        let Self { inner } = self;
-        let Ok(mut guard) = inner.lock() else {
-            return AgentRpcResponse::Error {
-                code: RPC_ERR_EXECUTION_FAILED.to_string(),
-                message: ERR_RUNTIME_LOCK_POISONED.to_string(),
-            };
-        };
+        let mut guard: RwLockWriteGuard<'_, RuntimeInner> = self.write_inner();
         let parsed: ParsedAiResponse = parse_ai_response_segments(&content);
         let mut blocks: Vec<DynamicUiBlock> = Vec::new();
         for seg in parsed.get_segments().iter() {
@@ -1075,13 +1019,7 @@ impl AgentRuntimeEngine {
     ///
     /// - `AgentRpcResponse` - Ordered slice of newer `PeerSyncEvent` entries.
     fn handle_poll_events(&self, after_seq: u64) -> AgentRpcResponse {
-        let Self { inner } = self;
-        let Ok(guard) = inner.lock() else {
-            return AgentRpcResponse::Error {
-                code: RPC_ERR_EXECUTION_FAILED.to_string(),
-                message: ERR_RUNTIME_LOCK_POISONED.to_string(),
-            };
-        };
+        let guard: RwLockReadGuard<'_, RuntimeInner> = self.read_inner();
         let events: Vec<PeerSyncEvent> = guard
             .get_events()
             .iter()

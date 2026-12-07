@@ -96,3 +96,9 @@ pub const ICON_KEY_LOCK: &str = "lock";
 
 /// Icon lookup key for Sparkles and dynamic plugin views.
 pub const ICON_KEY_SPARKLES: &str = "sparkles";
+
+/// Icon lookup key for Built-in Voice / Microphone controls.
+pub const ICON_KEY_VOICE: &str = "voice";
+
+/// Icon lookup key for Speaker / TTS playback controls.
+pub const ICON_KEY_VOLUME: &str = "volume";

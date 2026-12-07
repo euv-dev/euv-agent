@@ -222,6 +222,7 @@ pub fn mount_code_tree_pane(state: &AgentClientState, tokens: ThemeTokens) -> No
             Width(Length::Percent(100.0))
             FlexGrow(1.0)
             MinHeight(Length::Px(0.0))
+            FlexDirection::Column
             Background(vsc.get_sidebar_bg())
             Overflow::Scroll
         };
@@ -645,7 +646,7 @@ pub fn mount_code_viewer_modal(state: &AgentClientState, tokens: ThemeTokens) ->
             }
         }
     };
-    let _ = page_node;
+    let _: NodeId = page_node;
     let handle_open: SceneHandle = ctx.get_scene().clone();
     let handle_safe: SceneHandle = ctx.get_scene().clone();
     let handle_z: SceneHandle = ctx.get_scene().clone();
@@ -859,7 +860,7 @@ pub fn mount_mobile_files_drawer(state: &AgentClientState, tokens: ThemeTokens) 
             st_dismiss.close_overlay(OverlayLayer::MobileFilesDrawer);
         }
     });
-    let _ = panel;
+    let _: NodeId = panel;
     let handle_open: SceneHandle = ctx.get_scene().clone();
     let handle_safe: SceneHandle = ctx.get_scene().clone();
     let handle_z: SceneHandle = ctx.get_scene().clone();

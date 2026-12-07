@@ -191,7 +191,97 @@ fn sidebar_width_to_index(width_px: f32) -> usize {
     best_idx
 }
 
-/// Maps a [`PermissionMode`] to its segmented index (`0..=4`).
+/// Finds the closest auto-compact threshold preset index (`0..=4`) for `pct`.
+///
+/// # Arguments
+///
+/// - `u8` - Configured auto-compact occupancy threshold percentage (`30..=95`).
+///
+/// # Returns
+///
+/// - `usize` - Closest index into [`SET_COMPACT_THRESHOLD_PRESETS`].
+fn compact_threshold_to_index(pct: u8) -> usize {
+    let mut best_idx: usize = 2;
+    let mut best_dist: u8 = u8::MAX;
+    for (idx, preset) in SET_COMPACT_THRESHOLD_PRESETS.iter().enumerate() {
+        let dist: u8 = pct.abs_diff(*preset);
+        if dist < best_dist {
+            best_dist = dist;
+            best_idx = idx;
+        }
+    }
+    best_idx
+}
+
+/// Finds the closest keep-recent-turns preset index (`0..=3`) for `turns`.
+///
+/// # Arguments
+///
+/// - `usize` - Configured number of recent turns retained verbatim.
+///
+/// # Returns
+///
+/// - `usize` - Closest index into [`SET_COMPACT_KEEP_PRESETS`].
+fn compact_keep_to_index(turns: usize) -> usize {
+    let mut best_idx: usize = 1;
+    let mut best_dist: usize = usize::MAX;
+    for (idx, preset) in SET_COMPACT_KEEP_PRESETS.iter().enumerate() {
+        let dist: usize = turns.abs_diff(*preset);
+        if dist < best_dist {
+            best_dist = dist;
+            best_idx = idx;
+        }
+    }
+    best_idx
+}
+
+/// Finds the closest context window override preset index (`0..=4`) for `tokens_limit`.
+///
+/// # Arguments
+///
+/// - `u64` - Configured context window override (`0` = auto-detect).
+///
+/// # Returns
+///
+/// - `usize` - Closest index into [`SET_CTX_WINDOW_PRESETS`].
+fn ctx_window_to_index(tokens_limit: u64) -> usize {
+    if tokens_limit == 0 {
+        return 0;
+    }
+    let mut best_idx: usize = 2;
+    let mut best_dist: u64 = u64::MAX;
+    for (idx, preset) in SET_CTX_WINDOW_PRESETS.iter().enumerate().skip(1) {
+        let dist: u64 = tokens_limit.abs_diff(*preset);
+        if dist < best_dist {
+            best_dist = dist;
+            best_idx = idx;
+        }
+    }
+    best_idx
+}
+
+/// Formats a token window capacity into a compact human-readable label (`128K`, `1.0M`).
+///
+/// # Arguments
+///
+/// - `u64` - Context window token count.
+///
+/// # Returns
+///
+/// - `String` - Formatted compact capacity string.
+fn format_window_tokens(window_tokens: u64) -> String {
+    if window_tokens >= 1_000_000 {
+        let millions: f64 = (window_tokens as f64) / 1_000_000.0;
+        format!("{millions:.1}M")
+    } else if window_tokens >= 1_000 {
+        let thousands: u64 = window_tokens / 1_000;
+        format!("{thousands}K")
+    } else {
+        format!("{window_tokens}")
+    }
+}
+
+/// Maps a [`PermissionMode`] to its 3-tier Approval Policy segmented index (`0 = Ask`, `1 = Auto`, `2 = YOLO`), returning `None` for orthogonal `PlanReadOnly`.
 ///
 /// # Arguments
 ///
@@ -199,33 +289,51 @@ fn sidebar_width_to_index(width_px: f32) -> usize {
 ///
 /// # Returns
 ///
-/// - `usize` - Segmented control index.
-fn perm_mode_to_index(mode: PermissionMode) -> usize {
+/// - `Option<usize>` - Approval tier index, or `None` when read-only planning posture is active.
+fn approval_tier_to_index(mode: PermissionMode) -> Option<usize> {
     match mode {
-        PermissionMode::AskAlways => 0,
-        PermissionMode::PlanReadOnly => 1,
-        PermissionMode::AcceptEdits => 2,
-        PermissionMode::AutoSafe => 3,
-        PermissionMode::Yolo => 4,
+        PermissionMode::AskAlways => Some(0),
+        PermissionMode::AutoSafe | PermissionMode::AcceptEdits => Some(1),
+        PermissionMode::Yolo => Some(2),
+        PermissionMode::PlanReadOnly => None,
     }
 }
 
-/// Maps a segmented index (`0..=4`) back to [`PermissionMode`].
+/// Maps a 3-tier Approval Policy segmented index (`0..=2`) back to [`PermissionMode`].
 ///
 /// # Arguments
 ///
-/// - `usize` - Segmented control index.
+/// - `usize` - Segmented control index (`0 = Ask`, `1 = Auto`, `2 = YOLO`).
 ///
 /// # Returns
 ///
-/// - `PermissionMode` - Resolved execution permission mode.
-fn index_to_perm_mode(idx: usize) -> PermissionMode {
+/// - `PermissionMode` - Resolved approval policy mode.
+fn index_to_approval_mode(idx: usize) -> PermissionMode {
     match idx {
-        1 => PermissionMode::PlanReadOnly,
-        2 => PermissionMode::AcceptEdits,
-        3 => PermissionMode::AutoSafe,
-        4 => PermissionMode::Yolo,
-        _ => PermissionMode::AskAlways,
+        0 => PermissionMode::AskAlways,
+        2 => PermissionMode::Yolo,
+        _ => PermissionMode::AutoSafe,
+    }
+}
+
+/// Resolves the concise guidance caption for the active approval tier or read-only Plan Mode posture.
+///
+/// # Arguments
+///
+/// - `usize` - Selected 3-tier approval index (`0..=2`).
+/// - `bool` - `true` when orthogonal read-only Plan Mode is active.
+///
+/// # Returns
+///
+/// - `&'static str` - Human-readable guidance line.
+fn approval_policy_hint(idx: usize, is_plan_mode: bool) -> &'static str {
+    if is_plan_mode {
+        return SET_APPROVAL_HINT_PLAN;
+    }
+    match idx {
+        0 => SET_APPROVAL_HINT_ASK,
+        2 => SET_APPROVAL_HINT_YOLO,
+        _ => SET_APPROVAL_HINT_AUTO,
     }
 }
 
@@ -745,23 +853,172 @@ fn mount_layout_tab(
     }
 }
 
-/// Mounts the Persona customization tab for editing the optional `custom_system_persona` (strictly empty by default).
+/// Mounts the Context & Persona tab combining Automatic Context Compression thresholds with the optional `custom_system_persona` editor (strictly empty by default).
 ///
 /// # Arguments
 ///
 /// - `&AgentClientState` - Shared reactive client state.
 /// - `ThemeTokens` - Active design tokens.
 /// - `Signal<String>` - Reactive persona editor text signal.
+/// - `Signal<bool>` - Reactive auto-compact enabled switch signal.
+/// - `(Signal<usize>, Signal<usize>, Signal<usize>)` - `(compact_threshold_idx, compact_keep_idx, ctx_window_idx)` preset selector signals.
 ///
 /// # Returns
 ///
-/// - `NodeId` - Mounted Persona tab content column handle.
+/// - `NodeId` - Mounted Context & Persona tab content column handle.
 fn mount_persona_tab(
     state: &AgentClientState,
     tokens: ThemeTokens,
     persona_draft: Signal<String>,
+    auto_compact_checked: Signal<bool>,
+    compact_presets: (Signal<usize>, Signal<usize>, Signal<usize>),
 ) -> NodeId {
+    let (compact_threshold_idx, compact_keep_idx, ctx_window_idx): (
+        Signal<usize>,
+        Signal<usize>,
+        Signal<usize>,
+    ) = compact_presets;
     let pal: ThemePalette = tokens.get_palette();
+    let prefs_sig: Signal<UserPreferences> = state.get_user_preferences();
+    let msgs_sig: Signal<Vec<ChatMessageData>> = state.get_chat_messages();
+    let tele_sig: Signal<String> = state.get_composer_telemetry();
+    let st_ctx_badge: AgentClientState = state.clone();
+    let build_ctx_status = move || -> Vec<NodeId> {
+        let cur_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let prefs: UserPreferences = prefs_sig.get();
+        let _msg_len: usize = msgs_sig.get().len();
+        let _tele: String = tele_sig.get();
+        let pct: u8 = st_ctx_badge.context_occupancy_pct();
+        let thresh: u8 = prefs.get_auto_compact_threshold_pct();
+        let win_str: String = format_window_tokens(st_ctx_badge.active_context_window_tokens());
+        let tone: EuvTone = if pct >= thresh {
+            EuvTone::Warning
+        } else {
+            EuvTone::Neutral
+        };
+        let label: String = format!("Context {pct}% · Threshold {thresh}% · Window {win_str}");
+        let badge: NodeId = view! {
+            EuvBadge {
+                label: label
+                tone: tone
+                tokens: cur_tok
+            }
+        };
+        vec![badge]
+    };
+    let ctx_status_row_style: Style = style! {
+        FlexDirection::Row
+        AlignItems::Center
+        FlexShrink(0.0)
+    };
+    let ctx_status_host: NodeId = view! {
+        row {
+            style: ctx_status_row_style
+            bind_children: build_ctx_status
+        }
+    };
+    let auto_compact_sw: NodeId = view! {
+        EuvSwitch {
+            checked: auto_compact_checked
+            label: String::new()
+            tokens: tokens
+        }
+    };
+    let auto_compact_row: NodeId = EuvSettingRow::new(
+        SET_ROW_AUTO_COMPACT_LABEL.to_string(),
+        auto_compact_sw,
+        tokens,
+    )
+    .description(SET_ROW_AUTO_COMPACT_DESC)
+    .divider(false)
+    .style(style! { FlexShrink(0.0) })
+    .mount();
+    let thresh_seg: NodeId = view! {
+        EuvSegmented {
+            options: vec![
+                SET_OPT_THRESHOLD_50.to_string(),
+                SET_OPT_THRESHOLD_65.to_string(),
+                SET_OPT_THRESHOLD_75.to_string(),
+                SET_OPT_THRESHOLD_85.to_string(),
+                SET_OPT_THRESHOLD_90.to_string(),
+            ]
+            selected: compact_threshold_idx
+            tokens: tokens
+        }
+    };
+    let thresh_field: NodeId = view! {
+        EuvField {
+            label: SET_FIELD_COMPACT_THRESHOLD_LABEL.to_string()
+            error: String::new()
+            control: thresh_seg
+            tokens: tokens
+        }
+    };
+    let keep_seg: NodeId = view! {
+        EuvSegmented {
+            options: vec![
+                SET_OPT_KEEP_4.to_string(),
+                SET_OPT_KEEP_8.to_string(),
+                SET_OPT_KEEP_12.to_string(),
+                SET_OPT_KEEP_20.to_string(),
+            ]
+            selected: compact_keep_idx
+            tokens: tokens
+        }
+    };
+    let keep_field: NodeId = view! {
+        EuvField {
+            label: SET_FIELD_COMPACT_KEEP_LABEL.to_string()
+            error: String::new()
+            control: keep_seg
+            tokens: tokens
+        }
+    };
+    let win_seg: NodeId = view! {
+        EuvSegmented {
+            options: vec![
+                SET_OPT_WINDOW_AUTO.to_string(),
+                SET_OPT_WINDOW_32K.to_string(),
+                SET_OPT_WINDOW_128K.to_string(),
+                SET_OPT_WINDOW_200K.to_string(),
+                SET_OPT_WINDOW_1M.to_string(),
+            ]
+            selected: ctx_window_idx
+            tokens: tokens
+        }
+    };
+    let win_field: NodeId = view! {
+        EuvField {
+            label: SET_FIELD_CTX_WINDOW_LABEL.to_string()
+            error: String::new()
+            control: win_seg
+            tokens: tokens
+        }
+    };
+    let st_compact_now: AgentClientState = state.clone();
+    let on_compact_now = move |_: &UiEvent| {
+        let _: bool = st_compact_now.compact_active_conversation(SET_COMPACT_TRIGGER_MANUAL);
+    };
+    let compact_now_btn: NodeId = view! {
+        EuvButton {
+            label: SET_BTN_COMPACT_NOW.to_string()
+            tokens: tokens
+            outline()
+            small()
+            on_click: on_compact_now
+        }
+    };
+    let compact_actions: NodeId = EuvActionRow::new().child(compact_now_btn).mount();
+    let compact_section: NodeId = EuvSection::new(SET_SEC_COMPACT_TITLE.to_string(), tokens)
+        .subtitle(SET_SEC_COMPACT_SUB)
+        .style(style! { FlexShrink(0.0) })
+        .child(ctx_status_host)
+        .child(auto_compact_row)
+        .child(thresh_field)
+        .child(keep_field)
+        .child(win_field)
+        .child(compact_actions)
+        .mount();
     let area_style: Style = style! {
         Width(Length::Percent(100.0))
         Height(Length::Px(148.0))
@@ -857,19 +1114,135 @@ fn mount_persona_tab(
     view! {
         column {
             style: col_style
+            { compact_section }
             { persona_section }
         }
     }
 }
 
-/// Mounts the Peer Interop & Permissions tab preserving Local Host Bridge, Remote Peer Connection, and 5-tier Permission/YOLO controls.
+/// Mounts a read-only storage path card row displaying the resolved path, security badge, and copy action.
+///
+/// # Arguments
+///
+/// - `&str` - Human-readable storage item label.
+/// - `String` - Resolved filesystem path text.
+/// - `&str` - Security posture badge text.
+/// - `EuvTone` - Badge semantic tone.
+/// - `&AgentClientState` - Shared client state for clipboard logging.
+/// - `ThemeTokens` - Active design tokens.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted storage path row handle.
+fn mount_storage_path_row(
+    label: &str,
+    path_text: String,
+    badge_text: &str,
+    badge_tone: EuvTone,
+    state: &AgentClientState,
+    tokens: ThemeTokens,
+) -> NodeId {
+    let pal: ThemePalette = tokens.get_palette();
+    let geo: ThemeGeometry = tokens.get_geometry();
+    let label_style: Style = style! {
+        FontSize(12.5)
+        FontWeight::SemiBold
+        TextColor(pal.get_foreground())
+        FlexShrink(0.0)
+    };
+    let path_style: Style = style! {
+        FontFamily::Monospace
+        FontSize(11.5)
+        TextColor(pal.get_muted_foreground())
+        Overflow::Hidden
+        TextOverflow::Ellipsis
+        TextSelectMode::SelectAndCopy
+        FlexGrow(1.0)
+        FlexShrink(1.0)
+        MinWidth(Length::Px(0.0))
+    };
+    let badge_node: NodeId = view! {
+        EuvBadge {
+            label: badge_text.to_string()
+            tone: badge_tone
+            tokens: tokens
+        }
+    };
+    let path_copy: String = path_text.clone();
+    let st_copy: AgentClientState = state.clone();
+    let on_copy = move |_: &UiEvent| {
+        let _: bool = current_context().copy_to_clipboard(path_copy.as_str());
+        st_copy.push_log(
+            LogLevel::Info,
+            SET_LOG_SRC_SETTINGS,
+            SET_LOG_PATH_COPIED.to_string(),
+        );
+    };
+    let copy_btn: NodeId = view! {
+        EuvButton {
+            label: SET_BTN_COPY_PATH.to_string()
+            tokens: tokens
+            outline()
+            small()
+            on_click: on_copy
+        }
+    };
+    let head_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Row
+        AlignItems::Center
+        JustifyContent::SpaceBetween
+        Gap(SPACE_SM)
+    };
+    let path_row_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Row
+        AlignItems::Center
+        JustifyContent::SpaceBetween
+        Gap(SPACE_SM)
+    };
+    let card_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Column
+        Gap(SPACE_XS)
+        Padding(Edges::all(SPACE_SM))
+        Background(pal.get_muted())
+        Border::new(geo.get_border_width(), pal.get_border())
+        Radius(geo.get_radius_md())
+        FlexShrink(0.0)
+    };
+    let label_owned: String = label.to_string();
+    view! {
+        column {
+            style: card_style
+            row {
+                style: head_style
+                text {
+                    style: label_style
+                    { label_owned }
+                }
+                { badge_node }
+            }
+            row {
+                style: path_row_style
+                text {
+                    style: path_style
+                    { path_text }
+                }
+                { copy_btn }
+            }
+        }
+    }
+}
+
+/// Mounts the Peer Interop & Execution Safety tab with a 3-tier Approval Policy (`Ask` / `Auto` / `YOLO`), orthogonal read-only Plan Mode toggle, Local Host Bridge, and Remote Peer Connection controls.
 ///
 /// # Arguments
 ///
 /// - `&AgentClientState` - Shared reactive client state.
 /// - `ThemeTokens` - Active design tokens.
-/// - `Signal<usize>` - Reactive 5-tier permission mode segmented index signal.
-/// - `Signal<bool>` - Reactive YOLO auto-approve bypass switch signal.
+/// - `Signal<usize>` - Reactive 3-tier approval policy segmented index signal.
+/// - `Signal<bool>` - Reactive orthogonal read-only Plan Mode switch signal.
 ///
 /// # Returns
 ///
@@ -877,39 +1250,67 @@ fn mount_persona_tab(
 fn mount_peer_interop_tab(
     state: &AgentClientState,
     tokens: ThemeTokens,
-    perm_idx: Signal<usize>,
-    yolo_checked: Signal<bool>,
+    approval_idx: Signal<usize>,
+    plan_mode_checked: Signal<bool>,
 ) -> NodeId {
-    let perm_seg: NodeId = view! {
+    let approval_seg: NodeId = view! {
         EuvSegmented {
             options: vec![
-                PERM_KEY_ASK.to_string(),
-                PERM_KEY_PLAN.to_string(),
-                PERM_KEY_ACCEPT_EDITS.to_string(),
-                PERM_KEY_AUTO.to_string(),
-                PERM_KEY_YOLO.to_string(),
+                SET_OPT_APPROVAL_ASK.to_string(),
+                SET_OPT_APPROVAL_AUTO.to_string(),
+                SET_OPT_APPROVAL_YOLO.to_string(),
             ]
-            selected: perm_idx
+            selected: approval_idx
             tokens: tokens
+        }
+    };
+    let build_policy_hint = move || -> Vec<NodeId> {
+        let cur_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let lp: ThemePalette = cur_tok.get_palette();
+        let tier: usize = approval_idx.get();
+        let is_plan: bool = plan_mode_checked.get();
+        let hint_text: &'static str = approval_policy_hint(tier, is_plan);
+        let hint_style: Style = style! {
+            FontSize(12.0)
+            TextColor(lp.get_muted_foreground())
+            TextOverflow::Wrap
+        };
+        let node: NodeId = view! {
+            text {
+                style: hint_style
+                { hint_text }
+            }
+        };
+        vec![node]
+    };
+    let policy_hint_host_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Column
+        FlexShrink(0.0)
+    };
+    let policy_hint_host: NodeId = view! {
+        column {
+            style: policy_hint_host_style
+            bind_children: build_policy_hint
         }
     };
     let perm_field: NodeId = view! {
         EuvField {
             label: SET_FIELD_PERM_LABEL.to_string()
             error: String::new()
-            control: perm_seg
+            control: approval_seg
             tokens: tokens
         }
     };
-    let yolo_switch: NodeId = view! {
+    let plan_switch: NodeId = view! {
         EuvSwitch {
-            checked: yolo_checked
+            checked: plan_mode_checked
             label: String::new()
             tokens: tokens
         }
     };
-    let yolo_row: NodeId = EuvSettingRow::new(SET_ROW_YOLO_LABEL.to_string(), yolo_switch, tokens)
-        .description(SET_ROW_YOLO_DESC)
+    let plan_row: NodeId = EuvSettingRow::new(SET_ROW_PLAN_LABEL.to_string(), plan_switch, tokens)
+        .description(SET_ROW_PLAN_DESC)
         .divider(false)
         .style(style! { FlexShrink(0.0) })
         .mount();
@@ -917,7 +1318,8 @@ fn mount_peer_interop_tab(
         .subtitle(SET_SEC_PERM_SUB)
         .style(style! { FlexShrink(0.0) })
         .child(perm_field)
-        .child(yolo_row)
+        .child(policy_hint_host)
+        .child(plan_row)
         .mount();
     let bind_input: NodeId = view! {
         EuvInput {
@@ -1109,6 +1511,28 @@ fn mount_peer_interop_tab(
         .child(endpoint_field)
         .child(remote_actions)
         .mount();
+    let cfg_path_row: NodeId = mount_storage_path_row(
+        SET_ROW_CONFIG_PATH_LABEL,
+        state.client_config_path_display(),
+        SET_BADGE_CONFIG_REDACTED,
+        EuvTone::Primary,
+        state,
+        tokens,
+    );
+    let sec_path_row: NodeId = mount_storage_path_row(
+        SET_ROW_SECRETS_PATH_LABEL,
+        state.secrets_vault_path_display(),
+        SET_BADGE_SECRETS_VAULT,
+        EuvTone::Success,
+        state,
+        tokens,
+    );
+    let storage_section: NodeId = EuvSection::new(SET_SEC_STORAGE_TITLE.to_string(), tokens)
+        .subtitle(SET_SEC_STORAGE_SUB)
+        .style(style! { FlexShrink(0.0) })
+        .child(cfg_path_row)
+        .child(sec_path_row)
+        .mount();
     let col_style: Style = style! {
         Width(Length::Percent(100.0))
         FlexDirection::Column
@@ -1119,6 +1543,7 @@ fn mount_peer_interop_tab(
         column {
             style: col_style
             { perm_section }
+            { storage_section }
             { host_section }
             { remote_section }
         }
@@ -1158,8 +1583,25 @@ pub fn mount_settings_modal_body(state: &AgentClientState, tokens: ThemeTokens) 
     let tele_msg_tokens: Signal<bool> = Signal::new(init_tele.get_show_message_tokens());
     let tele_skills_badge: Signal<bool> = Signal::new(init_tele.get_show_active_skills_badge());
     let persona_draft: Signal<String> = Signal::new(init_prefs.get_custom_system_persona().clone());
-    let perm_idx: Signal<usize> = Signal::new(perm_mode_to_index(init_perm));
-    let yolo_checked: Signal<bool> = Signal::new(init_perm.is_yolo());
+    let auto_compact_checked: Signal<bool> = Signal::new(init_prefs.get_auto_compact_enabled());
+    let init_thresh_idx: usize =
+        compact_threshold_to_index(init_prefs.get_auto_compact_threshold_pct());
+    let init_keep_idx: usize =
+        compact_keep_to_index(init_prefs.get_auto_compact_keep_recent_turns());
+    let init_win_idx: usize = ctx_window_to_index(init_prefs.get_context_window_override_tokens());
+    let compact_threshold_idx: Signal<usize> = Signal::new(init_thresh_idx);
+    let compact_keep_idx: Signal<usize> = Signal::new(init_keep_idx);
+    let ctx_window_idx: Signal<usize> = Signal::new(init_win_idx);
+    let prev_thresh_idx: Rc<Cell<usize>> = Rc::new(Cell::new(init_thresh_idx));
+    let prev_keep_idx: Rc<Cell<usize>> = Rc::new(Cell::new(init_keep_idx));
+    let prev_win_idx: Rc<Cell<usize>> = Rc::new(Cell::new(init_win_idx));
+    let prev_thresh_sync: Rc<Cell<usize>> = Rc::clone(&prev_thresh_idx);
+    let prev_keep_sync: Rc<Cell<usize>> = Rc::clone(&prev_keep_idx);
+    let prev_win_sync: Rc<Cell<usize>> = Rc::clone(&prev_win_idx);
+    let init_approval_idx: usize = approval_tier_to_index(init_perm).unwrap_or(1);
+    let approval_idx: Signal<usize> = Signal::new(init_approval_idx);
+    let plan_mode_checked: Signal<bool> = Signal::new(init_perm == PermissionMode::PlanReadOnly);
+    let prev_approval_idx: Rc<Cell<usize>> = Rc::new(Cell::new(init_approval_idx));
     let prefs_sig: Signal<UserPreferences> = state.get_user_preferences();
     let theme_mode_sig: Signal<ThemeMode> = state.get_theme().get_mode();
     let perm_policy_sig: Signal<PermissionPolicy> = state.get_permission_policy();
@@ -1173,8 +1615,12 @@ pub fn mount_settings_modal_body(state: &AgentClientState, tokens: ThemeTokens) 
     let st_panes: AgentClientState = state.clone();
     let st_tele: AgentClientState = state.clone();
     let st_persona: AgentClientState = state.clone();
+    let st_compact_en: AgentClientState = state.clone();
+    let st_compact_th: AgentClientState = state.clone();
+    let st_compact_kp: AgentClientState = state.clone();
+    let st_ctx_win: AgentClientState = state.clone();
     let st_perm: AgentClientState = state.clone();
-    let st_yolo: AgentClientState = state.clone();
+    let st_plan: AgentClientState = state.clone();
     let (settings_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         let _: Effect = Effect::new(move || {
             let prefs: UserPreferences = prefs_sig.get();
@@ -1194,6 +1640,16 @@ pub fn mount_settings_modal_body(state: &AgentClientState, tokens: ThemeTokens) 
             let _: bool = tele_msg_tokens.set_if_changed(tele.get_show_message_tokens());
             let _: bool = tele_skills_badge.set_if_changed(tele.get_show_active_skills_badge());
             let _: bool = persona_draft.set_if_changed(prefs.get_custom_system_persona().clone());
+            let _: bool = auto_compact_checked.set_if_changed(prefs.get_auto_compact_enabled());
+            let next_th: usize = compact_threshold_to_index(prefs.get_auto_compact_threshold_pct());
+            prev_thresh_sync.set(next_th);
+            let _: bool = compact_threshold_idx.set_if_changed(next_th);
+            let next_kp: usize = compact_keep_to_index(prefs.get_auto_compact_keep_recent_turns());
+            prev_keep_sync.set(next_kp);
+            let _: bool = compact_keep_idx.set_if_changed(next_kp);
+            let next_wn: usize = ctx_window_to_index(prefs.get_context_window_override_tokens());
+            prev_win_sync.set(next_wn);
+            let _: bool = ctx_window_idx.set_if_changed(next_wn);
         });
         let _: Effect = Effect::new(move || {
             let is_dark: bool = theme_mode_sig.get() == ThemeMode::Dark;
@@ -1201,8 +1657,11 @@ pub fn mount_settings_modal_body(state: &AgentClientState, tokens: ThemeTokens) 
         });
         let _: Effect = Effect::new(move || {
             let mode: PermissionMode = perm_policy_sig.get().get_mode();
-            let _: bool = perm_idx.set_if_changed(perm_mode_to_index(mode));
-            let _: bool = yolo_checked.set_if_changed(mode.is_yolo());
+            let is_plan: bool = mode == PermissionMode::PlanReadOnly;
+            let _: bool = plan_mode_checked.set_if_changed(is_plan);
+            if let Some(tier_idx) = approval_tier_to_index(mode) {
+                let _: bool = approval_idx.set_if_changed(tier_idx);
+            }
         });
         let _: Effect = Effect::new(move || {
             let want_dark: bool = dark_checked.get();
@@ -1295,7 +1754,59 @@ pub fn mount_settings_modal_body(state: &AgentClientState, tokens: ThemeTokens) 
             }
         });
         let _: Effect = Effect::new(move || {
-            let desired_mode: PermissionMode = index_to_perm_mode(perm_idx.get());
+            let want_auto: bool = auto_compact_checked.get();
+            let mut next: UserPreferences = st_compact_en.get_user_preferences().get_untracked();
+            if next.get_auto_compact_enabled() != want_auto {
+                let _: &mut UserPreferences = next.set_auto_compact_enabled(want_auto);
+                st_compact_en.update_preferences(next);
+            }
+        });
+        let _: Effect = Effect::new(move || {
+            let idx: usize = compact_threshold_idx
+                .get()
+                .min(SET_COMPACT_THRESHOLD_PRESETS.len() - 1);
+            if prev_thresh_idx.replace(idx) == idx {
+                return;
+            }
+            let desired_pct: u8 = SET_COMPACT_THRESHOLD_PRESETS[idx];
+            let mut next: UserPreferences = st_compact_th.get_user_preferences().get_untracked();
+            if next.get_auto_compact_threshold_pct() != desired_pct {
+                let _: &mut UserPreferences = next.set_auto_compact_threshold_pct(desired_pct);
+                st_compact_th.update_preferences(next);
+            }
+        });
+        let _: Effect = Effect::new(move || {
+            let idx: usize = compact_keep_idx
+                .get()
+                .min(SET_COMPACT_KEEP_PRESETS.len() - 1);
+            if prev_keep_idx.replace(idx) == idx {
+                return;
+            }
+            let desired_keep: usize = SET_COMPACT_KEEP_PRESETS[idx];
+            let mut next: UserPreferences = st_compact_kp.get_user_preferences().get_untracked();
+            if next.get_auto_compact_keep_recent_turns() != desired_keep {
+                let _: &mut UserPreferences = next.set_auto_compact_keep_recent_turns(desired_keep);
+                st_compact_kp.update_preferences(next);
+            }
+        });
+        let _: Effect = Effect::new(move || {
+            let idx: usize = ctx_window_idx.get().min(SET_CTX_WINDOW_PRESETS.len() - 1);
+            if prev_win_idx.replace(idx) == idx {
+                return;
+            }
+            let desired_win: u64 = SET_CTX_WINDOW_PRESETS[idx];
+            let mut next: UserPreferences = st_ctx_win.get_user_preferences().get_untracked();
+            if next.get_context_window_override_tokens() != desired_win {
+                let _: &mut UserPreferences = next.set_context_window_override_tokens(desired_win);
+                st_ctx_win.update_preferences(next);
+            }
+        });
+        let _: Effect = Effect::new(move || {
+            let next_idx: usize = approval_idx.get();
+            if prev_approval_idx.replace(next_idx) == next_idx {
+                return;
+            }
+            let desired_mode: PermissionMode = index_to_approval_mode(next_idx);
             let cur_mode: PermissionMode =
                 st_perm.get_permission_policy().get_untracked().get_mode();
             if cur_mode != desired_mode {
@@ -1303,14 +1814,15 @@ pub fn mount_settings_modal_body(state: &AgentClientState, tokens: ThemeTokens) 
             }
         });
         Effect::new(move || {
-            let want_yolo: bool = yolo_checked.get();
-            let is_yolo_now: bool = st_yolo
-                .get_permission_policy()
-                .get_untracked()
-                .get_mode()
-                .is_yolo();
-            if want_yolo != is_yolo_now {
-                st_yolo.toggle_yolo(Some(want_yolo));
+            let want_plan: bool = plan_mode_checked.get();
+            let cur_mode: PermissionMode =
+                st_plan.get_permission_policy().get_untracked().get_mode();
+            let is_plan_now: bool = cur_mode == PermissionMode::PlanReadOnly;
+            if want_plan && !is_plan_now {
+                st_plan.set_permission_mode(PermissionMode::PlanReadOnly);
+            } else if !want_plan && is_plan_now {
+                let restored: PermissionMode = index_to_approval_mode(approval_idx.get_untracked());
+                st_plan.set_permission_mode(restored);
             }
         })
     });
@@ -1343,8 +1855,14 @@ pub fn mount_settings_modal_body(state: &AgentClientState, tokens: ThemeTokens) 
                     tele_skills_badge,
                 ),
             ),
-            2 => mount_persona_tab(&st_tabs, cur_tok, persona_draft),
-            3 => mount_peer_interop_tab(&st_tabs, cur_tok, perm_idx, yolo_checked),
+            2 => mount_persona_tab(
+                &st_tabs,
+                cur_tok,
+                persona_draft,
+                auto_compact_checked,
+                (compact_threshold_idx, compact_keep_idx, ctx_window_idx),
+            ),
+            3 => mount_peer_interop_tab(&st_tabs, cur_tok, approval_idx, plan_mode_checked),
             _ => mount_appearance_tab(
                 &st_tabs,
                 cur_tok,

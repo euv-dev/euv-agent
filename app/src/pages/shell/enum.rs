@@ -47,4 +47,8 @@ pub enum AppIconGlyph {
     Lock,
     /// Sparkles / dynamic custom plugin glyph.
     Sparkles,
+    /// Built-in Voice microphone glyph.
+    Voice,
+    /// Built-in TTS speaker and sound-wave glyph.
+    Volume,
 }

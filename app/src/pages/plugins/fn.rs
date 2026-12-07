@@ -1417,6 +1417,7 @@ pub fn mount_plugins_panel(state: &AgentClientState, tokens: ThemeTokens) -> Nod
         Width(Length::Percent(100.0))
         FlexGrow(1.0)
         MinHeight(Length::Px(0.0))
+        FlexDirection::Column
         Overflow::Scroll
     };
     let outer_style: Style = style! {

@@ -351,3 +351,114 @@ pub const PLUGIN_VERB_DISABLED: &str = "Disabled";
 
 /// Notice displayed when `/palette` is invoked while the Command Palette plugin is disabled.
 pub const MSG_PALETTE_DISABLED: &str = "Command Palette plugin is currently disabled.";
+
+/// Status banner shown while cooperatively cancelling an active LLM stream.
+pub const MSG_LLM_STOPPING_STREAM: &str = "Stopping active stream…";
+
+/// Fallback diagnostic emitted if the LLM worker channel disconnects before delivering completion.
+pub const MSG_LLM_WORKER_DISCONNECTED: &str = "LLM worker thread disconnected unexpectedly.";
+
+/// Diagnostic prefix emitted when a background LLM worker panic is caught safely.
+pub const MSG_LLM_WORKER_PANICKED_PREFIX: &str = "LLM worker panicked: ";
+
+/// Fallback panic detail string when a caught panic payload is neither `&str` nor `String`.
+pub const MSG_LLM_UNKNOWN_PANIC: &str = "unknown panic payload";
+
+/// Polling interval in milliseconds when background voice recording, playback, or downloads are active.
+pub const VOICE_POLL_INTERVAL_MS: u64 = 120;
+
+/// Structured log source label for built-in voice TTS/STT operations.
+pub const LOG_SRC_VOICE: &str = "voice";
+
+/// Status notice displayed when live microphone recording begins.
+pub const MSG_VOICE_RECORDING_STARTED: &str =
+    "Recording microphone audio… click again to stop and transcribe.";
+
+/// Status notice displayed while background STT transcription is executing.
+pub const MSG_VOICE_TRANSCRIBING: &str = "Transcribing recorded speech…";
+
+/// Status notice displayed after stopping active TTS playback.
+pub const MSG_VOICE_STOPPED: &str = "Stopped voice playback.";
+
+/// Status notice displayed when native voice features are invoked on WebAssembly.
+#[cfg(target_arch = "wasm32")]
+pub const MSG_VOICE_WASM_UNAVAILABLE: &str =
+    "Local native TTS/STT recording is unavailable on WebAssembly.";
+
+/// Trigger label recorded when automatic context compaction runs on threshold overflow.
+pub const COMPACT_TRIGGER_AUTO: &str = "auto-threshold";
+
+/// Trigger label recorded when the user runs manual `/compact`.
+pub const COMPACT_TRIGGER_MANUAL: &str = "manual";
+
+/// Subcommand name for setting automatic compaction occupancy threshold (`/compact threshold <30-95>`).
+pub const COMPACT_SUBCMD_THRESHOLD: &str = "threshold";
+
+/// Subcommand name for toggling automatic compaction (`/compact auto <on|off>`).
+pub const COMPACT_SUBCMD_AUTO: &str = "auto";
+
+/// Subcommand name for setting preserved recent turns (`/compact keep <2-40>`).
+pub const COMPACT_SUBCMD_KEEP: &str = "keep";
+
+/// Subcommand name for overriding the context window budget (`/compact window <0|4096-2000000>`).
+pub const COMPACT_SUBCMD_WINDOW: &str = "window";
+
+/// Subcommand name for inspecting current context occupancy and compaction settings (`/compact status`).
+pub const COMPACT_SUBCMD_STATUS: &str = "status";
+
+/// Heading marker inserted at the top of structured compacted summary messages.
+pub const COMPACT_HEADER_MARKER: &str = "[Context Compacted]";
+
+/// Maximum user goal bullet items captured in a compacted summary.
+pub const COMPACT_MAX_GOAL_ITEMS: usize = 6;
+
+/// Maximum assistant finding bullet items captured in a compacted summary.
+pub const COMPACT_MAX_FINDING_ITEMS: usize = 6;
+
+/// Maximum deduplicated file paths captured in a compacted summary.
+pub const COMPACT_MAX_PATH_ITEMS: usize = 12;
+
+/// Maximum command outcome snippets captured in a compacted summary.
+pub const COMPACT_MAX_CMD_ITEMS: usize = 4;
+
+/// Maximum UTF-8 characters kept per user goal bullet during compaction.
+pub const COMPACT_MAX_GOAL_CHARS: usize = 160;
+
+/// Maximum UTF-8 characters kept per assistant finding bullet during compaction.
+pub const COMPACT_MAX_FINDING_CHARS: usize = 180;
+
+/// Model identifier substring selecting the 1M-token Gemini default context window.
+pub const COMPACT_MODEL_GEMINI: &str = "gemini";
+
+/// Model identifier substring selecting the 200k-token Claude default context window.
+pub const COMPACT_MODEL_CLAUDE: &str = "claude";
+
+/// Default context window budget for Gemini models when no override is configured.
+pub const COMPACT_WINDOW_GEMINI: u64 = 1_000_000;
+
+/// Default context window budget for Claude models when no override is configured.
+pub const COMPACT_WINDOW_CLAUDE: u64 = 200_000;
+
+/// Fallback default context window budget when model-specific limits are unknown.
+pub const COMPACT_WINDOW_DEFAULT: u64 = 128_000;
+
+/// Usage hint returned when `/compact threshold` receives an invalid value.
+pub const COMPACT_ERR_THRESHOLD: &str = "Usage: /compact threshold <30-95>";
+
+/// Usage hint returned when `/compact auto` receives an invalid boolean word.
+pub const COMPACT_ERR_AUTO: &str = "Usage: /compact auto <on|off>";
+
+/// Usage hint returned when `/compact keep` receives an invalid turn count.
+pub const COMPACT_ERR_KEEP: &str = "Usage: /compact keep <2-40>";
+
+/// Usage hint returned when `/compact window` receives an invalid token count.
+pub const COMPACT_ERR_WINDOW: &str = "Usage: /compact window <0 | 4096-2000000>";
+
+/// URL scheme prefix excluded when extracting workspace file paths during compaction.
+pub const COMPACT_URL_SCHEME_MARKER: &str = "://";
+
+/// Polling interval in milliseconds while background asynchronous sub-agent tasks are active.
+pub const SUBAGENT_POLL_INTERVAL_MS: u64 = 120;
+
+/// Sender label recorded when AI Markdown output dynamically dispatches a sub-agent directive.
+pub const SUBAGENT_DIRECTIVE_SENDER: &str = "assistant";

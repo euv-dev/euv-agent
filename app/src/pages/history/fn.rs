@@ -320,11 +320,13 @@ pub fn mount_history_pane(state: &AgentClientState, tokens: ThemeTokens) -> Node
         FlexDirection::Column
         Gap(2.0)
         Padding(Edges::new(2.0, 6.0, SPACE_SM, 6.0))
+        FlexShrink(0.0)
     };
     let scroll_style: Style = style! {
         Width(Length::Percent(100.0))
         FlexGrow(1.0)
         MinHeight(Length::Px(0.0))
+        FlexDirection::Column
         Overflow::Scroll
     };
     let thread_scroll: NodeId = view! {

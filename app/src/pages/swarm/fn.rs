@@ -1,22 +1,893 @@
 use super::*;
 
-/// Mounts the Antigravity Swarm workbench panel inside the single unified workspace with spawn controls, Kanban lanes, and `@mention` board.
+/// Maps an [`AsyncSubAgentTaskState`] to its semantic [`EuvTone`] badge color.
 ///
 /// # Arguments
 ///
-/// - `&AgentClientState` - Shared reactive client state.
+/// - `AsyncSubAgentTaskState` - Current async sub-agent task state.
+///
+/// # Returns
+///
+/// - `EuvTone` - Matching semantic badge tone.
+fn task_state_tone(state: AsyncSubAgentTaskState) -> EuvTone {
+    match state {
+        AsyncSubAgentTaskState::Queued => EuvTone::Neutral,
+        AsyncSubAgentTaskState::Running | AsyncSubAgentTaskState::Waiting => EuvTone::Primary,
+        AsyncSubAgentTaskState::Completed => EuvTone::Success,
+        AsyncSubAgentTaskState::TimedOut | AsyncSubAgentTaskState::Cancelled => EuvTone::Warning,
+        AsyncSubAgentTaskState::Failed => EuvTone::Destructive,
+    }
+}
+
+/// Converts a segmented workspace index (`0=inherit`, `1=share`, `2=branch`) to [`SwarmWorkspaceMode`].
+///
+/// # Arguments
+///
+/// - `usize` - Segmented control index.
+///
+/// # Returns
+///
+/// - `SwarmWorkspaceMode` - Corresponding workspace mode variant.
+fn workspace_mode_from_idx(idx: usize) -> SwarmWorkspaceMode {
+    match idx {
+        1 => SwarmWorkspaceMode::Share,
+        2 => SwarmWorkspaceMode::Branch,
+        _ => SwarmWorkspaceMode::Inherit,
+    }
+}
+
+/// Builds the 1-click starter template action button for `kind` (`researcher`, `coder`, `reviewer`, `verifier`).
+///
+/// # Arguments
+///
+/// - `&str` - Button label.
+/// - `&'static str` - Starter template kind identifier.
+/// - `Signal<SubAgentConfigStore>` - Reactive sub-agent profile store signal.
+/// - `AsyncSubAgentScheduler` - Live scheduler synchronized with saved profiles.
+/// - `PathBuf` - Persistent `subagents.json` file path.
+/// - `Signal<String>` - Reactive status notice signal.
 /// - `ThemeTokens` - Active design tokens.
 ///
 /// # Returns
 ///
-/// - `NodeId` - Mounted scrollable Swarm panel handle.
-#[must_use]
-pub fn mount_swarm_panel(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
+/// - `NodeId` - Mounted compact outline button.
+fn mount_template_button(
+    label: &str,
+    kind: &'static str,
+    profiles_sig: Signal<SubAgentConfigStore>,
+    scheduler: AsyncSubAgentScheduler,
+    cfg_path: PathBuf,
+    notice_sig: Signal<String>,
+    tokens: ThemeTokens,
+) -> NodeId {
+    let on_add_tpl = move |_: &UiEvent| {
+        let tpl: SubAgentProfile = starter_subagent_template(kind);
+        let mut next: SubAgentConfigStore = profiles_sig.get_untracked();
+        next.upsert_profile(tpl.clone());
+        let clean: SubAgentConfigStore = next.sanitized();
+        scheduler.define_dynamic_profile(tpl.clone());
+        let _: Result<(), String> = save_subagent_config_store(&cfg_path, &clean);
+        let _: bool = profiles_sig.set(clean);
+        let _: bool = notice_sig.set(format!(
+            "Added @{} ({}) profile.",
+            tpl.get_name(),
+            tpl.get_role()
+        ));
+    };
+    view! {
+        EuvButton {
+            label: label.to_string()
+            tokens: tokens
+            outline()
+            small()
+            on_click: on_add_tpl
+        }
+    }
+}
+
+/// Mounts the **Profiles** tab containing 1-click starter templates, custom profile editor, and live saved profile cards.
+///
+/// # Arguments
+///
+/// - `&AgentClientState` - Shared reactive client state.
+/// - `Signal<SubAgentConfigStore>` - Reactive sub-agent configuration store signal.
+/// - `AsyncSubAgentScheduler` - Live async sub-agent scheduler handle.
+/// - `Signal<Vec<AsyncSubAgentTaskRecord>>` - Reactive async tasks snapshot signal.
+/// - `PathBuf` - Persistent `subagents.json` file path.
+/// - `Signal<String>` - Status notice signal.
+/// - `ThemeTokens` - Active design tokens.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted Profiles tab container.
+fn mount_profiles_tab(
+    state: &AgentClientState,
+    profiles_sig: Signal<SubAgentConfigStore>,
+    scheduler: AsyncSubAgentScheduler,
+    tasks_sig: Signal<Vec<AsyncSubAgentTaskRecord>>,
+    cfg_path: PathBuf,
+    notice_sig: Signal<String>,
+    tokens: ThemeTokens,
+) -> NodeId {
+    let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let tpl_researcher: NodeId = mount_template_button(
+        SWARM_BTN_TPL_RESEARCHER,
+        SUBAGENT_TEMPLATE_RESEARCHER,
+        profiles_sig,
+        scheduler.clone(),
+        cfg_path.clone(),
+        notice_sig,
+        live_tok,
+    );
+    let tpl_coder: NodeId = mount_template_button(
+        SWARM_BTN_TPL_CODER,
+        SUBAGENT_TEMPLATE_CODER,
+        profiles_sig,
+        scheduler.clone(),
+        cfg_path.clone(),
+        notice_sig,
+        live_tok,
+    );
+    let tpl_reviewer: NodeId = mount_template_button(
+        SWARM_BTN_TPL_REVIEWER,
+        SUBAGENT_TEMPLATE_REVIEWER,
+        profiles_sig,
+        scheduler.clone(),
+        cfg_path.clone(),
+        notice_sig,
+        live_tok,
+    );
+    let tpl_verifier: NodeId = mount_template_button(
+        SWARM_BTN_TPL_VERIFIER,
+        SUBAGENT_TEMPLATE_VERIFIER,
+        profiles_sig,
+        scheduler.clone(),
+        cfg_path.clone(),
+        notice_sig,
+        live_tok,
+    );
+    let tpl_row_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Row
+        FlexWrap::Wrap
+        AlignItems::Center
+        Gap(SPACE_XS)
+        FlexShrink(0.0)
+    };
+    let tpl_row: NodeId = view! {
+        row {
+            style: tpl_row_style
+            { tpl_researcher }
+            { tpl_coder }
+            { tpl_reviewer }
+            { tpl_verifier }
+        }
+    };
+    let st_cards: AgentClientState = state.clone();
+    let sched_cards: AsyncSubAgentScheduler = scheduler.clone();
+    let path_cards: PathBuf = cfg_path.clone();
+    let build_profile_cards = move || -> Vec<NodeId> {
+        let cur_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let pal: ThemePalette = cur_tok.get_palette();
+        let geo: ThemeGeometry = cur_tok.get_geometry();
+        let store: SubAgentConfigStore = profiles_sig.get();
+        if store.get_profiles().is_empty() {
+            let empty_node: NodeId = view! {
+                EuvEmpty {
+                    title: SWARM_PROFILES_EMPTY_TITLE.to_string()
+                    description: SWARM_PROFILES_EMPTY_DESC.to_string()
+                    tokens: cur_tok
+                }
+            };
+            return vec![empty_node];
+        }
+        let mut nodes: Vec<NodeId> = Vec::with_capacity(store.get_profiles().len());
+        for prof in store.get_profiles().iter() {
+            let name_style: Style = style! {
+                FontSize(geo.get_font_body())
+                FontWeight::SemiBold
+                TextColor(pal.get_foreground())
+            };
+            let meta_style: Style = style! {
+                Width(Length::Percent(100.0))
+                FontSize(12.0)
+                TextColor(pal.get_muted_foreground())
+                TextOverflow::Wrap
+            };
+            let role_badge: NodeId = view! {
+                EuvBadge {
+                    label: prof.get_role().clone()
+                    tone: EuvTone::Primary
+                    tokens: cur_tok
+                }
+            };
+            let ws_badge: NodeId = view! {
+                EuvBadge {
+                    label: prof.get_workspace_mode().as_str().to_string()
+                    tone: EuvTone::Neutral
+                    tokens: cur_tok
+                }
+            };
+            let ro_badge: NodeId = view! {
+                EuvBadge {
+                    label: if prof.get_read_only() {
+                        SWARM_BADGE_READ_ONLY.to_string()
+                    } else {
+                        SWARM_BADGE_READ_WRITE.to_string()
+                    }
+                    tone: if prof.get_read_only() {
+                        EuvTone::Warning
+                    } else {
+                        EuvTone::Success
+                    }
+                    tokens: cur_tok
+                }
+            };
+            let prof_for_spawn: SubAgentProfile = prof.clone();
+            let st_spawn: AgentClientState = st_cards.clone();
+            let sched_spawn: AsyncSubAgentScheduler = sched_cards.clone();
+            let on_spawn_prof = move |_: &UiEvent| {
+                let brief: String = if prof_for_spawn.get_description().is_empty() {
+                    SWARM_DEFAULT_SPAWN_BRIEF.to_string()
+                } else {
+                    prof_for_spawn.get_description().clone()
+                };
+                st_spawn.dispatch_swarm_command(
+                    SwarmCommand::Add {
+                        name: prof_for_spawn.get_name().clone(),
+                        workspace: prof_for_spawn.get_workspace_mode(),
+                        brief: brief.clone(),
+                        count: 1,
+                        tasks: Vec::new(),
+                        fork: None,
+                    },
+                    SWARM_COORDINATOR_NAME,
+                );
+                let req: SubAgentDispatchRequest = SubAgentDispatchRequest::from_profile(
+                    &prof_for_spawn,
+                    brief,
+                    SWARM_COORDINATOR_NAME.to_string(),
+                );
+                let rec: AsyncSubAgentTaskRecord = sched_spawn.spawn_board_task(req);
+                let _: bool = tasks_sig.set(sched_spawn.list_tasks());
+                let _: bool = notice_sig.set(format!(
+                    "Spawned @{} (task {}).",
+                    prof_for_spawn.get_name(),
+                    rec.get_task_id()
+                ));
+            };
+            let spawn_btn: NodeId = view! {
+                EuvButton {
+                    label: SWARM_BTN_SPAWN_SHORT.to_string()
+                    tokens: cur_tok
+                    small()
+                    on_click: on_spawn_prof
+                }
+            };
+            let del_name: String = prof.get_name().clone();
+            let sched_del: AsyncSubAgentScheduler = sched_cards.clone();
+            let path_del: PathBuf = path_cards.clone();
+            let on_delete_prof = move |_: &UiEvent| {
+                let mut next: SubAgentConfigStore = profiles_sig.get_untracked();
+                let _: bool = next.remove_profile(&del_name);
+                let _: bool = sched_del.remove_profile(&del_name);
+                let _: Result<(), String> = save_subagent_config_store(&path_del, &next);
+                let _: bool = profiles_sig.set(next);
+                let _: bool = notice_sig.set(format!("Removed @{del_name} profile."));
+            };
+            let del_btn: NodeId = view! {
+                EuvButton {
+                    label: SWARM_BTN_DELETE_SHORT.to_string()
+                    tokens: cur_tok
+                    outline()
+                    small()
+                    on_click: on_delete_prof
+                }
+            };
+            let header_left_style: Style = style! {
+                FlexDirection::Row
+                FlexWrap::Wrap
+                AlignItems::Center
+                Gap(SPACE_XS)
+                FlexShrink(0.0)
+            };
+            let header_right_style: Style = style! {
+                FlexDirection::Row
+                AlignItems::Center
+                Gap(SPACE_XS)
+                FlexShrink(0.0)
+            };
+            let header_row_style: Style = style! {
+                Width(Length::Percent(100.0))
+                FlexDirection::Row
+                FlexWrap::Wrap
+                AlignItems::Center
+                JustifyContent::SpaceBetween
+                Gap(SPACE_XS)
+                FlexShrink(0.0)
+            };
+            let card_style: Style = style! {
+                Width(Length::Percent(100.0))
+                FlexDirection::Column
+                Gap(SPACE_XS)
+                Padding(Edges::all(SPACE_SM))
+                Background(pal.get_card())
+                Border::new(geo.get_border_width(), pal.get_border())
+                Radius(geo.get_radius_md())
+                FlexShrink(0.0)
+            };
+            let model_caption: String = if prof.get_model_profile_id().is_empty() {
+                SWARM_LABEL_INHERIT_MODEL.to_string()
+            } else {
+                prof.get_model_profile_id().clone()
+            };
+            let summary_line: String = if prof.get_system_prompt().is_empty() {
+                format!("Model: {model_caption}")
+            } else {
+                format!("Model: {model_caption} · {}", prof.get_system_prompt())
+            };
+            let card: NodeId = view! {
+                column {
+                    style: card_style
+                    row {
+                        style: header_row_style
+                        row {
+                            style: header_left_style
+                            text {
+                                style: name_style
+                                { format!("@{}", prof.get_name()) }
+                            }
+                            { role_badge }
+                            { ws_badge }
+                            { ro_badge }
+                        }
+                        row {
+                            style: header_right_style
+                            { spawn_btn }
+                            { del_btn }
+                        }
+                    }
+                    text {
+                        style: meta_style
+                        { summary_line }
+                    }
+                }
+            };
+            nodes.push(card);
+        }
+        nodes
+    };
+    let cards_col_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Column
+        Gap(SPACE_XS)
+        FlexShrink(0.0)
+    };
+    let cards_host: NodeId = view! {
+        column {
+            style: cards_col_style
+            bind_children: build_profile_cards
+        }
+    };
+    let profiles_section: NodeId = EuvSection::new(SWARM_SEC_PROFILES_TITLE.to_string(), live_tok)
+        .subtitle(SWARM_SEC_PROFILES_SUB)
+        .child(tpl_row)
+        .child(cards_host)
+        .mount();
+    let prof_name: Signal<String> = Signal::new(String::new());
+    let prof_role: Signal<String> = Signal::new(String::new());
+    let prof_model: Signal<String> = Signal::new(String::new());
+    let prof_prompt: Signal<String> = Signal::new(String::new());
+    let prof_ws_idx: Signal<usize> = Signal::new(0);
+    let prof_read_only: Signal<bool> = Signal::new(false);
+    let name_input: NodeId = view! {
+        EuvInput {
+            value: prof_name
+            placeholder: SWARM_PLACEHOLDER_PROF_NAME.to_string()
+            tokens: live_tok
+        }
+    };
+    let name_field: NodeId = view! {
+        EuvField {
+            label: SWARM_FIELD_PROF_NAME.to_string()
+            error: String::new()
+            control: name_input
+            tokens: live_tok
+        }
+    };
+    let role_input: NodeId = view! {
+        EuvInput {
+            value: prof_role
+            placeholder: SWARM_PLACEHOLDER_PROF_ROLE.to_string()
+            tokens: live_tok
+        }
+    };
+    let role_field: NodeId = view! {
+        EuvField {
+            label: SWARM_FIELD_PROF_ROLE.to_string()
+            error: String::new()
+            control: role_input
+            tokens: live_tok
+        }
+    };
+    let model_input: NodeId = view! {
+        EuvInput {
+            value: prof_model
+            placeholder: SWARM_PLACEHOLDER_PROF_MODEL.to_string()
+            tokens: live_tok
+        }
+    };
+    let model_field: NodeId = view! {
+        EuvField {
+            label: SWARM_FIELD_PROF_MODEL.to_string()
+            error: String::new()
+            control: model_input
+            tokens: live_tok
+        }
+    };
+    let prompt_input: NodeId = view! {
+        EuvInput {
+            value: prof_prompt
+            placeholder: SWARM_PLACEHOLDER_PROF_PROMPT.to_string()
+            tokens: live_tok
+        }
+    };
+    let prompt_field: NodeId = view! {
+        EuvField {
+            label: SWARM_FIELD_PROF_PROMPT.to_string()
+            error: String::new()
+            control: prompt_input
+            tokens: live_tok
+        }
+    };
+    let ws_seg: NodeId = view! {
+        EuvSegmented {
+            options: vec![
+                SWARM_WS_INHERIT.to_string(),
+                SWARM_WS_SHARE.to_string(),
+                SWARM_WS_BRANCH.to_string(),
+            ]
+            selected: prof_ws_idx
+            tokens: live_tok
+        }
+    };
+    let ws_field: NodeId = view! {
+        EuvField {
+            label: SWARM_ROW_WS_LABEL.to_string()
+            error: String::new()
+            control: ws_seg
+            tokens: live_tok
+        }
+    };
+    let ro_switch: NodeId = view! {
+        EuvSwitch {
+            checked: prof_read_only
+            label: String::new()
+            tokens: live_tok
+        }
+    };
+    let ro_row: NodeId =
+        EuvSettingRow::new(SWARM_ROW_READONLY_LABEL.to_string(), ro_switch, live_tok)
+            .description(SWARM_ROW_READONLY_DESC)
+            .divider(false)
+            .style(style! { FlexShrink(0.0) })
+            .mount();
+    let on_save_profile = move |_: &UiEvent| {
+        let raw_name: String = prof_name.get_untracked();
+        if raw_name.trim().is_empty() {
+            let _: bool = notice_sig.set(SWARM_ERR_PROFILE_NAME_REQUIRED.to_string());
+            return;
+        }
+        let raw_role: String = prof_role.get_untracked();
+        let role: String = if raw_role.trim().is_empty() {
+            SWARM_DEFAULT_ROLE_LABEL.to_string()
+        } else {
+            raw_role.trim().to_string()
+        };
+        let prompt_text: String = prof_prompt.get_untracked();
+        let mut prof: SubAgentProfile = SubAgentProfile::new(
+            raw_name.clone(),
+            raw_name,
+            role,
+            workspace_mode_from_idx(prof_ws_idx.get_untracked()),
+            prof_read_only.get_untracked(),
+        );
+        let _: &mut SubAgentProfile = prof
+            .set_description(prompt_text.clone())
+            .set_model_profile_id(prof_model.get_untracked())
+            .set_system_prompt(prompt_text)
+            .set_enabled(true)
+            .set_can_delegate(true);
+        let clean_prof: SubAgentProfile = prof.sanitized();
+        let mut next: SubAgentConfigStore = profiles_sig.get_untracked();
+        next.upsert_profile(clean_prof.clone());
+        let clean_store: SubAgentConfigStore = next.sanitized();
+        scheduler.define_dynamic_profile(clean_prof.clone());
+        let _: Result<(), String> = save_subagent_config_store(&cfg_path, &clean_store);
+        let _: bool = profiles_sig.set(clean_store);
+        let _: bool = prof_name.set_if_changed(String::new());
+        let _: bool = prof_role.set_if_changed(String::new());
+        let _: bool = prof_model.set_if_changed(String::new());
+        let _: bool = prof_prompt.set_if_changed(String::new());
+        let _: bool = notice_sig.set(format!("Saved sub-agent @{}.", clean_prof.get_name()));
+    };
+    let save_btn: NodeId = view! {
+        EuvButton {
+            label: SWARM_BTN_SAVE_PROFILE.to_string()
+            tokens: live_tok
+            small()
+            on_click: on_save_profile
+        }
+    };
+    let save_actions: NodeId = EuvActionRow::new().child(save_btn).mount();
+    let editor_section: NodeId = EuvSection::new(SWARM_SEC_NEW_PROFILE_TITLE.to_string(), live_tok)
+        .subtitle(SWARM_SEC_NEW_PROFILE_SUB)
+        .child(name_field)
+        .child(role_field)
+        .child(model_field)
+        .child(ws_field)
+        .child(ro_row)
+        .child(prompt_field)
+        .child(save_actions)
+        .mount();
+    let tab_col_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Column
+        Gap(SPACE_MD)
+        FlexShrink(0.0)
+    };
+    view! {
+        column {
+            style: tab_col_style
+            { profiles_section }
+            { editor_section }
+        }
+    }
+}
+
+/// Mounts the **Roster & Kanban** tab with multi-agent collaboration trigger, live async sub-agent tasks, quick worker spawn, and Kanban board.
+///
+/// # Arguments
+///
+/// - `&AgentClientState` - Shared reactive client state.
+/// - `Signal<SubAgentConfigStore>` - Reactive sub-agent profile store signal.
+/// - `AsyncSubAgentScheduler` - Live async sub-agent scheduler handle.
+/// - `Signal<Vec<AsyncSubAgentTaskRecord>>` - Reactive async task list signal.
+/// - `Signal<String>` - Status notice signal.
+/// - `ThemeTokens` - Active design tokens.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted Roster & Kanban tab container.
+fn mount_roster_kanban_tab(
+    state: &AgentClientState,
+    profiles_sig: Signal<SubAgentConfigStore>,
+    scheduler: AsyncSubAgentScheduler,
+    tasks_sig: Signal<Vec<AsyncSubAgentTaskRecord>>,
+    notice_sig: Signal<String>,
+    tokens: ThemeTokens,
+) -> NodeId {
+    let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let pal: ThemePalette = live_tok.get_palette();
+    let collab_targets: Signal<String> = Signal::new(String::new());
+    let collab_goal: Signal<String> = Signal::new(String::new());
+    let targets_input: NodeId = view! {
+        EuvInput {
+            value: collab_targets
+            placeholder: SWARM_PLACEHOLDER_COLLAB_TARGETS.to_string()
+            tokens: live_tok
+        }
+    };
+    let targets_field: NodeId = view! {
+        EuvField {
+            label: SWARM_FIELD_COLLAB_TARGETS.to_string()
+            error: String::new()
+            control: targets_input
+            tokens: live_tok
+        }
+    };
+    let goal_input: NodeId = view! {
+        EuvInput {
+            value: collab_goal
+            placeholder: SWARM_PLACEHOLDER_COLLAB_GOAL.to_string()
+            tokens: live_tok
+        }
+    };
+    let goal_field: NodeId = view! {
+        EuvField {
+            label: SWARM_FIELD_COLLAB_GOAL.to_string()
+            error: String::new()
+            control: goal_input
+            tokens: live_tok
+        }
+    };
+    let st_collab: AgentClientState = state.clone();
+    let sched_collab: AsyncSubAgentScheduler = scheduler.clone();
+    let on_collaborate = move |_: &UiEvent| {
+        let goal_text: String = collab_goal.get_untracked().trim().to_string();
+        if goal_text.is_empty() {
+            let _: bool = notice_sig.set(SWARM_ERR_COLLAB_GOAL_REQUIRED.to_string());
+            return;
+        }
+        let store: SubAgentConfigStore = profiles_sig.get_untracked();
+        let raw_targets: String = collab_targets.get_untracked();
+        let mut target_names: Vec<String> = raw_targets
+            .split(',')
+            .map(|part: &str| part.trim().trim_start_matches('@'))
+            .filter(|part: &&str| !part.is_empty())
+            .map(normalize_subagent_name)
+            .collect();
+        if target_names.is_empty() {
+            target_names = store
+                .enabled_profiles()
+                .into_iter()
+                .map(|p: &SubAgentProfile| p.get_name().clone())
+                .collect();
+        }
+        if target_names.is_empty() {
+            let _: bool = notice_sig.set(SWARM_ERR_NO_COLLAB_TARGETS.to_string());
+            return;
+        }
+        let existing_names: Vec<String> = st_collab
+            .get_swarm_session()
+            .get_untracked()
+            .get_members()
+            .iter()
+            .map(|m: &SwarmMember| m.get_name().clone())
+            .collect();
+        for name in target_names.iter() {
+            let prof_opt: Option<&SubAgentProfile> = store.find_profile(name);
+            let ws_mode: SwarmWorkspaceMode = prof_opt
+                .map(|p: &SubAgentProfile| p.get_workspace_mode())
+                .unwrap_or(SwarmWorkspaceMode::Inherit);
+            if !existing_names.iter().any(|e: &String| e == name) {
+                st_collab.dispatch_swarm_command(
+                    SwarmCommand::Add {
+                        name: name.clone(),
+                        workspace: ws_mode,
+                        brief: goal_text.clone(),
+                        count: 1,
+                        tasks: Vec::new(),
+                        fork: None,
+                    },
+                    SWARM_COORDINATOR_NAME,
+                );
+            }
+            let req: SubAgentDispatchRequest = match prof_opt {
+                Some(prof) => SubAgentDispatchRequest::from_profile(
+                    prof,
+                    goal_text.clone(),
+                    SWARM_COORDINATOR_NAME.to_string(),
+                ),
+                None => {
+                    let mut fallback_req: SubAgentDispatchRequest = SubAgentDispatchRequest::new(
+                        name.clone(),
+                        SWARM_DEFAULT_ROLE_LABEL.to_string(),
+                        goal_text.clone(),
+                        ws_mode,
+                        false,
+                        SWARM_COORDINATOR_NAME.to_string(),
+                    );
+                    let _: &mut SubAgentDispatchRequest =
+                        fallback_req.set_max_tool_steps(SUBAGENT_DEFAULT_MAX_TOOL_STEPS);
+                    fallback_req
+                }
+            };
+            let _: AsyncSubAgentTaskRecord = sched_collab.spawn_board_task(req);
+        }
+        let mentions_line: String = target_names
+            .iter()
+            .map(|n: &String| format!("@{n}"))
+            .collect::<Vec<String>>()
+            .join(" ");
+        st_collab.dispatch_swarm_command(
+            SwarmCommand::Post {
+                sender: SWARM_COORDINATOR_NAME.to_string(),
+                message: format!("{mentions_line} {goal_text}"),
+            },
+            SWARM_COORDINATOR_NAME,
+        );
+        let _: bool = tasks_sig.set(sched_collab.list_tasks());
+        let _: bool = collab_goal.set_if_changed(String::new());
+        let _: bool = notice_sig.set(format!(
+            "Dispatched collaboration to {} agent(s): {mentions_line}",
+            target_names.len()
+        ));
+    };
+    let collab_btn: NodeId = view! {
+        EuvButton {
+            label: SWARM_BTN_COLLABORATE.to_string()
+            tokens: live_tok
+            small()
+            on_click: on_collaborate
+        }
+    };
+    let collab_actions: NodeId = EuvActionRow::new().child(collab_btn).mount();
+    let collab_section: NodeId = EuvSection::new(SWARM_SEC_COLLAB_TITLE.to_string(), live_tok)
+        .subtitle(SWARM_SEC_COLLAB_SUB)
+        .child(targets_field)
+        .child(goal_field)
+        .child(collab_actions)
+        .mount();
+    let sched_refresh: AsyncSubAgentScheduler = scheduler.clone();
+    let on_refresh_tasks = move |_: &UiEvent| {
+        let _: bool = tasks_sig.set(sched_refresh.list_tasks());
+    };
+    let refresh_btn: NodeId = view! {
+        EuvButton {
+            label: SWARM_BTN_REFRESH_SHORT.to_string()
+            tokens: live_tok
+            outline()
+            small()
+            on_click: on_refresh_tasks
+        }
+    };
+    let sched_tasks: AsyncSubAgentScheduler = scheduler.clone();
+    let build_async_tasks = move || -> Vec<NodeId> {
+        let cur_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let cp: ThemePalette = cur_tok.get_palette();
+        let cg: ThemeGeometry = cur_tok.get_geometry();
+        let tasks: Vec<AsyncSubAgentTaskRecord> = tasks_sig.get();
+        if tasks.is_empty() {
+            let empty: NodeId = view! {
+                EuvEmpty {
+                    title: SWARM_TASKS_EMPTY_TITLE.to_string()
+                    description: SWARM_TASKS_EMPTY_DESC.to_string()
+                    tokens: cur_tok
+                }
+            };
+            return vec![empty];
+        }
+        let mut cards: Vec<NodeId> = Vec::with_capacity(tasks.len());
+        for task in tasks.iter().rev() {
+            let title_style: Style = style! {
+                FontSize(cg.get_font_body())
+                FontWeight::SemiBold
+                TextColor(cp.get_foreground())
+            };
+            let detail_style: Style = style! {
+                Width(Length::Percent(100.0))
+                FontSize(12.0)
+                TextColor(cp.get_muted_foreground())
+                TextOverflow::Wrap
+            };
+            let state_badge: NodeId = view! {
+                EuvBadge {
+                    label: task.get_state().display_label().to_string()
+                    tone: task_state_tone(task.get_state())
+                    tokens: cur_tok
+                }
+            };
+            let role_badge: NodeId = view! {
+                EuvBadge {
+                    label: task.get_role().clone()
+                    tone: EuvTone::Neutral
+                    tokens: cur_tok
+                }
+            };
+            let left_row_style: Style = style! {
+                FlexDirection::Row
+                FlexWrap::Wrap
+                AlignItems::Center
+                Gap(SPACE_XS)
+                FlexShrink(0.0)
+            };
+            let top_row_style: Style = style! {
+                Width(Length::Percent(100.0))
+                FlexDirection::Row
+                FlexWrap::Wrap
+                AlignItems::Center
+                JustifyContent::SpaceBetween
+                Gap(SPACE_XS)
+                FlexShrink(0.0)
+            };
+            let card_style: Style = style! {
+                Width(Length::Percent(100.0))
+                FlexDirection::Column
+                Gap(SPACE_XS)
+                Padding(Edges::all(SPACE_SM))
+                Background(cp.get_card())
+                Border::new(cg.get_border_width(), cp.get_border())
+                Radius(cg.get_radius_md())
+                FlexShrink(0.0)
+            };
+            let preview: String = if !task.get_output().is_empty() {
+                task.get_output().clone()
+            } else if !task.get_error().is_empty() {
+                task.get_error().clone()
+            } else {
+                task.get_brief().clone()
+            };
+            let header_text: String =
+                format!("{} · @{}", task.get_task_id(), task.get_agent_name());
+            let card: NodeId = if !task.get_state().is_terminal() {
+                let tid: String = task.get_task_id().clone();
+                let sched_cancel: AsyncSubAgentScheduler = sched_tasks.clone();
+                let on_cancel = move |_: &UiEvent| {
+                    let _: bool = sched_cancel.cancel_task(&tid);
+                    let _: bool = tasks_sig.set(sched_cancel.list_tasks());
+                };
+                let cancel_btn: NodeId = view! {
+                    EuvButton {
+                        label: SWARM_BTN_CANCEL_SHORT.to_string()
+                        tokens: cur_tok
+                        outline()
+                        small()
+                        on_click: on_cancel
+                    }
+                };
+                view! {
+                    column {
+                        style: card_style
+                        row {
+                            style: top_row_style
+                            row {
+                                style: left_row_style
+                                text {
+                                    style: title_style
+                                    { header_text }
+                                }
+                                { state_badge }
+                                { role_badge }
+                            }
+                            { cancel_btn }
+                        }
+                        text {
+                            style: detail_style
+                            { preview }
+                        }
+                    }
+                }
+            } else {
+                view! {
+                    column {
+                        style: card_style
+                        row {
+                            style: top_row_style
+                            row {
+                                style: left_row_style
+                                text {
+                                    style: title_style
+                                    { header_text }
+                                }
+                                { state_badge }
+                                { role_badge }
+                            }
+                        }
+                        text {
+                            style: detail_style
+                            { preview }
+                        }
+                    }
+                }
+            };
+            cards.push(card);
+        }
+        cards
+    };
+    let tasks_col_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Column
+        Gap(SPACE_XS)
+        FlexShrink(0.0)
+    };
+    let tasks_host: NodeId = view! {
+        column {
+            style: tasks_col_style
+            bind_children: build_async_tasks
+        }
+    };
+    let tasks_actions: NodeId = EuvActionRow::new().child(refresh_btn).mount();
+    let tasks_section: NodeId = EuvSection::new(SWARM_SEC_TASKS_TITLE.to_string(), live_tok)
+        .subtitle(SWARM_SEC_TASKS_SUB)
+        .child(tasks_actions)
+        .child(tasks_host)
+        .mount();
     let name_input: NodeId = view! {
         EuvInput {
             value: state.get_swarm_name_input()
             placeholder: SWARM_PLACEHOLDER_NAME.to_string()
-            tokens: tokens
+            tokens: live_tok
         }
     };
     let name_field: NodeId = view! {
@@ -24,14 +895,14 @@ pub fn mount_swarm_panel(state: &AgentClientState, tokens: ThemeTokens) -> NodeI
             label: SWARM_FIELD_NAME.to_string()
             error: String::new()
             control: name_input
-            tokens: tokens
+            tokens: live_tok
         }
     };
     let brief_input: NodeId = view! {
         EuvInput {
             value: state.get_swarm_brief_input()
             placeholder: SWARM_PLACEHOLDER_BRIEF.to_string()
-            tokens: tokens
+            tokens: live_tok
         }
     };
     let brief_field: NodeId = view! {
@@ -39,14 +910,14 @@ pub fn mount_swarm_panel(state: &AgentClientState, tokens: ThemeTokens) -> NodeI
             label: SWARM_FIELD_BRIEF.to_string()
             error: String::new()
             control: brief_input
-            tokens: tokens
+            tokens: live_tok
         }
     };
     let tasks_input: NodeId = view! {
         EuvInput {
             value: state.get_swarm_tasks_input()
             placeholder: SWARM_PLACEHOLDER_TASKS.to_string()
-            tokens: tokens
+            tokens: live_tok
         }
     };
     let tasks_field: NodeId = view! {
@@ -54,7 +925,7 @@ pub fn mount_swarm_panel(state: &AgentClientState, tokens: ThemeTokens) -> NodeI
             label: SWARM_FIELD_TASKS.to_string()
             error: String::new()
             control: tasks_input
-            tokens: tokens
+            tokens: live_tok
         }
     };
     let ws_seg: NodeId = view! {
@@ -65,10 +936,9 @@ pub fn mount_swarm_panel(state: &AgentClientState, tokens: ThemeTokens) -> NodeI
                 SWARM_WS_BRANCH.to_string(),
             ]
             selected: state.get_swarm_ws_mode_idx()
-            tokens: tokens
+            tokens: live_tok
         }
     };
-    let pal: ThemePalette = tokens.get_palette();
     let ws_desc_style: Style = style! {
         Width(Length::Percent(100.0))
         FontSize(12.0)
@@ -78,6 +948,7 @@ pub fn mount_swarm_panel(state: &AgentClientState, tokens: ThemeTokens) -> NodeI
         Width(Length::Percent(100.0))
         FlexDirection::Column
         Gap(SPACE_XS)
+        FlexShrink(0.0)
     };
     let ws_control: NodeId = view! {
         column {
@@ -94,7 +965,7 @@ pub fn mount_swarm_panel(state: &AgentClientState, tokens: ThemeTokens) -> NodeI
             label: SWARM_ROW_WS_LABEL.to_string()
             error: String::new()
             control: ws_control
-            tokens: tokens
+            tokens: live_tok
         }
     };
     let st_spawn: AgentClientState = state.clone();
@@ -107,11 +978,8 @@ pub fn mount_swarm_panel(state: &AgentClientState, tokens: ThemeTokens) -> NodeI
             .map(|part: &str| part.trim().to_string())
             .filter(|part: &String| !part.is_empty())
             .collect();
-        let workspace: SwarmWorkspaceMode = match st_spawn.get_swarm_ws_mode_idx().get_untracked() {
-            1 => SwarmWorkspaceMode::Share,
-            2 => SwarmWorkspaceMode::Branch,
-            _ => SwarmWorkspaceMode::Inherit,
-        };
+        let workspace: SwarmWorkspaceMode =
+            workspace_mode_from_idx(st_spawn.get_swarm_ws_mode_idx().get_untracked());
         st_spawn.dispatch_swarm_command(
             SwarmCommand::Add {
                 name: name.trim().to_string(),
@@ -127,13 +995,13 @@ pub fn mount_swarm_panel(state: &AgentClientState, tokens: ThemeTokens) -> NodeI
     let spawn_btn: NodeId = view! {
         EuvButton {
             label: SWARM_BTN_SPAWN.to_string()
-            tokens: tokens
+            tokens: live_tok
             small()
             on_click: on_spawn
         }
     };
     let spawn_actions: NodeId = EuvActionRow::new().child(spawn_btn).mount();
-    let spawn_section: NodeId = EuvSection::new(SWARM_SEC_SPAWN_TITLE.to_string(), tokens)
+    let spawn_section: NodeId = EuvSection::new(SWARM_SEC_SPAWN_TITLE.to_string(), live_tok)
         .subtitle(SWARM_SEC_SPAWN_SUB)
         .child(name_field)
         .child(brief_field)
@@ -141,48 +1009,167 @@ pub fn mount_swarm_panel(state: &AgentClientState, tokens: ThemeTokens) -> NodeI
         .child(ws_row)
         .child(spawn_actions)
         .mount();
-    let kanban: NodeId = EuvKanbanBoard::new(state.get_swarm_kanban_columns(), tokens).mount();
-    let kanban_section: NodeId = EuvSection::new(SWARM_SEC_KANBAN_TITLE.to_string(), tokens)
+    let kanban: NodeId = EuvKanbanBoard::new(state.get_swarm_kanban_columns(), live_tok).mount();
+    let kanban_section: NodeId = EuvSection::new(SWARM_SEC_KANBAN_TITLE.to_string(), live_tok)
         .subtitle(SWARM_SEC_KANBAN_SUB)
         .child(kanban)
         .mount();
+    let tab_col_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Column
+        Gap(SPACE_MD)
+        FlexShrink(0.0)
+    };
+    view! {
+        column {
+            style: tab_col_style
+            { collab_section }
+            { tasks_section }
+            { spawn_section }
+            { kanban_section }
+        }
+    }
+}
+
+/// Mounts the **Collaboration Board** tab rendering chronological `#seq` messages with highlighted `@mention` badges and a post bar.
+///
+/// # Arguments
+///
+/// - `&AgentClientState` - Shared reactive client state.
+/// - `ThemeTokens` - Active design tokens.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted Collaboration Board tab container.
+fn mount_collaboration_board_tab(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
+    let live_tok: ThemeTokens = live_tokens_untracked(tokens);
     let swarm_sig: Signal<SwarmSession> = state.get_swarm_session();
     let build_board_children = move || -> Vec<NodeId> {
-        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let cur_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let pal: ThemePalette = cur_tok.get_palette();
+        let geo: ThemeGeometry = cur_tok.get_geometry();
         let session: SwarmSession = swarm_sig.get();
         if session.get_board().is_empty() {
             let empty: NodeId = view! {
                 EuvEmpty {
                     title: SWARM_BOARD_EMPTY_TITLE.to_string()
                     description: SWARM_BOARD_EMPTY_DESC.to_string()
-                    tokens: live_tok
+                    tokens: cur_tok
                 }
             };
             return vec![empty];
         }
-        let items: Vec<EuvTimelineItem> = session
-            .get_board()
-            .iter()
-            .map(|msg: &SwarmBoardMessage| {
-                EuvTimelineItem::new(
-                    format!("@{}", msg.get_sender()),
-                    msg.get_timestamp().clone(),
-                    msg.get_body().clone(),
-                )
-            })
-            .collect();
-        let timeline: NodeId = view! {
-            EuvTimeline {
-                items: items
-                tokens: live_tok
+        let mut cards: Vec<NodeId> = Vec::with_capacity(session.get_board().len());
+        for msg in session.get_board().iter() {
+            let seq_style: Style = style! {
+                FontSize(12.0)
+                FontWeight::SemiBold
+                TextColor(pal.get_primary())
+            };
+            let sender_style: Style = style! {
+                FontSize(geo.get_font_body())
+                FontWeight::SemiBold
+                TextColor(pal.get_foreground())
+            };
+            let ts_style: Style = style! {
+                FontSize(11.0)
+                TextColor(pal.get_muted_foreground())
+            };
+            let body_style: Style = style! {
+                Width(Length::Percent(100.0))
+                FontSize(geo.get_font_body())
+                TextColor(pal.get_foreground())
+                TextOverflow::Wrap
+            };
+            let mut mention_badges: Vec<NodeId> = Vec::new();
+            if msg.get_broadcast_all() {
+                let all_badge: NodeId = view! {
+                    EuvBadge {
+                        label: SWARM_ALL_BADGE_LABEL.to_string()
+                        tone: EuvTone::Warning
+                        tokens: cur_tok
+                    }
+                };
+                mention_badges.push(all_badge);
             }
-        };
-        vec![timeline]
+            for target in msg.get_mentions().iter() {
+                let badge: NodeId = view! {
+                    EuvBadge {
+                        label: format!("@{target}")
+                        tone: EuvTone::Primary
+                        tokens: cur_tok
+                    }
+                };
+                mention_badges.push(badge);
+            }
+            let mut mentions_builder: EuvActionRow = EuvActionRow::new();
+            for badge in mention_badges.into_iter() {
+                mentions_builder = mentions_builder.child(badge);
+            }
+            let mentions_row: NodeId = mentions_builder.mount();
+            let header_left_style: Style = style! {
+                FlexDirection::Row
+                FlexWrap::Wrap
+                AlignItems::Center
+                Gap(SPACE_XS)
+                FlexShrink(0.0)
+            };
+            let header_row_style: Style = style! {
+                Width(Length::Percent(100.0))
+                FlexDirection::Row
+                FlexWrap::Wrap
+                AlignItems::Center
+                JustifyContent::SpaceBetween
+                Gap(SPACE_XS)
+                FlexShrink(0.0)
+            };
+            let card_style: Style = style! {
+                Width(Length::Percent(100.0))
+                FlexDirection::Column
+                Gap(SPACE_XS)
+                Padding(Edges::all(SPACE_SM))
+                Background(pal.get_card())
+                Border::new(geo.get_border_width(), pal.get_border())
+                Radius(geo.get_radius_md())
+                FlexShrink(0.0)
+            };
+            let card: NodeId = view! {
+                column {
+                    style: card_style
+                    row {
+                        style: header_row_style
+                        row {
+                            style: header_left_style
+                            text {
+                                style: seq_style
+                                { format!("#{}", msg.get_id()) }
+                            }
+                            text {
+                                style: sender_style
+                                { format!("@{}", msg.get_sender()) }
+                            }
+                            { mentions_row }
+                        }
+                        text {
+                            style: ts_style
+                            { msg.get_timestamp().clone() }
+                        }
+                    }
+                    text {
+                        style: body_style
+                        { msg.get_body().clone() }
+                    }
+                }
+            };
+            cards.push(card);
+        }
+        cards
     };
     let board_col_style: Style = style! {
         Width(Length::Percent(100.0))
         FlexDirection::Column
-        Gap(SPACE_SM)
+        Gap(SPACE_XS)
+        FlexShrink(0.0)
     };
     let board_host: NodeId = view! {
         column {
@@ -194,7 +1181,7 @@ pub fn mount_swarm_panel(state: &AgentClientState, tokens: ThemeTokens) -> NodeI
         EuvInput {
             value: state.get_swarm_post_input()
             placeholder: SWARM_POST_PLACEHOLDER.to_string()
-            tokens: tokens
+            tokens: live_tok
         }
     };
     let st_post: AgentClientState = state.clone();
@@ -214,18 +1201,158 @@ pub fn mount_swarm_panel(state: &AgentClientState, tokens: ThemeTokens) -> NodeI
     let post_btn: NodeId = view! {
         EuvButton {
             label: SWARM_BTN_POST.to_string()
-            tokens: tokens
+            tokens: live_tok
             small()
             on_click: on_post
         }
     };
     let post_actions: NodeId = EuvActionRow::new().child(post_btn).mount();
-    let board_section: NodeId = EuvSection::new(SWARM_SEC_BOARD_TITLE.to_string(), tokens)
+    EuvSection::new(SWARM_SEC_BOARD_TITLE.to_string(), live_tok)
         .subtitle(SWARM_SEC_BOARD_SUB)
         .child(board_host)
         .child(post_input)
         .child(post_actions)
-        .mount();
+        .mount()
+}
+
+/// Mounts the Antigravity Swarm & Sub-Agents workbench panel with 3-tab navigation (`Profiles`, `Roster & Kanban`, `Collaboration Board`), live async task tracking, and `@mention` coordination.
+///
+/// # Arguments
+///
+/// - `&AgentClientState` - Shared reactive client state.
+/// - `ThemeTokens` - Active design tokens.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted scrollable Swarm & Sub-Agents panel handle.
+#[must_use]
+pub fn mount_swarm_panel(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
+    let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let pal: ThemePalette = live_tok.get_palette();
+    let geo: ThemeGeometry = live_tok.get_geometry();
+    let cfg_path: PathBuf = default_subagents_config_path();
+    let init_store: SubAgentConfigStore = load_subagent_config_store(&cfg_path);
+    let scheduler: AsyncSubAgentScheduler = AsyncSubAgentScheduler::with_store(init_store.clone());
+    let active_tab: Signal<usize> = Signal::new(0);
+    let profiles_sig: Signal<SubAgentConfigStore> = Signal::new(init_store);
+    let tasks_sig: Signal<Vec<AsyncSubAgentTaskRecord>> = Signal::new(Vec::new());
+    let notice_sig: Signal<String> = Signal::new(String::new());
+    let heading_style: Style = style! {
+        FontSize(geo.get_font_heading() + 1.0)
+        FontWeight::SemiBold
+        TextColor(pal.get_foreground())
+    };
+    let tabs_seg: NodeId = view! {
+        EuvSegmented {
+            options: vec![
+                SWARM_TAB_PROFILES.to_string(),
+                SWARM_TAB_ROSTER.to_string(),
+                SWARM_TAB_BOARD.to_string(),
+            ]
+            selected: active_tab
+            tokens: live_tok
+        }
+    };
+    let seg_wrap_style: Style = style! {
+        Width(Length::Px(SWARM_TAB_SEG_WIDTH_PX))
+        MaxWidth(Length::Percent(100.0))
+        FlexShrink(1.0)
+        FlexDirection::Column
+    };
+    let header_row_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Row
+        FlexWrap::Wrap
+        AlignItems::Center
+        JustifyContent::SpaceBetween
+        Gap(SPACE_SM)
+        FlexShrink(0.0)
+    };
+    let header_row: NodeId = view! {
+        row {
+            style: header_row_style
+            text {
+                style: heading_style
+                { SWARM_PAGE_TITLE }
+            }
+            column {
+                style: seg_wrap_style
+                { tabs_seg }
+            }
+        }
+    };
+    let build_notice = move || -> Vec<NodeId> {
+        let msg: String = notice_sig.get();
+        if msg.trim().is_empty() {
+            return Vec::new();
+        }
+        let cur_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let cp: ThemePalette = cur_tok.get_palette();
+        let notice_style: Style = style! {
+            Width(Length::Percent(100.0))
+            FontSize(12.0)
+            TextColor(cp.get_muted_foreground())
+            FlexShrink(0.0)
+        };
+        let node: NodeId = view! {
+            text {
+                style: notice_style
+                { msg }
+            }
+        };
+        vec![node]
+    };
+    let notice_host_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Column
+        FlexShrink(0.0)
+    };
+    let notice_host: NodeId = view! {
+        column {
+            style: notice_host_style
+            bind_children: build_notice
+        }
+    };
+    let st_tabs: AgentClientState = state.clone();
+    let sched_tabs: AsyncSubAgentScheduler = scheduler.clone();
+    let path_tabs: PathBuf = cfg_path.clone();
+    let build_active_tab = move || -> Vec<NodeId> {
+        let cur_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let idx: usize = active_tab.get();
+        let content: NodeId = match idx {
+            1 => mount_roster_kanban_tab(
+                &st_tabs,
+                profiles_sig,
+                sched_tabs.clone(),
+                tasks_sig,
+                notice_sig,
+                cur_tok,
+            ),
+            2 => mount_collaboration_board_tab(&st_tabs, cur_tok),
+            _ => mount_profiles_tab(
+                &st_tabs,
+                profiles_sig,
+                sched_tabs.clone(),
+                tasks_sig,
+                path_tabs.clone(),
+                notice_sig,
+                cur_tok,
+            ),
+        };
+        vec![content]
+    };
+    let body_host_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Column
+        Gap(SPACE_MD)
+        FlexShrink(0.0)
+    };
+    let body_host: NodeId = view! {
+        column {
+            style: body_host_style
+            bind_children: build_active_tab
+        }
+    };
     let (safe_sig, _): (Signal<SafeAreaInsets>, Signal<ThemeMode>) = use_window();
     let init_safe: SafeAreaInsets = safe_sig.get_untracked();
     let init_pad: Edges = Edges::new(
@@ -237,7 +1364,7 @@ pub fn mount_swarm_panel(state: &AgentClientState, tokens: ThemeTokens) -> NodeI
     let inner_col_style: Style = style! {
         Width(Length::Percent(100.0))
         FlexDirection::Column
-        Gap(SPACE_MD)
+        Gap(SPACE_SM)
         Padding(init_pad)
     };
     let scroll_style: Style = style! {
@@ -254,9 +1381,9 @@ pub fn mount_swarm_panel(state: &AgentClientState, tokens: ThemeTokens) -> NodeI
             column {
                 node_ref: inner_col
                 style: inner_col_style
-                { spawn_section }
-                { kanban_section }
-                { board_section }
+                { header_row }
+                { notice_host }
+                { body_host }
             }
         }
     };

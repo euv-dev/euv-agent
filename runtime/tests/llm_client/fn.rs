@@ -225,20 +225,18 @@ fn read_http_request_body(stream: &mut TcpStream) -> String {
 
 fn spawn_recording_mock_llm_server(
     responses: Vec<&'static str>,
-) -> (String, Arc<Mutex<Vec<String>>>, JoinHandle<()>) {
+) -> (String, Arc<RwLock<Vec<String>>>, JoinHandle<()>) {
     let listener: TcpListener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr: String = format!("http://{}", listener.local_addr().unwrap());
-    let recorded: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
-    let recorded_bg: Arc<Mutex<Vec<String>>> = Arc::clone(&recorded);
+    let recorded: Arc<RwLock<Vec<String>>> = Arc::new(RwLock::new(Vec::new()));
+    let recorded_bg: Arc<RwLock<Vec<String>>> = Arc::clone(&recorded);
     let handle: JoinHandle<()> = spawn(move || {
         for body in responses.into_iter() {
             let Ok((mut stream, _)) = listener.accept() else {
                 break;
             };
             let req_body: String = read_http_request_body(&mut stream);
-            if let Ok(mut guard) = recorded_bg.lock() {
-                guard.push(req_body);
-            }
+            recorded_bg.blocking_write().push(req_body);
             let resp: String = format!(
                 "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                 body.len()
@@ -261,7 +259,7 @@ fn tool_call_requiring_approval_pauses_immediately_with_clean_suspended_convo() 
     );
     let mock_step_1: &str = "{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"\",\"tool_calls\":[{\"id\":\"call_cmd_1\",\"type\":\"function\",\"function\":{\"name\":\"run_command\",\"arguments\":\"{\\\"command\\\":\\\"echo hello_approval\\\"}\"}}]}}],\"usage\":{\"prompt_tokens\":30,\"completion_tokens\":10}}";
     let mock_step_2: &str = "{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"Output verified: hello_approval\"}}],\"usage\":{\"prompt_tokens\":60,\"completion_tokens\":15}}";
-    let (mock_url, recorded, srv_handle): (String, Arc<Mutex<Vec<String>>>, JoinHandle<()>) =
+    let (mock_url, recorded, srv_handle): (String, Arc<RwLock<Vec<String>>>, JoinHandle<()>) =
         spawn_recording_mock_llm_server(vec![mock_step_1, mock_step_2]);
     let profile: ModelProviderProfile = ModelProviderProfile::with_defaults(
         "mock-approval".to_string(),
@@ -285,7 +283,7 @@ fn tool_call_requiring_approval_pauses_immediately_with_clean_suspended_convo() 
         |_: &PluginToolCallRequest| None,
     )
     .unwrap();
-    assert_eq!(recorded.lock().unwrap().len(), 1);
+    assert_eq!(recorded.blocking_read().len(), 1);
     assert_eq!(turn.get_tool_calls_executed(), 0);
     assert_eq!(turn.get_pending_approvals().len(), 1);
     let apr: &LlmPendingApproval = &turn.get_pending_approvals()[0];
@@ -342,7 +340,7 @@ fn tool_call_requiring_approval_pauses_immediately_with_clean_suspended_convo() 
             .contains("hello_approval")
     );
     assert!(resumed_turn.get_pending_approvals().is_empty());
-    let reqs: Vec<String> = recorded.lock().unwrap().clone();
+    let reqs: Vec<String> = recorded.blocking_read().clone();
     assert_eq!(reqs.len(), 2);
     let req2: Value = from_str::<Value>(&reqs[1]).unwrap();
     let msgs2: &[Value] = req2.get("messages").unwrap().as_array().unwrap();
@@ -573,4 +571,220 @@ fn resumed_tool_conversation_serializes_cleanly_across_all_four_wire_apis() {
             .and_then(|v: &Value| v.as_str()),
         Some("2026-12-07 12:53:30 CST\n")
     );
+}
+
+struct FailingSseReader {
+    prefix: Vec<u8>,
+    offset: usize,
+    error_kind: io::ErrorKind,
+}
+
+impl Read for FailingSseReader {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if self.offset < self.prefix.len() {
+            let rem: &[u8] = &self.prefix[self.offset..];
+            let take: usize = rem.len().min(buf.len());
+            buf[..take].copy_from_slice(&rem[..take]);
+            self.offset += take;
+            return Ok(take);
+        }
+        Err(io::Error::new(self.error_kind, "simulated mid-stream drop"))
+    }
+}
+
+#[test]
+fn trace_span_normalization_never_panics_at_high_offset_or_nan() {
+    let spans: Vec<DynamicTraceSpan> = build_normalized_trace_spans(
+        vec![
+            ("llm.step.1".to_string(), 10_000.0, DynamicTone::Primary),
+            ("tool.read_file".to_string(), 1.0, DynamicTone::Success),
+            ("llm.step.2".to_string(), 0.5, DynamicTone::Primary),
+        ],
+        10_001.5,
+    );
+    assert_eq!(spans.len(), 3);
+    for span in spans.iter() {
+        assert!(span.get_offset_frac() >= 0.0 && span.get_offset_frac() <= 0.98);
+        assert!(span.get_width_frac() > 0.0);
+        assert!(span.get_offset_frac() + span.get_width_frac() <= 1.0001);
+    }
+    let extreme: Vec<DynamicTraceSpan> = build_normalized_trace_spans(
+        vec![
+            ("nan.span".to_string(), f32::NAN, DynamicTone::Warning),
+            (
+                "inf.span".to_string(),
+                f32::INFINITY,
+                DynamicTone::Destructive,
+            ),
+            ("neg.span".to_string(), -50.0, DynamicTone::Neutral),
+        ],
+        0.0,
+    );
+    assert_eq!(extreme.len(), 3);
+    for span in extreme.iter() {
+        assert!(span.get_offset_frac().is_finite());
+        assert!(span.get_width_frac().is_finite());
+    }
+}
+
+#[test]
+fn sse_stream_handles_multibyte_chinese_utf8_and_invalid_bytes_without_panic() {
+    let mut raw: Vec<u8> = Vec::new();
+    raw.extend_from_slice(b": raw-comment \xFF\xFE\x80\n");
+    raw.extend_from_slice(
+        "data: {\"choices\":[{\"delta\":{\"content\":\"你好\"}}]}\n\n".as_bytes(),
+    );
+    raw.extend_from_slice(
+        b"data: {\"choices\":[{\"delta\":{\"content\":\"\xE4\xB8\x96\xE7\x95\x8C\xFF\"}}]}\n\n",
+    );
+    raw.extend_from_slice(b"data: [DONE]\n\n");
+    let cancel: AtomicBool = AtomicBool::new(false);
+    let mut deltas: Vec<String> = Vec::new();
+    let (text, calls, _p, _c): (String, Vec<LlmToolCall>, u32, u32) = read_provider_sse_stream(
+        ProviderWireApi::OpenAiChat,
+        io::Cursor::new(raw.as_slice()),
+        &cancel,
+        &mut |chunk: &str| deltas.push(chunk.to_string()),
+    )
+    .unwrap();
+    assert!(calls.is_empty());
+    assert!(text.contains("你好"));
+    assert!(text.contains("世界"));
+    assert_eq!(deltas.len(), 2);
+}
+
+#[test]
+fn sse_stream_handles_sparse_out_of_order_tool_call_indices_and_malformed_json() {
+    let payload: &str = concat!(
+        "data: {not-valid-json\n\n",
+        "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":3,\"id\":\"call_3\",\"function\":{\"name\":\"read_file\",\"arguments\":\"{\\\"path\\\":\"}}]}}]}\n\n",
+        "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_0\",\"function\":{\"name\":\"list_directory\",\"arguments\":\"{}\"}}]}}]}\n\n",
+        "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":3,\"function\":{\"arguments\":\"\\\"src/lib.rs\\\"}\"}}]}}]}\n\n",
+        "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":-1,\"id\":\"call_neg\",\"function\":{\"name\":\"search_files\",\"arguments\":\"{\\\"query\\\":\\\"fn\\\"}\"}}]}}]}\n\n",
+        "data: [DONE]\n\n"
+    );
+    let cancel: AtomicBool = AtomicBool::new(false);
+    let (_text, calls, _p, _c): (String, Vec<LlmToolCall>, u32, u32) = read_provider_sse_stream(
+        ProviderWireApi::OpenAiChat,
+        io::Cursor::new(payload.as_bytes()),
+        &cancel,
+        &mut |_: &str| {},
+    )
+    .unwrap();
+    assert_eq!(calls.len(), 3);
+    assert_eq!(calls[0].get_call_id(), "call_0");
+    assert_eq!(calls[0].get_name(), "list_directory");
+    assert_eq!(calls[1].get_call_id(), "call_3");
+    assert_eq!(calls[1].get_name(), "read_file");
+    assert_eq!(calls[1].get_arguments_json(), "{\"path\":\"src/lib.rs\"}");
+    assert_eq!(calls[2].get_call_id(), "call_neg");
+    assert_eq!(calls[2].get_name(), "search_files");
+}
+
+#[test]
+fn sse_stream_handles_truncated_eof_io_drop_and_cancel_flag() {
+    let truncated: &str = "data: {\"choices\":[{\"delta\":{\"content\":\"partial ok\"}}]}\n";
+    let cancel_false: AtomicBool = AtomicBool::new(false);
+    let (ok_text, _calls, _p, _c): (String, Vec<LlmToolCall>, u32, u32) = read_provider_sse_stream(
+        ProviderWireApi::OpenAiChat,
+        io::Cursor::new(truncated.as_bytes()),
+        &cancel_false,
+        &mut |_: &str| {},
+    )
+    .unwrap();
+    assert_eq!(ok_text, "partial ok");
+    let failing: FailingSseReader = FailingSseReader {
+        prefix: b"data: {\"choices\":[{\"delta\":{\"content\":\"before drop\"}}]}\n".to_vec(),
+        offset: 0,
+        error_kind: io::ErrorKind::UnexpectedEof,
+    };
+    let mut streamed_before_drop: String = String::new();
+    let err_msg: String = read_provider_sse_stream(
+        ProviderWireApi::OpenAiChat,
+        BufReader::new(failing),
+        &cancel_false,
+        &mut |chunk: &str| streamed_before_drop.push_str(chunk),
+    )
+    .unwrap_err();
+    assert_eq!(streamed_before_drop, "before drop");
+    assert!(err_msg.contains("SSE stream interrupted"));
+    let multi_line: &str = concat!(
+        "data: {\"choices\":[{\"delta\":{\"content\":\"first\"}}]}\n\n",
+        "data: {\"choices\":[{\"delta\":{\"content\":\"second\"}}]}\n\n"
+    );
+    let cancel_mid: AtomicBool = AtomicBool::new(false);
+    let mut seen: Vec<String> = Vec::new();
+    let (cancelled_text, _c2, _p2, _o2): (String, Vec<LlmToolCall>, u32, u32) =
+        read_provider_sse_stream(
+            ProviderWireApi::OpenAiChat,
+            io::Cursor::new(multi_line.as_bytes()),
+            &cancel_mid,
+            &mut |chunk: &str| {
+                seen.push(chunk.to_string());
+                cancel_mid.store(true, Ordering::Release);
+            },
+        )
+        .unwrap();
+    assert_eq!(cancelled_text, "first");
+    assert_eq!(seen.len(), 1);
+}
+
+#[test]
+fn http_request_sse_end_to_end_streams_chinese_deltas_and_tool_calls() {
+    let listener: TcpListener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr: String = format!("http://{}", listener.local_addr().unwrap());
+    let sse_body: &str = concat!(
+        "data: {\"choices\":[{\"delta\":{\"content\":\"正在检查\"}}]}\n\n",
+        "data: {\"choices\":[{\"delta\":{\"content\":\"完成！\"}}],\"usage\":{\"prompt_tokens\":12,\"completion_tokens\":8}}\n\n",
+        "data: [DONE]\n\n"
+    );
+    let handle: JoinHandle<()> = spawn(move || {
+        if let Ok((mut stream, _)) = listener.accept() {
+            let _: String = read_http_request_body(&mut stream);
+            let resp: String = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{sse_body}",
+                sse_body.len()
+            );
+            let _: Result<(), io::Error> = stream.write_all(resp.as_bytes());
+            let _: Result<(), io::Error> = stream.flush();
+        }
+    });
+    let root: PathBuf = make_temp_dir("llm-http-request-sse");
+    let engine: AgentRuntimeEngine = AgentRuntimeEngine::create(
+        root.clone(),
+        None,
+        DevicePlatform::MacOs,
+        PermissionMode::AutoSafe,
+    );
+    let profile: ModelProviderProfile = ModelProviderProfile::with_defaults(
+        "mock-sse".to_string(),
+        "Mock SSE".to_string(),
+        ProviderWireApi::OpenAiChat,
+        format!("{addr}/v1"),
+        "sk-sse".to_string(),
+        "step-5".to_string(),
+    );
+    let cancel: AtomicBool = AtomicBool::new(false);
+    let mut delta_chunks: Vec<String> = Vec::new();
+    let turn: LlmAgentTurnResult = run_agent_turn_streaming(
+        &engine,
+        &profile,
+        &[LlmChatMessage::new(
+            LlmMessageRole::User,
+            "Test SSE".to_string(),
+        )],
+        &cancel,
+        |ev: LlmStreamEvent| {
+            if let LlmStreamEvent::Delta(chunk) = ev {
+                delta_chunks.push(chunk);
+            }
+        },
+    )
+    .unwrap();
+    assert_eq!(turn.get_assistant_markdown(), "正在检查完成！");
+    assert_eq!(turn.get_prompt_tokens(), 12);
+    assert_eq!(turn.get_completion_tokens(), 8);
+    assert_eq!(delta_chunks.len(), 2);
+    handle.join().unwrap();
+    let _: Result<(), io::Error> = fs::remove_dir_all(&root);
 }

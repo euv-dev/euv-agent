@@ -26,7 +26,13 @@ pub const ANTHROPIC_V1_SUFFIX: &str = "/v1";
 pub const EMPTY_JSON_OBJ: &str = "{}";
 
 /// Global HTTP timeout in seconds for upstream LLM completion and tool-calling requests.
-pub const LLM_HTTP_TIMEOUT_SECS: u64 = 120;
+pub const LLM_HTTP_TIMEOUT_SECS: u64 = 300;
+
+/// TCP connect timeout in milliseconds for upstream LLM HTTP requests.
+pub const LLM_CONNECT_TIMEOUT_MS: u64 = 20_000;
+
+/// Maximum automatic HTTP redirects followed for upstream LLM requests.
+pub const LLM_MAX_REDIRECTS: usize = 5;
 
 /// Short HTTP timeout in seconds for model discovery and connection probes.
 pub const LLM_PROBE_TIMEOUT_SECS: u64 = 20;
@@ -477,3 +483,57 @@ pub const JVAL_ERROR: &str = "error";
 
 /// Structured denial rationale returned to the model when a user explicitly rejects a permission gate.
 pub const MSG_TOOL_APPROVAL_DENIED: &str = "User explicitly denied permission for this operation. Do not retry this action without user consent.";
+
+/// MIME type prefix identifying Server-Sent Events responses.
+pub const MIME_EVENT_STREAM: &str = "text/event-stream";
+
+/// SSE data line prefix.
+pub const SSE_DATA_PREFIX: &str = "data:";
+
+/// SSE event line prefix.
+pub const SSE_EVENT_PREFIX: &str = "event:";
+
+/// SSE stream sentinel payload marking completion.
+pub const SSE_DONE_SENTINEL: &str = "[DONE]";
+
+/// JSON key `index` in streaming delta payloads.
+pub const JKEY_INDEX: &str = "index";
+
+/// JSON key `delta` in streaming delta payloads.
+pub const JKEY_DELTA: &str = "delta";
+
+/// JSON key `content_block` in Anthropic streaming events.
+pub const JKEY_CONTENT_BLOCK: &str = "content_block";
+
+/// JSON key `partial_json` in Anthropic tool input streaming events.
+pub const JKEY_PARTIAL_JSON: &str = "partial_json";
+
+/// JSON pointer `/choices/0/delta` for OpenAI Chat SSE deltas.
+pub const JPTR_CHOICES_0_DELTA: &str = "/choices/0/delta";
+
+/// JSON pointer `/message/usage/input_tokens` for Anthropic `message_start` events.
+pub const JPTR_ANTHROPIC_MSG_INPUT_TOKENS: &str = "/message/usage/input_tokens";
+
+/// OpenAI Responses SSE event type for incremental output text.
+pub const SSE_EV_RESPONSE_TEXT_DELTA: &str = "response.output_text.delta";
+
+/// OpenAI Responses SSE event type for final response completion.
+pub const SSE_EV_RESPONSE_COMPLETED: &str = "response.completed";
+
+/// Anthropic SSE event type for message start.
+pub const SSE_EV_MESSAGE_START: &str = "message_start";
+
+/// Anthropic SSE event type for message usage delta.
+pub const SSE_EV_MESSAGE_DELTA: &str = "message_delta";
+
+/// Anthropic SSE event type for content block start.
+pub const SSE_EV_CONTENT_BLOCK_START: &str = "content_block_start";
+
+/// Anthropic SSE event type for content block delta.
+pub const SSE_EV_CONTENT_BLOCK_DELTA: &str = "content_block_delta";
+
+/// Anthropic SSE delta type for text chunks.
+pub const SSE_DELTA_TEXT: &str = "text_delta";
+
+/// Anthropic SSE delta type for partial tool input JSON chunks.
+pub const SSE_DELTA_INPUT_JSON: &str = "input_json_delta";

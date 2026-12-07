@@ -23,11 +23,11 @@ fn create_catalog_registry(base: &Path) -> PluginRegistry {
 }
 
 #[test]
-fn all_fifteen_first_party_plugins_register_with_unique_ids_and_valid_manifests() {
+fn all_sixteen_first_party_plugins_register_with_unique_ids_and_valid_manifests() {
     let tmp: PathBuf = make_catalog_tmp_dir("euv-plugins-catalog");
     let reg: PluginRegistry = create_catalog_registry(&tmp);
     let snaps: Vec<PluginStatusSnapshot> = reg.snapshots();
-    assert_eq!(snaps.len(), 15);
+    assert_eq!(snaps.len(), 16);
     let mut seen_ids: HashSet<String> = HashSet::new();
     let mut core_count: usize = 0;
     let mut optional_count: usize = 0;
@@ -47,7 +47,7 @@ fn all_fifteen_first_party_plugins_register_with_unique_ids_and_valid_manifests(
         }
     }
     assert_eq!(core_count, 5);
-    assert_eq!(optional_count, 10);
+    assert_eq!(optional_count, 11);
     assert_eq!(reg.next_tick_delay_ms(1_000), None);
     let _: Result<(), io::Error> = fs::remove_dir_all(&tmp);
 }
@@ -73,6 +73,7 @@ fn sidebar_views_appear_in_exact_canonical_order() {
             "Memory",
             "DeepSearch",
             "Replay",
+            "Voice",
             "Skills & MCP",
             "Terminal",
             "Swarm",
@@ -87,6 +88,7 @@ fn sidebar_views_appear_in_exact_canonical_order() {
             VIEW_ID_MEMORY,
             VIEW_ID_DEEPSEARCH,
             VIEW_ID_REPLAY,
+            VIEW_ID_VOICE,
             VIEW_ID_BUILTIN_SKILLS,
             VIEW_ID_BUILTIN_TERMINAL,
             VIEW_ID_BUILTIN_SWARM,

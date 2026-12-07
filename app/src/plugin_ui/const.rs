@@ -18,60 +18,112 @@ pub const PUI_SEC_OUTPUTS: &str = "Live Plugin Canvas";
 
 /// Hint caption shown before a plugin view has emitted any custom blocks.
 pub const PUI_EMPTY_HINT: &str =
-    "Run an action above or invoke this plugin from Chat to populate live native GPU cards.";
+    "Run an action above or invoke this plugin from Chat to populate live output.";
 
 /// Memory workbench section title.
-pub const PUI_MEM_WORKBENCH_TITLE: &str = "Long-Term Memory Controls";
+pub const PUI_MEM_WORKBENCH_TITLE: &str = "Memory";
 
 /// Memory add-fact field label.
-pub const PUI_MEM_ADD_LABEL: &str = "Add Memory Fact";
+pub const PUI_MEM_ADD_LABEL: &str = "Add Memory";
 
 /// Memory add-fact input placeholder.
-pub const PUI_MEM_ADD_PLACEHOLDER: &str =
-    "Store a user preference, project rule, or reusable playbook...";
+pub const PUI_MEM_ADD_PLACEHOLDER: &str = "Save a preference, fact, or rule...";
 
 /// Memory add-fact primary action button label.
-pub const PUI_MEM_BTN_REMEMBER: &str = "Remember";
+pub const PUI_MEM_BTN_REMEMBER: &str = "Save";
 
 /// Memory recall search field label.
-pub const PUI_MEM_RECALL_LABEL: &str = "Search Memory";
+pub const PUI_MEM_RECALL_LABEL: &str = "Filter Memory";
 
 /// Memory recall input placeholder.
-pub const PUI_MEM_RECALL_PLACEHOLDER: &str = "Recall stored facts or playbooks by keyword...";
+pub const PUI_MEM_RECALL_PLACEHOLDER: &str = "Filter saved memories...";
 
 /// Memory recall action button label.
-pub const PUI_MEM_BTN_RECALL: &str = "Recall";
+pub const PUI_MEM_BTN_RECALL: &str = "Filter";
 
 /// Memory refresh action button label.
-pub const PUI_MEM_BTN_REFRESH: &str = "Refresh Memory";
+pub const PUI_MEM_BTN_REFRESH: &str = "Refresh memories";
 
 /// DeepSearch workbench section title.
-pub const PUI_DS_WORKBENCH_TITLE: &str = "Workspace Multi-Source DeepSearch";
+pub const PUI_DS_WORKBENCH_TITLE: &str = "DeepSearch";
 
 /// DeepSearch query input placeholder.
-pub const PUI_DS_QUERY_PLACEHOLDER: &str =
-    "Search workspace symbols, files, contracts, or error paths...";
+pub const PUI_DS_QUERY_PLACEHOLDER: &str = "Search codebase, docs & symbols...";
 
 /// DeepSearch primary execute button label.
-pub const PUI_DS_BTN_RUN: &str = "Run DeepSearch";
+pub const PUI_DS_BTN_RUN: &str = "Search";
 
 /// Replay & Evals workbench section title.
-pub const PUI_RPL_WORKBENCH_TITLE: &str = "Execution Ledger & Agent Evals";
+pub const PUI_RPL_WORKBENCH_TITLE: &str = "Replay & Evals";
 
 /// Replay refresh ledger primary button label.
-pub const PUI_RPL_BTN_REFRESH: &str = "Refresh Ledger";
+pub const PUI_RPL_BTN_REFRESH: &str = "Refresh";
 
 /// Replay evals scorecard button label.
-pub const PUI_RPL_BTN_EVALS: &str = "Run Evals Scorecard";
+pub const PUI_RPL_BTN_EVALS: &str = "Evals";
 
 /// Replay record evaluation button label.
-pub const PUI_RPL_BTN_RECORD: &str = "Record Eval";
+pub const PUI_RPL_BTN_RECORD: &str = "+ Record";
 
 /// Replay evaluation suite input placeholder.
-pub const PUI_RPL_SUITE_PLACEHOLDER: &str = "Eval suite name (e.g. microkernel-smoke)";
+pub const PUI_RPL_SUITE_PLACEHOLDER: &str = "Eval suite (e.g. plugin-smoke)";
 
 /// Replay evaluation score input placeholder.
-pub const PUI_RPL_SCORE_PLACEHOLDER: &str = "Score (0-100)";
+pub const PUI_RPL_SCORE_PLACEHOLDER: &str = "Score 0-100";
+
+/// Voice Studio page heading.
+pub const PUI_VOICE_TITLE: &str = "Voice";
+
+/// Voice Studio microphone start button label.
+pub const PUI_VOICE_BTN_RECORD: &str = "Record Mic";
+
+/// Voice Studio microphone stop-and-transcribe button label.
+pub const PUI_VOICE_BTN_STOP_MIC: &str = "Stop Mic";
+
+/// Voice Studio busy indicator label while transcribing or downloading.
+pub const PUI_VOICE_BTN_BUSY: &str = "Working...";
+
+/// Voice Studio stop active speech playback button label.
+pub const PUI_VOICE_BTN_STOP_SPEAK: &str = "Stop Speaking";
+
+/// Voice Studio refresh status accessible label.
+pub const PUI_VOICE_BTN_REFRESH: &str = "Refresh voice status";
+
+/// Voice Studio TTS quick-speak input placeholder.
+pub const PUI_VOICE_TTS_PLACEHOLDER: &str = "Type text to speak aloud...";
+
+/// Voice Studio TTS quick-speak button label.
+pub const PUI_VOICE_BTN_SPEAK: &str = "Speak";
+
+/// Voice Studio STT file path input placeholder.
+pub const PUI_VOICE_STT_PLACEHOLDER: &str = "Audio file path (.wav/.m4a/.mp3)";
+
+/// Voice Studio STT transcribe file button label.
+pub const PUI_VOICE_BTN_TRANSCRIBE: &str = "Transcribe";
+
+/// Voice Studio toggle label enabling automatic reply speech playback.
+pub const PUI_VOICE_OPT_AUTO_SPEAK: &str = "Auto-speak replies";
+
+/// Voice Studio toggle label enabling automatic chat submission after dictation.
+pub const PUI_VOICE_OPT_AUTO_SUBMIT: &str = "Auto-submit dictation";
+
+/// Voice Studio section heading for Text-to-Speech models.
+pub const PUI_VOICE_SEC_TTS: &str = "TEXT-TO-SPEECH (TTS)";
+
+/// Voice Studio section heading for Speech-to-Text models.
+pub const PUI_VOICE_SEC_STT: &str = "SPEECH-TO-TEXT (STT)";
+
+/// Voice Studio badge indicating the currently selected model.
+pub const PUI_VOICE_BADGE_ACTIVE: &str = "Active";
+
+/// Voice Studio button activating a catalog model.
+pub const PUI_VOICE_BTN_USE: &str = "Use";
+
+/// Voice Studio button downloading a local neural voice model.
+pub const PUI_VOICE_BTN_DOWNLOAD: &str = "Download";
+
+/// Voice Studio badge indicating local neural weights are installed.
+pub const PUI_VOICE_BADGE_INSTALLED: &str = "Installed";
 
 pub(crate) const PUI_CMD_REMEMBER_PREFIX: &str = "/remember ";
 
@@ -87,22 +139,53 @@ pub(crate) const PUI_CMD_EVALS_SHOW: &str = "/evals";
 
 pub(crate) const PUI_CMD_EVALS_ADD_PREFIX: &str = "/evals add ";
 
-pub(crate) const PUI_DS_QUICK_LABEL: &str = "Quick Workspace Queries";
-
 pub(crate) const PUI_DS_SAMPLE_1: &str = "PluginRegistry";
 
 pub(crate) const PUI_DS_SAMPLE_2: &str = "UserPreferences";
 
 pub(crate) const PUI_DS_SAMPLE_3: &str = "DynamicUiBlock";
 
-pub(crate) const PUI_EMPTY_TITLE: &str = "Ready for Live Output";
+pub(crate) const PUI_DS_EMPTY_HINT: &str =
+    "Enter a query or pick an example chip above to search across workspace files.";
 
-pub(crate) const PUI_RPL_RECORD_LABEL: &str = "Record Evaluation Score";
+pub(crate) const PUI_MEM_EMPTY_HINT: &str =
+    "Save a fact above or click Refresh to list persisted memories.";
+
+pub(crate) const PUI_RPL_EMPTY_HINT: &str =
+    "Click Refresh to inspect execution spans or Evals to view the scorecard.";
+
+pub(crate) const PUI_RPL_BTN_SAVE_EVAL: &str = "Save";
+
+pub(crate) const PUI_RPL_BTN_CLOSE_RECORD: &str = "Close";
 
 pub(crate) const PUI_RPL_DEFAULT_SCORE: &str = "95";
 
-pub(crate) const PUI_MAX_WIDTH_DEFAULT_PX: f32 = 1040.0;
+pub(crate) const PUI_VOICE_RATE_OPTIONS: [&str; 4] = ["0.75x", "1.0x", "1.25x", "1.5x"];
 
-pub(crate) const PUI_HEADER_ICON_PX: f32 = 40.0;
+pub(crate) const PUI_VOICE_RATE_VALUES: [f32; 4] = [0.75, 1.0, 1.25, 1.5];
+
+pub(crate) const PUI_VOICE_LANG_OPTIONS: [&str; 3] = ["zh-CN", "en-US", "auto"];
+
+pub(crate) const PUI_VOICE_STATE_ON: &str = "ON";
+
+pub(crate) const PUI_VOICE_STATE_OFF: &str = "OFF";
+
+pub(crate) const PUI_VOICE_SIZE_OS_BUILTIN: &str = "OS Built-in";
+
+pub(crate) const PUI_VOICE_ERR_FAILED: &str = "failed";
+
+pub(crate) const PUI_VOICE_ERR_ERROR: &str = "error";
+
+pub(crate) const PUI_VOICE_ERR_DENIED: &str = "denied";
+
+pub(crate) const PUI_VOICE_ERR_UNAVAILABLE: &str = "unavailable";
+
+pub(crate) const PUI_VOICE_ERR_NOT_FOUND: &str = "not found";
+
+pub(crate) const PUI_VOICE_RATE_SEG_WIDTH_PX: f32 = 212.0;
+
+pub(crate) const PUI_VOICE_LANG_SEG_WIDTH_PX: f32 = 186.0;
+
+pub(crate) const PUI_MAX_WIDTH_DEFAULT_PX: f32 = 960.0;
 
 pub(crate) const PUI_FALLBACK_VP_HEIGHT_PX: f32 = 720.0;

@@ -346,4 +346,41 @@ pub struct AgentClientState {
     /// Latest live dynamic UI blocks emitted per plugin view (`view.memory`, `view.deepsearch`, `view.replay`, and imported views).
     #[get(type(copy))]
     pub(crate) plugin_view_outputs: Signal<BTreeMap<String, Vec<DynamicUiBlock>>>,
+    /// Persistent local JSON path for saving built-in voice settings (`~/.euv-agent/voice.json`).
+    pub(crate) voice_config_path: PathBuf,
+    /// Thread-safe built-in TTS and STT voice runtime handle.
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) voice_engine: VoiceEngineHandle,
+    /// Reactive built-in voice configuration (active TTS/STT models, voice name, rate, language, auto-speak).
+    #[get(type(copy))]
+    pub(crate) voice_config: Signal<VoiceConfig>,
+    /// Live status snapshot of the built-in voice engine (OS voices, installed weights, playback/recording state).
+    #[get(type(copy))]
+    pub(crate) voice_status: Signal<VoiceEngineStatus>,
+    /// Whether asynchronous TTS playback is currently active.
+    #[get(type(copy))]
+    pub(crate) voice_is_speaking: Signal<bool>,
+    /// Whether live microphone recording is currently active.
+    #[get(type(copy))]
+    pub(crate) voice_is_recording: Signal<bool>,
+    /// Whether a background voice synthesis, transcription, or model download job is currently running.
+    #[get(type(copy))]
+    pub(crate) voice_busy: Signal<bool>,
+    /// Latest human-readable status or error notice displayed in Voice Studio and chat voice controls.
+    #[get(type(copy))]
+    pub(crate) voice_notice: Signal<String>,
+    /// Non-blocking channel queue polling background voice transcription, synthesis, and model download tasks.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) pending_voice_rxs: PendingVoiceEventSlot,
+    /// Single portable unified client configuration file path (`~/.euv-agent/config.json`).
+    pub(crate) client_config_path: PathBuf,
+    /// Separate local secrets vault file path referenced by `config.json` (`~/.euv-agent/secrets.json`).
+    pub(crate) secrets_vault_path: PathBuf,
+    /// Shared asynchronous sub-agent scheduler backed by `tokio::sync::RwLock` and unified `config.json`.
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) subagent_scheduler: AsyncSubAgentScheduler,
 }

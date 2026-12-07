@@ -195,3 +195,27 @@ pub const CHAT_DYNAMIC_EMPTY_TITLE: &str = "Awaiting Dynamic UI Blocks";
 
 /// Empty description for dynamic UI canvas.
 pub const CHAT_DYNAMIC_EMPTY_DESC: &str = "Run /status, /help, /permissions, /diff, or emit an ```euv-ui JSON block to render live native components here.";
+
+/// Idle mic dictation pill label in the chat voice control strip.
+pub const CHAT_VOICE_BTN_DICTATE: &str = "Dictate";
+
+/// Active recording pill label in the chat voice control strip.
+pub const CHAT_VOICE_BTN_RECORDING: &str = "Recording… Tap to transcribe";
+
+/// Busy transcribing pill label in the chat voice control strip.
+pub const CHAT_VOICE_BTN_TRANSCRIBING: &str = "Transcribing…";
+
+/// Idle speak-latest pill label in the chat voice control strip.
+pub const CHAT_VOICE_BTN_SPEAK_LATEST: &str = "Speak Latest";
+
+/// Active stop-speaking pill label in the chat voice control strip.
+pub const CHAT_VOICE_BTN_STOP_SPEAKING: &str = "Stop Speaking";
+
+/// Accessibility label for the chat voice control strip container.
+pub const CHAT_VOICE_A11Y_BAR: &str = "Voice controls";
+
+/// Accessibility label for the mic dictation toggle pill.
+pub const CHAT_VOICE_A11Y_MIC: &str = "Toggle voice dictation";
+
+/// Accessibility label for the speak-latest / stop-speaking pill.
+pub const CHAT_VOICE_A11Y_SPEAK: &str = "Speak latest assistant reply or stop playback";

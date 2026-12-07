@@ -385,3 +385,45 @@ pub(crate) fn align_trailing_tool_results_to_assistant(convo: &mut [LlmChatMessa
             .unwrap_or(usize::MAX)
     });
 }
+
+/// Formats a caught thread panic payload into a concise human-readable diagnostic message.
+///
+/// # Arguments
+///
+/// - `&(dyn std::any::Any + Send)` - Panic payload returned by `std::panic::catch_unwind`.
+///
+/// # Returns
+///
+/// - `String` - Extracted panic message or fallback label when payload is non-string.
+#[must_use]
+pub fn format_panic_payload(payload: &(dyn std::any::Any + Send)) -> String {
+    if let Some(msg) = payload.downcast_ref::<&str>() {
+        (*msg).to_string()
+    } else if let Some(msg) = payload.downcast_ref::<String>() {
+        msg.clone()
+    } else {
+        MSG_LLM_UNKNOWN_PANIC.to_string()
+    }
+}
+
+/// Runs a background LLM worker closure inside `std::panic::catch_unwind`, converting any unexpected panic into a structured `Err` diagnostic instead of disconnecting the worker channel.
+///
+/// # Arguments
+///
+/// - `WorkFn` - Closure executing the LLM turn and returning an [`LlmTurnOutcome`].
+///
+/// # Returns
+///
+/// - `LlmTurnOutcome` - Original worker outcome or a structured panic error message.
+pub fn run_guarded_llm_worker<WorkFn>(work: WorkFn) -> LlmTurnOutcome
+where
+    WorkFn: FnOnce() -> LlmTurnOutcome,
+{
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)) {
+        Ok(outcome) => outcome,
+        Err(payload) => {
+            let detail: String = format_panic_payload(payload.as_ref());
+            Err(format!("{MSG_LLM_WORKER_PANICKED_PREFIX}{detail}"))
+        }
+    }
+}

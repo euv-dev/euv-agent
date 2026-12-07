@@ -5,6 +5,7 @@
 //! state machine, and bidirectional PC-mobile RPC contracts with zero built-in skills or prompts.
 
 mod command;
+mod config;
 mod dynamic_ui;
 mod model;
 mod permission;
@@ -14,14 +15,15 @@ mod progressive;
 mod rpc;
 mod session;
 mod swarm;
+mod voice;
 
 #[cfg(test)]
 #[path = "../tests/mod.rs"]
 mod tests;
 
 pub use {
-    command::*, dynamic_ui::*, model::*, permission::*, plugin::*, preferences::*, progressive::*,
-    rpc::*, session::*, swarm::*,
+    command::*, config::*, dynamic_ui::*, model::*, permission::*, plugin::*, preferences::*,
+    progressive::*, rpc::*, session::*, swarm::*, voice::*,
 };
 
 use std::{

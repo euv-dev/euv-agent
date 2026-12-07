@@ -63,3 +63,91 @@ fn swarm_enforces_roster_naming_ownership_model_guard_and_revival() {
             .is_err()
     );
 }
+
+#[test]
+fn subagent_config_store_defaults_empty_clamps_limits_and_roundtrips_json() {
+    let empty_store: SubAgentConfigStore = SubAgentConfigStore::default();
+    assert!(empty_store.get_profiles().is_empty());
+    assert_eq!(
+        empty_store.get_max_concurrent_agents(),
+        SUBAGENT_DEFAULT_MAX_CONCURRENT
+    );
+    assert_eq!(
+        empty_store.get_max_handoff_hops(),
+        SUBAGENT_DEFAULT_MAX_HANDOFF_HOPS
+    );
+    assert!(empty_store.get_auto_route_mentions());
+    let partial_store: SubAgentConfigStore = serde_json::from_str("{}").unwrap();
+    assert_eq!(partial_store, empty_store);
+    let mut raw_profile: SubAgentProfile = SubAgentProfile::new(
+        "  My Architect! ".to_string(),
+        "  My Architect! ".to_string(),
+        "Architect".to_string(),
+        SwarmWorkspaceMode::Share,
+        false,
+    );
+    let _: &mut SubAgentProfile = raw_profile
+        .set_description("Designs modules".to_string())
+        .set_model_profile_id("openai-gpt".to_string())
+        .set_system_prompt("Design cleanly.".to_string())
+        .set_max_tool_steps(999)
+        .set_allowed_tools(vec![
+            "read_file".to_string(),
+            "read_file".to_string(),
+            " ".to_string(),
+        ])
+        .set_enabled(true)
+        .set_can_delegate(true);
+    let mut store: SubAgentConfigStore =
+        SubAgentConfigStore::new(vec![raw_profile.clone(), raw_profile], 99, 99, false);
+    let clean: SubAgentConfigStore = store.sanitized();
+    assert_eq!(clean.get_profiles().len(), 1);
+    assert_eq!(clean.get_profiles()[0].get_name(), "my-architect");
+    assert_eq!(
+        clean.get_profiles()[0].get_max_tool_steps(),
+        SUBAGENT_MAX_TOOL_STEPS
+    );
+    assert_eq!(clean.get_profiles()[0].get_allowed_tools().len(), 1);
+    assert_eq!(clean.get_max_concurrent_agents(), SUBAGENT_MAX_CONCURRENT);
+    assert_eq!(clean.get_max_handoff_hops(), SUBAGENT_MAX_HANDOFF_HOPS);
+    assert!(!clean.get_auto_route_mentions());
+    let encoded: String = serde_json::to_string(&clean).unwrap();
+    let decoded: SubAgentConfigStore = serde_json::from_str(&encoded).unwrap();
+    assert_eq!(decoded, clean);
+    store.upsert_profile(starter_subagent_template(SUBAGENT_TEMPLATE_RESEARCHER));
+    store.upsert_profile(starter_subagent_template(SUBAGENT_TEMPLATE_CODER));
+    store.upsert_profile(starter_subagent_template(SUBAGENT_TEMPLATE_REVIEWER));
+    store.upsert_profile(starter_subagent_template(SUBAGENT_TEMPLATE_VERIFIER));
+    assert!(store.find_profile("researcher").unwrap().get_read_only());
+    assert_eq!(
+        store.find_profile("coder").unwrap().get_workspace_mode(),
+        SwarmWorkspaceMode::Share
+    );
+    assert!(store.remove_profile("reviewer"));
+    assert!(store.find_profile("reviewer").is_none());
+}
+
+#[test]
+fn extract_board_mentions_deduplicates_handles_all_and_ignores_code_and_emails() {
+    let body: &str = "Hi @Architect and @coder-1, also ping @coder-1 and @all!\nContact alice@example.com or `skip @inline-ghost`.\n```rust\n// @fenced_ghost\nlet s = \"@also_ignored\";\n```\nFinal handoff to @reviewer_2.";
+    let (mentions, broadcast_all): (Vec<String>, bool) = extract_board_mentions(body);
+    assert!(broadcast_all);
+    assert_eq!(
+        mentions,
+        vec![
+            "architect".to_string(),
+            "coder-1".to_string(),
+            "reviewer_2".to_string(),
+        ]
+    );
+    let flat: Vec<String> = extract_mention_targets(body);
+    assert_eq!(
+        flat,
+        vec![
+            "architect".to_string(),
+            "coder-1".to_string(),
+            "reviewer_2".to_string(),
+            "all".to_string(),
+        ]
+    );
+}

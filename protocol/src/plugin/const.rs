@@ -58,6 +58,9 @@ pub const DEFAULT_PLUGIN_TOOL_TIMEOUT_MS: u64 = 15_000;
 /// Optional first-party plugin identifier for Unified `Cmd+K` Command Palette.
 pub const PLUGIN_ID_BUILTIN_COMMAND_PALETTE: &str = "builtin.command_palette";
 
+/// Optional first-party plugin identifier for Built-in Voice (TTS & STT).
+pub const PLUGIN_ID_BUILTIN_VOICE: &str = "builtin.voice";
+
 pub(crate) const SLASH_PREFIX: &str = "/";
 
 pub(crate) const PARENT_DIR_SEGMENT: &str = "..";

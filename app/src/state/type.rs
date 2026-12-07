@@ -16,7 +16,11 @@ pub type LlmCancelFlagSlot = Rc<RefCell<Option<Arc<AtomicBool>>>>;
 pub type LlmTurnStartSlot = Rc<RefCell<Option<Instant>>>;
 
 /// Thread-safe shared handle to the microkernel [`PluginRegistry`] used across UI and background LLM turns.
-pub type SharedPluginRegistry = Arc<Mutex<PluginRegistry>>;
+pub type SharedPluginRegistry = Arc<RwLock<PluginRegistry>>;
 
 /// Shared slot holding a suspended LLM tool conversation awaiting interactive user permission approvals.
 pub type PendingToolResumeSlot = Rc<RefCell<Option<PendingToolResumeState>>>;
+
+/// Non-blocking shared queue of active background voice operation channels.
+#[cfg(not(target_arch = "wasm32"))]
+pub type PendingVoiceEventSlot = Rc<RefCell<Vec<Receiver<VoiceAsyncEvent>>>>;

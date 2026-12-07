@@ -63,8 +63,8 @@ pub enum AgentCommand {
     Effort(Option<String>),
     /// Inspect or switch the target mainstream agent CLI harness.
     Harness(Option<AgentHarnessKind>),
-    /// Compact conversation history to reclaim context budget.
-    Compact,
+    /// Compact conversation history or configure automatic compaction thresholds (`/compact [threshold|auto|keep|window|status]`).
+    Compact(Option<String>),
     /// Clear active conversation turns.
     Clear,
     /// Display runtime, permission, progressive loading, and peer sync status.

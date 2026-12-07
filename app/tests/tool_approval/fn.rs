@@ -312,3 +312,66 @@ fn approve_file_write_resumes_llm_with_structured_write_outcome_json() {
     srv_handle.join().unwrap();
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
 }
+
+#[test]
+fn guarded_llm_worker_catches_panics_as_structured_diagnostics() {
+    let str_err: String = run_guarded_llm_worker(|| -> LlmTurnOutcome {
+        panic!("simulated clamp min > max");
+    })
+    .unwrap_err();
+    assert!(str_err.starts_with(MSG_LLM_WORKER_PANICKED_PREFIX));
+    assert!(str_err.contains("simulated clamp min > max"));
+    let string_err: String = run_guarded_llm_worker(|| -> LlmTurnOutcome {
+        let detail: String = format!("index out of bounds: {}", 99);
+        panic!("{detail}");
+    })
+    .unwrap_err();
+    assert!(string_err.contains("index out of bounds: 99"));
+    let non_str_err: String = run_guarded_llm_worker(|| -> LlmTurnOutcome {
+        std::panic::panic_any(404_u32);
+    })
+    .unwrap_err();
+    assert!(non_str_err.contains(MSG_LLM_UNKNOWN_PANIC));
+}
+
+#[test]
+fn panicked_worker_surfaces_panic_message_and_preserves_partial_stream() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("llm-panic-recovery");
+    seed_sample_workspace(&ws);
+    let state: AgentClientState = AgentClientState::initialize(
+        ws.clone(),
+        None,
+        DevicePlatform::MacOs,
+        PermissionMode::AutoSafe,
+    );
+    let (tx, rx): (Sender<LlmStreamEvent>, Receiver<LlmStreamEvent>) = channel();
+    *state.pending_llm_rx.borrow_mut() = Some(rx);
+    let _: bool = state.get_streaming_msg_author().set("step-5".to_string());
+    let _: bool = state.get_composer_streaming().set(true);
+    let worker: JoinHandle<()> = spawn(move || {
+        let tx_stream: Sender<LlmStreamEvent> = tx.clone();
+        let outcome: LlmTurnOutcome = run_guarded_llm_worker(move || {
+            let _: Result<(), std::sync::mpsc::SendError<LlmStreamEvent>> =
+                tx_stream.send(LlmStreamEvent::Delta("已生成的部分回复内容".to_string()));
+            panic!("synthetic worker crash");
+        });
+        let _: Result<(), std::sync::mpsc::SendError<LlmStreamEvent>> =
+            tx.send(LlmStreamEvent::Completed(outcome));
+    });
+    wait_for_llm_turn_idle(&state);
+    worker.join().unwrap();
+    let msgs: Vec<ChatMessageData> = state.get_chat_messages().get_untracked();
+    assert!(
+        msgs.iter()
+            .any(|m: &ChatMessageData| m.get_content().contains("已生成的部分回复内容"))
+    );
+    let last_msg: &ChatMessageData = msgs.last().unwrap();
+    assert!(
+        last_msg
+            .get_content()
+            .contains("LLM worker panicked: synthetic worker crash")
+    );
+    assert!(!last_msg.get_content().contains(MSG_LLM_WORKER_DISCONNECTED));
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}

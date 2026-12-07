@@ -21,22 +21,59 @@ impl AgentClientState {
         platform: DevicePlatform,
         mode: PermissionMode,
     ) -> Self {
-        let (preferences_path, plugins_config_path, plugins_dir): (PathBuf, PathBuf, PathBuf) =
-            if user_home.is_some() {
-                (
-                    default_preferences_path(),
-                    default_plugins_config_path(),
-                    default_plugins_dir_path(),
-                )
-            } else {
-                let session_dir: PathBuf = workspace_root.join(HEADLESS_SESSION_CONFIG_DIR);
-                (
-                    session_dir.join(PREFERENCES_FILE_NAME),
-                    session_dir.join(PLUGINS_CONFIG_FILE_NAME),
-                    session_dir.join(PLUGINS_DIR_NAME),
-                )
-            };
-        let initial_prefs: UserPreferences = load_user_preferences(&preferences_path);
+        let (
+            client_config_path,
+            preferences_path,
+            plugins_config_path,
+            plugins_dir,
+            voice_config_path,
+            voice_models_dir,
+            model_config_path,
+            schedule_config_path,
+        ): (
+            PathBuf,
+            PathBuf,
+            PathBuf,
+            PathBuf,
+            PathBuf,
+            PathBuf,
+            PathBuf,
+            PathBuf,
+        ) = if user_home.is_some() {
+            (
+                default_client_config_path(),
+                default_preferences_path(),
+                default_plugins_config_path(),
+                default_plugins_dir_path(),
+                default_voice_config_path(),
+                default_voice_models_dir(),
+                default_model_config_path(),
+                default_schedule_config_path(),
+            )
+        } else {
+            let session_dir: PathBuf = workspace_root.join(HEADLESS_SESSION_CONFIG_DIR);
+            (
+                session_dir.join(CLIENT_CONFIG_FILE_NAME),
+                session_dir.join(PREFERENCES_FILE_NAME),
+                session_dir.join(PLUGINS_CONFIG_FILE_NAME),
+                session_dir.join(PLUGINS_DIR_NAME),
+                session_dir.join(VOICE_CONFIG_FILE_NAME),
+                session_dir
+                    .join(VOICE_MODELS_PARENT_DIR)
+                    .join(VOICE_MODELS_SUBDIR_NAME),
+                session_dir.join(MODEL_CONFIG_FILE_NAME),
+                session_dir.join(SCHEDULE_FILE_NAME),
+            )
+        };
+        let (initial_bundle, _initial_vault): (ClientConfigBundle, SecretVaultStore) =
+            load_client_config_bundle(&client_config_path);
+        let secrets_vault_path: PathBuf =
+            resolve_secrets_vault_path(&client_config_path, &initial_bundle);
+        let initial_voice_config: VoiceConfig = initial_bundle.get_voice().sanitized();
+        let voice_engine: VoiceEngineHandle =
+            VoiceEngineHandle::new(initial_voice_config.clone(), voice_models_dir);
+        let initial_voice_status: VoiceEngineStatus = voice_engine.status();
+        let initial_prefs: UserPreferences = initial_bundle.get_preferences().sanitized();
         let initial_scheme: DesignScheme =
             resolve_design_scheme_by_name(initial_prefs.get_design_scheme());
         let initial_theme_mode: ThemeMode = if initial_prefs.is_dark_mode() {
@@ -51,6 +88,8 @@ impl AgentClientState {
         let engine: AgentRuntimeEngine =
             AgentRuntimeEngine::create(workspace_root.clone(), user_home, platform, mode);
         let tool_executor: SharedToolExecutor = create_shared_tool_executor(engine.clone());
+        let subagent_scheduler: AsyncSubAgentScheduler =
+            AsyncSubAgentScheduler::with_store(initial_bundle.get_subagents().sanitized());
         let mut registry: PluginRegistry = PluginRegistry::create(
             workspace_root,
             mode,
@@ -58,11 +97,11 @@ impl AgentClientState {
             plugins_dir,
             tool_executor,
         );
-        register_all_first_party_plugins(&mut registry);
-        registry.load_and_apply_persisted_config();
+        register_all_first_party_plugins_with_scheduler(&mut registry, subagent_scheduler.clone());
+        registry.apply_persisted_config(initial_bundle.get_plugins());
         let _: usize = engine.sync_registry_skill_packs(&registry);
         let initial_plugin_snapshots: Vec<PluginStatusSnapshot> = registry.snapshots();
-        let plugin_registry: SharedPluginRegistry = Arc::new(Mutex::new(registry));
+        let plugin_registry: SharedPluginRegistry = Arc::new(RwLock::new(registry));
         let initial_tree: FileTreeNode = match engine.dispatch_rpc(AgentRpcRequest::ListDirectory {
             path: String::new(),
             max_depth: DEFAULT_TREE_MAX_DEPTH,
@@ -84,14 +123,25 @@ impl AgentClientState {
         };
         let initial_kanban: Vec<EuvKanbanColumn> = build_swarm_kanban_columns(&initial_swarm);
         let initial_policy: PermissionPolicy = PermissionPolicy::with_mode(mode);
+        let initial_peer_bind: String = initial_bundle.get_peer().get_host_bind_addr().clone();
+        let initial_peer_endpoint: String = initial_bundle.get_peer().get_remote_endpoint().clone();
+        let initial_peer_token: String = if initial_bundle
+            .get_peer()
+            .get_pairing_token_ref()
+            .trim()
+            .is_empty()
+        {
+            DEFAULT_PAIRING_TOKEN.to_string()
+        } else {
+            initial_bundle.get_peer().get_pairing_token_ref().clone()
+        };
         let initial_peer: PeerConnectionConfig = PeerConnectionConfig::new(
-            DEFAULT_PEER_ENDPOINT.to_string(),
-            DEFAULT_PAIRING_TOKEN.to_string(),
+            initial_peer_endpoint.clone(),
+            initial_peer_token.clone(),
             false,
             None,
         );
-        let model_config_path: PathBuf = default_model_config_path();
-        let initial_model_store: ModelConfigStore = load_model_config_store(&model_config_path);
+        let initial_model_store: ModelConfigStore = initial_bundle.get_models().clone();
         let initial_active_model_label: String = initial_model_store
             .active_profile()
             .map(|p: &ModelProviderProfile| p.get_model_id().clone())
@@ -156,9 +206,7 @@ impl AgentClientState {
             Vec::new(),
             Vec::new(),
         );
-        let schedule_config_path: PathBuf = default_schedule_config_path();
-        let initial_schedules: Vec<ScheduledAgentTask> =
-            load_scheduled_tasks(&schedule_config_path);
+        let initial_schedules: Vec<ScheduledAgentTask> = initial_bundle.get_schedules().clone();
         let init_sched_seq: u64 = (initial_schedules.len() as u64).saturating_add(1);
         let client: Self = Self {
             theme,
@@ -201,10 +249,10 @@ impl AgentClientState {
             engine,
             bridge_host: Rc::new(RefCell::new(None)),
             execution_target: Signal::new(ExecutionTarget::Local),
-            host_bind_input: Signal::new(DEFAULT_BRIDGE_BIND_ADDR.to_string()),
+            host_bind_input: Signal::new(initial_peer_bind),
             host_bridge_url: Signal::new(STATUS_BRIDGE_STOPPED.to_string()),
-            peer_token_input: Signal::new(DEFAULT_PAIRING_TOKEN.to_string()),
-            peer_endpoint_input: Signal::new(DEFAULT_PEER_ENDPOINT.to_string()),
+            peer_token_input: Signal::new(initial_peer_token),
+            peer_endpoint_input: Signal::new(initial_peer_endpoint),
             peer_connection: Signal::new(initial_peer),
             last_peer_event_seq: Signal::new(0),
             permission_policy: Signal::new(initial_policy),
@@ -262,6 +310,19 @@ impl AgentClientState {
             plugin_import_json_input: Signal::new(String::new()),
             plugin_status_notice: Signal::new(String::new()),
             plugin_view_outputs: Signal::new(BTreeMap::new()),
+            voice_config_path,
+            voice_engine,
+            voice_config: Signal::new(initial_voice_config),
+            voice_status: Signal::new(initial_voice_status),
+            voice_is_speaking: Signal::new(false),
+            voice_is_recording: Signal::new(false),
+            voice_busy: Signal::new(false),
+            voice_notice: Signal::new(String::new()),
+            #[cfg(not(target_arch = "wasm32"))]
+            pending_voice_rxs: Rc::new(RefCell::new(Vec::new())),
+            client_config_path,
+            secrets_vault_path,
+            subagent_scheduler,
         };
         client.push_log(LogLevel::Info, LOG_SRC_POLICY, STATUS_READY.to_string());
         client
@@ -778,9 +839,6 @@ impl AgentClientState {
     ///
     /// - `ModelConfigStore` - Updated model configuration store.
     fn commit_model_store(&self, store: ModelConfigStore) {
-        if let Err(err_msg) = save_model_config_store(self.get_model_config_path(), &store) {
-            self.push_log(LogLevel::Error, LOG_SRC_MODEL, err_msg);
-        }
         let active_label: String = store
             .active_profile()
             .map(|p: &ModelProviderProfile| p.get_model_id().clone())
@@ -795,6 +853,19 @@ impl AgentClientState {
         let _: bool = self.get_active_model().set_if_changed(active_label);
         let _: bool = self.get_selected_model_idx().set_if_changed(active_idx);
         let _: bool = self.get_model_store().set(store);
+        self.persist_unified_client_config();
+        let redacted_store: ModelConfigStore = self.get_model_store().get_untracked();
+        if self.get_model_config_path() != &default_model_config_path()
+            && let Err(err_msg) =
+                save_model_config_store(self.get_model_config_path(), &redacted_store)
+        {
+            self.push_log(LogLevel::Error, LOG_SRC_MODEL, err_msg);
+        }
+        if let Some(active) = redacted_store.active_profile() {
+            let _: bool = self
+                .get_model_form_api_key()
+                .set_if_changed(active.get_api_key().clone());
+        }
     }
 
     /// Validates, saves, and activates the custom model profile currently entered in the editor form.
@@ -862,7 +933,9 @@ impl AgentClientState {
 
     /// Queries the upstream provider `/models` endpoint using current form inputs and populates selectable model chips.
     pub fn fetch_models_from_form(&self) {
-        let profile: ModelProviderProfile = self.draft_profile_from_form();
+        let mut profile: ModelProviderProfile = self.draft_profile_from_form();
+        let resolved_key: String = self.resolve_runtime_secret(profile.get_api_key());
+        profile.set_api_key(resolved_key);
         match fetch_provider_models(&profile) {
             Ok(models) => {
                 let count: usize = models.len();
@@ -885,7 +958,9 @@ impl AgentClientState {
 
     /// Tests connectivity and authentication against the current form's custom provider endpoint.
     pub fn test_connection_from_form(&self) {
-        let profile: ModelProviderProfile = self.draft_profile_from_form();
+        let mut profile: ModelProviderProfile = self.draft_profile_from_form();
+        let resolved_key: String = self.resolve_runtime_secret(profile.get_api_key());
+        profile.set_api_key(resolved_key);
         let probe: ModelConnectionTestResult = test_provider_connection(&profile);
         let msg: String = probe.get_message().clone();
         let _: bool = self.get_model_status_notice().set_if_changed(msg.clone());
@@ -965,7 +1040,7 @@ impl AgentClientState {
                 flag.store(true, Ordering::Release);
                 let _: bool = self
                     .get_status_banner()
-                    .set_if_changed("Stopping active stream…".to_string());
+                    .set_if_changed(MSG_LLM_STOPPING_STREAM.to_string());
             }
         }
     }
@@ -1033,9 +1108,8 @@ impl AgentClientState {
                             }
                             Err(TryRecvError::Empty) => break,
                             Err(TryRecvError::Disconnected) => {
-                                completed_outcome = Some(Err(
-                                    "LLM worker thread disconnected unexpectedly.".to_string(),
-                                ));
+                                completed_outcome =
+                                    Some(Err(MSG_LLM_WORKER_DISCONNECTED.to_string()));
                                 break;
                             }
                         }
@@ -1065,6 +1139,9 @@ impl AgentClientState {
             };
             *llm_cancel_flag.borrow_mut() = None;
             *llm_turn_started_at.borrow_mut() = None;
+            let mut partial_stream: String = self.get_streaming_msg_content().get_untracked();
+            partial_stream.push_str(&delta_buf);
+            let partial_author: String = self.get_streaming_msg_author().get_untracked();
             let _: bool = self
                 .get_streaming_msg_content()
                 .set_if_changed(String::new());
@@ -1140,6 +1217,19 @@ impl AgentClientState {
                             .saturating_add(turn_tokens),
                     );
                     self.get_last_context_tokens().set(turn_tokens);
+                    let auto_speak_body: Option<String> = if turn.get_pending_approvals().is_empty()
+                        && !body.trim().is_empty()
+                        && self.is_plugin_enabled(PLUGIN_ID_BUILTIN_VOICE)
+                        && self
+                            .get_voice_config()
+                            .get_untracked()
+                            .get_auto_speak_replies()
+                    {
+                        Some(body.clone())
+                    } else {
+                        None
+                    };
+                    let directive_source: String = body.clone();
                     self.push_chat_turn_with_usage(
                         ChatRole::Assistant,
                         &author,
@@ -1147,6 +1237,9 @@ impl AgentClientState {
                         extra_blocks,
                         Some(usage_label),
                     );
+                    if let Some(spoken_text) = auto_speak_body {
+                        self.speak_text_now(&spoken_text);
+                    }
                     self.push_log(
                         LogLevel::Info,
                         LOG_SRC_MODEL,
@@ -1163,8 +1256,25 @@ impl AgentClientState {
                         self.refresh_workspace_tree();
                         self.rescan_progressive_rules();
                     }
+                    if turn.get_pending_approvals().is_empty() {
+                        let _: usize = self.dispatch_ai_subagent_directives(&directive_source);
+                        let _: bool = self.maybe_auto_compact_context();
+                    }
                 }
                 Err(err_msg) => {
+                    if !partial_stream.trim().is_empty() {
+                        let author_label: &str = if partial_author.trim().is_empty() {
+                            CHAT_AUTHOR_CLIENT
+                        } else {
+                            partial_author.as_str()
+                        };
+                        self.push_chat_turn(
+                            ChatRole::Assistant,
+                            author_label,
+                            partial_stream,
+                            Vec::new(),
+                        );
+                    }
                     let err_block: DynamicUiBlock = DynamicUiBlock::Callout {
                         title: MSG_LLM_ERROR_TITLE.to_string(),
                         description: err_msg.clone(),
@@ -1195,8 +1305,8 @@ impl AgentClientState {
         };
         let _: &mut UserPreferences = prefs.set_theme_mode(mode_str.to_string());
         let clean: UserPreferences = prefs.sanitized();
-        let _: bool = self.get_user_preferences().set_if_changed(clean.clone());
-        let _: Result<(), String> = save_user_preferences(self.get_preferences_path(), &clean);
+        let _: bool = self.get_user_preferences().set_if_changed(clean);
+        self.persist_unified_client_config();
     }
 
     /// Selects one of the 17 built-in `euv-ui` design schemes live and persists to user preferences.
@@ -1209,8 +1319,8 @@ impl AgentClientState {
         let mut prefs: UserPreferences = self.get_user_preferences().get_untracked();
         let _: &mut UserPreferences = prefs.set_design_scheme(scheme.as_str().to_string());
         let clean: UserPreferences = prefs.sanitized();
-        let _: bool = self.get_user_preferences().set_if_changed(clean.clone());
-        let _: Result<(), String> = save_user_preferences(self.get_preferences_path(), &clean);
+        let _: bool = self.get_user_preferences().set_if_changed(clean);
+        self.persist_unified_client_config();
     }
 
     /// Dispatches an RPC request to either the local runtime engine or the connected remote PC/Mobile peer.
@@ -1341,21 +1451,293 @@ impl AgentClientState {
         }
     }
 
-    /// Resolves the approximate context window token limit for the active model.
+    /// Resolves the effective context window token limit, honoring user preference override and active model metadata.
     ///
     /// # Returns
     ///
     /// - `u64` - Context window size in tokens.
     #[must_use]
-    fn active_context_window_tokens(&self) -> u64 {
-        let model_lower: String = self.get_active_model().get_untracked().to_ascii_lowercase();
-        if model_lower.contains("gemini") {
-            1_000_000
-        } else if model_lower.contains("claude") {
-            200_000
-        } else {
-            128_000
+    pub fn active_context_window_tokens(&self) -> u64 {
+        let prefs: UserPreferences = self.get_user_preferences().get_untracked().sanitized();
+        let override_tokens: u64 = prefs.get_context_window_override_tokens();
+        if override_tokens > 0 {
+            return override_tokens;
         }
+        let store: ModelConfigStore = self.get_model_store().get_untracked();
+        if let Some(profile) = store.active_profile()
+            && profile.get_context_window() > 0
+        {
+            return u64::from(profile.get_context_window());
+        }
+        let model_lower: String = self.get_active_model().get_untracked().to_ascii_lowercase();
+        if model_lower.contains(COMPACT_MODEL_GEMINI) {
+            COMPACT_WINDOW_GEMINI
+        } else if model_lower.contains(COMPACT_MODEL_CLAUDE) {
+            COMPACT_WINDOW_CLAUDE
+        } else {
+            COMPACT_WINDOW_DEFAULT
+        }
+    }
+
+    /// Computes current conversation context occupancy as an integer percentage (`0..=100`).
+    ///
+    /// # Returns
+    ///
+    /// - `u8` - Current context occupancy percentage clamped to `0..=100`.
+    #[must_use]
+    pub fn context_occupancy_pct(&self) -> u8 {
+        let messages: Vec<ChatMessageData> = self.get_chat_messages().get_untracked();
+        let est_ctx: u64 = messages
+            .iter()
+            .map(|m: &ChatMessageData| Self::estimate_text_tokens(m.get_content().as_str()))
+            .sum::<u64>();
+        let last_ctx: u64 = self.get_last_context_tokens().get();
+        let ctx_tokens: u64 = last_ctx.max(est_ctx);
+        let ctx_limit: u64 = self.active_context_window_tokens().max(1);
+        ctx_tokens
+            .saturating_mul(100)
+            .checked_div(ctx_limit)
+            .unwrap_or(0)
+            .min(100) as u8
+    }
+
+    /// Truncates a multi-line message into a compact single-line summary snippet bounded by `max_chars`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Raw message text.
+    /// - `usize` - Maximum UTF-8 character budget.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Normalized concise single-line snippet.
+    #[must_use]
+    fn truncate_compact_line(raw: &str, max_chars: usize) -> String {
+        let collapsed: String = raw
+            .lines()
+            .map(str::trim)
+            .filter(|line: &&str| !line.is_empty())
+            .collect::<Vec<&str>>()
+            .join(" ");
+        let count: usize = collapsed.chars().count();
+        if count <= max_chars {
+            return collapsed;
+        }
+        let prefix: String = collapsed.chars().take(max_chars).collect();
+        format!("{prefix}…")
+    }
+
+    /// Extracts deduplicated workspace-relative file paths referenced inside `text` into `out`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Turn text to scan for file path tokens.
+    /// - `&mut Vec<String>` - Output list receiving unique paths up to `COMPACT_MAX_PATH_ITEMS`.
+    fn extract_referenced_paths(text: &str, out: &mut Vec<String>) {
+        if out.len() >= COMPACT_MAX_PATH_ITEMS {
+            return;
+        }
+        for raw_token in text.split_whitespace() {
+            if out.len() >= COMPACT_MAX_PATH_ITEMS {
+                break;
+            }
+            let cleaned: &str = raw_token.trim_matches(|ch: char| {
+                matches!(
+                    ch,
+                    '`' | '"' | '\'' | '(' | ')' | '[' | ']' | '{' | '}' | ',' | ';' | ':'
+                )
+            });
+            if cleaned.len() < 4
+                || cleaned.contains(COMPACT_URL_SCHEME_MARKER)
+                || cleaned.starts_with('/')
+            {
+                continue;
+            }
+            let has_sep_and_ext: bool = cleaned.contains('/') && cleaned.contains('.');
+            if !has_sep_and_ext {
+                continue;
+            }
+            if !out.iter().any(|existing: &String| existing == cleaned) {
+                out.push(cleaned.to_string());
+            }
+        }
+    }
+
+    /// Synthesizes a concise structured `[Context Compacted]` Markdown summary from archived conversation turns.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[ChatMessageData]` - Older messages being archived out of the active window.
+    /// - `usize` - Number of most recent turns retained verbatim.
+    /// - `&str` - Compaction trigger label (`"auto-threshold"` or `"manual"`).
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Structured summary Markdown preserving goals, findings, paths, and command outcomes.
+    #[must_use]
+    fn build_compacted_summary_markdown(
+        older: &[ChatMessageData],
+        kept_count: usize,
+        trigger_label: &str,
+    ) -> String {
+        let mut goals: Vec<String> = Vec::new();
+        let mut findings: Vec<String> = Vec::new();
+        let mut paths: Vec<String> = Vec::new();
+        let mut commands: Vec<String> = Vec::new();
+        for msg in older.iter() {
+            let body: &str = msg.get_content().as_str();
+            Self::extract_referenced_paths(body, &mut paths);
+            let trimmed: &str = body.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            if trimmed.starts_with('!') || trimmed.starts_with('/') {
+                if commands.len() < COMPACT_MAX_CMD_ITEMS {
+                    commands.push(Self::truncate_compact_line(trimmed, COMPACT_MAX_GOAL_CHARS));
+                }
+                continue;
+            }
+            match msg.get_role() {
+                ChatRole::User => {
+                    if goals.len() < COMPACT_MAX_GOAL_ITEMS {
+                        goals.push(Self::truncate_compact_line(trimmed, COMPACT_MAX_GOAL_CHARS));
+                    }
+                }
+                ChatRole::Assistant | ChatRole::System => {
+                    if findings.len() < COMPACT_MAX_FINDING_ITEMS {
+                        findings.push(Self::truncate_compact_line(
+                            trimmed,
+                            COMPACT_MAX_FINDING_CHARS,
+                        ));
+                    }
+                }
+            }
+        }
+        let mut lines: Vec<String> = vec![format!(
+            "**{COMPACT_HEADER_MARKER}** ({trigger_label}) · summarized {} earlier turn(s), kept {kept_count} recent turn(s).",
+            older.len()
+        )];
+        if !goals.is_empty() {
+            lines.push("### User Goals".to_string());
+            for item in goals.iter() {
+                lines.push(format!("- {item}"));
+            }
+        }
+        if !findings.is_empty() {
+            lines.push("### Key Findings".to_string());
+            for item in findings.iter() {
+                lines.push(format!("- {item}"));
+            }
+        }
+        if !paths.is_empty() {
+            let path_joined: String = paths
+                .iter()
+                .map(|p: &String| format!("`{p}`"))
+                .collect::<Vec<String>>()
+                .join(", ");
+            lines.push(format!("### Referenced Paths\n{path_joined}"));
+        }
+        if !commands.is_empty() {
+            lines.push("### Commands & Outcomes".to_string());
+            for cmd in commands.iter() {
+                lines.push(format!("- `{cmd}`"));
+            }
+        }
+        lines.join("\n")
+    }
+
+    /// Compacts older turns in the active conversation into a single structured `[Context Compacted]` summary while preserving the newest turns verbatim.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Trigger label (`"auto-threshold"` or `"manual"`).
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when older turns were compacted; `false` when the thread has too few turns to compact.
+    pub fn compact_active_conversation(&self, trigger_label: &str) -> bool {
+        let prefs: UserPreferences = self.get_user_preferences().get_untracked().sanitized();
+        let keep_recent: usize = prefs.get_auto_compact_keep_recent_turns();
+        let msgs: Vec<ChatMessageData> = self.get_chat_messages().get_untracked();
+        if msgs.len() <= keep_recent {
+            return false;
+        }
+        let split_idx: usize = msgs.len().saturating_sub(keep_recent);
+        let older: &[ChatMessageData] = &msgs[..split_idx];
+        let recent: Vec<ChatMessageData> = msgs[split_idx..].to_vec();
+        let summary_md: String =
+            Self::build_compacted_summary_markdown(older, recent.len(), trigger_label);
+        let seq: u64 = self.get_next_msg_seq().get();
+        self.get_next_msg_seq().set(seq.saturating_add(1));
+        let summary_id: String = format!("turn-{seq}");
+        let summary_est: u64 = Self::estimate_text_tokens(summary_md.as_str());
+        let mut summary_msg: ChatMessageData = ChatMessageData::new(
+            summary_id,
+            ChatRole::Assistant,
+            CHAT_AUTHOR_CLIENT.to_string(),
+            current_runtime_timestamp(),
+            summary_md,
+        );
+        let _: &mut ChatMessageData = summary_msg
+            .set_token_usage(format!("~{} tok", Self::format_compact_tokens(summary_est)));
+        let mut compacted: Vec<ChatMessageData> = Vec::with_capacity(recent.len() + 1);
+        compacted.push(summary_msg);
+        compacted.extend(recent);
+        let kept_ids: Vec<String> = compacted
+            .iter()
+            .map(|m: &ChatMessageData| m.get_id().clone())
+            .collect();
+        let mut per_msg: BTreeMap<String, Vec<DynamicUiBlock>> =
+            self.get_message_blocks().get_untracked();
+        per_msg.retain(|id: &String, _: &mut Vec<DynamicUiBlock>| {
+            kept_ids.iter().any(|kept: &String| kept == id)
+        });
+        let _: bool = self.get_message_blocks().set(per_msg);
+        let compacted_tokens: u64 = compacted
+            .iter()
+            .map(|m: &ChatMessageData| Self::estimate_text_tokens(m.get_content().as_str()))
+            .sum::<u64>();
+        let _: bool = self.get_chat_messages().set(compacted);
+        self.get_last_context_tokens().set(compacted_tokens);
+        self.refresh_composer_telemetry();
+        self.sync_active_thread_snapshot();
+        let new_pct: u8 = self.context_occupancy_pct();
+        self.push_log(
+            LogLevel::Info,
+            LOG_SRC_MODEL,
+            format!(
+                "Compacted context ({trigger_label}): archived {split_idx} turn(s), kept {keep_recent}, est {compacted_tokens} tok ({new_pct}%)"
+            ),
+        );
+        true
+    }
+
+    /// Evaluates configured auto-compaction thresholds and automatically compacts the active conversation when exceeded.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when automatic context compaction executed.
+    pub fn maybe_auto_compact_context(&self) -> bool {
+        let prefs: UserPreferences = self.get_user_preferences().get_untracked().sanitized();
+        if !prefs.get_auto_compact_enabled() {
+            return false;
+        }
+        let msg_count: usize = self.get_chat_messages().get_untracked().len();
+        if msg_count <= prefs.get_auto_compact_keep_recent_turns() {
+            return false;
+        }
+        let occupancy: u8 = self.context_occupancy_pct();
+        let threshold: u8 = prefs.get_auto_compact_threshold_pct();
+        if occupancy < threshold {
+            return false;
+        }
+        if self.compact_active_conversation(COMPACT_TRIGGER_AUTO) {
+            let _: bool = self
+                .get_status_banner()
+                .set_if_changed(format!("Auto-compacted context (threshold {threshold}%)"));
+            return true;
+        }
+        false
     }
 
     /// Recomputes and updates `composer_telemetry` displayed directly to the left of the Send button.
@@ -2082,12 +2464,18 @@ impl AgentClientState {
     ///
     /// - `Result<String, String>` - Advertised endpoint URL on success or bind error.
     pub fn start_local_peer_host(&self, bind_addr: &str, token: String) -> Result<String, String> {
+        let resolved_token: String = self.resolve_runtime_secret(&token);
         let Self { bridge_host, .. } = self;
         let server: PeerBridgeServer =
-            PeerBridgeServer::start(bind_addr, token, self.get_engine().clone())?;
+            PeerBridgeServer::start(bind_addr, resolved_token, self.get_engine().clone())?;
         let endpoint: String = server.endpoint_url();
         *bridge_host.borrow_mut() = Some(server);
+        let _: bool = self
+            .get_host_bind_input()
+            .set_if_changed(bind_addr.trim().to_string());
+        let _: bool = self.get_peer_token_input().set_if_changed(token);
         let _: bool = self.get_host_bridge_url().set_if_changed(endpoint.clone());
+        self.persist_unified_client_config();
         self.push_log(
             LogLevel::Info,
             LOG_SRC_PEER,
@@ -2127,23 +2515,29 @@ impl AgentClientState {
         endpoint_url: &str,
         auth_token: &str,
     ) -> Result<PeerDeviceInfo, String> {
-        let client: PeerBridgeClient = PeerBridgeClient::new(
-            endpoint_url.trim().to_string(),
-            auth_token.trim().to_string(),
-        );
+        let resolved_token: String = self.resolve_runtime_secret(auth_token);
+        let client: PeerBridgeClient =
+            PeerBridgeClient::new(endpoint_url.trim().to_string(), resolved_token.clone());
         let resp: AgentRpcResponse = client.call(&AgentRpcRequest::GetDeviceInfo)?;
         match resp {
             AgentRpcResponse::DeviceInfo(info) => {
                 let conn: PeerConnectionConfig = PeerConnectionConfig::new(
                     endpoint_url.trim().to_string(),
-                    auth_token.trim().to_string(),
+                    resolved_token,
                     true,
                     Some(info.clone()),
                 );
+                let _: bool = self
+                    .get_peer_endpoint_input()
+                    .set_if_changed(endpoint_url.trim().to_string());
+                let _: bool = self
+                    .get_peer_token_input()
+                    .set_if_changed(auth_token.trim().to_string());
                 let _: bool = self.get_peer_connection().set(conn);
                 let _: bool = self
                     .get_execution_target()
                     .set_if_changed(ExecutionTarget::RemotePeer);
+                self.persist_unified_client_config();
                 self.push_log(
                     LogLevel::Info,
                     LOG_SRC_PEER,
@@ -2423,19 +2817,8 @@ impl AgentClientState {
                     Vec::new(),
                 );
             }
-            AgentCommand::Compact => {
-                let mut msgs: Vec<ChatMessageData> = self.get_chat_messages().get_untracked();
-                if msgs.len() > 6 {
-                    let drop_n: usize = msgs.len() - 6;
-                    let _: Vec<ChatMessageData> = msgs.drain(0..drop_n).collect();
-                    let _: bool = self.get_chat_messages().set(msgs);
-                }
-                self.push_chat_turn(
-                    ChatRole::Assistant,
-                    CHAT_AUTHOR_CLIENT,
-                    MSG_COMPACT_DONE.to_string(),
-                    Vec::new(),
-                );
+            AgentCommand::Compact(maybe_arg) => {
+                self.handle_compact_command(maybe_arg.as_deref());
             }
             AgentCommand::Clear => {
                 self.clear_pending_tool_resume();
@@ -2825,6 +3208,7 @@ impl AgentClientState {
     ///
     /// - `&str` - Fallback user instruction appended when history is empty or ends with an assistant turn.
     fn spawn_llm_turn_from_history(&self, fallback_prompt: &str) {
+        let _: bool = self.maybe_auto_compact_context();
         let mut llm_history: Vec<LlmChatMessage> = self
             .get_chat_messages()
             .get_untracked()
@@ -2861,9 +3245,11 @@ impl AgentClientState {
     /// - `Vec<LlmChatMessage>` - Exact protocol-level conversation messages to send to the active model provider.
     fn spawn_llm_turn_with_exact_history(&self, llm_history: Vec<LlmChatMessage>) {
         let store: ModelConfigStore = self.get_model_store().get_untracked();
-        let Some(profile) = store.active_profile().cloned() else {
+        let Some(mut profile) = store.active_profile().cloned() else {
             return;
         };
+        let resolved_key: String = self.resolve_runtime_secret(profile.get_api_key());
+        profile.set_api_key(resolved_key);
         #[cfg(not(target_arch = "wasm32"))]
         {
             let (tx, rx): (Sender<LlmStreamEvent>, Receiver<LlmStreamEvent>) = channel();
@@ -2874,6 +3260,9 @@ impl AgentClientState {
                 llm_turn_started_at,
                 ..
             } = self;
+            if let Some(prev_flag) = llm_cancel_flag.borrow().as_ref() {
+                prev_flag.store(true, Ordering::Release);
+            }
             *pending_llm_rx.borrow_mut() = Some(rx);
             *llm_cancel_flag.borrow_mut() = Some(Arc::clone(&cancel_flag));
             *llm_turn_started_at.borrow_mut() = Some(Instant::now());
@@ -2891,14 +3280,12 @@ impl AgentClientState {
                 plugin_registry, ..
             } = self;
             let bg_registry: SharedPluginRegistry = Arc::clone(plugin_registry);
-            let active_plugin_tools: Vec<PluginToolSpec> = match plugin_registry.lock() {
-                Ok(guard) => guard
-                    .active_tools()
-                    .into_iter()
-                    .map(|(_, spec): (String, PluginToolSpec)| spec)
-                    .collect(),
-                Err(_) => Vec::new(),
-            };
+            let active_plugin_tools: Vec<PluginToolSpec> = self
+                .read_plugin_registry()
+                .active_tools()
+                .into_iter()
+                .map(|(_, spec): (String, PluginToolSpec)| spec)
+                .collect();
             let prefs_snap: UserPreferences = self.get_user_preferences().get_untracked();
             let persona_trimmed: String = prefs_snap.get_custom_system_persona().trim().to_string();
             let custom_persona: Option<String> = if persona_trimmed.is_empty() {
@@ -2918,23 +3305,26 @@ impl AgentClientState {
             );
             let _: JoinHandle<()> = spawn(move || {
                 let tx_stream: Sender<LlmStreamEvent> = tx.clone();
-                let res: LlmTurnOutcome = run_agent_turn_streaming_with_plugins(
-                    &bg_engine,
-                    &profile,
-                    &llm_history,
-                    (&active_plugin_tools, custom_persona.as_deref()),
-                    &cancel_flag,
-                    move |ev: LlmStreamEvent| {
-                        let _: Result<(), _> = tx_stream.send(ev);
-                    },
-                    move |req: &PluginToolCallRequest| -> Option<PluginToolCallResult> {
-                        match bg_registry.lock() {
-                            Ok(mut guard) => guard.dispatch_tool_call(req),
-                            Err(_) => None,
-                        }
-                    },
-                );
-                let _: Result<(), _> = tx.send(LlmStreamEvent::Completed(res));
+                let res: LlmTurnOutcome = run_guarded_llm_worker(move || {
+                    run_agent_turn_streaming_with_plugins(
+                        &bg_engine,
+                        &profile,
+                        &llm_history,
+                        (&active_plugin_tools, custom_persona.as_deref()),
+                        &cancel_flag,
+                        move |ev: LlmStreamEvent| {
+                            let _: Result<(), std::sync::mpsc::SendError<LlmStreamEvent>> =
+                                tx_stream.send(ev);
+                        },
+                        move |req: &PluginToolCallRequest| -> Option<PluginToolCallResult> {
+                            let mut guard: RwLockWriteGuard<'_, PluginRegistry> =
+                                bg_registry.blocking_write();
+                            guard.dispatch_tool_call(req)
+                        },
+                    )
+                });
+                let _: Result<(), std::sync::mpsc::SendError<LlmStreamEvent>> =
+                    tx.send(LlmStreamEvent::Completed(res));
             });
         }
         #[cfg(target_arch = "wasm32")]
@@ -3174,14 +3564,8 @@ impl AgentClientState {
     ///
     /// - `Vec<ScheduledAgentTask>` - Updated list of scheduled agent tasks.
     fn commit_scheduled_tasks(&self, tasks: Vec<ScheduledAgentTask>) {
-        if let Err(err) = save_scheduled_tasks(self.get_schedule_config_path(), &tasks) {
-            self.push_log(
-                LogLevel::Warn,
-                LOG_SRC_SCHED,
-                format!("Failed to persist schedules: {err}"),
-            );
-        }
         let _: bool = self.get_scheduled_tasks().set(tasks);
+        self.persist_unified_client_config();
     }
 
     /// Creates and persists a new recurring scheduled task that periodically invokes the agent with `prompt`.
@@ -3410,17 +3794,58 @@ impl AgentClientState {
         min_secs.map(|rem_secs: u64| rem_secs.saturating_mul(1000).clamp(100, 30_000))
     }
 
-    /// Synchronizes reactive `plugin_snapshots` and progressive skill packs from the live [`PluginRegistry`].
-    pub fn refresh_plugin_snapshots(&self) {
+    /// Acquires a shared read guard on the microkernel `tokio::sync::RwLock<PluginRegistry>`.
+    ///
+    /// # Returns
+    ///
+    /// - `RwLockReadGuard<'_, PluginRegistry>` - Shared read guard over the plugin registry.
+    fn read_plugin_registry(&self) -> RwLockReadGuard<'_, PluginRegistry> {
         let Self {
             plugin_registry, ..
         } = self;
-        let next_snaps: Vec<PluginStatusSnapshot> = match plugin_registry.lock() {
-            Ok(guard) => {
-                let _: usize = self.get_engine().sync_registry_skill_packs(&guard);
-                guard.snapshots()
-            }
-            Err(_) => Vec::new(),
+        if let Ok(guard) = plugin_registry.try_read() {
+            return guard;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            plugin_registry.blocking_read()
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            plugin_registry.try_read().expect(ERR_RUNTIME_LOCK_POISONED)
+        }
+    }
+
+    /// Acquires an exclusive write guard on the microkernel `tokio::sync::RwLock<PluginRegistry>`.
+    ///
+    /// # Returns
+    ///
+    /// - `RwLockWriteGuard<'_, PluginRegistry>` - Exclusive write guard over the plugin registry.
+    fn write_plugin_registry(&self) -> RwLockWriteGuard<'_, PluginRegistry> {
+        let Self {
+            plugin_registry, ..
+        } = self;
+        if let Ok(guard) = plugin_registry.try_write() {
+            return guard;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            plugin_registry.blocking_write()
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            plugin_registry
+                .try_write()
+                .expect(ERR_RUNTIME_LOCK_POISONED)
+        }
+    }
+
+    /// Synchronizes reactive `plugin_snapshots` and progressive skill packs from the live [`PluginRegistry`].
+    pub fn refresh_plugin_snapshots(&self) {
+        let next_snaps: Vec<PluginStatusSnapshot> = {
+            let guard: RwLockReadGuard<'_, PluginRegistry> = self.read_plugin_registry();
+            let _: usize = self.get_engine().sync_registry_skill_packs(&guard);
+            guard.snapshots()
         };
         let _: bool = self.get_plugin_snapshots().set(next_snaps);
         if let AgentRpcResponse::ProgressiveState(prog) =
@@ -3443,13 +3868,7 @@ impl AgentClientState {
     /// - `bool` - `true` if the plugin is enabled.
     #[must_use]
     pub fn is_plugin_enabled(&self, plugin_id: &str) -> bool {
-        let Self {
-            plugin_registry, ..
-        } = self;
-        match plugin_registry.lock() {
-            Ok(guard) => guard.is_enabled(plugin_id),
-            Err(_) => false,
-        }
+        self.read_plugin_registry().is_enabled(plugin_id)
     }
 
     /// Activates the center stage plugin view `view_id` and synchronizes legacy center view state.
@@ -3489,30 +3908,17 @@ impl AgentClientState {
     ///
     /// - `Result<(), PluginActionError>` - `Ok(())` on success or [`PluginActionError::CorePluginLocked`] / [`PluginActionError::NotFound`].
     pub fn toggle_plugin(&self, plugin_id: &str, enabled: bool) -> Result<(), PluginActionError> {
-        let res: Result<(), PluginActionError> = {
-            let Self {
-                plugin_registry, ..
-            } = self;
-            match plugin_registry.lock() {
-                Ok(mut guard) => guard.set_plugin_enabled(plugin_id, enabled),
-                Err(_) => Err(PluginActionError::ExecutionFailed {
-                    detail: LOG_SRC_PLUGIN.to_string(),
-                }),
-            }
-        };
+        let res: Result<(), PluginActionError> = self
+            .write_plugin_registry()
+            .set_plugin_enabled(plugin_id, enabled);
         match res {
             Ok(()) => {
                 if !enabled {
                     let cur_view: String = self.get_active_plugin_view_id().get_untracked();
-                    let cur_still_enabled: bool = {
-                        let Self {
-                            plugin_registry, ..
-                        } = self;
-                        match plugin_registry.lock() {
-                            Ok(guard) => guard.find_enabled_view(&cur_view).is_some(),
-                            Err(_) => true,
-                        }
-                    };
+                    let cur_still_enabled: bool = self
+                        .read_plugin_registry()
+                        .find_enabled_view(&cur_view)
+                        .is_some();
                     if !cur_still_enabled {
                         self.select_plugin_view(VIEW_ID_CORE_CHAT);
                     }
@@ -3525,6 +3931,7 @@ impl AgentClientState {
                     }
                 }
                 self.refresh_plugin_snapshots();
+                self.persist_unified_client_config();
                 let verb: &str = if enabled {
                     PLUGIN_VERB_ENABLED
                 } else {
@@ -3559,20 +3966,13 @@ impl AgentClientState {
         raw_json: &str,
         persist_to_dir: bool,
     ) -> Result<DynamicImportOutcome, PluginActionError> {
-        let res: Result<DynamicImportOutcome, PluginActionError> = {
-            let Self {
-                plugin_registry, ..
-            } = self;
-            match plugin_registry.lock() {
-                Ok(mut guard) => guard.import_from_json(raw_json, persist_to_dir),
-                Err(_) => Err(PluginActionError::ExecutionFailed {
-                    detail: LOG_SRC_PLUGIN.to_string(),
-                }),
-            }
-        };
+        let res: Result<DynamicImportOutcome, PluginActionError> = self
+            .write_plugin_registry()
+            .import_from_json(raw_json, persist_to_dir);
         match res {
             Ok(outcome) => {
                 self.refresh_plugin_snapshots();
+                self.persist_unified_client_config();
                 let notice: String = format!(
                     "{MSG_PLUGIN_IMPORT_OK}: {} ({})",
                     outcome.get_manifest().get_name(),
@@ -3604,20 +4004,12 @@ impl AgentClientState {
         &self,
         path: &Path,
     ) -> Result<DynamicImportOutcome, PluginActionError> {
-        let res: Result<DynamicImportOutcome, PluginActionError> = {
-            let Self {
-                plugin_registry, ..
-            } = self;
-            match plugin_registry.lock() {
-                Ok(mut guard) => guard.import_from_directory(path),
-                Err(_) => Err(PluginActionError::ExecutionFailed {
-                    detail: LOG_SRC_PLUGIN.to_string(),
-                }),
-            }
-        };
+        let res: Result<DynamicImportOutcome, PluginActionError> =
+            self.write_plugin_registry().import_from_directory(path);
         match res {
             Ok(outcome) => {
                 self.refresh_plugin_snapshots();
+                self.persist_unified_client_config();
                 let notice: String = format!(
                     "{MSG_PLUGIN_IMPORT_OK}: {} ({})",
                     outcome.get_manifest().get_name(),
@@ -3666,17 +4058,8 @@ impl AgentClientState {
     ///
     /// - `Result<PluginManifest, PluginActionError>` - Reloaded plugin manifest or error.
     pub fn reload_plugin(&self, plugin_id: &str) -> Result<PluginManifest, PluginActionError> {
-        let res: Result<PluginManifest, PluginActionError> = {
-            let Self {
-                plugin_registry, ..
-            } = self;
-            match plugin_registry.lock() {
-                Ok(mut guard) => guard.reload_plugin(plugin_id),
-                Err(_) => Err(PluginActionError::ExecutionFailed {
-                    detail: LOG_SRC_PLUGIN.to_string(),
-                }),
-            }
-        };
+        let res: Result<PluginManifest, PluginActionError> =
+            self.write_plugin_registry().reload_plugin(plugin_id);
         self.refresh_plugin_snapshots();
         match res {
             Ok(manifest) => {
@@ -3708,33 +4091,20 @@ impl AgentClientState {
     ///
     /// - `Result<(), PluginActionError>` - `Ok(())` on removal or lock/builtin/not-found error.
     pub fn uninstall_plugin(&self, plugin_id: &str) -> Result<(), PluginActionError> {
-        let res: Result<(), PluginActionError> = {
-            let Self {
-                plugin_registry, ..
-            } = self;
-            match plugin_registry.lock() {
-                Ok(mut guard) => guard.uninstall_plugin(plugin_id),
-                Err(_) => Err(PluginActionError::ExecutionFailed {
-                    detail: LOG_SRC_PLUGIN.to_string(),
-                }),
-            }
-        };
+        let res: Result<(), PluginActionError> =
+            self.write_plugin_registry().uninstall_plugin(plugin_id);
         match res {
             Ok(()) => {
                 let cur_view: String = self.get_active_plugin_view_id().get_untracked();
-                let cur_exists: bool = {
-                    let Self {
-                        plugin_registry, ..
-                    } = self;
-                    match plugin_registry.lock() {
-                        Ok(guard) => guard.find_enabled_view(&cur_view).is_some(),
-                        Err(_) => true,
-                    }
-                };
+                let cur_exists: bool = self
+                    .read_plugin_registry()
+                    .find_enabled_view(&cur_view)
+                    .is_some();
                 if !cur_exists {
                     self.select_plugin_view(VIEW_ID_CORE_CHAT);
                 }
                 self.refresh_plugin_snapshots();
+                self.persist_unified_client_config();
                 let notice: String = format!("{MSG_PLUGIN_UNINSTALL_OK}: '{plugin_id}'.");
                 let _: bool = self.get_plugin_status_notice().set(notice.clone());
                 self.push_log(LogLevel::Info, LOG_SRC_PLUGIN, notice);
@@ -3767,10 +4137,8 @@ impl AgentClientState {
         let _: bool = self
             .get_reduced_motion()
             .set_if_changed(clean.get_reduced_motion());
-        let _: bool = self.get_user_preferences().set_if_changed(clean.clone());
-        if let Err(err) = save_user_preferences(self.get_preferences_path(), &clean) {
-            self.push_log(LogLevel::Warn, LOG_SRC_PREFS, err);
-        }
+        let _: bool = self.get_user_preferences().set_if_changed(clean);
+        self.persist_unified_client_config();
     }
 
     /// Resets [`UserPreferences`] to clean defaults and persists them atomically.
@@ -3790,13 +4158,7 @@ impl AgentClientState {
     /// - `bool` - `true` when at least one ticking plugin reported an update.
     pub fn poll_plugin_background_ticks(&self) -> bool {
         let now_ms: u64 = current_epoch_ms();
-        let Self {
-            plugin_registry, ..
-        } = self;
-        match plugin_registry.lock() {
-            Ok(mut guard) => guard.poll_background_ticks(now_ms),
-            Err(_) => false,
-        }
+        self.write_plugin_registry().poll_background_ticks(now_ms)
     }
 
     /// Returns the shortest millisecond wakeup delay across all enabled ticking plugins, or `None` for zero-wakeup idle sleep.
@@ -3807,13 +4169,7 @@ impl AgentClientState {
     #[must_use]
     pub fn next_plugin_tick_delay_ms(&self) -> Option<u64> {
         let now_ms: u64 = current_epoch_ms();
-        let Self {
-            plugin_registry, ..
-        } = self;
-        match plugin_registry.lock() {
-            Ok(guard) => guard.next_tick_delay_ms(now_ms),
-            Err(_) => None,
-        }
+        self.read_plugin_registry().next_tick_delay_ms(now_ms)
     }
 
     /// Dispatches plugin-managed slash commands (`/plugins`, `/palette`, Memory, DeepSearch, Replay, and external dynamic plugin commands).
@@ -3890,15 +4246,7 @@ impl AgentClientState {
             }
             return true;
         }
-        let lookup: CommandLookupOutcome = {
-            let Self {
-                plugin_registry, ..
-            } = self;
-            match plugin_registry.lock() {
-                Ok(guard) => guard.lookup_command(&trigger),
-                Err(_) => CommandLookupOutcome::NotFound,
-            }
-        };
+        let lookup: CommandLookupOutcome = self.read_plugin_registry().lookup_command(&trigger);
         match lookup {
             CommandLookupOutcome::Disabled {
                 plugin_id,
@@ -3928,6 +4276,7 @@ impl AgentClientState {
                 let is_direct_plugin: bool = plugin_id == PLUGIN_ID_BUILTIN_MEMORY
                     || plugin_id == PLUGIN_ID_BUILTIN_DEEPSEARCH
                     || plugin_id == PLUGIN_ID_BUILTIN_REPLAY
+                    || plugin_id == PLUGIN_ID_BUILTIN_VOICE
                     || self.get_plugin_snapshots().get_untracked().iter().any(
                         |snap: &PluginStatusSnapshot| {
                             snap.get_manifest().get_id() == &plugin_id
@@ -3939,15 +4288,8 @@ impl AgentClientState {
                 }
                 let req: PluginCommandRequest =
                     PluginCommandRequest::new(trigger, args_text, trimmed.to_string());
-                let outcome: Option<PluginCommandResult> = {
-                    let Self {
-                        plugin_registry, ..
-                    } = self;
-                    match plugin_registry.lock() {
-                        Ok(mut guard) => guard.dispatch_command(&req),
-                        Err(_) => None,
-                    }
-                };
+                let outcome: Option<PluginCommandResult> =
+                    self.write_plugin_registry().dispatch_command(&req);
                 if let Some(res) = outcome {
                     let md: String = if res.get_markdown().trim().is_empty() {
                         MSG_PLUGIN_CMD_EMPTY.to_string()
@@ -3973,5 +4315,858 @@ impl AgentClientState {
             }
             CommandLookupOutcome::NotFound => false,
         }
+    }
+
+    /// Returns a cloned handle to the shared built-in [`VoiceEngineHandle`].
+    ///
+    /// # Returns
+    ///
+    /// - `VoiceEngineHandle` - Thread-safe voice runtime handle.
+    #[must_use]
+    pub fn voice_engine(&self) -> VoiceEngineHandle {
+        let Self { voice_engine, .. } = self;
+        voice_engine.clone()
+    }
+
+    /// Sanitizes, persists, and activates an updated [`VoiceConfig`] live across the voice engine and UI signals.
+    ///
+    /// # Arguments
+    ///
+    /// - `VoiceConfig` - Updated voice engine configuration.
+    pub fn update_voice_config(&self, cfg: VoiceConfig) {
+        let clean: VoiceConfig = cfg.sanitized();
+        self.voice_engine().update_config(clean.clone());
+        let _: bool = self.get_voice_config().set_if_changed(clean);
+        self.persist_unified_client_config();
+        self.refresh_voice_status();
+    }
+
+    /// Selects the active Text-to-Speech model by catalog identifier and persists the change.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Target TTS model identifier from `builtin_voice_model_catalog()`.
+    pub fn select_tts_model(&self, model_id: &str) {
+        let trimmed: &str = model_id.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        let mut cfg: VoiceConfig = self.get_voice_config().get_untracked();
+        let _: &mut VoiceConfig = cfg.set_active_tts_model_id(trimmed.to_string());
+        self.update_voice_config(cfg);
+        let _: bool = self
+            .get_voice_notice()
+            .set(format!("Active TTS model set to {trimmed}."));
+    }
+
+    /// Selects the active Speech-to-Text model by catalog identifier and persists the change.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Target STT model identifier from `builtin_voice_model_catalog()`.
+    pub fn select_stt_model(&self, model_id: &str) {
+        let trimmed: &str = model_id.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        let mut cfg: VoiceConfig = self.get_voice_config().get_untracked();
+        let _: &mut VoiceConfig = cfg.set_active_stt_model_id(trimmed.to_string());
+        self.update_voice_config(cfg);
+        let _: bool = self
+            .get_voice_notice()
+            .set(format!("Active STT model set to {trimmed}."));
+    }
+
+    /// Refreshes reactive voice status, speaking flag, and recording flag from the live voice engine.
+    pub fn refresh_voice_status(&self) {
+        let snap: VoiceEngineStatus = self.voice_engine().status();
+        let _: bool = self
+            .get_voice_is_speaking()
+            .set_if_changed(snap.get_is_speaking());
+        let _: bool = self
+            .get_voice_is_recording()
+            .set_if_changed(snap.get_is_recording());
+        let _: bool = self.get_voice_status().set_if_changed(snap);
+    }
+
+    /// Immediately stops any in-progress TTS playback and refreshes live status signals.
+    pub fn stop_voice_speaking(&self) {
+        self.voice_engine().stop_speaking();
+        let _: bool = self.get_voice_is_speaking().set_if_changed(false);
+        let _: bool = self.get_voice_notice().set(MSG_VOICE_STOPPED.to_string());
+        self.refresh_voice_status();
+    }
+
+    /// Speaks `text` asynchronously on a background worker thread without blocking the UI frame loop.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - UTF-8 text to synthesize and play aloud.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn speak_text_now(&self, text: &str) {
+        let trimmed: String = text.trim().to_string();
+        if trimmed.is_empty() {
+            return;
+        }
+        let engine: VoiceEngineHandle = self.voice_engine();
+        let (tx, rx): (Sender<VoiceAsyncEvent>, Receiver<VoiceAsyncEvent>) = channel();
+        {
+            let Self {
+                pending_voice_rxs, ..
+            } = self;
+            pending_voice_rxs.borrow_mut().push(rx);
+        }
+        let _: bool = self.get_voice_busy().set_if_changed(true);
+        let _: bool = self.get_voice_is_speaking().set_if_changed(true);
+        let _: JoinHandle<()> = spawn(move || {
+            let outcome: Result<VoiceSynthesisResult, String> = engine.speak_text(&trimmed);
+            let _: Result<(), _> = tx.send(VoiceAsyncEvent::SynthesisFinished(outcome));
+        });
+    }
+
+    /// WebAssembly stub for `speak_text_now`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Ignored text on WebAssembly.
+    #[cfg(target_arch = "wasm32")]
+    pub fn speak_text_now(&self, text: &str) {
+        let _: &str = text;
+        let _: bool = self
+            .get_voice_notice()
+            .set(MSG_VOICE_WASM_UNAVAILABLE.to_string());
+    }
+
+    /// Toggles live microphone dictation: starts 16 kHz capture when idle, or stops and transcribes asynchronously into `composer_draft`.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn toggle_voice_recording(&self) {
+        let engine: VoiceEngineHandle = self.voice_engine();
+        if engine.is_recording() || self.get_voice_is_recording().get_untracked() {
+            let (tx, rx): (Sender<VoiceAsyncEvent>, Receiver<VoiceAsyncEvent>) = channel();
+            {
+                let Self {
+                    pending_voice_rxs, ..
+                } = self;
+                pending_voice_rxs.borrow_mut().push(rx);
+            }
+            let _: bool = self.get_voice_is_recording().set_if_changed(false);
+            let _: bool = self.get_voice_busy().set_if_changed(true);
+            let _: bool = self
+                .get_voice_notice()
+                .set(MSG_VOICE_TRANSCRIBING.to_string());
+            let _: JoinHandle<()> = spawn(move || {
+                let outcome: Result<VoiceTranscriptionResult, String> =
+                    engine.stop_mic_recording_and_transcribe();
+                let _: Result<(), _> = tx.send(VoiceAsyncEvent::TranscriptionFinished {
+                    outcome,
+                    apply_to_composer: true,
+                });
+            });
+            return;
+        }
+        match engine.start_mic_recording() {
+            Ok(_) => {
+                let _: bool = self.get_voice_is_recording().set_if_changed(true);
+                let _: bool = self
+                    .get_voice_notice()
+                    .set(MSG_VOICE_RECORDING_STARTED.to_string());
+                self.refresh_voice_status();
+            }
+            Err(err) => {
+                let _: bool = self.get_voice_is_recording().set_if_changed(false);
+                let _: bool = self
+                    .get_voice_notice()
+                    .set(format!("Microphone error: {err}"));
+                self.push_log(LogLevel::Error, LOG_SRC_VOICE, err);
+                self.refresh_voice_status();
+            }
+        }
+    }
+
+    /// WebAssembly stub for `toggle_voice_recording`.
+    #[cfg(target_arch = "wasm32")]
+    pub fn toggle_voice_recording(&self) {
+        let _: bool = self
+            .get_voice_notice()
+            .set(MSG_VOICE_WASM_UNAVAILABLE.to_string());
+    }
+
+    /// Transcribes a local audio file asynchronously on a background worker thread and places the transcript into `composer_draft`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Local audio file path (`.wav`, `.mp3`, `.m4a`).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn transcribe_voice_file_async(&self, audio_path: &str) {
+        let trimmed: String = audio_path.trim().to_string();
+        if trimmed.is_empty() {
+            return;
+        }
+        let engine: VoiceEngineHandle = self.voice_engine();
+        let (tx, rx): (Sender<VoiceAsyncEvent>, Receiver<VoiceAsyncEvent>) = channel();
+        {
+            let Self {
+                pending_voice_rxs, ..
+            } = self;
+            pending_voice_rxs.borrow_mut().push(rx);
+        }
+        let _: bool = self.get_voice_busy().set_if_changed(true);
+        let _: bool = self
+            .get_voice_notice()
+            .set(format!("Transcribing {trimmed}…"));
+        let _: JoinHandle<()> = spawn(move || {
+            let outcome: Result<VoiceTranscriptionResult, String> =
+                engine.transcribe_audio_file(Path::new(&trimmed));
+            let _: Result<(), _> = tx.send(VoiceAsyncEvent::TranscriptionFinished {
+                outcome,
+                apply_to_composer: true,
+            });
+        });
+    }
+
+    /// WebAssembly stub for `transcribe_voice_file_async`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Ignored audio path on WebAssembly.
+    #[cfg(target_arch = "wasm32")]
+    pub fn transcribe_voice_file_async(&self, audio_path: &str) {
+        let _: &str = audio_path;
+        let _: bool = self
+            .get_voice_notice()
+            .set(MSG_VOICE_WASM_UNAVAILABLE.to_string());
+    }
+
+    /// Downloads a local neural voice model by catalog `model_id` asynchronously without blocking the UI thread.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Catalog voice model identifier (e.g. `local-whisper-tiny`, `local-kokoro-82m`).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn download_voice_model_async(&self, model_id: &str) {
+        let owned_id: String = model_id.trim().to_string();
+        if owned_id.is_empty() {
+            return;
+        }
+        let engine: VoiceEngineHandle = self.voice_engine();
+        let (tx, rx): (Sender<VoiceAsyncEvent>, Receiver<VoiceAsyncEvent>) = channel();
+        {
+            let Self {
+                pending_voice_rxs, ..
+            } = self;
+            pending_voice_rxs.borrow_mut().push(rx);
+        }
+        let _: bool = self.get_voice_busy().set_if_changed(true);
+        let _: bool = self
+            .get_voice_notice()
+            .set(format!("Downloading voice model {owned_id}…"));
+        let _: JoinHandle<()> = spawn(move || {
+            let outcome: Result<PathBuf, String> = engine.download_model(&owned_id);
+            let _: Result<(), _> = tx.send(VoiceAsyncEvent::ModelDownloadFinished {
+                model_id: owned_id,
+                outcome,
+            });
+        });
+    }
+
+    /// WebAssembly stub for `download_voice_model_async`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Ignored model ID on WebAssembly.
+    #[cfg(target_arch = "wasm32")]
+    pub fn download_voice_model_async(&self, model_id: &str) {
+        let _: &str = model_id;
+        let _: bool = self
+            .get_voice_notice()
+            .set(MSG_VOICE_WASM_UNAVAILABLE.to_string());
+    }
+
+    /// Non-blockingly drains completed background voice events and refreshes live playback/recording flags.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when any voice state or signal changed during this poll tick.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn poll_voice_events(&self) -> bool {
+        let mut drained: Vec<VoiceAsyncEvent> = Vec::new();
+        let remaining_channels: usize = {
+            let Self {
+                pending_voice_rxs, ..
+            } = self;
+            let mut list: RefMut<'_, Vec<Receiver<VoiceAsyncEvent>>> =
+                pending_voice_rxs.borrow_mut();
+            let mut keep: Vec<Receiver<VoiceAsyncEvent>> = Vec::with_capacity(list.len());
+            for rx in list.drain(..) {
+                match rx.try_recv() {
+                    Ok(ev) => drained.push(ev),
+                    Err(TryRecvError::Empty) => keep.push(rx),
+                    Err(TryRecvError::Disconnected) => {}
+                }
+            }
+            *list = keep;
+            list.len()
+        };
+        let mut changed: bool = !drained.is_empty();
+        for ev in drained.into_iter() {
+            match ev {
+                VoiceAsyncEvent::SynthesisFinished(Ok(res)) => {
+                    let _: bool = self.get_voice_notice().set(format!(
+                        "Speaking with {} ({}).",
+                        res.get_model_id(),
+                        res.get_voice_name()
+                    ));
+                    self.push_log(
+                        LogLevel::Info,
+                        LOG_SRC_VOICE,
+                        format!(
+                            "TTS started ({}, {}ms)",
+                            res.get_backend_label(),
+                            res.get_duration_ms()
+                        ),
+                    );
+                }
+                VoiceAsyncEvent::SynthesisFinished(Err(err)) => {
+                    let _: bool = self.get_voice_is_speaking().set_if_changed(false);
+                    let _: bool = self.get_voice_notice().set(format!("TTS failed: {err}"));
+                    self.push_log(LogLevel::Error, LOG_SRC_VOICE, err);
+                }
+                VoiceAsyncEvent::TranscriptionFinished {
+                    outcome: Ok(res),
+                    apply_to_composer,
+                } => {
+                    let transcript: String = res.get_text().trim().to_string();
+                    let _: bool = self.get_voice_notice().set(format!(
+                        "Transcribed ({}ms): {}",
+                        res.get_duration_ms(),
+                        transcript
+                    ));
+                    self.push_log(
+                        LogLevel::Info,
+                        LOG_SRC_VOICE,
+                        format!(
+                            "STT completed via {} in {}ms",
+                            res.get_backend_label(),
+                            res.get_duration_ms()
+                        ),
+                    );
+                    if apply_to_composer && !transcript.is_empty() {
+                        let existing: String = self.get_composer_draft().get_untracked();
+                        let next_draft: String = if existing.trim().is_empty() {
+                            transcript
+                        } else {
+                            format!("{} {}", existing.trim_end(), transcript)
+                        };
+                        let _: bool = self.get_composer_draft().set(next_draft.clone());
+                        if self
+                            .get_voice_config()
+                            .get_untracked()
+                            .get_auto_submit_dictation()
+                        {
+                            self.submit_user_input(&next_draft);
+                        }
+                    }
+                }
+                VoiceAsyncEvent::TranscriptionFinished {
+                    outcome: Err(err), ..
+                } => {
+                    let _: bool = self.get_voice_notice().set(format!("STT failed: {err}"));
+                    self.push_log(LogLevel::Error, LOG_SRC_VOICE, err);
+                }
+                VoiceAsyncEvent::ModelDownloadFinished {
+                    model_id,
+                    outcome: Ok(path),
+                } => {
+                    let _: bool = self.get_voice_notice().set(format!(
+                        "Installed voice model {model_id} at {}.",
+                        path.display()
+                    ));
+                    self.push_log(
+                        LogLevel::Info,
+                        LOG_SRC_VOICE,
+                        format!("Downloaded {model_id} -> {}", path.display()),
+                    );
+                }
+                VoiceAsyncEvent::ModelDownloadFinished {
+                    model_id,
+                    outcome: Err(err),
+                } => {
+                    let _: bool = self
+                        .get_voice_notice()
+                        .set(format!("Download {model_id} failed: {err}"));
+                    self.push_log(LogLevel::Error, LOG_SRC_VOICE, err);
+                }
+            }
+        }
+        let next_busy: bool = remaining_channels > 0;
+        if self.get_voice_busy().set_if_changed(next_busy) {
+            changed = true;
+        }
+        if changed
+            || self.get_voice_is_speaking().get_untracked()
+            || self.get_voice_is_recording().get_untracked()
+        {
+            let prev_speaking: bool = self.get_voice_is_speaking().get_untracked();
+            let prev_recording: bool = self.get_voice_is_recording().get_untracked();
+            self.refresh_voice_status();
+            if self.get_voice_is_speaking().get_untracked() != prev_speaking
+                || self.get_voice_is_recording().get_untracked() != prev_recording
+            {
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    /// WebAssembly no-op voice event poll stub.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Always `false` on WebAssembly.
+    #[cfg(target_arch = "wasm32")]
+    pub fn poll_voice_events(&self) -> bool {
+        false
+    }
+
+    /// Returns the display path string of the single portable client configuration file (`~/.euv-agent/config.json`).
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Human-readable path to `config.json`.
+    #[must_use]
+    pub fn client_config_path_display(&self) -> String {
+        self.get_client_config_path().to_string_lossy().into_owned()
+    }
+
+    /// Returns the display path string of the separate local secrets vault (`~/.euv-agent/secrets.json`).
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Human-readable path to `secrets.json`.
+    #[must_use]
+    pub fn secrets_vault_path_display(&self) -> String {
+        self.get_secrets_vault_path().to_string_lossy().into_owned()
+    }
+
+    /// Resolves a secret reference (`{secret:...}`, `{env:...}`, or raw literal) against this client's local secrets vault.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Raw secret field string.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Resolved secret string, or empty string when absent.
+    #[must_use]
+    pub fn resolve_runtime_secret(&self, raw: &str) -> String {
+        resolve_secret_value_from_path(raw, self.get_secrets_vault_path())
+    }
+
+    /// Snapshots all live client settings into ONE portable `config.json`, redacting any plaintext API keys or tokens into `secrets.json` (`0600`).
+    pub fn persist_unified_client_config(&self) {
+        let plugin_cfg: PluginRegistryConfig = self.read_plugin_registry().export_config();
+        let peer_cfg: PeerClientConfig = PeerClientConfig::new(
+            self.get_host_bind_input().get_untracked(),
+            self.get_peer_endpoint_input().get_untracked(),
+            self.get_peer_token_input().get_untracked(),
+        );
+        let mut bundle: ClientConfigBundle = ClientConfigBundle::default();
+        let _: &mut ClientConfigBundle = bundle
+            .set_preferences(self.get_user_preferences().get_untracked())
+            .set_models(self.get_model_store().get_untracked())
+            .set_plugins(plugin_cfg)
+            .set_voice(self.get_voice_config().get_untracked())
+            .set_schedules(self.get_scheduled_tasks().get_untracked())
+            .set_peer(peer_cfg)
+            .set_subagents(self.subagent_scheduler().config_store_snapshot());
+        match save_client_config_bundle(self.get_client_config_path(), &bundle) {
+            Ok((redacted_bundle, _vault)) => {
+                let redacted_models: ModelConfigStore = redacted_bundle.get_models().clone();
+                if self.get_model_store().get_untracked() != redacted_models {
+                    let _: bool = self.get_model_store().set(redacted_models);
+                }
+                let redacted_voice: VoiceConfig = redacted_bundle.get_voice().clone();
+                if self.get_voice_config().get_untracked() != redacted_voice {
+                    self.voice_engine().update_config(redacted_voice.clone());
+                    let _: bool = self.get_voice_config().set(redacted_voice);
+                }
+                let redacted_peer_tok: String =
+                    redacted_bundle.get_peer().get_pairing_token_ref().clone();
+                if !redacted_peer_tok.is_empty() {
+                    let _: bool = self
+                        .get_peer_token_input()
+                        .set_if_changed(redacted_peer_tok);
+                }
+            }
+            Err(err) => {
+                self.push_log(
+                    LogLevel::Warn,
+                    LOG_SRC_PREFS,
+                    format!("Unified config persist failed: {err}"),
+                );
+            }
+        }
+    }
+
+    /// Executes `/compact` and its threshold/auto/keep/window/status subcommands directly from Chat.
+    ///
+    /// # Arguments
+    ///
+    /// - `Option<&str>` - Optional subcommand arguments after `/compact`.
+    fn handle_compact_command(&self, raw_arg: Option<&str>) {
+        let trimmed: &str = raw_arg.unwrap_or("").trim();
+        let mut tokens: SplitWhitespace<'_> = trimmed.split_whitespace();
+        let subcmd: &str = tokens.next().unwrap_or("");
+        let value_arg: Option<&str> = tokens.next();
+        if subcmd.eq_ignore_ascii_case(COMPACT_SUBCMD_THRESHOLD) {
+            let Some(parsed) = value_arg.and_then(|v: &str| v.parse::<u8>().ok()) else {
+                self.push_chat_turn(
+                    ChatRole::Assistant,
+                    CHAT_AUTHOR_CLIENT,
+                    COMPACT_ERR_THRESHOLD.to_string(),
+                    Vec::new(),
+                );
+                return;
+            };
+            let mut prefs: UserPreferences = self.get_user_preferences().get_untracked();
+            let _: &mut UserPreferences = prefs.set_auto_compact_threshold_pct(parsed);
+            self.update_preferences(prefs);
+            let effective: u8 = self
+                .get_user_preferences()
+                .get_untracked()
+                .get_auto_compact_threshold_pct();
+            self.push_chat_turn(
+                ChatRole::Assistant,
+                CHAT_AUTHOR_CLIENT,
+                format!(
+                    "Auto-compact threshold updated to **{effective}%** (saved to `config.json`)."
+                ),
+                Vec::new(),
+            );
+            return;
+        }
+        if subcmd.eq_ignore_ascii_case(COMPACT_SUBCMD_AUTO) {
+            let parsed_flag: Option<bool> = value_arg.and_then(|v: &str| {
+                let lower: String = v.to_ascii_lowercase();
+                match lower.as_str() {
+                    BOOL_WORD_ON | BOOL_WORD_TRUE | BOOL_WORD_ENABLE => Some(true),
+                    BOOL_WORD_OFF | BOOL_WORD_FALSE | BOOL_WORD_DISABLE => Some(false),
+                    _ => None,
+                }
+            });
+            let Some(enabled) = parsed_flag else {
+                self.push_chat_turn(
+                    ChatRole::Assistant,
+                    CHAT_AUTHOR_CLIENT,
+                    COMPACT_ERR_AUTO.to_string(),
+                    Vec::new(),
+                );
+                return;
+            };
+            let mut prefs: UserPreferences = self.get_user_preferences().get_untracked();
+            let _: &mut UserPreferences = prefs.set_auto_compact_enabled(enabled);
+            self.update_preferences(prefs);
+            let state_label: &str = if enabled {
+                PLUGIN_VERB_ENABLED
+            } else {
+                PLUGIN_VERB_DISABLED
+            };
+            self.push_chat_turn(
+                ChatRole::Assistant,
+                CHAT_AUTHOR_CLIENT,
+                format!("Automatic context compaction **{state_label}** (saved to `config.json`)."),
+                Vec::new(),
+            );
+            return;
+        }
+        if subcmd.eq_ignore_ascii_case(COMPACT_SUBCMD_KEEP) {
+            let Some(parsed) = value_arg.and_then(|v: &str| v.parse::<usize>().ok()) else {
+                self.push_chat_turn(
+                    ChatRole::Assistant,
+                    CHAT_AUTHOR_CLIENT,
+                    COMPACT_ERR_KEEP.to_string(),
+                    Vec::new(),
+                );
+                return;
+            };
+            let mut prefs: UserPreferences = self.get_user_preferences().get_untracked();
+            let _: &mut UserPreferences = prefs.set_auto_compact_keep_recent_turns(parsed);
+            self.update_preferences(prefs);
+            let effective: usize = self
+                .get_user_preferences()
+                .get_untracked()
+                .get_auto_compact_keep_recent_turns();
+            self.push_chat_turn(
+                ChatRole::Assistant,
+                CHAT_AUTHOR_CLIENT,
+                format!(
+                    "Compaction recent-turn retention set to **{effective}** turn(s) (saved to `config.json`)."
+                ),
+                Vec::new(),
+            );
+            return;
+        }
+        if subcmd.eq_ignore_ascii_case(COMPACT_SUBCMD_WINDOW) {
+            let Some(parsed) = value_arg.and_then(|v: &str| v.parse::<u64>().ok()) else {
+                self.push_chat_turn(
+                    ChatRole::Assistant,
+                    CHAT_AUTHOR_CLIENT,
+                    COMPACT_ERR_WINDOW.to_string(),
+                    Vec::new(),
+                );
+                return;
+            };
+            let mut prefs: UserPreferences = self.get_user_preferences().get_untracked();
+            let _: &mut UserPreferences = prefs.set_context_window_override_tokens(parsed);
+            self.update_preferences(prefs);
+            let effective: u64 = self.active_context_window_tokens();
+            self.refresh_composer_telemetry();
+            self.push_chat_turn(
+                ChatRole::Assistant,
+                CHAT_AUTHOR_CLIENT,
+                format!(
+                    "Effective context window budget is now **{} tok** (saved to `config.json`).",
+                    Self::format_compact_tokens(effective)
+                ),
+                Vec::new(),
+            );
+            return;
+        }
+        if subcmd.eq_ignore_ascii_case(COMPACT_SUBCMD_STATUS) {
+            let prefs: UserPreferences = self.get_user_preferences().get_untracked().sanitized();
+            let occ: u8 = self.context_occupancy_pct();
+            let win: u64 = self.active_context_window_tokens();
+            let auto_label: &str = if prefs.get_auto_compact_enabled() {
+                PLUGIN_VERB_ENABLED
+            } else {
+                PLUGIN_VERB_DISABLED
+            };
+            self.push_chat_turn(
+                ChatRole::Assistant,
+                CHAT_AUTHOR_CLIENT,
+                format!(
+                    "Context occupancy: **{occ}%** of `{}` tok · Auto-compact: **{auto_label}** at **{}%** · Keep recent: **{}** turns.",
+                    Self::format_compact_tokens(win),
+                    prefs.get_auto_compact_threshold_pct(),
+                    prefs.get_auto_compact_keep_recent_turns()
+                ),
+                Vec::new(),
+            );
+            return;
+        }
+        let trigger: &str = if trimmed.is_empty() {
+            COMPACT_TRIGGER_MANUAL
+        } else {
+            trimmed
+        };
+        if self.compact_active_conversation(trigger) {
+            let occ: u8 = self.context_occupancy_pct();
+            let _: bool = self
+                .get_status_banner()
+                .set_if_changed(format!("{MSG_COMPACT_DONE} (ctx {occ}%)"));
+        } else {
+            let keep: usize = self
+                .get_user_preferences()
+                .get_untracked()
+                .sanitized()
+                .get_auto_compact_keep_recent_turns();
+            self.push_chat_turn(
+                ChatRole::Assistant,
+                CHAT_AUTHOR_CLIENT,
+                format!("No older turns to compact (current thread has <= {keep} retained turns)."),
+                Vec::new(),
+            );
+        }
+    }
+
+    /// Returns a cloned handle to the shared asynchronous sub-agent scheduler.
+    ///
+    /// # Returns
+    ///
+    /// - `AsyncSubAgentScheduler` - Thread-safe asynchronous sub-agent scheduler handle.
+    #[must_use]
+    pub fn subagent_scheduler(&self) -> AsyncSubAgentScheduler {
+        let Self {
+            subagent_scheduler, ..
+        } = self;
+        subagent_scheduler.clone()
+    }
+
+    /// Spawns one dynamically directed sub-agent asynchronously using the active model when configured, or falls back cleanly to a board task offline.
+    ///
+    /// # Arguments
+    ///
+    /// - `&AiSubAgentDirective` - Validated `Spawn` directive containing agent metadata and brief.
+    ///
+    /// # Returns
+    ///
+    /// - `AsyncSubAgentTaskRecord` - Scheduled task descriptor with assigned `task_id`.
+    fn spawn_directive_subagent(&self, directive: &AiSubAgentDirective) -> AsyncSubAgentTaskRecord {
+        let scheduler: AsyncSubAgentScheduler = self.subagent_scheduler();
+        let mut profile: SubAgentProfile = scheduler
+            .find_profile(directive.get_name())
+            .unwrap_or_else(|| {
+                let created: SubAgentProfile = directive.to_subagent_profile();
+                scheduler.define_dynamic_profile(created.clone());
+                created
+            });
+        if !directive.get_role().trim().is_empty() {
+            let _: &mut SubAgentProfile = profile.set_role(directive.get_role().trim().to_string());
+        }
+        let brief: String = directive.get_brief().trim().to_string();
+        let req: SubAgentDispatchRequest = SubAgentDispatchRequest::from_profile(
+            &profile,
+            brief,
+            SUBAGENT_DIRECTIVE_SENDER.to_string(),
+        );
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let mut resolved_models: ModelConfigStore = self.get_model_store().get_untracked();
+            for item in resolved_models.get_mut_profiles().iter_mut() {
+                let raw_key: String = item.get_api_key().clone();
+                let resolved_key: String = self.resolve_runtime_secret(&raw_key);
+                let _: &mut ModelProviderProfile = item.set_api_key(resolved_key);
+            }
+            if resolved_models.active_profile().is_some() {
+                let bg_engine: AgentRuntimeEngine = self.get_engine().clone();
+                let bg_profile: SubAgentProfile = profile.clone();
+                let board_snapshot: Vec<SwarmBoardMessage> =
+                    self.get_swarm_session().get_untracked().get_board().clone();
+                return scheduler.spawn_async(
+                    req,
+                    move |dispatch_req: SubAgentDispatchRequest,
+                          cancel_flag: Arc<AtomicBool>|
+                          -> Result<String, String> {
+                        let context_msgs: Vec<LlmChatMessage> = build_subagent_context_messages(
+                            &bg_profile,
+                            &board_snapshot,
+                            0,
+                            dispatch_req.get_brief(),
+                        );
+                        execute_subagent_llm_turn(
+                            &bg_engine,
+                            &resolved_models,
+                            &bg_profile,
+                            &context_msgs,
+                            &cancel_flag,
+                        )
+                        .map(|outcome: SubAgentTurnOutcome| outcome.get_output().clone())
+                    },
+                );
+            }
+        }
+        scheduler.spawn_board_task(req)
+    }
+
+    /// Parses fenced `subagent` / `agent-spawn` directives from AI Markdown output, dynamically defining or dispatching sub-agents asynchronously.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Completed assistant Markdown output to scan for sub-agent directives.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Number of dynamic sub-agent directives processed (`Define`, `Spawn`, or `DispatchBatch` children).
+    pub fn dispatch_ai_subagent_directives(&self, markdown: &str) -> usize {
+        let directives: Vec<AiSubAgentDirective> = parse_ai_subagent_directives(markdown);
+        if directives.is_empty() {
+            return 0;
+        }
+        let scheduler: AsyncSubAgentScheduler = self.subagent_scheduler();
+        let mut defined_count: usize = 0;
+        let mut spawned_ids: Vec<String> = Vec::new();
+        for directive in directives.iter() {
+            match directive.get_action() {
+                AiSubAgentDirectiveAction::Define => {
+                    let profile: SubAgentProfile = directive.to_subagent_profile();
+                    scheduler.define_dynamic_profile(profile);
+                    defined_count = defined_count.saturating_add(1);
+                }
+                AiSubAgentDirectiveAction::Spawn => {
+                    let rec: AsyncSubAgentTaskRecord = self.spawn_directive_subagent(directive);
+                    spawned_ids.push(format!("{} ({})", rec.get_agent_name(), rec.get_task_id()));
+                }
+                AiSubAgentDirectiveAction::DispatchBatch => {
+                    for child in directive.get_agents().iter() {
+                        let rec: AsyncSubAgentTaskRecord = self.spawn_directive_subagent(child);
+                        spawned_ids.push(format!(
+                            "{} ({})",
+                            rec.get_agent_name(),
+                            rec.get_task_id()
+                        ));
+                    }
+                }
+                AiSubAgentDirectiveAction::Wait => {}
+            }
+        }
+        let total: usize = defined_count.saturating_add(spawned_ids.len());
+        if defined_count > 0 || !spawned_ids.is_empty() {
+            self.persist_unified_client_config();
+            let notice: String = if spawned_ids.is_empty() {
+                format!("Defined {defined_count} dynamic sub-agent profile(s) from AI output.")
+            } else {
+                format!("Dispatched async sub-agent(s): {}", spawned_ids.join(", "))
+            };
+            let _: bool = self.get_status_banner().set_if_changed(notice.clone());
+            self.push_log(LogLevel::Info, LOG_SRC_SWARM, notice);
+        }
+        total
+    }
+
+    /// Non-blockingly drains completed asynchronous sub-agent tasks from the shared scheduler inbox into chat and logs.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when at least one completed sub-agent result was delivered.
+    pub fn poll_async_subagents(&self) -> bool {
+        let completed: Vec<AsyncSubAgentTaskRecord> =
+            self.subagent_scheduler().drain_completed_inbox();
+        if completed.is_empty() {
+            return false;
+        }
+        for rec in completed.into_iter() {
+            let body: String = if rec.get_state() == AsyncSubAgentTaskState::Completed {
+                format!(
+                    "**Sub-agent `@{}`** ({} · `{}` · {}ms)\n\n{}",
+                    rec.get_agent_name(),
+                    rec.get_role(),
+                    rec.get_task_id(),
+                    rec.get_duration_ms(),
+                    rec.get_output()
+                )
+            } else {
+                format!(
+                    "**Sub-agent `@{}`** ({} · `{}` · {})\n\n{}",
+                    rec.get_agent_name(),
+                    rec.get_role(),
+                    rec.get_task_id(),
+                    rec.get_state().display_label(),
+                    rec.get_error()
+                )
+            };
+            let level: LogLevel = if rec.get_state() == AsyncSubAgentTaskState::Completed {
+                LogLevel::Info
+            } else {
+                LogLevel::Warn
+            };
+            self.push_log(
+                level,
+                LOG_SRC_SWARM,
+                format!(
+                    "Sub-agent @{} ({}) finished [{}] in {}ms",
+                    rec.get_agent_name(),
+                    rec.get_task_id(),
+                    rec.get_state().display_label(),
+                    rec.get_duration_ms()
+                ),
+            );
+            self.push_chat_turn(
+                ChatRole::Assistant,
+                &format!("@{}", rec.get_agent_name()),
+                body,
+                Vec::new(),
+            );
+        }
+        true
     }
 }

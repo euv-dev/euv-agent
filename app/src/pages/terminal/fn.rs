@@ -1,6 +1,717 @@
 use super::*;
 
-/// Mounts the unified Center Terminal, Execution Target Switcher (PC <-> Mobile), 5-Tier YOLO/Permission bar, and Virtualized Log Viewer panel.
+/// Maps a [`PermissionMode`] to its 3-tier approval selector index (`0 = Ask`, `1 = Auto`, `2 = YOLO`), mapping legacy `AcceptEdits` cleanly to `Auto`.
+///
+/// # Arguments
+///
+/// - `PermissionMode` - Current runtime permission mode.
+///
+/// # Returns
+///
+/// - `usize` - Segmented tier index in `0..3`.
+#[must_use]
+fn term_approval_tier_index(mode: PermissionMode) -> usize {
+    match mode {
+        PermissionMode::AskAlways => 0,
+        PermissionMode::Yolo => 2,
+        PermissionMode::AutoSafe | PermissionMode::AcceptEdits | PermissionMode::PlanReadOnly => 1,
+    }
+}
+
+/// Maps a 3-tier approval selector index (`0..3`) back to its concrete non-Plan [`PermissionMode`].
+///
+/// # Arguments
+///
+/// - `usize` - Segmented tier index (`0 = Ask`, `1 = Auto`, `2 = YOLO`).
+///
+/// # Returns
+///
+/// - `PermissionMode` - Corresponding approval tier mode.
+#[must_use]
+fn term_index_to_approval_mode(idx: usize) -> PermissionMode {
+    match idx {
+        0 => PermissionMode::AskAlways,
+        2 => PermissionMode::Yolo,
+        _ => PermissionMode::AutoSafe,
+    }
+}
+
+/// Normalizes any non-Plan [`PermissionMode`] into one of the 3 canonical approval tiers (`AskAlways`, `AutoSafe`, or `Yolo`).
+///
+/// # Arguments
+///
+/// - `PermissionMode` - Input permission mode.
+///
+/// # Returns
+///
+/// - `PermissionMode` - Canonical approval tier mode.
+#[must_use]
+fn term_sanitize_approval_mode(mode: PermissionMode) -> PermissionMode {
+    match mode {
+        PermissionMode::AskAlways => PermissionMode::AskAlways,
+        PermissionMode::Yolo => PermissionMode::Yolo,
+        PermissionMode::AutoSafe | PermissionMode::AcceptEdits | PermissionMode::PlanReadOnly => {
+            PermissionMode::AutoSafe
+        }
+    }
+}
+
+/// Returns whether a [`LogLevel`] matches the selected level filter chip (`0 = All`, `1 = Info`, `2 = Warn`, `3 = Error`).
+///
+/// # Arguments
+///
+/// - `LogLevel` - Severity level of a log entry.
+/// - `usize` - Active level filter index.
+///
+/// # Returns
+///
+/// - `bool` - `true` when the entry should remain visible.
+#[must_use]
+fn term_level_matches_filter(level: LogLevel, filter_idx: usize) -> bool {
+    match filter_idx {
+        1 => level == LogLevel::Info,
+        2 => level == LogLevel::Warn,
+        3 => level == LogLevel::Error,
+        _ => true,
+    }
+}
+
+/// Checks whether a [`LogEntry`] matches the active case-insensitive substring filter across message, source, timestamp, and entry ID.
+///
+/// # Arguments
+///
+/// - `&LogEntry` - Structured log record.
+/// - `&str` - Lowercased trimmed search query.
+///
+/// # Returns
+///
+/// - `bool` - `true` when the query is empty or matches any indexed field.
+#[must_use]
+fn term_entry_matches_query(entry: &LogEntry, needle_lower: &str) -> bool {
+    if needle_lower.is_empty() {
+        return true;
+    }
+    let id_text: String = format!("#{}", entry.get_id());
+    entry.get_message().to_lowercase().contains(needle_lower)
+        || entry.get_source().to_lowercase().contains(needle_lower)
+        || entry.get_timestamp().to_lowercase().contains(needle_lower)
+        || id_text.contains(needle_lower)
+}
+
+/// Collapses embedded newlines and tabs into spaces for crisp single-line collapsed log previews.
+///
+/// # Arguments
+///
+/// - `&str` - Complete untruncated log message.
+///
+/// # Returns
+///
+/// - `String` - Normalized single-line preview string.
+#[must_use]
+fn term_single_line_preview(message: &str) -> String {
+    let mut out: String = String::with_capacity(message.len().min(256));
+    let mut prev_space: bool = false;
+    for ch in message.chars() {
+        if ch == '\n' || ch == '\r' || ch == '\t' {
+            if !prev_space && !out.is_empty() {
+                out.push(' ');
+                prev_space = true;
+            }
+        } else {
+            prev_space = ch == ' ';
+            out.push(ch);
+        }
+    }
+    out
+}
+
+/// Resolves the theme-tokenized accent bar color corresponding to a [`LogLevel`].
+///
+/// # Arguments
+///
+/// - `LogLevel` - Entry severity level.
+/// - `ThemePalette` - Active theme palette.
+///
+/// # Returns
+///
+/// - `Color` - Accent color for the expanded entry left rail.
+#[must_use]
+fn term_level_accent_color(level: LogLevel, pal: ThemePalette) -> Color {
+    let (_, tone): (&'static str, EuvTone) = log_level_meta(level);
+    let (tone_bg, _): (Color, Color) = tone.colors(pal);
+    match level {
+        LogLevel::Trace | LogLevel::Debug => pal.get_border(),
+        LogLevel::Info => pal.get_primary(),
+        LogLevel::Warn | LogLevel::Error => tone_bg,
+    }
+}
+
+/// Formats a complete structured log entry with metadata and untruncated message body for clipboard copy.
+///
+/// # Arguments
+///
+/// - `&LogEntry` - Structured log record to serialize.
+///
+/// # Returns
+///
+/// - `String` - Multi-line plain-text clipboard payload.
+#[must_use]
+fn term_format_copy_payload(entry: &LogEntry) -> String {
+    let (lvl_lbl, _): (&'static str, EuvTone) = log_level_meta(entry.get_level());
+    let src: &str = if entry.get_source().is_empty() {
+        TERM_FALLBACK_SOURCE
+    } else {
+        entry.get_source().as_str()
+    };
+    format!(
+        "#{} · {} · {} · {}\n{}",
+        entry.get_id(),
+        entry.get_timestamp(),
+        src,
+        lvl_lbl,
+        entry.get_message()
+    )
+}
+
+/// Mounts a compact theme-tokenized pill button with hover feedback that preserves foreground and border tokens.
+///
+/// # Arguments
+///
+/// - `&str` - Visible pill text label.
+/// - `&str` - Accessibility label describing the button action.
+/// - `bool` - Whether the pill is rendered in its active/selected visual state.
+/// - `ThemeTokens` - Active design tokens.
+/// - `F` - Click event handler.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted pill button handle.
+#[must_use]
+fn mount_term_pill_button<F>(
+    label: &str,
+    a11y_text: &str,
+    active: bool,
+    tokens: ThemeTokens,
+    on_click: F,
+) -> NodeId
+where
+    F: Fn(&UiEvent) + 'static,
+{
+    let pal: ThemePalette = tokens.get_palette();
+    let geo: ThemeGeometry = tokens.get_geometry();
+    let idle_bg: Color = if active {
+        pal.get_accent()
+    } else {
+        pal.get_card()
+    };
+    let hover_bg: Color = if active {
+        blend_over(pal.get_primary().with_alpha(32), pal.get_accent())
+    } else {
+        pal.get_muted()
+    };
+    let base_fg: Color = if active {
+        pal.readable_foreground_with(pal.get_foreground(), idle_bg)
+    } else {
+        pal.readable_foreground_with(pal.get_muted_foreground(), idle_bg)
+    };
+    let border_color: Color = pal.get_border();
+    let lbl_style: Style = style! {
+        FontSize(11.5)
+        FontWeight::Medium
+        TextColor(base_fg)
+        PointerEvents::None
+    };
+    let btn_style: Style = style! {
+        Width(Length::FitContent)
+        Height(Length::Px(TERM_PILL_HEIGHT))
+        FlexDirection::Row
+        AlignItems::Center
+        JustifyContent::Center
+        Padding(Edges::symmetric(0.0, 10.0))
+        Background(idle_bg)
+        Border::new(geo.get_border_width(), border_color)
+        Radius(RADIUS_PILL)
+        CursorIcon::Pointer
+        FlexShrink(0.0)
+    };
+    let hover_paint: PaintStyle = style! {
+        Background(hover_bg)
+        Border::new(geo.get_border_width(), border_color)
+        Radius(RADIUS_PILL)
+    }
+    .get_paint();
+    let lbl_owned: String = label.to_string();
+    let a11y_owned: String = a11y_text.to_string();
+    let btn: NodeId = view! {
+        row {
+            style: btn_style
+            role: A11yRole::Button
+            a11y_label: a11y_owned
+            on_click: on_click
+            text {
+                style: lbl_style
+                { lbl_owned }
+            }
+        }
+    };
+    let ctx: Context = current_context();
+    ctx.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            if let Some(node) = tree.get_node_mut(btn) {
+                let _: &mut SceneNode = node.set_hover_style(Some(hover_paint));
+            }
+        },
+        (),
+    );
+    btn
+}
+
+/// Mounts the orthogonal `Plan (Read-Only)` toggle pill with a live theme-remapped status dot.
+///
+/// # Arguments
+///
+/// - `bool` - Whether `PermissionMode::PlanReadOnly` is currently active.
+/// - `ThemeTokens` - Active design tokens.
+/// - `F` - Click event handler toggling read-only plan mode.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted Plan (Read-Only) toggle pill handle.
+#[must_use]
+fn mount_plan_readonly_pill<F>(is_active: bool, tokens: ThemeTokens, on_toggle: F) -> NodeId
+where
+    F: Fn(&UiEvent) + 'static,
+{
+    let pal: ThemePalette = tokens.get_palette();
+    let geo: ThemeGeometry = tokens.get_geometry();
+    let idle_bg: Color = if is_active {
+        blend_over(pal.get_primary().with_alpha(28), pal.get_card())
+    } else {
+        pal.get_card()
+    };
+    let hover_bg: Color = if is_active {
+        blend_over(pal.get_primary().with_alpha(44), pal.get_card())
+    } else {
+        pal.get_muted()
+    };
+    let border_color: Color = if is_active {
+        pal.get_primary()
+    } else {
+        pal.get_border()
+    };
+    let fg_color: Color = if is_active {
+        pal.readable_foreground_with(pal.get_foreground(), idle_bg)
+    } else {
+        pal.readable_foreground_with(pal.get_muted_foreground(), idle_bg)
+    };
+    let dot_base_color: Color = if is_active {
+        pal.get_primary()
+    } else {
+        pal.get_muted_foreground().with_alpha(150)
+    };
+    let dot_style: Style = style! {
+        Width(Length::Px(TERM_PLAN_DOT_PX))
+        Height(Length::Px(TERM_PLAN_DOT_PX))
+        PointerEvents::None
+        FlexShrink(0.0)
+    };
+    let paint_dot = move |bounds: Rect, dl: &mut DisplayList| {
+        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let fill: Color = remap_theme_color(dot_base_color, tokens, live_tok);
+        let radius: f32 = bounds.get_width().min(bounds.get_height()) * 0.5;
+        let center: Point = Point::new(
+            bounds.get_x() + bounds.get_width() * 0.5,
+            bounds.get_y() + bounds.get_height() * 0.5,
+        );
+        dl.push(DrawCommand::Circle {
+            center,
+            radius,
+            color: fill,
+        });
+    };
+    let lbl_style: Style = style! {
+        FontSize(11.5)
+        FontWeight::Medium
+        TextColor(fg_color)
+        PointerEvents::None
+    };
+    let btn_style: Style = style! {
+        Width(Length::FitContent)
+        Height(Length::Px(28.0))
+        FlexDirection::Row
+        AlignItems::Center
+        Gap(6.0)
+        Padding(Edges::symmetric(0.0, 11.0))
+        Background(idle_bg)
+        Border::new(geo.get_border_width(), border_color)
+        Radius(RADIUS_PILL)
+        CursorIcon::Pointer
+        FlexShrink(0.0)
+    };
+    let hover_paint: PaintStyle = style! {
+        Background(hover_bg)
+        Border::new(geo.get_border_width(), border_color)
+        Radius(RADIUS_PILL)
+    }
+    .get_paint();
+    let btn: NodeId = view! {
+        row {
+            style: btn_style
+            role: A11yRole::Button
+            a11y_label: TERM_PLAN_READONLY_A11Y.to_string()
+            on_click: on_toggle
+            canvas {
+                style: dot_style
+                painter: paint_dot
+            }
+            text {
+                style: lbl_style
+                { TERM_PLAN_READONLY_LABEL.to_string() }
+            }
+        }
+    };
+    let ctx: Context = current_context();
+    ctx.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            if let Some(node) = tree.get_node_mut(btn) {
+                let _: &mut SceneNode = node.set_hover_style(Some(hover_paint));
+            }
+        },
+        (),
+    );
+    btn
+}
+
+/// Mounts a single click-to-expand terminal log entry with a crisp disclosure chevron header and indented full-detail drawer when expanded.
+///
+/// # Arguments
+///
+/// - `usize` - Visual row index for subtle alternating row shading.
+/// - `&LogEntry` - Structured log record to display.
+/// - `bool` - Whether this entry is currently expanded.
+/// - `bool` - Whether this entry was most recently copied to clipboard.
+/// - `Signal<BTreeSet<u64>>` - Reactive set of expanded entry IDs.
+/// - `Signal<Option<u64>>` - Reactive ID of the most recently copied entry.
+/// - `ThemeTokens` - Active design tokens.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted expandable log row container handle.
+#[must_use]
+fn mount_expandable_log_row(
+    vis_idx: usize,
+    entry: &LogEntry,
+    is_expanded: bool,
+    is_copied: bool,
+    expanded_ids: Signal<BTreeSet<u64>>,
+    copied_id: Signal<Option<u64>>,
+    tokens: ThemeTokens,
+) -> NodeId {
+    let pal: ThemePalette = tokens.get_palette();
+    let entry_id: u64 = entry.get_id();
+    let (lvl_lbl, lvl_tone): (&'static str, EuvTone) = log_level_meta(entry.get_level());
+    let (badge_raw_bg, badge_raw_fg): (Color, Color) = lvl_tone.colors(pal);
+    let card_bg: Color = pal.get_card();
+    let idle_bg: Color = if is_expanded {
+        blend_over(pal.get_accent().with_alpha(90), card_bg)
+    } else if vis_idx.is_multiple_of(2) {
+        card_bg
+    } else {
+        blend_over(pal.get_muted().with_alpha(64), card_bg)
+    };
+    let hover_bg: Color = blend_over(pal.get_accent().with_alpha(130), card_bg);
+    let badge_bg: Color = blend_over(badge_raw_bg, idle_bg);
+    let badge_fg: Color = if contrast_ratio(badge_raw_fg, badge_bg) >= CONTRAST_MIN_TEXT {
+        badge_raw_fg
+    } else {
+        pal.readable_foreground_with(badge_raw_fg, badge_bg)
+    };
+    let row_fg: Color = pal.readable_foreground_with(pal.get_foreground(), idle_bg);
+    let muted_fg: Color = pal.readable_foreground_with(pal.get_muted_foreground(), idle_bg);
+    let chev_base_fg: Color = muted_fg;
+    let chev_style: Style = style! {
+        Width(Length::Px(TERM_CHEVRON_PX))
+        Height(Length::Px(TERM_CHEVRON_PX))
+        PointerEvents::None
+        FlexShrink(0.0)
+    };
+    let paint_chev = move |bounds: Rect, dl: &mut DisplayList| {
+        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let fg: Color = remap_theme_color(chev_base_fg, tokens, live_tok);
+        draw_disclosure_chevron(is_expanded, bounds, dl, fg);
+    };
+    let ts_style: Style = style! {
+        Width(Length::Px(66.0))
+        FlexShrink(0.0)
+        FontFamily::Monospace
+        FontSize(10.5)
+        TextColor(muted_fg)
+        Overflow::Hidden
+        TextOverflow::Ellipsis
+        PointerEvents::None
+    };
+    let badge_style: Style = style! {
+        Width(Length::Px(48.0))
+        Height(Length::Px(18.0))
+        FlexShrink(0.0)
+        FlexDirection::Row
+        JustifyContent::Center
+        AlignItems::Center
+        Background(badge_bg)
+        Radius(RADIUS_PILL)
+        Overflow::Hidden
+        PointerEvents::None
+    };
+    let badge_txt_style: Style = style! {
+        FontFamily::Monospace
+        FontSize(9.5)
+        FontWeight::Bold
+        TextColor(badge_fg)
+        TextAlign::Center
+        TextOverflow::Clip
+        PointerEvents::None
+    };
+    let src_text: String = if entry.get_source().is_empty() {
+        TERM_FALLBACK_SOURCE.to_string()
+    } else {
+        entry.get_source().clone()
+    };
+    let src_style: Style = style! {
+        Width(Length::Px(88.0))
+        FlexShrink(0.0)
+        FontFamily::Monospace
+        FontSize(11.0)
+        FontWeight::Medium
+        TextColor(muted_fg)
+        Overflow::Hidden
+        TextOverflow::Ellipsis
+        PointerEvents::None
+    };
+    let preview_text: String = term_single_line_preview(entry.get_message().as_str());
+    let msg_preview_style: Style = style! {
+        FlexGrow(1.0)
+        FlexShrink(1.0)
+        MinWidth(Length::Px(0.0))
+        FontFamily::Monospace
+        FontSize(12.0)
+        TextColor(row_fg)
+        Overflow::Hidden
+        TextOverflow::Ellipsis
+        PointerEvents::None
+    };
+    let header_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Height(Length::Px(TERM_LOG_ROW_HEIGHT))
+        FlexShrink(0.0)
+        FlexDirection::Row
+        AlignItems::Center
+        Gap(8.0)
+        Padding(Edges::symmetric(0.0, 10.0))
+        Background(idle_bg)
+        Overflow::Hidden
+        CursorIcon::Pointer
+    };
+    let header_hover_paint: PaintStyle = style! {
+        Background(hover_bg)
+    }
+    .get_paint();
+    let a11y_prefix: &str = if is_expanded {
+        TERM_ROW_A11Y_COLLAPSE
+    } else {
+        TERM_ROW_A11Y_EXPAND
+    };
+    let a11y_row: String = format!("{a11y_prefix} #{entry_id}");
+    let on_toggle_row = move |_: &UiEvent| {
+        let mut next: BTreeSet<u64> = expanded_ids.get_untracked();
+        if next.contains(&entry_id) {
+            let _: bool = next.remove(&entry_id);
+        } else {
+            let _: bool = next.insert(entry_id);
+        }
+        let _: bool = expanded_ids.set(next);
+    };
+    let ts_owned: String = entry.get_timestamp().clone();
+    let lvl_owned: String = lvl_lbl.to_string();
+    let header_node: NodeId = view! {
+        row {
+            style: header_style
+            role: A11yRole::Button
+            a11y_label: a11y_row
+            on_click: on_toggle_row
+            canvas {
+                style: chev_style
+                painter: paint_chev
+            }
+            text {
+                style: ts_style
+                { ts_owned }
+            }
+            row {
+                style: badge_style
+                text {
+                    style: badge_txt_style
+                    { lvl_owned }
+                }
+            }
+            text {
+                style: src_style
+                { src_text.clone() }
+            }
+            text {
+                style: msg_preview_style
+                { preview_text }
+            }
+        }
+    };
+    let ctx: Context = current_context();
+    ctx.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            if let Some(node) = tree.get_node_mut(header_node) {
+                let _: &mut SceneNode = node.set_hover_style(Some(header_hover_paint));
+            }
+        },
+        (),
+    );
+    let sep_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Height(Length::Px(1.0))
+        FlexShrink(0.0)
+        Background(pal.get_border().with_alpha(72))
+    };
+    let sep_node: NodeId = view! {
+        row {
+            style: sep_style
+        }
+    };
+    let wrap_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexShrink(0.0)
+        FlexDirection::Column
+        Gap(0.0)
+    };
+    if !is_expanded {
+        return view! {
+            column {
+                style: wrap_style
+                role: A11yRole::ListItem
+                { header_node }
+                { sep_node }
+            }
+        };
+    }
+    let detail_bg: Color = blend_over(pal.get_muted().with_alpha(150), card_bg);
+    let detail_fg: Color = pal.readable_foreground_with(pal.get_foreground(), detail_bg);
+    let detail_muted_fg: Color =
+        pal.readable_foreground_with(pal.get_muted_foreground(), detail_bg);
+    let accent_color: Color = term_level_accent_color(entry.get_level(), pal);
+    let accent_bar_style: Style = style! {
+        Width(Length::Px(2.5))
+        FlexShrink(0.0)
+        AlignSelf::Stretch
+        Background(accent_color)
+        Radius(RADIUS_PILL)
+    };
+    let meta_text: String = format!(
+        "#{} · {} · {} · {}",
+        entry_id,
+        entry.get_timestamp(),
+        src_text,
+        lvl_lbl
+    );
+    let meta_style: Style = style! {
+        FlexGrow(1.0)
+        FlexShrink(1.0)
+        MinWidth(Length::Px(0.0))
+        FontFamily::Monospace
+        FontSize(10.5)
+        FontWeight::Medium
+        TextColor(detail_muted_fg)
+        Overflow::Hidden
+        TextOverflow::Ellipsis
+    };
+    let copy_payload: String = term_format_copy_payload(entry);
+    let copy_lbl: &str = if is_copied {
+        TERM_BTN_COPIED
+    } else {
+        TERM_BTN_COPY
+    };
+    let on_copy = move |_: &UiEvent| {
+        let copy_ctx: Context = current_context();
+        let _: bool = copy_ctx.copy_to_clipboard(copy_payload.as_str());
+        let _: bool = copied_id.set(Some(entry_id));
+    };
+    let copy_btn: NodeId =
+        mount_term_pill_button(copy_lbl, TERM_COPY_A11Y, is_copied, tokens, on_copy);
+    let meta_row_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Row
+        JustifyContent::SpaceBetween
+        AlignItems::Center
+        Gap(8.0)
+        FlexShrink(0.0)
+    };
+    let full_msg_text: String = entry.get_message().clone();
+    let full_msg_style: Style = style! {
+        Width(Length::Percent(100.0))
+        MaxWidth(Length::Percent(100.0))
+        FontFamily::Monospace
+        FontSize(12.0)
+        LineHeight(1.48)
+        TextColor(detail_fg)
+        TextOverflow::Wrap
+        TextSelectMode::SelectAndCopy
+    };
+    let detail_col_style: Style = style! {
+        FlexGrow(1.0)
+        FlexShrink(1.0)
+        MinWidth(Length::Px(0.0))
+        FlexDirection::Column
+        Gap(6.0)
+    };
+    let detail_row_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexShrink(0.0)
+        FlexDirection::Row
+        AlignItems::Stretch
+        Gap(10.0)
+        Padding(Edges::new(8.0, 12.0, 10.0, 26.0))
+        Background(detail_bg)
+    };
+    let detail_node: NodeId = view! {
+        row {
+            style: detail_row_style
+            row {
+                style: accent_bar_style
+            }
+            column {
+                style: detail_col_style
+                row {
+                    style: meta_row_style
+                    text {
+                        style: meta_style
+                        { meta_text }
+                    }
+                    { copy_btn }
+                }
+                text {
+                    style: full_msg_style
+                    { full_msg_text }
+                }
+            }
+        }
+    };
+    view! {
+        column {
+            style: wrap_style
+            role: A11yRole::ListItem
+            { header_node }
+            { detail_node }
+            { sep_node }
+        }
+    }
+}
+
+/// Mounts the unified Center Terminal with orthogonal Execution Target, 3-tier Approval Policy (`Ask / Auto / YOLO`), `Plan (Read-Only)` toggle, command runner, and click-to-expand Log/Execution Stream.
 ///
 /// # Arguments
 ///
@@ -12,6 +723,9 @@ use super::*;
 /// - `NodeId` - Mounted terminal workbench panel handle.
 #[must_use]
 pub fn mount_terminal_panel(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
+    let pal: ThemePalette = tokens.get_palette();
+    let geo: ThemeGeometry = tokens.get_geometry();
+    let initial_mode: PermissionMode = state.get_permission_policy().get_untracked().get_mode();
     let target_idx: Signal<usize> = Signal::new(
         if state.get_execution_target().get_untracked() == ExecutionTarget::RemotePeer {
             1
@@ -26,73 +740,26 @@ pub fn mount_terminal_panel(state: &AgentClientState, tokens: ThemeTokens) -> No
             tokens: tokens
         }
     };
-    let perm_options: Vec<String> = vec![
-        PERM_KEY_ASK.to_string(),
-        PERM_KEY_PLAN.to_string(),
-        PERM_KEY_ACCEPT_EDITS.to_string(),
-        PERM_KEY_AUTO.to_string(),
-        PERM_KEY_YOLO.to_string(),
+    let approval_options: Vec<String> = vec![
+        TERM_TIER_ASK.to_string(),
+        TERM_TIER_AUTO.to_string(),
+        TERM_TIER_YOLO.to_string(),
     ];
-    let perm_idx: Signal<usize> = Signal::new(
-        match state.get_permission_policy().get_untracked().get_mode() {
-            PermissionMode::AskAlways => 0,
-            PermissionMode::PlanReadOnly => 1,
-            PermissionMode::AcceptEdits => 2,
-            PermissionMode::AutoSafe => 3,
-            PermissionMode::Yolo => 4,
-        },
-    );
-    let perm_seg: NodeId = view! {
+    let initial_approval_idx: usize = term_approval_tier_index(initial_mode);
+    let approval_idx: Signal<usize> = Signal::new(initial_approval_idx);
+    let last_approval_mode: Signal<PermissionMode> =
+        Signal::new(term_sanitize_approval_mode(initial_mode));
+    let plan_active: Signal<bool> = Signal::new(initial_mode == PermissionMode::PlanReadOnly);
+    let prev_approval_idx: Rc<Cell<usize>> = Rc::new(Cell::new(initial_approval_idx));
+    let approval_seg: NodeId = view! {
         EuvSegmented {
-            options: perm_options
-            selected: perm_idx
+            options: approval_options
+            selected: approval_idx
             tokens: tokens
         }
     };
-    let target_sig: Signal<ExecutionTarget> = state.get_execution_target();
-    let perm_policy_sig: Signal<PermissionPolicy> = state.get_permission_policy();
-    let st_perm: AgentClientState = state.clone();
-    let (policy_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
-        let _: Effect = Effect::new(move || {
-            let ext_target_idx: usize = match target_sig.get() {
-                ExecutionTarget::Local => 0,
-                ExecutionTarget::RemotePeer => 1,
-            };
-            let _: bool = target_idx.set_if_changed(ext_target_idx);
-        });
-        let _: Effect = Effect::new(move || {
-            let ext_perm_idx: usize = match perm_policy_sig.get().get_mode() {
-                PermissionMode::AskAlways => 0,
-                PermissionMode::PlanReadOnly => 1,
-                PermissionMode::AcceptEdits => 2,
-                PermissionMode::AutoSafe => 3,
-                PermissionMode::Yolo => 4,
-            };
-            let _: bool = perm_idx.set_if_changed(ext_perm_idx);
-        });
-        let _: Effect = Effect::new(move || {
-            let next_target: ExecutionTarget = if target_idx.get() == 1 {
-                ExecutionTarget::RemotePeer
-            } else {
-                ExecutionTarget::Local
-            };
-            let _: bool = target_sig.set_if_changed(next_target);
-        });
-        Effect::new(move || {
-            let desired: PermissionMode = match perm_idx.get() {
-                1 => PermissionMode::PlanReadOnly,
-                2 => PermissionMode::AcceptEdits,
-                3 => PermissionMode::AutoSafe,
-                4 => PermissionMode::Yolo,
-                _ => PermissionMode::AskAlways,
-            };
-            if st_perm.get_permission_policy().get_untracked().get_mode() != desired {
-                st_perm.set_permission_mode(desired);
-            }
-        })
-    });
     let target_wrap_style: Style = style! {
-        Width(Length::Px(190.0))
+        Width(Length::Px(TERM_TARGET_SEG_WIDTH))
         MaxWidth(Length::Percent(100.0))
         FlexShrink(0.0)
         FlexDirection::Column
@@ -103,28 +770,99 @@ pub fn mount_terminal_panel(state: &AgentClientState, tokens: ThemeTokens) -> No
             { target_seg }
         }
     };
-    let perm_wrap_style: Style = style! {
-        Width(Length::Px(360.0))
+    let approval_wrap_style: Style = style! {
+        Width(Length::Px(TERM_APPROVAL_SEG_WIDTH))
         MaxWidth(Length::Percent(100.0))
-        FlexShrink(1.0)
+        FlexShrink(0.0)
         FlexDirection::Column
     };
-    let perm_wrap: NodeId = view! {
+    let approval_wrap: NodeId = view! {
         column {
-            style: perm_wrap_style
-            { perm_seg }
+            style: approval_wrap_style
+            { approval_seg }
         }
     };
-    let policy_bar: NodeId = EuvToolbar::new(tokens)
-        .surface(true)
-        .left_item(target_wrap)
-        .right_item(perm_wrap)
-        .mount();
+    let st_plan: AgentClientState = state.clone();
+    let build_plan_pill = move || -> Vec<NodeId> {
+        let is_plan: bool = plan_active.get();
+        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let st_toggle: AgentClientState = st_plan.clone();
+        let pill: NodeId = mount_plan_readonly_pill(is_plan, live_tok, move |_: &UiEvent| {
+            let currently_plan: bool = st_toggle.get_permission_policy().get_untracked().get_mode()
+                == PermissionMode::PlanReadOnly;
+            if currently_plan {
+                let restore: PermissionMode =
+                    term_sanitize_approval_mode(last_approval_mode.get_untracked());
+                st_toggle.set_permission_mode(restore);
+            } else {
+                st_toggle.set_permission_mode(PermissionMode::PlanReadOnly);
+            }
+        });
+        vec![pill]
+    };
+    let plan_slot_style: Style = style! {
+        Width(Length::FitContent)
+        FlexShrink(0.0)
+        FlexDirection::Row
+        AlignItems::Center
+    };
+    let plan_slot: NodeId = view! {
+        row {
+            style: plan_slot_style
+            bind_children: build_plan_pill
+        }
+    };
+    let policy_right_style: Style = style! {
+        FlexDirection::Row
+        FlexWrap::Wrap
+        AlignItems::Center
+        Gap(8.0)
+        FlexShrink(1.0)
+    };
+    let policy_right: NodeId = view! {
+        row {
+            style: policy_right_style
+            { approval_wrap }
+            { plan_slot }
+        }
+    };
+    let policy_bar_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexShrink(0.0)
+        FlexDirection::Row
+        FlexWrap::Wrap
+        JustifyContent::SpaceBetween
+        AlignItems::Center
+        Gap(SPACE_SM)
+        Padding(Edges::symmetric(8.0, 10.0))
+        Background(pal.get_card())
+        Border::new(geo.get_border_width(), pal.get_border())
+        Radius(geo.get_radius_md())
+    };
+    let policy_bar: NodeId = view! {
+        row {
+            style: policy_bar_style
+            { target_wrap }
+            { policy_right }
+        }
+    };
     let cmd_input: NodeId = view! {
         EuvInput {
             value: state.get_terminal_cmd_input()
             placeholder: TERM_CMD_PLACEHOLDER.to_string()
             tokens: tokens
+        }
+    };
+    let cmd_input_wrap_style: Style = style! {
+        FlexGrow(1.0)
+        FlexShrink(1.0)
+        MinWidth(Length::Px(200.0))
+        FlexDirection::Column
+    };
+    let cmd_input_wrap: NodeId = view! {
+        column {
+            style: cmd_input_wrap_style
+            { cmd_input }
         }
     };
     let st_run: AgentClientState = state.clone();
@@ -153,49 +891,397 @@ pub fn mount_terminal_panel(state: &AgentClientState, tokens: ThemeTokens) -> No
             on_click: on_git
         }
     };
-    let logs_sig_clear: Signal<Vec<LogEntry>> = state.get_log_entries();
-    let on_clear_logs = move |_: &UiEvent| {
-        let _: bool = logs_sig_clear.set(Vec::new());
+    let run_bar_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexShrink(0.0)
+        FlexDirection::Row
+        FlexWrap::Wrap
+        AlignItems::Center
+        Gap(8.0)
     };
-    let clear_btn: NodeId = view! {
-        EuvButton {
-            label: TERM_BTN_CLEAR_LOGS.to_string()
-            tokens: tokens
-            outline()
-            small()
-            on_click: on_clear_logs
+    let run_bar: NodeId = view! {
+        row {
+            style: run_bar_style
+            { cmd_input_wrap }
+            { run_btn }
+            { git_btn }
         }
     };
-    let run_actions: NodeId = EuvActionRow::new()
-        .child(run_btn)
-        .child(git_btn)
-        .child(clear_btn)
-        .mount();
-    let log_viewer: NodeId = EuvLogViewer::new(state.get_log_entries(), tokens)
-        .title(TERM_LOG_VIEWER_TITLE)
-        .viewport_height(380.0)
-        .follow_tail(true)
-        .mount();
+    let level_filter: Signal<usize> = Signal::new(0);
+    let search_query: Signal<String> = Signal::new(String::new());
+    let expanded_log_ids: Signal<BTreeSet<u64>> = Signal::new(BTreeSet::new());
+    let copied_log_id: Signal<Option<u64>> = Signal::new(None);
+    let logs_sig: Signal<Vec<LogEntry>> = state.get_log_entries();
+    let build_filter_pills = move || -> Vec<NodeId> {
+        let active_filter: usize = level_filter.get();
+        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let labels: [&str; 4] = [
+            TERM_FILTER_ALL,
+            TERM_FILTER_INFO,
+            TERM_FILTER_WARN,
+            TERM_FILTER_ERROR,
+        ];
+        let mut pills: Vec<NodeId> = Vec::with_capacity(4);
+        for (idx, lbl) in labels.iter().enumerate() {
+            let btn: NodeId = mount_term_pill_button(
+                lbl,
+                lbl,
+                active_filter == idx,
+                live_tok,
+                move |_: &UiEvent| {
+                    let _: bool = level_filter.set_if_changed(idx);
+                },
+            );
+            pills.push(btn);
+        }
+        pills
+    };
+    let filter_pills_host_style: Style = style! {
+        FlexDirection::Row
+        FlexWrap::Wrap
+        AlignItems::Center
+        Gap(6.0)
+        FlexShrink(0.0)
+    };
+    let filter_pills_host: NodeId = view! {
+        row {
+            style: filter_pills_host_style
+            bind_children: build_filter_pills
+        }
+    };
+    let search_input: NodeId = view! {
+        EuvInput {
+            value: search_query
+            placeholder: TERM_SEARCH_PLACEHOLDER.to_string()
+            tokens: tokens
+        }
+    };
+    let search_wrap_style: Style = style! {
+        FlexGrow(1.0)
+        FlexShrink(1.0)
+        MinWidth(Length::Px(130.0))
+        FlexDirection::Column
+    };
+    let search_wrap: NodeId = view! {
+        column {
+            style: search_wrap_style
+            { search_input }
+        }
+    };
+    let build_stream_actions = move || -> Vec<NodeId> {
+        let entries: Vec<LogEntry> = logs_sig.get();
+        let active_filter: usize = level_filter.get();
+        let query_raw: String = search_query.get();
+        let expanded: BTreeSet<u64> = expanded_log_ids.get();
+        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let live_pal: ThemePalette = live_tok.get_palette();
+        let needle_lower: String = query_raw.trim().to_lowercase();
+        let mut shown_count: usize = 0;
+        for entry in entries.iter().rev() {
+            if !term_level_matches_filter(entry.get_level(), active_filter) {
+                continue;
+            }
+            if !term_entry_matches_query(entry, needle_lower.as_str()) {
+                continue;
+            }
+            shown_count += 1;
+            if shown_count >= TERM_MAX_RENDERED_LOGS {
+                break;
+            }
+        }
+        let total_count: usize = entries.len();
+        let count_unit: &str = if shown_count == 1 {
+            TERM_COUNT_SINGULAR
+        } else {
+            TERM_COUNT_PLURAL
+        };
+        let count_label: String = if active_filter == 0 && needle_lower.is_empty() {
+            format!("{shown_count} {count_unit}")
+        } else {
+            format!("{shown_count} / {total_count}")
+        };
+        let count_style: Style = style! {
+            FontSize(11.0)
+            FontWeight::Medium
+            TextColor(live_pal.get_muted_foreground())
+            FlexShrink(0.0)
+        };
+        let count_node: NodeId = view! {
+            text {
+                style: count_style
+                { count_label }
+            }
+        };
+        let mut action_nodes: Vec<NodeId> = vec![count_node];
+        if !expanded.is_empty() {
+            let collapse_btn: NodeId = mount_term_pill_button(
+                TERM_BTN_COLLAPSE_ALL,
+                TERM_BTN_COLLAPSE_ALL,
+                false,
+                live_tok,
+                move |_: &UiEvent| {
+                    let _: bool = expanded_log_ids.set(BTreeSet::new());
+                },
+            );
+            action_nodes.push(collapse_btn);
+        }
+        let clear_btn: NodeId = mount_term_pill_button(
+            TERM_BTN_CLEAR_LOGS,
+            TERM_BTN_CLEAR_LOGS,
+            false,
+            live_tok,
+            move |_: &UiEvent| {
+                let _: bool = logs_sig.set(Vec::new());
+                let _: bool = expanded_log_ids.set(BTreeSet::new());
+                let _: bool = copied_log_id.set(None);
+            },
+        );
+        action_nodes.push(clear_btn);
+        action_nodes
+    };
+    let stream_actions_host_style: Style = style! {
+        FlexDirection::Row
+        AlignItems::Center
+        Gap(6.0)
+        FlexShrink(0.0)
+    };
+    let stream_actions_host: NodeId = view! {
+        row {
+            style: stream_actions_host_style
+            bind_children: build_stream_actions
+        }
+    };
+    let stream_toolbar_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexShrink(0.0)
+        FlexDirection::Row
+        FlexWrap::Wrap
+        AlignItems::Center
+        Gap(8.0)
+        Padding(Edges::symmetric(8.0, 10.0))
+        Background(blend_over(pal.get_muted().with_alpha(96), pal.get_card()))
+    };
+    let stream_toolbar: NodeId = view! {
+        row {
+            style: stream_toolbar_style
+            { filter_pills_host }
+            { search_wrap }
+            { stream_actions_host }
+        }
+    };
+    let stream_divider_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Height(Length::Px(1.0))
+        FlexShrink(0.0)
+        Background(pal.get_border())
+    };
+    let stream_divider: NodeId = view! {
+        row {
+            style: stream_divider_style
+        }
+    };
+    let (safe_sig, _): (Signal<SafeAreaInsets>, Signal<ThemeMode>) = use_window();
+    let initial_safe: SafeAreaInsets = safe_sig.get_untracked();
+    let build_log_rows = move || -> Vec<NodeId> {
+        let entries: Vec<LogEntry> = logs_sig.get();
+        let active_filter: usize = level_filter.get();
+        let query_raw: String = search_query.get();
+        let expanded: BTreeSet<u64> = expanded_log_ids.get();
+        let copied: Option<u64> = copied_log_id.get();
+        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let live_pal: ThemePalette = live_tok.get_palette();
+        let needle_lower: String = query_raw.trim().to_lowercase();
+        let mut matched_indices: Vec<usize> = Vec::with_capacity(entries.len().min(256));
+        for (idx, entry) in entries.iter().enumerate().rev() {
+            if !term_level_matches_filter(entry.get_level(), active_filter) {
+                continue;
+            }
+            if !term_entry_matches_query(entry, needle_lower.as_str()) {
+                continue;
+            }
+            matched_indices.push(idx);
+            if matched_indices.len() >= TERM_MAX_RENDERED_LOGS {
+                break;
+            }
+        }
+        let total_count: usize = entries.len();
+        if matched_indices.is_empty() {
+            let empty_msg: &str = if total_count == 0 {
+                TERM_EMPTY_NO_LOGS
+            } else {
+                TERM_EMPTY_FILTERED
+            };
+            let empty_style: Style = style! {
+                Width(Length::Percent(100.0))
+                Padding(Edges::symmetric(28.0, 16.0))
+                FlexDirection::Column
+                AlignItems::Center
+                JustifyContent::Center
+            };
+            let empty_txt_style: Style = style! {
+                FontSize(12.5)
+                TextColor(live_pal.get_muted_foreground())
+                TextAlign::Center
+                TextOverflow::Wrap
+            };
+            let empty_node: NodeId = view! {
+                column {
+                    style: empty_style
+                    text {
+                        style: empty_txt_style
+                        { empty_msg.to_string() }
+                    }
+                }
+            };
+            return vec![empty_node];
+        }
+        let mut row_nodes: Vec<NodeId> = Vec::with_capacity(matched_indices.len());
+        for (vis_idx, entry_idx) in matched_indices.iter().enumerate() {
+            if let Some(entry) = entries.get(*entry_idx) {
+                let is_exp: bool = expanded.contains(&entry.get_id());
+                let is_cp: bool = copied == Some(entry.get_id());
+                let row_node: NodeId = mount_expandable_log_row(
+                    vis_idx,
+                    entry,
+                    is_exp,
+                    is_cp,
+                    expanded_log_ids,
+                    copied_log_id,
+                    live_tok,
+                );
+                row_nodes.push(row_node);
+            }
+        }
+        row_nodes
+    };
+    let rows_host_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Column
+        Gap(0.0)
+        Padding(Edges::new(0.0, 0.0, initial_safe.get_bottom().max(SPACE_SM), 0.0))
+    };
+    let rows_host: NodeId = view! {
+        column {
+            style: rows_host_style
+            bind_children: build_log_rows
+        }
+    };
+    let scroll_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexGrow(1.0)
+        FlexShrink(1.0)
+        MinHeight(Length::Px(120.0))
+        FlexDirection::Column
+        Overflow::Scroll
+    };
+    let log_scroll: NodeId = view! {
+        scroll {
+            style: scroll_style
+            { rows_host }
+        }
+    };
+    let stream_card_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexGrow(1.0)
+        FlexShrink(1.0)
+        MinHeight(Length::Px(220.0))
+        FlexDirection::Column
+        Gap(0.0)
+        Background(pal.get_card())
+        Border::new(geo.get_border_width(), pal.get_border())
+        Radius(geo.get_radius_md())
+        Overflow::Hidden
+    };
+    let stream_card: NodeId = view! {
+        column {
+            style: stream_card_style
+            { stream_toolbar }
+            { stream_divider }
+            { log_scroll }
+        }
+    };
     let panel_style: Style = style! {
         Width(Length::Percent(100.0))
         Height(Length::Percent(100.0))
         FlexDirection::Column
         Gap(SPACE_SM)
-        Padding(Edges::all(SPACE_SM))
+        Padding(Edges::new(12.0, 14.0, SPACE_SM, 14.0))
     };
     let panel_node: NodeId = view! {
         column {
             style: panel_style
             { policy_bar }
-            { cmd_input }
-            { run_actions }
-            { log_viewer }
+            { run_bar }
+            { stream_card }
         }
     };
+    let target_sig: Signal<ExecutionTarget> = state.get_execution_target();
+    let perm_policy_sig: Signal<PermissionPolicy> = state.get_permission_policy();
+    let st_perm: AgentClientState = state.clone();
+    let prev_idx_ext: Rc<Cell<usize>> = Rc::clone(&prev_approval_idx);
+    let prev_idx_ui: Rc<Cell<usize>> = Rc::clone(&prev_approval_idx);
     let ctx: Context = current_context();
+    let handle_safe: SceneHandle = ctx.get_scene().clone();
+    let (panel_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        let _: Effect = Effect::new(move || {
+            let safe: SafeAreaInsets = safe_sig.get();
+            let next_pad: Edges = Edges::new(0.0, 0.0, safe.get_bottom().max(SPACE_SM), 0.0);
+            handle_safe.with_write(
+                |tree: &mut SceneTree| {
+                    if let Some(node) = tree.get_node_mut(rows_host) {
+                        let layout: &mut LayoutStyle = node.get_mut_style().get_mut_layout();
+                        if layout.get_padding() != next_pad {
+                            let _: &mut LayoutStyle = layout.set_padding(next_pad);
+                            tree.mark_dirty(rows_host, DIRTY_LAYOUT | DIRTY_PAINT);
+                        }
+                    }
+                },
+                (),
+            );
+        });
+        let _: Effect = Effect::new(move || {
+            let ext_target_idx: usize = match target_sig.get() {
+                ExecutionTarget::Local => 0,
+                ExecutionTarget::RemotePeer => 1,
+            };
+            let _: bool = target_idx.set_if_changed(ext_target_idx);
+        });
+        let _: Effect = Effect::new(move || {
+            let ext_mode: PermissionMode = perm_policy_sig.get().get_mode();
+            let is_plan: bool = ext_mode == PermissionMode::PlanReadOnly;
+            let _: bool = plan_active.set_if_changed(is_plan);
+            if !is_plan {
+                let sanitized: PermissionMode = term_sanitize_approval_mode(ext_mode);
+                let ext_idx: usize = term_approval_tier_index(sanitized);
+                let _: bool = last_approval_mode.set_if_changed(sanitized);
+                prev_idx_ext.set(ext_idx);
+                let _: bool = approval_idx.set_if_changed(ext_idx);
+            }
+        });
+        let _: Effect = Effect::new(move || {
+            let next_target: ExecutionTarget = if target_idx.get() == 1 {
+                ExecutionTarget::RemotePeer
+            } else {
+                ExecutionTarget::Local
+            };
+            let _: bool = target_sig.set_if_changed(next_target);
+        });
+        Effect::new(move || {
+            let chosen_idx: usize = approval_idx.get();
+            if chosen_idx == prev_idx_ui.get() {
+                return;
+            }
+            prev_idx_ui.set(chosen_idx);
+            let desired: PermissionMode = term_index_to_approval_mode(chosen_idx);
+            let _: bool = last_approval_mode.set_if_changed(desired);
+            if st_perm.get_permission_policy().get_untracked().get_mode() != desired {
+                st_perm.set_permission_mode(desired);
+            }
+        })
+    });
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
-            tree.attach_scope(panel_node, policy_scope);
+            tree.attach_scope(panel_node, panel_scope);
         },
         (),
     );

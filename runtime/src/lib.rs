@@ -7,12 +7,14 @@
 
 mod bridge;
 mod command_exec;
+mod config_store;
 mod engine;
 mod llm;
 mod plugin_exec;
 mod preferences_store;
 mod progressive_loader;
 mod swarm_runner;
+mod voice;
 mod workspace;
 
 #[cfg(test)]
@@ -20,8 +22,8 @@ mod workspace;
 mod tests;
 
 pub use {
-    bridge::*, command_exec::*, engine::*, llm::*, plugin_exec::*, preferences_store::*,
-    progressive_loader::*, swarm_runner::*, workspace::*,
+    bridge::*, command_exec::*, config_store::*, engine::*, llm::*, plugin_exec::*,
+    preferences_store::*, progressive_loader::*, swarm_runner::*, voice::*, workspace::*,
 };
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -29,22 +31,26 @@ use std::{
     any::Any,
     io::{BufRead, BufReader, Write},
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream},
-    process::{Command, Output},
+    panic::{AssertUnwindSafe, catch_unwind},
+    process::{Child, ChildStdout, Command, ExitStatus, Output, Stdio},
     str::Lines,
-    sync::atomic::Ordering,
+    sync::atomic::{AtomicU64, Ordering},
     thread::{JoinHandle, spawn},
-    time::{Duration, Instant},
+    time::{Instant, SystemTime, UNIX_EPOCH},
 };
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet, VecDeque},
     env,
     ffi::OsStr,
     fs::{self, DirEntry, File, Metadata},
     io::{self, Read},
     path::{Component, Path, PathBuf},
     str::SplitWhitespace,
-    sync::{Arc, Mutex, atomic::AtomicBool},
+    sync::{Arc, atomic::AtomicBool},
+    time::Duration,
 };
+#[cfg(all(not(target_arch = "wasm32"), unix))]
+use std::{fs::Permissions, os::unix::fs::PermissionsExt};
 
 use {
     chrono::Local,
@@ -56,14 +62,17 @@ use {
     euv_agent_protocol::*,
     lombok_macros::{Data, New},
     serde_json::{Error, Map, Value, from_str, to_string, to_string_pretty},
+    tokio::sync::{Notify, RwLock, RwLockReadGuard, RwLockWriteGuard},
 };
 #[cfg(not(target_arch = "wasm32"))]
 use {
+    euv_agent_kernel::load_plugin_registry_config,
+    http_request::{HttpClient, HttpResponse, RequestBuilder, RequestError},
     serde_json::{from_slice, to_vec},
-    ureq::{
-        Agent, Body, RequestBuilder,
-        config::Config,
-        http::Response,
-        typestate::{WithBody, WithoutBody},
+    tokio::{
+        runtime::{Builder, Handle, Runtime},
+        sync::Semaphore,
+        task::block_in_place,
+        time::timeout,
     },
 };

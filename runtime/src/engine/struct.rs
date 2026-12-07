@@ -1,6 +1,6 @@
 use super::*;
 
-/// Internal mutable runtime state guarded by `Mutex` inside [`AgentRuntimeEngine`].
+/// Internal mutable runtime state guarded by `tokio::sync::RwLock` inside [`AgentRuntimeEngine`].
 #[derive(Clone, Data, Debug, New)]
 pub(crate) struct RuntimeInner {
     /// Local device identity metadata.
@@ -36,5 +36,5 @@ pub(crate) struct RuntimeInner {
 #[derive(Clone, Debug)]
 pub struct AgentRuntimeEngine {
     /// Synchronized runtime state handle shared across UI and peer bridge worker threads.
-    pub(crate) inner: Arc<Mutex<RuntimeInner>>,
+    pub(crate) inner: Arc<RwLock<RuntimeInner>>,
 }

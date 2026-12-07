@@ -465,67 +465,33 @@ pub(crate) fn execute_http_tool(
     } else {
         (*timeout_ms).clamp(MIN_HTTP_TOOL_TIMEOUT_MS, MAX_HTTP_TOOL_TIMEOUT_MS)
     };
-    let cfg: Config = Agent::config_builder()
-        .timeout_global(Some(Duration::from_millis(effective_timeout_ms)))
-        .http_status_as_error(false)
+    let client: HttpClient = HttpClient::builder()
+        .timeout(effective_timeout_ms)
+        .connect_timeout(effective_timeout_ms)
         .build();
-    let agent: Agent = cfg.into();
     let has_content_type: bool = headers
         .keys()
         .any(|k: &String| k.eq_ignore_ascii_case(PLUGIN_HEADER_CONTENT_TYPE_LOWER));
-    let mut resp: Response<Body> = match method_upper.as_str() {
-        PLUGIN_HTTP_METHOD_GET => {
-            let mut req: RequestBuilder<WithoutBody> = agent.get(&rendered_url);
-            for (hk, hv) in headers.iter() {
-                let rendered_hv: String = render_template_owned(hv, vars);
-                req = req.header(hk.as_str(), rendered_hv.as_str());
-            }
-            match req.call() {
-                Ok(r) => r,
-                Err(err) => {
-                    return Err(PluginActionError::ExecutionFailed {
-                        detail: format!("HTTP GET '{rendered_url}' failed: {err}"),
-                    });
-                }
-            }
-        }
-        PLUGIN_HTTP_METHOD_DELETE => {
-            let mut req: RequestBuilder<WithoutBody> = agent.delete(&rendered_url);
-            for (hk, hv) in headers.iter() {
-                let rendered_hv: String = render_template_owned(hv, vars);
-                req = req.header(hk.as_str(), rendered_hv.as_str());
-            }
-            match req.call() {
-                Ok(r) => r,
-                Err(err) => {
-                    return Err(PluginActionError::ExecutionFailed {
-                        detail: format!("HTTP DELETE '{rendered_url}' failed: {err}"),
-                    });
-                }
-            }
-        }
-        PLUGIN_HTTP_METHOD_POST | PLUGIN_HTTP_METHOD_PUT => {
+    let mut req: RequestBuilder = match method_upper.as_str() {
+        PLUGIN_HTTP_METHOD_GET => client.get(&rendered_url),
+        PLUGIN_HTTP_METHOD_DELETE => client.delete(&rendered_url),
+        PLUGIN_HTTP_METHOD_POST => {
             let body_text: String = render_template_owned(body_template, vars);
-            let mut req: RequestBuilder<WithBody> = if method_upper == PLUGIN_HTTP_METHOD_POST {
-                agent.post(&rendered_url)
-            } else {
-                agent.put(&rendered_url)
-            };
+            let mut builder: RequestBuilder = client.post(&rendered_url);
             if !has_content_type && !body_text.is_empty() {
-                req = req.header(HEADER_CONTENT_TYPE, MIME_JSON);
+                let _: &mut RequestBuilder = builder.header(HEADER_CONTENT_TYPE, MIME_JSON);
             }
-            for (hk, hv) in headers.iter() {
-                let rendered_hv: String = render_template_owned(hv, vars);
-                req = req.header(hk.as_str(), rendered_hv.as_str());
+            let _: &mut RequestBuilder = builder.body(body_text.into_bytes());
+            builder
+        }
+        PLUGIN_HTTP_METHOD_PUT => {
+            let body_text: String = render_template_owned(body_template, vars);
+            let mut builder: RequestBuilder = client.put(&rendered_url);
+            if !has_content_type && !body_text.is_empty() {
+                let _: &mut RequestBuilder = builder.header(HEADER_CONTENT_TYPE, MIME_JSON);
             }
-            match req.send(body_text.as_bytes()) {
-                Ok(r) => r,
-                Err(err) => {
-                    return Err(PluginActionError::ExecutionFailed {
-                        detail: format!("HTTP {method_upper} '{rendered_url}' failed: {err}"),
-                    });
-                }
-            }
+            let _: &mut RequestBuilder = builder.body(body_text.into_bytes());
+            builder
         }
         _ => {
             return Err(PluginActionError::ExecutionFailed {
@@ -533,20 +499,25 @@ pub(crate) fn execute_http_tool(
             });
         }
     };
-    let status: u16 = resp.status().as_u16();
-    let raw_body: String = match resp.body_mut().read_to_string() {
-        Ok(text) => text,
+    for (hk, hv) in headers.iter() {
+        let rendered_hv: String = render_template_owned(hv, vars);
+        let _: &mut RequestBuilder = req.header(hk.as_str(), rendered_hv.as_str());
+    }
+    let resp: HttpResponse = match req.send() {
+        Ok(r) => r,
         Err(err) => {
             return Err(PluginActionError::ExecutionFailed {
-                detail: format!("read HTTP response for '{rendered_url}' failed: {err}"),
+                detail: format!("HTTP {method_upper} '{rendered_url}' failed: {err}"),
             });
         }
     };
+    let status: usize = resp.get_status_code();
+    let raw_body: String = resp.text();
     let bounded_body: String = raw_body
         .chars()
         .take(MAX_HTTP_TOOL_RESPONSE_CHARS)
         .collect();
-    let ok: bool = (200..300).contains(&status);
+    let ok: bool = resp.is_success();
     let output: String = if ok {
         bounded_body
     } else {
@@ -681,16 +652,15 @@ pub(crate) fn execute_mcp_bridge_tool(
             detail: format!("encode MCP request for '{server_name}' failed: {err}"),
         }
     })?;
-    let cfg: Config = Agent::config_builder()
-        .timeout_global(Some(Duration::from_millis(DEFAULT_MCP_HTTP_TIMEOUT_MS)))
-        .http_status_as_error(false)
+    let client: HttpClient = HttpClient::builder()
+        .timeout(DEFAULT_MCP_HTTP_TIMEOUT_MS)
+        .connect_timeout(DEFAULT_MCP_HTTP_TIMEOUT_MS)
         .build();
-    let agent: Agent = cfg.into();
-    let mut resp: Response<Body> = match agent
-        .post(&effective_target)
+    let mut req: RequestBuilder = client.post(&effective_target);
+    let _: &mut RequestBuilder = req
         .header(HEADER_CONTENT_TYPE, MIME_JSON)
-        .send(payload_bytes.as_slice())
-    {
+        .body(payload_bytes);
+    let resp: HttpResponse = match req.send() {
         Ok(r) => r,
         Err(err) => {
             return Err(PluginActionError::ExecutionFailed {
@@ -700,20 +670,13 @@ pub(crate) fn execute_mcp_bridge_tool(
             });
         }
     };
-    let status: u16 = resp.status().as_u16();
-    let body_text: String = match resp.body_mut().read_to_string() {
-        Ok(text) => text,
-        Err(err) => {
-            return Err(PluginActionError::ExecutionFailed {
-                detail: format!("read MCP response from '{server_name}' failed: {err}"),
-            });
-        }
-    };
+    let status: usize = resp.get_status_code();
+    let body_text: String = resp.text();
     let bounded: String = body_text
         .chars()
         .take(MAX_HTTP_TOOL_RESPONSE_CHARS)
         .collect();
-    let ok: bool = (200..300).contains(&status);
+    let ok: bool = resp.is_success();
     let output: String = if ok {
         bounded
     } else {

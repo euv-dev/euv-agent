@@ -28,6 +28,9 @@ pub const VIEW_ID_DEEPSEARCH: &str = "view.deepsearch";
 /// Canonical sidebar view identifier for Execution Replay and Evals (`builtin.replay`).
 pub const VIEW_ID_REPLAY: &str = "view.replay";
 
+/// Canonical sidebar view identifier for Built-in Voice Studio (`builtin.voice`).
+pub const VIEW_ID_VOICE: &str = "view.voice";
+
 /// Canonical sidebar view identifier for Skills, Rules, and MCP (`builtin.skills`).
 pub const VIEW_ID_BUILTIN_SKILLS: &str = "builtin.skills";
 
@@ -54,6 +57,9 @@ pub const SIDEBAR_ORDER_DEEPSEARCH: u16 = 40;
 
 /// Canonical sidebar order for Execution Replay and Evals (`builtin.replay`).
 pub const SIDEBAR_ORDER_REPLAY: u16 = 50;
+
+/// Canonical sidebar order for Built-in Voice Studio (`builtin.voice`).
+pub const SIDEBAR_ORDER_VOICE: u16 = 55;
 
 /// Canonical sidebar order for Skills and MCP (`builtin.skills`).
 pub const SIDEBAR_ORDER_SKILLS: u16 = 60;

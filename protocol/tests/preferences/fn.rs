@@ -34,4 +34,56 @@ fn user_preferences_defaults_sanitizes_and_deserializes_partial_json() {
     assert!(partial.is_dark_mode());
     assert_eq!(partial.get_sidebar_width_px(), DEFAULT_SIDEBAR_WIDTH_PX);
     assert!(partial.get_default_left_pane_open());
+    assert_eq!(
+        partial.get_auto_compact_enabled(),
+        DEFAULT_AUTO_COMPACT_ENABLED
+    );
+    assert_eq!(
+        partial.get_auto_compact_threshold_pct(),
+        DEFAULT_AUTO_COMPACT_THRESHOLD_PCT
+    );
+    assert_eq!(
+        partial.get_auto_compact_keep_recent_turns(),
+        DEFAULT_AUTO_COMPACT_KEEP_RECENT_TURNS
+    );
+    assert_eq!(
+        partial.get_context_window_override_tokens(),
+        DEFAULT_CONTEXT_WINDOW_OVERRIDE_TOKENS
+    );
+    let mut bounds_low: UserPreferences = defaults.clone();
+    let _: &mut UserPreferences = bounds_low
+        .set_auto_compact_threshold_pct(5)
+        .set_auto_compact_keep_recent_turns(0)
+        .set_context_window_override_tokens(128);
+    let clean_low: UserPreferences = bounds_low.sanitized();
+    assert_eq!(
+        clean_low.get_auto_compact_threshold_pct(),
+        MIN_AUTO_COMPACT_THRESHOLD_PCT
+    );
+    assert_eq!(
+        clean_low.get_auto_compact_keep_recent_turns(),
+        MIN_AUTO_COMPACT_KEEP_RECENT_TURNS
+    );
+    assert_eq!(
+        clean_low.get_context_window_override_tokens(),
+        MIN_CONTEXT_WINDOW_OVERRIDE_TOKENS
+    );
+    let mut bounds_high: UserPreferences = defaults;
+    let _: &mut UserPreferences = bounds_high
+        .set_auto_compact_threshold_pct(100)
+        .set_auto_compact_keep_recent_turns(999)
+        .set_context_window_override_tokens(9_999_999);
+    let clean_high: UserPreferences = bounds_high.sanitized();
+    assert_eq!(
+        clean_high.get_auto_compact_threshold_pct(),
+        MAX_AUTO_COMPACT_THRESHOLD_PCT
+    );
+    assert_eq!(
+        clean_high.get_auto_compact_keep_recent_turns(),
+        MAX_AUTO_COMPACT_KEEP_RECENT_TURNS
+    );
+    assert_eq!(
+        clean_high.get_context_window_override_tokens(),
+        MAX_CONTEXT_WINDOW_OVERRIDE_TOKENS
+    );
 }
