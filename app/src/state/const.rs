@@ -380,6 +380,13 @@ pub const MSG_VOICE_TRANSCRIBING: &str = "Transcribing recorded speech…";
 /// Status notice displayed after stopping active TTS playback.
 pub const MSG_VOICE_STOPPED: &str = "Stopped voice playback.";
 
+/// Status notice displayed when Speak Latest is clicked before any speakable assistant response exists.
+pub const MSG_VOICE_NO_REPLY_TO_SPEAK: &str = "No assistant response available to speak yet.";
+
+/// Status notice displayed immediately while TTS speech synthesis is starting.
+#[cfg(not(target_arch = "wasm32"))]
+pub const MSG_VOICE_SPEAKING_STARTING: &str = "Starting voice playback…";
+
 /// Status notice displayed when native voice features are invoked on WebAssembly.
 #[cfg(target_arch = "wasm32")]
 pub const MSG_VOICE_WASM_UNAVAILABLE: &str =
@@ -462,3 +469,62 @@ pub const SUBAGENT_POLL_INTERVAL_MS: u64 = 120;
 
 /// Sender label recorded when AI Markdown output dynamically dispatches a sub-agent directive.
 pub const SUBAGENT_DIRECTIVE_SENDER: &str = "assistant";
+
+/// Slash command trigger configuring or inspecting send dispatch scheduling (`Queue` vs `Interrupt`).
+pub const CMD_SENDMODE_TRIGGER: &str = "/sendmode";
+
+/// Argument word selecting FIFO queued send scheduling while an LLM turn is streaming.
+pub const SENDMODE_WORD_QUEUE: &str = "queue";
+
+/// Argument word selecting immediate interrupt send scheduling while an LLM turn is streaming.
+pub const SENDMODE_WORD_INTERRUPT: &str = "interrupt";
+
+/// Human-readable label for FIFO queued send dispatch mode.
+pub const SENDMODE_LABEL_QUEUE: &str = "Queue";
+
+/// Human-readable label for immediate interrupt send dispatch mode.
+pub const SENDMODE_LABEL_INTERRUPT: &str = "Interrupt";
+
+/// Usage hint returned when `/sendmode` receives an unrecognized argument.
+pub const SENDMODE_USAGE_ERR: &str = "Usage: /sendmode [queue|interrupt]";
+
+/// Markdown suffix appended when preserving a partial assistant response interrupted by a new prompt.
+pub const MSG_INTERRUPTED_SUFFIX: &str = "\n\n*(interrupted)*";
+
+/// Status banner shown when regenerating an assistant turn from the preceding user prompt.
+pub const MSG_REGENERATING_TURN: &str = "Regenerating response…";
+
+/// Timeout in seconds waiting for the UI thread to execute a live `ClientControlAction` request.
+#[cfg(not(target_arch = "wasm32"))]
+pub const CLIENT_CONTROL_TIMEOUT_SECS: u64 = 10;
+
+/// Polling interval in milliseconds while the custom GPU Voice Call overlay is active.
+pub const VOICE_CALL_POLL_INTERVAL_MS: u64 = 33;
+
+/// Polling interval in milliseconds while at least one long-running scheduled task is executing.
+pub const SCHEDULE_ACTIVE_POLL_INTERVAL_MS: u64 = 120;
+
+/// Status hint shown when no model profile is configured during an isolated scheduled task run.
+pub const MSG_SCHED_NO_MODEL: &str = "No active model profile configured for scheduled task.";
+
+/// Error message returned when a live `ClientControlAction` channel closes before responding.
+#[cfg(not(target_arch = "wasm32"))]
+pub const ERR_CLIENT_CONTROL_CLOSED: &str =
+    "UI client-control bridge disconnected before response.";
+
+/// Error message returned when a live `ClientControlAction` times out awaiting the UI thread.
+#[cfg(not(target_arch = "wasm32"))]
+pub const ERR_CLIENT_CONTROL_TIMEOUT: &str =
+    "Timed out awaiting UI thread client-control execution.";
+
+/// Fallback model label recorded in analytics for local non-LLM scheduled runs.
+pub const ANALYTICS_FALLBACK_MODEL_ID: &str = "local-runtime";
+
+/// Fallback thread identifier recorded in analytics for isolated background scheduled runs.
+pub const ANALYTICS_SCHED_THREAD_ID: &str = "scheduled-bg";
+
+/// Overlay stack registration label for the custom GPU Voice Call overlay.
+pub const SHELL_OVERLAY_VOICE_CALL: &str = "VoiceCallOverlay";
+
+/// Header/modal title for the custom GPU Voice Call overlay.
+pub const SHELL_MODAL_VOICE_CALL_TITLE: &str = "Voice Call";

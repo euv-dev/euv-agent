@@ -73,6 +73,9 @@ pub const TOOL_READ_FILE: &str = "read_file";
 /// Tool name editing or creating a workspace file.
 pub const TOOL_WRITE_FILE: &str = "write_file";
 
+/// Tool name applying an exact surgical search-and-replace edit to an existing workspace file.
+pub const TOOL_EDIT_FILE: &str = "edit_file";
+
 /// Tool name searching workspace code for a text pattern.
 pub const TOOL_SEARCH_FILES: &str = "search_files";
 
@@ -116,12 +119,14 @@ pub const TOOL_DESC_READ_FILE: &str = "Read a workspace source code file for ins
 pub const TOOL_DESC_WRITE_FILE: &str =
     "Write or update a workspace source file atomically under active permission policy.";
 
+/// Tool schema description for `edit_file`.
+pub const TOOL_DESC_EDIT_FILE: &str = "Apply an exact search-and-replace edit to an existing workspace file under active permission policy. Prefer this over write_file for targeted changes.";
+
 /// Tool schema description for `search_files`.
 pub const TOOL_DESC_SEARCH_FILES: &str = "Search workspace source files for a literal text query.";
 
 /// Tool schema description for `run_command`.
-pub const TOOL_DESC_RUN_COMMAND: &str =
-    "Execute a shell command inside the workspace respecting Permission/YOLO policy.";
+pub const TOOL_DESC_RUN_COMMAND: &str = "Execute a shell command inside the workspace respecting Permission/YOLO policy. NEVER use OS crontab, launchctl, or at for scheduled tasks; ALWAYS use client_schedule_create instead.";
 
 /// Tool schema description for `git_clone`.
 pub const TOOL_DESC_GIT_CLONE: &str = "Clone a Git repository into the active workspace.";
@@ -537,3 +542,425 @@ pub const SSE_DELTA_TEXT: &str = "text_delta";
 
 /// Anthropic SSE delta type for partial tool input JSON chunks.
 pub const SSE_DELTA_INPUT_JSON: &str = "input_json_delta";
+
+/// Maximum characters preserved in a single tool result returned to the LLM (head 60% + tail 40%).
+pub const MAX_TOOL_OUTPUT_CHARS: usize = 12_000;
+
+/// Minimum repeated identical tool failure count triggering doom-loop corrective guidance.
+pub const DOOM_LOOP_ERROR_THRESHOLD: usize = 2;
+
+/// Maximum automatic retry attempts for transient upstream HTTP 429/5xx or transport drop errors.
+pub const MAX_PROVIDER_TRANSIENT_RETRIES: usize = 2;
+
+/// Backoff delays in milliseconds between transient provider retry attempts.
+pub const PROVIDER_RETRY_BACKOFF_MS: [u64; 2] = [400, 1_000];
+
+/// Sleep granularity in milliseconds when checking cancellation during retry backoff.
+pub const PROVIDER_RETRY_CANCEL_POLL_MS: u64 = 50;
+
+/// Opening tag recognized for inline text-embedded tool calls emitted by open-weight models.
+pub const INLINE_TOOL_CALL_OPEN: &str = "<tool_call>";
+
+/// Closing tag recognized for inline text-embedded tool calls emitted by open-weight models.
+pub const INLINE_TOOL_CALL_CLOSE: &str = "</tool_call>";
+
+/// JSON schema type literal `boolean`.
+pub const JVAL_BOOLEAN: &str = "boolean";
+
+/// JSON schema type literal `number`.
+pub const JVAL_NUMBER: &str = "number";
+
+/// JSON key `ok`.
+pub const JKEY_OK: &str = "ok";
+
+/// JSON key `result`.
+pub const JKEY_RESULT: &str = "result";
+
+/// JSON key `error`.
+pub const JKEY_ERROR: &str = "error";
+
+/// JSON key `hint`.
+pub const JKEY_HINT: &str = "hint";
+
+/// JSON key `loop_guard_hint`.
+pub const JKEY_LOOP_GUARD_HINT: &str = "loop_guard_hint";
+
+/// JSON key `tool`.
+pub const JKEY_TOOL: &str = "tool";
+
+/// JSON key `status`.
+pub const JKEY_STATUS: &str = "status";
+
+/// JSON key `approval_id`.
+pub const JKEY_APPROVAL_ID: &str = "approval_id";
+
+/// JSON key `old_text`.
+pub const JKEY_OLD_TEXT: &str = "old_text";
+
+/// JSON key `new_text`.
+pub const JKEY_NEW_TEXT: &str = "new_text";
+
+/// JSON key `replace_all`.
+pub const JKEY_REPLACE_ALL: &str = "replace_all";
+
+/// JSON key `replacements`.
+pub const JKEY_REPLACEMENTS: &str = "replacements";
+
+/// JSON key `thread_id`.
+pub const JKEY_THREAD_ID: &str = "thread_id";
+
+/// JSON key `last_n`.
+pub const JKEY_LAST_N: &str = "last_n";
+
+/// JSON key `handoff_message`.
+pub const JKEY_HANDOFF_MESSAGE: &str = "handoff_message";
+
+/// JSON key `switch_view`.
+pub const JKEY_SWITCH_VIEW: &str = "switch_view";
+
+/// JSON key `title`.
+pub const JKEY_TITLE: &str = "title";
+
+/// JSON key `initial_message`.
+pub const JKEY_INITIAL_MESSAGE: &str = "initial_message";
+
+/// JSON key `task_id`.
+pub const JKEY_TASK_ID: &str = "task_id";
+
+/// JSON key `prompt`.
+pub const JKEY_PROMPT: &str = "prompt";
+
+/// JSON key `interval_secs`.
+pub const JKEY_INTERVAL_SECS: &str = "interval_secs";
+
+/// JSON key `enabled`.
+pub const JKEY_ENABLED: &str = "enabled";
+
+/// JSON key `scheme`.
+pub const JKEY_SCHEME: &str = "scheme";
+
+/// JSON key `mode`.
+pub const JKEY_MODE: &str = "mode";
+
+/// JSON key `density`.
+pub const JKEY_DENSITY: &str = "density";
+
+/// JSON key `corner_radius`.
+pub const JKEY_CORNER_RADIUS: &str = "corner_radius";
+
+/// JSON key `font_scale`.
+pub const JKEY_FONT_SCALE: &str = "font_scale";
+
+/// JSON key `reading_lane_width`.
+pub const JKEY_READING_LANE_WIDTH: &str = "reading_lane_width";
+
+/// JSON key `sidebar_width_px`.
+pub const JKEY_SIDEBAR_WIDTH_PX: &str = "sidebar_width_px";
+
+/// JSON key `auto_compact_enabled`.
+pub const JKEY_AUTO_COMPACT_ENABLED: &str = "auto_compact_enabled";
+
+/// JSON key `auto_compact_threshold_pct`.
+pub const JKEY_AUTO_COMPACT_THRESHOLD_PCT: &str = "auto_compact_threshold_pct";
+
+/// JSON key `auto_compact_keep_recent_turns`.
+pub const JKEY_AUTO_COMPACT_KEEP_RECENT_TURNS: &str = "auto_compact_keep_recent_turns";
+
+/// JSON key `context_window_override_tokens`.
+pub const JKEY_CONTEXT_WINDOW_OVERRIDE_TOKENS: &str = "context_window_override_tokens";
+
+/// JSON key `custom_system_persona`.
+pub const JKEY_CUSTOM_SYSTEM_PERSONA: &str = "custom_system_persona";
+
+/// JSON key `view_id`.
+pub const JKEY_VIEW_ID: &str = "view_id";
+
+/// JSON key `pane`.
+pub const JKEY_PANE: &str = "pane";
+
+/// JSON key `open`.
+pub const JKEY_OPEN: &str = "open";
+
+/// JSON key `plugin_id`.
+pub const JKEY_PLUGIN_ID: &str = "plugin_id";
+
+/// JSON key `manifest_json`.
+pub const JKEY_MANIFEST_JSON: &str = "manifest_json";
+
+/// JSON key `profile_id`.
+pub const JKEY_PROFILE_ID: &str = "profile_id";
+
+/// JSON key `keep_recent_turns`.
+pub const JKEY_KEEP_RECENT_TURNS: &str = "keep_recent_turns";
+
+/// JSON key `active_tts_model_id`.
+pub const JKEY_ACTIVE_TTS_MODEL_ID: &str = "active_tts_model_id";
+
+/// JSON key `active_stt_model_id`.
+pub const JKEY_ACTIVE_STT_MODEL_ID: &str = "active_stt_model_id";
+
+/// JSON key `tts_rate`.
+pub const JKEY_TTS_RATE: &str = "tts_rate";
+
+/// JSON key `stt_language`.
+pub const JKEY_STT_LANGUAGE: &str = "stt_language";
+
+/// JSON key `auto_speak_replies`.
+pub const JKEY_AUTO_SPEAK_REPLIES: &str = "auto_speak_replies";
+
+/// JSON key `auto_submit_dictation`.
+pub const JKEY_AUTO_SUBMIT_DICTATION: &str = "auto_submit_dictation";
+
+/// Parameter description for `edit_file.old_text`.
+pub const PARAM_DESC_OLD_TEXT: &str =
+    "Exact literal substring currently present in the target file.";
+
+/// Parameter description for `edit_file.new_text`.
+pub const PARAM_DESC_NEW_TEXT: &str = "Replacement substring written in place of old_text.";
+
+/// Parameter description for `edit_file.replace_all`.
+pub const PARAM_DESC_REPLACE_ALL: &str = "When true, replace every occurrence of old_text instead of requiring a unique match (default false).";
+
+/// Tool description for `client_list_threads`.
+pub const TOOL_DESC_CLIENT_LIST_THREADS: &str = "List all local conversation threads with id, title, updated_at, message_count, and active flag.";
+
+/// Tool description for `client_read_thread`.
+pub const TOOL_DESC_CLIENT_READ_THREAD: &str =
+    "Read recent messages from another conversation thread by thread_id.";
+
+/// Tool description for `client_takeover_thread`.
+pub const TOOL_DESC_CLIENT_TAKEOVER_THREAD: &str = "Switch to and take over another conversation thread, optionally posting a handoff message and focusing the chat view.";
+
+/// Tool description for `client_create_thread`.
+pub const TOOL_DESC_CLIENT_CREATE_THREAD: &str =
+    "Create a new conversation thread with an optional title and initial message.";
+
+/// Tool description for `client_schedule_list`.
+pub const TOOL_DESC_CLIENT_SCHEDULE_LIST: &str = "List all recurring scheduled tasks managed internally by euv-agent in ~/.euv-agent/config.json.";
+
+/// Tool description for `client_schedule_create`.
+pub const TOOL_DESC_CLIENT_SCHEDULE_CREATE: &str = "Creates a recurring task managed internally by euv-agent in ~/.euv-agent/config.json. ALWAYS use this tool for scheduled tasks instead of OS crontab, launchctl, or at.";
+
+/// Tool description for `client_schedule_update`.
+pub const TOOL_DESC_CLIENT_SCHEDULE_UPDATE: &str =
+    "Update name, prompt, interval_secs, or enabled status of an agent-managed scheduled task.";
+
+/// Tool description for `client_schedule_delete`.
+pub const TOOL_DESC_CLIENT_SCHEDULE_DELETE: &str =
+    "Delete an agent-managed scheduled task from ~/.euv-agent/config.json by task_id.";
+
+/// Tool description for `client_schedule_run_now`.
+pub const TOOL_DESC_CLIENT_SCHEDULE_RUN_NOW: &str =
+    "Immediately trigger an agent-managed scheduled task by task_id.";
+
+/// Tool description for `client_set_theme`.
+pub const TOOL_DESC_CLIENT_SET_THEME: &str = "Switch the client design scheme (any of the 17 DesignSchemes) and/or theme mode (light, dark, or toggle).";
+
+/// Tool description for `client_update_preferences`.
+pub const TOOL_DESC_CLIENT_UPDATE_PREFERENCES: &str = "Update persisted UI density, corner radius, font scale, reading lane width, sidebar width, auto-compaction settings, or custom system persona.";
+
+/// Tool description for `client_switch_view`.
+pub const TOOL_DESC_CLIENT_SWITCH_VIEW: &str = "Switch the active center workbench view (core.chat, builtin.schedules, view.memory, view.deepsearch, view.replay, view.voice, builtin.skills, builtin.terminal, builtin.swarm, core.plugins).";
+
+/// Tool description for `client_open_file`.
+pub const TOOL_DESC_CLIENT_OPEN_FILE: &str =
+    "Open a workspace file in the right Code Explorer pane in preview or diff mode.";
+
+/// Tool description for `client_toggle_pane`.
+pub const TOOL_DESC_CLIENT_TOGGLE_PANE: &str =
+    "Open or collapse the left sidebar or right Code Explorer pane.";
+
+/// Tool description for `client_list_plugins`.
+pub const TOOL_DESC_CLIENT_LIST_PLUGINS: &str =
+    "List all registered client plugins with id, title, category, lock status, and enabled state.";
+
+/// Tool description for `client_toggle_plugin`.
+pub const TOOL_DESC_CLIENT_TOGGLE_PLUGIN: &str =
+    "Enable or disable an optional client plugin by plugin_id.";
+
+/// Tool description for `client_import_plugin_json`.
+pub const TOOL_DESC_CLIENT_IMPORT_PLUGIN_JSON: &str =
+    "Import an external declarative plugin.json manifest into the client plugin registry.";
+
+/// Tool description for `client_list_models`.
+pub const TOOL_DESC_CLIENT_LIST_MODELS: &str =
+    "List all configured LLM provider profiles and identify the currently active profile_id.";
+
+/// Tool description for `client_select_model`.
+pub const TOOL_DESC_CLIENT_SELECT_MODEL: &str =
+    "Switch the active LLM model profile by profile_id.";
+
+/// Tool description for `client_set_permission_mode`.
+pub const TOOL_DESC_CLIENT_SET_PERMISSION_MODE: &str =
+    "Switch the active execution permission mode (ask, auto, yolo, plan, or accept-edits).";
+
+/// Tool description for `client_compact_context`.
+pub const TOOL_DESC_CLIENT_COMPACT_CONTEXT: &str = "Compact the active conversation context window while retaining the most recent turns verbatim.";
+
+/// Tool description for `client_voice_speak`.
+pub const TOOL_DESC_CLIENT_VOICE_SPEAK: &str =
+    "Speak text aloud using the client TTS voice engine.";
+
+/// Tool description for `client_voice_stop`.
+pub const TOOL_DESC_CLIENT_VOICE_STOP: &str =
+    "Stop any currently playing client TTS audio immediately.";
+
+/// Tool description for `client_voice_config`.
+pub const TOOL_DESC_CLIENT_VOICE_CONFIG: &str = "Update client TTS/STT model selection, playback rate, language, auto-speak, or auto-submit dictation preferences.";
+
+pub(crate) const PARAM_DESC_THREAD_ID: &str = "Target conversation thread identifier.";
+
+pub(crate) const PARAM_DESC_LAST_N: &str = "Optional maximum number of trailing messages to read.";
+
+pub(crate) const PARAM_DESC_HANDOFF_MESSAGE: &str =
+    "Optional handoff note posted into the target thread on takeover.";
+
+pub(crate) const PARAM_DESC_SWITCH_VIEW: &str =
+    "Whether to switch the active view to chat (default true).";
+
+pub(crate) const PARAM_DESC_THREAD_TITLE: &str =
+    "Optional display title for the new conversation thread.";
+
+pub(crate) const PARAM_DESC_INITIAL_MESSAGE: &str =
+    "Optional initial message posted into the new thread.";
+
+pub(crate) const PARAM_DESC_TASK_ID: &str = "Target agent-managed scheduled task identifier.";
+
+pub(crate) const PARAM_DESC_TASK_NAME: &str = "Human-readable name for the scheduled task.";
+
+pub(crate) const PARAM_DESC_TASK_PROMPT: &str =
+    "Prompt or slash command executed whenever the scheduled task triggers.";
+
+pub(crate) const PARAM_DESC_INTERVAL_SECS: &str =
+    "Recurrence interval in seconds (minimum 60 recommended).";
+
+pub(crate) const PARAM_DESC_ENABLED: &str = "Whether the item should be enabled.";
+
+pub(crate) const PARAM_DESC_THEME_SCHEME: &str = "Design scheme name across all 17 built-in DesignSchemes (e.g. shadcn, linear, catppuccin, nord, tokyo_night).";
+
+pub(crate) const PARAM_DESC_THEME_MODE: &str = "Appearance mode: light, dark, or toggle.";
+
+pub(crate) const PARAM_DESC_DENSITY: &str = "UI density preset: compact, comfortable, or spacious.";
+
+pub(crate) const PARAM_DESC_CORNER_RADIUS: &str =
+    "Corner radius preset: sharp, balanced, or rounded.";
+
+pub(crate) const PARAM_DESC_FONT_SCALE: &str =
+    "Typography scale preset: scale90, scale100, or scale110.";
+
+pub(crate) const PARAM_DESC_READING_LANE_WIDTH: &str =
+    "Reading lane max width: narrow, standard, wide, or full.";
+
+pub(crate) const PARAM_DESC_SIDEBAR_WIDTH_PX: &str =
+    "Desktop left sidebar width in logical pixels (220..=340).";
+
+pub(crate) const PARAM_DESC_AUTO_COMPACT_ENABLED: &str =
+    "Enable or disable automatic context compaction.";
+
+pub(crate) const PARAM_DESC_AUTO_COMPACT_THRESHOLD_PCT: &str =
+    "Occupancy percentage (30..=95) triggering auto-compaction.";
+
+pub(crate) const PARAM_DESC_AUTO_COMPACT_KEEP_RECENT: &str =
+    "Recent turns preserved verbatim during compaction (2..=40).";
+
+pub(crate) const PARAM_DESC_CONTEXT_WINDOW_OVERRIDE: &str =
+    "Explicit context window token override (0 = auto-detect).";
+
+pub(crate) const PARAM_DESC_CUSTOM_PERSONA: &str = "User-authored custom system persona text.";
+
+pub(crate) const PARAM_DESC_VIEW_ID: &str = "Target center view ID (core.chat, builtin.schedules, view.memory, view.deepsearch, view.replay, view.voice, builtin.skills, builtin.terminal, builtin.swarm, core.plugins).";
+
+pub(crate) const PARAM_DESC_FILE_OPEN_MODE: &str =
+    "Display mode in Code Explorer: preview or diff (default preview).";
+
+pub(crate) const PARAM_DESC_PANE: &str = "Side pane target: left or right.";
+
+pub(crate) const PARAM_DESC_PANE_OPEN: &str = "True to open the pane, false to collapse it.";
+
+pub(crate) const PARAM_DESC_PLUGIN_ID: &str = "Target plugin identifier.";
+
+pub(crate) const PARAM_DESC_MANIFEST_JSON: &str = "Raw plugin.json manifest JSON string.";
+
+pub(crate) const PARAM_DESC_PROFILE_ID: &str = "Configured LLM model profile identifier.";
+
+pub(crate) const PARAM_DESC_PERMISSION_MODE: &str =
+    "Execution permission posture: ask, auto, yolo, plan, or accept-edits.";
+
+pub(crate) const PARAM_DESC_KEEP_RECENT_TURNS: &str =
+    "Optional number of latest turns to retain verbatim.";
+
+pub(crate) const PARAM_DESC_VOICE_TEXT: &str = "Plain text to speak aloud.";
+
+pub(crate) const PARAM_DESC_TTS_MODEL_ID: &str =
+    "Active TTS model identifier from the voice catalog.";
+
+pub(crate) const PARAM_DESC_STT_MODEL_ID: &str =
+    "Active STT model identifier from the voice catalog.";
+
+pub(crate) const PARAM_DESC_TTS_RATE: &str = "Speech playback rate multiplier (0.5..=2.0).";
+
+pub(crate) const PARAM_DESC_STT_LANGUAGE: &str =
+    "Speech recognition language tag (zh-CN, en-US, or auto).";
+
+pub(crate) const PARAM_DESC_AUTO_SPEAK: &str =
+    "Automatically speak completed assistant replies aloud.";
+
+pub(crate) const PARAM_DESC_AUTO_SUBMIT_DICTATION: &str =
+    "Automatically submit dictated transcripts to chat.";
+
+pub(crate) const ALIAS_PATH_KEYS: [&str; 3] = ["file_path", "filepath", "file"];
+
+pub(crate) const ALIAS_COMMAND_KEYS: [&str; 2] = ["cmd", "shell_command"];
+
+pub(crate) const ALIAS_CONTENT_KEYS: [&str; 2] = ["text", "body"];
+
+pub(crate) const ALIAS_QUERY_KEYS: [&str; 2] = ["pattern", "q"];
+
+pub(crate) const ALIAS_OLD_TEXT_KEYS: [&str; 2] = ["old_str", "target"];
+
+pub(crate) const ALIAS_NEW_TEXT_KEYS: [&str; 2] = ["new_str", "replacement"];
+
+pub(crate) const FENCE_JSON_PREFIX: &str = "```";
+
+pub(crate) const PLUGIN_STATUS_REQUIRES_APPROVAL: &str = "requires_approval";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const RPC_ERR_KEY_VARIANT: &str = "Error";
+
+pub(crate) const ERR_CLIENT_CONTROL_UNAVAILABLE: &str =
+    "client control bridge is not attached in this runtime session";
+
+pub(crate) const ERR_EDIT_FILE_EMPTY_PATH: &str = "edit_file requires a non-empty `path`";
+
+pub(crate) const ERR_EDIT_FILE_EMPTY_OLD_TEXT: &str =
+    "edit_file requires a non-empty `old_text` target string";
+
+pub(crate) const HINT_CLIENT_CONTROL_UNAVAILABLE: &str = "This runtime turn has no active client UI bridge; inform the user or retry from the interactive client.";
+
+pub(crate) const HINT_CLIENT_CONTROL_ARGS: &str =
+    "Check required parameter names and types in the tool schema before retrying.";
+
+pub(crate) const HINT_CLIENT_CONTROL_EXEC: &str = "Inspect current client state (e.g. via client_list_threads, client_schedule_list, client_list_models, or client_list_plugins) before retrying.";
+
+pub(crate) const HINT_EDIT_READ_FIRST: &str =
+    "Call `read_file` to verify the file path and exact current contents before editing.";
+
+pub(crate) const HINT_EDIT_NOT_FOUND: &str = "Call `read_file` to inspect exact whitespace/indentation and pass the verbatim substring in `old_text`.";
+
+pub(crate) const HINT_EDIT_AMBIGUOUS: &str = "Include more surrounding lines in `old_text` so it matches uniquely, or set `replace_all: true` if every match should be updated.";
+
+pub(crate) const HINT_UNKNOWN_TOOL: &str =
+    "Verify the exact tool name from the declared tool schema list and retry.";
+
+pub(crate) const HINT_RUNTIME_RPC_ERROR: &str =
+    "Inspect workspace paths with `list_directory` or `read_file` and verify tool arguments.";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const RETRYABLE_HTTP_MARKERS: [&str; 6] = [
+    "Upstream HTTP 429",
+    "Upstream HTTP 500",
+    "Upstream HTTP 502",
+    "Upstream HTTP 503",
+    "Upstream HTTP 504",
+    "HTTP POST `",
+];

@@ -4,7 +4,10 @@ pub const VOICE_CONFIG_FILE_NAME: &str = "voice.json";
 /// Relative parent directory under `~/.euv-agent/` storing local downloaded models.
 pub const VOICE_MODELS_PARENT_DIR: &str = "models";
 
-/// Relative subdirectory under `~/.euv-agent/models/` storing downloaded voice model weights.
+/// Relative parent directory under `~/.euv-agent/` storing portable open-source voice runners.
+pub const VOICE_BIN_PARENT_DIR: &str = "bin";
+
+/// Relative subdirectory under `~/.euv-agent/models/` and `~/.euv-agent/bin/` for voice assets.
 pub const VOICE_MODELS_SUBDIR_NAME: &str = "voice";
 
 /// Minimum supported TTS speech rate multiplier.
@@ -16,32 +19,47 @@ pub const VOICE_TTS_RATE_MAX: f32 = 2.0;
 /// Default TTS speech rate multiplier (`1.0x`).
 pub const VOICE_TTS_RATE_DEFAULT: f32 = 1.0;
 
-/// Built-in macOS Chinese offline TTS model identifier.
-pub const VOICE_MODEL_ID_OS_TTS_ZH: &str = "builtin-os-tts-zh";
+/// Default cross-platform open-source TTS model: Kokoro-82M v1.0 Multi-Lang ONNX (Apache-2.0).
+pub const VOICE_MODEL_ID_KOKORO_V1: &str = "kokoro-v1.0-multi";
 
-/// Built-in macOS English offline TTS model identifier.
-pub const VOICE_MODEL_ID_OS_TTS_EN: &str = "builtin-os-tts-en";
+/// Open-source lightweight Chinese Piper ONNX TTS model (`zh_CN-huayan-medium`, MIT).
+pub const VOICE_MODEL_ID_PIPER_ZH: &str = "piper-zh-huayan";
 
-/// Local neural Kokoro-82M TTS model identifier.
-pub const VOICE_MODEL_ID_KOKORO_82M: &str = "local-kokoro-82m";
+/// Open-source lightweight English Piper ONNX TTS model (`en_US-lessac-medium`, MIT).
+pub const VOICE_MODEL_ID_PIPER_EN: &str = "piper-en-lessac";
 
-/// OpenAI-compatible `/v1/audio/speech` TTS model identifier.
+/// Open-source Matcha-Icefall Chinese+English ONNX TTS model via `sherpa-onnx` (Apache-2.0).
+pub const VOICE_MODEL_ID_MATCHA_ZH_EN: &str = "matcha-zh-en";
+
+/// OpenAI-compatible `/v1/audio/speech` TTS model identifier (cloud or self-hosted server).
 pub const VOICE_MODEL_ID_API_TTS: &str = "api-openai-tts";
 
-/// Built-in macOS on-device Apple Speech STT model identifier.
-pub const VOICE_MODEL_ID_APPLE_STT: &str = "builtin-apple-stt";
+/// Default cross-platform open-source STT model: FunASR SenseVoice-Small int8 ONNX (Apache-2.0).
+pub const VOICE_MODEL_ID_SENSEVOICE_SMALL: &str = "sensevoice-small-onnx";
 
-/// Local Whisper Tiny GGML STT model identifier.
-pub const VOICE_MODEL_ID_WHISPER_TINY: &str = "local-whisper-tiny";
+/// Open-source OpenAI Whisper Tiny 75 MB GGML STT model via `whisper.cpp` (MIT).
+pub const VOICE_MODEL_ID_WHISPER_TINY: &str = "whisper-tiny-ggml";
 
-/// Local Whisper Base GGML STT model identifier.
-pub const VOICE_MODEL_ID_WHISPER_BASE: &str = "local-whisper-base";
+/// Open-source OpenAI Whisper Base 142 MB GGML STT model via `whisper.cpp` (MIT).
+pub const VOICE_MODEL_ID_WHISPER_BASE: &str = "whisper-base-ggml";
 
-/// Local Whisper Small GGML STT model identifier.
-pub const VOICE_MODEL_ID_WHISPER_SMALL: &str = "local-whisper-small";
+/// Open-source OpenAI Whisper Small 466 MB GGML STT model via `whisper.cpp` (MIT).
+pub const VOICE_MODEL_ID_WHISPER_SMALL: &str = "whisper-small-ggml";
 
-/// OpenAI-compatible `/v1/audio/transcriptions` STT model identifier.
+/// OpenAI-compatible `/v1/audio/transcriptions` STT model identifier (cloud or self-hosted server).
 pub const VOICE_MODEL_ID_API_STT: &str = "api-openai-whisper";
+
+/// Legacy macOS Chinese OS TTS identifier retained solely for automatic migration to open-source local models.
+pub const VOICE_MODEL_ID_OS_TTS_ZH: &str = "builtin-os-tts-zh";
+
+/// Legacy macOS English OS TTS identifier retained solely for automatic migration to open-source local models.
+pub const VOICE_MODEL_ID_OS_TTS_EN: &str = "builtin-os-tts-en";
+
+/// Legacy Kokoro-82M identifier retained solely for automatic migration to `kokoro-v1.0-multi`.
+pub const VOICE_MODEL_ID_KOKORO_82M: &str = "local-kokoro-82m";
+
+/// Legacy macOS Apple Speech STT identifier retained solely for automatic migration to `sensevoice-small-onnx`.
+pub const VOICE_MODEL_ID_APPLE_STT: &str = "builtin-apple-stt";
 
 /// Default STT BCP-47 language tag.
 pub const VOICE_DEFAULT_STT_LANGUAGE: &str = "zh-CN";
@@ -55,11 +73,29 @@ pub const VOICE_DEFAULT_API_STT_MODEL: &str = "whisper-1";
 /// Default OpenAI-compatible audio API base URL.
 pub const VOICE_DEFAULT_API_BASE_URL: &str = "https://api.openai.com/v1";
 
-/// Default macOS Chinese speech voice name.
+/// Default Chinese speech voice name for legacy/API compatibility.
 pub const VOICE_DEFAULT_ZH_VOICE: &str = "Tingting";
 
-/// Default macOS English speech voice name.
+/// Default English speech voice name for legacy/API compatibility.
 pub const VOICE_DEFAULT_EN_VOICE: &str = "Samantha";
+
+/// Number of real-time audio spectrum bars rendered in the custom GPU Voice Call overlay.
+pub const VOICE_CALL_WAVEFORM_BARS: usize = 24;
+
+/// Default silence timeout in milliseconds before VAD concludes an utterance.
+pub const VOICE_VAD_DEFAULT_SILENCE_MS: u64 = 750;
+
+/// Default normalized RMS energy threshold (`0.0..=1.0`) for VAD speech onset detection.
+pub const VOICE_VAD_DEFAULT_THRESHOLD: f32 = 0.025;
+
+/// Minimum character length before splitting a streaming LLM reply on sentence punctuation.
+pub const VOICE_STREAM_MIN_SENTENCE_CHARS: usize = 8;
+
+pub(crate) const VOICE_LEGACY_WHISPER_TINY: &str = "local-whisper-tiny";
+
+pub(crate) const VOICE_LEGACY_WHISPER_BASE: &str = "local-whisper-base";
+
+pub(crate) const VOICE_LEGACY_WHISPER_SMALL: &str = "local-whisper-small";
 
 pub(crate) const VOICE_KIND_LABEL_TTS: &str = "tts";
 
@@ -71,6 +107,40 @@ pub(crate) const VOICE_BACKEND_LABEL_LOCAL_NEURAL: &str = "local-neural";
 
 pub(crate) const VOICE_BACKEND_LABEL_APPLE_SPEECH: &str = "builtin-apple-speech";
 
+pub(crate) const VOICE_BACKEND_LABEL_LOCAL_ONNX: &str = "local-onnx";
+
 pub(crate) const VOICE_BACKEND_LABEL_LOCAL_WHISPER: &str = "local-whisper";
 
 pub(crate) const VOICE_BACKEND_LABEL_OPENAI_COMPAT: &str = "openai-compatible";
+
+pub(crate) const VOICE_CALL_STATE_INACTIVE: &str = "inactive";
+
+pub(crate) const VOICE_CALL_STATE_CONNECTING: &str = "connecting";
+
+pub(crate) const VOICE_CALL_STATE_LISTENING: &str = "listening";
+
+pub(crate) const VOICE_CALL_STATE_TRANSCRIBING: &str = "transcribing";
+
+pub(crate) const VOICE_CALL_STATE_THINKING: &str = "thinking";
+
+pub(crate) const VOICE_CALL_STATE_SPEAKING: &str = "speaking";
+
+pub(crate) const VOICE_CALL_STATE_MUTED: &str = "muted";
+
+pub(crate) const VOICE_CALL_STATE_ERROR: &str = "error";
+
+pub(crate) const VOICE_CALL_DISPLAY_INACTIVE: &str = "Ended";
+
+pub(crate) const VOICE_CALL_DISPLAY_CONNECTING: &str = "Connecting";
+
+pub(crate) const VOICE_CALL_DISPLAY_LISTENING: &str = "Listening";
+
+pub(crate) const VOICE_CALL_DISPLAY_TRANSCRIBING: &str = "Transcribing";
+
+pub(crate) const VOICE_CALL_DISPLAY_THINKING: &str = "Thinking";
+
+pub(crate) const VOICE_CALL_DISPLAY_SPEAKING: &str = "Speaking";
+
+pub(crate) const VOICE_CALL_DISPLAY_MUTED: &str = "Muted";
+
+pub(crate) const VOICE_CALL_DISPLAY_ERROR: &str = "Error";

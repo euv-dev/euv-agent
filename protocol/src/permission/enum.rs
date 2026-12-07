@@ -14,7 +14,7 @@ pub enum PermissionMode {
     AcceptEdits,
     /// Auto-approve safe workspace reads, edits, clones, and swarm controls; prompt on mutating shell.
     AutoSafe,
-    /// Unattended YOLO mode: auto-approve all non-denied operations with full audit logging.
+    /// Unattended YOLO mode: unconditionally auto-approves all operations with full audit logging.
     Yolo,
 }
 

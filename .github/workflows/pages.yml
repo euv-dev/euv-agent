@@ -1,0 +1,144 @@
+name: Deploy Pages
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+defaults:
+  run:
+    working-directory: euv-agent
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Checkout euv-agent
+        uses: actions/checkout@v4
+        with:
+          path: euv-agent
+
+      - name: Checkout sibling workspace dependencies
+        uses: ./euv-agent/.github/actions/checkout-siblings
+        with:
+          euv-ref: ${{ vars.EUV_REF || 'master' }}
+          hyperlane-ref: ${{ vars.HYPERLANE_REF || 'master' }}
+          token: ${{ secrets.SIBLING_REPO_TOKEN }}
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Install Rust WebAssembly toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable
+          targets: wasm32-unknown-unknown
+
+      - name: Build release WebAssembly Pages bundle
+        id: web_bundle
+        uses: ./euv-agent/.github/actions/build-web-bundle
+        with:
+          out-dir: dist/web
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload GitHub Pages artifact
+        uses: actions/upload-pages-artifact@v4
+        with:
+          path: euv-agent/dist/web
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
+
+      - name: Verify live GitHub Pages deployment
+        env:
+          PAGE_URL: ${{ steps.deployment.outputs.page_url }}
+          EXPECTED_VERSION: ${{ steps.web_bundle.outputs.workspace-version }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import time
+          import urllib.request
+
+          repo = os.environ.get('GITHUB_REPOSITORY', 'vshengbro/euv-agent')
+          owner, name = repo.split('/', 1)
+          fallback_url = f'https://{owner}.github.io/{name}/'
+          base = (os.environ.get('PAGE_URL') or fallback_url).rstrip('/')
+          expected_version = os.environ['EXPECTED_VERSION']
+          local_manifest = json.loads(Path('dist/web/euv-release.json').read_text(encoding='utf-8'))
+          assert local_manifest['version'] == expected_version, (
+              f"Local manifest version mismatch: {local_manifest['version']} != {expected_version}"
+          )
+          expected_files = {item['path']: item['sha256'] for item in local_manifest['files']}
+          assert 'index.html' in expected_files, 'Manifest missing index.html'
+          assert 'euv_agent_app.js' in expected_files, 'Manifest missing euv_agent_app.js'
+          assert 'euv_agent_app_bg.wasm' in expected_files, 'Manifest missing euv_agent_app_bg.wasm'
+
+          def fetch_bytes(url: str) -> bytes:
+              req = urllib.request.Request(
+                  url,
+                  headers={
+                      'Cache-Control': 'no-cache',
+                      'Pragma': 'no-cache',
+                      'User-Agent': 'euv-agent-pages-verifier/1.0',
+                  },
+              )
+              with urllib.request.urlopen(req, timeout=60) as response:
+                  assert response.status == 200, f'Expected HTTP 200 for {url}, got {response.status}'
+                  return response.read()
+
+          last_error = None
+          for attempt in range(1, 13):
+              try:
+                  served_manifest = json.loads(fetch_bytes(f'{base}/euv-release.json').decode('utf-8'))
+                  assert served_manifest['version'] == expected_version, (
+                      f"Live euv-release.json version {served_manifest['version']} != {expected_version}"
+                  )
+                  root_body = fetch_bytes(f'{base}/')
+                  root_sha = hashlib.sha256(root_body).hexdigest()
+                  assert root_sha == expected_files['index.html'], (
+                      f"Live root / SHA-256 mismatch: {root_sha} != {expected_files['index.html']}"
+                  )
+                  for rel_path, expected_sha in sorted(expected_files.items()):
+                      body = fetch_bytes(f'{base}/{rel_path}')
+                      actual_sha = hashlib.sha256(body).hexdigest()
+                      assert actual_sha == expected_sha, (
+                          f'Live {rel_path} SHA-256 mismatch: {actual_sha} != {expected_sha}'
+                      )
+                  print(
+                      f'Verified live GitHub Pages at {base}/: '
+                      f'version={expected_version}, resources={len(expected_files)} (attempt {attempt})'
+                  )
+                  last_error = None
+                  break
+              except Exception as exc:
+                  last_error = exc
+                  print(f'Attempt {attempt}/12 waiting for Pages CDN propagation: {exc}')
+                  if attempt < 12:
+                      time.sleep(10)
+
+          if last_error is not None:
+              raise RuntimeError(f'Live GitHub Pages verification failed: {last_error}') from last_error
+          PY

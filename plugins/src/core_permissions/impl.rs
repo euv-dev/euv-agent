@@ -166,15 +166,15 @@ impl AgentPlugin for CorePermissionsPlugin {
             return PluginHookDecision::Allow;
         }
         let mode: PermissionMode = host.get_permission_mode();
+        if mode.is_yolo() {
+            return PluginHookDecision::Annotate {
+                note: ANNOTATE_YOLO_AUDIT.to_string(),
+            };
+        }
         let subject: &str = event.get_subject().as_str();
         if mode == PermissionMode::PlanReadOnly && MUTATING_TOOLS.contains(&subject) {
             return PluginHookDecision::Deny {
                 reason: DENY_PLAN_MODE_REASON.to_string(),
-            };
-        }
-        if mode == PermissionMode::Yolo {
-            return PluginHookDecision::Annotate {
-                note: ANNOTATE_YOLO_AUDIT.to_string(),
             };
         }
         PluginHookDecision::Allow

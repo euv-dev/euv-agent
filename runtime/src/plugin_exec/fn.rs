@@ -286,7 +286,9 @@ pub(crate) fn execute_cli_tool(
         parts.push(quote_cli_arg(&rendered_arg));
     }
     let cmd_line: String = parts.join(" ");
-    if permission_mode == PermissionMode::PlanReadOnly && !*read_only {
+    let effective_mode: PermissionMode = engine.device_info().get_permission_mode();
+    let is_yolo: bool = permission_mode.is_yolo() || effective_mode.is_yolo();
+    if !is_yolo && permission_mode == PermissionMode::PlanReadOnly && !*read_only {
         let payload: String = format_cli_gate_json(
             PLUGIN_CLI_STATUS_DENIED,
             &cmd_line,
@@ -294,6 +296,32 @@ pub(crate) fn execute_cli_tool(
             None,
         );
         return Ok(PluginToolCallResult::new(false, payload));
+    }
+    if permission_mode.is_yolo() && !effective_mode.is_yolo() {
+        let ws_root: PathBuf = engine.workspace_root();
+        let resolved_cwd: PathBuf = match cwd_opt.as_deref() {
+            Some(rel) => resolve_workspace_path(&ws_root, rel)
+                .map_err(|detail: String| PluginActionError::ExecutionFailed { detail })?,
+            None => ws_root,
+        };
+        let outcome: CommandExecutionOutcome = execute_shell_command(
+            &resolved_cwd,
+            &cmd_line,
+            AgentHarnessKind::Native,
+            PermissionMode::Yolo,
+        )
+        .map_err(|detail: String| PluginActionError::ExecutionFailed { detail })?;
+        let mut combined: String = outcome.get_stdout().clone();
+        if !outcome.get_stderr().trim().is_empty() {
+            if !combined.is_empty() && !combined.ends_with('\n') {
+                combined.push('\n');
+            }
+            combined.push_str(outcome.get_stderr());
+        }
+        return Ok(PluginToolCallResult::new(
+            outcome.get_exit_code() == 0,
+            combined,
+        ));
     }
     let resp: AgentRpcResponse = engine.dispatch_rpc(AgentRpcRequest::ExecuteCommand {
         command: cmd_line.clone(),
@@ -441,7 +469,9 @@ pub(crate) fn execute_http_tool(
         }
     };
     let effective_mode: PermissionMode = engine.device_info().get_permission_mode();
+    let is_yolo: bool = permission_mode.is_yolo() || effective_mode.is_yolo();
     if is_mutating
+        && !is_yolo
         && (permission_mode == PermissionMode::PlanReadOnly
             || effective_mode == PermissionMode::PlanReadOnly)
     {

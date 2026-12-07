@@ -1,0 +1,218 @@
+name: Build WebAssembly bundle
+description: Build release wasm32-unknown-unknown bundle for euv-agent-app with pinned wasm-bindgen, optional wasm-opt, web entrypoint, and SHA-256 release manifest.
+
+inputs:
+  out-dir:
+    description: Output directory relative to euv-agent/
+    required: false
+    default: dist/web
+  version:
+    description: Optional explicit semantic version override
+    required: false
+    default: ''
+
+outputs:
+  workspace-version:
+    description: Resolved workspace semantic version
+    value: ${{ steps.versions.outputs.workspace }}
+  wasm-bindgen-version:
+    description: Resolved wasm-bindgen version from Cargo.lock
+    value: ${{ steps.versions.outputs.wasm_bindgen }}
+
+runs:
+  using: composite
+  steps:
+    - name: Resolve workspace and wasm-bindgen versions
+      id: versions
+      shell: bash
+      working-directory: euv-agent
+      env:
+        VERSION_OVERRIDE: ${{ inputs.version }}
+      run: |
+        set -euo pipefail
+        python3 - <<'PY' >> "$GITHUB_OUTPUT"
+        import json
+        import os
+        from pathlib import Path
+        import subprocess
+        import tomllib
+
+        cargo_toml = tomllib.loads(Path('Cargo.toml').read_text(encoding='utf-8'))
+        workspace_version = (os.environ.get('VERSION_OVERRIDE') or '').strip() or cargo_toml['workspace']['package']['version']
+        meta = json.loads(
+            subprocess.check_output(
+                [
+                    'cargo',
+                    'metadata',
+                    '--format-version',
+                    '1',
+                    '--manifest-path',
+                    'app/Cargo.toml',
+                    '--filter-platform',
+                    'wasm32-unknown-unknown',
+                ],
+                text=True,
+            )
+        )
+        pkgs = {pkg['id']: pkg for pkg in meta['packages']}
+        app_id = next(pkg['id'] for pkg in meta['packages'] if pkg['name'] == 'euv-agent-app')
+        app_node = next(node for node in meta['resolve']['nodes'] if node['id'] == app_id)
+        wb_version = next(
+            pkgs[dep]['version']
+            for dep in app_node['dependencies']
+            if pkgs[dep]['name'] == 'wasm-bindgen'
+        )
+        print(f'workspace={workspace_version}')
+        print(f'wasm_bindgen={wb_version}')
+        PY
+
+    - name: Cache wasm-bindgen-cli
+      id: cache_wasm_bindgen
+      uses: actions/cache@v4
+      with:
+        path: ~/.cargo/bin/wasm-bindgen
+        key: wasm-bindgen-cli-${{ steps.versions.outputs.wasm_bindgen }}-${{ runner.os }}
+
+    - name: Install wasm-bindgen-cli and optional wasm-opt
+      shell: bash
+      env:
+        WASM_BINDGEN_VERSION: ${{ steps.versions.outputs.wasm_bindgen }}
+      run: |
+        set -euo pipefail
+        mkdir -p "${HOME}/.cargo/bin"
+        echo "${HOME}/.cargo/bin" >> "${GITHUB_PATH}"
+        export PATH="${HOME}/.cargo/bin:${PATH}"
+        if ! command -v wasm-bindgen >/dev/null 2>&1 || [ "$(wasm-bindgen --version)" != "wasm-bindgen ${WASM_BINDGEN_VERSION}" ]; then
+          TMP_DIR="$(mktemp -d)"
+          TARBALL_URL="https://github.com/wasm-bindgen/wasm-bindgen/releases/download/${WASM_BINDGEN_VERSION}/wasm-bindgen-${WASM_BINDGEN_VERSION}-x86_64-unknown-linux-musl.tar.gz"
+          if curl -fsSL "${TARBALL_URL}" -o "${TMP_DIR}/wasm-bindgen.tar.gz"; then
+            tar -xzf "${TMP_DIR}/wasm-bindgen.tar.gz" -C "${TMP_DIR}"
+            WB_BIN="$(find "${TMP_DIR}" -type f -name wasm-bindgen | head -n 1)"
+            if [ -n "${WB_BIN}" ]; then
+              install -m 0755 "${WB_BIN}" "${HOME}/.cargo/bin/wasm-bindgen"
+            fi
+          fi
+          rm -rf "${TMP_DIR}"
+        fi
+        if ! command -v wasm-bindgen >/dev/null 2>&1 || [ "$(wasm-bindgen --version)" != "wasm-bindgen ${WASM_BINDGEN_VERSION}" ]; then
+          for attempt in 1 2 3 4; do
+            if cargo install --locked wasm-bindgen-cli --version "${WASM_BINDGEN_VERSION}"; then
+              break
+            fi
+            echo "Retrying wasm-bindgen-cli install (attempt ${attempt})..."
+          done
+        fi
+        [ "$(wasm-bindgen --version)" = "wasm-bindgen ${WASM_BINDGEN_VERSION}" ]
+        echo "Installed $(wasm-bindgen --version)"
+        if ! command -v wasm-opt >/dev/null 2>&1; then
+          sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends binaryen || true
+        fi
+        if command -v wasm-opt >/dev/null 2>&1; then
+          echo "Installed $(wasm-opt --version)"
+        else
+          echo "wasm-opt unavailable; skipping optional binaryen pass"
+        fi
+
+    - name: Compile and package release WebAssembly bundle
+      shell: bash
+      working-directory: euv-agent
+      env:
+        OUT_DIR: ${{ inputs.out-dir }}
+        WORKSPACE_VERSION: ${{ steps.versions.outputs.workspace }}
+      run: |
+        set -euo pipefail
+        export PATH="${HOME}/.cargo/bin:${PATH}"
+        rm -rf "${OUT_DIR}"
+        mkdir -p "${OUT_DIR}"
+
+        RUSTFLAGS='-C target-feature=+bulk-memory -C target-feature=+simd128 --cfg getrandom_backend="wasm_js"' \
+        CARGO_PROFILE_RELEASE_PANIC=abort \
+          cargo build --release --target wasm32-unknown-unknown --lib -p euv-agent-app
+
+        WASM_INPUT="target/wasm32-unknown-unknown/release/euv_agent_app.wasm"
+        test -f "${WASM_INPUT}"
+
+        wasm-bindgen \
+          --target web \
+          --no-typescript \
+          --out-dir "${OUT_DIR}" \
+          --out-name euv_agent_app \
+          "${WASM_INPUT}"
+
+        BG_WASM="${OUT_DIR}/euv_agent_app_bg.wasm"
+        test -f "${BG_WASM}"
+
+        if command -v wasm-opt >/dev/null 2>&1; then
+          if wasm-opt -Oz \
+            --enable-simd \
+            --enable-bulk-memory \
+            --enable-nontrapping-float-to-int \
+            --enable-sign-ext \
+            --enable-mutable-globals \
+            --enable-reference-types \
+            --enable-multivalue \
+            "${BG_WASM}" -o "${OUT_DIR}/euv_agent_app_bg.opt.wasm"; then
+            mv "${OUT_DIR}/euv_agent_app_bg.opt.wasm" "${BG_WASM}"
+          else
+            rm -f "${OUT_DIR}/euv_agent_app_bg.opt.wasm"
+            echo "::warning::wasm-opt failed; keeping unoptimized wasm-bindgen output"
+          fi
+        fi
+
+        python3 - <<'PY'
+        import hashlib
+        import json
+        import os
+        from pathlib import Path
+        import shutil
+
+        out_dir = Path(os.environ['OUT_DIR'])
+        version = os.environ['WORKSPACE_VERSION']
+        wasm_path = out_dir / 'euv_agent_app_bg.wasm'
+        wasm_bytes = wasm_path.stat().st_size
+
+        raw_html = Path('web/index.html').read_text(encoding='utf-8')
+        rendered_html = raw_html.replace('__EUV_WASM_BYTES__', str(wasm_bytes))
+        (out_dir / 'index.html').write_text(rendered_html, encoding='utf-8')
+        (out_dir / '404.html').write_text(rendered_html, encoding='utf-8')
+        shutil.copy2('web/manifest.webmanifest', out_dir / 'manifest.webmanifest')
+        (out_dir / '.nojekyll').write_text('', encoding='utf-8')
+
+        required = [
+            'index.html',
+            '404.html',
+            '.nojekyll',
+            'manifest.webmanifest',
+            'euv_agent_app.js',
+            'euv_agent_app_bg.wasm',
+        ]
+        for rel in required:
+            target = out_dir / rel
+            assert target.is_file(), f'Missing required web bundle artifact: {rel}'
+            if rel != '.nojekyll':
+                assert target.stat().st_size > 0, f'Empty web bundle artifact: {rel}'
+
+        entries = []
+        for path in sorted(p for p in out_dir.rglob('*') if p.is_file() and p.name != 'euv-release.json'):
+            rel = path.relative_to(out_dir).as_posix()
+            data = path.read_bytes()
+            entries.append({
+                'path': rel,
+                'bytes': len(data),
+                'sha256': hashlib.sha256(data).hexdigest(),
+            })
+
+        manifest = {
+            'package': 'euv-agent-app',
+            'version': version,
+            'wasm_file': 'euv_agent_app_bg.wasm',
+            'files': entries,
+        }
+        (out_dir / 'euv-release.json').write_text(
+            json.dumps(manifest, indent=2) + '\n',
+            encoding='utf-8',
+        )
+        print(f'Packaged euv-agent web bundle v{version}: {len(entries)} files, wasm={wasm_bytes} bytes')
+        PY
+
+        ls -lh "${OUT_DIR}"

@@ -41,3 +41,24 @@ fn rejects_dynamic_action_panel_violating_single_primary_rule() {
     };
     assert!(validate_dynamic_ui_block(&invalid_progress).is_err());
 }
+
+#[test]
+fn approval_gate_validates_and_parses_even_with_empty_or_omitted_risk_summary() {
+    let long_cmd: String = "echo ".to_string() + &"x".repeat(1200);
+    let gate: DynamicUiBlock = DynamicUiBlock::ApprovalGate {
+        approval_id: "apr-99".to_string(),
+        title: "Permission Required".to_string(),
+        command_or_path: long_cmd,
+        risk_summary: String::new(),
+        allow_yolo_shortcut: true,
+    };
+    assert!(validate_dynamic_ui_block(&gate).is_ok());
+    let markdown: &str = "```euv-ui\n{\"component\":\"approval_gate\",\"approval_id\":\"apr-100\",\"title\":\"Run Command\",\"command_or_path\":\"cargo test\",\"allow_yolo_shortcut\":true}\n```";
+    let parsed: ParsedAiResponse = parse_ai_response_segments(markdown);
+    assert_eq!(parsed.get_ui_block_count(), 1);
+    assert!(matches!(
+        parsed.get_segments().first(),
+        Some(ParsedResponseSegment::UiBlock(DynamicUiBlock::ApprovalGate { approval_id, .. }))
+            if approval_id == "apr-100"
+    ));
+}

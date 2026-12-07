@@ -427,3 +427,43 @@ where
         }
     }
 }
+
+/// Writes mono 16 kHz signed 16-bit PCM samples into a canonical 44-byte RIFF/WAVE `.wav` file for local open-source STT runners.
+///
+/// # Arguments
+///
+/// - `&Path` - Destination `.wav` file path.
+/// - `&[i16]` - Mono 16 kHz PCM samples.
+///
+/// # Returns
+///
+/// - `io::Result<()>` - Success or filesystem I/O error.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn write_pcm16_mono_16k_wav(path: &Path, samples: &[i16]) -> io::Result<()> {
+    let data_bytes: u32 = (samples.len().saturating_mul(2)) as u32;
+    let riff_size: u32 = 36u32.saturating_add(data_bytes);
+    let sample_rate: u32 = 16_000;
+    let byte_rate: u32 = sample_rate * 2;
+    let mut header: [u8; 44] = [0u8; 44];
+    header[0..4].copy_from_slice(b"RIFF");
+    header[4..8].copy_from_slice(&riff_size.to_le_bytes());
+    header[8..12].copy_from_slice(b"WAVE");
+    header[12..16].copy_from_slice(b"fmt ");
+    header[16..20].copy_from_slice(&16u32.to_le_bytes());
+    header[20..22].copy_from_slice(&1u16.to_le_bytes());
+    header[22..24].copy_from_slice(&1u16.to_le_bytes());
+    header[24..28].copy_from_slice(&sample_rate.to_le_bytes());
+    header[28..32].copy_from_slice(&byte_rate.to_le_bytes());
+    header[32..34].copy_from_slice(&2u16.to_le_bytes());
+    header[34..36].copy_from_slice(&16u16.to_le_bytes());
+    header[36..40].copy_from_slice(b"data");
+    header[40..44].copy_from_slice(&data_bytes.to_le_bytes());
+    let mut file: File = File::create(path)?;
+    file.write_all(&header)?;
+    let mut pcm_bytes: Vec<u8> = Vec::with_capacity(samples.len().saturating_mul(2));
+    for &sample in samples.iter() {
+        pcm_bytes.extend_from_slice(&sample.to_le_bytes());
+    }
+    file.write_all(&pcm_bytes)?;
+    file.flush()
+}

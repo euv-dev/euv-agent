@@ -14,295 +14,7 @@ pub(crate) fn draw_app_icon_glyph(
     dl: &mut DisplayList,
     color: Color,
 ) {
-    match glyph {
-        AppIconGlyph::Sun => {
-            draw_euv_icon(EuvIconName::Sun, bounds, dl, color);
-            return;
-        }
-        AppIconGlyph::Moon => {
-            draw_euv_icon(EuvIconName::Moon, bounds, dl, color);
-            return;
-        }
-        AppIconGlyph::Refresh => {
-            draw_euv_icon(EuvIconName::Refresh, bounds, dl, color);
-            return;
-        }
-        AppIconGlyph::Close => {
-            draw_euv_icon(EuvIconName::Close, bounds, dl, color);
-            return;
-        }
-        AppIconGlyph::Menu => {
-            draw_euv_icon(EuvIconName::Menu, bounds, dl, color);
-            return;
-        }
-        AppIconGlyph::Trash => {
-            draw_euv_icon(EuvIconName::Trash, bounds, dl, color);
-            return;
-        }
-        _ => {}
-    }
-    let width_val: f32 = bounds.get_width().max(8.0);
-    let height_val: f32 = bounds.get_height().max(8.0);
-    let side: f32 = width_val.min(height_val);
-    let ox: f32 = bounds.get_x() + (width_val - side) * 0.5;
-    let oy: f32 = bounds.get_y() + (height_val - side) * 0.5;
-    let u: f32 = side / 16.0;
-    let sw: f32 = (side * 0.11).clamp(1.25, 2.0);
-    let pt = |px: f32, py: f32| -> Point { Point::new(ox + px * u, oy + py * u) };
-    let seg = |list: &mut DisplayList, ax: f32, ay: f32, bx: f32, by: f32| {
-        list.push(DrawCommand::Line {
-            from: pt(ax, ay),
-            to: pt(bx, by),
-            color,
-            width: sw,
-        });
-    };
-    match glyph {
-        AppIconGlyph::Sidebar => {
-            dl.push(DrawCommand::FillRoundedRect {
-                rect: Rect::new(ox + 2.0 * u, oy + 2.5 * u, 12.0 * u, 11.0 * u),
-                color: COLOR_TRANSPARENT,
-                radius: CornerRadius::all((2.0 * u).max(1.5)),
-                border: Border::new(sw, color),
-            });
-            seg(dl, 6.0, 2.8, 6.0, 13.2);
-        }
-        AppIconGlyph::Files => {
-            seg(dl, 2.0, 3.6, 6.4, 3.6);
-            seg(dl, 6.4, 3.6, 7.8, 5.2);
-            seg(dl, 7.8, 5.2, 14.0, 5.2);
-            seg(dl, 14.0, 5.2, 14.0, 12.8);
-            seg(dl, 14.0, 12.8, 2.0, 12.8);
-            seg(dl, 2.0, 12.8, 2.0, 3.6);
-        }
-        AppIconGlyph::Cpu => {
-            dl.push(DrawCommand::FillRoundedRect {
-                rect: Rect::new(ox + 4.4 * u, oy + 4.4 * u, 7.2 * u, 7.2 * u),
-                color: COLOR_TRANSPARENT,
-                radius: CornerRadius::all((1.6 * u).max(1.0)),
-                border: Border::new(sw, color),
-            });
-            dl.push(DrawCommand::FillRoundedRect {
-                rect: Rect::new(ox + 6.8 * u, oy + 6.8 * u, 2.4 * u, 2.4 * u),
-                color,
-                radius: CornerRadius::all((0.6 * u).max(0.5)),
-                border: Border::default(),
-            });
-            seg(dl, 6.2, 2.0, 6.2, 4.4);
-            seg(dl, 9.8, 2.0, 9.8, 4.4);
-            seg(dl, 6.2, 11.6, 6.2, 14.0);
-            seg(dl, 9.8, 11.6, 9.8, 14.0);
-            seg(dl, 2.0, 6.2, 4.4, 6.2);
-            seg(dl, 2.0, 9.8, 4.4, 9.8);
-            seg(dl, 11.6, 6.2, 14.0, 6.2);
-            seg(dl, 11.6, 9.8, 14.0, 9.8);
-        }
-        AppIconGlyph::Gear => {
-            dl.push(DrawCommand::FillRoundedRect {
-                rect: Rect::new(ox + 5.4 * u, oy + 5.4 * u, 5.2 * u, 5.2 * u),
-                color: COLOR_TRANSPARENT,
-                radius: CornerRadius::all(2.6 * u),
-                border: Border::new(sw, color),
-            });
-            let dirs: [(f32, f32); 8] = [
-                (1.0, 0.0),
-                (0.707, 0.707),
-                (0.0, 1.0),
-                (-0.707, 0.707),
-                (-1.0, 0.0),
-                (-0.707, -0.707),
-                (0.0, -1.0),
-                (0.707, -0.707),
-            ];
-            for (dx, dy) in dirs.into_iter() {
-                seg(
-                    dl,
-                    8.0 + dx * 3.8,
-                    8.0 + dy * 3.8,
-                    8.0 + dx * 6.0,
-                    8.0 + dy * 6.0,
-                );
-            }
-        }
-        AppIconGlyph::Plus => {
-            seg(dl, 3.2, 8.0, 12.8, 8.0);
-            seg(dl, 8.0, 3.2, 8.0, 12.8);
-        }
-        AppIconGlyph::Chat => {
-            dl.push(DrawCommand::FillRoundedRect {
-                rect: Rect::new(ox + 2.2 * u, oy + 2.6 * u, 11.6 * u, 8.6 * u),
-                color: COLOR_TRANSPARENT,
-                radius: CornerRadius::all((2.4 * u).max(1.5)),
-                border: Border::new(sw, color),
-            });
-            seg(dl, 4.8, 11.2, 3.6, 13.6);
-            seg(dl, 3.6, 13.6, 7.2, 11.2);
-        }
-        AppIconGlyph::Clock => {
-            dl.push(DrawCommand::FillRoundedRect {
-                rect: Rect::new(ox + 2.2 * u, oy + 2.2 * u, 11.6 * u, 11.6 * u),
-                color: COLOR_TRANSPARENT,
-                radius: CornerRadius::all(5.8 * u),
-                border: Border::new(sw, color),
-            });
-            seg(dl, 8.0, 4.6, 8.0, 8.0);
-            seg(dl, 8.0, 8.0, 10.8, 9.6);
-        }
-        AppIconGlyph::Terminal => {
-            dl.push(DrawCommand::FillRoundedRect {
-                rect: Rect::new(ox + 2.0 * u, oy + 2.6 * u, 12.0 * u, 10.8 * u),
-                color: COLOR_TRANSPARENT,
-                radius: CornerRadius::all((2.0 * u).max(1.5)),
-                border: Border::new(sw, color),
-            });
-            seg(dl, 4.6, 5.8, 7.2, 8.0);
-            seg(dl, 7.2, 8.0, 4.6, 10.2);
-            seg(dl, 8.4, 10.2, 11.4, 10.2);
-        }
-        AppIconGlyph::Swarm => {
-            seg(dl, 8.0, 4.2, 4.0, 11.4);
-            seg(dl, 8.0, 4.2, 12.0, 11.4);
-            seg(dl, 4.0, 11.4, 12.0, 11.4);
-            let nodes: [(f32, f32); 3] = [(8.0, 3.8), (3.8, 11.8), (12.2, 11.8)];
-            for (nx, ny) in nodes.into_iter() {
-                dl.push(DrawCommand::FillRoundedRect {
-                    rect: Rect::new(ox + (nx - 1.9) * u, oy + (ny - 1.9) * u, 3.8 * u, 3.8 * u),
-                    color,
-                    radius: CornerRadius::all(1.9 * u),
-                    border: Border::default(),
-                });
-            }
-        }
-        AppIconGlyph::Rules => {
-            dl.push(DrawCommand::FillRoundedRect {
-                rect: Rect::new(ox + 3.0 * u, oy + 2.2 * u, 10.0 * u, 11.6 * u),
-                color: COLOR_TRANSPARENT,
-                radius: CornerRadius::all((1.8 * u).max(1.0)),
-                border: Border::new(sw, color),
-            });
-            seg(dl, 5.4, 5.4, 10.6, 5.4);
-            seg(dl, 5.4, 8.0, 10.6, 8.0);
-            seg(dl, 5.4, 10.6, 9.2, 10.6);
-        }
-        AppIconGlyph::Memory => {
-            dl.push(DrawCommand::FillRoundedRect {
-                rect: Rect::new(ox + 2.6 * u, oy + 2.4 * u, 10.8 * u, 4.0 * u),
-                color: COLOR_TRANSPARENT,
-                radius: CornerRadius::all((1.8 * u).max(1.0)),
-                border: Border::new(sw, color),
-            });
-            dl.push(DrawCommand::FillRoundedRect {
-                rect: Rect::new(ox + 2.6 * u, oy + 6.4 * u, 10.8 * u, 3.8 * u),
-                color: COLOR_TRANSPARENT,
-                radius: CornerRadius::all((1.4 * u).max(1.0)),
-                border: Border::new(sw, color),
-            });
-            dl.push(DrawCommand::FillRoundedRect {
-                rect: Rect::new(ox + 2.6 * u, oy + 10.0 * u, 10.8 * u, 3.8 * u),
-                color: COLOR_TRANSPARENT,
-                radius: CornerRadius::all((1.8 * u).max(1.0)),
-                border: Border::new(sw, color),
-            });
-        }
-        AppIconGlyph::Search | AppIconGlyph::Palette => {
-            dl.push(DrawCommand::FillRoundedRect {
-                rect: Rect::new(ox + 2.4 * u, oy + 2.4 * u, 8.2 * u, 8.2 * u),
-                color: COLOR_TRANSPARENT,
-                radius: CornerRadius::all(4.1 * u),
-                border: Border::new(sw, color),
-            });
-            seg(dl, 9.6, 9.6, 13.6, 13.6);
-        }
-        AppIconGlyph::Replay => {
-            dl.push(DrawCommand::FillRoundedRect {
-                rect: Rect::new(ox + 2.4 * u, oy + 2.4 * u, 11.2 * u, 11.2 * u),
-                color: COLOR_TRANSPARENT,
-                radius: CornerRadius::all((2.2 * u).max(1.5)),
-                border: Border::new(sw, color),
-            });
-            seg(dl, 6.2, 5.0, 11.2, 8.0);
-            seg(dl, 11.2, 8.0, 6.2, 11.0);
-            seg(dl, 6.2, 5.0, 6.2, 11.0);
-        }
-        AppIconGlyph::Plugins => {
-            dl.push(DrawCommand::FillRoundedRect {
-                rect: Rect::new(ox + 2.2 * u, oy + 2.2 * u, 5.0 * u, 5.0 * u),
-                color: COLOR_TRANSPARENT,
-                radius: CornerRadius::all((1.2 * u).max(1.0)),
-                border: Border::new(sw, color),
-            });
-            dl.push(DrawCommand::FillRoundedRect {
-                rect: Rect::new(ox + 8.8 * u, oy + 2.2 * u, 5.0 * u, 5.0 * u),
-                color: COLOR_TRANSPARENT,
-                radius: CornerRadius::all((1.2 * u).max(1.0)),
-                border: Border::new(sw, color),
-            });
-            dl.push(DrawCommand::FillRoundedRect {
-                rect: Rect::new(ox + 2.2 * u, oy + 8.8 * u, 5.0 * u, 5.0 * u),
-                color: COLOR_TRANSPARENT,
-                radius: CornerRadius::all((1.2 * u).max(1.0)),
-                border: Border::new(sw, color),
-            });
-            dl.push(DrawCommand::FillRoundedRect {
-                rect: Rect::new(ox + 8.8 * u, oy + 8.8 * u, 5.0 * u, 5.0 * u),
-                color,
-                radius: CornerRadius::all((1.2 * u).max(1.0)),
-                border: Border::default(),
-            });
-        }
-        AppIconGlyph::Lock => {
-            dl.push(DrawCommand::FillRoundedRect {
-                rect: Rect::new(ox + 3.2 * u, oy + 7.2 * u, 9.6 * u, 6.6 * u),
-                color: COLOR_TRANSPARENT,
-                radius: CornerRadius::all((1.6 * u).max(1.0)),
-                border: Border::new(sw, color),
-            });
-            dl.push(DrawCommand::FillRoundedRect {
-                rect: Rect::new(ox + 5.2 * u, oy + 2.4 * u, 5.6 * u, 5.2 * u),
-                color: COLOR_TRANSPARENT,
-                radius: CornerRadius::all((2.6 * u).max(1.5)),
-                border: Border::new(sw, color),
-            });
-        }
-        AppIconGlyph::Sparkles => {
-            seg(dl, 8.0, 2.0, 8.0, 14.0);
-            seg(dl, 2.0, 8.0, 14.0, 8.0);
-            seg(dl, 4.2, 4.2, 11.8, 11.8);
-            seg(dl, 11.8, 4.2, 4.2, 11.8);
-        }
-        AppIconGlyph::Voice => {
-            dl.push(DrawCommand::FillRoundedRect {
-                rect: Rect::new(ox + 5.8 * u, oy + 2.0 * u, 4.4 * u, 6.8 * u),
-                color: COLOR_TRANSPARENT,
-                radius: CornerRadius::all((2.2 * u).max(1.5)),
-                border: Border::new(sw, color),
-            });
-            seg(dl, 4.0, 7.2, 4.0, 9.4);
-            seg(dl, 4.0, 9.4, 8.0, 11.2);
-            seg(dl, 8.0, 11.2, 12.0, 9.4);
-            seg(dl, 12.0, 9.4, 12.0, 7.2);
-            seg(dl, 8.0, 11.2, 8.0, 13.8);
-            seg(dl, 5.4, 13.8, 10.6, 13.8);
-        }
-        AppIconGlyph::Volume => {
-            seg(dl, 2.2, 6.2, 5.2, 6.2);
-            seg(dl, 5.2, 6.2, 8.6, 3.2);
-            seg(dl, 8.6, 3.2, 8.6, 12.8);
-            seg(dl, 8.6, 12.8, 5.2, 9.8);
-            seg(dl, 5.2, 9.8, 2.2, 9.8);
-            seg(dl, 2.2, 9.8, 2.2, 6.2);
-            seg(dl, 10.6, 5.8, 11.8, 8.0);
-            seg(dl, 11.8, 8.0, 10.6, 10.2);
-            seg(dl, 12.6, 4.2, 14.2, 8.0);
-            seg(dl, 14.2, 8.0, 12.6, 11.8);
-        }
-        AppIconGlyph::Sun
-        | AppIconGlyph::Moon
-        | AppIconGlyph::Refresh
-        | AppIconGlyph::Close
-        | AppIconGlyph::Menu
-        | AppIconGlyph::Trash => {}
-    }
+    draw_exquisite_app_icon(glyph, bounds, dl, color);
 }
 
 /// Maps a manifest icon string key onto its corresponding vector [`AppIconGlyph`].
@@ -375,6 +87,7 @@ where
         FlexShrink(0.0)
     };
     let hover_style: Style = style! {
+        Radius(geo.get_radius_md())
         Background(pal.get_accent())
         Border::new(geo.get_border_width(), pal.get_border())
     };
@@ -389,19 +102,35 @@ where
         draw_app_icon_glyph(glyph, bounds, dl, fg);
     };
     let label_str: String = a11y_label.to_string();
+    let ctx: Context = current_context();
+    let micro_scene: SceneHandle = ctx.get_scene().clone();
+    let btn_slot: Rc<Cell<Option<NodeId>>> = Rc::new(Cell::new(None));
+    let btn_slot_click: Rc<Cell<Option<NodeId>>> = Rc::clone(&btn_slot);
+    let wrapped_click = move |ev: &UiEvent| {
+        if let Some(target_id) = btn_slot_click.get() {
+            let reduced: bool = is_reduced_motion();
+            micro_scene.with_write(
+                |tree: &mut SceneTree| {
+                    attach_micro_transition(tree, target_id, reduced);
+                },
+                (),
+            );
+        }
+        on_click(ev);
+    };
     let btn_node: NodeId = view! {
         row {
             style: btn_style
             role: A11yRole::Button
             a11y_label: label_str
-            on_click: on_click
+            on_click: wrapped_click
             canvas {
                 style: icon_style
                 painter: paint_glyph
             }
         }
     };
-    let ctx: Context = current_context();
+    btn_slot.set(Some(btn_node));
     let hover_paint: PaintStyle = hover_style.get_paint();
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
@@ -566,7 +295,7 @@ pub(crate) fn mount_compact_config_modal(
             st_dismiss.close_overlay(layer);
         }
     });
-    let _ = dialog;
+    let prev_modal_open: Cell<bool> = Cell::new(false);
     let handle_open: SceneHandle = ctx.get_scene().clone();
     let handle_safe: SceneHandle = ctx.get_scene().clone();
     let handle_z: SceneHandle = ctx.get_scene().clone();
@@ -609,11 +338,14 @@ pub(crate) fn mount_compact_config_modal(
         });
         Effect::new(move || {
             let is_open: bool = st_vis.is_layer_visible(layer);
+            let was_open: bool = prev_modal_open.replace(is_open);
+            let reduced: bool = is_app_reduced_motion(&st_vis);
             handle_open.with_write(
                 |tree: &mut SceneTree| {
                     if !is_open {
                         tree.clear_subtree_hover(backdrop);
                         tree.set_scroll_offset(body_wrap, Point::default());
+                        reset_overlay_motion(tree, backdrop, dialog);
                     }
                     if let Some(node) = tree.get_node_mut(backdrop) {
                         let _: &mut LayoutStyle = node
@@ -633,6 +365,9 @@ pub(crate) fn mount_compact_config_modal(
                                 PointerEvents::None
                             });
                         tree.mark_dirty(backdrop, DIRTY_LAYOUT | DIRTY_PAINT);
+                    }
+                    if is_open && !was_open {
+                        animate_modal_enter(tree, backdrop, dialog, reduced);
                     }
                 },
                 (),
@@ -778,7 +513,7 @@ pub(crate) fn mount_tablet_history_drawer(state: &AgentClientState, tokens: Them
             st_dismiss.close_overlay(OverlayLayer::TabletHistoryDrawer);
         }
     });
-    let _ = panel;
+    let prev_drawer_open: Cell<bool> = Cell::new(false);
     let handle_open: SceneHandle = ctx.get_scene().clone();
     let handle_safe: SceneHandle = ctx.get_scene().clone();
     let handle_z: SceneHandle = ctx.get_scene().clone();
@@ -821,10 +556,13 @@ pub(crate) fn mount_tablet_history_drawer(state: &AgentClientState, tokens: Them
         });
         Effect::new(move || {
             let is_open: bool = st_vis.is_layer_visible(OverlayLayer::TabletHistoryDrawer);
+            let was_open: bool = prev_drawer_open.replace(is_open);
+            let reduced: bool = is_app_reduced_motion(&st_vis);
             handle_open.with_write(
                 |tree: &mut SceneTree| {
                     if !is_open {
                         tree.clear_subtree_hover(backdrop);
+                        reset_overlay_motion(tree, backdrop, panel);
                     }
                     if let Some(node) = tree.get_node_mut(backdrop) {
                         let _: &mut LayoutStyle = node
@@ -846,6 +584,15 @@ pub(crate) fn mount_tablet_history_drawer(state: &AgentClientState, tokens: Them
                         tree.mark_dirty(
                             backdrop,
                             DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT | DIRTY_PAINT,
+                        );
+                    }
+                    if is_open && !was_open {
+                        animate_drawer_enter(
+                            tree,
+                            backdrop,
+                            panel,
+                            MOTION_DRAWER_LEFT_OFFSET_PX,
+                            reduced,
                         );
                     }
                 },
@@ -1228,11 +975,24 @@ pub(crate) fn mount_center_stage(
     let active_vid_sig: Signal<String> = state.get_active_plugin_view_id();
     let is_compact: bool = vp_mode == WorkspaceViewportMode::Mobile;
     let st_body: AgentClientState = state.clone();
+    let ctx: Context = current_context();
+    let stage_scene: SceneHandle = ctx.get_scene().clone();
+    let mounted_initial: Rc<Cell<bool>> = Rc::new(Cell::new(false));
     let build_center_body = move || -> Vec<NodeId> {
         let live_tok: ThemeTokens = live_tokens_untracked(tokens);
         let active_vid: String = active_vid_sig.get();
         let child: NodeId =
             mount_plugin_view(&active_vid, &st_body, live_tok, is_compact, vp_height);
+        let had_initial: bool = mounted_initial.replace(true);
+        if had_initial {
+            let reduced: bool = is_app_reduced_motion(&st_body);
+            stage_scene.with_write(
+                |tree: &mut SceneTree| {
+                    animate_center_view_enter(tree, child, reduced);
+                },
+                (),
+            );
+        }
         vec![child]
     };
     let body_host_style: Style = style! {
@@ -1702,6 +1462,40 @@ pub fn mount_agent_root(state: &AgentClientState) -> NodeId {
             )
         },
     );
+    let voice_call_slot: NodeId = mount_lazy_overlay_slot(
+        state,
+        state.get_voice_call_open(),
+        |st: &AgentClientState, tok: ThemeTokens| {
+            let st_mute: AgentClientState = st.clone();
+            let st_flush: AgentClientState = st.clone();
+            let st_int: AgentClientState = st.clone();
+            let st_end: AgentClientState = st.clone();
+            let st_dl: AgentClientState = st.clone();
+            let reduced: bool = is_app_reduced_motion(st);
+            let body: NodeId = mount_voice_call_overlay(
+                st.get_voice_call_snapshot(),
+                (
+                    move |_: &UiEvent| st_mute.toggle_voice_call_mute(),
+                    move |_: &UiEvent| st_flush.flush_voice_call_utterance(),
+                    move |_: &UiEvent| st_int.interrupt_voice_call_speech(),
+                ),
+                (
+                    move |_: &UiEvent| st_end.end_voice_call(),
+                    move |_: &UiEvent| st_dl.download_default_voice_call_models(),
+                ),
+                tok,
+                reduced,
+            );
+            mount_compact_config_modal(
+                st,
+                OverlayLayer::VoiceCallOverlay,
+                SHELL_MODAL_VOICE_CALL_TITLE,
+                SHELL_OVERLAY_VOICE_CALL,
+                body,
+                tok,
+            )
+        },
+    );
     let root_style: Style = style! {
         Width(Length::Percent(100.0))
         Height(Length::Percent(100.0))
@@ -1718,6 +1512,7 @@ pub fn mount_agent_root(state: &AgentClientState) -> NodeId {
             { code_modal_slot }
             { models_slot }
             { palette_slot }
+            { voice_call_slot }
         }
     };
     attach_live_theme_remap(state, root_node, tokens);

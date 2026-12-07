@@ -65,6 +65,8 @@ pub enum OverlayLayer {
     CodeViewer,
     /// Unified `Cmd+K` Command Palette fuzzy-searching enabled plugin commands, views, models, and files.
     CommandPalette,
+    /// Full-featured custom-drawn GPU Real-Time Open-Source Voice Call overlay.
+    VoiceCallOverlay,
 }
 
 /// Asynchronous event emitted by background voice TTS, STT, and model download threads.

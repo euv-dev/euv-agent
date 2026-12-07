@@ -1,0 +1,46 @@
+name: Checkout sibling workspace dependencies
+description: Check out sibling euv and hyperlane repositories beside euv-agent for Cargo path dependencies.
+
+inputs:
+  euv-ref:
+    description: Git ref (branch, tag, or SHA) of euv-dev/euv to check out
+    required: false
+    default: master
+  hyperlane-ref:
+    description: Git ref (branch, tag, or SHA) of hyperlane-dev/hyperlane to check out
+    required: false
+    default: master
+  token:
+    description: GitHub token for checking out sibling repositories
+    required: false
+    default: ''
+
+runs:
+  using: composite
+  steps:
+    - name: Checkout sibling euv repository
+      uses: actions/checkout@v4
+      with:
+        repository: euv-dev/euv
+        ref: ${{ inputs.euv-ref }}
+        path: euv
+        token: ${{ inputs.token || github.token }}
+
+    - name: Checkout sibling hyperlane repository
+      uses: actions/checkout@v4
+      with:
+        repository: hyperlane-dev/hyperlane
+        ref: ${{ inputs.hyperlane-ref }}
+        path: hyperlane
+        token: ${{ inputs.token || github.token }}
+
+    - name: Verify sibling workspace layout
+      shell: bash
+      run: |
+        set -euo pipefail
+        test -f euv-agent/Cargo.toml
+        test -f euv/Cargo.toml
+        test -f euv/ui/Cargo.toml
+        test -f euv/automation/Cargo.toml
+        test -f hyperlane/request/Cargo.toml
+        echo "Sibling workspace verified: euv-agent, euv, hyperlane"

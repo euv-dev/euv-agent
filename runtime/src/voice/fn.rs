@@ -1,52 +1,64 @@
 use super::*;
 
-/// Returns the built-in catalog of offline OS, downloadable local neural, and OpenAI-compatible TTS and STT models.
+/// Returns the cross-platform open-source local and OpenAI-compatible TTS and STT model catalog (zero OS speech dependencies).
 ///
 /// # Returns
 ///
-/// - `Vec<BuiltInVoiceModelSpec>` - Ordered voice model catalog covering both TTS and STT.
+/// - `Vec<BuiltInVoiceModelSpec>` - Ordered catalog of 5 TTS models and 5 STT models.
 #[must_use]
 pub fn builtin_voice_model_catalog() -> Vec<BuiltInVoiceModelSpec> {
-    let mut os_zh: BuiltInVoiceModelSpec = BuiltInVoiceModelSpec::new(
-        VOICE_MODEL_ID_OS_TTS_ZH.to_string(),
-        VOICE_NAME_OS_TTS_ZH.to_string(),
-        VoiceModelKind::Tts,
-        VoiceBackendKind::Tts(TtsBackendKind::BuiltInOs),
-        vec![
-            VOICE_LANG_ZH_CN.to_string(),
-            VOICE_LANG_ZH_TW.to_string(),
-            VOICE_LANG_ZH_HK.to_string(),
-        ],
-        VOICE_SIZE_BUILTIN.to_string(),
-        VOICE_DESC_OS_TTS_ZH.to_string(),
-    );
-    let _: &mut BuiltInVoiceModelSpec = os_zh.set_is_os_builtin(true);
-    let mut os_en: BuiltInVoiceModelSpec = BuiltInVoiceModelSpec::new(
-        VOICE_MODEL_ID_OS_TTS_EN.to_string(),
-        VOICE_NAME_OS_TTS_EN.to_string(),
-        VoiceModelKind::Tts,
-        VoiceBackendKind::Tts(TtsBackendKind::BuiltInOs),
-        vec![VOICE_LANG_EN_US.to_string(), VOICE_LANG_EN_GB.to_string()],
-        VOICE_SIZE_BUILTIN.to_string(),
-        VOICE_DESC_OS_TTS_EN.to_string(),
-    );
-    let _: &mut BuiltInVoiceModelSpec = os_en.set_is_os_builtin(true);
     let mut kokoro: BuiltInVoiceModelSpec = BuiltInVoiceModelSpec::new(
-        VOICE_MODEL_ID_KOKORO_82M.to_string(),
-        VOICE_NAME_KOKORO_82M.to_string(),
+        VOICE_MODEL_ID_KOKORO_V1.to_string(),
+        VOICE_NAME_KOKORO_V1.to_string(),
         VoiceModelKind::Tts,
         VoiceBackendKind::Tts(TtsBackendKind::LocalNeuralModel),
         vec![
-            VOICE_LANG_EN_US.to_string(),
             VOICE_LANG_ZH_CN.to_string(),
+            VOICE_LANG_EN_US.to_string(),
             VOICE_LANG_JA_JP.to_string(),
         ],
-        VOICE_SIZE_KOKORO_82M.to_string(),
-        VOICE_DESC_KOKORO_82M.to_string(),
+        VOICE_SIZE_KOKORO_V1.to_string(),
+        VOICE_DESC_KOKORO_V1.to_string(),
     );
     let _: &mut BuiltInVoiceModelSpec = kokoro
-        .set_download_url(VOICE_URL_KOKORO_82M.to_string())
-        .set_filename(VOICE_FILE_KOKORO_82M.to_string());
+        .set_download_url(VOICE_URL_KOKORO_V1.to_string())
+        .set_filename(VOICE_FILE_KOKORO_V1.to_string());
+    let mut piper_zh: BuiltInVoiceModelSpec = BuiltInVoiceModelSpec::new(
+        VOICE_MODEL_ID_PIPER_ZH.to_string(),
+        VOICE_NAME_PIPER_ZH.to_string(),
+        VoiceModelKind::Tts,
+        VoiceBackendKind::Tts(TtsBackendKind::LocalNeuralModel),
+        vec![VOICE_LANG_ZH_CN.to_string()],
+        VOICE_SIZE_PIPER_ZH.to_string(),
+        VOICE_DESC_PIPER_ZH.to_string(),
+    );
+    let _: &mut BuiltInVoiceModelSpec = piper_zh
+        .set_download_url(VOICE_URL_PIPER_ZH.to_string())
+        .set_filename(VOICE_FILE_PIPER_ZH.to_string());
+    let mut piper_en: BuiltInVoiceModelSpec = BuiltInVoiceModelSpec::new(
+        VOICE_MODEL_ID_PIPER_EN.to_string(),
+        VOICE_NAME_PIPER_EN.to_string(),
+        VoiceModelKind::Tts,
+        VoiceBackendKind::Tts(TtsBackendKind::LocalNeuralModel),
+        vec![VOICE_LANG_EN_US.to_string()],
+        VOICE_SIZE_PIPER_EN.to_string(),
+        VOICE_DESC_PIPER_EN.to_string(),
+    );
+    let _: &mut BuiltInVoiceModelSpec = piper_en
+        .set_download_url(VOICE_URL_PIPER_EN.to_string())
+        .set_filename(VOICE_FILE_PIPER_EN.to_string());
+    let mut matcha: BuiltInVoiceModelSpec = BuiltInVoiceModelSpec::new(
+        VOICE_MODEL_ID_MATCHA_ZH_EN.to_string(),
+        VOICE_NAME_MATCHA_ZH_EN.to_string(),
+        VoiceModelKind::Tts,
+        VoiceBackendKind::Tts(TtsBackendKind::LocalNeuralModel),
+        vec![VOICE_LANG_ZH_CN.to_string(), VOICE_LANG_EN_US.to_string()],
+        VOICE_SIZE_MATCHA_ZH_EN.to_string(),
+        VOICE_DESC_MATCHA_ZH_EN.to_string(),
+    );
+    let _: &mut BuiltInVoiceModelSpec = matcha
+        .set_download_url(VOICE_URL_MATCHA_ZH_EN.to_string())
+        .set_filename(VOICE_FILE_MATCHA_ZH_EN.to_string());
     let api_tts: BuiltInVoiceModelSpec = BuiltInVoiceModelSpec::new(
         VOICE_MODEL_ID_API_TTS.to_string(),
         VOICE_NAME_API_TTS.to_string(),
@@ -60,20 +72,23 @@ pub fn builtin_voice_model_catalog() -> Vec<BuiltInVoiceModelSpec> {
         VOICE_SIZE_CLOUD_API.to_string(),
         VOICE_DESC_API_TTS.to_string(),
     );
-    let mut apple_stt: BuiltInVoiceModelSpec = BuiltInVoiceModelSpec::new(
-        VOICE_MODEL_ID_APPLE_STT.to_string(),
-        VOICE_NAME_APPLE_STT.to_string(),
+    let mut sensevoice: BuiltInVoiceModelSpec = BuiltInVoiceModelSpec::new(
+        VOICE_MODEL_ID_SENSEVOICE_SMALL.to_string(),
+        VOICE_NAME_SENSEVOICE_SMALL.to_string(),
         VoiceModelKind::Stt,
-        VoiceBackendKind::Stt(SttBackendKind::BuiltInAppleSpeech),
+        VoiceBackendKind::Stt(SttBackendKind::LocalOnnxModel),
         vec![
             VOICE_LANG_ZH_CN.to_string(),
             VOICE_LANG_EN_US.to_string(),
             VOICE_LANG_JA_JP.to_string(),
+            VOICE_LANG_YUE.to_string(),
         ],
-        VOICE_SIZE_BUILTIN.to_string(),
-        VOICE_DESC_APPLE_STT.to_string(),
+        VOICE_SIZE_SENSEVOICE_SMALL.to_string(),
+        VOICE_DESC_SENSEVOICE_SMALL.to_string(),
     );
-    let _: &mut BuiltInVoiceModelSpec = apple_stt.set_is_os_builtin(true);
+    let _: &mut BuiltInVoiceModelSpec = sensevoice
+        .set_download_url(VOICE_URL_SENSEVOICE_SMALL.to_string())
+        .set_filename(VOICE_FILE_SENSEVOICE_SMALL.to_string());
     let mut whisper_tiny: BuiltInVoiceModelSpec = BuiltInVoiceModelSpec::new(
         VOICE_MODEL_ID_WHISPER_TINY.to_string(),
         VOICE_NAME_WHISPER_TINY.to_string(),
@@ -136,11 +151,12 @@ pub fn builtin_voice_model_catalog() -> Vec<BuiltInVoiceModelSpec> {
         VOICE_DESC_API_STT.to_string(),
     );
     vec![
-        os_zh,
-        os_en,
         kokoro,
+        piper_zh,
+        piper_en,
+        matcha,
         api_tts,
-        apple_stt,
+        sensevoice,
         whisper_tiny,
         whisper_base,
         whisper_small,
@@ -148,7 +164,7 @@ pub fn builtin_voice_model_catalog() -> Vec<BuiltInVoiceModelSpec> {
     ]
 }
 
-/// Looks up a voice model descriptor by identifier from the built-in catalog.
+/// Looks up a voice model descriptor by identifier from the open-source catalog.
 ///
 /// # Arguments
 ///
@@ -165,6 +181,60 @@ pub fn find_voice_model_spec(model_id: &str) -> Option<BuiltInVoiceModelSpec> {
         .find(|spec: &BuiltInVoiceModelSpec| spec.get_id().as_str() == needle)
 }
 
+/// Returns the portable open-source voice runner archive download URL matching the active host OS and CPU architecture.
+///
+/// # Returns
+///
+/// - `&'static str` - HTTPS download URL for the cross-platform `sherpa-onnx` portable runtime.
+#[must_use]
+pub fn open_source_runtime_download_url() -> &'static str {
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    {
+        VOICE_RUNTIME_URL_MACOS_ARM64
+    }
+    #[cfg(all(target_os = "macos", not(target_arch = "aarch64")))]
+    {
+        VOICE_RUNTIME_URL_MACOS_X64
+    }
+    #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+    {
+        VOICE_RUNTIME_URL_LINUX_ARM64
+    }
+    #[cfg(all(target_os = "linux", not(target_arch = "aarch64")))]
+    {
+        VOICE_RUNTIME_URL_LINUX_X64
+    }
+    #[cfg(target_os = "windows")]
+    {
+        VOICE_RUNTIME_URL_WINDOWS_X64
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+    {
+        VOICE_RUNTIME_URL_LINUX_X64
+    }
+}
+
+/// Resolves the user's home directory across Unix (`HOME`) and Windows (`USERPROFILE`).
+///
+/// # Returns
+///
+/// - `Option<PathBuf>` - Resolved home directory path if present in environment.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+fn resolve_voice_home_dir() -> Option<PathBuf> {
+    if let Ok(home) = env::var(ENV_VAR_HOME)
+        && !home.trim().is_empty()
+    {
+        return Some(PathBuf::from(home));
+    }
+    if let Ok(profile) = env::var(ENV_VAR_USERPROFILE)
+        && !profile.trim().is_empty()
+    {
+        return Some(PathBuf::from(profile));
+    }
+    None
+}
+
 /// Returns the default persistent path (`~/.euv-agent/voice.json`) for storing voice configuration.
 ///
 /// # Returns
@@ -173,21 +243,9 @@ pub fn find_voice_model_spec(model_id: &str) -> Option<BuiltInVoiceModelSpec> {
 #[cfg(not(target_arch = "wasm32"))]
 #[must_use]
 pub fn default_voice_config_path() -> PathBuf {
-    if let Ok(home) = env::var(ENV_VAR_HOME)
-        && !home.trim().is_empty()
-    {
-        return PathBuf::from(home)
-            .join(AGENT_CONFIG_DIR_NAME)
-            .join(VOICE_CONFIG_FILE_NAME);
-    }
-    if let Ok(profile) = env::var(ENV_VAR_USERPROFILE)
-        && !profile.trim().is_empty()
-    {
-        return PathBuf::from(profile)
-            .join(AGENT_CONFIG_DIR_NAME)
-            .join(VOICE_CONFIG_FILE_NAME);
-    }
-    PathBuf::from(AGENT_CONFIG_DIR_NAME).join(VOICE_CONFIG_FILE_NAME)
+    resolve_voice_home_dir()
+        .map(|h: PathBuf| h.join(AGENT_CONFIG_DIR_NAME).join(VOICE_CONFIG_FILE_NAME))
+        .unwrap_or_else(|| PathBuf::from(AGENT_CONFIG_DIR_NAME).join(VOICE_CONFIG_FILE_NAME))
 }
 
 /// Returns the relative fallback voice configuration path on WebAssembly targets.
@@ -205,29 +263,21 @@ pub fn default_voice_config_path() -> PathBuf {
 ///
 /// # Returns
 ///
-/// - `PathBuf` - Resolved local directory for downloaded neural TTS and Whisper weights.
+/// - `PathBuf` - Resolved local directory for downloaded open-source ONNX and GGML weights.
 #[cfg(not(target_arch = "wasm32"))]
 #[must_use]
 pub fn default_voice_models_dir() -> PathBuf {
-    if let Ok(home) = env::var(ENV_VAR_HOME)
-        && !home.trim().is_empty()
-    {
-        return PathBuf::from(home)
-            .join(AGENT_CONFIG_DIR_NAME)
-            .join(VOICE_MODELS_PARENT_DIR)
-            .join(VOICE_MODELS_SUBDIR_NAME);
-    }
-    if let Ok(profile) = env::var(ENV_VAR_USERPROFILE)
-        && !profile.trim().is_empty()
-    {
-        return PathBuf::from(profile)
-            .join(AGENT_CONFIG_DIR_NAME)
-            .join(VOICE_MODELS_PARENT_DIR)
-            .join(VOICE_MODELS_SUBDIR_NAME);
-    }
-    PathBuf::from(AGENT_CONFIG_DIR_NAME)
-        .join(VOICE_MODELS_PARENT_DIR)
-        .join(VOICE_MODELS_SUBDIR_NAME)
+    resolve_voice_home_dir()
+        .map(|h: PathBuf| {
+            h.join(AGENT_CONFIG_DIR_NAME)
+                .join(VOICE_MODELS_PARENT_DIR)
+                .join(VOICE_MODELS_SUBDIR_NAME)
+        })
+        .unwrap_or_else(|| {
+            PathBuf::from(AGENT_CONFIG_DIR_NAME)
+                .join(VOICE_MODELS_PARENT_DIR)
+                .join(VOICE_MODELS_SUBDIR_NAME)
+        })
 }
 
 /// Returns the relative fallback voice models directory on WebAssembly targets.
@@ -243,7 +293,41 @@ pub fn default_voice_models_dir() -> PathBuf {
         .join(VOICE_MODELS_SUBDIR_NAME)
 }
 
-/// Loads persisted voice configuration from `path`, always returning a sanitized copy.
+/// Returns the default local portable runners directory (`~/.euv-agent/bin/voice/`).
+///
+/// # Returns
+///
+/// - `PathBuf` - Resolved local directory for portable open-source voice runner binaries.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+pub fn default_voice_bin_dir() -> PathBuf {
+    resolve_voice_home_dir()
+        .map(|h: PathBuf| {
+            h.join(AGENT_CONFIG_DIR_NAME)
+                .join(VOICE_BIN_PARENT_DIR)
+                .join(VOICE_MODELS_SUBDIR_NAME)
+        })
+        .unwrap_or_else(|| {
+            PathBuf::from(AGENT_CONFIG_DIR_NAME)
+                .join(VOICE_BIN_PARENT_DIR)
+                .join(VOICE_MODELS_SUBDIR_NAME)
+        })
+}
+
+/// Returns the relative fallback voice bin directory on WebAssembly targets.
+///
+/// # Returns
+///
+/// - `PathBuf` - Relative bin directory path.
+#[cfg(target_arch = "wasm32")]
+#[must_use]
+pub fn default_voice_bin_dir() -> PathBuf {
+    PathBuf::from(AGENT_CONFIG_DIR_NAME)
+        .join(VOICE_BIN_PARENT_DIR)
+        .join(VOICE_MODELS_SUBDIR_NAME)
+}
+
+/// Loads persisted voice configuration from `path`, always returning a sanitized open-source copy.
 ///
 /// # Arguments
 ///
@@ -323,7 +407,31 @@ pub fn save_voice_config(path: &Path, config: &VoiceConfig) -> Result<(), String
     Ok(())
 }
 
-/// Lists catalog model identifiers that are immediately ready offline (OS built-ins plus present local weight files).
+/// Resolves the on-disk weight file path for `spec` inside `models_dir`, checking `<models_dir>/<id>/<filename>` first and flat `<models_dir>/<filename>` second.
+///
+/// # Arguments
+///
+/// - `&Path` - Root local voice models directory (`~/.euv-agent/models/voice/`).
+/// - `&BuiltInVoiceModelSpec` - Catalog model descriptor.
+///
+/// # Returns
+///
+/// - `PathBuf` - Resolved existing path or canonical per-model destination path.
+#[must_use]
+pub fn resolve_voice_model_path(models_dir: &Path, spec: &BuiltInVoiceModelSpec) -> PathBuf {
+    let filename: &str = spec.get_filename().as_str();
+    let nested: PathBuf = models_dir.join(spec.get_id().as_str()).join(filename);
+    if nested.is_file() {
+        return nested;
+    }
+    let flat: PathBuf = models_dir.join(filename);
+    if flat.is_file() {
+        return flat;
+    }
+    nested
+}
+
+/// Lists catalog model identifiers whose open-source weight files are installed locally on disk.
 ///
 /// # Arguments
 ///
@@ -331,35 +439,32 @@ pub fn save_voice_config(path: &Path, config: &VoiceConfig) -> Result<(), String
 ///
 /// # Returns
 ///
-/// - `Vec<String>` - Installed and OS built-in catalog model identifiers.
+/// - `Vec<String>` - Installed local catalog model identifiers.
 #[must_use]
 pub fn list_installed_voice_models(models_dir: &Path) -> Vec<String> {
     let mut installed: Vec<String> = Vec::new();
     for spec in builtin_voice_model_catalog() {
-        if spec.get_is_os_builtin() {
-            installed.push(spec.get_id().clone());
+        let filename: &str = spec.get_filename().as_str();
+        if filename.is_empty() {
             continue;
         }
-        let filename: &str = spec.get_filename().as_str();
-        if !filename.is_empty() {
-            let candidate: PathBuf = models_dir.join(filename);
-            if let Ok(meta) = fs::metadata(&candidate)
-                && meta.is_file()
-                && meta.len() > 0
-            {
-                installed.push(spec.get_id().clone());
-            }
+        let candidate: PathBuf = resolve_voice_model_path(models_dir, &spec);
+        if let Ok(meta) = fs::metadata(&candidate)
+            && meta.is_file()
+            && meta.len() > 0
+        {
+            installed.push(spec.get_id().clone());
         }
     }
     installed
 }
 
-/// Downloads a local neural voice model weight file into `models_dir` using streaming temp-file write and atomic rename.
+/// Downloads an open-source voice model weight file into `<models_dir>/<model_id>/<filename>` via atomic temp-file rename.
 ///
 /// # Arguments
 ///
 /// - `&BuiltInVoiceModelSpec` - Catalog specification describing the weight URL and filename.
-/// - `&Path` - Target directory (`~/.euv-agent/models/voice/`).
+/// - `&Path` - Target root directory (`~/.euv-agent/models/voice/`).
 ///
 /// # Returns
 ///
@@ -374,10 +479,11 @@ pub fn download_voice_model(
     if url.is_empty() || filename.is_empty() {
         return Err(ERR_VOICE_NO_DOWNLOAD_URL.to_string());
     }
-    fs::create_dir_all(models_dir)
-        .map_err(|err: io::Error| format!("create voice models dir failed: {err}"))?;
-    let dest_path: PathBuf = models_dir.join(filename);
-    let tmp_path: PathBuf = models_dir.join(format!("{filename}.{VOICE_PART_EXT}"));
+    let model_subdir: PathBuf = models_dir.join(spec.get_id().as_str());
+    fs::create_dir_all(&model_subdir)
+        .map_err(|err: io::Error| format!("create voice model dir failed: {err}"))?;
+    let dest_path: PathBuf = model_subdir.join(filename);
+    let tmp_path: PathBuf = model_subdir.join(format!("{filename}.{VOICE_PART_EXT}"));
     let client: HttpClient = build_voice_http_client(VOICE_DOWNLOAD_TIMEOUT_SECS);
     let mut req: RequestBuilder = client.get(url);
     let response: HttpResponse = req
@@ -419,7 +525,75 @@ pub fn download_voice_model(
     Err(ERR_VOICE_WASM_UNSUPPORTED.to_string())
 }
 
-/// Returns `true` when `text` contains at least one CJK ideograph for automatic Chinese/English TTS voice selection.
+/// Resolves a cross-platform open-source voice runner binary across `~/.euv-agent/bin/voice/`, `~/.hermes/tools/`, and `PATH`, appending `.exe` automatically on Windows.
+///
+/// # Arguments
+///
+/// - `&[&str]` - Ordered candidate executable stems (e.g. `&["sherpa-onnx-offline-tts", "kokoro-tts"]`).
+///
+/// # Returns
+///
+/// - `Option<PathBuf>` - First existing executable path on disk.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+pub fn resolve_voice_runner_binary(names: &[&str]) -> Option<PathBuf> {
+    let mut search_dirs: Vec<PathBuf> = vec![default_voice_bin_dir()];
+    if let Some(home) = resolve_voice_home_dir() {
+        search_dirs.push(home.join(VOICE_HERMES_DIR).join(VOICE_HERMES_TOOLS_DIR));
+    }
+    if let Ok(path_var) = env::var(VOICE_ENV_PATH) {
+        for dir in env::split_paths(&path_var) {
+            search_dirs.push(dir);
+        }
+    }
+    for name in names.iter() {
+        #[cfg(target_os = "windows")]
+        let bin_name: String = if name.ends_with(".exe") {
+            (*name).to_string()
+        } else {
+            format!("{name}.exe")
+        };
+        #[cfg(not(target_os = "windows"))]
+        let bin_name: String = (*name).to_string();
+        for dir in search_dirs.iter() {
+            let candidate: PathBuf = dir.join(&bin_name);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    None
+}
+
+/// Lists all discovered open-source local voice runner binaries present on this machine.
+///
+/// # Returns
+///
+/// - `Vec<String>` - Discovered runner binary names (`sherpa-onnx-offline-tts`, `whisper-cli`, `piper`, `ffmpeg`, etc.).
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+pub fn list_open_source_voice_runners() -> Vec<String> {
+    let mut found: Vec<String> = Vec::new();
+    for name in VOICE_ALL_OPEN_RUNNERS.iter() {
+        if resolve_voice_runner_binary(&[*name]).is_some() {
+            found.push((*name).to_string());
+        }
+    }
+    found
+}
+
+/// WebAssembly stub returning an empty open-source runner list.
+///
+/// # Returns
+///
+/// - `Vec<String>` - Always empty on WebAssembly.
+#[cfg(target_arch = "wasm32")]
+#[must_use]
+pub fn list_open_source_voice_runners() -> Vec<String> {
+    Vec::new()
+}
+
+/// Returns `true` when `text` contains at least one CJK ideograph for bilingual speech routing.
 ///
 /// # Arguments
 ///
@@ -431,14 +605,15 @@ pub fn download_voice_model(
 #[must_use]
 pub fn text_contains_cjk(text: &str) -> bool {
     text.chars().any(|ch: char| {
-        matches!(
-            ch as u32,
-            0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xF900..=0xFAFF | 0x3000..=0x303F
-        )
+        let code: u32 = ch as u32;
+        (0x3400..=0x4DBF).contains(&code)
+            || (0x4E00..=0x9FFF).contains(&code)
+            || (0xF900..=0xFAFF).contains(&code)
+            || (0x3000..=0x303F).contains(&code)
     })
 }
 
-/// Converts a normalized `tts_rate` multiplier (`0.5..=2.0`) into macOS `say` words-per-minute (`90..=360`).
+/// Converts a normalized `tts_rate` multiplier (`0.5..=2.0`) into integer words-per-minute (`90..=360`).
 ///
 /// # Arguments
 ///
@@ -446,7 +621,7 @@ pub fn text_contains_cjk(text: &str) -> bool {
 ///
 /// # Returns
 ///
-/// - `u32` - Clamped integer words-per-minute rate suitable for `say -r`.
+/// - `u32` - Clamped words-per-minute rate.
 #[must_use]
 pub fn tts_rate_to_macos_wpm(tts_rate: f32) -> u32 {
     let safe_rate: f32 = if tts_rate.is_finite() {
@@ -458,100 +633,268 @@ pub fn tts_rate_to_macos_wpm(tts_rate: f32) -> u32 {
     raw_wpm.clamp(VOICE_MACOS_MIN_WPM, VOICE_MACOS_MAX_WPM)
 }
 
-/// Resolves the best macOS voice name based on explicit configuration, active model ID, text script, and installed voices.
+/// Removes `<think>...</think>` reasoning blocks from raw assistant output unless doing so leaves empty text.
 ///
 /// # Arguments
 ///
-/// - `&VoiceConfig` - Active voice configuration.
-/// - `&str` - Input text to synthesize.
-/// - `&[String]` - Available OS voice names.
+/// - `&str` - Raw assistant Markdown response.
 ///
 /// # Returns
 ///
-/// - `String` - Selected voice name (or empty string to defer to system default).
-#[must_use]
-pub fn resolve_macos_voice_name(
-    config: &VoiceConfig,
-    text: &str,
-    available_voices: &[String],
-) -> String {
-    let explicit: &str = config.get_tts_voice_name().trim();
-    if !explicit.is_empty() {
-        return explicit.to_string();
-    }
-    let prefer_zh: bool = if config.get_active_tts_model_id().as_str() == VOICE_MODEL_ID_OS_TTS_EN {
-        text_contains_cjk(text)
-    } else if config.get_active_tts_model_id().as_str() == VOICE_MODEL_ID_OS_TTS_ZH {
-        true
-    } else {
-        text_contains_cjk(text)
-    };
-    let preferred: &str = if prefer_zh {
-        VOICE_DEFAULT_ZH_VOICE
-    } else {
-        VOICE_DEFAULT_EN_VOICE
-    };
-    if available_voices.is_empty()
-        || available_voices
-            .iter()
-            .any(|voice: &String| voice.as_str() == preferred)
-    {
-        return preferred.to_string();
-    }
-    available_voices.first().cloned().unwrap_or_default()
-}
-
-/// Queries locally installed macOS speech synthesis voices via `say -v '?'`.
-///
-/// # Returns
-///
-/// - `Vec<String>` - Sorted unique list of installed OS voice names (empty on non-macOS or WebAssembly).
-#[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
-#[must_use]
-pub fn list_os_voices() -> Vec<String> {
-    let Ok(output) = Command::new(VOICE_CMD_SAY).arg("-v").arg("?").output() else {
-        return Vec::new();
-    };
-    if !output.status.success() {
-        return Vec::new();
-    }
-    let stdout: String = String::from_utf8_lossy(&output.stdout).into_owned();
-    let mut voices: Vec<String> = Vec::new();
-    let mut seen: HashSet<String> = HashSet::new();
-    for line in stdout.lines() {
-        let Some(hash_idx) = line.find('#') else {
-            continue;
+/// - `String` - Response text with hidden reasoning traces stripped when answer prose exists.
+fn strip_thinking_blocks_for_speech(raw: &str) -> String {
+    let mut out: String = String::with_capacity(raw.len());
+    let mut cursor: usize = 0;
+    while cursor < raw.len() {
+        let rest: &str = &raw[cursor..];
+        let Some(open_rel) = rest.find(VOICE_TAG_THINK_OPEN) else {
+            out.push_str(rest);
+            break;
         };
-        let left: &str = line[..hash_idx].trim();
-        let Some(locale_pos) = left.rfind(char::is_whitespace) else {
-            continue;
-        };
-        let voice_name: &str = left[..locale_pos].trim();
-        if !voice_name.is_empty() && seen.insert(voice_name.to_string()) {
-            voices.push(voice_name.to_string());
+        out.push_str(&rest[..open_rel]);
+        let after_open: usize = cursor + open_rel + VOICE_TAG_THINK_OPEN.len();
+        if let Some(close_rel) = raw[after_open..].find(VOICE_TAG_THINK_CLOSE) {
+            cursor = after_open + close_rel + VOICE_TAG_THINK_CLOSE.len();
+        } else {
+            break;
         }
     }
-    voices
+    out
 }
 
-/// Returns an empty OS voice list on non-macOS or WebAssembly targets.
-///
-/// # Returns
-///
-/// - `Vec<String>` - Always empty outside macOS.
-#[cfg(any(target_arch = "wasm32", not(target_os = "macos")))]
-#[must_use]
-pub fn list_os_voices() -> Vec<String> {
-    Vec::new()
-}
-
-/// Builds the OpenAI-compatible JSON request body for `POST /v1/audio/speech`.
+/// Returns `true` when `trimmed` is a Markdown thematic break (`---`, `***`, `___`).
 ///
 /// # Arguments
 ///
-/// - `&VoiceConfig` - Active voice configuration providing model, voice, and speed.
-/// - `&str` - UTF-8 input text to synthesize.
-/// - `bool` - When `true`, requests uncompressed `wav` output; otherwise requests `mp3`.
+/// - `&str` - Trimmed single Markdown line.
+///
+/// # Returns
+///
+/// - `bool` - `true` when the line is purely a horizontal rule.
+fn is_markdown_horizontal_rule(trimmed: &str) -> bool {
+    if trimmed.len() < 3 {
+        return false;
+    }
+    let mut marker: Option<char> = None;
+    let mut count: usize = 0;
+    for ch in trimmed.chars() {
+        if ch.is_whitespace() {
+            continue;
+        }
+        if matches!(ch, '-' | '*' | '_') {
+            if let Some(prev) = marker
+                && prev != ch
+            {
+                return false;
+            }
+            marker = Some(ch);
+            count += 1;
+        } else {
+            return false;
+        }
+    }
+    count >= 3
+}
+
+/// Returns `true` when `trimmed` is a Markdown table divider row (`| --- | :---: |`).
+///
+/// # Arguments
+///
+/// - `&str` - Trimmed single Markdown line.
+///
+/// # Returns
+///
+/// - `bool` - `true` when the line contains only table separator glyphs.
+fn is_markdown_table_separator(trimmed: &str) -> bool {
+    trimmed.contains('-')
+        && trimmed
+            .chars()
+            .all(|ch: char| matches!(ch, '|' | '-' | ':' | ' ' | '\t'))
+}
+
+/// Strips leading Markdown block markers (`#`, `>`, `- `, `* `, `+ `, `1. `) from one display line.
+///
+/// # Arguments
+///
+/// - `&str` - Trimmed single Markdown line.
+///
+/// # Returns
+///
+/// - `&str` - Clean prose slice without block syntax prefixes.
+fn strip_block_markdown_prefix(trimmed: &str) -> &str {
+    let mut line: &str = trimmed;
+    loop {
+        if let Some(after_quote) = line.strip_prefix('>') {
+            line = after_quote.trim_start();
+            continue;
+        }
+        let hashes: usize = line.bytes().take_while(|b: &u8| *b == b'#').count();
+        if hashes > 0 && hashes <= 6 {
+            let after_hash: &str = &line[hashes..];
+            if after_hash.is_empty() || after_hash.starts_with(' ') || after_hash.starts_with('\t')
+            {
+                line = after_hash.trim_start();
+                continue;
+            }
+        }
+        if let Some(after_bullet) = line
+            .strip_prefix("- ")
+            .or_else(|| line.strip_prefix("* "))
+            .or_else(|| line.strip_prefix("+ "))
+        {
+            line = after_bullet.trim_start();
+            continue;
+        }
+        let digit_len: usize = line.bytes().take_while(|b: &u8| b.is_ascii_digit()).count();
+        if digit_len > 0 {
+            let after_digits: &str = &line[digit_len..];
+            if let Some(after_dot) = after_digits
+                .strip_prefix(". ")
+                .or_else(|| after_digits.strip_prefix(") "))
+            {
+                line = after_dot.trim_start();
+                continue;
+            }
+        }
+        break;
+    }
+    line
+}
+
+/// Strips inline Markdown formatting (`[label](url)`, `**bold**`, `*em*`, `` `code` ``, `~~strike~~`) while preserving exact displayed prose.
+///
+/// # Arguments
+///
+/// - `&str` - Single block-stripped Markdown line.
+///
+/// # Returns
+///
+/// - `String` - Clean spoken text preserving all displayed prose.
+fn strip_inline_markdown_for_speech(line: &str) -> String {
+    let chars: Vec<char> = line.chars().collect();
+    let mut out: String = String::with_capacity(line.len());
+    let mut idx: usize = 0;
+    while idx < chars.len() {
+        let ch: char = chars[idx];
+        if ch == '!' && idx + 1 < chars.len() && chars[idx + 1] == '[' {
+            idx += 1;
+            continue;
+        }
+        if ch == '['
+            && let Some(close_rel) = chars[idx + 1..].iter().position(|c: &char| *c == ']')
+        {
+            let close_idx: usize = idx + 1 + close_rel;
+            if close_idx + 1 < chars.len()
+                && chars[close_idx + 1] == '('
+                && let Some(paren_rel) =
+                    chars[close_idx + 2..].iter().position(|c: &char| *c == ')')
+            {
+                let label: String = chars[idx + 1..close_idx].iter().collect();
+                out.push_str(&strip_inline_markdown_for_speech(&label));
+                idx = close_idx + 2 + paren_rel + 1;
+                continue;
+            }
+        }
+        if matches!(ch, '`' | '*' | '~') {
+            idx += 1;
+            continue;
+        }
+        if ch == '_' {
+            let prev_alnum: bool = idx > 0 && chars[idx - 1].is_alphanumeric();
+            let next_alnum: bool = idx + 1 < chars.len() && chars[idx + 1].is_alphanumeric();
+            if prev_alnum && next_alnum {
+                out.push(ch);
+            }
+            idx += 1;
+            continue;
+        }
+        out.push(ch);
+        idx += 1;
+    }
+    out.split_whitespace().collect::<Vec<&str>>().join(" ")
+}
+
+/// Converts a raw displayed assistant Markdown message into clean natural spoken prose matching on-screen text while stripping hidden `euv-ui`/`subagent` JSON fences and Markdown markers.
+///
+/// # Arguments
+///
+/// - `&str` - Raw displayed assistant response text.
+///
+/// # Returns
+///
+/// - `String` - Sanitized natural spoken text ready for local open-source TTS.
+#[must_use]
+pub fn prepare_spoken_response_text(raw: &str) -> String {
+    let without_think: String = strip_thinking_blocks_for_speech(raw);
+    let mut lines_out: Vec<String> = Vec::new();
+    let mut active_fence: Option<&'static str> = None;
+    let mut has_visible_code_block: bool = false;
+    let mut code_has_cjk: bool = false;
+    for raw_line in without_think.lines() {
+        let trimmed: &str = raw_line.trim();
+        if let Some(fence_tok) = active_fence {
+            if trimmed.starts_with(fence_tok) {
+                active_fence = None;
+            } else if has_visible_code_block && !code_has_cjk && text_contains_cjk(trimmed) {
+                code_has_cjk = true;
+            }
+            continue;
+        }
+        let opened_fence: Option<(&'static str, &str)> =
+            if let Some(rest) = trimmed.strip_prefix(VOICE_FENCE_BACKTICK) {
+                Some((VOICE_FENCE_BACKTICK, rest))
+            } else {
+                trimmed
+                    .strip_prefix(VOICE_FENCE_TILDE)
+                    .map(|rest: &str| (VOICE_FENCE_TILDE, rest))
+            };
+        if let Some((fence_tok, info)) = opened_fence {
+            let lang: String = info
+                .split_whitespace()
+                .next()
+                .unwrap_or_default()
+                .to_ascii_lowercase();
+            let is_hidden: bool = VOICE_HIDDEN_FENCE_LANGS.contains(&lang.as_str());
+            if !is_hidden {
+                has_visible_code_block = true;
+            }
+            active_fence = Some(fence_tok);
+            continue;
+        }
+        if trimmed.is_empty()
+            || is_markdown_horizontal_rule(trimmed)
+            || is_markdown_table_separator(trimmed)
+        {
+            continue;
+        }
+        let block_clean: &str = strip_block_markdown_prefix(trimmed);
+        let inline_clean: String = strip_inline_markdown_for_speech(block_clean);
+        if !inline_clean.is_empty() {
+            lines_out.push(inline_clean);
+        }
+    }
+    let joined: String = lines_out.join("\n");
+    if !joined.is_empty() {
+        return joined;
+    }
+    if has_visible_code_block {
+        if code_has_cjk || text_contains_cjk(raw) {
+            VOICE_CODE_ONLY_FALLBACK_ZH.to_string()
+        } else {
+            VOICE_CODE_ONLY_FALLBACK_EN.to_string()
+        }
+    } else {
+        String::new()
+    }
+}
+
+/// Builds the JSON request body for an OpenAI-compatible `POST /v1/audio/speech` synthesis request.
+///
+/// # Arguments
+///
+/// - `&VoiceConfig` - Active voice configuration providing API model, voice name, and speed.
+/// - `&str` - Non-empty input text to synthesize.
+/// - `bool` - Whether to request `wav` (`true`) or `mp3` (`false`) output format.
 ///
 /// # Returns
 ///
@@ -559,46 +902,49 @@ pub fn list_os_voices() -> Vec<String> {
 #[must_use]
 pub fn build_openai_tts_payload(config: &VoiceConfig, text: &str, prefer_wav: bool) -> Value {
     let clean: VoiceConfig = config.sanitized();
-    let voice: String = if clean.get_tts_voice_name().is_empty() {
-        VOICE_OPENAI_DEFAULT_VOICE.to_string()
+    let voice: &str = if clean.get_tts_voice_name().is_empty() {
+        VOICE_OPENAI_DEFAULT_VOICE
     } else {
-        clean.get_tts_voice_name().clone()
+        clean.get_tts_voice_name().as_str()
     };
-    let format_str: &str = if prefer_wav {
+    let format: &str = if prefer_wav {
         VOICE_OPENAI_FORMAT_WAV
     } else {
         VOICE_OPENAI_FORMAT_MP3
     };
-    let mut obj: Map<String, Value> = Map::new();
-    let _: Option<Value> = obj.insert(
+    let mut map: Map<String, Value> = Map::new();
+    let _: Option<Value> = map.insert(
         VOICE_JSON_FIELD_MODEL.to_string(),
         Value::String(clean.get_api_tts_model().clone()),
     );
-    let _: Option<Value> = obj.insert(
+    let _: Option<Value> = map.insert(
         VOICE_JSON_FIELD_INPUT.to_string(),
         Value::String(text.to_string()),
     );
-    let _: Option<Value> = obj.insert(VOICE_JSON_FIELD_VOICE.to_string(), Value::String(voice));
-    let _: Option<Value> = obj.insert(
+    let _: Option<Value> = map.insert(
+        VOICE_JSON_FIELD_VOICE.to_string(),
+        Value::String(voice.to_string()),
+    );
+    let _: Option<Value> = map.insert(
+        VOICE_JSON_FIELD_RESPONSE_FORMAT.to_string(),
+        Value::String(format.to_string()),
+    );
+    let _: Option<Value> = map.insert(
         VOICE_JSON_FIELD_SPEED.to_string(),
         Value::from(f64::from(clean.get_tts_rate())),
     );
-    let _: Option<Value> = obj.insert(
-        VOICE_JSON_FIELD_RESPONSE_FORMAT.to_string(),
-        Value::String(format_str.to_string()),
-    );
-    Value::Object(obj)
+    Value::Object(map)
 }
 
-/// Builds a standards-compliant RFC 7578 `multipart/form-data` payload for `POST /v1/audio/transcriptions`.
+/// Builds an RFC 7578 `multipart/form-data` body for an OpenAI-compatible `POST /v1/audio/transcriptions` request.
 ///
 /// # Arguments
 ///
 /// - `&str` - Multipart boundary token without leading `--`.
-/// - `&[u8]` - Raw audio file bytes (`.wav`, `.mp3`, `.m4a`, etc.).
-/// - `&str` - Audio filename included in the `file` form part.
-/// - `&str` - Remote STT model identifier (e.g. `whisper-1`).
-/// - `&str` - Optional BCP-47 or ISO-639-1 language hint (`""` or `"auto"` omits the field).
+/// - `&[u8]` - Raw audio file bytes.
+/// - `&str` - Uploaded audio filename (e.g. `"recording.wav"`).
+/// - `&str` - Upstream transcription model identifier (e.g. `"whisper-1"`).
+/// - `&str` - BCP-47 language tag or `"auto"` to omit the language hint.
 ///
 /// # Returns
 ///
@@ -608,22 +954,22 @@ pub fn build_openai_stt_multipart_body(
     boundary: &str,
     audio_bytes: &[u8],
     filename: &str,
-    model: &str,
+    model_id: &str,
     language: &str,
 ) -> Vec<u8> {
     let mut body: Vec<u8> = Vec::with_capacity(audio_bytes.len() + 512);
     body.extend_from_slice(
         format!(
-            "--{boundary}\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\n{model}\r\n"
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\n{model_id}\r\n"
         )
         .as_bytes(),
     );
-    let trimmed_lang: &str = language.trim();
-    if !trimmed_lang.is_empty() && !trimmed_lang.eq_ignore_ascii_case(VOICE_LANG_AUTO) {
-        let iso_lang: &str = trimmed_lang
+    let lang_trimmed: &str = language.trim();
+    if !lang_trimmed.is_empty() && !lang_trimmed.eq_ignore_ascii_case(VOICE_LANG_AUTO) {
+        let iso_lang: &str = lang_trimmed
             .split(['-', '_'])
             .next()
-            .unwrap_or(trimmed_lang);
+            .unwrap_or(lang_trimmed);
         body.extend_from_slice(
             format!(
                 "--{boundary}\r\nContent-Disposition: form-data; name=\"language\"\r\n\r\n{iso_lang}\r\n"
@@ -633,7 +979,7 @@ pub fn build_openai_stt_multipart_body(
     }
     body.extend_from_slice(
         format!(
-            "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{filename}\"\r\nContent-Type: audio/wav\r\n\r\n"
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{filename}\"\r\nContent-Type: application/octet-stream\r\n\r\n"
         )
         .as_bytes(),
     );
@@ -642,25 +988,48 @@ pub fn build_openai_stt_multipart_body(
     body
 }
 
-/// Synthesizes `text` into a local `.wav` file at `output_path` using the active TTS backend.
+/// Synthesizes `text` into a local `.wav` file using the active open-source local neural or OpenAI-compatible TTS backend.
 ///
 /// # Arguments
 ///
-/// - `&str` - Input text to synthesize.
-/// - `&VoiceConfig` - Active voice configuration selecting backend, voice, and speech rate.
-/// - `&Path` - Destination `.wav` output path.
+/// - `&str` - Non-empty text to synthesize.
+/// - `&VoiceConfig` - Active voice configuration selecting TTS model and rate.
+/// - `&Path` - Destination `.wav` file path.
 ///
 /// # Returns
 ///
-/// - `Result<VoiceSynthesisResult, String>` - Synthesis metadata on success or error diagnostic.
+/// - `Result<VoiceSynthesisResult, String>` - Synthesis metadata or actionable open-source model error diagnostic.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn synthesize_to_wav(
     text: &str,
     config: &VoiceConfig,
     output_path: &Path,
 ) -> Result<VoiceSynthesisResult, String> {
-    let trimmed: &str = text.trim();
-    if trimmed.is_empty() {
+    let models_dir: PathBuf = default_voice_models_dir();
+    synthesize_to_wav_in_dir(text, config, &models_dir, output_path)
+}
+
+/// Synthesizes `text` into `output_path` resolving open-source local TTS weights from `models_dir`.
+///
+/// # Arguments
+///
+/// - `&str` - Non-empty text to synthesize.
+/// - `&VoiceConfig` - Active voice configuration selecting TTS model and rate.
+/// - `&Path` - Root voice models directory containing downloaded weights.
+/// - `&Path` - Destination `.wav` file path.
+///
+/// # Returns
+///
+/// - `Result<VoiceSynthesisResult, String>` - Synthesis metadata or actionable error diagnostic.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn synthesize_to_wav_in_dir(
+    text: &str,
+    config: &VoiceConfig,
+    models_dir: &Path,
+    output_path: &Path,
+) -> Result<VoiceSynthesisResult, String> {
+    let spoken: String = prepare_spoken_response_text(text);
+    if spoken.is_empty() {
         return Err(ERR_VOICE_EMPTY_TEXT.to_string());
     }
     let clean: VoiceConfig = config.sanitized();
@@ -678,15 +1047,21 @@ pub fn synthesize_to_wav(
         .map(|s: &BuiltInVoiceModelSpec| s.get_backend())
     {
         Some(VoiceBackendKind::Tts(kind)) => kind,
-        _ => TtsBackendKind::BuiltInOs,
+        _ => TtsBackendKind::LocalNeuralModel,
     };
     match backend {
-        TtsBackendKind::BuiltInOs => synthesize_os_to_wav(trimmed, &clean, output_path, started),
-        TtsBackendKind::LocalNeuralModel => {
-            synthesize_local_neural_to_wav(trimmed, &clean, spec.as_ref(), output_path, started)
-        }
         TtsBackendKind::OpenAiCompatible => {
-            synthesize_openai_to_file(trimmed, &clean, output_path, true, started)
+            synthesize_openai_to_file(&spoken, &clean, output_path, true, started)
+        }
+        TtsBackendKind::LocalNeuralModel | TtsBackendKind::BuiltInOs => {
+            synthesize_local_neural_to_wav(
+                &spoken,
+                &clean,
+                spec.as_ref(),
+                models_dir,
+                output_path,
+                started,
+            )
         }
     }
 }
@@ -712,13 +1087,13 @@ pub fn synthesize_to_wav(
     Err(ERR_VOICE_WASM_UNSUPPORTED.to_string())
 }
 
-/// Transcribes a local audio file at `audio_path` using the configured STT backend (Apple Speech, local Whisper, or OpenAI-compatible API).
+/// Transcribes a local 16 kHz audio file at `audio_path` using cross-platform open-source local ONNX/GGML STT or OpenAI-compatible API.
 ///
 /// # Arguments
 ///
 /// - `&Path` - Source audio file path (`.wav`, `.m4a`, `.mp3`).
 /// - `&VoiceConfig` - Active voice configuration selecting STT model and language.
-/// - `&Path` - Local voice models directory containing downloaded Whisper GGML weights.
+/// - `&Path` - Local voice models directory containing downloaded ONNX/GGML weights.
 ///
 /// # Returns
 ///
@@ -741,10 +1116,12 @@ pub fn transcribe_audio_file(
         .map(|s: &BuiltInVoiceModelSpec| s.get_backend())
     {
         Some(VoiceBackendKind::Stt(kind)) => kind,
-        _ => SttBackendKind::BuiltInAppleSpeech,
+        _ => SttBackendKind::LocalOnnxModel,
     };
     match backend {
-        SttBackendKind::BuiltInAppleSpeech => transcribe_apple_speech(audio_path, &clean, started),
+        SttBackendKind::LocalOnnxModel | SttBackendKind::BuiltInAppleSpeech => {
+            transcribe_local_onnx(audio_path, &clean, spec.as_ref(), models_dir, started)
+        }
         SttBackendKind::LocalWhisperModel => {
             transcribe_local_whisper(audio_path, &clean, spec.as_ref(), models_dir, started)
         }
@@ -827,158 +1204,81 @@ pub(crate) fn make_voice_temp_path(stem: &str, ext: &str) -> PathBuf {
     ))
 }
 
-/// Ensures a cached macOS Swift helper script exists on disk with up-to-date contents.
+/// Synthesizes `text` using cross-platform open-source local ONNX TTS runners (`sherpa-onnx-offline-tts`, `kokoro-tts`, or `piper`), NEVER falling back to OS speech APIs.
 ///
 /// # Arguments
 ///
-/// - `&str` - Script filename stem.
-/// - `&str` - Exact Swift source code.
-///
-/// # Returns
-///
-/// - `Result<PathBuf, String>` - Path to the ready Swift helper file.
-#[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
-pub(crate) fn ensure_macos_swift_script(name: &str, contents: &str) -> Result<PathBuf, String> {
-    let script_path: PathBuf = env::temp_dir().join(format!("{name}.{VOICE_SWIFT_EXT}"));
-    let needs_write: bool = match fs::read_to_string(&script_path) {
-        Ok(existing) => existing != contents,
-        Err(_) => true,
-    };
-    if needs_write {
-        fs::write(&script_path, contents.as_bytes())
-            .map_err(|err: io::Error| format!("write helper swift script failed: {err}"))?;
-    }
-    Ok(script_path)
-}
-
-/// Checks whether `binary_name` exists as a regular file on the current process `PATH`.
-///
-/// # Arguments
-///
-/// - `&str` - Executable name to search for.
-///
-/// # Returns
-///
-/// - `bool` - `true` when the executable is present on `PATH`.
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn command_exists_on_path(binary_name: &str) -> bool {
-    let Ok(path_var) = env::var(VOICE_ENV_PATH) else {
-        return false;
-    };
-    for dir in env::split_paths(&path_var) {
-        let candidate: PathBuf = dir.join(binary_name);
-        if candidate.is_file() {
-            return true;
-        }
-    }
-    false
-}
-
-/// Synthesizes `text` to a 16 kHz mono WAV file using macOS `say`.
-///
-/// # Arguments
-///
-/// - `&str` - Non-empty input text.
+/// - `&str` - Non-empty sanitized spoken text.
 /// - `&VoiceConfig` - Sanitized voice configuration.
-/// - `&Path` - Destination WAV file path.
+/// - `Option<&BuiltInVoiceModelSpec>` - Matched catalog specification when available.
+/// - `&Path` - Local voice models directory.
+/// - `&Path` - Destination `.wav` file path.
 /// - `Instant` - Start timestamp for latency reporting.
 ///
 /// # Returns
 ///
-/// - `Result<VoiceSynthesisResult, String>` - Synthesis outcome or error diagnostic.
-#[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
-fn synthesize_os_to_wav(
-    text: &str,
-    config: &VoiceConfig,
-    output_path: &Path,
-    started: Instant,
-) -> Result<VoiceSynthesisResult, String> {
-    let voices: Vec<String> = list_os_voices();
-    let voice_name: String = resolve_macos_voice_name(config, text, &voices);
-    let wpm: u32 = tts_rate_to_macos_wpm(config.get_tts_rate());
-    let mut cmd: Command = Command::new(VOICE_CMD_SAY);
-    if !voice_name.is_empty() {
-        let _: &mut Command = cmd.arg("-v").arg(&voice_name);
-    }
-    let output: Output = cmd
-        .arg("-r")
-        .arg(wpm.to_string())
-        .arg("-o")
-        .arg(output_path)
-        .arg(VOICE_SAY_DATA_FORMAT_16K_WAV)
-        .arg(text)
-        .output()
-        .map_err(|err: io::Error| format!("launch macOS say failed: {err}"))?;
-    if !output.status.success() {
-        let stderr: String = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        return Err(format!("macOS say synthesis failed: {stderr}"));
-    }
-    Ok(VoiceSynthesisResult::new(
-        config.get_active_tts_model_id().clone(),
-        voice_name,
-        output_path.to_string_lossy().into_owned(),
-        started.elapsed().as_millis() as u64,
-        VOICE_BACKEND_MACOS_SAY.to_string(),
-        false,
-    ))
-}
-
-/// Non-macOS fallback for built-in offline OS WAV synthesis.
-///
-/// # Arguments
-///
-/// - `&str` - Unused input text.
-/// - `&VoiceConfig` - Unused configuration.
-/// - `&Path` - Unused output path.
-/// - `Instant` - Unused start timestamp.
-///
-/// # Returns
-///
-/// - `Result<VoiceSynthesisResult, String>` - Platform unsupported diagnostic.
-#[cfg(all(not(target_arch = "wasm32"), not(target_os = "macos")))]
-fn synthesize_os_to_wav(
-    text: &str,
-    config: &VoiceConfig,
-    output_path: &Path,
-    started: Instant,
-) -> Result<VoiceSynthesisResult, String> {
-    let _: (&str, &VoiceConfig, &Path, Instant) = (text, config, output_path, started);
-    Err(ERR_VOICE_UNSUPPORTED_OS_TTS.to_string())
-}
-
-/// Synthesizes `text` to WAV using a locally installed neural TTS runner (`kokoro-tts` or `piper`).
-///
-/// # Arguments
-///
-/// - `&str` - Non-empty input text.
-/// - `&VoiceConfig` - Sanitized voice configuration.
-/// - `Option<&BuiltInVoiceModelSpec>` - Matched catalog entry when available.
-/// - `&Path` - Destination WAV file path.
-/// - `Instant` - Start timestamp for latency reporting.
-///
-/// # Returns
-///
-/// - `Result<VoiceSynthesisResult, String>` - Synthesis outcome or error diagnostic.
+/// - `Result<VoiceSynthesisResult, String>` - Synthesis outcome or actionable download/runner diagnostic.
 #[cfg(not(target_arch = "wasm32"))]
 fn synthesize_local_neural_to_wav(
     text: &str,
     config: &VoiceConfig,
     spec: Option<&BuiltInVoiceModelSpec>,
+    models_dir: &Path,
     output_path: &Path,
     started: Instant,
 ) -> Result<VoiceSynthesisResult, String> {
-    let models_dir: PathBuf = default_voice_models_dir();
+    let model_id: &str = config.get_active_tts_model_id().as_str();
     let weight_file: PathBuf = spec
-        .map(|s: &BuiltInVoiceModelSpec| models_dir.join(s.get_filename()))
-        .unwrap_or_else(|| models_dir.join(VOICE_FILE_KOKORO_82M));
+        .map(|s: &BuiltInVoiceModelSpec| resolve_voice_model_path(models_dir, s))
+        .unwrap_or_else(|| {
+            models_dir
+                .join(VOICE_MODEL_ID_KOKORO_V1)
+                .join(VOICE_FILE_KOKORO_V1)
+        });
     if !weight_file.is_file() {
+        let dl_hint: &str = spec
+            .map(|s: &BuiltInVoiceModelSpec| s.get_download_url().as_str())
+            .unwrap_or(VOICE_URL_KOKORO_V1);
         return Err(format!(
-            "local neural TTS model weights not installed at {}; download it first or switch to macOS Built-in TTS",
+            "open-source TTS model `{model_id}` weights not installed at {}; click Download in Voice Studio (source: {dl_hint})",
             weight_file.display()
         ));
     }
-    if command_exists_on_path(VOICE_CMD_KOKORO_TTS) {
-        let output: Output = Command::new(VOICE_CMD_KOKORO_TTS)
+    let is_piper_model: bool =
+        model_id == VOICE_MODEL_ID_PIPER_ZH || model_id == VOICE_MODEL_ID_PIPER_EN;
+    if !is_piper_model
+        && let Some(sherpa_bin) = resolve_voice_runner_binary(&[VOICE_CMD_SHERPA_TTS])
+    {
+        let model_flag: &str = if model_id == VOICE_MODEL_ID_MATCHA_ZH_EN {
+            VOICE_SHERPA_ARG_MATCHA_MODEL
+        } else {
+            VOICE_SHERPA_ARG_KOKORO_MODEL
+        };
+        let output: Output = Command::new(&sherpa_bin)
+            .arg(model_flag)
+            .arg(&weight_file)
+            .arg(VOICE_SHERPA_ARG_OUTPUT_FILENAME)
+            .arg(output_path)
+            .arg(text)
+            .output()
+            .map_err(|err: io::Error| format!("launch sherpa-onnx-offline-tts failed: {err}"))?;
+        if !output.status.success() {
+            let stderr: String = String::from_utf8_lossy(&output.stderr).trim().to_string();
+            return Err(format!("sherpa-onnx-offline-tts failed: {stderr}"));
+        }
+        return Ok(VoiceSynthesisResult::new(
+            model_id.to_string(),
+            config.get_tts_voice_name().clone(),
+            output_path.to_string_lossy().into_owned(),
+            started.elapsed().as_millis() as u64,
+            VOICE_BACKEND_LOCAL_NEURAL_TTS.to_string(),
+            false,
+        ));
+    }
+    if !is_piper_model
+        && let Some(kokoro_bin) = resolve_voice_runner_binary(&[VOICE_CMD_KOKORO_TTS])
+    {
+        let output: Output = Command::new(&kokoro_bin)
             .arg(VOICE_ARG_MODEL)
             .arg(&weight_file)
             .arg(VOICE_ARG_OUTPUT)
@@ -991,7 +1291,7 @@ fn synthesize_local_neural_to_wav(
             return Err(format!("kokoro-tts synthesis failed: {stderr}"));
         }
         return Ok(VoiceSynthesisResult::new(
-            config.get_active_tts_model_id().clone(),
+            model_id.to_string(),
             config.get_tts_voice_name().clone(),
             output_path.to_string_lossy().into_owned(),
             started.elapsed().as_millis() as u64,
@@ -999,8 +1299,8 @@ fn synthesize_local_neural_to_wav(
             false,
         ));
     }
-    if command_exists_on_path(VOICE_CMD_PIPER) {
-        let mut child: Child = Command::new(VOICE_CMD_PIPER)
+    if let Some(piper_bin) = resolve_voice_runner_binary(&[VOICE_CMD_PIPER]) {
+        let mut child: Child = Command::new(&piper_bin)
             .arg(VOICE_ARG_MODEL)
             .arg(&weight_file)
             .arg(VOICE_ARG_OUTPUT_FILE)
@@ -1021,7 +1321,7 @@ fn synthesize_local_neural_to_wav(
             return Err(format!("piper synthesis failed: {stderr}"));
         }
         return Ok(VoiceSynthesisResult::new(
-            config.get_active_tts_model_id().clone(),
+            model_id.to_string(),
             config.get_tts_voice_name().clone(),
             output_path.to_string_lossy().into_owned(),
             started.elapsed().as_millis() as u64,
@@ -1029,10 +1329,13 @@ fn synthesize_local_neural_to_wav(
             false,
         ));
     }
-    Err(ERR_VOICE_LOCAL_NEURAL_TTS_MISSING.to_string())
+    let runtime_url: &str = open_source_runtime_download_url();
+    Err(format!(
+        "open-source TTS weights `{model_id}` found, but local runner (`sherpa-onnx-offline-tts` / `piper` / `kokoro-tts`) is missing from ~/.euv-agent/bin/voice/ and PATH (portable runtime: {runtime_url})"
+    ))
 }
 
-/// Calls an OpenAI-compatible `POST /v1/audio/speech` endpoint via `http-request` and writes the returned audio bytes to `output_path`.
+/// Calls an OpenAI-compatible `POST /v1/audio/speech` endpoint via `http-request` and writes returned audio bytes to `output_path`.
 ///
 /// # Arguments
 ///
@@ -1101,68 +1404,80 @@ pub(crate) fn synthesize_openai_to_file(
     ))
 }
 
-/// Transcribes `audio_path` using macOS on-device `Speech.framework` (`SFSpeechRecognizer`).
+/// Transcribes `audio_path` locally using open-source SenseVoice-Small ONNX via `sherpa-onnx-offline`, NEVER falling back to OS speech APIs.
 ///
 /// # Arguments
 ///
-/// - `&Path` - Source audio file path.
+/// - `&Path` - Source 16 kHz audio file path.
 /// - `&VoiceConfig` - Sanitized voice configuration.
+/// - `Option<&BuiltInVoiceModelSpec>` - Matched catalog descriptor.
+/// - `&Path` - Root voice models directory.
 /// - `Instant` - Start timestamp for latency reporting.
 ///
 /// # Returns
 ///
-/// - `Result<VoiceTranscriptionResult, String>` - Transcribed UTF-8 text or error diagnostic.
-#[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
-fn transcribe_apple_speech(
+/// - `Result<VoiceTranscriptionResult, String>` - Transcribed UTF-8 text or actionable diagnostic.
+#[cfg(not(target_arch = "wasm32"))]
+fn transcribe_local_onnx(
     audio_path: &Path,
     config: &VoiceConfig,
+    spec: Option<&BuiltInVoiceModelSpec>,
+    models_dir: &Path,
     started: Instant,
 ) -> Result<VoiceTranscriptionResult, String> {
-    let script_path: PathBuf =
-        ensure_macos_swift_script(VOICE_SWIFT_STT_SCRIPT_NAME, VOICE_SWIFT_STT_SCRIPT)?;
-    let lang: String = config.get_stt_language().clone();
-    let output: Output = Command::new(VOICE_CMD_SWIFT)
-        .arg(&script_path)
+    let model_id: &str = config.get_active_stt_model_id().as_str();
+    let model_path: PathBuf = spec
+        .map(|s: &BuiltInVoiceModelSpec| resolve_voice_model_path(models_dir, s))
+        .unwrap_or_else(|| {
+            models_dir
+                .join(VOICE_MODEL_ID_SENSEVOICE_SMALL)
+                .join(VOICE_FILE_SENSEVOICE_SMALL)
+        });
+    if !model_path.is_file() {
+        let dl_hint: &str = spec
+            .map(|s: &BuiltInVoiceModelSpec| s.get_download_url().as_str())
+            .unwrap_or(VOICE_URL_SENSEVOICE_SMALL);
+        return Err(format!(
+            "open-source STT model `{model_id}` weights not installed at {}; click Download in Voice Studio (source: {dl_hint})",
+            model_path.display()
+        ));
+    }
+    let Some(sherpa_bin) = resolve_voice_runner_binary(&[VOICE_CMD_SHERPA_STT]) else {
+        let runtime_url: &str = open_source_runtime_download_url();
+        return Err(format!(
+            "open-source STT weights `{model_id}` found, but `sherpa-onnx-offline` runner is missing from ~/.euv-agent/bin/voice/ and PATH (portable runtime: {runtime_url})"
+        ));
+    };
+    let tokens_path: PathBuf = model_path
+        .parent()
+        .unwrap_or(models_dir)
+        .join(VOICE_SHERPA_ARG_TOKENS_FILE);
+    let mut cmd: Command = Command::new(&sherpa_bin);
+    let _: &mut Command = cmd.arg(VOICE_SHERPA_ARG_SENSEVOICE_MODEL).arg(&model_path);
+    if tokens_path.is_file() {
+        let _: &mut Command = cmd.arg(VOICE_SHERPA_ARG_TOKENS).arg(&tokens_path);
+    }
+    let output: Output = cmd
         .arg(audio_path)
-        .arg(&lang)
         .output()
-        .map_err(|err: io::Error| format!("launch macOS Apple Speech helper failed: {err}"))?;
+        .map_err(|err: io::Error| format!("launch sherpa-onnx-offline failed: {err}"))?;
     if !output.status.success() {
         let stderr: String = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        return Err(format!("macOS Apple Speech transcription failed: {stderr}"));
+        return Err(format!(
+            "sherpa-onnx-offline transcription failed: {stderr}"
+        ));
     }
     let transcript: String = String::from_utf8_lossy(&output.stdout).trim().to_string();
     Ok(VoiceTranscriptionResult::new(
-        config.get_active_stt_model_id().clone(),
-        lang,
+        model_id.to_string(),
+        config.get_stt_language().clone(),
         transcript,
         started.elapsed().as_millis() as u64,
-        VOICE_BACKEND_APPLE_SPEECH.to_string(),
+        VOICE_BACKEND_LOCAL_ONNX_STT.to_string(),
     ))
 }
 
-/// Non-macOS fallback for built-in offline OS STT transcription.
-///
-/// # Arguments
-///
-/// - `&Path` - Unused audio path.
-/// - `&VoiceConfig` - Unused configuration.
-/// - `Instant` - Unused start timestamp.
-///
-/// # Returns
-///
-/// - `Result<VoiceTranscriptionResult, String>` - Platform unsupported diagnostic.
-#[cfg(all(not(target_arch = "wasm32"), not(target_os = "macos")))]
-fn transcribe_apple_speech(
-    audio_path: &Path,
-    config: &VoiceConfig,
-    started: Instant,
-) -> Result<VoiceTranscriptionResult, String> {
-    let _: (&Path, &VoiceConfig, Instant) = (audio_path, config, started);
-    Err(ERR_VOICE_UNSUPPORTED_OS_STT.to_string())
-}
-
-/// Transcribes `audio_path` using local Whisper GGML weights via `whisper-cli` or `whisper-cpp`.
+/// Transcribes `audio_path` locally using open-source Whisper GGML weights via `whisper-cli` or `whisper-cpp`.
 ///
 /// # Arguments
 ///
@@ -1174,7 +1489,7 @@ fn transcribe_apple_speech(
 ///
 /// # Returns
 ///
-/// - `Result<VoiceTranscriptionResult, String>` - Transcribed UTF-8 text or error diagnostic.
+/// - `Result<VoiceTranscriptionResult, String>` - Transcribed UTF-8 text or actionable diagnostic.
 #[cfg(not(target_arch = "wasm32"))]
 fn transcribe_local_whisper(
     audio_path: &Path,
@@ -1183,27 +1498,33 @@ fn transcribe_local_whisper(
     models_dir: &Path,
     started: Instant,
 ) -> Result<VoiceTranscriptionResult, String> {
-    let filename: &str = spec
-        .map(|s: &BuiltInVoiceModelSpec| s.get_filename().as_str())
-        .filter(|name: &&str| !name.is_empty())
-        .unwrap_or(VOICE_FILE_WHISPER_TINY);
-    let model_path: PathBuf = models_dir.join(filename);
+    let model_id: &str = config.get_active_stt_model_id().as_str();
+    let model_path: PathBuf = spec
+        .map(|s: &BuiltInVoiceModelSpec| resolve_voice_model_path(models_dir, s))
+        .unwrap_or_else(|| {
+            models_dir
+                .join(VOICE_MODEL_ID_WHISPER_TINY)
+                .join(VOICE_FILE_WHISPER_TINY)
+        });
     if !model_path.is_file() {
+        let dl_hint: &str = spec
+            .map(|s: &BuiltInVoiceModelSpec| s.get_download_url().as_str())
+            .unwrap_or(VOICE_URL_WHISPER_TINY);
         return Err(format!(
-            "local Whisper model weights not installed at {}; download it first or switch to macOS On-Device Apple Speech",
+            "open-source Whisper model `{model_id}` weights not installed at {}; click Download in Voice Studio (source: {dl_hint})",
             model_path.display()
         ));
     }
-    let cli_bin: &str = if command_exists_on_path(VOICE_CMD_WHISPER_CLI) {
-        VOICE_CMD_WHISPER_CLI
-    } else if command_exists_on_path(VOICE_CMD_WHISPER_CPP) {
-        VOICE_CMD_WHISPER_CPP
-    } else {
-        return Err(ERR_VOICE_LOCAL_WHISPER_CLI_MISSING.to_string());
+    let Some(cli_bin) =
+        resolve_voice_runner_binary(&[VOICE_CMD_WHISPER_CLI, VOICE_CMD_WHISPER_CPP])
+    else {
+        return Err(format!(
+            "open-source Whisper weights `{model_id}` found, but neither `whisper-cli` nor `whisper-cpp` was found in ~/.euv-agent/bin/voice/ or PATH"
+        ));
     };
     let lang: String = config.get_stt_language().clone();
     let iso_lang: &str = lang.split(['-', '_']).next().unwrap_or(VOICE_LANG_AUTO);
-    let output: Output = Command::new(cli_bin)
+    let output: Output = Command::new(&cli_bin)
         .arg("-m")
         .arg(&model_path)
         .arg("-f")
@@ -1212,14 +1533,17 @@ fn transcribe_local_whisper(
         .arg(iso_lang)
         .arg("-nt")
         .output()
-        .map_err(|err: io::Error| format!("launch {cli_bin} failed: {err}"))?;
+        .map_err(|err: io::Error| format!("launch {} failed: {err}", cli_bin.display()))?;
     if !output.status.success() {
         let stderr: String = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        return Err(format!("{cli_bin} transcription failed: {stderr}"));
+        return Err(format!(
+            "{} transcription failed: {stderr}",
+            cli_bin.display()
+        ));
     }
     let transcript: String = String::from_utf8_lossy(&output.stdout).trim().to_string();
     Ok(VoiceTranscriptionResult::new(
-        config.get_active_stt_model_id().clone(),
+        model_id.to_string(),
         lang,
         transcript,
         started.elapsed().as_millis() as u64,
@@ -1302,7 +1626,88 @@ fn transcribe_openai_audio(
     ))
 }
 
-/// Spawns non-blocking macOS audio playback of `audio_path` via `afplay`.
+/// Spawns cross-platform open-source `ffmpeg` 16 kHz mono PCM WAV microphone capture across macOS, Linux, and Windows.
+///
+/// # Arguments
+///
+/// - `&Path` - Destination `.wav` file path written by `ffmpeg`.
+///
+/// # Returns
+///
+/// - `Result<Child, String>` - Tracked `ffmpeg` capture child process or actionable error diagnostic.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn spawn_ffmpeg_mic_recorder(out_wav: &Path) -> Result<Child, String> {
+    let Some(ffmpeg_bin) = resolve_voice_runner_binary(&[VOICE_CMD_FFMPEG]) else {
+        return Err(ERR_VOICE_FFMPEG_MISSING.to_string());
+    };
+    #[cfg(target_os = "macos")]
+    let (fmt, input): (&str, &str) = (VOICE_FFMPEG_FMT_MACOS, VOICE_FFMPEG_INPUT_MACOS);
+    #[cfg(target_os = "linux")]
+    let (fmt, input): (&str, &str) = (VOICE_FFMPEG_FMT_LINUX, VOICE_FFMPEG_INPUT_LINUX);
+    #[cfg(target_os = "windows")]
+    let (fmt, input): (&str, &str) = (VOICE_FFMPEG_FMT_WIN, VOICE_FFMPEG_INPUT_WIN);
+    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+    let (fmt, input): (&str, &str) = ("pulse", "default");
+    Command::new(&ffmpeg_bin)
+        .arg("-y")
+        .arg(VOICE_FFMPEG_ARG_LOGLEVEL)
+        .arg(VOICE_FFMPEG_ARG_QUIET)
+        .arg("-f")
+        .arg(fmt)
+        .arg("-i")
+        .arg(input)
+        .arg("-ac")
+        .arg("1")
+        .arg("-ar")
+        .arg(VOICE_FFMPEG_RATE_16K)
+        .arg("-acodec")
+        .arg(VOICE_FFMPEG_CODEC_PCM16)
+        .arg(out_wav)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|err: io::Error| format!("spawn cross-platform ffmpeg recorder failed: {err}"))
+}
+
+/// Reads one mono 16-bit little-endian PCM frame (`frame_samples` samples) from a live `ffmpeg` stdout pipe for real-time VAD analysis.
+///
+/// # Arguments
+///
+/// - `&mut BufReader<ChildStdout>` - Buffered stdout reader attached to a live `ffmpeg` PCM capture stream.
+/// - `usize` - Number of 16-bit PCM samples to read (e.g. `320` for a 20 ms frame at 16 kHz).
+///
+/// # Returns
+///
+/// - `io::Result<Vec<i16>>` - Decoded signed 16-bit PCM samples (`empty` on clean EOF).
+#[cfg(not(target_arch = "wasm32"))]
+pub fn read_pcm_frame_from_stdout(
+    reader: &mut BufReader<ChildStdout>,
+    frame_samples: usize,
+) -> io::Result<Vec<i16>> {
+    let byte_len: usize = frame_samples.saturating_mul(2);
+    if byte_len == 0 {
+        return Ok(Vec::new());
+    }
+    let mut raw: Vec<u8> = vec![0u8; byte_len];
+    let mut filled: usize = 0;
+    while filled < byte_len {
+        let n: usize = reader.read(&mut raw[filled..])?;
+        if n == 0 {
+            break;
+        }
+        filled += n;
+    }
+    let sample_count: usize = filled / 2;
+    let mut out: Vec<i16> = Vec::with_capacity(sample_count);
+    let (pairs, _): (&[[u8; 2]], &[u8]) = raw[..sample_count * 2].as_chunks::<2>();
+    for pair in pairs.iter() {
+        out.push(i16::from_le_bytes(*pair));
+    }
+    Ok(out)
+}
+
+/// Spawns cross-platform non-blocking audio playback of `audio_path`, preferring open-source `ffplay` across all platforms with native WAV player fallback.
 ///
 /// # Arguments
 ///
@@ -1311,28 +1716,61 @@ fn transcribe_openai_audio(
 /// # Returns
 ///
 /// - `Result<Child, String>` - Tracked playback child process handle.
-#[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn spawn_audio_file_playback(audio_path: &Path) -> Result<Child, String> {
-    Command::new(VOICE_CMD_AFPLAY)
-        .arg(audio_path)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|err: io::Error| format!("spawn macOS afplay failed: {err}"))
-}
-
-/// Non-macOS fallback rejecting native `afplay` playback.
-///
-/// # Arguments
-///
-/// - `&Path` - Unused audio file path.
-///
-/// # Returns
-///
-/// - `Result<Child, String>` - Platform unsupported diagnostic.
-#[cfg(all(not(target_arch = "wasm32"), not(target_os = "macos")))]
-pub(crate) fn spawn_audio_file_playback(audio_path: &Path) -> Result<Child, String> {
-    let _: &Path = audio_path;
-    Err(ERR_VOICE_UNSUPPORTED_OS_TTS.to_string())
+    if let Some(ffplay_bin) = resolve_voice_runner_binary(&[VOICE_CMD_FFPLAY]) {
+        return Command::new(&ffplay_bin)
+            .arg(VOICE_FFMPEG_ARG_NODISP)
+            .arg(VOICE_FFMPEG_ARG_AUTOEXIT)
+            .arg(VOICE_FFMPEG_ARG_LOGLEVEL)
+            .arg(VOICE_FFMPEG_ARG_QUIET)
+            .arg(audio_path)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|err: io::Error| format!("spawn ffplay audio playback failed: {err}"));
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if let Some(afplay_bin) = resolve_voice_runner_binary(&[VOICE_CMD_AFPLAY]) {
+            return Command::new(&afplay_bin)
+                .arg(audio_path)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .map_err(|err: io::Error| format!("spawn afplay playback failed: {err}"));
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        if let Some(player_bin) = resolve_voice_runner_binary(&[VOICE_CMD_PAPLAY, VOICE_CMD_APLAY])
+        {
+            return Command::new(&player_bin)
+                .arg(audio_path)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .map_err(|err: io::Error| format!("spawn Linux audio playback failed: {err}"));
+        }
+    }
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(ps_bin) = resolve_voice_runner_binary(&[VOICE_CMD_POWERSHELL]) {
+            let escaped: String = audio_path.to_string_lossy().replace('\'', "''");
+            let script: String = format!("(New-Object Media.SoundPlayer '{escaped}').PlaySync()");
+            return Command::new(&ps_bin)
+                .arg("-NoProfile")
+                .arg("-Command")
+                .arg(script)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .map_err(|err: io::Error| format!("spawn Windows audio playback failed: {err}"));
+        }
+    }
+    Err(ERR_VOICE_NO_PLAYER.to_string())
 }

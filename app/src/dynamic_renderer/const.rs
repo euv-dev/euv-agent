@@ -39,3 +39,28 @@ pub const PROGRESS_STATUS_RUNNING: &str = "In Progress";
 
 /// Default minimum width for dynamic table columns in logical pixels.
 pub const DYN_TABLE_COL_WIDTH: f32 = 140.0;
+
+/// High-visibility warning badge label shown on every `ApprovalGate` card.
+pub(crate) const GATE_BADGE_REQUIRED: &str = "Permission Required";
+
+/// Fallback heading when an `ApprovalGate` omits its title text.
+pub(crate) const GATE_FALLBACK_TITLE: &str = "Action Requires Approval";
+
+/// Fallback summary when an `ApprovalGate` omits its risk explanation.
+pub(crate) const GATE_DEFAULT_RISK_SUMMARY: &str =
+    "Review this operation before granting execution permission.";
+
+/// Accessibility label for the sticky pending-approval dock above the composer.
+pub(crate) const GATE_DOCK_A11Y: &str = "Pending agent permission approvals";
+
+/// Header title displayed on the sticky pending-approval dock when multiple approvals queue.
+pub(crate) const GATE_DOCK_MULTI_SUFFIX: &str = "pending approvals";
+
+/// Caption suffix when additional queued approvals are waiting beyond the visible dock cards.
+pub(crate) const GATE_DOCK_MORE_SUFFIX: &str = "more pending";
+
+/// Left warning accent bar width in logical pixels on `ApprovalGate` cards.
+pub(crate) const GATE_ACCENT_RAIL_PX: f32 = 3.0;
+
+/// Maximum simultaneous `ApprovalGate` cards materialized inside the sticky composer dock.
+pub(crate) const GATE_DOCK_MAX_VISIBLE: usize = 2;

@@ -3,6 +3,7 @@
 //! First-party mandatory core plugins and optional toggleable plugins registered
 //! into the `euv-agent-kernel` microkernel registry.
 
+mod analytics;
 mod catalog;
 mod command_palette;
 mod common;
@@ -27,9 +28,9 @@ mod voice;
 mod tests;
 
 pub use {
-    catalog::*, command_palette::*, common::*, core_chat::*, core_models::*, core_permissions::*,
-    core_plugins::*, core_theme::*, deepsearch::*, explorer::*, memory::*, peer_bridge::*,
-    replay::*, schedules::*, skills::*, swarm::*, terminal::*, voice::*,
+    analytics::*, catalog::*, command_palette::*, common::*, core_chat::*, core_models::*,
+    core_permissions::*, core_plugins::*, core_theme::*, deepsearch::*, explorer::*, memory::*,
+    peer_bridge::*, replay::*, schedules::*, skills::*, swarm::*, terminal::*, voice::*,
 };
 
 use std::{
@@ -57,10 +58,10 @@ use {
     },
     euv_agent_protocol::*,
     euv_agent_runtime::{
-        AsyncSubAgentScheduler, SUBAGENTS_CONFIG_FILE_NAME, VoiceEngineHandle,
-        builtin_voice_model_catalog, default_subagents_config_path, default_voice_models_dir,
-        load_subagent_config_store, load_voice_config, save_subagent_config_store,
-        transcribe_audio_file,
+        AnalyticsStore, AsyncSubAgentScheduler, SUBAGENTS_CONFIG_FILE_NAME, VoiceEngineHandle,
+        builtin_voice_model_catalog, default_analytics_path, default_subagents_config_path,
+        default_voice_models_dir, load_subagent_config_store, load_voice_config,
+        save_subagent_config_store, transcribe_audio_file,
     },
     lombok_macros::{Data, Getter, New},
     serde::{Deserialize, Serialize},

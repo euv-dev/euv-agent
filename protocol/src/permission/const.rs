@@ -19,14 +19,26 @@ pub const PERM_LABEL_YOLO: &str = "YOLO (Auto-Approve All)";
 /// Canonical identifier string for ask-always mode.
 pub const PERM_KEY_ASK: &str = "ask";
 
+/// Underscore alias for ask-always mode.
+pub const PERM_KEY_ASK_ALWAYS: &str = "ask_always";
+
 /// Alternate canonical identifier for ask-always mode.
 pub const PERM_KEY_DEFAULT: &str = "default";
 
 /// Canonical identifier string for read-only plan mode.
 pub const PERM_KEY_PLAN: &str = "plan";
 
+/// Underscore alias for read-only plan mode.
+pub const PERM_KEY_PLAN_READ_ONLY: &str = "plan_read_only";
+
 /// Canonical identifier string for accept-edits mode.
 pub const PERM_KEY_ACCEPT_EDITS: &str = "accept-edits";
+
+/// Underscore alias for accept-edits mode.
+pub const PERM_KEY_ACCEPT_EDITS_SNAKE: &str = "accept_edits";
+
+/// Short alias for accept-edits mode.
+pub const PERM_KEY_EDITS: &str = "edits";
 
 /// CamelCase alias for accept-edits mode (Claude Code convention).
 pub const PERM_KEY_ACCEPT_EDITS_CAMEL: &str = "acceptedits";
@@ -36,6 +48,9 @@ pub const PERM_KEY_AUTO_EDIT: &str = "auto_edit";
 
 /// Canonical identifier string for workspace-safe auto mode.
 pub const PERM_KEY_AUTO: &str = "auto";
+
+/// Underscore alias for workspace-safe auto mode.
+pub const PERM_KEY_AUTO_SAFE: &str = "auto_safe";
 
 /// Alias for workspace-safe full-auto mode (Codex convention).
 pub const PERM_KEY_FULL_AUTO: &str = "full-auto";

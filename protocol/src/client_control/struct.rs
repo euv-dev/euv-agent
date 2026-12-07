@@ -1,0 +1,68 @@
+use super::*;
+
+/// Partial update payload applied to persisted [`UserPreferences`] via `client_update_preferences`.
+#[derive(Clone, Data, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(default)]
+pub struct ClientPreferencesPatch {
+    /// Optional spacing and control density preset.
+    #[get(skip)]
+    pub(crate) density: Option<UiDensity>,
+    /// Optional corner radius geometry preset.
+    #[get(skip)]
+    pub(crate) corner_radius: Option<CornerRadiusPreset>,
+    /// Optional global typography scale preset.
+    #[get(skip)]
+    pub(crate) font_scale: Option<FontScalePreset>,
+    /// Optional maximum reading lane width preset.
+    #[get(skip)]
+    pub(crate) reading_lane_width: Option<ReadingLaneWidth>,
+    /// Optional desktop left sidebar width in logical pixels.
+    #[get(skip)]
+    pub(crate) sidebar_width_px: Option<f32>,
+    /// Optional automatic context compaction toggle.
+    #[get(skip)]
+    pub(crate) auto_compact_enabled: Option<bool>,
+    /// Optional automatic context compaction occupancy threshold percentage.
+    #[get(skip)]
+    pub(crate) auto_compact_threshold_pct: Option<u8>,
+    /// Optional count of recent turns kept verbatim during compaction.
+    #[get(skip)]
+    pub(crate) auto_compact_keep_recent_turns: Option<usize>,
+    /// Optional explicit context window token budget override.
+    #[get(skip)]
+    pub(crate) context_window_override_tokens: Option<u64>,
+    /// Optional user-authored custom system persona override.
+    #[get(skip)]
+    pub(crate) custom_system_persona: Option<String>,
+}
+
+/// Partial update payload applied to persisted [`VoiceConfig`] via `client_voice_config`.
+#[derive(Clone, Data, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(default)]
+pub struct ClientVoiceConfigPatch {
+    /// Optional active Text-to-Speech model identifier.
+    #[get(skip)]
+    pub(crate) active_tts_model_id: Option<String>,
+    /// Optional active Speech-to-Text model identifier.
+    #[get(skip)]
+    pub(crate) active_stt_model_id: Option<String>,
+    /// Optional speech playback rate multiplier (`0.5..=2.0`).
+    #[get(skip)]
+    pub(crate) tts_rate: Option<f32>,
+    /// Optional recognition BCP-47 language tag (`zh-CN`, `en-US`, `auto`).
+    #[get(skip)]
+    pub(crate) stt_language: Option<String>,
+    /// Optional automatic reply speech synthesis switch.
+    #[get(skip)]
+    pub(crate) auto_speak_replies: Option<bool>,
+    /// Optional automatic submission of dictated transcripts switch.
+    #[get(skip)]
+    pub(crate) auto_submit_dictation: Option<bool>,
+}
+
+/// Thread-safe handle bridging parsed [`ClientControlAction`] values into the host `euv-agent` client state.
+#[derive(Clone, New)]
+pub struct ClientControlBridge {
+    /// Host callback executing a single client control action and returning JSON data.
+    pub(crate) handler: ClientControlHandler,
+}

@@ -1002,3 +1002,354 @@ fn scheduled_tasks_sidebar_view_and_automatic_periodic_agent_wakeup() {
     state.delete_scheduled_task(&task_id);
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
 }
+
+fn sample_backdrop_pixels(app: &App, points: &[(u32, u32)]) -> Vec<[u8; 4]> {
+    let fb: &Framebuffer = app
+        .get_renderer()
+        .framebuffer()
+        .expect("software renderer must expose framebuffer");
+    points
+        .iter()
+        .map(|&(px, py): &(u32, u32)| {
+            let c: Color = fb
+                .get_pixel(px, py)
+                .expect("probe point inside framebuffer");
+            [c.get_red(), c.get_green(), c.get_blue(), c.get_alpha()]
+        })
+        .collect()
+}
+
+fn settle_motion_frames(app: &mut App, max_frames: usize) -> usize {
+    let mut frames: usize = 0;
+    while frames < max_frames {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+        frames = frames.saturating_add(1);
+        if !app.has_active_animations() {
+            break;
+        }
+    }
+    frames
+}
+
+#[test]
+fn hovering_overlay_tabs_and_surfaces_keeps_backdrop_mask_pixels_invariant() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("overlay-backdrop-hover");
+    seed_sample_workspace(&ws);
+    reset_reactive_runtime();
+    let mut spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1280,
+        820,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    spec.set_initial_scale(1.0);
+    let (mut app, state): (App, AgentClientState) = create_agent_app_for_platform(spec).unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    let _: FrameStats = app.step_frame().unwrap();
+    state.push_overlay(OverlayLayer::SettingsModal);
+    let settle_modal: usize = settle_motion_frames(&mut app, 25);
+    assert!(settle_modal <= 25 && !app.has_active_animations());
+    let backdrop_probes: [(u32, u32); 4] = [(40, 40), (1240, 40), (40, 780), (1240, 780)];
+    let baseline: Vec<[u8; 4]> = sample_backdrop_pixels(&app, &backdrop_probes);
+    let appearance_tab: (f32, f32) =
+        find_text_node_center(&app, "Appearance").expect("Appearance tab must exist");
+    let layout_tab: (f32, f32) =
+        find_text_node_center(&app, "Layout").expect("Layout tab must exist");
+    let context_tab: (f32, f32) =
+        find_text_node_center(&app, "Context").expect("Context tab must exist");
+    let header_title: (f32, f32) = find_text_node_center(&app, SHELL_MODAL_SETTINGS_TITLE)
+        .expect("Settings modal title must exist");
+    let hover_targets: [(&str, f32, f32); 6] = [
+        (
+            "modal-header-non-interactive",
+            header_title.0,
+            header_title.1,
+        ),
+        ("tab-layout", layout_tab.0, layout_tab.1),
+        ("tab-context", context_tab.0, context_tab.1),
+        ("tab-appearance-active", appearance_tab.0, appearance_tab.1),
+        ("backdrop-outer-mask", 40.0, 400.0),
+        ("tab-layout-again", layout_tab.0, layout_tab.1),
+    ];
+    for (label, hx, hy) in hover_targets.into_iter() {
+        app.dispatch_window_event(WindowEvent::PointerMove(wid, PointerEvent::mouse(hx, hy)));
+        let _: FrameStats = app.step_frame().unwrap();
+        let after: Vec<[u8; 4]> = sample_backdrop_pixels(&app, &backdrop_probes);
+        assert_eq!(
+            after, baseline,
+            "Settings modal backdrop mask pixels changed while hovering `{label}` at ({hx}, {hy})"
+        );
+    }
+    state.close_overlay(OverlayLayer::SettingsModal);
+    let _: FrameStats = app.step_frame().unwrap();
+    reset_reactive_runtime();
+    let mut tab_spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::IpadOs,
+        RenderMode::Software,
+        900,
+        760,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    tab_spec.set_initial_scale(1.0);
+    let (mut tab_app, tab_state): (App, AgentClientState) =
+        create_agent_app_for_platform(tab_spec).unwrap();
+    let tab_wid: WindowId = tab_app.get_window_state().get_id();
+    let _: FrameStats = tab_app.step_frame().unwrap();
+    tab_state.push_overlay(OverlayLayer::TabletHistoryDrawer);
+    let settle_drawer: usize = settle_motion_frames(&mut tab_app, 25);
+    assert!(settle_drawer <= 25 && !tab_app.has_active_animations());
+    let drawer_probes: [(u32, u32); 3] = [(800, 100), (800, 400), (800, 700)];
+    let drawer_base: Vec<[u8; 4]> = sample_backdrop_pixels(&tab_app, &drawer_probes);
+    let drawer_title: (f32, f32) = find_text_node_center(&tab_app, SHELL_DRAWER_HISTORY_TITLE)
+        .expect("Tablet history drawer title must exist");
+    let drawer_chat_tab: (f32, f32) =
+        find_text_node_center(&tab_app, "Chat").expect("Drawer Chat nav item must exist");
+    for (label, hx, hy) in [
+        ("drawer-title", drawer_title.0, drawer_title.1),
+        ("drawer-chat-tab", drawer_chat_tab.0, drawer_chat_tab.1),
+        ("drawer-backdrop", 800.0, 300.0),
+    ] {
+        tab_app.dispatch_window_event(WindowEvent::PointerMove(
+            tab_wid,
+            PointerEvent::mouse(hx, hy),
+        ));
+        let _: FrameStats = tab_app.step_frame().unwrap();
+        let after: Vec<[u8; 4]> = sample_backdrop_pixels(&tab_app, &drawer_probes);
+        assert_eq!(
+            after, drawer_base,
+            "Tablet history drawer backdrop mask pixels changed while hovering `{label}` at ({hx}, {hy})"
+        );
+    }
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn unified_motion_system_settles_cleanly_and_honors_reduced_motion() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("unified-motion");
+    seed_sample_workspace(&ws);
+    reset_reactive_runtime();
+    let mut spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1280,
+        820,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    spec.set_initial_scale(1.0);
+    let (mut app, state): (App, AgentClientState) = create_agent_app_for_platform(spec).unwrap();
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!(!app.has_active_animations());
+    let mut reduced_prefs: UserPreferences = state.get_user_preferences().get_untracked();
+    let _: &mut UserPreferences = reduced_prefs.set_reduced_motion(true);
+    state.update_preferences(reduced_prefs);
+    state.select_plugin_view(VIEW_ID_MEMORY);
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!(!app.has_active_animations());
+    state.push_overlay(OverlayLayer::SettingsModal);
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!(!app.has_active_animations());
+    let reduced_report: UiAnomalyReport =
+        UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
+    assert_eq!(reduced_report.get_error_count(), 0);
+    state.close_overlay(OverlayLayer::SettingsModal);
+    let _: FrameStats = app.step_frame().unwrap();
+    let mut normal_prefs: UserPreferences = state.get_user_preferences().get_untracked();
+    let _: &mut UserPreferences = normal_prefs.set_reduced_motion(false);
+    state.update_preferences(normal_prefs);
+    state.select_plugin_view(VIEW_ID_CORE_CHAT);
+    assert!(app.has_active_animations());
+    let view_frames: usize = settle_motion_frames(&mut app, 25);
+    assert!(view_frames <= 25 && !app.has_active_animations());
+    state.push_overlay(OverlayLayer::SettingsModal);
+    assert!(app.has_active_animations());
+    let modal_frames: usize = settle_motion_frames(&mut app, 25);
+    assert!(modal_frames <= 25 && !app.has_active_animations());
+    let settled_report: UiAnomalyReport =
+        UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
+    assert_eq!(settled_report.get_error_count(), 0);
+    state.close_overlay(OverlayLayer::SettingsModal);
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!(!app.has_active_animations());
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn send_dispatch_queue_interrupt_and_regenerate_message_work_deterministically() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("send-dispatch-regen");
+    seed_sample_workspace(&ws);
+    reset_reactive_runtime();
+    let legacy_prefs: UserPreferences = serde_json::from_str("{}").unwrap();
+    assert_eq!(
+        legacy_prefs.get_send_dispatch_mode(),
+        SendDispatchMode::Queue
+    );
+    let interrupt_prefs: UserPreferences =
+        serde_json::from_str("{\"send_dispatch_mode\":\"interrupt\"}").unwrap();
+    assert_eq!(
+        interrupt_prefs.get_send_dispatch_mode(),
+        SendDispatchMode::Interrupt
+    );
+    let state: AgentClientState = AgentClientState::initialize(
+        ws.clone(),
+        None,
+        DevicePlatform::MacOs,
+        PermissionMode::AutoSafe,
+    );
+    assert_eq!(
+        state
+            .get_user_preferences()
+            .get_untracked()
+            .get_send_dispatch_mode(),
+        SendDispatchMode::Queue
+    );
+    let (tx_q, rx_q): (Sender<LlmStreamEvent>, Receiver<LlmStreamEvent>) = channel();
+    let cancel_q: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+    let gen_q: u64 = state.get_active_llm_generation().get().wrapping_add(1);
+    state.get_active_llm_generation().set(gen_q);
+    *state.pending_llm_rx.borrow_mut() = Some((gen_q, rx_q));
+    *state.llm_cancel_flag.borrow_mut() = Some(Arc::clone(&cancel_q));
+    let _: bool = state.get_composer_streaming().set(true);
+    let _: bool = state
+        .get_streaming_msg_author()
+        .set("mock-model".to_string());
+    state.submit_user_input("first queued prompt");
+    state.submit_user_input("second queued prompt");
+    assert!(!cancel_q.load(Ordering::Acquire));
+    assert_eq!(
+        state.get_queued_user_prompts().get_untracked(),
+        vec![
+            "first queued prompt".to_string(),
+            "second queued prompt".to_string()
+        ]
+    );
+    assert!(state.get_chat_messages().get_untracked().is_empty());
+    let done_turn: LlmAgentTurnResult = LlmAgentTurnResult::new(
+        "First assistant answer.".to_string(),
+        "mock-model".to_string(),
+        0,
+        45,
+        10,
+        12,
+    );
+    let _: Result<(), std::sync::mpsc::SendError<LlmStreamEvent>> =
+        tx_q.send(LlmStreamEvent::Completed(Ok(done_turn)));
+    assert!(state.poll_pending_llm_turn());
+    assert_eq!(
+        state.get_queued_user_prompts().get_untracked(),
+        vec!["second queued prompt".to_string()]
+    );
+    let after_drain: Vec<ChatMessageData> = state.get_chat_messages().get_untracked();
+    assert!(after_drain.iter().any(|msg: &ChatMessageData| {
+        msg.get_role() == ChatRole::Assistant
+            && msg.get_content().contains("First assistant answer.")
+    }));
+    assert!(after_drain.iter().any(|msg: &ChatMessageData| {
+        msg.get_role() == ChatRole::User && msg.get_content().as_str() == "first queued prompt"
+    }));
+    state.clear_queued_user_prompts();
+    let (tx_old, rx_old): (Sender<LlmStreamEvent>, Receiver<LlmStreamEvent>) = channel();
+    let cancel_old: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+    let gen_old: u64 = state.get_active_llm_generation().get().wrapping_add(1);
+    state.get_active_llm_generation().set(gen_old);
+    *state.pending_llm_rx.borrow_mut() = Some((gen_old, rx_old));
+    *state.llm_cancel_flag.borrow_mut() = Some(Arc::clone(&cancel_old));
+    let _: bool = state.get_composer_streaming().set(true);
+    let _: bool = state
+        .get_streaming_msg_content()
+        .set("Half-written reply".to_string());
+    let _: bool = state
+        .get_streaming_msg_author()
+        .set("mock-model".to_string());
+    state.submit_user_input("/sendmode interrupt");
+    assert_eq!(
+        state
+            .get_user_preferences()
+            .get_untracked()
+            .get_send_dispatch_mode(),
+        SendDispatchMode::Interrupt
+    );
+    assert!(state.get_composer_streaming().get_untracked());
+    state.submit_user_input("urgent interrupt prompt");
+    assert!(cancel_old.load(Ordering::Acquire));
+    assert!(state.get_active_llm_generation().get() > gen_old);
+    let _: Result<(), std::sync::mpsc::SendError<LlmStreamEvent>> =
+        tx_old.send(LlmStreamEvent::Delta("STALE_JUNK_TOKEN".to_string()));
+    assert!(!state.poll_pending_llm_turn());
+    let after_interrupt: Vec<ChatMessageData> = state.get_chat_messages().get_untracked();
+    assert!(after_interrupt.iter().any(|msg: &ChatMessageData| {
+        msg.get_role() == ChatRole::Assistant
+            && msg.get_content().contains("Half-written reply")
+            && msg.get_content().contains("interrupted")
+    }));
+    assert!(after_interrupt.iter().any(|msg: &ChatMessageData| {
+        msg.get_role() == ChatRole::User && msg.get_content().as_str() == "urgent interrupt prompt"
+    }));
+    assert!(
+        !after_interrupt
+            .iter()
+            .any(|msg: &ChatMessageData| msg.get_content().contains("STALE_JUNK_TOKEN"))
+    );
+    state.submit_user_input("/clear");
+    assert!(state.get_chat_messages().get_untracked().is_empty());
+    let u1: ChatMessageData = ChatMessageData::new(
+        "msg-u1".to_string(),
+        ChatRole::User,
+        "You".to_string(),
+        "Explain ownership".to_string(),
+        "00:00".to_string(),
+    );
+    let a1: ChatMessageData = ChatMessageData::new(
+        "msg-a1".to_string(),
+        ChatRole::Assistant,
+        "mock-model".to_string(),
+        "Initial assistant answer".to_string(),
+        "00:01".to_string(),
+    );
+    let u2: ChatMessageData = ChatMessageData::new(
+        "msg-u2".to_string(),
+        ChatRole::User,
+        "You".to_string(),
+        "Follow up question".to_string(),
+        "00:02".to_string(),
+    );
+    let a2: ChatMessageData = ChatMessageData::new(
+        "msg-a2".to_string(),
+        ChatRole::Assistant,
+        "mock-model".to_string(),
+        "Follow up answer".to_string(),
+        "00:03".to_string(),
+    );
+    let _: bool = state.get_chat_messages().set(vec![u1, a1, u2, a2]);
+    let mut blocks_map: BTreeMap<String, Vec<DynamicUiBlock>> = BTreeMap::new();
+    let stale_blk: DynamicUiBlock = DynamicUiBlock::Callout {
+        title: "Stale".to_string(),
+        description: "Should be pruned on regenerate".to_string(),
+        tone: DynamicTone::Neutral,
+    };
+    let _: Option<Vec<DynamicUiBlock>> = blocks_map.insert("msg-a1".to_string(), vec![stale_blk]);
+    let _: bool = state.get_message_blocks().set(blocks_map);
+    let gen_before_regen: u64 = state.get_active_llm_generation().get();
+    assert!(state.regenerate_message("msg-a1"));
+    assert!(state.get_active_llm_generation().get() > gen_before_regen);
+    let msgs_after_regen: Vec<ChatMessageData> = state.get_chat_messages().get_untracked();
+    assert_eq!(msgs_after_regen.first().unwrap().get_id(), "msg-u1");
+    assert!(
+        !msgs_after_regen
+            .iter()
+            .any(|msg: &ChatMessageData| msg.get_id() == "msg-a1" || msg.get_id() == "msg-u2")
+    );
+    assert!(
+        !state
+            .get_message_blocks()
+            .get_untracked()
+            .contains_key("msg-a1")
+    );
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}

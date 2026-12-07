@@ -646,7 +646,7 @@ pub fn mount_code_viewer_modal(state: &AgentClientState, tokens: ThemeTokens) ->
             }
         }
     };
-    let _: NodeId = page_node;
+    let prev_code_open: Cell<bool> = Cell::new(false);
     let handle_open: SceneHandle = ctx.get_scene().clone();
     let handle_safe: SceneHandle = ctx.get_scene().clone();
     let handle_z: SceneHandle = ctx.get_scene().clone();
@@ -691,10 +691,13 @@ pub fn mount_code_viewer_modal(state: &AgentClientState, tokens: ThemeTokens) ->
             let is_mob: bool = AgentClientState::classify_viewport(vp_sig.get().get_width())
                 == WorkspaceViewportMode::Mobile;
             let is_open: bool = is_mob && st_vis.is_layer_visible(OverlayLayer::CodeViewer);
+            let was_open: bool = prev_code_open.replace(is_open);
+            let reduced: bool = is_app_reduced_motion(&st_vis);
             handle_open.with_write(
                 |tree: &mut SceneTree| {
                     if !is_open {
                         tree.clear_subtree_hover(backdrop);
+                        reset_overlay_motion(tree, backdrop, page_node);
                     }
                     if let Some(node) = tree.get_node_mut(backdrop) {
                         let _: &mut LayoutStyle = node
@@ -715,6 +718,9 @@ pub fn mount_code_viewer_modal(state: &AgentClientState, tokens: ThemeTokens) ->
                             });
                         let dirty_flags: u16 = DIRTY_LAYOUT + DIRTY_SUBTREE_LAYOUT + DIRTY_PAINT;
                         tree.mark_dirty(backdrop, dirty_flags);
+                    }
+                    if is_open && !was_open {
+                        animate_modal_enter(tree, backdrop, page_node, reduced);
                     }
                 },
                 (),
@@ -860,7 +866,7 @@ pub fn mount_mobile_files_drawer(state: &AgentClientState, tokens: ThemeTokens) 
             st_dismiss.close_overlay(OverlayLayer::MobileFilesDrawer);
         }
     });
-    let _: NodeId = panel;
+    let prev_drawer_open: Cell<bool> = Cell::new(false);
     let handle_open: SceneHandle = ctx.get_scene().clone();
     let handle_safe: SceneHandle = ctx.get_scene().clone();
     let handle_z: SceneHandle = ctx.get_scene().clone();
@@ -903,10 +909,13 @@ pub fn mount_mobile_files_drawer(state: &AgentClientState, tokens: ThemeTokens) 
         });
         Effect::new(move || {
             let is_open: bool = st_vis.is_layer_visible(OverlayLayer::MobileFilesDrawer);
+            let was_open: bool = prev_drawer_open.replace(is_open);
+            let reduced: bool = is_app_reduced_motion(&st_vis);
             handle_open.with_write(
                 |tree: &mut SceneTree| {
                     if !is_open {
                         tree.clear_subtree_hover(backdrop);
+                        reset_overlay_motion(tree, backdrop, panel);
                     }
                     if let Some(node) = tree.get_node_mut(backdrop) {
                         let _: &mut LayoutStyle = node
@@ -927,6 +936,15 @@ pub fn mount_mobile_files_drawer(state: &AgentClientState, tokens: ThemeTokens) 
                             });
                         let dirty_flags: u16 = DIRTY_LAYOUT + DIRTY_SUBTREE_LAYOUT + DIRTY_PAINT;
                         tree.mark_dirty(backdrop, dirty_flags);
+                    }
+                    if is_open && !was_open {
+                        animate_drawer_enter(
+                            tree,
+                            backdrop,
+                            panel,
+                            MOTION_DRAWER_RIGHT_OFFSET_PX,
+                            reduced,
+                        );
                     }
                 },
                 (),

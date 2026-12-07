@@ -1,0 +1,387 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1,viewport-fit=cover"
+    />
+    <link
+      rel="preload"
+      href="./euv_agent_app_bg.wasm"
+      as="fetch"
+      type="application/wasm"
+      crossorigin
+    />
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0%25' stop-color='%236366f1'/%3E%3Cstop offset='55%25' stop-color='%2338bdf8'/%3E%3Cstop offset='100%25' stop-color='%2322d3ee'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='16' fill='%2309090b'/%3E%3Cpath d='M18 22h28v6H24v6h18v6H24v6h22v6H18z' fill='url(%23g)'/%3E%3C/svg%3E"
+    />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <title>Euv Agent</title>
+    <style>
+      :root {
+        --euv-safe-top: env(safe-area-inset-top,0px);
+        --euv-safe-right: env(safe-area-inset-right,0px);
+        --euv-safe-bottom: env(safe-area-inset-bottom,0px);
+        --euv-safe-left: env(safe-area-inset-left,0px);
+        --euv-bg: #09090b;
+        --euv-fg: #fafafa;
+        --euv-muted: #a1a1aa;
+        --euv-track: rgba(255,255,255,0.1);
+        --euv-ring: rgba(255,255,255,0.1);
+        --euv-surface: rgba(24,24,27,0.78);
+        --euv-glow: rgba(99,102,241,0.18);
+      }
+      @media (prefers-color-scheme: light) {
+        :root {
+          --euv-bg: #fafafa;
+          --euv-fg: #09090b;
+          --euv-muted: #52525b;
+          --euv-track: rgba(9,9,11,0.09);
+          --euv-ring: rgba(9,9,11,0.09);
+          --euv-surface: rgba(255,255,255,0.88);
+          --euv-glow: rgba(99,102,241,0.12);
+        }
+      }
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        width: 100vw;
+        height: 100vh;
+        height: 100dvh;
+        overflow: hidden;
+        background: var(--euv-bg);
+        touch-action: none;
+      }
+      html,
+      body,
+      canvas {
+        -webkit-tap-highlight-color: transparent;
+        -webkit-touch-callout: none;
+        user-select: none;
+        -webkit-user-select: none;
+        outline: none;
+      }
+      canvas {
+        display: block;
+        touch-action: none;
+      }
+      canvas:focus,
+      canvas:focus-visible {
+        outline: none;
+      }
+      #euv-wasm-loader {
+        position: fixed;
+        inset: 0;
+        z-index: 9999;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 24px;
+        box-sizing: border-box;
+        background:
+          radial-gradient(
+            620px circle at 50% 42%,
+            var(--euv-glow),
+            transparent 68%
+          ),
+          var(--euv-bg);
+        color: var(--euv-fg);
+        font-family:
+          -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Inter,
+          sans-serif;
+        transition: opacity 220ms cubic-bezier(0.22, 1, 0.36, 1);
+      }
+      .euv-wl-card {
+        width: min(320px, 86vw);
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 14px;
+      }
+      .euv-wl-mark {
+        width: 56px;
+        height: 56px;
+        border-radius: 16px;
+        padding: 6px;
+        box-sizing: border-box;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: var(--euv-surface);
+        border: 1px solid var(--euv-ring);
+        box-shadow: 0 8px 28px rgba(0, 0, 0, 0.12);
+        overflow: hidden;
+      }
+      .euv-wl-mark svg {
+        display: block;
+        width: 42px;
+        height: 42px;
+      }
+      .euv-wl-title {
+        font-size: 16px;
+        font-weight: 600;
+        letter-spacing: -0.015em;
+        text-align: center;
+        line-height: 1.3;
+        margin: 0;
+      }
+      .euv-wl-track {
+        width: 100%;
+        height: 4px;
+        border-radius: 999px;
+        background: var(--euv-track);
+        overflow: hidden;
+        position: relative;
+      }
+      .euv-wl-bar {
+        height: 100%;
+        width: 0%;
+        border-radius: 999px;
+        background: linear-gradient(
+          90deg,
+          #6366f1 0%,
+          #38bdf8 55%,
+          #22d3ee 100%
+        );
+        transition: width 140ms cubic-bezier(0.22, 1, 0.36, 1);
+        position: relative;
+        overflow: hidden;
+      }
+      .euv-wl-bar::after {
+        content: '';
+        position: absolute;
+        inset: 0;
+        background: linear-gradient(
+          90deg,
+          transparent 0%,
+          rgba(255, 255, 255, 0.45) 50%,
+          transparent 100%
+        );
+        transform: translateX(-100%);
+        animation: euv-wl-shimmer 1.3s ease-in-out infinite;
+      }
+      .euv-wl-meta {
+        width: 100%;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        font-size: 12px;
+        font-weight: 500;
+        color: var(--euv-muted);
+        font-variant-numeric: tabular-nums;
+      }
+      .euv-wl-err {
+        display: none;
+        width: 100%;
+        flex-direction: column;
+        align-items: center;
+        gap: 10px;
+        text-align: center;
+      }
+      .euv-wl-err-msg {
+        font-size: 12px;
+        color: #ef4444;
+        line-height: 1.45;
+      }
+      .euv-wl-retry {
+        appearance: none;
+        border: 1px solid var(--euv-ring);
+        background: var(--euv-surface);
+        color: var(--euv-fg);
+        font:
+          600 12px/1 -apple-system,
+          BlinkMacSystemFont,
+          'Segoe UI',
+          Roboto,
+          sans-serif;
+        padding: 8px 16px;
+        border-radius: 999px;
+        cursor: pointer;
+      }
+      @keyframes euv-wl-shimmer {
+        0% {
+          transform: translateX(-100%);
+        }
+        100% {
+          transform: translateX(220%);
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div
+      id="euv-wasm-loader"
+      role="status"
+      aria-live="polite"
+      aria-label="Loading WebAssembly"
+    >
+      <div class="euv-wl-card">
+        <div class="euv-wl-mark" aria-hidden="true">
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+            <defs>
+              <linearGradient id="euv-agent-g" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stop-color="#6366f1" />
+                <stop offset="55%" stop-color="#38bdf8" />
+                <stop offset="100%" stop-color="#22d3ee" />
+              </linearGradient>
+            </defs>
+            <rect width="64" height="64" rx="16" fill="#09090b" />
+            <path
+              d="M18 22h28v6H24v6h18v6H24v6h22v6H18z"
+              fill="url(#euv-agent-g)"
+            />
+          </svg>
+        </div>
+        <div class="euv-wl-title">Euv Agent</div>
+        <div class="euv-wl-track">
+          <div class="euv-wl-bar" id="euv-wasm-bar"></div>
+        </div>
+        <div class="euv-wl-meta">
+          <span id="euv-wasm-status">Downloading WebAssembly…</span>
+          <span id="euv-wasm-pct">0%</span>
+        </div>
+        <div class="euv-wl-err" id="euv-wasm-err">
+          <span class="euv-wl-err-msg" id="euv-wasm-err-msg"></span>
+          <button type="button" class="euv-wl-retry" id="euv-wasm-retry">
+            Retry
+          </button>
+        </div>
+      </div>
+    </div>
+    <script type="module">
+      import init, * as euvAgentWasm from './euv_agent_app.js';
+
+      const __euvWasmUrl = './euv_agent_app_bg.wasm';
+      const __euvWasmBytes = Number('__EUV_WASM_BYTES__') || 0;
+      const __euvLoader = document.getElementById('euv-wasm-loader');
+      const __euvBar = document.getElementById('euv-wasm-bar');
+      const __euvStatus = document.getElementById('euv-wasm-status');
+      const __euvPct = document.getElementById('euv-wasm-pct');
+      const __euvErr = document.getElementById('euv-wasm-err');
+      const __euvErrMsg = document.getElementById('euv-wasm-err-msg');
+      const __euvRetry = document.getElementById('euv-wasm-retry');
+
+      const __euvFmtMb = (b) => (b / 1048576).toFixed(2) + ' MB';
+      const __euvSetProg = (p, msg) => {
+        const c = Math.max(0, Math.min(100, Math.round(p)));
+        if (__euvBar) __euvBar.style.width = c + '%';
+        if (__euvPct) __euvPct.textContent = c + '%';
+        if (__euvStatus && msg) __euvStatus.textContent = msg;
+      };
+
+      async function __euvFetchWasm(url) {
+        const resp = await fetch(url);
+        if (!resp.ok) throw new Error('HTTP ' + resp.status);
+        const enc = (resp.headers.get('content-encoding') || '')
+          .trim()
+          .toLowerCase();
+        const headerLen = Number(resp.headers.get('content-length') || 0);
+        const compressed = !!enc && enc !== 'identity';
+        const expectedTotal =
+          __euvWasmBytes > 0
+            ? !compressed && headerLen >= __euvWasmBytes
+              ? headerLen
+              : __euvWasmBytes
+            : !compressed && headerLen > 0
+              ? headerLen
+              : 0;
+        if (!resp.body || typeof resp.body.getReader !== 'function') {
+          __euvSetProg(50, 'Downloading WebAssembly…');
+          const buf = new Uint8Array(await resp.arrayBuffer());
+          const finalTotal = Math.max(expectedTotal, buf.byteLength);
+          if (finalTotal > 0)
+            __euvSetProg(
+              90,
+              __euvFmtMb(buf.byteLength) + ' / ' + __euvFmtMb(finalTotal),
+            );
+          return buf;
+        }
+        const reader = resp.body.getReader();
+        const chunks = [];
+        let loaded = 0;
+        for (;;) {
+          const r = await reader.read();
+          if (r.done) break;
+          chunks.push(r.value);
+          loaded += r.value.byteLength;
+          const displayTotal =
+            expectedTotal > 0 ? Math.max(expectedTotal, loaded) : 0;
+          if (displayTotal > 0) {
+            __euvSetProg(
+              Math.min(90, (loaded / displayTotal) * 90),
+              __euvFmtMb(loaded) + ' / ' + __euvFmtMb(displayTotal),
+            );
+          } else {
+            __euvSetProg(
+              Math.min(85, 85 * (1 - Math.exp(-loaded / 3145728))),
+              __euvFmtMb(loaded),
+            );
+          }
+        }
+        const out = new Uint8Array(loaded);
+        let off = 0;
+        for (const ch of chunks) {
+          out.set(ch, off);
+          off += ch.byteLength;
+        }
+        const finalTotal = Math.max(expectedTotal, loaded);
+        if (finalTotal > 0)
+          __euvSetProg(90, __euvFmtMb(loaded) + ' / ' + __euvFmtMb(finalTotal));
+        return out;
+      }
+
+      async function __euvBoot() {
+        if (__euvErr) __euvErr.style.display = 'none';
+        __euvSetProg(
+          0,
+          __euvWasmBytes > 0
+            ? '0.00 MB / ' + __euvFmtMb(__euvWasmBytes)
+            : 'Downloading WebAssembly…',
+        );
+        try {
+          if (
+            typeof fetch === 'function' &&
+            typeof ReadableStream !== 'undefined'
+          ) {
+            const bytes = await __euvFetchWasm(__euvWasmUrl);
+            __euvSetProg(92, 'Compiling WebAssembly…');
+            await init({ module_or_path: bytes });
+          } else {
+            __euvSetProg(50, 'Loading WebAssembly…');
+            await init({ module_or_path: __euvWasmUrl });
+          }
+          if (typeof euvAgentWasm.mount_euv_agent_web === 'function') {
+            euvAgentWasm.mount_euv_agent_web();
+          } else if (typeof euvAgentWasm.euv_agent_web_start === 'function') {
+            euvAgentWasm.euv_agent_web_start();
+          }
+          __euvSetProg(100, 'Ready');
+          requestAnimationFrame(() => {
+            if (__euvLoader) {
+              __euvLoader.style.opacity = '0';
+              setTimeout(() => {
+                if (__euvLoader) __euvLoader.remove();
+              }, 240);
+            }
+          });
+        } catch (err) {
+          if (__euvStatus) __euvStatus.textContent = 'Load failed';
+          if (__euvErrMsg)
+            __euvErrMsg.textContent =
+              err && err.message
+                ? String(err.message)
+                : 'Failed to load WebAssembly module';
+          if (__euvErr) __euvErr.style.display = 'flex';
+        }
+      }
+
+      if (__euvRetry) __euvRetry.addEventListener('click', __euvBoot);
+      __euvBoot();
+    </script>
+  </body>
+</html>

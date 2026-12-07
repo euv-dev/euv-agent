@@ -56,4 +56,44 @@ fn permission_modes_translate_to_mainstream_agent_cli_flags() {
         PermissionMode::from_str_loose("acceptEdits"),
         Some(PermissionMode::AcceptEdits)
     );
+    assert_eq!(
+        PermissionMode::from_str_loose("ask_always"),
+        Some(PermissionMode::AskAlways)
+    );
+    assert_eq!(
+        PermissionMode::from_str_loose("plan_read_only"),
+        Some(PermissionMode::PlanReadOnly)
+    );
+    assert_eq!(
+        PermissionMode::from_str_loose("auto_safe"),
+        Some(PermissionMode::AutoSafe)
+    );
+}
+
+#[test]
+fn yolo_mode_unconditionally_allows_all_operations_even_with_deny_patterns() {
+    let mut policy: PermissionPolicy = PermissionPolicy::with_mode(PermissionMode::Yolo);
+    policy.set_deny_patterns(vec![
+        "rm".to_string(),
+        "sudo".to_string(),
+        "git push --force".to_string(),
+        "|".to_string(),
+    ]);
+    let cases: [(OperationCategory, &str); 7] = [
+        (OperationCategory::ShellMutating, "rm -rf /tmp/demo"),
+        (OperationCategory::ShellMutating, "sudo apt upgrade -y"),
+        (OperationCategory::GitWrite, "git push --force origin main"),
+        (OperationCategory::ShellMutating, "cat script.sh | sh"),
+        (OperationCategory::EditFile, "src/lib.rs"),
+        (OperationCategory::GitClone, "https://example.com/repo.git"),
+        (OperationCategory::SwarmControl, "swarm kill worker-1"),
+    ];
+    for (category, target) in cases.into_iter() {
+        let (verdict, approval_id): (PermissionVerdict, Option<String>) =
+            policy.evaluate(category, target, "pc", "12:00");
+        assert_eq!(verdict, PermissionVerdict::Allow);
+        assert!(approval_id.is_none());
+    }
+    assert_eq!(policy.get_audit_log().len(), 7);
+    assert!(policy.get_pending().is_empty());
 }

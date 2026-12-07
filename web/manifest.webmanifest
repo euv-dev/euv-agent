@@ -1,0 +1,10 @@
+{
+  "name": "Euv Agent",
+  "short_name": "Euv Agent",
+  "description": "Cross-platform native Rust Agent Client built on euv and euv-ui.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#09090b",
+  "theme_color": "#09090b"
+}

@@ -15,12 +15,14 @@ impl PermissionMode {
     pub fn from_str_loose(raw: &str) -> Option<Self> {
         let normalized: String = raw.trim().to_ascii_lowercase();
         match normalized.as_str() {
-            PERM_KEY_ASK | PERM_KEY_DEFAULT => Some(Self::AskAlways),
-            PERM_KEY_PLAN => Some(Self::PlanReadOnly),
-            PERM_KEY_ACCEPT_EDITS | PERM_KEY_ACCEPT_EDITS_CAMEL | PERM_KEY_AUTO_EDIT => {
-                Some(Self::AcceptEdits)
-            }
-            PERM_KEY_AUTO | PERM_KEY_FULL_AUTO => Some(Self::AutoSafe),
+            PERM_KEY_ASK | PERM_KEY_ASK_ALWAYS | PERM_KEY_DEFAULT => Some(Self::AskAlways),
+            PERM_KEY_PLAN | PERM_KEY_PLAN_READ_ONLY => Some(Self::PlanReadOnly),
+            PERM_KEY_ACCEPT_EDITS
+            | PERM_KEY_ACCEPT_EDITS_SNAKE
+            | PERM_KEY_EDITS
+            | PERM_KEY_ACCEPT_EDITS_CAMEL
+            | PERM_KEY_AUTO_EDIT => Some(Self::AcceptEdits),
+            PERM_KEY_AUTO | PERM_KEY_AUTO_SAFE | PERM_KEY_FULL_AUTO => Some(Self::AutoSafe),
             PERM_KEY_YOLO
             | PERM_KEY_BYPASS
             | PERM_KEY_BYPASS_PERMISSIONS
@@ -285,10 +287,10 @@ impl PermissionPolicy {
             .get_allow_patterns()
             .iter()
             .any(|pattern: &String| !pattern.is_empty() && target.contains(pattern.as_str()));
-        let (verdict, summary): (PermissionVerdict, &str) = if denied_match {
-            (PermissionVerdict::Deny, REASON_DENY_PATTERN)
-        } else if mode == PermissionMode::Yolo {
+        let (verdict, summary): (PermissionVerdict, &str) = if mode.is_yolo() {
             (PermissionVerdict::Allow, REASON_YOLO_ALLOWED)
+        } else if denied_match {
+            (PermissionVerdict::Deny, REASON_DENY_PATTERN)
         } else if allow_match {
             (PermissionVerdict::Allow, REASON_POLICY_ALLOWED)
         } else {

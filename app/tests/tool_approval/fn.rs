@@ -346,7 +346,8 @@ fn panicked_worker_surfaces_panic_message_and_preserves_partial_stream() {
         PermissionMode::AutoSafe,
     );
     let (tx, rx): (Sender<LlmStreamEvent>, Receiver<LlmStreamEvent>) = channel();
-    *state.pending_llm_rx.borrow_mut() = Some(rx);
+    let cur_gen: u64 = state.get_active_llm_generation().get();
+    *state.pending_llm_rx.borrow_mut() = Some((cur_gen, rx));
     let _: bool = state.get_streaming_msg_author().set("step-5".to_string());
     let _: bool = state.get_composer_streaming().set(true);
     let worker: JoinHandle<()> = spawn(move || {

@@ -110,7 +110,7 @@ fn plugins_center_core_lock_mobile_no_bottom_nav_and_ui_anomalies() {
         spec.set_safe_area(safe_area);
         let (mut app, state): (App, AgentClientState) =
             create_agent_app_for_platform(spec).unwrap();
-        assert_eq!(state.get_plugin_snapshots().get_untracked().len(), 16);
+        assert_eq!(state.get_plugin_snapshots().get_untracked().len(), 17);
         for core_id in core_ids.into_iter() {
             assert!(state.is_plugin_enabled(core_id));
             assert_eq!(

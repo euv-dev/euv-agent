@@ -12,8 +12,8 @@ use {
         CLI_FLAG_CONNECT, CLI_FLAG_HARDWARE, CLI_FLAG_HEADLESS, CLI_FLAG_HOST, CLI_FLAG_HYBRID,
         CLI_FLAG_INTERACTIVE, CLI_FLAG_SOFTWARE, CLI_FLAG_TOKEN, CLI_FLAG_WORKSPACE, CLI_FLAG_YOLO,
         DEFAULT_PAIRING_TOKEN, ENV_AGENT_INSPECTOR_ADDR, LLM_STREAM_POLL_INTERVAL_MS,
-        PEER_EVENT_POLL_INTERVAL_MS, SUBAGENT_POLL_INTERVAL_MS, VOICE_POLL_INTERVAL_MS,
-        create_agent_app_with_viewport, run_headless_agent_smoke,
+        PEER_EVENT_POLL_INTERVAL_MS, SUBAGENT_POLL_INTERVAL_MS, VOICE_CALL_POLL_INTERVAL_MS,
+        VOICE_POLL_INTERVAL_MS, create_agent_app_with_viewport, run_headless_agent_smoke,
     },
     euv_agent_protocol::PermissionMode,
     euv_automation::{DEV_AI_INSPECTOR_ADDR, DevAutomationBridge},
@@ -45,12 +45,15 @@ fn run_interactive_agent(app: &mut App, state: &AgentClientState) -> FrameStats 
     let peer_poll_interval: Duration = Duration::from_millis(PEER_EVENT_POLL_INTERVAL_MS);
     let mut rendered_initial: bool = false;
     while app.get_running() {
+        let _: bool = state.poll_client_control_requests();
         let _: bool = state.poll_pending_llm_turn();
         let _: bool = state.poll_scheduled_tasks();
         let _: bool = state.poll_plugin_background_ticks();
         let _: bool = state.poll_voice_events();
+        let _: bool = state.poll_voice_call();
         let _: bool = state.poll_async_subagents();
         let llm_busy: bool = state.get_composer_streaming().get_untracked();
+        let voice_call_active: bool = state.get_voice_call_open().get_untracked();
         let voice_active: bool = state.get_voice_busy().get_untracked()
             || state.get_voice_is_recording().get_untracked()
             || state.get_voice_is_speaking().get_untracked();
@@ -114,6 +117,12 @@ fn run_interactive_agent(app: &mut App, state: &AgentClientState) -> FrameStats 
                 timeout_ms = Some(match timeout_ms {
                     Some(cur) => cur.min(llm_ms),
                     None => llm_ms,
+                });
+            }
+            if voice_call_active {
+                timeout_ms = Some(match timeout_ms {
+                    Some(cur) => cur.min(VOICE_CALL_POLL_INTERVAL_MS),
+                    None => VOICE_CALL_POLL_INTERVAL_MS,
                 });
             }
             if voice_active {

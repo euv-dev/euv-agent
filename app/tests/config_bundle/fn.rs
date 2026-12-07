@@ -328,3 +328,56 @@ fn ai_subagent_directives_define_spawn_drain_and_persist_inside_unified_config()
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws_copy);
 }
+
+#[test]
+fn latest_speakable_assistant_text_tracks_live_streaming_and_skips_client_noise() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("voice-speakable-reply");
+    seed_sample_workspace(&ws);
+    reset_reactive_runtime();
+    let spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1280,
+        800,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (_app, state): (App, AgentClientState) = create_agent_app_for_platform(spec).unwrap();
+    assert_eq!(state.latest_speakable_assistant_text(), None);
+    state.push_chat_turn(
+        ChatRole::Assistant,
+        CHAT_AUTHOR_CLIENT,
+        "Plugin enabled.".to_string(),
+        Vec::new(),
+    );
+    assert_eq!(
+        state.latest_speakable_assistant_text().as_deref(),
+        Some("Plugin enabled.")
+    );
+    state.push_chat_turn(
+        ChatRole::Assistant,
+        "GPT-4o",
+        "- **已修复**语音播报内容。\n\n```euv-ui\n{\"kind\":\"callout\",\"title\":\"Hidden\"}\n```"
+            .to_string(),
+        Vec::new(),
+    );
+    state.push_chat_turn(
+        ChatRole::Assistant,
+        CHAT_AUTHOR_CLIENT,
+        "Active TTS model set.".to_string(),
+        Vec::new(),
+    );
+    assert_eq!(
+        state.latest_speakable_assistant_text().as_deref(),
+        Some("已修复语音播报内容。")
+    );
+    let _: bool = state
+        .get_streaming_msg_content()
+        .set("### 正在流式输出\n- 第一条实时响应".to_string());
+    assert_eq!(
+        state.latest_speakable_assistant_text().as_deref(),
+        Some("正在流式输出\n第一条实时响应")
+    );
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}

@@ -37,6 +37,7 @@ impl Default for UserPreferences {
             auto_compact_threshold_pct: DEFAULT_AUTO_COMPACT_THRESHOLD_PCT,
             auto_compact_keep_recent_turns: DEFAULT_AUTO_COMPACT_KEEP_RECENT_TURNS,
             context_window_override_tokens: DEFAULT_CONTEXT_WINDOW_OVERRIDE_TOKENS,
+            send_dispatch_mode: SendDispatchMode::Queue,
         }
     }
 }

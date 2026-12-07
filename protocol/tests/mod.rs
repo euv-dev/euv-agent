@@ -1,3 +1,5 @@
+mod analytics;
+mod client_control;
 mod command;
 mod config;
 mod dynamic_ui;
@@ -7,6 +9,7 @@ mod plugin;
 mod preferences;
 mod progressive;
 mod rpc;
+mod session;
 mod swarm;
 mod voice;
 

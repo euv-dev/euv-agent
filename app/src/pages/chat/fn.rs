@@ -752,6 +752,7 @@ pub fn mount_chat_panel(
                 FlexShrink(0.0)
             };
             let st_copy: AgentClientState = st_stream.clone();
+            let st_regen: AgentClientState = st_stream.clone();
             let mut msg_widget: EuvChatMessage =
                 EuvChatMessage::new(msg.get_role(), content_sig, is_streaming_sig, live_tok)
                     .message_id(msg.get_id().clone())
@@ -768,6 +769,9 @@ pub fn mount_chat_panel(
                             CHAT_LOG_SRC_COPY,
                             CHAT_LOG_COPIED.to_string(),
                         );
+                    })
+                    .on_regenerate(move |mid: &str| {
+                        let _: bool = st_regen.regenerate_message(mid);
                     });
             if !msg.get_citations().is_empty() {
                 msg_widget = msg_widget.citations(Signal::new(msg.get_citations().clone()));
@@ -1034,14 +1038,6 @@ pub fn mount_chat_panel(
         let is_busy: bool = voice_busy_sig.get();
         let is_speaking: bool = voice_speaking_sig.get();
         let notice: String = voice_notice_sig.get();
-        let messages: Vec<ChatMessageData> = messages_sig.get();
-        let latest_assistant_text: Option<String> = messages
-            .iter()
-            .rev()
-            .find(|msg: &&ChatMessageData| {
-                msg.get_role() == ChatRole::Assistant && !msg.get_content().trim().is_empty()
-            })
-            .map(|msg: &ChatMessageData| msg.get_content().clone());
         let mic_label: &str = if is_recording {
             CHAT_VOICE_BTN_RECORDING
         } else if is_busy {
@@ -1066,7 +1062,6 @@ pub fn mount_chat_panel(
             CHAT_VOICE_BTN_SPEAK_LATEST
         };
         let st_speak: AgentClientState = st_voice_strip.clone();
-        let speak_text_opt: Option<String> = latest_assistant_text;
         let speak_pill: NodeId = mount_voice_pill_button(
             AppIconGlyph::Volume,
             speak_label,
@@ -1076,8 +1071,8 @@ pub fn mount_chat_panel(
             move |_: &UiEvent| {
                 if st_speak.get_voice_is_speaking().get_untracked() {
                     st_speak.stop_voice_speaking();
-                } else if let Some(ref txt) = speak_text_opt {
-                    st_speak.speak_text_now(txt);
+                } else {
+                    st_speak.speak_latest_assistant_reply();
                 }
             },
         );
@@ -1129,6 +1124,236 @@ pub fn mount_chat_panel(
             node_ref: voice_host_node
             style: voice_host_style
             bind_children: build_voice_strip
+        }
+    };
+    let queued_prompts_sig: Signal<Vec<String>> = state.get_queued_user_prompts();
+    let st_dispatch: AgentClientState = state.clone();
+    let build_dispatch_strip = move || -> Vec<NodeId> {
+        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let lp: ThemePalette = live_tok.get_palette();
+        let lg: ThemeGeometry = live_tok.get_geometry();
+        let mode: SendDispatchMode = prefs_sig.get().get_send_dispatch_mode();
+        let queued_len: usize = queued_prompts_sig.get().len();
+        let is_interrupt: bool = mode == SendDispatchMode::Interrupt;
+        let pill_label: &str = if is_interrupt {
+            CHAT_DISPATCH_INTERRUPT_PILL
+        } else {
+            CHAT_DISPATCH_QUEUE_PILL
+        };
+        let pill_radius: f32 = lg.get_radius_sm();
+        let pill_bg: Color = if is_interrupt {
+            lp.get_warning().with_alpha(28)
+        } else {
+            lp.get_secondary()
+        };
+        let pill_border: Color = if is_interrupt {
+            lp.get_warning().with_alpha(140)
+        } else {
+            lp.get_border()
+        };
+        let pill_fg: Color = if is_interrupt {
+            lp.get_foreground()
+        } else {
+            lp.get_muted_foreground()
+        };
+        let mode_btn_style: Style = style! {
+            Height(Length::Px(22.0))
+            Padding(Edges::new(0.0, 8.0, 0.0, 8.0))
+            FlexDirection::Row
+            AlignItems::Center
+            Radius(pill_radius)
+            Background(pill_bg)
+            Border::new(lg.get_border_width(), pill_border)
+            CursorIcon::Pointer
+            FlexShrink(0.0)
+        };
+        let mode_hover_style: Style = style! {
+            Radius(pill_radius)
+            Background(lp.get_accent())
+            Border::new(lg.get_border_width(), pill_border)
+        };
+        let mode_text_style: Style = style! {
+            FontSize(11.0)
+            FontWeight::Medium
+            TextColor(pill_fg)
+            PointerEvents::None
+        };
+        let st_toggle: AgentClientState = st_dispatch.clone();
+        let mode_pill: NodeId = view! {
+            row {
+                style: mode_btn_style
+                role: A11yRole::Button
+                a11y_label: CHAT_DISPATCH_A11Y_TOGGLE.to_string()
+                on_click: move |_: &UiEvent| {
+                    let _: SendDispatchMode = st_toggle.toggle_send_dispatch_mode();
+                }
+                text {
+                    style: mode_text_style
+                    { pill_label }
+                }
+            }
+        };
+        let mode_hover_paint: PaintStyle = mode_hover_style.get_paint();
+        let ctx_disp: Context = current_context();
+        ctx_disp.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                if let Some(node) = tree.get_node_mut(mode_pill) {
+                    let _: &mut SceneNode = node.set_hover_style(Some(mode_hover_paint));
+                }
+            },
+            (),
+        );
+        let call_btn_style: Style = style! {
+            Height(Length::Px(22.0))
+            Padding(Edges::new(0.0, 8.0, 0.0, 7.0))
+            FlexDirection::Row
+            AlignItems::Center
+            Gap(4.0)
+            Radius(pill_radius)
+            Background(lp.get_secondary())
+            Border::new(lg.get_border_width(), lp.get_border())
+            CursorIcon::Pointer
+            FlexShrink(0.0)
+        };
+        let call_hover_style: Style = style! {
+            Radius(pill_radius)
+            Background(lp.get_accent())
+            Border::new(lg.get_border_width(), lp.get_border())
+        };
+        let call_icon_style: Style = style! {
+            Width(Length::Px(12.0))
+            Height(Length::Px(12.0))
+            PointerEvents::None
+            FlexShrink(0.0)
+        };
+        let call_fg: Color = lp.get_foreground();
+        let call_text_style: Style = style! {
+            FontSize(11.0)
+            FontWeight::Medium
+            TextColor(call_fg)
+            PointerEvents::None
+        };
+        let paint_phone = move |bounds: Rect, dl: &mut DisplayList| {
+            let cur_tok: ThemeTokens = live_tokens_untracked(live_tok);
+            let fg: Color = remap_theme_color(call_fg, live_tok, cur_tok);
+            draw_exquisite_icon_by_key(ICON_KEY_PHONE, bounds, dl, fg);
+        };
+        let st_call: AgentClientState = st_dispatch.clone();
+        let call_pill: NodeId = view! {
+            row {
+                style: call_btn_style
+                role: A11yRole::Button
+                a11y_label: CHAT_VOICE_CALL_A11Y_BTN.to_string()
+                on_click: move |_: &UiEvent| {
+                    st_call.start_voice_call();
+                }
+                canvas {
+                    style: call_icon_style
+                    painter: paint_phone
+                }
+                text {
+                    style: call_text_style
+                    { CHAT_VOICE_CALL_BTN_LABEL }
+                }
+            }
+        };
+        let call_hover_paint: PaintStyle = call_hover_style.get_paint();
+        ctx_disp.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                if let Some(node) = tree.get_node_mut(call_pill) {
+                    let _: &mut SceneNode = node.set_hover_style(Some(call_hover_paint));
+                }
+            },
+            (),
+        );
+        let strip_style: Style = style! {
+            Width(Length::Percent(100.0))
+            FlexDirection::Row
+            AlignItems::Center
+            FlexWrap::Wrap
+            Gap(SPACE_XS)
+            FlexShrink(0.0)
+        };
+        if queued_len == 0 {
+            let strip: NodeId = view! {
+                row {
+                    style: strip_style
+                    role: A11yRole::Group
+                    a11y_label: CHAT_DISPATCH_A11Y_BAR.to_string()
+                    { mode_pill }
+                    { call_pill }
+                }
+            };
+            return vec![strip];
+        }
+        let queue_btn_style: Style = style! {
+            Height(Length::Px(22.0))
+            Padding(Edges::new(0.0, 8.0, 0.0, 8.0))
+            FlexDirection::Row
+            AlignItems::Center
+            Radius(pill_radius)
+            Background(lp.get_primary().with_alpha(24))
+            Border::new(lg.get_border_width(), lp.get_primary().with_alpha(120))
+            CursorIcon::Pointer
+            FlexShrink(0.0)
+        };
+        let queue_hover_style: Style = style! {
+            Radius(pill_radius)
+            Background(lp.get_primary().with_alpha(44))
+            Border::new(lg.get_border_width(), lp.get_primary())
+        };
+        let queue_text_style: Style = style! {
+            FontSize(11.0)
+            FontWeight::Medium
+            TextColor(lp.get_primary())
+            PointerEvents::None
+        };
+        let st_clear: AgentClientState = st_dispatch.clone();
+        let queue_label: String = format!("Queued ({queued_len}) ×");
+        let queue_pill: NodeId = view! {
+            row {
+                style: queue_btn_style
+                role: A11yRole::Button
+                a11y_label: CHAT_DISPATCH_A11Y_CLEAR_QUEUE.to_string()
+                on_click: move |_: &UiEvent| {
+                    st_clear.clear_queued_user_prompts();
+                }
+                text {
+                    style: queue_text_style
+                    { queue_label }
+                }
+            }
+        };
+        let queue_hover_paint: PaintStyle = queue_hover_style.get_paint();
+        ctx_disp.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                if let Some(node) = tree.get_node_mut(queue_pill) {
+                    let _: &mut SceneNode = node.set_hover_style(Some(queue_hover_paint));
+                }
+            },
+            (),
+        );
+        let strip: NodeId = view! {
+            row {
+                style: strip_style
+                role: A11yRole::Group
+                a11y_label: CHAT_DISPATCH_A11Y_BAR.to_string()
+                { mode_pill }
+                { call_pill }
+                { queue_pill }
+            }
+        };
+        vec![strip]
+    };
+    let dispatch_host_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Column
+        FlexShrink(0.0)
+    };
+    let dispatch_host: NodeId = view! {
+        column {
+            style: dispatch_host_style
+            bind_children: build_dispatch_strip
         }
     };
     let st_composer: AgentClientState = state.clone();
@@ -1224,6 +1449,8 @@ pub fn mount_chat_panel(
         AlignItems::Center
         Background(pal.get_background())
     };
+    let approval_dock: NodeId = mount_pending_approval_dock(state, tokens);
+    let dyn_blocks_sig: Signal<Vec<DynamicUiBlock>> = state.get_dynamic_blocks();
     let root: NodeId = view! {
         column {
             style: panel_style
@@ -1246,8 +1473,10 @@ pub fn mount_chat_panel(
                 column {
                     node_ref: composer_dock
                     style: dock_style
+                    { approval_dock }
                     { slash_host }
                     { voice_host }
+                    { dispatch_host }
                     { composer_host }
                 }
             }
@@ -1330,10 +1559,16 @@ pub fn mount_chat_panel(
         });
         let _: Effect = Effect::new(move || {
             let msg_count: usize = messages_sig.get().len();
+            let block_msg_count: usize = msg_blocks_sig.get().len();
+            let dyn_block_count: usize = dyn_blocks_sig.get().len();
             let is_streaming_now: bool = streaming_sig.get();
             let stream_len: usize = stream_content_sig.get().len();
-            let has_messages_or_stream: bool = msg_count > 0 || is_streaming_now;
-            if has_messages_or_stream || stream_len > 0 {
+            let has_content: bool = msg_count > 0
+                || block_msg_count > 0
+                || dyn_block_count > 0
+                || is_streaming_now
+                || stream_len > 0;
+            if has_content {
                 handle_scroll.with_write(
                     |tree: &mut SceneTree| {
                         tree.request_scroll_into_view(stream_anchor);

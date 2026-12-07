@@ -195,10 +195,13 @@ pub enum DynamicUiBlock {
         /// Pending approval identifier.
         approval_id: String,
         /// Gate heading text.
+        #[serde(default)]
         title: String,
         /// Target command, path, or URL awaiting approval.
+        #[serde(default)]
         command_or_path: String,
         /// Concise risk or policy summary.
+        #[serde(default)]
         risk_summary: String,
         /// Whether to render the one-click YOLO promotion shortcut button.
         #[serde(default)]

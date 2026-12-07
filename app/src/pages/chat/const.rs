@@ -113,10 +113,15 @@ pub const CHAT_COMPOSER_PLACEHOLDER: &str =
     "Message or /command (/yolo, /mode, /model set, /plugins, /memory, /deepsearch, /help)...";
 
 /// Hermes slash-command autocomplete entries: `(trigger, usage_hint, instant_exec)`.
-pub const HERMES_SLASH_SUGGESTIONS: [(&str, &str, bool); 17] = [
+pub const HERMES_SLASH_SUGGESTIONS: [(&str, &str, bool); 18] = [
     (
         "/yolo",
         "/yolo [on|off] — toggle YOLO approval bypass",
+        true,
+    ),
+    (
+        "/sendmode",
+        "/sendmode [queue|interrupt] — queue or interrupt while streaming",
         true,
     ),
     (
@@ -219,3 +224,24 @@ pub const CHAT_VOICE_A11Y_MIC: &str = "Toggle voice dictation";
 
 /// Accessibility label for the speak-latest / stop-speaking pill.
 pub const CHAT_VOICE_A11Y_SPEAK: &str = "Speak latest assistant reply or stop playback";
+
+/// Compact composer strip pill label when send dispatch mode is `Queue`.
+pub const CHAT_DISPATCH_QUEUE_PILL: &str = "Send: Queue";
+
+/// Compact composer strip pill label when send dispatch mode is `Interrupt`.
+pub const CHAT_DISPATCH_INTERRUPT_PILL: &str = "Send: Interrupt";
+
+/// Accessibility label for the send dispatch mode toggle pill (`Queue` vs `Interrupt`).
+pub const CHAT_DISPATCH_A11Y_TOGGLE: &str = "Toggle send dispatch mode between Queue and Interrupt";
+
+/// Accessibility label for the clearable queued-prompts indicator pill.
+pub const CHAT_DISPATCH_A11Y_CLEAR_QUEUE: &str = "Clear queued prompts";
+
+/// Accessibility label for the compact send scheduling strip container.
+pub const CHAT_DISPATCH_A11Y_BAR: &str = "Send scheduling controls";
+
+/// Compact composer strip pill label launching the custom GPU Real-Time Open-Source Voice Call screen.
+pub const CHAT_VOICE_CALL_BTN_LABEL: &str = "Voice Call";
+
+/// Accessibility label for the Voice Call launch button in chat.
+pub const CHAT_VOICE_CALL_A11Y_BTN: &str = "Start real-time local open-source Voice Call";

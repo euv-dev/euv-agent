@@ -68,17 +68,20 @@ pub fn mount_models_modal_body(state: &AgentClientState, tokens: ThemeTokens) ->
                     }
                 }
             };
-            let edit_btn: NodeId = view! {
-                EuvButton {
-                    label: MOD_BTN_EDIT.to_string()
-                    tokens: live_tok
-                    outline()
-                    small()
-                    on_click: on_edit
-                }
-            };
-            let del_btn: NodeId =
-                mount_icon_action_btn(AppIconGlyph::Trash, MOD_BTN_DELETE, 30.0, live_tok, on_del);
+            let edit_btn: NodeId = mount_icon_action_btn(
+                AppIconGlyph::Gear,
+                MOD_BTN_EDIT,
+                MOD_ICON_BTN_PX,
+                live_tok,
+                on_edit,
+            );
+            let del_btn: NodeId = mount_icon_action_btn(
+                AppIconGlyph::Trash,
+                MOD_BTN_DELETE,
+                MOD_ICON_BTN_PX,
+                live_tok,
+                on_del,
+            );
             let ctrl_row_style: Style = style! {
                 FlexDirection::Row
                 AlignItems::Center
@@ -120,7 +123,6 @@ pub fn mount_models_modal_body(state: &AgentClientState, tokens: ThemeTokens) ->
         }
     };
     let saved_section: NodeId = EuvSection::new(MOD_SEC_SAVED_TITLE.to_string(), tokens)
-        .subtitle(MOD_SEC_SAVED_SUB)
         .style(style! { FlexShrink(0.0) })
         .child(saved_host)
         .mount();
@@ -325,28 +327,24 @@ pub fn mount_models_modal_body(state: &AgentClientState, tokens: ThemeTokens) ->
     let on_fetch = move |_: &UiEvent| {
         st_fetch.fetch_models_from_form();
     };
-    let fetch_btn: NodeId = view! {
-        EuvButton {
-            label: MOD_BTN_FETCH.to_string()
-            tokens: tokens
-            outline()
-            small()
-            on_click: on_fetch
-        }
-    };
+    let fetch_btn: NodeId = mount_icon_action_btn(
+        AppIconGlyph::Refresh,
+        MOD_BTN_FETCH,
+        MOD_ICON_BTN_PX,
+        tokens,
+        on_fetch,
+    );
     let st_test: AgentClientState = state.clone();
     let on_test = move |_: &UiEvent| {
         st_test.test_connection_from_form();
     };
-    let test_btn: NodeId = view! {
-        EuvButton {
-            label: MOD_BTN_TEST.to_string()
-            tokens: tokens
-            outline()
-            small()
-            on_click: on_test
-        }
-    };
+    let test_btn: NodeId = mount_icon_action_btn(
+        AppIconGlyph::Sparkles,
+        MOD_BTN_TEST,
+        MOD_ICON_BTN_PX,
+        tokens,
+        on_test,
+    );
     let form_actions: NodeId = EuvActionRow::new()
         .child(save_btn)
         .child(fetch_btn)
@@ -359,12 +357,14 @@ pub fn mount_models_modal_body(state: &AgentClientState, tokens: ThemeTokens) ->
         if text.trim().is_empty() {
             return Vec::new();
         }
-        let tone: EuvTone =
-            if text.contains("failed") || text.contains("HTTP ") || text.contains("must ") {
-                EuvTone::Destructive
-            } else {
-                EuvTone::Primary
-            };
+        let tone: EuvTone = if text.contains(MOD_ERR_TOK_FAILED)
+            || text.contains(MOD_ERR_TOK_HTTP)
+            || text.contains(MOD_ERR_TOK_MUST)
+        {
+            EuvTone::Destructive
+        } else {
+            EuvTone::Primary
+        };
         let alert: NodeId = view! {
             EuvAlert {
                 title: MOD_STATUS_TITLE.to_string()
@@ -413,7 +413,6 @@ pub fn mount_models_modal_body(state: &AgentClientState, tokens: ThemeTokens) ->
             chip_row = chip_row.child(btn);
         }
         let sec: NodeId = EuvSection::new(MOD_SEC_DISCOVERED_TITLE.to_string(), live_tok)
-            .subtitle(MOD_SEC_DISCOVERED_SUB)
             .style(style! { FlexShrink(0.0) })
             .child(chip_row.mount())
             .mount();

@@ -458,15 +458,11 @@ fn mount_voice_model_card(
     let pal: ThemePalette = tokens.get_palette();
     let geo: ThemeGeometry = tokens.get_geometry();
     let langs_label: String = spec.get_languages().join(" · ");
-    let size_label: String = if spec.get_is_os_builtin() {
-        PUI_VOICE_SIZE_OS_BUILTIN.to_string()
-    } else {
-        spec.get_size_label().clone()
-    };
+    let size_label: String = spec.get_size_label().clone();
     let lang_chip: NodeId = mount_pui_chip(langs_label, tokens);
     let size_chip: NodeId = mount_pui_chip(size_label, tokens);
     let mut right_nodes: Vec<NodeId> = Vec::new();
-    let needs_download: bool = !spec.get_is_os_builtin() && !spec.get_download_url().is_empty();
+    let needs_download: bool = !spec.get_download_url().is_empty();
     if needs_download {
         if is_installed {
             let inst_badge: NodeId = view! {
@@ -1836,6 +1832,43 @@ pub fn mount_plugin_view(
         VIEW_ID_BUILTIN_SWARM => mount_swarm_panel(state, tokens),
         VIEW_ID_CORE_PLUGINS => mount_plugins_panel(state, tokens),
         VIEW_ID_VOICE => mount_minimal_voice_view(state, tokens),
+        VIEW_ID_ANALYTICS => {
+            state.refresh_analytics_snapshot();
+            let gran_sig: Signal<AnalyticsGranularity> = state.get_analytics_granularity();
+            let filter_sig: Signal<Option<String>> = state.get_analytics_model_filter();
+            let st_watch: AgentClientState = state.clone();
+            let st_sel: AgentClientState = state.clone();
+            let st_ref: AgentClientState = state.clone();
+            let dashboard: NodeId = mount_analytics_dashboard_view(
+                state.get_analytics_snapshot(),
+                gran_sig,
+                filter_sig,
+                state.get_analytics_available_models(),
+                move |tid: &str| {
+                    st_sel.select_thread(tid);
+                    st_sel.select_plugin_view(VIEW_ID_CORE_CHAT);
+                },
+                move || {
+                    st_ref.refresh_analytics_snapshot();
+                },
+                tokens,
+            );
+            let ctx: Context = current_context();
+            let (ana_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+                Effect::new(move || {
+                    let _: AnalyticsGranularity = gran_sig.get();
+                    let _: Option<String> = filter_sig.get();
+                    st_watch.refresh_analytics_snapshot();
+                })
+            });
+            ctx.get_scene().with_write(
+                |tree: &mut SceneTree| {
+                    tree.attach_scope(dashboard, ana_scope);
+                },
+                (),
+            );
+            dashboard
+        }
         _ => mount_dynamic_plugin_view(state, view_id, tokens),
     }
 }

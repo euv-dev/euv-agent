@@ -1,0 +1,182 @@
+use super::*;
+
+/// Single persisted LLM turn usage record captured locally for analytics and chart reporting.
+#[derive(Clone, Data, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(default)]
+pub struct SessionUsageEvent {
+    /// Unix UTC timestamp in seconds when the turn finished.
+    #[get(type(copy))]
+    pub(crate) timestamp_epoch_secs: u64,
+    /// Conversation thread identifier owning this turn.
+    pub(crate) thread_id: String,
+    /// Human-readable conversation thread title at recording time.
+    pub(crate) thread_title: String,
+    /// Configured model provider display name (e.g. `"OpenAI"`, `"Anthropic"`).
+    pub(crate) provider_name: String,
+    /// Active model identifier (e.g. `"gpt-4o"`, `"claude-3-7-sonnet"`).
+    pub(crate) model_id: String,
+    /// Prompt / input token count for this turn.
+    #[get(type(copy))]
+    pub(crate) prompt_tokens: u64,
+    /// Completion / output token count for this turn.
+    #[get(type(copy))]
+    pub(crate) completion_tokens: u64,
+    /// Total tokens consumed (`prompt_tokens + completion_tokens` when omitted).
+    #[get(type(copy))]
+    pub(crate) total_tokens: u64,
+    /// Turn wall-clock duration in milliseconds.
+    #[get(type(copy))]
+    pub(crate) elapsed_ms: u64,
+    /// Number of tool calls executed during this turn.
+    #[get(type(copy))]
+    pub(crate) tool_calls: usize,
+    /// `true` when the turn completed cleanly without transport or provider failure.
+    #[get(type(copy))]
+    pub(crate) success: bool,
+    /// Origin category (`Chat`, `Scheduled`, `SubAgent`).
+    #[get(type(copy))]
+    pub(crate) source: UsageEventSource,
+}
+
+/// Aggregated token, turn, and latency metrics for a single time-series bucket.
+#[derive(Clone, Data, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(default)]
+pub struct AnalyticsTimeBucket {
+    /// Formatted X-axis bucket label (`HH:MM`, `HH:00`, `MM-DD`, `YYYY-MM`, `YYYY`).
+    pub(crate) label: String,
+    /// Bucket start Unix UTC timestamp in seconds.
+    #[get(type(copy))]
+    pub(crate) bucket_epoch_secs: u64,
+    /// Summed prompt tokens within this bucket.
+    #[get(type(copy))]
+    pub(crate) prompt_tokens: u64,
+    /// Summed completion tokens within this bucket.
+    #[get(type(copy))]
+    pub(crate) completion_tokens: u64,
+    /// Summed total tokens within this bucket.
+    #[get(type(copy))]
+    pub(crate) total_tokens: u64,
+    /// Number of recorded turns within this bucket.
+    #[get(type(copy))]
+    pub(crate) turn_count: u64,
+    /// Summed tool call invocations within this bucket.
+    #[get(type(copy))]
+    pub(crate) tool_calls: u64,
+    /// Mean turn latency in milliseconds across turns in this bucket.
+    #[get(type(copy))]
+    pub(crate) avg_latency_ms: u64,
+}
+
+/// Per-model token consumption, traffic share, latency, and reliability summary.
+#[derive(Clone, Data, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(default)]
+pub struct AnalyticsModelBreakdown {
+    /// Model identifier.
+    pub(crate) model_id: String,
+    /// Provider display name associated with this model.
+    pub(crate) provider_name: String,
+    /// Summed prompt tokens consumed by this model.
+    #[get(type(copy))]
+    pub(crate) prompt_tokens: u64,
+    /// Summed completion tokens consumed by this model.
+    #[get(type(copy))]
+    pub(crate) completion_tokens: u64,
+    /// Summed total tokens consumed by this model.
+    #[get(type(copy))]
+    pub(crate) total_tokens: u64,
+    /// Percentage share (`0.0..=100.0`) of total dashboard tokens.
+    #[get(type(copy))]
+    pub(crate) share_pct: f32,
+    /// Number of recorded turns handled by this model.
+    #[get(type(copy))]
+    pub(crate) turn_count: u64,
+    /// Average response latency in milliseconds.
+    #[get(type(copy))]
+    pub(crate) avg_latency_ms: u64,
+    /// Percentage of successful turns (`0.0..=100.0`).
+    #[get(type(copy))]
+    pub(crate) success_rate_pct: f32,
+}
+
+/// Single `(weekday, hour)` cell inside the 7x24 token activity heatmap matrix.
+#[derive(Clone, Data, Debug, Default, Deserialize, New, PartialEq, Serialize)]
+#[serde(default)]
+pub struct AnalyticsHeatmapCell {
+    /// Weekday row index (`0 = Mon .. 6 = Sun`).
+    #[get(type(copy))]
+    pub(crate) row: usize,
+    /// Hour-of-day column index (`0..24`).
+    #[get(type(copy))]
+    pub(crate) col: usize,
+    /// Human-readable cell coordinate caption (e.g. `"Mon 14:00"`).
+    pub(crate) label: String,
+    /// Raw total token volume accumulated in this `(weekday, hour)` slot.
+    #[get(type(copy))]
+    pub(crate) value: u64,
+    /// Normalized intensity ratio clamped to `[0.0, 1.0]`.
+    #[get(type(copy))]
+    pub(crate) intensity: f32,
+}
+
+/// Per-thread local session token and turn consumption summary.
+#[derive(Clone, Data, Debug, Default, Deserialize, Eq, New, PartialEq, Serialize)]
+#[serde(default)]
+pub struct AnalyticsThreadBreakdown {
+    /// Local thread identifier.
+    pub(crate) thread_id: String,
+    /// Display title of the conversation thread.
+    pub(crate) thread_title: String,
+    /// Primary model most heavily used by this thread.
+    pub(crate) primary_model: String,
+    /// Total tokens consumed across all turns in this thread.
+    #[get(type(copy))]
+    pub(crate) total_tokens: u64,
+    /// Number of recorded turns in this thread.
+    #[get(type(copy))]
+    pub(crate) turn_count: u64,
+    /// Formatted timestamp string of the most recent recorded turn.
+    pub(crate) last_active_at: String,
+}
+
+/// Complete aggregated analytics snapshot rendered by the multi-chart dashboard and `/analytics` command.
+#[derive(Clone, Data, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(default)]
+pub struct AnalyticsDashboardSnapshot {
+    /// Active time-series bucket granularity (`Minute`, `Hour`, `Day`, `Month`, `Year`).
+    #[get(type(copy))]
+    pub(crate) granularity: AnalyticsGranularity,
+    /// Summed prompt tokens across all matching events.
+    #[get(type(copy))]
+    pub(crate) total_prompt_tokens: u64,
+    /// Summed completion tokens across all matching events.
+    #[get(type(copy))]
+    pub(crate) total_completion_tokens: u64,
+    /// Summed total tokens across all matching events.
+    #[get(type(copy))]
+    pub(crate) total_tokens: u64,
+    /// Total number of matching recorded turns.
+    #[get(type(copy))]
+    pub(crate) total_turns: u64,
+    /// Summed tool calls across matching events.
+    #[get(type(copy))]
+    pub(crate) total_tool_calls: u64,
+    /// Distinct local conversation threads represented in matching events.
+    #[get(type(copy))]
+    pub(crate) active_threads: usize,
+    /// Mean response latency in milliseconds across matching turns.
+    #[get(type(copy))]
+    pub(crate) avg_latency_ms: u64,
+    /// Overall turn success percentage (`0.0..=100.0`).
+    #[get(type(copy))]
+    pub(crate) success_rate_pct: f32,
+    /// Highest-token model identifier (empty when no events exist).
+    pub(crate) top_model: String,
+    /// Chronological time-series buckets for line and bar charts.
+    pub(crate) series: Vec<AnalyticsTimeBucket>,
+    /// Model breakdown entries sorted descending by `total_tokens`.
+    pub(crate) models: Vec<AnalyticsModelBreakdown>,
+    /// Complete 7x24 (`168`-cell) weekday-by-hour activity heatmap matrix.
+    pub(crate) heatmap_7x24: Vec<AnalyticsHeatmapCell>,
+    /// Local session thread summaries sorted descending by `total_tokens`.
+    pub(crate) threads: Vec<AnalyticsThreadBreakdown>,
+}

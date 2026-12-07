@@ -66,6 +66,7 @@ pub fn validate_dynamic_ui_block(block: &DynamicUiBlock) -> Result<(), String> {
             }
             Ok(())
         }
+        DynamicUiBlock::ApprovalGate { .. } => Ok(()),
         _ => Ok(()),
     }
 }

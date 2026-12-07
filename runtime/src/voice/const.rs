@@ -1,3 +1,21 @@
+/// Default RFC 7578 multipart boundary prefix for `/v1/audio/transcriptions` requests.
+pub const VOICE_MULTIPART_BOUNDARY_PREFIX: &str = "euv-agent-voice-boundary-";
+
+/// Portable open-source sherpa-onnx runtime archive URL for Apple Silicon macOS (`arm64`).
+pub const VOICE_RUNTIME_URL_MACOS_ARM64: &str = "https://github.com/k2-fsa/sherpa-onnx/releases/latest/download/sherpa-onnx-v1.11.3-osx-universal2-shared.tar.bz2";
+
+/// Portable open-source sherpa-onnx runtime archive URL for Intel macOS (`x86_64`).
+pub const VOICE_RUNTIME_URL_MACOS_X64: &str = "https://github.com/k2-fsa/sherpa-onnx/releases/latest/download/sherpa-onnx-v1.11.3-osx-universal2-shared.tar.bz2";
+
+/// Portable open-source sherpa-onnx runtime archive URL for Linux `x86_64`.
+pub const VOICE_RUNTIME_URL_LINUX_X64: &str = "https://github.com/k2-fsa/sherpa-onnx/releases/latest/download/sherpa-onnx-v1.11.3-linux-x64-shared.tar.bz2";
+
+/// Portable open-source sherpa-onnx runtime archive URL for Linux `aarch64`.
+pub const VOICE_RUNTIME_URL_LINUX_ARM64: &str = "https://github.com/k2-fsa/sherpa-onnx/releases/latest/download/sherpa-onnx-v1.11.3-linux-aarch64-shared.tar.bz2";
+
+/// Portable open-source sherpa-onnx runtime archive URL for Windows `x86_64`.
+pub const VOICE_RUNTIME_URL_WINDOWS_X64: &str = "https://github.com/k2-fsa/sherpa-onnx/releases/latest/download/sherpa-onnx-v1.11.3-win-x64-shared.tar.bz2";
+
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const VOICE_TMP_EXT: &str = "tmp";
 
@@ -10,28 +28,42 @@ pub(crate) const VOICE_WAV_EXT: &str = "wav";
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const VOICE_MP3_EXT: &str = "mp3";
 
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) const VOICE_SWIFT_EXT: &str = "swift";
-
 pub(crate) const VOICE_LANG_ZH_CN: &str = "zh-CN";
-
-pub(crate) const VOICE_LANG_ZH_TW: &str = "zh-TW";
-
-pub(crate) const VOICE_LANG_ZH_HK: &str = "zh-HK";
 
 pub(crate) const VOICE_LANG_EN_US: &str = "en-US";
 
-pub(crate) const VOICE_LANG_EN_GB: &str = "en-GB";
-
 pub(crate) const VOICE_LANG_JA_JP: &str = "ja-JP";
+
+pub(crate) const VOICE_LANG_YUE: &str = "yue";
 
 pub(crate) const VOICE_LANG_AUTO: &str = "auto";
 
-pub(crate) const VOICE_SIZE_BUILTIN: &str = "Built-in";
+pub(crate) const VOICE_TAG_THINK_OPEN: &str = "<think>";
+
+pub(crate) const VOICE_TAG_THINK_CLOSE: &str = "</think>";
+
+pub(crate) const VOICE_FENCE_BACKTICK: &str = "```";
+
+pub(crate) const VOICE_FENCE_TILDE: &str = "~~~";
+
+pub(crate) const VOICE_HIDDEN_FENCE_LANGS: [&str; 4] =
+    ["euv-ui", "euv_ui", "subagent", "agent-spawn"];
+
+pub(crate) const VOICE_CODE_ONLY_FALLBACK_ZH: &str = "代码内容已展示在屏幕上。";
+
+pub(crate) const VOICE_CODE_ONLY_FALLBACK_EN: &str = "Code snippet displayed on screen.";
 
 pub(crate) const VOICE_SIZE_CLOUD_API: &str = "Cloud API";
 
-pub(crate) const VOICE_SIZE_KOKORO_82M: &str = "326 MB";
+pub(crate) const VOICE_SIZE_KOKORO_V1: &str = "326 MB";
+
+pub(crate) const VOICE_SIZE_PIPER_ZH: &str = "63 MB";
+
+pub(crate) const VOICE_SIZE_PIPER_EN: &str = "63 MB";
+
+pub(crate) const VOICE_SIZE_MATCHA_ZH_EN: &str = "88 MB";
+
+pub(crate) const VOICE_SIZE_SENSEVOICE_SMALL: &str = "228 MB";
 
 pub(crate) const VOICE_SIZE_WHISPER_TINY: &str = "75 MB";
 
@@ -39,34 +71,53 @@ pub(crate) const VOICE_SIZE_WHISPER_BASE: &str = "142 MB";
 
 pub(crate) const VOICE_SIZE_WHISPER_SMALL: &str = "466 MB";
 
-pub(crate) const VOICE_NAME_OS_TTS_ZH: &str = "macOS Built-in Chinese TTS";
+pub(crate) const VOICE_NAME_KOKORO_V1: &str = "Kokoro-82M Multi-Lang ONNX";
 
-pub(crate) const VOICE_DESC_OS_TTS_ZH: &str = "Offline macOS system Chinese speech synthesis (Tingting / zh-CN). Ready out-of-the-box with zero API key or download.";
+pub(crate) const VOICE_DESC_KOKORO_V1: &str = "Default open-source Apache-2.0 bilingual Chinese + English studio neural TTS executed locally via sherpa-onnx-offline-tts across macOS, Linux, and Windows.";
 
-pub(crate) const VOICE_NAME_OS_TTS_EN: &str = "macOS Built-in English TTS";
+pub(crate) const VOICE_URL_KOKORO_V1: &str = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-multi-lang-v1_0.tar.bz2";
 
-pub(crate) const VOICE_DESC_OS_TTS_EN: &str = "Offline macOS system English speech synthesis (Samantha / en-US). Ready out-of-the-box with zero API key or download.";
+pub(crate) const VOICE_FILE_KOKORO_V1: &str = "kokoro-v1.0-multi.onnx";
 
-pub(crate) const VOICE_NAME_KOKORO_82M: &str = "Kokoro-82M Local Neural TTS";
+pub(crate) const VOICE_NAME_PIPER_ZH: &str = "Piper Chinese Huayan ONNX";
 
-pub(crate) const VOICE_DESC_KOKORO_82M: &str = "Compact 82M-parameter local ONNX neural TTS model stored under ~/.euv-agent/models/voice/ for expressive offline speech.";
+pub(crate) const VOICE_DESC_PIPER_ZH: &str = "Ultra-fast MIT-licensed lightweight CPU Chinese neural TTS (zh_CN-huayan-medium) executed locally via piper.";
 
-pub(crate) const VOICE_URL_KOKORO_82M: &str =
-    "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/onnx/model.onnx";
+pub(crate) const VOICE_URL_PIPER_ZH: &str = "https://huggingface.co/rhasspy/piper-voices/resolve/main/zh/zh_CN/huayan/medium/zh_CN-huayan-medium.onnx";
 
-pub(crate) const VOICE_FILE_KOKORO_82M: &str = "kokoro-82m-v1.0.onnx";
+pub(crate) const VOICE_FILE_PIPER_ZH: &str = "zh_CN-huayan-medium.onnx";
+
+pub(crate) const VOICE_NAME_PIPER_EN: &str = "Piper English Lessac ONNX";
+
+pub(crate) const VOICE_DESC_PIPER_EN: &str = "Ultra-fast MIT-licensed lightweight CPU English neural TTS (en_US-lessac-medium) executed locally via piper.";
+
+pub(crate) const VOICE_URL_PIPER_EN: &str = "https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/lessac/medium/en_US-lessac-medium.onnx";
+
+pub(crate) const VOICE_FILE_PIPER_EN: &str = "en_US-lessac-medium.onnx";
+
+pub(crate) const VOICE_NAME_MATCHA_ZH_EN: &str = "Matcha-Icefall ZH+EN ONNX";
+
+pub(crate) const VOICE_DESC_MATCHA_ZH_EN: &str = "Compact Apache-2.0 Chinese+English neural flow-matching TTS executed locally via sherpa-onnx-offline-tts.";
+
+pub(crate) const VOICE_URL_MATCHA_ZH_EN: &str = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/matcha-icefall-zh-en.tar.bz2";
+
+pub(crate) const VOICE_FILE_MATCHA_ZH_EN: &str = "matcha-zh-en.onnx";
 
 pub(crate) const VOICE_NAME_API_TTS: &str = "OpenAI-Compatible Audio Speech";
 
-pub(crate) const VOICE_DESC_API_TTS: &str = "Remote neural TTS via OpenAI-compatible /v1/audio/speech endpoint (supports OpenAI, Azure, SiliconFlow, and local OpenAI-compatible servers).";
+pub(crate) const VOICE_DESC_API_TTS: &str = "Optional OpenAI-compatible /v1/audio/speech endpoint (supports self-hosted Kokoro/OpenAI-Edge servers or cloud APIs).";
 
-pub(crate) const VOICE_NAME_APPLE_STT: &str = "macOS On-Device Apple Speech";
+pub(crate) const VOICE_NAME_SENSEVOICE_SMALL: &str = "SenseVoice-Small int8 ONNX";
 
-pub(crate) const VOICE_DESC_APPLE_STT: &str = "Offline macOS Speech.framework (SFSpeechRecognizer) supporting zh-CN, en-US, and multilingual dictation with zero API key or download.";
+pub(crate) const VOICE_DESC_SENSEVOICE_SMALL: &str = "Default open-source Apache-2.0 FunASR SenseVoice-Small int8 ONNX real-time bilingual ZH/EN/JA/YUE CPU STT via sherpa-onnx-offline.";
+
+pub(crate) const VOICE_URL_SENSEVOICE_SMALL: &str = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17.tar.bz2";
+
+pub(crate) const VOICE_FILE_SENSEVOICE_SMALL: &str = "sensevoice-small.int8.onnx";
 
 pub(crate) const VOICE_NAME_WHISPER_TINY: &str = "Whisper Tiny (Local GGML)";
 
-pub(crate) const VOICE_DESC_WHISPER_TINY: &str = "Ultra-fast 75 MB multilingual Whisper Tiny GGML weights executed locally via whisper-cli / whisper-cpp.";
+pub(crate) const VOICE_DESC_WHISPER_TINY: &str = "Ultra-fast 75 MB MIT-licensed multilingual Whisper Tiny GGML weights executed locally via whisper-cli / whisper.cpp.";
 
 pub(crate) const VOICE_URL_WHISPER_TINY: &str =
     "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin";
@@ -75,7 +126,7 @@ pub(crate) const VOICE_FILE_WHISPER_TINY: &str = "ggml-tiny.bin";
 
 pub(crate) const VOICE_NAME_WHISPER_BASE: &str = "Whisper Base (Local GGML)";
 
-pub(crate) const VOICE_DESC_WHISPER_BASE: &str = "Balanced 142 MB multilingual Whisper Base GGML weights offering higher accuracy for local offline transcription.";
+pub(crate) const VOICE_DESC_WHISPER_BASE: &str = "Balanced 142 MB MIT-licensed multilingual Whisper Base GGML weights executed locally via whisper-cli / whisper.cpp.";
 
 pub(crate) const VOICE_URL_WHISPER_BASE: &str =
     "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin";
@@ -84,7 +135,7 @@ pub(crate) const VOICE_FILE_WHISPER_BASE: &str = "ggml-base.bin";
 
 pub(crate) const VOICE_NAME_WHISPER_SMALL: &str = "Whisper Small (Local GGML)";
 
-pub(crate) const VOICE_DESC_WHISPER_SMALL: &str = "High-accuracy 466 MB multilingual Whisper Small GGML weights for Chinese and English technical dictation.";
+pub(crate) const VOICE_DESC_WHISPER_SMALL: &str = "High-accuracy 466 MB MIT-licensed multilingual Whisper Small GGML weights for technical Chinese and English dictation.";
 
 pub(crate) const VOICE_URL_WHISPER_SMALL: &str =
     "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.bin";
@@ -93,7 +144,7 @@ pub(crate) const VOICE_FILE_WHISPER_SMALL: &str = "ggml-small.bin";
 
 pub(crate) const VOICE_NAME_API_STT: &str = "OpenAI-Compatible Transcriptions";
 
-pub(crate) const VOICE_DESC_API_STT: &str = "Remote speech recognition via OpenAI-compatible /v1/audio/transcriptions endpoint (Whisper / SenseVoice / Groq / local server).";
+pub(crate) const VOICE_DESC_API_STT: &str = "Optional OpenAI-compatible /v1/audio/transcriptions endpoint (supports self-hosted Whisper/SenseVoice servers or cloud APIs).";
 
 pub(crate) const VOICE_OPENAI_DEFAULT_VOICE: &str = "alloy";
 
@@ -114,9 +165,6 @@ pub(crate) const VOICE_JSON_FIELD_RESPONSE_FORMAT: &str = "response_format";
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const VOICE_JSON_FIELD_TEXT: &str = "text";
 
-/// Default RFC 7578 multipart boundary prefix for `/v1/audio/transcriptions` requests.
-pub const VOICE_MULTIPART_BOUNDARY_PREFIX: &str = "euv-agent-voice-boundary-";
-
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const VOICE_OPENAI_SPEECH_PATH: &str = "/audio/speech";
 
@@ -133,16 +181,13 @@ pub(crate) const VOICE_HEADER_AUTHORIZATION: &str = "Authorization";
 pub(crate) const VOICE_CONTENT_TYPE_JSON: &str = "application/json";
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) const VOICE_BACKEND_MACOS_SAY: &str = "macOS Built-in TTS (say)";
+pub(crate) const VOICE_BACKEND_LOCAL_NEURAL_TTS: &str = "Open-Source Local ONNX TTS";
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) const VOICE_BACKEND_APPLE_SPEECH: &str = "macOS Apple Speech (SFSpeechRecognizer)";
+pub(crate) const VOICE_BACKEND_LOCAL_ONNX_STT: &str = "Open-Source Local ONNX STT";
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) const VOICE_BACKEND_LOCAL_NEURAL_TTS: &str = "Local Neural TTS";
-
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) const VOICE_BACKEND_LOCAL_WHISPER: &str = "Local Whisper GGML";
+pub(crate) const VOICE_BACKEND_LOCAL_WHISPER: &str = "Open-Source Local Whisper GGML";
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const VOICE_BACKEND_OPENAI_TTS: &str = "OpenAI-Compatible /v1/audio/speech";
@@ -162,14 +207,11 @@ pub(crate) const VOICE_HTTP_TIMEOUT_SECS: u64 = 120;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const VOICE_DOWNLOAD_TIMEOUT_SECS: u64 = 600;
 
-#[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
-pub(crate) const VOICE_CMD_SAY: &str = "say";
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_CMD_SHERPA_TTS: &str = "sherpa-onnx-offline-tts";
 
-#[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
-pub(crate) const VOICE_CMD_AFPLAY: &str = "afplay";
-
-#[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
-pub(crate) const VOICE_CMD_SWIFT: &str = "swift";
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_CMD_SHERPA_STT: &str = "sherpa-onnx-offline";
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const VOICE_CMD_WHISPER_CLI: &str = "whisper-cli";
@@ -183,8 +225,29 @@ pub(crate) const VOICE_CMD_KOKORO_TTS: &str = "kokoro-tts";
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const VOICE_CMD_PIPER: &str = "piper";
 
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_CMD_FFMPEG: &str = "ffmpeg";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_CMD_FFPLAY: &str = "ffplay";
+
 #[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
-pub(crate) const VOICE_SAY_DATA_FORMAT_16K_WAV: &str = "--data-format=LEI16@16000";
+pub(crate) const VOICE_CMD_AFPLAY: &str = "afplay";
+
+#[cfg(all(not(target_arch = "wasm32"), target_os = "linux"))]
+pub(crate) const VOICE_CMD_PAPLAY: &str = "paplay";
+
+#[cfg(all(not(target_arch = "wasm32"), target_os = "linux"))]
+pub(crate) const VOICE_CMD_APLAY: &str = "aplay";
+
+#[cfg(all(not(target_arch = "wasm32"), target_os = "windows"))]
+pub(crate) const VOICE_CMD_POWERSHELL: &str = "powershell";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_HERMES_DIR: &str = ".hermes";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_HERMES_TOOLS_DIR: &str = "tools";
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const VOICE_DEFAULT_AUDIO_FILENAME: &str = "audio.wav";
@@ -198,7 +261,7 @@ pub(crate) const VOICE_STEM_NEURAL_TTS: &str = "neural-tts";
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const VOICE_STEM_API_TTS: &str = "api-tts";
 
-#[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const VOICE_STEM_MIC: &str = "mic";
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -213,103 +276,70 @@ pub(crate) const VOICE_ARG_OUTPUT: &str = "--output";
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const VOICE_ARG_OUTPUT_FILE: &str = "--output_file";
 
-#[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
-pub(crate) const VOICE_SWIFT_RECORD_SCRIPT_NAME: &str = "euv_agent_voice_record_v1";
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_SHERPA_ARG_OUTPUT_FILENAME: &str = "--output-filename";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_SHERPA_ARG_KOKORO_MODEL: &str = "--kokoro-model";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_SHERPA_ARG_MATCHA_MODEL: &str = "--matcha-acoustic-model";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_SHERPA_ARG_SENSEVOICE_MODEL: &str = "--sense-voice-model";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_SHERPA_ARG_TOKENS: &str = "--tokens";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_SHERPA_ARG_TOKENS_FILE: &str = "tokens.txt";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_FFMPEG_ARG_NODISP: &str = "-nodisp";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_FFMPEG_ARG_AUTOEXIT: &str = "-autoexit";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_FFMPEG_ARG_LOGLEVEL: &str = "-loglevel";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_FFMPEG_ARG_QUIET: &str = "quiet";
 
 #[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
-pub(crate) const VOICE_SWIFT_STT_SCRIPT_NAME: &str = "euv_agent_voice_stt_v1";
+pub(crate) const VOICE_FFMPEG_FMT_MACOS: &str = "avfoundation";
 
 #[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
-pub(crate) const VOICE_SWIFT_RECORD_SCRIPT: &str = r#"import Foundation
-import AVFoundation
+pub(crate) const VOICE_FFMPEG_INPUT_MACOS: &str = ":0";
 
-guard CommandLine.arguments.count >= 2 else {
-    fputs("missing output wav path\n", stderr)
-    exit(2)
-}
-let outUrl = URL(fileURLWithPath: CommandLine.arguments[1])
-let settings: [String: Any] = [
-    AVFormatIDKey: Int(kAudioFormatLinearPCM),
-    AVSampleRateKey: 16000.0,
-    AVNumberOfChannelsKey: 1,
-    AVLinearPCMBitDepthKey: 16,
-    AVLinearPCMIsFloatKey: false,
-    AVLinearPCMIsBigEndianKey: false
-]
-do {
-    let recorder = try AVAudioRecorder(url: outUrl, settings: settings)
-    guard recorder.prepareToRecord(), recorder.record() else {
-        fputs("failed to start AVAudioRecorder (check macOS Microphone permission)\n", stderr)
-        exit(1)
-    }
-    FileHandle.standardOutput.write(Data("READY\n".utf8))
-    let _ = FileHandle.standardInput.readDataToEndOfFile()
-    recorder.stop()
-    exit(0)
-} catch {
-    fputs("AVAudioRecorder error: \(error.localizedDescription)\n", stderr)
-    exit(1)
-}
-"#;
+#[cfg(all(not(target_arch = "wasm32"), target_os = "linux"))]
+pub(crate) const VOICE_FFMPEG_FMT_LINUX: &str = "pulse";
 
-#[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
-pub(crate) const VOICE_SWIFT_STT_SCRIPT: &str = r#"import Foundation
-import Speech
+#[cfg(all(not(target_arch = "wasm32"), target_os = "linux"))]
+pub(crate) const VOICE_FFMPEG_INPUT_LINUX: &str = "default";
 
-guard CommandLine.arguments.count >= 3 else {
-    fputs("usage: stt <audio_path> <locale>\n", stderr)
-    exit(2)
-}
-let audioUrl = URL(fileURLWithPath: CommandLine.arguments[1])
-let rawLocale = CommandLine.arguments[2]
-let localeId = rawLocale == "auto" || rawLocale.isEmpty ? Locale.current.identifier : rawLocale
-let authSem = DispatchSemaphore(value: 0)
-var authStatus: SFSpeechRecognizerAuthorizationStatus = .notDetermined
-SFSpeechRecognizer.requestAuthorization { status in
-    authStatus = status
-    authSem.signal()
-}
-_ = authSem.wait(timeout: .now() + 10.0)
-guard authStatus == .authorized else {
-    fputs("Apple Speech Recognition permission not authorized (grant access in macOS Privacy & Security -> Speech Recognition)\n", stderr)
-    exit(3)
-}
-guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: localeId)), recognizer.isAvailable else {
-    fputs("SFSpeechRecognizer unavailable for locale \(localeId)\n", stderr)
-    exit(4)
-}
-let request = SFSpeechURLRecognitionRequest(url: audioUrl)
-request.shouldReportPartialResults = false
-if recognizer.supportsOnDeviceRecognition {
-    request.requiresOnDeviceRecognition = true
-}
-var finished = false
-var finalText = ""
-var finalError: String? = nil
-let task = recognizer.recognitionTask(with: request) { result, error in
-    if let res = result, res.isFinal {
-        finalText = res.bestTranscription.formattedString
-        finished = true
-    } else if let err = error {
-        finalError = err.localizedDescription
-        finished = true
-    }
-}
-let deadline = Date().addingTimeInterval(30.0)
-while !finished && Date() < deadline {
-    RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.05))
-}
-if !finished {
-    task.cancel()
-    fputs("Apple Speech recognition timed out after 30s\n", stderr)
-    exit(5)
-}
-if let err = finalError, finalText.isEmpty {
-    fputs("Apple Speech recognition error: \(err)\n", stderr)
-    exit(6)
-}
-print(finalText)
-"#;
+#[cfg(all(not(target_arch = "wasm32"), target_os = "windows"))]
+pub(crate) const VOICE_FFMPEG_FMT_WIN: &str = "dshow";
+
+#[cfg(all(not(target_arch = "wasm32"), target_os = "windows"))]
+pub(crate) const VOICE_FFMPEG_INPUT_WIN: &str = "audio=default";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_FFMPEG_RATE_16K: &str = "16000";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_FFMPEG_CODEC_PCM16: &str = "pcm_s16le";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_ALL_OPEN_RUNNERS: [&str; 7] = [
+    VOICE_CMD_SHERPA_TTS,
+    VOICE_CMD_SHERPA_STT,
+    VOICE_CMD_WHISPER_CLI,
+    VOICE_CMD_WHISPER_CPP,
+    VOICE_CMD_PIPER,
+    VOICE_CMD_KOKORO_TTS,
+    VOICE_CMD_FFMPEG,
+];
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const ERR_VOICE_EMPTY_TEXT: &str = "text to synthesize must not be empty";
@@ -338,15 +368,30 @@ pub(crate) const ERR_VOICE_API_KEY_MISSING: &str =
     "OpenAI-compatible voice backend requires a non-empty api_key";
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) const ERR_VOICE_LOCAL_WHISPER_CLI_MISSING: &str = "local Whisper weights are installed, but neither `whisper-cli` nor `whisper-cpp` was found on PATH (install via `brew install whisper-cpp` or switch STT model to macOS On-Device Apple Speech)";
+pub(crate) const ERR_VOICE_FFMPEG_MISSING: &str = "cross-platform microphone capture requires open-source `ffmpeg` in ~/.euv-agent/bin/voice/, ~/.hermes/tools/, or PATH";
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) const ERR_VOICE_LOCAL_NEURAL_TTS_MISSING: &str = "local neural TTS weights are installed, but neither `kokoro-tts` nor `piper` was found on PATH (switch TTS model to macOS Built-in TTS for instant offline playback)";
+pub(crate) const ERR_VOICE_NO_PLAYER: &str =
+    "no cross-platform audio player found (install `ffplay` / `ffmpeg` on PATH)";
 
-#[cfg(all(not(target_arch = "wasm32"), not(target_os = "macos")))]
-pub(crate) const ERR_VOICE_UNSUPPORTED_OS_TTS: &str =
-    "built-in offline OS TTS is currently implemented for macOS (`say`)";
+pub(crate) const VOICE_CALL_HINT_READY: &str =
+    "Open-source local STT & TTS ready — speak naturally.";
 
-#[cfg(all(not(target_arch = "wasm32"), not(target_os = "macos")))]
-pub(crate) const ERR_VOICE_UNSUPPORTED_OS_STT: &str =
-    "built-in offline OS STT is currently implemented for macOS (`Speech.framework`)";
+pub(crate) const VOICE_CALL_HINT_MISSING_MODELS: &str = "Download local open-source STT/TTS weights (~/.euv-agent/models/voice/) to enable offline voice call.";
+
+pub(crate) const VOICE_CALL_HINT_MUTED: &str = "Microphone muted.";
+
+pub(crate) const VOICE_CALL_HINT_TRANSCRIBING: &str = "Transcribing locally...";
+
+pub(crate) const VOICE_CALL_HINT_THINKING: &str = "Waiting for model response...";
+
+pub(crate) const VOICE_CALL_HINT_SPEAKING: &str = "Streaming open-source TTS aloud...";
+
+pub(crate) const VOICE_CALL_HINT_INTERRUPTED: &str = "Interrupted AI speech — listening.";
+
+pub(crate) const VOICE_VAD_DEFAULT_SAMPLE_RATE: u32 = 16_000;
+
+pub(crate) const VOICE_VAD_MIN_CJK_SENTENCE_CHARS: usize = 2;
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_CALL_WORKER_POLL_MS: u64 = 40;

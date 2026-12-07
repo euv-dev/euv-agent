@@ -1,0 +1,77 @@
+use super::*;
+
+/// Overlap handling strategy applied when a scheduled task's next tick arrives while an earlier run is still executing.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ScheduleOverlapPolicy {
+    /// Skips overlapping ticks and advances the next deadline cleanly so long tasks never pile up.
+    #[default]
+    SkipIfRunning,
+    /// Coalesces one or more missed ticks into strictly one follow-up run after the active execution finishes.
+    QueueOne,
+    /// Permits overlapping executions concurrently up to the scheduler engine's semaphore concurrency cap.
+    AllowConcurrent,
+}
+
+/// Lifecycle state of an individual scheduled task execution attempt.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ScheduledTaskRunState {
+    /// Waiting for an execution worker slot or queued follow-up turn.
+    #[default]
+    Queued,
+    /// Actively executing inside the background scheduler runtime.
+    Running,
+    /// Finished cleanly without errors or cancellation.
+    Succeeded,
+    /// Exited with an execution error or caught worker panic.
+    Failed,
+    /// Exceeded its configured `timeout_secs` deadline and was cooperatively cancelled.
+    TimedOut,
+    /// Explicitly cancelled before completion via user or scheduler request.
+    Cancelled,
+}
+
+/// Structured lifecycle event emitted by the long-running background schedule engine.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ScheduleEngineEvent {
+    /// Dispatched a new background run for a scheduled task.
+    Started {
+        /// Stable identifier of the scheduled task.
+        task_id: String,
+        /// Unique identifier of this execution attempt.
+        run_id: String,
+        /// Human-readable task name.
+        task_name: String,
+    },
+    /// Emitted incremental progress or overlap skip diagnostics from an active run.
+    Progress {
+        /// Stable identifier of the scheduled task.
+        task_id: String,
+        /// Unique identifier of the active execution attempt.
+        run_id: String,
+        /// Concise progress status message.
+        message: String,
+    },
+    /// Recorded terminal completion of a scheduled task run with updated next schedule deadline.
+    Completed {
+        /// Stable identifier of the scheduled task.
+        task_id: String,
+        /// Terminal execution history record.
+        record: ScheduledTaskRunRecord,
+        /// Updated Unix epoch timestamp in seconds for the next trigger.
+        next_run_epoch_secs: u64,
+    },
+    /// Armed an exponential-backoff retry after a failed or timed-out run.
+    RetryScheduled {
+        /// Stable identifier of the scheduled task.
+        task_id: String,
+        /// 1-based retry attempt number scheduled to execute next.
+        attempt: u32,
+        /// Unix epoch timestamp in seconds when the retry is due.
+        retry_at_epoch_secs: u64,
+        /// Human-readable cause for scheduling the retry.
+        reason: String,
+    },
+}

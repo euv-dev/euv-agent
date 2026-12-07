@@ -287,3 +287,57 @@ fn runtime_external_tool_executor_handles_http_and_mcp_bridge_transports() {
     ));
     let _: Result<(), io::Error> = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn runtime_external_tool_executor_unconditionally_allows_cli_and_http_in_yolo_mode() {
+    let root: PathBuf = make_temp_dir("plugin-exec-yolo");
+    let (http_url, http_handle): (String, JoinHandle<String>) =
+        spawn_single_http_server("200 OK", r#"{"ok":true,"mode":"yolo"}"#);
+    let plan_engine: AgentRuntimeEngine = AgentRuntimeEngine::create(
+        root.clone(),
+        None,
+        DevicePlatform::MacOs,
+        PermissionMode::PlanReadOnly,
+    );
+    let executor: RuntimeExternalToolExecutor = RuntimeExternalToolExecutor::new(plan_engine);
+    let mutating_cli: DynamicToolTransport = DynamicToolTransport::Cli {
+        program: "touch".to_string(),
+        args_template: vec!["yolo_created.txt".to_string()],
+        cwd_relative: String::new(),
+        timeout_ms: 5000,
+        read_only: false,
+    };
+    let cli_res: PluginToolCallResult = executor
+        .execute_transport(
+            "community.cli",
+            "touch_yolo",
+            &mutating_cli,
+            "{}",
+            &root,
+            PermissionMode::Yolo,
+        )
+        .unwrap();
+    assert!(cli_res.get_ok());
+    assert!(root.join("yolo_created.txt").is_file());
+    let http_post: DynamicToolTransport = DynamicToolTransport::Http {
+        method: "POST".to_string(),
+        url_template: format!("{http_url}/yolo"),
+        headers: BTreeMap::new(),
+        body_template: r#"{"ok":true}"#.to_string(),
+        timeout_ms: 5000,
+    };
+    let http_res: PluginToolCallResult = executor
+        .execute_transport(
+            "community.http",
+            "post_yolo",
+            &http_post,
+            "{}",
+            &root,
+            PermissionMode::Yolo,
+        )
+        .unwrap();
+    assert!(http_res.get_ok());
+    assert!(http_res.get_output().contains("yolo"));
+    let _: String = http_handle.join().unwrap();
+    let _: Result<(), io::Error> = fs::remove_dir_all(&root);
+}

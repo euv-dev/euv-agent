@@ -7,6 +7,8 @@
 
 mod boot;
 mod dynamic_renderer;
+mod icons;
+mod motion;
 mod pages;
 mod plugin_ui;
 mod state;
@@ -15,7 +17,7 @@ mod state;
 #[path = "../tests/mod.rs"]
 mod tests;
 
-pub use {boot::*, dynamic_renderer::*, pages::*, plugin_ui::*, state::*};
+pub use {boot::*, dynamic_renderer::*, icons::*, motion::*, pages::*, plugin_ui::*, state::*};
 
 pub use {euv_agent_kernel::*, euv_agent_plugins::*};
 
@@ -25,12 +27,15 @@ use euv_automation::install_wasm_ai_protocol_bridge;
 use std::{
     cell::RefMut,
     env,
+    fs::File,
+    io::{self, BufReader, Write},
+    process::{Child, ChildStdout, Command, ExitStatus, Stdio},
     sync::{
         atomic::{AtomicBool, Ordering},
-        mpsc::{Receiver, Sender, TryRecvError, channel},
+        mpsc::{Receiver, RecvTimeoutError, SendError, Sender, TryRecvError, channel},
     },
     thread::{JoinHandle, spawn},
-    time::Instant,
+    time::{Duration, Instant},
 };
 use std::{
     cell::{Cell, RefCell},
@@ -51,6 +56,6 @@ use {
     euv_agent_runtime::*,
     euv_ui::*,
     lombok_macros::{CustomDebug, Data, New},
-    serde_json::{from_str, to_string_pretty},
+    serde_json::{Value, from_str, json, to_string_pretty},
     tokio::sync::{RwLock, RwLockReadGuard, RwLockWriteGuard},
 };

@@ -70,3 +70,42 @@ fn engine_gates_git_clone_promotes_to_yolo_and_runs_shell_commands() {
     let _: Result<(), io::Error> = fs::remove_dir_all(&source_repo);
     let _: Result<(), io::Error> = fs::remove_dir_all(&workspace);
 }
+
+#[test]
+fn yolo_engine_allows_mutating_piped_commands_and_file_writes_unconditionally() {
+    let workspace: PathBuf = make_temp_dir("yolo-allow-all");
+    let engine: AgentRuntimeEngine = AgentRuntimeEngine::create(
+        workspace.clone(),
+        None,
+        DevicePlatform::MacOs,
+        PermissionMode::Yolo,
+    );
+    let write_resp: AgentRpcResponse = engine.dispatch_rpc(AgentRpcRequest::WriteFile {
+        path: "temp.txt".to_string(),
+        content: "hello-yolo\n".to_string(),
+        origin_device: "pc".to_string(),
+    });
+    match write_resp {
+        AgentRpcResponse::FileWriteResult(out) => {
+            assert_eq!(out.get_verdict(), PermissionVerdict::Allow);
+            assert!(out.pending_approval_id().is_none());
+        }
+        other => panic!("expected FileWriteResult Allow, got {other:?}"),
+    }
+    let pipe_resp: AgentRpcResponse = engine.dispatch_rpc(AgentRpcRequest::ExecuteCommand {
+        command: "cat temp.txt | wc -c && rm -f temp.txt".to_string(),
+        cwd: None,
+        harness: AgentHarnessKind::Native,
+        origin_device: "pc".to_string(),
+    });
+    match pipe_resp {
+        AgentRpcResponse::CommandResult(out) => {
+            assert_eq!(out.get_verdict(), PermissionVerdict::Allow);
+            assert_eq!(out.get_exit_code(), 0);
+            assert!(out.pending_approval_id().is_none());
+        }
+        other => panic!("expected CommandResult Allow, got {other:?}"),
+    }
+    assert!(!workspace.join("temp.txt").exists());
+    let _: Result<(), io::Error> = fs::remove_dir_all(&workspace);
+}

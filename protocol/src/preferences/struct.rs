@@ -67,4 +67,7 @@ pub struct UserPreferences {
     /// Optional explicit context window token budget override (`0` = auto-detect from active model; otherwise `4_096..=2_000_000`).
     #[get(type(copy))]
     pub(crate) context_window_override_tokens: u64,
+    /// Scheduling policy controlling whether prompts submitted while streaming are queued FIFO or interrupt the active turn immediately.
+    #[get(type(copy))]
+    pub(crate) send_dispatch_mode: SendDispatchMode,
 }

@@ -170,8 +170,6 @@ pub(crate) const PUI_VOICE_STATE_ON: &str = "ON";
 
 pub(crate) const PUI_VOICE_STATE_OFF: &str = "OFF";
 
-pub(crate) const PUI_VOICE_SIZE_OS_BUILTIN: &str = "OS Built-in";
-
 pub(crate) const PUI_VOICE_ERR_FAILED: &str = "failed";
 
 pub(crate) const PUI_VOICE_ERR_ERROR: &str = "error";

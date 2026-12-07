@@ -218,6 +218,11 @@ pub struct AgentClientState {
     /// Chat composer streaming flag signal.
     #[get(type(copy))]
     pub(crate) composer_streaming: Signal<bool>,
+    /// FIFO queue of user prompts waiting to dispatch automatically once the active streaming LLM turn completes cleanly.
+    #[get(type(copy))]
+    pub(crate) queued_user_prompts: Signal<Vec<String>>,
+    /// Monotonic generation counter tagging every spawned LLM worker so cancelled or superseded events are strictly discarded.
+    pub(crate) active_llm_generation: Rc<Cell<u64>>,
     /// Compact reactive telemetry caption rendered to the left of the Send button (elapsed · tokens · context %).
     #[get(type(copy))]
     pub(crate) composer_telemetry: Signal<String>,
@@ -383,4 +388,49 @@ pub struct AgentClientState {
     #[debug(skip)]
     #[get(skip)]
     pub(crate) subagent_scheduler: AsyncSubAgentScheduler,
+    /// Thread-safe local session usage analytics store persisted at `~/.euv-agent/analytics.json`.
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) analytics_store: AnalyticsStore,
+    /// Selected time granularity for the local Session Analytics dashboard (`Minute` .. `Year`).
+    #[get(type(copy))]
+    pub(crate) analytics_granularity: Signal<AnalyticsGranularity>,
+    /// Optional active model ID filter inside the Session Analytics dashboard (`None` = All Models).
+    #[get(type(copy))]
+    pub(crate) analytics_model_filter: Signal<Option<String>>,
+    /// Distinct model IDs present in local session analytics for filter chips.
+    #[get(type(copy))]
+    pub(crate) analytics_available_models: Signal<Vec<String>>,
+    /// Aggregated reactive dashboard snapshot powering the Analytics charts, heatmap, and rankings.
+    #[get(type(copy))]
+    pub(crate) analytics_snapshot: Signal<AnalyticsDashboardSnapshot>,
+    /// Long-running agent-internal background task scheduler backed by `tokio::sync::RwLock` and `Semaphore`.
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) schedule_engine: LongRunningScheduleEngine,
+    /// Non-blocking channel receiver executing live AI `ClientControlAction` requests on the UI thread without locks.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) pending_client_control_rx: PendingClientControlRxSlot,
+    /// Real-Time Open-Source Voice Call overlay visibility signal.
+    #[get(type(copy))]
+    pub(crate) voice_call_open: Signal<bool>,
+    /// Thread-safe real-time Voice Call controller orchestrating VAD, local STT, and streaming local TTS.
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) voice_call_controller: VoiceCallController,
+    /// Reactive voice call telemetry snapshot driving the GPU Voice Orb, 24-bar waveform, and live captions.
+    #[get(type(copy))]
+    pub(crate) voice_call_snapshot: Signal<VoiceCallSnapshot>,
+    /// Cooperative stop flag terminating the active background 16kHz PCM voice-call capture loop.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) voice_call_capture_stop: LlmCancelFlagSlot,
+    /// Non-blocking receiver delivering recognized user utterances from the active voice-call capture loop.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) voice_call_utterance_rx: VoiceCallUtteranceRxSlot,
 }

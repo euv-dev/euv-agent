@@ -1,0 +1,218 @@
+/// Tool name listing all local conversation threads.
+pub const TOOL_CLIENT_LIST_THREADS: &str = "client_list_threads";
+
+/// Tool name reading messages from a specific conversation thread.
+pub const TOOL_CLIENT_READ_THREAD: &str = "client_read_thread";
+
+/// Tool name switching to and taking over another conversation thread.
+pub const TOOL_CLIENT_TAKEOVER_THREAD: &str = "client_takeover_thread";
+
+/// Tool name creating a new conversation thread.
+pub const TOOL_CLIENT_CREATE_THREAD: &str = "client_create_thread";
+
+/// Tool name listing all agent-managed scheduled tasks.
+pub const TOOL_CLIENT_SCHEDULE_LIST: &str = "client_schedule_list";
+
+/// Tool name creating a new agent-managed recurring scheduled task.
+pub const TOOL_CLIENT_SCHEDULE_CREATE: &str = "client_schedule_create";
+
+/// Tool name updating an existing agent-managed scheduled task.
+pub const TOOL_CLIENT_SCHEDULE_UPDATE: &str = "client_schedule_update";
+
+/// Tool name deleting an agent-managed scheduled task.
+pub const TOOL_CLIENT_SCHEDULE_DELETE: &str = "client_schedule_delete";
+
+/// Tool name immediately running an agent-managed scheduled task.
+pub const TOOL_CLIENT_SCHEDULE_RUN_NOW: &str = "client_schedule_run_now";
+
+/// Tool name switching client design scheme or light/dark theme mode.
+pub const TOOL_CLIENT_SET_THEME: &str = "client_set_theme";
+
+/// Tool name updating persisted UI, layout, compaction, and persona preferences.
+pub const TOOL_CLIENT_UPDATE_PREFERENCES: &str = "client_update_preferences";
+
+/// Tool name navigating the active center view in the client.
+pub const TOOL_CLIENT_SWITCH_VIEW: &str = "client_switch_view";
+
+/// Tool name opening a workspace file in preview or diff mode inside Code Explorer.
+pub const TOOL_CLIENT_OPEN_FILE: &str = "client_open_file";
+
+/// Tool name opening or closing the left or right workbench pane.
+pub const TOOL_CLIENT_TOGGLE_PANE: &str = "client_toggle_pane";
+
+/// Tool name listing installed client plugins and their enabled state.
+pub const TOOL_CLIENT_LIST_PLUGINS: &str = "client_list_plugins";
+
+/// Tool name enabling or disabling an optional client plugin.
+pub const TOOL_CLIENT_TOGGLE_PLUGIN: &str = "client_toggle_plugin";
+
+/// Tool name importing an external declarative `plugin.json` manifest.
+pub const TOOL_CLIENT_IMPORT_PLUGIN_JSON: &str = "client_import_plugin_json";
+
+/// Tool name listing configured LLM provider profiles and active model selection.
+pub const TOOL_CLIENT_LIST_MODELS: &str = "client_list_models";
+
+/// Tool name selecting the active configured LLM model profile.
+pub const TOOL_CLIENT_SELECT_MODEL: &str = "client_select_model";
+
+/// Tool name switching the active client execution permission posture.
+pub const TOOL_CLIENT_SET_PERMISSION_MODE: &str = "client_set_permission_mode";
+
+/// Tool name compacting the active conversation context window.
+pub const TOOL_CLIENT_COMPACT_CONTEXT: &str = "client_compact_context";
+
+/// Tool name speaking text aloud through the client TTS engine.
+pub const TOOL_CLIENT_VOICE_SPEAK: &str = "client_voice_speak";
+
+/// Tool name stopping active client TTS playback.
+pub const TOOL_CLIENT_VOICE_STOP: &str = "client_voice_stop";
+
+/// Tool name updating client TTS/STT voice settings.
+pub const TOOL_CLIENT_VOICE_CONFIG: &str = "client_voice_config";
+
+/// Canonical theme mode toggle keyword accepted by `client_set_theme`.
+pub const THEME_MODE_TOGGLE: &str = "toggle";
+
+/// Canonical pane identifier for the left sidebar pane.
+pub const CLIENT_PANE_LEFT: &str = "left";
+
+/// Canonical pane identifier for the right Code Explorer pane.
+pub const CLIENT_PANE_RIGHT: &str = "right";
+
+/// Canonical file open mode for standard preview.
+pub const CLIENT_FILE_MODE_PREVIEW: &str = "preview";
+
+/// Canonical file open mode for line diff inspection.
+pub const CLIENT_FILE_MODE_DIFF: &str = "diff";
+
+pub(crate) const CC_KEY_THREAD_ID: &str = "thread_id";
+
+pub(crate) const CC_KEY_LAST_N: &str = "last_n";
+
+pub(crate) const CC_KEY_HANDOFF_MESSAGE: &str = "handoff_message";
+
+pub(crate) const CC_KEY_SWITCH_VIEW: &str = "switch_view";
+
+pub(crate) const CC_KEY_TITLE: &str = "title";
+
+pub(crate) const CC_KEY_INITIAL_MESSAGE: &str = "initial_message";
+
+pub(crate) const CC_KEY_TASK_ID: &str = "task_id";
+
+pub(crate) const CC_KEY_NAME: &str = "name";
+
+pub(crate) const CC_KEY_PROMPT: &str = "prompt";
+
+pub(crate) const CC_KEY_INTERVAL_SECS: &str = "interval_secs";
+
+pub(crate) const CC_KEY_ENABLED: &str = "enabled";
+
+pub(crate) const CC_KEY_SCHEME: &str = "scheme";
+
+pub(crate) const CC_KEY_MODE: &str = "mode";
+
+pub(crate) const CC_KEY_DENSITY: &str = "density";
+
+pub(crate) const CC_KEY_CORNER_RADIUS: &str = "corner_radius";
+
+pub(crate) const CC_KEY_FONT_SCALE: &str = "font_scale";
+
+pub(crate) const CC_KEY_READING_LANE_WIDTH: &str = "reading_lane_width";
+
+pub(crate) const CC_KEY_SIDEBAR_WIDTH_PX: &str = "sidebar_width_px";
+
+pub(crate) const CC_KEY_AUTO_COMPACT_ENABLED: &str = "auto_compact_enabled";
+
+pub(crate) const CC_KEY_AUTO_COMPACT_THRESHOLD_PCT: &str = "auto_compact_threshold_pct";
+
+pub(crate) const CC_KEY_AUTO_COMPACT_KEEP_RECENT_TURNS: &str = "auto_compact_keep_recent_turns";
+
+pub(crate) const CC_KEY_CONTEXT_WINDOW_OVERRIDE_TOKENS: &str = "context_window_override_tokens";
+
+pub(crate) const CC_KEY_CUSTOM_SYSTEM_PERSONA: &str = "custom_system_persona";
+
+pub(crate) const CC_KEY_VIEW_ID: &str = "view_id";
+
+pub(crate) const CC_KEY_PATH: &str = "path";
+
+pub(crate) const CC_KEY_PANE: &str = "pane";
+
+pub(crate) const CC_KEY_OPEN: &str = "open";
+
+pub(crate) const CC_KEY_PLUGIN_ID: &str = "plugin_id";
+
+pub(crate) const CC_KEY_MANIFEST_JSON: &str = "manifest_json";
+
+pub(crate) const CC_KEY_PROFILE_ID: &str = "profile_id";
+
+pub(crate) const CC_KEY_KEEP_RECENT_TURNS: &str = "keep_recent_turns";
+
+pub(crate) const CC_KEY_TEXT: &str = "text";
+
+pub(crate) const CC_KEY_ACTIVE_TTS_MODEL_ID: &str = "active_tts_model_id";
+
+pub(crate) const CC_KEY_ACTIVE_STT_MODEL_ID: &str = "active_stt_model_id";
+
+pub(crate) const CC_KEY_TTS_RATE: &str = "tts_rate";
+
+pub(crate) const CC_KEY_STT_LANGUAGE: &str = "stt_language";
+
+pub(crate) const CC_KEY_AUTO_SPEAK_REPLIES: &str = "auto_speak_replies";
+
+pub(crate) const CC_KEY_AUTO_SUBMIT_DICTATION: &str = "auto_submit_dictation";
+
+pub(crate) const CC_DENSITY_COMPACT: &str = "compact";
+
+pub(crate) const CC_DENSITY_COMFORTABLE: &str = "comfortable";
+
+pub(crate) const CC_DENSITY_SPACIOUS: &str = "spacious";
+
+pub(crate) const CC_RADIUS_SHARP: &str = "sharp";
+
+pub(crate) const CC_RADIUS_BALANCED: &str = "balanced";
+
+pub(crate) const CC_RADIUS_ROUNDED: &str = "rounded";
+
+pub(crate) const CC_FONT_SCALE_90: &str = "scale90";
+
+pub(crate) const CC_FONT_SCALE_90_SNAKE: &str = "scale_90";
+
+pub(crate) const CC_FONT_SCALE_90_NUM: &str = "90";
+
+pub(crate) const CC_FONT_SCALE_90_FACTOR: &str = "0.9";
+
+pub(crate) const CC_FONT_SCALE_100: &str = "scale100";
+
+pub(crate) const CC_FONT_SCALE_100_SNAKE: &str = "scale_100";
+
+pub(crate) const CC_FONT_SCALE_100_NUM: &str = "100";
+
+pub(crate) const CC_FONT_SCALE_100_FACTOR: &str = "1.0";
+
+pub(crate) const CC_FONT_SCALE_110: &str = "scale110";
+
+pub(crate) const CC_FONT_SCALE_110_SNAKE: &str = "scale_110";
+
+pub(crate) const CC_FONT_SCALE_110_NUM: &str = "110";
+
+pub(crate) const CC_FONT_SCALE_110_FACTOR: &str = "1.1";
+
+pub(crate) const CC_LANE_NARROW: &str = "narrow";
+
+pub(crate) const CC_LANE_STANDARD: &str = "standard";
+
+pub(crate) const CC_LANE_WIDE: &str = "wide";
+
+pub(crate) const CC_LANE_FULL: &str = "full";
+
+pub(crate) const CC_ERR_INVALID_JSON_OBJECT: &str =
+    "client control tool arguments must be a JSON object";
+
+pub(crate) const CC_ERR_THEME_EMPTY: &str =
+    "client_set_theme requires at least one of `scheme` or `mode`";
+
+pub(crate) const CC_ERR_INTERVAL_POSITIVE: &str = "interval_secs must be a positive integer (>= 1)";
+
+pub(crate) const CC_ERR_INVALID_TTS_RATE: &str = "tts_rate must be a finite positive number";
+
+pub(crate) const CC_BRIDGE_DEBUG_LABEL: &str = "ClientControlBridge";

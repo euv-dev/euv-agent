@@ -1,0 +1,988 @@
+use super::*;
+
+/// Parsing helpers for [`ClientPaneTarget`].
+impl ClientPaneTarget {
+    /// Parses a case-insensitive pane identifier (`"left"` or `"right"`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Raw pane identifier string.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<Self>` - Parsed pane target if recognized.
+    #[must_use]
+    pub fn from_str_loose(raw: &str) -> Option<Self> {
+        let lower: String = raw.trim().to_ascii_lowercase();
+        match lower.as_str() {
+            CLIENT_PANE_LEFT => Some(Self::Left),
+            CLIENT_PANE_RIGHT => Some(Self::Right),
+            _ => None,
+        }
+    }
+}
+
+/// Parsing helpers for [`ClientFileOpenMode`].
+impl ClientFileOpenMode {
+    /// Parses a case-insensitive file open mode (`"preview"` or `"diff"`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Raw mode string.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<Self>` - Parsed file open mode if recognized.
+    #[must_use]
+    pub fn from_str_loose(raw: &str) -> Option<Self> {
+        let lower: String = raw.trim().to_ascii_lowercase();
+        match lower.as_str() {
+            CLIENT_FILE_MODE_PREVIEW => Some(Self::Preview),
+            CLIENT_FILE_MODE_DIFF => Some(Self::Diff),
+            _ => None,
+        }
+    }
+}
+
+/// Debug formatting for [`ClientControlBridge`].
+impl Debug for ClientControlBridge {
+    /// Formats a compact diagnostic label without inspecting the opaque closure.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut Formatter<'_>` - Output formatter.
+    ///
+    /// # Returns
+    ///
+    /// - `fmt::Result` - Formatting status.
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        f.debug_struct(CC_BRIDGE_DEBUG_LABEL).finish()
+    }
+}
+
+/// Execution helpers for [`ClientControlBridge`].
+impl ClientControlBridge {
+    /// Invokes the underlying host callback with `action`.
+    ///
+    /// # Arguments
+    ///
+    /// - `ClientControlAction` - Typed client capability command to execute.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<serde_json::Value, String>` - Structured JSON payload on success or error message.
+    pub fn execute(&self, action: ClientControlAction) -> Result<serde_json::Value, String> {
+        let Self { handler } = self;
+        handler(action)
+    }
+}
+
+/// Non-panicking accessors and application helpers for [`ClientPreferencesPatch`].
+impl ClientPreferencesPatch {
+    /// Returns the optional UI density override.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<UiDensity>` - Requested density preset when specified.
+    #[must_use]
+    pub fn try_get_density(&self) -> Option<UiDensity> {
+        let Self { density, .. } = self;
+        *density
+    }
+
+    /// Returns the optional corner radius preset override.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<CornerRadiusPreset>` - Requested corner radius preset when specified.
+    #[must_use]
+    pub fn try_get_corner_radius(&self) -> Option<CornerRadiusPreset> {
+        let Self { corner_radius, .. } = self;
+        *corner_radius
+    }
+
+    /// Returns the optional font scale preset override.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<FontScalePreset>` - Requested font scale preset when specified.
+    #[must_use]
+    pub fn try_get_font_scale(&self) -> Option<FontScalePreset> {
+        let Self { font_scale, .. } = self;
+        *font_scale
+    }
+
+    /// Returns the optional reading lane width preset override.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<ReadingLaneWidth>` - Requested reading lane width when specified.
+    #[must_use]
+    pub fn try_get_reading_lane_width(&self) -> Option<ReadingLaneWidth> {
+        let Self {
+            reading_lane_width, ..
+        } = self;
+        *reading_lane_width
+    }
+
+    /// Returns the optional left sidebar width override in logical pixels.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<f32>` - Requested sidebar width when specified.
+    #[must_use]
+    pub fn try_get_sidebar_width_px(&self) -> Option<f32> {
+        let Self {
+            sidebar_width_px, ..
+        } = self;
+        *sidebar_width_px
+    }
+
+    /// Returns the optional auto-compaction enabled flag override.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<bool>` - Requested auto-compaction toggle when specified.
+    #[must_use]
+    pub fn try_get_auto_compact_enabled(&self) -> Option<bool> {
+        let Self {
+            auto_compact_enabled,
+            ..
+        } = self;
+        *auto_compact_enabled
+    }
+
+    /// Returns the optional auto-compaction occupancy threshold percentage override.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<u8>` - Requested threshold percentage when specified.
+    #[must_use]
+    pub fn try_get_auto_compact_threshold_pct(&self) -> Option<u8> {
+        let Self {
+            auto_compact_threshold_pct,
+            ..
+        } = self;
+        *auto_compact_threshold_pct
+    }
+
+    /// Returns the optional recent-turn retention count override during compaction.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<usize>` - Requested recent turns count when specified.
+    #[must_use]
+    pub fn try_get_auto_compact_keep_recent_turns(&self) -> Option<usize> {
+        let Self {
+            auto_compact_keep_recent_turns,
+            ..
+        } = self;
+        *auto_compact_keep_recent_turns
+    }
+
+    /// Returns the optional context window token override.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<u64>` - Requested token override when specified.
+    #[must_use]
+    pub fn try_get_context_window_override_tokens(&self) -> Option<u64> {
+        let Self {
+            context_window_override_tokens,
+            ..
+        } = self;
+        *context_window_override_tokens
+    }
+
+    /// Returns the optional custom system persona string slice.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&str>` - Requested persona text when specified.
+    #[must_use]
+    pub fn try_get_custom_system_persona(&self) -> Option<&str> {
+        let Self {
+            custom_system_persona,
+            ..
+        } = self;
+        custom_system_persona.as_deref()
+    }
+
+    /// Applies all populated fields from this patch onto `prefs` and returns the sanitized result.
+    ///
+    /// # Arguments
+    ///
+    /// - `&UserPreferences` - Existing preferences snapshot.
+    ///
+    /// # Returns
+    ///
+    /// - `UserPreferences` - Updated and sanitized preferences ready for persistence.
+    #[must_use]
+    pub fn apply_to_preferences(&self, prefs: &UserPreferences) -> UserPreferences {
+        let mut next: UserPreferences = prefs.clone();
+        if let Some(density) = self.try_get_density() {
+            let _: &mut UserPreferences = next.set_density(density);
+        }
+        if let Some(radius) = self.try_get_corner_radius() {
+            let _: &mut UserPreferences = next.set_corner_radius(radius);
+        }
+        if let Some(scale) = self.try_get_font_scale() {
+            let _: &mut UserPreferences = next.set_font_scale(scale);
+        }
+        if let Some(lane) = self.try_get_reading_lane_width() {
+            let _: &mut UserPreferences = next.set_reading_lane_width(lane);
+        }
+        if let Some(width) = self.try_get_sidebar_width_px() {
+            let _: &mut UserPreferences = next.set_sidebar_width_px(width);
+        }
+        if let Some(enabled) = self.try_get_auto_compact_enabled() {
+            let _: &mut UserPreferences = next.set_auto_compact_enabled(enabled);
+        }
+        if let Some(pct) = self.try_get_auto_compact_threshold_pct() {
+            let _: &mut UserPreferences = next.set_auto_compact_threshold_pct(pct);
+        }
+        if let Some(keep) = self.try_get_auto_compact_keep_recent_turns() {
+            let _: &mut UserPreferences = next.set_auto_compact_keep_recent_turns(keep);
+        }
+        if let Some(tokens) = self.try_get_context_window_override_tokens() {
+            let _: &mut UserPreferences = next.set_context_window_override_tokens(tokens);
+        }
+        if let Some(persona) = self.try_get_custom_system_persona() {
+            let _: &mut UserPreferences = next.set_custom_system_persona(persona.to_string());
+        }
+        next.sanitized()
+    }
+}
+
+/// Non-panicking accessors and application helpers for [`ClientVoiceConfigPatch`].
+impl ClientVoiceConfigPatch {
+    /// Returns the optional active TTS model identifier override.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&str>` - Requested TTS model identifier when specified.
+    #[must_use]
+    pub fn try_get_active_tts_model_id(&self) -> Option<&str> {
+        let Self {
+            active_tts_model_id,
+            ..
+        } = self;
+        active_tts_model_id.as_deref()
+    }
+
+    /// Returns the optional active STT model identifier override.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&str>` - Requested STT model identifier when specified.
+    #[must_use]
+    pub fn try_get_active_stt_model_id(&self) -> Option<&str> {
+        let Self {
+            active_stt_model_id,
+            ..
+        } = self;
+        active_stt_model_id.as_deref()
+    }
+
+    /// Returns the optional TTS playback rate multiplier override.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<f32>` - Requested playback rate when specified.
+    #[must_use]
+    pub fn try_get_tts_rate(&self) -> Option<f32> {
+        let Self { tts_rate, .. } = self;
+        *tts_rate
+    }
+
+    /// Returns the optional STT recognition language tag override.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&str>` - Requested BCP-47 language tag when specified.
+    #[must_use]
+    pub fn try_get_stt_language(&self) -> Option<&str> {
+        let Self { stt_language, .. } = self;
+        stt_language.as_deref()
+    }
+
+    /// Returns the optional auto-speak replies flag override.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<bool>` - Requested auto-speak toggle when specified.
+    #[must_use]
+    pub fn try_get_auto_speak_replies(&self) -> Option<bool> {
+        let Self {
+            auto_speak_replies, ..
+        } = self;
+        *auto_speak_replies
+    }
+
+    /// Returns the optional auto-submit dictation flag override.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<bool>` - Requested auto-submit dictation toggle when specified.
+    #[must_use]
+    pub fn try_get_auto_submit_dictation(&self) -> Option<bool> {
+        let Self {
+            auto_submit_dictation,
+            ..
+        } = self;
+        *auto_submit_dictation
+    }
+
+    /// Applies all populated fields from this patch onto `cfg` and returns the sanitized copy.
+    ///
+    /// # Arguments
+    ///
+    /// - `&VoiceConfig` - Existing voice configuration snapshot.
+    ///
+    /// # Returns
+    ///
+    /// - `VoiceConfig` - Updated and sanitized voice configuration ready for persistence.
+    #[must_use]
+    pub fn apply_to_voice_config(&self, cfg: &VoiceConfig) -> VoiceConfig {
+        let mut next: VoiceConfig = cfg.clone();
+        if let Some(tts_id) = self.try_get_active_tts_model_id() {
+            let _: &mut VoiceConfig = next.set_active_tts_model_id(tts_id.to_string());
+        }
+        if let Some(stt_id) = self.try_get_active_stt_model_id() {
+            let _: &mut VoiceConfig = next.set_active_stt_model_id(stt_id.to_string());
+        }
+        if let Some(rate) = self.try_get_tts_rate() {
+            let _: &mut VoiceConfig = next.set_tts_rate(rate);
+        }
+        if let Some(lang) = self.try_get_stt_language() {
+            let _: &mut VoiceConfig = next.set_stt_language(lang.to_string());
+        }
+        if let Some(auto_speak) = self.try_get_auto_speak_replies() {
+            let _: &mut VoiceConfig = next.set_auto_speak_replies(auto_speak);
+        }
+        if let Some(auto_submit) = self.try_get_auto_submit_dictation() {
+            let _: &mut VoiceConfig = next.set_auto_submit_dictation(auto_submit);
+        }
+        next.sanitized()
+    }
+}
+
+/// Parsing, classification, and validation helpers for [`ClientControlAction`].
+impl ClientControlAction {
+    /// Returns `true` when `tool_name` belongs to the built-in `client_*` control tool suite.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Candidate LLM tool name.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when `tool_name` maps to a [`ClientControlAction`].
+    #[must_use]
+    pub fn is_client_control_tool(tool_name: &str) -> bool {
+        matches!(
+            tool_name,
+            TOOL_CLIENT_LIST_THREADS
+                | TOOL_CLIENT_READ_THREAD
+                | TOOL_CLIENT_TAKEOVER_THREAD
+                | TOOL_CLIENT_CREATE_THREAD
+                | TOOL_CLIENT_SCHEDULE_LIST
+                | TOOL_CLIENT_SCHEDULE_CREATE
+                | TOOL_CLIENT_SCHEDULE_UPDATE
+                | TOOL_CLIENT_SCHEDULE_DELETE
+                | TOOL_CLIENT_SCHEDULE_RUN_NOW
+                | TOOL_CLIENT_SET_THEME
+                | TOOL_CLIENT_UPDATE_PREFERENCES
+                | TOOL_CLIENT_SWITCH_VIEW
+                | TOOL_CLIENT_OPEN_FILE
+                | TOOL_CLIENT_TOGGLE_PANE
+                | TOOL_CLIENT_LIST_PLUGINS
+                | TOOL_CLIENT_TOGGLE_PLUGIN
+                | TOOL_CLIENT_IMPORT_PLUGIN_JSON
+                | TOOL_CLIENT_LIST_MODELS
+                | TOOL_CLIENT_SELECT_MODEL
+                | TOOL_CLIENT_SET_PERMISSION_MODE
+                | TOOL_CLIENT_COMPACT_CONTEXT
+                | TOOL_CLIENT_VOICE_SPEAK
+                | TOOL_CLIENT_VOICE_STOP
+                | TOOL_CLIENT_VOICE_CONFIG
+        )
+    }
+
+    /// Returns the canonical LLM function tool name corresponding to this action.
+    ///
+    /// # Returns
+    ///
+    /// - `&'static str` - Tool identifier string.
+    #[must_use]
+    pub fn tool_name(&self) -> &'static str {
+        match self {
+            Self::ListThreads => TOOL_CLIENT_LIST_THREADS,
+            Self::ReadThread { .. } => TOOL_CLIENT_READ_THREAD,
+            Self::TakeoverThread { .. } => TOOL_CLIENT_TAKEOVER_THREAD,
+            Self::CreateThread { .. } => TOOL_CLIENT_CREATE_THREAD,
+            Self::ScheduleList => TOOL_CLIENT_SCHEDULE_LIST,
+            Self::ScheduleCreate { .. } => TOOL_CLIENT_SCHEDULE_CREATE,
+            Self::ScheduleUpdate { .. } => TOOL_CLIENT_SCHEDULE_UPDATE,
+            Self::ScheduleDelete { .. } => TOOL_CLIENT_SCHEDULE_DELETE,
+            Self::ScheduleRunNow { .. } => TOOL_CLIENT_SCHEDULE_RUN_NOW,
+            Self::SetTheme { .. } => TOOL_CLIENT_SET_THEME,
+            Self::UpdatePreferences(_) => TOOL_CLIENT_UPDATE_PREFERENCES,
+            Self::SwitchView { .. } => TOOL_CLIENT_SWITCH_VIEW,
+            Self::OpenFile { .. } => TOOL_CLIENT_OPEN_FILE,
+            Self::TogglePane { .. } => TOOL_CLIENT_TOGGLE_PANE,
+            Self::ListPlugins => TOOL_CLIENT_LIST_PLUGINS,
+            Self::TogglePlugin { .. } => TOOL_CLIENT_TOGGLE_PLUGIN,
+            Self::ImportPluginJson { .. } => TOOL_CLIENT_IMPORT_PLUGIN_JSON,
+            Self::ListModels => TOOL_CLIENT_LIST_MODELS,
+            Self::SelectModel { .. } => TOOL_CLIENT_SELECT_MODEL,
+            Self::SetPermissionMode { .. } => TOOL_CLIENT_SET_PERMISSION_MODE,
+            Self::CompactContext { .. } => TOOL_CLIENT_COMPACT_CONTEXT,
+            Self::VoiceSpeak { .. } => TOOL_CLIENT_VOICE_SPEAK,
+            Self::VoiceStop => TOOL_CLIENT_VOICE_STOP,
+            Self::VoiceConfig(_) => TOOL_CLIENT_VOICE_CONFIG,
+        }
+    }
+
+    /// Parses an LLM tool invocation `(name, args_json)` into a validated [`ClientControlAction`].
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Invoked `client_*` tool name.
+    /// - `&str` - Raw JSON arguments string (empty string defaults to `{}`).
+    ///
+    /// # Returns
+    ///
+    /// - `Result<Self, String>` - Validated action or human-readable schema diagnostic error.
+    pub fn from_tool_call(name: &str, args_json: &str) -> Result<Self, String> {
+        let obj: Map<String, serde_json::Value> = Self::parse_args_object(args_json)?;
+        match name {
+            TOOL_CLIENT_LIST_THREADS => Ok(Self::ListThreads),
+            TOOL_CLIENT_READ_THREAD => {
+                let thread_id: String = Self::require_non_empty_str(&obj, CC_KEY_THREAD_ID)?;
+                let last_n: Option<usize> = Self::opt_usize(&obj, CC_KEY_LAST_N)?;
+                Ok(Self::ReadThread { thread_id, last_n })
+            }
+            TOOL_CLIENT_TAKEOVER_THREAD => {
+                let thread_id: String = Self::require_non_empty_str(&obj, CC_KEY_THREAD_ID)?;
+                let handoff_message: Option<String> =
+                    Self::opt_non_empty_str(&obj, CC_KEY_HANDOFF_MESSAGE);
+                let switch_view: bool = Self::opt_bool(&obj, CC_KEY_SWITCH_VIEW)?.unwrap_or(true);
+                Ok(Self::TakeoverThread {
+                    thread_id,
+                    handoff_message,
+                    switch_view,
+                })
+            }
+            TOOL_CLIENT_CREATE_THREAD => {
+                let title: Option<String> = Self::opt_non_empty_str(&obj, CC_KEY_TITLE);
+                let initial_message: Option<String> =
+                    Self::opt_non_empty_str(&obj, CC_KEY_INITIAL_MESSAGE);
+                Ok(Self::CreateThread {
+                    title,
+                    initial_message,
+                })
+            }
+            TOOL_CLIENT_SCHEDULE_LIST => Ok(Self::ScheduleList),
+            TOOL_CLIENT_SCHEDULE_CREATE => {
+                let task_name: String = Self::require_non_empty_str(&obj, CC_KEY_NAME)?;
+                let prompt: String = Self::require_non_empty_str(&obj, CC_KEY_PROMPT)?;
+                let interval_secs: u64 = Self::require_positive_u64(&obj, CC_KEY_INTERVAL_SECS)?;
+                let enabled: bool = Self::opt_bool(&obj, CC_KEY_ENABLED)?.unwrap_or(true);
+                Ok(Self::ScheduleCreate {
+                    name: task_name,
+                    prompt,
+                    interval_secs,
+                    enabled,
+                })
+            }
+            TOOL_CLIENT_SCHEDULE_UPDATE => {
+                let task_id: String = Self::require_non_empty_str(&obj, CC_KEY_TASK_ID)?;
+                let task_name: Option<String> = Self::opt_non_empty_str(&obj, CC_KEY_NAME);
+                let prompt: Option<String> = Self::opt_non_empty_str(&obj, CC_KEY_PROMPT);
+                let interval_secs: Option<u64> =
+                    Self::opt_positive_u64(&obj, CC_KEY_INTERVAL_SECS)?;
+                let enabled: Option<bool> = Self::opt_bool(&obj, CC_KEY_ENABLED)?;
+                Ok(Self::ScheduleUpdate {
+                    task_id,
+                    name: task_name,
+                    prompt,
+                    interval_secs,
+                    enabled,
+                })
+            }
+            TOOL_CLIENT_SCHEDULE_DELETE => {
+                let task_id: String = Self::require_non_empty_str(&obj, CC_KEY_TASK_ID)?;
+                Ok(Self::ScheduleDelete { task_id })
+            }
+            TOOL_CLIENT_SCHEDULE_RUN_NOW => {
+                let task_id: String = Self::require_non_empty_str(&obj, CC_KEY_TASK_ID)?;
+                Ok(Self::ScheduleRunNow { task_id })
+            }
+            TOOL_CLIENT_SET_THEME => Self::parse_set_theme(&obj),
+            TOOL_CLIENT_UPDATE_PREFERENCES => Self::parse_update_preferences(&obj),
+            TOOL_CLIENT_SWITCH_VIEW => {
+                let view_id: String = Self::require_non_empty_str(&obj, CC_KEY_VIEW_ID)?;
+                Ok(Self::SwitchView { view_id })
+            }
+            TOOL_CLIENT_OPEN_FILE => {
+                let path: String = Self::require_non_empty_str(&obj, CC_KEY_PATH)?;
+                let mode: ClientFileOpenMode = match Self::opt_non_empty_str(&obj, CC_KEY_MODE) {
+                    Some(raw_mode) => {
+                        ClientFileOpenMode::from_str_loose(&raw_mode).ok_or_else(|| {
+                            format!(
+                                "invalid file open mode `{raw_mode}`; expected `preview` or `diff`"
+                            )
+                        })?
+                    }
+                    None => ClientFileOpenMode::Preview,
+                };
+                Ok(Self::OpenFile { path, mode })
+            }
+            TOOL_CLIENT_TOGGLE_PANE => {
+                let raw_pane: String = Self::require_non_empty_str(&obj, CC_KEY_PANE)?;
+                let pane: ClientPaneTarget = ClientPaneTarget::from_str_loose(&raw_pane)
+                    .ok_or_else(|| {
+                        format!("invalid pane `{raw_pane}`; expected `left` or `right`")
+                    })?;
+                let open: bool = Self::require_bool(&obj, CC_KEY_OPEN)?;
+                Ok(Self::TogglePane { pane, open })
+            }
+            TOOL_CLIENT_LIST_PLUGINS => Ok(Self::ListPlugins),
+            TOOL_CLIENT_TOGGLE_PLUGIN => {
+                let plugin_id: String = Self::require_non_empty_str(&obj, CC_KEY_PLUGIN_ID)?;
+                let enabled: bool = Self::require_bool(&obj, CC_KEY_ENABLED)?;
+                Ok(Self::TogglePlugin { plugin_id, enabled })
+            }
+            TOOL_CLIENT_IMPORT_PLUGIN_JSON => {
+                let manifest_json: String = match obj.get(CC_KEY_MANIFEST_JSON) {
+                    Some(serde_json::Value::String(s)) if !s.trim().is_empty() => {
+                        s.trim().to_string()
+                    }
+                    Some(val) if val.is_object() => to_string(val).map_err(|err: Error| {
+                        format!("failed to serialize manifest_json object: {err}")
+                    })?,
+                    _ => {
+                        return Err(format!(
+                            "missing required non-empty field `{CC_KEY_MANIFEST_JSON}`"
+                        ));
+                    }
+                };
+                Ok(Self::ImportPluginJson { manifest_json })
+            }
+            TOOL_CLIENT_LIST_MODELS => Ok(Self::ListModels),
+            TOOL_CLIENT_SELECT_MODEL => {
+                let profile_id: String = Self::require_non_empty_str(&obj, CC_KEY_PROFILE_ID)?;
+                Ok(Self::SelectModel { profile_id })
+            }
+            TOOL_CLIENT_SET_PERMISSION_MODE => {
+                let raw_mode: String = Self::require_non_empty_str(&obj, CC_KEY_MODE)?;
+                let mode: PermissionMode =
+                    PermissionMode::from_str_loose(&raw_mode).ok_or_else(|| {
+                        format!(
+                            "invalid permission mode `{raw_mode}`; expected `ask`, `auto`, `yolo`, `plan`, or `accept-edits`"
+                        )
+                    })?;
+                Ok(Self::SetPermissionMode { mode })
+            }
+            TOOL_CLIENT_COMPACT_CONTEXT => {
+                let keep_recent_turns: Option<usize> =
+                    Self::opt_usize(&obj, CC_KEY_KEEP_RECENT_TURNS)?;
+                Ok(Self::CompactContext { keep_recent_turns })
+            }
+            TOOL_CLIENT_VOICE_SPEAK => {
+                let text: String = Self::require_non_empty_str(&obj, CC_KEY_TEXT)?;
+                Ok(Self::VoiceSpeak { text })
+            }
+            TOOL_CLIENT_VOICE_STOP => Ok(Self::VoiceStop),
+            TOOL_CLIENT_VOICE_CONFIG => Self::parse_voice_config(&obj),
+            other => Err(format!("unknown client control tool `{other}`")),
+        }
+    }
+
+    /// Parses raw JSON arguments text into a JSON object map.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Raw JSON arguments string.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<Map<String, serde_json::Value>, String>` - Parsed object map or diagnostic error.
+    fn parse_args_object(args_json: &str) -> Result<Map<String, serde_json::Value>, String> {
+        let trimmed: &str = args_json.trim();
+        if trimmed.is_empty() {
+            return Ok(Map::new());
+        }
+        let val: serde_json::Value = from_str::<serde_json::Value>(trimmed)
+            .map_err(|err: Error| format!("invalid client control JSON arguments: {err}"))?;
+        match val {
+            serde_json::Value::Object(map) => Ok(map),
+            _ => Err(CC_ERR_INVALID_JSON_OBJECT.to_string()),
+        }
+    }
+
+    /// Extracts a required non-empty trimmed string field from `obj`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Map<String, serde_json::Value>` - Parsed arguments object.
+    /// - `&str` - Field key name.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<String, String>` - Trimmed non-empty string or diagnostic error.
+    fn require_non_empty_str(
+        obj: &Map<String, serde_json::Value>,
+        key: &str,
+    ) -> Result<String, String> {
+        let Some(raw) = obj.get(key).and_then(|v: &serde_json::Value| v.as_str()) else {
+            return Err(format!("missing required string field `{key}`"));
+        };
+        let trimmed: &str = raw.trim();
+        if trimmed.is_empty() {
+            return Err(format!("field `{key}` must be non-empty"));
+        }
+        Ok(trimmed.to_string())
+    }
+
+    /// Extracts an optional non-empty trimmed string field from `obj`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Map<String, serde_json::Value>` - Parsed arguments object.
+    /// - `&str` - Field key name.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<String>` - Trimmed string when present and non-empty.
+    fn opt_non_empty_str(obj: &Map<String, serde_json::Value>, key: &str) -> Option<String> {
+        obj.get(key)
+            .and_then(|v: &serde_json::Value| v.as_str())
+            .map(|s: &str| s.trim().to_string())
+            .filter(|s: &String| !s.is_empty())
+    }
+
+    /// Extracts a required boolean field from `obj`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Map<String, serde_json::Value>` - Parsed arguments object.
+    /// - `&str` - Field key name.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<bool, String>` - Boolean value or diagnostic error.
+    fn require_bool(obj: &Map<String, serde_json::Value>, key: &str) -> Result<bool, String> {
+        obj.get(key)
+            .and_then(|v: &serde_json::Value| v.as_bool())
+            .ok_or_else(|| format!("missing required boolean field `{key}`"))
+    }
+
+    /// Extracts an optional boolean field from `obj`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Map<String, serde_json::Value>` - Parsed arguments object.
+    /// - `&str` - Field key name.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<Option<bool>, String>` - Parsed optional boolean or type mismatch error.
+    fn opt_bool(obj: &Map<String, serde_json::Value>, key: &str) -> Result<Option<bool>, String> {
+        match obj.get(key) {
+            None | Some(serde_json::Value::Null) => Ok(None),
+            Some(serde_json::Value::Bool(b)) => Ok(Some(*b)),
+            Some(_) => Err(format!("field `{key}` must be a boolean")),
+        }
+    }
+
+    /// Extracts an optional `usize` integer field from `obj`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Map<String, serde_json::Value>` - Parsed arguments object.
+    /// - `&str` - Field key name.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<Option<usize>, String>` - Parsed optional `usize` or type error.
+    fn opt_usize(obj: &Map<String, serde_json::Value>, key: &str) -> Result<Option<usize>, String> {
+        match obj.get(key) {
+            None | Some(serde_json::Value::Null) => Ok(None),
+            Some(val) => val
+                .as_u64()
+                .map(|n: u64| Some(n as usize))
+                .ok_or_else(|| format!("field `{key}` must be a non-negative integer")),
+        }
+    }
+
+    /// Extracts a required strictly positive `u64` field from `obj`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Map<String, serde_json::Value>` - Parsed arguments object.
+    /// - `&str` - Field key name.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<u64, String>` - Positive integer or diagnostic error.
+    fn require_positive_u64(
+        obj: &Map<String, serde_json::Value>,
+        key: &str,
+    ) -> Result<u64, String> {
+        let Some(num) = obj.get(key).and_then(|v: &serde_json::Value| v.as_u64()) else {
+            return Err(format!("missing required integer field `{key}`"));
+        };
+        if num == 0 {
+            return Err(CC_ERR_INTERVAL_POSITIVE.to_string());
+        }
+        Ok(num)
+    }
+
+    /// Extracts an optional strictly positive `u64` field from `obj`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Map<String, serde_json::Value>` - Parsed arguments object.
+    /// - `&str` - Field key name.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<Option<u64>, String>` - Optional positive integer or diagnostic error.
+    fn opt_positive_u64(
+        obj: &Map<String, serde_json::Value>,
+        key: &str,
+    ) -> Result<Option<u64>, String> {
+        match obj.get(key) {
+            None | Some(serde_json::Value::Null) => Ok(None),
+            Some(val) => {
+                let Some(num) = val.as_u64() else {
+                    return Err(format!("field `{key}` must be a positive integer"));
+                };
+                if num == 0 {
+                    return Err(CC_ERR_INTERVAL_POSITIVE.to_string());
+                }
+                Ok(Some(num))
+            }
+        }
+    }
+
+    /// Extracts an optional finite `f32` field from `obj`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Map<String, serde_json::Value>` - Parsed arguments object.
+    /// - `&str` - Field key name.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<Option<f32>, String>` - Optional finite float or diagnostic error.
+    fn opt_f32(obj: &Map<String, serde_json::Value>, key: &str) -> Result<Option<f32>, String> {
+        match obj.get(key) {
+            None | Some(serde_json::Value::Null) => Ok(None),
+            Some(val) => {
+                let Some(num) = val.as_f64() else {
+                    return Err(format!("field `{key}` must be a number"));
+                };
+                let f_val: f32 = num as f32;
+                if !f_val.is_finite() {
+                    return Err(format!("field `{key}` must be a finite number"));
+                }
+                Ok(Some(f_val))
+            }
+        }
+    }
+
+    /// Parses arguments for `client_set_theme`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Map<String, serde_json::Value>` - Parsed arguments object.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<Self, String>` - Validated [`Self::SetTheme`] action or error.
+    fn parse_set_theme(obj: &Map<String, serde_json::Value>) -> Result<Self, String> {
+        let scheme: Option<String> =
+            Self::opt_non_empty_str(obj, CC_KEY_SCHEME).map(|s: String| s.to_ascii_lowercase());
+        let mode: Option<String> = match Self::opt_non_empty_str(obj, CC_KEY_MODE) {
+            Some(raw_mode) => {
+                let lower: String = raw_mode.to_ascii_lowercase();
+                if lower == DEFAULT_THEME_MODE
+                    || lower == THEME_MODE_DARK
+                    || lower == THEME_MODE_TOGGLE
+                {
+                    Some(lower)
+                } else {
+                    return Err(format!(
+                        "invalid theme mode `{raw_mode}`; expected `light`, `dark`, or `toggle`"
+                    ));
+                }
+            }
+            None => None,
+        };
+        if scheme.is_none() && mode.is_none() {
+            return Err(CC_ERR_THEME_EMPTY.to_string());
+        }
+        Ok(Self::SetTheme { scheme, mode })
+    }
+
+    /// Parses arguments for `client_update_preferences`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Map<String, serde_json::Value>` - Parsed arguments object.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<Self, String>` - Validated [`Self::UpdatePreferences`] action or error.
+    fn parse_update_preferences(obj: &Map<String, serde_json::Value>) -> Result<Self, String> {
+        let mut patch: ClientPreferencesPatch = ClientPreferencesPatch::default();
+        if let Some(raw_density) = Self::opt_non_empty_str(obj, CC_KEY_DENSITY) {
+            let lower: String = raw_density.to_ascii_lowercase();
+            let parsed: UiDensity = match lower.as_str() {
+                CC_DENSITY_COMPACT => UiDensity::Compact,
+                CC_DENSITY_COMFORTABLE => UiDensity::Comfortable,
+                CC_DENSITY_SPACIOUS => UiDensity::Spacious,
+                _ => {
+                    return Err(format!(
+                        "invalid density `{raw_density}`; expected `compact`, `comfortable`, or `spacious`"
+                    ));
+                }
+            };
+            let _: &mut ClientPreferencesPatch = patch.set_density(Some(parsed));
+        }
+        if let Some(raw_radius) = Self::opt_non_empty_str(obj, CC_KEY_CORNER_RADIUS) {
+            let lower: String = raw_radius.to_ascii_lowercase();
+            let parsed: CornerRadiusPreset = match lower.as_str() {
+                CC_RADIUS_SHARP => CornerRadiusPreset::Sharp,
+                CC_RADIUS_BALANCED => CornerRadiusPreset::Balanced,
+                CC_RADIUS_ROUNDED => CornerRadiusPreset::Rounded,
+                _ => {
+                    return Err(format!(
+                        "invalid corner_radius `{raw_radius}`; expected `sharp`, `balanced`, or `rounded`"
+                    ));
+                }
+            };
+            let _: &mut ClientPreferencesPatch = patch.set_corner_radius(Some(parsed));
+        }
+        if let Some(raw_scale) = Self::opt_non_empty_str(obj, CC_KEY_FONT_SCALE) {
+            let lower: String = raw_scale.to_ascii_lowercase();
+            let parsed: FontScalePreset = match lower.as_str() {
+                CC_FONT_SCALE_90
+                | CC_FONT_SCALE_90_SNAKE
+                | CC_FONT_SCALE_90_NUM
+                | CC_FONT_SCALE_90_FACTOR => FontScalePreset::Scale90,
+                CC_FONT_SCALE_100
+                | CC_FONT_SCALE_100_SNAKE
+                | CC_FONT_SCALE_100_NUM
+                | CC_FONT_SCALE_100_FACTOR => FontScalePreset::Scale100,
+                CC_FONT_SCALE_110
+                | CC_FONT_SCALE_110_SNAKE
+                | CC_FONT_SCALE_110_NUM
+                | CC_FONT_SCALE_110_FACTOR => FontScalePreset::Scale110,
+                _ => {
+                    return Err(format!(
+                        "invalid font_scale `{raw_scale}`; expected `scale90`, `scale100`, or `scale110`"
+                    ));
+                }
+            };
+            let _: &mut ClientPreferencesPatch = patch.set_font_scale(Some(parsed));
+        }
+        if let Some(raw_lane) = Self::opt_non_empty_str(obj, CC_KEY_READING_LANE_WIDTH) {
+            let lower: String = raw_lane.to_ascii_lowercase();
+            let parsed: ReadingLaneWidth = match lower.as_str() {
+                CC_LANE_NARROW => ReadingLaneWidth::Narrow,
+                CC_LANE_STANDARD => ReadingLaneWidth::Standard,
+                CC_LANE_WIDE => ReadingLaneWidth::Wide,
+                CC_LANE_FULL => ReadingLaneWidth::Full,
+                _ => {
+                    return Err(format!(
+                        "invalid reading_lane_width `{raw_lane}`; expected `narrow`, `standard`, `wide`, or `full`"
+                    ));
+                }
+            };
+            let _: &mut ClientPreferencesPatch = patch.set_reading_lane_width(Some(parsed));
+        }
+        if let Some(width) = Self::opt_f32(obj, CC_KEY_SIDEBAR_WIDTH_PX)? {
+            let _: &mut ClientPreferencesPatch = patch.set_sidebar_width_px(Some(width));
+        }
+        if let Some(enabled) = Self::opt_bool(obj, CC_KEY_AUTO_COMPACT_ENABLED)? {
+            let _: &mut ClientPreferencesPatch = patch.set_auto_compact_enabled(Some(enabled));
+        }
+        if let Some(val) = obj.get(CC_KEY_AUTO_COMPACT_THRESHOLD_PCT)
+            && !val.is_null()
+        {
+            let Some(pct) = val.as_u64() else {
+                return Err(format!(
+                    "field `{CC_KEY_AUTO_COMPACT_THRESHOLD_PCT}` must be an integer"
+                ));
+            };
+            let _: &mut ClientPreferencesPatch =
+                patch.set_auto_compact_threshold_pct(Some(pct.min(u64::from(u8::MAX)) as u8));
+        }
+        if let Some(keep) = Self::opt_usize(obj, CC_KEY_AUTO_COMPACT_KEEP_RECENT_TURNS)? {
+            let _: &mut ClientPreferencesPatch =
+                patch.set_auto_compact_keep_recent_turns(Some(keep));
+        }
+        if let Some(val) = obj.get(CC_KEY_CONTEXT_WINDOW_OVERRIDE_TOKENS)
+            && !val.is_null()
+        {
+            let Some(tokens) = val.as_u64() else {
+                return Err(format!(
+                    "field `{CC_KEY_CONTEXT_WINDOW_OVERRIDE_TOKENS}` must be a non-negative integer"
+                ));
+            };
+            let _: &mut ClientPreferencesPatch =
+                patch.set_context_window_override_tokens(Some(tokens));
+        }
+        if let Some(val) = obj.get(CC_KEY_CUSTOM_SYSTEM_PERSONA)
+            && !val.is_null()
+        {
+            let Some(persona) = val.as_str() else {
+                return Err(format!(
+                    "field `{CC_KEY_CUSTOM_SYSTEM_PERSONA}` must be a string"
+                ));
+            };
+            let _: &mut ClientPreferencesPatch =
+                patch.set_custom_system_persona(Some(persona.to_string()));
+        }
+        Ok(Self::UpdatePreferences(patch))
+    }
+
+    /// Parses arguments for `client_voice_config`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Map<String, serde_json::Value>` - Parsed arguments object.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<Self, String>` - Validated [`Self::VoiceConfig`] action or error.
+    fn parse_voice_config(obj: &Map<String, serde_json::Value>) -> Result<Self, String> {
+        let mut patch: ClientVoiceConfigPatch = ClientVoiceConfigPatch::default();
+        if let Some(tts_id) = Self::opt_non_empty_str(obj, CC_KEY_ACTIVE_TTS_MODEL_ID) {
+            let _: &mut ClientVoiceConfigPatch = patch.set_active_tts_model_id(Some(tts_id));
+        }
+        if let Some(stt_id) = Self::opt_non_empty_str(obj, CC_KEY_ACTIVE_STT_MODEL_ID) {
+            let _: &mut ClientVoiceConfigPatch = patch.set_active_stt_model_id(Some(stt_id));
+        }
+        if let Some(rate) = Self::opt_f32(obj, CC_KEY_TTS_RATE)? {
+            if rate <= 0.0 {
+                return Err(CC_ERR_INVALID_TTS_RATE.to_string());
+            }
+            let _: &mut ClientVoiceConfigPatch = patch.set_tts_rate(Some(rate));
+        }
+        if let Some(lang) = Self::opt_non_empty_str(obj, CC_KEY_STT_LANGUAGE) {
+            let _: &mut ClientVoiceConfigPatch = patch.set_stt_language(Some(lang));
+        }
+        if let Some(auto_speak) = Self::opt_bool(obj, CC_KEY_AUTO_SPEAK_REPLIES)? {
+            let _: &mut ClientVoiceConfigPatch = patch.set_auto_speak_replies(Some(auto_speak));
+        }
+        if let Some(auto_submit) = Self::opt_bool(obj, CC_KEY_AUTO_SUBMIT_DICTATION)? {
+            let _: &mut ClientVoiceConfigPatch = patch.set_auto_submit_dictation(Some(auto_submit));
+        }
+        Ok(Self::VoiceConfig(patch))
+    }
+}

@@ -5,6 +5,7 @@
 //! permission-gated command execution, Antigravity Swarm worktree orchestration,
 //! and authenticated PC-mobile peer-to-peer interop.
 
+mod analytics;
 mod bridge;
 mod command_exec;
 mod config_store;
@@ -13,6 +14,7 @@ mod llm;
 mod plugin_exec;
 mod preferences_store;
 mod progressive_loader;
+mod scheduler;
 mod swarm_runner;
 mod voice;
 mod workspace;
@@ -22,8 +24,9 @@ mod workspace;
 mod tests;
 
 pub use {
-    bridge::*, command_exec::*, config_store::*, engine::*, llm::*, plugin_exec::*,
-    preferences_store::*, progressive_loader::*, swarm_runner::*, voice::*, workspace::*,
+    analytics::*, bridge::*, command_exec::*, config_store::*, engine::*, llm::*, plugin_exec::*,
+    preferences_store::*, progressive_loader::*, scheduler::*, swarm_runner::*, voice::*,
+    workspace::*,
 };
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -34,8 +37,8 @@ use std::{
     panic::{AssertUnwindSafe, catch_unwind},
     process::{Child, ChildStdout, Command, ExitStatus, Output, Stdio},
     str::Lines,
-    sync::atomic::{AtomicU64, Ordering},
-    thread::{JoinHandle, spawn},
+    sync::atomic::AtomicU64,
+    thread::{JoinHandle, sleep, spawn},
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
 use std::{
@@ -46,7 +49,10 @@ use std::{
     io::{self, Read},
     path::{Component, Path, PathBuf},
     str::SplitWhitespace,
-    sync::{Arc, atomic::AtomicBool},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 #[cfg(all(not(target_arch = "wasm32"), unix))]

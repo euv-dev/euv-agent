@@ -61,3 +61,16 @@ pub enum ReadingLaneWidth {
     /// Full available center stage width (`100%`).
     Full,
 }
+
+/// Scheduling policy applied when the user submits a prompt while an LLM turn is already streaming.
+#[derive(
+    Clone, Copy, Debug, Default, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum SendDispatchMode {
+    /// Enqueues the incoming prompt FIFO and dispatches it automatically after the active turn finishes cleanly.
+    #[default]
+    Queue,
+    /// Cancels the active streaming turn immediately, preserves any partial assistant output, and dispatches the new prompt.
+    Interrupt,
+}

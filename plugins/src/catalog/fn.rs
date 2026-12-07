@@ -44,7 +44,26 @@ fn resolve_voice_engine_for_registry(config_path: &Path) -> VoiceEngineHandle {
     VoiceEngineHandle::new(cfg, default_voice_models_dir())
 }
 
-/// Registers all 16 first-party plugins (5 mandatory locked core + 11 optional toggleable) into `registry`.
+/// Resolves the `analytics.json` persistence path sibling to `config_path`, or falls back to `~/.euv-agent/analytics.json`.
+///
+/// # Arguments
+///
+/// - `&Path` - Configured `plugins.json` file path from [`PluginRegistry`].
+///
+/// # Returns
+///
+/// - `PathBuf` - Isolated or canonical `analytics.json` path.
+#[must_use]
+fn resolve_analytics_path_for_registry(config_path: &Path) -> PathBuf {
+    if let Some(parent) = config_path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        return parent.join(ANALYTICS_FILE_NAME);
+    }
+    default_analytics_path()
+}
+
+/// Registers all 17 first-party plugins (5 mandatory locked core + 12 optional toggleable) into `registry`.
 ///
 /// # Arguments
 ///
@@ -61,7 +80,7 @@ pub fn register_all_first_party_plugins(registry: &mut PluginRegistry) {
     register_all_first_party_plugins_with_scheduler(registry, scheduler);
 }
 
-/// Registers all 16 first-party plugins into `registry`, sharing `scheduler` with `SwarmPlugin`.
+/// Registers all 17 first-party plugins into `registry`, sharing `scheduler` with `SwarmPlugin`.
 ///
 /// # Arguments
 ///
@@ -70,6 +89,23 @@ pub fn register_all_first_party_plugins(registry: &mut PluginRegistry) {
 pub fn register_all_first_party_plugins_with_scheduler(
     registry: &mut PluginRegistry,
     scheduler: AsyncSubAgentScheduler,
+) {
+    let analytics_path: PathBuf = resolve_analytics_path_for_registry(registry.get_config_path());
+    let analytics_store: AnalyticsStore = AnalyticsStore::open(analytics_path);
+    register_all_first_party_plugins_with_handles(registry, scheduler, analytics_store);
+}
+
+/// Registers all 17 first-party plugins into `registry`, sharing both `scheduler` and `analytics_store` with the host application.
+///
+/// # Arguments
+///
+/// - `&mut PluginRegistry` - Target microkernel plugin registry.
+/// - `AsyncSubAgentScheduler` - Shared asynchronous sub-agent scheduler owned by the host application.
+/// - `AnalyticsStore` - Shared local session usage analytics store owned by the host application.
+pub fn register_all_first_party_plugins_with_handles(
+    registry: &mut PluginRegistry,
+    scheduler: AsyncSubAgentScheduler,
+    analytics_store: AnalyticsStore,
 ) {
     let memory_path: PathBuf = resolve_memory_path_for_registry(registry.get_config_path());
     let voice_engine: VoiceEngineHandle =
@@ -97,6 +133,7 @@ pub fn register_all_first_party_plugins_with_scheduler(
         Box::new(DeepSearchPlugin::create()),
         Box::new(ReplayPlugin::create()),
         Box::new(VoicePlugin::with_engine(voice_engine)),
+        Box::new(AnalyticsPlugin::with_store(analytics_store)),
     ];
     for plugin in plugins.into_iter() {
         let _: Result<(), PluginActionError> = registry.register_plugin(plugin);

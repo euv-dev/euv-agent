@@ -1,0 +1,253 @@
+use super::*;
+
+#[test]
+fn parses_all_client_control_tool_calls_and_executes_bridge() {
+    let cases: Vec<(&str, &str, ClientControlAction)> = vec![
+        (
+            TOOL_CLIENT_LIST_THREADS,
+            "{}",
+            ClientControlAction::ListThreads,
+        ),
+        (
+            TOOL_CLIENT_READ_THREAD,
+            r#"{"thread_id":"thread-42","last_n":10}"#,
+            ClientControlAction::ReadThread {
+                thread_id: "thread-42".to_string(),
+                last_n: Some(10),
+            },
+        ),
+        (
+            TOOL_CLIENT_TAKEOVER_THREAD,
+            r#"{"thread_id":"thread-9","handoff_message":"Taking over now"}"#,
+            ClientControlAction::TakeoverThread {
+                thread_id: "thread-9".to_string(),
+                handoff_message: Some("Taking over now".to_string()),
+                switch_view: true,
+            },
+        ),
+        (
+            TOOL_CLIENT_CREATE_THREAD,
+            r#"{"title":"Release Audit","initial_message":"Start audit"}"#,
+            ClientControlAction::CreateThread {
+                title: Some("Release Audit".to_string()),
+                initial_message: Some("Start audit".to_string()),
+            },
+        ),
+        (
+            TOOL_CLIENT_SCHEDULE_LIST,
+            "",
+            ClientControlAction::ScheduleList,
+        ),
+        (
+            TOOL_CLIENT_SCHEDULE_CREATE,
+            r#"{"name":"CI Watch","prompt":"Check build status","interval_secs":300}"#,
+            ClientControlAction::ScheduleCreate {
+                name: "CI Watch".to_string(),
+                prompt: "Check build status".to_string(),
+                interval_secs: 300,
+                enabled: true,
+            },
+        ),
+        (
+            TOOL_CLIENT_SCHEDULE_UPDATE,
+            r#"{"task_id":"sched-1","interval_secs":600,"enabled":false}"#,
+            ClientControlAction::ScheduleUpdate {
+                task_id: "sched-1".to_string(),
+                name: None,
+                prompt: None,
+                interval_secs: Some(600),
+                enabled: Some(false),
+            },
+        ),
+        (
+            TOOL_CLIENT_SCHEDULE_DELETE,
+            r#"{"task_id":"sched-1"}"#,
+            ClientControlAction::ScheduleDelete {
+                task_id: "sched-1".to_string(),
+            },
+        ),
+        (
+            TOOL_CLIENT_SCHEDULE_RUN_NOW,
+            r#"{"task_id":"sched-2"}"#,
+            ClientControlAction::ScheduleRunNow {
+                task_id: "sched-2".to_string(),
+            },
+        ),
+        (
+            TOOL_CLIENT_SET_THEME,
+            r#"{"scheme":"Linear","mode":"Dark"}"#,
+            ClientControlAction::SetTheme {
+                scheme: Some("linear".to_string()),
+                mode: Some("dark".to_string()),
+            },
+        ),
+        (
+            TOOL_CLIENT_SWITCH_VIEW,
+            r#"{"view_id":"builtin.schedules"}"#,
+            ClientControlAction::SwitchView {
+                view_id: "builtin.schedules".to_string(),
+            },
+        ),
+        (
+            TOOL_CLIENT_OPEN_FILE,
+            r#"{"path":"src/lib.rs","mode":"diff"}"#,
+            ClientControlAction::OpenFile {
+                path: "src/lib.rs".to_string(),
+                mode: ClientFileOpenMode::Diff,
+            },
+        ),
+        (
+            TOOL_CLIENT_TOGGLE_PANE,
+            r#"{"pane":"right","open":false}"#,
+            ClientControlAction::TogglePane {
+                pane: ClientPaneTarget::Right,
+                open: false,
+            },
+        ),
+        (
+            TOOL_CLIENT_LIST_PLUGINS,
+            "{}",
+            ClientControlAction::ListPlugins,
+        ),
+        (
+            TOOL_CLIENT_TOGGLE_PLUGIN,
+            r#"{"plugin_id":"builtin.voice","enabled":true}"#,
+            ClientControlAction::TogglePlugin {
+                plugin_id: "builtin.voice".to_string(),
+                enabled: true,
+            },
+        ),
+        (
+            TOOL_CLIENT_IMPORT_PLUGIN_JSON,
+            r#"{"manifest_json":"{\"id\":\"ext.demo\"}"}"#,
+            ClientControlAction::ImportPluginJson {
+                manifest_json: r#"{"id":"ext.demo"}"#.to_string(),
+            },
+        ),
+        (
+            TOOL_CLIENT_LIST_MODELS,
+            "{}",
+            ClientControlAction::ListModels,
+        ),
+        (
+            TOOL_CLIENT_SELECT_MODEL,
+            r#"{"profile_id":"openai-gpt5"}"#,
+            ClientControlAction::SelectModel {
+                profile_id: "openai-gpt5".to_string(),
+            },
+        ),
+        (
+            TOOL_CLIENT_SET_PERMISSION_MODE,
+            r#"{"mode":"yolo"}"#,
+            ClientControlAction::SetPermissionMode {
+                mode: PermissionMode::Yolo,
+            },
+        ),
+        (
+            TOOL_CLIENT_COMPACT_CONTEXT,
+            r#"{"keep_recent_turns":6}"#,
+            ClientControlAction::CompactContext {
+                keep_recent_turns: Some(6),
+            },
+        ),
+        (
+            TOOL_CLIENT_VOICE_SPEAK,
+            r#"{"text":"Hello from agent"}"#,
+            ClientControlAction::VoiceSpeak {
+                text: "Hello from agent".to_string(),
+            },
+        ),
+        (TOOL_CLIENT_VOICE_STOP, "{}", ClientControlAction::VoiceStop),
+    ];
+    for (tool_name, args_json, expected) in cases.into_iter() {
+        assert!(ClientControlAction::is_client_control_tool(tool_name));
+        let parsed: ClientControlAction =
+            ClientControlAction::from_tool_call(tool_name, args_json).unwrap();
+        assert_eq!(parsed, expected);
+        assert_eq!(parsed.tool_name(), tool_name);
+    }
+    let prefs_action: ClientControlAction = ClientControlAction::from_tool_call(
+        TOOL_CLIENT_UPDATE_PREFERENCES,
+        r#"{"density":"compact","corner_radius":"rounded","font_scale":"110","reading_lane_width":"wide","sidebar_width_px":280.0,"auto_compact_enabled":true,"auto_compact_threshold_pct":80,"auto_compact_keep_recent_turns":12,"context_window_override_tokens":128000,"custom_system_persona":"Be concise."}"#,
+    )
+    .unwrap();
+    let ClientControlAction::UpdatePreferences(patch) = prefs_action else {
+        panic!("expected UpdatePreferences");
+    };
+    assert_eq!(patch.try_get_density(), Some(UiDensity::Compact));
+    assert_eq!(
+        patch.try_get_corner_radius(),
+        Some(CornerRadiusPreset::Rounded)
+    );
+    assert_eq!(patch.try_get_font_scale(), Some(FontScalePreset::Scale110));
+    assert_eq!(
+        patch.try_get_reading_lane_width(),
+        Some(ReadingLaneWidth::Wide)
+    );
+    assert_eq!(patch.try_get_sidebar_width_px(), Some(280.0));
+    assert_eq!(patch.try_get_auto_compact_enabled(), Some(true));
+    assert_eq!(patch.try_get_auto_compact_threshold_pct(), Some(80));
+    assert_eq!(patch.try_get_auto_compact_keep_recent_turns(), Some(12));
+    assert_eq!(
+        patch.try_get_context_window_override_tokens(),
+        Some(128_000)
+    );
+    assert_eq!(patch.try_get_custom_system_persona(), Some("Be concise."));
+    let applied_prefs: UserPreferences = patch.apply_to_preferences(&UserPreferences::default());
+    assert_eq!(applied_prefs.get_density(), UiDensity::Compact);
+    assert_eq!(applied_prefs.get_sidebar_width_px(), 280.0);
+    let voice_action: ClientControlAction = ClientControlAction::from_tool_call(
+        TOOL_CLIENT_VOICE_CONFIG,
+        r#"{"active_tts_model_id":"builtin-os-tts-zh","active_stt_model_id":"local-whisper-tiny","tts_rate":1.25,"stt_language":"zh-CN","auto_speak_replies":true,"auto_submit_dictation":false}"#,
+    )
+    .unwrap();
+    let ClientControlAction::VoiceConfig(v_patch) = voice_action else {
+        panic!("expected VoiceConfig");
+    };
+    assert_eq!(
+        v_patch.try_get_active_tts_model_id(),
+        Some("builtin-os-tts-zh")
+    );
+    assert_eq!(
+        v_patch.try_get_active_stt_model_id(),
+        Some("local-whisper-tiny")
+    );
+    assert_eq!(v_patch.try_get_tts_rate(), Some(1.25));
+    assert_eq!(v_patch.try_get_stt_language(), Some("zh-CN"));
+    assert_eq!(v_patch.try_get_auto_speak_replies(), Some(true));
+    assert_eq!(v_patch.try_get_auto_submit_dictation(), Some(false));
+    let applied_voice: VoiceConfig = v_patch.apply_to_voice_config(&VoiceConfig::default());
+    assert_eq!(applied_voice.get_tts_rate(), 1.25);
+    assert!(applied_voice.get_auto_speak_replies());
+    let obj_import: ClientControlAction = ClientControlAction::from_tool_call(
+        TOOL_CLIENT_IMPORT_PLUGIN_JSON,
+        r#"{"manifest_json":{"id":"ext.inline"}}"#,
+    )
+    .unwrap();
+    assert!(matches!(
+        obj_import,
+        ClientControlAction::ImportPluginJson { .. }
+    ));
+    assert!(
+        ClientControlAction::from_tool_call(
+            TOOL_CLIENT_SCHEDULE_CREATE,
+            r#"{"name":"Bad","prompt":"x","interval_secs":0}"#
+        )
+        .is_err()
+    );
+    assert!(ClientControlAction::from_tool_call(TOOL_CLIENT_SET_THEME, "{}").is_err());
+    assert!(
+        ClientControlAction::from_tool_call(TOOL_CLIENT_VOICE_CONFIG, r#"{"tts_rate":0.0}"#)
+            .is_err()
+    );
+    let bridge: ClientControlBridge = ClientControlBridge::new(Arc::new(
+        |action: ClientControlAction| -> Result<serde_json::Value, String> {
+            Ok(serde_json::Value::String(action.tool_name().to_string()))
+        },
+    ));
+    let out: serde_json::Value = bridge.execute(ClientControlAction::ListThreads).unwrap();
+    assert_eq!(
+        out,
+        serde_json::Value::String(TOOL_CLIENT_LIST_THREADS.to_string())
+    );
+}

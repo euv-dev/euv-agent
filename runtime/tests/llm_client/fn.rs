@@ -788,3 +788,396 @@ fn http_request_sse_end_to_end_streams_chinese_deltas_and_tool_calls() {
     handle.join().unwrap();
     let _: Result<(), io::Error> = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn non_yolo_tool_calls_bubble_pending_approvals_for_command_write_edit_clone_and_plugin_cli() {
+    let root: PathBuf = make_temp_dir("llm-non-yolo-bubbles");
+    fs::write(root.join("note.txt"), "hello world\n").unwrap();
+    let ask_engine: AgentRuntimeEngine = AgentRuntimeEngine::create(
+        root.clone(),
+        None,
+        DevicePlatform::MacOs,
+        PermissionMode::AskAlways,
+    );
+    let cmd_call: LlmToolCall = LlmToolCall::new(
+        "c-cmd".to_string(),
+        TOOL_RUN_COMMAND.to_string(),
+        r#"{"command":"touch a.txt"}"#.to_string(),
+    );
+    let (_cmd_out, cmd_mut, cmd_apr): (String, bool, Option<LlmPendingApproval>) =
+        execute_agent_tool_call(&ask_engine, &cmd_call);
+    assert!(!cmd_mut);
+    let cmd_pending: LlmPendingApproval = cmd_apr.unwrap();
+    assert!(!cmd_pending.get_approval_id().is_empty());
+    assert_eq!(cmd_pending.get_tool_call_id(), "c-cmd");
+    assert_eq!(cmd_pending.get_tool_name(), TOOL_RUN_COMMAND);
+    let write_call: LlmToolCall = LlmToolCall::new(
+        "c-write".to_string(),
+        TOOL_WRITE_FILE.to_string(),
+        r#"{"path":"new.txt","content":"data"}"#.to_string(),
+    );
+    let (_w_out, w_mut, w_apr): (String, bool, Option<LlmPendingApproval>) =
+        execute_agent_tool_call(&ask_engine, &write_call);
+    assert!(!w_mut);
+    assert!(!w_apr.unwrap().get_approval_id().is_empty());
+    let edit_call: LlmToolCall = LlmToolCall::new(
+        "c-edit".to_string(),
+        TOOL_EDIT_FILE.to_string(),
+        r#"{"path":"note.txt","old_text":"world","new_text":"rust"}"#.to_string(),
+    );
+    let (_e_out, e_mut, e_apr): (String, bool, Option<LlmPendingApproval>) =
+        execute_agent_tool_call(&ask_engine, &edit_call);
+    assert!(!e_mut);
+    let edit_pending: LlmPendingApproval = e_apr.unwrap();
+    assert!(!edit_pending.get_approval_id().is_empty());
+    assert_eq!(edit_pending.get_tool_name(), TOOL_EDIT_FILE);
+    let clone_call: LlmToolCall = LlmToolCall::new(
+        "c-clone".to_string(),
+        TOOL_GIT_CLONE.to_string(),
+        r#"{"url":"https://example.com/repo.git"}"#.to_string(),
+    );
+    let (_cl_out, cl_mut, cl_apr): (String, bool, Option<LlmPendingApproval>) =
+        execute_agent_tool_call(&ask_engine, &clone_call);
+    assert!(!cl_mut);
+    assert!(!cl_apr.unwrap().get_approval_id().is_empty());
+    let cli_executor: RuntimeExternalToolExecutor =
+        RuntimeExternalToolExecutor::new(ask_engine.clone());
+    let mutating_cli: DynamicToolTransport = DynamicToolTransport::Cli {
+        program: "touch".to_string(),
+        args_template: vec!["plugin_gated.txt".to_string()],
+        cwd_relative: String::new(),
+        timeout_ms: 5000,
+        read_only: false,
+    };
+    let plugin_call: LlmToolCall = LlmToolCall::new(
+        "c-plug".to_string(),
+        "community_touch".to_string(),
+        "{}".to_string(),
+    );
+    let (_p_out, p_mut, p_apr): (String, bool, Option<LlmPendingApproval>) =
+        execute_agent_tool_call_with_plugin(
+            &ask_engine,
+            &plugin_call,
+            &mut |req: &PluginToolCallRequest| {
+                cli_executor
+                    .execute_transport(
+                        "community.cli",
+                        req.get_tool_name(),
+                        &mutating_cli,
+                        req.get_arguments_json(),
+                        &root,
+                        PermissionMode::AskAlways,
+                    )
+                    .ok()
+            },
+        );
+    assert!(!p_mut);
+    let plug_pending: LlmPendingApproval = p_apr.unwrap();
+    assert!(!plug_pending.get_approval_id().is_empty());
+    assert_eq!(plug_pending.get_tool_call_id(), "c-plug");
+    assert_eq!(plug_pending.get_tool_name(), "community_touch");
+    let _: Result<(), io::Error> = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn client_control_tool_schemas_and_end_to_end_turn_dispatch_theme_schedule_and_takeover() {
+    let schemas: Vec<Value> = build_agent_tool_schemas();
+    let names: Vec<String> = schemas
+        .iter()
+        .filter_map(|item: &Value| {
+            item.pointer(JPTR_FUNCTION_NAME)
+                .and_then(|v: &Value| v.as_str())
+                .map(str::to_string)
+        })
+        .collect();
+    assert!(names.contains(&TOOL_EDIT_FILE.to_string()));
+    assert!(names.contains(&TOOL_CLIENT_SET_THEME.to_string()));
+    assert!(names.contains(&TOOL_CLIENT_SCHEDULE_CREATE.to_string()));
+    assert!(names.contains(&TOOL_CLIENT_TAKEOVER_THREAD.to_string()));
+    assert!(names.contains(&TOOL_CLIENT_VOICE_CONFIG.to_string()));
+    let sched_desc: &str = schemas
+        .iter()
+        .find(|item: &&Value| {
+            item.pointer(JPTR_FUNCTION_NAME)
+                .and_then(|v: &Value| v.as_str())
+                == Some(TOOL_CLIENT_SCHEDULE_CREATE)
+        })
+        .and_then(|item: &Value| {
+            item.pointer("/function/description")
+                .and_then(|v: &Value| v.as_str())
+        })
+        .unwrap();
+    assert!(sched_desc.contains("crontab"));
+    assert!(sched_desc.contains("launchctl"));
+    let run_cmd_desc: &str = schemas
+        .iter()
+        .find(|item: &&Value| {
+            item.pointer(JPTR_FUNCTION_NAME)
+                .and_then(|v: &Value| v.as_str())
+                == Some(TOOL_RUN_COMMAND)
+        })
+        .and_then(|item: &Value| {
+            item.pointer("/function/description")
+                .and_then(|v: &Value| v.as_str())
+        })
+        .unwrap();
+    assert!(run_cmd_desc.contains(TOOL_CLIENT_SCHEDULE_CREATE));
+    let root: PathBuf = make_temp_dir("llm-client-control-turn");
+    let engine: AgentRuntimeEngine = AgentRuntimeEngine::create(
+        root.clone(),
+        None,
+        DevicePlatform::MacOs,
+        PermissionMode::Yolo,
+    );
+    let step_1: &str = "{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"\",\"tool_calls\":[{\"id\":\"cc_1\",\"type\":\"function\",\"function\":{\"name\":\"client_set_theme\",\"arguments\":\"{\\\"scheme\\\":\\\"catppuccin\\\",\\\"mode\\\":\\\"dark\\\"}\"}},{\"id\":\"cc_2\",\"type\":\"function\",\"function\":{\"name\":\"client_schedule_create\",\"arguments\":\"{\\\"name\\\":\\\"Nightly Check\\\",\\\"prompt\\\":\\\"Run status check\\\",\\\"interval_secs\\\":3600}\"}},{\"id\":\"cc_3\",\"type\":\"function\",\"function\":{\"name\":\"client_takeover_thread\",\"arguments\":\"{\\\"thread_id\\\":\\\"thread-7\\\",\\\"handoff_message\\\":\\\"Continuing here\\\"}\"}}]}}],\"usage\":{\"prompt_tokens\":80,\"completion_tokens\":30}}";
+    let step_2: &str = "{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"Theme switched, internal schedule armed, and thread-7 taken over.\"}}],\"usage\":{\"prompt_tokens\":120,\"completion_tokens\":20}}";
+    let (mock_url, srv_handle): (String, JoinHandle<()>) =
+        spawn_mock_llm_server(vec![step_1, step_2]);
+    let profile: ModelProviderProfile = ModelProviderProfile::with_defaults(
+        "mock-cc".to_string(),
+        "Mock Client Control".to_string(),
+        ProviderWireApi::OpenAiChat,
+        format!("{mock_url}/v1"),
+        "sk-cc".to_string(),
+        "mock-coder".to_string(),
+    );
+    let recorded_actions: Arc<RwLock<Vec<ClientControlAction>>> = Arc::new(RwLock::new(Vec::new()));
+    let recorded_bg: Arc<RwLock<Vec<ClientControlAction>>> = Arc::clone(&recorded_actions);
+    let handler: ClientControlHandler = Arc::new(
+        move |action: ClientControlAction| -> Result<Value, String> {
+            let tool: &'static str = action.tool_name();
+            recorded_bg.blocking_write().push(action);
+            Ok(Value::String(format!("applied:{tool}")))
+        },
+    );
+    let cancel_flag: AtomicBool = AtomicBool::new(false);
+    let turn: LlmAgentTurnResult = run_agent_turn_streaming_with_client_control(
+        &engine,
+        &profile,
+        &[LlmChatMessage::new(
+            LlmMessageRole::User,
+            "Switch theme, add schedule, take over thread-7".to_string(),
+        )],
+        (&[], None, Some(&handler)),
+        &cancel_flag,
+        |_: LlmStreamEvent| {},
+        |_: &PluginToolCallRequest| None,
+    )
+    .unwrap();
+    assert_eq!(turn.get_tool_calls_executed(), 3);
+    assert!(
+        turn.get_assistant_markdown()
+            .contains("thread-7 taken over")
+    );
+    let actions: Vec<ClientControlAction> = recorded_actions.blocking_read().clone();
+    assert_eq!(actions.len(), 3);
+    assert_eq!(
+        actions[0],
+        ClientControlAction::SetTheme {
+            scheme: Some("catppuccin".to_string()),
+            mode: Some("dark".to_string()),
+        }
+    );
+    assert_eq!(
+        actions[1],
+        ClientControlAction::ScheduleCreate {
+            name: "Nightly Check".to_string(),
+            prompt: "Run status check".to_string(),
+            interval_secs: 3600,
+            enabled: true,
+        }
+    );
+    assert_eq!(
+        actions[2],
+        ClientControlAction::TakeoverThread {
+            thread_id: "thread-7".to_string(),
+            handoff_message: Some("Continuing here".to_string()),
+            switch_view: true,
+        }
+    );
+    srv_handle.join().unwrap();
+    let _: Result<(), io::Error> = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn tool_call_reliability_upgrades_repair_json_edit_file_budget_loop_guard_inline_and_retry() {
+    let (repaired_fenced, _): (Value, String) = repair_tool_call_arguments(
+        TOOL_READ_FILE,
+        "```json\n{\"file_path\": \"src/lib.rs\",}\n```",
+    );
+    assert_eq!(
+        repaired_fenced
+            .get(JKEY_PATH)
+            .and_then(|v: &Value| v.as_str()),
+        Some("src/lib.rs")
+    );
+    let (repaired_double, _): (Value, String) =
+        repair_tool_call_arguments(TOOL_RUN_COMMAND, r#""{\"cmd\":\"cargo test\"}""#);
+    assert_eq!(
+        repaired_double
+            .get(JKEY_COMMAND)
+            .and_then(|v: &Value| v.as_str()),
+        Some("cargo test")
+    );
+    let (repaired_unclosed, _): (Value, String) = repair_tool_call_arguments(
+        TOOL_EDIT_FILE,
+        "{\"filepath\":\"a.rs\",\"old_str\":\"line1\nline2\",\"new_str\":\"line3\"",
+    );
+    assert_eq!(
+        repaired_unclosed
+            .get(JKEY_PATH)
+            .and_then(|v: &Value| v.as_str()),
+        Some("a.rs")
+    );
+    assert_eq!(
+        repaired_unclosed
+            .get(JKEY_OLD_TEXT)
+            .and_then(|v: &Value| v.as_str()),
+        Some("line1\nline2")
+    );
+    assert_eq!(
+        repaired_unclosed
+            .get(JKEY_NEW_TEXT)
+            .and_then(|v: &Value| v.as_str()),
+        Some("line3")
+    );
+    let (repaired_voice, _): (Value, String) =
+        repair_tool_call_arguments(TOOL_CLIENT_VOICE_SPEAK, r#"{"text":"你好"}"#);
+    assert_eq!(
+        repaired_voice
+            .get(JKEY_TEXT)
+            .and_then(|v: &Value| v.as_str()),
+        Some("你好")
+    );
+    let root: PathBuf = make_temp_dir("llm-edit-file-upgrade");
+    fs::write(
+        root.join("app.rs"),
+        "fn alpha() -> u32 { 1 }\nfn beta() -> u32 { 1 }\n",
+    )
+    .unwrap();
+    let yolo_engine: AgentRuntimeEngine = AgentRuntimeEngine::create(
+        root.clone(),
+        None,
+        DevicePlatform::MacOs,
+        PermissionMode::Yolo,
+    );
+    let missing_call: LlmToolCall = LlmToolCall::new(
+        "ed-miss".to_string(),
+        TOOL_EDIT_FILE.to_string(),
+        r#"{"path":"app.rs","old_text":"fn alpha() -> u32 { 999 }","new_text":"fn alpha() -> u32 { 2 }"}"#.to_string(),
+    );
+    let (miss_out, miss_mut, miss_apr): (String, bool, Option<LlmPendingApproval>) =
+        execute_agent_tool_call(&yolo_engine, &missing_call);
+    assert!(!miss_mut);
+    assert!(miss_apr.is_none());
+    assert!(miss_out.contains("Nearby lines"));
+    assert!(miss_out.contains("read_file"));
+    let ambig_call: LlmToolCall = LlmToolCall::new(
+        "ed-ambig".to_string(),
+        TOOL_EDIT_FILE.to_string(),
+        r#"{"path":"app.rs","old_text":"-> u32 { 1 }","new_text":"-> u32 { 2 }"}"#.to_string(),
+    );
+    let (ambig_out, ambig_mut, _): (String, bool, Option<LlmPendingApproval>) =
+        execute_agent_tool_call(&yolo_engine, &ambig_call);
+    assert!(!ambig_mut);
+    assert!(ambig_out.contains("matched 2 locations"));
+    assert!(ambig_out.contains("replace_all"));
+    let exact_call: LlmToolCall = LlmToolCall::new(
+        "ed-ok".to_string(),
+        TOOL_EDIT_FILE.to_string(),
+        r#"{"path":"app.rs","old_text":"fn alpha() -> u32 { 1 }","new_text":"fn alpha() -> u32 { 42 }"}"#.to_string(),
+    );
+    let (ok_out, ok_mut, ok_apr): (String, bool, Option<LlmPendingApproval>) =
+        execute_agent_tool_call(&yolo_engine, &exact_call);
+    assert!(ok_mut);
+    assert!(ok_apr.is_none());
+    assert!(ok_out.contains("\"replacements\":1"));
+    assert!(
+        fs::read_to_string(root.join("app.rs"))
+            .unwrap()
+            .contains("42")
+    );
+    let big_output: String = format!("HEAD_MARKER_{}_TAIL_MARKER", "中".repeat(400));
+    let budgeted: String = budget_tool_output(&big_output, 100);
+    assert!(budgeted.starts_with("HEAD_MARKER_"));
+    assert!(budgeted.ends_with("_TAIL_MARKER"));
+    assert!(budgeted.contains("[truncated"));
+    let mut guard: ToolCallLoopGuard = ToolCallLoopGuard::default();
+    assert!(
+        guard
+            .record_outcome(TOOL_READ_FILE, r#"{"path":"missing.rs"}"#, true)
+            .is_none()
+    );
+    let hint: Option<String> =
+        guard.record_outcome(TOOL_READ_FILE, r#"{"path":"missing.rs"}"#, true);
+    assert!(hint.unwrap().contains("failed 2 times"));
+    assert!(
+        guard
+            .record_outcome(TOOL_READ_FILE, r#"{"path":"missing.rs"}"#, false)
+            .is_none()
+    );
+    let inline_raw: &str = "Checking file now.\n<tool_call>{\"name\":\"read_file\",\"arguments\":{\"path\":\"app.rs\"}}</tool_call>";
+    let (cleaned_prose, inline_calls): (String, Vec<LlmToolCall>) =
+        extract_inline_tool_calls_from_text(inline_raw);
+    assert_eq!(cleaned_prose, "Checking file now.");
+    assert_eq!(inline_calls.len(), 1);
+    assert_eq!(inline_calls[0].get_name(), TOOL_READ_FILE);
+    let listener: TcpListener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let retry_addr: String = format!("http://{}", listener.local_addr().unwrap());
+    let retry_srv: JoinHandle<()> = spawn(move || {
+        let scripted: [(&str, &str); 4] = [
+            ("503 Service Unavailable", r#"{"error":"overloaded"}"#),
+            ("429 Too Many Requests", r#"{"error":"rate_limited"}"#),
+            (
+                "200 OK",
+                r#"{"choices":[{"message":{"role":"assistant","content":"<tool_call>{\"name\":\"read_file\",\"arguments\":{\"file_path\":\"app.rs\"}}</tool_call>"}}],"usage":{"prompt_tokens":20,"completion_tokens":10}}"#,
+            ),
+            (
+                "200 OK",
+                r#"{"choices":[{"message":{"role":"assistant","content":"Recovered after retry and inline tool call."}}],"usage":{"prompt_tokens":40,"completion_tokens":15}}"#,
+            ),
+        ];
+        for (status_line, body) in scripted.into_iter() {
+            let Ok((mut stream, _)) = listener.accept() else {
+                break;
+            };
+            let _: String = read_http_request_body(&mut stream);
+            let resp: String = format!(
+                "HTTP/1.1 {status_line}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _: Result<(), io::Error> = stream.write_all(resp.as_bytes());
+            let _: Result<(), io::Error> = stream.flush();
+        }
+    });
+    let retry_profile: ModelProviderProfile = ModelProviderProfile::with_defaults(
+        "mock-retry".to_string(),
+        "Mock Retry".to_string(),
+        ProviderWireApi::OpenAiChat,
+        format!("{retry_addr}/v1"),
+        "sk-retry".to_string(),
+        "qwen-local".to_string(),
+    );
+    let cancel: AtomicBool = AtomicBool::new(false);
+    let retry_turn: LlmAgentTurnResult = run_agent_turn_streaming_with_client_control(
+        &yolo_engine,
+        &retry_profile,
+        &[LlmChatMessage::new(
+            LlmMessageRole::User,
+            "Read app.rs".to_string(),
+        )],
+        (&[], None, None),
+        &cancel,
+        |_: LlmStreamEvent| {},
+        |_: &PluginToolCallRequest| None,
+    )
+    .unwrap();
+    assert_eq!(retry_turn.get_tool_calls_executed(), 1);
+    assert!(
+        retry_turn
+            .get_assistant_markdown()
+            .contains("Recovered after retry and inline tool call.")
+    );
+    retry_srv.join().unwrap();
+    let _: Result<(), io::Error> = fs::remove_dir_all(&root);
+}

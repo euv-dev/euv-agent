@@ -1,5 +1,6 @@
 use super::*;
 
+/// Inherent implementation of [`VoiceModelKind`].
 impl VoiceModelKind {
     /// Returns the canonical lowercase string label for this model direction.
     ///
@@ -15,6 +16,7 @@ impl VoiceModelKind {
     }
 }
 
+/// Inherent implementation of [`TtsBackendKind`].
 impl TtsBackendKind {
     /// Returns the canonical backend label for this TTS strategy.
     ///
@@ -31,6 +33,7 @@ impl TtsBackendKind {
     }
 }
 
+/// Inherent implementation of [`SttBackendKind`].
 impl SttBackendKind {
     /// Returns the canonical backend label for this STT strategy.
     ///
@@ -41,12 +44,14 @@ impl SttBackendKind {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::BuiltInAppleSpeech => VOICE_BACKEND_LABEL_APPLE_SPEECH,
+            Self::LocalOnnxModel => VOICE_BACKEND_LABEL_LOCAL_ONNX,
             Self::LocalWhisperModel => VOICE_BACKEND_LABEL_LOCAL_WHISPER,
             Self::OpenAiCompatible => VOICE_BACKEND_LABEL_OPENAI_COMPAT,
         }
     }
 }
 
+/// Inherent implementation of [`VoiceBackendKind`].
 impl VoiceBackendKind {
     /// Returns the canonical backend label for this unified backend tag.
     ///
@@ -62,16 +67,68 @@ impl VoiceBackendKind {
     }
 }
 
-impl Default for VoiceConfig {
-    /// Returns the default local macOS TTS and STT configuration with zero API key required.
+/// Inherent implementation of [`VoiceCallState`].
+impl VoiceCallState {
+    /// Returns the canonical lowercase wire identifier for this voice call state.
     ///
     /// # Returns
     ///
-    /// - `Self` - Default voice configuration.
+    /// - `&'static str` - Snake-case state identifier.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Inactive => VOICE_CALL_STATE_INACTIVE,
+            Self::Connecting => VOICE_CALL_STATE_CONNECTING,
+            Self::Listening => VOICE_CALL_STATE_LISTENING,
+            Self::Transcribing => VOICE_CALL_STATE_TRANSCRIBING,
+            Self::Thinking => VOICE_CALL_STATE_THINKING,
+            Self::Speaking => VOICE_CALL_STATE_SPEAKING,
+            Self::Muted => VOICE_CALL_STATE_MUTED,
+            Self::Error => VOICE_CALL_STATE_ERROR,
+        }
+    }
+
+    /// Returns the human-readable badge title displayed in the Voice Call UI header.
+    ///
+    /// # Returns
+    ///
+    /// - `&'static str` - Concise status badge text.
+    #[must_use]
+    pub fn display_label(self) -> &'static str {
+        match self {
+            Self::Inactive => VOICE_CALL_DISPLAY_INACTIVE,
+            Self::Connecting => VOICE_CALL_DISPLAY_CONNECTING,
+            Self::Listening => VOICE_CALL_DISPLAY_LISTENING,
+            Self::Transcribing => VOICE_CALL_DISPLAY_TRANSCRIBING,
+            Self::Thinking => VOICE_CALL_DISPLAY_THINKING,
+            Self::Speaking => VOICE_CALL_DISPLAY_SPEAKING,
+            Self::Muted => VOICE_CALL_DISPLAY_MUTED,
+            Self::Error => VOICE_CALL_DISPLAY_ERROR,
+        }
+    }
+
+    /// Returns `true` while a voice call overlay/session is live (anything except `Inactive`).
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the call is active.
+    #[must_use]
+    pub fn is_active(self) -> bool {
+        !matches!(self, Self::Inactive)
+    }
+}
+
+/// Default construction for [`VoiceConfig`].
+impl Default for VoiceConfig {
+    /// Returns the default cross-platform open-source local TTS (`kokoro-v1.0-multi`) and STT (`sensevoice-small-onnx`) configuration.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Default open-source voice configuration.
     fn default() -> Self {
         Self {
-            active_tts_model_id: VOICE_MODEL_ID_OS_TTS_ZH.to_string(),
-            active_stt_model_id: VOICE_MODEL_ID_APPLE_STT.to_string(),
+            active_tts_model_id: VOICE_MODEL_ID_KOKORO_V1.to_string(),
+            active_stt_model_id: VOICE_MODEL_ID_SENSEVOICE_SMALL.to_string(),
             tts_voice_name: String::new(),
             tts_rate: VOICE_TTS_RATE_DEFAULT,
             stt_language: VOICE_DEFAULT_STT_LANGUAGE.to_string(),
@@ -85,16 +142,31 @@ impl Default for VoiceConfig {
     }
 }
 
+/// Inherent implementation of [`VoiceConfig`].
 impl VoiceConfig {
-    /// Returns a sanitized copy with finite clamped `tts_rate` (`0.5..=2.0`) and safe defaults for blank identifiers.
+    /// Returns a sanitized copy with finite clamped `tts_rate` (`0.5..=2.0`) and automatic migration of legacy OS model IDs to cross-platform open-source local models.
     ///
     /// # Returns
     ///
     /// - `Self` - Validated voice configuration ready for persistence and runtime execution.
     #[must_use]
     pub fn sanitized(&self) -> Self {
-        let active_tts: String = self.get_active_tts_model_id().trim().to_string();
-        let active_stt: String = self.get_active_stt_model_id().trim().to_string();
+        let raw_tts: &str = self.get_active_tts_model_id().trim();
+        let active_tts: String = match raw_tts {
+            ""
+            | VOICE_MODEL_ID_OS_TTS_ZH
+            | VOICE_MODEL_ID_OS_TTS_EN
+            | VOICE_MODEL_ID_KOKORO_82M => VOICE_MODEL_ID_KOKORO_V1.to_string(),
+            other => other.to_string(),
+        };
+        let raw_stt: &str = self.get_active_stt_model_id().trim();
+        let active_stt: String = match raw_stt {
+            "" | VOICE_MODEL_ID_APPLE_STT => VOICE_MODEL_ID_SENSEVOICE_SMALL.to_string(),
+            VOICE_LEGACY_WHISPER_TINY => VOICE_MODEL_ID_WHISPER_TINY.to_string(),
+            VOICE_LEGACY_WHISPER_BASE => VOICE_MODEL_ID_WHISPER_BASE.to_string(),
+            VOICE_LEGACY_WHISPER_SMALL => VOICE_MODEL_ID_WHISPER_SMALL.to_string(),
+            other => other.to_string(),
+        };
         let voice_name: String = self.get_tts_voice_name().trim().to_string();
         let raw_rate: f32 = self.get_tts_rate();
         let clamped_rate: f32 = if raw_rate.is_finite() {
@@ -108,16 +180,8 @@ impl VoiceConfig {
         let api_tts: String = self.get_api_tts_model().trim().to_string();
         let api_stt: String = self.get_api_stt_model().trim().to_string();
         Self {
-            active_tts_model_id: if active_tts.is_empty() {
-                VOICE_MODEL_ID_OS_TTS_ZH.to_string()
-            } else {
-                active_tts
-            },
-            active_stt_model_id: if active_stt.is_empty() {
-                VOICE_MODEL_ID_APPLE_STT.to_string()
-            } else {
-                active_stt
-            },
+            active_tts_model_id: active_tts,
+            active_stt_model_id: active_stt,
             tts_voice_name: voice_name,
             tts_rate: clamped_rate,
             stt_language: if lang.is_empty() {
@@ -147,6 +211,7 @@ impl VoiceConfig {
     }
 }
 
+/// Inherent implementation of [`VoiceEngineStatus`].
 impl VoiceEngineStatus {
     /// Returns the most recent runtime error message without panicking when absent.
     ///
@@ -157,5 +222,30 @@ impl VoiceEngineStatus {
     pub fn last_error_ref(&self) -> Option<&str> {
         let Self { last_error, .. } = self;
         last_error.as_deref()
+    }
+}
+
+/// Default construction for [`VoiceCallSnapshot`].
+impl Default for VoiceCallSnapshot {
+    /// Creates an inactive call snapshot with 24 zeroed waveform bars and open-source default model labels.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Default inactive call snapshot.
+    fn default() -> Self {
+        Self {
+            state: VoiceCallState::Inactive,
+            elapsed_secs: 0,
+            muted: false,
+            active_stt_model: VOICE_MODEL_ID_SENSEVOICE_SMALL.to_string(),
+            active_tts_model: VOICE_MODEL_ID_KOKORO_V1.to_string(),
+            user_transcript: String::new(),
+            ai_transcript: String::new(),
+            waveform_bars: vec![0.0; VOICE_CALL_WAVEFORM_BARS],
+            energy_level: 0.0,
+            queued_tts_sentences: 0,
+            models_ready: false,
+            status_hint: String::new(),
+        }
     }
 }

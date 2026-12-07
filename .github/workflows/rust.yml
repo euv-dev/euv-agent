@@ -1,0 +1,512 @@
+name: Rust
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+concurrency:
+  group: rust-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/master' }}
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: euv-agent
+
+jobs:
+  setup:
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.read.outputs.version }}
+      tag: ${{ steps.read.outputs.tag }}
+      package_name: ${{ steps.read.outputs.package_name }}
+      branch_name: ${{ steps.read.outputs.branch_name }}
+    steps:
+      - name: Checkout euv-agent
+        uses: actions/checkout@v4
+        with:
+          path: euv-agent
+          fetch-depth: 0
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Read workspace metadata
+        id: read
+        env:
+          BRANCH_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import os
+          from pathlib import Path
+          import tomllib
+
+          cargo_toml = tomllib.loads(Path('Cargo.toml').read_text(encoding='utf-8'))
+          version = cargo_toml['workspace']['package']['version']
+          package_name = 'euv-agent'
+          branch_name = os.environ['BRANCH_NAME']
+          if branch_name in ('main', 'master'):
+              tag = f'v{version}'
+          else:
+              tag = f'v{version}-{branch_name}'
+          print(f'version={version}')
+          print(f'tag={tag}')
+          print(f'package_name={package_name}')
+          print(f'branch_name={branch_name}')
+          PY
+
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout euv-agent
+        uses: actions/checkout@v4
+        with:
+          path: euv-agent
+
+      - name: Checkout sibling workspace dependencies
+        uses: ./euv-agent/.github/actions/checkout-siblings
+        with:
+          euv-ref: ${{ vars.EUV_REF || 'master' }}
+          hyperlane-ref: ${{ vars.HYPERLANE_REF || 'master' }}
+          token: ${{ secrets.SIBLING_REPO_TOKEN }}
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable
+          components: rustfmt
+
+      - name: Format check
+        run: cargo fmt --all -- --check
+
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - name: Checkout euv-agent
+        uses: actions/checkout@v4
+        with:
+          path: euv-agent
+
+      - name: Checkout sibling workspace dependencies
+        uses: ./euv-agent/.github/actions/checkout-siblings
+        with:
+          euv-ref: ${{ vars.EUV_REF || 'master' }}
+          hyperlane-ref: ${{ vars.HYPERLANE_REF || 'master' }}
+          token: ${{ secrets.SIBLING_REPO_TOKEN }}
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable
+
+      - name: Run workspace unit tests and headless render smoke
+        run: |
+          set -euo pipefail
+          cargo test --workspace --lib -- --test-threads=1
+          cargo run -p euv-agent-app -- --headless --software --workspace .
+
+  clippy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - name: Checkout euv-agent
+        uses: actions/checkout@v4
+        with:
+          path: euv-agent
+
+      - name: Checkout sibling workspace dependencies
+        uses: ./euv-agent/.github/actions/checkout-siblings
+        with:
+          euv-ref: ${{ vars.EUV_REF || 'master' }}
+          hyperlane-ref: ${{ vars.HYPERLANE_REF || 'master' }}
+          token: ${{ secrets.SIBLING_REPO_TOKEN }}
+
+      - name: Setup Rust with clippy
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable
+          components: clippy
+
+      - name: Run clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+  wasm-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout euv-agent
+        uses: actions/checkout@v4
+        with:
+          path: euv-agent
+
+      - name: Checkout sibling workspace dependencies
+        uses: ./euv-agent/.github/actions/checkout-siblings
+        with:
+          euv-ref: ${{ vars.EUV_REF || 'master' }}
+          hyperlane-ref: ${{ vars.HYPERLANE_REF || 'master' }}
+          token: ${{ secrets.SIBLING_REPO_TOKEN }}
+
+      - name: Setup Rust WebAssembly target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable
+          targets: wasm32-unknown-unknown
+
+      - name: Check workspace for wasm32-unknown-unknown with warnings denied
+        run: |
+          set -euo pipefail
+          RUSTFLAGS='-D warnings -C target-feature=+bulk-memory --cfg getrandom_backend="wasm_js"' \
+            cargo check --workspace --lib --target wasm32-unknown-unknown
+
+  package-android:
+    needs: setup
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref_name == 'main' || github.ref_name == 'master') && needs.setup.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - name: Checkout euv-agent
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+          path: euv-agent
+
+      - name: Checkout sibling workspace dependencies
+        uses: ./euv-agent/.github/actions/checkout-siblings
+        with:
+          euv-ref: ${{ vars.EUV_REF || 'master' }}
+          hyperlane-ref: ${{ vars.HYPERLANE_REF || 'master' }}
+          token: ${{ secrets.SIBLING_REPO_TOKEN }}
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install Android Rust target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable
+          targets: aarch64-linux-android
+
+      - name: Configure Android SDK and NDK toolchain
+        uses: ./euv-agent/.github/actions/setup-android-ndk
+
+      - name: Build and package release Android native library
+        run: |
+          set -euo pipefail
+          VERSION="${{ needs.setup.outputs.version }}"
+          cargo build --release --target aarch64-linux-android --lib -p euv-agent-app
+          mkdir -p dist/android/jniLibs/arm64-v8a dist/release-assets
+          cp target/aarch64-linux-android/release/libeuv_agent_app.so dist/android/jniLibs/arm64-v8a/libeuv_agent_app.so
+          tar -czf "dist/release-assets/euv-agent-${VERSION}-android-arm64.tar.gz" -C dist/android jniLibs
+          ls -lh dist/release-assets
+
+      - name: Upload Android release asset
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-asset-android
+          path: euv-agent/dist/release-assets/euv-agent-${{ needs.setup.outputs.version }}-android-arm64.tar.gz
+          if-no-files-found: error
+
+  package-native:
+    name: package-${{ matrix.platform }}-${{ matrix.arch }}
+    needs: setup
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref_name == 'main' || github.ref_name == 'master') && needs.setup.result == 'success'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux
+            arch: x86_64
+            os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            ext: ''
+            archive_ext: tar.gz
+            cross_linux_arm64: false
+            run_smoke: true
+          - platform: linux
+            arch: arm64
+            os: ubuntu-latest
+            target: aarch64-unknown-linux-gnu
+            ext: ''
+            archive_ext: tar.gz
+            cross_linux_arm64: true
+            run_smoke: false
+          - platform: macos
+            arch: arm64
+            os: macos-latest
+            target: aarch64-apple-darwin
+            ext: ''
+            archive_ext: tar.gz
+            cross_linux_arm64: false
+            run_smoke: true
+          - platform: macos
+            arch: x86_64
+            os: macos-latest
+            target: x86_64-apple-darwin
+            ext: ''
+            archive_ext: tar.gz
+            cross_linux_arm64: false
+            run_smoke: false
+          - platform: windows
+            arch: x86_64
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+            ext: '.exe'
+            archive_ext: zip
+            cross_linux_arm64: false
+            run_smoke: true
+    steps:
+      - name: Checkout euv-agent
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+          path: euv-agent
+
+      - name: Checkout sibling workspace dependencies
+        uses: ./euv-agent/.github/actions/checkout-siblings
+        with:
+          euv-ref: ${{ vars.EUV_REF || 'master' }}
+          hyperlane-ref: ${{ vars.HYPERLANE_REF || 'master' }}
+          token: ${{ secrets.SIBLING_REPO_TOKEN }}
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable
+          targets: ${{ matrix.target }}
+
+      - name: Install Linux ARM64 cross-compiler
+        if: matrix.cross_linux_arm64
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends gcc-aarch64-linux-gnu
+          {
+            echo "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc"
+            echo "CC_aarch64_unknown_linux_gnu=aarch64-linux-gnu-gcc"
+            echo "AR_aarch64_unknown_linux_gnu=aarch64-linux-gnu-ar"
+          } >> "$GITHUB_ENV"
+
+      - name: Build and archive release binaries
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="${{ needs.setup.outputs.version }}"
+          ASSET_NAME="euv-agent-${VERSION}-${{ matrix.platform }}-${{ matrix.arch }}.${{ matrix.archive_ext }}"
+          STAGE_DIR="dist/client-${{ matrix.platform }}-${{ matrix.arch }}"
+          cargo build --release --target "${{ matrix.target }}" -p euv-agent-app --bin euv-agent
+          BIN_PATH="target/${{ matrix.target }}/release/euv-agent${{ matrix.ext }}"
+          test -f "${BIN_PATH}"
+          if [ "${{ matrix.run_smoke }}" = "true" ]; then
+            "${BIN_PATH}" --headless --software --workspace .
+          fi
+          mkdir -p "${STAGE_DIR}" dist/release-assets
+          cp "${BIN_PATH}" "${STAGE_DIR}/euv-agent${{ matrix.ext }}"
+          cp README.md "${STAGE_DIR}/README.md"
+          if [ "${{ matrix.archive_ext }}" = "zip" ]; then
+            powershell -NoProfile -Command "Compress-Archive -Path '${STAGE_DIR}/*' -DestinationPath 'dist/release-assets/${ASSET_NAME}' -Force"
+          else
+            tar -czf "dist/release-assets/${ASSET_NAME}" -C "${STAGE_DIR}" .
+          fi
+          ls -lh "dist/release-assets/${ASSET_NAME}"
+
+      - name: Upload ${{ matrix.platform }}-${{ matrix.arch }} release asset
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-asset-${{ matrix.platform }}-${{ matrix.arch }}
+          path: euv-agent/dist/release-assets/euv-agent-${{ needs.setup.outputs.version }}-${{ matrix.platform }}-${{ matrix.arch }}.${{ matrix.archive_ext }}
+          if-no-files-found: error
+
+  package-web-wasm:
+    needs: setup
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref_name == 'main' || github.ref_name == 'master') && needs.setup.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout euv-agent
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+          path: euv-agent
+
+      - name: Checkout sibling workspace dependencies
+        uses: ./euv-agent/.github/actions/checkout-siblings
+        with:
+          euv-ref: ${{ vars.EUV_REF || 'master' }}
+          hyperlane-ref: ${{ vars.HYPERLANE_REF || 'master' }}
+          token: ${{ secrets.SIBLING_REPO_TOKEN }}
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Install Rust WebAssembly target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable
+          targets: wasm32-unknown-unknown
+
+      - name: Build release Web WASM bundle
+        uses: ./euv-agent/.github/actions/build-web-bundle
+        with:
+          out-dir: dist/web
+          version: ${{ needs.setup.outputs.version }}
+
+      - name: Archive release Web WASM bundle
+        run: |
+          set -euo pipefail
+          VERSION="${{ needs.setup.outputs.version }}"
+          mkdir -p dist/release-assets
+          tar -czf "dist/release-assets/euv-agent-${VERSION}-web-wasm.tar.gz" -C dist/web .
+          ls -lh "dist/release-assets/euv-agent-${VERSION}-web-wasm.tar.gz"
+
+      - name: Upload Web WASM release asset
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-asset-web-wasm
+          path: euv-agent/dist/release-assets/euv-agent-${{ needs.setup.outputs.version }}-web-wasm.tar.gz
+          if-no-files-found: error
+
+  package-ios-sim:
+    needs: setup
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref_name == 'main' || github.ref_name == 'master') && needs.setup.result == 'success'
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout euv-agent
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+          path: euv-agent
+
+      - name: Checkout sibling workspace dependencies
+        uses: ./euv-agent/.github/actions/checkout-siblings
+        with:
+          euv-ref: ${{ vars.EUV_REF || 'master' }}
+          hyperlane-ref: ${{ vars.HYPERLANE_REF || 'master' }}
+          token: ${{ secrets.SIBLING_REPO_TOKEN }}
+
+      - name: Install Rust iOS targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable
+          targets: aarch64-apple-ios,aarch64-apple-ios-sim
+
+      - name: Build and archive release iOS Simulator staticlib
+        run: |
+          set -euo pipefail
+          VERSION="${{ needs.setup.outputs.version }}"
+          RUSTFLAGS="-D warnings" cargo check --workspace --lib --target aarch64-apple-ios
+          cargo rustc --release --target aarch64-apple-ios-sim --lib -p euv-agent-app --crate-type staticlib
+          mkdir -p dist/ios/lib dist/release-assets
+          cp target/aarch64-apple-ios-sim/release/libeuv_agent_app.a dist/ios/lib/libeuv_agent_app.a
+          tar -czf "dist/release-assets/euv-agent-${VERSION}-ios-sim-arm64.tar.gz" -C dist/ios lib
+          ls -lh "dist/release-assets/euv-agent-${VERSION}-ios-sim-arm64.tar.gz"
+
+      - name: Upload iOS Simulator release asset
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-asset-ios-sim
+          path: euv-agent/dist/release-assets/euv-agent-${{ needs.setup.outputs.version }}-ios-sim-arm64.tar.gz
+          if-no-files-found: error
+
+  release:
+    needs:
+      [
+        setup,
+        check,
+        tests,
+        clippy,
+        wasm-check,
+        package-android,
+        package-native,
+        package-web-wasm,
+        package-ios-sim,
+      ]
+    permissions:
+      contents: write
+    if: always() && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref_name == 'main' || github.ref_name == 'master') && needs.setup.outputs.tag != '' && needs.check.result == 'success' && needs.tests.result == 'success' && needs.clippy.result == 'success' && needs.wasm-check.result == 'success' && needs.package-android.result == 'success' && needs.package-native.result == 'success' && needs.package-web-wasm.result == 'success' && needs.package-ios-sim.result == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout euv-agent
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+          path: euv-agent
+          fetch-depth: 0
+
+      - name: Download all multi-platform release assets
+        uses: actions/download-artifact@v4
+        with:
+          pattern: release-asset-*
+          path: euv-agent/release-assets
+          merge-multiple: true
+
+      - name: Build source archive
+        run: |
+          set -euo pipefail
+          VERSION="${{ needs.setup.outputs.version }}"
+          REPO_NAME="${{ github.event.repository.name }}"
+          git archive --format=tar.gz --prefix="${REPO_NAME}-${VERSION}/" HEAD > "release-assets/${REPO_NAME}-${VERSION}.tar.gz"
+          ls -lh release-assets/
+
+      - name: Create or update release with multi-platform packages
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          VERSION="${{ needs.setup.outputs.version }}"
+          TAG="${{ needs.setup.outputs.tag }}"
+          REPO="${{ github.repository }}"
+          BASE_URL="https://github.com/${REPO}/releases/download/${TAG}"
+          MACOS_ARM64="euv-agent-${VERSION}-macos-arm64.tar.gz"
+          MACOS_X64="euv-agent-${VERSION}-macos-x86_64.tar.gz"
+          LINUX_X64="euv-agent-${VERSION}-linux-x86_64.tar.gz"
+          LINUX_ARM64="euv-agent-${VERSION}-linux-arm64.tar.gz"
+          WIN_X64="euv-agent-${VERSION}-windows-x86_64.zip"
+          ANDROID_ARM64="euv-agent-${VERSION}-android-arm64.tar.gz"
+          IOS_SIM="euv-agent-${VERSION}-ios-sim-arm64.tar.gz"
+          WASM_ASSET="euv-agent-${VERSION}-web-wasm.tar.gz"
+          SRC_ASSET="${{ github.event.repository.name }}-${VERSION}.tar.gz"
+          NOTES_FILE="$(mktemp)"
+          {
+            printf '## Release %s\n\n' "$TAG"
+            printf '### Multi-Platform Client Packages\n\n'
+            printf '| Platform | Package | Download |\n'
+            printf '| --- | --- | --- |\n'
+            printf '| macOS (`arm64`) | `%s` | [Download macOS arm64](%s/%s) |\n' "$MACOS_ARM64" "$BASE_URL" "$MACOS_ARM64"
+            printf '| macOS (`x86_64`) | `%s` | [Download macOS x86_64](%s/%s) |\n' "$MACOS_X64" "$BASE_URL" "$MACOS_X64"
+            printf '| Linux (`x86_64`) | `%s` | [Download Linux x86_64](%s/%s) |\n' "$LINUX_X64" "$BASE_URL" "$LINUX_X64"
+            printf '| Linux (`arm64`) | `%s` | [Download Linux arm64](%s/%s) |\n' "$LINUX_ARM64" "$BASE_URL" "$LINUX_ARM64"
+            printf '| Windows (`x86_64`) | `%s` | [Download Windows x86_64](%s/%s) |\n' "$WIN_X64" "$BASE_URL" "$WIN_X64"
+            printf '| Android (`arm64-v8a` JNI) | `%s` | [Download Android arm64](%s/%s) |\n' "$ANDROID_ARM64" "$BASE_URL" "$ANDROID_ARM64"
+            printf '| iOS Simulator (`arm64` staticlib) | `%s` | [Download iOS Sim](%s/%s) |\n' "$IOS_SIM" "$BASE_URL" "$IOS_SIM"
+            printf '| WebAssembly (`wasm32`) | `%s` | [Download Web WASM](%s/%s) |\n' "$WASM_ASSET" "$BASE_URL" "$WASM_ASSET"
+            printf '| Source Archive | `%s` | [Download Source](%s/%s) |\n' "$SRC_ASSET" "$BASE_URL" "$SRC_ASSET"
+          } > "$NOTES_FILE"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-assets/* --clobber
+            gh release edit "$TAG" --notes-file "$NOTES_FILE"
+          else
+            gh release create "$TAG" --title "$TAG" --notes-file "$NOTES_FILE" --latest release-assets/*
+          fi
+          rm -f "$NOTES_FILE"

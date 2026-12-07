@@ -557,19 +557,194 @@ pub fn compose_system_context_messages(
 ///
 /// # Returns
 ///
-/// - `bool` - `true` for core runtime workspace tools, `false` for plugin or unknown tools.
+/// - `bool` - `true` for core runtime workspace tools, `false` for client-control, plugin, or unknown tools.
 #[must_use]
 fn is_builtin_runtime_tool(tool_name: &str) -> bool {
     matches!(
         tool_name,
         TOOL_LIST_DIRECTORY
             | TOOL_READ_FILE
+            | TOOL_EDIT_FILE
             | TOOL_WRITE_FILE
             | TOOL_SEARCH_FILES
             | TOOL_RUN_COMMAND
             | TOOL_GIT_CLONE
             | TOOL_LOAD_SKILL
     )
+}
+
+/// Extracts a pending HITL approval request from a plugin tool execution result when present.
+///
+/// # Arguments
+///
+/// - `&LlmToolCall` - Originating LLM tool invocation.
+/// - `&PluginToolCallResult` - Result returned by a plugin tool or external CLI transport.
+///
+/// # Returns
+///
+/// - `Option<LlmPendingApproval>` - Populated pending approval when the plugin tool requires user confirmation.
+#[must_use]
+fn extract_plugin_pending_approval(
+    call: &LlmToolCall,
+    plugin_res: &PluginToolCallResult,
+) -> Option<LlmPendingApproval> {
+    for block in plugin_res.get_blocks().iter() {
+        if let DynamicUiBlock::ApprovalGate {
+            approval_id,
+            command_or_path,
+            risk_summary,
+            ..
+        } = block
+            && !approval_id.trim().is_empty()
+        {
+            let target: String = if command_or_path.trim().is_empty() {
+                call.get_name().clone()
+            } else {
+                command_or_path.clone()
+            };
+            let reason: String = if risk_summary.trim().is_empty() {
+                format!(
+                    "Plugin tool `{}` requires permission approval.",
+                    call.get_name()
+                )
+            } else {
+                risk_summary.clone()
+            };
+            let mut approval: LlmPendingApproval =
+                LlmPendingApproval::new(approval_id.clone(), target, reason);
+            approval.set_tool_call_id(call.get_call_id().clone());
+            approval.set_tool_name(call.get_name().clone());
+            return Some(approval);
+        }
+    }
+    let parsed: Value = from_str::<Value>(plugin_res.get_output()).ok()?;
+    let status_val: &str = parsed
+        .get(JKEY_STATUS)
+        .or_else(|| parsed.get(JKEY_VERDICT))
+        .and_then(|v: &Value| v.as_str())
+        .unwrap_or("");
+    if status_val != PLUGIN_STATUS_REQUIRES_APPROVAL && status_val != JVAL_REQUIRE_APPROVAL {
+        return None;
+    }
+    let approval_id: &str = parsed
+        .get(JKEY_APPROVAL_ID)
+        .and_then(|v: &Value| v.as_str())
+        .map(str::trim)
+        .filter(|s: &&str| !s.is_empty())?;
+    let command_or_path: String = parsed
+        .get(JKEY_COMMAND)
+        .or_else(|| parsed.get(JKEY_PATH))
+        .and_then(|v: &Value| v.as_str())
+        .map(str::trim)
+        .filter(|s: &&str| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| call.get_name().clone());
+    let reason: String = parsed
+        .get(JKEY_REASON)
+        .and_then(|v: &Value| v.as_str())
+        .map(str::trim)
+        .filter(|s: &&str| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| {
+            format!(
+                "Plugin tool `{}` requires permission approval.",
+                call.get_name()
+            )
+        });
+    let mut approval: LlmPendingApproval =
+        LlmPendingApproval::new(approval_id.to_string(), command_or_path, reason);
+    approval.set_tool_call_id(call.get_call_id().clone());
+    approval.set_tool_name(call.get_name().clone());
+    Some(approval)
+}
+
+/// Executes a single LLM tool call, supporting built-in `client_*` control actions, active plugin tools, and core runtime tools.
+///
+/// # Arguments
+///
+/// - `&AgentRuntimeEngine` - Active runtime engine executing core workspace tools.
+/// - `&LlmToolCall` - Tool invocation emitted by the LLM.
+/// - `&mut PluginFn` - Callback resolving and executing active plugin tools.
+/// - `Option<&ClientControlHandler>` - Optional host callback executing native `client_*` actions.
+///
+/// # Returns
+///
+/// - `(String, bool, Option<LlmPendingApproval>)` - Serialized JSON tool output, mutation flag, and optional pending approval.
+#[must_use]
+pub fn execute_agent_tool_call_with_client_control<PluginFn>(
+    engine: &AgentRuntimeEngine,
+    call: &LlmToolCall,
+    plugin_dispatch: &mut PluginFn,
+    client_control: Option<&ClientControlHandler>,
+) -> (String, bool, Option<LlmPendingApproval>)
+where
+    PluginFn: FnMut(&PluginToolCallRequest) -> Option<PluginToolCallResult>,
+{
+    let (_repaired_val, normalized_args): (Value, String) =
+        repair_tool_call_arguments(call.get_name(), call.get_arguments_json());
+    if ClientControlAction::is_client_control_tool(call.get_name()) {
+        let action: ClientControlAction =
+            match ClientControlAction::from_tool_call(call.get_name(), &normalized_args) {
+                Ok(parsed) => parsed,
+                Err(err_msg) => {
+                    return (
+                        format_tool_error_with_hint(
+                            call.get_name(),
+                            RPC_ERR_BAD_REQUEST,
+                            &err_msg,
+                            HINT_CLIENT_CONTROL_ARGS,
+                        ),
+                        false,
+                        None,
+                    );
+                }
+            };
+        let Some(handler) = client_control else {
+            return (
+                format_tool_error_with_hint(
+                    call.get_name(),
+                    RPC_ERR_EXECUTION_FAILED,
+                    ERR_CLIENT_CONTROL_UNAVAILABLE,
+                    HINT_CLIENT_CONTROL_UNAVAILABLE,
+                ),
+                false,
+                None,
+            );
+        };
+        let output: String = match handler(action) {
+            Ok(result_val) => {
+                let payload: Value = json_obj(vec![
+                    (JKEY_OK, Value::Bool(true)),
+                    (JKEY_RESULT, result_val),
+                ]);
+                to_string(&payload).unwrap_or_else(|_| EMPTY_JSON_OBJ.to_string())
+            }
+            Err(err_msg) => format_tool_error_with_hint(
+                call.get_name(),
+                RPC_ERR_EXECUTION_FAILED,
+                &err_msg,
+                HINT_CLIENT_CONTROL_EXEC,
+            ),
+        };
+        return (output, false, None);
+    }
+    if !is_builtin_runtime_tool(call.get_name()) {
+        let req: PluginToolCallRequest =
+            PluginToolCallRequest::new(call.get_name().clone(), normalized_args.clone());
+        if let Some(plugin_res) = plugin_dispatch(&req) {
+            let pending: Option<LlmPendingApproval> =
+                extract_plugin_pending_approval(call, &plugin_res);
+            let serialized: String =
+                to_string(&plugin_res).unwrap_or_else(|_| EMPTY_JSON_OBJ.to_string());
+            return (serialized, false, pending);
+        }
+    }
+    let normalized_call: LlmToolCall = LlmToolCall::new(
+        call.get_call_id().clone(),
+        call.get_name().clone(),
+        normalized_args,
+    );
+    execute_agent_tool_call(engine, &normalized_call)
 }
 
 /// Executes a single LLM tool call, routing non-core tool names through `plugin_dispatch` before falling back to runtime RPC.
@@ -592,26 +767,275 @@ pub fn execute_agent_tool_call_with_plugin<PluginFn>(
 where
     PluginFn: FnMut(&PluginToolCallRequest) -> Option<PluginToolCallResult>,
 {
-    if !is_builtin_runtime_tool(call.get_name()) {
-        let req: PluginToolCallRequest =
-            PluginToolCallRequest::new(call.get_name().clone(), call.get_arguments_json().clone());
-        if let Some(plugin_res) = plugin_dispatch(&req) {
-            let serialized: String =
-                to_string(&plugin_res).unwrap_or_else(|_| EMPTY_JSON_OBJ.to_string());
-            return (serialized, false, None);
-        }
-    }
-    execute_agent_tool_call(engine, call)
+    execute_agent_tool_call_with_client_control(engine, call, plugin_dispatch, None)
 }
 
-/// Builds the OpenAI-style function tool schema array exposing real workspace operations to the LLM.
+/// Builds the OpenAI-style function tool schemas for all 24 built-in `client_*` host control capabilities.
+///
+/// # Returns
+///
+/// - `Vec<Value>` - JSON tool definitions covering threads, agent-internal schedules, themes, preferences, views, panes, plugins, models, permissions, context, and voice.
+#[must_use]
+pub fn build_client_control_tool_schemas() -> Vec<Value> {
+    vec![
+        build_tool_schema(
+            TOOL_CLIENT_LIST_THREADS,
+            TOOL_DESC_CLIENT_LIST_THREADS,
+            Vec::new(),
+            &[],
+        ),
+        build_tool_schema(
+            TOOL_CLIENT_READ_THREAD,
+            TOOL_DESC_CLIENT_READ_THREAD,
+            vec![
+                (JKEY_THREAD_ID, JVAL_STRING, PARAM_DESC_THREAD_ID),
+                (JKEY_LAST_N, JVAL_INTEGER, PARAM_DESC_LAST_N),
+            ],
+            &[JKEY_THREAD_ID],
+        ),
+        build_tool_schema(
+            TOOL_CLIENT_TAKEOVER_THREAD,
+            TOOL_DESC_CLIENT_TAKEOVER_THREAD,
+            vec![
+                (JKEY_THREAD_ID, JVAL_STRING, PARAM_DESC_THREAD_ID),
+                (
+                    JKEY_HANDOFF_MESSAGE,
+                    JVAL_STRING,
+                    PARAM_DESC_HANDOFF_MESSAGE,
+                ),
+                (JKEY_SWITCH_VIEW, JVAL_BOOLEAN, PARAM_DESC_SWITCH_VIEW),
+            ],
+            &[JKEY_THREAD_ID],
+        ),
+        build_tool_schema(
+            TOOL_CLIENT_CREATE_THREAD,
+            TOOL_DESC_CLIENT_CREATE_THREAD,
+            vec![
+                (JKEY_TITLE, JVAL_STRING, PARAM_DESC_THREAD_TITLE),
+                (
+                    JKEY_INITIAL_MESSAGE,
+                    JVAL_STRING,
+                    PARAM_DESC_INITIAL_MESSAGE,
+                ),
+            ],
+            &[],
+        ),
+        build_tool_schema(
+            TOOL_CLIENT_SCHEDULE_LIST,
+            TOOL_DESC_CLIENT_SCHEDULE_LIST,
+            Vec::new(),
+            &[],
+        ),
+        build_tool_schema(
+            TOOL_CLIENT_SCHEDULE_CREATE,
+            TOOL_DESC_CLIENT_SCHEDULE_CREATE,
+            vec![
+                (JKEY_NAME, JVAL_STRING, PARAM_DESC_TASK_NAME),
+                (JKEY_PROMPT, JVAL_STRING, PARAM_DESC_TASK_PROMPT),
+                (JKEY_INTERVAL_SECS, JVAL_INTEGER, PARAM_DESC_INTERVAL_SECS),
+                (JKEY_ENABLED, JVAL_BOOLEAN, PARAM_DESC_ENABLED),
+            ],
+            &[JKEY_NAME, JKEY_PROMPT, JKEY_INTERVAL_SECS],
+        ),
+        build_tool_schema(
+            TOOL_CLIENT_SCHEDULE_UPDATE,
+            TOOL_DESC_CLIENT_SCHEDULE_UPDATE,
+            vec![
+                (JKEY_TASK_ID, JVAL_STRING, PARAM_DESC_TASK_ID),
+                (JKEY_NAME, JVAL_STRING, PARAM_DESC_TASK_NAME),
+                (JKEY_PROMPT, JVAL_STRING, PARAM_DESC_TASK_PROMPT),
+                (JKEY_INTERVAL_SECS, JVAL_INTEGER, PARAM_DESC_INTERVAL_SECS),
+                (JKEY_ENABLED, JVAL_BOOLEAN, PARAM_DESC_ENABLED),
+            ],
+            &[JKEY_TASK_ID],
+        ),
+        build_tool_schema(
+            TOOL_CLIENT_SCHEDULE_DELETE,
+            TOOL_DESC_CLIENT_SCHEDULE_DELETE,
+            vec![(JKEY_TASK_ID, JVAL_STRING, PARAM_DESC_TASK_ID)],
+            &[JKEY_TASK_ID],
+        ),
+        build_tool_schema(
+            TOOL_CLIENT_SCHEDULE_RUN_NOW,
+            TOOL_DESC_CLIENT_SCHEDULE_RUN_NOW,
+            vec![(JKEY_TASK_ID, JVAL_STRING, PARAM_DESC_TASK_ID)],
+            &[JKEY_TASK_ID],
+        ),
+        build_tool_schema(
+            TOOL_CLIENT_SET_THEME,
+            TOOL_DESC_CLIENT_SET_THEME,
+            vec![
+                (JKEY_SCHEME, JVAL_STRING, PARAM_DESC_THEME_SCHEME),
+                (JKEY_MODE, JVAL_STRING, PARAM_DESC_THEME_MODE),
+            ],
+            &[],
+        ),
+        build_tool_schema(
+            TOOL_CLIENT_UPDATE_PREFERENCES,
+            TOOL_DESC_CLIENT_UPDATE_PREFERENCES,
+            vec![
+                (JKEY_DENSITY, JVAL_STRING, PARAM_DESC_DENSITY),
+                (JKEY_CORNER_RADIUS, JVAL_STRING, PARAM_DESC_CORNER_RADIUS),
+                (JKEY_FONT_SCALE, JVAL_STRING, PARAM_DESC_FONT_SCALE),
+                (
+                    JKEY_READING_LANE_WIDTH,
+                    JVAL_STRING,
+                    PARAM_DESC_READING_LANE_WIDTH,
+                ),
+                (
+                    JKEY_SIDEBAR_WIDTH_PX,
+                    JVAL_NUMBER,
+                    PARAM_DESC_SIDEBAR_WIDTH_PX,
+                ),
+                (
+                    JKEY_AUTO_COMPACT_ENABLED,
+                    JVAL_BOOLEAN,
+                    PARAM_DESC_AUTO_COMPACT_ENABLED,
+                ),
+                (
+                    JKEY_AUTO_COMPACT_THRESHOLD_PCT,
+                    JVAL_INTEGER,
+                    PARAM_DESC_AUTO_COMPACT_THRESHOLD_PCT,
+                ),
+                (
+                    JKEY_AUTO_COMPACT_KEEP_RECENT_TURNS,
+                    JVAL_INTEGER,
+                    PARAM_DESC_AUTO_COMPACT_KEEP_RECENT,
+                ),
+                (
+                    JKEY_CONTEXT_WINDOW_OVERRIDE_TOKENS,
+                    JVAL_INTEGER,
+                    PARAM_DESC_CONTEXT_WINDOW_OVERRIDE,
+                ),
+                (
+                    JKEY_CUSTOM_SYSTEM_PERSONA,
+                    JVAL_STRING,
+                    PARAM_DESC_CUSTOM_PERSONA,
+                ),
+            ],
+            &[],
+        ),
+        build_tool_schema(
+            TOOL_CLIENT_SWITCH_VIEW,
+            TOOL_DESC_CLIENT_SWITCH_VIEW,
+            vec![(JKEY_VIEW_ID, JVAL_STRING, PARAM_DESC_VIEW_ID)],
+            &[JKEY_VIEW_ID],
+        ),
+        build_tool_schema(
+            TOOL_CLIENT_OPEN_FILE,
+            TOOL_DESC_CLIENT_OPEN_FILE,
+            vec![
+                (JKEY_PATH, JVAL_STRING, PARAM_DESC_FILE_PATH),
+                (JKEY_MODE, JVAL_STRING, PARAM_DESC_FILE_OPEN_MODE),
+            ],
+            &[JKEY_PATH],
+        ),
+        build_tool_schema(
+            TOOL_CLIENT_TOGGLE_PANE,
+            TOOL_DESC_CLIENT_TOGGLE_PANE,
+            vec![
+                (JKEY_PANE, JVAL_STRING, PARAM_DESC_PANE),
+                (JKEY_OPEN, JVAL_BOOLEAN, PARAM_DESC_PANE_OPEN),
+            ],
+            &[JKEY_PANE, JKEY_OPEN],
+        ),
+        build_tool_schema(
+            TOOL_CLIENT_LIST_PLUGINS,
+            TOOL_DESC_CLIENT_LIST_PLUGINS,
+            Vec::new(),
+            &[],
+        ),
+        build_tool_schema(
+            TOOL_CLIENT_TOGGLE_PLUGIN,
+            TOOL_DESC_CLIENT_TOGGLE_PLUGIN,
+            vec![
+                (JKEY_PLUGIN_ID, JVAL_STRING, PARAM_DESC_PLUGIN_ID),
+                (JKEY_ENABLED, JVAL_BOOLEAN, PARAM_DESC_ENABLED),
+            ],
+            &[JKEY_PLUGIN_ID, JKEY_ENABLED],
+        ),
+        build_tool_schema(
+            TOOL_CLIENT_IMPORT_PLUGIN_JSON,
+            TOOL_DESC_CLIENT_IMPORT_PLUGIN_JSON,
+            vec![(JKEY_MANIFEST_JSON, JVAL_STRING, PARAM_DESC_MANIFEST_JSON)],
+            &[JKEY_MANIFEST_JSON],
+        ),
+        build_tool_schema(
+            TOOL_CLIENT_LIST_MODELS,
+            TOOL_DESC_CLIENT_LIST_MODELS,
+            Vec::new(),
+            &[],
+        ),
+        build_tool_schema(
+            TOOL_CLIENT_SELECT_MODEL,
+            TOOL_DESC_CLIENT_SELECT_MODEL,
+            vec![(JKEY_PROFILE_ID, JVAL_STRING, PARAM_DESC_PROFILE_ID)],
+            &[JKEY_PROFILE_ID],
+        ),
+        build_tool_schema(
+            TOOL_CLIENT_SET_PERMISSION_MODE,
+            TOOL_DESC_CLIENT_SET_PERMISSION_MODE,
+            vec![(JKEY_MODE, JVAL_STRING, PARAM_DESC_PERMISSION_MODE)],
+            &[JKEY_MODE],
+        ),
+        build_tool_schema(
+            TOOL_CLIENT_COMPACT_CONTEXT,
+            TOOL_DESC_CLIENT_COMPACT_CONTEXT,
+            vec![(
+                JKEY_KEEP_RECENT_TURNS,
+                JVAL_INTEGER,
+                PARAM_DESC_KEEP_RECENT_TURNS,
+            )],
+            &[],
+        ),
+        build_tool_schema(
+            TOOL_CLIENT_VOICE_SPEAK,
+            TOOL_DESC_CLIENT_VOICE_SPEAK,
+            vec![(JKEY_TEXT, JVAL_STRING, PARAM_DESC_VOICE_TEXT)],
+            &[JKEY_TEXT],
+        ),
+        build_tool_schema(
+            TOOL_CLIENT_VOICE_STOP,
+            TOOL_DESC_CLIENT_VOICE_STOP,
+            Vec::new(),
+            &[],
+        ),
+        build_tool_schema(
+            TOOL_CLIENT_VOICE_CONFIG,
+            TOOL_DESC_CLIENT_VOICE_CONFIG,
+            vec![
+                (
+                    JKEY_ACTIVE_TTS_MODEL_ID,
+                    JVAL_STRING,
+                    PARAM_DESC_TTS_MODEL_ID,
+                ),
+                (
+                    JKEY_ACTIVE_STT_MODEL_ID,
+                    JVAL_STRING,
+                    PARAM_DESC_STT_MODEL_ID,
+                ),
+                (JKEY_TTS_RATE, JVAL_NUMBER, PARAM_DESC_TTS_RATE),
+                (JKEY_STT_LANGUAGE, JVAL_STRING, PARAM_DESC_STT_LANGUAGE),
+                (JKEY_AUTO_SPEAK_REPLIES, JVAL_BOOLEAN, PARAM_DESC_AUTO_SPEAK),
+                (
+                    JKEY_AUTO_SUBMIT_DICTATION,
+                    JVAL_BOOLEAN,
+                    PARAM_DESC_AUTO_SUBMIT_DICTATION,
+                ),
+            ],
+            &[],
+        ),
+    ]
+}
+
+/// Builds the OpenAI-style function tool schema array exposing core workspace operations and full `client_*` host controls to the LLM.
 ///
 /// # Returns
 ///
 /// - `Vec<Value>` - JSON tool definitions.
 #[must_use]
 pub fn build_agent_tool_schemas() -> Vec<Value> {
-    vec![
+    let mut schemas: Vec<Value> = vec![
         build_tool_schema(
             TOOL_LIST_DIRECTORY,
             TOOL_DESC_LIST_DIRECTORY,
@@ -626,6 +1050,17 @@ pub fn build_agent_tool_schemas() -> Vec<Value> {
             TOOL_DESC_READ_FILE,
             vec![(JKEY_PATH, JVAL_STRING, PARAM_DESC_FILE_PATH)],
             &[JKEY_PATH],
+        ),
+        build_tool_schema(
+            TOOL_EDIT_FILE,
+            TOOL_DESC_EDIT_FILE,
+            vec![
+                (JKEY_PATH, JVAL_STRING, PARAM_DESC_FILE_PATH),
+                (JKEY_OLD_TEXT, JVAL_STRING, PARAM_DESC_OLD_TEXT),
+                (JKEY_NEW_TEXT, JVAL_STRING, PARAM_DESC_NEW_TEXT),
+                (JKEY_REPLACE_ALL, JVAL_BOOLEAN, PARAM_DESC_REPLACE_ALL),
+            ],
+            &[JKEY_PATH, JKEY_OLD_TEXT, JKEY_NEW_TEXT],
         ),
         build_tool_schema(
             TOOL_WRITE_FILE,
@@ -663,7 +1098,9 @@ pub fn build_agent_tool_schemas() -> Vec<Value> {
             vec![(JKEY_SKILL_ID, JVAL_STRING, PARAM_DESC_SKILL_ID)],
             &[JKEY_SKILL_ID],
         ),
-    ]
+    ];
+    schemas.extend(build_client_control_tool_schemas());
+    schemas
 }
 
 /// Formats a [`CommandExecutionOutcome`] as a flat structured JSON tool result payload for LLM consumption.
@@ -753,11 +1190,664 @@ pub fn format_approval_denied_tool_json() -> String {
 #[must_use]
 pub fn format_tool_error_json(code: &str, message: &str) -> String {
     let payload: Value = json_obj(vec![
+        (JKEY_OK, Value::Bool(false)),
         (JKEY_VERDICT, jstr(JVAL_ERROR)),
         (JKEY_CODE, jstr(code)),
+        (JKEY_ERROR, jstr(message)),
         (JKEY_MESSAGE, jstr(message)),
     ]);
     to_string(&payload).unwrap_or_else(|_| EMPTY_JSON_OBJ.to_string())
+}
+
+/// Formats a self-healing structured tool error with an actionable next-step hint for the LLM.
+///
+/// # Arguments
+///
+/// - `&str` - Invoked tool identifier.
+/// - `&str` - Machine-readable error code.
+/// - `&str` - Human-readable diagnostic error message.
+/// - `&str` - Actionable self-healing guidance hint for the model.
+///
+/// # Returns
+///
+/// - `String` - Compact JSON string containing `ok`, `verdict`, `tool`, `code`, `error`, `message`, and `hint`.
+#[must_use]
+pub fn format_tool_error_with_hint(tool_name: &str, code: &str, error: &str, hint: &str) -> String {
+    let payload: Value = json_obj(vec![
+        (JKEY_OK, Value::Bool(false)),
+        (JKEY_VERDICT, jstr(JVAL_ERROR)),
+        (JKEY_TOOL, jstr(tool_name)),
+        (JKEY_CODE, jstr(code)),
+        (JKEY_ERROR, jstr(error)),
+        (JKEY_MESSAGE, jstr(error)),
+        (JKEY_HINT, jstr(hint)),
+    ]);
+    to_string(&payload).unwrap_or_else(|_| EMPTY_JSON_OBJ.to_string())
+}
+
+/// Caps oversized tool output using a 60% head + 40% tail budget so summaries, exit codes, and stack traces survive.
+///
+/// # Arguments
+///
+/// - `&str` - Raw tool result text.
+/// - `usize` - Maximum character budget to retain.
+///
+/// # Returns
+///
+/// - `String` - Original string if within budget, or UTF-8-safe head+tail truncated string.
+#[must_use]
+pub fn budget_tool_output(raw: &str, max_chars: usize) -> String {
+    let total_chars: usize = raw.chars().count();
+    if max_chars == 0 || total_chars <= max_chars {
+        return raw.to_string();
+    }
+    let head_chars: usize = (max_chars.saturating_mul(60) / 100).max(1);
+    let tail_chars: usize = max_chars.saturating_sub(head_chars);
+    let dropped: usize = total_chars.saturating_sub(head_chars.saturating_add(tail_chars));
+    let head_end: usize = raw
+        .char_indices()
+        .nth(head_chars)
+        .map(|(idx, _): (usize, char)| idx)
+        .unwrap_or(raw.len());
+    let tail_start: usize = if tail_chars == 0 {
+        raw.len()
+    } else {
+        raw.char_indices()
+            .nth(total_chars.saturating_sub(tail_chars))
+            .map(|(idx, _): (usize, char)| idx)
+            .unwrap_or(raw.len())
+    };
+    let head_slice: &str = &raw[..head_end];
+    let tail_slice: &str = &raw[tail_start..];
+    format!("{head_slice}\n... [truncated {dropped} chars] ...\n{tail_slice}")
+}
+
+/// Strips accidental surrounding Markdown code fences (` ```json ... ``` `) from raw LLM tool argument text.
+///
+/// # Arguments
+///
+/// - `&str` - Raw trimmed argument payload.
+///
+/// # Returns
+///
+/// - `String` - Unfenced candidate JSON payload.
+#[must_use]
+fn strip_markdown_json_fence(raw: &str) -> String {
+    let trimmed: &str = raw.trim();
+    if !trimmed.starts_with(FENCE_JSON_PREFIX) {
+        return trimmed.to_string();
+    }
+    let after_open: &str = trimmed.trim_start_matches(FENCE_JSON_PREFIX);
+    let body_start: &str = match after_open.find('\n') {
+        Some(nl) => &after_open[nl + 1..],
+        None => after_open,
+    };
+    let without_close: &str = body_start
+        .trim_end()
+        .strip_suffix(FENCE_JSON_PREFIX)
+        .unwrap_or(body_start)
+        .trim();
+    without_close.to_string()
+}
+
+/// Repairs common malformed JSON patterns emitted by LLMs (raw control chars inside strings, trailing commas, missing closing braces/brackets).
+///
+/// # Arguments
+///
+/// - `&str` - Candidate JSON payload string.
+///
+/// # Returns
+///
+/// - `String` - Structurally repaired JSON string ready for parsing.
+#[must_use]
+fn repair_json_syntax(raw: &str) -> String {
+    let mut escaped: String = String::with_capacity(raw.len() + 16);
+    let mut in_string: bool = false;
+    let mut prev_escape: bool = false;
+    for ch in raw.chars() {
+        if in_string {
+            if prev_escape {
+                escaped.push(ch);
+                prev_escape = false;
+            } else if ch == '\\' {
+                escaped.push(ch);
+                prev_escape = true;
+            } else if ch == '"' {
+                escaped.push(ch);
+                in_string = false;
+            } else if ch == '\n' {
+                escaped.push('\\');
+                escaped.push('n');
+            } else if ch == '\r' {
+                escaped.push('\\');
+                escaped.push('r');
+            } else if ch == '\t' {
+                escaped.push('\\');
+                escaped.push('t');
+            } else if ch.is_control() {
+                escaped.push(' ');
+            } else {
+                escaped.push(ch);
+            }
+        } else {
+            if ch == '"' {
+                in_string = true;
+            }
+            escaped.push(ch);
+        }
+    }
+    if in_string {
+        escaped.push('"');
+    }
+    let chars: Vec<char> = escaped.chars().collect();
+    let mut cleaned: String = String::with_capacity(escaped.len() + 8);
+    let mut stack: Vec<char> = Vec::new();
+    let mut idx: usize = 0;
+    in_string = false;
+    prev_escape = false;
+    while idx < chars.len() {
+        let ch: char = chars[idx];
+        if in_string {
+            cleaned.push(ch);
+            if prev_escape {
+                prev_escape = false;
+            } else if ch == '\\' {
+                prev_escape = true;
+            } else if ch == '"' {
+                in_string = false;
+            }
+            idx += 1;
+            continue;
+        }
+        if ch == '"' {
+            in_string = true;
+            cleaned.push(ch);
+            idx += 1;
+            continue;
+        }
+        if ch == ',' {
+            let mut look: usize = idx + 1;
+            while look < chars.len() && chars[look].is_whitespace() {
+                look += 1;
+            }
+            if look >= chars.len() || chars[look] == '}' || chars[look] == ']' {
+                idx += 1;
+                continue;
+            }
+        }
+        match ch {
+            '{' => stack.push('}'),
+            '[' => stack.push(']'),
+            '}' | ']' if stack.last().copied() == Some(ch) => {
+                let _: Option<char> = stack.pop();
+            }
+            _ => {}
+        }
+        cleaned.push(ch);
+        idx += 1;
+    }
+    while let Some(close) = stack.pop() {
+        cleaned.push(close);
+    }
+    cleaned
+}
+
+/// Parses a potentially fenced, double-encoded, or slightly malformed JSON string into a [`Value`].
+///
+/// # Arguments
+///
+/// - `&str` - Raw JSON text emitted by an LLM.
+///
+/// # Returns
+///
+/// - `Option<Value>` - Repaired parsed JSON value when recovery succeeds.
+#[must_use]
+fn parse_resilient_json_value(raw: &str) -> Option<Value> {
+    let unfenced: String = strip_markdown_json_fence(raw);
+    if unfenced.is_empty() {
+        return Some(Value::Object(Map::new()));
+    }
+    let mut candidate: Value = match from_str::<Value>(&unfenced) {
+        Ok(val) => val,
+        Err(_) => {
+            let repaired: String = repair_json_syntax(&unfenced);
+            from_str::<Value>(&repaired).ok()?
+        }
+    };
+    for _ in 0..2 {
+        let Value::String(inner_text) = &candidate else {
+            break;
+        };
+        let inner_unfenced: String = strip_markdown_json_fence(inner_text);
+        if let Ok(inner_val) = from_str::<Value>(&inner_unfenced) {
+            candidate = inner_val;
+        } else {
+            let inner_repaired: String = repair_json_syntax(&inner_unfenced);
+            if let Ok(inner_val) = from_str::<Value>(&inner_repaired) {
+                candidate = inner_val;
+            } else {
+                break;
+            }
+        }
+    }
+    Some(candidate)
+}
+
+/// Promotes the first present alias key in `map` to `canonical` when `canonical` is absent.
+///
+/// # Arguments
+///
+/// - `&mut Map<String, Value>` - Mutable JSON arguments object.
+/// - `&str` - Canonical parameter key name.
+/// - `&[&str]` - Ordered alias key names recognized from mainstream LLMs.
+fn apply_key_aliases(map: &mut Map<String, Value>, canonical: &str, aliases: &[&str]) {
+    if map.contains_key(canonical) {
+        return;
+    }
+    for alias in aliases.iter() {
+        if let Some(val) = map.remove(*alias) {
+            let _: Option<Value> = map.insert(canonical.to_string(), val);
+            return;
+        }
+    }
+}
+
+/// Repairs malformed LLM tool-call argument JSON and normalizes common parameter aliases cleanly.
+///
+/// # Arguments
+///
+/// - `&str` - Invoked tool name (used to keep alias normalization conflict-free).
+/// - `&str` - Raw arguments JSON string produced by the model.
+///
+/// # Returns
+///
+/// - `(Value, String)` - Repaired JSON object value and compact canonical JSON string.
+#[must_use]
+pub fn repair_tool_call_arguments(tool_name: &str, raw_args: &str) -> (Value, String) {
+    let mut map: Map<String, Value> = match parse_resilient_json_value(raw_args) {
+        Some(Value::Object(obj)) => obj,
+        _ => Map::new(),
+    };
+    apply_key_aliases(&mut map, JKEY_PATH, &ALIAS_PATH_KEYS);
+    apply_key_aliases(&mut map, JKEY_COMMAND, &ALIAS_COMMAND_KEYS);
+    if tool_name == TOOL_WRITE_FILE {
+        apply_key_aliases(&mut map, JKEY_CONTENT, &ALIAS_CONTENT_KEYS);
+    }
+    apply_key_aliases(&mut map, JKEY_QUERY, &ALIAS_QUERY_KEYS);
+    apply_key_aliases(&mut map, JKEY_OLD_TEXT, &ALIAS_OLD_TEXT_KEYS);
+    apply_key_aliases(&mut map, JKEY_NEW_TEXT, &ALIAS_NEW_TEXT_KEYS);
+    let obj_val: Value = Value::Object(map);
+    let compact: String = to_string(&obj_val).unwrap_or_else(|_| EMPTY_JSON_OBJ.to_string());
+    (obj_val, compact)
+}
+
+/// Recovers inline `<tool_call>{ "name": ..., "arguments": ... }</tool_call>` blocks embedded in assistant prose when native tool calls are empty.
+///
+/// # Arguments
+///
+/// - `&str` - Assistant response text returned by an open-weight or fallback LLM provider.
+///
+/// # Returns
+///
+/// - `(String, Vec<LlmToolCall>)` - Prose with recovered tag blocks removed and ordered recovered [`LlmToolCall`] invocations.
+#[must_use]
+pub fn extract_inline_tool_calls_from_text(text: &str) -> (String, Vec<LlmToolCall>) {
+    let mut cleaned: String = String::with_capacity(text.len());
+    let mut recovered: Vec<LlmToolCall> = Vec::new();
+    let mut cursor: usize = 0;
+    while let Some(rel_open) = text[cursor..].find(INLINE_TOOL_CALL_OPEN) {
+        let abs_open: usize = cursor + rel_open;
+        let body_start: usize = abs_open + INLINE_TOOL_CALL_OPEN.len();
+        let Some(rel_close) = text[body_start..].find(INLINE_TOOL_CALL_CLOSE) else {
+            break;
+        };
+        let abs_close: usize = body_start + rel_close;
+        let body: &str = text[body_start..abs_close].trim();
+        let parsed_call: Option<LlmToolCall> =
+            parse_resilient_json_value(body).and_then(|val: Value| {
+                let name: String = val
+                    .get(JKEY_NAME)
+                    .and_then(|v: &Value| v.as_str())
+                    .map(str::trim)
+                    .filter(|s: &&str| !s.is_empty())?
+                    .to_string();
+                let args_val: Option<&Value> = val
+                    .get(JKEY_ARGUMENTS)
+                    .or_else(|| val.get(JKEY_PARAMETERS))
+                    .or_else(|| val.get(JKEY_ARGS));
+                let args_json: String = match args_val {
+                    Some(Value::String(s)) => s.clone(),
+                    Some(other) => to_string(other).unwrap_or_else(|_| EMPTY_JSON_OBJ.to_string()),
+                    None => EMPTY_JSON_OBJ.to_string(),
+                };
+                let call_id: String = format!("inline-call-{}", recovered.len() + 1);
+                Some(LlmToolCall::new(call_id, name, args_json))
+            });
+        if let Some(call) = parsed_call {
+            cleaned.push_str(&text[cursor..abs_open]);
+            recovered.push(call);
+            cursor = abs_close + INLINE_TOOL_CALL_CLOSE.len();
+        } else {
+            cleaned.push_str(&text[cursor..abs_close + INLINE_TOOL_CALL_CLOSE.len()]);
+            cursor = abs_close + INLINE_TOOL_CALL_CLOSE.len();
+        }
+    }
+    cleaned.push_str(&text[cursor..]);
+    (cleaned.trim().to_string(), recovered)
+}
+
+/// Locates the closest nearby line window in `haystack` for a missed `edit_file` target string to help the model self-heal.
+///
+/// # Arguments
+///
+/// - `&str` - Existing file content.
+/// - `&str` - Missing `old_text` substring.
+///
+/// # Returns
+///
+/// - `String` - Compact 1-based line preview around the closest matching line (or file head).
+#[must_use]
+fn find_nearby_line_preview(haystack: &str, needle: &str) -> String {
+    let lines: Vec<&str> = haystack.lines().collect();
+    if lines.is_empty() {
+        return String::new();
+    }
+    let needle_first: &str = needle
+        .lines()
+        .map(str::trim)
+        .find(|line: &&str| !line.is_empty())
+        .unwrap_or(needle.trim());
+    let needle_tokens: Vec<&str> = needle_first.split_whitespace().collect();
+    let mut best_idx: usize = 0;
+    let mut best_score: usize = 0;
+    for (idx, line) in lines.iter().enumerate() {
+        let trimmed_line: &str = line.trim();
+        let score: usize = if !needle_first.is_empty() && trimmed_line.contains(needle_first) {
+            1000
+        } else {
+            needle_tokens
+                .iter()
+                .filter(|tok: &&&str| !tok.is_empty() && trimmed_line.contains(**tok))
+                .count()
+        };
+        if score > best_score {
+            best_score = score;
+            best_idx = idx;
+        }
+    }
+    let start: usize = best_idx.saturating_sub(2);
+    let end: usize = (best_idx + 3).min(lines.len());
+    let mut out: Vec<String> = Vec::with_capacity(end.saturating_sub(start));
+    for (offset, line) in lines[start..end].iter().enumerate() {
+        out.push(format!("{}: {line}", start + offset + 1));
+    }
+    out.join("\n")
+}
+
+/// Executes the surgical `edit_file` exact search-and-replace tool under active Permission/YOLO policy.
+///
+/// # Arguments
+///
+/// - `&AgentRuntimeEngine` - Active runtime engine enforcing workspace bounds and Permission/YOLO policy.
+/// - `&Value` - Normalized JSON arguments object.
+/// - `&str` - Originating device identifier.
+/// - `&LlmToolCall` - Originating LLM tool invocation metadata.
+///
+/// # Returns
+///
+/// - `(String, bool, Option<LlmPendingApproval>)` - Serialized JSON tool output, mutation flag, and optional pending approval.
+#[must_use]
+fn execute_edit_file_tool(
+    engine: &AgentRuntimeEngine,
+    args: &Value,
+    origin: &str,
+    call: &LlmToolCall,
+) -> (String, bool, Option<LlmPendingApproval>) {
+    let path: String = args
+        .get(JKEY_PATH)
+        .and_then(|v: &Value| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if path.is_empty() {
+        return (
+            format_tool_error_with_hint(
+                TOOL_EDIT_FILE,
+                RPC_ERR_BAD_REQUEST,
+                ERR_EDIT_FILE_EMPTY_PATH,
+                HINT_EDIT_READ_FIRST,
+            ),
+            false,
+            None,
+        );
+    }
+    let old_text: String = args
+        .get(JKEY_OLD_TEXT)
+        .and_then(|v: &Value| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    if old_text.is_empty() {
+        return (
+            format_tool_error_with_hint(
+                TOOL_EDIT_FILE,
+                RPC_ERR_BAD_REQUEST,
+                ERR_EDIT_FILE_EMPTY_OLD_TEXT,
+                HINT_EDIT_READ_FIRST,
+            ),
+            false,
+            None,
+        );
+    }
+    let new_text: String = args
+        .get(JKEY_NEW_TEXT)
+        .and_then(|v: &Value| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let replace_all: bool = args
+        .get(JKEY_REPLACE_ALL)
+        .and_then(|v: &Value| v.as_bool())
+        .unwrap_or(false);
+    let read_resp: AgentRpcResponse = engine.dispatch_rpc(AgentRpcRequest::ReadFile {
+        path: path.clone(),
+        max_bytes: DEFAULT_MAX_PREVIEW_BYTES,
+    });
+    let current_text: String = match read_resp {
+        AgentRpcResponse::FilePreview(preview) => preview.get_content().clone(),
+        AgentRpcResponse::Error { code, message } => {
+            return (
+                format_tool_error_with_hint(TOOL_EDIT_FILE, &code, &message, HINT_EDIT_READ_FIRST),
+                false,
+                None,
+            );
+        }
+        _ => {
+            return (
+                format_tool_error_with_hint(
+                    TOOL_EDIT_FILE,
+                    RPC_ERR_EXECUTION_FAILED,
+                    &format!("failed to read `{path}` before editing"),
+                    HINT_EDIT_READ_FIRST,
+                ),
+                false,
+                None,
+            );
+        }
+    };
+    let match_offsets: Vec<usize> = current_text
+        .match_indices(&old_text)
+        .map(|(offset, _): (usize, &str)| offset)
+        .collect();
+    let match_count: usize = match_offsets.len();
+    if match_count == 0 {
+        let preview: String = find_nearby_line_preview(&current_text, &old_text);
+        let detail: String = if preview.is_empty() {
+            format!("`old_text` was not found in `{path}`.")
+        } else {
+            format!("`old_text` was not found in `{path}`. Nearby lines:\n{preview}")
+        };
+        return (
+            format_tool_error_with_hint(
+                TOOL_EDIT_FILE,
+                RPC_ERR_BAD_REQUEST,
+                &detail,
+                HINT_EDIT_NOT_FOUND,
+            ),
+            false,
+            None,
+        );
+    }
+    if match_count > 1 && !replace_all {
+        let line_nums: Vec<String> = match_offsets
+            .iter()
+            .take(8)
+            .map(|offset: &usize| {
+                let line_no: usize = current_text[..*offset]
+                    .bytes()
+                    .filter(|b: &u8| *b == b'\n')
+                    .count()
+                    + 1;
+                line_no.to_string()
+            })
+            .collect();
+        let detail: String = format!(
+            "`old_text` matched {match_count} locations in `{path}` (lines: {}).",
+            line_nums.join(", ")
+        );
+        return (
+            format_tool_error_with_hint(
+                TOOL_EDIT_FILE,
+                RPC_ERR_BAD_REQUEST,
+                &detail,
+                HINT_EDIT_AMBIGUOUS,
+            ),
+            false,
+            None,
+        );
+    }
+    let updated_content: String = if replace_all {
+        current_text.replace(&old_text, &new_text)
+    } else {
+        current_text.replacen(&old_text, &new_text, 1)
+    };
+    let applied_replacements: usize = if replace_all { match_count } else { 1 };
+    let write_resp: AgentRpcResponse = engine.dispatch_rpc(AgentRpcRequest::WriteFile {
+        path: path.clone(),
+        content: updated_content,
+        origin_device: origin.to_string(),
+    });
+    match write_resp {
+        AgentRpcResponse::FileWriteResult(res) => {
+            let mutated: bool = res.get_verdict() == PermissionVerdict::Allow;
+            let pending: Option<LlmPendingApproval> =
+                if res.get_verdict() == PermissionVerdict::RequireApproval {
+                    res.pending_approval_id().map(|aid: &str| {
+                        let mut approval: LlmPendingApproval = LlmPendingApproval::new(
+                            aid.to_string(),
+                            res.get_rel_path().clone(),
+                            format!(
+                                "File edit to `{}` requires permission approval.",
+                                res.get_rel_path()
+                            ),
+                        );
+                        approval.set_tool_call_id(call.get_call_id().clone());
+                        approval.set_tool_name(call.get_name().clone());
+                        approval
+                    })
+                } else {
+                    None
+                };
+            let verdict: &str = match res.get_verdict() {
+                PermissionVerdict::Allow => JVAL_ALLOW,
+                PermissionVerdict::RequireApproval => JVAL_REQUIRE_APPROVAL,
+                PermissionVerdict::Deny => JVAL_DENY,
+            };
+            let diff: &FileDiffPayload = res.get_diff();
+            let diff_obj: Value = json_obj(vec![
+                (JKEY_REL_PATH, jstr(diff.get_rel_path())),
+                (JKEY_ADDED_LINES, Value::from(diff.get_added_lines())),
+                (JKEY_REMOVED_LINES, Value::from(diff.get_removed_lines())),
+            ]);
+            let payload: Value = json_obj(vec![
+                (JKEY_OK, Value::Bool(mutated)),
+                (JKEY_VERDICT, jstr(verdict)),
+                (JKEY_REL_PATH, jstr(res.get_rel_path())),
+                (JKEY_REPLACEMENTS, Value::from(applied_replacements)),
+                (JKEY_BYTES_WRITTEN, Value::from(res.get_bytes_written())),
+                (JKEY_DIFF, diff_obj),
+            ]);
+            let serialized: String =
+                to_string(&payload).unwrap_or_else(|_| EMPTY_JSON_OBJ.to_string());
+            (serialized, mutated, pending)
+        }
+        AgentRpcResponse::Error { code, message } => (
+            format_tool_error_with_hint(TOOL_EDIT_FILE, &code, &message, HINT_RUNTIME_RPC_ERROR),
+            false,
+            None,
+        ),
+        other => (
+            to_string(&other).unwrap_or_else(|_| EMPTY_JSON_OBJ.to_string()),
+            false,
+            None,
+        ),
+    }
+}
+
+/// Returns `true` when a serialized tool result JSON payload represents a failure or error outcome.
+///
+/// # Arguments
+///
+/// - `&str` - Serialized tool result JSON string.
+///
+/// # Returns
+///
+/// - `bool` - `true` if the tool invocation failed.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+fn is_tool_result_error(tool_json: &str) -> bool {
+    let Ok(val) = from_str::<Value>(tool_json) else {
+        return false;
+    };
+    let Some(obj) = val.as_object() else {
+        return false;
+    };
+    if obj.get(JKEY_OK).and_then(|v: &Value| v.as_bool()) == Some(false) {
+        return true;
+    }
+    if matches!(
+        obj.get(JKEY_VERDICT).and_then(|v: &Value| v.as_str()),
+        Some(JVAL_ERROR) | Some(JVAL_DENY)
+    ) {
+        return true;
+    }
+    if let Some(exit_code) = obj.get(JKEY_EXIT_CODE).and_then(|v: &Value| v.as_i64())
+        && exit_code != 0
+    {
+        return true;
+    }
+    obj.contains_key(RPC_ERR_KEY_VARIANT)
+}
+
+/// Merges a doom-loop corrective hint into a serialized JSON tool output string.
+///
+/// # Arguments
+///
+/// - `&str` - Serialized tool result JSON string.
+/// - `&str` - Corrective strategy hint generated by [`ToolCallLoopGuard`].
+///
+/// # Returns
+///
+/// - `String` - Updated JSON payload carrying `loop_guard_hint` (and `hint` when absent).
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+fn inject_loop_guard_hint(tool_json: &str, hint: &str) -> String {
+    if let Ok(Value::Object(mut map)) = from_str::<Value>(tool_json) {
+        let _: Option<Value> = map.insert(JKEY_LOOP_GUARD_HINT.to_string(), jstr(hint));
+        if !map.contains_key(JKEY_HINT) {
+            let _: Option<Value> = map.insert(JKEY_HINT.to_string(), jstr(hint));
+        }
+        return to_string(&Value::Object(map)).unwrap_or_else(|_| tool_json.to_string());
+    }
+    format!("{tool_json}\n[loop_guard_hint]: {hint}")
 }
 
 /// Executes a single LLM-requested tool call against `engine` respecting active Permission/YOLO rules.
@@ -775,9 +1865,12 @@ pub fn execute_agent_tool_call(
     engine: &AgentRuntimeEngine,
     call: &LlmToolCall,
 ) -> (String, bool, Option<LlmPendingApproval>) {
-    let args: Value =
-        from_str::<Value>(call.get_arguments_json()).unwrap_or_else(|_| Value::Object(Map::new()));
+    let (args, _normalized_json): (Value, String) =
+        repair_tool_call_arguments(call.get_name(), call.get_arguments_json());
     let origin: String = engine.device_info().get_device_id().clone();
+    if call.get_name().as_str() == TOOL_EDIT_FILE {
+        return execute_edit_file_tool(engine, &args, &origin, call);
+    }
     let mut mutated: bool = false;
     let resp: AgentRpcResponse = match call.get_name().as_str() {
         TOOL_LIST_DIRECTORY => {
@@ -889,10 +1982,18 @@ pub fn execute_agent_tool_call(
                 .to_string();
             engine.dispatch_rpc(AgentRpcRequest::LoadProgressiveSkill { skill_id })
         }
-        other => AgentRpcResponse::Error {
-            code: RPC_ERR_BAD_REQUEST.to_string(),
-            message: format!("unknown tool `{other}`"),
-        },
+        other => {
+            return (
+                format_tool_error_with_hint(
+                    other,
+                    RPC_ERR_BAD_REQUEST,
+                    &format!("unknown tool `{other}`"),
+                    HINT_UNKNOWN_TOOL,
+                ),
+                false,
+                None,
+            );
+        }
     };
     let pending_approval: Option<LlmPendingApproval> = match &resp {
         AgentRpcResponse::CommandResult(res)
@@ -936,6 +2037,9 @@ pub fn execute_agent_tool_call(
     let serialized: String = match &resp {
         AgentRpcResponse::CommandResult(res) => format_command_outcome_tool_json(res),
         AgentRpcResponse::FileWriteResult(res) => format_file_write_outcome_tool_json(res),
+        AgentRpcResponse::Error { code, message } => {
+            format_tool_error_with_hint(call.get_name(), code, message, HINT_RUNTIME_RPC_ERROR)
+        }
         _ => to_string(&resp).unwrap_or_else(|_| EMPTY_JSON_OBJ.to_string()),
     };
     (serialized, mutated, pending_approval)
@@ -2148,27 +3252,141 @@ where
     Ok(result)
 }
 
-/// Runs a complete multi-turn agentic LLM turn with active plugin tool schemas, optional user persona, live SSE streaming, and plugin tool dispatch.
+/// Returns `true` when an upstream provider error indicates a transient HTTP 429/5xx or transport drop.
+///
+/// # Arguments
+///
+/// - `&str` - Formatted provider request error message.
+///
+/// # Returns
+///
+/// - `bool` - `true` when the error is safe to retry automatically.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+fn is_retryable_provider_error(err: &str) -> bool {
+    RETRYABLE_HTTP_MARKERS
+        .iter()
+        .any(|marker: &&str| err.contains(marker))
+}
+
+/// Sleeps for `total_ms` milliseconds in short slices while checking `cancel_flag` for immediate abort.
+///
+/// # Arguments
+///
+/// - `u64` - Total backoff duration in milliseconds.
+/// - `&AtomicBool` - Cooperative cancellation flag.
+///
+/// # Returns
+///
+/// - `bool` - `true` if cancelled before backoff elapsed, `false` if full backoff completed.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+fn sleep_backoff_with_cancel(total_ms: u64, cancel_flag: &AtomicBool) -> bool {
+    let mut remaining: u64 = total_ms;
+    while remaining > 0 {
+        if cancel_flag.load(Ordering::Acquire) {
+            return true;
+        }
+        let slice_ms: u64 = remaining.min(PROVIDER_RETRY_CANCEL_POLL_MS);
+        sleep(Duration::from_millis(slice_ms));
+        remaining = remaining.saturating_sub(slice_ms);
+    }
+    cancel_flag.load(Ordering::Acquire)
+}
+
+/// Invokes `call_provider_once_streaming` with automatic exponential backoff retries for transient 429/5xx/transport errors.
+///
+/// # Arguments
+///
+/// - `&HttpClient` - Reusable HTTP client handle.
+/// - `&ModelProviderProfile` - Target custom model profile.
+/// - `&str` - Resolved runtime API key string.
+/// - `&[LlmChatMessage]` - Ordered conversation history.
+/// - `&[Value]` - Function tool schema array.
+/// - `(bool, &AtomicBool)` - Tuple of `(request_stream, cancel_flag)`.
+/// - `&mut DeltaFn` - Incremental text delta callback.
+///
+/// # Returns
+///
+/// - `Result<(String, Vec<LlmToolCall>, u32, u32), String>` - Assistant text, tool calls, and token usage or final error.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn call_provider_with_retry<DeltaFn>(
+    client: &HttpClient,
+    profile: &ModelProviderProfile,
+    resolved_key: &str,
+    messages: &[LlmChatMessage],
+    tools: &[Value],
+    stream_ctrl: (bool, &AtomicBool),
+    on_delta: &mut DeltaFn,
+) -> Result<(String, Vec<LlmToolCall>, u32, u32), String>
+where
+    DeltaFn: FnMut(&str),
+{
+    let (_request_stream, cancel_flag): (bool, &AtomicBool) = stream_ctrl;
+    let mut attempt: usize = 0;
+    loop {
+        let mut emitted_any: bool = false;
+        let res: Result<(String, Vec<LlmToolCall>, u32, u32), String> =
+            call_provider_once_streaming(
+                client,
+                profile,
+                resolved_key,
+                messages,
+                tools,
+                stream_ctrl,
+                &mut |chunk: &str| {
+                    emitted_any = true;
+                    on_delta(chunk);
+                },
+            );
+        match res {
+            Ok(ok_val) => return Ok(ok_val),
+            Err(err_msg) => {
+                if emitted_any
+                    || attempt >= MAX_PROVIDER_TRANSIENT_RETRIES
+                    || cancel_flag.load(Ordering::Acquire)
+                    || !is_retryable_provider_error(&err_msg)
+                {
+                    return Err(err_msg);
+                }
+                let backoff_ms: u64 = PROVIDER_RETRY_BACKOFF_MS
+                    .get(attempt)
+                    .copied()
+                    .unwrap_or(1_000);
+                attempt += 1;
+                if sleep_backoff_with_cancel(backoff_ms, cancel_flag) {
+                    return Err(err_msg);
+                }
+            }
+        }
+    }
+}
+
+/// Runs a complete multi-turn agentic LLM turn with active plugin tool schemas, full `client_*` control handler, resilient tool-call recovery, doom-loop protection, and live SSE streaming.
 ///
 /// # Arguments
 ///
 /// - `&AgentRuntimeEngine` - Active runtime engine executing workspace tools.
 /// - `&ModelProviderProfile` - User-configured custom model profile.
 /// - `&[LlmChatMessage]` - Conversation message history ending with the latest user turn.
-/// - `(&[PluginToolSpec], Option<&str>)` - Tuple of `(active_plugin_tools, optional_custom_system_persona)`.
-/// - `&AtomicBool` - Cancellation flag checked between SSE chunks and tool steps.
+/// - `(&[PluginToolSpec], Option<&str>, Option<&ClientControlHandler>)` - Tuple of `(active_plugin_tools, optional_custom_system_persona, optional_client_control_handler)`.
+/// - `&AtomicBool` - Cancellation flag checked between SSE chunks, retries, and tool steps.
 /// - `EventFn` - Live streaming event callback receiving incremental Markdown deltas and tool status.
-/// - `PluginFn` - Callback routing non-core tool calls to active plugins.
+/// - `PluginFn` - Callback routing non-core plugin tool calls to active plugins.
 ///
 /// # Returns
 ///
 /// - `Result<LlmAgentTurnResult, String>` - Final assistant Markdown, token stats, pending approvals, and mutation flag.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn run_agent_turn_streaming_with_plugins<EventFn, PluginFn>(
+pub fn run_agent_turn_streaming_with_client_control<EventFn, PluginFn>(
     engine: &AgentRuntimeEngine,
     profile: &ModelProviderProfile,
     history: &[LlmChatMessage],
-    plugin_context: (&[PluginToolSpec], Option<&str>),
+    control_context: (
+        &[PluginToolSpec],
+        Option<&str>,
+        Option<&ClientControlHandler>,
+    ),
     cancel_flag: &AtomicBool,
     mut on_event: EventFn,
     mut plugin_dispatch: PluginFn,
@@ -2177,7 +3395,11 @@ where
     EventFn: FnMut(LlmStreamEvent),
     PluginFn: FnMut(&PluginToolCallRequest) -> Option<PluginToolCallResult>,
 {
-    let (plugin_tools, custom_system_persona): (&[PluginToolSpec], Option<&str>) = plugin_context;
+    let (plugin_tools, custom_system_persona, client_control): (
+        &[PluginToolSpec],
+        Option<&str>,
+        Option<&ClientControlHandler>,
+    ) = control_context;
     profile.validate()?;
     let resolved_key: String = resolve_profile_api_key(profile);
     let client: HttpClient = build_llm_http_client(LLM_HTTP_TIMEOUT_SECS);
@@ -2197,14 +3419,15 @@ where
     let mut pending_approvals: Vec<LlmPendingApproval> = Vec::new();
     let mut suspended_convo: Vec<LlmChatMessage> = Vec::new();
     let mut final_text: String = String::new();
+    let mut loop_guard: ToolCallLoopGuard = ToolCallLoopGuard::default();
     for step_idx in 0..MAX_AGENT_TOOL_STEPS {
         if cancel_flag.load(Ordering::Acquire) {
             break;
         }
         let step_start: Instant = Instant::now();
         let mut step_emitted: bool = false;
-        let (text, calls, p_tok, c_tok): (String, Vec<LlmToolCall>, u32, u32) =
-            call_provider_once_streaming(
+        let (mut text, mut calls, p_tok, c_tok): (String, Vec<LlmToolCall>, u32, u32) =
+            call_provider_with_retry(
                 &client,
                 profile,
                 &resolved_key,
@@ -2227,6 +3450,14 @@ where
             step_ms,
             DynamicTone::Primary,
         ));
+        if calls.is_empty() && !text.is_empty() && !cancel_flag.load(Ordering::Acquire) {
+            let (cleaned_text, inline_calls): (String, Vec<LlmToolCall>) =
+                extract_inline_tool_calls_from_text(&text);
+            if !inline_calls.is_empty() {
+                text = cleaned_text;
+                calls = inline_calls;
+            }
+        }
         if calls.is_empty() || cancel_flag.load(Ordering::Acquire) {
             if !final_text.is_empty() && !text.is_empty() && step_idx > 0 {
                 final_text.push_str("\n\n");
@@ -2253,8 +3484,18 @@ where
             }
             on_event(LlmStreamEvent::ToolStarted(call.get_name().clone()));
             let tool_start: Instant = Instant::now();
-            let (tool_json, mutated, maybe_approval): (String, bool, Option<LlmPendingApproval>) =
-                execute_agent_tool_call_with_plugin(engine, call, &mut plugin_dispatch);
+            let (_repaired_val, normalized_args): (Value, String) =
+                repair_tool_call_arguments(call.get_name(), call.get_arguments_json());
+            let (raw_tool_json, mutated, maybe_approval): (
+                String,
+                bool,
+                Option<LlmPendingApproval>,
+            ) = execute_agent_tool_call_with_client_control(
+                engine,
+                call,
+                &mut plugin_dispatch,
+                client_control,
+            );
             let tool_ms: f32 = tool_start.elapsed().as_secs_f32() * 1000.0;
             if mutated {
                 workspace_mutated = true;
@@ -2271,13 +3512,26 @@ where
                 ));
                 continue;
             }
+            let is_err: bool = is_tool_result_error(&raw_tool_json);
+            let mut budgeted_json: String =
+                budget_tool_output(&raw_tool_json, MAX_TOOL_OUTPUT_CHARS);
+            if let Some(loop_hint) =
+                loop_guard.record_outcome(call.get_name(), &normalized_args, is_err)
+            {
+                budgeted_json = inject_loop_guard_hint(&budgeted_json, &loop_hint);
+            }
             total_tools += 1;
             raw_spans.push((
                 format!("tool.{}", call.get_name()),
                 tool_ms,
-                DynamicTone::Success,
+                if is_err {
+                    DynamicTone::Warning
+                } else {
+                    DynamicTone::Success
+                },
             ));
-            let mut tool_msg: LlmChatMessage = LlmChatMessage::new(LlmMessageRole::Tool, tool_json);
+            let mut tool_msg: LlmChatMessage =
+                LlmChatMessage::new(LlmMessageRole::Tool, budgeted_json);
             tool_msg.set_tool_call_id(call.get_call_id().clone());
             tool_msg.set_tool_name(call.get_name().clone());
             convo.push(tool_msg);
@@ -2304,14 +3558,14 @@ where
     Ok(result)
 }
 
-/// WebAssembly stub returning an unsupported error for native plugin-enabled streaming LLM execution.
+/// WebAssembly stub returning an unsupported error for native client-control streaming LLM execution.
 ///
 /// # Arguments
 ///
 /// - `&AgentRuntimeEngine` - Active runtime engine (unused on WebAssembly).
 /// - `&ModelProviderProfile` - Target custom model profile (unused on WebAssembly).
 /// - `&[LlmChatMessage]` - Conversation message history (unused on WebAssembly).
-/// - `(&[PluginToolSpec], Option<&str>)` - Plugin tool schemas and optional persona (unused on WebAssembly).
+/// - `(&[PluginToolSpec], Option<&str>, Option<&ClientControlHandler>)` - Plugin tool schemas, optional persona, and optional client control handler (unused on WebAssembly).
 /// - `&AtomicBool` - Cancellation flag (unused on WebAssembly).
 /// - `EventFn` - Streaming event callback (unused on WebAssembly).
 /// - `PluginFn` - Plugin tool dispatch callback (unused on WebAssembly).
@@ -2320,11 +3574,15 @@ where
 ///
 /// - `Result<LlmAgentTurnResult, String>` - Always returns `Err(ERR_WASM_LLM_UNSUPPORTED)`.
 #[cfg(target_arch = "wasm32")]
-pub fn run_agent_turn_streaming_with_plugins<EventFn, PluginFn>(
+pub fn run_agent_turn_streaming_with_client_control<EventFn, PluginFn>(
     _engine: &AgentRuntimeEngine,
     _profile: &ModelProviderProfile,
     _history: &[LlmChatMessage],
-    _plugin_context: (&[PluginToolSpec], Option<&str>),
+    _control_context: (
+        &[PluginToolSpec],
+        Option<&str>,
+        Option<&ClientControlHandler>,
+    ),
     _cancel_flag: &AtomicBool,
     _on_event: EventFn,
     _plugin_dispatch: PluginFn,
@@ -2334,6 +3592,91 @@ where
     PluginFn: FnMut(&PluginToolCallRequest) -> Option<PluginToolCallResult>,
 {
     Err(ERR_WASM_LLM_UNSUPPORTED.to_string())
+}
+
+/// Runs a complete multi-turn agentic LLM turn with active plugin tool schemas, optional user persona, live SSE streaming, and plugin tool dispatch.
+///
+/// # Arguments
+///
+/// - `&AgentRuntimeEngine` - Active runtime engine executing workspace tools.
+/// - `&ModelProviderProfile` - User-configured custom model profile.
+/// - `&[LlmChatMessage]` - Conversation message history ending with the latest user turn.
+/// - `(&[PluginToolSpec], Option<&str>)` - Tuple of `(active_plugin_tools, optional_custom_system_persona)`.
+/// - `&AtomicBool` - Cancellation flag checked between SSE chunks and tool steps.
+/// - `EventFn` - Live streaming event callback receiving incremental Markdown deltas and tool status.
+/// - `PluginFn` - Callback routing non-core tool calls to active plugins.
+///
+/// # Returns
+///
+/// - `Result<LlmAgentTurnResult, String>` - Final assistant Markdown, token stats, pending approvals, and mutation flag.
+pub fn run_agent_turn_streaming_with_plugins<EventFn, PluginFn>(
+    engine: &AgentRuntimeEngine,
+    profile: &ModelProviderProfile,
+    history: &[LlmChatMessage],
+    plugin_context: (&[PluginToolSpec], Option<&str>),
+    cancel_flag: &AtomicBool,
+    on_event: EventFn,
+    plugin_dispatch: PluginFn,
+) -> Result<LlmAgentTurnResult, String>
+where
+    EventFn: FnMut(LlmStreamEvent),
+    PluginFn: FnMut(&PluginToolCallRequest) -> Option<PluginToolCallResult>,
+{
+    let (plugin_tools, custom_system_persona): (&[PluginToolSpec], Option<&str>) = plugin_context;
+    run_agent_turn_streaming_with_client_control(
+        engine,
+        profile,
+        history,
+        (plugin_tools, custom_system_persona, None),
+        cancel_flag,
+        on_event,
+        plugin_dispatch,
+    )
+}
+
+/// Runs a streaming multi-turn LLM turn wired to both a [`PluginRegistry`] and an optional [`ClientControlHandler`].
+///
+/// # Arguments
+///
+/// - `&AgentRuntimeEngine` - Active runtime engine executing core workspace tools.
+/// - `&ModelProviderProfile` - User-configured custom model profile.
+/// - `&[LlmChatMessage]` - Conversation message history ending with the latest user turn.
+/// - `&mut PluginRegistry` - Active microkernel plugin registry supplying enabled tools and dispatch.
+/// - `(Option<&str>, Option<&ClientControlHandler>)` - Tuple of `(optional_custom_system_persona, optional_client_control_handler)`.
+/// - `&AtomicBool` - Cancellation flag checked between SSE chunks and tool steps.
+/// - `EventFn` - Live streaming event callback receiving incremental Markdown deltas and tool status.
+///
+/// # Returns
+///
+/// - `Result<LlmAgentTurnResult, String>` - Final assistant Markdown, token stats, pending approvals, and mutation flag.
+pub fn run_agent_turn_streaming_with_registry_and_client_control<EventFn>(
+    engine: &AgentRuntimeEngine,
+    profile: &ModelProviderProfile,
+    history: &[LlmChatMessage],
+    registry: &mut PluginRegistry,
+    host_context: (Option<&str>, Option<&ClientControlHandler>),
+    cancel_flag: &AtomicBool,
+    on_event: EventFn,
+) -> Result<LlmAgentTurnResult, String>
+where
+    EventFn: FnMut(LlmStreamEvent),
+{
+    let (custom_system_persona, client_control): (Option<&str>, Option<&ClientControlHandler>) =
+        host_context;
+    let plugin_tools: Vec<PluginToolSpec> = registry
+        .active_tools()
+        .into_iter()
+        .map(|(_, spec): (String, PluginToolSpec)| spec)
+        .collect();
+    run_agent_turn_streaming_with_client_control(
+        engine,
+        profile,
+        history,
+        (&plugin_tools, custom_system_persona, client_control),
+        cancel_flag,
+        on_event,
+        |req: &PluginToolCallRequest| registry.dispatch_tool_call(req),
+    )
 }
 
 /// Runs a streaming multi-turn LLM turn wired directly to a [`PluginRegistry`] for active tool schemas and O(1) plugin tool dispatch.

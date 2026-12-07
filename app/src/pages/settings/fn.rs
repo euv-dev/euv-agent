@@ -502,6 +502,102 @@ fn mount_scheme_swatch_card(
     card_node
 }
 
+/// Mounts a compact square icon toggle button (used for Light/Dark `Sun`/`Moon` mode switching) with active accent border and hover-invariant foreground.
+///
+/// # Arguments
+///
+/// - `AppIconGlyph` - Vector icon to render.
+/// - `&str` - Accessible button label.
+/// - `bool` - Whether this option is currently active.
+/// - `ThemeTokens` - Active design tokens.
+/// - `F` - Click event handler.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted icon toggle button handle.
+#[must_use]
+fn mount_settings_icon_toggle_btn<F>(
+    glyph: AppIconGlyph,
+    a11y_label: &str,
+    active: bool,
+    tokens: ThemeTokens,
+    on_click: F,
+) -> NodeId
+where
+    F: Fn(&UiEvent) + 'static,
+{
+    let pal: ThemePalette = tokens.get_palette();
+    let geo: ThemeGeometry = tokens.get_geometry();
+    let idle_bg: Color = if active {
+        pal.get_accent()
+    } else {
+        COLOR_TRANSPARENT
+    };
+    let hover_bg: Color = pal.get_accent();
+    let border_col: Color = if active {
+        pal.get_primary()
+    } else {
+        pal.get_border()
+    };
+    let base_fg: Color = if active {
+        pal.get_foreground()
+    } else {
+        pal.get_muted_foreground()
+    };
+    let icon_side: f32 = (SET_ICON_BTN_PX - 12.0).max(12.0);
+    let btn_style: Style = style! {
+        Width(Length::Px(SET_ICON_BTN_PX))
+        Height(Length::Px(SET_ICON_BTN_PX))
+        FlexDirection::Row
+        AlignItems::Center
+        JustifyContent::Center
+        Radius(geo.get_radius_md())
+        Background(idle_bg)
+        Border::new(geo.get_border_width(), border_col)
+        CursorIcon::Pointer
+        FlexShrink(0.0)
+    };
+    let hover_paint: PaintStyle = style! {
+        Background(hover_bg)
+        Border::new(geo.get_border_width(), border_col)
+        Radius(geo.get_radius_md())
+    }
+    .get_paint();
+    let icon_style: Style = style! {
+        Width(Length::Px(icon_side))
+        Height(Length::Px(icon_side))
+        PointerEvents::None
+    };
+    let paint_glyph = move |bounds: Rect, dl: &mut DisplayList| {
+        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let fg: Color = remap_theme_color(base_fg, tokens, live_tok);
+        draw_app_icon_glyph(glyph, bounds, dl, fg);
+    };
+    let label_str: String = a11y_label.to_string();
+    let btn: NodeId = view! {
+        row {
+            style: btn_style
+            role: A11yRole::Button
+            a11y_label: label_str
+            on_click: on_click
+            canvas {
+                style: icon_style
+                painter: paint_glyph
+            }
+        }
+    };
+    let ctx: Context = current_context();
+    ctx.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            if let Some(node) = tree.get_node_mut(btn) {
+                let _: &mut SceneNode = node.set_hover_style(Some(hover_paint));
+            }
+        },
+        (),
+    );
+    btn
+}
+
 /// Mounts the Appearance customization tab with Light/Dark mode, 17-Scheme live preview grid, density, corner radius, and font scale controls.
 ///
 /// # Arguments
@@ -523,17 +619,45 @@ fn mount_appearance_tab(
     let (dark_checked, motion_checked): (Signal<bool>, Signal<bool>) = toggles;
     let (density_idx, radius_idx, font_idx): (Signal<usize>, Signal<usize>, Signal<usize>) =
         controls;
-    let dark_switch: NodeId = view! {
-        EuvSwitch {
-            checked: dark_checked
-            label: String::new()
-            tokens: tokens
+    let build_mode_icons = move || -> Vec<NodeId> {
+        let is_dark: bool = dark_checked.get();
+        let cur_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let light_btn: NodeId = mount_settings_icon_toggle_btn(
+            AppIconGlyph::Sun,
+            SET_MODE_LIGHT_A11Y,
+            !is_dark,
+            cur_tok,
+            move |_: &UiEvent| {
+                let _: bool = dark_checked.set_if_changed(false);
+            },
+        );
+        let dark_btn: NodeId = mount_settings_icon_toggle_btn(
+            AppIconGlyph::Moon,
+            SET_MODE_DARK_A11Y,
+            is_dark,
+            cur_tok,
+            move |_: &UiEvent| {
+                let _: bool = dark_checked.set_if_changed(true);
+            },
+        );
+        vec![light_btn, dark_btn]
+    };
+    let mode_icons_style: Style = style! {
+        FlexDirection::Row
+        AlignItems::Center
+        Gap(6.0)
+        FlexShrink(0.0)
+    };
+    let mode_icons_host: NodeId = view! {
+        row {
+            style: mode_icons_style
+            bind_children: build_mode_icons
         }
     };
-    let dark_row: NodeId = EuvSettingRow::new(SET_ROW_DARK_LABEL.to_string(), dark_switch, tokens)
-        .description(SET_ROW_DARK_DESC)
-        .style(style! { FlexShrink(0.0) })
-        .mount();
+    let dark_row: NodeId =
+        EuvSettingRow::new(SET_ROW_DARK_LABEL.to_string(), mode_icons_host, tokens)
+            .style(style! { FlexShrink(0.0) })
+            .mount();
     let motion_switch: NodeId = view! {
         EuvSwitch {
             checked: motion_checked
@@ -543,12 +667,10 @@ fn mount_appearance_tab(
     };
     let motion_row: NodeId =
         EuvSettingRow::new(SET_ROW_MOTION_LABEL.to_string(), motion_switch, tokens)
-            .description(SET_ROW_MOTION_DESC)
             .divider(false)
             .style(style! { FlexShrink(0.0) })
             .mount();
     let mode_section: NodeId = EuvSection::new(SET_SEC_APPEARANCE_TITLE.to_string(), tokens)
-        .subtitle(SET_SEC_APPEARANCE_SUB)
         .style(style! { FlexShrink(0.0) })
         .child(dark_row)
         .child(motion_row)
@@ -583,7 +705,6 @@ fn mount_appearance_tab(
         }
     };
     let schemes_section: NodeId = EuvSection::new(SET_SEC_SCHEMES_TITLE.to_string(), tokens)
-        .subtitle(SET_SEC_SCHEMES_SUB)
         .style(style! { FlexShrink(0.0) })
         .child(swatch_grid)
         .mount();
@@ -743,7 +864,6 @@ fn mount_layout_tab(
     };
     let left_row: NodeId =
         EuvSettingRow::new(SET_ROW_LEFT_PANE_LABEL.to_string(), left_switch, tokens)
-            .description(SET_ROW_LEFT_PANE_DESC)
             .style(style! { FlexShrink(0.0) })
             .mount();
     let right_switch: NodeId = view! {
@@ -755,12 +875,10 @@ fn mount_layout_tab(
     };
     let right_row: NodeId =
         EuvSettingRow::new(SET_ROW_RIGHT_PANE_LABEL.to_string(), right_switch, tokens)
-            .description(SET_ROW_RIGHT_PANE_DESC)
             .divider(false)
             .style(style! { FlexShrink(0.0) })
             .mount();
     let layout_section: NodeId = EuvSection::new(SET_SEC_LAYOUT_TITLE.to_string(), tokens)
-        .subtitle(SET_SEC_LAYOUT_SUB)
         .style(style! { FlexShrink(0.0) })
         .child(lane_field)
         .child(sidebar_field)
@@ -776,7 +894,6 @@ fn mount_layout_tab(
     };
     let elapsed_row: NodeId =
         EuvSettingRow::new(SET_ROW_TELE_ELAPSED_LABEL.to_string(), elapsed_sw, tokens)
-            .description(SET_ROW_TELE_ELAPSED_DESC)
             .style(style! { FlexShrink(0.0) })
             .mount();
     let comp_sw: NodeId = view! {
@@ -788,7 +905,6 @@ fn mount_layout_tab(
     };
     let comp_row: NodeId =
         EuvSettingRow::new(SET_ROW_TELE_COMPOSER_LABEL.to_string(), comp_sw, tokens)
-            .description(SET_ROW_TELE_COMPOSER_DESC)
             .style(style! { FlexShrink(0.0) })
             .mount();
     let msg_sw: NodeId = view! {
@@ -799,7 +915,6 @@ fn mount_layout_tab(
         }
     };
     let msg_row: NodeId = EuvSettingRow::new(SET_ROW_TELE_MSG_LABEL.to_string(), msg_sw, tokens)
-        .description(SET_ROW_TELE_MSG_DESC)
         .style(style! { FlexShrink(0.0) })
         .mount();
     let skills_sw: NodeId = view! {
@@ -811,26 +926,25 @@ fn mount_layout_tab(
     };
     let skills_row: NodeId =
         EuvSettingRow::new(SET_ROW_TELE_SKILLS_LABEL.to_string(), skills_sw, tokens)
-            .description(SET_ROW_TELE_SKILLS_DESC)
-            .divider(false)
             .style(style! { FlexShrink(0.0) })
             .mount();
     let st_reset: AgentClientState = state.clone();
     let on_reset = move |_: &UiEvent| {
         st_reset.reset_preferences();
     };
-    let reset_btn: NodeId = view! {
-        EuvButton {
-            label: SET_BTN_RESET_DEFAULTS.to_string()
-            tokens: tokens
-            outline()
-            small()
-            on_click: on_reset
-        }
-    };
-    let reset_row: NodeId = EuvActionRow::new().child(reset_btn).mount();
+    let reset_icon_btn: NodeId = mount_icon_action_btn(
+        AppIconGlyph::Refresh,
+        SET_BTN_RESET_DEFAULTS,
+        SET_ICON_BTN_PX,
+        tokens,
+        on_reset,
+    );
+    let reset_row: NodeId =
+        EuvSettingRow::new(SET_ROW_RESET_LABEL.to_string(), reset_icon_btn, tokens)
+            .divider(false)
+            .style(style! { FlexShrink(0.0) })
+            .mount();
     let tele_section: NodeId = EuvSection::new(SET_SEC_TELEMETRY_TITLE.to_string(), tokens)
-        .subtitle(SET_SEC_TELEMETRY_SUB)
         .style(style! { FlexShrink(0.0) })
         .child(elapsed_row)
         .child(comp_row)
@@ -878,7 +992,6 @@ fn mount_persona_tab(
         Signal<usize>,
         Signal<usize>,
     ) = compact_presets;
-    let pal: ThemePalette = tokens.get_palette();
     let prefs_sig: Signal<UserPreferences> = state.get_user_preferences();
     let msgs_sig: Signal<Vec<ChatMessageData>> = state.get_chat_messages();
     let tele_sig: Signal<String> = state.get_composer_telemetry();
@@ -929,7 +1042,6 @@ fn mount_persona_tab(
         auto_compact_sw,
         tokens,
     )
-    .description(SET_ROW_AUTO_COMPACT_DESC)
     .divider(false)
     .style(style! { FlexShrink(0.0) })
     .mount();
@@ -999,25 +1111,35 @@ fn mount_persona_tab(
     let on_compact_now = move |_: &UiEvent| {
         let _: bool = st_compact_now.compact_active_conversation(SET_COMPACT_TRIGGER_MANUAL);
     };
-    let compact_now_btn: NodeId = view! {
-        EuvButton {
-            label: SET_BTN_COMPACT_NOW.to_string()
-            tokens: tokens
-            outline()
-            small()
-            on_click: on_compact_now
+    let compact_now_btn: NodeId = mount_icon_action_btn(
+        AppIconGlyph::Replay,
+        SET_BTN_COMPACT_NOW,
+        SET_ICON_BTN_PX,
+        tokens,
+        on_compact_now,
+    );
+    let compact_top_row_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Row
+        AlignItems::Center
+        JustifyContent::SpaceBetween
+        Gap(SPACE_SM)
+        FlexShrink(0.0)
+    };
+    let compact_top_row: NodeId = view! {
+        row {
+            style: compact_top_row_style
+            { ctx_status_host }
+            { compact_now_btn }
         }
     };
-    let compact_actions: NodeId = EuvActionRow::new().child(compact_now_btn).mount();
     let compact_section: NodeId = EuvSection::new(SET_SEC_COMPACT_TITLE.to_string(), tokens)
-        .subtitle(SET_SEC_COMPACT_SUB)
         .style(style! { FlexShrink(0.0) })
-        .child(ctx_status_host)
+        .child(compact_top_row)
         .child(auto_compact_row)
         .child(thresh_field)
         .child(keep_field)
         .child(win_field)
-        .child(compact_actions)
         .mount();
     let area_style: Style = style! {
         Width(Length::Percent(100.0))
@@ -1070,16 +1192,6 @@ fn mount_persona_tab(
             bind_children: build_status
         }
     };
-    let caption_style: Style = style! {
-        FontSize(12.0)
-        TextColor(pal.get_muted_foreground())
-    };
-    let guidance_node: NodeId = view! {
-        text {
-            style: caption_style
-            { SET_PERSONA_GUIDANCE }
-        }
-    };
     let st_clear: AgentClientState = state.clone();
     let on_clear = move |_: &UiEvent| {
         let _: bool = persona_draft.set_if_changed(String::new());
@@ -1087,23 +1199,32 @@ fn mount_persona_tab(
         let _: &mut UserPreferences = next.set_custom_system_persona(String::new());
         st_clear.update_preferences(next);
     };
-    let clear_btn: NodeId = view! {
-        EuvButton {
-            label: SET_BTN_CLEAR_PERSONA.to_string()
-            tokens: tokens
-            outline()
-            small()
-            on_click: on_clear
+    let clear_btn: NodeId = mount_icon_action_btn(
+        AppIconGlyph::Trash,
+        SET_BTN_CLEAR_PERSONA,
+        SET_ICON_BTN_PX,
+        tokens,
+        on_clear,
+    );
+    let persona_head_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Row
+        AlignItems::Center
+        JustifyContent::SpaceBetween
+        Gap(SPACE_SM)
+        FlexShrink(0.0)
+    };
+    let persona_head: NodeId = view! {
+        row {
+            style: persona_head_style
+            { status_host }
+            { clear_btn }
         }
     };
-    let actions_row: NodeId = EuvActionRow::new().child(clear_btn).mount();
     let persona_section: NodeId = EuvSection::new(SET_SEC_PERSONA_TITLE.to_string(), tokens)
-        .subtitle(SET_SEC_PERSONA_SUB)
         .style(style! { FlexShrink(0.0) })
-        .child(status_host)
+        .child(persona_head)
         .child(persona_field)
-        .child(guidance_node)
-        .child(actions_row)
         .mount();
     let col_style: Style = style! {
         Width(Length::Percent(100.0))
@@ -1178,15 +1299,13 @@ fn mount_storage_path_row(
             SET_LOG_PATH_COPIED.to_string(),
         );
     };
-    let copy_btn: NodeId = view! {
-        EuvButton {
-            label: SET_BTN_COPY_PATH.to_string()
-            tokens: tokens
-            outline()
-            small()
-            on_click: on_copy
-        }
-    };
+    let copy_btn: NodeId = mount_icon_action_btn(
+        AppIconGlyph::Files,
+        SET_BTN_COPY_PATH,
+        SET_ICON_BTN_PX,
+        tokens,
+        on_copy,
+    );
     let head_style: Style = style! {
         Width(Length::Percent(100.0))
         FlexDirection::Row
@@ -1310,12 +1429,10 @@ fn mount_peer_interop_tab(
         }
     };
     let plan_row: NodeId = EuvSettingRow::new(SET_ROW_PLAN_LABEL.to_string(), plan_switch, tokens)
-        .description(SET_ROW_PLAN_DESC)
         .divider(false)
         .style(style! { FlexShrink(0.0) })
         .mount();
     let perm_section: NodeId = EuvSection::new(SET_SEC_PERM_TITLE.to_string(), tokens)
-        .subtitle(SET_SEC_PERM_SUB)
         .style(style! { FlexShrink(0.0) })
         .child(perm_field)
         .child(policy_hint_host)
@@ -1371,15 +1488,13 @@ fn mount_peer_interop_tab(
     let on_stop_host = move |_: &UiEvent| {
         st_stop.stop_local_peer_host();
     };
-    let stop_btn: NodeId = view! {
-        EuvButton {
-            label: SET_BTN_STOP_HOST.to_string()
-            tokens: tokens
-            outline()
-            small()
-            on_click: on_stop_host
-        }
-    };
+    let stop_btn: NodeId = mount_icon_action_btn(
+        AppIconGlyph::Close,
+        SET_BTN_STOP_HOST,
+        SET_ICON_BTN_PX,
+        tokens,
+        on_stop_host,
+    );
     let host_actions: NodeId = EuvActionRow::new().child(start_btn).child(stop_btn).mount();
     let host_url_sig: Signal<String> = state.get_host_bridge_url();
     let build_host_badge = move || -> Vec<NodeId> {
@@ -1437,7 +1552,6 @@ fn mount_peer_interop_tab(
         }
     };
     let host_section: NodeId = EuvSection::new(SET_SEC_HOST_TITLE.to_string(), tokens)
-        .subtitle(SET_SEC_HOST_SUB)
         .style(style! { FlexShrink(0.0) })
         .child(host_badge_host)
         .child(host_fields_row)
@@ -1478,35 +1592,30 @@ fn mount_peer_interop_tab(
     let on_sync = move |_: &UiEvent| {
         let _: usize = st_sync.poll_remote_events();
     };
-    let sync_btn: NodeId = view! {
-        EuvButton {
-            label: SET_BTN_SYNC.to_string()
-            tokens: tokens
-            outline()
-            small()
-            on_click: on_sync
-        }
-    };
+    let sync_btn: NodeId = mount_icon_action_btn(
+        AppIconGlyph::Refresh,
+        SET_BTN_SYNC,
+        SET_ICON_BTN_PX,
+        tokens,
+        on_sync,
+    );
     let st_disc: AgentClientState = state.clone();
     let on_disconnect = move |_: &UiEvent| {
         st_disc.disconnect_remote_peer();
     };
-    let disc_btn: NodeId = view! {
-        EuvButton {
-            label: SET_BTN_DISCONNECT.to_string()
-            tokens: tokens
-            outline()
-            small()
-            on_click: on_disconnect
-        }
-    };
+    let disc_btn: NodeId = mount_icon_action_btn(
+        AppIconGlyph::Close,
+        SET_BTN_DISCONNECT,
+        SET_ICON_BTN_PX,
+        tokens,
+        on_disconnect,
+    );
     let remote_actions: NodeId = EuvActionRow::new()
         .child(connect_btn)
         .child(sync_btn)
         .child(disc_btn)
         .mount();
     let remote_section: NodeId = EuvSection::new(SET_SEC_REMOTE_TITLE.to_string(), tokens)
-        .subtitle(SET_SEC_REMOTE_SUB)
         .style(style! { FlexShrink(0.0) })
         .child(endpoint_field)
         .child(remote_actions)
@@ -1528,7 +1637,6 @@ fn mount_peer_interop_tab(
         tokens,
     );
     let storage_section: NodeId = EuvSection::new(SET_SEC_STORAGE_TITLE.to_string(), tokens)
-        .subtitle(SET_SEC_STORAGE_SUB)
         .style(style! { FlexShrink(0.0) })
         .child(cfg_path_row)
         .child(sec_path_row)

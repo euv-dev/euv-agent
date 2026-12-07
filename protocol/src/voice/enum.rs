@@ -15,26 +15,28 @@ pub enum VoiceModelKind {
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TtsBackendKind {
-    /// Native offline operating-system speech synthesis (zero download, zero API key).
+    /// Cross-platform open-source local neural ONNX model weights under `~/.euv-agent/models/voice/`.
     #[default]
-    BuiltInOs,
-    /// Local neural model weights stored under `~/.euv-agent/models/voice/`.
     LocalNeuralModel,
-    /// Remote OpenAI-compatible `/v1/audio/speech` endpoint.
+    /// OpenAI-compatible `/v1/audio/speech` endpoint (cloud or local server).
     OpenAiCompatible,
+    /// Legacy OS speech synthesis variant retained only for config deserialization compatibility.
+    BuiltInOs,
 }
 
 /// Execution backend for Speech-to-Text transcription.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SttBackendKind {
-    /// Native macOS on-device `SFSpeechRecognizer` (zero download, zero API key).
+    /// Cross-platform open-source ONNX ASR model weights (e.g. SenseVoice-Small via `sherpa-onnx`).
     #[default]
-    BuiltInAppleSpeech,
-    /// Local Whisper GGML/ONNX model weights stored under `~/.euv-agent/models/voice/`.
+    LocalOnnxModel,
+    /// Cross-platform open-source Whisper GGML model weights via `whisper.cpp`.
     LocalWhisperModel,
-    /// Remote OpenAI-compatible `/v1/audio/transcriptions` endpoint.
+    /// OpenAI-compatible `/v1/audio/transcriptions` endpoint (cloud or local server).
     OpenAiCompatible,
+    /// Legacy OS speech variant retained only for config deserialization compatibility.
+    BuiltInAppleSpeech,
 }
 
 /// Unified backend tag attached to a `BuiltInVoiceModelSpec` catalog entry.
@@ -45,4 +47,27 @@ pub enum VoiceBackendKind {
     Tts(TtsBackendKind),
     /// Speech-to-Text backend kind.
     Stt(SttBackendKind),
+}
+
+/// Real-time lifecycle state of an interactive AI Voice Call session.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VoiceCallState {
+    /// No active voice call.
+    #[default]
+    Inactive,
+    /// Initializing local open-source STT/TTS pipeline and microphone capture.
+    Connecting,
+    /// Actively capturing microphone audio and detecting speech via VAD.
+    Listening,
+    /// Running local open-source STT inference on the captured utterance.
+    Transcribing,
+    /// Waiting for the LLM to stream its first response tokens.
+    Thinking,
+    /// Streaming sentence-chunked open-source TTS audio playback aloud.
+    Speaking,
+    /// Microphone muted while call remains live.
+    Muted,
+    /// Recoverable local model or microphone error surfaced in the call UI.
+    Error,
 }

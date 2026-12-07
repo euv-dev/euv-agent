@@ -1,3 +1,4 @@
+mod analytics;
 mod chat;
 mod explorer;
 mod history;
@@ -10,10 +11,11 @@ mod settings;
 mod shell;
 mod swarm;
 mod terminal;
+mod voice_call;
 
 pub use {
-    chat::*, explorer::*, history::*, models::*, palette::*, plugins::*, progressive::*,
-    schedules::*, settings::*, shell::*, swarm::*, terminal::*,
+    analytics::*, chat::*, explorer::*, history::*, models::*, palette::*, plugins::*,
+    progressive::*, schedules::*, settings::*, shell::*, swarm::*, terminal::*, voice_call::*,
 };
 
 use super::*;

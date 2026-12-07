@@ -89,7 +89,7 @@ pub fn mount_history_pane(state: &AgentClientState, tokens: ThemeTokens) -> Node
         let mut nodes: Vec<NodeId> = Vec::with_capacity(nav_views.len());
         for view_spec in nav_views.into_iter() {
             let target_vid: String = view_spec.get_id().clone();
-            let glyph: AppIconGlyph = app_icon_glyph_for_key(view_spec.get_icon());
+            let icon_key: String = view_spec.get_icon().clone();
             let label_text: String = view_spec.get_title().clone();
             let is_active: bool = active_vid == target_vid;
             let row_bg: Color = if is_active {
@@ -126,7 +126,7 @@ pub fn mount_history_pane(state: &AgentClientState, tokens: ThemeTokens) -> Node
             let paint_nav_icon = move |bounds: Rect, dl: &mut DisplayList| {
                 let cur_tok: ThemeTokens = live_tokens_untracked(live_tok);
                 let fg: Color = remap_theme_color(base_fg, live_tok, cur_tok);
-                draw_app_icon_glyph(glyph, bounds, dl, fg);
+                draw_exquisite_icon_by_key(&icon_key, bounds, dl, fg);
             };
             let txt_style: Style = style! {
                 FontSize(13.0)
@@ -344,36 +344,32 @@ pub fn mount_history_pane(state: &AgentClientState, tokens: ThemeTokens) -> Node
         st_models.close_overlay(OverlayLayer::TabletHistoryDrawer);
         st_models.push_overlay(OverlayLayer::ModelsModal);
     };
-    let models_btn: NodeId = view! {
-        EuvButton {
-            label: HIST_BTN_MODELS.to_string()
-            tokens: tokens
-            ghost()
-            small()
-            on_click: on_models
-        }
-    };
+    let models_btn: NodeId = mount_icon_action_btn(
+        AppIconGlyph::Cpu,
+        HIST_BTN_MODELS,
+        SHELL_ICON_BTN_SM_PX,
+        tokens,
+        on_models,
+    );
     let st_settings: AgentClientState = state.clone();
     let on_settings = move |_: &UiEvent| {
         st_settings.close_overlay(OverlayLayer::TabletHistoryDrawer);
         st_settings.push_overlay(OverlayLayer::SettingsModal);
     };
-    let settings_btn: NodeId = view! {
-        EuvButton {
-            label: HIST_BTN_SETTINGS.to_string()
-            tokens: tokens
-            ghost()
-            small()
-            on_click: on_settings
-        }
-    };
+    let settings_btn: NodeId = mount_icon_action_btn(
+        AppIconGlyph::Gear,
+        HIST_BTN_SETTINGS,
+        SHELL_ICON_BTN_SM_PX,
+        tokens,
+        on_settings,
+    );
     let footer_row_style: Style = style! {
         Width(Length::Percent(100.0))
         FlexDirection::Row
         AlignItems::Center
-        JustifyContent::SpaceBetween
-        Gap(SPACE_XS)
-        Padding(Edges::new(SPACE_XS, SPACE_SM, SPACE_XS, SPACE_SM))
+        JustifyContent::Start
+        Gap(6.0)
+        Padding(Edges::new(6.0, SPACE_SM, 6.0, SPACE_SM))
         FlexShrink(0.0)
     };
     let utility_footer: NodeId = view! {

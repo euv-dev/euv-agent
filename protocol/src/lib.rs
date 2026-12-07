@@ -4,6 +4,8 @@
 //! command and permission engine, dynamic AI UI component schema, Antigravity Swarm
 //! state machine, and bidirectional PC-mobile RPC contracts with zero built-in skills or prompts.
 
+mod analytics;
+mod client_control;
 mod command;
 mod config;
 mod dynamic_ui;
@@ -22,18 +24,20 @@ mod voice;
 mod tests;
 
 pub use {
-    command::*, config::*, dynamic_ui::*, model::*, permission::*, plugin::*, preferences::*,
-    progressive::*, rpc::*, session::*, swarm::*, voice::*,
+    analytics::*, client_control::*, command::*, config::*, dynamic_ui::*, model::*, permission::*,
+    plugin::*, preferences::*, progressive::*, rpc::*, session::*, swarm::*, voice::*,
 };
 
 use std::{
     collections::BTreeMap,
+    fmt::{self, Debug, Formatter},
     str::{Chars, SplitWhitespace},
+    sync::Arc,
 };
 
 use {
     lombok_macros::{Data, New},
     serde::{Deserialize, Serialize},
-    serde_json::{Error, from_str},
+    serde_json::{Error, Map, from_str, to_string},
     serde_yaml::Value,
 };
