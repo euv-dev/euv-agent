@@ -518,6 +518,39 @@ pub fn build_agent_tool_schemas_with_plugins(plugin_tools: &[PluginToolSpec]) ->
     schemas
 }
 
+/// Builds the complete deduplicated tool schema catalog combining core workspace tools, client-control tools, coordination tools (`update_task_charter`, `expand_toolset`), and active plugin tools.
+///
+/// # Arguments
+///
+/// - `&[PluginToolSpec]` - Active LLM-callable tools contributed by enabled plugins.
+///
+/// # Returns
+///
+/// - `Vec<Value>` - Full unfiltered JSON tool definitions ready for dynamic role/intent filtering.
+#[must_use]
+pub fn build_agent_tool_schemas_with_coordination(plugin_tools: &[PluginToolSpec]) -> Vec<Value> {
+    let mut schemas: Vec<Value> = build_agent_tool_schemas_with_plugins(plugin_tools);
+    let mut seen: HashSet<String> = schemas
+        .iter()
+        .filter_map(|schema: &Value| {
+            schema
+                .pointer(JPTR_FUNCTION_NAME)
+                .and_then(|v: &Value| v.as_str())
+                .map(str::to_string)
+        })
+        .collect();
+    for coord_schema in build_coordination_tool_schemas().into_iter() {
+        if let Some(name) = coord_schema
+            .pointer(JPTR_FUNCTION_NAME)
+            .and_then(|v: &Value| v.as_str())
+            && seen.insert(name.to_string())
+        {
+            schemas.push(coord_schema);
+        }
+    }
+    schemas
+}
+
 /// Composes optional system context messages from an explicit user persona and external progressive rules, emitting zero messages when both are empty.
 ///
 /// # Arguments
@@ -570,6 +603,8 @@ fn is_builtin_runtime_tool(tool_name: &str) -> bool {
             | TOOL_RUN_COMMAND
             | TOOL_GIT_CLONE
             | TOOL_LOAD_SKILL
+            | TOOL_UPDATE_TASK_CHARTER
+            | TOOL_EXPAND_TOOLSET
     )
 }
 
@@ -1895,9 +1930,8 @@ fn execute_edit_file_tool(
 /// # Returns
 ///
 /// - `bool` - `true` if the tool invocation failed.
-#[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-fn is_tool_result_error(tool_json: &str) -> bool {
+pub(crate) fn is_tool_result_error(tool_json: &str) -> bool {
     let Ok(val) = from_str::<Value>(tool_json) else {
         return false;
     };
@@ -2994,10 +3028,28 @@ pub fn build_provider_request_payload(
                 match m.get_role() {
                     LlmMessageRole::System => sys_parts.push(m.get_content().clone()),
                     LlmMessageRole::User => {
-                        wire_msgs.push(json_obj(vec![
-                            (JKEY_ROLE, jstr(JVAL_USER)),
-                            (JKEY_CONTENT, jstr(m.get_content())),
-                        ]));
+                        let text_block: Value = json_obj(vec![
+                            (JKEY_TYPE, jstr(JVAL_TEXT)),
+                            (JKEY_TEXT, jstr(m.get_content())),
+                        ]);
+                        let merged: bool = if let Some(prev) = wire_msgs.last_mut()
+                            && prev.get(JKEY_ROLE).and_then(|v: &Value| v.as_str())
+                                == Some(JVAL_USER)
+                            && let Some(arr) = prev
+                                .get_mut(JKEY_CONTENT)
+                                .and_then(|v: &mut Value| v.as_array_mut())
+                        {
+                            arr.push(text_block);
+                            true
+                        } else {
+                            false
+                        };
+                        if !merged {
+                            wire_msgs.push(json_obj(vec![
+                                (JKEY_ROLE, jstr(JVAL_USER)),
+                                (JKEY_CONTENT, jstr(m.get_content())),
+                            ]));
+                        }
                     }
                     LlmMessageRole::Assistant => {
                         if m.get_tool_calls().is_empty() {
@@ -3097,10 +3149,24 @@ pub fn build_provider_request_payload(
                     LlmMessageRole::System => sys_parts.push(m.get_content().clone()),
                     LlmMessageRole::User => {
                         let part: Value = json_obj(vec![(JKEY_TEXT, jstr(m.get_content()))]);
-                        contents.push(json_obj(vec![
-                            (JKEY_ROLE, jstr(JVAL_USER)),
-                            (JKEY_PARTS, Value::Array(vec![part])),
-                        ]));
+                        let merged: bool = if let Some(prev) = contents.last_mut()
+                            && prev.get(JKEY_ROLE).and_then(|v: &Value| v.as_str())
+                                == Some(JVAL_USER)
+                            && let Some(parts) = prev
+                                .get_mut(JKEY_PARTS)
+                                .and_then(|v: &mut Value| v.as_array_mut())
+                        {
+                            parts.push(part.clone());
+                            true
+                        } else {
+                            false
+                        };
+                        if !merged {
+                            contents.push(json_obj(vec![
+                                (JKEY_ROLE, jstr(JVAL_USER)),
+                                (JKEY_PARTS, Value::Array(vec![part])),
+                            ]));
+                        }
                     }
                     LlmMessageRole::Assistant => {
                         let mut parts: Vec<Value> = Vec::new();
@@ -3725,6 +3791,411 @@ pub fn run_agent_turn_streaming_with_client_control<EventFn, PluginFn>(
     _cancel_flag: &AtomicBool,
     _on_event: EventFn,
     _plugin_dispatch: PluginFn,
+) -> Result<LlmAgentTurnResult, String>
+where
+    EventFn: FnMut(LlmStreamEvent),
+    PluginFn: FnMut(&PluginToolCallRequest) -> Option<PluginToolCallResult>,
+{
+    Err(ERR_WASM_LLM_UNSUPPORTED.to_string())
+}
+
+/// Runs a complete societal-rule coordinated multi-turn LLM execution with dual-anchor attention lock, dynamic role/intent tool filtering, progressive observation folding, pre-flight tool validation, and circuit-breaking failure coaching.
+///
+/// # Arguments
+///
+/// - `&AgentRuntimeEngine` - Active runtime engine executing workspace tools.
+/// - `&ModelProviderProfile` - User-configured custom model profile.
+/// - `&[LlmChatMessage]` - Conversation message history ending with the latest user turn.
+/// - `(&[PluginToolSpec], Option<&str>, Option<&ClientControlHandler>)` - Active plugin tool specs, optional user persona, and optional client control handler.
+/// - `(&mut TaskCharter, &CoordinationBlackboard, AgentCoordinationRole, u8, u8)` - Coordination tuple `(charter, blackboard, role, occupancy_pct, compact_threshold_pct)`.
+/// - `(&AtomicBool, EventFn, PluginFn)` - Execution tuple `(cancel_flag, stream_event_callback, plugin_dispatch_callback)`.
+///
+/// # Returns
+///
+/// - `Result<LlmAgentTurnResult, String>` - Final assistant Markdown, token stats, coordination metrics, updated charter, and execution trace records.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn run_agent_turn_streaming_coordinated<EventFn, PluginFn>(
+    engine: &AgentRuntimeEngine,
+    profile: &ModelProviderProfile,
+    history: &[LlmChatMessage],
+    control_context: (
+        &[PluginToolSpec],
+        Option<&str>,
+        Option<&ClientControlHandler>,
+    ),
+    coord_context: (
+        &mut TaskCharter,
+        &CoordinationBlackboard,
+        AgentCoordinationRole,
+        u8,
+        u8,
+    ),
+    callbacks: (&AtomicBool, EventFn, PluginFn),
+) -> Result<LlmAgentTurnResult, String>
+where
+    EventFn: FnMut(LlmStreamEvent),
+    PluginFn: FnMut(&PluginToolCallRequest) -> Option<PluginToolCallResult>,
+{
+    let (plugin_tools, custom_system_persona, client_control): (
+        &[PluginToolSpec],
+        Option<&str>,
+        Option<&ClientControlHandler>,
+    ) = control_context;
+    let (charter, blackboard, role, occupancy_pct, compact_threshold_pct): (
+        &mut TaskCharter,
+        &CoordinationBlackboard,
+        AgentCoordinationRole,
+        u8,
+        u8,
+    ) = coord_context;
+    let (cancel_flag, mut on_event, mut plugin_dispatch): (&AtomicBool, EventFn, PluginFn) =
+        callbacks;
+    profile.validate()?;
+    let resolved_key: String = resolve_profile_api_key(profile);
+    let client: HttpClient = build_llm_http_client(LLM_HTTP_TIMEOUT_SECS);
+    let all_tools: Vec<Value> = build_agent_tool_schemas_with_coordination(plugin_tools);
+    let latest_prompt: String = history
+        .iter()
+        .rev()
+        .find(|m: &&LlmChatMessage| m.get_role() == LlmMessageRole::User)
+        .map(|m: &LlmChatMessage| m.get_content().clone())
+        .unwrap_or_default();
+    let _: bool = charter.init_goal_if_empty(&latest_prompt);
+    let filter_prompt: String = format!("{latest_prompt} {}", charter.get_current_focus());
+    let mut expanded_domains: Vec<ToolDomain> = Vec::new();
+    let mut convo: Vec<LlmChatMessage> = Vec::with_capacity(history.len() + 8);
+    let sys_msgs: Vec<LlmChatMessage> =
+        compose_system_context_messages(engine, custom_system_persona);
+    let sys_len: usize = sys_msgs.len();
+    convo.extend(sys_msgs);
+    convo.extend(history.iter().cloned());
+    let budget_tier: BudgetTier = evaluate_budget_tier(occupancy_pct, compact_threshold_pct);
+    let mut metrics: CoordinationMetrics = CoordinationMetrics::default();
+    let _: &mut CoordinationMetrics = metrics.set_budget_tier(budget_tier);
+    if budget_tier == BudgetTier::CompactRequired {
+        let (compacted_convo, saved_compact): (Vec<LlmChatMessage>, u64) =
+            compact_llm_messages_with_charter(&convo, charter, 6);
+        if saved_compact > 0 {
+            convo = compacted_convo;
+            let _: &mut CoordinationMetrics = metrics.set_compaction_tokens_saved(saved_compact);
+            on_event(LlmStreamEvent::CharterUpdated(charter.clone()));
+        }
+    }
+    let keep_rounds: usize = if budget_tier == BudgetTier::Normal {
+        DEFAULT_OBSERVATION_KEEP_ROUNDS
+    } else {
+        AGGRESSIVE_OBSERVATION_KEEP_ROUNDS
+    };
+    let turn_start: Instant = Instant::now();
+    let mut total_prompt: u32 = 0;
+    let mut total_comp: u32 = 0;
+    let mut total_tools: usize = 0;
+    let mut workspace_mutated: bool = false;
+    let mut raw_spans: Vec<(String, f32, DynamicTone)> = Vec::new();
+    let mut pending_approvals: Vec<LlmPendingApproval> = Vec::new();
+    let mut suspended_convo: Vec<LlmChatMessage> = Vec::new();
+    let mut call_records: Vec<AgentCallRecord> = Vec::new();
+    let mut final_text: String = String::new();
+    let mut advisor: ToolFailureAdvisor = ToolFailureAdvisor::default();
+    let mut charter_dirty: bool = false;
+    for step_idx in 0..MAX_AGENT_TOOL_STEPS {
+        if cancel_flag.load(Ordering::Acquire) {
+            break;
+        }
+        let filter_out: ToolFilterOutcome = filter_tools_for_turn(
+            &all_tools,
+            role,
+            &filter_prompt,
+            &expanded_domains,
+            plugin_tools,
+        );
+        let schema_saved_next: u64 = metrics
+            .get_schema_tokens_saved()
+            .saturating_add(filter_out.get_saved_schema_tokens());
+        let _: &mut CoordinationMetrics = metrics
+            .set_schema_tokens_saved(schema_saved_next)
+            .set_active_tool_count(filter_out.get_emitted_tool_count())
+            .set_total_tool_count(filter_out.get_total_tool_count());
+        let fold_out: ObservationFoldOutcome = fold_stale_tool_observations(&convo, keep_rounds);
+        if fold_out.get_folded_count() > 0 {
+            convo = fold_out.get_messages().clone();
+            let fold_saved_next: u64 = metrics
+                .get_folded_tokens_saved()
+                .saturating_add(fold_out.get_saved_tokens());
+            let _: &mut CoordinationMetrics = metrics.set_folded_tokens_saved(fold_saved_next);
+        }
+        on_event(LlmStreamEvent::MetricsUpdated(metrics.clone()));
+        let outbound_msgs: Vec<LlmChatMessage> =
+            inject_recency_mission_anchor(&convo, charter, step_idx);
+        let step_start: Instant = Instant::now();
+        let mut step_emitted: bool = false;
+        let (mut text, mut calls, p_tok, c_tok): (String, Vec<LlmToolCall>, u32, u32) =
+            call_provider_with_retry(
+                &client,
+                profile,
+                &resolved_key,
+                &outbound_msgs,
+                filter_out.get_tools(),
+                (true, cancel_flag),
+                &mut |chunk: &str| {
+                    if !step_emitted && step_idx > 0 && !final_text.is_empty() {
+                        on_event(LlmStreamEvent::Delta("\n\n".to_string()));
+                    }
+                    step_emitted = true;
+                    on_event(LlmStreamEvent::Delta(chunk.to_string()));
+                },
+            )?;
+        let step_ms: f32 = step_start.elapsed().as_secs_f32() * 1000.0;
+        total_prompt = total_prompt.saturating_add(p_tok);
+        total_comp = total_comp.saturating_add(c_tok);
+        raw_spans.push((
+            format!("llm.step.{} ({})", step_idx + 1, profile.get_model_id()),
+            step_ms,
+            DynamicTone::Primary,
+        ));
+        if calls.is_empty() && !text.is_empty() && !cancel_flag.load(Ordering::Acquire) {
+            let (cleaned_text, inline_calls): (String, Vec<LlmToolCall>) =
+                extract_inline_tool_calls_from_text(&text);
+            if !inline_calls.is_empty() {
+                text = cleaned_text;
+                calls = inline_calls;
+            }
+        }
+        if calls.is_empty() || cancel_flag.load(Ordering::Acquire) {
+            if !final_text.is_empty() && !text.is_empty() && step_idx > 0 {
+                final_text.push_str("\n\n");
+                final_text.push_str(&text);
+            } else if !text.is_empty() {
+                final_text = text;
+            }
+            break;
+        }
+        if !text.is_empty() {
+            if !final_text.is_empty() {
+                final_text.push_str("\n\n");
+            }
+            final_text.push_str(&text);
+        }
+        let mut assistant_msg: LlmChatMessage =
+            LlmChatMessage::new(LlmMessageRole::Assistant, text.clone());
+        assistant_msg.set_tool_calls(calls.clone());
+        convo.push(assistant_msg);
+        let mut step_paused_for_approval: bool = false;
+        for call in calls.iter() {
+            if cancel_flag.load(Ordering::Acquire) {
+                break;
+            }
+            on_event(LlmStreamEvent::ToolStarted(call.get_name().clone()));
+            let tool_start: Instant = Instant::now();
+            let preflight: PreFlightValidationResult =
+                preflight_validate_tool_call(engine, call.get_name(), call.get_arguments_json());
+            let attempted_next: u64 = metrics.get_tool_calls_attempted().saturating_add(1);
+            let _: &mut CoordinationMetrics = metrics.set_tool_calls_attempted(attempted_next);
+            if preflight.get_was_repaired() {
+                let rep_next: u64 = metrics.get_tool_calls_repaired().saturating_add(1);
+                let _: &mut CoordinationMetrics = metrics.set_tool_calls_repaired(rep_next);
+            }
+            let normalized_args: String = preflight.get_normalized_json().clone();
+            let (call_category, call_source, call_display_name): (
+                AgentCallCategory,
+                String,
+                String,
+            ) = classify_agent_call(call.get_name(), &normalized_args, plugin_tools);
+            let record_id: String = if call.get_call_id().trim().is_empty() {
+                format!("call-{}-{}", step_idx + 1, call_records.len() + 1)
+            } else {
+                call.get_call_id().clone()
+            };
+            let started_at: String = Local::now().format(CALL_TRACE_TIME_FORMAT).to_string();
+            let mut active_record: AgentCallRecord = AgentCallRecord::new(
+                record_id,
+                call_category,
+                call_source,
+                call_display_name,
+                normalized_args.clone(),
+                AgentCallStatus::Running,
+            );
+            active_record.set_timestamp(started_at);
+            on_event(LlmStreamEvent::CallStarted(active_record.clone()));
+            let (raw_tool_json, mutated, maybe_approval): (
+                String,
+                bool,
+                Option<LlmPendingApproval>,
+            ) = if call.get_name().as_str() == TOOL_UPDATE_TASK_CHARTER {
+                let out_json: String = execute_update_task_charter_tool(
+                    charter,
+                    Some(blackboard),
+                    preflight.get_repaired_args(),
+                    DEFAULT_COORD_ACTOR,
+                );
+                charter_dirty = true;
+                on_event(LlmStreamEvent::CharterUpdated(charter.clone()));
+                (out_json, false, None)
+            } else if call.get_name().as_str() == TOOL_EXPAND_TOOLSET {
+                let out_json: String = execute_expand_toolset_tool(
+                    role,
+                    preflight.get_repaired_args(),
+                    &mut expanded_domains,
+                );
+                (out_json, false, None)
+            } else if let Some(val_err) = preflight.try_get_validation_error() {
+                (
+                    format_tool_error_with_hint(
+                        call.get_name(),
+                        RPC_ERR_BAD_REQUEST,
+                        val_err,
+                        HINT_RUNTIME_RPC_ERROR,
+                    ),
+                    false,
+                    None,
+                )
+            } else {
+                let normalized_call: LlmToolCall = LlmToolCall::new(
+                    call.get_call_id().clone(),
+                    call.get_name().clone(),
+                    normalized_args.clone(),
+                );
+                execute_agent_tool_call_with_client_control(
+                    engine,
+                    &normalized_call,
+                    &mut plugin_dispatch,
+                    client_control,
+                )
+            };
+            let tool_ms: f32 = tool_start.elapsed().as_secs_f32() * 1000.0;
+            let tool_dur_ms: u64 = tool_start.elapsed().as_millis() as u64;
+            if mutated {
+                workspace_mutated = true;
+            }
+            if let Some(mut approval) = maybe_approval {
+                approval.set_tool_call_id(call.get_call_id().clone());
+                approval.set_tool_name(call.get_name().clone());
+                let approval_note: String = format!(
+                    "Awaiting approval ({}): {}",
+                    approval.get_approval_id(),
+                    approval.get_reason()
+                );
+                active_record.set_status(AgentCallStatus::AwaitingApproval);
+                active_record.set_duration_ms(tool_dur_ms);
+                active_record.set_output_text(approval_note);
+                on_event(LlmStreamEvent::CallFinished(active_record.clone()));
+                call_records.push(active_record);
+                pending_approvals.push(approval);
+                step_paused_for_approval = true;
+                raw_spans.push((
+                    format!("tool.{} (awaiting approval)", call.get_name()),
+                    tool_ms,
+                    DynamicTone::Warning,
+                ));
+                continue;
+            }
+            let is_err: bool = is_tool_result_error(&raw_tool_json);
+            if !is_err {
+                let succ_next: u64 = metrics.get_tool_calls_succeeded().saturating_add(1);
+                let _: &mut CoordinationMetrics = metrics.set_tool_calls_succeeded(succ_next);
+            }
+            let trace_output: String =
+                budget_tool_output(&raw_tool_json, MAX_CALL_RECORD_OUTPUT_CHARS);
+            active_record.set_status(if is_err {
+                AgentCallStatus::Failed
+            } else {
+                AgentCallStatus::Succeeded
+            });
+            active_record.set_duration_ms(tool_dur_ms);
+            active_record.set_output_text(trace_output);
+            on_event(LlmStreamEvent::CallFinished(active_record.clone()));
+            call_records.push(active_record);
+            let mut budgeted_json: String =
+                budget_tool_output(&raw_tool_json, MAX_TOOL_OUTPUT_CHARS);
+            let (advisor_hint, loop_prevented): (Option<String>, bool) = advisor.record_outcome(
+                call.get_name(),
+                preflight.get_target_key(),
+                &raw_tool_json,
+                is_err,
+            );
+            if loop_prevented {
+                let loops_next: u64 = metrics.get_doom_loops_prevented().saturating_add(1);
+                let _: &mut CoordinationMetrics = metrics.set_doom_loops_prevented(loops_next);
+            }
+            if let Some(hint_text) = advisor_hint {
+                budgeted_json = inject_loop_guard_hint(&budgeted_json, &hint_text);
+            }
+            on_event(LlmStreamEvent::MetricsUpdated(metrics.clone()));
+            total_tools += 1;
+            raw_spans.push((
+                format!("tool.{}", call.get_name()),
+                tool_ms,
+                if is_err {
+                    DynamicTone::Warning
+                } else {
+                    DynamicTone::Success
+                },
+            ));
+            let mut tool_msg: LlmChatMessage =
+                LlmChatMessage::new(LlmMessageRole::Tool, budgeted_json);
+            tool_msg.set_tool_call_id(call.get_call_id().clone());
+            tool_msg.set_tool_name(call.get_name().clone());
+            convo.push(tool_msg);
+        }
+        if step_paused_for_approval {
+            suspended_convo = convo.get(sys_len..).unwrap_or(&[]).to_vec();
+            break;
+        }
+    }
+    let total_ms: f32 = (turn_start.elapsed().as_secs_f32() * 1000.0).max(0.01);
+    let spans: Vec<DynamicTraceSpan> = build_normalized_trace_spans(raw_spans, total_ms);
+    let mut result: LlmAgentTurnResult = LlmAgentTurnResult::new(
+        final_text,
+        profile.get_model_id().clone(),
+        total_tools,
+        turn_start.elapsed().as_millis() as u64,
+        total_prompt,
+        total_comp,
+    );
+    result.set_trace_spans(spans);
+    result.set_pending_approvals(pending_approvals);
+    result.set_workspace_mutated(workspace_mutated);
+    result.set_suspended_convo(suspended_convo);
+    result.set_call_records(call_records);
+    result.set_coordination_metrics(metrics);
+    if charter_dirty || charter.has_active_content() {
+        result.set_updated_charter(Some(Box::new(charter.clone())));
+    }
+    Ok(result)
+}
+
+/// WebAssembly stub returning an unsupported error for native coordinated streaming LLM execution.
+///
+/// # Arguments
+///
+/// - `&AgentRuntimeEngine` - Active runtime engine (unused on WebAssembly).
+/// - `&ModelProviderProfile` - Target custom model profile (unused on WebAssembly).
+/// - `&[LlmChatMessage]` - Conversation message history (unused on WebAssembly).
+/// - `(&[PluginToolSpec], Option<&str>, Option<&ClientControlHandler>)` - Plugin tool specs, optional persona, and optional client control handler (unused on WebAssembly).
+/// - `(&mut TaskCharter, &CoordinationBlackboard, AgentCoordinationRole, u8, u8)` - Coordination context tuple (unused on WebAssembly).
+/// - `(&AtomicBool, EventFn, PluginFn)` - Cancellation and callback tuple (unused on WebAssembly).
+///
+/// # Returns
+///
+/// - `Result<LlmAgentTurnResult, String>` - Always returns `Err(ERR_WASM_LLM_UNSUPPORTED)`.
+#[cfg(target_arch = "wasm32")]
+pub fn run_agent_turn_streaming_coordinated<EventFn, PluginFn>(
+    _engine: &AgentRuntimeEngine,
+    _profile: &ModelProviderProfile,
+    _history: &[LlmChatMessage],
+    _control_context: (
+        &[PluginToolSpec],
+        Option<&str>,
+        Option<&ClientControlHandler>,
+    ),
+    _coord_context: (
+        &mut TaskCharter,
+        &CoordinationBlackboard,
+        AgentCoordinationRole,
+        u8,
+        u8,
+    ),
+    _callbacks: (&AtomicBool, EventFn, PluginFn),
 ) -> Result<LlmAgentTurnResult, String>
 where
     EventFn: FnMut(LlmStreamEvent),

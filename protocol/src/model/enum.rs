@@ -94,6 +94,10 @@ pub enum LlmStreamEvent {
     CallStarted(AgentCallRecord),
     /// Structured live notification emitted when a tool, MCP, client-control, or skill call finishes.
     CallFinished(AgentCallRecord),
+    /// Live notification emitted when the active [`TaskCharter`] is updated during an agent turn.
+    CharterUpdated(TaskCharter),
+    /// Live notification emitted when [`CoordinationMetrics`] advance during an agent turn.
+    MetricsUpdated(CoordinationMetrics),
     /// Terminal completion payload containing the finalized turn result or error string.
     Completed(Result<LlmAgentTurnResult, String>),
 }

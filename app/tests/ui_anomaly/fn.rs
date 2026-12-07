@@ -1751,3 +1751,158 @@ fn chat_agent_context_inspector_strip_and_inline_call_cards_render_cleanly() {
     );
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
 }
+
+#[test]
+fn charter_inspector_chip_slash_commands_and_compaction_render_zero_anomalies() {
+    reset_reactive_runtime();
+    let ws: PathBuf = make_app_temp_dir("charter_inspector_ui");
+    let mut spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1440,
+        900,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    spec.set_initial_scale(2.0);
+    let (mut app, state): (App, AgentClientState) = create_agent_app_for_platform(spec).unwrap();
+    let _: FrameStats = app.step_frame().unwrap();
+    let mut initial_charter: TaskCharter = state.get_task_charter().get_untracked();
+    assert!(initial_charter.init_goal_if_empty("Deliver societal-rule multi-agent coordination"));
+    let _: bool = state.get_task_charter().set(initial_charter);
+    state.submit_user_input("/charter pin constraint Zero std::sync::Mutex");
+    state.submit_user_input("/charter add milestone Implement dual-anchor lock");
+    state.submit_user_input("/charter add milestone Add Charter inspector pill");
+    state.submit_user_input("/charter done m-1");
+    state.submit_user_input("/charter decide Keep system prompt prefix static");
+    state.submit_user_input("/charter focus Verify UI anomaly audit");
+    state.submit_user_input("/coord status");
+    let _: Vec<TerritoryLease> = state
+        .coordination_blackboard()
+        .claim_paths("builder-1", &["runtime/src/coordination".to_string()], true)
+        .expect("claim lease");
+    let _: BlackboardFact = state.coordination_blackboard().publish_fact(
+        "build.wasm",
+        "0 warnings in euv-agent-*",
+        "builder-1",
+    );
+    state.refresh_blackboard_snapshot();
+    for idx in 0..8 {
+        state.push_chat_turn(
+            ChatRole::User,
+            "User",
+            format!("Long task discussion turn {idx}: {}", "detail ".repeat(30)),
+            Vec::new(),
+        );
+    }
+    assert!(state.compact_active_conversation(COMPACT_TRIGGER_MANUAL));
+    let after_compact_msgs: Vec<ChatMessageData> = state.get_chat_messages().get_untracked();
+    assert!(
+        after_compact_msgs[0]
+            .get_content()
+            .contains(COMPACT_CHARTER_HEADING)
+    );
+    assert!(
+        after_compact_msgs[0]
+            .get_content()
+            .contains("Zero std::sync::Mutex")
+    );
+    assert!(
+        after_compact_msgs[0]
+            .get_content()
+            .contains("Add Charter inspector pill")
+    );
+    assert_eq!(
+        state
+            .get_task_charter()
+            .get_untracked()
+            .get_compaction_count(),
+        1
+    );
+    let mut metrics: CoordinationMetrics = state.get_coordination_metrics().get_untracked();
+    let _: &mut CoordinationMetrics = metrics
+        .set_schema_tokens_saved(960)
+        .set_folded_tokens_saved(420)
+        .set_tool_calls_attempted(10)
+        .set_tool_calls_succeeded(9)
+        .set_tool_calls_repaired(2)
+        .set_doom_loops_prevented(1)
+        .set_active_tool_count(9)
+        .set_total_tool_count(35);
+    let _: bool = state.get_coordination_metrics().set(metrics);
+    state.toggle_chat_inspector_tab(ChatInspectorTab::Charter);
+    assert_eq!(
+        state.get_chat_inspector_tab().get_untracked(),
+        Some(ChatInspectorTab::Charter)
+    );
+    let _: FrameStats = app.step_frame().unwrap();
+    for _ in 0..24 {
+        if !app.has_active_animations() {
+            break;
+        }
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let light_rep: UiAnomalyReport =
+        UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
+    assert_eq!(
+        light_rep.get_error_count(),
+        0,
+        "Light Charter inspector drawer UI anomaly errors: {:?}",
+        light_rep.get_findings()
+    );
+    let mut charter_bounds: Option<Rect> = None;
+    let mut charter_radii: Option<(CornerRadius, CornerRadius)> = None;
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            for (idx, node) in tree.get_nodes().iter().enumerate() {
+                if !node.get_alive() {
+                    continue;
+                }
+                let is_charter: bool = node.a11y_props_ref().is_some_and(|a: &A11yProps| {
+                    a.get_role() == A11yRole::Button && a.get_label() == CHAT_INSPECTOR_A11Y_CHARTER
+                });
+                if is_charter {
+                    let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                    charter_bounds = tree.node_screen_bounds(nid);
+                    let idle_r: CornerRadius = node.paint_ref().get_radius();
+                    let hover_r: CornerRadius = node
+                        .hover_paint()
+                        .expect("charter chip hover paint")
+                        .get_radius();
+                    charter_radii = Some((idle_r, hover_r));
+                    break;
+                }
+            }
+        },
+        (),
+    );
+    let bounds: Rect = charter_bounds.expect("charter chip must mount");
+    assert!((bounds.get_height() - CHAT_TOOLBAR_CHIP_HEIGHT_PX).abs() <= 0.5);
+    let expected_radius: CornerRadius = CornerRadius::all(RADIUS_PILL);
+    assert_eq!(charter_radii, Some((expected_radius, expected_radius)));
+    state.toggle_theme_mode();
+    let _: FrameStats = app.step_frame().unwrap();
+    let dark_rep: UiAnomalyReport =
+        UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
+    assert_eq!(
+        dark_rep.get_error_count(),
+        0,
+        "Dark Charter inspector drawer UI anomaly errors: {:?}",
+        dark_rep.get_findings()
+    );
+    state.submit_user_input("/charter reset");
+    assert!(
+        !state
+            .get_task_charter()
+            .get_untracked()
+            .has_active_content()
+    );
+    assert!(
+        state
+            .coordination_blackboard()
+            .snapshot()
+            .get_leases()
+            .is_empty()
+    );
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}

@@ -78,6 +78,8 @@ pub enum ChatInspectorTab {
     Mcp,
     /// Chronological execution trace of MCP calls, workspace/plugin tool calls, client-control actions, and skill loads.
     Calls,
+    /// Compaction-proof Mission Charter, milestones, constraints, blackboard leases/facts, and coordination savings telemetry.
+    Charter,
 }
 
 /// Quick category filter applied inside the Chat Execution Trace Drawer.

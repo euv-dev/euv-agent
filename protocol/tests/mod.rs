@@ -2,6 +2,7 @@ mod analytics;
 mod client_control;
 mod command;
 mod config;
+mod coordination;
 mod dynamic_ui;
 mod model;
 mod permission;

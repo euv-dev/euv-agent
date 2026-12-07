@@ -1,0 +1,374 @@
+use super::*;
+
+/// Property-rights territory leasing and deduplicated fact ledger operations for [`CoordinationBlackboard`].
+impl CoordinationBlackboard {
+    /// Acquires a shared read guard on the internal `tokio::sync::RwLock`.
+    ///
+    /// # Returns
+    ///
+    /// - `RwLockReadGuard<'_, CoordinationBlackboardInner>` - Shared read guard.
+    fn read_inner(&self) -> RwLockReadGuard<'_, CoordinationBlackboardInner> {
+        let Self { inner } = self;
+        if let Ok(guard) = inner.try_read() {
+            return guard;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if Handle::try_current().is_ok() {
+                block_in_place(|| inner.blocking_read())
+            } else {
+                inner.blocking_read()
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            inner.try_read().expect(ERR_BLACKBOARD_LOCK)
+        }
+    }
+
+    /// Acquires an exclusive write guard on the internal `tokio::sync::RwLock`.
+    ///
+    /// # Returns
+    ///
+    /// - `RwLockWriteGuard<'_, CoordinationBlackboardInner>` - Exclusive write guard.
+    fn write_inner(&self) -> RwLockWriteGuard<'_, CoordinationBlackboardInner> {
+        let Self { inner } = self;
+        if let Ok(guard) = inner.try_write() {
+            return guard;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if Handle::try_current().is_ok() {
+                block_in_place(|| inner.blocking_write())
+            } else {
+                inner.blocking_write()
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            inner.try_write().expect(ERR_BLACKBOARD_LOCK)
+        }
+    }
+
+    /// Atomically claims one or more normalized workspace path prefixes for `owner_agent`, rejecting overlapping exclusive lease conflicts.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Claiming agent roster handle.
+    /// - `&[String]` - Workspace-relative file or directory path prefixes to lease.
+    /// - `bool` - `true` for exclusive write lease; `false` for shared read lease.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<Vec<TerritoryLease>, String>` - Acquired leases or conflict diagnostic naming the conflicting owner and path.
+    pub fn claim_paths(
+        &self,
+        owner_agent: &str,
+        paths: &[String],
+        exclusive: bool,
+    ) -> Result<Vec<TerritoryLease>, String> {
+        let owner: &str = owner_agent.trim();
+        if owner.is_empty() {
+            return Err(ERR_LEASE_EMPTY_OWNER.to_string());
+        }
+        let mut normalized: Vec<String> = Vec::new();
+        for raw in paths.iter() {
+            let clean: String = normalize_lease_path(raw);
+            if !clean.is_empty() && !normalized.iter().any(|p: &String| p == &clean) {
+                normalized.push(clean);
+            }
+        }
+        if normalized.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut guard: RwLockWriteGuard<'_, CoordinationBlackboardInner> = self.write_inner();
+        for candidate in normalized.iter() {
+            for existing in guard.leases.iter() {
+                if existing.get_owner_agent().eq_ignore_ascii_case(owner) {
+                    continue;
+                }
+                if (exclusive || existing.get_exclusive())
+                    && lease_paths_overlap(candidate, existing.get_path_prefix())
+                {
+                    return Err(format!(
+                        "territory conflict on `{candidate}`: already leased by `@{}` (`{}`)",
+                        existing.get_owner_agent(),
+                        existing.get_path_prefix()
+                    ));
+                }
+            }
+        }
+        guard.revision = guard.revision.saturating_add(1);
+        let rev: u64 = guard.revision;
+        let mut granted: Vec<TerritoryLease> = Vec::with_capacity(normalized.len());
+        for path_prefix in normalized.into_iter() {
+            if let Some(existing) = guard.leases.iter_mut().find(|l: &&mut TerritoryLease| {
+                l.get_owner_agent().eq_ignore_ascii_case(owner)
+                    && l.get_path_prefix() == &path_prefix
+            }) {
+                let _: &mut TerritoryLease = existing
+                    .set_exclusive(existing.get_exclusive() || exclusive)
+                    .set_acquired_revision(rev);
+                granted.push(existing.clone());
+            } else {
+                let lease: TerritoryLease =
+                    TerritoryLease::new(path_prefix, owner.to_string(), exclusive, rev);
+                guard.leases.push(lease.clone());
+                granted.push(lease);
+            }
+        }
+        Ok(granted)
+    }
+
+    /// Releases all territory leases held by `owner_agent`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Agent roster handle whose leases should be released.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Number of released territory leases.
+    pub fn release_paths(&self, owner_agent: &str) -> usize {
+        let owner: &str = owner_agent.trim();
+        let mut guard: RwLockWriteGuard<'_, CoordinationBlackboardInner> = self.write_inner();
+        let before: usize = guard.leases.len();
+        guard
+            .leases
+            .retain(|lease: &TerritoryLease| !lease.get_owner_agent().eq_ignore_ascii_case(owner));
+        let released: usize = before.saturating_sub(guard.leases.len());
+        if released > 0 {
+            guard.revision = guard.revision.saturating_add(1);
+        }
+        released
+    }
+
+    /// Checks whether `owner_agent` accessing `path` conflicts with any existing lease held by another agent.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Requesting agent roster handle.
+    /// - `&str` - Candidate workspace-relative path.
+    /// - `bool` - `true` for a write access check, `false` for read access.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<TerritoryLease>` - Conflicting lease when blocked by another owner.
+    #[must_use]
+    pub fn check_conflict(
+        &self,
+        owner_agent: &str,
+        path: &str,
+        write: bool,
+    ) -> Option<TerritoryLease> {
+        let clean: String = normalize_lease_path(path);
+        if clean.is_empty() {
+            return None;
+        }
+        let owner: &str = owner_agent.trim();
+        let guard: RwLockReadGuard<'_, CoordinationBlackboardInner> = self.read_inner();
+        guard
+            .leases
+            .iter()
+            .find(|lease: &&TerritoryLease| {
+                !lease.get_owner_agent().eq_ignore_ascii_case(owner)
+                    && (write || lease.get_exclusive())
+                    && lease_paths_overlap(&clean, lease.get_path_prefix())
+            })
+            .cloned()
+    }
+
+    /// Publishes or updates a deduplicated verified workspace fact keyed by normalized lowercase key.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Canonical fact key.
+    /// - `&str` - Compact verified fact value.
+    /// - `&str` - Source agent roster handle.
+    ///
+    /// # Returns
+    ///
+    /// - `BlackboardFact` - Stored deduplicated fact record with assigned revision.
+    pub fn publish_fact(&self, key: &str, value: &str, source_agent: &str) -> BlackboardFact {
+        let norm_key: String = key.trim().to_ascii_lowercase();
+        let clean_val: String = normalize_single_line(value, 220);
+        let clean_src: String = if source_agent.trim().is_empty() {
+            DEFAULT_COORD_ACTOR.to_string()
+        } else {
+            source_agent.trim().to_string()
+        };
+        let mut guard: RwLockWriteGuard<'_, CoordinationBlackboardInner> = self.write_inner();
+        if let Some(existing) = guard.facts.get(&norm_key)
+            && existing.get_value() == &clean_val
+            && existing.get_source_agent() == &clean_src
+        {
+            return existing.clone();
+        }
+        guard.revision = guard.revision.saturating_add(1);
+        let rev: u64 = guard.revision;
+        let fact: BlackboardFact = BlackboardFact::new(norm_key.clone(), clean_val, clean_src, rev);
+        let _: Option<BlackboardFact> = guard.facts.insert(norm_key, fact.clone());
+        fact
+    }
+
+    /// Retrieves a verified fact by key (case-insensitive).
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Fact key to look up.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<BlackboardFact>` - Cloned fact when present.
+    #[must_use]
+    pub fn get_fact(&self, key: &str) -> Option<BlackboardFact> {
+        let norm_key: String = key.trim().to_ascii_lowercase();
+        let guard: RwLockReadGuard<'_, CoordinationBlackboardInner> = self.read_inner();
+        guard.facts.get(&norm_key).cloned()
+    }
+
+    /// Returns up to `limit` relevant facts prioritized by keyword overlap with `query` and recency revision.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Task objective or prompt text used to score relevance.
+    /// - `usize` - Maximum number of facts returned.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<BlackboardFact>` - Ranked compact fact list for scoped delegation.
+    #[must_use]
+    pub fn relevant_facts(&self, query: &str, limit: usize) -> Vec<BlackboardFact> {
+        if limit == 0 {
+            return Vec::new();
+        }
+        let guard: RwLockReadGuard<'_, CoordinationBlackboardInner> = self.read_inner();
+        let terms: Vec<String> = query
+            .to_ascii_lowercase()
+            .split(|c: char| !c.is_alphanumeric() && c != '_' && c != '.' && c != '/')
+            .filter(|w: &&str| w.len() >= 3)
+            .map(str::to_string)
+            .collect();
+        let mut scored: Vec<(usize, u64, BlackboardFact)> = guard
+            .facts
+            .values()
+            .map(|fact: &BlackboardFact| {
+                let hay: String = format!(
+                    "{} {}",
+                    fact.get_key().to_ascii_lowercase(),
+                    fact.get_value().to_ascii_lowercase()
+                );
+                let hits: usize = terms
+                    .iter()
+                    .filter(|term: &&String| hay.contains(term.as_str()))
+                    .count();
+                (hits, fact.get_revision(), fact.clone())
+            })
+            .collect();
+        scored.sort_by(
+            |a: &(usize, u64, BlackboardFact), b: &(usize, u64, BlackboardFact)| {
+                b.0.cmp(&a.0)
+                    .then_with(|| b.1.cmp(&a.1))
+                    .then_with(|| a.2.get_key().cmp(b.2.get_key()))
+            },
+        );
+        scored
+            .into_iter()
+            .take(limit)
+            .map(|(_, _, fact): (usize, u64, BlackboardFact)| fact)
+            .collect()
+    }
+
+    /// Returns an immutable UI-friendly snapshot of active leases and verified facts.
+    ///
+    /// # Returns
+    ///
+    /// - `CoordinationBlackboardSnapshot` - Cloned leases, sorted facts, and revision.
+    #[must_use]
+    pub fn snapshot(&self) -> CoordinationBlackboardSnapshot {
+        let guard: RwLockReadGuard<'_, CoordinationBlackboardInner> = self.read_inner();
+        let facts: Vec<BlackboardFact> = guard.facts.values().cloned().collect();
+        CoordinationBlackboardSnapshot::new(guard.leases.clone(), facts, guard.revision)
+    }
+
+    /// Clears all leases and facts when resetting a conversation thread.
+    pub fn clear(&self) {
+        let mut guard: RwLockWriteGuard<'_, CoordinationBlackboardInner> = self.write_inner();
+        guard.leases.clear();
+        guard.facts.clear();
+        guard.revision = guard.revision.saturating_add(1);
+    }
+}
+
+/// Optional validation error accessor for [`PreFlightValidationResult`].
+impl PreFlightValidationResult {
+    /// Returns the pre-flight contract error message when validation failed.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&str>` - Validation diagnostic when rejected, or `None` when ready to execute.
+    #[must_use]
+    pub fn try_get_validation_error(&self) -> Option<&str> {
+        let Self {
+            validation_error, ..
+        } = self;
+        validation_error.as_deref()
+    }
+}
+
+/// Escalating recovery coaching and circuit-breaking doom-loop prevention for [`ToolFailureAdvisor`].
+impl ToolFailureAdvisor {
+    /// Records a tool invocation outcome and returns `(optional_hint, doom_loop_prevented)`:
+    /// - Success clears consecutive failure tracking for `(tool_name, target_key)`.
+    /// - 1st error emits targeted recovery coaching tailored to `tool_name`.
+    /// - 2nd+ repeated error triggers a circuit-breaking strategy pivot warning and marks `doom_loop_prevented = true`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Invoked tool name.
+    /// - `&str` - Canonical normalized target identifier (`path`, `command`, `query`, or args).
+    /// - `&str` - Brief error diagnostic from the tool result.
+    /// - `bool` - `true` when the tool returned an error or failed pre-flight validation.
+    ///
+    /// # Returns
+    ///
+    /// - `(Option<String>, bool)` - `(actionable_coaching_or_circuit_break, doom_loop_prevented)`.
+    pub fn record_outcome(
+        &mut self,
+        tool_name: &str,
+        target_key: &str,
+        error_summary: &str,
+        is_error: bool,
+    ) -> (Option<String>, bool) {
+        let key: (String, String) = (tool_name.to_string(), target_key.to_string());
+        if !is_error {
+            let _: Option<usize> = self.get_mut_target_errors().remove(&key);
+            let _: Option<usize> = self.get_mut_tool_errors().remove(tool_name);
+            return (None, false);
+        }
+        let target_entry: &mut usize = self.get_mut_target_errors().entry(key).or_insert(0);
+        *target_entry = target_entry.saturating_add(1);
+        let target_count: usize = *target_entry;
+        let tool_entry: &mut usize = self
+            .get_mut_tool_errors()
+            .entry(tool_name.to_string())
+            .or_insert(0);
+        *tool_entry = tool_entry.saturating_add(1);
+        let snippet: String = normalize_single_line(error_summary, 140);
+        if target_count >= CIRCUIT_BREAK_FAILURE_THRESHOLD {
+            let pivot: String = format!(
+                "Circuit-breaker: `{tool_name}` failed {target_count} consecutive times on `{target_key}` ({snippet}). STOP repeating this call; switch strategy (inspect with `read_file`/`list_directory`, change approach, or report blocker to user)."
+            );
+            return (Some(pivot), true);
+        }
+        let coaching: &str = match tool_name {
+            TOOL_EDIT_FILE => COACH_EDIT_FILE,
+            TOOL_READ_FILE => COACH_READ_FILE,
+            TOOL_WRITE_FILE => COACH_WRITE_FILE,
+            TOOL_RUN_COMMAND => COACH_RUN_COMMAND,
+            TOOL_SEARCH_FILES => COACH_SEARCH_FILES,
+            _ => COACH_GENERIC_TOOL,
+        };
+        (Some(coaching.to_string()), false)
+    }
+}

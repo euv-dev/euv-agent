@@ -288,6 +288,10 @@ impl AgentClientState {
             dynamic_blocks: Signal::new(Vec::new()),
             message_blocks: Signal::new(BTreeMap::new()),
             thread_call_records: Signal::new(Vec::new()),
+            task_charter: Signal::new(TaskCharter::default()),
+            coordination_metrics: Signal::new(CoordinationMetrics::default()),
+            coordination_blackboard: CoordinationBlackboard::default(),
+            blackboard_snapshot: Signal::new(CoordinationBlackboardSnapshot::default()),
             chat_inspector_tab: Signal::new(None),
             chat_trace_filter: Signal::new(ChatTraceFilter::All),
             expanded_call_ids: Signal::new(BTreeSet::new()),
@@ -404,6 +408,8 @@ impl AgentClientState {
         let msg_blocks: BTreeMap<String, Vec<DynamicUiBlock>> =
             self.get_message_blocks().get_untracked();
         let call_records: Vec<AgentCallRecord> = self.get_thread_call_records().get_untracked();
+        let charter: TaskCharter = self.get_task_charter().get_untracked();
+        let coord_metrics: CoordinationMetrics = self.get_coordination_metrics().get_untracked();
         let mut threads: Vec<AgentConversationThread> = self.get_threads().get_untracked();
         if let Some(entry) = threads
             .iter_mut()
@@ -431,6 +437,8 @@ impl AgentClientState {
             entry.set_dynamic_blocks(blocks);
             entry.set_message_blocks(msg_blocks);
             entry.set_call_records(call_records);
+            entry.set_task_charter(charter);
+            entry.set_coordination_metrics(coord_metrics);
         }
         let _: bool = self.get_threads().set(threads);
     }
@@ -465,6 +473,12 @@ impl AgentClientState {
         let _: bool = self.get_message_blocks().set(BTreeMap::new());
         let _: bool = self.get_thread_call_records().set(Vec::new());
         let _: bool = self.get_expanded_call_ids().set(BTreeSet::new());
+        let _: bool = self.get_task_charter().set(TaskCharter::default());
+        let _: bool = self
+            .get_coordination_metrics()
+            .set(CoordinationMetrics::default());
+        self.coordination_blackboard().clear();
+        self.refresh_blackboard_snapshot();
         let _: bool = self
             .get_streaming_msg_content()
             .set_if_changed(String::new());
@@ -680,6 +694,12 @@ impl AgentClientState {
             let _: bool = self
                 .get_thread_call_records()
                 .set(target.get_call_records().clone());
+            let _: bool = self
+                .get_task_charter()
+                .set(target.get_task_charter().clone());
+            let _: bool = self
+                .get_coordination_metrics()
+                .set(target.get_coordination_metrics().clone());
             let _: bool = self.get_expanded_call_ids().set(BTreeSet::new());
             let _: bool = self
                 .get_center_view()
@@ -1333,6 +1353,8 @@ impl AgentClientState {
             let mut delta_buf: String = String::new();
             let mut tool_notice: Option<String> = None;
             let mut call_events: Vec<(bool, AgentCallRecord)> = Vec::new();
+            let mut live_charter_update: Option<TaskCharter> = None;
+            let mut live_metrics_update: Option<CoordinationMetrics> = None;
             let mut completed_outcome: Option<LlmTurnOutcome> = None;
             {
                 let mut guard: RefMut<'_, Option<(u64, Receiver<LlmStreamEvent>)>> =
@@ -1357,6 +1379,12 @@ impl AgentClientState {
                                 Ok(LlmStreamEvent::CallFinished(record)) => {
                                     call_events.push((true, record));
                                 }
+                                Ok(LlmStreamEvent::CharterUpdated(updated_charter)) => {
+                                    live_charter_update = Some(updated_charter);
+                                }
+                                Ok(LlmStreamEvent::MetricsUpdated(updated_metrics)) => {
+                                    live_metrics_update = Some(updated_metrics);
+                                }
                                 Ok(LlmStreamEvent::Completed(outcome)) => {
                                     completed_outcome = Some(outcome);
                                     break;
@@ -1379,7 +1407,22 @@ impl AgentClientState {
                     *guard = None;
                 }
             }
-            let had_call_events: bool = !call_events.is_empty();
+            let had_coord_events: bool =
+                live_charter_update.is_some() || live_metrics_update.is_some();
+            if let Some(updated_charter) = live_charter_update {
+                let _: bool = self.get_task_charter().set(updated_charter);
+                self.refresh_blackboard_snapshot();
+            }
+            if let Some(live_metrics) = live_metrics_update {
+                let mut merged: CoordinationMetrics =
+                    self.get_coordination_metrics().get_untracked();
+                let _: &mut CoordinationMetrics = merged
+                    .set_active_tool_count(live_metrics.get_active_tool_count())
+                    .set_total_tool_count(live_metrics.get_total_tool_count())
+                    .set_budget_tier(live_metrics.get_budget_tier());
+                let _: bool = self.get_coordination_metrics().set(merged);
+            }
+            let had_call_events: bool = !call_events.is_empty() || had_coord_events;
             let mut refresh_prog_needed: bool = false;
             for (finished, rec) in call_events.into_iter() {
                 if finished && rec.get_category() == AgentCallCategory::SkillLoad {
@@ -1500,6 +1543,14 @@ impl AgentClientState {
                             .saturating_add(turn_tokens),
                     );
                     self.get_last_context_tokens().set(turn_tokens);
+                    let mut thread_metrics: CoordinationMetrics =
+                        self.get_coordination_metrics().get_untracked();
+                    thread_metrics.merge_turn_delta(turn.get_coordination_metrics());
+                    let _: bool = self.get_coordination_metrics().set(thread_metrics);
+                    if let Some(updated_charter) = turn.try_get_updated_charter() {
+                        let _: bool = self.get_task_charter().set(updated_charter.clone());
+                    }
+                    self.refresh_blackboard_snapshot();
                     let provider_name: String = self
                         .get_model_store()
                         .get_untracked()
@@ -2006,8 +2057,26 @@ impl AgentClientState {
         let split_idx: usize = msgs.len().saturating_sub(keep_recent);
         let older: &[ChatMessageData] = &msgs[..split_idx];
         let recent: Vec<ChatMessageData> = msgs[split_idx..].to_vec();
-        let summary_md: String =
+        let before_tokens: u64 = msgs
+            .iter()
+            .map(|m: &ChatMessageData| Self::estimate_text_tokens(m.get_content().as_str()))
+            .sum::<u64>();
+        let mut charter: TaskCharter = self.get_task_charter().get_untracked();
+        if charter.get_goal().trim().is_empty()
+            && let Some(first_user) = msgs
+                .iter()
+                .find(|m: &&ChatMessageData| m.get_role() == ChatRole::User)
+        {
+            let _: bool = charter.init_goal_if_empty(first_user.get_content().as_str());
+        }
+        charter.record_compaction();
+        let mut summary_md: String =
             Self::build_compacted_summary_markdown(older, recent.len(), trigger_label);
+        let charter_block: String = charter.render_compaction_section();
+        if !charter_block.is_empty() {
+            summary_md = format!("{charter_block}\n\n{summary_md}");
+        }
+        let _: bool = self.get_task_charter().set(charter);
         let seq: u64 = self.get_next_msg_seq().get();
         self.get_next_msg_seq().set(seq.saturating_add(1));
         let summary_id: String = format!("turn-{seq}");
@@ -2038,6 +2107,15 @@ impl AgentClientState {
             .iter()
             .map(|m: &ChatMessageData| Self::estimate_text_tokens(m.get_content().as_str()))
             .sum::<u64>();
+        let saved_compact: u64 = before_tokens.saturating_sub(compacted_tokens);
+        if saved_compact > 0 {
+            let mut metrics: CoordinationMetrics = self.get_coordination_metrics().get_untracked();
+            let total_saved: u64 = metrics
+                .get_compaction_tokens_saved()
+                .saturating_add(saved_compact);
+            let _: &mut CoordinationMetrics = metrics.set_compaction_tokens_saved(total_saved);
+            let _: bool = self.get_coordination_metrics().set(metrics);
+        }
         let _: bool = self.get_chat_messages().set(compacted);
         self.get_last_context_tokens().set(compacted_tokens);
         self.refresh_composer_telemetry();
@@ -3469,6 +3547,9 @@ impl AgentClientState {
             AgentCommand::Compact(maybe_arg) => {
                 self.handle_compact_command(maybe_arg.as_deref());
             }
+            AgentCommand::Charter(maybe_arg) => {
+                self.handle_charter_command(maybe_arg.as_deref());
+            }
             AgentCommand::Clear => {
                 let _: u64 = self.bump_llm_generation_and_cancel();
                 self.clear_queued_user_prompts();
@@ -3479,6 +3560,12 @@ impl AgentClientState {
                 let _: bool = self.get_message_blocks().set(BTreeMap::new());
                 let _: bool = self.get_thread_call_records().set(Vec::new());
                 let _: bool = self.get_expanded_call_ids().set(BTreeSet::new());
+                let _: bool = self.get_task_charter().set(TaskCharter::default());
+                let _: bool = self
+                    .get_coordination_metrics()
+                    .set(CoordinationMetrics::default());
+                self.coordination_blackboard().clear();
+                self.refresh_blackboard_snapshot();
                 let _: bool = self
                     .get_streaming_msg_content()
                     .set_if_changed(String::new());
@@ -3831,6 +3918,11 @@ impl AgentClientState {
                 );
             }
             AgentCommand::Prompt(prompt_text) => {
+                let mut charter: TaskCharter = self.get_task_charter().get_untracked();
+                if charter.init_goal_if_empty(&prompt_text) {
+                    let _: bool = self.get_task_charter().set(charter);
+                    self.sync_active_thread_snapshot();
+                }
                 let store: ModelConfigStore = self.get_model_store().get_untracked();
                 if store.active_profile().is_none() {
                     let action: DynamicUiBlock = DynamicUiBlock::ActionPanel {
@@ -3986,10 +4078,20 @@ impl AgentClientState {
                     profile.get_wire_api().display_label()
                 ),
             );
+            let bg_blackboard: CoordinationBlackboard = self.coordination_blackboard();
+            let mut bg_charter: TaskCharter = self.get_task_charter().get_untracked();
+            let active_perm_mode: PermissionMode =
+                self.get_permission_policy().get_untracked().get_mode();
+            let bg_role: AgentCoordinationRole = AgentCoordinationRole::from_role_and_permission(
+                DEFAULT_MAIN_AGENT_ROLE,
+                active_perm_mode,
+            );
+            let bg_occupancy: u8 = self.context_occupancy_pct();
+            let bg_threshold: u8 = prefs_snap.sanitized().get_auto_compact_threshold_pct();
             let _: JoinHandle<()> = spawn(move || {
                 let tx_stream: Sender<LlmStreamEvent> = tx.clone();
                 let res: LlmTurnOutcome = run_guarded_llm_worker(move || {
-                    run_agent_turn_streaming_with_client_control(
+                    run_agent_turn_streaming_coordinated(
                         &bg_engine,
                         &profile,
                         &llm_history,
@@ -3998,16 +4100,25 @@ impl AgentClientState {
                             custom_persona.as_deref(),
                             Some(&cc_handler),
                         ),
-                        &cancel_flag,
-                        move |ev: LlmStreamEvent| {
-                            let _: Result<(), std::sync::mpsc::SendError<LlmStreamEvent>> =
-                                tx_stream.send(ev);
-                        },
-                        move |req: &PluginToolCallRequest| -> Option<PluginToolCallResult> {
-                            let mut guard: RwLockWriteGuard<'_, PluginRegistry> =
-                                bg_registry.blocking_write();
-                            guard.dispatch_tool_call(req)
-                        },
+                        (
+                            &mut bg_charter,
+                            &bg_blackboard,
+                            bg_role,
+                            bg_occupancy,
+                            bg_threshold,
+                        ),
+                        (
+                            &cancel_flag,
+                            move |ev: LlmStreamEvent| {
+                                let _: Result<(), std::sync::mpsc::SendError<LlmStreamEvent>> =
+                                    tx_stream.send(ev);
+                            },
+                            move |req: &PluginToolCallRequest| -> Option<PluginToolCallResult> {
+                                let mut guard: RwLockWriteGuard<'_, PluginRegistry> =
+                                    bg_registry.blocking_write();
+                                guard.dispatch_tool_call(req)
+                            },
+                        ),
                     )
                 });
                 let _: Result<(), std::sync::mpsc::SendError<LlmStreamEvent>> =
@@ -5856,6 +5967,190 @@ impl AgentClientState {
         subagent_scheduler.clone()
     }
 
+    /// Returns a cloned thread-safe handle to the shared [`CoordinationBlackboard`].
+    ///
+    /// # Returns
+    ///
+    /// - `CoordinationBlackboard` - Cloned shared blackboard handle (zero `std::sync::Mutex`).
+    #[must_use]
+    pub fn coordination_blackboard(&self) -> CoordinationBlackboard {
+        let Self {
+            coordination_blackboard,
+            ..
+        } = self;
+        coordination_blackboard.clone()
+    }
+
+    /// Refreshes the reactive `blackboard_snapshot` signal from the live shared [`CoordinationBlackboard`].
+    pub fn refresh_blackboard_snapshot(&self) {
+        let snap: CoordinationBlackboardSnapshot = self.coordination_blackboard().snapshot();
+        let _: bool = self.get_blackboard_snapshot().set(snap);
+    }
+
+    /// Formats a crisp Markdown status report summarizing the active [`TaskCharter`], blackboard, and [`CoordinationMetrics`].
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Markdown summary suitable for `/charter status` output.
+    #[must_use]
+    pub fn render_charter_status_markdown(&self) -> String {
+        let charter: TaskCharter = self.get_task_charter().get_untracked();
+        let metrics: CoordinationMetrics = self.get_coordination_metrics().get_untracked();
+        let bb: CoordinationBlackboardSnapshot = self.coordination_blackboard().snapshot();
+        let (done, total): (usize, usize) = charter.milestone_progress();
+        let mut lines: Vec<String> = vec![
+            format!(
+                "**Mission Charter** (rev {} · compactions survived: {} · milestones {done}/{total})",
+                charter.get_revision(),
+                charter.get_compaction_count()
+            ),
+            format!(
+                "- **Tokens Saved**: ~{} tok (schema {}, folded {}, compact {}) · **Tool Success**: {}% ({}/{}) · **Repaired**: {} · **Loops Prevented**: {}",
+                Self::format_compact_tokens(metrics.total_tokens_saved()),
+                metrics.get_schema_tokens_saved(),
+                metrics.get_folded_tokens_saved(),
+                metrics.get_compaction_tokens_saved(),
+                metrics.tool_success_rate_pct(),
+                metrics.get_tool_calls_succeeded(),
+                metrics.get_tool_calls_attempted(),
+                metrics.get_tool_calls_repaired(),
+                metrics.get_doom_loops_prevented(),
+            ),
+            format!(
+                "- **Active Tools**: {}/{} · **Budget Tier**: {} · **Blackboard**: {} lease(s), {} fact(s)",
+                metrics.get_active_tool_count(),
+                metrics.get_total_tool_count(),
+                metrics.get_budget_tier().display_label(),
+                bb.get_leases().len(),
+                bb.get_facts().len(),
+            ),
+        ];
+        let section: String = charter.render_compaction_section();
+        if !section.is_empty() {
+            lines.push(section);
+        }
+        lines.join("\n")
+    }
+
+    /// Handles `/charter` and `/coord` slash commands (`status`, `goal`, `pin constraint`, `add milestone`, `done`, `focus`, `decide`, `reset`).
+    ///
+    /// # Arguments
+    ///
+    /// - `Option<&str>` - Optional trimmed argument string following `/charter` or `/coord`.
+    fn handle_charter_command(&self, raw_arg: Option<&str>) {
+        let trimmed: &str = raw_arg.unwrap_or("").trim();
+        if trimmed.is_empty() || trimmed.eq_ignore_ascii_case(CHARTER_SUBCMD_STATUS) {
+            let report: String = self.render_charter_status_markdown();
+            self.push_chat_turn(ChatRole::Assistant, CHAT_AUTHOR_CLIENT, report, Vec::new());
+            return;
+        }
+        let mut parts: SplitWhitespace<'_> = trimmed.split_whitespace();
+        let verb_raw: &str = parts.next().unwrap_or("");
+        let verb: String = verb_raw.to_ascii_lowercase();
+        let tail: &str = trimmed.get(verb_raw.len()..).unwrap_or("").trim();
+        if verb == CHARTER_SUBCMD_RESET {
+            let _: bool = self.get_task_charter().set(TaskCharter::default());
+            let _: bool = self
+                .get_coordination_metrics()
+                .set(CoordinationMetrics::default());
+            self.coordination_blackboard().clear();
+            self.refresh_blackboard_snapshot();
+            self.sync_active_thread_snapshot();
+            self.push_log(
+                LogLevel::Info,
+                LOG_SRC_COORD,
+                MSG_CHARTER_RESET_DONE.to_string(),
+            );
+            self.push_chat_turn(
+                ChatRole::Assistant,
+                CHAT_AUTHOR_CLIENT,
+                MSG_CHARTER_RESET_DONE.to_string(),
+                Vec::new(),
+            );
+            return;
+        }
+        let mut charter: TaskCharter = self.get_task_charter().get_untracked();
+        let reply: String = match verb.as_str() {
+            CHARTER_SUBCMD_PIN => {
+                let mut rest_words: SplitWhitespace<'_> = tail.split_whitespace();
+                let maybe_word: &str = rest_words.next().unwrap_or("");
+                let constraint_text: &str =
+                    if maybe_word.eq_ignore_ascii_case(CHARTER_WORD_CONSTRAINT) {
+                        tail.get(maybe_word.len()..).unwrap_or("").trim()
+                    } else {
+                        tail
+                    };
+                if constraint_text.is_empty() {
+                    MSG_CHARTER_USAGE.to_string()
+                } else {
+                    let _: bool = charter.pin_constraint(constraint_text);
+                    format!("Pinned hard constraint: `{constraint_text}`")
+                }
+            }
+            CHARTER_SUBCMD_ADD => {
+                let mut rest_words: SplitWhitespace<'_> = tail.split_whitespace();
+                let maybe_word: &str = rest_words.next().unwrap_or("");
+                let title_text: &str = if maybe_word.eq_ignore_ascii_case(CHARTER_WORD_MILESTONE) {
+                    tail.get(maybe_word.len()..).unwrap_or("").trim()
+                } else {
+                    tail
+                };
+                if title_text.is_empty() {
+                    MSG_CHARTER_USAGE.to_string()
+                } else {
+                    let _: bool = charter.upsert_milestone(
+                        "",
+                        title_text,
+                        MilestoneStatus::Pending,
+                        DEFAULT_MAIN_AGENT_ROLE,
+                        "",
+                    );
+                    let (done, total): (usize, usize) = charter.milestone_progress();
+                    format!("Added milestone: `{title_text}` ({done}/{total})")
+                }
+            }
+            CHARTER_SUBCMD_DONE => {
+                if tail.is_empty() {
+                    MSG_CHARTER_USAGE.to_string()
+                } else if charter.complete_milestone(tail, "") {
+                    let (done, total): (usize, usize) = charter.milestone_progress();
+                    format!("Marked milestone `{tail}` done ({done}/{total}).")
+                } else {
+                    format!("No milestone matched `{tail}`.")
+                }
+            }
+            CHARTER_SUBCMD_FOCUS => {
+                if tail.is_empty() {
+                    MSG_CHARTER_USAGE.to_string()
+                } else {
+                    let _: bool = charter.update_focus(tail);
+                    format!("Updated active recency focus: `{tail}`")
+                }
+            }
+            CHARTER_SUBCMD_DECIDE => {
+                if tail.is_empty() {
+                    MSG_CHARTER_USAGE.to_string()
+                } else {
+                    let _: bool = charter.record_decision(tail);
+                    format!("Recorded settled decision: `{tail}`")
+                }
+            }
+            CHARTER_SUBCMD_GOAL => {
+                if tail.is_empty() {
+                    MSG_CHARTER_USAGE.to_string()
+                } else {
+                    let _: bool = charter.update_goal(tail);
+                    format!("Updated Mission Charter goal: `{tail}`")
+                }
+            }
+            _ => MSG_CHARTER_USAGE.to_string(),
+        };
+        let _: bool = self.get_task_charter().set(charter);
+        self.sync_active_thread_snapshot();
+        self.push_log(LogLevel::Info, LOG_SRC_COORD, reply.clone());
+        self.push_chat_turn(ChatRole::Assistant, CHAT_AUTHOR_CLIENT, reply, Vec::new());
+    }
+
     /// Spawns one dynamically directed sub-agent asynchronously using the active model when configured, or falls back cleanly to a board task offline.
     ///
     /// # Arguments
@@ -5894,27 +6189,30 @@ impl AgentClientState {
             if resolved_models.active_profile().is_some() {
                 let bg_engine: AgentRuntimeEngine = self.get_engine().clone();
                 let bg_profile: SubAgentProfile = profile.clone();
-                let board_snapshot: Vec<SwarmBoardMessage> =
-                    self.get_swarm_session().get_untracked().get_board().clone();
+                let bg_charter: TaskCharter = self.get_task_charter().get_untracked();
+                let bg_blackboard: CoordinationBlackboard = self.coordination_blackboard();
                 return scheduler.spawn_async(
                     req,
                     move |dispatch_req: SubAgentDispatchRequest,
                           cancel_flag: Arc<AtomicBool>|
                           -> Result<String, String> {
-                        let context_msgs: Vec<LlmChatMessage> = build_subagent_context_messages(
+                        let contract: WorkContract = build_subagent_work_contract(
                             &bg_profile,
-                            &board_snapshot,
-                            0,
+                            &bg_charter,
+                            &bg_blackboard,
+                            dispatch_req.get_agent_name(),
                             dispatch_req.get_brief(),
+                            Vec::new(),
                         );
-                        execute_subagent_llm_turn(
+                        execute_subagent_work_contract(
                             &bg_engine,
                             &resolved_models,
                             &bg_profile,
-                            &context_msgs,
+                            &contract,
+                            &bg_blackboard,
                             &cancel_flag,
                         )
-                        .map(|outcome: SubAgentTurnOutcome| outcome.get_output().clone())
+                        .map(|report: HandoverReport| report.render_compact_markdown())
                     },
                 );
             }

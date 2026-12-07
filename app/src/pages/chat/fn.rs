@@ -1331,6 +1331,7 @@ fn mount_chat_inspector_drawer_inner(
         ChatInspectorTab::Skills => CHAT_INSPECTOR_TITLE_SKILLS,
         ChatInspectorTab::Mcp => CHAT_INSPECTOR_TITLE_MCP,
         ChatInspectorTab::Calls => CHAT_INSPECTOR_TITLE_CALLS,
+        ChatInspectorTab::Charter => CHAT_INSPECTOR_TITLE_CHARTER,
     };
     let title_style: Style = style! {
         FontSize(12.5)
@@ -1731,6 +1732,293 @@ fn mount_chat_inspector_drawer_inner(
                 }
             }
         }
+        ChatInspectorTab::Charter => {
+            let charter: TaskCharter = state.get_task_charter().get_untracked();
+            let metrics: CoordinationMetrics = state.get_coordination_metrics().get_untracked();
+            let bb: CoordinationBlackboardSnapshot =
+                state.get_blackboard_snapshot().get_untracked();
+            let row_radius: f32 = geo.get_radius_sm();
+            let saved_total: u64 = metrics.total_tokens_saved();
+            let success_pct: u8 = metrics.tool_success_rate_pct();
+            let (m_done, m_total): (usize, usize) = charter.milestone_progress();
+            let pill_bg: Color = pal.get_muted();
+            let pill_fg: Color = pal.get_foreground();
+            let accent_bg: Color =
+                blend_over(pal.get_primary().with_alpha(24), pal.get_background());
+            let accent_fg: Color = pal.readable_foreground_with(pal.get_primary(), accent_bg);
+            let ok_bg: Color = blend_over(pal.get_success().with_alpha(26), pal.get_background());
+            let ok_fg: Color = pal.readable_foreground_with(pal.get_foreground(), ok_bg);
+            let metric_chip = |text_val: String, bg: Color, fg: Color| -> NodeId {
+                let st: Style = style! {
+                    Width(Length::FitContent)
+                    FontFamily::Monospace
+                    FontSize(10.5)
+                    FontWeight::Medium
+                    TextColor(fg)
+                    Background(bg)
+                    Radius(RADIUS_PILL)
+                    Padding(Edges::new(3.0, 8.0, 3.0, 8.0))
+                    FlexShrink(0.0)
+                };
+                view! {
+                    text {
+                        style: st
+                        { text_val }
+                    }
+                }
+            };
+            let metrics_row_style: Style = style! {
+                Width(Length::Percent(100.0))
+                FlexDirection::Row
+                FlexWrap::Wrap
+                AlignItems::Center
+                Gap(5.0)
+                FlexShrink(0.0)
+            };
+            let saved_pill: NodeId = metric_chip(
+                format!(
+                    "Saved ~{} tok (S:{} F:{} C:{})",
+                    AgentClientState::format_compact_tokens(saved_total),
+                    metrics.get_schema_tokens_saved(),
+                    metrics.get_folded_tokens_saved(),
+                    metrics.get_compaction_tokens_saved(),
+                ),
+                accent_bg,
+                accent_fg,
+            );
+            let rate_pill: NodeId = metric_chip(
+                format!(
+                    "Tool Success {success_pct}% ({}/{})",
+                    metrics.get_tool_calls_succeeded(),
+                    metrics.get_tool_calls_attempted(),
+                ),
+                ok_bg,
+                ok_fg,
+            );
+            let tools_pill: NodeId = metric_chip(
+                format!(
+                    "Tools {}/{} · Repaired {} · Loops {}",
+                    metrics.get_active_tool_count(),
+                    metrics.get_total_tool_count(),
+                    metrics.get_tool_calls_repaired(),
+                    metrics.get_doom_loops_prevented(),
+                ),
+                pill_bg,
+                pill_fg,
+            );
+            let budget_pill: NodeId = metric_chip(
+                format!(
+                    "{} · Compactions {}",
+                    metrics.get_budget_tier().display_label(),
+                    charter.get_compaction_count(),
+                ),
+                pill_bg,
+                pill_fg,
+            );
+            body_items.push(view! {
+                row {
+                    style: metrics_row_style
+                    { saved_pill }
+                    { rate_pill }
+                    { tools_pill }
+                    { budget_pill }
+                }
+            });
+            let sec_card_style: Style = style! {
+                Width(Length::Percent(100.0))
+                FlexDirection::Column
+                Gap(4.0)
+                Padding(Edges::new(7.0, 10.0, 7.0, 10.0))
+                Background(pal.get_background())
+                Border::new(geo.get_border_width(), pal.get_border())
+                Radius(row_radius)
+                FlexShrink(0.0)
+            };
+            let sec_title_style: Style = style! {
+                FontSize(11.0)
+                FontWeight::SemiBold
+                TextColor(pal.get_muted_foreground())
+            };
+            let sec_body_style: Style = style! {
+                FontSize(12.0)
+                TextColor(pal.get_foreground())
+                TextOverflow::Wrap
+            };
+            if !charter.has_active_content()
+                && bb.get_leases().is_empty()
+                && bb.get_facts().is_empty()
+            {
+                body_items.push(view! {
+                    text {
+                        style: empty_style
+                        { CHAT_CHARTER_EMPTY_HINT }
+                    }
+                });
+            } else {
+                if !charter.get_goal().trim().is_empty() {
+                    let goal_val: String = charter.get_goal().clone();
+                    body_items.push(view! {
+                        column {
+                            style: sec_card_style
+                            text {
+                                style: sec_title_style
+                                { CHAT_CHARTER_SEC_GOAL }
+                            }
+                            text {
+                                style: sec_body_style
+                                { goal_val }
+                            }
+                        }
+                    });
+                }
+                if !charter.get_current_focus().trim().is_empty() {
+                    let focus_val: String = charter.get_current_focus().clone();
+                    body_items.push(view! {
+                        column {
+                            style: sec_card_style
+                            text {
+                                style: sec_title_style
+                                { CHAT_CHARTER_SEC_FOCUS }
+                            }
+                            text {
+                                style: sec_body_style
+                                { focus_val }
+                            }
+                        }
+                    });
+                }
+                if !charter.get_milestones().is_empty() {
+                    let ms_heading: String = format!("Milestones ({m_done}/{m_total})");
+                    let ms_lines: String = charter
+                        .get_milestones()
+                        .iter()
+                        .map(|item: &CharterMilestone| {
+                            if item.get_evidence().is_empty() {
+                                format!(
+                                    "{} {} — {}",
+                                    item.get_status().checkbox_marker(),
+                                    item.get_id(),
+                                    item.get_title()
+                                )
+                            } else {
+                                format!(
+                                    "{} {} — {} ({})",
+                                    item.get_status().checkbox_marker(),
+                                    item.get_id(),
+                                    item.get_title(),
+                                    item.get_evidence()
+                                )
+                            }
+                        })
+                        .collect::<Vec<String>>()
+                        .join("\n");
+                    body_items.push(view! {
+                        column {
+                            style: sec_card_style
+                            text {
+                                style: sec_title_style
+                                { ms_heading }
+                            }
+                            text {
+                                style: sec_body_style
+                                { ms_lines }
+                            }
+                        }
+                    });
+                }
+                if !charter.get_hard_constraints().is_empty() {
+                    let c_lines: String = charter
+                        .get_hard_constraints()
+                        .iter()
+                        .map(|c: &String| format!("• {c}"))
+                        .collect::<Vec<String>>()
+                        .join("\n");
+                    body_items.push(view! {
+                        column {
+                            style: sec_card_style
+                            text {
+                                style: sec_title_style
+                                { CHAT_CHARTER_SEC_CONSTRAINTS }
+                            }
+                            text {
+                                style: sec_body_style
+                                { c_lines }
+                            }
+                        }
+                    });
+                }
+                if !charter.get_decisions_made().is_empty() {
+                    let d_lines: String = charter
+                        .get_decisions_made()
+                        .iter()
+                        .map(|d: &String| format!("• {d}"))
+                        .collect::<Vec<String>>()
+                        .join("\n");
+                    body_items.push(view! {
+                        column {
+                            style: sec_card_style
+                            text {
+                                style: sec_title_style
+                                { CHAT_CHARTER_SEC_DECISIONS }
+                            }
+                            text {
+                                style: sec_body_style
+                                { d_lines }
+                            }
+                        }
+                    });
+                }
+                if !bb.get_leases().is_empty()
+                    || !bb.get_facts().is_empty()
+                    || !charter.get_verified_facts().is_empty()
+                {
+                    let mut bb_lines: Vec<String> = Vec::new();
+                    for lease in bb.get_leases().iter() {
+                        let mode_lbl: &str = if lease.get_exclusive() { "RW" } else { "RO" };
+                        bb_lines.push(format!(
+                            "Lease [{mode_lbl}] `{}` -> @{}",
+                            lease.get_path_prefix(),
+                            lease.get_owner_agent()
+                        ));
+                    }
+                    for fact in bb.get_facts().iter() {
+                        bb_lines.push(format!(
+                            "Fact `{}` = {} (@{})",
+                            fact.get_key(),
+                            fact.get_value(),
+                            fact.get_source_agent()
+                        ));
+                    }
+                    for fact in charter.get_verified_facts().iter() {
+                        if !bb
+                            .get_facts()
+                            .iter()
+                            .any(|existing: &BlackboardFact| existing.get_key() == fact.get_key())
+                        {
+                            bb_lines.push(format!(
+                                "Fact `{}` = {} (@{})",
+                                fact.get_key(),
+                                fact.get_value(),
+                                fact.get_source_agent()
+                            ));
+                        }
+                    }
+                    body_items.push(view! {
+                        column {
+                            style: sec_card_style
+                            text {
+                                style: sec_title_style
+                                { CHAT_CHARTER_SEC_BLACKBOARD }
+                            }
+                            text {
+                                style: sec_body_style
+                                { bb_lines.join("\n") }
+                            }
+                        }
+                    });
+                }
+            }
+        }
     }
     let filter_row_opt: Option<NodeId> = if tab == ChatInspectorTab::Calls {
         let filters: [(ChatTraceFilter, &str); 4] = [
@@ -1876,6 +2164,9 @@ pub fn mount_chat_panel(
     let messages_sig: Signal<Vec<ChatMessageData>> = state.get_chat_messages();
     let msg_blocks_sig: Signal<BTreeMap<String, Vec<DynamicUiBlock>>> = state.get_message_blocks();
     let call_records_sig: Signal<Vec<AgentCallRecord>> = state.get_thread_call_records();
+    let charter_sig: Signal<TaskCharter> = state.get_task_charter();
+    let coord_metrics_sig: Signal<CoordinationMetrics> = state.get_coordination_metrics();
+    let blackboard_sig: Signal<CoordinationBlackboardSnapshot> = state.get_blackboard_snapshot();
     let expanded_calls_sig: Signal<BTreeSet<String>> = state.get_expanded_call_ids();
     let prog_sig: Signal<ProgressiveContextState> = state.get_progressive_state();
     let inspector_tab_sig: Signal<Option<ChatInspectorTab>> = state.get_chat_inspector_tab();
@@ -1968,6 +2259,9 @@ pub fn mount_chat_panel(
         let _snaps: Vec<PluginStatusSnapshot> = snaps_sig.get();
         let active_tab: Option<ChatInspectorTab> = inspector_tab_sig.get();
         let records: Vec<AgentCallRecord> = call_records_sig.get();
+        let charter_snap: TaskCharter = charter_sig.get();
+        let metrics_snap: CoordinationMetrics = coord_metrics_sig.get();
+        let _bb_snap: CoordinationBlackboardSnapshot = blackboard_sig.get();
         let skills: Vec<LoadedSkillSummary> = st_inspector.loaded_skill_summaries();
         let mcps: Vec<LoadedMcpSummary> = st_inspector.loaded_mcp_summaries();
         let active_skills_count: usize = skills
@@ -2066,6 +2360,41 @@ pub fn mount_chat_panel(
                 st_cl.toggle_chat_inspector_tab(ChatInspectorTab::Calls);
             },
         );
+        let (ms_done, ms_total): (usize, usize) = charter_snap.milestone_progress();
+        let saved_tok: u64 = metrics_snap.total_tokens_saved();
+        let charter_label: String = if ms_total > 0 && saved_tok > 0 {
+            format!(
+                "{CHAT_CHARTER_CHIP_DEFAULT} ({ms_done}/{ms_total} · -{} tok)",
+                AgentClientState::format_compact_tokens(saved_tok)
+            )
+        } else if ms_total > 0 {
+            format!("{CHAT_CHARTER_CHIP_DEFAULT} ({ms_done}/{ms_total})")
+        } else if saved_tok > 0 {
+            format!(
+                "{CHAT_CHARTER_CHIP_DEFAULT} (-{} tok)",
+                AgentClientState::format_compact_tokens(saved_tok)
+            )
+        } else {
+            CHAT_CHARTER_CHIP_DEFAULT.to_string()
+        };
+        let charter_tone: ComposerChipTone = if active_tab == Some(ChatInspectorTab::Charter) {
+            ComposerChipTone::PrimaryActive
+        } else if charter_snap.has_active_content() {
+            ComposerChipTone::AccentQueue
+        } else {
+            ComposerChipTone::Neutral
+        };
+        let st_ch: AgentClientState = st_inspector.clone();
+        let charter_chip: NodeId = mount_composer_toolbar_chip(
+            ICON_KEY_CHECK,
+            &charter_label,
+            CHAT_INSPECTOR_A11Y_CHARTER,
+            charter_tone,
+            live_tok,
+            move |_: &UiEvent| {
+                st_ch.toggle_chat_inspector_tab(ChatInspectorTab::Charter);
+            },
+        );
         let strip_row_style: Style = style! {
             Width(Length::Percent(100.0))
             FlexDirection::Row
@@ -2082,6 +2411,7 @@ pub fn mount_chat_panel(
                 { skills_chip }
                 { mcp_chip }
                 { calls_chip }
+                { charter_chip }
             }
         };
         let mut out: Vec<NodeId> = Vec::with_capacity(2);

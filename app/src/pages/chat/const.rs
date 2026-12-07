@@ -113,7 +113,7 @@ pub const CHAT_COMPOSER_PLACEHOLDER: &str =
     "Message or /command (/yolo, /mode, /model set, /plugins, /memory, /deepsearch, /help)...";
 
 /// Hermes slash-command autocomplete entries: `(trigger, usage_hint, instant_exec)`.
-pub const HERMES_SLASH_SUGGESTIONS: [(&str, &str, bool); 18] = [
+pub const HERMES_SLASH_SUGGESTIONS: [(&str, &str, bool); 20] = [
     (
         "/yolo",
         "/yolo [on|off] — toggle YOLO approval bypass",
@@ -161,6 +161,16 @@ pub const HERMES_SLASH_SUGGESTIONS: [(&str, &str, bool); 18] = [
     (
         "/swarm",
         "/swarm <status|add|post|kill> — manage Swarm",
+        false,
+    ),
+    (
+        "/charter",
+        "/charter [status|pin constraint|add milestone|done|reset] — mission charter",
+        false,
+    ),
+    (
+        "/coord",
+        "/coord [status|goal|focus|decide|reset] — coordination telemetry",
         false,
     ),
     ("/settings", "/settings — open Peer & Theme settings", true),
@@ -380,3 +390,30 @@ pub const CHAT_INSPECTOR_MINI_CHIP_HEIGHT_PX: f32 = 24.0;
 
 /// Default Calls chip label when zero calls have been recorded in the active thread.
 pub const CHAT_CALLS_EMPTY_CHIP: &str = "Calls (0)";
+
+/// Accessibility label for the Mission Charter & Coordination chip in the Chat Inspector Strip.
+pub const CHAT_INSPECTOR_A11Y_CHARTER: &str = "Toggle Mission Charter and coordination inspector";
+
+/// Drawer title for the Mission Charter & Coordination view.
+pub const CHAT_INSPECTOR_TITLE_CHARTER: &str = "Mission Charter & Coordination";
+
+/// Default Charter chip label when no milestones or saved tokens are recorded yet.
+pub const CHAT_CHARTER_CHIP_DEFAULT: &str = "Charter";
+
+/// Empty-state guidance shown inside the Charter drawer before any goal, milestone, or constraint is pinned.
+pub const CHAT_CHARTER_EMPTY_HINT: &str = "Auto-captures your mission goal on the first prompt, or run /charter pin constraint <rule> / /charter add milestone <title>.";
+
+/// Section heading for the overarching mission goal inside the Charter drawer.
+pub const CHAT_CHARTER_SEC_GOAL: &str = "Mission Goal";
+
+/// Section heading for the active recency focus inside the Charter drawer.
+pub const CHAT_CHARTER_SEC_FOCUS: &str = "Active Next Step";
+
+/// Section heading for pinned hard constraints inside the Charter drawer.
+pub const CHAT_CHARTER_SEC_CONSTRAINTS: &str = "Hard Constraints";
+
+/// Section heading for settled decisions inside the Charter drawer.
+pub const CHAT_CHARTER_SEC_DECISIONS: &str = "Pinned Decisions";
+
+/// Section heading for active territory leases and verified blackboard facts inside the Charter drawer.
+pub const CHAT_CHARTER_SEC_BLACKBOARD: &str = "Shared Blackboard (Leases & Facts)";

@@ -924,7 +924,6 @@ pub(crate) const FENCE_JSON_PREFIX: &str = "```";
 
 pub(crate) const PLUGIN_STATUS_REQUIRES_APPROVAL: &str = "requires_approval";
 
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const RPC_ERR_KEY_VARIANT: &str = "Error";
 
 pub(crate) const ERR_CLIENT_CONTROL_UNAVAILABLE: &str =

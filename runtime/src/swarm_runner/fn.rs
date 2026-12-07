@@ -694,6 +694,132 @@ pub fn execute_subagent_llm_turn(
     Err(ERR_SUBAGENT_WASM_UNSUPPORTED.to_string())
 }
 
+/// Executes a sub-agent strictly scoped to a [`WorkContract`], enforcing territory leases on `blackboard`, role-scoped tool filtering, and returning a bounded [`HandoverReport`].
+///
+/// # Arguments
+///
+/// - `&AgentRuntimeEngine` - Parent runtime engine supplying workspace root and device metadata.
+/// - `&ModelConfigStore` - User-configured custom model provider catalog.
+/// - `&SubAgentProfile` - Target sub-agent profile.
+/// - `&WorkContract` - Scoped work order replacing raw parent chat history.
+/// - `&CoordinationBlackboard` - Shared blackboard enforcing territory leases and verified fact sharing.
+/// - `&AtomicBool` - Cooperative cancellation flag.
+///
+/// # Returns
+///
+/// - `Result<HandoverReport, String>` - Compact bounded handover report or execution error.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn execute_subagent_work_contract(
+    parent_engine: &AgentRuntimeEngine,
+    model_store: &ModelConfigStore,
+    profile: &SubAgentProfile,
+    contract: &WorkContract,
+    blackboard: &CoordinationBlackboard,
+    cancel_flag: &AtomicBool,
+) -> Result<HandoverReport, String> {
+    let clean: SubAgentProfile = profile.sanitized();
+    let exclusive: bool = !contract.get_role().is_read_only() && !clean.get_read_only();
+    if !contract.get_owned_paths().is_empty()
+        && let Err(conflict) = blackboard.claim_paths(
+            contract.get_agent_name(),
+            contract.get_owned_paths(),
+            exclusive,
+        )
+    {
+        let mut blocked: HandoverReport = HandoverReport::new(
+            contract.get_task_id().clone(),
+            contract.get_agent_name().clone(),
+            HandoverStatus::Blocked,
+            conflict.clone(),
+        );
+        let _: &mut HandoverReport = blocked.set_open_risks(vec![conflict]);
+        return Ok(blocked.sanitized());
+    }
+    let chosen_model: Option<&ModelProviderProfile> = if !clean.get_model_profile_id().is_empty() {
+        model_store
+            .get_profiles()
+            .iter()
+            .find(|p: &&ModelProviderProfile| p.get_id() == clean.get_model_profile_id())
+            .or_else(|| model_store.active_profile())
+    } else {
+        model_store.active_profile()
+    }
+    .or_else(|| model_store.get_profiles().first());
+    let Some(model_profile) = chosen_model else {
+        let _: usize = blackboard.release_paths(contract.get_agent_name());
+        return Err(ERR_SUBAGENT_NO_MODEL.to_string());
+    };
+    let parent_device: PeerDeviceInfo = parent_engine.device_info();
+    let effective_mode: PermissionMode =
+        if contract.get_role().is_read_only() || clean.get_read_only() {
+            PermissionMode::PlanReadOnly
+        } else {
+            parent_device.get_permission_mode()
+        };
+    let child_engine: AgentRuntimeEngine = AgentRuntimeEngine::create(
+        parent_engine.workspace_root(),
+        None,
+        parent_device.get_platform(),
+        effective_mode,
+    );
+    let scoped_msgs: Vec<LlmChatMessage> = build_subagent_messages_from_contract(&clean, contract);
+    let mut child_charter: TaskCharter = TaskCharter::new(contract.get_objective().clone());
+    for constraint in contract.get_constraints().iter() {
+        let _: bool = child_charter.pin_constraint(constraint);
+    }
+    let turn_res: Result<LlmAgentTurnResult, String> = run_agent_turn_streaming_coordinated(
+        &child_engine,
+        model_profile,
+        &scoped_msgs,
+        (&[], None, None),
+        (
+            &mut child_charter,
+            blackboard,
+            contract.get_role(),
+            0,
+            DEFAULT_AUTO_COMPACT_THRESHOLD_PCT,
+        ),
+        (
+            cancel_flag,
+            |_: LlmStreamEvent| {},
+            |_: &PluginToolCallRequest| None,
+        ),
+    );
+    let _: usize = blackboard.release_paths(contract.get_agent_name());
+    let outcome: LlmAgentTurnResult = turn_res?;
+    Ok(HandoverReport::from_raw_output(
+        contract.get_task_id(),
+        contract.get_agent_name(),
+        outcome.get_assistant_markdown(),
+    ))
+}
+
+/// WebAssembly stub returning an unsupported error for native coordinated sub-agent work-contract execution.
+///
+/// # Arguments
+///
+/// - `&AgentRuntimeEngine` - Unused parent runtime engine on WebAssembly.
+/// - `&ModelConfigStore` - Unused model store on WebAssembly.
+/// - `&SubAgentProfile` - Unused sub-agent profile on WebAssembly.
+/// - `&WorkContract` - Unused scoped work contract on WebAssembly.
+/// - `&CoordinationBlackboard` - Unused shared blackboard on WebAssembly.
+/// - `&AtomicBool` - Unused cancellation flag on WebAssembly.
+///
+/// # Returns
+///
+/// - `Result<HandoverReport, String>` - Always returns `Err(ERR_SUBAGENT_WASM_UNSUPPORTED)`.
+#[cfg(target_arch = "wasm32")]
+pub fn execute_subagent_work_contract(
+    _parent_engine: &AgentRuntimeEngine,
+    _model_store: &ModelConfigStore,
+    _profile: &SubAgentProfile,
+    _contract: &WorkContract,
+    _blackboard: &CoordinationBlackboard,
+    _cancel_flag: &AtomicBool,
+) -> Result<HandoverReport, String> {
+    Err(ERR_SUBAGENT_WASM_UNSUPPORTED.to_string())
+}
+
 /// Normalizes a parsed [`AiSubAgentDirective`] and its nested batch items so names and timeouts are always valid.
 ///
 /// # Arguments

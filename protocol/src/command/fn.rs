@@ -112,6 +112,11 @@ pub fn parse_agent_command(raw: &str) -> Result<AgentCommand, String> {
         } else {
             Some(rest.to_string())
         })),
+        CMD_CHARTER | CMD_COORD => Ok(AgentCommand::Charter(if rest.is_empty() {
+            None
+        } else {
+            Some(rest.to_string())
+        })),
         CMD_CLEAR | CMD_RESET | CMD_NEW => Ok(AgentCommand::Clear),
         CMD_STATUS | CMD_CONTEXT | CMD_COST | CMD_USAGE => Ok(AgentCommand::Status),
         CMD_DIFF => Ok(AgentCommand::Diff(if rest.is_empty() {

@@ -9,6 +9,7 @@ mod analytics;
 mod bridge;
 mod command_exec;
 mod config_store;
+mod coordination;
 mod engine;
 mod llm;
 mod plugin_exec;
@@ -24,9 +25,9 @@ mod workspace;
 mod tests;
 
 pub use {
-    analytics::*, bridge::*, command_exec::*, config_store::*, engine::*, llm::*, plugin_exec::*,
-    preferences_store::*, progressive_loader::*, scheduler::*, swarm_runner::*, voice::*,
-    workspace::*,
+    analytics::*, bridge::*, command_exec::*, config_store::*, coordination::*, engine::*, llm::*,
+    plugin_exec::*, preferences_store::*, progressive_loader::*, scheduler::*, swarm_runner::*,
+    voice::*, workspace::*,
 };
 
 #[cfg(not(target_arch = "wasm32"))]

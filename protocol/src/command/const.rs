@@ -34,6 +34,12 @@ pub const CMD_HARNESS: &str = "/harness";
 /// Slash command trigger compacting conversation history.
 pub const CMD_COMPACT: &str = "/compact";
 
+/// Slash command trigger inspecting or mutating the active Mission Charter and coordination rules.
+pub const CMD_CHARTER: &str = "/charter";
+
+/// Alias for `/charter` inspecting or mutating societal-rule coordination state.
+pub const CMD_COORD: &str = "/coord";
+
 /// Slash command trigger clearing the active session.
 pub const CMD_CLEAR: &str = "/clear";
 

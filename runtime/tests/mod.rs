@@ -3,6 +3,7 @@ mod bridge_interop;
 mod command_exec;
 mod common;
 mod config_store;
+mod coordination;
 mod llm_client;
 mod plugin_exec;
 mod preferences_store;

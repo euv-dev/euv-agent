@@ -547,3 +547,46 @@ pub const SHELL_OVERLAY_VOICE_CALL: &str = "VoiceCallOverlay";
 
 /// Header/modal title for the custom GPU Voice Call overlay.
 pub const SHELL_MODAL_VOICE_CALL_TITLE: &str = "Voice Call";
+
+/// Subcommand verb inspecting active Mission Charter and coordination telemetry (`/charter status`).
+pub const CHARTER_SUBCMD_STATUS: &str = "status";
+
+/// Subcommand verb resetting the active thread Mission Charter and shared blackboard (`/charter reset`).
+pub const CHARTER_SUBCMD_RESET: &str = "reset";
+
+/// Subcommand verb pinning a hard constraint (`/charter pin constraint <text>`).
+pub const CHARTER_SUBCMD_PIN: &str = "pin";
+
+/// Secondary keyword following `/charter pin constraint <text>`.
+pub const CHARTER_WORD_CONSTRAINT: &str = "constraint";
+
+/// Subcommand verb adding a milestone (`/charter add milestone <title>`).
+pub const CHARTER_SUBCMD_ADD: &str = "add";
+
+/// Secondary keyword following `/charter add milestone <title>`.
+pub const CHARTER_WORD_MILESTONE: &str = "milestone";
+
+/// Subcommand verb marking a milestone completed (`/charter done <id>`).
+pub const CHARTER_SUBCMD_DONE: &str = "done";
+
+/// Subcommand verb setting the active recency focus (`/charter focus <text>`).
+pub const CHARTER_SUBCMD_FOCUS: &str = "focus";
+
+/// Subcommand verb recording a settled decision (`/charter decide <text>`).
+pub const CHARTER_SUBCMD_DECIDE: &str = "decide";
+
+/// Subcommand verb setting or updating the mission goal (`/charter goal <text>`).
+pub const CHARTER_SUBCMD_GOAL: &str = "goal";
+
+/// Structured log source label for societal-rule coordination operations.
+pub const LOG_SRC_COORD: &str = "coordination";
+
+/// Usage guidance returned when `/charter` or `/coord` receives missing arguments.
+pub const MSG_CHARTER_USAGE: &str = "Usage: `/charter [status | goal <text> | pin constraint <text> | add milestone <title> | done <id> | focus <text> | decide <text> | reset]`";
+
+/// Confirmation message emitted when the active Mission Charter and blackboard are reset.
+pub const MSG_CHARTER_RESET_DONE: &str =
+    "Reset active thread Mission Charter, blackboard leases/facts, and coordination metrics.";
+
+/// Default role label passed to role resolution for foreground interactive turns.
+pub const DEFAULT_MAIN_AGENT_ROLE: &str = "Builder";

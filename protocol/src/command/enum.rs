@@ -65,6 +65,8 @@ pub enum AgentCommand {
     Harness(Option<AgentHarnessKind>),
     /// Compact conversation history or configure automatic compaction thresholds (`/compact [threshold|auto|keep|window|status]`).
     Compact(Option<String>),
+    /// Inspect or mutate the active Mission Charter and coordination metrics (`/charter` or `/coord`).
+    Charter(Option<String>),
     /// Clear active conversation turns.
     Clear,
     /// Display runtime, permission, progressive loading, and peer sync status.

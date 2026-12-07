@@ -8,6 +8,7 @@ mod analytics;
 mod client_control;
 mod command;
 mod config;
+mod coordination;
 mod dynamic_ui;
 mod model;
 mod permission;
@@ -24,8 +25,9 @@ mod voice;
 mod tests;
 
 pub use {
-    analytics::*, client_control::*, command::*, config::*, dynamic_ui::*, model::*, permission::*,
-    plugin::*, preferences::*, progressive::*, rpc::*, session::*, swarm::*, voice::*,
+    analytics::*, client_control::*, command::*, config::*, coordination::*, dynamic_ui::*,
+    model::*, permission::*, plugin::*, preferences::*, progressive::*, rpc::*, session::*,
+    swarm::*, voice::*,
 };
 
 use std::{

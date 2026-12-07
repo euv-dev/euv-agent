@@ -214,4 +214,13 @@ pub struct LlmAgentTurnResult {
     #[new(skip)]
     #[serde(default)]
     pub(crate) call_records: Vec<AgentCallRecord>,
+    /// Efficiency and reliability metrics collected by the societal-rule coordination engine during this turn.
+    #[new(skip)]
+    #[serde(default)]
+    pub(crate) coordination_metrics: CoordinationMetrics,
+    /// Updated [`TaskCharter`] snapshot when mutated during this agent turn.
+    #[new(skip)]
+    #[get(skip)]
+    #[serde(default)]
+    pub(crate) updated_charter: Option<Box<TaskCharter>>,
 }

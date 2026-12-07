@@ -19,6 +19,12 @@ pub struct AgentConversationThread {
     /// Persisted execution trace records (MCP calls, tool calls, client-control actions, and skill loads) for this thread.
     #[new(skip)]
     pub(crate) call_records: Vec<AgentCallRecord>,
+    /// Persisted compaction-proof Mission Charter for this conversation thread.
+    #[new(skip)]
+    pub(crate) task_charter: TaskCharter,
+    /// Persisted cumulative coordination savings and tool-call reliability metrics for this thread.
+    #[new(skip)]
+    pub(crate) coordination_metrics: CoordinationMetrics,
 }
 
 /// Suspended LLM tool-calling turn awaiting one or more interactive permission approvals before resuming.
@@ -212,6 +218,19 @@ pub struct AgentClientState {
     /// Reactive execution trace records for the active thread (updated live while streaming and persisted per thread).
     #[get(type(copy))]
     pub(crate) thread_call_records: Signal<Vec<AgentCallRecord>>,
+    /// Reactive compaction-proof Mission Charter for the active thread.
+    #[get(type(copy))]
+    pub(crate) task_charter: Signal<TaskCharter>,
+    /// Reactive cumulative coordination efficiency and tool-call reliability metrics for the active thread.
+    #[get(type(copy))]
+    pub(crate) coordination_metrics: Signal<CoordinationMetrics>,
+    /// Shared thread-safe property-rights and verified-fact blackboard (zero `std::sync::Mutex`).
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) coordination_blackboard: CoordinationBlackboard,
+    /// Reactive UI snapshot of active blackboard territory leases and verified facts.
+    #[get(type(copy))]
+    pub(crate) blackboard_snapshot: Signal<CoordinationBlackboardSnapshot>,
     /// Active expanded drawer tab in the Chat Agent Context & Trace Strip (`None` = collapsed by default).
     #[get(type(copy))]
     pub(crate) chat_inspector_tab: Signal<Option<ChatInspectorTab>>,

@@ -341,3 +341,19 @@ impl AgentCallRecord {
         }
     }
 }
+
+/// Optional charter accessor for [`LlmAgentTurnResult`].
+impl LlmAgentTurnResult {
+    /// Returns the updated [`TaskCharter`] snapshot when mutated during this agent turn.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&TaskCharter>` - Updated charter reference when present.
+    #[must_use]
+    pub fn try_get_updated_charter(&self) -> Option<&TaskCharter> {
+        let Self {
+            updated_charter, ..
+        } = self;
+        updated_charter.as_deref()
+    }
+}
