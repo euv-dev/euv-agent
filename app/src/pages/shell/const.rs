@@ -102,3 +102,69 @@ pub const ICON_KEY_VOICE: &str = "voice";
 
 /// Icon lookup key for Speaker / TTS playback controls.
 pub const ICON_KEY_VOLUME: &str = "volume";
+
+/// Mobile viewport width ratio for the left sidebar slide-over drawer (`82%`).
+pub const SHELL_DRAWER_LEFT_MOBILE_RATIO: f32 = 0.82;
+
+/// Maximum logical width in pixels for the left sidebar slide-over drawer on Mobile (`320px`).
+pub const SHELL_DRAWER_LEFT_MOBILE_MAX_PX: f32 = 320.0;
+
+/// Tablet viewport width ratio for the left sidebar slide-over drawer (`46%`).
+pub const SHELL_DRAWER_LEFT_TABLET_RATIO: f32 = 0.46;
+
+/// Maximum logical width in pixels for the left sidebar slide-over drawer on Tablet (`340px`).
+pub const SHELL_DRAWER_LEFT_TABLET_MAX_PX: f32 = 340.0;
+
+/// Mobile and Tablet viewport width ratio for the right code/files slide-over drawer (`88%`).
+pub const SHELL_DRAWER_RIGHT_RATIO: f32 = 0.88;
+
+/// Maximum logical width in pixels for the right code/files slide-over drawer (`420px`).
+pub const SHELL_DRAWER_RIGHT_MAX_PX: f32 = 420.0;
+
+/// Minimum logical width in pixels for responsive slide-over drawers (`240px`).
+pub const SHELL_DRAWER_MIN_WIDTH_PX: f32 = 240.0;
+
+/// Width in logical pixels of the interactive edge drag-grabber strip inside slide-over drawers.
+pub const SHELL_DRAWER_GRABBER_WIDTH_PX: f32 = 16.0;
+
+/// Visual pill width in logical pixels for the drawer edge drag indicator.
+pub const SHELL_DRAWER_GRABBER_PILL_W_PX: f32 = 4.0;
+
+/// Visual pill height in logical pixels for the drawer edge drag indicator.
+pub const SHELL_DRAWER_GRABBER_PILL_H_PX: f32 = 44.0;
+
+/// Minimum balanced Desktop left sidebar width in logical pixels (`248px`).
+pub const SHELL_DESKTOP_SIDEBAR_MIN_PX: f32 = 248.0;
+
+/// Maximum balanced Desktop left sidebar width in logical pixels (`268px`).
+pub const SHELL_DESKTOP_SIDEBAR_MAX_PX: f32 = 268.0;
+
+/// Balanced Desktop right files explorer width in logical pixels when code preview is closed (`268px`).
+pub const SHELL_DESKTOP_FILES_WIDTH_PX: f32 = 268.0;
+
+/// Compact Desktop right files explorer width in logical pixels while code preview is open (`248px`).
+pub const SHELL_DESKTOP_FILES_SPLIT_WIDTH_PX: f32 = 248.0;
+
+/// Minimum Desktop viewport width required to keep both files tree and split code viewer docked simultaneously (`1180px`).
+pub const SHELL_DESKTOP_HIDE_TREE_WHEN_CODE_BELOW_PX: f32 = 1180.0;
+
+/// Left/right screen edge zone width in logical pixels that arms edge-swipe drawer opening (`32px`).
+pub const SHELL_SWIPE_EDGE_ZONE_PX: f32 = 32.0;
+
+/// Horizontal displacement threshold in logical pixels required to trigger a swipe open or close (`48px`).
+pub const SHELL_SWIPE_TRIGGER_PX: f32 = 48.0;
+
+/// Minimum directional horizontal movement in logical pixels before live drawer drag tracking engages (`10px`).
+pub const SHELL_SWIPE_DRAG_START_PX: f32 = 10.0;
+
+/// Vertical displacement threshold in logical pixels that aborts horizontal swipe tracking to preserve scrolling (`16px`).
+pub const SHELL_SWIPE_VERTICAL_LOCK_PX: f32 = 16.0;
+
+/// Accessible label for the interactive top-bar brand and title home button returning to Chat.
+pub const SHELL_BTN_HOME_CHAT: &str = "Back to Chat";
+
+/// Square logical dimension in pixels for the top-bar and drawer Euv brand logo badge (`24px`).
+pub const SHELL_BRAND_BADGE_SIZE_PX: f32 = 24.0;
+
+/// Minimum horizontal-to-vertical dominance ratio (`|dx| > |dy| * 1.3`) guarding against diagonal scroll hijacking.
+pub const SHELL_SWIPE_DIR_RATIO: f32 = 1.3;

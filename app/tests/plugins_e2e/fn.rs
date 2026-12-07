@@ -421,6 +421,12 @@ fn command_palette_and_deep_customization_studio_pass_e2e_and_anomalies() {
     assert!(!loaded_back.get_telemetry().get_show_elapsed_time());
     assert_zero_anomalies(&mut app, "Settings Studio Linear Dark Compact");
     state.close_overlay(OverlayLayer::SettingsModal);
+    for _ in 0..25 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+        if !app.has_active_animations() {
+            break;
+        }
+    }
     assert_zero_anomalies(&mut app, "Chat Welcome Stage Linear Dark Compact");
     state.reset_preferences();
     let reset_snap: UserPreferences = state.get_user_preferences().get_untracked();

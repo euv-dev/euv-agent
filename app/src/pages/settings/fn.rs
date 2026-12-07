@@ -337,6 +337,373 @@ fn approval_policy_hint(idx: usize, is_plan_mode: bool) -> &'static str {
     }
 }
 
+/// Mounts a compact [`EuvSwitch`] paired with [`EuvSettingRow`] inside Settings tabs.
+///
+/// # Arguments
+///
+/// - `&str` - Setting row label text.
+/// - `Signal<bool>` - Bound boolean switch signal.
+/// - `bool` - Whether to display the bottom hairline divider.
+/// - `ThemeTokens` - Active design tokens.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted setting switch row handle.
+#[must_use]
+fn mount_setting_switch_row(
+    label: &str,
+    checked: Signal<bool>,
+    divider: bool,
+    tokens: ThemeTokens,
+) -> NodeId {
+    let switch_node: NodeId = view! {
+        EuvSwitch {
+            checked: checked
+            label: String::new()
+            tokens: tokens
+        }
+    };
+    EuvSettingRow::new(label.to_string(), switch_node, tokens)
+        .divider(divider)
+        .style(style! { FlexShrink(0.0) })
+        .mount()
+}
+
+/// Mounts a labeled [`EuvSegmented`] selector wrapped in [`EuvField`].
+///
+/// # Arguments
+///
+/// - `&str` - Field heading label.
+/// - `&[&str]` - Static option labels rendered in the segmented bar.
+/// - `Signal<usize>` - Bound selected option index signal.
+/// - `ThemeTokens` - Active design tokens.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted segmented field handle.
+#[must_use]
+fn mount_segmented_field(
+    label: &str,
+    options: &[&str],
+    selected: Signal<usize>,
+    tokens: ThemeTokens,
+) -> NodeId {
+    let opts: Vec<String> = options.iter().map(|s: &&str| (*s).to_string()).collect();
+    let seg_node: NodeId = view! {
+        EuvSegmented {
+            options: opts
+            selected: selected
+            tokens: tokens
+        }
+    };
+    view! {
+        EuvField {
+            label: label.to_string()
+            error: String::new()
+            control: seg_node
+            tokens: tokens
+        }
+    }
+}
+
+/// Extracts a concise folder basename for displaying a recent workspace chip label.
+///
+/// # Arguments
+///
+/// - `&str` - Canonical workspace directory path string.
+///
+/// # Returns
+///
+/// - `String` - Short folder display name falling back to the full path.
+#[must_use]
+fn short_workspace_chip_label(path_str: &str) -> String {
+    Path::new(path_str)
+        .file_name()
+        .and_then(|s: &OsStr| s.to_str())
+        .filter(|s: &&str| !s.is_empty())
+        .map(|s: &str| s.to_string())
+        .unwrap_or_else(|| path_str.to_string())
+}
+
+/// Mounts a clickable `28px` `RADIUS_PILL` recent-workspace chip with hover-invariant border and corner radius.
+///
+/// # Arguments
+///
+/// - `String` - Full canonical workspace path.
+/// - `bool` - `true` when this workspace is currently active.
+/// - `ThemeTokens` - Active design tokens.
+/// - `F` - Click event handler switching to the workspace.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted recent workspace pill handle.
+#[must_use]
+fn mount_recent_workspace_chip<F>(
+    path_str: String,
+    is_active: bool,
+    tokens: ThemeTokens,
+    on_click: F,
+) -> NodeId
+where
+    F: Fn(&UiEvent) + 'static,
+{
+    let pal: ThemePalette = tokens.get_palette();
+    let geo: ThemeGeometry = tokens.get_geometry();
+    let bg: Color = if is_active {
+        pal.get_primary()
+    } else {
+        pal.get_card()
+    };
+    let fg: Color = if is_active {
+        pal.readable_foreground_with(pal.get_primary_foreground(), bg)
+    } else {
+        pal.get_foreground()
+    };
+    let border_col: Color = if is_active {
+        pal.get_primary()
+    } else {
+        pal.get_border()
+    };
+    let hover_bg: Color = if is_active {
+        blend_over(pal.get_foreground().with_alpha(24), bg)
+    } else {
+        pal.get_muted()
+    };
+    let short_label: String = short_workspace_chip_label(&path_str);
+    let lbl_style: Style = style! {
+        FontSize(11.5)
+        FontWeight::Medium
+        TextColor(fg)
+        Overflow::Hidden
+        TextOverflow::Ellipsis
+        PointerEvents::None
+    };
+    let chip_style: Style = style! {
+        Width(Length::FitContent)
+        MaxWidth(Length::Px(180.0))
+        Height(Length::Px(SET_ICON_BTN_PX))
+        FlexDirection::Row
+        AlignItems::Center
+        Padding(Edges::symmetric(0.0, 10.0))
+        Background(bg)
+        Border::new(geo.get_border_width(), border_col)
+        Radius(RADIUS_PILL)
+        FlexShrink(0.0)
+        CursorIcon::Pointer
+    };
+    let hover_paint: PaintStyle = style! {
+        Background(hover_bg)
+        Border::new(geo.get_border_width(), border_col)
+        Radius(RADIUS_PILL)
+    }
+    .get_paint();
+    let chip_node: NodeId = view! {
+        row {
+            style: chip_style
+            role: A11yRole::Button
+            a11y_label: path_str
+            on_click: on_click
+            text {
+                style: lbl_style
+                { short_label }
+            }
+        }
+    };
+    let ctx: Context = current_context();
+    ctx.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            if let Some(node) = tree.get_node_mut(chip_node) {
+                let _: &mut SceneNode = node.set_hover_style(Some(hover_paint));
+            }
+        },
+        (),
+    );
+    chip_node
+}
+
+/// Mounts the interactive Workspace Directory switcher section with live path input, `Apply`, `Browse`, `Parent`, status feedback, and recent workspace chips.
+///
+/// # Arguments
+///
+/// - `&AgentClientState` - Shared reactive client state.
+/// - `ThemeTokens` - Active design tokens.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted workspace switcher section handle.
+#[must_use]
+fn mount_workspace_switcher_section(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
+    let ws_path_sig: Signal<String> = state.get_workspace_path();
+    let recent_sig: Signal<Vec<String>> = state.get_recent_workspaces();
+    let draft_path: Signal<String> = Signal::new(ws_path_sig.get_untracked());
+    let ws_feedback: Signal<String> = Signal::new(String::new());
+    let ws_input: NodeId = view! {
+        EuvInput {
+            value: draft_path
+            placeholder: SET_FIELD_WORKSPACE_PLACEHOLDER.to_string()
+            tokens: tokens
+        }
+    };
+    let ws_field: NodeId = view! {
+        EuvField {
+            label: SET_FIELD_WORKSPACE_LABEL.to_string()
+            error: String::new()
+            control: ws_input
+            tokens: tokens
+        }
+    };
+    let st_apply: AgentClientState = state.clone();
+    let on_apply = move |_: &UiEvent| {
+        let target: String = draft_path.get_untracked();
+        match st_apply.switch_workspace_root(&target) {
+            Ok(resolved) => {
+                let _: bool = draft_path.set_if_changed(resolved);
+                let _: bool = ws_feedback.set_if_changed(String::new());
+            }
+            Err(err_msg) => {
+                let _: bool = ws_feedback.set_if_changed(err_msg);
+            }
+        }
+    };
+    let apply_btn: NodeId = view! {
+        EuvButton {
+            label: SET_BTN_WS_APPLY.to_string()
+            tokens: tokens
+            small()
+            on_click: on_apply
+        }
+    };
+    let st_browse: AgentClientState = state.clone();
+    let on_browse = move |_: &UiEvent| {
+        st_browse.pick_workspace_directory_native();
+    };
+    let browse_btn: NodeId = view! {
+        EuvButton {
+            label: SET_BTN_WS_BROWSE.to_string()
+            tokens: tokens
+            outline()
+            small()
+            on_click: on_browse
+        }
+    };
+    let st_parent: AgentClientState = state.clone();
+    let on_parent = move |_: &UiEvent| match st_parent.switch_workspace_root(SET_WS_PARENT_ARG) {
+        Ok(resolved) => {
+            let _: bool = draft_path.set_if_changed(resolved);
+            let _: bool = ws_feedback.set_if_changed(String::new());
+        }
+        Err(err_msg) => {
+            let _: bool = ws_feedback.set_if_changed(err_msg);
+        }
+    };
+    let parent_btn: NodeId = view! {
+        EuvButton {
+            label: SET_BTN_WS_PARENT.to_string()
+            tokens: tokens
+            outline()
+            small()
+            on_click: on_parent
+        }
+    };
+    let ws_actions: NodeId = EuvActionRow::new()
+        .child(apply_btn)
+        .child(browse_btn)
+        .child(parent_btn)
+        .mount();
+    let build_ws_feedback = move || -> Vec<NodeId> {
+        let cur_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let msg: String = ws_feedback.get();
+        if msg.trim().is_empty() {
+            return Vec::new();
+        }
+        let err_style: Style = style! {
+            Width(Length::Percent(100.0))
+            FontSize(11.5)
+            TextColor(cur_tok.get_palette().get_destructive())
+            TextOverflow::Wrap
+        };
+        let node: NodeId = view! {
+            text {
+                style: err_style
+                { msg }
+            }
+        };
+        vec![node]
+    };
+    let feedback_host_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Column
+        FlexShrink(0.0)
+    };
+    let feedback_host: NodeId = view! {
+        column {
+            style: feedback_host_style
+            bind_children: build_ws_feedback
+        }
+    };
+    let st_recent: AgentClientState = state.clone();
+    let build_recent_chips = move || -> Vec<NodeId> {
+        let cur_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let active_ws: String = ws_path_sig.get();
+        let recents: Vec<String> = recent_sig.get();
+        let mut chips: Vec<NodeId> = Vec::with_capacity(recents.len());
+        for entry in recents.into_iter().take(6) {
+            let is_active: bool = entry == active_ws;
+            let target_path: String = entry.clone();
+            let st_pick: AgentClientState = st_recent.clone();
+            let chip: NodeId =
+                mount_recent_workspace_chip(entry, is_active, cur_tok, move |_: &UiEvent| {
+                    match st_pick.switch_workspace_root(&target_path) {
+                        Ok(resolved) => {
+                            let _: bool = draft_path.set_if_changed(resolved);
+                            let _: bool = ws_feedback.set_if_changed(String::new());
+                        }
+                        Err(err_msg) => {
+                            let _: bool = ws_feedback.set_if_changed(err_msg);
+                        }
+                    }
+                });
+            chips.push(chip);
+        }
+        chips
+    };
+    let recent_row_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Row
+        FlexWrap::Wrap
+        AlignItems::Center
+        Gap(SPACE_XS)
+        FlexShrink(0.0)
+    };
+    let recent_host: NodeId = view! {
+        row {
+            style: recent_row_style
+            bind_children: build_recent_chips
+        }
+    };
+    let section_node: NodeId = EuvSection::new(SET_SEC_WORKSPACE_TITLE.to_string(), tokens)
+        .style(style! { FlexShrink(0.0) })
+        .child(ws_field)
+        .child(ws_actions)
+        .child(feedback_host)
+        .child(recent_host)
+        .mount();
+    let (ws_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        Effect::new(move || {
+            let live_path: String = ws_path_sig.get();
+            let _: bool = draft_path.set_if_changed(live_path);
+        })
+    });
+    let ctx: Context = current_context();
+    ctx.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.attach_scope(section_node, ws_scope);
+        },
+        (),
+    );
+    section_node
+}
+
 /// Mounts a single live preview swatch card for one of the 17 `euv-ui` design schemes.
 ///
 /// # Arguments
@@ -375,13 +742,13 @@ fn mount_scheme_swatch_card(
     let card_style: Style = style! {
         FlexGrow(1.0)
         FlexShrink(1.0)
-        FlexBasis(Length::Px(134.0))
-        MinWidth(Length::Px(124.0))
+        FlexBasis(Length::Px(112.0))
+        MinWidth(Length::Px(104.0))
         FlexDirection::Row
         AlignItems::Center
         JustifyContent::SpaceBetween
         Gap(SPACE_XS)
-        Padding(Edges::new(8.0, 10.0, 8.0, 10.0))
+        Padding(Edges::new(7.0, 9.0, 7.0, 9.0))
         Background(card_bg)
         Border::new(card_border.get_width(), card_border.get_color())
         Radius(card_radius)
@@ -658,18 +1025,8 @@ fn mount_appearance_tab(
         EuvSettingRow::new(SET_ROW_DARK_LABEL.to_string(), mode_icons_host, tokens)
             .style(style! { FlexShrink(0.0) })
             .mount();
-    let motion_switch: NodeId = view! {
-        EuvSwitch {
-            checked: motion_checked
-            label: String::new()
-            tokens: tokens
-        }
-    };
     let motion_row: NodeId =
-        EuvSettingRow::new(SET_ROW_MOTION_LABEL.to_string(), motion_switch, tokens)
-            .divider(false)
-            .style(style! { FlexShrink(0.0) })
-            .mount();
+        mount_setting_switch_row(SET_ROW_MOTION_LABEL, motion_checked, false, tokens);
     let mode_section: NodeId = EuvSection::new(SET_SEC_APPEARANCE_TITLE.to_string(), tokens)
         .style(style! { FlexShrink(0.0) })
         .child(dark_row)
@@ -708,63 +1065,32 @@ fn mount_appearance_tab(
         .style(style! { FlexShrink(0.0) })
         .child(swatch_grid)
         .mount();
-    let density_seg: NodeId = view! {
-        EuvSegmented {
-            options: vec![
-                SET_OPT_DENSITY_COMPACT.to_string(),
-                SET_OPT_DENSITY_COMFORTABLE.to_string(),
-                SET_OPT_DENSITY_SPACIOUS.to_string(),
-            ]
-            selected: density_idx
-            tokens: tokens
-        }
-    };
-    let density_field: NodeId = view! {
-        EuvField {
-            label: SET_FIELD_DENSITY_LABEL.to_string()
-            error: String::new()
-            control: density_seg
-            tokens: tokens
-        }
-    };
-    let radius_seg: NodeId = view! {
-        EuvSegmented {
-            options: vec![
-                SET_OPT_RADIUS_SHARP.to_string(),
-                SET_OPT_RADIUS_BALANCED.to_string(),
-                SET_OPT_RADIUS_ROUNDED.to_string(),
-            ]
-            selected: radius_idx
-            tokens: tokens
-        }
-    };
-    let radius_field: NodeId = view! {
-        EuvField {
-            label: SET_FIELD_RADIUS_LABEL.to_string()
-            error: String::new()
-            control: radius_seg
-            tokens: tokens
-        }
-    };
-    let font_seg: NodeId = view! {
-        EuvSegmented {
-            options: vec![
-                SET_OPT_FONT_90.to_string(),
-                SET_OPT_FONT_100.to_string(),
-                SET_OPT_FONT_110.to_string(),
-            ]
-            selected: font_idx
-            tokens: tokens
-        }
-    };
-    let font_field: NodeId = view! {
-        EuvField {
-            label: SET_FIELD_FONT_LABEL.to_string()
-            error: String::new()
-            control: font_seg
-            tokens: tokens
-        }
-    };
+    let density_field: NodeId = mount_segmented_field(
+        SET_FIELD_DENSITY_LABEL,
+        &[
+            SET_OPT_DENSITY_COMPACT,
+            SET_OPT_DENSITY_COMFORTABLE,
+            SET_OPT_DENSITY_SPACIOUS,
+        ],
+        density_idx,
+        tokens,
+    );
+    let radius_field: NodeId = mount_segmented_field(
+        SET_FIELD_RADIUS_LABEL,
+        &[
+            SET_OPT_RADIUS_SHARP,
+            SET_OPT_RADIUS_BALANCED,
+            SET_OPT_RADIUS_ROUNDED,
+        ],
+        radius_idx,
+        tokens,
+    );
+    let font_field: NodeId = mount_segmented_field(
+        SET_FIELD_FONT_LABEL,
+        &[SET_OPT_FONT_90, SET_OPT_FONT_100, SET_OPT_FONT_110],
+        font_idx,
+        tokens,
+    );
     let geometry_section: NodeId = EuvSection::new(SET_SEC_GEOMETRY_TITLE.to_string(), tokens)
         .style(style! { FlexShrink(0.0) })
         .child(density_field)
@@ -815,69 +1141,33 @@ fn mount_layout_tab(
         Signal<bool>,
         Signal<bool>,
     ) = telemetry;
-    let lane_seg: NodeId = view! {
-        EuvSegmented {
-            options: vec![
-                SET_OPT_LANE_COMPACT.to_string(),
-                SET_OPT_LANE_STANDARD.to_string(),
-                SET_OPT_LANE_WIDE.to_string(),
-                SET_OPT_LANE_FULL.to_string(),
-            ]
-            selected: lane_idx
-            tokens: tokens
-        }
-    };
-    let lane_field: NodeId = view! {
-        EuvField {
-            label: SET_FIELD_LANE_LABEL.to_string()
-            error: String::new()
-            control: lane_seg
-            tokens: tokens
-        }
-    };
-    let sidebar_seg: NodeId = view! {
-        EuvSegmented {
-            options: vec![
-                SET_OPT_SIDEBAR_220.to_string(),
-                SET_OPT_SIDEBAR_252.to_string(),
-                SET_OPT_SIDEBAR_292.to_string(),
-                SET_OPT_SIDEBAR_332.to_string(),
-            ]
-            selected: sidebar_idx
-            tokens: tokens
-        }
-    };
-    let sidebar_field: NodeId = view! {
-        EuvField {
-            label: SET_FIELD_SIDEBAR_LABEL.to_string()
-            error: String::new()
-            control: sidebar_seg
-            tokens: tokens
-        }
-    };
-    let left_switch: NodeId = view! {
-        EuvSwitch {
-            checked: left_open_checked
-            label: String::new()
-            tokens: tokens
-        }
-    };
+    let workspace_section: NodeId = mount_workspace_switcher_section(state, tokens);
+    let lane_field: NodeId = mount_segmented_field(
+        SET_FIELD_LANE_LABEL,
+        &[
+            SET_OPT_LANE_COMPACT,
+            SET_OPT_LANE_STANDARD,
+            SET_OPT_LANE_WIDE,
+            SET_OPT_LANE_FULL,
+        ],
+        lane_idx,
+        tokens,
+    );
+    let sidebar_field: NodeId = mount_segmented_field(
+        SET_FIELD_SIDEBAR_LABEL,
+        &[
+            SET_OPT_SIDEBAR_220,
+            SET_OPT_SIDEBAR_252,
+            SET_OPT_SIDEBAR_292,
+            SET_OPT_SIDEBAR_332,
+        ],
+        sidebar_idx,
+        tokens,
+    );
     let left_row: NodeId =
-        EuvSettingRow::new(SET_ROW_LEFT_PANE_LABEL.to_string(), left_switch, tokens)
-            .style(style! { FlexShrink(0.0) })
-            .mount();
-    let right_switch: NodeId = view! {
-        EuvSwitch {
-            checked: right_open_checked
-            label: String::new()
-            tokens: tokens
-        }
-    };
+        mount_setting_switch_row(SET_ROW_LEFT_PANE_LABEL, left_open_checked, true, tokens);
     let right_row: NodeId =
-        EuvSettingRow::new(SET_ROW_RIGHT_PANE_LABEL.to_string(), right_switch, tokens)
-            .divider(false)
-            .style(style! { FlexShrink(0.0) })
-            .mount();
+        mount_setting_switch_row(SET_ROW_RIGHT_PANE_LABEL, right_open_checked, false, tokens);
     let layout_section: NodeId = EuvSection::new(SET_SEC_LAYOUT_TITLE.to_string(), tokens)
         .style(style! { FlexShrink(0.0) })
         .child(lane_field)
@@ -885,49 +1175,14 @@ fn mount_layout_tab(
         .child(left_row)
         .child(right_row)
         .mount();
-    let elapsed_sw: NodeId = view! {
-        EuvSwitch {
-            checked: tele_elapsed
-            label: String::new()
-            tokens: tokens
-        }
-    };
     let elapsed_row: NodeId =
-        EuvSettingRow::new(SET_ROW_TELE_ELAPSED_LABEL.to_string(), elapsed_sw, tokens)
-            .style(style! { FlexShrink(0.0) })
-            .mount();
-    let comp_sw: NodeId = view! {
-        EuvSwitch {
-            checked: tele_composer
-            label: String::new()
-            tokens: tokens
-        }
-    };
+        mount_setting_switch_row(SET_ROW_TELE_ELAPSED_LABEL, tele_elapsed, true, tokens);
     let comp_row: NodeId =
-        EuvSettingRow::new(SET_ROW_TELE_COMPOSER_LABEL.to_string(), comp_sw, tokens)
-            .style(style! { FlexShrink(0.0) })
-            .mount();
-    let msg_sw: NodeId = view! {
-        EuvSwitch {
-            checked: tele_msg_tokens
-            label: String::new()
-            tokens: tokens
-        }
-    };
-    let msg_row: NodeId = EuvSettingRow::new(SET_ROW_TELE_MSG_LABEL.to_string(), msg_sw, tokens)
-        .style(style! { FlexShrink(0.0) })
-        .mount();
-    let skills_sw: NodeId = view! {
-        EuvSwitch {
-            checked: tele_skills_badge
-            label: String::new()
-            tokens: tokens
-        }
-    };
+        mount_setting_switch_row(SET_ROW_TELE_COMPOSER_LABEL, tele_composer, true, tokens);
+    let msg_row: NodeId =
+        mount_setting_switch_row(SET_ROW_TELE_MSG_LABEL, tele_msg_tokens, true, tokens);
     let skills_row: NodeId =
-        EuvSettingRow::new(SET_ROW_TELE_SKILLS_LABEL.to_string(), skills_sw, tokens)
-            .style(style! { FlexShrink(0.0) })
-            .mount();
+        mount_setting_switch_row(SET_ROW_TELE_SKILLS_LABEL, tele_skills_badge, true, tokens);
     let st_reset: AgentClientState = state.clone();
     let on_reset = move |_: &UiEvent| {
         st_reset.reset_preferences();
@@ -961,6 +1216,7 @@ fn mount_layout_tab(
     view! {
         column {
             style: col_style
+            { workspace_section }
             { layout_section }
             { tele_section }
         }
@@ -1030,83 +1286,47 @@ fn mount_persona_tab(
             bind_children: build_ctx_status
         }
     };
-    let auto_compact_sw: NodeId = view! {
-        EuvSwitch {
-            checked: auto_compact_checked
-            label: String::new()
-            tokens: tokens
-        }
-    };
-    let auto_compact_row: NodeId = EuvSettingRow::new(
-        SET_ROW_AUTO_COMPACT_LABEL.to_string(),
-        auto_compact_sw,
+    let auto_compact_row: NodeId = mount_setting_switch_row(
+        SET_ROW_AUTO_COMPACT_LABEL,
+        auto_compact_checked,
+        false,
         tokens,
-    )
-    .divider(false)
-    .style(style! { FlexShrink(0.0) })
-    .mount();
-    let thresh_seg: NodeId = view! {
-        EuvSegmented {
-            options: vec![
-                SET_OPT_THRESHOLD_50.to_string(),
-                SET_OPT_THRESHOLD_65.to_string(),
-                SET_OPT_THRESHOLD_75.to_string(),
-                SET_OPT_THRESHOLD_85.to_string(),
-                SET_OPT_THRESHOLD_90.to_string(),
-            ]
-            selected: compact_threshold_idx
-            tokens: tokens
-        }
-    };
-    let thresh_field: NodeId = view! {
-        EuvField {
-            label: SET_FIELD_COMPACT_THRESHOLD_LABEL.to_string()
-            error: String::new()
-            control: thresh_seg
-            tokens: tokens
-        }
-    };
-    let keep_seg: NodeId = view! {
-        EuvSegmented {
-            options: vec![
-                SET_OPT_KEEP_4.to_string(),
-                SET_OPT_KEEP_8.to_string(),
-                SET_OPT_KEEP_12.to_string(),
-                SET_OPT_KEEP_20.to_string(),
-            ]
-            selected: compact_keep_idx
-            tokens: tokens
-        }
-    };
-    let keep_field: NodeId = view! {
-        EuvField {
-            label: SET_FIELD_COMPACT_KEEP_LABEL.to_string()
-            error: String::new()
-            control: keep_seg
-            tokens: tokens
-        }
-    };
-    let win_seg: NodeId = view! {
-        EuvSegmented {
-            options: vec![
-                SET_OPT_WINDOW_AUTO.to_string(),
-                SET_OPT_WINDOW_32K.to_string(),
-                SET_OPT_WINDOW_128K.to_string(),
-                SET_OPT_WINDOW_200K.to_string(),
-                SET_OPT_WINDOW_1M.to_string(),
-            ]
-            selected: ctx_window_idx
-            tokens: tokens
-        }
-    };
-    let win_field: NodeId = view! {
-        EuvField {
-            label: SET_FIELD_CTX_WINDOW_LABEL.to_string()
-            error: String::new()
-            control: win_seg
-            tokens: tokens
-        }
-    };
+    );
+    let thresh_field: NodeId = mount_segmented_field(
+        SET_FIELD_COMPACT_THRESHOLD_LABEL,
+        &[
+            SET_OPT_THRESHOLD_50,
+            SET_OPT_THRESHOLD_65,
+            SET_OPT_THRESHOLD_75,
+            SET_OPT_THRESHOLD_85,
+            SET_OPT_THRESHOLD_90,
+        ],
+        compact_threshold_idx,
+        tokens,
+    );
+    let keep_field: NodeId = mount_segmented_field(
+        SET_FIELD_COMPACT_KEEP_LABEL,
+        &[
+            SET_OPT_KEEP_4,
+            SET_OPT_KEEP_8,
+            SET_OPT_KEEP_12,
+            SET_OPT_KEEP_20,
+        ],
+        compact_keep_idx,
+        tokens,
+    );
+    let win_field: NodeId = mount_segmented_field(
+        SET_FIELD_CTX_WINDOW_LABEL,
+        &[
+            SET_OPT_WINDOW_AUTO,
+            SET_OPT_WINDOW_32K,
+            SET_OPT_WINDOW_128K,
+            SET_OPT_WINDOW_200K,
+            SET_OPT_WINDOW_1M,
+        ],
+        ctx_window_idx,
+        tokens,
+    );
     let st_compact_now: AgentClientState = state.clone();
     let on_compact_now = move |_: &UiEvent| {
         let _: bool = st_compact_now.compact_active_conversation(SET_COMPACT_TRIGGER_MANUAL);
@@ -1121,9 +1341,10 @@ fn mount_persona_tab(
     let compact_top_row_style: Style = style! {
         Width(Length::Percent(100.0))
         FlexDirection::Row
+        FlexWrap::Wrap
         AlignItems::Center
         JustifyContent::SpaceBetween
-        Gap(SPACE_SM)
+        Gap(SPACE_XS)
         FlexShrink(0.0)
     };
     let compact_top_row: NodeId = view! {
@@ -1209,9 +1430,10 @@ fn mount_persona_tab(
     let persona_head_style: Style = style! {
         Width(Length::Percent(100.0))
         FlexDirection::Row
+        FlexWrap::Wrap
         AlignItems::Center
         JustifyContent::SpaceBetween
-        Gap(SPACE_SM)
+        Gap(SPACE_XS)
         FlexShrink(0.0)
     };
     let persona_head: NodeId = view! {
@@ -1309,9 +1531,10 @@ fn mount_storage_path_row(
     let head_style: Style = style! {
         Width(Length::Percent(100.0))
         FlexDirection::Row
+        FlexWrap::Wrap
         AlignItems::Center
         JustifyContent::SpaceBetween
-        Gap(SPACE_SM)
+        Gap(SPACE_XS)
     };
     let path_row_style: Style = style! {
         Width(Length::Percent(100.0))
@@ -1528,12 +1751,15 @@ fn mount_peer_interop_tab(
     let pair_cell_style: Style = style! {
         FlexGrow(1.0)
         FlexShrink(1.0)
-        MinWidth(Length::Px(0.0))
+        FlexBasis(Length::Px(SET_PAIR_FIELD_MIN_PX))
+        MinWidth(Length::Px(SET_PAIR_FIELD_MIN_PX))
+        MaxWidth(Length::Percent(100.0))
         FlexDirection::Column
     };
     let pair_row_style: Style = style! {
         Width(Length::Percent(100.0))
         FlexDirection::Row
+        FlexWrap::Wrap
         AlignItems::Start
         Gap(SPACE_SM)
         FlexShrink(0.0)
@@ -1994,6 +2220,7 @@ pub fn mount_settings_modal_body(state: &AgentClientState, tokens: ThemeTokens) 
         Width(Length::Percent(100.0))
         FlexDirection::Column
         Gap(SPACE_SM)
+        Padding(Edges::new(0.0, 0.0, SPACE_SM, 0.0))
         FlexShrink(0.0)
     };
     let body_node: NodeId = view! {

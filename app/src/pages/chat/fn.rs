@@ -52,7 +52,7 @@ fn chat_reading_lane_max_width(width: ReadingLaneWidth) -> Length {
     }
 }
 
-/// Filters the raw composer telemetry caption according to the user's [`TelemetryVisibility`] preferences.
+/// Filters the raw composer telemetry caption according to the user's [`TelemetryVisibility`] preferences, omitting the `ctx` segment now rendered by the circular context ring gauge.
 ///
 /// # Arguments
 ///
@@ -68,18 +68,17 @@ fn filter_composer_telemetry(raw: &str, tele: TelemetryVisibility) -> String {
     }
     let show_elapsed: bool = tele.get_show_elapsed_time();
     let show_comp: bool = tele.get_show_composer_telemetry();
-    if show_elapsed && show_comp {
-        return raw.to_string();
-    }
     if !show_elapsed && !show_comp {
         return String::new();
     }
     let mut kept: Vec<&str> = Vec::new();
     for segment in raw.split(CHAT_TELE_SEP) {
         let trimmed: &str = segment.trim();
-        let is_token_or_ctx: bool =
-            trimmed.contains(CHAT_TELE_TOK_MARKER) || trimmed.starts_with(CHAT_TELE_CTX_MARKER);
-        if is_token_or_ctx {
+        if trimmed.is_empty() || trimmed.starts_with(CHAT_TELE_CTX_MARKER) {
+            continue;
+        }
+        let is_token_seg: bool = trimmed.contains(CHAT_TELE_TOK_MARKER);
+        if is_token_seg {
             if show_comp {
                 kept.push(trimmed);
             }
@@ -88,6 +87,24 @@ fn filter_composer_telemetry(raw: &str, tele: TelemetryVisibility) -> String {
         }
     }
     kept.join(CHAT_TELE_SEP)
+}
+
+/// Attaches a hover [`PaintStyle`] to `node_id` in the active scene tree.
+///
+/// # Arguments
+///
+/// - `NodeId` - Target mounted scene node handle.
+/// - `PaintStyle` - Hover paint with radius and border matching idle state.
+fn attach_chat_hover_paint(node_id: NodeId, hover_paint: PaintStyle) {
+    let ctx: Context = current_context();
+    ctx.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            if let Some(node) = tree.get_node_mut(node_id) {
+                let _: &mut SceneNode = node.set_hover_style(Some(hover_paint));
+            }
+        },
+        (),
+    );
 }
 
 /// Mounts one sleek interactive Starter Action Card inside the Editorial Welcome Stage.
@@ -133,11 +150,17 @@ where
     } else {
         Length::Px(230.0)
     };
+    let min_h: Length = if is_compact {
+        Length::Auto
+    } else {
+        Length::Px(85.0)
+    };
     let card_style: Style = style! {
         FlexGrow(1.0)
         FlexShrink(1.0)
         FlexBasis(basis_len)
         MinWidth(min_w)
+        MinHeight(min_h)
         FlexDirection::Row
         AlignItems::Start
         Gap(SPACE_SM)
@@ -181,10 +204,12 @@ where
         FontSize((13.5 * scale).max(12.0))
         FontWeight::SemiBold
         TextColor(pal.get_foreground())
+        TextOverflow::Wrap
     };
     let desc_style: Style = style! {
         FontSize((12.0 * scale).max(11.0))
         TextColor(pal.get_muted_foreground())
+        TextOverflow::Wrap
     };
     let title_str: String = title.to_string();
     let a11y_str: String = title_str.clone();
@@ -221,15 +246,7 @@ where
         Radius(card_radius)
     }
     .get_paint();
-    let ctx: Context = current_context();
-    ctx.get_scene().with_write(
-        |tree: &mut SceneTree| {
-            if let Some(node) = tree.get_node_mut(card_node) {
-                let _: &mut SceneNode = node.set_hover_style(Some(hover_paint));
-            }
-        },
-        (),
-    );
+    attach_chat_hover_paint(card_node, hover_paint);
     card_node
 }
 
@@ -319,10 +336,13 @@ fn mount_quick_connect_card(
         FontSize((14.0 * scale).max(12.5))
         FontWeight::SemiBold
         TextColor(pal.get_foreground())
+        TextOverflow::Wrap
     };
     let sub_style: Style = style! {
+        Width(Length::Percent(100.0))
         FontSize((12.0 * scale).max(11.0))
         TextColor(pal.get_muted_foreground())
+        TextOverflow::Wrap
     };
     let badge_node: NodeId = view! {
         EuvBadge {
@@ -335,10 +355,13 @@ fn mount_quick_connect_card(
         FlexDirection::Row
         AlignItems::Center
         Gap(SPACE_XS)
+        FlexShrink(1.0)
+        MinWidth(Length::Px(0.0))
     };
     let hdr_row_style: Style = style! {
         Width(Length::Percent(100.0))
         FlexDirection::Row
+        FlexWrap::Wrap
         AlignItems::Center
         JustifyContent::SpaceBetween
         Gap(SPACE_SM)
@@ -412,9 +435,13 @@ fn mount_editorial_welcome_stage(
         .filter(|s: &&PluginStatusSnapshot| s.get_enabled())
         .count();
     let ws_name: String = state.workspace_folder_name();
-    let hero_sub_text: String = format!(
-        "Workspace: {ws_name} · {enabled_count} plugins active · 0 built-in prompts · Cmd+K"
-    );
+    let hero_sub_text: String = if is_compact {
+        format!("{ws_name} · {enabled_count} plugins · 0 built-ins")
+    } else {
+        format!(
+            "Workspace: {ws_name} · {enabled_count} plugins active · 0 built-in prompts · Cmd+K"
+        )
+    };
     let hero_fg: Color = pal.get_primary();
     let hero_icon_style: Style = style! {
         Width(Length::Px(20.0))
@@ -441,10 +468,14 @@ fn mount_editorial_welcome_stage(
         FontSize((21.0 * scale).max(18.0))
         FontWeight::SemiBold
         TextColor(pal.get_foreground())
+        TextOverflow::Wrap
     };
     let sub_style: Style = style! {
+        Width(Length::Percent(100.0))
         FontSize((12.5 * scale).max(11.5))
         TextColor(pal.get_muted_foreground())
+        TextAlign::Center
+        TextOverflow::Wrap
     };
     let hero_col_style: Style = style! {
         Width(Length::Percent(100.0))
@@ -528,12 +559,22 @@ fn mount_editorial_welcome_stage(
             st_plug.select_plugin_view(VIEW_ID_CORE_PLUGINS);
         },
     );
-    let cards_grid_style: Style = style! {
-        Width(Length::Percent(100.0))
-        MaxWidth(Length::Px(640.0))
-        FlexDirection::Row
-        FlexWrap::Wrap
-        Gap(SPACE_SM)
+    let cards_grid_style: Style = if is_compact {
+        style! {
+            Width(Length::Percent(100.0))
+            MaxWidth(Length::Px(640.0))
+            FlexDirection::Column
+            Gap(SPACE_SM)
+        }
+    } else {
+        style! {
+            Width(Length::Percent(100.0))
+            MaxWidth(Length::Px(640.0))
+            FlexDirection::Row
+            FlexWrap::Wrap
+            AlignItems::Stretch
+            Gap(SPACE_SM)
+        }
     };
     let starters_grid: NodeId = view! {
         row {
@@ -576,34 +617,22 @@ fn mount_editorial_welcome_stage(
     stage
 }
 
-/// Mounts one unified theme-tokenized icon pill chip for the single-row chat composer toolbar.
+/// Resolves `(idle_bg, fg, border, hover_bg)` theme colors for a [`ComposerChipTone`].
 ///
 /// # Arguments
 ///
-/// - `&'static str` - Vector icon lookup key painted inside the chip.
-/// - `&str` - Visible chip label text.
-/// - `&str` - Accessibility button label.
 /// - `ComposerChipTone` - Visual emphasis tone for idle, active, warning, or queue states.
-/// - `ThemeTokens` - Active design tokens.
-/// - `ClickFn` - Click event callback.
+/// - `ThemePalette` - Active theme color palette.
 ///
 /// # Returns
 ///
-/// - `NodeId` - Mounted composer toolbar chip node handle.
-fn mount_composer_toolbar_chip<ClickFn>(
-    icon_key: &'static str,
-    label: &str,
-    a11y_label: &str,
+/// - `(Color, Color, Color, Color)` - Tuple of `(idle_bg, foreground, border, hover_bg)`.
+#[must_use]
+fn resolve_composer_chip_colors(
     tone: ComposerChipTone,
-    tokens: ThemeTokens,
-    on_click_fn: ClickFn,
-) -> NodeId
-where
-    ClickFn: Fn(&UiEvent) + 'static,
-{
-    let pal: ThemePalette = tokens.get_palette();
-    let geo: ThemeGeometry = tokens.get_geometry();
-    let (bg_color, fg_color, border_color, hover_bg): (Color, Color, Color, Color) = match tone {
+    pal: ThemePalette,
+) -> (Color, Color, Color, Color) {
+    match tone {
         ComposerChipTone::Neutral => (
             pal.get_card(),
             pal.get_foreground(),
@@ -629,7 +658,280 @@ where
             pal.get_primary().with_alpha(120),
             pal.get_primary().with_alpha(44),
         ),
+    }
+}
+
+/// Mounts a sleek 28x28px circular icon-only action button for the single-row chat composer toolbar.
+///
+/// # Arguments
+///
+/// - `&'static str` - Vector icon lookup key painted centered inside the circular button.
+/// - `&str` - Accessibility button label describing the action.
+/// - `ComposerChipTone` - Visual emphasis tone for idle, active, or warning states.
+/// - `ThemeTokens` - Active design tokens.
+/// - `ClickFn` - Click event callback.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted 28x28px circular icon button handle.
+fn mount_composer_icon_btn<ClickFn>(
+    icon_key: &'static str,
+    a11y_label: &str,
+    tone: ComposerChipTone,
+    tokens: ThemeTokens,
+    on_click_fn: ClickFn,
+) -> NodeId
+where
+    ClickFn: Fn(&UiEvent) + 'static,
+{
+    let pal: ThemePalette = tokens.get_palette();
+    let geo: ThemeGeometry = tokens.get_geometry();
+    let (bg_color, fg_color, border_color, hover_bg): (Color, Color, Color, Color) =
+        resolve_composer_chip_colors(tone, pal);
+    let icon_style: Style = style! {
+        Width(Length::Px(CHAT_TOOLBAR_ICON_ONLY_PX))
+        Height(Length::Px(CHAT_TOOLBAR_ICON_ONLY_PX))
+        FlexShrink(0.0)
+        PointerEvents::None
     };
+    let paint_icon = move |bounds: Rect, dl: &mut DisplayList| {
+        let cur_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let fg: Color = remap_theme_color(fg_color, tokens, cur_tok);
+        draw_exquisite_icon_by_key(icon_key, bounds, dl, fg);
+    };
+    let btn_style: Style = style! {
+        Width(Length::Px(CHAT_TOOLBAR_CHIP_HEIGHT_PX))
+        Height(Length::Px(CHAT_TOOLBAR_CHIP_HEIGHT_PX))
+        FlexDirection::Row
+        AlignItems::Center
+        JustifyContent::Center
+        Background(bg_color)
+        Border::new(geo.get_border_width(), border_color)
+        Radius(RADIUS_PILL)
+        FlexShrink(0.0)
+        CursorIcon::Pointer
+    };
+    let a11y_owned: String = a11y_label.to_string();
+    let btn_node: NodeId = view! {
+        row {
+            style: btn_style
+            role: A11yRole::Button
+            a11y_label: a11y_owned
+            on_click: on_click_fn
+            canvas {
+                style: icon_style
+                painter: paint_icon
+            }
+        }
+    };
+    let hover_paint: PaintStyle = style! {
+        Background(hover_bg)
+        Border::new(geo.get_border_width(), border_color)
+        Radius(RADIUS_PILL)
+    }
+    .get_paint();
+    attach_chat_hover_paint(btn_node, hover_paint);
+    btn_node
+}
+
+/// Paints a GPU vector annular circular context-window progress gauge with concentric outer and inner circle borders and clockwise progress fill between them.
+///
+/// # Arguments
+///
+/// - `u8` - Context window occupancy percentage (`0..=100`).
+/// - `Rect` - Target canvas bounding box in logical pixels.
+/// - `&mut DisplayList` - Destination GPU display list.
+/// - `ThemeTokens` - Base design tokens remapped live on every paint.
+fn draw_context_ring_gauge(pct: u8, bounds: Rect, dl: &mut DisplayList, base_tok: ThemeTokens) {
+    let live_tok: ThemeTokens = live_tokens_untracked(base_tok);
+    let pal: ThemePalette = live_tok.get_palette();
+    let cx: f32 = bounds.get_x() + bounds.get_width() * 0.5;
+    let cy: f32 = bounds.get_y() + bounds.get_height() * 0.5;
+    let outer_r: f32 = (bounds.get_width().min(bounds.get_height()) * 0.5 - 0.5).max(5.5);
+    let inner_r: f32 = (outer_r * 0.54).max(2.6);
+    let fill_outer_r: f32 = (outer_r - 0.55).max(inner_r + 1.0);
+    let ratio: f32 = (pct.min(100) as f32) / 100.0;
+    let fill_color: Color = if pct >= CHAT_CONTEXT_RING_CRIT_PCT {
+        pal.get_destructive()
+    } else if pct >= CHAT_CONTEXT_RING_WARN_PCT {
+        pal.get_warning()
+    } else {
+        pal.get_primary()
+    };
+    let track_bg: Color = pal.get_muted();
+    let border_col: Color = pal.get_border();
+    let outer_rect: Rect = Rect::new(cx - outer_r, cy - outer_r, outer_r * 2.0, outer_r * 2.0);
+    let inner_rect: Rect = Rect::new(cx - inner_r, cy - inner_r, inner_r * 2.0, inner_r * 2.0);
+    dl.push(DrawCommand::FillRoundedRect {
+        rect: outer_rect,
+        color: track_bg,
+        radius: CornerRadius::all(outer_r),
+        border: Border::new(1.0, border_col),
+    });
+    if ratio > 0.001 {
+        let total_sweep: f32 = ratio * ICON_TAU;
+        let segs: usize = ((CHAT_CONTEXT_RING_SEGMENTS as f32) * ratio)
+            .ceil()
+            .max(1.0) as usize;
+        let start_angle: f32 = -ICON_PI * 0.5;
+        for step in 0..segs {
+            let a0: f32 = start_angle + total_sweep * (step as f32) / (segs as f32);
+            let a1: f32 = start_angle + total_sweep * ((step + 1) as f32) / (segs as f32);
+            let p_in0: Point = Point::new(cx + inner_r * a0.cos(), cy + inner_r * a0.sin());
+            let p_out0: Point =
+                Point::new(cx + fill_outer_r * a0.cos(), cy + fill_outer_r * a0.sin());
+            let p_out1: Point =
+                Point::new(cx + fill_outer_r * a1.cos(), cy + fill_outer_r * a1.sin());
+            let p_in1: Point = Point::new(cx + inner_r * a1.cos(), cy + inner_r * a1.sin());
+            dl.push(DrawCommand::Triangle {
+                p0: p_in0,
+                p1: p_out0,
+                p2: p_out1,
+                color: fill_color,
+            });
+            dl.push(DrawCommand::Triangle {
+                p0: p_in0,
+                p1: p_out1,
+                p2: p_in1,
+                color: fill_color,
+            });
+        }
+    }
+    dl.push(DrawCommand::FillRoundedRect {
+        rect: inner_rect,
+        color: pal.get_card(),
+        radius: CornerRadius::all(inner_r),
+        border: Border::new(1.0, border_col),
+    });
+    dl.push(DrawCommand::FillRoundedRect {
+        rect: outer_rect,
+        color: COLOR_TRANSPARENT,
+        radius: CornerRadius::all(outer_r),
+        border: Border::new(1.0, border_col),
+    });
+}
+
+/// Mounts a compact clickable 28px `RADIUS_PILL` context occupancy indicator pairing the GPU annular circular ring gauge with a concise percentage readout.
+///
+/// # Arguments
+///
+/// - `u8` - Context window occupancy percentage (`0..=100`).
+/// - `u64` - Active context window capacity in tokens.
+/// - `ThemeTokens` - Active design tokens.
+/// - `ClickFn` - Click callback triggering compaction or opening the Charter inspector.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted circular context occupancy pill button handle.
+fn mount_context_ring_pill<ClickFn>(
+    pct: u8,
+    window_tokens: u64,
+    tokens: ThemeTokens,
+    on_click_fn: ClickFn,
+) -> NodeId
+where
+    ClickFn: Fn(&UiEvent) + 'static,
+{
+    let pal: ThemePalette = tokens.get_palette();
+    let geo: ThemeGeometry = tokens.get_geometry();
+    let tone: ComposerChipTone = if pct >= CHAT_CONTEXT_RING_WARN_PCT {
+        ComposerChipTone::WarningActive
+    } else {
+        ComposerChipTone::Neutral
+    };
+    let (bg_color, fg_color, border_color, hover_bg): (Color, Color, Color, Color) =
+        resolve_composer_chip_colors(tone, pal);
+    let ring_style: Style = style! {
+        Width(Length::Px(CHAT_CONTEXT_RING_CANVAS_PX))
+        Height(Length::Px(CHAT_CONTEXT_RING_CANVAS_PX))
+        FlexShrink(0.0)
+        PointerEvents::None
+    };
+    let paint_ring = move |bounds: Rect, dl: &mut DisplayList| {
+        draw_context_ring_gauge(pct, bounds, dl, tokens);
+    };
+    let lbl_style: Style = style! {
+        FontFamily::Monospace
+        FontSize(11.0)
+        FontWeight::Medium
+        TextColor(fg_color)
+        FlexShrink(0.0)
+        PointerEvents::None
+    };
+    let chip_style: Style = style! {
+        Width(Length::FitContent)
+        Height(Length::Px(CHAT_TOOLBAR_CHIP_HEIGHT_PX))
+        FlexDirection::Row
+        AlignItems::Center
+        JustifyContent::Center
+        Gap(5.0)
+        Padding(Edges::new(0.0, 8.0, 0.0, 6.0))
+        Background(bg_color)
+        Border::new(geo.get_border_width(), border_color)
+        Radius(RADIUS_PILL)
+        FlexShrink(0.0)
+        CursorIcon::Pointer
+    };
+    let pct_text: String = format!("{pct}%");
+    let win_compact: String = AgentClientState::format_compact_tokens(window_tokens);
+    let a11y_text: String = format!("{CHAT_CONTEXT_RING_A11Y}: {pct}% ({win_compact})");
+    let pill_node: NodeId = view! {
+        row {
+            style: chip_style
+            role: A11yRole::Button
+            a11y_label: a11y_text
+            on_click: on_click_fn
+            canvas {
+                style: ring_style
+                painter: paint_ring
+            }
+            text {
+                style: lbl_style
+                { pct_text }
+            }
+        }
+    };
+    let hover_paint: PaintStyle = style! {
+        Background(hover_bg)
+        Border::new(geo.get_border_width(), border_color)
+        Radius(RADIUS_PILL)
+    }
+    .get_paint();
+    attach_chat_hover_paint(pill_node, hover_paint);
+    pill_node
+}
+
+/// Mounts one unified theme-tokenized icon pill chip for the single-row chat composer toolbar and inspector strip with configurable horizontal padding.
+///
+/// # Arguments
+///
+/// - `&'static str` - Vector icon lookup key painted inside the chip.
+/// - `&str` - Visible chip label text.
+/// - `&str` - Accessibility button label.
+/// - `ComposerChipTone` - Visual emphasis tone for idle, active, warning, or queue states.
+/// - `f32` - Horizontal inner padding in logical pixels.
+/// - `ThemeTokens` - Active design tokens.
+/// - `ClickFn` - Click event callback.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted composer toolbar chip node handle.
+fn mount_composer_toolbar_chip_padded<ClickFn>(
+    icon_key: &'static str,
+    label: &str,
+    a11y_label: &str,
+    tone: ComposerChipTone,
+    pad_x: f32,
+    tokens: ThemeTokens,
+    on_click_fn: ClickFn,
+) -> NodeId
+where
+    ClickFn: Fn(&UiEvent) + 'static,
+{
+    let pal: ThemePalette = tokens.get_palette();
+    let geo: ThemeGeometry = tokens.get_geometry();
+    let (bg_color, fg_color, border_color, hover_bg): (Color, Color, Color, Color) =
+        resolve_composer_chip_colors(tone, pal);
     let icon_style: Style = style! {
         Width(Length::Px(CHAT_TOOLBAR_CHIP_ICON_PX))
         Height(Length::Px(CHAT_TOOLBAR_CHIP_ICON_PX))
@@ -655,7 +957,7 @@ where
         AlignItems::Center
         JustifyContent::Center
         Gap(CHAT_TOOLBAR_CHIP_GAP_PX)
-        Padding(Edges::new(0.0, CHAT_TOOLBAR_CHIP_PAD_X_PX, 0.0, CHAT_TOOLBAR_CHIP_PAD_X_PX))
+        Padding(Edges::new(0.0, pad_x, 0.0, pad_x))
         Background(bg_color)
         Border::new(geo.get_border_width(), border_color)
         Radius(RADIUS_PILL)
@@ -686,16 +988,98 @@ where
         Radius(RADIUS_PILL)
     }
     .get_paint();
-    let ctx: Context = current_context();
-    ctx.get_scene().with_write(
-        |tree: &mut SceneTree| {
-            if let Some(node) = tree.get_node_mut(chip_node) {
-                let _: &mut SceneNode = node.set_hover_style(Some(hover_paint));
-            }
-        },
-        (),
-    );
+    attach_chat_hover_paint(chip_node, hover_paint);
     chip_node
+}
+
+/// Mounts one unified theme-tokenized icon pill chip for the single-row chat composer toolbar.
+///
+/// # Arguments
+///
+/// - `&'static str` - Vector icon lookup key painted inside the chip.
+/// - `&str` - Visible chip label text.
+/// - `&str` - Accessibility button label.
+/// - `ComposerChipTone` - Visual emphasis tone for idle, active, warning, or queue states.
+/// - `ThemeTokens` - Active design tokens.
+/// - `ClickFn` - Click event callback.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted composer toolbar chip node handle.
+fn mount_composer_toolbar_chip<ClickFn>(
+    icon_key: &'static str,
+    label: &str,
+    a11y_label: &str,
+    tone: ComposerChipTone,
+    tokens: ThemeTokens,
+    on_click_fn: ClickFn,
+) -> NodeId
+where
+    ClickFn: Fn(&UiEvent) + 'static,
+{
+    mount_composer_toolbar_chip_padded(
+        icon_key,
+        label,
+        a11y_label,
+        tone,
+        CHAT_TOOLBAR_CHIP_PAD_X_PX,
+        tokens,
+        on_click_fn,
+    )
+}
+
+/// Mounts a compact Mission Charter section card with title and wrappable body text.
+///
+/// # Arguments
+///
+/// - `String` - Section heading label.
+/// - `String` - Body content lines.
+/// - `ThemePalette` - Active theme color palette.
+/// - `ThemeGeometry` - Active theme geometry tokens.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted charter section card handle.
+#[must_use]
+fn mount_charter_section_card(
+    title: String,
+    body: String,
+    pal: ThemePalette,
+    geo: ThemeGeometry,
+) -> NodeId {
+    let sec_card_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Column
+        Gap(4.0)
+        Padding(Edges::new(7.0, 10.0, 7.0, 10.0))
+        Background(pal.get_background())
+        Border::new(geo.get_border_width(), pal.get_border())
+        Radius(geo.get_radius_sm())
+        FlexShrink(0.0)
+    };
+    let sec_title_style: Style = style! {
+        FontSize(11.0)
+        FontWeight::SemiBold
+        TextColor(pal.get_muted_foreground())
+    };
+    let sec_body_style: Style = style! {
+        FontSize(12.0)
+        TextColor(pal.get_foreground())
+        TextOverflow::Wrap
+    };
+    view! {
+        column {
+            style: sec_card_style
+            text {
+                style: sec_title_style
+                { title }
+            }
+            text {
+                style: sec_body_style
+                { body }
+            }
+        }
+    }
 }
 
 /// Formats a raw call argument or output string as indented JSON when valid, returning trimmed text verbatim otherwise.
@@ -1300,7 +1684,7 @@ fn mount_call_record_card(
     card_node
 }
 
-/// Mounts the collapsible detail drawer for the selected Chat Inspector tab (`Skills`, `Mcp`, or `Calls`).
+/// Mounts the collapsible detail drawer for the selected Chat Inspector tab (`Skills`, `Mcp`, `Calls`, or `Charter`).
 ///
 /// # Arguments
 ///
@@ -1309,6 +1693,7 @@ fn mount_call_record_card(
 /// - `&[LoadedSkillSummary]` - Real discovered and active skill summaries.
 /// - `&[LoadedMcpSummary]` - Real configured and plugin-bridged MCP server summaries.
 /// - `&[AgentCallRecord]` - Active thread execution trace records.
+/// - `bool` - `true` on compact mobile viewports.
 /// - `ThemeTokens` - Active design tokens.
 ///
 /// # Returns
@@ -1321,6 +1706,7 @@ fn mount_chat_inspector_drawer_inner(
     skills: &[LoadedSkillSummary],
     mcps: &[LoadedMcpSummary],
     records: &[AgentCallRecord],
+    is_compact: bool,
     tokens: ThemeTokens,
 ) -> NodeId {
     let filter: ChatTraceFilter = state.get_chat_trace_filter().get_untracked();
@@ -1471,9 +1857,10 @@ fn mount_chat_inspector_drawer_inner(
                     let top_row_style: Style = style! {
                         Width(Length::Percent(100.0))
                         FlexDirection::Row
+                        FlexWrap::Wrap
                         AlignItems::Center
                         JustifyContent::SpaceBetween
-                        Gap(SPACE_SM)
+                        Gap(SPACE_XS)
                     };
                     let preview_path: String = skill.get_entry_path().clone();
                     let preview_title: String = skill.get_name().clone();
@@ -1737,7 +2124,6 @@ fn mount_chat_inspector_drawer_inner(
             let metrics: CoordinationMetrics = state.get_coordination_metrics().get_untracked();
             let bb: CoordinationBlackboardSnapshot =
                 state.get_blackboard_snapshot().get_untracked();
-            let row_radius: f32 = geo.get_radius_sm();
             let saved_total: u64 = metrics.total_tokens_saved();
             let success_pct: u8 = metrics.tool_success_rate_pct();
             let (m_done, m_total): (usize, usize) = charter.milestone_progress();
@@ -1824,26 +2210,6 @@ fn mount_chat_inspector_drawer_inner(
                     { budget_pill }
                 }
             });
-            let sec_card_style: Style = style! {
-                Width(Length::Percent(100.0))
-                FlexDirection::Column
-                Gap(4.0)
-                Padding(Edges::new(7.0, 10.0, 7.0, 10.0))
-                Background(pal.get_background())
-                Border::new(geo.get_border_width(), pal.get_border())
-                Radius(row_radius)
-                FlexShrink(0.0)
-            };
-            let sec_title_style: Style = style! {
-                FontSize(11.0)
-                FontWeight::SemiBold
-                TextColor(pal.get_muted_foreground())
-            };
-            let sec_body_style: Style = style! {
-                FontSize(12.0)
-                TextColor(pal.get_foreground())
-                TextOverflow::Wrap
-            };
             if !charter.has_active_content()
                 && bb.get_leases().is_empty()
                 && bb.get_facts().is_empty()
@@ -1856,36 +2222,20 @@ fn mount_chat_inspector_drawer_inner(
                 });
             } else {
                 if !charter.get_goal().trim().is_empty() {
-                    let goal_val: String = charter.get_goal().clone();
-                    body_items.push(view! {
-                        column {
-                            style: sec_card_style
-                            text {
-                                style: sec_title_style
-                                { CHAT_CHARTER_SEC_GOAL }
-                            }
-                            text {
-                                style: sec_body_style
-                                { goal_val }
-                            }
-                        }
-                    });
+                    body_items.push(mount_charter_section_card(
+                        CHAT_CHARTER_SEC_GOAL.to_string(),
+                        charter.get_goal().clone(),
+                        pal,
+                        geo,
+                    ));
                 }
                 if !charter.get_current_focus().trim().is_empty() {
-                    let focus_val: String = charter.get_current_focus().clone();
-                    body_items.push(view! {
-                        column {
-                            style: sec_card_style
-                            text {
-                                style: sec_title_style
-                                { CHAT_CHARTER_SEC_FOCUS }
-                            }
-                            text {
-                                style: sec_body_style
-                                { focus_val }
-                            }
-                        }
-                    });
+                    body_items.push(mount_charter_section_card(
+                        CHAT_CHARTER_SEC_FOCUS.to_string(),
+                        charter.get_current_focus().clone(),
+                        pal,
+                        geo,
+                    ));
                 }
                 if !charter.get_milestones().is_empty() {
                     let ms_heading: String = format!("Milestones ({m_done}/{m_total})");
@@ -1912,19 +2262,7 @@ fn mount_chat_inspector_drawer_inner(
                         })
                         .collect::<Vec<String>>()
                         .join("\n");
-                    body_items.push(view! {
-                        column {
-                            style: sec_card_style
-                            text {
-                                style: sec_title_style
-                                { ms_heading }
-                            }
-                            text {
-                                style: sec_body_style
-                                { ms_lines }
-                            }
-                        }
-                    });
+                    body_items.push(mount_charter_section_card(ms_heading, ms_lines, pal, geo));
                 }
                 if !charter.get_hard_constraints().is_empty() {
                     let c_lines: String = charter
@@ -1933,19 +2271,12 @@ fn mount_chat_inspector_drawer_inner(
                         .map(|c: &String| format!("• {c}"))
                         .collect::<Vec<String>>()
                         .join("\n");
-                    body_items.push(view! {
-                        column {
-                            style: sec_card_style
-                            text {
-                                style: sec_title_style
-                                { CHAT_CHARTER_SEC_CONSTRAINTS }
-                            }
-                            text {
-                                style: sec_body_style
-                                { c_lines }
-                            }
-                        }
-                    });
+                    body_items.push(mount_charter_section_card(
+                        CHAT_CHARTER_SEC_CONSTRAINTS.to_string(),
+                        c_lines,
+                        pal,
+                        geo,
+                    ));
                 }
                 if !charter.get_decisions_made().is_empty() {
                     let d_lines: String = charter
@@ -1954,19 +2285,12 @@ fn mount_chat_inspector_drawer_inner(
                         .map(|d: &String| format!("• {d}"))
                         .collect::<Vec<String>>()
                         .join("\n");
-                    body_items.push(view! {
-                        column {
-                            style: sec_card_style
-                            text {
-                                style: sec_title_style
-                                { CHAT_CHARTER_SEC_DECISIONS }
-                            }
-                            text {
-                                style: sec_body_style
-                                { d_lines }
-                            }
-                        }
-                    });
+                    body_items.push(mount_charter_section_card(
+                        CHAT_CHARTER_SEC_DECISIONS.to_string(),
+                        d_lines,
+                        pal,
+                        geo,
+                    ));
                 }
                 if !bb.get_leases().is_empty()
                     || !bb.get_facts().is_empty()
@@ -2003,19 +2327,12 @@ fn mount_chat_inspector_drawer_inner(
                             ));
                         }
                     }
-                    body_items.push(view! {
-                        column {
-                            style: sec_card_style
-                            text {
-                                style: sec_title_style
-                                { CHAT_CHARTER_SEC_BLACKBOARD }
-                            }
-                            text {
-                                style: sec_body_style
-                                { bb_lines.join("\n") }
-                            }
-                        }
-                    });
+                    body_items.push(mount_charter_section_card(
+                        CHAT_CHARTER_SEC_BLACKBOARD.to_string(),
+                        bb_lines.join("\n"),
+                        pal,
+                        geo,
+                    ));
                 }
             }
         }
@@ -2079,9 +2396,14 @@ fn mount_chat_inspector_drawer_inner(
             style: scroll_inner_style
         }
     };
+    let max_body_px: f32 = if is_compact {
+        CHAT_INSPECTOR_MAX_BODY_COMPACT_PX
+    } else {
+        CHAT_INSPECTOR_MAX_BODY_PX
+    };
     let scroll_box_style: Style = style! {
         Width(Length::Percent(100.0))
-        MaxHeight(Length::Px(CHAT_INSPECTOR_MAX_BODY_PX))
+        MaxHeight(Length::Px(max_body_px))
         FlexDirection::Column
         Overflow::Scroll
     };
@@ -2158,7 +2480,9 @@ pub fn mount_chat_panel(
 ) -> NodeId {
     let pal: ThemePalette = tokens.get_palette();
     let (safe_sig, _): (Signal<SafeAreaInsets>, Signal<ThemeMode>) = use_window();
+    let kb_vis_sig: Signal<bool> = current_context().get_keyboard_visible();
     let init_safe: SafeAreaInsets = safe_sig.get_untracked();
+    let init_kb_vis: bool = kb_vis_sig.get_untracked();
     let prefs_sig: Signal<UserPreferences> = state.get_user_preferences();
     let init_prefs: UserPreferences = prefs_sig.get_untracked();
     let messages_sig: Signal<Vec<ChatMessageData>> = state.get_chat_messages();
@@ -2269,28 +2593,11 @@ pub fn mount_chat_panel(
             .filter(|s: &&LoadedSkillSummary| s.get_active())
             .count();
         let skills_label: String = if active_skills_count > 0 {
-            format!("Skills ({active_skills_count}/{})", skills.len())
+            format!("Skills {active_skills_count}/{}", skills.len())
         } else {
-            format!("Skills ({})", skills.len())
+            format!("Skills {}", skills.len())
         };
-        let mcp_label: String = format!("MCP ({})", mcps.len());
-        let mcp_call_count: usize = records
-            .iter()
-            .filter(|r: &&AgentCallRecord| r.get_category() == AgentCallCategory::McpCall)
-            .count();
-        let tool_call_count: usize = records
-            .iter()
-            .filter(|r: &&AgentCallRecord| {
-                matches!(
-                    r.get_category(),
-                    AgentCallCategory::ToolCall | AgentCallCategory::ClientControl
-                )
-            })
-            .count();
-        let skill_call_count: usize = records
-            .iter()
-            .filter(|r: &&AgentCallRecord| r.get_category() == AgentCallCategory::SkillLoad)
-            .count();
+        let mcp_label: String = format!("MCP {}", mcps.len());
         let has_live_call: bool = records.iter().any(|r: &AgentCallRecord| {
             matches!(
                 r.get_status(),
@@ -2299,16 +2606,8 @@ pub fn mount_chat_panel(
         });
         let calls_label: String = if records.is_empty() {
             CHAT_CALLS_EMPTY_CHIP.to_string()
-        } else if skill_call_count > 0 {
-            format!(
-                "Calls ({} · MCP: {mcp_call_count} · Tools: {tool_call_count} · Skills: {skill_call_count})",
-                records.len()
-            )
         } else {
-            format!(
-                "Calls ({} · MCP: {mcp_call_count} · Tools: {tool_call_count})",
-                records.len()
-            )
+            format!("Calls {}", records.len())
         };
         let skills_tone: ComposerChipTone = if active_tab == Some(ChatInspectorTab::Skills) {
             ComposerChipTone::PrimaryActive
@@ -2327,34 +2626,47 @@ pub fn mount_chat_panel(
         } else {
             ComposerChipTone::Neutral
         };
+        let chip_pad_x: f32 = if is_compact {
+            CHAT_TOOLBAR_CHIP_PAD_X_COMPACT_PX
+        } else {
+            CHAT_TOOLBAR_CHIP_PAD_X_PX
+        };
+        let row_gap: f32 = if is_compact {
+            CHAT_TOOLBAR_ROW_GAP_COMPACT_PX
+        } else {
+            CHAT_TOOLBAR_ROW_GAP_PX
+        };
         let st_sk: AgentClientState = st_inspector.clone();
-        let skills_chip: NodeId = mount_composer_toolbar_chip(
+        let skills_chip: NodeId = mount_composer_toolbar_chip_padded(
             ICON_KEY_RULES,
             &skills_label,
             CHAT_INSPECTOR_A11Y_SKILLS,
             skills_tone,
+            chip_pad_x,
             live_tok,
             move |_: &UiEvent| {
                 st_sk.toggle_chat_inspector_tab(ChatInspectorTab::Skills);
             },
         );
         let st_mc: AgentClientState = st_inspector.clone();
-        let mcp_chip: NodeId = mount_composer_toolbar_chip(
+        let mcp_chip: NodeId = mount_composer_toolbar_chip_padded(
             ICON_KEY_PLUGINS,
             &mcp_label,
             CHAT_INSPECTOR_A11Y_MCP,
             mcp_tone,
+            chip_pad_x,
             live_tok,
             move |_: &UiEvent| {
                 st_mc.toggle_chat_inspector_tab(ChatInspectorTab::Mcp);
             },
         );
         let st_cl: AgentClientState = st_inspector.clone();
-        let calls_chip: NodeId = mount_composer_toolbar_chip(
+        let calls_chip: NodeId = mount_composer_toolbar_chip_padded(
             ICON_KEY_TERMINAL,
             &calls_label,
             CHAT_INSPECTOR_A11Y_CALLS,
             calls_tone,
+            chip_pad_x,
             live_tok,
             move |_: &UiEvent| {
                 st_cl.toggle_chat_inspector_tab(ChatInspectorTab::Calls);
@@ -2362,16 +2674,22 @@ pub fn mount_chat_panel(
         );
         let (ms_done, ms_total): (usize, usize) = charter_snap.milestone_progress();
         let saved_tok: u64 = metrics_snap.total_tokens_saved();
-        let charter_label: String = if ms_total > 0 && saved_tok > 0 {
+        let charter_label: String = if is_compact {
+            if ms_total > 0 {
+                format!("{CHAT_CHARTER_CHIP_DEFAULT} {ms_done}/{ms_total}")
+            } else {
+                CHAT_CHARTER_CHIP_DEFAULT.to_string()
+            }
+        } else if ms_total > 0 && saved_tok > 0 {
             format!(
-                "{CHAT_CHARTER_CHIP_DEFAULT} ({ms_done}/{ms_total} · -{} tok)",
+                "{CHAT_CHARTER_CHIP_DEFAULT} {ms_done}/{ms_total} · -{}",
                 AgentClientState::format_compact_tokens(saved_tok)
             )
         } else if ms_total > 0 {
-            format!("{CHAT_CHARTER_CHIP_DEFAULT} ({ms_done}/{ms_total})")
+            format!("{CHAT_CHARTER_CHIP_DEFAULT} {ms_done}/{ms_total}")
         } else if saved_tok > 0 {
             format!(
-                "{CHAT_CHARTER_CHIP_DEFAULT} (-{} tok)",
+                "{CHAT_CHARTER_CHIP_DEFAULT} -{}",
                 AgentClientState::format_compact_tokens(saved_tok)
             )
         } else {
@@ -2385,11 +2703,12 @@ pub fn mount_chat_panel(
             ComposerChipTone::Neutral
         };
         let st_ch: AgentClientState = st_inspector.clone();
-        let charter_chip: NodeId = mount_composer_toolbar_chip(
+        let charter_chip: NodeId = mount_composer_toolbar_chip_padded(
             ICON_KEY_CHECK,
             &charter_label,
             CHAT_INSPECTOR_A11Y_CHARTER,
             charter_tone,
+            chip_pad_x,
             live_tok,
             move |_: &UiEvent| {
                 st_ch.toggle_chat_inspector_tab(ChatInspectorTab::Charter);
@@ -2400,7 +2719,7 @@ pub fn mount_chat_panel(
             FlexDirection::Row
             AlignItems::Center
             FlexWrap::Wrap
-            Gap(CHAT_TOOLBAR_ROW_GAP_PX)
+            Gap(row_gap)
             FlexShrink(0.0)
         };
         let strip_row: NodeId = view! {
@@ -2425,6 +2744,7 @@ pub fn mount_chat_panel(
                 &skills,
                 &mcps,
                 &records,
+                is_compact,
                 live_tok,
             );
             out.push(drawer);
@@ -2695,6 +3015,7 @@ pub fn mount_chat_panel(
     let voice_speaking_sig: Signal<bool> = state.get_voice_is_speaking();
     let voice_busy_sig: Signal<bool> = state.get_voice_busy();
     let voice_notice_sig: Signal<String> = state.get_voice_notice();
+    let voice_call_open_sig: Signal<bool> = state.get_voice_call_open();
     let queued_prompts_sig: Signal<Vec<String>> = state.get_queued_user_prompts();
     let st_toolbar: AgentClientState = state.clone();
     let build_composer_toolbar = move || -> Vec<NodeId> {
@@ -2704,35 +3025,39 @@ pub fn mount_chat_panel(
         let voice_enabled: bool = snaps.iter().any(|snap: &PluginStatusSnapshot| {
             snap.get_manifest().get_id() == PLUGIN_ID_BUILTIN_VOICE && snap.get_enabled()
         });
-        let mode: SendDispatchMode = prefs_sig.get().get_send_dispatch_mode();
+        let prefs_now: UserPreferences = prefs_sig.get();
+        let mode: SendDispatchMode = prefs_now.get_send_dispatch_mode();
+        let show_ctx_ring: bool = prefs_now.get_telemetry().get_show_composer_telemetry();
         let queued_len: usize = queued_prompts_sig.get().len();
+        let in_voice_call: bool = voice_call_open_sig.get();
+        let _msg_len: usize = messages_sig.get().len();
+        let _tele_now: String = raw_telemetry_sig.get();
+        let _store_now: ModelConfigStore = store_sig.get();
         let is_interrupt: bool = mode == SendDispatchMode::Interrupt;
-        let mut chips: Vec<NodeId> = Vec::with_capacity(6);
+        let mut chips: Vec<NodeId> = Vec::with_capacity(7);
         let mut notice_opt: Option<String> = None;
         if voice_enabled {
             let is_recording: bool = voice_recording_sig.get();
             let is_busy: bool = voice_busy_sig.get();
             let is_speaking: bool = voice_speaking_sig.get();
             let notice: String = voice_notice_sig.get();
-            if !notice.trim().is_empty() {
+            if is_recording {
+                notice_opt = Some(CHAT_VOICE_BTN_RECORDING.to_string());
+            } else if is_busy {
+                notice_opt = Some(CHAT_VOICE_BTN_TRANSCRIBING.to_string());
+            } else if !notice.trim().is_empty() {
                 notice_opt = Some(notice);
             }
-            let mic_label: &str = if is_recording {
-                CHAT_VOICE_BTN_RECORDING
-            } else if is_busy {
-                CHAT_VOICE_BTN_TRANSCRIBING
-            } else {
-                CHAT_VOICE_BTN_DICTATE
-            };
             let mic_tone: ComposerChipTone = if is_recording {
                 ComposerChipTone::PrimaryActive
+            } else if is_busy {
+                ComposerChipTone::WarningActive
             } else {
                 ComposerChipTone::Neutral
             };
             let st_mic: AgentClientState = st_toolbar.clone();
-            let mic_chip: NodeId = mount_composer_toolbar_chip(
+            let mic_btn: NodeId = mount_composer_icon_btn(
                 ICON_KEY_VOICE,
-                mic_label,
                 CHAT_VOICE_A11Y_MIC,
                 mic_tone,
                 live_tok,
@@ -2740,21 +3065,15 @@ pub fn mount_chat_panel(
                     st_mic.toggle_voice_recording();
                 },
             );
-            chips.push(mic_chip);
-            let speak_label: &str = if is_speaking {
-                CHAT_VOICE_BTN_STOP_SPEAKING
-            } else {
-                CHAT_VOICE_BTN_SPEAK_LATEST
-            };
+            chips.push(mic_btn);
             let speak_tone: ComposerChipTone = if is_speaking {
                 ComposerChipTone::PrimaryActive
             } else {
                 ComposerChipTone::Neutral
             };
             let st_speak: AgentClientState = st_toolbar.clone();
-            let speak_chip: NodeId = mount_composer_toolbar_chip(
+            let speak_btn: NodeId = mount_composer_icon_btn(
                 ICON_KEY_VOLUME,
-                speak_label,
                 CHAT_VOICE_A11Y_SPEAK,
                 speak_tone,
                 live_tok,
@@ -2766,20 +3085,24 @@ pub fn mount_chat_panel(
                     }
                 },
             );
-            chips.push(speak_chip);
+            chips.push(speak_btn);
         }
+        let call_tone: ComposerChipTone = if in_voice_call {
+            ComposerChipTone::PrimaryActive
+        } else {
+            ComposerChipTone::Neutral
+        };
         let st_call: AgentClientState = st_toolbar.clone();
-        let call_chip: NodeId = mount_composer_toolbar_chip(
+        let call_btn: NodeId = mount_composer_icon_btn(
             ICON_KEY_PHONE,
-            CHAT_VOICE_CALL_BTN_LABEL,
             CHAT_VOICE_CALL_A11Y_BTN,
-            ComposerChipTone::Neutral,
+            call_tone,
             live_tok,
             move |_: &UiEvent| {
                 st_call.start_voice_call();
             },
         );
-        chips.push(call_chip);
+        chips.push(call_btn);
         let mode_label: &str = if is_interrupt {
             CHAT_DISPATCH_INTERRUPT_PILL
         } else {
@@ -2802,6 +3125,21 @@ pub fn mount_chat_panel(
             },
         );
         chips.push(mode_chip);
+        if show_ctx_ring {
+            let ctx_pct: u8 = st_toolbar.context_occupancy_pct();
+            let ctx_win: u64 = st_toolbar.active_context_window_tokens();
+            let st_ctx_ring: AgentClientState = st_toolbar.clone();
+            let ring_pill: NodeId =
+                mount_context_ring_pill(ctx_pct, ctx_win, live_tok, move |_: &UiEvent| {
+                    if st_ctx_ring.context_occupancy_pct() > 0 {
+                        let _: bool =
+                            st_ctx_ring.compact_active_conversation(SET_COMPACT_TRIGGER_MANUAL);
+                    } else {
+                        st_ctx_ring.toggle_chat_inspector_tab(ChatInspectorTab::Charter);
+                    }
+                });
+            chips.push(ring_pill);
+        }
         if queued_len > 0 {
             let st_clear: AgentClientState = st_toolbar.clone();
             let queue_label: String = format!("Queued ({queued_len}) ×");
@@ -2835,12 +3173,17 @@ pub fn mount_chat_panel(
             };
             chips.push(notice_node);
         }
+        let tb_gap: f32 = if is_compact {
+            CHAT_TOOLBAR_ROW_GAP_COMPACT_PX
+        } else {
+            CHAT_TOOLBAR_ROW_GAP_PX
+        };
         let strip_row_style: Style = style! {
             Width(Length::Percent(100.0))
             FlexDirection::Row
             AlignItems::Center
             FlexWrap::Wrap
-            Gap(CHAT_TOOLBAR_ROW_GAP_PX)
+            Gap(tb_gap)
             FlexShrink(0.0)
         };
         let strip: NodeId = view! {
@@ -2908,10 +3251,14 @@ pub fn mount_chat_panel(
             bind_children: build_composer_slot
         }
     };
-    let compute_dock_pad = move |safe: SafeAreaInsets, density: UiDensity| -> Edges {
+    let compute_dock_pad = move |safe: SafeAreaInsets, density: UiDensity, kb_vis: bool| -> Edges {
         let (lane_pad, _, _): (f32, f32, f32) = chat_density_metrics(density, is_compact);
-        let bottom_pad: f32 =
-            safe.get_bottom().max(0.0) + if is_compact { SPACE_SM } else { SPACE_MD };
+        let safe_bottom: f32 = if kb_vis {
+            0.0
+        } else {
+            safe.get_bottom().max(0.0)
+        };
+        let bottom_pad: f32 = safe_bottom + if is_compact { SPACE_SM } else { SPACE_MD };
         Edges::new(
             SPACE_XS,
             lane_pad + safe.get_right().max(0.0),
@@ -2923,7 +3270,7 @@ pub fn mount_chat_panel(
         Width(Length::Percent(100.0))
         FlexDirection::Column
         Gap(SPACE_XS)
-        Padding(compute_dock_pad(init_safe, init_prefs.get_density()))
+        Padding(compute_dock_pad(init_safe, init_prefs.get_density(), init_kb_vis))
         FlexShrink(0.0)
     };
     let mut reading_lane_node: NodeId = NodeId::default();
@@ -2954,6 +3301,9 @@ pub fn mount_chat_panel(
         Width(Length::Percent(100.0))
         MaxWidth(chat_reading_lane_max_width(init_prefs.get_reading_lane_width()))
         Height(Length::Percent(100.0))
+        FlexGrow(1.0)
+        FlexShrink(1.0)
+        MinHeight(Length::Px(0.0))
         AlignSelf::Center
         FlexDirection::Column
         Overflow::Hidden
@@ -2961,8 +3311,10 @@ pub fn mount_chat_panel(
     let panel_style: Style = style! {
         Width(Length::Percent(100.0))
         Height(Length::Percent(100.0))
+        MinHeight(Length::Px(0.0))
         FlexDirection::Column
         AlignItems::Center
+        Overflow::Hidden
         Background(pal.get_background())
     };
     let approval_dock: NodeId = mount_pending_approval_dock(state, tokens);
@@ -3006,11 +3358,12 @@ pub fn mount_chat_panel(
     let (panel_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         let _: Effect = Effect::new(move || {
             let safe: SafeAreaInsets = safe_sig.get();
+            let kb_vis: bool = kb_vis_sig.get();
             let prefs: UserPreferences = prefs_sig.get();
             let next_max_w: Length = chat_reading_lane_max_width(prefs.get_reading_lane_width());
             let (lane_pad, msg_gap, _): (f32, f32, f32) =
                 chat_density_metrics(prefs.get_density(), is_compact);
-            let next_dock_pad: Edges = compute_dock_pad(safe, prefs.get_density());
+            let next_dock_pad: Edges = compute_dock_pad(safe, prefs.get_density(), kb_vis);
             let next_inner_pad: Edges = Edges::new(lane_pad, lane_pad, SPACE_SM, lane_pad);
             let next_inspector_pad: Edges = Edges::new(
                 CHAT_INSPECTOR_STRIP_PAD_TOP_PX,
@@ -3051,6 +3404,9 @@ pub fn mount_chat_panel(
                             .get_mut_layout()
                             .set_padding(next_dock_pad);
                         tree.mark_dirty(composer_dock, DIRTY_LAYOUT | DIRTY_PAINT);
+                    }
+                    if kb_vis {
+                        tree.request_scroll_into_view(stream_anchor);
                     }
                 },
                 (),

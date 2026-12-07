@@ -52,3 +52,12 @@ pub enum AppIconGlyph {
     /// Built-in TTS speaker and sound-wave glyph.
     Volume,
 }
+
+/// Anchored viewport edge for canonical `euv-ui` slide-over drawers.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum DrawerSide {
+    /// Flush against the left viewport edge, sliding in from `-width -> 0`.
+    Left,
+    /// Flush against the right viewport edge, sliding in from `+width -> 0`.
+    Right,
+}

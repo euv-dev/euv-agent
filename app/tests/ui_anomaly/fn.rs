@@ -532,7 +532,7 @@ fn full_feature_and_display_audit_across_all_views_commands_overlays_and_viewpor
         wid,
         KeyEvent::new(KeyCode::Escape, Modifiers::default(), false),
     ));
-    let _: FrameStats = app.step_frame().unwrap();
+    let _: usize = settle_motion_frames(&mut app, 25);
     assert!(!state.get_models_modal_open().get_untracked());
     state.switch_center_view(WorkspaceCenterView::Skills);
     let _: FrameStats = app.step_frame().unwrap();
@@ -676,7 +676,7 @@ fn full_feature_and_display_audit_across_all_views_commands_overlays_and_viewpor
         mob_wid,
         KeyEvent::new(KeyCode::Escape, Modifiers::default(), false),
     ));
-    let _: FrameStats = mob_app.step_frame().unwrap();
+    let _: usize = settle_motion_frames(&mut mob_app, 25);
     assert!(!mob_state.get_mobile_files_drawer_open().get_untracked());
     let mob_report: UiAnomalyReport =
         UiAnomalyAuditor::audit_app(&mob_app, &UiAnomalyAuditConfig::default());
@@ -1055,7 +1055,7 @@ fn hovering_overlay_tabs_and_surfaces_keeps_backdrop_mask_pixels_invariant() {
     let backdrop_probes: [(u32, u32); 4] = [(40, 40), (1240, 40), (40, 780), (1240, 780)];
     let baseline: Vec<[u8; 4]> = sample_backdrop_pixels(&app, &backdrop_probes);
     let appearance_tab: (f32, f32) =
-        find_text_node_center(&app, "Appearance").expect("Appearance tab must exist");
+        find_text_node_center(&app, "Theme").expect("Theme tab must exist");
     let layout_tab: (f32, f32) =
         find_text_node_center(&app, "Layout").expect("Layout tab must exist");
     let context_tab: (f32, f32) =
@@ -1174,8 +1174,9 @@ fn unified_motion_system_settles_cleanly_and_honors_reduced_motion() {
         UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
     assert_eq!(settled_report.get_error_count(), 0);
     state.close_overlay(OverlayLayer::SettingsModal);
-    let _: FrameStats = app.step_frame().unwrap();
-    assert!(!app.has_active_animations());
+    assert!(app.has_active_animations());
+    let modal_exit_frames: usize = settle_motion_frames(&mut app, 25);
+    assert!(modal_exit_frames <= 25 && !app.has_active_animations());
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
 }
 
@@ -1387,7 +1388,7 @@ fn composer_toolbar_controls_render_in_one_row_with_unified_visual_spec() {
             let mut bounds_list: Vec<Rect> = Vec::with_capacity(expected_labels.len());
             let mut idle_paints: Vec<PaintStyle> = Vec::with_capacity(expected_labels.len());
             let mut hover_paints: Vec<PaintStyle> = Vec::with_capacity(expected_labels.len());
-            let mut text_specs: Vec<(f32, FontWeight, Color)> =
+            let mut text_specs: Vec<Option<(f32, FontWeight, Color)>> =
                 Vec::with_capacity(expected_labels.len());
             for label in expected_labels.iter() {
                 let mut matched_id: Option<NodeId> = None;
@@ -1425,7 +1426,7 @@ fn composer_toolbar_controls_render_in_one_row_with_unified_visual_spec() {
                 bounds_list.push(bounds);
                 idle_paints.push(idle_paint);
                 hover_paints.push(hover_paint);
-                text_specs.push(text_spec.expect("composer toolbar chip must contain text child"));
+                text_specs.push(text_spec);
             }
             let shared_parent: NodeId = parents[0];
             let row_y: f32 = bounds_list[0].get_y();
@@ -1451,8 +1452,22 @@ fn composer_toolbar_controls_render_in_one_row_with_unified_visual_spec() {
                     hover_paints[idx].get_border(),
                     idle_paints[idx].get_border()
                 );
-                assert!((text_specs[idx].0 - CHAT_TOOLBAR_CHIP_FONT_PX).abs() < 0.01);
-                assert_eq!(text_specs[idx].1, FontWeight::Medium);
+                if idx < 3 {
+                    assert!(
+                        (bounds_list[idx].get_width() - CHAT_TOOLBAR_CHIP_HEIGHT_PX).abs() < 0.5,
+                        "icon-only voice chip {idx} width={} must equal {CHAT_TOOLBAR_CHIP_HEIGHT_PX}",
+                        bounds_list[idx].get_width()
+                    );
+                    assert!(
+                        text_specs[idx].is_none(),
+                        "compact voice icon button {idx} must be icon-only"
+                    );
+                } else {
+                    let (font_px, weight, _): (f32, FontWeight, Color) =
+                        text_specs[idx].expect("text pill chip must contain text child");
+                    assert!((font_px - CHAT_TOOLBAR_CHIP_FONT_PX).abs() < 0.01);
+                    assert_eq!(weight, FontWeight::Medium);
+                }
                 if idx > 0 {
                     assert!(
                         bounds_list[idx].get_x() > bounds_list[idx - 1].right() + 1.0,
@@ -1463,6 +1478,11 @@ fn composer_toolbar_controls_render_in_one_row_with_unified_visual_spec() {
                     );
                 }
             }
+            let base_toolbar_width: f32 = bounds_list[3].right() - bounds_list[0].get_x();
+            assert!(
+                base_toolbar_width < 240.0,
+                "ultra-compact base composer toolbar width {base_toolbar_width}px must be < 240px"
+            );
             for idx in 1..4 {
                 assert_eq!(
                     idle_paints[idx].background_color(),
@@ -1473,7 +1493,6 @@ fn composer_toolbar_controls_render_in_one_row_with_unified_visual_spec() {
                     hover_paints[idx].background_color(),
                     hover_paints[0].background_color()
                 );
-                assert_eq!(text_specs[idx].2, text_specs[0].2);
             }
             (
                 (
@@ -1905,4 +1924,462 @@ fn charter_inspector_chip_slash_commands_and_compaction_render_zero_anomalies() 
             .is_empty()
     );
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn wave7_multi_viewport_light_dark_zero_anomalies_drawers_and_swipe_gestures() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("wave7-multi-vp");
+    seed_sample_workspace(&ws);
+    let matrix: [(PlatformKind, u32, u32, SafeAreaInsets); 7] = [
+        (
+            PlatformKind::Android,
+            360,
+            800,
+            SafeAreaInsets::new(28.0, 0.0, 16.0, 0.0),
+        ),
+        (
+            PlatformKind::Ios,
+            390,
+            844,
+            SafeAreaInsets::new(47.0, 0.0, 34.0, 0.0),
+        ),
+        (
+            PlatformKind::Android,
+            412,
+            915,
+            SafeAreaInsets::new(32.0, 0.0, 20.0, 0.0),
+        ),
+        (
+            PlatformKind::IpadOs,
+            768,
+            1024,
+            SafeAreaInsets::new(24.0, 0.0, 20.0, 0.0),
+        ),
+        (
+            PlatformKind::IpadOs,
+            1024,
+            768,
+            SafeAreaInsets::new(24.0, 0.0, 20.0, 0.0),
+        ),
+        (PlatformKind::MacOs, 1280, 800, SafeAreaInsets::default()),
+        (PlatformKind::MacOs, 1920, 1080, SafeAreaInsets::default()),
+    ];
+    for (platform, width, height, safe) in matrix.into_iter() {
+        reset_reactive_runtime();
+        let mut spec: AgentBootSpec = AgentBootSpec::new(
+            platform,
+            RenderMode::Software,
+            width,
+            height,
+            ws.clone(),
+            PermissionMode::AutoSafe,
+        );
+        spec.set_initial_scale(1.0);
+        let (mut app, state): (App, AgentClientState) =
+            create_agent_app_for_platform(spec).unwrap();
+        let wid: WindowId = app.get_window_state().get_id();
+        app.dispatch_system_event(SystemEvent::SafeAreaChanged(safe));
+        let _: usize = settle_motion_frames(&mut app, 25);
+        for is_dark in [false, true] {
+            let currently_dark: bool =
+                state.get_theme().get_mode().get_untracked() == ThemeMode::Dark;
+            if currently_dark != is_dark {
+                state.toggle_theme_mode();
+                let _: FrameStats = app.step_frame().unwrap();
+            }
+            let theme_tag: &str = if is_dark { "Dark" } else { "Light" };
+            for view_id in [
+                VIEW_ID_CORE_CHAT,
+                VIEW_ID_ANALYTICS,
+                VIEW_ID_BUILTIN_SCHEDULES,
+                VIEW_ID_BUILTIN_SKILLS,
+            ] {
+                state.select_plugin_view(view_id);
+                let _: usize = settle_motion_frames(&mut app, 25);
+                let rep: UiAnomalyReport =
+                    UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
+                assert_eq!(
+                    rep.get_error_count(),
+                    0,
+                    "Wave 7 {width}x{height} {theme_tag} view={view_id} UI errors: {:?}",
+                    rep.get_findings()
+                );
+            }
+            state.push_overlay(OverlayLayer::SettingsModal);
+            let _: usize = settle_motion_frames(&mut app, 25);
+            let settings_rep: UiAnomalyReport =
+                UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
+            assert_eq!(
+                settings_rep.get_error_count(),
+                0,
+                "Wave 7 {width}x{height} {theme_tag} Settings UI errors: {:?}",
+                settings_rep.get_findings()
+            );
+            state.close_overlay(OverlayLayer::SettingsModal);
+            let _: usize = settle_motion_frames(&mut app, 25);
+            state.select_plugin_view(VIEW_ID_CORE_CHAT);
+            let _: usize = settle_motion_frames(&mut app, 25);
+        }
+        if width < 1024 {
+            let swipe_y: f32 = (height as f32) * 0.5;
+            app.dispatch_window_event(WindowEvent::PointerDown(
+                wid,
+                PointerEvent::mouse(8.0, swipe_y),
+            ));
+            app.dispatch_window_event(WindowEvent::PointerMove(
+                wid,
+                PointerEvent::mouse(96.0, swipe_y),
+            ));
+            app.dispatch_window_event(WindowEvent::PointerUp(
+                wid,
+                PointerEvent::mouse(96.0, swipe_y),
+            ));
+            let _: usize = settle_motion_frames(&mut app, 25);
+            assert!(
+                state.get_tablet_history_drawer_open().get_untracked(),
+                "left edge-swipe must open Left Sidebar drawer on {width}x{height}"
+            );
+            let left_bounds: Rect = app
+                .get_scene()
+                .with_read(
+                    |tree: &SceneTree| -> Option<Rect> {
+                        for (idx, node) in tree.get_nodes().iter().enumerate() {
+                            if node.get_alive()
+                                && node.a11y_props_ref().is_some_and(|a: &A11yProps| {
+                                    a.get_role() == A11yRole::Dialog
+                                        && a.get_label() == SHELL_DRAWER_HISTORY_TITLE
+                                })
+                            {
+                                return tree.node_screen_bounds(NodeId::new(
+                                    idx as u32,
+                                    node.get_generation(),
+                                ));
+                            }
+                        }
+                        None
+                    },
+                    None,
+                )
+                .expect("Left sidebar drawer dialog bounds");
+            let expected_left_w: f32 = compute_drawer_width(width as f32, DrawerSide::Left);
+            assert!(left_bounds.get_x().abs() <= 1.0);
+            assert!(left_bounds.get_y().abs() <= 1.0);
+            assert!((left_bounds.get_height() - (height as f32)).abs() <= 1.0);
+            assert!((left_bounds.get_width() - expected_left_w).abs() <= 1.0);
+            let left_rep: UiAnomalyReport =
+                UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
+            assert_eq!(
+                left_rep.get_error_count(),
+                0,
+                "Wave 7 {width}x{height} Left drawer UI errors: {:?}",
+                left_rep.get_findings()
+            );
+            app.dispatch_window_event(WindowEvent::PointerDown(
+                wid,
+                PointerEvent::mouse(140.0, swipe_y),
+            ));
+            app.dispatch_window_event(WindowEvent::PointerMove(
+                wid,
+                PointerEvent::mouse(40.0, swipe_y),
+            ));
+            app.dispatch_window_event(WindowEvent::PointerUp(
+                wid,
+                PointerEvent::mouse(40.0, swipe_y),
+            ));
+            let _: usize = settle_motion_frames(&mut app, 25);
+            assert!(
+                !state.get_tablet_history_drawer_open().get_untracked(),
+                "swipe-left must close Left Sidebar drawer on {width}x{height}"
+            );
+            let right_edge_x: f32 = (width as f32) - 8.0;
+            app.dispatch_window_event(WindowEvent::PointerDown(
+                wid,
+                PointerEvent::mouse(right_edge_x, swipe_y),
+            ));
+            app.dispatch_window_event(WindowEvent::PointerMove(
+                wid,
+                PointerEvent::mouse(right_edge_x - 96.0, swipe_y),
+            ));
+            app.dispatch_window_event(WindowEvent::PointerUp(
+                wid,
+                PointerEvent::mouse(right_edge_x - 96.0, swipe_y),
+            ));
+            let _: usize = settle_motion_frames(&mut app, 25);
+            assert!(
+                state.get_mobile_files_drawer_open().get_untracked(),
+                "right edge-swipe must open Right Files drawer on {width}x{height}"
+            );
+            let right_bounds: Rect = app
+                .get_scene()
+                .with_read(
+                    |tree: &SceneTree| -> Option<Rect> {
+                        for (idx, node) in tree.get_nodes().iter().enumerate() {
+                            if node.get_alive()
+                                && node.a11y_props_ref().is_some_and(|a: &A11yProps| {
+                                    a.get_role() == A11yRole::Dialog
+                                        && a.get_label() == EXP_MOBILE_FILES_A11Y
+                                })
+                            {
+                                return tree.node_screen_bounds(NodeId::new(
+                                    idx as u32,
+                                    node.get_generation(),
+                                ));
+                            }
+                        }
+                        None
+                    },
+                    None,
+                )
+                .expect("Right files drawer dialog bounds");
+            let expected_right_w: f32 = compute_drawer_width(width as f32, DrawerSide::Right);
+            assert!((right_bounds.right() - (width as f32)).abs() <= 1.0);
+            assert!(right_bounds.get_y().abs() <= 1.0);
+            assert!((right_bounds.get_height() - (height as f32)).abs() <= 1.0);
+            assert!((right_bounds.get_width() - expected_right_w).abs() <= 1.0);
+            let right_rep: UiAnomalyReport =
+                UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
+            assert_eq!(
+                right_rep.get_error_count(),
+                0,
+                "Wave 7 {width}x{height} Right drawer UI errors: {:?}",
+                right_rep.get_findings()
+            );
+            app.dispatch_window_event(WindowEvent::PointerDown(
+                wid,
+                PointerEvent::mouse((width as f32) - 160.0, swipe_y),
+            ));
+            app.dispatch_window_event(WindowEvent::PointerMove(
+                wid,
+                PointerEvent::mouse((width as f32) - 40.0, swipe_y),
+            ));
+            app.dispatch_window_event(WindowEvent::PointerUp(
+                wid,
+                PointerEvent::mouse((width as f32) - 40.0, swipe_y),
+            ));
+            let _: usize = settle_motion_frames(&mut app, 25);
+            assert!(
+                !state.get_mobile_files_drawer_open().get_untracked(),
+                "swipe-right must close Right Files drawer on {width}x{height}"
+            );
+        }
+    }
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn wave7_ime_lift_voice_call_fullscreen_context_ring_workspace_switch_and_home_btn() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("wave7-ime-vcall");
+    let alt_ws: PathBuf = make_app_temp_dir("wave7-alt-ws");
+    seed_sample_workspace(&ws);
+    let alt_skill_dir: PathBuf = alt_ws.join(".agents/skills/alt-check");
+    fs::create_dir_all(&alt_skill_dir).unwrap();
+    fs::write(
+        alt_skill_dir.join("SKILL.md"),
+        "---\nname: alt-check\ndescription: Alternate workspace skill\n---\n# Alt Check\n",
+    )
+    .unwrap();
+    reset_reactive_runtime();
+    let mut spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::Android,
+        RenderMode::Software,
+        360,
+        800,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    spec.set_initial_scale(1.0);
+    let (mut app, state): (App, AgentClientState) = create_agent_app_for_platform(spec).unwrap();
+    app.dispatch_system_event(SystemEvent::SafeAreaChanged(SafeAreaInsets::new(
+        28.0, 0.0, 20.0, 0.0,
+    )));
+    let _: usize = settle_motion_frames(&mut app, 25);
+    let (base_composer_bottom, ring_found, toolbar_w): (f32, bool, f32) =
+        app.get_scene().with_read(
+            |tree: &SceneTree| -> (f32, bool, f32) {
+                let mut input_bottom: f32 = 0.0;
+                let mut has_ring: bool = false;
+                let mut min_x: f32 = f32::MAX;
+                let mut max_right: f32 = 0.0;
+                for (idx, node) in tree.get_nodes().iter().enumerate() {
+                    if !node.get_alive() {
+                        continue;
+                    }
+                    let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                    if matches!(node.get_kind(), NodeKind::Input(inp) if inp.get_multiline())
+                        && let Some(b) = tree.node_screen_bounds(nid)
+                    {
+                        input_bottom = b.bottom();
+                    }
+                    if let Some(a11y) = node.a11y_props_ref() {
+                        let lbl: &str = a11y.get_label();
+                        if lbl.starts_with(CHAT_CONTEXT_RING_A11Y) {
+                            has_ring = true;
+                        }
+                        if matches!(
+                            lbl,
+                            CHAT_VOICE_A11Y_MIC
+                                | CHAT_VOICE_A11Y_SPEAK
+                                | CHAT_VOICE_CALL_A11Y_BTN
+                                | CHAT_DISPATCH_A11Y_TOGGLE
+                        ) && let Some(b) = tree.node_screen_bounds(nid)
+                        {
+                            min_x = min_x.min(b.get_x());
+                            max_right = max_right.max(b.right());
+                        }
+                    }
+                }
+                (input_bottom, has_ring, (max_right - min_x).max(0.0))
+            },
+            (0.0, false, 999.0),
+        );
+    assert!(
+        ring_found,
+        "circular context ring gauge must mount on 360px phone"
+    );
+    assert!(
+        toolbar_w > 0.0 && toolbar_w < 240.0,
+        "360px mobile composer toolbar width {toolbar_w}px must stay < 240px"
+    );
+    app.dispatch_system_event(SystemEvent::KeyboardVisibilityChanged {
+        visible: true,
+        height: 280.0,
+    });
+    let _: usize = settle_motion_frames(&mut app, 25);
+    let ime_composer_bottom: f32 = app.get_scene().with_read(
+        |tree: &SceneTree| -> f32 {
+            for (idx, node) in tree.get_nodes().iter().enumerate() {
+                if node.get_alive()
+                    && matches!(node.get_kind(), NodeKind::Input(inp) if inp.get_multiline())
+                    && let Some(b) =
+                        tree.node_screen_bounds(NodeId::new(idx as u32, node.get_generation()))
+                {
+                    return b.bottom();
+                }
+            }
+            9999.0
+        },
+        9999.0,
+    );
+    assert!(
+        ime_composer_bottom <= 800.0 - 280.0 + 1.0,
+        "composer bottom ({ime_composer_bottom}) must lift cleanly above 280px soft keyboard (520.0)"
+    );
+    assert!(
+        base_composer_bottom - ime_composer_bottom >= 220.0,
+        "composer must lift significantly when keyboard opens (base={base_composer_bottom}, ime={ime_composer_bottom})"
+    );
+    let ime_rep: UiAnomalyReport =
+        UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
+    assert_eq!(
+        ime_rep.get_error_count(),
+        0,
+        "360x800 Mobile IME-open UI errors: {:?}",
+        ime_rep.get_findings()
+    );
+    app.dispatch_system_event(SystemEvent::KeyboardVisibilityChanged {
+        visible: false,
+        height: 0.0,
+    });
+    let _: usize = settle_motion_frames(&mut app, 25);
+    state.push_overlay(OverlayLayer::VoiceCallOverlay);
+    let _: usize = settle_motion_frames(&mut app, 25);
+    let vcall_bounds: Rect = app
+        .get_scene()
+        .with_read(
+            |tree: &SceneTree| -> Option<Rect> {
+                for (idx, node) in tree.get_nodes().iter().enumerate() {
+                    if node.get_alive()
+                        && node.a11y_props_ref().is_some_and(|a: &A11yProps| {
+                            a.get_role() == A11yRole::Dialog
+                                && a.get_label() == SHELL_MODAL_VOICE_CALL_TITLE
+                        })
+                    {
+                        return tree
+                            .node_screen_bounds(NodeId::new(idx as u32, node.get_generation()));
+                    }
+                }
+                None
+            },
+            None,
+        )
+        .expect("full-screen Voice Call dialog must be mounted");
+    assert!(vcall_bounds.get_x().abs() <= 1.0);
+    assert!(vcall_bounds.get_y().abs() <= 1.0);
+    assert!((vcall_bounds.get_width() - 360.0).abs() <= 1.0);
+    assert!((vcall_bounds.get_height() - 800.0).abs() <= 1.0);
+    let vcall_rep: UiAnomalyReport =
+        UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
+    assert_eq!(
+        vcall_rep.get_error_count(),
+        0,
+        "360x800 Full-screen Voice Call UI errors: {:?}",
+        vcall_rep.get_findings()
+    );
+    state.close_overlay(OverlayLayer::VoiceCallOverlay);
+    let _: usize = settle_motion_frames(&mut app, 25);
+    state.select_plugin_view(VIEW_ID_BUILTIN_SKILLS);
+    let _: usize = settle_motion_frames(&mut app, 25);
+    let home_center: (f32, f32) = app
+        .get_scene()
+        .with_read(
+            |tree: &SceneTree| -> Option<(f32, f32)> {
+                for (idx, node) in tree.get_nodes().iter().enumerate() {
+                    if node.get_alive()
+                        && node.a11y_props_ref().is_some_and(|a: &A11yProps| {
+                            a.get_role() == A11yRole::Button && a.get_label() == SHELL_BTN_HOME_CHAT
+                        })
+                        && let Some(b) =
+                            tree.node_screen_bounds(NodeId::new(idx as u32, node.get_generation()))
+                    {
+                        return Some((
+                            b.get_x() + b.get_width() * 0.5,
+                            b.get_y() + b.get_height() * 0.5,
+                        ));
+                    }
+                }
+                None
+            },
+            None,
+        )
+        .expect("Topbar home-to-chat button must exist");
+    dispatch_click(&mut app, home_center.0, home_center.1);
+    let _: usize = settle_motion_frames(&mut app, 25);
+    assert_eq!(
+        state.get_active_plugin_view_id().get_untracked(),
+        VIEW_ID_CORE_CHAT
+    );
+    let switched: String = state
+        .switch_workspace_root(&alt_ws.to_string_lossy())
+        .expect("switch_workspace_root must succeed on valid dir");
+    assert!(Path::new(&switched).is_dir());
+    assert_eq!(state.get_workspace_path().get_untracked(), switched);
+    assert!(
+        state
+            .get_recent_workspaces()
+            .get_untracked()
+            .iter()
+            .any(|p: &String| p == &switched)
+    );
+    assert!(
+        state
+            .get_progressive_state()
+            .get_untracked()
+            .get_discovered()
+            .iter()
+            .any(|s: &SkillMetadata| s.get_name() == "alt-check")
+    );
+    state.select_plugin_view(VIEW_ID_BUILTIN_SKILLS);
+    let _: usize = settle_motion_frames(&mut app, 25);
+    let skills_rep: UiAnomalyReport =
+        UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
+    assert_eq!(
+        skills_rep.get_error_count(),
+        0,
+        "Switched-workspace Skills URL Manager UI errors: {:?}",
+        skills_rep.get_findings()
+    );
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&alt_ws);
 }

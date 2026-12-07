@@ -114,15 +114,19 @@ impl AgentClientState {
             plugins_dir,
             tool_executor,
         );
-        register_all_first_party_plugins_with_handles(
+        register_all_first_party_plugins_with_voice(
             &mut registry,
             subagent_scheduler.clone(),
             analytics_store.clone(),
+            voice_engine.clone(),
         );
         registry.apply_persisted_config(initial_bundle.get_plugins());
         let _: usize = engine.sync_registry_skill_packs(&registry);
         let initial_plugin_snapshots: Vec<PluginStatusSnapshot> = registry.snapshots();
         let plugin_registry: SharedPluginRegistry = Arc::new(RwLock::new(registry));
+        let initial_ws_path_str: String = engine.workspace_root().to_string_lossy().into_owned();
+        let initial_recent_ws: Vec<String> =
+            load_recent_workspaces(&client_config_path, &initial_ws_path_str);
         let initial_tree: FileTreeNode = match engine.dispatch_rpc(AgentRpcRequest::ListDirectory {
             path: String::new(),
             max_depth: DEFAULT_TREE_MAX_DEPTH,
@@ -309,6 +313,8 @@ impl AgentClientState {
             selected_model_idx: Signal::new(0),
             status_banner: Signal::new(STATUS_READY.to_string()),
             workspace_tree: Signal::new(initial_tree),
+            workspace_path: Signal::new(initial_ws_path_str),
+            recent_workspaces: Signal::new(initial_recent_ws),
             git_statuses: Signal::new(initial_git_statuses),
             tree_filter_query: Signal::new(String::new()),
             expanded_dirs: Signal::new(initial_expanded),
@@ -354,6 +360,8 @@ impl AgentClientState {
             voice_is_speaking: Signal::new(false),
             voice_is_recording: Signal::new(false),
             voice_busy: Signal::new(false),
+            voice_downloading_model_id: Signal::new(None),
+            voice_download_progress: Signal::new(String::new()),
             voice_notice: Signal::new(String::new()),
             #[cfg(not(target_arch = "wasm32"))]
             pending_voice_rxs: Rc::new(RefCell::new(Vec::new())),
@@ -717,6 +725,66 @@ impl AgentClientState {
         }
     }
 
+    /// Renames a conversation thread in place when `new_title` is non-empty.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Target conversation thread identifier.
+    /// - `&str` - Replacement thread title.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the target thread was found and renamed.
+    pub fn rename_thread(&self, thread_id: &str, new_title: &str) -> bool {
+        let clean_title: String = new_title
+            .trim()
+            .chars()
+            .take(THREAD_TITLE_MAX_CHARS)
+            .collect::<String>()
+            .replace('\n', " ");
+        if clean_title.is_empty() {
+            return false;
+        }
+        let mut threads: Vec<AgentConversationThread> = self.get_threads().get_untracked();
+        let Some(entry) = threads
+            .iter_mut()
+            .find(|item: &&mut AgentConversationThread| item.get_id().as_str() == thread_id)
+        else {
+            return false;
+        };
+        let _: &mut AgentConversationThread = entry.set_title(clean_title);
+        let _: bool = self.get_threads().set(threads);
+        true
+    }
+
+    /// Deletes a conversation thread by ID, switching cleanly to another thread (or creating a fresh thread if the last one was deleted).
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Conversation thread identifier to remove.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when a matching thread was removed.
+    pub fn delete_thread(&self, thread_id: &str) -> bool {
+        let active_id: String = self.get_active_thread_id().get_untracked();
+        let mut threads: Vec<AgentConversationThread> = self.get_threads().get_untracked();
+        let before: usize = threads.len();
+        threads.retain(|item: &AgentConversationThread| item.get_id().as_str() != thread_id);
+        if threads.len() == before {
+            return false;
+        }
+        let _: bool = self.get_threads().set(threads.clone());
+        if active_id.as_str() == thread_id {
+            if let Some(first) = threads.first() {
+                self.select_thread(first.get_id());
+            } else {
+                let _: String = self.create_new_thread();
+            }
+        }
+        true
+    }
+
     /// Switches the active center workbench view and keeps mobile navigation synchronized.
     ///
     /// # Arguments
@@ -1011,7 +1079,7 @@ impl AgentClientState {
         true
     }
 
-    /// Deletes a saved custom model profile by ID and persists the updated configuration store.
+    /// Deletes a saved custom model profile by ID, syncs the editor form to the next active profile, and persists the updated configuration store.
     ///
     /// # Arguments
     ///
@@ -1019,6 +1087,14 @@ impl AgentClientState {
     pub fn delete_model_profile(&self, profile_id: &str) {
         let mut store: ModelConfigStore = self.get_model_store().get_untracked();
         if store.remove_profile(profile_id) {
+            if let Some(next_active) = store.active_profile().cloned() {
+                self.load_profile_into_form(&next_active);
+            } else {
+                let _: bool = self.get_model_form_id().set_if_changed(String::new());
+                let _: bool = self.get_model_form_name().set_if_changed(String::new());
+                let _: bool = self.get_model_form_model_id().set_if_changed(String::new());
+                let _: bool = self.get_model_discovered_list().set(Vec::new());
+            }
             self.commit_model_store(store);
             let _: bool = self
                 .get_model_status_notice()
@@ -1026,45 +1102,79 @@ impl AgentClientState {
         }
     }
 
-    /// Queries the upstream provider `/models` endpoint using current form inputs and populates selectable model chips.
+    /// Queries the upstream provider `/models` endpoint asynchronously without blocking the UI thread and populates selectable model chips.
     pub fn fetch_models_from_form(&self) {
         let mut profile: ModelProviderProfile = self.draft_profile_from_form();
         let resolved_key: String = self.resolve_runtime_secret(profile.get_api_key());
         profile.set_api_key(resolved_key);
-        match fetch_provider_models(&profile) {
-            Ok(models) => {
-                let count: usize = models.len();
-                let _: bool = self.get_model_discovered_list().set(models);
-                let msg: String = format!(
-                    "Fetched {count} model(s) from {}. Click any model chip below to select it.",
-                    profile.normalized_base_url()
-                );
-                let _: bool = self.get_model_status_notice().set_if_changed(msg.clone());
-                self.push_log(LogLevel::Info, LOG_SRC_MODEL, msg);
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let base_url: String = profile.normalized_base_url();
+            let (tx, rx): (Sender<VoiceAsyncEvent>, Receiver<VoiceAsyncEvent>) = channel();
+            {
+                let Self {
+                    pending_voice_rxs, ..
+                } = self;
+                pending_voice_rxs.borrow_mut().push(rx);
             }
-            Err(err_msg) => {
-                let _: bool = self
-                    .get_model_status_notice()
-                    .set_if_changed(err_msg.clone());
-                self.push_log(LogLevel::Error, LOG_SRC_MODEL, err_msg);
+            let _: bool = self.get_voice_busy().set_if_changed(true);
+            let _: bool = self
+                .get_model_status_notice()
+                .set_if_changed(MSG_MODEL_FETCHING.to_string());
+            let _: JoinHandle<()> = spawn(move || {
+                let outcome: Result<Vec<String>, String> = fetch_provider_models(&profile);
+                let _: Result<(), _> =
+                    tx.send(VoiceAsyncEvent::ModelDiscoveryFinished { base_url, outcome });
+            });
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            match fetch_provider_models(&profile) {
+                Ok(models) => {
+                    let count: usize = models.len();
+                    let _: bool = self.get_model_discovered_list().set(models);
+                    let msg: String = format!(
+                        "Fetched {count} model(s) from {}.",
+                        profile.normalized_base_url()
+                    );
+                    let _: bool = self.get_model_status_notice().set_if_changed(msg);
+                }
+                Err(err_msg) => {
+                    let _: bool = self.get_model_status_notice().set_if_changed(err_msg);
+                }
             }
         }
     }
 
-    /// Tests connectivity and authentication against the current form's custom provider endpoint.
+    /// Tests connectivity and authentication asynchronously against the current form's custom provider endpoint without freezing the UI thread.
     pub fn test_connection_from_form(&self) {
         let mut profile: ModelProviderProfile = self.draft_profile_from_form();
         let resolved_key: String = self.resolve_runtime_secret(profile.get_api_key());
         profile.set_api_key(resolved_key);
-        let probe: ModelConnectionTestResult = test_provider_connection(&profile);
-        let msg: String = probe.get_message().clone();
-        let _: bool = self.get_model_status_notice().set_if_changed(msg.clone());
-        let level: LogLevel = if probe.get_ok() {
-            LogLevel::Info
-        } else {
-            LogLevel::Error
-        };
-        self.push_log(level, LOG_SRC_MODEL, msg);
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let (tx, rx): (Sender<VoiceAsyncEvent>, Receiver<VoiceAsyncEvent>) = channel();
+            {
+                let Self {
+                    pending_voice_rxs, ..
+                } = self;
+                pending_voice_rxs.borrow_mut().push(rx);
+            }
+            let _: bool = self.get_voice_busy().set_if_changed(true);
+            let _: bool = self
+                .get_model_status_notice()
+                .set_if_changed(MSG_MODEL_TESTING.to_string());
+            let _: JoinHandle<()> = spawn(move || {
+                let probe: ModelConnectionTestResult = test_provider_connection(&profile);
+                let _: Result<(), _> = tx.send(VoiceAsyncEvent::ModelConnectionTested(probe));
+            });
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let probe: ModelConnectionTestResult = test_provider_connection(&profile);
+            let msg: String = probe.get_message().clone();
+            let _: bool = self.get_model_status_notice().set_if_changed(msg);
+        }
     }
 
     /// Imports custom model providers discovered in local `~/.codex/config.toml`, `~/.config/opencode/opencode.json`, and `~/.cline/data/settings/providers.json`.
@@ -1698,6 +1808,7 @@ impl AgentClientState {
         let _: &mut UserPreferences = prefs.set_theme_mode(mode_str.to_string());
         let clean: UserPreferences = prefs.sanitized();
         let _: bool = self.get_user_preferences().set_if_changed(clean);
+        self.refresh_composer_telemetry();
         self.persist_unified_client_config();
     }
 
@@ -1712,6 +1823,7 @@ impl AgentClientState {
         let _: &mut UserPreferences = prefs.set_design_scheme(scheme.as_str().to_string());
         let clean: UserPreferences = prefs.sanitized();
         let _: bool = self.get_user_preferences().set_if_changed(clean);
+        self.refresh_composer_telemetry();
         self.persist_unified_client_config();
     }
 
@@ -2728,6 +2840,92 @@ impl AgentClientState {
         let _: bool = self.get_git_statuses().set(statuses);
     }
 
+    /// Validates, canonicalizes, and switches the active local workspace directory, clearing stale file previews/diffs, refreshing the directory tree and Git statuses, rescanning `.agents/skills/` and progressive rules, and persisting recent workspace history.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Target directory path (absolute, relative, `..`, or `~/...`).
+    ///
+    /// # Returns
+    ///
+    /// - `Result<String, String>` - Canonicalized new workspace path string on success or actionable validation error.
+    pub fn switch_workspace_root(&self, path: &str) -> Result<String, String> {
+        let trimmed: &str = path.trim();
+        if trimmed.is_empty() {
+            return Err(ERR_WORKSPACE_EMPTY_PATH.to_string());
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            Err(ERR_WORKSPACE_WASM_UNSUPPORTED.to_string())
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let current_root: PathBuf = self.get_engine().workspace_root();
+            let candidate: PathBuf = resolve_candidate_workspace_path(&current_root, trimmed);
+            if !candidate.exists() {
+                return Err(format!("Directory does not exist: {}", candidate.display()));
+            }
+            if !candidate.is_dir() {
+                return Err(format!("Path is not a directory: {}", candidate.display()));
+            }
+            let canonical: PathBuf = fs::canonicalize(&candidate).unwrap_or(candidate);
+            let canonical_str: String = canonical.to_string_lossy().into_owned();
+            self.get_engine().set_workspace_root(canonical.clone());
+            let _: bool = self
+                .get_workspace_path()
+                .set_if_changed(canonical_str.clone());
+            let _: bool = self.get_selected_file_path().set(None);
+            let _: bool = self.get_file_preview().set(None);
+            let _: bool = self.get_latest_diff().set(None);
+            let _: bool = self.get_tree_filter_query().set_if_changed(String::new());
+            self.refresh_workspace_tree();
+            let next_tree: FileTreeNode = self.get_workspace_tree().get_untracked();
+            let next_expanded: BTreeSet<String> = collect_default_expanded_dirs(&next_tree);
+            let _: bool = self.get_expanded_dirs().set(next_expanded);
+            self.rescan_progressive_rules();
+            let mut recent: Vec<String> = self.get_recent_workspaces().get_untracked();
+            recent.retain(|item: &String| item != &canonical_str);
+            recent.insert(0, canonical_str.clone());
+            recent.truncate(MAX_RECENT_WORKSPACES);
+            let _: bool = self.get_recent_workspaces().set(recent.clone());
+            save_recent_workspaces(self.get_client_config_path(), &recent);
+            let banner: String = format!("Workspace switched to {canonical_str}");
+            let _: bool = self.get_status_banner().set_if_changed(banner.clone());
+            self.push_log(LogLevel::Info, LOG_SRC_EXEC, banner);
+            Ok(canonical_str)
+        }
+    }
+
+    /// Launches a non-blocking native OS directory picker dialog on Desktop and automatically switches the active workspace upon selection (gracefully prompting manual entry on Android/WASM).
+    pub fn pick_workspace_directory_native(&self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let initial_dir: PathBuf = self.get_engine().workspace_root();
+            let (tx, rx): (Sender<VoiceAsyncEvent>, Receiver<VoiceAsyncEvent>) = channel();
+            {
+                let Self {
+                    pending_voice_rxs, ..
+                } = self;
+                pending_voice_rxs.borrow_mut().push(rx);
+            }
+            let _: bool = self.get_voice_busy().set_if_changed(true);
+            let _: bool = self
+                .get_status_banner()
+                .set_if_changed(MSG_WORKSPACE_PICKER_OPEN.to_string());
+            let _: JoinHandle<()> = spawn(move || {
+                let outcome: Result<Option<String>, String> =
+                    pick_native_directory_dialog(&initial_dir);
+                let _: Result<(), _> = tx.send(VoiceAsyncEvent::WorkspacePicked(outcome));
+            });
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _: bool = self
+                .get_status_banner()
+                .set_if_changed(ERR_WORKSPACE_WASM_UNSUPPORTED.to_string());
+        }
+    }
+
     /// Loads and previews a source file from the active Local or Remote Peer target.
     ///
     /// # Arguments
@@ -3237,6 +3435,13 @@ impl AgentClientState {
                 self.handle_send_mode_command(trimmed, parts.get(1).copied());
                 return;
             }
+            if head.eq_ignore_ascii_case(CMD_WORKSPACE_TRIGGER)
+                || head.eq_ignore_ascii_case(CMD_CD_TRIGGER)
+            {
+                let rest: &str = trimmed.strip_prefix(head).unwrap_or("").trim();
+                self.handle_workspace_command(trimmed, rest);
+                return;
+            }
             self.push_chat_turn(
                 ChatRole::User,
                 CHAT_AUTHOR_USER,
@@ -3353,6 +3558,46 @@ impl AgentClientState {
             format!("Active send dispatch mode: **{label}** ({queued_len} queued)."),
             Vec::new(),
         );
+    }
+
+    /// Handles `/workspace [path]` and `/cd [path]` slash commands to inspect or switch the active workspace root directory.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Full raw trimmed slash command string.
+    /// - `&str` - Optional destination directory path argument.
+    fn handle_workspace_command(&self, trimmed: &str, path_arg: &str) {
+        self.push_chat_turn(
+            ChatRole::User,
+            CHAT_AUTHOR_USER,
+            trimmed.to_string(),
+            Vec::new(),
+        );
+        if path_arg.is_empty() {
+            let current: String = self.get_workspace_path().get_untracked();
+            let recent: Vec<String> = self.get_recent_workspaces().get_untracked();
+            let recent_list: String = recent
+                .iter()
+                .map(|p: &String| format!("- `{p}`"))
+                .collect::<Vec<String>>()
+                .join("\n");
+            let reply: String = if recent_list.is_empty() {
+                format!(
+                    "Active workspace: `{current}` (use `/workspace <path>` or `/cd <path>` to switch)."
+                )
+            } else {
+                format!(
+                    "Active workspace: `{current}`\n\nRecent workspaces:\n{recent_list}\n\nRun `/workspace <path>` or `/cd ..` to switch."
+                )
+            };
+            self.push_chat_turn(ChatRole::Assistant, CHAT_AUTHOR_CLIENT, reply, Vec::new());
+            return;
+        }
+        let reply: String = match self.switch_workspace_root(path_arg) {
+            Ok(next_root) => format!("Switched active workspace to `{next_root}`."),
+            Err(err_msg) => format!("Workspace switch failed: {err_msg}"),
+        };
+        self.push_chat_turn(ChatRole::Assistant, CHAT_AUTHOR_CLIENT, reply, Vec::new());
     }
 
     /// Appends a non-slash user prompt to the active chat thread and immediately dispatches an LLM agent turn.
@@ -3523,11 +3768,52 @@ impl AgentClientState {
                 self.push_overlay(OverlayLayer::ModelsModal);
             }
             AgentCommand::Effort(maybe_effort) => {
-                let label: String = maybe_effort.unwrap_or_else(|| DEFAULT_SWARM_MODEL.to_string());
+                let (next_effort, effort_idx): (ReasoningEffort, usize) = match maybe_effort
+                    .as_deref()
+                    .map(|s: &str| s.trim().to_ascii_lowercase())
+                {
+                    Some(ref w) if w == EFFORT_WORD_LOW => (ReasoningEffort::Low, 1),
+                    Some(ref w) if w == EFFORT_WORD_MEDIUM => (ReasoningEffort::Medium, 2),
+                    Some(ref w) if w == EFFORT_WORD_HIGH => (ReasoningEffort::High, 3),
+                    Some(ref w) if w == EFFORT_WORD_DEFAULT => (ReasoningEffort::Default, 0),
+                    _ => {
+                        let cur_idx: usize = self.get_model_form_effort_idx().get_untracked();
+                        let cur_label: &str = match cur_idx {
+                            1 => EFFORT_WORD_LOW,
+                            2 => EFFORT_WORD_MEDIUM,
+                            3 => EFFORT_WORD_HIGH,
+                            _ => EFFORT_WORD_DEFAULT,
+                        };
+                        self.push_chat_turn(
+                                ChatRole::Assistant,
+                                CHAT_AUTHOR_CLIENT,
+                                format!("Active reasoning effort: `{cur_label}` (use `/effort default|low|medium|high`)."),
+                                Vec::new(),
+                            );
+                        return;
+                    }
+                };
+                let _: bool = self.get_model_form_effort_idx().set_if_changed(effort_idx);
+                let mut store: ModelConfigStore = self.get_model_store().get_untracked();
+                let active_id: String = store.get_active_profile_id().clone();
+                if let Some(active) = store
+                    .get_mut_profiles()
+                    .iter_mut()
+                    .find(|p: &&mut ModelProviderProfile| p.get_id().as_str() == active_id.as_str())
+                {
+                    let _: &mut ModelProviderProfile = active.set_reasoning_effort(next_effort);
+                    self.commit_model_store(store);
+                }
+                let eff_label: &str = match effort_idx {
+                    1 => EFFORT_WORD_LOW,
+                    2 => EFFORT_WORD_MEDIUM,
+                    3 => EFFORT_WORD_HIGH,
+                    _ => EFFORT_WORD_DEFAULT,
+                };
                 self.push_chat_turn(
                     ChatRole::Assistant,
                     CHAT_AUTHOR_CLIENT,
-                    format!("Reasoning effort configured: `{label}`."),
+                    format!("Reasoning effort updated to `{eff_label}` and persisted."),
                     Vec::new(),
                 );
             }
@@ -3884,10 +4170,21 @@ impl AgentClientState {
                     },
                 };
                 let _: bool = self.get_theme().get_mode().set_if_changed(next_mode);
+                let mut prefs: UserPreferences = self.get_user_preferences().get_untracked();
+                let mode_str: &str = if next_mode == ThemeMode::Dark {
+                    THEME_MODE_DARK
+                } else {
+                    DEFAULT_THEME_MODE
+                };
+                let _: &mut UserPreferences = prefs.set_theme_mode(mode_str.to_string());
+                let _: bool = self
+                    .get_user_preferences()
+                    .set_if_changed(prefs.sanitized());
+                self.persist_unified_client_config();
                 self.push_chat_turn(
                     ChatRole::Assistant,
                     CHAT_AUTHOR_CLIENT,
-                    format!("Switched UI theme to **{next_mode:?}**."),
+                    format!("Switched UI theme to **{next_mode:?}** (persisted)."),
                     Vec::new(),
                 );
             }
@@ -4504,7 +4801,7 @@ impl AgentClientState {
     ///
     /// - `bool` - `true` when the task existed and dispatched its prompt to the agent.
     pub fn run_scheduled_task_now(&self, task_id: &str) -> bool {
-        let tasks: Vec<ScheduledAgentTask> = self.get_scheduled_tasks().get_untracked();
+        let mut tasks: Vec<ScheduledAgentTask> = self.get_scheduled_tasks().get_untracked();
         let Some(found) = tasks
             .iter()
             .find(|item: &&ScheduledAgentTask| item.get_id().as_str() == task_id)
@@ -4513,6 +4810,49 @@ impl AgentClientState {
             return false;
         };
         let task_name: String = found.get_name().clone();
+        let prompt_trimmed: String = found.get_prompt().trim().to_string();
+        if prompt_trimmed.starts_with('/') {
+            let now_epoch: u64 = current_epoch_secs();
+            let ts: String = current_runtime_timestamp();
+            if let Some(task) = tasks
+                .iter_mut()
+                .find(|item: &&mut ScheduledAgentTask| item.get_id().as_str() == task_id)
+            {
+                let interval: u64 = task.get_interval_secs().max(1);
+                let run_num: u64 = task.get_run_count().saturating_add(1);
+                let _: &mut ScheduledAgentTask = task
+                    .set_last_run_at(ts.clone())
+                    .set_next_run_epoch_secs(now_epoch.saturating_add(interval))
+                    .set_run_count(run_num)
+                    .set_last_status(SCHEDULE_STATUS_TRIGGERED.to_string());
+                let rec: ScheduledTaskRunRecord = ScheduledTaskRunRecord::new(
+                    format!("{}-run-{run_num}", task.get_id()),
+                    task.get_id().clone(),
+                    ts.clone(),
+                    ts,
+                    0,
+                    ScheduledTaskRunState::Succeeded,
+                )
+                .with_details(0, prompt_trimmed.clone(), None);
+                task.record_run(rec);
+            }
+            self.commit_scheduled_tasks(tasks);
+            let mut usage_ev: SessionUsageEvent = SessionUsageEvent::default();
+            let _: &mut SessionUsageEvent = usage_ev
+                .set_timestamp_epoch_secs(now_epoch)
+                .set_thread_id(format!("{ANALYTICS_SCHED_THREAD_ID}-{task_id}"))
+                .set_thread_title(task_name.clone())
+                .set_provider_name(LOG_SRC_SCHED.to_string())
+                .set_model_id(ANALYTICS_FALLBACK_MODEL_ID.to_string())
+                .set_success(true)
+                .set_source(UsageEventSource::Scheduled);
+            self.record_usage_event(usage_ev);
+            let banner: String = format!("Triggered scheduled command `{task_name}`");
+            let _: bool = self.get_status_banner().set_if_changed(banner.clone());
+            self.push_log(LogLevel::Info, LOG_SRC_SCHED, banner);
+            self.submit_user_input(&prompt_trimmed);
+            return true;
+        }
         self.schedule_engine().sync_tasks(tasks);
         let exec_fn = self.make_isolated_schedule_runner();
         match self.schedule_engine().trigger_now(task_id, exec_fn) {
@@ -4813,6 +5153,39 @@ impl AgentClientState {
         };
         let _: bool = self.get_mobile_pane().set_if_changed(next_mobile);
         self.close_overlay(OverlayLayer::TabletHistoryDrawer);
+        self.hydrate_plugin_view_if_empty(&target);
+    }
+
+    /// Silently hydrates initial `DynamicUiBlock` output when opening Memory or Replay views for the first time so persisted data renders immediately without spamming Chat.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Canonical view identifier being opened.
+    fn hydrate_plugin_view_if_empty(&self, view_id: &str) {
+        let (plugin_id, trigger): (&str, &str) = match view_id {
+            VIEW_ID_MEMORY => (PLUGIN_ID_BUILTIN_MEMORY, CMD_HYDRATE_MEMORY),
+            VIEW_ID_REPLAY => (PLUGIN_ID_BUILTIN_REPLAY, CMD_HYDRATE_REPLAY),
+            _ => return,
+        };
+        let already_hydrated: bool = self
+            .get_plugin_view_outputs()
+            .get_untracked()
+            .get(plugin_id)
+            .is_some_and(|blocks: &Vec<DynamicUiBlock>| !blocks.is_empty());
+        if already_hydrated {
+            return;
+        }
+        let req: PluginCommandRequest =
+            PluginCommandRequest::new(trigger.to_string(), String::new(), trigger.to_string());
+        if let Some(res) = self.write_plugin_registry().dispatch_command(&req)
+            && !res.get_blocks().is_empty()
+        {
+            let mut map: BTreeMap<String, Vec<DynamicUiBlock>> =
+                self.get_plugin_view_outputs().get_untracked();
+            let _: Option<Vec<DynamicUiBlock>> =
+                map.insert(plugin_id.to_string(), res.get_blocks().clone());
+            let _: bool = self.get_plugin_view_outputs().set(map);
+        }
     }
 
     /// Toggles an optional plugin ON or OFF at runtime, enforcing the mandatory core plugin lock and safe view fallback.
@@ -5056,6 +5429,7 @@ impl AgentClientState {
             .get_reduced_motion()
             .set_if_changed(clean.get_reduced_motion());
         let _: bool = self.get_user_preferences().set_if_changed(clean);
+        self.refresh_composer_telemetry();
         self.persist_unified_client_config();
     }
 
@@ -5295,8 +5669,9 @@ impl AgentClientState {
             .set(format!("Active STT model set to {trimmed}."));
     }
 
-    /// Refreshes reactive voice status, speaking flag, and recording flag from the live voice engine.
+    /// Refreshes reactive voice status, runner availability, speaking flag, recording flag, and Voice Call readiness from the live voice engine.
     pub fn refresh_voice_status(&self) {
+        self.voice_engine().refresh_runners();
         let snap: VoiceEngineStatus = self.voice_engine().status();
         let _: bool = self
             .get_voice_is_speaking()
@@ -5305,6 +5680,7 @@ impl AgentClientState {
             .get_voice_is_recording()
             .set_if_changed(snap.get_is_recording());
         let _: bool = self.get_voice_status().set_if_changed(snap);
+        self.sync_voice_call_snapshot();
     }
 
     /// Immediately stops any in-progress TTS playback and refreshes live status signals.
@@ -5312,6 +5688,9 @@ impl AgentClientState {
         self.voice_engine().stop_speaking();
         let _: bool = self.get_voice_is_speaking().set_if_changed(false);
         let _: bool = self.get_voice_notice().set(MSG_VOICE_STOPPED.to_string());
+        let _: bool = self
+            .get_status_banner()
+            .set_if_changed(MSG_VOICE_STOPPED.to_string());
         self.refresh_voice_status();
     }
 
@@ -5361,10 +5740,13 @@ impl AgentClientState {
             let _: bool = self
                 .get_voice_notice()
                 .set(MSG_VOICE_NO_REPLY_TO_SPEAK.to_string());
+            let _: bool = self
+                .get_status_banner()
+                .set_if_changed(MSG_VOICE_NO_REPLY_TO_SPEAK.to_string());
         }
     }
 
-    /// Speaks `text` asynchronously on a background worker thread without blocking the UI frame loop.
+    /// Speaks `text` asynchronously on a background worker thread without blocking the UI frame loop, automatically downloading the active local open-source TTS model and portable `sherpa-onnx` runner on first use if missing.
     ///
     /// # Arguments
     ///
@@ -5376,9 +5758,15 @@ impl AgentClientState {
             let _: bool = self
                 .get_voice_notice()
                 .set(MSG_VOICE_NO_REPLY_TO_SPEAK.to_string());
+            let _: bool = self
+                .get_status_banner()
+                .set_if_changed(MSG_VOICE_NO_REPLY_TO_SPEAK.to_string());
             return;
         }
         let engine: VoiceEngineHandle = self.voice_engine();
+        let active_tts_id: String = engine.config().get_active_tts_model_id().clone();
+        let needs_auto_setup: bool =
+            active_tts_id.as_str() != VOICE_MODEL_ID_API_TTS && !engine.is_active_tts_ready();
         let (tx, rx): (Sender<VoiceAsyncEvent>, Receiver<VoiceAsyncEvent>) = channel();
         {
             let Self {
@@ -5388,10 +5776,45 @@ impl AgentClientState {
         }
         let _: bool = self.get_voice_busy().set_if_changed(true);
         let _: bool = self.get_voice_is_speaking().set_if_changed(true);
+        let initial_notice: &str = if needs_auto_setup {
+            MSG_VOICE_AUTO_SETUP
+        } else {
+            MSG_VOICE_SPEAKING_STARTING
+        };
+        if needs_auto_setup {
+            let _: bool = self
+                .get_voice_downloading_model_id()
+                .set_if_changed(Some(active_tts_id.clone()));
+            let _: bool = self
+                .get_voice_download_progress()
+                .set_if_changed(MSG_VOICE_AUTO_SETUP.to_string());
+        }
+        let _: bool = self.get_voice_notice().set(initial_notice.to_string());
         let _: bool = self
-            .get_voice_notice()
-            .set(MSG_VOICE_SPEAKING_STARTING.to_string());
+            .get_status_banner()
+            .set_if_changed(initial_notice.to_string());
         let _: JoinHandle<()> = spawn(move || {
+            if needs_auto_setup {
+                let model_for_cb: String = active_tts_id.clone();
+                let tx_prog: Sender<VoiceAsyncEvent> = tx.clone();
+                let setup_res: Result<PathBuf, String> = engine.download_model_with_progress(
+                    &active_tts_id,
+                    true,
+                    &mut |done: u64, total: Option<u64>, stage: &str| {
+                        let caption: String = format_download_progress_label(done, total, stage);
+                        let _: Result<(), _> = tx_prog.send(VoiceAsyncEvent::DownloadProgress {
+                            model_id: model_for_cb.clone(),
+                            message: caption,
+                        });
+                    },
+                );
+                if let Err(setup_err) = setup_res {
+                    let _: Result<(), _> = tx.send(VoiceAsyncEvent::SynthesisFinished(Err(
+                        format!("auto-setup {active_tts_id} failed: {setup_err}"),
+                    )));
+                    return;
+                }
+            }
             let outcome: Result<VoiceSynthesisResult, String> = engine.speak_text(&spoken);
             let _: Result<(), _> = tx.send(VoiceAsyncEvent::SynthesisFinished(outcome));
         });
@@ -5427,6 +5850,9 @@ impl AgentClientState {
             let _: bool = self
                 .get_voice_notice()
                 .set(MSG_VOICE_TRANSCRIBING.to_string());
+            let _: bool = self
+                .get_status_banner()
+                .set_if_changed(MSG_VOICE_TRANSCRIBING.to_string());
             let _: JoinHandle<()> = spawn(move || {
                 let outcome: Result<VoiceTranscriptionResult, String> =
                     engine.stop_mic_recording_and_transcribe();
@@ -5443,13 +5869,16 @@ impl AgentClientState {
                 let _: bool = self
                     .get_voice_notice()
                     .set(MSG_VOICE_RECORDING_STARTED.to_string());
+                let _: bool = self
+                    .get_status_banner()
+                    .set_if_changed(MSG_VOICE_RECORDING_STARTED.to_string());
                 self.refresh_voice_status();
             }
             Err(err) => {
+                let msg: String = format!("Microphone error: {err}");
                 let _: bool = self.get_voice_is_recording().set_if_changed(false);
-                let _: bool = self
-                    .get_voice_notice()
-                    .set(format!("Microphone error: {err}"));
+                let _: bool = self.get_voice_notice().set(msg.clone());
+                let _: bool = self.get_status_banner().set_if_changed(msg);
                 self.push_log(LogLevel::Error, LOG_SRC_VOICE, err);
                 self.refresh_voice_status();
             }
@@ -5484,9 +5913,9 @@ impl AgentClientState {
             pending_voice_rxs.borrow_mut().push(rx);
         }
         let _: bool = self.get_voice_busy().set_if_changed(true);
-        let _: bool = self
-            .get_voice_notice()
-            .set(format!("Transcribing {trimmed}…"));
+        let msg: String = format!("Transcribing {trimmed}…");
+        let _: bool = self.get_voice_notice().set(msg.clone());
+        let _: bool = self.get_status_banner().set_if_changed(msg);
         let _: JoinHandle<()> = spawn(move || {
             let outcome: Result<VoiceTranscriptionResult, String> =
                 engine.transcribe_audio_file(Path::new(&trimmed));
@@ -5510,15 +5939,18 @@ impl AgentClientState {
             .set(MSG_VOICE_WASM_UNAVAILABLE.to_string());
     }
 
-    /// Downloads a local neural voice model by catalog `model_id` asynchronously without blocking the UI thread.
-    ///
-    /// # Arguments
-    ///
-    /// - `&str` - Catalog voice model identifier (e.g. `local-whisper-tiny`, `local-kokoro-82m`).
+    /// Installs the portable cross-platform `sherpa-onnx` voice runtime asynchronously without freezing the UI thread.
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn download_voice_model_async(&self, model_id: &str) {
-        let owned_id: String = model_id.trim().to_string();
-        if owned_id.is_empty() {
+    pub fn install_voice_runtime_async(&self) {
+        if self
+            .get_voice_downloading_model_id()
+            .get_untracked()
+            .as_deref()
+            == Some(VOICE_RUNTIME_DOWNLOAD_KEY)
+        {
+            let _: bool = self
+                .get_voice_notice()
+                .set(MSG_VOICE_ALREADY_DOWNLOADING.to_string());
             return;
         }
         let engine: VoiceEngineHandle = self.voice_engine();
@@ -5531,10 +5963,94 @@ impl AgentClientState {
         }
         let _: bool = self.get_voice_busy().set_if_changed(true);
         let _: bool = self
+            .get_voice_downloading_model_id()
+            .set_if_changed(Some(VOICE_RUNTIME_DOWNLOAD_KEY.to_string()));
+        let _: bool = self
+            .get_voice_download_progress()
+            .set_if_changed(MSG_VOICE_AUTO_SETUP.to_string());
+        let _: bool = self
             .get_voice_notice()
-            .set(format!("Downloading voice model {owned_id}…"));
+            .set("Downloading portable sherpa-onnx voice runtime…".to_string());
+        let _: bool = self
+            .get_status_banner()
+            .set_if_changed("Downloading portable sherpa-onnx voice runtime…".to_string());
         let _: JoinHandle<()> = spawn(move || {
-            let outcome: Result<PathBuf, String> = engine.download_model(&owned_id);
+            let tx_prog: Sender<VoiceAsyncEvent> = tx.clone();
+            let outcome: Result<PathBuf, String> = engine.ensure_runner_installed_with_progress(
+                &mut |done: u64, total: Option<u64>, stage: &str| {
+                    let caption: String = format_download_progress_label(done, total, stage);
+                    let _: Result<(), _> = tx_prog.send(VoiceAsyncEvent::DownloadProgress {
+                        model_id: VOICE_RUNTIME_DOWNLOAD_KEY.to_string(),
+                        message: caption,
+                    });
+                },
+            );
+            let _: Result<(), _> = tx.send(VoiceAsyncEvent::RuntimeInstallFinished(outcome));
+        });
+    }
+
+    /// WebAssembly stub for `install_voice_runtime_async`.
+    #[cfg(target_arch = "wasm32")]
+    pub fn install_voice_runtime_async(&self) {
+        let _: bool = self
+            .get_voice_notice()
+            .set(MSG_VOICE_WASM_UNAVAILABLE.to_string());
+    }
+
+    /// Downloads a local neural voice model (plus the portable `sherpa-onnx` runner if missing) asynchronously with live progress updates and zero UI freeze.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Catalog voice model identifier (e.g. `piper-zh-huayan`, `kokoro-v1.0-multi`, `sensevoice-small-onnx`).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn download_voice_model_async(&self, model_id: &str) {
+        let owned_id: String = model_id.trim().to_string();
+        if owned_id.is_empty() {
+            return;
+        }
+        if self
+            .get_voice_downloading_model_id()
+            .get_untracked()
+            .as_deref()
+            == Some(owned_id.as_str())
+        {
+            let _: bool = self
+                .get_voice_notice()
+                .set(MSG_VOICE_ALREADY_DOWNLOADING.to_string());
+            return;
+        }
+        let engine: VoiceEngineHandle = self.voice_engine();
+        let (tx, rx): (Sender<VoiceAsyncEvent>, Receiver<VoiceAsyncEvent>) = channel();
+        {
+            let Self {
+                pending_voice_rxs, ..
+            } = self;
+            pending_voice_rxs.borrow_mut().push(rx);
+        }
+        let _: bool = self.get_voice_busy().set_if_changed(true);
+        let _: bool = self
+            .get_voice_downloading_model_id()
+            .set_if_changed(Some(owned_id.clone()));
+        let start_msg: String = format!("Downloading {owned_id}…");
+        let _: bool = self
+            .get_voice_download_progress()
+            .set_if_changed(start_msg.clone());
+        let _: bool = self.get_voice_notice().set(start_msg.clone());
+        let _: bool = self.get_status_banner().set_if_changed(start_msg);
+        let _: JoinHandle<()> = spawn(move || {
+            let model_for_cb: String = owned_id.clone();
+            let tx_prog: Sender<VoiceAsyncEvent> = tx.clone();
+            let outcome: Result<PathBuf, String> = engine.download_model_with_progress(
+                &owned_id,
+                true,
+                &mut |done: u64, total: Option<u64>, stage: &str| {
+                    let caption: String = format_download_progress_label(done, total, stage);
+                    let _: Result<(), _> = tx_prog.send(VoiceAsyncEvent::DownloadProgress {
+                        model_id: model_for_cb.clone(),
+                        message: caption,
+                    });
+                },
+            );
             let _: Result<(), _> = tx.send(VoiceAsyncEvent::ModelDownloadFinished {
                 model_id: owned_id,
                 outcome,
@@ -5555,11 +6071,11 @@ impl AgentClientState {
             .set(MSG_VOICE_WASM_UNAVAILABLE.to_string());
     }
 
-    /// Non-blockingly drains completed background voice events and refreshes live playback/recording flags.
+    /// Non-blockingly drains all queued background voice, download-progress, and model-probe events and refreshes live playback/recording flags.
     ///
     /// # Returns
     ///
-    /// - `bool` - `true` when any voice state or signal changed during this poll tick.
+    /// - `bool` - `true` when any voice or model state changed during this poll tick.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn poll_voice_events(&self) -> bool {
         let mut drained: Vec<VoiceAsyncEvent> = Vec::new();
@@ -5571,10 +6087,19 @@ impl AgentClientState {
                 pending_voice_rxs.borrow_mut();
             let mut keep: Vec<Receiver<VoiceAsyncEvent>> = Vec::with_capacity(list.len());
             for rx in list.drain(..) {
-                match rx.try_recv() {
-                    Ok(ev) => drained.push(ev),
-                    Err(TryRecvError::Empty) => keep.push(rx),
-                    Err(TryRecvError::Disconnected) => {}
+                let mut channel_open: bool = true;
+                loop {
+                    match rx.try_recv() {
+                        Ok(ev) => drained.push(ev),
+                        Err(TryRecvError::Empty) => break,
+                        Err(TryRecvError::Disconnected) => {
+                            channel_open = false;
+                            break;
+                        }
+                    }
+                }
+                if channel_open {
+                    keep.push(rx);
                 }
             }
             *list = keep;
@@ -5583,12 +6108,56 @@ impl AgentClientState {
         let mut changed: bool = !drained.is_empty();
         for ev in drained.into_iter() {
             match ev {
+                VoiceAsyncEvent::DownloadProgress { model_id, message } => {
+                    let _: bool = self
+                        .get_voice_downloading_model_id()
+                        .set_if_changed(Some(model_id.clone()));
+                    let _: bool = self
+                        .get_voice_download_progress()
+                        .set_if_changed(message.clone());
+                    let label: String = if model_id.as_str() == VOICE_RUNTIME_DOWNLOAD_KEY {
+                        format!("Voice runtime: {message}")
+                    } else {
+                        format!("Downloading {model_id}: {message}")
+                    };
+                    let _: bool = self.get_voice_notice().set(label.clone());
+                    let _: bool = self.get_status_banner().set_if_changed(label);
+                }
+                VoiceAsyncEvent::RuntimeInstallFinished(Ok(bin_path)) => {
+                    let _: bool = self.get_voice_downloading_model_id().set_if_changed(None);
+                    let _: bool = self
+                        .get_voice_download_progress()
+                        .set_if_changed(String::new());
+                    let msg: String = format!(
+                        "Installed portable voice runtime at {}.",
+                        bin_path.display()
+                    );
+                    let _: bool = self.get_voice_notice().set(msg.clone());
+                    let _: bool = self.get_status_banner().set_if_changed(msg.clone());
+                    self.push_log(LogLevel::Info, LOG_SRC_VOICE, msg);
+                }
+                VoiceAsyncEvent::RuntimeInstallFinished(Err(err)) => {
+                    let _: bool = self.get_voice_downloading_model_id().set_if_changed(None);
+                    let _: bool = self
+                        .get_voice_download_progress()
+                        .set_if_changed(String::new());
+                    let msg: String = format!("Voice runtime install failed: {err}");
+                    let _: bool = self.get_voice_notice().set(msg.clone());
+                    let _: bool = self.get_status_banner().set_if_changed(msg);
+                    self.push_log(LogLevel::Error, LOG_SRC_VOICE, err);
+                }
                 VoiceAsyncEvent::SynthesisFinished(Ok(res)) => {
-                    let _: bool = self.get_voice_notice().set(format!(
+                    let _: bool = self.get_voice_downloading_model_id().set_if_changed(None);
+                    let _: bool = self
+                        .get_voice_download_progress()
+                        .set_if_changed(String::new());
+                    let msg: String = format!(
                         "Speaking with {} ({}).",
                         res.get_model_id(),
-                        res.get_voice_name()
-                    ));
+                        res.get_backend_label()
+                    );
+                    let _: bool = self.get_voice_notice().set(msg.clone());
+                    let _: bool = self.get_status_banner().set_if_changed(msg);
                     self.push_log(
                         LogLevel::Info,
                         LOG_SRC_VOICE,
@@ -5600,8 +6169,14 @@ impl AgentClientState {
                     );
                 }
                 VoiceAsyncEvent::SynthesisFinished(Err(err)) => {
+                    let _: bool = self.get_voice_downloading_model_id().set_if_changed(None);
+                    let _: bool = self
+                        .get_voice_download_progress()
+                        .set_if_changed(String::new());
                     let _: bool = self.get_voice_is_speaking().set_if_changed(false);
-                    let _: bool = self.get_voice_notice().set(format!("TTS failed: {err}"));
+                    let msg: String = format!("TTS failed: {err}");
+                    let _: bool = self.get_voice_notice().set(msg.clone());
+                    let _: bool = self.get_status_banner().set_if_changed(msg);
                     self.push_log(LogLevel::Error, LOG_SRC_VOICE, err);
                 }
                 VoiceAsyncEvent::TranscriptionFinished {
@@ -5609,11 +6184,10 @@ impl AgentClientState {
                     apply_to_composer,
                 } => {
                     let transcript: String = res.get_text().trim().to_string();
-                    let _: bool = self.get_voice_notice().set(format!(
-                        "Transcribed ({}ms): {}",
-                        res.get_duration_ms(),
-                        transcript
-                    ));
+                    let msg: String =
+                        format!("Transcribed ({}ms): {}", res.get_duration_ms(), transcript);
+                    let _: bool = self.get_voice_notice().set(msg.clone());
+                    let _: bool = self.get_status_banner().set_if_changed(msg);
                     self.push_log(
                         LogLevel::Info,
                         LOG_SRC_VOICE,
@@ -5643,17 +6217,25 @@ impl AgentClientState {
                 VoiceAsyncEvent::TranscriptionFinished {
                     outcome: Err(err), ..
                 } => {
-                    let _: bool = self.get_voice_notice().set(format!("STT failed: {err}"));
+                    let msg: String = format!("STT failed: {err}");
+                    let _: bool = self.get_voice_notice().set(msg.clone());
+                    let _: bool = self.get_status_banner().set_if_changed(msg);
                     self.push_log(LogLevel::Error, LOG_SRC_VOICE, err);
                 }
                 VoiceAsyncEvent::ModelDownloadFinished {
                     model_id,
                     outcome: Ok(path),
                 } => {
-                    let _: bool = self.get_voice_notice().set(format!(
-                        "Installed voice model {model_id} at {}.",
+                    let _: bool = self.get_voice_downloading_model_id().set_if_changed(None);
+                    let _: bool = self
+                        .get_voice_download_progress()
+                        .set_if_changed(String::new());
+                    let msg: String = format!(
+                        "Ready: installed voice model {model_id} at {}.",
                         path.display()
-                    ));
+                    );
+                    let _: bool = self.get_voice_notice().set(msg.clone());
+                    let _: bool = self.get_status_banner().set_if_changed(msg);
                     self.push_log(
                         LogLevel::Info,
                         LOG_SRC_VOICE,
@@ -5664,11 +6246,59 @@ impl AgentClientState {
                     model_id,
                     outcome: Err(err),
                 } => {
+                    let _: bool = self.get_voice_downloading_model_id().set_if_changed(None);
                     let _: bool = self
-                        .get_voice_notice()
-                        .set(format!("Download {model_id} failed: {err}"));
+                        .get_voice_download_progress()
+                        .set_if_changed(String::new());
+                    let msg: String = format!("Download {model_id} failed: {err}");
+                    let _: bool = self.get_voice_notice().set(msg.clone());
+                    let _: bool = self.get_status_banner().set_if_changed(msg);
                     self.push_log(LogLevel::Error, LOG_SRC_VOICE, err);
                 }
+                VoiceAsyncEvent::ModelDiscoveryFinished { base_url, outcome } => match outcome {
+                    Ok(models) => {
+                        let count: usize = models.len();
+                        let _: bool = self.get_model_discovered_list().set(models);
+                        let msg: String = format!(
+                            "Fetched {count} model(s) from {base_url}. Click any model chip below to select it."
+                        );
+                        let _: bool = self.get_model_status_notice().set_if_changed(msg.clone());
+                        self.push_log(LogLevel::Info, LOG_SRC_MODEL, msg);
+                    }
+                    Err(err_msg) => {
+                        let _: bool = self
+                            .get_model_status_notice()
+                            .set_if_changed(err_msg.clone());
+                        self.push_log(LogLevel::Error, LOG_SRC_MODEL, err_msg);
+                    }
+                },
+                VoiceAsyncEvent::ModelConnectionTested(probe) => {
+                    let msg: String = probe.get_message().clone();
+                    let _: bool = self.get_model_status_notice().set_if_changed(msg.clone());
+                    let level: LogLevel = if probe.get_ok() {
+                        LogLevel::Info
+                    } else {
+                        LogLevel::Error
+                    };
+                    self.push_log(level, LOG_SRC_MODEL, msg);
+                }
+                VoiceAsyncEvent::WorkspacePicked(outcome) => match outcome {
+                    Ok(Some(chosen_path)) => {
+                        if let Err(err_msg) = self.switch_workspace_root(&chosen_path) {
+                            let _: bool = self.get_status_banner().set_if_changed(err_msg.clone());
+                            self.push_log(LogLevel::Error, LOG_SRC_EXEC, err_msg);
+                        }
+                    }
+                    Ok(None) => {
+                        let _: bool = self
+                            .get_status_banner()
+                            .set_if_changed(STATUS_READY.to_string());
+                    }
+                    Err(err_msg) => {
+                        let _: bool = self.get_status_banner().set_if_changed(err_msg.clone());
+                        self.push_log(LogLevel::Warn, LOG_SRC_EXEC, err_msg);
+                    }
+                },
             }
         }
         let next_busy: bool = remaining_channels > 0;
@@ -7245,7 +7875,8 @@ impl AgentClientState {
         let voice_active: bool = self.get_voice_busy().get_untracked()
             || self.get_voice_is_recording().get_untracked()
             || self.get_voice_is_speaking().get_untracked();
+        let sched_active: bool = self.schedule_engine().running_count() > 0;
         let subagent_active: bool = self.subagent_scheduler().active_task_count() > 0;
-        llm_busy || voice_call_active || voice_active || subagent_active
+        llm_busy || voice_call_active || voice_active || sched_active || subagent_active
     }
 }

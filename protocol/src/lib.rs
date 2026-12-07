@@ -17,6 +17,7 @@ mod preferences;
 mod progressive;
 mod rpc;
 mod session;
+mod skills;
 mod swarm;
 mod voice;
 
@@ -27,7 +28,7 @@ mod tests;
 pub use {
     analytics::*, client_control::*, command::*, config::*, coordination::*, dynamic_ui::*,
     model::*, permission::*, plugin::*, preferences::*, progressive::*, rpc::*, session::*,
-    swarm::*, voice::*,
+    skills::*, swarm::*, voice::*,
 };
 
 use std::{

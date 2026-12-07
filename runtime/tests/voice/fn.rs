@@ -509,3 +509,207 @@ fn voice_runtime_sources_contain_zero_std_mutex_and_zero_os_speech_fallbacks() {
         }
     }
 }
+
+#[test]
+fn voice_downloader_follows_http_302_redirects_streams_206_range_chunks_and_rejects_html() {
+    assert!(open_source_runtime_download_url().contains("/releases/download/v1.11.3/"));
+    assert_eq!(
+        parse_content_range_total("bytes 0-1023/349886476"),
+        Some(349_886_476)
+    );
+    assert_eq!(parse_content_range_total("bytes 0-1023/*"), None);
+    assert_eq!(parse_content_range_total("invalid"), None);
+    assert_eq!(
+        parse_sherpa_stt_output(
+            "",
+            "2026-12-07 INFO decoded:\n{\"text\": \"你好开源语音识别\", \"timestamps\": []}\n"
+        ),
+        "你好开源语音识别"
+    );
+    assert_eq!(
+        parse_sherpa_stt_output("plain transcript\n", ""),
+        "plain transcript"
+    );
+    let payload: Vec<u8> = (0..180_000usize).map(|i: usize| (i % 251) as u8).collect();
+    let payload_for_srv: Vec<u8> = payload.clone();
+    let listener: TcpListener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr: SocketAddr = listener.local_addr().unwrap();
+    let base_url: String = format!("http://{addr}");
+    let srv_handle: JoinHandle<()> = spawn(move || {
+        for _ in 0..12 {
+            let Ok((mut stream, _)) = listener.accept() else {
+                break;
+            };
+            let mut req_buf: [u8; 4096] = [0u8; 4096];
+            let Ok(n) = stream.read(&mut req_buf) else {
+                continue;
+            };
+            let req_text: String = String::from_utf8_lossy(&req_buf[..n]).into_owned();
+            let first_line: &str = req_text.lines().next().unwrap_or("");
+            if first_line.contains("GET /quit ") {
+                break;
+            }
+            if first_line.contains("GET /redirect ") {
+                let resp: String = format!(
+                    "HTTP/1.1 302 Found\r\nLocation: http://{addr}/asset.bin\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                );
+                let _: Result<(), io::Error> = stream.write_all(resp.as_bytes());
+                continue;
+            }
+            if first_line.contains("GET /html-err ") {
+                let html: &[u8] = b"<!DOCTYPE html><html><body>404 Not Found</body></html>";
+                let head: String = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    html.len()
+                );
+                let _: Result<(), io::Error> = stream.write_all(head.as_bytes());
+                let _: Result<(), io::Error> = stream.write_all(html);
+                continue;
+            }
+            if first_line.contains("GET /asset.bin ") {
+                let mut range_start: usize = 0;
+                let mut range_end: usize = payload_for_srv.len().saturating_sub(1);
+                let mut has_range: bool = false;
+                for line in req_text.lines() {
+                    let lower: String = line.to_ascii_lowercase();
+                    if let Some(rest) = lower.strip_prefix("range: bytes=")
+                        && let Some((s_str, e_str)) = rest.trim().split_once('-')
+                        && let (Ok(s), Ok(e)) = (s_str.parse::<usize>(), e_str.parse::<usize>())
+                    {
+                        range_start = s.min(payload_for_srv.len().saturating_sub(1));
+                        range_end = e.min(payload_for_srv.len().saturating_sub(1));
+                        has_range = true;
+                    }
+                }
+                let slice: &[u8] = &payload_for_srv[range_start..=range_end];
+                let head: String = if has_range {
+                    format!(
+                        "HTTP/1.1 206 Partial Content\r\nAccept-Ranges: bytes\r\nContent-Range: bytes {range_start}-{range_end}/{}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        payload_for_srv.len(),
+                        slice.len()
+                    )
+                } else {
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        slice.len()
+                    )
+                };
+                let _: Result<(), io::Error> = stream.write_all(head.as_bytes());
+                let _: Result<(), io::Error> = stream.write_all(slice);
+            }
+        }
+    });
+    let dir: PathBuf = make_temp_dir("voice-dl-test");
+    let dest: PathBuf = dir.join("downloaded.bin");
+    let mut progress_ticks: Vec<(u64, Option<u64>)> = Vec::new();
+    let written: u64 = download_url_to_file_with_progress(
+        &format!("{base_url}/redirect"),
+        &dest,
+        &mut |done: u64, total: Option<u64>, _: &str| {
+            progress_ticks.push((done, total));
+        },
+    )
+    .unwrap();
+    assert_eq!(written as usize, payload.len());
+    let saved: Vec<u8> = fs::read(&dest).unwrap();
+    assert_eq!(saved, payload);
+    assert!(progress_ticks.len() >= 2);
+    assert_eq!(
+        progress_ticks.last().copied(),
+        Some((payload.len() as u64, Some(payload.len() as u64)))
+    );
+    let html_dest: PathBuf = dir.join("bad.onnx");
+    let html_err: String = download_url_to_file_with_progress(
+        &format!("{base_url}/html-err"),
+        &html_dest,
+        &mut |_: u64, _: Option<u64>, _: &str| {},
+    )
+    .unwrap_err();
+    assert!(html_err.contains("HTML"));
+    if let Ok(mut quit_stream) = TcpStream::connect(addr) {
+        let _: Result<(), io::Error> =
+            quit_stream.write_all(b"GET /quit HTTP/1.1\r\nHost: localhost\r\n\r\n");
+    }
+    let _: Result<(), _> = srv_handle.join();
+    let _: Result<(), io::Error> = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn voice_archive_extraction_resolves_nested_model_weights_and_executable_runners() {
+    let dir: PathBuf = make_temp_dir("voice-archive-test");
+    let stage: PathBuf = dir.join("stage");
+    let nested_model: PathBuf = stage.join("kokoro-multi-lang-v1_0");
+    let nested_bin: PathBuf = stage
+        .join("sherpa-onnx-v1.11.3-osx-universal2-shared")
+        .join("bin");
+    fs::create_dir_all(&nested_model).unwrap();
+    fs::create_dir_all(&nested_bin).unwrap();
+    fs::write(nested_model.join("model.onnx"), b"fake-kokoro-weights").unwrap();
+    fs::write(nested_model.join("tokens.txt"), b"a 1\n").unwrap();
+    fs::write(
+        nested_bin.join("sherpa-onnx-offline-tts"),
+        b"#!/bin/sh\necho ok\n",
+    )
+    .unwrap();
+    let archive_path: PathBuf = dir.join("bundle.tar.gz");
+    let tar_out: Output = Command::new("tar")
+        .arg("-czf")
+        .arg(&archive_path)
+        .arg("-C")
+        .arg(&stage)
+        .arg("kokoro-multi-lang-v1_0")
+        .arg("sherpa-onnx-v1.11.3-osx-universal2-shared")
+        .output()
+        .unwrap();
+    assert!(tar_out.status.success());
+    let models_root: PathBuf = dir.join("models");
+    let kokoro_dir: PathBuf = models_root.join(VOICE_MODEL_ID_KOKORO_V1);
+    extract_archive_into_dir(&archive_path, &kokoro_dir).unwrap();
+    let kokoro_spec: BuiltInVoiceModelSpec =
+        find_voice_model_spec(VOICE_MODEL_ID_KOKORO_V1).unwrap();
+    let resolved_weight: PathBuf = resolve_voice_model_path(&models_root, &kokoro_spec);
+    assert!(resolved_weight.is_file());
+    assert!(resolved_weight.ends_with("model.onnx"));
+    let installed: Vec<String> = list_installed_voice_models(&models_root);
+    assert!(installed.contains(&VOICE_MODEL_ID_KOKORO_V1.to_string()));
+    let bin_root: PathBuf = dir.join("bin");
+    extract_archive_into_dir(&archive_path, &bin_root).unwrap();
+    let found_runner: PathBuf =
+        resolve_voice_runner_binary_in_dir(&bin_root, &["sherpa-onnx-offline-tts"]).unwrap();
+    assert!(found_runner.is_file());
+    #[cfg(unix)]
+    {
+        let mode: u32 = fs::metadata(&found_runner).unwrap().permissions().mode();
+        assert_ne!(mode & 0o111, 0);
+    }
+    let _: Result<(), io::Error> = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn voice_helpers_parse_range_headers_sherpa_stt_and_check_tts_readiness() {
+    assert_eq!(parse_content_range_total("bytes 0-1023/4096"), Some(4096));
+    assert_eq!(parse_content_range_total("bytes 0-1023/*"), None);
+    assert_eq!(parse_content_range_total("invalid"), None);
+    let sherpa_stderr: &str =
+        "loading model...\n{\"text\": \"你好, euv-agent!\", \"lang\": \"zh\"}\n";
+    assert_eq!(
+        parse_sherpa_stt_output("", sherpa_stderr),
+        "你好, euv-agent!"
+    );
+    assert_eq!(
+        parse_sherpa_stt_output("plain transcript\n", ""),
+        "plain transcript"
+    );
+    let dir: PathBuf = make_temp_dir("voice-ready-check");
+    let handle: VoiceEngineHandle =
+        VoiceEngineHandle::new(VoiceConfig::default(), dir.join("models"));
+    assert!(!handle.is_active_tts_ready());
+    let mut cfg: VoiceConfig = handle.config();
+    let _: &mut VoiceConfig = cfg
+        .set_active_tts_model_id(VOICE_MODEL_ID_API_TTS.to_string())
+        .set_api_base_url("https://api.example.com/v1".to_string());
+    handle.update_config(cfg);
+    assert!(handle.is_active_tts_ready());
+    handle.refresh_runners();
+    let _: Result<(), io::Error> = fs::remove_dir_all(&dir);
+}

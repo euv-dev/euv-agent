@@ -104,3 +104,58 @@ pub(crate) const PERM_LABEL_ACCEPT_EDITS: &str = "accept_edits";
 pub(crate) const PERM_LABEL_AUTO_SAFE: &str = "auto_safe";
 
 pub(crate) const PERM_LABEL_YOLO: &str = "yolo";
+
+#[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
+pub(crate) const PICKER_CMD_OSASCRIPT: &str = "osascript";
+
+#[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
+pub(crate) const PICKER_SCRIPT_MACOS: &str =
+    "POSIX path of (choose folder with prompt \"Select Workspace Directory\")";
+
+#[cfg(all(not(target_arch = "wasm32"), target_os = "linux"))]
+pub(crate) const PICKER_CMD_ZENITY: &str = "zenity";
+
+#[cfg(all(not(target_arch = "wasm32"), target_os = "linux"))]
+pub(crate) const PICKER_CMD_KDIALOG: &str = "kdialog";
+
+#[cfg(all(not(target_arch = "wasm32"), target_os = "linux"))]
+pub(crate) const PICKER_ARG_FILE_SELECTION: &str = "--file-selection";
+
+#[cfg(all(not(target_arch = "wasm32"), target_os = "linux"))]
+pub(crate) const PICKER_ARG_DIRECTORY: &str = "--directory";
+
+#[cfg(all(not(target_arch = "wasm32"), target_os = "linux"))]
+pub(crate) const PICKER_ARG_GETEXISTINGDIR: &str = "--getexistingdirectory";
+
+#[cfg(all(not(target_arch = "wasm32"), target_os = "linux"))]
+pub(crate) const PICKER_TITLE_LINUX: &str = "--title=Select Workspace Directory";
+
+#[cfg(all(not(target_arch = "wasm32"), target_os = "windows"))]
+pub(crate) const PICKER_CMD_POWERSHELL: &str = "powershell";
+
+#[cfg(all(not(target_arch = "wasm32"), target_os = "windows"))]
+pub(crate) const PICKER_ARG_NO_PROFILE: &str = "-NoProfile";
+
+#[cfg(all(not(target_arch = "wasm32"), target_os = "windows"))]
+pub(crate) const PICKER_ARG_STA: &str = "-STA";
+
+#[cfg(all(not(target_arch = "wasm32"), target_os = "windows"))]
+pub(crate) const PICKER_ARG_COMMAND: &str = "-Command";
+
+#[cfg(all(not(target_arch = "wasm32"), target_os = "windows"))]
+pub(crate) const PICKER_SCRIPT_WINDOWS: &str = "Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.FolderBrowserDialog; $d.Description = 'Select Workspace Directory'; if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $d.SelectedPath }";
+
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    not(any(target_os = "macos", target_os = "linux", target_os = "windows"))
+))]
+pub(crate) const ERR_PICKER_UNSUPPORTED_PLATFORM: &str =
+    "Native folder dialog is unavailable on this platform; enter a directory path directly.";
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) const ERR_PICKER_WASM: &str =
+    "Native folder dialog is unavailable on WebAssembly; enter a workspace path directly.";
+
+#[cfg(all(not(target_arch = "wasm32"), target_os = "linux"))]
+pub(crate) const ERR_PICKER_LINUX_MISSING: &str =
+    "No folder picker found (install zenity or kdialog), or enter a directory path directly.";

@@ -329,3 +329,110 @@ pub(crate) fn current_epoch_ms() -> u64 {
 pub(crate) fn current_epoch_ms() -> u64 {
     0
 }
+
+/// Opens a native OS folder selection dialog on Desktop (macOS `osascript`, Linux `zenity`/`kdialog`, Windows PowerShell `FolderBrowserDialog`), returning `Ok(None)` when cancelled.
+///
+/// # Arguments
+///
+/// - `&Path` - Optional starting directory hint for platforms that accept an initial path.
+///
+/// # Returns
+///
+/// - `Result<Option<String>, String>` - Selected absolute directory path, `Ok(None)` on cancel, or actionable platform message.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn pick_native_directory_dialog(initial_dir: &Path) -> Result<Option<String>, String> {
+    #[cfg(target_os = "macos")]
+    {
+        let _: &Path = initial_dir;
+        let output: Output = Command::new(PICKER_CMD_OSASCRIPT)
+            .arg("-e")
+            .arg(PICKER_SCRIPT_MACOS)
+            .output()
+            .map_err(|err: io::Error| format!("launch macOS folder picker failed: {err}"))?;
+        if !output.status.success() {
+            return Ok(None);
+        }
+        let picked: String = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        if picked.is_empty() {
+            Ok(None)
+        } else {
+            Ok(Some(picked))
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let start_str: String = initial_dir.to_string_lossy().into_owned();
+        if let Ok(output) = Command::new(PICKER_CMD_ZENITY)
+            .arg(PICKER_ARG_FILE_SELECTION)
+            .arg(PICKER_ARG_DIRECTORY)
+            .arg(PICKER_TITLE_LINUX)
+            .output()
+        {
+            if !output.status.success() {
+                return Ok(None);
+            }
+            let picked: String = String::from_utf8_lossy(&output.stdout).trim().to_string();
+            return Ok(if picked.is_empty() {
+                None
+            } else {
+                Some(picked)
+            });
+        }
+        if let Ok(output) = Command::new(PICKER_CMD_KDIALOG)
+            .arg(PICKER_ARG_GETEXISTINGDIR)
+            .arg(&start_str)
+            .output()
+        {
+            if !output.status.success() {
+                return Ok(None);
+            }
+            let picked: String = String::from_utf8_lossy(&output.stdout).trim().to_string();
+            return Ok(if picked.is_empty() {
+                None
+            } else {
+                Some(picked)
+            });
+        }
+        Err(ERR_PICKER_LINUX_MISSING.to_string())
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let _: &Path = initial_dir;
+        let output: Output = Command::new(PICKER_CMD_POWERSHELL)
+            .arg(PICKER_ARG_NO_PROFILE)
+            .arg(PICKER_ARG_STA)
+            .arg(PICKER_ARG_COMMAND)
+            .arg(PICKER_SCRIPT_WINDOWS)
+            .output()
+            .map_err(|err: io::Error| format!("launch Windows folder picker failed: {err}"))?;
+        if !output.status.success() {
+            return Ok(None);
+        }
+        let picked: String = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        if picked.is_empty() {
+            Ok(None)
+        } else {
+            Ok(Some(picked))
+        }
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+    {
+        let _: &Path = initial_dir;
+        Err(ERR_PICKER_UNSUPPORTED_PLATFORM.to_string())
+    }
+}
+
+/// WebAssembly stub informing callers that native directory pickers are unavailable in browsers.
+///
+/// # Arguments
+///
+/// - `&Path` - Ignored initial directory on WebAssembly.
+///
+/// # Returns
+///
+/// - `Result<Option<String>, String>` - Actionable unsupported diagnostic.
+#[cfg(target_arch = "wasm32")]
+pub fn pick_native_directory_dialog(initial_dir: &Path) -> Result<Option<String>, String> {
+    let _: &Path = initial_dir;
+    Err(ERR_PICKER_WASM.to_string())
+}

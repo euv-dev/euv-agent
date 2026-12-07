@@ -107,9 +107,26 @@ pub fn register_all_first_party_plugins_with_handles(
     scheduler: AsyncSubAgentScheduler,
     analytics_store: AnalyticsStore,
 ) {
-    let memory_path: PathBuf = resolve_memory_path_for_registry(registry.get_config_path());
     let voice_engine: VoiceEngineHandle =
         resolve_voice_engine_for_registry(registry.get_config_path());
+    register_all_first_party_plugins_with_voice(registry, scheduler, analytics_store, voice_engine);
+}
+
+/// Registers all 17 first-party plugins into `registry`, sharing `scheduler`, `analytics_store`, and the live `voice_engine` handle with the host application.
+///
+/// # Arguments
+///
+/// - `&mut PluginRegistry` - Target microkernel plugin registry.
+/// - `AsyncSubAgentScheduler` - Shared asynchronous sub-agent scheduler owned by the host application.
+/// - `AnalyticsStore` - Shared local session usage analytics store owned by the host application.
+/// - `VoiceEngineHandle` - Shared cross-platform open-source voice engine handle owned by the host application.
+pub fn register_all_first_party_plugins_with_voice(
+    registry: &mut PluginRegistry,
+    scheduler: AsyncSubAgentScheduler,
+    analytics_store: AnalyticsStore,
+    voice_engine: VoiceEngineHandle,
+) {
+    let memory_path: PathBuf = resolve_memory_path_for_registry(registry.get_config_path());
     let subagents_path: PathBuf = registry
         .get_config_path()
         .parent()

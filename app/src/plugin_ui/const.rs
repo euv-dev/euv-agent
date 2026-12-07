@@ -44,6 +44,12 @@ pub const PUI_MEM_BTN_RECALL: &str = "Filter";
 /// Memory refresh action button label.
 pub const PUI_MEM_BTN_REFRESH: &str = "Refresh memories";
 
+/// Memory forget input placeholder for deleting an entry by ID or `all`.
+pub const PUI_MEM_FORGET_PLACEHOLDER: &str = "Forget memory ID (e.g. mem-1) or 'all'...";
+
+/// Memory forget action button label.
+pub const PUI_MEM_BTN_FORGET: &str = "Forget";
+
 /// DeepSearch workbench section title.
 pub const PUI_DS_WORKBENCH_TITLE: &str = "DeepSearch";
 
@@ -123,13 +129,45 @@ pub const PUI_VOICE_BTN_USE: &str = "Use";
 pub const PUI_VOICE_BTN_DOWNLOAD: &str = "Download";
 
 /// Voice Studio badge indicating local neural weights are installed.
-pub const PUI_VOICE_BADGE_INSTALLED: &str = "Installed";
+pub const PUI_VOICE_BADGE_INSTALLED: &str = "Ready";
+
+/// Voice Studio badge indicating a model or portable runtime is actively downloading.
+pub const PUI_VOICE_BADGE_DOWNLOADING: &str = "Downloading…";
+
+/// Voice Studio button opening the full-screen real-time Voice Call screen.
+pub const PUI_VOICE_BTN_CALL: &str = "Voice Call";
+
+/// Voice Studio button installing the portable cross-platform `sherpa-onnx` runtime.
+pub const PUI_VOICE_BTN_INSTALL_RUNTIME: &str = "Install Runtime";
+
+/// Voice Studio status label for the portable cross-platform `sherpa-onnx` runtime.
+pub const PUI_VOICE_RUNTIME_TITLE: &str = "Portable Runtime (sherpa-onnx)";
+
+/// Voice Studio badge shown when the local open-source TTS/STT runtime binary is ready.
+pub const PUI_VOICE_RUNTIME_READY: &str = "Runtime Ready";
+
+/// Voice Studio badge shown when the portable runtime binary is not yet installed.
+pub const PUI_VOICE_RUNTIME_MISSING: &str = "Auto-installs on Download";
 
 pub(crate) const PUI_CMD_REMEMBER_PREFIX: &str = "/remember ";
 
 pub(crate) const PUI_CMD_RECALL_PREFIX: &str = "/recall ";
 
 pub(crate) const PUI_CMD_MEMORY_LIST: &str = "/memory";
+
+pub(crate) const PUI_CMD_FORGET_PREFIX: &str = "/forget ";
+
+pub(crate) const PUI_VOICE_DEFAULT_TEST_TEXT: &str =
+    "你好，这是本地开源语音合成测试。Open-source local TTS is working cleanly.";
+
+pub(crate) const PUI_VOICE_STT_EMPTY_HINT: &str =
+    "Enter a local audio file path (.wav/.mp3/.m4a) or click Record Mic to dictate.";
+
+pub(crate) const PUI_VOICE_RUNNER_SHERPA_TTS: &str = "sherpa-onnx-offline-tts";
+
+pub(crate) const PUI_VOICE_RUNNER_PIPER: &str = "piper";
+
+pub(crate) const PUI_VOICE_RUNNER_KOKORO: &str = "kokoro-tts";
 
 pub(crate) const PUI_CMD_DEEPSEARCH_PREFIX: &str = "/deepsearch ";
 

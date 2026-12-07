@@ -590,3 +590,71 @@ pub const MSG_CHARTER_RESET_DONE: &str =
 
 /// Default role label passed to role resolution for foreground interactive turns.
 pub const DEFAULT_MAIN_AGENT_ROLE: &str = "Builder";
+
+/// Synthetic model download tracking key used while installing the portable open-source `sherpa-onnx` runtime.
+pub const VOICE_RUNTIME_DOWNLOAD_KEY: &str = "__voice_runtime__";
+
+/// Status notice displayed when a voice model download is already in progress.
+#[cfg(not(target_arch = "wasm32"))]
+pub const MSG_VOICE_ALREADY_DOWNLOADING: &str = "Voice download already in progress…";
+
+/// Status notice displayed while automatically installing the portable voice runtime before speech.
+#[cfg(not(target_arch = "wasm32"))]
+pub const MSG_VOICE_AUTO_SETUP: &str =
+    "First-time voice setup: installing open-source local model & runtime…";
+
+/// Status notice displayed while fetching remote provider models asynchronously.
+#[cfg(not(target_arch = "wasm32"))]
+pub const MSG_MODEL_FETCHING: &str = "Fetching available models from provider…";
+
+/// Status notice displayed while testing provider connectivity asynchronously.
+#[cfg(not(target_arch = "wasm32"))]
+pub const MSG_MODEL_TESTING: &str = "Testing provider connection…";
+
+/// Reasoning effort keyword selecting provider default reasoning budget.
+pub const EFFORT_WORD_DEFAULT: &str = "default";
+
+/// Reasoning effort keyword selecting low reasoning budget.
+pub const EFFORT_WORD_LOW: &str = "low";
+
+/// Reasoning effort keyword selecting medium reasoning budget.
+pub const EFFORT_WORD_MEDIUM: &str = "medium";
+
+/// Reasoning effort keyword selecting high reasoning budget.
+pub const EFFORT_WORD_HIGH: &str = "high";
+
+/// Internal slash trigger used to hydrate initial Memory workbench blocks silently on view open.
+pub const CMD_HYDRATE_MEMORY: &str = "/memory";
+
+/// Internal slash trigger used to hydrate initial Replay workbench blocks silently on view open.
+pub const CMD_HYDRATE_REPLAY: &str = "/replay";
+
+/// Slash command trigger switching or inspecting the active workspace root directory.
+pub const CMD_WORKSPACE_TRIGGER: &str = "/workspace";
+
+/// Short alias slash command trigger for `/workspace`.
+pub const CMD_CD_TRIGGER: &str = "/cd";
+
+/// Maximum number of recent workspace directories retained in `~/.euv-agent/workspaces.json`.
+pub const MAX_RECENT_WORKSPACES: usize = 8;
+
+/// Local JSON filename storing recent workspace directory history alongside `config.json`.
+pub const WORKSPACES_FILE_NAME: &str = "workspaces.json";
+
+/// Status banner shown while the native OS directory picker dialog is open.
+#[cfg(not(target_arch = "wasm32"))]
+pub const MSG_WORKSPACE_PICKER_OPEN: &str = "Waiting for workspace directory selection…";
+
+/// Error diagnostic returned when switching workspace to an empty path string.
+pub const ERR_WORKSPACE_EMPTY_PATH: &str = "Workspace directory path cannot be empty.";
+
+/// Error diagnostic returned on WebAssembly where direct filesystem workspace switching is unavailable.
+#[cfg(target_arch = "wasm32")]
+pub const ERR_WORKSPACE_WASM_UNSUPPORTED: &str =
+    "Local workspace directory switching is unavailable on WebAssembly.";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const ENV_KEY_HOME: &str = "HOME";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const ENV_KEY_USERPROFILE: &str = "USERPROFILE";

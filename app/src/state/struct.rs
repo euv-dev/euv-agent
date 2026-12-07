@@ -277,6 +277,12 @@ pub struct AgentClientState {
     /// Current workspace root directory tree rendered in the right Code Explorer.
     #[get(type(copy))]
     pub(crate) workspace_tree: Signal<FileTreeNode>,
+    /// Live reactive canonical string path of the active workspace root directory.
+    #[get(type(copy))]
+    pub(crate) workspace_path: Signal<String>,
+    /// Ordered list of up to 8 recently opened canonical workspace directory paths.
+    #[get(type(copy))]
+    pub(crate) recent_workspaces: Signal<Vec<String>>,
     /// Live Git decoration statuses (`M`/`A`/`U`/`D`/`R`/`!`/`Ignored`) mapped by relative POSIX path.
     #[get(type(copy))]
     pub(crate) git_statuses: Signal<BTreeMap<String, VscodeGitStatus>>,
@@ -408,6 +414,12 @@ pub struct AgentClientState {
     /// Whether a background voice synthesis, transcription, or model download job is currently running.
     #[get(type(copy))]
     pub(crate) voice_busy: Signal<bool>,
+    /// Active model identifier (or runtime key) currently being downloaded in the background.
+    #[get(type(copy))]
+    pub(crate) voice_downloading_model_id: Signal<Option<String>>,
+    /// Live percentage/stage caption for the active background voice model or runtime download.
+    #[get(type(copy))]
+    pub(crate) voice_download_progress: Signal<String>,
     /// Latest human-readable status or error notice displayed in Voice Studio and chat voice controls.
     #[get(type(copy))]
     pub(crate) voice_notice: Signal<String>,

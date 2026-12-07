@@ -441,3 +441,146 @@ pub(crate) fn write_pcm16_mono_16k_wav(path: &Path, samples: &[i16]) -> io::Resu
     file.write_all(&pcm_bytes)?;
     file.flush()
 }
+
+/// Formats byte progress or a named download stage into a concise human-readable caption (e.g. `"42% (28.1 / 67.2 MB)"`).
+///
+/// # Arguments
+///
+/// - `u64` - Bytes downloaded so far.
+/// - `Option<u64>` - Optional total expected byte length.
+/// - `&str` - Optional non-empty stage label (e.g. `"Extracting archive…"`).
+///
+/// # Returns
+///
+/// - `String` - Formatted live progress string.
+#[must_use]
+pub fn format_download_progress_label(downloaded: u64, total: Option<u64>, stage: &str) -> String {
+    if !stage.trim().is_empty() {
+        return stage.trim().to_string();
+    }
+    let done_mb: f64 = (downloaded as f64) / (1024.0 * 1024.0);
+    if let Some(tot) = total
+        && tot > 0
+    {
+        let tot_mb: f64 = (tot as f64) / (1024.0 * 1024.0);
+        let pct: u64 = downloaded.saturating_mul(100) / tot;
+        format!("{pct}% ({done_mb:.1} / {tot_mb:.1} MB)")
+    } else {
+        format!("{done_mb:.1} MB")
+    }
+}
+
+/// Resolves a user-entered workspace path string against `current_root`, expanding leading `~` to the user's home directory on native targets.
+///
+/// # Arguments
+///
+/// - `&Path` - Currently active workspace root directory.
+/// - `&str` - Raw user-supplied directory path (absolute, relative, `..`, or `~/...`).
+///
+/// # Returns
+///
+/// - `PathBuf` - Expanded candidate filesystem path ready for validation.
+#[must_use]
+pub fn resolve_candidate_workspace_path(current_root: &Path, raw_input: &str) -> PathBuf {
+    let trimmed: &str = raw_input.trim();
+    #[cfg(not(target_arch = "wasm32"))]
+    if trimmed == "~" || trimmed.starts_with("~/") || trimmed.starts_with("~\\") {
+        let home_opt: Option<PathBuf> = env::var(ENV_KEY_HOME)
+            .or_else(|_: env::VarError| env::var(ENV_KEY_USERPROFILE))
+            .ok()
+            .filter(|val: &String| !val.trim().is_empty())
+            .map(PathBuf::from);
+        if let Some(home) = home_opt {
+            if trimmed == "~" {
+                return home;
+            }
+            return home.join(&trimmed[2..]);
+        }
+    }
+    let candidate: PathBuf = PathBuf::from(trimmed);
+    if candidate.is_absolute() {
+        candidate
+    } else {
+        current_root.join(candidate)
+    }
+}
+
+/// Resolves the sibling `workspaces.json` persistence path adjacent to `client_config_path`.
+///
+/// # Arguments
+///
+/// - `&Path` - Active client `config.json` path.
+///
+/// # Returns
+///
+/// - `PathBuf` - Sibling `workspaces.json` path.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+pub(crate) fn resolve_recent_workspaces_path(client_config_path: &Path) -> PathBuf {
+    client_config_path
+        .parent()
+        .filter(|p: &&Path| !p.as_os_str().is_empty())
+        .map(|parent: &Path| parent.join(WORKSPACES_FILE_NAME))
+        .unwrap_or_else(|| PathBuf::from(WORKSPACES_FILE_NAME))
+}
+
+/// Loads persisted recent workspace paths from `workspaces.json`, ensuring `active_ws` sits at index 0 and deduplicating up to [`MAX_RECENT_WORKSPACES`].
+///
+/// # Arguments
+///
+/// - `&Path` - Active client `config.json` path.
+/// - `&str` - Currently active workspace root string.
+///
+/// # Returns
+///
+/// - `Vec<String>` - Ordered deduplicated recent workspace paths.
+#[must_use]
+pub(crate) fn load_recent_workspaces(client_config_path: &Path, active_ws: &str) -> Vec<String> {
+    let mut list: Vec<String> = Vec::new();
+    let trimmed_active: &str = active_ws.trim();
+    if !trimmed_active.is_empty() {
+        list.push(trimmed_active.to_string());
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let path: PathBuf = resolve_recent_workspaces_path(client_config_path);
+        if let Ok(raw) = fs::read_to_string(&path)
+            && let Ok(saved) = from_str::<Vec<String>>(&raw)
+        {
+            for item in saved.into_iter() {
+                let clean: String = item.trim().to_string();
+                if !clean.is_empty() && !list.iter().any(|existing: &String| existing == &clean) {
+                    list.push(clean);
+                }
+            }
+        }
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _: &Path = client_config_path;
+    }
+    list.truncate(MAX_RECENT_WORKSPACES);
+    list
+}
+
+/// Atomically persists the recent workspace directory history list alongside `client_config_path`.
+///
+/// # Arguments
+///
+/// - `&Path` - Active client `config.json` path.
+/// - `&[String]` - Ordered recent workspace paths to persist.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn save_recent_workspaces(client_config_path: &Path, recent: &[String]) {
+    let path: PathBuf = resolve_recent_workspaces_path(client_config_path);
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        let _: Result<(), io::Error> = fs::create_dir_all(parent);
+    }
+    if let Ok(json_text) = to_string_pretty(&recent) {
+        let tmp_path: PathBuf = path.with_extension("tmp");
+        if fs::write(&tmp_path, json_text.as_bytes()).is_ok() {
+            let _: Result<(), io::Error> = fs::rename(&tmp_path, &path);
+        }
+    }
+}

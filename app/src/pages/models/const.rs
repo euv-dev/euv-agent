@@ -112,5 +112,8 @@ pub(crate) const MOD_ERR_TOK_HTTP: &str = "HTTP ";
 /// Error substring token detecting validation errors.
 pub(crate) const MOD_ERR_TOK_MUST: &str = "must ";
 
-/// Compact square icon button edge size inside Models modal action bars.
-pub(crate) const MOD_ICON_BTN_PX: f32 = 30.0;
+/// Compact square icon button edge size inside Models modal action bars matching the unified 28px toolbar rhythm.
+pub(crate) const MOD_ICON_BTN_PX: f32 = 28.0;
+
+/// Minimum flex-basis width in logical pixels for paired inputs before wrapping into a clean 1-column mobile stack.
+pub(crate) const MOD_PAIR_FIELD_MIN_PX: f32 = 160.0;

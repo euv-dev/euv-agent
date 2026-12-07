@@ -296,7 +296,24 @@ def render_manifest_xml(version: str, version_code: int, api_level: str) -> str:
 """
 
 
-def write_resources(res_dir: Path, icon_src: Path) -> None:
+def copy_canonical_euv_icons(euv_root: Path, res_dir: Path) -> bool:
+    showcase_res = euv_root / "target" / "mobile-hosts" / "android-host" / "res"
+    required_files: list[tuple[Path, Path]] = []
+    for density, _ in MIPMAP_DENSITIES:
+        src_dir = showcase_res / density
+        dst_dir = res_dir / density
+        for filename in ("ic_launcher.png", "ic_launcher_round.png", "ic_launcher_foreground.png"):
+            src_file = src_dir / filename
+            if not src_file.is_file() or src_file.stat().st_size < 128:
+                return False
+            required_files.append((src_file, dst_dir / filename))
+    for src_file, dst_file in required_files:
+        dst_file.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(src_file, dst_file)
+    return True
+
+
+def write_resources(res_dir: Path, euv_root: Path) -> None:
     if res_dir.exists():
         shutil.rmtree(res_dir)
     for subdir, body in (
@@ -313,6 +330,12 @@ def write_resources(res_dir: Path, icon_src: Path) -> None:
     anydpi.mkdir(parents=True, exist_ok=True)
     (anydpi / "ic_launcher.xml").write_text(ADAPTIVE_LAUNCHER_XML, encoding="utf-8")
     (anydpi / "ic_launcher_round.xml").write_text(ADAPTIVE_LAUNCHER_XML, encoding="utf-8")
+
+    if copy_canonical_euv_icons(euv_root, res_dir):
+        return
+
+    icon_master = euv_root / "cli" / "assets" / "euv-icon-1024.png"
+    icon_src = icon_master if icon_master.is_file() else (euv_root / "ui" / "assets" / "euv-brand-256.png")
 
     try:
         from PIL import Image, ImageDraw
@@ -347,11 +370,17 @@ def write_resources(res_dir: Path, icon_src: Path) -> None:
             out_dir = res_dir / density
             out_dir.mkdir(parents=True, exist_ok=True)
             fg = Image.new("RGBA", (layer_size, layer_size), (0, 0, 0, 0))
-            emblem_px = max(8, int(round(layer_size * (56.0 / 108.0))))
+            emblem_px = max(8, int(round(layer_size * 0.54)))
             emblem = base_img.resize((emblem_px, emblem_px), Image.Resampling.LANCZOS)
             offset = ((layer_size - emblem_px) // 2, (layer_size - emblem_px) // 2)
             fg.alpha_composite(emblem, offset)
-            fg.save(out_dir / "ic_launcher_foreground.png", format="PNG")
+            safe_mask = Image.new("L", (layer_size, layer_size), 0)
+            safe_r = int(round(layer_size * (33.0 / 108.0)))
+            cx = layer_size // 2
+            ImageDraw.Draw(safe_mask).ellipse((cx - safe_r, cx - safe_r, cx + safe_r, cx + safe_r), fill=255)
+            clipped_fg = Image.new("RGBA", (layer_size, layer_size), (0, 0, 0, 0))
+            clipped_fg.paste(fg, (0, 0), safe_mask)
+            clipped_fg.save(out_dir / "ic_launcher_foreground.png", format="PNG")
     else:
         for density, _ in MIPMAP_DENSITIES:
             out_dir = res_dir / density
@@ -444,6 +473,12 @@ def generate_host_project(
     activity_java = replace_exact(activity_java, "package dev.euv.showcase;", f"package {PACKAGE_ID};", "activity package")
     activity_java = replace_exact(
         activity_java,
+        "import android.view.WindowInsets;",
+        "import android.view.WindowInsets;\nimport android.view.WindowInsetsAnimation;",
+        "activity window insets animation import",
+    )
+    activity_java = replace_exact(
+        activity_java,
         "        super.onCreate(savedInstanceState);",
         (
             "        super.onCreate(savedInstanceState);\n"
@@ -454,6 +489,49 @@ def generate_host_project(
             "        } catch (Throwable ignored) {}"
         ),
         "activity workspace env init",
+    )
+    activity_java = replace_exact(
+        activity_java,
+        (
+            "            setOnApplyWindowInsetsListener((v, insets) -> {\n"
+            "                applyWindowInsets(insets);\n"
+            "                return insets;\n"
+            "            });"
+        ),
+        (
+            "            setOnApplyWindowInsetsListener((v, insets) -> {\n"
+            "                applyWindowInsets(insets);\n"
+            "                return insets;\n"
+            "            });\n"
+            "            if (Build.VERSION.SDK_INT >= 30) {\n"
+            "                setWindowInsetsAnimationCallback(new WindowInsetsAnimation.Callback(\n"
+            "                    WindowInsetsAnimation.Callback.DISPATCH_MODE_CONTINUE_ON_SUBTREE\n"
+            "                ) {\n"
+            "                    @Override\n"
+            "                    public WindowInsets onProgress(WindowInsets insets, List<WindowInsetsAnimation> running) {\n"
+            "                        applyWindowInsets(insets);\n"
+            "                        return insets;\n"
+            "                    }\n"
+            "                    @Override\n"
+            "                    public void onEnd(WindowInsetsAnimation animation) {\n"
+            "                        requestSafeAreaRefresh();\n"
+            "                    }\n"
+            "                });\n"
+            "            }"
+        ),
+        "activity ime animation insets callback",
+    )
+    activity_java = replace_exact(
+        activity_java,
+        "                imm.hideSoftInputFromWindow(getWindowToken(), 0);\n            }\n        }",
+        (
+            "                imm.hideSoftInputFromWindow(getWindowToken(), 0);\n"
+            "            }\n"
+            "            postDelayed(this::requestSafeAreaRefresh, 80L);\n"
+            "            postDelayed(this::requestSafeAreaRefresh, 240L);\n"
+            "        }"
+        ),
+        "activity ime post-toggle insets sync",
     )
 
     rust_dir = build_dir / "rust"
@@ -501,7 +579,7 @@ def generate_host_project(
     (java_pkg_dir / "EuvNativeBridge.java").write_text(bridge_java, encoding="utf-8")
     (java_pkg_dir / "EuvActivity.java").write_text(activity_java, encoding="utf-8")
     (build_dir / "AndroidManifest.xml").write_text(render_manifest_xml(version, version_code, api_level), encoding="utf-8")
-    write_resources(res_dir, euv_root / "ui" / "assets" / "euv-brand-256.png")
+    write_resources(res_dir, euv_root)
 
 
 def verify_release_so_clean(so_path: Path) -> None:

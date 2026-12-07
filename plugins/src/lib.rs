@@ -33,6 +33,8 @@ pub use {
     peer_bridge::*, replay::*, schedules::*, skills::*, swarm::*, terminal::*, voice::*,
 };
 
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+use std::process::{Command, Output};
 use std::{
     collections::HashSet,
     path::{Path, PathBuf},

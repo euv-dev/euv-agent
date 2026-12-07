@@ -9,6 +9,7 @@ mod plugin_exec;
 mod preferences_store;
 mod progressive_loader;
 mod scheduler;
+mod skills;
 mod swarm_runner;
 mod voice;
 mod workspace;

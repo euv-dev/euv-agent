@@ -1,7 +1,317 @@
 use super::*;
 
+/// Extracts a concise folder display name from a canonical workspace directory path.
+///
+/// # Arguments
+///
+/// - `&str` - Workspace directory path string.
+///
+/// # Returns
+///
+/// - `String` - Final directory segment, or the trimmed path when no segment is available.
+#[must_use]
+fn workspace_chip_label(path: &str) -> String {
+    Path::new(path)
+        .file_name()
+        .and_then(OsStr::to_str)
+        .filter(|name: &&str| !name.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| path.to_string())
+}
+
+/// Mounts the collapsible inline Workspace Directory Switcher bar (path input, `Open`, `..`, desktop `Browse`, and clickable `Recent` chips) inside the Explorer pane.
+///
+/// # Arguments
+///
+/// - `&AgentClientState` - Shared reactive client state.
+/// - `Signal<bool>` - Reactive open/collapsed flag for the switcher bar.
+/// - `ThemeTokens` - Active design tokens.
+/// - `VscodeExplorerPalette` - Active VS Code Explorer palette for seamless surface matching.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted collapsible workspace switcher host node.
+#[must_use]
+fn mount_workspace_switcher_bar(
+    state: &AgentClientState,
+    switcher_open: Signal<bool>,
+    tokens: ThemeTokens,
+    vsc: VscodeExplorerPalette,
+) -> NodeId {
+    let ws_path_sig: Signal<String> = state.get_workspace_path();
+    let recent_sig: Signal<Vec<String>> = state.get_recent_workspaces();
+    let init_ws: String = ws_path_sig.get_untracked();
+    let draft_sig: Signal<String> = Signal::new(init_ws.clone());
+    let last_synced_ws: Rc<RefCell<String>> = Rc::new(RefCell::new(init_ws));
+    let err_sig: Signal<String> = Signal::new(String::new());
+    let st_bar: AgentClientState = state.clone();
+    let build_switcher = move || -> Vec<NodeId> {
+        if !switcher_open.get() {
+            return Vec::new();
+        }
+        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let lp: ThemePalette = live_tok.get_palette();
+        let lg: ThemeGeometry = live_tok.get_geometry();
+        let active_path: String = ws_path_sig.get();
+        if *last_synced_ws.borrow() != active_path {
+            *last_synced_ws.borrow_mut() = active_path.clone();
+            let _: bool = draft_sig.set_if_changed(active_path.clone());
+        }
+        let path_input: NodeId = view! {
+            EuvInput {
+                value: draft_sig
+                placeholder: EXP_WS_INPUT_PLACEHOLDER.to_string()
+                tokens: live_tok
+            }
+        };
+        let st_open: AgentClientState = st_bar.clone();
+        let on_open = move |_: &UiEvent| {
+            let raw: String = draft_sig.get_untracked();
+            match st_open.switch_workspace_root(&raw) {
+                Ok(canonical) => {
+                    let _: bool = draft_sig.set_if_changed(canonical);
+                    let _: bool = err_sig.set_if_changed(String::new());
+                    let _: bool = switcher_open.set_if_changed(false);
+                }
+                Err(msg) => {
+                    let _: bool = err_sig.set_if_changed(msg);
+                }
+            }
+        };
+        let open_btn: NodeId = view! {
+            EuvButton {
+                label: EXP_WS_BTN_OPEN.to_string()
+                tokens: live_tok
+                small()
+                on_click: on_open
+            }
+        };
+        let st_parent: AgentClientState = st_bar.clone();
+        let on_parent = move |_: &UiEvent| match st_parent.switch_workspace_root(EXP_WS_PARENT_PATH)
+        {
+            Ok(canonical) => {
+                let _: bool = draft_sig.set_if_changed(canonical);
+                let _: bool = err_sig.set_if_changed(String::new());
+            }
+            Err(msg) => {
+                let _: bool = err_sig.set_if_changed(msg);
+            }
+        };
+        let parent_btn: NodeId = view! {
+            EuvButton {
+                label: EXP_WS_BTN_PARENT.to_string()
+                tokens: live_tok
+                outline()
+                small()
+                on_click: on_parent
+            }
+        };
+        let show_browse: bool = cfg!(not(any(
+            target_arch = "wasm32",
+            target_os = "android",
+            target_os = "ios"
+        )));
+        let browse_btn: Option<NodeId> = if show_browse {
+            let st_browse: AgentClientState = st_bar.clone();
+            let on_browse = move |_: &UiEvent| {
+                let _: bool = err_sig.set_if_changed(String::new());
+                st_browse.pick_workspace_directory_native();
+            };
+            let btn: NodeId = view! {
+                EuvButton {
+                    label: EXP_WS_BTN_BROWSE.to_string()
+                    tokens: live_tok
+                    outline()
+                    small()
+                    on_click: on_browse
+                }
+            };
+            Some(btn)
+        } else {
+            None
+        };
+        let action_row_style: Style = style! {
+            Width(Length::Percent(100.0))
+            FlexDirection::Row
+            FlexWrap::Wrap
+            AlignItems::Center
+            Gap(4.0)
+        };
+        let action_row: NodeId = view! {
+            row {
+                style: action_row_style
+                { open_btn }
+                { parent_btn }
+                if let Some(btn) = browse_btn {
+                    { btn }
+                }
+            }
+        };
+        let recent_paths: Vec<String> = recent_sig.get();
+        let recent_section: Option<NodeId> = if recent_paths.is_empty() {
+            None
+        } else {
+            let recent_lbl_style: Style = style! {
+                FontSize(10.5)
+                FontWeight::Medium
+                TextColor(vsc.get_muted_fg())
+            };
+            let chips_row_style: Style = style! {
+                Width(Length::Percent(100.0))
+                FlexDirection::Row
+                FlexWrap::Wrap
+                AlignItems::Center
+                Gap(4.0)
+            };
+            let chips_row: NodeId = view! {
+                row {
+                    style: chips_row_style
+                }
+            };
+            let ctx: Context = current_context();
+            for recent_entry in recent_paths.into_iter() {
+                let is_active: bool = recent_entry == active_path;
+                let chip_label: String = workspace_chip_label(&recent_entry);
+                let chip_bg: Color = if is_active {
+                    lp.get_accent()
+                } else {
+                    COLOR_TRANSPARENT
+                };
+                let chip_fg: Color = if is_active {
+                    lp.get_foreground()
+                } else {
+                    vsc.get_muted_fg()
+                };
+                let chip_style: Style = style! {
+                    Height(Length::Px(24.0))
+                    FlexDirection::Row
+                    AlignItems::Center
+                    Padding(Edges::new(0.0, 8.0, 0.0, 8.0))
+                    Radius(RADIUS_PILL)
+                    Background(chip_bg)
+                    Border::new(lg.get_border_width(), lp.get_border())
+                    CursorIcon::Pointer
+                    FlexShrink(0.0)
+                };
+                let chip_hover: Style = style! {
+                    Radius(RADIUS_PILL)
+                    Background(lp.get_accent())
+                    Border::new(lg.get_border_width(), lp.get_border())
+                };
+                let chip_txt_style: Style = style! {
+                    FontSize(11.0)
+                    FontWeight::Medium
+                    TextColor(chip_fg)
+                    PointerEvents::None
+                };
+                let target_path: String = recent_entry.clone();
+                let st_chip: AgentClientState = st_bar.clone();
+                let on_chip = move |_: &UiEvent| match st_chip.switch_workspace_root(&target_path) {
+                    Ok(canonical) => {
+                        let _: bool = draft_sig.set_if_changed(canonical);
+                        let _: bool = err_sig.set_if_changed(String::new());
+                        let _: bool = switcher_open.set_if_changed(false);
+                    }
+                    Err(msg) => {
+                        let _: bool = err_sig.set_if_changed(msg);
+                    }
+                };
+                let chip_node: NodeId = view! {
+                    row {
+                        style: chip_style
+                        role: A11yRole::Button
+                        a11y_label: recent_entry
+                        on_click: on_chip
+                        text {
+                            style: chip_txt_style
+                            { chip_label }
+                        }
+                    }
+                };
+                let hover_paint: PaintStyle = chip_hover.get_paint();
+                ctx.get_scene().with_write(
+                    |tree: &mut SceneTree| {
+                        if let Some(node) = tree.get_node_mut(chip_node) {
+                            let _: &mut SceneNode = node.set_hover_style(Some(hover_paint));
+                        }
+                        tree.append_child(chips_row, chip_node);
+                    },
+                    (),
+                );
+            }
+            let recent_col_style: Style = style! {
+                Width(Length::Percent(100.0))
+                FlexDirection::Column
+                Gap(4.0)
+            };
+            let sec: NodeId = view! {
+                column {
+                    style: recent_col_style
+                    text {
+                        style: recent_lbl_style
+                        { EXP_WS_RECENT_LABEL }
+                    }
+                    { chips_row }
+                }
+            };
+            Some(sec)
+        };
+        let err_text: String = err_sig.get();
+        let err_node: Option<NodeId> = if err_text.is_empty() {
+            None
+        } else {
+            let err_style: Style = style! {
+                Width(Length::Percent(100.0))
+                FontSize(11.0)
+                TextColor(lp.get_destructive())
+            };
+            let node: NodeId = view! {
+                text {
+                    style: err_style
+                    { err_text }
+                }
+            };
+            Some(node)
+        };
+        let bar_style: Style = style! {
+            Width(Length::Percent(100.0))
+            FlexDirection::Column
+            Gap(6.0)
+            Padding(Edges::new(6.0, 8.0, 8.0, 8.0))
+            Background(vsc.get_section_bg())
+            Border::new(1.0, vsc.get_border())
+            FlexShrink(0.0)
+        };
+        let bar_node: NodeId = view! {
+            column {
+                style: bar_style
+                { path_input }
+                { action_row }
+                if let Some(recent_sec) = recent_section {
+                    { recent_sec }
+                }
+                if let Some(err_n) = err_node {
+                    { err_n }
+                }
+            }
+        };
+        vec![bar_node]
+    };
+    let host_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Column
+        FlexShrink(0.0)
+    };
+    view! {
+        column {
+            style: host_style
+            bind_children: build_switcher
+        }
+    }
+}
+
 /// Mounts the 1:1 VS Code Explorer directory tree pane backed directly by `euv-ui`'s `vscode_explorer`
-/// component (dynamic `vscode-icons` SVG icons, Eva Light/Dark Bold theme palette, and live Git decorations).
+/// component (dynamic `vscode-icons` SVG icons, Eva Light/Dark Bold theme palette, inline workspace switcher, and live Git decorations).
 ///
 /// # Arguments
 ///
@@ -19,11 +329,15 @@ pub fn mount_code_tree_pane(state: &AgentClientState, tokens: ThemeTokens) -> No
     let expanded_sig: Signal<BTreeSet<String>> = state.get_expanded_dirs();
     let filter_sig: Signal<String> = state.get_tree_filter_query();
     let selected_path_sig: Signal<Option<String>> = state.get_selected_file_path();
+    let ws_path_sig: Signal<String> = state.get_workspace_path();
+    let switcher_open: Signal<bool> = Signal::new(false);
     let st_pane: AgentClientState = state.clone();
     let build_explorer_content = move || -> Vec<NodeId> {
         let live_tok: ThemeTokens = theme_sig.get();
         let mode: ThemeMode = live_tok.get_mode();
-        let surface_bg: Color = live_tok.get_palette().get_background();
+        let lp: ThemePalette = live_tok.get_palette();
+        let lg: ThemeGeometry = live_tok.get_geometry();
+        let surface_bg: Color = lp.get_background();
         let vsc: VscodeExplorerPalette =
             active_vscode_explorer_palette(mode).with_surface_bg(surface_bg, mode);
         let icon_theme: Arc<VscodeIconTheme> = active_vscode_icon_theme();
@@ -72,49 +386,121 @@ pub fn mount_code_tree_pane(state: &AgentClientState, tokens: ThemeTokens) -> No
                 }
             }
         };
-        let ws_upper: String = st_pane.workspace_folder_name().to_ascii_uppercase();
         let section_chev_style: Style = style! {
             Width(Length::Px(14.0))
             Height(Length::Px(14.0))
             FlexShrink(0.0)
+            PointerEvents::None
         };
         let sec_chev_col: Color = vsc.get_chevron_fg();
         let paint_sec_chev = move |bounds: Rect, dl: &mut DisplayList| {
             draw_disclosure_chevron(true, bounds, dl, sec_chev_col);
         };
-        let section_title_style: Style = style! {
-            FontSize(VSCODE_EXPLORER_HEADER_FONT_SIZE)
-            FontWeight::Bold
-            TextColor(vsc.get_section_fg())
-            Overflow::Hidden
-            TextOverflow::Ellipsis
-            FlexShrink(1.0)
-            MinWidth(Length::Px(0.0))
-        };
-        let section_hdr_style: Style = style! {
-            Width(Length::Percent(100.0))
-            Height(Length::Px(VSCODE_EXPLORER_ROW_HEIGHT))
-            FlexDirection::Row
-            AlignItems::Center
-            Gap(4.0)
-            Padding(Edges::new(0.0, 8.0, 0.0, 6.0))
-            Background(vsc.get_section_bg())
-            Border::new(1.0, vsc.get_border())
-            FlexShrink(0.0)
-        };
-        let section_header: NodeId = view! {
-            row {
-                style: section_hdr_style
-                canvas {
-                    style: section_chev_style
-                    painter: paint_sec_chev
-                }
+        let build_ws_name = move || -> Vec<NodeId> {
+            let cur_path: String = ws_path_sig.get();
+            let ws_upper: String = workspace_chip_label(&cur_path).to_ascii_uppercase();
+            let section_title_style: Style = style! {
+                FontSize(VSCODE_EXPLORER_HEADER_FONT_SIZE)
+                FontWeight::Bold
+                TextColor(vsc.get_section_fg())
+                Overflow::Hidden
+                TextOverflow::Ellipsis
+                FlexShrink(1.0)
+                MinWidth(Length::Px(0.0))
+                PointerEvents::None
+            };
+            let title_node: NodeId = view! {
                 text {
                     style: section_title_style
                     { ws_upper }
                 }
+            };
+            vec![title_node]
+        };
+        let ws_name_host_style: Style = style! {
+            FlexDirection::Row
+            AlignItems::Center
+            FlexGrow(1.0)
+            FlexShrink(1.0)
+            MinWidth(Length::Px(0.0))
+            Overflow::Hidden
+            PointerEvents::None
+        };
+        let ws_name_host: NodeId = view! {
+            row {
+                style: ws_name_host_style
+                bind_children: build_ws_name
             }
         };
+        let switch_pill_style: Style = style! {
+            Height(Length::Px(18.0))
+            FlexDirection::Row
+            AlignItems::Center
+            Padding(Edges::new(0.0, 6.0, 0.0, 6.0))
+            Radius(RADIUS_PILL)
+            Background(COLOR_TRANSPARENT)
+            Border::new(lg.get_border_width(), lp.get_border())
+            FlexShrink(0.0)
+            PointerEvents::None
+        };
+        let switch_pill_txt_style: Style = style! {
+            FontSize(10.0)
+            FontWeight::Medium
+            TextColor(vsc.get_muted_fg())
+            PointerEvents::None
+        };
+        let on_toggle_switcher = move |_: &UiEvent| {
+            let cur: bool = switcher_open.get_untracked();
+            let _: bool = switcher_open.set_if_changed(!cur);
+        };
+        let section_hdr_style: Style = style! {
+            Width(Length::Percent(100.0))
+            Height(Length::Px(VSCODE_EXPLORER_ROW_HEIGHT + 4.0))
+            FlexDirection::Row
+            AlignItems::Center
+            JustifyContent::SpaceBetween
+            Gap(4.0)
+            Padding(Edges::new(0.0, 8.0, 0.0, 6.0))
+            Background(vsc.get_section_bg())
+            Border::new(1.0, vsc.get_border())
+            CursorIcon::Pointer
+            FlexShrink(0.0)
+        };
+        let section_hdr_hover: Style = style! {
+            Background(lp.get_accent())
+            Border::new(1.0, vsc.get_border())
+        };
+        let section_header: NodeId = view! {
+            row {
+                style: section_hdr_style
+                role: A11yRole::Button
+                a11y_label: EXP_WS_A11Y_SWITCH.to_string()
+                on_click: on_toggle_switcher
+                canvas {
+                    style: section_chev_style
+                    painter: paint_sec_chev
+                }
+                { ws_name_host }
+                row {
+                    style: switch_pill_style
+                    text {
+                        style: switch_pill_txt_style
+                        { EXP_WS_BTN_SWITCH }
+                    }
+                }
+            }
+        };
+        let hdr_hover_paint: PaintStyle = section_hdr_hover.get_paint();
+        current_context().get_scene().with_write(
+            |tree: &mut SceneTree| {
+                if let Some(node) = tree.get_node_mut(section_header) {
+                    let _: &mut SceneNode = node.set_hover_style(Some(hdr_hover_paint));
+                }
+            },
+            (),
+        );
+        let switcher_bar: NodeId =
+            mount_workspace_switcher_bar(&st_pane, switcher_open, live_tok, vsc);
         let filter_input: NodeId = view! {
             EuvInput {
                 value: st_pane.get_tree_filter_query()
@@ -287,6 +673,7 @@ pub fn mount_code_tree_pane(state: &AgentClientState, tokens: ThemeTokens) -> No
                 style: inner_pane_style
                 { top_bar }
                 { section_header }
+                { switcher_bar }
                 { filter_bar }
                 { top_hairline }
                 { tree_scroll }
@@ -584,7 +971,7 @@ pub fn mount_code_editor_surface(
     }
 }
 
-/// Mounts the Mobile-only direct full-screen Code Viewer overlay (Desktop/Tablet instead dock `mount_code_editor_surface` directly to the right of the File Tree with no modal popup).
+/// Mounts the Mobile-only direct full-screen Code Viewer overlay with internal safe-area and keyboard clearance plus smooth vertical sheet transitions (Desktop/Tablet dock `mount_code_editor_surface` directly beside Chat).
 ///
 /// # Arguments
 ///
@@ -596,20 +983,24 @@ pub fn mount_code_editor_surface(
 /// - `NodeId` - Mounted Mobile direct full-screen code viewer portal handle.
 #[must_use]
 pub fn mount_code_viewer_modal(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
-    let ctx: Context = current_context();
+    let mut ctx: Context = current_context();
     let init_tok: ThemeTokens = live_tokens_untracked(tokens);
     let pal: ThemePalette = init_tok.get_palette();
     let open: Signal<bool> = state.get_code_modal_open();
     let safe_sig: Signal<SafeAreaInsets> = ctx.get_safe_area();
+    let kb_vis_sig: Signal<bool> = ctx.get_keyboard_visible();
+    let kb_h_sig: Signal<f32> = ctx.get_keyboard_height();
     let vp_sig: Signal<Size> = use_viewport_size();
     let init_safe: SafeAreaInsets = safe_sig.get_untracked();
-    let init_mobile: bool = AgentClientState::classify_viewport(vp_sig.get_untracked().get_width())
-        == WorkspaceViewportMode::Mobile;
-    let init_show: bool = init_mobile && open.get_untracked();
-    let init_portal_pad: Edges = Edges::new(
+    let init_bottom: f32 = effective_bottom_clearance(
+        init_safe,
+        kb_vis_sig.get_untracked(),
+        kb_h_sig.get_untracked(),
+    );
+    let init_surface_pad: Edges = Edges::new(
         init_safe.get_top().max(0.0),
         init_safe.get_right().max(0.0),
-        init_safe.get_bottom().max(0.0),
+        init_bottom,
         init_safe.get_left().max(0.0),
     );
     let surface: NodeId = mount_code_editor_surface(state, init_tok, true);
@@ -618,17 +1009,18 @@ pub fn mount_code_viewer_modal(state: &AgentClientState, tokens: ThemeTokens) ->
         Inset(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         Width(Length::Percent(100.0))
         Height(Length::Percent(100.0))
-        Padding(init_portal_pad)
         FlexDirection::Column
         Background(pal.get_background())
-        if init_show { PointerEvents::Auto } else { PointerEvents::None }
+        Overflow::Hidden
+        PointerEvents::None
         StopScrollPropagation(true)
         ZIndex(Z_INDEX_MODAL + 10)
-        if init_show { Display::Flex } else { Display::None }
+        Display::None
     };
     let page_style: Style = style! {
         Width(Length::Percent(100.0))
         Height(Length::Percent(100.0))
+        Padding(init_surface_pad)
         FlexDirection::Column
         Background(pal.get_background())
         Overflow::Hidden
@@ -646,6 +1038,7 @@ pub fn mount_code_viewer_modal(state: &AgentClientState, tokens: ThemeTokens) ->
             }
         }
     };
+    attach_overlay_escape_handlers(&mut ctx, &[surface], state, OverlayLayer::CodeViewer);
     let prev_code_open: Cell<bool> = Cell::new(false);
     let handle_open: SceneHandle = ctx.get_scene().clone();
     let handle_safe: SceneHandle = ctx.get_scene().clone();
@@ -670,18 +1063,19 @@ pub fn mount_code_viewer_modal(state: &AgentClientState, tokens: ThemeTokens) ->
         });
         let _: Effect = Effect::new(move || {
             let safe: SafeAreaInsets = safe_sig.get();
+            let bottom: f32 = effective_bottom_clearance(safe, kb_vis_sig.get(), kb_h_sig.get());
             let next_pad: Edges = Edges::new(
                 safe.get_top().max(0.0),
                 safe.get_right().max(0.0),
-                safe.get_bottom().max(0.0),
+                bottom,
                 safe.get_left().max(0.0),
             );
             handle_safe.with_write(
                 |tree: &mut SceneTree| {
-                    if let Some(node) = tree.get_node_mut(backdrop) {
+                    if let Some(node) = tree.get_node_mut(page_node) {
                         let _: &mut LayoutStyle =
                             node.get_mut_style().get_mut_layout().set_padding(next_pad);
-                        tree.mark_dirty(backdrop, DIRTY_LAYOUT | DIRTY_PAINT);
+                        tree.mark_dirty(page_node, DIRTY_LAYOUT | DIRTY_PAINT);
                     }
                 },
                 (),
@@ -691,36 +1085,27 @@ pub fn mount_code_viewer_modal(state: &AgentClientState, tokens: ThemeTokens) ->
             let is_mob: bool = AgentClientState::classify_viewport(vp_sig.get().get_width())
                 == WorkspaceViewportMode::Mobile;
             let is_open: bool = is_mob && st_vis.is_layer_visible(OverlayLayer::CodeViewer);
+            let stack_non_empty: bool = !st_vis.get_overlay_stack().get().is_empty();
             let was_open: bool = prev_code_open.replace(is_open);
             let reduced: bool = is_app_reduced_motion(&st_vis);
+            if !is_open && stack_non_empty {
+                handle_open.with_write(
+                    |tree: &mut SceneTree| {
+                        animate_fullscreen_sheet_exit(tree, backdrop, page_node, true);
+                    },
+                    (),
+                );
+                return;
+            }
+            if is_open == was_open {
+                return;
+            }
             handle_open.with_write(
                 |tree: &mut SceneTree| {
-                    if !is_open {
-                        tree.clear_subtree_hover(backdrop);
-                        reset_overlay_motion(tree, backdrop, page_node);
-                    }
-                    if let Some(node) = tree.get_node_mut(backdrop) {
-                        let _: &mut LayoutStyle = node
-                            .get_mut_style()
-                            .get_mut_layout()
-                            .set_display(if is_open {
-                                Display::Flex
-                            } else {
-                                Display::None
-                            });
-                        let _: &mut PaintStyle = node
-                            .get_mut_style()
-                            .get_mut_paint()
-                            .set_pointer_events(if is_open {
-                                PointerEvents::Auto
-                            } else {
-                                PointerEvents::None
-                            });
-                        let dirty_flags: u16 = DIRTY_LAYOUT + DIRTY_SUBTREE_LAYOUT + DIRTY_PAINT;
-                        tree.mark_dirty(backdrop, dirty_flags);
-                    }
-                    if is_open && !was_open {
-                        animate_modal_enter(tree, backdrop, page_node, reduced);
+                    if is_open {
+                        animate_fullscreen_sheet_enter(tree, backdrop, page_node, reduced);
+                    } else {
+                        animate_fullscreen_sheet_exit(tree, backdrop, page_node, reduced);
                     }
                 },
                 (),
@@ -737,7 +1122,7 @@ pub fn mount_code_viewer_modal(state: &AgentClientState, tokens: ThemeTokens) ->
     backdrop
 }
 
-/// Mounts the safe-area-aware Mobile Files Explorer slide-over drawer containing the 1:1 VS Code directory tree; clicking any file closes the drawer and opens the wide read-only Code Viewer modal.
+/// Mounts the canonical right-anchored Files Explorer slide-over drawer for Mobile and Tablet viewports containing the 1:1 VS Code directory tree with internal safe-area padding, smooth directional slide animation, and swipe-right dismissal.
 ///
 /// # Arguments
 ///
@@ -746,217 +1131,21 @@ pub fn mount_code_viewer_modal(state: &AgentClientState, tokens: ThemeTokens) ->
 ///
 /// # Returns
 ///
-/// - `NodeId` - Mounted safe-area slide-over drawer portal handle.
+/// - `NodeId` - Mounted canonical right slide-over drawer portal handle.
 #[must_use]
 pub fn mount_mobile_files_drawer(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
-    let mut ctx: Context = current_context();
     let init_tok: ThemeTokens = live_tokens_untracked(tokens);
-    let pal: ThemePalette = init_tok.get_palette();
-    let geo: ThemeGeometry = init_tok.get_geometry();
-    let open: Signal<bool> = state.get_mobile_files_drawer_open();
-    let init_open: bool = open.get_untracked();
-    let safe_sig: Signal<SafeAreaInsets> = ctx.get_safe_area();
-    let init_safe: SafeAreaInsets = safe_sig.get_untracked();
-    let init_safe_pad: Edges = Edges::new(
-        init_safe.get_top().max(0.0),
-        init_safe.get_right().max(0.0),
-        init_safe.get_bottom().max(0.0),
-        init_safe.get_left().max(0.0),
-    );
-    let st_close: AgentClientState = state.clone();
-    let on_close = move |_: &UiEvent| {
-        st_close.close_overlay(OverlayLayer::MobileFilesDrawer);
-    };
-    let close_btn: NodeId = mount_icon_action_btn(
-        AppIconGlyph::Close,
-        EXP_BTN_CLOSE_MODAL,
-        SHELL_ICON_BTN_SIZE_PX,
-        init_tok,
-        on_close,
-    );
-    let title_style: Style = style! {
-        FontSize(geo.get_font_body())
-        FontWeight::SemiBold
-        TextColor(pal.get_foreground())
-    };
-    let hdr_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FlexDirection::Row
-        AlignItems::Center
-        JustifyContent::SpaceBetween
-        Padding(Edges::new(SPACE_XS, SPACE_SM, SPACE_XS, SPACE_SM))
-        Background(pal.get_card())
-        FlexShrink(0.0)
-    };
-    let hdr_row: NodeId = view! {
-        row {
-            style: hdr_style
-            text {
-                style: title_style
-                { SHELL_DRAWER_FILES_TITLE }
-            }
-            { close_btn }
-        }
-    };
-    let hdr_div: NodeId = EuvDivider::horizontal(init_tok).mount();
     let tree_body: NodeId = mount_code_tree_pane(state, init_tok);
-    let body_wrap_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FlexGrow(1.0)
-        MinHeight(Length::Px(0.0))
-        FlexDirection::Column
-        Overflow::Hidden
-    };
-    let panel_style: Style = style! {
-        Width(Length::Percent(86.0))
-        MaxWidth(Length::Px(340.0))
-        Height(Length::Percent(100.0))
-        FlexDirection::Column
-        Background(pal.get_card())
-        Border::new(geo.get_border_width(), pal.get_border())
-        Overflow::Hidden
-        geo.get_shadow_lg()
-    };
-    let dismiss_row_style: Style = style! {
-        Width(Length::Percent(100.0))
-        Height(Length::Percent(100.0))
-        FlexDirection::Row
-        JustifyContent::End
-        AlignItems::Stretch
-    };
-    let portal_style: Style = style! {
-        Position::Fixed
-        Inset(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-        Width(Length::Percent(100.0))
-        Height(Length::Percent(100.0))
-        Padding(init_safe_pad)
-        FlexDirection::Column
-        Background(pal.get_overlay())
-        if init_open { PointerEvents::Auto } else { PointerEvents::None }
-        StopScrollPropagation(true)
-        ZIndex(Z_INDEX_DRAWER)
-        if init_open { Display::Flex } else { Display::None }
-    };
-    let mut dismiss_row: NodeId = NodeId::default();
-    let mut panel: NodeId = NodeId::default();
-    let backdrop: NodeId = view! {
-        portal {
-            style: portal_style
-            row {
-                node_ref: dismiss_row
-                style: dismiss_row_style
-                column {
-                    node_ref: panel
-                    style: panel_style
-                    role: A11yRole::Dialog
-                    a11y_label: EXP_MOBILE_FILES_A11Y.to_string()
-                    { hdr_row }
-                    { hdr_div }
-                    column {
-                        style: body_wrap_style
-                        { tree_body }
-                    }
-                }
-            }
-        }
-    };
-    let st_dismiss: AgentClientState = state.clone();
-    ctx.on_click(dismiss_row, move |ui_event: &UiEvent| {
-        if ui_event.get_target() == dismiss_row {
-            st_dismiss.close_overlay(OverlayLayer::MobileFilesDrawer);
-        }
-    });
-    let prev_drawer_open: Cell<bool> = Cell::new(false);
-    let handle_open: SceneHandle = ctx.get_scene().clone();
-    let handle_safe: SceneHandle = ctx.get_scene().clone();
-    let handle_z: SceneHandle = ctx.get_scene().clone();
-    let st_z: AgentClientState = state.clone();
-    let st_vis: AgentClientState = state.clone();
-    let (drawer_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
-        let _: Effect =
-            EuvOverlayStack::bind_signal(open, EXP_MOBILE_FILES_OVERLAY_NAME, Z_INDEX_DRAWER);
-        let _: Effect = Effect::new(move || {
-            let next_z: i32 = st_z.overlay_z_index(OverlayLayer::MobileFilesDrawer);
-            handle_z.with_write(
-                |tree: &mut SceneTree| {
-                    if let Some(node) = tree.get_node_mut(backdrop) {
-                        let _: &mut LayoutStyle =
-                            node.get_mut_style().get_mut_layout().set_z_index(next_z);
-                        tree.mark_dirty(backdrop, DIRTY_PAINT);
-                    }
-                },
-                (),
-            );
-        });
-        let _: Effect = Effect::new(move || {
-            let safe: SafeAreaInsets = safe_sig.get();
-            let next_pad: Edges = Edges::new(
-                safe.get_top().max(0.0),
-                safe.get_right().max(0.0),
-                safe.get_bottom().max(0.0),
-                safe.get_left().max(0.0),
-            );
-            handle_safe.with_write(
-                |tree: &mut SceneTree| {
-                    if let Some(node) = tree.get_node_mut(backdrop) {
-                        node.get_mut_style().get_mut_layout().set_padding(next_pad);
-                        let dirty_safe: u16 = DIRTY_LAYOUT + DIRTY_PAINT;
-                        tree.mark_dirty(backdrop, dirty_safe);
-                    }
-                },
-                (),
-            );
-        });
-        Effect::new(move || {
-            let is_open: bool = st_vis.is_layer_visible(OverlayLayer::MobileFilesDrawer);
-            let was_open: bool = prev_drawer_open.replace(is_open);
-            let reduced: bool = is_app_reduced_motion(&st_vis);
-            handle_open.with_write(
-                |tree: &mut SceneTree| {
-                    if !is_open {
-                        tree.clear_subtree_hover(backdrop);
-                        reset_overlay_motion(tree, backdrop, panel);
-                    }
-                    if let Some(node) = tree.get_node_mut(backdrop) {
-                        let _: &mut LayoutStyle = node
-                            .get_mut_style()
-                            .get_mut_layout()
-                            .set_display(if is_open {
-                                Display::Flex
-                            } else {
-                                Display::None
-                            });
-                        let _: &mut PaintStyle = node
-                            .get_mut_style()
-                            .get_mut_paint()
-                            .set_pointer_events(if is_open {
-                                PointerEvents::Auto
-                            } else {
-                                PointerEvents::None
-                            });
-                        let dirty_flags: u16 = DIRTY_LAYOUT + DIRTY_SUBTREE_LAYOUT + DIRTY_PAINT;
-                        tree.mark_dirty(backdrop, dirty_flags);
-                    }
-                    if is_open && !was_open {
-                        animate_drawer_enter(
-                            tree,
-                            backdrop,
-                            panel,
-                            MOTION_DRAWER_RIGHT_OFFSET_PX,
-                            reduced,
-                        );
-                    }
-                },
-                (),
-            );
-        })
-    });
-    attach_live_theme_remap(state, backdrop, init_tok);
-    ctx.get_scene().with_write(
-        |tree: &mut SceneTree| {
-            tree.attach_scope(backdrop, drawer_scope);
-        },
-        (),
-    );
-    backdrop
+    mount_slide_over_drawer(
+        state,
+        OverlayLayer::MobileFilesDrawer,
+        DrawerSide::Right,
+        (
+            SHELL_DRAWER_FILES_TITLE,
+            EXP_MOBILE_FILES_A11Y,
+            EXP_MOBILE_FILES_OVERLAY_NAME,
+        ),
+        tree_body,
+        init_tok,
+    )
 }

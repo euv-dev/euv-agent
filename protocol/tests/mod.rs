@@ -11,6 +11,7 @@ mod preferences;
 mod progressive;
 mod rpc;
 mod session;
+mod skills;
 mod swarm;
 mod voice;
 

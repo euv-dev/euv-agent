@@ -107,17 +107,108 @@ pub fn build_token_line_chart_option(
         ))
 }
 
-/// Mounts the 4-card KPI strip (`Total Tokens`, `Sessions & Turns`, `Tools & Latency`, `Top Model`) using [`EuvStatGrid`].
+/// Mounts one compact theme-tokenized Analytics KPI card with ellipsized value and caption that never overflows narrow `360px` viewports.
 ///
 /// # Arguments
 ///
-/// - `&AnalyticsDashboardSnapshot` - Active aggregated dashboard snapshot.
+/// - `&str` - Micro KPI heading label.
+/// - `String` - Primary formatted KPI metric value.
+/// - `String` - Secondary concise caption text.
+/// - `bool` - `true` on compact mobile viewports for tighter internal padding.
 /// - `ThemeTokens` - Active design tokens.
 ///
 /// # Returns
 ///
-/// - `NodeId` - Mounted stat grid node handle.
-fn mount_analytics_kpi_grid(snap: &AnalyticsDashboardSnapshot, tokens: ThemeTokens) -> NodeId {
+/// - `NodeId` - Mounted KPI card handle.
+#[must_use]
+fn mount_analytics_kpi_card(
+    label: &str,
+    value: String,
+    caption: String,
+    is_compact: bool,
+    tokens: ThemeTokens,
+) -> NodeId {
+    let pal: ThemePalette = tokens.get_palette();
+    let geo: ThemeGeometry = tokens.get_geometry();
+    let pad: f32 = if is_compact { 10.0 } else { 14.0 };
+    let val_size: f32 = if is_compact { 16.0 } else { 19.0 };
+    let lbl_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(11.0)
+        FontWeight::Medium
+        TextColor(pal.get_muted_foreground())
+        Overflow::Hidden
+        TextOverflow::Ellipsis
+    };
+    let val_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(val_size)
+        FontWeight::SemiBold
+        TextColor(pal.get_foreground())
+        Overflow::Hidden
+        TextOverflow::Ellipsis
+    };
+    let cap_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontFamily::Monospace
+        FontSize(10.5)
+        TextColor(pal.get_muted_foreground())
+        Overflow::Hidden
+        TextOverflow::Ellipsis
+    };
+    let card_style: Style = style! {
+        Width(Length::Percent(100.0))
+        MinWidth(Length::Px(0.0))
+        FlexDirection::Column
+        Gap(3.0)
+        Padding(Edges::all(pad))
+        Background(pal.get_card())
+        Border::new(geo.get_border_width(), pal.get_border())
+        Radius(geo.get_radius_md())
+        Overflow::Hidden
+    };
+    let label_owned: String = label.to_string();
+    view! {
+        column {
+            style: card_style
+            text {
+                style: lbl_style
+                { label_owned }
+            }
+            text {
+                style: val_style
+                { value }
+            }
+            text {
+                style: cap_style
+                { caption }
+            }
+        }
+    }
+}
+
+/// Mounts the responsive 4-card KPI strip (`2x2` on Mobile/Tablet, `4x1` on Desktop) with zero orphan cards and zero mobile overflow.
+///
+/// # Arguments
+///
+/// - `&AnalyticsDashboardSnapshot` - Active aggregated dashboard snapshot.
+/// - `f32` - Active logical viewport width in pixels.
+/// - `ThemeTokens` - Active design tokens.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted responsive KPI grid node handle.
+fn mount_analytics_kpi_grid(
+    snap: &AnalyticsDashboardSnapshot,
+    vp_width: f32,
+    tokens: ThemeTokens,
+) -> NodeId {
+    let is_compact: bool = vp_width < ANALYTICS_COMPACT_BP_PX;
+    let cols: u16 = if vp_width >= ANALYTICS_WIDE_KPI_BP_PX {
+        4
+    } else {
+        2
+    };
     let tok_val: String = format_analytics_tokens(snap.get_total_tokens());
     let tok_cap: String = format!(
         "↑{} · ↓{}",
@@ -125,7 +216,7 @@ fn mount_analytics_kpi_grid(snap: &AnalyticsDashboardSnapshot, tokens: ThemeToke
         format_analytics_tokens(snap.get_total_completion_tokens())
     );
     let turns_val: String = format!("{} turns", snap.get_total_turns());
-    let turns_cap: String = format!("{} local threads", snap.get_active_threads());
+    let turns_cap: String = format!("{} threads", snap.get_active_threads());
     let tools_val: String = format!("{} tools", snap.get_total_tool_calls());
     let tools_cap: String = format!(
         "Avg {}",
@@ -136,50 +227,48 @@ fn mount_analytics_kpi_grid(snap: &AnalyticsDashboardSnapshot, tokens: ThemeToke
     } else {
         snap.get_top_model().clone()
     };
-    let model_cap: String = format!("{:.0}% success", snap.get_success_rate_pct());
-    let card_tokens: NodeId = EuvStatCard::new(
-        ANALYTICS_KPI_TOKENS_LABEL.to_string(),
+    let model_cap: String = format!("{:.0}% ok", snap.get_success_rate_pct());
+    let card_tokens: NodeId = mount_analytics_kpi_card(
+        ANALYTICS_KPI_TOKENS_LABEL,
         tok_val,
         tok_cap,
+        is_compact,
         tokens,
-    )
-    .mount();
-    let card_turns: NodeId = EuvStatCard::new(
-        ANALYTICS_KPI_TURNS_LABEL.to_string(),
+    );
+    let card_turns: NodeId = mount_analytics_kpi_card(
+        ANALYTICS_KPI_TURNS_LABEL,
         turns_val,
         turns_cap,
+        is_compact,
         tokens,
-    )
-    .mount();
-    let card_tools: NodeId = EuvStatCard::new(
-        ANALYTICS_KPI_TOOLS_LABEL.to_string(),
+    );
+    let card_tools: NodeId = mount_analytics_kpi_card(
+        ANALYTICS_KPI_TOOLS_LABEL,
         tools_val,
         tools_cap,
+        is_compact,
         tokens,
-    )
-    .mount();
-    let card_model: NodeId = EuvStatCard::new(
-        ANALYTICS_KPI_MODEL_LABEL.to_string(),
+    );
+    let card_model: NodeId = mount_analytics_kpi_card(
+        ANALYTICS_KPI_MODEL_LABEL,
         model_val,
         model_cap,
+        is_compact,
         tokens,
-    )
-    .mount();
-    let grid: NodeId = EuvStatGrid::new()
-        .card(card_tokens)
-        .card(card_turns)
-        .card(card_tools)
-        .card(card_model)
-        .mount();
-    let wrap_style: Style = style! {
+    );
+    let grid_style: Style = style! {
+        GridColumns(cols)
         Width(Length::Percent(100.0))
-        FlexDirection::Column
+        Gap(SPACE_SM)
         FlexShrink(0.0)
     };
     view! {
-        column {
-            style: wrap_style
-            { grid }
+        grid {
+            style: grid_style
+            { card_tokens }
+            { card_turns }
+            { card_tools }
+            { card_model }
         }
     }
 }
@@ -189,18 +278,25 @@ fn mount_analytics_kpi_grid(snap: &AnalyticsDashboardSnapshot, tokens: ThemeToke
 /// # Arguments
 ///
 /// - `&AnalyticsDashboardSnapshot` - Active aggregated dashboard snapshot.
+/// - `bool` - `true` on compact mobile viewports.
 /// - `ThemeTokens` - Active design tokens.
 ///
 /// # Returns
 ///
 /// - `NodeId` - Mounted line-chart card handle.
-fn mount_token_trend_card(snap: &AnalyticsDashboardSnapshot, tokens: ThemeTokens) -> NodeId {
+fn mount_token_trend_card(
+    snap: &AnalyticsDashboardSnapshot,
+    is_compact: bool,
+    tokens: ThemeTokens,
+) -> NodeId {
     let pal: ThemePalette = tokens.get_palette();
     let geo: ThemeGeometry = tokens.get_geometry();
     let option: EuvChartOption = build_token_line_chart_option(snap, tokens);
+    let chart_h: f32 = if is_compact { 192.0 } else { 228.0 };
+    let card_pad: f32 = if is_compact { SPACE_SM } else { SPACE_MD };
     let chart_style: Style = style! {
         Width(Length::Percent(100.0))
-        Height(Length::Px(228.0))
+        Height(Length::Px(chart_h))
         FlexShrink(0.0)
     };
     let chart_node: NodeId = EuvEChart::new(option, tokens).style(chart_style).mount();
@@ -219,15 +315,16 @@ fn mount_token_trend_card(snap: &AnalyticsDashboardSnapshot, tokens: ThemeTokens
     let head_style: Style = style! {
         Width(Length::Percent(100.0))
         FlexDirection::Row
+        FlexWrap::Wrap
         AlignItems::Center
         JustifyContent::SpaceBetween
-        Gap(SPACE_SM)
+        Gap(SPACE_XS)
     };
     let card_style: Style = style! {
         Width(Length::Percent(100.0))
         FlexDirection::Column
         Gap(SPACE_SM)
-        Padding(Edges::all(SPACE_MD))
+        Padding(Edges::all(card_pad))
         Background(pal.get_card())
         Border::new(geo.get_border_width(), pal.get_border())
         Radius(geo.get_radius_md())
@@ -254,12 +351,17 @@ fn mount_token_trend_card(snap: &AnalyticsDashboardSnapshot, tokens: ThemeTokens
 /// # Arguments
 ///
 /// - `&AnalyticsDashboardSnapshot` - Active aggregated dashboard snapshot containing `heatmap_7x24`.
+/// - `bool` - `true` on compact mobile viewports.
 /// - `ThemeTokens` - Active design tokens.
 ///
 /// # Returns
 ///
 /// - `NodeId` - Mounted activity heatmap card handle.
-fn mount_activity_heatmap_card(snap: &AnalyticsDashboardSnapshot, tokens: ThemeTokens) -> NodeId {
+fn mount_activity_heatmap_card(
+    snap: &AnalyticsDashboardSnapshot,
+    is_compact: bool,
+    tokens: ThemeTokens,
+) -> NodeId {
     let pal: ThemePalette = tokens.get_palette();
     let geo: ThemeGeometry = tokens.get_geometry();
     let intensities: Vec<f32> = snap
@@ -270,24 +372,28 @@ fn mount_activity_heatmap_card(snap: &AnalyticsDashboardSnapshot, tokens: ThemeT
     let paint_heatmap = move |bounds: Rect, dl: &mut DisplayList| {
         let cur_tok: ThemeTokens = live_tokens_untracked(tokens);
         let cur_pal: ThemePalette = cur_tok.get_palette();
-        let label_left: f32 = 36.0;
-        let top_axis: f32 = 18.0;
+        let narrow: bool = bounds.get_width() < 360.0;
+        let label_left: f32 = if narrow { 28.0 } else { 34.0 };
+        let top_axis: f32 = 16.0;
+        let gap: f32 = if narrow { 1.5 } else { 3.0 };
         let grid_w: f32 = (bounds.get_width() - label_left).max(48.0);
         let grid_h: f32 = (bounds.get_height() - top_axis).max(42.0);
-        let gap: f32 = 3.0;
         let cols_f: f32 = ANALYTICS_HEATMAP_HOURS as f32;
         let rows_f: f32 = ANALYTICS_HEATMAP_DAYS as f32;
-        let cell_w: f32 = ((grid_w - gap * (cols_f - 1.0)) / cols_f).max(4.0);
+        let cell_w: f32 = ((grid_w - gap * (cols_f - 1.0)) / cols_f).max(2.5);
         let cell_h: f32 = ((grid_h - gap * (rows_f - 1.0)) / rows_f).max(4.0);
-        let tile_radius: CornerRadius = CornerRadius::all((cell_h * 0.24).clamp(2.0, 4.0));
+        let tile_radius: CornerRadius = CornerRadius::all((cell_h * 0.22).clamp(1.5, 4.0));
         let mut tick_style: TextStyle = TextStyle::default();
         let _: &mut TextStyle = tick_style
-            .set_font_size(10.0)
+            .set_font_size(if narrow { 9.0 } else { 10.0 })
             .set_color(cur_pal.get_muted_foreground());
+        let max_tick_x: f32 =
+            (bounds.get_x() + bounds.get_width() - 16.0).max(bounds.get_x() + label_left);
         for (col_idx, caption) in ANALYTICS_HEATMAP_HOUR_TICKS.iter() {
-            let x_pos: f32 = bounds.get_x() + label_left + (*col_idx as f32) * (cell_w + gap);
+            let raw_x: f32 = bounds.get_x() + label_left + (*col_idx as f32) * (cell_w + gap);
+            let x_pos: f32 = raw_x.min(max_tick_x);
             dl.push(DrawCommand::TextRun {
-                rect: Rect::new(x_pos, bounds.get_y(), 24.0, 14.0),
+                rect: Rect::new(x_pos, bounds.get_y(), 16.0, 14.0),
                 text: (*caption).to_string(),
                 style: tick_style,
             });
@@ -301,7 +407,7 @@ fn mount_activity_heatmap_card(snap: &AnalyticsDashboardSnapshot, tokens: ThemeT
                 rect: Rect::new(
                     bounds.get_x(),
                     y_pos + (cell_h - 12.0).max(0.0) * 0.5,
-                    32.0,
+                    (label_left - 2.0).max(22.0),
                     14.0,
                 ),
                 text: (*day_name).to_string(),
@@ -326,9 +432,11 @@ fn mount_activity_heatmap_card(snap: &AnalyticsDashboardSnapshot, tokens: ThemeT
             }
         }
     };
+    let canvas_h: f32 = if is_compact { 132.0 } else { 148.0 };
+    let card_pad: f32 = if is_compact { SPACE_SM } else { SPACE_MD };
     let canvas_style: Style = style! {
         Width(Length::Percent(100.0))
-        Height(Length::Px(148.0))
+        Height(Length::Px(canvas_h))
         FlexShrink(0.0)
     };
     let legend_lbl_style: Style = style! {
@@ -395,15 +503,16 @@ fn mount_activity_heatmap_card(snap: &AnalyticsDashboardSnapshot, tokens: ThemeT
     let head_style: Style = style! {
         Width(Length::Percent(100.0))
         FlexDirection::Row
+        FlexWrap::Wrap
         AlignItems::Center
         JustifyContent::SpaceBetween
-        Gap(SPACE_SM)
+        Gap(SPACE_XS)
     };
     let card_style: Style = style! {
         Width(Length::Percent(100.0))
         FlexDirection::Column
         Gap(SPACE_SM)
-        Padding(Edges::all(SPACE_MD))
+        Padding(Edges::all(card_pad))
         Background(pal.get_card())
         Border::new(geo.get_border_width(), pal.get_border())
         Radius(geo.get_radius_md())
@@ -435,14 +544,20 @@ fn mount_activity_heatmap_card(snap: &AnalyticsDashboardSnapshot, tokens: ThemeT
 /// # Arguments
 ///
 /// - `&AnalyticsDashboardSnapshot` - Active aggregated dashboard snapshot.
+/// - `bool` - `true` on compact mobile viewports.
 /// - `ThemeTokens` - Active design tokens.
 ///
 /// # Returns
 ///
 /// - `NodeId` - Mounted model distribution card handle.
-fn mount_model_distribution_card(snap: &AnalyticsDashboardSnapshot, tokens: ThemeTokens) -> NodeId {
+fn mount_model_distribution_card(
+    snap: &AnalyticsDashboardSnapshot,
+    is_compact: bool,
+    tokens: ThemeTokens,
+) -> NodeId {
     let pal: ThemePalette = tokens.get_palette();
     let geo: ThemeGeometry = tokens.get_geometry();
+    let card_pad: f32 = if is_compact { SPACE_SM } else { SPACE_MD };
     let title_style: Style = style! {
         FontSize(13.5)
         FontWeight::SemiBold
@@ -462,7 +577,7 @@ fn mount_model_distribution_card(snap: &AnalyticsDashboardSnapshot, tokens: Them
         Width(Length::Percent(100.0))
         FlexDirection::Column
         Gap(SPACE_SM)
-        Padding(Edges::all(SPACE_MD))
+        Padding(Edges::all(card_pad))
         Background(pal.get_card())
         Border::new(geo.get_border_width(), pal.get_border())
         Radius(geo.get_radius_md())
@@ -487,9 +602,10 @@ fn mount_model_distribution_card(snap: &AnalyticsDashboardSnapshot, tokens: Them
     let hdr_row_style: Style = style! {
         Width(Length::Percent(100.0))
         FlexDirection::Row
+        FlexWrap::Wrap
         AlignItems::Center
         JustifyContent::SpaceBetween
-        Gap(SPACE_SM)
+        Gap(SPACE_XS)
         Padding(Edges::new(0.0, 0.0, 2.0, 0.0))
     };
     let mut rows: Vec<NodeId> = Vec::with_capacity(models.len());
@@ -508,7 +624,7 @@ fn mount_model_distribution_card(snap: &AnalyticsDashboardSnapshot, tokens: Them
         };
         let meta_style: Style = style! {
             FontFamily::Monospace
-            FontSize(11.5)
+            FontSize(11.0)
             TextColor(pal.get_muted_foreground())
             FlexShrink(0.0)
         };
@@ -529,16 +645,18 @@ fn mount_model_distribution_card(snap: &AnalyticsDashboardSnapshot, tokens: Them
         let top_row_style: Style = style! {
             Width(Length::Percent(100.0))
             FlexDirection::Row
+            FlexWrap::Wrap
             AlignItems::Center
             JustifyContent::SpaceBetween
-            Gap(SPACE_SM)
+            Gap(SPACE_XS)
         };
         let sub_row_style: Style = style! {
             Width(Length::Percent(100.0))
             FlexDirection::Row
+            FlexWrap::Wrap
             AlignItems::Center
             JustifyContent::SpaceBetween
-            Gap(SPACE_SM)
+            Gap(SPACE_XS)
         };
         let item_style: Style = style! {
             Width(Length::Percent(100.0))
@@ -635,12 +753,13 @@ fn mount_model_distribution_card(snap: &AnalyticsDashboardSnapshot, tokens: Them
     card
 }
 
-/// Mounts the clickable Local Sessions breakdown card listing threads ordered by token usage.
+/// Mounts the clickable Local Sessions breakdown card listing threads ordered by token usage, adapting cleanly to 2-line rows on narrow phones.
 ///
 /// # Arguments
 ///
 /// - `&AnalyticsDashboardSnapshot` - Active aggregated dashboard snapshot.
 /// - `Rc<dyn Fn(&str)>` - Callback invoked with the clicked `thread_id`.
+/// - `bool` - `true` on compact mobile viewports.
 /// - `ThemeTokens` - Active design tokens.
 ///
 /// # Returns
@@ -649,10 +768,12 @@ fn mount_model_distribution_card(snap: &AnalyticsDashboardSnapshot, tokens: Them
 fn mount_sessions_breakdown_card(
     snap: &AnalyticsDashboardSnapshot,
     on_select_thread: Rc<dyn Fn(&str)>,
+    is_compact: bool,
     tokens: ThemeTokens,
 ) -> NodeId {
     let pal: ThemePalette = tokens.get_palette();
     let geo: ThemeGeometry = tokens.get_geometry();
+    let card_pad: f32 = if is_compact { SPACE_SM } else { SPACE_MD };
     let title_style: Style = style! {
         FontSize(13.5)
         FontWeight::SemiBold
@@ -661,12 +782,13 @@ fn mount_sessions_breakdown_card(
     let empty_style: Style = style! {
         FontSize(12.5)
         TextColor(pal.get_muted_foreground())
+        TextOverflow::Wrap
     };
     let card_style: Style = style! {
         Width(Length::Percent(100.0))
         FlexDirection::Column
         Gap(SPACE_XS)
-        Padding(Edges::all(SPACE_MD))
+        Padding(Edges::all(card_pad))
         Background(pal.get_card())
         Border::new(geo.get_border_width(), pal.get_border())
         Radius(geo.get_radius_md())
@@ -709,55 +831,112 @@ fn mount_sessions_breakdown_card(
         };
         let model_pill_style: Style = style! {
             Width(Length::FitContent)
+            MaxWidth(Length::Px(160.0))
             FontSize(10.5)
             FontWeight::Medium
             TextColor(pal.get_muted_foreground())
             Background(pal.get_muted())
             Radius(RADIUS_PILL)
             Padding(Edges::new(2.0, 8.0, 2.0, 8.0))
-            FlexShrink(0.0)
+            Overflow::Hidden
+            TextOverflow::Ellipsis
+            FlexShrink(1.0)
         };
         let stat_style: Style = style! {
             FontFamily::Monospace
-            FontSize(11.5)
+            FontSize(11.0)
             TextColor(pal.get_muted_foreground())
             FlexShrink(0.0)
         };
-        let row_style: Style = style! {
-            Width(Length::Percent(100.0))
-            FlexDirection::Row
-            AlignItems::Center
-            Gap(SPACE_SM)
-            Padding(Edges::new(6.0, SPACE_SM, 6.0, SPACE_SM))
-            Radius(row_radius)
-            FlexShrink(0.0)
-            CursorIcon::Pointer
-        };
         let title_str: String = thread.get_thread_title().clone();
         let model_str: String = thread.get_primary_model().clone();
+        let tok_str: String = format_analytics_tokens(thread.get_total_tokens());
         let stat_str: String = format!(
-            "{} · {}t · {}",
-            format_analytics_tokens(thread.get_total_tokens()),
+            "{tok_str} · {}t · {}",
             thread.get_turn_count(),
             thread.get_last_active_at()
         );
-        let row_node: NodeId = view! {
-            row {
-                style: row_style
-                role: A11yRole::Button
-                a11y_label: title_str.clone()
-                on_click: on_click
-                text {
-                    style: th_title_style
-                    { title_str }
+        let row_node: NodeId = if is_compact {
+            let sub_meta: String = format!(
+                "{}t · {}",
+                thread.get_turn_count(),
+                thread.get_last_active_at()
+            );
+            let item_col_style: Style = style! {
+                Width(Length::Percent(100.0))
+                FlexDirection::Column
+                Gap(4.0)
+                Padding(Edges::new(6.0, SPACE_XS, 6.0, SPACE_XS))
+                Radius(row_radius)
+                FlexShrink(0.0)
+                CursorIcon::Pointer
+            };
+            let line_style: Style = style! {
+                Width(Length::Percent(100.0))
+                FlexDirection::Row
+                AlignItems::Center
+                JustifyContent::SpaceBetween
+                Gap(SPACE_XS)
+            };
+            view! {
+                column {
+                    style: item_col_style
+                    role: A11yRole::Button
+                    a11y_label: title_str.clone()
+                    on_click: on_click
+                    row {
+                        style: line_style
+                        text {
+                            style: th_title_style
+                            { title_str }
+                        }
+                        text {
+                            style: stat_style
+                            { tok_str }
+                        }
+                    }
+                    row {
+                        style: line_style
+                        text {
+                            style: model_pill_style
+                            { model_str }
+                        }
+                        text {
+                            style: stat_style
+                            { sub_meta }
+                        }
+                    }
                 }
-                text {
-                    style: model_pill_style
-                    { model_str }
-                }
-                text {
-                    style: stat_style
-                    { stat_str }
+            }
+        } else {
+            let row_style: Style = style! {
+                Width(Length::Percent(100.0))
+                FlexDirection::Row
+                AlignItems::Center
+                Gap(SPACE_SM)
+                Padding(Edges::new(6.0, SPACE_SM, 6.0, SPACE_SM))
+                Radius(row_radius)
+                FlexShrink(0.0)
+                CursorIcon::Pointer
+            };
+            view! {
+                row {
+                    style: row_style
+                    role: A11yRole::Button
+                    a11y_label: title_str.clone()
+                    on_click: on_click
+                    text {
+                        style: th_title_style
+                        { title_str }
+                    }
+                    text {
+                        style: model_pill_style
+                        { model_str }
+                    }
+                    text {
+                        style: stat_style
+                        { stat_str }
+                    }
                 }
             }
         };
@@ -825,7 +1004,7 @@ where
         pal.get_card()
     };
     let fg_color: Color = if is_active {
-        pal.get_primary_foreground()
+        pal.readable_foreground_with(pal.get_primary_foreground(), bg_color)
     } else {
         pal.get_foreground()
     };
@@ -835,19 +1014,20 @@ where
         pal.get_border()
     };
     let hover_bg: Color = if is_active {
-        pal.get_primary()
+        blend_over(pal.get_foreground().with_alpha(24), bg_color)
     } else {
-        pal.get_accent()
+        pal.get_muted()
     };
     let lbl_style: Style = style! {
         FontSize(11.5)
         FontWeight::Medium
         TextColor(fg_color)
         FlexShrink(0.0)
+        PointerEvents::None
     };
     let pill_style: Style = style! {
         Width(Length::FitContent)
-        Height(Length::Px(26.0))
+        Height(Length::Px(ANALYTICS_FILTER_PILL_HEIGHT_PX))
         FlexDirection::Row
         AlignItems::Center
         Padding(Edges::new(0.0, 10.0, 0.0, 10.0))
@@ -918,9 +1098,10 @@ where
     RefreshFn: Fn() + 'static,
 {
     let pal: ThemePalette = tokens.get_palette();
-    let geo: ThemeGeometry = tokens.get_geometry();
     let (safe_sig, _): (Signal<SafeAreaInsets>, Signal<ThemeMode>) = use_window();
+    let vp_sig: Signal<Size> = use_viewport_size();
     let init_safe: SafeAreaInsets = safe_sig.get_untracked();
+    let init_vp: Size = vp_sig.get_untracked();
     let gran_idx: Signal<usize> = Signal::new(gran_sig.get_untracked().to_index());
     let prev_gran_idx: Rc<Cell<usize>> = Rc::new(Cell::new(gran_idx.get_untracked()));
     let prev_gran_sync: Rc<Cell<usize>> = Rc::clone(&prev_gran_idx);
@@ -936,63 +1117,23 @@ where
         }
     };
     let gran_wrap_style: Style = style! {
-        MaxWidth(Length::Px(310.0))
+        FlexGrow(1.0)
+        FlexShrink(1.0)
+        MinWidth(Length::Px(0.0))
+        MaxWidth(Length::Px(300.0))
         FlexDirection::Column
-        FlexShrink(0.0)
     };
     let refresh_cb: Rc<dyn Fn()> = Rc::new(on_refresh);
-    let refresh_click_cb: Rc<dyn Fn()> = Rc::clone(&refresh_cb);
-    let refresh_icon_fg: Color = pal.get_muted_foreground();
-    let refresh_icon_style: Style = style! {
-        Width(Length::Px(15.0))
-        Height(Length::Px(15.0))
-        PointerEvents::None
-    };
-    let paint_refresh = move |bounds: Rect, dl: &mut DisplayList| {
-        let cur_tok: ThemeTokens = live_tokens_untracked(tokens);
-        let fg: Color = remap_theme_color(refresh_icon_fg, tokens, cur_tok);
-        draw_euv_icon(EuvIconName::Refresh, bounds, dl, fg);
-    };
-    let btn_radius: f32 = geo.get_radius_md();
-    let refresh_btn_style: Style = style! {
-        Width(Length::Px(30.0))
-        Height(Length::Px(30.0))
-        FlexDirection::Row
-        AlignItems::Center
-        JustifyContent::Center
-        Background(COLOR_TRANSPARENT)
-        Radius(btn_radius)
-        FlexShrink(0.0)
-        CursorIcon::Pointer
-    };
-    let refresh_btn: NodeId = view! {
-        row {
-            style: refresh_btn_style
-            role: A11yRole::Button
-            a11y_label: ANALYTICS_A11Y_REFRESH.to_string()
-            on_click: move |_: &UiEvent| {
-                refresh_click_cb();
-            }
-            canvas {
-                style: refresh_icon_style
-                painter: paint_refresh
-            }
-        }
-    };
-    let refresh_hover: PaintStyle = style! {
-        Background(pal.get_accent())
-        Radius(btn_radius)
-    }
-    .get_paint();
-    let ctx: Context = current_context();
-    ctx.get_scene().with_write(
-        |tree: &mut SceneTree| {
-            if let Some(node) = tree.get_node_mut(refresh_btn) {
-                let _: &mut SceneNode = node.set_hover_style(Some(refresh_hover));
-            }
+    let refresh_btn: NodeId = mount_icon_action_btn(
+        AppIconGlyph::Refresh,
+        ANALYTICS_A11Y_REFRESH,
+        SHELL_ICON_BTN_SIZE_PX,
+        tokens,
+        move |_: &UiEvent| {
+            refresh_cb();
         },
-        (),
     );
+    let ctx: Context = current_context();
     let title_style: Style = style! {
         FontSize(16.0)
         FontWeight::SemiBold
@@ -1003,7 +1144,11 @@ where
         FlexDirection::Row
         AlignItems::Center
         Gap(SPACE_XS)
-        FlexShrink(0.0)
+        FlexGrow(1.0)
+        FlexShrink(1.0)
+        MinWidth(Length::Px(0.0))
+        MaxWidth(Length::Px(340.0))
+        JustifyContent::End
     };
     let header_row_style: Style = style! {
         Width(Length::Percent(100.0))
@@ -1056,12 +1201,14 @@ where
     let build_body = move || -> Vec<NodeId> {
         let cur_tok: ThemeTokens = live_tokens_untracked(tokens);
         let snap: AnalyticsDashboardSnapshot = snapshot_sig.get();
-        let kpi_node: NodeId = mount_analytics_kpi_grid(&snap, cur_tok);
-        let trend_node: NodeId = mount_token_trend_card(&snap, cur_tok);
-        let heatmap_node: NodeId = mount_activity_heatmap_card(&snap, cur_tok);
-        let models_node: NodeId = mount_model_distribution_card(&snap, cur_tok);
+        let vp_w: f32 = vp_sig.get().get_width();
+        let is_compact: bool = vp_w < ANALYTICS_COMPACT_BP_PX;
+        let kpi_node: NodeId = mount_analytics_kpi_grid(&snap, vp_w, cur_tok);
+        let trend_node: NodeId = mount_token_trend_card(&snap, is_compact, cur_tok);
+        let heatmap_node: NodeId = mount_activity_heatmap_card(&snap, is_compact, cur_tok);
+        let models_node: NodeId = mount_model_distribution_card(&snap, is_compact, cur_tok);
         let sessions_node: NodeId =
-            mount_sessions_breakdown_card(&snap, Rc::clone(&select_thread_cb), cur_tok);
+            mount_sessions_breakdown_card(&snap, Rc::clone(&select_thread_cb), is_compact, cur_tok);
         vec![
             kpi_node,
             trend_node,
@@ -1073,15 +1220,20 @@ where
     let body_host_style: Style = style! {
         Width(Length::Percent(100.0))
         FlexDirection::Column
-        Gap(SPACE_MD)
+        Gap(SPACE_SM)
         FlexShrink(0.0)
     };
-    let compute_inner_pad = |safe: SafeAreaInsets| -> Edges {
+    let compute_inner_pad = |safe: SafeAreaInsets, vp_w: f32| -> Edges {
+        let side: f32 = if vp_w < ANALYTICS_COMPACT_BP_PX {
+            SPACE_SM
+        } else {
+            SPACE_MD
+        };
         Edges::new(
             12.0,
-            SPACE_MD + safe.get_right().max(0.0),
+            side + safe.get_right().max(0.0),
             SPACE_LG + safe.get_bottom().max(0.0),
-            SPACE_MD + safe.get_left().max(0.0),
+            side + safe.get_left().max(0.0),
         )
     };
     let inner_style: Style = style! {
@@ -1089,8 +1241,8 @@ where
         MaxWidth(Length::Px(1040.0))
         AlignSelf::Center
         FlexDirection::Column
-        Gap(SPACE_MD)
-        Padding(compute_inner_pad(init_safe))
+        Gap(SPACE_SM)
+        Padding(compute_inner_pad(init_safe, init_vp.get_width()))
         FlexShrink(0.0)
     };
     let scroll_style: Style = style! {
@@ -1150,7 +1302,8 @@ where
         });
         Effect::new(move || {
             let safe: SafeAreaInsets = safe_sig.get();
-            let next_pad: Edges = compute_inner_pad(safe);
+            let vp_w: f32 = vp_sig.get().get_width();
+            let next_pad: Edges = compute_inner_pad(safe, vp_w);
             handle_safe.with_write(
                 |tree: &mut SceneTree| {
                     if let Some(node) = tree.get_node_mut(inner_node) {

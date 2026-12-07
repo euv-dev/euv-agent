@@ -96,7 +96,7 @@ pub enum ChatTraceFilter {
     Skills,
 }
 
-/// Asynchronous event emitted by background voice TTS, STT, and model download threads.
+/// Asynchronous event emitted by background voice TTS, STT, model download, and provider probe threads.
 #[derive(Clone, Debug, PartialEq)]
 pub enum VoiceAsyncEvent {
     /// Background TTS playback launch or synthesis completed.
@@ -108,6 +108,15 @@ pub enum VoiceAsyncEvent {
         /// Whether recognized text should be inserted into the active chat composer draft.
         apply_to_composer: bool,
     },
+    /// Incremental live progress update emitted during a model or runtime download.
+    DownloadProgress {
+        /// Target model identifier or runtime tracking key.
+        model_id: String,
+        /// Human-readable live progress summary (e.g. `"42% (28 / 67 MB)"`).
+        message: String,
+    },
+    /// Background portable `sherpa-onnx` voice runtime installation completed.
+    RuntimeInstallFinished(Result<PathBuf, String>),
     /// Background local neural model weight download completed.
     ModelDownloadFinished {
         /// Downloaded catalog model identifier.
@@ -115,4 +124,15 @@ pub enum VoiceAsyncEvent {
         /// Final local weight file path or error diagnostic.
         outcome: Result<PathBuf, String>,
     },
+    /// Background upstream provider `/models` discovery completed.
+    ModelDiscoveryFinished {
+        /// Normalized provider base URL queried.
+        base_url: String,
+        /// Discovered model identifiers or error diagnostic.
+        outcome: Result<Vec<String>, String>,
+    },
+    /// Background provider connectivity probe completed.
+    ModelConnectionTested(ModelConnectionTestResult),
+    /// Native desktop folder picker dialog completed with an optional selected directory path.
+    WorkspacePicked(Result<Option<String>, String>),
 }

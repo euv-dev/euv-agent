@@ -16,6 +16,7 @@ mod plugin_exec;
 mod preferences_store;
 mod progressive_loader;
 mod scheduler;
+mod skills;
 mod swarm_runner;
 mod voice;
 mod workspace;
@@ -26,8 +27,8 @@ mod tests;
 
 pub use {
     analytics::*, bridge::*, command_exec::*, config_store::*, coordination::*, engine::*, llm::*,
-    plugin_exec::*, preferences_store::*, progressive_loader::*, scheduler::*, swarm_runner::*,
-    voice::*, workspace::*,
+    plugin_exec::*, preferences_store::*, progressive_loader::*, scheduler::*, skills::*,
+    swarm_runner::*, voice::*, workspace::*,
 };
 
 #[cfg(not(target_arch = "wasm32"))]

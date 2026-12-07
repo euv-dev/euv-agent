@@ -11,16 +11,16 @@ pub const SET_PAGE_EYEBROW: &str = "INTEROP & APPEARANCE";
 pub const SET_PAGE_BADGE: &str = "PC <-> Mobile";
 
 /// Settings tab label for Appearance and 17-Scheme Theme Picker.
-pub const SET_TAB_APPEARANCE: &str = "Appearance";
+pub const SET_TAB_APPEARANCE: &str = "Theme";
 
-/// Settings tab label for Layout and Telemetry controls.
+/// Settings tab label for Layout, Workspace, and Telemetry controls.
 pub const SET_TAB_LAYOUT: &str = "Layout";
 
 /// Settings tab label for Context Compression and Custom System Persona configuration.
 pub const SET_TAB_PERSONA: &str = "Context";
 
 /// Settings tab label for Peer Interop and Permission controls.
-pub const SET_TAB_PEER: &str = "Peer Interop";
+pub const SET_TAB_PEER: &str = "Peer";
 
 /// Section title for hosting the local peer interop bridge.
 pub const SET_SEC_HOST_TITLE: &str = "Local Bridge";
@@ -435,6 +435,27 @@ pub const SET_SCHEME_STRIPE: &str = "Stripe";
 /// Human-friendly display name for the Supabase scheme.
 pub const SET_SCHEME_SUPABASE: &str = "Supabase";
 
+/// Section title for active workspace directory switching and recent folders.
+pub const SET_SEC_WORKSPACE_TITLE: &str = "Workspace";
+
+/// Field label for the editable workspace directory path input.
+pub const SET_FIELD_WORKSPACE_LABEL: &str = "Directory Path";
+
+/// Placeholder for the workspace directory path input.
+pub const SET_FIELD_WORKSPACE_PLACEHOLDER: &str = "/path/to/project or ~/workspace";
+
+/// Primary button label applying the typed workspace directory path.
+pub const SET_BTN_WS_APPLY: &str = "Apply";
+
+/// Secondary button label opening the native OS folder picker.
+pub const SET_BTN_WS_BROWSE: &str = "Browse";
+
+/// Secondary button label navigating up one parent directory.
+pub const SET_BTN_WS_PARENT: &str = "Parent";
+
+/// Parent directory navigation argument passed to `switch_workspace_root`.
+pub(crate) const SET_WS_PARENT_ARG: &str = "..";
+
 /// Accessible label for the Light theme icon toggle button.
 pub(crate) const SET_MODE_LIGHT_A11Y: &str = "Switch to Light mode";
 
@@ -444,5 +465,8 @@ pub(crate) const SET_MODE_DARK_A11Y: &str = "Switch to Dark mode";
 /// Compact row label paired with the Reset Defaults icon button.
 pub(crate) const SET_ROW_RESET_LABEL: &str = "Reset Defaults";
 
-/// Square icon action button size inside Settings modal controls.
-pub(crate) const SET_ICON_BTN_PX: f32 = 30.0;
+/// Square icon action button size inside Settings modal controls matching the unified 28px toolbar rhythm.
+pub(crate) const SET_ICON_BTN_PX: f32 = 28.0;
+
+/// Minimum width in logical pixels for paired peer fields before stacking cleanly on mobile.
+pub(crate) const SET_PAIR_FIELD_MIN_PX: f32 = 156.0;

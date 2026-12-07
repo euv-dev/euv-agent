@@ -46,7 +46,148 @@ pub fn app_icon_glyph_for_key(key: &str) -> AppIconGlyph {
     }
 }
 
-/// Mounts a compact square vector-icon action button with hover feedback and accessible label.
+/// Computes the canonical responsive slide-over drawer width in logical pixels for `viewport_width` and `side`.
+///
+/// # Arguments
+///
+/// - `f32` - Active viewport logical width in pixels.
+/// - `DrawerSide` - Viewport edge anchoring the drawer (`Left` sidebar or `Right` code/files explorer).
+///
+/// # Returns
+///
+/// - `f32` - Clamped drawer width (`min(82% vw, 320px)` Mobile / `min(46% vw, 340px)` Tablet for `Left`; `min(88% vw, 420px)` for `Right`).
+#[must_use]
+pub fn compute_drawer_width(viewport_width: f32, side: DrawerSide) -> f32 {
+    let vp_w: f32 = if viewport_width.is_finite() {
+        viewport_width.max(120.0)
+    } else {
+        390.0
+    };
+    let raw_w: f32 = match side {
+        DrawerSide::Left => {
+            if vp_w < VIEWPORT_TABLET_MIN_PX {
+                (vp_w * SHELL_DRAWER_LEFT_MOBILE_RATIO).min(SHELL_DRAWER_LEFT_MOBILE_MAX_PX)
+            } else {
+                (vp_w * SHELL_DRAWER_LEFT_TABLET_RATIO).min(SHELL_DRAWER_LEFT_TABLET_MAX_PX)
+            }
+        }
+        DrawerSide::Right => (vp_w * SHELL_DRAWER_RIGHT_RATIO).min(SHELL_DRAWER_RIGHT_MAX_PX),
+    };
+    raw_w.max(SHELL_DRAWER_MIN_WIDTH_PX).min(vp_w)
+}
+
+/// Computes the signed off-screen horizontal translation offset in logical pixels for a slide-over drawer of width `panel_width`.
+///
+/// # Arguments
+///
+/// - `f32` - Drawer panel width in logical pixels.
+/// - `DrawerSide` - Anchored drawer edge (`Left` returns `-panel_width`, `Right` returns `+panel_width`).
+///
+/// # Returns
+///
+/// - `f32` - Signed horizontal off-screen translation offset.
+#[must_use]
+pub fn drawer_offscreen_offset(panel_width: f32, side: DrawerSide) -> f32 {
+    let clamped: f32 = if panel_width.is_finite() {
+        panel_width.max(SHELL_DRAWER_MIN_WIDTH_PX)
+    } else {
+        SHELL_DRAWER_MIN_WIDTH_PX
+    };
+    match side {
+        DrawerSide::Left => -clamped,
+        DrawerSide::Right => clamped,
+    }
+}
+
+/// Classifies whether a pointer press at `start_x` falls inside the left or right screen edge-swipe trigger zone (`<= 32px` from either edge).
+///
+/// # Arguments
+///
+/// - `f32` - Pointer press horizontal coordinate in logical pixels.
+/// - `f32` - Active viewport logical width in pixels.
+///
+/// # Returns
+///
+/// - `Option<DrawerSide>` - Armed edge side when within `SHELL_SWIPE_EDGE_ZONE_PX` of either screen edge, or `None`.
+#[must_use]
+pub fn classify_edge_swipe_start(start_x: f32, viewport_width: f32) -> Option<DrawerSide> {
+    if !start_x.is_finite() || !viewport_width.is_finite() || viewport_width <= 0.0 {
+        return None;
+    }
+    if start_x <= SHELL_SWIPE_EDGE_ZONE_PX {
+        Some(DrawerSide::Left)
+    } else if start_x >= viewport_width - SHELL_SWIPE_EDGE_ZONE_PX {
+        Some(DrawerSide::Right)
+    } else {
+        None
+    }
+}
+
+/// Evaluates whether pointer delta `(dx, dy)` satisfies the horizontal swipe trigger threshold (`>= 48px` in `expected_sign` direction and `|dx| > |dy| * 1.3`).
+///
+/// # Arguments
+///
+/// - `f32` - Horizontal pointer delta (`end_x - start_x`) in logical pixels.
+/// - `f32` - Vertical pointer delta (`end_y - start_y`) in logical pixels.
+/// - `f32` - Required direction sign (`+1.0` for rightward swipe, `-1.0` for leftward swipe).
+///
+/// # Returns
+///
+/// - `bool` - `true` when the gesture qualifies as a clean horizontal drawer swipe.
+#[must_use]
+pub fn is_horizontal_swipe_trigger(dx: f32, dy: f32, expected_sign: f32) -> bool {
+    if !dx.is_finite() || !dy.is_finite() || !expected_sign.is_finite() {
+        return false;
+    }
+    let signed_dx: f32 = dx * expected_sign;
+    signed_dx >= SHELL_SWIPE_TRIGGER_PX && dx.abs() > dy.abs() * SHELL_SWIPE_DIR_RATIO
+}
+
+/// Mounts the canonical `euv-ui` rounded brand logo badge using `euv_brand_logo_image()` aligned 1:1 with `EuvAppShell`.
+///
+/// # Arguments
+///
+/// - `ThemeTokens` - Active design tokens.
+/// - `f32` - Square badge edge size in logical pixels.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted non-interactive brand logo badge handle.
+#[must_use]
+pub(crate) fn mount_brand_logo_badge(tokens: ThemeTokens, size_px: f32) -> NodeId {
+    let pal: ThemePalette = tokens.get_palette();
+    let geo: ThemeGeometry = tokens.get_geometry();
+    let logo_buf: ImageBuffer = euv_brand_logo_image();
+    let badge_style: Style = style! {
+        Width(Length::Px(size_px))
+        Height(Length::Px(size_px))
+        FlexDirection::Row
+        FlexShrink(0.0)
+        Radius(geo.get_radius_md())
+        Background(pal.get_background())
+        Border::new(geo.get_border_width(), pal.get_border())
+        JustifyContent::Center
+        AlignItems::Center
+        Overflow::Hidden
+        PointerEvents::None
+    };
+    let img_style: Style = style! {
+        Width(Length::Px(size_px))
+        Height(Length::Px(size_px))
+        PointerEvents::None
+    };
+    view! {
+        row {
+            style: badge_style
+            image {
+                source: logo_buf
+                style: img_style
+            }
+        }
+    }
+}
+
+/// Mounts a compact square vector-icon action button with radius-consistent hover feedback and accessible label.
 ///
 /// # Arguments
 ///
@@ -143,7 +284,61 @@ where
     btn_node
 }
 
-/// Mounts an auto-fit compact configuration modal with safe-area backdrop padding, LIFO overlay stack support, and zero excess vertical whitespace.
+/// Attaches shared `Escape` / `Back` dismissal handlers onto every node in `targets` for `layer`.
+///
+/// # Arguments
+///
+/// - `&mut Context` - Active reactive UI context.
+/// - `&[NodeId]` - Overlay nodes listening for Escape or system Back key presses.
+/// - `&AgentClientState` - Shared reactive client state.
+/// - `OverlayLayer` - Target overlay layer dismissed when active.
+pub(crate) fn attach_overlay_escape_handlers(
+    ctx: &mut Context,
+    targets: &[NodeId],
+    state: &AgentClientState,
+    layer: OverlayLayer,
+) {
+    for target in targets.iter().copied() {
+        let st_key: AgentClientState = state.clone();
+        ctx.on_key(target, move |ev: &UiEvent| {
+            if matches!(
+                ev.get_kind(),
+                UiEventKind::KeyDown(KeyCode::Escape | KeyCode::Back, _)
+            ) && st_key.overlay_signal(layer).get_untracked()
+            {
+                st_key.close_overlay(layer);
+            }
+        });
+    }
+}
+
+/// Computes the effective bottom clearance in logical pixels combining OS safe area and any active soft keyboard height.
+///
+/// # Arguments
+///
+/// - `SafeAreaInsets` - Active OS safe-area insets.
+/// - `bool` - Whether the soft keyboard is currently visible.
+/// - `f32` - Active soft keyboard height in logical pixels.
+///
+/// # Returns
+///
+/// - `f32` - Non-negative bottom inset clearance in logical pixels.
+#[must_use]
+pub(crate) fn effective_bottom_clearance(
+    safe: SafeAreaInsets,
+    keyboard_visible: bool,
+    keyboard_height: f32,
+) -> f32 {
+    let safe_b: f32 = safe.get_bottom().max(0.0);
+    let kb_b: f32 = if keyboard_visible && keyboard_height.is_finite() {
+        keyboard_height.max(0.0)
+    } else {
+        0.0
+    };
+    safe_b.max(kb_b)
+}
+
+/// Mounts an auto-fit compact configuration modal with safe-area + IME keyboard backdrop padding, LIFO overlay stack support, and smooth `180ms` enter / `140ms` exit animations.
 ///
 /// # Arguments
 ///
@@ -171,15 +366,21 @@ pub(crate) fn mount_compact_config_modal(
     let pal: ThemePalette = init_tok.get_palette();
     let geo: ThemeGeometry = init_tok.get_geometry();
     let open: Signal<bool> = state.overlay_signal(layer);
-    let (safe_sig, _): (Signal<SafeAreaInsets>, Signal<ThemeMode>) = use_window();
+    let safe_sig: Signal<SafeAreaInsets> = ctx.get_safe_area();
+    let kb_vis_sig: Signal<bool> = ctx.get_keyboard_visible();
+    let kb_h_sig: Signal<f32> = ctx.get_keyboard_height();
     let init_safe: SafeAreaInsets = safe_sig.get_untracked();
+    let init_bottom: f32 = effective_bottom_clearance(
+        init_safe,
+        kb_vis_sig.get_untracked(),
+        kb_h_sig.get_untracked(),
+    );
     let init_safe_pad: Edges = Edges::new(
         init_safe.get_top().max(0.0) + SPACE_MD,
         init_safe.get_right().max(0.0) + SPACE_MD,
-        init_safe.get_bottom().max(0.0) + SPACE_MD,
+        init_bottom + SPACE_MD,
         init_safe.get_left().max(0.0) + SPACE_MD,
     );
-    let init_open: bool = open.get_untracked();
     let st_close: AgentClientState = state.clone();
     let on_close = move |_: &UiEvent| {
         st_close.close_overlay(layer);
@@ -246,10 +447,10 @@ pub(crate) fn mount_compact_config_modal(
         JustifyContent::Center
         AlignItems::Center
         Background(pal.get_overlay())
-        if init_open { PointerEvents::Auto } else { PointerEvents::None }
+        PointerEvents::None
         StopScrollPropagation(true)
         ZIndex(Z_INDEX_MODAL + 10)
-        if init_open { Display::Flex } else { Display::None }
+        Display::None
     };
     let dismiss_wrap_style: Style = style! {
         Width(Length::Percent(100.0))
@@ -295,6 +496,7 @@ pub(crate) fn mount_compact_config_modal(
             st_dismiss.close_overlay(layer);
         }
     });
+    attach_overlay_escape_handlers(&mut ctx, &[dialog], state, layer);
     let prev_modal_open: Cell<bool> = Cell::new(false);
     let handle_open: SceneHandle = ctx.get_scene().clone();
     let handle_safe: SceneHandle = ctx.get_scene().clone();
@@ -319,10 +521,11 @@ pub(crate) fn mount_compact_config_modal(
         });
         let _: Effect = Effect::new(move || {
             let safe: SafeAreaInsets = safe_sig.get();
+            let bottom: f32 = effective_bottom_clearance(safe, kb_vis_sig.get(), kb_h_sig.get());
             let next_pad: Edges = Edges::new(
                 safe.get_top().max(0.0) + SPACE_MD,
                 safe.get_right().max(0.0) + SPACE_MD,
-                safe.get_bottom().max(0.0) + SPACE_MD,
+                bottom + SPACE_MD,
                 safe.get_left().max(0.0) + SPACE_MD,
             );
             handle_safe.with_write(
@@ -338,36 +541,29 @@ pub(crate) fn mount_compact_config_modal(
         });
         Effect::new(move || {
             let is_open: bool = st_vis.is_layer_visible(layer);
+            let stack_non_empty: bool = !st_vis.get_overlay_stack().get().is_empty();
             let was_open: bool = prev_modal_open.replace(is_open);
             let reduced: bool = is_app_reduced_motion(&st_vis);
+            if !is_open && stack_non_empty {
+                handle_open.with_write(
+                    |tree: &mut SceneTree| {
+                        tree.set_scroll_offset(body_wrap, Point::default());
+                        animate_modal_exit(tree, backdrop, dialog, true);
+                    },
+                    (),
+                );
+                return;
+            }
+            if is_open == was_open {
+                return;
+            }
             handle_open.with_write(
                 |tree: &mut SceneTree| {
-                    if !is_open {
-                        tree.clear_subtree_hover(backdrop);
-                        tree.set_scroll_offset(body_wrap, Point::default());
-                        reset_overlay_motion(tree, backdrop, dialog);
-                    }
-                    if let Some(node) = tree.get_node_mut(backdrop) {
-                        let _: &mut LayoutStyle = node
-                            .get_mut_style()
-                            .get_mut_layout()
-                            .set_display(if is_open {
-                                Display::Flex
-                            } else {
-                                Display::None
-                            });
-                        let _: &mut PaintStyle = node
-                            .get_mut_style()
-                            .get_mut_paint()
-                            .set_pointer_events(if is_open {
-                                PointerEvents::Auto
-                            } else {
-                                PointerEvents::None
-                            });
-                        tree.mark_dirty(backdrop, DIRTY_LAYOUT | DIRTY_PAINT);
-                    }
-                    if is_open && !was_open {
+                    if is_open {
                         animate_modal_enter(tree, backdrop, dialog, reduced);
+                    } else {
+                        tree.set_scroll_offset(body_wrap, Point::default());
+                        animate_modal_exit(tree, backdrop, dialog, reduced);
                     }
                 },
                 (),
@@ -384,146 +580,103 @@ pub(crate) fn mount_compact_config_modal(
     backdrop
 }
 
-/// Mounts the safe-area LIFO stack-managed Tablet Conversation History left slide-over drawer.
+/// Mounts a 100% full-viewport edge-to-edge overlay portal (used for native phone-call Voice Call UI and Mobile Code Viewer) with smooth vertical slide-up enter/exit transitions.
 ///
 /// # Arguments
 ///
 /// - `&AgentClientState` - Shared reactive client state.
+/// - `OverlayLayer` - Stack layer identifier owning visibility and dismissal order.
+/// - `&str` - Accessible dialog label for screen readers.
+/// - `&str` - Overlay stack registration identifier.
+/// - `NodeId` - Mounted full-screen surface body node.
+/// - `bool` - When `true`, applies reactive OS safe-area and keyboard insets on the inner surface; set `false` when `body` handles its own internal safe-area padding edge-to-edge.
 /// - `ThemeTokens` - Active design tokens.
 ///
 /// # Returns
 ///
-/// - `NodeId` - Mounted stack-managed slide-over drawer portal handle.
+/// - `NodeId` - Mounted full-screen overlay portal handle.
 #[must_use]
-pub(crate) fn mount_tablet_history_drawer(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
+pub(crate) fn mount_fullscreen_overlay(
+    state: &AgentClientState,
+    layer: OverlayLayer,
+    a11y_label: &str,
+    overlay_name: &str,
+    body: NodeId,
+    apply_safe_padding: bool,
+    tokens: ThemeTokens,
+) -> NodeId {
     let mut ctx: Context = current_context();
     let init_tok: ThemeTokens = live_tokens_untracked(tokens);
     let pal: ThemePalette = init_tok.get_palette();
-    let geo: ThemeGeometry = init_tok.get_geometry();
-    let open: Signal<bool> = state.get_tablet_history_drawer_open();
-    let init_open: bool = open.get_untracked();
+    let open: Signal<bool> = state.overlay_signal(layer);
     let safe_sig: Signal<SafeAreaInsets> = ctx.get_safe_area();
+    let kb_vis_sig: Signal<bool> = ctx.get_keyboard_visible();
+    let kb_h_sig: Signal<f32> = ctx.get_keyboard_height();
     let init_safe: SafeAreaInsets = safe_sig.get_untracked();
-    let init_safe_pad: Edges = Edges::new(
-        init_safe.get_top().max(0.0),
-        init_safe.get_right().max(0.0),
-        init_safe.get_bottom().max(0.0),
-        init_safe.get_left().max(0.0),
+    let init_bottom: f32 = effective_bottom_clearance(
+        init_safe,
+        kb_vis_sig.get_untracked(),
+        kb_h_sig.get_untracked(),
     );
-    let st_close: AgentClientState = state.clone();
-    let on_close = move |_: &UiEvent| {
-        st_close.close_overlay(OverlayLayer::TabletHistoryDrawer);
-    };
-    let close_btn: NodeId = mount_icon_action_btn(
-        AppIconGlyph::Close,
-        EXP_BTN_CLOSE_MODAL,
-        SHELL_ICON_BTN_SM_PX,
-        init_tok,
-        on_close,
-    );
-    let title_style: Style = style! {
-        FontSize(geo.get_font_body())
-        FontWeight::SemiBold
-        TextColor(pal.get_foreground())
-    };
-    let hdr_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FlexDirection::Row
-        AlignItems::Center
-        JustifyContent::SpaceBetween
-        Padding(Edges::new(SPACE_XS, SPACE_SM, SPACE_XS, SPACE_SM))
-        Background(pal.get_card())
-        FlexShrink(0.0)
-    };
-    let hdr_row: NodeId = view! {
-        row {
-            style: hdr_style
-            text {
-                style: title_style
-                { SHELL_DRAWER_HISTORY_TITLE }
-            }
-            { close_btn }
-        }
-    };
-    let hdr_div: NodeId = EuvDivider::horizontal(init_tok).mount();
-    let history_body: NodeId = mount_history_pane(state, init_tok);
-    let body_wrap_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FlexGrow(1.0)
-        MinHeight(Length::Px(0.0))
-        FlexDirection::Column
-        Overflow::Hidden
-    };
-    let panel_style: Style = style! {
-        Width(Length::Px(LEFT_HISTORY_WIDTH_PX + 24.0))
-        MaxWidth(Length::Percent(86.0))
-        Height(Length::Percent(100.0))
-        FlexDirection::Column
-        Background(pal.get_card())
-        Border::new(geo.get_border_width(), pal.get_border())
-        Overflow::Hidden
-        geo.get_shadow_lg()
-    };
-    let dismiss_row_style: Style = style! {
-        Width(Length::Percent(100.0))
-        Height(Length::Percent(100.0))
-        FlexDirection::Row
-        JustifyContent::Start
-        AlignItems::Stretch
+    let init_pad: Edges = if apply_safe_padding {
+        Edges::new(
+            init_safe.get_top().max(0.0),
+            init_safe.get_right().max(0.0),
+            init_bottom,
+            init_safe.get_left().max(0.0),
+        )
+    } else {
+        Edges::all(0.0)
     };
     let portal_style: Style = style! {
         Position::Fixed
         Inset(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         Width(Length::Percent(100.0))
         Height(Length::Percent(100.0))
-        Padding(init_safe_pad)
         FlexDirection::Column
-        Background(pal.get_overlay())
-        if init_open { PointerEvents::Auto } else { PointerEvents::None }
+        Background(pal.get_background())
+        Overflow::Hidden
+        PointerEvents::None
         StopScrollPropagation(true)
-        ZIndex(Z_INDEX_DRAWER)
-        if init_open { Display::Flex } else { Display::None }
+        ZIndex(Z_INDEX_MODAL + 10)
+        Display::None
     };
-    let mut dismiss_row: NodeId = NodeId::default();
-    let mut panel: NodeId = NodeId::default();
+    let surface_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Height(Length::Percent(100.0))
+        Padding(init_pad)
+        FlexDirection::Column
+        Background(pal.get_background())
+        Overflow::Hidden
+    };
+    let mut surface_node: NodeId = NodeId::default();
+    let label_owned: String = a11y_label.to_string();
     let backdrop: NodeId = view! {
         portal {
             style: portal_style
-            row {
-                node_ref: dismiss_row
-                style: dismiss_row_style
-                column {
-                    node_ref: panel
-                    style: panel_style
-                    role: A11yRole::Dialog
-                    a11y_label: SHELL_DRAWER_HISTORY_TITLE.to_string()
-                    { hdr_row }
-                    { hdr_div }
-                    column {
-                        style: body_wrap_style
-                        { history_body }
-                    }
-                }
+            column {
+                node_ref: surface_node
+                style: surface_style
+                role: A11yRole::Dialog
+                a11y_label: label_owned
+                { body }
             }
         }
     };
-    let st_dismiss: AgentClientState = state.clone();
-    ctx.on_click(dismiss_row, move |ui_event: &UiEvent| {
-        if ui_event.get_target() == dismiss_row {
-            st_dismiss.close_overlay(OverlayLayer::TabletHistoryDrawer);
-        }
-    });
-    let prev_drawer_open: Cell<bool> = Cell::new(false);
+    if apply_safe_padding {
+        attach_overlay_escape_handlers(&mut ctx, &[body], state, layer);
+    }
+    let prev_open: Cell<bool> = Cell::new(false);
     let handle_open: SceneHandle = ctx.get_scene().clone();
     let handle_safe: SceneHandle = ctx.get_scene().clone();
     let handle_z: SceneHandle = ctx.get_scene().clone();
     let st_z: AgentClientState = state.clone();
     let st_vis: AgentClientState = state.clone();
-    let (drawer_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
-        let _: Effect =
-            EuvOverlayStack::bind_signal(open, SHELL_OVERLAY_TABLET_HISTORY, Z_INDEX_DRAWER);
+    let overlay_label: String = overlay_name.to_string();
+    let (fs_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        let _: Effect = EuvOverlayStack::bind_signal(open, &overlay_label, Z_INDEX_MODAL);
         let _: Effect = Effect::new(move || {
-            let next_z: i32 = st_z.overlay_z_index(OverlayLayer::TabletHistoryDrawer);
+            let next_z: i32 = st_z.overlay_z_index(layer);
             handle_z.with_write(
                 |tree: &mut SceneTree| {
                     if let Some(node) = tree.get_node_mut(backdrop) {
@@ -536,64 +689,541 @@ pub(crate) fn mount_tablet_history_drawer(state: &AgentClientState, tokens: Them
             );
         });
         let _: Effect = Effect::new(move || {
+            if !apply_safe_padding {
+                return;
+            }
             let safe: SafeAreaInsets = safe_sig.get();
+            let bottom: f32 = effective_bottom_clearance(safe, kb_vis_sig.get(), kb_h_sig.get());
             let next_pad: Edges = Edges::new(
                 safe.get_top().max(0.0),
                 safe.get_right().max(0.0),
-                safe.get_bottom().max(0.0),
+                bottom,
                 safe.get_left().max(0.0),
             );
             handle_safe.with_write(
                 |tree: &mut SceneTree| {
-                    if let Some(node) = tree.get_node_mut(backdrop) {
+                    if let Some(node) = tree.get_node_mut(surface_node) {
                         let _: &mut LayoutStyle =
                             node.get_mut_style().get_mut_layout().set_padding(next_pad);
-                        tree.mark_dirty(backdrop, DIRTY_LAYOUT | DIRTY_PAINT);
+                        tree.mark_dirty(surface_node, DIRTY_LAYOUT | DIRTY_PAINT);
                     }
                 },
                 (),
             );
         });
         Effect::new(move || {
-            let is_open: bool = st_vis.is_layer_visible(OverlayLayer::TabletHistoryDrawer);
-            let was_open: bool = prev_drawer_open.replace(is_open);
+            let is_open: bool = st_vis.is_layer_visible(layer);
+            let stack_non_empty: bool = !st_vis.get_overlay_stack().get().is_empty();
+            let was_open: bool = prev_open.replace(is_open);
             let reduced: bool = is_app_reduced_motion(&st_vis);
+            if !is_open && stack_non_empty {
+                handle_open.with_write(
+                    |tree: &mut SceneTree| {
+                        animate_fullscreen_sheet_exit(tree, backdrop, surface_node, true);
+                    },
+                    (),
+                );
+                return;
+            }
+            if is_open == was_open {
+                return;
+            }
             handle_open.with_write(
                 |tree: &mut SceneTree| {
-                    if !is_open {
-                        tree.clear_subtree_hover(backdrop);
-                        reset_overlay_motion(tree, backdrop, panel);
+                    if is_open {
+                        animate_fullscreen_sheet_enter(tree, backdrop, surface_node, reduced);
+                    } else {
+                        animate_fullscreen_sheet_exit(tree, backdrop, surface_node, reduced);
                     }
+                },
+                (),
+            );
+        })
+    });
+    attach_live_theme_remap(state, backdrop, init_tok);
+    ctx.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.attach_scope(backdrop, fs_scope);
+        },
+        (),
+    );
+    backdrop
+}
+
+/// Computes the internal safe-area + keyboard padding applied inside a full-height flush-edge slide-over drawer surface.
+///
+/// # Arguments
+///
+/// - `SafeAreaInsets` - Active OS safe-area insets.
+/// - `DrawerSide` - Edge anchoring the drawer (`Left` applies left safe inset; `Right` applies right safe inset).
+/// - `bool` - Whether the soft keyboard is currently visible.
+/// - `f32` - Active soft keyboard height in logical pixels.
+///
+/// # Returns
+///
+/// - `Edges` - Internal surface padding keeping drawer content clear of notch, home indicator, and soft keyboard while the drawer background stays flush edge-to-edge.
+#[must_use]
+fn drawer_internal_safe_padding(
+    safe: SafeAreaInsets,
+    side: DrawerSide,
+    kb_visible: bool,
+    kb_height: f32,
+) -> Edges {
+    let bottom: f32 = effective_bottom_clearance(safe, kb_visible, kb_height);
+    let left: f32 = if side == DrawerSide::Left {
+        safe.get_left().max(0.0)
+    } else {
+        0.0
+    };
+    let right: f32 = if side == DrawerSide::Right {
+        safe.get_right().max(0.0)
+    } else {
+        0.0
+    };
+    Edges::new(safe.get_top().max(0.0), right, bottom, left)
+}
+
+/// Mounts a canonical `euv-ui` full-height flush-edge slide-over drawer aligned 1:1 with `EuvAppShell` & `EuvDrawer`, complete with smooth directional slide animations, internal safe-area padding, backdrop tint invariance, and interactive drag/swipe-to-close gestures.
+///
+/// # Arguments
+///
+/// - `&AgentClientState` - Shared reactive client state.
+/// - `OverlayLayer` - LIFO overlay stack layer owned by this drawer.
+/// - `DrawerSide` - Viewport edge anchoring the drawer (`Left` sidebar or `Right` code/files explorer).
+/// - `(&str, &str, &str)` - Tuple of `(title, a11y_label, overlay_name)` identifiers for the drawer.
+/// - `NodeId` - Mounted drawer content body node.
+/// - `ThemeTokens` - Active design tokens.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted canonical slide-over drawer portal handle.
+#[must_use]
+pub(crate) fn mount_slide_over_drawer(
+    state: &AgentClientState,
+    layer: OverlayLayer,
+    side: DrawerSide,
+    labels: (&str, &str, &str),
+    body: NodeId,
+    tokens: ThemeTokens,
+) -> NodeId {
+    let (title, a11y_label, overlay_name): (&str, &str, &str) = labels;
+    let mut ctx: Context = current_context();
+    let init_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let pal: ThemePalette = init_tok.get_palette();
+    let geo: ThemeGeometry = init_tok.get_geometry();
+    let open: Signal<bool> = state.overlay_signal(layer);
+    let vp_sig: Signal<Size> = ctx.get_viewport_size();
+    let safe_sig: Signal<SafeAreaInsets> = ctx.get_safe_area();
+    let kb_vis_sig: Signal<bool> = ctx.get_keyboard_visible();
+    let kb_h_sig: Signal<f32> = ctx.get_keyboard_height();
+    let init_vp_w: f32 = vp_sig.get_untracked().get_width();
+    let init_panel_w: f32 = compute_drawer_width(init_vp_w, side);
+    let init_inner_pad: Edges = drawer_internal_safe_padding(
+        safe_sig.get_untracked(),
+        side,
+        kb_vis_sig.get_untracked(),
+        kb_h_sig.get_untracked(),
+    );
+    let st_close: AgentClientState = state.clone();
+    let on_close = move |_: &UiEvent| {
+        st_close.close_overlay(layer);
+    };
+    let close_btn: NodeId = mount_icon_action_btn(
+        AppIconGlyph::Close,
+        EXP_BTN_CLOSE_MODAL,
+        SHELL_ICON_BTN_SM_PX,
+        init_tok,
+        on_close,
+    );
+    let title_style: Style = style! {
+        FontSize(geo.get_font_body())
+        FontWeight::SemiBold
+        TextColor(pal.get_foreground())
+        FlexShrink(1.0)
+        MinWidth(Length::Px(0.0))
+        Overflow::Hidden
+        TextOverflow::Ellipsis
+    };
+    let title_group_style: Style = style! {
+        FlexDirection::Row
+        AlignItems::Center
+        Gap(SPACE_SM)
+        FlexGrow(1.0)
+        FlexShrink(1.0)
+        MinWidth(Length::Px(0.0))
+    };
+    let hdr_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Row
+        AlignItems::Center
+        JustifyContent::SpaceBetween
+        Gap(SPACE_SM)
+        Padding(Edges::new(SPACE_SM, SPACE_SM, SPACE_SM, SPACE_MD))
+        Background(pal.get_card())
+        FlexShrink(0.0)
+    };
+    let title_owned: String = title.to_string();
+    let brand_badge: Option<NodeId> = if side == DrawerSide::Left {
+        Some(mount_brand_logo_badge(init_tok, SHELL_BRAND_BADGE_SIZE_PX))
+    } else {
+        None
+    };
+    let hdr_row: NodeId = view! {
+        row {
+            style: hdr_style
+            row {
+                style: title_group_style
+                if let Some(badge) = brand_badge {
+                    { badge }
+                }
+                text {
+                    style: title_style
+                    { title_owned }
+                }
+            }
+            { close_btn }
+        }
+    };
+    let hdr_div: NodeId = EuvDivider::horizontal(init_tok).mount();
+    let body_wrap_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexGrow(1.0)
+        FlexShrink(1.0)
+        MinHeight(Length::Px(0.0))
+        FlexDirection::Column
+        Overflow::Hidden
+    };
+    let inner_col_style: Style = style! {
+        FlexGrow(1.0)
+        FlexShrink(1.0)
+        MinWidth(Length::Px(0.0))
+        Height(Length::Percent(100.0))
+        Padding(init_inner_pad)
+        FlexDirection::Column
+        Background(pal.get_card())
+        Overflow::Hidden
+    };
+    let grabber_style: Style = style! {
+        Width(Length::Px(SHELL_DRAWER_GRABBER_WIDTH_PX))
+        Height(Length::Percent(100.0))
+        FlexShrink(0.0)
+        FlexDirection::Row
+        JustifyContent::Center
+        AlignItems::Center
+        Background(pal.get_card())
+        CursorIcon::EwResize
+        StopScrollPropagation(true)
+    };
+    let grabber_pill_style: Style = style! {
+        Width(Length::Px(SHELL_DRAWER_GRABBER_PILL_W_PX))
+        Height(Length::Px(SHELL_DRAWER_GRABBER_PILL_H_PX))
+        Radius(RADIUS_PILL)
+        Background(pal.get_muted_foreground().with_alpha(128))
+        PointerEvents::None
+    };
+    let panel_style: Style = style! {
+        Width(Length::Px(init_panel_w))
+        Height(Length::Percent(100.0))
+        FlexDirection::Row
+        AlignItems::Stretch
+        Background(pal.get_card())
+        Border::new(geo.get_border_width(), pal.get_border())
+        Overflow::Hidden
+        geo.get_shadow_lg()
+    };
+    let portal_style: Style = style! {
+        FlexDirection::Row
+        Position::Fixed
+        Inset(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        Width(Length::Percent(100.0))
+        Height(Length::Percent(100.0))
+        if side == DrawerSide::Left { JustifyContent::Start } else { JustifyContent::End }
+        AlignItems::Stretch
+        Background(pal.get_overlay())
+        Overflow::Hidden
+        PointerEvents::None
+        StopScrollPropagation(true)
+        ZIndex(Z_INDEX_DRAWER)
+        Display::None
+    };
+    let grabber: NodeId = view! {
+        row {
+            style: grabber_style
+            view {
+                style: grabber_pill_style
+            }
+        }
+    };
+    let mut inner_col: NodeId = NodeId::default();
+    let mut panel: NodeId = NodeId::default();
+    let a11y_owned: String = a11y_label.to_string();
+    let backdrop: NodeId = view! {
+        portal {
+            style: portal_style
+            row {
+                node_ref: panel
+                style: panel_style
+                role: A11yRole::Dialog
+                a11y_label: a11y_owned
+                if side == DrawerSide::Right {
+                    { grabber }
+                }
+                column {
+                    node_ref: inner_col
+                    style: inner_col_style
+                    { hdr_row }
+                    { hdr_div }
+                    column {
+                        style: body_wrap_style
+                        { body }
+                    }
+                }
+                if side == DrawerSide::Left {
+                    { grabber }
+                }
+            }
+        }
+    };
+    let swipe_armed: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+    let swipe_dragging: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+    let swipe_moved: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+    let swipe_start_x: Rc<Cell<f32>> = Rc::new(Cell::new(0.0));
+    let swipe_start_y: Rc<Cell<f32>> = Rc::new(Cell::new(0.0));
+    let close_dir_sign: f32 = match side {
+        DrawerSide::Left => -1.0,
+        DrawerSide::Right => 1.0,
+    };
+    for target_node in [grabber, panel, backdrop].into_iter() {
+        let armed_down: Rc<Cell<bool>> = Rc::clone(&swipe_armed);
+        let drag_down: Rc<Cell<bool>> = Rc::clone(&swipe_dragging);
+        let moved_down: Rc<Cell<bool>> = Rc::clone(&swipe_moved);
+        let sx_down: Rc<Cell<f32>> = Rc::clone(&swipe_start_x);
+        let sy_down: Rc<Cell<f32>> = Rc::clone(&swipe_start_y);
+        let h_down: SceneHandle = ctx.get_scene().clone();
+        ctx.on_pointer_down(target_node, move |ev: &UiEvent| {
+            if let UiEventKind::PointerDown(pt) = ev.get_kind() {
+                armed_down.set(true);
+                drag_down.set(false);
+                moved_down.set(false);
+                sx_down.set(pt.get_x());
+                sy_down.set(pt.get_y());
+                if target_node == grabber {
+                    h_down.with_write(
+                        |tree: &mut SceneTree| {
+                            tree.cancel_subtree_transitions(backdrop);
+                        },
+                        (),
+                    );
+                }
+            }
+        });
+        let armed_move: Rc<Cell<bool>> = Rc::clone(&swipe_armed);
+        let drag_move: Rc<Cell<bool>> = Rc::clone(&swipe_dragging);
+        let moved_move: Rc<Cell<bool>> = Rc::clone(&swipe_moved);
+        let sx_move: Rc<Cell<f32>> = Rc::clone(&swipe_start_x);
+        let sy_move: Rc<Cell<f32>> = Rc::clone(&swipe_start_y);
+        let h_move: SceneHandle = ctx.get_scene().clone();
+        ctx.on_pointer_move(target_node, move |ev: &UiEvent| {
+            if !armed_move.get() {
+                return;
+            }
+            if let UiEventKind::PointerMove(pt) = ev.get_kind() {
+                let dx: f32 = pt.get_x() - sx_move.get();
+                let dy: f32 = pt.get_y() - sy_move.get();
+                if !drag_move.get() {
+                    if dy.abs() >= SHELL_SWIPE_VERTICAL_LOCK_PX && dy.abs() > dx.abs() {
+                        armed_move.set(false);
+                        return;
+                    }
+                    let signed_dx: f32 = dx * close_dir_sign;
+                    if signed_dx >= SHELL_SWIPE_DRAG_START_PX
+                        && dx.abs() > dy.abs() * SHELL_SWIPE_DIR_RATIO
+                    {
+                        drag_move.set(true);
+                        moved_move.set(true);
+                    } else {
+                        return;
+                    }
+                }
+                let panel_w: f32 = compute_drawer_width(vp_sig.get_untracked().get_width(), side);
+                let tx: f32 = match side {
+                    DrawerSide::Left => dx.clamp(-panel_w, 0.0),
+                    DrawerSide::Right => dx.clamp(0.0, panel_w),
+                };
+                let progress: f32 = (tx.abs() / panel_w.max(1.0)).clamp(0.0, 1.0);
+                let scrim_op: f32 = (1.0 - progress * 0.65).clamp(0.35, 1.0);
+                h_move.with_write(
+                    |tree: &mut SceneTree| {
+                        tree.cancel_subtree_transitions(backdrop);
+                        if let Some(node) = tree.get_node_mut(panel) {
+                            let _: &mut PaintStyle = node
+                                .get_mut_style()
+                                .get_mut_paint()
+                                .set_transform(Transform2D::new(tx, 0.0, 1.0, 1.0, 0.0));
+                            tree.mark_dirty(panel, DIRTY_PAINT);
+                        }
+                        if let Some(bg) = tree.get_node_mut(backdrop) {
+                            let _: &mut PaintStyle =
+                                bg.get_mut_style().get_mut_paint().set_opacity(scrim_op);
+                            tree.mark_dirty(backdrop, DIRTY_PAINT);
+                        }
+                    },
+                    (),
+                );
+            }
+        });
+        let armed_up: Rc<Cell<bool>> = Rc::clone(&swipe_armed);
+        let drag_up: Rc<Cell<bool>> = Rc::clone(&swipe_dragging);
+        let moved_up: Rc<Cell<bool>> = Rc::clone(&swipe_moved);
+        let sx_up: Rc<Cell<f32>> = Rc::clone(&swipe_start_x);
+        let sy_up: Rc<Cell<f32>> = Rc::clone(&swipe_start_y);
+        let h_up: SceneHandle = ctx.get_scene().clone();
+        let st_up: AgentClientState = state.clone();
+        ctx.on_pointer_up(target_node, move |ev: &UiEvent| {
+            let was_armed: bool = armed_up.replace(false);
+            let was_dragging: bool = drag_up.replace(false);
+            let was_moved: bool = moved_up.replace(false);
+            if !was_armed {
+                return;
+            }
+            let (dx, dy): (f32, f32) = match ev.get_kind() {
+                UiEventKind::PointerUp(pt) => (pt.get_x() - sx_up.get(), pt.get_y() - sy_up.get()),
+                _ => (0.0, 0.0),
+            };
+            if is_horizontal_swipe_trigger(dx, dy, close_dir_sign)
+                || (target_node == backdrop
+                    && !was_dragging
+                    && !was_moved
+                    && ev.get_target() == backdrop)
+            {
+                st_up.close_overlay(layer);
+            } else if was_dragging {
+                let reduced: bool = is_app_reduced_motion(&st_up);
+                h_up.with_write(
+                    |tree: &mut SceneTree| {
+                        animate_drawer_snap_back(tree, backdrop, panel, reduced);
+                    },
+                    (),
+                );
+            }
+        });
+        let armed_cancel: Rc<Cell<bool>> = Rc::clone(&swipe_armed);
+        let drag_cancel: Rc<Cell<bool>> = Rc::clone(&swipe_dragging);
+        let moved_cancel: Rc<Cell<bool>> = Rc::clone(&swipe_moved);
+        let h_cancel: SceneHandle = ctx.get_scene().clone();
+        let st_cancel: AgentClientState = state.clone();
+        ctx.on_pointer_cancel(target_node, move |_: &UiEvent| {
+            armed_cancel.set(false);
+            moved_cancel.set(false);
+            if drag_cancel.replace(false) {
+                let reduced: bool = is_app_reduced_motion(&st_cancel);
+                h_cancel.with_write(
+                    |tree: &mut SceneTree| {
+                        animate_drawer_snap_back(tree, backdrop, panel, reduced);
+                    },
+                    (),
+                );
+            }
+        });
+    }
+    ctx.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            for bg_node in [panel, backdrop].into_iter() {
+                if let Some(node) = tree.get_node_mut(bg_node) {
+                    let _: &mut PaintStyle = node
+                        .get_mut_style()
+                        .get_mut_paint()
+                        .set_cursor(CursorIcon::Default);
+                }
+            }
+        },
+        (),
+    );
+    attach_overlay_escape_handlers(&mut ctx, &[hdr_row, body], state, layer);
+    let prev_drawer_open: Cell<bool> = Cell::new(false);
+    let handle_open: SceneHandle = ctx.get_scene().clone();
+    let handle_safe: SceneHandle = ctx.get_scene().clone();
+    let handle_dim: SceneHandle = ctx.get_scene().clone();
+    let handle_z: SceneHandle = ctx.get_scene().clone();
+    let st_z: AgentClientState = state.clone();
+    let st_vis: AgentClientState = state.clone();
+    let overlay_label: String = overlay_name.to_string();
+    let (drawer_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        let _: Effect = EuvOverlayStack::bind_signal(open, &overlay_label, Z_INDEX_DRAWER);
+        let _: Effect = Effect::new(move || {
+            let next_z: i32 = st_z.overlay_z_index(layer);
+            handle_z.with_write(
+                |tree: &mut SceneTree| {
                     if let Some(node) = tree.get_node_mut(backdrop) {
-                        let _: &mut LayoutStyle = node
-                            .get_mut_style()
-                            .get_mut_layout()
-                            .set_display(if is_open {
-                                Display::Flex
-                            } else {
-                                Display::None
-                            });
-                        let _: &mut PaintStyle = node
-                            .get_mut_style()
-                            .get_mut_paint()
-                            .set_pointer_events(if is_open {
-                                PointerEvents::Auto
-                            } else {
-                                PointerEvents::None
-                            });
-                        tree.mark_dirty(
-                            backdrop,
-                            DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT | DIRTY_PAINT,
-                        );
+                        let _: &mut LayoutStyle =
+                            node.get_mut_style().get_mut_layout().set_z_index(next_z);
+                        tree.mark_dirty(backdrop, DIRTY_PAINT);
                     }
-                    if is_open && !was_open {
-                        animate_drawer_enter(
-                            tree,
-                            backdrop,
-                            panel,
-                            MOTION_DRAWER_LEFT_OFFSET_PX,
-                            reduced,
-                        );
+                },
+                (),
+            );
+        });
+        let _: Effect = Effect::new(move || {
+            let next_w: f32 = compute_drawer_width(vp_sig.get().get_width(), side);
+            handle_dim.with_write(
+                |tree: &mut SceneTree| {
+                    if let Some(node) = tree.get_node_mut(panel) {
+                        let next_len: Length = Length::Px(next_w);
+                        if node.style_ref().get_layout().get_width() != next_len {
+                            let _: &mut LayoutStyle =
+                                node.get_mut_style().get_mut_layout().set_width(next_len);
+                            let dirty_all: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT | DIRTY_PAINT;
+                            tree.mark_dirty(panel, dirty_all);
+                        }
+                    }
+                },
+                (),
+            );
+        });
+        let _: Effect = Effect::new(move || {
+            let next_pad: Edges = drawer_internal_safe_padding(
+                safe_sig.get(),
+                side,
+                kb_vis_sig.get(),
+                kb_h_sig.get(),
+            );
+            handle_safe.with_write(
+                |tree: &mut SceneTree| {
+                    if let Some(node) = tree.get_node_mut(inner_col) {
+                        let _: &mut LayoutStyle =
+                            node.get_mut_style().get_mut_layout().set_padding(next_pad);
+                        let dirty_all: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT | DIRTY_PAINT;
+                        tree.mark_dirty(inner_col, dirty_all);
+                    }
+                },
+                (),
+            );
+        });
+        Effect::new(move || {
+            let is_open: bool = st_vis.is_layer_visible(layer);
+            let stack_non_empty: bool = !st_vis.get_overlay_stack().get().is_empty();
+            let was_open: bool = prev_drawer_open.replace(is_open);
+            let reduced: bool = is_app_reduced_motion(&st_vis);
+            let cur_w: f32 = compute_drawer_width(vp_sig.get_untracked().get_width(), side);
+            let offscreen_x: f32 = drawer_offscreen_offset(cur_w, side);
+            if !is_open && stack_non_empty {
+                handle_open.with_write(
+                    |tree: &mut SceneTree| {
+                        animate_drawer_exit(tree, backdrop, panel, offscreen_x, true);
+                    },
+                    (),
+                );
+                return;
+            }
+            if is_open == was_open {
+                return;
+            }
+            handle_open.with_write(
+                |tree: &mut SceneTree| {
+                    if is_open {
+                        animate_drawer_enter(tree, backdrop, panel, offscreen_x, reduced);
+                    } else {
+                        animate_drawer_exit(tree, backdrop, panel, offscreen_x, reduced);
                     }
                 },
                 (),
@@ -608,6 +1238,34 @@ pub(crate) fn mount_tablet_history_drawer(state: &AgentClientState, tokens: Them
         (),
     );
     backdrop
+}
+
+/// Mounts the canonical left-anchored slide-over Conversation History & Navigation drawer for Tablet and Mobile viewports.
+///
+/// # Arguments
+///
+/// - `&AgentClientState` - Shared reactive client state.
+/// - `ThemeTokens` - Active design tokens.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted stack-managed left slide-over drawer portal handle.
+#[must_use]
+pub(crate) fn mount_tablet_history_drawer(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
+    let init_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let history_body: NodeId = mount_history_pane(state, init_tok);
+    mount_slide_over_drawer(
+        state,
+        OverlayLayer::TabletHistoryDrawer,
+        DrawerSide::Left,
+        (
+            SHELL_DRAWER_HISTORY_TITLE,
+            SHELL_DRAWER_HISTORY_TITLE,
+            SHELL_OVERLAY_TABLET_HISTORY,
+        ),
+        history_body,
+        init_tok,
+    )
 }
 
 /// Attaches an in-place live theme remapping scope to `target_node` so Light/Dark and all 17 schemes update instantaneously.
@@ -649,7 +1307,22 @@ pub(crate) fn attach_live_theme_remap(
     );
 }
 
-/// Mounts the unified Codex-style top header bar adapting cleanly to `Desktop`, `Tablet`, and `Mobile` viewports.
+/// Navigates immediately back to the primary Chat home screen and dismisses any open sidebar or files drawer.
+///
+/// # Arguments
+///
+/// - `&AgentClientState` - Shared reactive client state.
+fn navigate_home_to_chat(state: &AgentClientState) {
+    state.select_plugin_view(VIEW_ID_CORE_CHAT);
+    let _: bool = state
+        .get_mobile_pane()
+        .set_if_changed(MobileWorkspacePane::Chat);
+    state.close_overlay(OverlayLayer::TabletHistoryDrawer);
+    state.close_overlay(OverlayLayer::MobileFilesDrawer);
+    state.close_overlay(OverlayLayer::CodeViewer);
+}
+
+/// Mounts the unified Codex-style top header bar adapting cleanly to `Desktop`, `Tablet`, and `Mobile` viewports, with the Euv brand mark and clickable title returning to Chat home.
 ///
 /// # Arguments
 ///
@@ -669,6 +1342,7 @@ pub(crate) fn mount_workspace_header(
     safe_top: f32,
 ) -> NodeId {
     let pal: ThemePalette = tokens.get_palette();
+    let geo: ThemeGeometry = tokens.get_geometry();
     let st_ctx: AgentClientState = state.clone();
     let active_vid_sig: Signal<String> = state.get_active_plugin_view_id();
     let snaps_title_sig: Signal<Vec<PluginStatusSnapshot>> = state.get_plugin_snapshots();
@@ -709,6 +1383,7 @@ pub(crate) fn mount_workspace_header(
             TextOverflow::Ellipsis
             FlexShrink(1.0)
             MinWidth(Length::Px(0.0))
+            PointerEvents::None
         };
         let node: NodeId = view! {
             text {
@@ -718,18 +1393,60 @@ pub(crate) fn mount_workspace_header(
         };
         vec![node]
     };
+    let brand_badge: NodeId = mount_brand_logo_badge(tokens, SHELL_BRAND_BADGE_SIZE_PX);
     let title_host_style: Style = style! {
         FlexDirection::Row
         AlignItems::Center
         FlexShrink(1.0)
         MinWidth(Length::Px(0.0))
+        PointerEvents::None
     };
-    let brand_node: NodeId = view! {
+    let title_host: NodeId = view! {
         row {
             style: title_host_style
             bind_children: build_context_title
         }
     };
+    let home_btn_style: Style = style! {
+        FlexDirection::Row
+        AlignItems::Center
+        Gap(SPACE_SM)
+        Padding(Edges::new(2.0, SPACE_SM, 2.0, 4.0))
+        Radius(geo.get_radius_md())
+        Background(COLOR_TRANSPARENT)
+        FlexShrink(1.0)
+        MinWidth(Length::Px(0.0))
+        Overflow::Hidden
+        CursorIcon::Pointer
+    };
+    let home_hover_style: Style = style! {
+        Radius(geo.get_radius_md())
+        Background(pal.get_accent())
+    };
+    let st_home: AgentClientState = state.clone();
+    let on_home_click = move |_: &UiEvent| {
+        navigate_home_to_chat(&st_home);
+    };
+    let brand_node: NodeId = view! {
+        row {
+            style: home_btn_style
+            role: A11yRole::Button
+            a11y_label: SHELL_BTN_HOME_CHAT.to_string()
+            on_click: on_home_click
+            { brand_badge }
+            { title_host }
+        }
+    };
+    let home_hover_paint: PaintStyle = home_hover_style.get_paint();
+    let ctx_home: Context = current_context();
+    ctx_home.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            if let Some(node) = tree.get_node_mut(brand_node) {
+                let _: &mut SceneNode = node.set_hover_style(Some(home_hover_paint));
+            }
+        },
+        (),
+    );
     let st_left_toggle: AgentClientState = state.clone();
     let on_left_toggle = move |_: &UiEvent| match vp_mode {
         WorkspaceViewportMode::Desktop => {
@@ -839,12 +1556,13 @@ pub(crate) fn mount_workspace_header(
         });
         if explorer_on {
             let st_right_toggle: AgentClientState = st_hdr_plugins.clone();
-            let on_right_toggle = move |_: &UiEvent| {
-                if vp_mode == WorkspaceViewportMode::Mobile {
-                    st_right_toggle.toggle_overlay(OverlayLayer::MobileFilesDrawer);
-                } else {
+            let on_right_toggle = move |_: &UiEvent| match vp_mode {
+                WorkspaceViewportMode::Desktop => {
                     let cur: bool = right_open_sig.get_untracked();
                     let _: bool = right_open_sig.set_if_changed(!cur);
+                }
+                WorkspaceViewportMode::Tablet | WorkspaceViewportMode::Mobile => {
+                    st_right_toggle.toggle_overlay(OverlayLayer::MobileFilesDrawer);
                 }
             };
             let files_btn: NodeId = mount_icon_action_btn(
@@ -1085,7 +1803,207 @@ where
     slot
 }
 
-/// Mounts the complete single-page Codex-style responsive workspace root adapting across Desktop, Tablet, and Mobile viewports.
+/// Opens the left or right drawer (or Desktop side pane) in response to a completed screen-edge swipe gesture.
+///
+/// # Arguments
+///
+/// - `&AgentClientState` - Shared reactive client state.
+/// - `DrawerSide` - Edge side from which the user swiped inward.
+/// - `f32` - Active viewport logical width in pixels.
+fn open_drawer_from_edge_swipe(state: &AgentClientState, edge: DrawerSide, viewport_width: f32) {
+    let vp_mode: WorkspaceViewportMode = AgentClientState::classify_viewport(viewport_width);
+    match edge {
+        DrawerSide::Left => match vp_mode {
+            WorkspaceViewportMode::Desktop => {
+                let _: bool = state.get_left_pane_open().set_if_changed(true);
+            }
+            WorkspaceViewportMode::Tablet | WorkspaceViewportMode::Mobile => {
+                state.push_overlay(OverlayLayer::TabletHistoryDrawer);
+            }
+        },
+        DrawerSide::Right => {
+            if !state.is_plugin_enabled(PLUGIN_ID_BUILTIN_EXPLORER) {
+                return;
+            }
+            match vp_mode {
+                WorkspaceViewportMode::Desktop => {
+                    let _: bool = state.get_right_pane_open().set_if_changed(true);
+                }
+                WorkspaceViewportMode::Tablet | WorkspaceViewportMode::Mobile => {
+                    state.push_overlay(OverlayLayer::MobileFilesDrawer);
+                }
+            }
+        }
+    }
+}
+
+/// Attaches non-intrusive left/right screen-edge pointer swipe listeners onto `workspace_shell` to open the Left Sidebar and Right Code/Files drawers without hijacking vertical or code-block scrolling.
+///
+/// # Arguments
+///
+/// - `&mut Context` - Active reactive UI context.
+/// - `NodeId` - Root workspace shell container node.
+/// - `&AgentClientState` - Shared reactive client state.
+/// - `Signal<Size>` - Reactive viewport size signal.
+fn attach_edge_swipe_open_gestures(
+    ctx: &mut Context,
+    workspace_shell: NodeId,
+    state: &AgentClientState,
+    vp_sig: Signal<Size>,
+) {
+    let armed_edge: Rc<Cell<Option<DrawerSide>>> = Rc::new(Cell::new(None));
+    let start_x: Rc<Cell<f32>> = Rc::new(Cell::new(0.0));
+    let start_y: Rc<Cell<f32>> = Rc::new(Cell::new(0.0));
+    let edge_down: Rc<Cell<Option<DrawerSide>>> = Rc::clone(&armed_edge);
+    let sx_down: Rc<Cell<f32>> = Rc::clone(&start_x);
+    let sy_down: Rc<Cell<f32>> = Rc::clone(&start_y);
+    let st_down: AgentClientState = state.clone();
+    ctx.on_pointer_down(workspace_shell, move |ev: &UiEvent| {
+        if !st_down.get_overlay_stack().get_untracked().is_empty() {
+            edge_down.set(None);
+            return;
+        }
+        if let UiEventKind::PointerDown(pt) = ev.get_kind() {
+            let vp_w: f32 = vp_sig.get_untracked().get_width();
+            let edge: Option<DrawerSide> = classify_edge_swipe_start(pt.get_x(), vp_w);
+            edge_down.set(edge);
+            sx_down.set(pt.get_x());
+            sy_down.set(pt.get_y());
+        }
+    });
+    let edge_move: Rc<Cell<Option<DrawerSide>>> = Rc::clone(&armed_edge);
+    let sx_move: Rc<Cell<f32>> = Rc::clone(&start_x);
+    let sy_move: Rc<Cell<f32>> = Rc::clone(&start_y);
+    let st_move: AgentClientState = state.clone();
+    ctx.on_pointer_move(workspace_shell, move |ev: &UiEvent| {
+        let Some(edge) = edge_move.get() else {
+            return;
+        };
+        if let UiEventKind::PointerMove(pt) = ev.get_kind() {
+            let dx: f32 = pt.get_x() - sx_move.get();
+            let dy: f32 = pt.get_y() - sy_move.get();
+            if dy.abs() >= SHELL_SWIPE_VERTICAL_LOCK_PX && dy.abs() > dx.abs() {
+                edge_move.set(None);
+                return;
+            }
+            let expected_sign: f32 = match edge {
+                DrawerSide::Left => 1.0,
+                DrawerSide::Right => -1.0,
+            };
+            if is_horizontal_swipe_trigger(dx, dy, expected_sign) {
+                edge_move.set(None);
+                open_drawer_from_edge_swipe(&st_move, edge, vp_sig.get_untracked().get_width());
+            }
+        }
+    });
+    let edge_up: Rc<Cell<Option<DrawerSide>>> = Rc::clone(&armed_edge);
+    let sx_up: Rc<Cell<f32>> = Rc::clone(&start_x);
+    let sy_up: Rc<Cell<f32>> = Rc::clone(&start_y);
+    let st_up: AgentClientState = state.clone();
+    ctx.on_pointer_up(workspace_shell, move |ev: &UiEvent| {
+        let Some(edge) = edge_up.replace(None) else {
+            return;
+        };
+        if let UiEventKind::PointerUp(pt) = ev.get_kind() {
+            let dx: f32 = pt.get_x() - sx_up.get();
+            let dy: f32 = pt.get_y() - sy_up.get();
+            let expected_sign: f32 = match edge {
+                DrawerSide::Left => 1.0,
+                DrawerSide::Right => -1.0,
+            };
+            if is_horizontal_swipe_trigger(dx, dy, expected_sign) {
+                open_drawer_from_edge_swipe(&st_up, edge, vp_sig.get_untracked().get_width());
+            }
+        }
+    });
+    let edge_cancel: Rc<Cell<Option<DrawerSide>>> = armed_edge;
+    ctx.on_pointer_cancel(workspace_shell, move |_: &UiEvent| {
+        edge_cancel.set(None);
+    });
+    ctx.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            if let Some(node) = tree.get_node_mut(workspace_shell) {
+                let _: &mut PaintStyle = node
+                    .get_mut_style()
+                    .get_mut_paint()
+                    .set_cursor(CursorIcon::Default);
+            }
+        },
+        (),
+    );
+}
+
+/// Mounts the shared horizontal body row hosting Desktop/Tablet panes with `Cmd+K` / `Ctrl+K` Command Palette support.
+///
+/// # Arguments
+///
+/// - `&AgentClientState` - Shared reactive client state.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted flex row container handle.
+#[must_use]
+fn mount_pane_body_row(state: &AgentClientState) -> NodeId {
+    let body_row_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexGrow(1.0)
+        MinHeight(Length::Px(0.0))
+        FlexDirection::Row
+    };
+    let st_key: AgentClientState = state.clone();
+    let on_key_palette = move |ui_event: &UiEvent| {
+        if let UiEventKind::KeyDown(KeyCode::Character('k' | 'K'), mods) = ui_event.get_kind()
+            && (mods.get_meta() || mods.get_ctrl())
+            && st_key.is_plugin_enabled(PLUGIN_ID_BUILTIN_COMMAND_PALETTE)
+        {
+            st_key.toggle_overlay(OverlayLayer::CommandPalette);
+        }
+    };
+    view! {
+        row {
+            style: body_row_style
+            on_key: on_key_palette
+        }
+    }
+}
+
+/// Mounts a docked split read-only code viewer column and its leading vertical divider for Desktop and Tablet layouts.
+///
+/// # Arguments
+///
+/// - `&AgentClientState` - Shared reactive client state.
+/// - `ThemeTokens` - Active design tokens.
+/// - `f32` - Flex grow weight balancing chat and code split proportions.
+///
+/// # Returns
+///
+/// - `(NodeId, NodeId)` - Pair `(vertical_divider, code_column_wrap)`.
+#[must_use]
+fn mount_docked_code_split(
+    state: &AgentClientState,
+    tokens: ThemeTokens,
+    flex_grow: f32,
+) -> (NodeId, NodeId) {
+    let code_wrap_style: Style = style! {
+        FlexGrow(flex_grow)
+        FlexShrink(1.0)
+        MinWidth(Length::Px(0.0))
+        Height(Length::Percent(100.0))
+        FlexDirection::Column
+        Overflow::Hidden
+    };
+    let editor: NodeId = mount_code_editor_surface(state, tokens, false);
+    let wrap: NodeId = view! {
+        column {
+            style: code_wrap_style
+            { editor }
+        }
+    };
+    let divider: NodeId = EuvDivider::vertical(tokens).mount();
+    (divider, wrap)
+}
+
+/// Mounts the complete single-page Codex-style responsive workspace root adapting across Desktop, Tablet, and Mobile viewports with canonical drawers, swipe gestures, and Android IME keyboard lift.
 ///
 /// # Arguments
 ///
@@ -1099,8 +2017,11 @@ pub fn mount_agent_root(state: &AgentClientState) -> NodeId {
     provide_theme(state.get_theme().clone());
     let tokens: ThemeTokens = untracked(|| state.get_theme().get_tokens().get());
     let pal: ThemePalette = tokens.get_palette();
+    let ctx: Context = current_context();
     let vp_sig: Signal<Size> = use_viewport_size();
-    let (safe_area_sig, _): (Signal<SafeAreaInsets>, Signal<ThemeMode>) = use_window();
+    let safe_area_sig: Signal<SafeAreaInsets> = ctx.get_safe_area();
+    let kb_vis_sig: Signal<bool> = ctx.get_keyboard_visible();
+    let kb_h_sig: Signal<f32> = ctx.get_keyboard_height();
     let reduced_motion_sig: Signal<bool> = state.get_reduced_motion();
     let mobile_nav_sig: Signal<String> = state.get_mobile_nav_key();
     let snaps_watch_sig: Signal<Vec<PluginStatusSnapshot>> = state.get_plugin_snapshots();
@@ -1118,34 +2039,6 @@ pub fn mount_agent_root(state: &AgentClientState) -> NodeId {
             .get_untracked()
             .get_sidebar_width_px(),
     );
-    let (global_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
-        let _: SystemEventSubscription = on_system_back(move || {
-            let _: bool = st_back.pop_top_overlay();
-        });
-        let _: Effect = Effect::new(move || {
-            let next_mode: WorkspaceViewportMode =
-                AgentClientState::classify_viewport(vp_sig.get().get_width());
-            let _: bool = vp_mode_sig.set_if_changed(next_mode);
-        });
-        let _: Effect = Effect::new(move || {
-            let snaps: Vec<PluginStatusSnapshot> = snaps_watch_sig.get();
-            let enabled: bool = snaps.iter().any(|s: &PluginStatusSnapshot| {
-                s.get_manifest().get_id() == PLUGIN_ID_BUILTIN_EXPLORER && s.get_enabled()
-            });
-            let _: bool = explorer_enabled_sig.set_if_changed(enabled);
-        });
-        let _: Effect = Effect::new(move || {
-            let width_px: f32 = prefs_watch_sig.get().get_sidebar_width_px();
-            let _: bool = sidebar_w_sig.set_if_changed(width_px);
-        });
-        let _: Effect = Effect::new(move || {
-            set_reduced_motion(reduced_motion_sig.get());
-        });
-        Effect::new(move || {
-            let tab_key: String = mobile_nav_sig.get();
-            st_nav_watch.select_mobile_tab(&tab_key);
-        })
-    });
     let st_shell: AgentClientState = state.clone();
     let left_open_sig: Signal<bool> = state.get_left_pane_open();
     let right_open_sig: Signal<bool> = state.get_right_pane_open();
@@ -1160,34 +2053,18 @@ pub fn mount_agent_root(state: &AgentClientState) -> NodeId {
         match vp_mode {
             WorkspaceViewportMode::Desktop => {
                 let show_left: bool = left_open_sig.get();
-                let show_right: bool = right_open_sig.get() && explorer_enabled_sig.get();
                 let show_code: bool = code_open_sig.get() && explorer_enabled_sig.get();
-                let body_row_style: Style = style! {
-                    Width(Length::Percent(100.0))
-                    FlexGrow(1.0)
-                    MinHeight(Length::Px(0.0))
-                    FlexDirection::Row
-                };
-                let st_key_d: AgentClientState = st_shell.clone();
-                let on_key_d = move |ui_event: &UiEvent| {
-                    if let UiEventKind::KeyDown(KeyCode::Character('k' | 'K'), mods) =
-                        ui_event.get_kind()
-                        && (mods.get_meta() || mods.get_ctrl())
-                        && st_key_d.is_plugin_enabled(PLUGIN_ID_BUILTIN_COMMAND_PALETTE)
-                    {
-                        st_key_d.toggle_overlay(OverlayLayer::CommandPalette);
-                    }
-                };
-                let body_row: NodeId = view! {
-                    row {
-                        style: body_row_style
-                        on_key: on_key_d
-                    }
-                };
+                let allow_tree_with_code: bool =
+                    !show_code || vp.get_width() >= SHELL_DESKTOP_HIDE_TREE_WHEN_CODE_BELOW_PX;
+                let show_right: bool =
+                    right_open_sig.get() && explorer_enabled_sig.get() && allow_tree_with_code;
+                let body_row: NodeId = mount_pane_body_row(&st_shell);
                 let left_w: f32 = if show_code {
-                    210.0
+                    SHELL_DESKTOP_SIDEBAR_MIN_PX
                 } else {
-                    sidebar_w_sig.get()
+                    sidebar_w_sig
+                        .get()
+                        .clamp(SHELL_DESKTOP_SIDEBAR_MIN_PX, SHELL_DESKTOP_SIDEBAR_MAX_PX)
                 };
                 let left_nodes: Option<(NodeId, NodeId)> = if show_left {
                     let left_wrap_style: Style = style! {
@@ -1210,9 +2087,9 @@ pub fn mount_agent_root(state: &AgentClientState) -> NodeId {
                 let center_node: NodeId =
                     mount_center_stage(&st_shell, live_tok, vp_mode, vp.get_height());
                 let tree_w: f32 = if show_code {
-                    220.0
+                    SHELL_DESKTOP_FILES_SPLIT_WIDTH_PX
                 } else {
-                    RIGHT_TREE_WIDTH_DESKTOP_PX
+                    SHELL_DESKTOP_FILES_WIDTH_PX
                 };
                 let right_nodes: Option<(NodeId, NodeId)> = if show_right {
                     let right_wrap_style: Style = style! {
@@ -1233,28 +2110,12 @@ pub fn mount_agent_root(state: &AgentClientState) -> NodeId {
                     None
                 };
                 let code_nodes: Option<(NodeId, NodeId)> = if show_code {
-                    let code_wrap_style: Style = style! {
-                        FlexGrow(1.15)
-                        FlexShrink(1.0)
-                        MinWidth(Length::Px(0.0))
-                        Height(Length::Percent(100.0))
-                        FlexDirection::Column
-                        Overflow::Hidden
-                    };
-                    let editor: NodeId = mount_code_editor_surface(&st_shell, live_tok, false);
-                    let wrap: NodeId = view! {
-                        column {
-                            style: code_wrap_style
-                            { editor }
-                        }
-                    };
-                    let divider: NodeId = EuvDivider::vertical(live_tok).mount();
-                    Some((divider, wrap))
+                    Some(mount_docked_code_split(&st_shell, live_tok, 1.15))
                 } else {
                     None
                 };
-                let ctx: Context = current_context();
-                ctx.get_scene().with_write(
+                let mut cur_ctx: Context = current_context();
+                cur_ctx.get_scene().with_write(
                     |tree: &mut SceneTree| {
                         if let Some((left_n, left_div)) = left_nodes {
                             tree.append_child(body_row, left_n);
@@ -1272,87 +2133,23 @@ pub fn mount_agent_root(state: &AgentClientState) -> NodeId {
                     },
                     (),
                 );
+                attach_edge_swipe_open_gestures(&mut cur_ctx, body_row, &st_shell, vp_sig);
                 vec![header, body_row]
             }
             WorkspaceViewportMode::Tablet => {
-                let show_right: bool = right_open_sig.get() && explorer_enabled_sig.get();
                 let show_code: bool = code_open_sig.get() && explorer_enabled_sig.get();
-                let body_row_style: Style = style! {
-                    Width(Length::Percent(100.0))
-                    FlexGrow(1.0)
-                    MinHeight(Length::Px(0.0))
-                    FlexDirection::Row
-                };
-                let st_key_d: AgentClientState = st_shell.clone();
-                let on_key_d = move |ui_event: &UiEvent| {
-                    if let UiEventKind::KeyDown(KeyCode::Character('k' | 'K'), mods) =
-                        ui_event.get_kind()
-                        && (mods.get_meta() || mods.get_ctrl())
-                        && st_key_d.is_plugin_enabled(PLUGIN_ID_BUILTIN_COMMAND_PALETTE)
-                    {
-                        st_key_d.toggle_overlay(OverlayLayer::CommandPalette);
-                    }
-                };
-                let body_row: NodeId = view! {
-                    row {
-                        style: body_row_style
-                        on_key: on_key_d
-                    }
-                };
+                let body_row: NodeId = mount_pane_body_row(&st_shell);
                 let center_node: NodeId =
                     mount_center_stage(&st_shell, live_tok, vp_mode, vp.get_height());
-                let tree_w: f32 = if show_code {
-                    190.0
-                } else {
-                    RIGHT_TREE_WIDTH_TABLET_PX
-                };
-                let right_nodes: Option<(NodeId, NodeId)> = if show_right {
-                    let right_wrap_style: Style = style! {
-                        Width(Length::Px(tree_w))
-                        Height(Length::Percent(100.0))
-                        FlexShrink(0.0)
-                    };
-                    let inner: NodeId = mount_code_tree_pane(&st_shell, live_tok);
-                    let wrap: NodeId = view! {
-                        column {
-                            style: right_wrap_style
-                            { inner }
-                        }
-                    };
-                    let divider: NodeId = EuvDivider::vertical(live_tok).mount();
-                    Some((divider, wrap))
-                } else {
-                    None
-                };
                 let code_nodes: Option<(NodeId, NodeId)> = if show_code {
-                    let code_wrap_style: Style = style! {
-                        FlexGrow(1.1)
-                        FlexShrink(1.0)
-                        MinWidth(Length::Px(0.0))
-                        Height(Length::Percent(100.0))
-                        FlexDirection::Column
-                        Overflow::Hidden
-                    };
-                    let editor: NodeId = mount_code_editor_surface(&st_shell, live_tok, false);
-                    let wrap: NodeId = view! {
-                        column {
-                            style: code_wrap_style
-                            { editor }
-                        }
-                    };
-                    let divider: NodeId = EuvDivider::vertical(live_tok).mount();
-                    Some((divider, wrap))
+                    Some(mount_docked_code_split(&st_shell, live_tok, 1.0))
                 } else {
                     None
                 };
-                let ctx: Context = current_context();
-                ctx.get_scene().with_write(
+                let mut cur_ctx: Context = current_context();
+                cur_ctx.get_scene().with_write(
                     |tree: &mut SceneTree| {
                         tree.append_child(body_row, center_node);
-                        if let Some((right_div, right_n)) = right_nodes {
-                            tree.append_child(body_row, right_div);
-                            tree.append_child(body_row, right_n);
-                        }
                         if let Some((code_div, code_n)) = code_nodes {
                             tree.append_child(body_row, code_div);
                             tree.append_child(body_row, code_n);
@@ -1360,6 +2157,7 @@ pub fn mount_agent_root(state: &AgentClientState) -> NodeId {
                     },
                     (),
                 );
+                attach_edge_swipe_open_gestures(&mut cur_ctx, body_row, &st_shell, vp_sig);
                 vec![header, body_row]
             }
             WorkspaceViewportMode::Mobile => {
@@ -1389,13 +2187,21 @@ pub fn mount_agent_root(state: &AgentClientState) -> NodeId {
                         bind_children: build_mobile_body
                     }
                 };
+                let mut cur_ctx: Context = current_context();
+                attach_edge_swipe_open_gestures(&mut cur_ctx, mobile_body, &st_shell, vp_sig);
                 vec![header, mobile_body]
             }
         }
     };
+    let init_kb_bottom: f32 = if kb_vis_sig.get_untracked() {
+        kb_h_sig.get_untracked().max(0.0)
+    } else {
+        0.0
+    };
     let workspace_col_style: Style = style! {
         Width(Length::Percent(100.0))
         Height(Length::Percent(100.0))
+        Padding(Edges::new(0.0, 0.0, init_kb_bottom, 0.0))
         FlexDirection::Column
         Background(pal.get_background())
     };
@@ -1405,6 +2211,58 @@ pub fn mount_agent_root(state: &AgentClientState) -> NodeId {
             bind_children: build_responsive_workspace
         }
     };
+    let handle_kb: SceneHandle = ctx.get_scene().clone();
+    let (global_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        let _: SystemEventSubscription = on_system_back(move || {
+            let _: bool = st_back.pop_top_overlay();
+        });
+        let _: Effect = Effect::new(move || {
+            let next_mode: WorkspaceViewportMode =
+                AgentClientState::classify_viewport(vp_sig.get().get_width());
+            let _: bool = vp_mode_sig.set_if_changed(next_mode);
+        });
+        let _: Effect = Effect::new(move || {
+            let kb_vis: bool = kb_vis_sig.get();
+            let raw_kb_h: f32 = kb_h_sig.get();
+            let next_bottom: f32 = if kb_vis && raw_kb_h.is_finite() {
+                raw_kb_h.max(0.0)
+            } else {
+                0.0
+            };
+            handle_kb.with_write(
+                |tree: &mut SceneTree| {
+                    if let Some(node) = tree.get_node_mut(workspace_shell) {
+                        let next_pad: Edges = Edges::new(0.0, 0.0, next_bottom, 0.0);
+                        if node.style_ref().get_layout().get_padding() != next_pad {
+                            let _: &mut LayoutStyle =
+                                node.get_mut_style().get_mut_layout().set_padding(next_pad);
+                            let dirty_all: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT | DIRTY_PAINT;
+                            tree.mark_dirty(workspace_shell, dirty_all);
+                        }
+                    }
+                },
+                (),
+            );
+        });
+        let _: Effect = Effect::new(move || {
+            let snaps: Vec<PluginStatusSnapshot> = snaps_watch_sig.get();
+            let enabled: bool = snaps.iter().any(|s: &PluginStatusSnapshot| {
+                s.get_manifest().get_id() == PLUGIN_ID_BUILTIN_EXPLORER && s.get_enabled()
+            });
+            let _: bool = explorer_enabled_sig.set_if_changed(enabled);
+        });
+        let _: Effect = Effect::new(move || {
+            let width_px: f32 = prefs_watch_sig.get().get_sidebar_width_px();
+            let _: bool = sidebar_w_sig.set_if_changed(width_px);
+        });
+        let _: Effect = Effect::new(move || {
+            set_reduced_motion(reduced_motion_sig.get());
+        });
+        Effect::new(move || {
+            let tab_key: String = mobile_nav_sig.get();
+            st_nav_watch.select_mobile_tab(&tab_key);
+        })
+    });
     let settings_slot: NodeId = mount_lazy_overlay_slot(
         state,
         state.get_settings_modal_open(),
@@ -1494,12 +2352,13 @@ pub fn mount_agent_root(state: &AgentClientState) -> NodeId {
                 tok,
                 reduced,
             );
-            mount_compact_config_modal(
+            mount_fullscreen_overlay(
                 st,
                 OverlayLayer::VoiceCallOverlay,
                 SHELL_MODAL_VOICE_CALL_TITLE,
                 SHELL_OVERLAY_VOICE_CALL,
                 body,
+                false,
                 tok,
             )
         },
@@ -1524,7 +2383,6 @@ pub fn mount_agent_root(state: &AgentClientState) -> NodeId {
         }
     };
     attach_live_theme_remap(state, root_node, tokens);
-    let ctx: Context = current_context();
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
             tree.attach_scope(root_node, global_scope);

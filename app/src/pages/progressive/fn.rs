@@ -532,6 +532,7 @@ pub fn mount_progressive_panel(state: &AgentClientState, tokens: ThemeTokens) ->
             }
             return nodes;
         }
+        let skills_mgr: NodeId = mount_skills_manager_section(&st_view, live_tok);
         if prog.get_discovered().is_empty() {
             let empty: NodeId = view! {
                 EuvEmpty {
@@ -540,9 +541,10 @@ pub fn mount_progressive_panel(state: &AgentClientState, tokens: ThemeTokens) ->
                     tokens: live_tok
                 }
             };
-            return vec![empty];
+            return vec![skills_mgr, empty];
         }
-        let mut nodes: Vec<NodeId> = Vec::with_capacity(prog.get_discovered().len());
+        let mut nodes: Vec<NodeId> = Vec::with_capacity(prog.get_discovered().len() + 1);
+        nodes.push(skills_mgr);
         let row_ctx: Context = current_context();
         for meta in prog.get_discovered().iter() {
             let scope_text: &str = match meta.get_scope() {

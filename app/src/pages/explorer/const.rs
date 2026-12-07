@@ -52,3 +52,27 @@ pub const EXP_DIFF_EMPTY_DESC: &str =
 
 /// Maximum logical width of the wide adaptive read-only Code Viewer modal dialog (`1480px`).
 pub const EXP_CODE_MODAL_MAX_WIDTH: f32 = 1480.0;
+
+/// Compact header pill label toggling the inline workspace directory switcher.
+pub const EXP_WS_BTN_SWITCH: &str = "Switch";
+
+/// Accessible label for toggling the inline workspace directory switcher bar.
+pub const EXP_WS_A11Y_SWITCH: &str = "Switch Workspace Directory";
+
+/// Placeholder text for the inline workspace directory path input.
+pub const EXP_WS_INPUT_PLACEHOLDER: &str = "/path/to/workspace";
+
+/// Button label applying the entered workspace directory path.
+pub const EXP_WS_BTN_OPEN: &str = "Open";
+
+/// Button label navigating to the parent directory (`..`).
+pub const EXP_WS_BTN_PARENT: &str = "..";
+
+/// Button label opening the native desktop directory picker.
+pub const EXP_WS_BTN_BROWSE: &str = "Browse";
+
+/// Section caption above clickable recent workspace directory chips.
+pub const EXP_WS_RECENT_LABEL: &str = "Recent";
+
+/// Relative parent directory argument passed to `switch_workspace_root`.
+pub const EXP_WS_PARENT_PATH: &str = "..";

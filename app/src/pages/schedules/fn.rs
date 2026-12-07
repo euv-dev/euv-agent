@@ -151,9 +151,11 @@ fn mount_policy_selector_group(
         TextColor(pal.get_muted_foreground())
     };
     let wrap_style: Style = style! {
-        Width(Length::Px(width_px))
-        MaxWidth(Length::Percent(100.0))
+        FlexGrow(1.0)
         FlexShrink(1.0)
+        FlexBasis(Length::Px(width_px))
+        MinWidth(Length::Px(150.0))
+        MaxWidth(Length::Percent(100.0))
         FlexDirection::Column
         Gap(4.0)
     };
@@ -595,6 +597,7 @@ fn mount_task_detail_inspector(
             Width(Length::Percent(100.0))
             FontSize(11.5)
             TextColor(lp.get_muted_foreground())
+            TextOverflow::Wrap
         };
         children.push(view! {
             text {
@@ -873,13 +876,17 @@ pub fn mount_schedules_panel(state: &AgentClientState, tokens: ThemeTokens) -> N
         let name_wrap_style: Style = style! {
             FlexGrow(1.0)
             FlexShrink(1.0)
-            MinWidth(Length::Px(160.0))
+            FlexBasis(Length::Px(160.0))
+            MinWidth(Length::Px(140.0))
+            MaxWidth(Length::Percent(100.0))
             FlexDirection::Column
         };
         let prompt_wrap_style: Style = style! {
             FlexGrow(1.6)
             FlexShrink(1.0)
-            MinWidth(Length::Px(220.0))
+            FlexBasis(Length::Px(200.0))
+            MinWidth(Length::Px(160.0))
+            MaxWidth(Length::Percent(100.0))
             FlexDirection::Column
         };
         let fields_row_style: Style = style! {
@@ -919,6 +926,7 @@ pub fn mount_schedules_panel(state: &AgentClientState, tokens: ThemeTokens) -> N
             TextColor(cp.get_muted_foreground())
             FlexShrink(1.0)
             MinWidth(Length::Px(0.0))
+            TextOverflow::Wrap
         };
         let creator_card_style: Style = style! {
             Width(Length::Percent(100.0))
@@ -981,6 +989,7 @@ pub fn mount_schedules_panel(state: &AgentClientState, tokens: ThemeTokens) -> N
             Width(Length::Percent(100.0))
             FontSize(12.0)
             TextColor(cur_tok.get_palette().get_muted_foreground())
+            TextOverflow::Wrap
         };
         let node: NodeId = view! {
             text {
@@ -1146,6 +1155,7 @@ pub fn mount_schedules_panel(state: &AgentClientState, tokens: ThemeTokens) -> N
                 Width(Length::Percent(100.0))
                 FontSize(12.5)
                 TextColor(lp.get_foreground())
+                TextOverflow::Wrap
             };
             let next_caption: String = if !is_enabled {
                 SCHEDULE_STATUS_PAUSED.to_string()
@@ -1182,6 +1192,7 @@ pub fn mount_schedules_panel(state: &AgentClientState, tokens: ThemeTokens) -> N
                 Width(Length::Percent(100.0))
                 FontSize(11.5)
                 TextColor(lp.get_muted_foreground())
+                TextOverflow::Wrap
             };
             let left_info_style: Style = style! {
                 FlexDirection::Row
@@ -1190,10 +1201,11 @@ pub fn mount_schedules_panel(state: &AgentClientState, tokens: ThemeTokens) -> N
                 Gap(6.0)
                 FlexGrow(1.0)
                 FlexShrink(1.0)
-                MinWidth(Length::Px(140.0))
+                MinWidth(Length::Px(120.0))
             };
             let right_actions_style: Style = style! {
                 FlexDirection::Row
+                FlexWrap::Wrap
                 AlignItems::Center
                 Gap(SPACE_XS)
                 FlexShrink(0.0)
@@ -1213,6 +1225,7 @@ pub fn mount_schedules_panel(state: &AgentClientState, tokens: ThemeTokens) -> N
                     Width(Length::Percent(100.0))
                     FontSize(11.5)
                     TextColor(lp.get_muted_foreground())
+                    TextOverflow::Wrap
                 };
                 let ckpt_line: String = format!("Checkpoint: {checkpoint_text}");
                 let ckpt_node: NodeId = view! {
@@ -1310,20 +1323,25 @@ pub fn mount_schedules_panel(state: &AgentClientState, tokens: ThemeTokens) -> N
         FlexShrink(0.0)
     };
     let (safe_sig, _): (Signal<SafeAreaInsets>, Signal<ThemeMode>) = use_window();
+    let vp_sig: Signal<Size> = use_viewport_size();
     let init_safe: SafeAreaInsets = safe_sig.get_untracked();
-    let init_pad: Edges = Edges::new(
-        SPACE_MD,
-        SPACE_MD + init_safe.get_right().max(0.0),
-        SPACE_MD + init_safe.get_bottom().max(0.0),
-        SPACE_MD + init_safe.get_left().max(0.0),
-    );
+    let init_vp_w: f32 = vp_sig.get_untracked().get_width();
+    let compute_pad = |safe: SafeAreaInsets, vp_w: f32| -> Edges {
+        let side: f32 = if vp_w < 600.0 { SPACE_SM } else { SPACE_MD };
+        Edges::new(
+            side,
+            side + safe.get_right().max(0.0),
+            SPACE_MD + safe.get_bottom().max(0.0),
+            side + safe.get_left().max(0.0),
+        )
+    };
     let inner_col_style: Style = style! {
         Width(Length::Percent(100.0))
         MaxWidth(Length::Px(CENTER_READING_MAX_WIDTH_PX))
         AlignSelf::Center
         FlexDirection::Column
         Gap(SPACE_SM)
-        Padding(init_pad)
+        Padding(compute_pad(init_safe, init_vp_w))
     };
     let scroll_style: Style = style! {
         Width(Length::Percent(100.0))
@@ -1360,12 +1378,8 @@ pub fn mount_schedules_panel(state: &AgentClientState, tokens: ThemeTokens) -> N
     let (safe_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         Effect::new(move || {
             let safe: SafeAreaInsets = safe_sig.get();
-            let next_pad: Edges = Edges::new(
-                SPACE_MD,
-                SPACE_MD + safe.get_right().max(0.0),
-                SPACE_MD + safe.get_bottom().max(0.0),
-                SPACE_MD + safe.get_left().max(0.0),
-            );
+            let vp_w: f32 = vp_sig.get().get_width();
+            let next_pad: Edges = compute_pad(safe, vp_w);
             handle_safe.with_write(
                 |tree: &mut SceneTree| {
                     if let Some(node) = tree.get_node_mut(inner_col) {

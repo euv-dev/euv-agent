@@ -1,5 +1,23 @@
 use super::*;
 
+/// Attaches a hover [`PaintStyle`] to `node_id` in the active scene tree.
+///
+/// # Arguments
+///
+/// - `NodeId` - Target mounted scene node handle.
+/// - `PaintStyle` - Hover paint preserving exact idle corner radius.
+fn attach_history_hover_paint(node_id: NodeId, hover_paint: PaintStyle) {
+    let ctx: Context = current_context();
+    ctx.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            if let Some(node) = tree.get_node_mut(node_id) {
+                let _: &mut SceneNode = node.set_hover_style(Some(hover_paint));
+            }
+        },
+        (),
+    );
+}
+
 /// Mounts the left Codex-style sidebar with `+ New thread`, clean workspace navigation rows, scrollable conversation threads, and minimal footer.
 ///
 /// # Arguments
@@ -13,7 +31,6 @@ use super::*;
 #[must_use]
 pub fn mount_history_pane(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
     let pal: ThemePalette = tokens.get_palette();
-    let geo: ThemeGeometry = tokens.get_geometry();
     let st_new: AgentClientState = state.clone();
     let on_new = move |_: &UiEvent| {
         let _: String = st_new.create_new_thread();
@@ -21,17 +38,39 @@ pub fn mount_history_pane(state: &AgentClientState, tokens: ThemeTokens) -> Node
     let new_btn: NodeId = mount_icon_action_btn(
         AppIconGlyph::Plus,
         HIST_BTN_NEW,
-        SHELL_ICON_BTN_SM_PX,
+        SHELL_ICON_BTN_SIZE_PX,
         tokens,
         on_new,
     );
-    let ws_name: String = state.workspace_folder_name();
-    let brand_style: Style = style! {
-        FontSize(geo.get_font_body())
-        FontWeight::SemiBold
-        TextColor(pal.get_foreground())
-        Overflow::Hidden
-        TextOverflow::Ellipsis
+    let ws_tree_sig: Signal<FileTreeNode> = state.get_workspace_tree();
+    let st_brand: AgentClientState = state.clone();
+    let build_brand_name = move || -> Vec<NodeId> {
+        let _tree: FileTreeNode = ws_tree_sig.get();
+        let cur_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let cp: ThemePalette = cur_tok.get_palette();
+        let cg: ThemeGeometry = cur_tok.get_geometry();
+        let ws_name: String = st_brand.workspace_folder_name();
+        let brand_style: Style = style! {
+            FontSize(cg.get_font_body())
+            FontWeight::SemiBold
+            TextColor(cp.get_foreground())
+            Overflow::Hidden
+            TextOverflow::Ellipsis
+            FlexGrow(1.0)
+            FlexShrink(1.0)
+            MinWidth(Length::Px(0.0))
+        };
+        let label_node: NodeId = view! {
+            text {
+                style: brand_style
+                { ws_name }
+            }
+        };
+        vec![label_node]
+    };
+    let brand_host_style: Style = style! {
+        FlexDirection::Row
+        AlignItems::Center
         FlexGrow(1.0)
         FlexShrink(1.0)
         MinWidth(Length::Px(0.0))
@@ -48,9 +87,9 @@ pub fn mount_history_pane(state: &AgentClientState, tokens: ThemeTokens) -> Node
     let top_header: NodeId = view! {
         row {
             style: top_header_style
-            text {
-                style: brand_style
-                { ws_name }
+            row {
+                style: brand_host_style
+                bind_children: build_brand_name
             }
             { new_btn }
         }
@@ -109,19 +148,21 @@ pub fn mount_history_pane(state: &AgentClientState, tokens: ThemeTokens) -> Node
             };
             let row_style: Style = style! {
                 Width(Length::Percent(100.0))
-                Height(Length::Px(30.0))
+                Height(Length::Px(32.0))
                 FlexDirection::Row
                 AlignItems::Center
                 Gap(SPACE_SM)
                 Padding(Edges::new(0.0, SPACE_SM, 0.0, SPACE_SM))
                 Radius(lg.get_radius_sm())
                 Background(row_bg)
+                FlexShrink(0.0)
                 CursorIcon::Pointer
             };
             let icon_style: Style = style! {
                 Width(Length::Px(15.0))
                 Height(Length::Px(15.0))
                 FlexShrink(0.0)
+                PointerEvents::None
             };
             let paint_nav_icon = move |bounds: Rect, dl: &mut DisplayList| {
                 let cur_tok: ThemeTokens = live_tokens_untracked(live_tok);
@@ -132,17 +173,24 @@ pub fn mount_history_pane(state: &AgentClientState, tokens: ThemeTokens) -> Node
                 FontSize(13.0)
                 txt_weight
                 TextColor(base_fg)
+                FlexGrow(1.0)
+                FlexShrink(1.0)
+                MinWidth(Length::Px(0.0))
                 Overflow::Hidden
                 TextOverflow::Ellipsis
+                PointerEvents::None
             };
             let st_click: AgentClientState = st_nav.clone();
             let on_click = move |_: &UiEvent| {
                 st_click.select_plugin_view(&target_vid);
                 st_click.close_overlay(OverlayLayer::TabletHistoryDrawer);
             };
+            let nav_a11y: String = label_text.clone();
             let item: NodeId = view! {
                 row {
                     style: row_style
+                    role: A11yRole::Button
+                    a11y_label: nav_a11y
                     on_click: on_click
                     canvas {
                         style: icon_style
@@ -159,15 +207,7 @@ pub fn mount_history_pane(state: &AgentClientState, tokens: ThemeTokens) -> Node
                 Radius(lg.get_radius_sm())
             }
             .get_paint();
-            let nav_ctx: Context = current_context();
-            nav_ctx.get_scene().with_write(
-                |tree: &mut SceneTree| {
-                    if let Some(node) = tree.get_node_mut(item) {
-                        let _: &mut SceneNode = node.set_hover_style(Some(nav_hover));
-                    }
-                },
-                (),
-            );
+            attach_history_hover_paint(item, nav_hover);
             nodes.push(item);
         }
         nodes
@@ -275,6 +315,7 @@ pub fn mount_history_pane(state: &AgentClientState, tokens: ThemeTokens) -> Node
                 Radius(lg.get_radius_sm())
                 Background(row_bg)
                 Overflow::Hidden
+                FlexShrink(0.0)
                 CursorIcon::Pointer
             };
             let meta_line: String = format!(
@@ -283,9 +324,12 @@ pub fn mount_history_pane(state: &AgentClientState, tokens: ThemeTokens) -> Node
                 entry.get_updated_at()
             );
             let title_text: String = entry.get_title().clone();
+            let item_a11y: String = title_text.clone();
             let item_node: NodeId = view! {
                 column {
                     style: item_style
+                    role: A11yRole::Button
+                    a11y_label: item_a11y
                     on_click: on_select
                     text {
                         style: row_title_style
@@ -302,15 +346,7 @@ pub fn mount_history_pane(state: &AgentClientState, tokens: ThemeTokens) -> Node
                 Radius(lg.get_radius_sm())
             }
             .get_paint();
-            let row_ctx: Context = current_context();
-            row_ctx.get_scene().with_write(
-                |tree: &mut SceneTree| {
-                    if let Some(node) = tree.get_node_mut(item_node) {
-                        let _: &mut SceneNode = node.set_hover_style(Some(row_hover));
-                    }
-                },
-                (),
-            );
+            attach_history_hover_paint(item_node, row_hover);
             rows.push(item_node);
         }
         rows
@@ -347,7 +383,7 @@ pub fn mount_history_pane(state: &AgentClientState, tokens: ThemeTokens) -> Node
     let models_btn: NodeId = mount_icon_action_btn(
         AppIconGlyph::Cpu,
         HIST_BTN_MODELS,
-        SHELL_ICON_BTN_SM_PX,
+        SHELL_ICON_BTN_SIZE_PX,
         tokens,
         on_models,
     );
@@ -359,7 +395,7 @@ pub fn mount_history_pane(state: &AgentClientState, tokens: ThemeTokens) -> Node
     let settings_btn: NodeId = mount_icon_action_btn(
         AppIconGlyph::Gear,
         HIST_BTN_SETTINGS,
-        SHELL_ICON_BTN_SM_PX,
+        SHELL_ICON_BTN_SIZE_PX,
         tokens,
         on_settings,
     );

@@ -214,32 +214,32 @@ pub const CHAT_DYNAMIC_EMPTY_DESC: &str = "Run /status, /help, /permissions, /di
 /// Idle mic dictation pill label in the chat voice control strip.
 pub const CHAT_VOICE_BTN_DICTATE: &str = "Dictate";
 
-/// Active recording pill label in the chat voice control strip.
-pub const CHAT_VOICE_BTN_RECORDING: &str = "Recording… Tap to transcribe";
+/// Active recording status notice in the chat composer toolbar.
+pub const CHAT_VOICE_BTN_RECORDING: &str = "Recording…";
 
-/// Busy transcribing pill label in the chat voice control strip.
+/// Busy transcribing status notice in the chat composer toolbar.
 pub const CHAT_VOICE_BTN_TRANSCRIBING: &str = "Transcribing…";
 
-/// Idle speak-latest pill label in the chat voice control strip.
+/// Idle speak-latest tooltip label in the chat voice control strip.
 pub const CHAT_VOICE_BTN_SPEAK_LATEST: &str = "Speak Latest";
 
-/// Active stop-speaking pill label in the chat voice control strip.
+/// Active stop-speaking tooltip label in the chat voice control strip.
 pub const CHAT_VOICE_BTN_STOP_SPEAKING: &str = "Stop Speaking";
 
 /// Accessibility label for the chat voice control strip container.
 pub const CHAT_VOICE_A11Y_BAR: &str = "Voice controls";
 
-/// Accessibility label for the mic dictation toggle pill.
+/// Accessibility label for the mic dictation toggle button.
 pub const CHAT_VOICE_A11Y_MIC: &str = "Toggle voice dictation";
 
-/// Accessibility label for the speak-latest / stop-speaking pill.
+/// Accessibility label for the speak-latest / stop-speaking button.
 pub const CHAT_VOICE_A11Y_SPEAK: &str = "Speak latest assistant reply or stop playback";
 
-/// Compact composer strip pill label when send dispatch mode is `Queue`.
-pub const CHAT_DISPATCH_QUEUE_PILL: &str = "Send: Queue";
+/// Compact 1-word composer pill label when send dispatch mode is `Queue`.
+pub const CHAT_DISPATCH_QUEUE_PILL: &str = "Queue";
 
-/// Compact composer strip pill label when send dispatch mode is `Interrupt`.
-pub const CHAT_DISPATCH_INTERRUPT_PILL: &str = "Send: Interrupt";
+/// Compact 1-word composer pill label when send dispatch mode is `Interrupt`.
+pub const CHAT_DISPATCH_INTERRUPT_PILL: &str = "Interrupt";
 
 /// Accessibility label for the send dispatch mode toggle pill (`Queue` vs `Interrupt`).
 pub const CHAT_DISPATCH_A11Y_TOGGLE: &str = "Toggle send dispatch mode between Queue and Interrupt";
@@ -262,20 +262,29 @@ pub const CHAT_COMPOSER_TOOLBAR_A11Y: &str = "Composer toolbar controls";
 /// Unified height in logical pixels for every chip in the chat composer toolbar.
 pub const CHAT_TOOLBAR_CHIP_HEIGHT_PX: f32 = 28.0;
 
-/// Unified horizontal padding in logical pixels for every chip in the chat composer toolbar.
-pub const CHAT_TOOLBAR_CHIP_PAD_X_PX: f32 = 10.0;
+/// Unified horizontal padding in logical pixels for text+icon chips in the chat composer toolbar.
+pub const CHAT_TOOLBAR_CHIP_PAD_X_PX: f32 = 9.0;
 
-/// Unified vector icon edge size in logical pixels for every chip in the chat composer toolbar.
+/// Compact horizontal padding in logical pixels for chips on narrow mobile viewports.
+pub const CHAT_TOOLBAR_CHIP_PAD_X_COMPACT_PX: f32 = 7.5;
+
+/// Unified vector icon edge size in logical pixels for text+icon chips in the chat composer toolbar.
 pub const CHAT_TOOLBAR_CHIP_ICON_PX: f32 = 13.0;
 
+/// Unified vector icon edge size in logical pixels for 28x28 circular icon-only composer toolbar buttons.
+pub const CHAT_TOOLBAR_ICON_ONLY_PX: f32 = 13.5;
+
 /// Unified icon-to-label gap in logical pixels inside every chip in the chat composer toolbar.
-pub const CHAT_TOOLBAR_CHIP_GAP_PX: f32 = 6.0;
+pub const CHAT_TOOLBAR_CHIP_GAP_PX: f32 = 5.0;
 
 /// Unified label font size in logical pixels for every chip in the chat composer toolbar.
 pub const CHAT_TOOLBAR_CHIP_FONT_PX: f32 = 12.0;
 
 /// Horizontal and vertical wrap gap in logical pixels between chips in the chat composer toolbar.
 pub const CHAT_TOOLBAR_ROW_GAP_PX: f32 = 6.0;
+
+/// Compact gap in logical pixels between chips on narrow mobile viewports.
+pub const CHAT_TOOLBAR_ROW_GAP_COMPACT_PX: f32 = 5.0;
 
 /// Accessibility label for the slim Agent Context & Trace Strip at the top of the chat pane.
 pub const CHAT_INSPECTOR_STRIP_A11Y: &str = "Agent context and execution trace strip";
@@ -376,8 +385,11 @@ pub const CHAT_CALL_LATENCY_LIVE: &str = "live";
 /// Log message recorded when call payload text is copied from the trace inspector.
 pub const CHAT_LOG_COPIED_CALL: &str = "Copied call trace payload to clipboard";
 
-/// Maximum scrollable body height in logical pixels for the expanded Chat Inspector drawer.
+/// Maximum scrollable body height in logical pixels for the expanded Chat Inspector drawer on desktop/tablet.
 pub const CHAT_INSPECTOR_MAX_BODY_PX: f32 = 240.0;
+
+/// Maximum scrollable body height in logical pixels for the expanded Chat Inspector drawer on compact mobile viewports.
+pub const CHAT_INSPECTOR_MAX_BODY_COMPACT_PX: f32 = 176.0;
 
 /// Compact vertical top padding in logical pixels for the slim Agent Context & Trace Strip.
 pub const CHAT_INSPECTOR_STRIP_PAD_TOP_PX: f32 = 4.0;
@@ -389,7 +401,7 @@ pub const CHAT_INSPECTOR_STRIP_PAD_BOTTOM_PX: f32 = 2.0;
 pub const CHAT_INSPECTOR_MINI_CHIP_HEIGHT_PX: f32 = 24.0;
 
 /// Default Calls chip label when zero calls have been recorded in the active thread.
-pub const CHAT_CALLS_EMPTY_CHIP: &str = "Calls (0)";
+pub const CHAT_CALLS_EMPTY_CHIP: &str = "Calls 0";
 
 /// Accessibility label for the Mission Charter & Coordination chip in the Chat Inspector Strip.
 pub const CHAT_INSPECTOR_A11Y_CHARTER: &str = "Toggle Mission Charter and coordination inspector";
@@ -417,3 +429,18 @@ pub const CHAT_CHARTER_SEC_DECISIONS: &str = "Pinned Decisions";
 
 /// Section heading for active territory leases and verified blackboard facts inside the Charter drawer.
 pub const CHAT_CHARTER_SEC_BLACKBOARD: &str = "Shared Blackboard (Leases & Facts)";
+
+/// Accessibility label prefix for the circular annular context-window occupancy gauge button.
+pub const CHAT_CONTEXT_RING_A11Y: &str = "Context window occupancy";
+
+/// Edge dimension in logical pixels for the GPU annular circular context occupancy ring canvas.
+pub const CHAT_CONTEXT_RING_CANVAS_PX: f32 = 18.0;
+
+/// Angular tessellation segment count for smooth annular ring progress arc sweeps.
+pub(crate) const CHAT_CONTEXT_RING_SEGMENTS: usize = 36;
+
+/// Context occupancy percentage threshold transitioning the ring fill to warning color.
+pub(crate) const CHAT_CONTEXT_RING_WARN_PCT: u8 = 70;
+
+/// Context occupancy percentage threshold transitioning the ring fill to destructive color.
+pub(crate) const CHAT_CONTEXT_RING_CRIT_PCT: u8 = 88;

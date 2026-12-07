@@ -1,5 +1,44 @@
 use super::*;
 
+/// Mounts a single labeled [`EuvInput`] wrapped in [`EuvField`] with optional password masking.
+///
+/// # Arguments
+///
+/// - `&str` - Field label text.
+/// - `Signal<String>` - Bound reactive input text signal.
+/// - `&str` - Input placeholder text.
+/// - `bool` - `true` to mask sensitive API keys as password dots.
+/// - `ThemeTokens` - Active design tokens.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted labeled form field handle.
+#[must_use]
+fn mount_model_text_field(
+    label: &str,
+    value: Signal<String>,
+    placeholder: &str,
+    is_password: bool,
+    tokens: ThemeTokens,
+) -> NodeId {
+    let input_node: NodeId = view! {
+        EuvInput {
+            value: value
+            placeholder: placeholder.to_string()
+            password: is_password
+            tokens: tokens
+        }
+    };
+    view! {
+        EuvField {
+            label: label.to_string()
+            error: String::new()
+            control: input_node
+            tokens: tokens
+        }
+    }
+}
+
 /// Mounts the Codex/Cline/OpenCode-aligned Custom Model & Provider Configuration modal body.
 ///
 /// # Arguments
@@ -84,6 +123,7 @@ pub fn mount_models_modal_body(state: &AgentClientState, tokens: ThemeTokens) ->
             );
             let ctrl_row_style: Style = style! {
                 FlexDirection::Row
+                FlexWrap::Wrap
                 AlignItems::Center
                 Gap(SPACE_XS)
                 FlexShrink(0.0)
@@ -126,45 +166,32 @@ pub fn mount_models_modal_body(state: &AgentClientState, tokens: ThemeTokens) ->
         .style(style! { FlexShrink(0.0) })
         .child(saved_host)
         .mount();
-    let id_input: NodeId = view! {
-        EuvInput {
-            value: state.get_model_form_id()
-            placeholder: MOD_FIELD_ID_PLACEHOLDER.to_string()
-            tokens: tokens
-        }
-    };
-    let id_field: NodeId = view! {
-        EuvField {
-            label: MOD_FIELD_ID_LABEL.to_string()
-            error: String::new()
-            control: id_input
-            tokens: tokens
-        }
-    };
-    let name_input: NodeId = view! {
-        EuvInput {
-            value: state.get_model_form_name()
-            placeholder: MOD_FIELD_NAME_PLACEHOLDER.to_string()
-            tokens: tokens
-        }
-    };
-    let name_field: NodeId = view! {
-        EuvField {
-            label: MOD_FIELD_NAME_LABEL.to_string()
-            error: String::new()
-            control: name_input
-            tokens: tokens
-        }
-    };
+    let id_field: NodeId = mount_model_text_field(
+        MOD_FIELD_ID_LABEL,
+        state.get_model_form_id(),
+        MOD_FIELD_ID_PLACEHOLDER,
+        false,
+        tokens,
+    );
+    let name_field: NodeId = mount_model_text_field(
+        MOD_FIELD_NAME_LABEL,
+        state.get_model_form_name(),
+        MOD_FIELD_NAME_PLACEHOLDER,
+        false,
+        tokens,
+    );
     let pair_cell_style: Style = style! {
         FlexGrow(1.0)
         FlexShrink(1.0)
-        MinWidth(Length::Px(0.0))
+        FlexBasis(Length::Px(MOD_PAIR_FIELD_MIN_PX))
+        MinWidth(Length::Px(MOD_PAIR_FIELD_MIN_PX))
+        MaxWidth(Length::Percent(100.0))
         FlexDirection::Column
     };
     let pair_row_style: Style = style! {
         Width(Length::Percent(100.0))
         FlexDirection::Row
+        FlexWrap::Wrap
         AlignItems::Start
         Gap(SPACE_SM)
         FlexShrink(0.0)
@@ -202,82 +229,41 @@ pub fn mount_models_modal_body(state: &AgentClientState, tokens: ThemeTokens) ->
             tokens: tokens
         }
     };
-    let url_input: NodeId = view! {
-        EuvInput {
-            value: state.get_model_form_base_url()
-            placeholder: MOD_FIELD_URL_PLACEHOLDER.to_string()
-            tokens: tokens
-        }
-    };
-    let url_field: NodeId = view! {
-        EuvField {
-            label: MOD_FIELD_URL_LABEL.to_string()
-            error: String::new()
-            control: url_input
-            tokens: tokens
-        }
-    };
-    let key_input: NodeId = view! {
-        EuvInput {
-            value: state.get_model_form_api_key()
-            placeholder: MOD_FIELD_KEY_PLACEHOLDER.to_string()
-            password: true
-            tokens: tokens
-        }
-    };
-    let key_field: NodeId = view! {
-        EuvField {
-            label: MOD_FIELD_KEY_LABEL.to_string()
-            error: String::new()
-            control: key_input
-            tokens: tokens
-        }
-    };
-    let model_input: NodeId = view! {
-        EuvInput {
-            value: state.get_model_form_model_id()
-            placeholder: MOD_FIELD_MODEL_PLACEHOLDER.to_string()
-            tokens: tokens
-        }
-    };
-    let model_field: NodeId = view! {
-        EuvField {
-            label: MOD_FIELD_MODEL_LABEL.to_string()
-            error: String::new()
-            control: model_input
-            tokens: tokens
-        }
-    };
-    let max_tok_input: NodeId = view! {
-        EuvInput {
-            value: state.get_model_form_max_tokens()
-            placeholder: MOD_FIELD_MAX_TOK_PLACEHOLDER.to_string()
-            tokens: tokens
-        }
-    };
-    let max_tok_field: NodeId = view! {
-        EuvField {
-            label: MOD_FIELD_MAX_TOK_LABEL.to_string()
-            error: String::new()
-            control: max_tok_input
-            tokens: tokens
-        }
-    };
-    let temp_input: NodeId = view! {
-        EuvInput {
-            value: state.get_model_form_temperature()
-            placeholder: MOD_FIELD_TEMP_PLACEHOLDER.to_string()
-            tokens: tokens
-        }
-    };
-    let temp_field: NodeId = view! {
-        EuvField {
-            label: MOD_FIELD_TEMP_LABEL.to_string()
-            error: String::new()
-            control: temp_input
-            tokens: tokens
-        }
-    };
+    let url_field: NodeId = mount_model_text_field(
+        MOD_FIELD_URL_LABEL,
+        state.get_model_form_base_url(),
+        MOD_FIELD_URL_PLACEHOLDER,
+        false,
+        tokens,
+    );
+    let key_field: NodeId = mount_model_text_field(
+        MOD_FIELD_KEY_LABEL,
+        state.get_model_form_api_key(),
+        MOD_FIELD_KEY_PLACEHOLDER,
+        true,
+        tokens,
+    );
+    let model_field: NodeId = mount_model_text_field(
+        MOD_FIELD_MODEL_LABEL,
+        state.get_model_form_model_id(),
+        MOD_FIELD_MODEL_PLACEHOLDER,
+        false,
+        tokens,
+    );
+    let max_tok_field: NodeId = mount_model_text_field(
+        MOD_FIELD_MAX_TOK_LABEL,
+        state.get_model_form_max_tokens(),
+        MOD_FIELD_MAX_TOK_PLACEHOLDER,
+        false,
+        tokens,
+    );
+    let temp_field: NodeId = mount_model_text_field(
+        MOD_FIELD_TEMP_LABEL,
+        state.get_model_form_temperature(),
+        MOD_FIELD_TEMP_PLACEHOLDER,
+        false,
+        tokens,
+    );
     let numeric_pair_row: NodeId = view! {
         row {
             style: pair_row_style
@@ -445,6 +431,7 @@ pub fn mount_models_modal_body(state: &AgentClientState, tokens: ThemeTokens) ->
         Width(Length::Percent(100.0))
         FlexDirection::Column
         Gap(SPACE_SM)
+        Padding(Edges::new(0.0, 0.0, SPACE_SM, 0.0))
         FlexShrink(0.0)
     };
     view! {

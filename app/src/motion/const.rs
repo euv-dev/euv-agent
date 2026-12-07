@@ -15,14 +15,32 @@ pub const MOTION_REVEAL_SECS: f32 = 0.15;
 /// Modal and Command Palette entrance duration in seconds (`180ms`).
 pub const MOTION_MODAL_SECS: f32 = 0.18;
 
-/// Slide-over drawer entrance duration in seconds (`200ms`).
-pub const MOTION_DRAWER_SECS: f32 = 0.20;
+/// Modal and Command Palette dismiss duration in seconds (`140ms`).
+pub const MOTION_MODAL_EXIT_SECS: f32 = 0.14;
+
+/// Slide-over drawer entrance duration in seconds (`220ms`).
+pub const MOTION_DRAWER_SECS: f32 = 0.22;
+
+/// Slide-over drawer exit duration in seconds (`180ms`).
+pub const MOTION_DRAWER_EXIT_SECS: f32 = 0.18;
+
+/// Slide-over drawer partial-drag snap-back duration in seconds (`160ms`).
+pub const MOTION_DRAWER_SNAP_SECS: f32 = 0.16;
+
+/// Full-screen edge-to-edge overlay entrance duration in seconds (`220ms`).
+pub const MOTION_FULLSCREEN_SECS: f32 = 0.22;
+
+/// Full-screen edge-to-edge overlay dismiss duration in seconds (`180ms`).
+pub const MOTION_FULLSCREEN_EXIT_SECS: f32 = 0.18;
 
 /// Subtle upward settle offset in logical pixels for center view switches (`4px`).
 pub const MOTION_VIEW_ENTER_Y_PX: f32 = 4.0;
 
 /// Subtle upward settle offset in logical pixels for modal dialog entrances (`8px`).
 pub const MOTION_MODAL_ENTER_Y_PX: f32 = 8.0;
+
+/// Subtle upward settle offset in logical pixels for full-screen edge-to-edge overlays (`40px`).
+pub const MOTION_FULLSCREEN_ENTER_Y_PX: f32 = 40.0;
 
 /// Subtle upward settle offset in logical pixels for expandable section reveals (`4px`).
 pub const MOTION_REVEAL_Y_PX: f32 = 4.0;
@@ -39,5 +57,5 @@ pub const MOTION_MICRO_FROM_OPACITY: f32 = 0.92;
 /// Initial high-legibility opacity for view, modal, and reveal entrances (`0.96 -> 1.0`), preserving WCAG 2.1 AA contrast from frame 1.
 pub const MOTION_SURFACE_FROM_OPACITY: f32 = 0.96;
 
-/// Subtle entrance scale for modal dialog cards (`0.98 -> 1.0`).
-pub const MOTION_MODAL_FROM_SCALE: f32 = 0.98;
+/// Subtle entrance scale for modal dialog cards (`0.96 -> 1.0`).
+pub const MOTION_MODAL_FROM_SCALE: f32 = 0.96;

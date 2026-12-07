@@ -1,0 +1,1368 @@
+use super::*;
+
+/// Mounts a unified `28px` `RADIUS_PILL` action button matching `euv-ui` hover invariance across all 34 themes.
+///
+/// # Arguments
+///
+/// - `String` - Concise button label text.
+/// - `String` - Accessible screen-reader / automation label.
+/// - `EuvTone` - Semantic visual tone (`Primary`, `Destructive`, `Warning`, or `Neutral`).
+/// - `ThemeTokens` - Active design tokens.
+/// - `F` - Click handler closure.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted pill button handle.
+#[must_use]
+fn mount_skills_pill_btn<F>(
+    label: String,
+    a11y_label: String,
+    tone: EuvTone,
+    tokens: ThemeTokens,
+    on_click: F,
+) -> NodeId
+where
+    F: Fn(&UiEvent) + 'static,
+{
+    let pal: ThemePalette = tokens.get_palette();
+    let geo: ThemeGeometry = tokens.get_geometry();
+    let (idle_bg, hover_bg, fg, border_col): (Color, Color, Color, Color) = match tone {
+        EuvTone::Primary => {
+            let bg: Color = pal.get_primary();
+            let text_col: Color = pal.readable_foreground_with(pal.get_primary_foreground(), bg);
+            let hov: Color = blend_over(pal.get_background().with_alpha(32), bg);
+            (bg, hov, text_col, bg)
+        }
+        EuvTone::Destructive => {
+            let bg: Color = pal.get_destructive();
+            let text_col: Color =
+                pal.readable_foreground_with(pal.get_destructive_foreground(), bg);
+            let hov: Color = blend_over(pal.get_background().with_alpha(32), bg);
+            (bg, hov, text_col, bg)
+        }
+        EuvTone::Warning => (
+            pal.get_muted(),
+            pal.get_accent(),
+            pal.get_foreground(),
+            pal.get_warning(),
+        ),
+        EuvTone::Neutral | EuvTone::Success => (
+            pal.get_muted(),
+            pal.get_accent(),
+            pal.get_foreground(),
+            pal.get_border(),
+        ),
+    };
+    let lbl_style: Style = style! {
+        FontSize(SKILLS_PILL_FONT_PX)
+        FontWeight::Medium
+        TextColor(fg)
+        PointerEvents::None
+    };
+    let btn_style: Style = style! {
+        Width(Length::FitContent)
+        Height(Length::Px(SKILLS_PILL_HEIGHT_PX))
+        FlexDirection::Row
+        AlignItems::Center
+        JustifyContent::Center
+        Padding(Edges::new(0.0, SKILLS_PILL_PAD_X_PX, 0.0, SKILLS_PILL_PAD_X_PX))
+        Background(idle_bg)
+        Border::new(geo.get_border_width(), border_col)
+        Radius(RADIUS_PILL)
+        CursorIcon::Pointer
+        FlexShrink(0.0)
+    };
+    let hover_paint: PaintStyle = style! {
+        Background(hover_bg)
+        Border::new(geo.get_border_width(), border_col)
+        Radius(RADIUS_PILL)
+    }
+    .get_paint();
+    let btn: NodeId = view! {
+        row {
+            style: btn_style
+            role: A11yRole::Button
+            a11y_label: a11y_label
+            on_click: on_click
+            text {
+                style: lbl_style
+                { label }
+            }
+        }
+    };
+    let ctx: Context = current_context();
+    ctx.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            if let Some(node) = tree.get_node_mut(btn) {
+                let _: &mut SceneNode = node.set_hover_style(Some(hover_paint));
+            }
+        },
+        (),
+    );
+    btn
+}
+
+/// Bumps the local skills revision counter and triggers a Tier 0 progressive rescan so workspace switches and mutations refresh immediately.
+///
+/// # Arguments
+///
+/// - `&AgentClientState` - Shared client state holding the workspace engine and progressive state.
+/// - `Signal<u64>` - Reactive revision counter driving managed skill list re-reads.
+fn refresh_managed_skills_inventory(state: &AgentClientState, refresh_rev: Signal<u64>) {
+    let next_rev: u64 = refresh_rev.get_untracked().wrapping_add(1);
+    let _: bool = refresh_rev.set(next_rev);
+    state.rescan_progressive_rules();
+}
+
+/// Polls a background native skill fetch channel using non-blocking `Context::schedule_timeout` without freezing the UI thread.
+///
+/// # Arguments
+///
+/// - `Receiver<Result<SkillFetchOutcome, String>>` - One-shot worker channel receiving the remote fetch outcome.
+/// - `AgentClientState` - Shared client state for refreshing progressive skills upon completion.
+/// - `Signal<u64>` - Reactive managed skills revision counter.
+/// - `Signal<Option<SkillNameConflict>>` - Pending collision card signal.
+/// - `Signal<String>` - Active busy indicator signal.
+/// - `Signal<(bool, String)>` - Status notice `(is_error, message)` signal.
+/// - `Signal<String>` - URL draft input signal cleared upon successful install.
+#[cfg(not(target_arch = "wasm32"))]
+fn schedule_fetch_poll(
+    rx: Receiver<Result<SkillFetchOutcome, String>>,
+    state: AgentClientState,
+    refresh_rev: Signal<u64>,
+    conflict_sig: Signal<Option<SkillNameConflict>>,
+    busy_sig: Signal<String>,
+    notice_sig: Signal<(bool, String)>,
+    url_sig: Signal<String>,
+) {
+    let ctx: Context = current_context();
+    let _: u64 = ctx.schedule_timeout(SKILLS_POLL_INTERVAL_MS, move || match rx.try_recv() {
+        Ok(Ok(SkillFetchOutcome::Installed(item))) => {
+            let _: bool = busy_sig.set(String::new());
+            let _: bool = conflict_sig.set(None);
+            let _: bool = url_sig.set(String::new());
+            let _: bool = notice_sig.set((
+                false,
+                format!(
+                    "Installed skill `{}` into {}",
+                    item.get_name(),
+                    item.get_scope().dir_hint()
+                ),
+            ));
+            refresh_managed_skills_inventory(&state, refresh_rev);
+        }
+        Ok(Ok(SkillFetchOutcome::Overwritten(item))) => {
+            let _: bool = busy_sig.set(String::new());
+            let _: bool = conflict_sig.set(None);
+            let _: bool = url_sig.set(String::new());
+            let _: bool = notice_sig.set((
+                false,
+                format!(
+                    "Overwrote skill `{}` in {}",
+                    item.get_name(),
+                    item.get_scope().dir_hint()
+                ),
+            ));
+            refresh_managed_skills_inventory(&state, refresh_rev);
+        }
+        Ok(Ok(SkillFetchOutcome::Conflict(conflict))) => {
+            let _: bool = busy_sig.set(String::new());
+            let _: bool = notice_sig.set((
+                false,
+                format!(
+                    "Name collision for `{}` — choose Keep Existing, Overwrite, or Auto-Rename.",
+                    conflict.get_skill_name()
+                ),
+            ));
+            let _: bool = conflict_sig.set(Some(conflict));
+        }
+        Ok(Err(err)) => {
+            let _: bool = busy_sig.set(String::new());
+            let _: bool = notice_sig.set((true, err));
+        }
+        Err(TryRecvError::Empty) => {
+            schedule_fetch_poll(
+                rx,
+                state,
+                refresh_rev,
+                conflict_sig,
+                busy_sig,
+                notice_sig,
+                url_sig,
+            );
+        }
+        Err(TryRecvError::Disconnected) => {
+            let _: bool = busy_sig.set(String::new());
+            let _: bool = notice_sig.set((true, SKILLS_MSG_WORKER_CLOSED.to_string()));
+        }
+    });
+}
+
+/// Polls a background native skill re-fetch channel using `Context::schedule_timeout` and updates reactive signals when complete.
+///
+/// # Arguments
+///
+/// - `Receiver<Result<ManagedSkillItem, String>>` - One-shot worker channel receiving the updated skill item.
+/// - `AgentClientState` - Shared client state for refreshing progressive skills upon completion.
+/// - `Signal<u64>` - Reactive managed skills revision counter.
+/// - `Signal<String>` - Active busy indicator signal.
+/// - `Signal<(bool, String)>` - Status notice `(is_error, message)` signal.
+#[cfg(not(target_arch = "wasm32"))]
+fn schedule_refetch_poll(
+    rx: Receiver<Result<ManagedSkillItem, String>>,
+    state: AgentClientState,
+    refresh_rev: Signal<u64>,
+    busy_sig: Signal<String>,
+    notice_sig: Signal<(bool, String)>,
+) {
+    let ctx: Context = current_context();
+    let _: u64 = ctx.schedule_timeout(SKILLS_POLL_INTERVAL_MS, move || match rx.try_recv() {
+        Ok(Ok(item)) => {
+            let _: bool = busy_sig.set(String::new());
+            let _: bool = notice_sig.set((
+                false,
+                format!(
+                    "Re-fetched and overwrote `{}` ({})",
+                    item.get_name(),
+                    item.scope_badge_label()
+                ),
+            ));
+            refresh_managed_skills_inventory(&state, refresh_rev);
+        }
+        Ok(Err(err)) => {
+            let _: bool = busy_sig.set(String::new());
+            let _: bool = notice_sig.set((true, err));
+        }
+        Err(TryRecvError::Empty) => {
+            schedule_refetch_poll(rx, state, refresh_rev, busy_sig, notice_sig);
+        }
+        Err(TryRecvError::Disconnected) => {
+            let _: bool = busy_sig.set(String::new());
+            let _: bool = notice_sig.set((true, SKILLS_MSG_WORKER_CLOSED.to_string()));
+        }
+    });
+}
+
+/// Mounts a compact comparison box inside the Skill Name Collision Decision Card.
+///
+/// # Arguments
+///
+/// - `&str` - Box heading (`Existing` or `Incoming`).
+/// - `&str` - Source badge label (`Local` or `URL`).
+/// - `String` - Description line.
+/// - `String` - Secondary path, URL, or content preview caption.
+/// - `ThemeTokens` - Active design tokens.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted comparison panel node.
+#[must_use]
+fn mount_conflict_side_box(
+    heading: &str,
+    source_badge: &str,
+    description: String,
+    detail: String,
+    tokens: ThemeTokens,
+) -> NodeId {
+    let pal: ThemePalette = tokens.get_palette();
+    let geo: ThemeGeometry = tokens.get_geometry();
+    let badge: NodeId = view! {
+        EuvBadge {
+            label: source_badge.to_string()
+            tone: EuvTone::Neutral
+            tokens: tokens
+        }
+    };
+    let box_style: Style = style! {
+        FlexGrow(1.0)
+        FlexShrink(1.0)
+        MinWidth(Length::Px(140.0))
+        FlexDirection::Column
+        Gap(4.0)
+        Padding(Edges::new(SPACE_SM, SPACE_SM, SPACE_SM, SPACE_SM))
+        Background(pal.get_muted())
+        Border::new(geo.get_border_width(), pal.get_border())
+        Radius(geo.get_radius_sm())
+    };
+    let hdr_row_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Row
+        AlignItems::Center
+        JustifyContent::SpaceBetween
+        Gap(SPACE_XS)
+    };
+    let hdr_txt_style: Style = style! {
+        FontSize(11.5)
+        FontWeight::SemiBold
+        TextColor(pal.get_foreground())
+    };
+    let desc_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(12.0)
+        TextColor(pal.get_foreground())
+        Overflow::Hidden
+        TextOverflow::Ellipsis
+    };
+    let detail_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(11.0)
+        TextColor(pal.get_muted_foreground())
+        Overflow::Hidden
+        TextOverflow::Ellipsis
+    };
+    let heading_owned: String = heading.to_string();
+    view! {
+        column {
+            style: box_style
+            row {
+                style: hdr_row_style
+                text {
+                    style: hdr_txt_style
+                    { heading_owned }
+                }
+                { badge }
+            }
+            text {
+                style: desc_style
+                { description }
+            }
+            text {
+                style: detail_style
+                { detail }
+            }
+        }
+    }
+}
+
+/// Mounts the interactive Name Collision Decision Card offering `Keep Existing`, `Overwrite`, and `Auto-Rename (<name>-2)`.
+///
+/// # Arguments
+///
+/// - `&SkillNameConflict` - Active name collision payload.
+/// - `&AgentClientState` - Shared client state.
+/// - `Signal<u64>` - Reactive managed skills revision counter.
+/// - `Signal<Option<SkillNameConflict>>` - Pending conflict signal cleared once resolved.
+/// - `Signal<(bool, String)>` - Status notice signal.
+/// - `ThemeTokens` - Active design tokens.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted collision decision card node.
+#[must_use]
+fn mount_skill_conflict_card(
+    conflict: &SkillNameConflict,
+    state: &AgentClientState,
+    refresh_rev: Signal<u64>,
+    conflict_sig: Signal<Option<SkillNameConflict>>,
+    notice_sig: Signal<(bool, String)>,
+    tokens: ThemeTokens,
+) -> NodeId {
+    let pal: ThemePalette = tokens.get_palette();
+    let geo: ThemeGeometry = tokens.get_geometry();
+    let scope_badge: NodeId = view! {
+        EuvBadge {
+            label: conflict.get_scope().display_label().to_string()
+            tone: EuvTone::Warning
+            tokens: tokens
+        }
+    };
+    let existing_detail: String = conflict
+        .try_get_existing_source_url()
+        .map(|url: &str| url.to_string())
+        .unwrap_or_else(|| conflict.get_existing_path().clone());
+    let existing_box: NodeId = mount_conflict_side_box(
+        SKILLS_CONFLICT_EXISTING_HDR,
+        conflict.existing_source_label(),
+        conflict.get_existing_description().clone(),
+        existing_detail,
+        tokens,
+    );
+    let incoming_detail: String = if conflict.get_incoming_content_preview().is_empty() {
+        conflict.get_incoming_source_url().clone()
+    } else {
+        format!(
+            "{} · {}",
+            conflict.get_incoming_source_url(),
+            conflict.get_incoming_content_preview()
+        )
+    };
+    let incoming_box: NodeId = mount_conflict_side_box(
+        SKILLS_CONFLICT_INCOMING_HDR,
+        SKILL_SOURCE_LABEL_URL,
+        conflict.get_incoming_description().clone(),
+        incoming_detail,
+        tokens,
+    );
+    let conflict_keep: SkillNameConflict = conflict.clone();
+    let st_keep: AgentClientState = state.clone();
+    let on_keep = move |_: &UiEvent| {
+        let ws_root: PathBuf = st_keep.get_engine().workspace_root();
+        match resolve_skill_conflict(
+            &ws_root,
+            &conflict_keep,
+            SkillCollisionResolution::KeepExisting,
+        ) {
+            Ok(_) => {
+                let _: bool = conflict_sig.set(None);
+                let _: bool = notice_sig.set((false, SKILLS_MSG_KEPT_EXISTING.to_string()));
+            }
+            Err(err) => {
+                let _: bool = notice_sig.set((true, err));
+            }
+        }
+    };
+    let keep_btn: NodeId = mount_skills_pill_btn(
+        SKILL_RESOLUTION_LABEL_KEEP.to_string(),
+        SKILLS_A11Y_KEEP_EXISTING.to_string(),
+        EuvTone::Neutral,
+        tokens,
+        on_keep,
+    );
+    let conflict_over: SkillNameConflict = conflict.clone();
+    let st_over: AgentClientState = state.clone();
+    let on_overwrite = move |_: &UiEvent| {
+        let ws_root: PathBuf = st_over.get_engine().workspace_root();
+        match resolve_skill_conflict(
+            &ws_root,
+            &conflict_over,
+            SkillCollisionResolution::OverwriteIncoming,
+        ) {
+            Ok(Some(item)) => {
+                let _: bool = conflict_sig.set(None);
+                let _: bool = notice_sig.set((
+                    false,
+                    format!(
+                        "Overwrote `{}` in {}",
+                        item.get_name(),
+                        item.get_scope().dir_hint()
+                    ),
+                ));
+                refresh_managed_skills_inventory(&st_over, refresh_rev);
+            }
+            Ok(None) => {
+                let _: bool = conflict_sig.set(None);
+            }
+            Err(err) => {
+                let _: bool = notice_sig.set((true, err));
+            }
+        }
+    };
+    let overwrite_btn: NodeId = mount_skills_pill_btn(
+        SKILL_RESOLUTION_LABEL_OVERWRITE.to_string(),
+        SKILLS_A11Y_OVERWRITE.to_string(),
+        EuvTone::Destructive,
+        tokens,
+        on_overwrite,
+    );
+    let conflict_ren: SkillNameConflict = conflict.clone();
+    let st_ren: AgentClientState = state.clone();
+    let on_rename = move |_: &UiEvent| {
+        let ws_root: PathBuf = st_ren.get_engine().workspace_root();
+        match resolve_skill_conflict(
+            &ws_root,
+            &conflict_ren,
+            SkillCollisionResolution::AutoRename,
+        ) {
+            Ok(Some(item)) => {
+                let _: bool = conflict_sig.set(None);
+                let _: bool = notice_sig.set((
+                    false,
+                    format!(
+                        "Auto-renamed and installed `{}` in {}",
+                        item.get_name(),
+                        item.get_scope().dir_hint()
+                    ),
+                ));
+                refresh_managed_skills_inventory(&st_ren, refresh_rev);
+            }
+            Ok(None) => {
+                let _: bool = conflict_sig.set(None);
+            }
+            Err(err) => {
+                let _: bool = notice_sig.set((true, err));
+            }
+        }
+    };
+    let rename_label: String = format!(
+        "{SKILL_RESOLUTION_LABEL_RENAME} ({})",
+        conflict.get_suggested_rename()
+    );
+    let rename_btn: NodeId = mount_skills_pill_btn(
+        rename_label,
+        SKILLS_A11Y_AUTORENAME.to_string(),
+        EuvTone::Primary,
+        tokens,
+        on_rename,
+    );
+    let card_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Column
+        Gap(SPACE_SM)
+        Padding(Edges::new(SPACE_SM, SPACE_MD, SPACE_SM, SPACE_MD))
+        Background(pal.get_card())
+        Border::new(geo.get_border_width(), pal.get_warning())
+        Radius(geo.get_radius_md())
+    };
+    let top_row_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Row
+        FlexWrap::Wrap
+        AlignItems::Center
+        JustifyContent::SpaceBetween
+        Gap(SPACE_XS)
+    };
+    let title_style: Style = style! {
+        FontSize(13.0)
+        FontWeight::SemiBold
+        TextColor(pal.get_foreground())
+    };
+    let sub_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(11.5)
+        TextColor(pal.get_muted_foreground())
+    };
+    let compare_row_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Row
+        FlexWrap::Wrap
+        AlignItems::Stretch
+        Gap(SPACE_SM)
+    };
+    let actions_row_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Row
+        FlexWrap::Wrap
+        AlignItems::Center
+        Gap(6.0)
+    };
+    let title_text: String = format!("{SKILLS_CONFLICT_TITLE}: {}", conflict.get_skill_name());
+    view! {
+        column {
+            style: card_style
+            row {
+                style: top_row_style
+                text {
+                    style: title_style
+                    { title_text }
+                }
+                { scope_badge }
+            }
+            text {
+                style: sub_style
+                { SKILLS_CONFLICT_SUBTITLE }
+            }
+            row {
+                style: compare_row_style
+                { existing_box }
+                { incoming_box }
+            }
+            row {
+                style: actions_row_style
+                { keep_btn }
+                { overwrite_btn }
+                { rename_btn }
+            }
+        }
+    }
+}
+
+/// Mounts a compact cross-scope duplicate resolution card allowing the user to keep one scope or auto-rename the duplicate.
+///
+/// # Arguments
+///
+/// - `&str` - Duplicated skill name present in both Workspace and Global `.agents/skills/`.
+/// - `&AgentClientState` - Shared client state.
+/// - `Signal<u64>` - Reactive managed skills revision counter.
+/// - `Signal<(bool, String)>` - Status notice signal.
+/// - `ThemeTokens` - Active design tokens.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted cross-scope duplicate decision card.
+#[must_use]
+fn mount_cross_scope_duplicate_card(
+    skill_name: &str,
+    state: &AgentClientState,
+    refresh_rev: Signal<u64>,
+    notice_sig: Signal<(bool, String)>,
+    tokens: ThemeTokens,
+) -> NodeId {
+    let pal: ThemePalette = tokens.get_palette();
+    let geo: ThemeGeometry = tokens.get_geometry();
+    let dup_badge: NodeId = view! {
+        EuvBadge {
+            label: SKILLS_BADGE_DUPLICATE.to_string()
+            tone: EuvTone::Warning
+            tokens: tokens
+        }
+    };
+    let name_ws: String = skill_name.to_string();
+    let st_ws: AgentClientState = state.clone();
+    let on_keep_ws = move |_: &UiEvent| {
+        let ws_root: PathBuf = st_ws.get_engine().workspace_root();
+        match resolve_cross_scope_duplicate(
+            &ws_root,
+            &name_ws,
+            SkillInstallScope::WorkspaceDotAgents,
+            false,
+        ) {
+            Ok(()) => {
+                let _: bool = notice_sig.set((
+                    false,
+                    format!("Kept Workspace copy of `{name_ws}` and removed Global duplicate."),
+                ));
+                refresh_managed_skills_inventory(&st_ws, refresh_rev);
+            }
+            Err(err) => {
+                let _: bool = notice_sig.set((true, err));
+            }
+        }
+    };
+    let keep_ws_btn: NodeId = mount_skills_pill_btn(
+        SKILLS_DUP_BTN_KEEP_WS.to_string(),
+        format!("{SKILLS_DUP_BTN_KEEP_WS} {skill_name}"),
+        EuvTone::Neutral,
+        tokens,
+        on_keep_ws,
+    );
+    let name_gl: String = skill_name.to_string();
+    let st_gl: AgentClientState = state.clone();
+    let on_keep_gl = move |_: &UiEvent| {
+        let ws_root: PathBuf = st_gl.get_engine().workspace_root();
+        match resolve_cross_scope_duplicate(
+            &ws_root,
+            &name_gl,
+            SkillInstallScope::GlobalDotAgents,
+            false,
+        ) {
+            Ok(()) => {
+                let _: bool = notice_sig.set((
+                    false,
+                    format!("Kept Global copy of `{name_gl}` and removed Workspace duplicate."),
+                ));
+                refresh_managed_skills_inventory(&st_gl, refresh_rev);
+            }
+            Err(err) => {
+                let _: bool = notice_sig.set((true, err));
+            }
+        }
+    };
+    let keep_gl_btn: NodeId = mount_skills_pill_btn(
+        SKILLS_DUP_BTN_KEEP_GLOBAL.to_string(),
+        format!("{SKILLS_DUP_BTN_KEEP_GLOBAL} {skill_name}"),
+        EuvTone::Neutral,
+        tokens,
+        on_keep_gl,
+    );
+    let name_ren: String = skill_name.to_string();
+    let st_ren: AgentClientState = state.clone();
+    let on_rename_gl = move |_: &UiEvent| {
+        let ws_root: PathBuf = st_ren.get_engine().workspace_root();
+        match resolve_cross_scope_duplicate(
+            &ws_root,
+            &name_ren,
+            SkillInstallScope::WorkspaceDotAgents,
+            true,
+        ) {
+            Ok(()) => {
+                let _: bool = notice_sig.set((
+                    false,
+                    format!("Auto-renamed Global copy of `{name_ren}` to resolve collision."),
+                ));
+                refresh_managed_skills_inventory(&st_ren, refresh_rev);
+            }
+            Err(err) => {
+                let _: bool = notice_sig.set((true, err));
+            }
+        }
+    };
+    let rename_btn: NodeId = mount_skills_pill_btn(
+        SKILLS_DUP_BTN_RENAME_GLOBAL.to_string(),
+        format!("{SKILLS_DUP_BTN_RENAME_GLOBAL} {skill_name}"),
+        EuvTone::Primary,
+        tokens,
+        on_rename_gl,
+    );
+    let card_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Column
+        Gap(6.0)
+        Padding(Edges::new(SPACE_SM, SPACE_MD, SPACE_SM, SPACE_MD))
+        Background(pal.get_card())
+        Border::new(geo.get_border_width(), pal.get_warning())
+        Radius(geo.get_radius_md())
+    };
+    let top_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Row
+        FlexWrap::Wrap
+        AlignItems::Center
+        JustifyContent::SpaceBetween
+        Gap(SPACE_XS)
+    };
+    let title_style: Style = style! {
+        FontSize(12.5)
+        FontWeight::SemiBold
+        TextColor(pal.get_foreground())
+    };
+    let row_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Row
+        FlexWrap::Wrap
+        AlignItems::Center
+        Gap(6.0)
+    };
+    let title_text: String = format!("{SKILLS_DUP_TITLE}: {skill_name}");
+    view! {
+        column {
+            style: card_style
+            row {
+                style: top_style
+                text {
+                    style: title_style
+                    { title_text }
+                }
+                { dup_badge }
+            }
+            row {
+                style: row_style
+                { keep_ws_btn }
+                { keep_gl_btn }
+                { rename_btn }
+            }
+        }
+    }
+}
+
+/// Mounts a single unified `.agents` skill row card displaying badges and `Load`/`Unload`, `Re-Fetch`, and `Delete` actions.
+///
+/// # Arguments
+///
+/// - `&ManagedSkillItem` - Unified local or URL-managed skill item.
+/// - `bool` - Whether this skill is currently loaded in Tier 1 active context.
+/// - `&AgentClientState` - Shared client state.
+/// - `Signal<u64>` - Reactive managed skills revision counter.
+/// - `Signal<String>` - Active busy indicator signal.
+/// - `Signal<(bool, String)>` - Status notice signal.
+/// - `ThemeTokens` - Active design tokens.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted managed skill card node.
+#[must_use]
+fn mount_managed_skill_card(
+    item: &ManagedSkillItem,
+    is_active: bool,
+    state: &AgentClientState,
+    refresh_rev: Signal<u64>,
+    busy_sig: Signal<String>,
+    notice_sig: Signal<(bool, String)>,
+    tokens: ThemeTokens,
+) -> NodeId {
+    let pal: ThemePalette = tokens.get_palette();
+    let geo: ThemeGeometry = tokens.get_geometry();
+    let scope_badge: NodeId = view! {
+        EuvBadge {
+            label: item.scope_badge_label().to_string()
+            tone: EuvTone::Neutral
+            tokens: tokens
+        }
+    };
+    let source_tone: EuvTone = if item.is_url_managed() {
+        EuvTone::Primary
+    } else {
+        EuvTone::Neutral
+    };
+    let source_badge: NodeId = view! {
+        EuvBadge {
+            label: item.source_badge_label().to_string()
+            tone: source_tone
+            tokens: tokens
+        }
+    };
+    let open_path: String = item.get_skill_md_path().clone();
+    let open_name: String = item.get_name().clone();
+    let st_open: AgentClientState = state.clone();
+    let on_open = move |_: &UiEvent| {
+        st_open.open_local_file_preview(&open_path, &open_name);
+    };
+    let name_style: Style = style! {
+        FontSize(13.5)
+        FontWeight::SemiBold
+        TextColor(pal.get_foreground())
+        Overflow::Hidden
+        TextOverflow::Ellipsis
+        PointerEvents::None
+    };
+    let title_btn_style: Style = style! {
+        FlexGrow(1.0)
+        FlexShrink(1.0)
+        MinWidth(Length::Px(120.0))
+        FlexDirection::Row
+        AlignItems::Center
+        Padding(Edges::new(3.0, 6.0, 3.0, 6.0))
+        Radius(geo.get_radius_sm())
+        Background(COLOR_TRANSPARENT)
+        CursorIcon::Pointer
+    };
+    let title_hover: PaintStyle = style! {
+        Background(pal.get_accent())
+        Radius(geo.get_radius_sm())
+    }
+    .get_paint();
+    let title_a11y: String = format!("{SKILLS_A11Y_OPEN_SKILL} {}", item.get_name());
+    let title_btn: NodeId = view! {
+        row {
+            style: title_btn_style
+            role: A11yRole::Button
+            a11y_label: title_a11y
+            on_click: on_open
+            text {
+                style: name_style
+                { item.get_name().clone() }
+            }
+        }
+    };
+    let ctx: Context = current_context();
+    ctx.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            if let Some(node) = tree.get_node_mut(title_btn) {
+                let _: &mut SceneNode = node.set_hover_style(Some(title_hover));
+            }
+        },
+        (),
+    );
+    let badge_row_style: Style = style! {
+        FlexDirection::Row
+        FlexWrap::Wrap
+        AlignItems::Center
+        Gap(4.0)
+        FlexShrink(0.0)
+    };
+    let badges_row: NodeId = view! {
+        row {
+            style: badge_row_style
+            { scope_badge }
+            { source_badge }
+        }
+    };
+    if is_active {
+        let active_badge: NodeId = view! {
+            EuvBadge {
+                label: SKILLS_BADGE_ACTIVE.to_string()
+                tone: EuvTone::Success
+                tokens: tokens
+            }
+        };
+        ctx.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                tree.append_child(badges_row, active_badge);
+            },
+            (),
+        );
+    }
+    if item.get_has_duplicate_across_scopes() {
+        let dup_badge: NodeId = view! {
+            EuvBadge {
+                label: SKILLS_BADGE_DUPLICATE.to_string()
+                tone: EuvTone::Warning
+                tokens: tokens
+            }
+        };
+        ctx.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                tree.append_child(badges_row, dup_badge);
+            },
+            (),
+        );
+    }
+    let top_row_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Row
+        FlexWrap::Wrap
+        AlignItems::Center
+        JustifyContent::SpaceBetween
+        Gap(6.0)
+    };
+    let top_row: NodeId = view! {
+        row {
+            style: top_row_style
+            { title_btn }
+            { badges_row }
+        }
+    };
+    let desc_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(12.0)
+        TextColor(pal.get_muted_foreground())
+        Overflow::Hidden
+        TextOverflow::Ellipsis
+    };
+    let meta_caption: String = match (item.try_get_source_url(), item.try_get_fetched_at()) {
+        (Some(url), Some(ts)) if !ts.is_empty() => format!("{url} · {ts}"),
+        (Some(url), _) => url.to_string(),
+        (None, _) => item.get_skill_md_path().clone(),
+    };
+    let meta_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(11.0)
+        TextColor(pal.get_muted_foreground())
+        Overflow::Hidden
+        TextOverflow::Ellipsis
+    };
+    let actions_row_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Row
+        FlexWrap::Wrap
+        AlignItems::Center
+        Gap(6.0)
+    };
+    let actions_row: NodeId = view! {
+        row {
+            style: actions_row_style
+        }
+    };
+    let load_name: String = item.get_name().clone();
+    let st_load: AgentClientState = state.clone();
+    let toggle_btn: NodeId = if is_active {
+        let on_unload = move |_: &UiEvent| {
+            st_load.unload_progressive_skill(&load_name);
+        };
+        mount_skills_pill_btn(
+            SKILLS_BTN_UNLOAD.to_string(),
+            format!("{SKILLS_A11Y_UNLOAD} {}", item.get_name()),
+            EuvTone::Neutral,
+            tokens,
+            on_unload,
+        )
+    } else {
+        let on_load = move |_: &UiEvent| {
+            st_load.load_progressive_skill(&load_name);
+        };
+        mount_skills_pill_btn(
+            SKILLS_BTN_LOAD.to_string(),
+            format!("{SKILLS_A11Y_LOAD} {}", item.get_name()),
+            EuvTone::Primary,
+            tokens,
+            on_load,
+        )
+    };
+    let mut action_btns: Vec<NodeId> = vec![toggle_btn];
+    if item.is_url_managed() {
+        let refetch_name: String = item.get_name().clone();
+        let refetch_scope: SkillInstallScope = item.get_scope();
+        let st_refetch: AgentClientState = state.clone();
+        let on_refetch = move |_: &UiEvent| {
+            if !busy_sig.get_untracked().is_empty() {
+                return;
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let ws_root: PathBuf = st_refetch.get_engine().workspace_root();
+                let target_name: String = refetch_name.clone();
+                let _: bool = busy_sig.set(SKILLS_MSG_REFETCHING_REMOTE.to_string());
+                let _: bool = notice_sig.set((false, format!("Re-fetching `{target_name}`…")));
+                let (tx, rx): SkillRefetchChannel = channel();
+                let _: JoinHandle<()> = spawn(move || {
+                    let res: Result<ManagedSkillItem, String> =
+                        refetch_and_overwrite_skill(&ws_root, &target_name, refetch_scope);
+                    let _: Result<(), SendError<Result<ManagedSkillItem, String>>> = tx.send(res);
+                });
+                schedule_refetch_poll(rx, st_refetch.clone(), refresh_rev, busy_sig, notice_sig);
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                let _: (&String, SkillInstallScope, &AgentClientState) =
+                    (&refetch_name, refetch_scope, &st_refetch);
+                let _: bool = notice_sig.set((true, SKILLS_ERR_WASM_FETCH.to_string()));
+            }
+        };
+        let refetch_btn: NodeId = mount_skills_pill_btn(
+            SKILLS_BTN_REFETCH.to_string(),
+            format!("{SKILLS_A11Y_REFETCH} {}", item.get_name()),
+            EuvTone::Neutral,
+            tokens,
+            on_refetch,
+        );
+        action_btns.push(refetch_btn);
+    }
+    let del_name: String = item.get_name().clone();
+    let del_scope: SkillInstallScope = item.get_scope();
+    let st_del: AgentClientState = state.clone();
+    let on_delete = move |_: &UiEvent| {
+        let ws_root: PathBuf = st_del.get_engine().workspace_root();
+        match delete_managed_skill(&ws_root, &del_name, del_scope) {
+            Ok(()) => {
+                st_del.unload_progressive_skill(&del_name);
+                let _: bool = notice_sig.set((
+                    false,
+                    format!("Deleted `{del_name}` from {}", del_scope.dir_hint()),
+                ));
+                refresh_managed_skills_inventory(&st_del, refresh_rev);
+            }
+            Err(err) => {
+                let _: bool = notice_sig.set((true, err));
+            }
+        }
+    };
+    let delete_btn: NodeId = mount_skills_pill_btn(
+        SKILLS_BTN_DELETE.to_string(),
+        format!("{SKILLS_A11Y_DELETE} {}", item.get_name()),
+        EuvTone::Destructive,
+        tokens,
+        on_delete,
+    );
+    action_btns.push(delete_btn);
+    ctx.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            for btn in action_btns.into_iter() {
+                tree.append_child(actions_row, btn);
+            }
+        },
+        (),
+    );
+    let card_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Column
+        Gap(6.0)
+        Padding(Edges::new(SPACE_SM, SPACE_MD, SPACE_SM, SPACE_MD))
+        Background(pal.get_card())
+        Border::new(geo.get_border_width(), pal.get_border())
+        Radius(geo.get_radius_md())
+    };
+    view! {
+        column {
+            style: card_style
+            { top_row }
+            text {
+                style: desc_style
+                { item.get_description().clone() }
+            }
+            text {
+                style: meta_style
+                { meta_caption }
+            }
+            { actions_row }
+        }
+    }
+}
+
+/// Mounts the minimalist responsive `.agents` Skills URL Manager section supporting URL auto-fetch, interactive collision resolution, re-fetch overwrite, safe delete, and Load/Unload.
+///
+/// # Arguments
+///
+/// - `&AgentClientState` - Shared reactive client state.
+/// - `ThemeTokens` - Active design tokens.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted responsive Skills Manager container ready to embed in the Skills panel.
+#[must_use]
+pub fn mount_skills_manager_section(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
+    let pal: ThemePalette = tokens.get_palette();
+    let geo: ThemeGeometry = tokens.get_geometry();
+    let url_input_sig: Signal<String> = Signal::new(String::new());
+    let scope_idx_sig: Signal<usize> =
+        Signal::new(SkillInstallScope::WorkspaceDotAgents.to_index());
+    let refresh_rev: Signal<u64> = Signal::new(0);
+    let conflict_sig: Signal<Option<SkillNameConflict>> = Signal::new(None);
+    let busy_sig: Signal<String> = Signal::new(String::new());
+    let notice_sig: Signal<(bool, String)> = Signal::new((false, String::new()));
+    let prog_sig: Signal<ProgressiveContextState> = state.get_progressive_state();
+    let url_field_input: NodeId = view! {
+        EuvInput {
+            value: url_input_sig
+            placeholder: SKILLS_URL_PLACEHOLDER.to_string()
+            tokens: tokens
+        }
+    };
+    let input_wrap_style: Style = style! {
+        FlexGrow(1.0)
+        FlexShrink(1.0)
+        MinWidth(Length::Px(180.0))
+        FlexDirection::Column
+    };
+    let input_wrap: NodeId = view! {
+        column {
+            style: input_wrap_style
+            { url_field_input }
+        }
+    };
+    let st_controls: AgentClientState = state.clone();
+    let build_controls = move || -> Vec<NodeId> {
+        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let scope_idx: usize = scope_idx_sig.get();
+        let busy_text: String = busy_sig.get();
+        let is_busy: bool = !busy_text.is_empty();
+        let scope_label: &str = if scope_idx == 1 {
+            SKILLS_SCOPE_BTN_GLOBAL
+        } else {
+            SKILLS_SCOPE_BTN_WORKSPACE
+        };
+        let on_toggle_scope = move |_: &UiEvent| {
+            let next_idx: usize = if scope_idx_sig.get_untracked() == 0 {
+                1
+            } else {
+                0
+            };
+            let _: bool = scope_idx_sig.set(next_idx);
+        };
+        let scope_btn: NodeId = mount_skills_pill_btn(
+            scope_label.to_string(),
+            SKILLS_A11Y_TOGGLE_SCOPE.to_string(),
+            EuvTone::Neutral,
+            live_tok,
+            on_toggle_scope,
+        );
+        let st_fetch: AgentClientState = st_controls.clone();
+        let on_fetch = move |_: &UiEvent| {
+            if !busy_sig.get_untracked().is_empty() {
+                return;
+            }
+            let raw_url: String = url_input_sig.get_untracked().trim().to_string();
+            if raw_url.is_empty() {
+                let _: bool = notice_sig.set((true, SKILLS_ERR_EMPTY_URL.to_string()));
+                return;
+            }
+            let target_scope: SkillInstallScope =
+                SkillInstallScope::from_index(scope_idx_sig.get_untracked());
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let ws_root: PathBuf = st_fetch.get_engine().workspace_root();
+                let _: bool = busy_sig.set(SKILLS_MSG_FETCHING_REMOTE.to_string());
+                let _: bool = notice_sig.set((false, SKILLS_MSG_FETCHING_REMOTE.to_string()));
+                let (tx, rx): SkillFetchChannel = channel();
+                let _: JoinHandle<()> = spawn(move || {
+                    let res: Result<SkillFetchOutcome, String> =
+                        fetch_skill_from_url(&ws_root, &raw_url, target_scope, None);
+                    let _: Result<(), SendError<Result<SkillFetchOutcome, String>>> = tx.send(res);
+                });
+                schedule_fetch_poll(
+                    rx,
+                    st_fetch.clone(),
+                    refresh_rev,
+                    conflict_sig,
+                    busy_sig,
+                    notice_sig,
+                    url_input_sig,
+                );
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                let _: (SkillInstallScope, &AgentClientState) = (target_scope, &st_fetch);
+                let _: bool = notice_sig.set((true, SKILLS_ERR_WASM_FETCH.to_string()));
+            }
+        };
+        let fetch_lbl: &str = if is_busy {
+            SKILLS_BTN_FETCHING
+        } else {
+            SKILLS_BTN_FETCH
+        };
+        let fetch_btn: NodeId = mount_skills_pill_btn(
+            fetch_lbl.to_string(),
+            SKILLS_A11Y_FETCH_URL.to_string(),
+            EuvTone::Primary,
+            live_tok,
+            on_fetch,
+        );
+        let st_ref: AgentClientState = st_controls.clone();
+        let on_refresh = move |_: &UiEvent| {
+            refresh_managed_skills_inventory(&st_ref, refresh_rev);
+        };
+        let refresh_btn: NodeId = mount_skills_pill_btn(
+            SKILLS_BTN_REFRESH.to_string(),
+            SKILLS_A11Y_REFRESH.to_string(),
+            EuvTone::Neutral,
+            live_tok,
+            on_refresh,
+        );
+        vec![scope_btn, fetch_btn, refresh_btn]
+    };
+    let controls_row_style: Style = style! {
+        FlexDirection::Row
+        FlexWrap::Wrap
+        AlignItems::Center
+        Gap(6.0)
+        FlexShrink(0.0)
+    };
+    let controls_row: NodeId = view! {
+        row {
+            style: controls_row_style
+            bind_children: build_controls
+        }
+    };
+    let add_bar_row_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Row
+        FlexWrap::Wrap
+        AlignItems::Center
+        Gap(SPACE_SM)
+    };
+    let build_notice = move || -> Vec<NodeId> {
+        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let (is_err, msg): (bool, String) = notice_sig.get();
+        if msg.trim().is_empty() {
+            return Vec::new();
+        }
+        let tone: EuvTone = if is_err {
+            EuvTone::Destructive
+        } else {
+            EuvTone::Primary
+        };
+        let alert: NodeId = view! {
+            EuvAlert {
+                title: SKILLS_NOTICE_TITLE.to_string()
+                description: msg
+                tone: tone
+                tokens: live_tok
+            }
+        };
+        vec![alert]
+    };
+    let notice_host_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Column
+    };
+    let notice_host: NodeId = view! {
+        column {
+            style: notice_host_style
+            bind_children: build_notice
+        }
+    };
+    let st_conflict: AgentClientState = state.clone();
+    let build_conflict_host = move || -> Vec<NodeId> {
+        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let _: u64 = refresh_rev.get();
+        let _: usize = prog_sig.get().get_discovered().len();
+        let mut nodes: Vec<NodeId> = Vec::new();
+        if let Some(conflict) = conflict_sig.get() {
+            nodes.push(mount_skill_conflict_card(
+                &conflict,
+                &st_conflict,
+                refresh_rev,
+                conflict_sig,
+                notice_sig,
+                live_tok,
+            ));
+        }
+        let ws_root: PathBuf = st_conflict.get_engine().workspace_root();
+        let items: Vec<ManagedSkillItem> = list_managed_skills(&ws_root);
+        let mut seen_dups: BTreeSet<String> = BTreeSet::new();
+        for item in items.iter() {
+            if item.get_has_duplicate_across_scopes()
+                && seen_dups.insert(item.get_name().to_ascii_lowercase())
+            {
+                nodes.push(mount_cross_scope_duplicate_card(
+                    item.get_name(),
+                    &st_conflict,
+                    refresh_rev,
+                    notice_sig,
+                    live_tok,
+                ));
+            }
+        }
+        nodes
+    };
+    let conflict_host_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Column
+        Gap(SPACE_SM)
+    };
+    let conflict_host: NodeId = view! {
+        column {
+            style: conflict_host_style
+            bind_children: build_conflict_host
+        }
+    };
+    let st_list: AgentClientState = state.clone();
+    let build_skill_list = move || -> Vec<NodeId> {
+        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let _: u64 = refresh_rev.get();
+        let prog: ProgressiveContextState = prog_sig.get();
+        let ws_root: PathBuf = st_list.get_engine().workspace_root();
+        let items: Vec<ManagedSkillItem> = list_managed_skills(&ws_root);
+        if items.is_empty() {
+            let empty: NodeId = view! {
+                EuvEmpty {
+                    title: SKILLS_EMPTY_TITLE.to_string()
+                    description: SKILLS_EMPTY_DESC.to_string()
+                    tokens: live_tok
+                }
+            };
+            return vec![empty];
+        }
+        let mut cards: Vec<NodeId> = Vec::with_capacity(items.len());
+        for item in items.iter() {
+            let active: bool = prog.get_active_skills().contains_key(item.get_name());
+            cards.push(mount_managed_skill_card(
+                item,
+                active,
+                &st_list,
+                refresh_rev,
+                busy_sig,
+                notice_sig,
+                live_tok,
+            ));
+        }
+        cards
+    };
+    let list_host_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Column
+        Gap(SPACE_SM)
+    };
+    let list_host: NodeId = view! {
+        column {
+            style: list_host_style
+            bind_children: build_skill_list
+        }
+    };
+    let title_style: Style = style! {
+        FontSize(geo.get_font_body())
+        FontWeight::SemiBold
+        TextColor(pal.get_foreground())
+    };
+    let subtitle_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(11.5)
+        TextColor(pal.get_muted_foreground())
+    };
+    let add_card_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Column
+        Gap(SPACE_SM)
+        Padding(Edges::new(SPACE_SM, SPACE_MD, SPACE_SM, SPACE_MD))
+        Background(pal.get_card())
+        Border::new(geo.get_border_width(), pal.get_border())
+        Radius(geo.get_radius_md())
+    };
+    let root_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Column
+        Gap(SPACE_SM)
+    };
+    view! {
+        column {
+            style: root_style
+            column {
+                style: add_card_style
+                text {
+                    style: title_style
+                    { SKILLS_MGR_TITLE }
+                }
+                text {
+                    style: subtitle_style
+                    { SKILLS_MGR_SUBTITLE }
+                }
+                row {
+                    style: add_bar_row_style
+                    { input_wrap }
+                    { controls_row }
+                }
+                { notice_host }
+            }
+            { conflict_host }
+            { list_host }
+        }
+    }
+}

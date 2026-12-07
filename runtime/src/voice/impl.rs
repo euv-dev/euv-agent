@@ -1506,6 +1506,131 @@ impl VoiceEngineHandle {
         }
     }
 
+    /// Refreshes the cached list of installed cross-platform open-source voice runner binaries on disk.
+    pub fn refresh_runners(&self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let found: Vec<String> = list_open_source_voice_runners();
+            let mut guard: RwLockWriteGuard<'_, VoiceEngineInner> = self.write_inner();
+            guard.cached_runners = found;
+            guard.runners_loaded = true;
+        }
+    }
+
+    /// Returns `true` when the active TTS model is ready to synthesize locally (weights + runner installed) or configured for OpenAI-compatible API.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when active TTS can execute immediately without downloading assets.
+    #[must_use]
+    pub fn is_active_tts_ready(&self) -> bool {
+        let (cfg, models_dir): (VoiceConfig, PathBuf) = {
+            let guard: RwLockReadGuard<'_, VoiceEngineInner> = self.read_inner();
+            (guard.config.clone(), guard.models_dir.clone())
+        };
+        let active_id: &str = cfg.get_active_tts_model_id().as_str();
+        if active_id == VOICE_MODEL_ID_API_TTS {
+            return true;
+        }
+        let installed: Vec<String> = list_installed_voice_models(&models_dir);
+        if !installed.iter().any(|id: &String| id.as_str() == active_id) {
+            return false;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let has_sherpa: bool = resolve_voice_runner_binary(&[VOICE_CMD_SHERPA_TTS]).is_some();
+            let has_piper: bool = resolve_voice_runner_binary(&[VOICE_CMD_PIPER]).is_some();
+            let has_kokoro: bool = resolve_voice_runner_binary(&[VOICE_CMD_KOKORO_TTS]).is_some();
+            has_sherpa || has_piper || has_kokoro
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            false
+        }
+    }
+
+    /// Ensures the portable open-source `sherpa-onnx` voice runner binary is installed in `~/.euv-agent/bin/voice/`, streaming live progress updates.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut F` - Progress callback invoked with `(downloaded_bytes, total_bytes_opt, stage_label)`.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<PathBuf, String>` - Installed runner executable path or error diagnostic.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn ensure_runner_installed_with_progress<F>(
+        &self,
+        on_progress: &mut F,
+    ) -> Result<PathBuf, String>
+    where
+        F: FnMut(u64, Option<u64>, &str),
+    {
+        let bin_dir: PathBuf = default_voice_bin_dir();
+        let outcome: Result<PathBuf, String> =
+            ensure_voice_runner_installed_with_progress(&bin_dir, on_progress);
+        self.refresh_runners();
+        match outcome {
+            Ok(path) => {
+                self.set_last_error(None);
+                Ok(path)
+            }
+            Err(err) => {
+                self.set_last_error(Some(err.clone()));
+                Err(err)
+            }
+        }
+    }
+
+    /// Downloads a catalog model by `model_id` into this handle's `models_dir`, optionally auto-installing the portable `sherpa-onnx` runner and streaming progress callbacks.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Catalog voice model identifier.
+    /// - `bool` - Whether to automatically install the portable `sherpa-onnx` runner when required by the model.
+    /// - `&mut F` - Progress callback invoked with `(downloaded_bytes, total_bytes_opt, stage_label)`.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<PathBuf, String>` - Installed local weight path or error diagnostic.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn download_model_with_progress<F>(
+        &self,
+        model_id: &str,
+        ensure_runner: bool,
+        on_progress: &mut F,
+    ) -> Result<PathBuf, String>
+    where
+        F: FnMut(u64, Option<u64>, &str),
+    {
+        let Some(spec) = find_voice_model_spec(model_id) else {
+            return Err(ERR_VOICE_MODEL_NOT_FOUND.to_string());
+        };
+        let needs_sherpa_runner: bool = ensure_runner
+            && matches!(
+                spec.get_backend(),
+                VoiceBackendKind::Tts(TtsBackendKind::LocalNeuralModel)
+                    | VoiceBackendKind::Stt(SttBackendKind::LocalOnnxModel)
+            );
+        if needs_sherpa_runner {
+            let _: PathBuf = self.ensure_runner_installed_with_progress(on_progress)?;
+        }
+        let models_dir: PathBuf = self.models_dir();
+        let outcome: Result<PathBuf, String> =
+            download_voice_model_with_progress(&spec, &models_dir, on_progress);
+        self.refresh_runners();
+        match outcome {
+            Ok(path) => {
+                self.set_last_error(None);
+                Ok(path)
+            }
+            Err(err) => {
+                self.set_last_error(Some(err.clone()));
+                Err(err)
+            }
+        }
+    }
+
     /// Downloads a catalog model by `model_id` into this handle's `models_dir`.
     ///
     /// # Arguments

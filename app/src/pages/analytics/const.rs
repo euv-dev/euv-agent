@@ -74,3 +74,12 @@ pub const ANALYTICS_HDR_SHARE: &str = "Share";
 
 /// Table header caption for turns and latency column.
 pub const ANALYTICS_HDR_METRICS: &str = "Turns · Latency · Ok";
+
+/// Compact viewport width threshold switching Analytics cards and rows to tight mobile spacing.
+pub(crate) const ANALYTICS_COMPACT_BP_PX: f32 = 600.0;
+
+/// Desktop viewport width threshold expanding the Analytics KPI grid from 2x2 to 4 columns.
+pub(crate) const ANALYTICS_WIDE_KPI_BP_PX: f32 = 960.0;
+
+/// Unified height in logical pixels for Analytics model filter pills matching the 28px toolbar rhythm.
+pub(crate) const ANALYTICS_FILTER_PILL_HEIGHT_PX: f32 = 28.0;

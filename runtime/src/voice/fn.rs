@@ -407,7 +407,137 @@ pub fn save_voice_config(path: &Path, config: &VoiceConfig) -> Result<(), String
     Ok(())
 }
 
-/// Resolves the on-disk weight file path for `spec` inside `models_dir`, checking `<models_dir>/<id>/<filename>` first and flat `<models_dir>/<filename>` second.
+/// Parses the total byte size from an HTTP `Content-Range` header (e.g. `"bytes 0-1023/349886476"` -> `Some(349_886_476)`).
+///
+/// # Arguments
+///
+/// - `&str` - Raw `Content-Range` response header value.
+///
+/// # Returns
+///
+/// - `Option<u64>` - Parsed total byte size when known and numeric.
+#[must_use]
+pub fn parse_content_range_total(header_val: &str) -> Option<u64> {
+    let (_, total_part): (&str, &str) = header_val.trim().rsplit_once('/')?;
+    let trimmed: &str = total_part.trim();
+    if trimmed == "*" || trimmed.is_empty() {
+        return None;
+    }
+    trimmed.parse::<u64>().ok().filter(|n: &u64| *n > 0)
+}
+
+/// Extracts clean UTF-8 transcription text from `sherpa-onnx-offline` stdout and stderr output (supporting both JSON `{"text": "..."}` log lines and plain stdout).
+///
+/// # Arguments
+///
+/// - `&str` - Captured process stdout string.
+/// - `&str` - Captured process stderr string.
+///
+/// # Returns
+///
+/// - `String` - Clean extracted transcript text, or empty string when absent.
+#[must_use]
+pub fn parse_sherpa_stt_output(stdout: &str, stderr: &str) -> String {
+    for stream in [stdout, stderr] {
+        for line in stream.lines().rev() {
+            let trimmed: &str = line.trim();
+            if let Some(brace_idx) = trimmed.find('{')
+                && let Ok(parsed) = from_str::<Value>(&trimmed[brace_idx..])
+                && let Some(text) = parsed
+                    .get(VOICE_JSON_FIELD_TEXT)
+                    .and_then(|v: &Value| v.as_str())
+            {
+                let clean: &str = text.trim();
+                if !clean.is_empty() {
+                    return clean.to_string();
+                }
+            }
+        }
+    }
+    stdout.trim().to_string()
+}
+
+/// Recursively locates an extracted voice model weight file inside `dir` up to `max_depth` levels deep.
+///
+/// # Arguments
+///
+/// - `&Path` - Model directory root (`<models_dir>/<model_id>`).
+/// - `&str` - Preferred canonical filename from the catalog.
+/// - `usize` - Remaining recursive search depth.
+///
+/// # Returns
+///
+/// - `Option<PathBuf>` - First matching non-empty `.onnx` or `.bin` model weight path on disk.
+#[must_use]
+fn find_model_weight_in_dir(dir: &Path, filename: &str, max_depth: usize) -> Option<PathBuf> {
+    let exact: PathBuf = dir.join(filename);
+    if let Ok(meta) = fs::metadata(&exact)
+        && meta.is_file()
+        && meta.len() > 0
+    {
+        return Some(exact);
+    }
+    let mut subdirs: Vec<PathBuf> = Vec::new();
+    let mut fallback_onnx: Option<PathBuf> = None;
+    let mut fallback_bin: Option<PathBuf> = None;
+    let Ok(entries) = fs::read_dir(dir) else {
+        return None;
+    };
+    for entry in entries.flatten() {
+        let path: PathBuf = entry.path();
+        if path.is_dir() {
+            subdirs.push(path);
+            continue;
+        }
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        if !meta.is_file() || meta.len() == 0 {
+            continue;
+        }
+        let Some(name_str) = path.file_name().and_then(|n: &OsStr| n.to_str()) else {
+            continue;
+        };
+        if name_str == filename
+            || name_str == VOICE_ASSET_MODEL_INT8_ONNX
+            || name_str == VOICE_ASSET_MODEL_ONNX
+        {
+            return Some(path);
+        }
+        let ext: &str = path
+            .extension()
+            .and_then(|e: &OsStr| e.to_str())
+            .unwrap_or_default();
+        if ext.eq_ignore_ascii_case(VOICE_ASSET_EXT_ONNX)
+            && !name_str
+                .to_ascii_lowercase()
+                .starts_with(VOICE_ASSET_VOCODER_PREFIX)
+            && fallback_onnx.is_none()
+        {
+            fallback_onnx = Some(path);
+        } else if ext.eq_ignore_ascii_case(VOICE_ASSET_EXT_BIN)
+            && filename.ends_with(VOICE_ASSET_EXT_BIN)
+            && fallback_bin.is_none()
+        {
+            fallback_bin = Some(path);
+        }
+    }
+    if let Some(found) = fallback_onnx.or(fallback_bin) {
+        return Some(found);
+    }
+    if max_depth == 0 {
+        return None;
+    }
+    subdirs.sort();
+    for subdir in subdirs.iter() {
+        if let Some(found) = find_model_weight_in_dir(subdir, filename, max_depth - 1) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+/// Resolves the on-disk weight file path for `spec` inside `models_dir`, checking `<models_dir>/<id>/<filename>`, flat `<models_dir>/<filename>`, and extracted archive subdirectories.
 ///
 /// # Arguments
 ///
@@ -420,13 +550,19 @@ pub fn save_voice_config(path: &Path, config: &VoiceConfig) -> Result<(), String
 #[must_use]
 pub fn resolve_voice_model_path(models_dir: &Path, spec: &BuiltInVoiceModelSpec) -> PathBuf {
     let filename: &str = spec.get_filename().as_str();
-    let nested: PathBuf = models_dir.join(spec.get_id().as_str()).join(filename);
+    let model_dir: PathBuf = models_dir.join(spec.get_id().as_str());
+    let nested: PathBuf = model_dir.join(filename);
     if nested.is_file() {
         return nested;
     }
     let flat: PathBuf = models_dir.join(filename);
     if flat.is_file() {
         return flat;
+    }
+    if model_dir.is_dir()
+        && let Some(extracted) = find_model_weight_in_dir(&model_dir, filename, 2)
+    {
+        return extracted;
     }
     nested
 }
@@ -459,7 +595,431 @@ pub fn list_installed_voice_models(models_dir: &Path) -> Vec<String> {
     installed
 }
 
-/// Downloads an open-source voice model weight file into `<models_dir>/<model_id>/<filename>` via atomic temp-file rename.
+/// Returns `true` when `bytes` appear to be an accidental HTML error page instead of binary model or archive data.
+///
+/// # Arguments
+///
+/// - `&[u8]` - Leading bytes of a downloaded asset.
+///
+/// # Returns
+///
+/// - `bool` - `true` if leading bytes start with `<!doctype` or `<html`.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+fn looks_like_html_error_body(bytes: &[u8]) -> bool {
+    let sample_len: usize = bytes.len().min(64);
+    let prefix: String = String::from_utf8_lossy(&bytes[..sample_len])
+        .trim_start()
+        .to_ascii_lowercase();
+    prefix.starts_with(VOICE_HTML_PREFIX_DOCTYPE) || prefix.starts_with(VOICE_HTML_PREFIX_TAG)
+}
+
+/// Returns `true` when `url` points to a compressed archive (`.tar.bz2`, `.tar.gz`, `.tgz`, or `.zip`).
+///
+/// # Arguments
+///
+/// - `&str` - Download URL or archive filename.
+///
+/// # Returns
+///
+/// - `bool` - `true` when archive extraction is required after download.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+fn is_archive_url(url: &str) -> bool {
+    let clean: &str = url.split('?').next().unwrap_or(url);
+    let lower: String = clean.to_ascii_lowercase();
+    lower.ends_with(VOICE_ARCHIVE_EXT_TAR_BZ2)
+        || lower.ends_with(VOICE_ARCHIVE_EXT_TAR_GZ)
+        || lower.ends_with(VOICE_ARCHIVE_EXT_TGZ)
+        || lower.ends_with(VOICE_ARCHIVE_EXT_ZIP)
+}
+
+/// Derives a clean local filename from the final URL path segment.
+///
+/// # Arguments
+///
+/// - `&str` - Source HTTPS URL.
+///
+/// # Returns
+///
+/// - `String` - Filename component or default archive filename.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+fn filename_from_url(url: &str) -> String {
+    let clean: &str = url.split('?').next().unwrap_or(url);
+    clean
+        .rsplit('/')
+        .next()
+        .filter(|s: &&str| !s.is_empty())
+        .unwrap_or(VOICE_ARCHIVE_DEFAULT_NAME)
+        .to_string()
+}
+
+/// Builds a configured binary-safe `http-request` client with redirect following and automatic retries for voice asset downloads.
+///
+/// # Arguments
+///
+/// - `u64` - Overall request timeout in seconds.
+///
+/// # Returns
+///
+/// - `HttpClient` - Configured binary download HTTP client.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+fn build_voice_download_http_client(timeout_secs: u64) -> HttpClient {
+    let timeout_ms: u64 = timeout_secs.saturating_mul(1_000);
+    let connect_ms: u64 = VOICE_CONNECT_TIMEOUT_SECS
+        .saturating_mul(1_000)
+        .min(timeout_ms);
+    HttpClient::builder()
+        .timeout(timeout_ms)
+        .connect_timeout(connect_ms)
+        .keep_alive(true)
+        .decode(false)
+        .redirect(VOICE_MAX_REDIRECTS)
+        .retry(2)
+        .default_header(VOICE_HEADER_USER_AGENT, VOICE_USER_AGENT)
+        .build()
+}
+
+/// Sends a single HTTP `Range: bytes=<start>-<end>` GET request with bounded retries and full 3xx redirect following.
+///
+/// # Arguments
+///
+/// - `&HttpClient` - Configured binary download HTTP client.
+/// - `&str` - Source HTTPS URL.
+/// - `u64` - Inclusive start byte offset.
+/// - `u64` - Inclusive end byte offset.
+///
+/// # Returns
+///
+/// - `Result<HttpResponse, String>` - HTTP response or formatted error after retries are exhausted.
+#[cfg(not(target_arch = "wasm32"))]
+fn fetch_http_range_with_retries(
+    client: &HttpClient,
+    url: &str,
+    start: u64,
+    end: u64,
+) -> Result<HttpResponse, String> {
+    let range_header: String = format!("bytes={start}-{end}");
+    let mut last_err: String = String::new();
+    for attempt in 0..VOICE_DOWNLOAD_MAX_RETRIES {
+        let mut req: RequestBuilder = client.get(url);
+        let _: &mut RequestBuilder = req.header(VOICE_HEADER_RANGE, &range_header);
+        match req.send() {
+            Ok(resp) => {
+                let code: usize = resp.get_status_code();
+                if code == 206 || code == 200 {
+                    return Ok(resp);
+                }
+                last_err = format!("HTTP {code} for {range_header} from {url}");
+                if code < 500 && code != 429 {
+                    return Err(last_err);
+                }
+            }
+            Err(err) => {
+                last_err = format!("{err}");
+            }
+        }
+        if attempt + 1 < VOICE_DOWNLOAD_MAX_RETRIES {
+            sleep(Duration::from_millis(
+                400u64.saturating_mul((attempt as u64) + 1),
+            ));
+        }
+    }
+    Err(format!("download failed after retries ({last_err})"))
+}
+
+/// Streams a remote file at `url` to `dest_path` via atomic `.part` write, HTTP redirect following, 8 MiB `Range` chunking (bypassing the 64 MiB single-response cap), and live progress reporting.
+///
+/// # Arguments
+///
+/// - `&str` - Source HTTP or HTTPS URL.
+/// - `&Path` - Final destination file path on disk.
+/// - `&mut F` - Progress callback invoked with `(downloaded_bytes, total_bytes_opt, status_label)`.
+///
+/// # Returns
+///
+/// - `Result<u64, String>` - Total bytes written on success or descriptive error diagnostic.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn download_url_to_file_with_progress<F>(
+    url: &str,
+    dest_path: &Path,
+    on_progress: &mut F,
+) -> Result<u64, String>
+where
+    F: FnMut(u64, Option<u64>, &str),
+{
+    if let Some(parent) = dest_path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent)
+            .map_err(|err: io::Error| format!("create download dir failed: {err}"))?;
+    }
+    let part_name: String = format!(
+        "{}.{VOICE_PART_EXT}",
+        dest_path
+            .file_name()
+            .and_then(|n: &OsStr| n.to_str())
+            .unwrap_or(VOICE_ARCHIVE_DEFAULT_NAME)
+    );
+    let part_path: PathBuf = dest_path
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .join(part_name);
+    let client: HttpClient = build_voice_download_http_client(VOICE_DOWNLOAD_TIMEOUT_SECS);
+    let probe_end: u64 = VOICE_DOWNLOAD_PROBE_BYTES.saturating_sub(1);
+    let probe_res: Result<HttpResponse, String> =
+        fetch_http_range_with_retries(&client, url, 0, probe_end);
+    match probe_res {
+        Ok(first_resp) => {
+            let status: usize = first_resp.get_status_code();
+            let first_bytes: &[u8] = first_resp.bytes();
+            if first_bytes.is_empty() {
+                return Err(format!("downloaded empty file from {url}"));
+            }
+            if looks_like_html_error_body(first_bytes) {
+                return Err(format!(
+                    "server returned HTML page instead of binary asset from {url}"
+                ));
+            }
+            let mut file: File = File::create(&part_path)
+                .map_err(|err: io::Error| format!("create temp download file failed: {err}"))?;
+            file.write_all(first_bytes)
+                .map_err(|err: io::Error| format!("write download chunk failed: {err}"))?;
+            let mut written: u64 = first_bytes.len() as u64;
+            if status == 206 {
+                let total_opt: Option<u64> = first_resp
+                    .get_header(VOICE_HEADER_CONTENT_RANGE)
+                    .and_then(parse_content_range_total);
+                on_progress(written, total_opt, "");
+                if let Some(total) = total_opt {
+                    while written < total {
+                        let chunk_end: u64 = written
+                            .saturating_add(VOICE_RANGE_CHUNK_BYTES)
+                            .saturating_sub(1)
+                            .min(total.saturating_sub(1));
+                        let chunk_resp: HttpResponse =
+                            fetch_http_range_with_retries(&client, url, written, chunk_end)?;
+                        let chunk_bytes: &[u8] = chunk_resp.bytes();
+                        if chunk_bytes.is_empty() {
+                            let _: Result<(), io::Error> = fs::remove_file(&part_path);
+                            return Err(format!(
+                                "unexpected EOF at byte {written}/{total} from {url}"
+                            ));
+                        }
+                        file.write_all(chunk_bytes).map_err(|err: io::Error| {
+                            format!("write download chunk failed: {err}")
+                        })?;
+                        written = written.saturating_add(chunk_bytes.len() as u64);
+                        on_progress(written, Some(total), "");
+                    }
+                }
+            } else {
+                on_progress(written, Some(written), "");
+            }
+            file.flush()
+                .map_err(|err: io::Error| format!("flush temp download file failed: {err}"))?;
+            drop(file);
+            fs::rename(&part_path, dest_path)
+                .map_err(|err: io::Error| format!("commit downloaded file failed: {err}"))?;
+            Ok(written)
+        }
+        Err(http_err) => {
+            if let Some(curl_bin) = resolve_voice_runner_binary(&[VOICE_CMD_CURL]) {
+                let output: Output = Command::new(&curl_bin)
+                    .arg("-fL")
+                    .arg("--retry")
+                    .arg("3")
+                    .arg("--connect-timeout")
+                    .arg("30")
+                    .arg("-o")
+                    .arg(&part_path)
+                    .arg(url)
+                    .output()
+                    .map_err(|err: io::Error| {
+                        format!("download failed ({http_err}); curl launch failed: {err}")
+                    })?;
+                if !output.status.success() {
+                    let _: Result<(), io::Error> = fs::remove_file(&part_path);
+                    let stderr: String = String::from_utf8_lossy(&output.stderr).trim().to_string();
+                    return Err(format!(
+                        "download failed ({http_err}); curl error: {stderr}"
+                    ));
+                }
+                let size: u64 = fs::metadata(&part_path)
+                    .map(|m: Metadata| m.len())
+                    .unwrap_or(0);
+                if size == 0 {
+                    let _: Result<(), io::Error> = fs::remove_file(&part_path);
+                    return Err(format!("downloaded empty file from {url}"));
+                }
+                fs::rename(&part_path, dest_path)
+                    .map_err(|err: io::Error| format!("commit downloaded file failed: {err}"))?;
+                on_progress(size, Some(size), "");
+                return Ok(size);
+            }
+            Err(http_err)
+        }
+    }
+}
+
+/// Recursively applies Unix `0o755` executable permissions to all files inside `bin/` subdirectories under `root`.
+///
+/// # Arguments
+///
+/// - `&Path` - Extracted archive root directory.
+/// - `usize` - Remaining directory recursion depth.
+#[cfg(all(not(target_arch = "wasm32"), unix))]
+fn chmod_extracted_binaries(root: &Path, max_depth: usize) {
+    let Ok(entries) = fs::read_dir(root) else {
+        return;
+    };
+    let in_bin_dir: bool = root
+        .file_name()
+        .and_then(|n: &OsStr| n.to_str())
+        .is_some_and(|name: &str| name == VOICE_SUBDIR_BIN);
+    for entry in entries.flatten() {
+        let path: PathBuf = entry.path();
+        if path.is_dir() && max_depth > 0 {
+            chmod_extracted_binaries(&path, max_depth - 1);
+        } else if path.is_file() && in_bin_dir {
+            let _: Result<(), io::Error> =
+                fs::set_permissions(&path, Permissions::from_mode(0o755));
+        }
+    }
+}
+
+/// Extracts a downloaded `.tar.bz2`, `.tar.gz`, `.tgz`, or `.zip` archive cleanly into `dest_dir` and ensures extracted Unix binaries are executable.
+///
+/// # Arguments
+///
+/// - `&Path` - Local archive file path.
+/// - `&Path` - Target extraction directory.
+///
+/// # Returns
+///
+/// - `Result<(), String>` - `Ok(())` when extraction succeeds or actionable error diagnostic.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn extract_archive_into_dir(archive_path: &Path, dest_dir: &Path) -> Result<(), String> {
+    fs::create_dir_all(dest_dir)
+        .map_err(|err: io::Error| format!("create extraction dir failed: {err}"))?;
+    let name_lower: String = archive_path
+        .file_name()
+        .and_then(|n: &OsStr| n.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let output: Output = if name_lower.ends_with(VOICE_ARCHIVE_EXT_ZIP) {
+        if let Some(unzip_bin) = resolve_voice_runner_binary(&[VOICE_CMD_UNZIP]) {
+            Command::new(&unzip_bin)
+                .arg("-oq")
+                .arg(archive_path)
+                .arg("-d")
+                .arg(dest_dir)
+                .output()
+                .map_err(|err: io::Error| format!("launch unzip failed: {err}"))?
+        } else {
+            Command::new(VOICE_CMD_TAR)
+                .arg("-xf")
+                .arg(archive_path)
+                .arg("-C")
+                .arg(dest_dir)
+                .output()
+                .map_err(|err: io::Error| format!("launch tar for zip failed: {err}"))?
+        }
+    } else if name_lower.ends_with(VOICE_ARCHIVE_EXT_TAR_BZ2) {
+        Command::new(VOICE_CMD_TAR)
+            .arg("-xjf")
+            .arg(archive_path)
+            .arg("-C")
+            .arg(dest_dir)
+            .output()
+            .map_err(|err: io::Error| format!("launch tar -xjf failed: {err}"))?
+    } else {
+        Command::new(VOICE_CMD_TAR)
+            .arg("-xzf")
+            .arg(archive_path)
+            .arg("-C")
+            .arg(dest_dir)
+            .output()
+            .map_err(|err: io::Error| format!("launch tar -xzf failed: {err}"))?
+    };
+    if !output.status.success() {
+        let stderr: String = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(format!(
+            "extract archive {} failed: {stderr}",
+            archive_path.display()
+        ));
+    }
+    #[cfg(unix)]
+    chmod_extracted_binaries(dest_dir, 3);
+    Ok(())
+}
+
+/// Downloads an open-source voice model weight or archive into `<models_dir>/<model_id>/` with live progress callbacks, extracting `.tar.bz2`/`.tar.gz`/`.zip` bundles automatically.
+///
+/// # Arguments
+///
+/// - `&BuiltInVoiceModelSpec` - Catalog specification describing the weight URL and filename.
+/// - `&Path` - Target root directory (`~/.euv-agent/models/voice/`).
+/// - `&mut F` - Progress callback invoked with `(downloaded_bytes, total_bytes_opt, stage_label)`.
+///
+/// # Returns
+///
+/// - `Result<PathBuf, String>` - Final local weight path on success or descriptive error diagnostic.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn download_voice_model_with_progress<F>(
+    spec: &BuiltInVoiceModelSpec,
+    models_dir: &Path,
+    on_progress: &mut F,
+) -> Result<PathBuf, String>
+where
+    F: FnMut(u64, Option<u64>, &str),
+{
+    let url: &str = spec.get_download_url().trim();
+    let filename: &str = spec.get_filename().trim();
+    if url.is_empty() || filename.is_empty() {
+        return Err(ERR_VOICE_NO_DOWNLOAD_URL.to_string());
+    }
+    let model_subdir: PathBuf = models_dir.join(spec.get_id().as_str());
+    fs::create_dir_all(&model_subdir)
+        .map_err(|err: io::Error| format!("create voice model dir failed: {err}"))?;
+    if is_archive_url(url) {
+        let archive_name: String = filename_from_url(url);
+        let archive_path: PathBuf = model_subdir.join(&archive_name);
+        let _: u64 = download_url_to_file_with_progress(url, &archive_path, on_progress)?;
+        on_progress(0, None, VOICE_STAGE_EXTRACTING);
+        extract_archive_into_dir(&archive_path, &model_subdir)?;
+        let _: Result<(), io::Error> = fs::remove_file(&archive_path);
+        if spec.get_id().as_str() == VOICE_MODEL_ID_MATCHA_ZH_EN {
+            let vocoder_dest: PathBuf = model_subdir.join(VOICE_FILE_MATCHA_VOCODER);
+            if !vocoder_dest.is_file() {
+                on_progress(0, None, VOICE_STAGE_VOCODER);
+                let _: u64 = download_url_to_file_with_progress(
+                    VOICE_URL_MATCHA_VOCODER,
+                    &vocoder_dest,
+                    on_progress,
+                )?;
+            }
+        }
+        let resolved: PathBuf = resolve_voice_model_path(models_dir, spec);
+        if resolved.is_file() {
+            Ok(resolved)
+        } else {
+            Err(format!(
+                "extracted archive for `{}` in {}, but no model weight file was found",
+                spec.get_id(),
+                model_subdir.display()
+            ))
+        }
+    } else {
+        let dest_path: PathBuf = model_subdir.join(filename);
+        let _: u64 = download_url_to_file_with_progress(url, &dest_path, on_progress)?;
+        Ok(dest_path)
+    }
+}
+
+/// Downloads an open-source voice model weight file or archive into `<models_dir>/<model_id>/` via atomic temp-file rename and automatic extraction.
 ///
 /// # Arguments
 ///
@@ -474,36 +1034,7 @@ pub fn download_voice_model(
     spec: &BuiltInVoiceModelSpec,
     models_dir: &Path,
 ) -> Result<PathBuf, String> {
-    let url: &str = spec.get_download_url().trim();
-    let filename: &str = spec.get_filename().trim();
-    if url.is_empty() || filename.is_empty() {
-        return Err(ERR_VOICE_NO_DOWNLOAD_URL.to_string());
-    }
-    let model_subdir: PathBuf = models_dir.join(spec.get_id().as_str());
-    fs::create_dir_all(&model_subdir)
-        .map_err(|err: io::Error| format!("create voice model dir failed: {err}"))?;
-    let dest_path: PathBuf = model_subdir.join(filename);
-    let tmp_path: PathBuf = model_subdir.join(format!("{filename}.{VOICE_PART_EXT}"));
-    let client: HttpClient = build_voice_http_client(VOICE_DOWNLOAD_TIMEOUT_SECS);
-    let mut req: RequestBuilder = client.get(url);
-    let response: HttpResponse = req
-        .send()
-        .map_err(|err: RequestError| format!("download voice model failed: {err}"))?;
-    if !response.is_success() {
-        return Err(format!(
-            "download voice model HTTP {} from {url}",
-            response.get_status_code()
-        ));
-    }
-    let body_bytes: &[u8] = response.bytes();
-    if body_bytes.is_empty() {
-        return Err(format!("downloaded empty model file from {url}"));
-    }
-    fs::write(&tmp_path, body_bytes)
-        .map_err(|err: io::Error| format!("write temp voice model failed: {err}"))?;
-    fs::rename(&tmp_path, &dest_path)
-        .map_err(|err: io::Error| format!("commit voice model failed: {err}"))?;
-    Ok(dest_path)
+    download_voice_model_with_progress(spec, models_dir, &mut |_: u64, _: Option<u64>, _: &str| {})
 }
 
 /// WebAssembly stub rejecting local filesystem model downloads cleanly.
@@ -525,21 +1056,94 @@ pub fn download_voice_model(
     Err(ERR_VOICE_WASM_UNSUPPORTED.to_string())
 }
 
-/// Resolves a cross-platform open-source voice runner binary across `~/.euv-agent/bin/voice/`, `~/.hermes/tools/`, and `PATH`, appending `.exe` automatically on Windows.
+/// Downloads and extracts the portable cross-platform `sherpa-onnx` voice runner binary (`sherpa-onnx-offline-tts` & `sherpa-onnx-offline`) into `bin_dir` if not already installed.
 ///
 /// # Arguments
 ///
-/// - `&[&str]` - Ordered candidate executable stems (e.g. `&["sherpa-onnx-offline-tts", "kokoro-tts"]`).
+/// - `&Path` - Target local runner directory (`~/.euv-agent/bin/voice/`).
+/// - `&mut F` - Progress callback invoked with `(downloaded_bytes, total_bytes_opt, stage_label)`.
+///
+/// # Returns
+///
+/// - `Result<PathBuf, String>` - Path to the ready `sherpa-onnx-offline-tts` executable or error diagnostic.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn ensure_voice_runner_installed_with_progress<F>(
+    bin_dir: &Path,
+    on_progress: &mut F,
+) -> Result<PathBuf, String>
+where
+    F: FnMut(u64, Option<u64>, &str),
+{
+    if let Some(existing) = resolve_voice_runner_binary_in_dir(bin_dir, &[VOICE_CMD_SHERPA_TTS]) {
+        return Ok(existing);
+    }
+    let runtime_url: &str = open_source_runtime_download_url();
+    fs::create_dir_all(bin_dir)
+        .map_err(|err: io::Error| format!("create voice bin dir failed: {err}"))?;
+    let archive_name: String = filename_from_url(runtime_url);
+    let archive_path: PathBuf = bin_dir.join(&archive_name);
+    on_progress(0, None, VOICE_STAGE_INSTALLING_RUNNER);
+    let _: u64 = download_url_to_file_with_progress(runtime_url, &archive_path, on_progress)?;
+    on_progress(0, None, VOICE_STAGE_EXTRACTING);
+    extract_archive_into_dir(&archive_path, bin_dir)?;
+    let _: Result<(), io::Error> = fs::remove_file(&archive_path);
+    resolve_voice_runner_binary_in_dir(bin_dir, &[VOICE_CMD_SHERPA_TTS]).ok_or_else(|| {
+        format!(
+            "extracted portable voice runtime in {}, but `{VOICE_CMD_SHERPA_TTS}` binary was not found",
+            bin_dir.display()
+        )
+    })
+}
+
+/// Collects candidate executable search directories rooted at `base` (including `base/bin`, `base/*`, and `base/*/bin`).
+///
+/// # Arguments
+///
+/// - `&Path` - Root directory to inspect.
+/// - `&mut Vec<PathBuf>` - Output search directory list.
+#[cfg(not(target_arch = "wasm32"))]
+fn push_runner_search_subdirs(base: &Path, out: &mut Vec<PathBuf>) {
+    out.push(base.to_path_buf());
+    let direct_bin: PathBuf = base.join(VOICE_SUBDIR_BIN);
+    if direct_bin.is_dir() {
+        out.push(direct_bin);
+    }
+    let Ok(entries) = fs::read_dir(base) else {
+        return;
+    };
+    let mut children: Vec<PathBuf> = entries
+        .flatten()
+        .map(|e: DirEntry| e.path())
+        .filter(|p: &PathBuf| p.is_dir())
+        .collect();
+    children.sort();
+    for child in children.into_iter() {
+        let nested_bin: PathBuf = child.join(VOICE_SUBDIR_BIN);
+        if nested_bin.is_dir() {
+            out.push(nested_bin);
+        }
+        out.push(child);
+    }
+}
+
+/// Resolves a cross-platform open-source voice runner binary inside `bin_dir` (and its extracted subdirectories), `~/.hermes/tools/*`, and `PATH`, appending `.exe` automatically on Windows.
+///
+/// # Arguments
+///
+/// - `&Path` - Explicit portable voice runner root directory.
+/// - `&[&str]` - Ordered candidate executable stems.
 ///
 /// # Returns
 ///
 /// - `Option<PathBuf>` - First existing executable path on disk.
 #[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn resolve_voice_runner_binary(names: &[&str]) -> Option<PathBuf> {
-    let mut search_dirs: Vec<PathBuf> = vec![default_voice_bin_dir()];
+pub fn resolve_voice_runner_binary_in_dir(bin_dir: &Path, names: &[&str]) -> Option<PathBuf> {
+    let mut search_dirs: Vec<PathBuf> = Vec::new();
+    push_runner_search_subdirs(bin_dir, &mut search_dirs);
     if let Some(home) = resolve_voice_home_dir() {
-        search_dirs.push(home.join(VOICE_HERMES_DIR).join(VOICE_HERMES_TOOLS_DIR));
+        let hermes_tools: PathBuf = home.join(VOICE_HERMES_DIR).join(VOICE_HERMES_TOOLS_DIR);
+        push_runner_search_subdirs(&hermes_tools, &mut search_dirs);
     }
     if let Ok(path_var) = env::var(VOICE_ENV_PATH) {
         for dir in env::split_paths(&path_var) {
@@ -561,6 +1165,133 @@ pub fn resolve_voice_runner_binary(names: &[&str]) -> Option<PathBuf> {
                 return Some(candidate);
             }
         }
+    }
+    None
+}
+
+/// Resolves a cross-platform open-source voice runner binary across `~/.euv-agent/bin/voice/`, `~/.hermes/tools/`, and `PATH`, appending `.exe` automatically on Windows.
+///
+/// # Arguments
+///
+/// - `&[&str]` - Ordered candidate executable stems (e.g. `&["sherpa-onnx-offline-tts", "kokoro-tts"]`).
+///
+/// # Returns
+///
+/// - `Option<PathBuf>` - First existing executable path on disk.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+pub fn resolve_voice_runner_binary(names: &[&str]) -> Option<PathBuf> {
+    let bin_dir: PathBuf = default_voice_bin_dir();
+    resolve_voice_runner_binary_in_dir(&bin_dir, names)
+}
+
+/// Applies sibling `lib/` dynamic library search path (`DYLD_LIBRARY_PATH` / `LD_LIBRARY_PATH` / `PATH`) so portable shared `sherpa-onnx` runners resolve `libonnxruntime` and `libsherpa-onnx-*` cleanly without OS configuration.
+///
+/// # Arguments
+///
+/// - `&mut Command` - Runner command builder to configure.
+/// - `&Path` - Resolved runner executable path.
+#[cfg(not(target_arch = "wasm32"))]
+fn apply_runner_library_env(cmd: &mut Command, runner_bin: &Path) {
+    let Some(bin_parent) = runner_bin.parent() else {
+        return;
+    };
+    let mut lib_candidates: Vec<PathBuf> = Vec::new();
+    if let Some(root_dir) = bin_parent.parent() {
+        let sibling_lib: PathBuf = root_dir.join(VOICE_SUBDIR_LIB);
+        if sibling_lib.is_dir() {
+            lib_candidates.push(sibling_lib);
+        }
+    }
+    lib_candidates.push(bin_parent.to_path_buf());
+    #[cfg(target_os = "macos")]
+    {
+        let existing: String = env::var(VOICE_ENV_DYLD_LIBRARY_PATH).unwrap_or_default();
+        let mut parts: Vec<String> = lib_candidates
+            .iter()
+            .map(|p: &PathBuf| p.to_string_lossy().into_owned())
+            .collect();
+        if !existing.is_empty() {
+            parts.push(existing);
+        }
+        let _: &mut Command = cmd.env(VOICE_ENV_DYLD_LIBRARY_PATH, parts.join(":"));
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let existing: String = env::var(VOICE_ENV_LD_LIBRARY_PATH).unwrap_or_default();
+        let mut parts: Vec<String> = lib_candidates
+            .iter()
+            .map(|p: &PathBuf| p.to_string_lossy().into_owned())
+            .collect();
+        if !existing.is_empty() {
+            parts.push(existing);
+        }
+        let _: &mut Command = cmd.env(VOICE_ENV_LD_LIBRARY_PATH, parts.join(":"));
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let existing: String = env::var(VOICE_ENV_PATH).unwrap_or_default();
+        let mut parts: Vec<String> = lib_candidates
+            .iter()
+            .map(|p: &PathBuf| p.to_string_lossy().into_owned())
+            .collect();
+        if !existing.is_empty() {
+            parts.push(existing);
+        }
+        let _: &mut Command = cmd.env(VOICE_ENV_PATH, parts.join(";"));
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+    {
+        let _: (&mut Command, Vec<PathBuf>) = (cmd, lib_candidates);
+    }
+}
+
+/// Locates a named asset file (`tokens.txt`, `voices.bin`, `lexicon.txt`, `vocos-*.onnx`) in `base_dir` or one sibling/parent directory up.
+///
+/// # Arguments
+///
+/// - `&Path` - Primary model directory containing the `.onnx` weight.
+/// - `&Path` - Outer model root directory (`<models_dir>/<model_id>`).
+/// - `&str` - Target asset filename.
+///
+/// # Returns
+///
+/// - `Option<PathBuf>` - First existing asset file path.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+fn find_model_asset_file(base_dir: &Path, outer_dir: &Path, filename: &str) -> Option<PathBuf> {
+    let direct: PathBuf = base_dir.join(filename);
+    if direct.is_file() {
+        return Some(direct);
+    }
+    let outer: PathBuf = outer_dir.join(filename);
+    if outer.is_file() {
+        return Some(outer);
+    }
+    None
+}
+
+/// Locates a named asset subdirectory (`espeak-ng-data`, `dict`) in `base_dir` or `outer_dir`.
+///
+/// # Arguments
+///
+/// - `&Path` - Primary model directory containing the `.onnx` weight.
+/// - `&Path` - Outer model root directory (`<models_dir>/<model_id>`).
+/// - `&str` - Target subdirectory name.
+///
+/// # Returns
+///
+/// - `Option<PathBuf>` - First existing subdirectory path.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+fn find_model_asset_dir(base_dir: &Path, outer_dir: &Path, dirname: &str) -> Option<PathBuf> {
+    let direct: PathBuf = base_dir.join(dirname);
+    if direct.is_dir() {
+        return Some(direct);
+    }
+    let outer: PathBuf = outer_dir.join(dirname);
+    if outer.is_dir() {
+        return Some(outer);
     }
     None
 }
@@ -1384,7 +2115,7 @@ pub fn transcribe_audio_file(
     Err(ERR_VOICE_WASM_UNSUPPORTED.to_string())
 }
 
-/// Builds a configured `http-request` client with matching connect and request timeouts.
+/// Builds a configured `http-request` client with bounded redirect following, connect/request timeouts, and keep-alive pooling.
 ///
 /// # Arguments
 ///
@@ -1396,9 +2127,16 @@ pub fn transcribe_audio_file(
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn build_voice_http_client(timeout_secs: u64) -> HttpClient {
     let timeout_ms: u64 = timeout_secs.saturating_mul(1_000);
+    let connect_ms: u64 = VOICE_CONNECT_TIMEOUT_SECS
+        .saturating_mul(1_000)
+        .min(timeout_ms);
     HttpClient::builder()
         .timeout(timeout_ms)
-        .connect_timeout(timeout_ms)
+        .connect_timeout(connect_ms)
+        .keep_alive(true)
+        .redirect(VOICE_MAX_REDIRECTS)
+        .retry(2)
+        .default_header(VOICE_HEADER_USER_AGENT, VOICE_USER_AGENT)
         .build()
 }
 
@@ -1479,38 +2217,150 @@ fn synthesize_local_neural_to_wav(
         ));
     }
     let threads_str: String = optimal_voice_cpu_threads().to_string();
+    let safe_rate: f32 = config
+        .get_tts_rate()
+        .clamp(VOICE_TTS_RATE_MIN, VOICE_TTS_RATE_MAX);
+    let length_scale: String = format!("{:.3}", 1.0 / safe_rate);
     let is_piper_model: bool =
         model_id == VOICE_MODEL_ID_PIPER_ZH || model_id == VOICE_MODEL_ID_PIPER_EN;
-    if !is_piper_model
-        && let Some(sherpa_bin) = resolve_voice_runner_binary(&[VOICE_CMD_SHERPA_TTS])
-    {
-        let model_flag: &str = if model_id == VOICE_MODEL_ID_MATCHA_ZH_EN {
-            VOICE_SHERPA_ARG_MATCHA_MODEL
+    let weight_dir: &Path = weight_file.parent().unwrap_or(models_dir);
+    let outer_model_dir: PathBuf = models_dir.join(model_id);
+    if let Some(sherpa_bin) = resolve_voice_runner_binary(&[VOICE_CMD_SHERPA_TTS]) {
+        let mut cmd: Command = Command::new(&sherpa_bin);
+        apply_runner_library_env(&mut cmd, &sherpa_bin);
+        let can_run_sherpa: bool = if is_piper_model {
+            if let Some(tokens_path) =
+                find_model_asset_file(weight_dir, &outer_model_dir, VOICE_SHERPA_ARG_TOKENS_FILE)
+            {
+                let _: &mut Command = cmd
+                    .arg(VOICE_SHERPA_ARG_VITS_MODEL)
+                    .arg(&weight_file)
+                    .arg(VOICE_SHERPA_ARG_VITS_TOKENS)
+                    .arg(&tokens_path)
+                    .arg(VOICE_SHERPA_ARG_VITS_LENGTH_SCALE)
+                    .arg(&length_scale);
+                if let Some(data_dir) =
+                    find_model_asset_dir(weight_dir, &outer_model_dir, VOICE_ASSET_ESPEAK_DATA)
+                {
+                    let _: &mut Command = cmd.arg(VOICE_SHERPA_ARG_VITS_DATA_DIR).arg(&data_dir);
+                }
+                if let Some(lexicon_path) =
+                    find_model_asset_file(weight_dir, &outer_model_dir, VOICE_ASSET_LEXICON_TXT)
+                {
+                    let _: &mut Command = cmd.arg(VOICE_SHERPA_ARG_VITS_LEXICON).arg(&lexicon_path);
+                }
+                true
+            } else {
+                false
+            }
+        } else if model_id == VOICE_MODEL_ID_MATCHA_ZH_EN {
+            let _: &mut Command = cmd
+                .arg(VOICE_SHERPA_ARG_MATCHA_MODEL)
+                .arg(&weight_file)
+                .arg(VOICE_SHERPA_ARG_MATCHA_LENGTH_SCALE)
+                .arg(&length_scale);
+            if let Some(vocoder_path) =
+                find_model_asset_file(weight_dir, &outer_model_dir, VOICE_FILE_MATCHA_VOCODER)
+            {
+                let _: &mut Command = cmd.arg(VOICE_SHERPA_ARG_MATCHA_VOCODER).arg(&vocoder_path);
+            }
+            if let Some(tokens_path) =
+                find_model_asset_file(weight_dir, &outer_model_dir, VOICE_SHERPA_ARG_TOKENS_FILE)
+            {
+                let _: &mut Command = cmd.arg(VOICE_SHERPA_ARG_MATCHA_TOKENS).arg(&tokens_path);
+            }
+            if let Some(lexicon_path) =
+                find_model_asset_file(weight_dir, &outer_model_dir, VOICE_ASSET_LEXICON_TXT)
+            {
+                let _: &mut Command = cmd.arg(VOICE_SHERPA_ARG_MATCHA_LEXICON).arg(&lexicon_path);
+            }
+            if let Some(data_dir) =
+                find_model_asset_dir(weight_dir, &outer_model_dir, VOICE_ASSET_ESPEAK_DATA)
+            {
+                let _: &mut Command = cmd.arg(VOICE_SHERPA_ARG_MATCHA_DATA_DIR).arg(&data_dir);
+            }
+            if let Some(dict_dir) =
+                find_model_asset_dir(weight_dir, &outer_model_dir, VOICE_ASSET_DICT_DIR)
+            {
+                let _: &mut Command = cmd.arg(VOICE_SHERPA_ARG_MATCHA_DICT_DIR).arg(&dict_dir);
+            }
+            true
         } else {
-            VOICE_SHERPA_ARG_KOKORO_MODEL
+            let _: &mut Command = cmd
+                .arg(VOICE_SHERPA_ARG_KOKORO_MODEL)
+                .arg(&weight_file)
+                .arg(VOICE_SHERPA_ARG_KOKORO_LENGTH_SCALE)
+                .arg(&length_scale);
+            if let Some(voices_path) =
+                find_model_asset_file(weight_dir, &outer_model_dir, VOICE_ASSET_VOICES_BIN)
+            {
+                let _: &mut Command = cmd.arg(VOICE_SHERPA_ARG_KOKORO_VOICES).arg(&voices_path);
+            }
+            if let Some(tokens_path) =
+                find_model_asset_file(weight_dir, &outer_model_dir, VOICE_SHERPA_ARG_TOKENS_FILE)
+            {
+                let _: &mut Command = cmd.arg(VOICE_SHERPA_ARG_KOKORO_TOKENS).arg(&tokens_path);
+            }
+            if let Some(data_dir) =
+                find_model_asset_dir(weight_dir, &outer_model_dir, VOICE_ASSET_ESPEAK_DATA)
+            {
+                let _: &mut Command = cmd.arg(VOICE_SHERPA_ARG_KOKORO_DATA_DIR).arg(&data_dir);
+            }
+            let mut lexicons: Vec<String> = Vec::new();
+            for lex_name in [VOICE_ASSET_LEXICON_US_EN, VOICE_ASSET_LEXICON_ZH] {
+                if let Some(lex_path) =
+                    find_model_asset_file(weight_dir, &outer_model_dir, lex_name)
+                {
+                    lexicons.push(lex_path.to_string_lossy().into_owned());
+                }
+            }
+            if !lexicons.is_empty() {
+                let _: &mut Command = cmd
+                    .arg(VOICE_SHERPA_ARG_KOKORO_LEXICON)
+                    .arg(lexicons.join(","));
+            }
+            if let Some(dict_dir) =
+                find_model_asset_dir(weight_dir, &outer_model_dir, VOICE_ASSET_DICT_DIR)
+            {
+                let _: &mut Command = cmd.arg(VOICE_SHERPA_ARG_KOKORO_DICT_DIR).arg(&dict_dir);
+            }
+            true
         };
-        let output: Output = Command::new(&sherpa_bin)
-            .arg(model_flag)
-            .arg(&weight_file)
-            .arg(VOICE_SHERPA_ARG_NUM_THREADS)
-            .arg(&threads_str)
-            .arg(VOICE_SHERPA_ARG_OUTPUT_FILENAME)
-            .arg(output_path)
-            .arg(text)
-            .output()
-            .map_err(|err: io::Error| format!("launch sherpa-onnx-offline-tts failed: {err}"))?;
-        if !output.status.success() {
-            let stderr: String = String::from_utf8_lossy(&output.stderr).trim().to_string();
-            return Err(format!("sherpa-onnx-offline-tts failed: {stderr}"));
+        if can_run_sherpa {
+            let output: Output = cmd
+                .arg(VOICE_SHERPA_ARG_NUM_THREADS)
+                .arg(&threads_str)
+                .arg(VOICE_SHERPA_ARG_OUTPUT_FILENAME)
+                .arg(output_path)
+                .arg(text)
+                .output()
+                .map_err(|err: io::Error| {
+                    format!("launch sherpa-onnx-offline-tts failed: {err}")
+                })?;
+            if !output.status.success() {
+                let stderr: String = String::from_utf8_lossy(&output.stderr).trim().to_string();
+                return Err(format!("sherpa-onnx-offline-tts failed: {stderr}"));
+            }
+            if !output_path.is_file()
+                || fs::metadata(output_path)
+                    .map(|m: Metadata| m.len())
+                    .unwrap_or(0)
+                    == 0
+            {
+                return Err(format!(
+                    "sherpa-onnx-offline-tts completed without writing WAV output at {}",
+                    output_path.display()
+                ));
+            }
+            return Ok(VoiceSynthesisResult::new(
+                model_id.to_string(),
+                config.get_tts_voice_name().clone(),
+                output_path.to_string_lossy().into_owned(),
+                started.elapsed().as_millis() as u64,
+                VOICE_BACKEND_LOCAL_NEURAL_TTS.to_string(),
+                false,
+            ));
         }
-        return Ok(VoiceSynthesisResult::new(
-            model_id.to_string(),
-            config.get_tts_voice_name().clone(),
-            output_path.to_string_lossy().into_owned(),
-            started.elapsed().as_millis() as u64,
-            VOICE_BACKEND_LOCAL_NEURAL_TTS.to_string(),
-            false,
-        ));
     }
     if !is_piper_model
         && let Some(kokoro_bin) = resolve_voice_runner_binary(&[VOICE_CMD_KOKORO_TTS])
@@ -1539,10 +2389,6 @@ fn synthesize_local_neural_to_wav(
         ));
     }
     if let Some(piper_bin) = resolve_voice_runner_binary(&[VOICE_CMD_PIPER]) {
-        let safe_rate: f32 = config
-            .get_tts_rate()
-            .clamp(VOICE_TTS_RATE_MIN, VOICE_TTS_RATE_MAX);
-        let length_scale: String = format!("{:.3}", 1.0 / safe_rate);
         let mut child: Child = Command::new(&piper_bin)
             .arg(VOICE_ARG_MODEL)
             .arg(&weight_file)
@@ -1695,18 +2541,28 @@ fn transcribe_local_onnx(
             "open-source STT weights `{model_id}` found, but `sherpa-onnx-offline` runner is missing from ~/.euv-agent/bin/voice/ and PATH (portable runtime: {runtime_url})"
         ));
     };
-    let tokens_path: PathBuf = model_path
-        .parent()
-        .unwrap_or(models_dir)
-        .join(VOICE_SHERPA_ARG_TOKENS_FILE);
+    let outer_model_dir: PathBuf = models_dir.join(model_id);
+    let model_dir: &Path = model_path.parent().unwrap_or(models_dir);
+    let tokens_opt: Option<PathBuf> =
+        find_model_asset_file(model_dir, &outer_model_dir, VOICE_SHERPA_ARG_TOKENS_FILE);
     let threads_str: String = optimal_voice_cpu_threads().to_string();
     let mut cmd: Command = Command::new(&sherpa_bin);
+    apply_runner_library_env(&mut cmd, &sherpa_bin);
     let _: &mut Command = cmd
         .arg(VOICE_SHERPA_ARG_SENSEVOICE_MODEL)
         .arg(&model_path)
+        .arg(VOICE_SHERPA_ARG_SENSEVOICE_ITN)
         .arg(VOICE_SHERPA_ARG_NUM_THREADS)
         .arg(&threads_str);
-    if tokens_path.is_file() {
+    let lang_trimmed: &str = config.get_stt_language().trim();
+    if !lang_trimmed.is_empty() && !lang_trimmed.eq_ignore_ascii_case(VOICE_LANG_AUTO) {
+        let iso_lang: &str = lang_trimmed
+            .split(['-', '_'])
+            .next()
+            .unwrap_or(lang_trimmed);
+        let _: &mut Command = cmd.arg(VOICE_SHERPA_ARG_SENSEVOICE_LANG).arg(iso_lang);
+    }
+    if let Some(tokens_path) = tokens_opt {
         let _: &mut Command = cmd.arg(VOICE_SHERPA_ARG_TOKENS).arg(&tokens_path);
     }
     let output: Output = cmd
@@ -1719,7 +2575,9 @@ fn transcribe_local_onnx(
             "sherpa-onnx-offline transcription failed: {stderr}"
         ));
     }
-    let transcript: String = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    let stdout_str: String = String::from_utf8_lossy(&output.stdout).into_owned();
+    let stderr_str: String = String::from_utf8_lossy(&output.stderr).into_owned();
+    let transcript: String = parse_sherpa_stt_output(&stdout_str, &stderr_str);
     Ok(VoiceTranscriptionResult::new(
         model_id.to_string(),
         config.get_stt_language().clone(),
@@ -2158,5 +3016,13 @@ pub(crate) fn spawn_audio_file_playback(audio_path: &Path) -> Result<Child, Stri
                 .map_err(|err: io::Error| format!("spawn Windows audio playback failed: {err}"));
         }
     }
+    #[cfg(target_os = "android")]
+    {
+        return Err(format!(
+            "{ERR_VOICE_ANDROID_AUDIO_PLAYBACK} ({})",
+            audio_path.display()
+        ));
+    }
+    #[cfg(not(target_os = "android"))]
     Err(ERR_VOICE_NO_PLAYER.to_string())
 }

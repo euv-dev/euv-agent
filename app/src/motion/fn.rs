@@ -76,7 +76,92 @@ pub fn animate_center_view_enter(tree: &mut SceneTree, container: NodeId, reduce
     tree.start_transition(transition);
 }
 
-/// Plays a unified `180ms EaseOutCubic` backdrop fade and dialog card upward settle when opening a modal or Command Palette.
+/// Reads the current paint opacity of `node` clamped to `[0.0, 1.0]`, returning `fallback` when missing.
+///
+/// # Arguments
+///
+/// - `&SceneTree` - Retained scene tree reference.
+/// - `NodeId` - Target scene node handle.
+/// - `f32` - Fallback opacity returned when `node` does not exist.
+///
+/// # Returns
+///
+/// - `f32` - Clamped opacity value in `[0.0, 1.0]`.
+#[must_use]
+fn read_node_opacity(tree: &SceneTree, node: NodeId, fallback: f32) -> f32 {
+    tree.get_node(node)
+        .map(|scene_node: &SceneNode| {
+            scene_node
+                .style_ref()
+                .get_paint()
+                .get_opacity()
+                .clamp(0.0, 1.0)
+        })
+        .unwrap_or(fallback)
+}
+
+/// Reads whether `node` currently has `Display != Display::None`.
+///
+/// # Arguments
+///
+/// - `&SceneTree` - Retained scene tree reference.
+/// - `NodeId` - Target scene node handle.
+///
+/// # Returns
+///
+/// - `bool` - `true` when `node` exists and is displayed.
+#[must_use]
+fn is_node_displayed(tree: &SceneTree, node: NodeId) -> bool {
+    tree.get_node(node).is_some_and(|scene_node: &SceneNode| {
+        scene_node.style_ref().get_layout().get_display() != Display::None
+    })
+}
+
+/// Reads the current horizontal and vertical paint translation plus uniform scale of `node`.
+///
+/// # Arguments
+///
+/// - `&SceneTree` - Retained scene tree reference.
+/// - `NodeId` - Target scene node handle.
+///
+/// # Returns
+///
+/// - `(f32, f32, f32)` - Tuple `(translate_x, translate_y, scale_x)`.
+#[must_use]
+fn read_node_transform_metrics(tree: &SceneTree, node: NodeId) -> (f32, f32, f32) {
+    tree.get_node(node)
+        .map(|scene_node: &SceneNode| {
+            let tf: Transform2D = scene_node.style_ref().get_paint().get_transform();
+            (tf.get_translate_x(), tf.get_translate_y(), tf.get_scale_x())
+        })
+        .unwrap_or((0.0, 0.0, 1.0))
+}
+
+/// Immediately hides `backdrop` with `Display::None`, disables pointer events, and resets both `backdrop` and `surface` to identity paint state.
+///
+/// # Arguments
+///
+/// - `&mut SceneTree` - Mutable retained scene tree.
+/// - `NodeId` - Portal backdrop node handle.
+/// - `NodeId` - Inner modal, drawer, or full-screen surface node handle.
+fn hide_overlay_immediately(tree: &mut SceneTree, backdrop: NodeId, surface: NodeId) {
+    tree.clear_subtree_hover(backdrop);
+    tree.cancel_subtree_transitions(backdrop);
+    if let Some(node) = tree.get_node_mut(backdrop) {
+        let style_mut: &mut Style = node.get_mut_style();
+        let _: &mut LayoutStyle = style_mut.get_mut_layout().set_display(Display::None);
+        let _: &mut PaintStyle = style_mut
+            .get_mut_paint()
+            .set_pointer_events(PointerEvents::None)
+            .set_opacity(1.0)
+            .set_transform(Transform2D::default());
+    }
+    snap_node_motion_rest(tree, surface);
+    let dirty_all: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT | DIRTY_PAINT;
+    tree.mark_dirty(backdrop, dirty_all);
+}
+
+/// Plays a unified `180ms EaseOutCubic` backdrop fade and `0.96 -> 1.0` dialog scale + upward settle when opening a modal or Command Palette.
 ///
 /// # Arguments
 ///
@@ -90,33 +175,115 @@ pub fn animate_modal_enter(
     dialog: NodeId,
     reduced_motion: bool,
 ) {
+    let was_visible: bool = is_node_displayed(tree, backdrop);
+    let start_bg_op: f32 = if was_visible {
+        read_node_opacity(tree, backdrop, MOTION_SURFACE_FROM_OPACITY)
+            .max(MOTION_SURFACE_FROM_OPACITY)
+    } else {
+        MOTION_SURFACE_FROM_OPACITY
+    };
+    let (dlg_tx, dlg_ty, dlg_sc): (f32, f32, f32) = if was_visible {
+        read_node_transform_metrics(tree, dialog)
+    } else {
+        (0.0, MOTION_MODAL_ENTER_Y_PX, MOTION_MODAL_FROM_SCALE)
+    };
+    let start_dlg_op: f32 = if was_visible {
+        read_node_opacity(tree, dialog, MOTION_SURFACE_FROM_OPACITY)
+            .max(MOTION_SURFACE_FROM_OPACITY)
+    } else {
+        MOTION_SURFACE_FROM_OPACITY
+    };
     tree.cancel_subtree_transitions(backdrop);
+    if let Some(node) = tree.get_node_mut(backdrop) {
+        let style_mut: &mut Style = node.get_mut_style();
+        let _: &mut LayoutStyle = style_mut.get_mut_layout().set_display(Display::Flex);
+        let _: &mut PaintStyle = style_mut
+            .get_mut_paint()
+            .set_pointer_events(PointerEvents::Auto)
+            .set_opacity(if reduced_motion { 1.0 } else { start_bg_op })
+            .set_transform(Transform2D::default());
+    }
+    let dirty_all: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT | DIRTY_PAINT;
+    tree.mark_dirty(backdrop, dirty_all);
     if reduced_motion {
-        snap_node_motion_rest(tree, backdrop);
         snap_node_motion_rest(tree, dialog);
         return;
     }
-    snap_node_motion_rest(tree, backdrop);
+    if let Some(node) = tree.get_node_mut(dialog) {
+        let _: &mut PaintStyle = node
+            .get_mut_style()
+            .get_mut_paint()
+            .set_opacity(start_dlg_op)
+            .set_transform(Transform2D::new(dlg_tx, dlg_ty, dlg_sc, dlg_sc, 0.0));
+        tree.mark_dirty(dialog, DIRTY_PAINT);
+    }
+    let bg_fade: NodeTransition =
+        NodeTransition::fade(backdrop, start_bg_op, 1.0, MOTION_MODAL_SECS, false)
+            .with_easing(MOTION_EASE_DEFAULT);
+    tree.start_transition(bg_fade);
     let dialog_enter: NodeTransition = NodeTransition::for_node(dialog)
         .with_duration(MOTION_MODAL_SECS)
         .with_easing(MOTION_EASE_DEFAULT)
-        .with_opacity(MOTION_SURFACE_FROM_OPACITY, 1.0)
-        .with_offset(
-            Point::new(0.0, MOTION_MODAL_ENTER_Y_PX),
-            Point::new(0.0, 0.0),
-        )
-        .with_scale(MOTION_MODAL_FROM_SCALE, 1.0);
+        .with_opacity(start_dlg_op, 1.0)
+        .with_offset(Point::new(dlg_tx, dlg_ty), Point::new(0.0, 0.0))
+        .with_scale(dlg_sc, 1.0);
     tree.start_transition(dialog_enter);
 }
 
-/// Plays a unified `200ms EaseOutCubic` backdrop fade and directional horizontal slide-in for left/right drawers.
+/// Plays a smooth `140ms EaseOutCubic` modal dismiss transition, hiding the backdrop upon completion and immediately releasing pointer capture.
+///
+/// # Arguments
+///
+/// - `&mut SceneTree` - Mutable retained scene tree.
+/// - `NodeId` - Portal backdrop mask node.
+/// - `NodeId` - Modal dialog surface card node.
+/// - `bool` - When `true`, hides immediately (`0ms`) with zero active animations.
+pub fn animate_modal_exit(
+    tree: &mut SceneTree,
+    backdrop: NodeId,
+    dialog: NodeId,
+    reduced_motion: bool,
+) {
+    if reduced_motion || !is_node_displayed(tree, backdrop) {
+        hide_overlay_immediately(tree, backdrop, dialog);
+        return;
+    }
+    let cur_bg_op: f32 = read_node_opacity(tree, backdrop, 1.0);
+    let cur_dlg_op: f32 = read_node_opacity(tree, dialog, 1.0);
+    let (cur_tx, cur_ty, cur_sc): (f32, f32, f32) = read_node_transform_metrics(tree, dialog);
+    tree.clear_subtree_hover(backdrop);
+    tree.cancel_subtree_transitions(backdrop);
+    if let Some(node) = tree.get_node_mut(backdrop) {
+        let _: &mut PaintStyle = node
+            .get_mut_style()
+            .get_mut_paint()
+            .set_pointer_events(PointerEvents::None);
+        tree.mark_dirty(backdrop, DIRTY_PAINT);
+    }
+    let bg_out: NodeTransition =
+        NodeTransition::fade(backdrop, cur_bg_op, 0.0, MOTION_MODAL_EXIT_SECS, true)
+            .with_easing(MOTION_EASE_DEFAULT);
+    tree.start_transition(bg_out);
+    let dialog_out: NodeTransition = NodeTransition::for_node(dialog)
+        .with_duration(MOTION_MODAL_EXIT_SECS)
+        .with_easing(MOTION_EASE_DEFAULT)
+        .with_opacity(cur_dlg_op, 0.0)
+        .with_offset(
+            Point::new(cur_tx, cur_ty),
+            Point::new(0.0, MOTION_MODAL_ENTER_Y_PX),
+        )
+        .with_scale(cur_sc, MOTION_MODAL_FROM_SCALE);
+    tree.start_transition(dialog_out);
+}
+
+/// Plays a unified `220ms EaseOutCubic` backdrop fade and true directional horizontal slide-in (`-width -> 0` or `+width -> 0`) for side drawers.
 ///
 /// # Arguments
 ///
 /// - `&mut SceneTree` - Mutable retained scene tree.
 /// - `NodeId` - Portal backdrop mask node.
 /// - `NodeId` - Sliding drawer panel node.
-/// - `f32` - Initial horizontal offset in logical pixels (`-280.0` for left drawer, `+280.0` for right drawer).
+/// - `f32` - Full off-screen horizontal offset in logical pixels (`-panel_width` for left drawer, `+panel_width` for right drawer).
 /// - `bool` - When `true`, snaps immediately (`0ms`) with zero active animations.
 pub fn animate_drawer_enter(
     tree: &mut SceneTree,
@@ -125,19 +292,268 @@ pub fn animate_drawer_enter(
     from_offset_x: f32,
     reduced_motion: bool,
 ) {
+    let was_visible: bool = is_node_displayed(tree, backdrop);
+    let start_bg_op: f32 = if was_visible {
+        read_node_opacity(tree, backdrop, MOTION_SURFACE_FROM_OPACITY)
+            .max(MOTION_SURFACE_FROM_OPACITY)
+    } else {
+        MOTION_SURFACE_FROM_OPACITY
+    };
+    let start_tx: f32 = if was_visible {
+        let (cur_tx, _, _): (f32, f32, f32) = read_node_transform_metrics(tree, panel);
+        if from_offset_x < 0.0 {
+            cur_tx.clamp(from_offset_x, 0.0)
+        } else {
+            cur_tx.clamp(0.0, from_offset_x)
+        }
+    } else {
+        from_offset_x
+    };
     tree.cancel_subtree_transitions(backdrop);
+    if let Some(node) = tree.get_node_mut(backdrop) {
+        let style_mut: &mut Style = node.get_mut_style();
+        let _: &mut LayoutStyle = style_mut.get_mut_layout().set_display(Display::Flex);
+        let _: &mut PaintStyle = style_mut
+            .get_mut_paint()
+            .set_pointer_events(PointerEvents::Auto)
+            .set_opacity(if reduced_motion { 1.0 } else { start_bg_op })
+            .set_transform(Transform2D::default());
+    }
+    let dirty_all: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT | DIRTY_PAINT;
+    tree.mark_dirty(backdrop, dirty_all);
+    if reduced_motion {
+        snap_node_motion_rest(tree, panel);
+        return;
+    }
+    if let Some(node) = tree.get_node_mut(panel) {
+        let _: &mut PaintStyle = node
+            .get_mut_style()
+            .get_mut_paint()
+            .set_opacity(1.0)
+            .set_transform(Transform2D::new(start_tx, 0.0, 1.0, 1.0, 0.0));
+        tree.mark_dirty(panel, DIRTY_PAINT);
+    }
+    let bg_fade: NodeTransition =
+        NodeTransition::fade(backdrop, start_bg_op, 1.0, MOTION_DRAWER_SECS, false)
+            .with_easing(MOTION_EASE_DEFAULT);
+    tree.start_transition(bg_fade);
+    let panel_slide: NodeTransition = NodeTransition::slide_fade(
+        panel,
+        Point::new(start_tx, 0.0),
+        Point::new(0.0, 0.0),
+        1.0,
+        1.0,
+        MOTION_DRAWER_SECS,
+        false,
+    )
+    .with_easing(MOTION_EASE_DEFAULT);
+    tree.start_transition(panel_slide);
+}
+
+/// Plays a smooth `180ms EaseOutCubic` directional slide-out and backdrop fade when closing a side drawer, resuming cleanly from any live drag offset.
+///
+/// # Arguments
+///
+/// - `&mut SceneTree` - Mutable retained scene tree.
+/// - `NodeId` - Portal backdrop mask node.
+/// - `NodeId` - Sliding drawer panel node.
+/// - `f32` - Destination off-screen horizontal offset in logical pixels (`-panel_width` for left drawer, `+panel_width` for right drawer).
+/// - `bool` - When `true`, hides immediately (`0ms`) with zero active animations.
+pub fn animate_drawer_exit(
+    tree: &mut SceneTree,
+    backdrop: NodeId,
+    panel: NodeId,
+    to_offset_x: f32,
+    reduced_motion: bool,
+) {
+    if reduced_motion || !is_node_displayed(tree, backdrop) {
+        hide_overlay_immediately(tree, backdrop, panel);
+        return;
+    }
+    let cur_bg_op: f32 = read_node_opacity(tree, backdrop, 1.0);
+    let (cur_tx, _, _): (f32, f32, f32) = read_node_transform_metrics(tree, panel);
+    tree.clear_subtree_hover(backdrop);
+    tree.cancel_subtree_transitions(backdrop);
+    if let Some(node) = tree.get_node_mut(backdrop) {
+        let _: &mut PaintStyle = node
+            .get_mut_style()
+            .get_mut_paint()
+            .set_pointer_events(PointerEvents::None);
+        tree.mark_dirty(backdrop, DIRTY_PAINT);
+    }
+    let bg_out: NodeTransition =
+        NodeTransition::fade(backdrop, cur_bg_op, 0.0, MOTION_DRAWER_EXIT_SECS, true)
+            .with_easing(MOTION_EASE_DEFAULT);
+    tree.start_transition(bg_out);
+    let panel_out: NodeTransition = NodeTransition::slide_fade(
+        panel,
+        Point::new(cur_tx, 0.0),
+        Point::new(to_offset_x, 0.0),
+        1.0,
+        1.0,
+        MOTION_DRAWER_EXIT_SECS,
+        false,
+    )
+    .with_easing(MOTION_EASE_DEFAULT);
+    tree.start_transition(panel_out);
+}
+
+/// Springs an open drawer smoothly back to its settled `0px` resting position after an incomplete drag or cancelled touch gesture.
+///
+/// # Arguments
+///
+/// - `&mut SceneTree` - Mutable retained scene tree.
+/// - `NodeId` - Portal backdrop mask node.
+/// - `NodeId` - Sliding drawer panel node.
+/// - `bool` - When `true`, snaps immediately (`0ms`) without scheduling animation frames.
+pub fn animate_drawer_snap_back(
+    tree: &mut SceneTree,
+    backdrop: NodeId,
+    panel: NodeId,
+    reduced_motion: bool,
+) {
     if reduced_motion {
         snap_node_motion_rest(tree, backdrop);
         snap_node_motion_rest(tree, panel);
         return;
     }
-    snap_node_motion_rest(tree, backdrop);
-    let panel_slide: NodeTransition = NodeTransition::for_node(panel)
-        .with_duration(MOTION_DRAWER_SECS)
-        .with_easing(MOTION_EASE_DEFAULT)
-        .with_opacity(1.0, 1.0)
-        .with_offset(Point::new(from_offset_x, 0.0), Point::new(0.0, 0.0));
-    tree.start_transition(panel_slide);
+    let cur_bg_op: f32 = read_node_opacity(tree, backdrop, 1.0);
+    let (cur_tx, _, _): (f32, f32, f32) = read_node_transform_metrics(tree, panel);
+    tree.cancel_subtree_transitions(backdrop);
+    if cur_tx.abs() <= 0.5 && (1.0 - cur_bg_op).abs() <= 0.01 {
+        snap_node_motion_rest(tree, backdrop);
+        snap_node_motion_rest(tree, panel);
+        return;
+    }
+    let bg_back: NodeTransition =
+        NodeTransition::fade(backdrop, cur_bg_op, 1.0, MOTION_DRAWER_SNAP_SECS, false)
+            .with_easing(MOTION_EASE_DEFAULT);
+    tree.start_transition(bg_back);
+    let panel_back: NodeTransition = NodeTransition::slide_fade(
+        panel,
+        Point::new(cur_tx, 0.0),
+        Point::new(0.0, 0.0),
+        1.0,
+        1.0,
+        MOTION_DRAWER_SNAP_SECS,
+        false,
+    )
+    .with_easing(MOTION_EASE_DEFAULT);
+    tree.start_transition(panel_back);
+}
+
+/// Plays a smooth `220ms EaseOutCubic` vertical slide-up and fade-in entrance for edge-to-edge full-screen overlays such as Voice Call and Mobile Code Viewer.
+///
+/// # Arguments
+///
+/// - `&mut SceneTree` - Mutable retained scene tree.
+/// - `NodeId` - Full-screen portal container node.
+/// - `NodeId` - Edge-to-edge overlay surface node.
+/// - `bool` - When `true`, snaps immediately (`0ms`) with zero active animations.
+pub fn animate_fullscreen_sheet_enter(
+    tree: &mut SceneTree,
+    backdrop: NodeId,
+    surface: NodeId,
+    reduced_motion: bool,
+) {
+    let was_visible: bool = is_node_displayed(tree, backdrop);
+    let start_op: f32 = if was_visible {
+        read_node_opacity(tree, backdrop, MOTION_SURFACE_FROM_OPACITY)
+            .max(MOTION_SURFACE_FROM_OPACITY)
+    } else {
+        MOTION_SURFACE_FROM_OPACITY
+    };
+    let start_ty: f32 = if was_visible {
+        let (_, cur_ty, _): (f32, f32, f32) = read_node_transform_metrics(tree, surface);
+        cur_ty.clamp(0.0, MOTION_FULLSCREEN_ENTER_Y_PX)
+    } else {
+        MOTION_FULLSCREEN_ENTER_Y_PX
+    };
+    tree.cancel_subtree_transitions(backdrop);
+    if let Some(node) = tree.get_node_mut(backdrop) {
+        let style_mut: &mut Style = node.get_mut_style();
+        let _: &mut LayoutStyle = style_mut.get_mut_layout().set_display(Display::Flex);
+        let _: &mut PaintStyle = style_mut
+            .get_mut_paint()
+            .set_pointer_events(PointerEvents::Auto)
+            .set_opacity(if reduced_motion { 1.0 } else { start_op })
+            .set_transform(Transform2D::default());
+    }
+    let dirty_all: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT | DIRTY_PAINT;
+    tree.mark_dirty(backdrop, dirty_all);
+    if reduced_motion {
+        snap_node_motion_rest(tree, surface);
+        return;
+    }
+    if let Some(node) = tree.get_node_mut(surface) {
+        let _: &mut PaintStyle = node
+            .get_mut_style()
+            .get_mut_paint()
+            .set_opacity(1.0)
+            .set_transform(Transform2D::new(0.0, start_ty, 1.0, 1.0, 0.0));
+        tree.mark_dirty(surface, DIRTY_PAINT);
+    }
+    let bg_fade: NodeTransition =
+        NodeTransition::fade(backdrop, start_op, 1.0, MOTION_FULLSCREEN_SECS, false)
+            .with_easing(MOTION_EASE_DEFAULT);
+    tree.start_transition(bg_fade);
+    let sheet_slide: NodeTransition = NodeTransition::slide_fade(
+        surface,
+        Point::new(0.0, start_ty),
+        Point::new(0.0, 0.0),
+        1.0,
+        1.0,
+        MOTION_FULLSCREEN_SECS,
+        false,
+    )
+    .with_easing(MOTION_EASE_DEFAULT);
+    tree.start_transition(sheet_slide);
+}
+
+/// Plays a smooth `180ms EaseOutCubic` vertical slide-down and fade-out dismiss transition for edge-to-edge full-screen overlays.
+///
+/// # Arguments
+///
+/// - `&mut SceneTree` - Mutable retained scene tree.
+/// - `NodeId` - Full-screen portal container node.
+/// - `NodeId` - Edge-to-edge overlay surface node.
+/// - `bool` - When `true`, hides immediately (`0ms`) with zero active animations.
+pub fn animate_fullscreen_sheet_exit(
+    tree: &mut SceneTree,
+    backdrop: NodeId,
+    surface: NodeId,
+    reduced_motion: bool,
+) {
+    if reduced_motion || !is_node_displayed(tree, backdrop) {
+        hide_overlay_immediately(tree, backdrop, surface);
+        return;
+    }
+    let cur_op: f32 = read_node_opacity(tree, backdrop, 1.0);
+    let (_, cur_ty, _): (f32, f32, f32) = read_node_transform_metrics(tree, surface);
+    tree.clear_subtree_hover(backdrop);
+    tree.cancel_subtree_transitions(backdrop);
+    if let Some(node) = tree.get_node_mut(backdrop) {
+        let _: &mut PaintStyle = node
+            .get_mut_style()
+            .get_mut_paint()
+            .set_pointer_events(PointerEvents::None);
+        tree.mark_dirty(backdrop, DIRTY_PAINT);
+    }
+    let bg_out: NodeTransition =
+        NodeTransition::fade(backdrop, cur_op, 0.0, MOTION_FULLSCREEN_EXIT_SECS, true)
+            .with_easing(MOTION_EASE_DEFAULT);
+    tree.start_transition(bg_out);
+    let sheet_out: NodeTransition = NodeTransition::slide_fade(
+        surface,
+        Point::new(0.0, cur_ty),
+        Point::new(0.0, MOTION_FULLSCREEN_ENTER_Y_PX),
+        1.0,
+        1.0,
+        MOTION_FULLSCREEN_EXIT_SECS,
+        false,
+    )
+    .with_easing(MOTION_EASE_DEFAULT);
+    tree.start_transition(sheet_out);
 }
 
 /// Plays a unified `150ms EaseOutCubic` fade and `4px` upward settle for expandable panels, drawers, and revealed cards.

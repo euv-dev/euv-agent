@@ -157,6 +157,23 @@ pub fn create_agent_app_with_viewport(
 pub fn create_agent_app_for_platform(
     spec: AgentBootSpec,
 ) -> Result<(App, AgentClientState), PlatformError> {
+    create_agent_app_for_platform_with_home(spec, None)
+}
+
+/// Builds an `euv` [`App`] and [`AgentClientState`] emulating an explicit Desktop or Mobile [`PlatformKind`] with an explicit optional `user_home` persistence directory.
+///
+/// # Arguments
+///
+/// - `AgentBootSpec` - Platform, viewport, scale, safe-area, workspace, and permission boot configuration.
+/// - `Option<PathBuf>` - Optional persistent user home directory (`None` isolates headless tests inside the workspace session folder).
+///
+/// # Returns
+///
+/// - `Result<(App, AgentClientState), PlatformError>` - Mounted platform-emulated app and state.
+fn create_agent_app_for_platform_with_home(
+    spec: AgentBootSpec,
+    user_home: Option<PathBuf>,
+) -> Result<(App, AgentClientState), PlatformError> {
     EuvOverlayStack::clear();
     reset_fullscreen_state();
     clear_provided_theme();
@@ -191,7 +208,7 @@ pub fn create_agent_app_for_platform(
     let dev_platform: DevicePlatform = map_euv_platform_kind(platform);
     let state: AgentClientState = AgentClientState::initialize(
         spec.get_workspace_root().clone(),
-        None,
+        user_home,
         dev_platform,
         spec.get_permission_mode(),
     );
@@ -243,6 +260,11 @@ pub fn create_agent_app_for_mobile_host(
 ) -> Result<(App, AgentClientState), PlatformError> {
     install_panic_forensics_hook();
     let workspace_root: PathBuf = resolve_mobile_workspace_root();
+    let mobile_home: Option<PathBuf> = if cfg!(any(target_os = "android", target_os = "ios")) {
+        Some(workspace_root.clone())
+    } else {
+        None
+    };
     let spec: AgentBootSpec = AgentBootSpec::new(
         platform,
         mode,
@@ -251,7 +273,7 @@ pub fn create_agent_app_for_mobile_host(
         workspace_root,
         PermissionMode::AutoSafe,
     );
-    create_agent_app_for_platform(spec)
+    create_agent_app_for_platform_with_home(spec, mobile_home)
 }
 
 /// Runs a deterministic single-frame headless render smoke check of the agent client.
