@@ -4526,19 +4526,21 @@ where
         compose_system_context_messages(engine, custom_system_persona);
     convo.extend(sys_msgs);
     convo.extend(history.iter().cloned());
-    let budget_tier: BudgetTier = evaluate_budget_tier(occupancy_pct, compact_threshold_pct);
+    let mut budget_tier: BudgetTier = evaluate_budget_tier(occupancy_pct, compact_threshold_pct);
     let mut metrics: CoordinationMetrics = CoordinationMetrics::default();
     let _: &mut CoordinationMetrics = metrics.set_budget_tier(budget_tier);
+    let mut last_compacted_step: Option<usize> = None;
     if budget_tier == BudgetTier::CompactRequired {
         let (compacted_convo, saved_compact): (Vec<LlmChatMessage>, u64) =
             compact_llm_messages_with_charter(&convo, charter, 6);
         if saved_compact > 0 {
             convo = compacted_convo;
+            last_compacted_step = Some(0);
             let _: &mut CoordinationMetrics = metrics.set_compaction_tokens_saved(saved_compact);
             on_event(LlmStreamEvent::CharterUpdated(charter.clone()));
         }
     }
-    let keep_rounds: usize = if budget_tier == BudgetTier::Normal {
+    let mut keep_rounds: usize = if budget_tier == BudgetTier::Normal {
         DEFAULT_OBSERVATION_KEEP_ROUNDS
     } else {
         AGGRESSIVE_OBSERVATION_KEEP_ROUNDS
@@ -4546,6 +4548,7 @@ where
     let turn_start: Instant = Instant::now();
     let mut total_prompt: u32 = 0;
     let mut total_comp: u32 = 0;
+    let mut last_prompt_tokens: u32 = 0;
     let mut total_tools: usize = 0;
     let mut workspace_mutated: bool = false;
     let mut raw_spans: Vec<(String, f32, DynamicTone)> = Vec::new();
@@ -4560,6 +4563,38 @@ where
     for step_idx in 0..MAX_AGENT_TOOL_STEPS {
         if cancel_flag.load(Ordering::Acquire) {
             break;
+        }
+        if step_idx > 0 && profile.get_context_window() > 0 && last_prompt_tokens > 0 {
+            let live_occ_pct: u8 = ((u64::from(last_prompt_tokens).saturating_mul(100))
+                / u64::from(profile.get_context_window()).max(1))
+            .min(100) as u8;
+            let effective_occ_pct: u8 = if last_compacted_step.is_some() {
+                live_occ_pct
+            } else {
+                live_occ_pct.max(occupancy_pct)
+            };
+            budget_tier = evaluate_budget_tier(effective_occ_pct, compact_threshold_pct);
+            let _: &mut CoordinationMetrics = metrics.set_budget_tier(budget_tier);
+            keep_rounds = if budget_tier == BudgetTier::Normal {
+                DEFAULT_OBSERVATION_KEEP_ROUNDS
+            } else {
+                AGGRESSIVE_OBSERVATION_KEEP_ROUNDS
+            };
+            if budget_tier == BudgetTier::CompactRequired
+                && convo.len() > 8
+                && last_compacted_step.is_none_or(|prev: usize| step_idx >= prev.saturating_add(4))
+            {
+                let (compacted_convo, saved_compact): (Vec<LlmChatMessage>, u64) =
+                    compact_llm_messages_with_charter(&convo, charter, 6);
+                if saved_compact > 0 {
+                    convo = compacted_convo;
+                    last_compacted_step = Some(step_idx);
+                    let prev_saved: u64 = metrics.get_compaction_tokens_saved();
+                    let _: &mut CoordinationMetrics = metrics
+                        .set_compaction_tokens_saved(prev_saved.saturating_add(saved_compact));
+                    on_event(LlmStreamEvent::CharterUpdated(charter.clone()));
+                }
+            }
         }
         let filter_out: ToolFilterOutcome = filter_tools_for_turn(
             &all_tools,
@@ -4607,6 +4642,7 @@ where
         let mut calls: Vec<LlmToolCall> = step_resp.get_tool_calls().clone();
         let p_tok: u32 = step_resp.get_prompt_tokens();
         let c_tok: u32 = step_resp.get_completion_tokens();
+        last_prompt_tokens = p_tok;
         let was_truncated: bool = step_resp.get_was_truncated();
         let step_ms: f32 = step_start.elapsed().as_secs_f32() * 1000.0;
         total_prompt = total_prompt.saturating_add(p_tok);

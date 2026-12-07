@@ -791,7 +791,23 @@ pub fn compact_llm_messages_with_charter(
     let recent: &[LlmChatMessage] = &body[split_idx..];
     let before_tokens: u64 = older
         .iter()
-        .map(|m: &LlmChatMessage| estimate_coordination_tokens(m.get_content()))
+        .map(|m: &LlmChatMessage| {
+            let tc_chars: usize = m
+                .get_tool_calls()
+                .iter()
+                .map(|tc: &LlmToolCall| {
+                    tc.get_name().chars().count() + tc.get_arguments_json().chars().count()
+                })
+                .sum();
+            let tc_tokens: u64 = if tc_chars == 0 {
+                0
+            } else {
+                tc_chars.div_ceil(COORD_CHARS_PER_TOKEN) as u64
+            };
+            estimate_coordination_tokens(m.get_content())
+                .saturating_add(tc_tokens)
+                .saturating_add(12)
+        })
         .sum();
     charter.record_compaction();
     let mut summary_parts: Vec<String> = vec![format!(
@@ -820,9 +836,17 @@ pub fn compact_llm_messages_with_charter(
     }
     let summary_text: String = summary_parts.join("\n\n");
     let after_tokens: u64 = estimate_coordination_tokens(&summary_text);
+    let summary_role: LlmMessageRole = if recent
+        .first()
+        .is_some_and(|m: &LlmChatMessage| m.get_role() == LlmMessageRole::Assistant)
+    {
+        LlmMessageRole::User
+    } else {
+        LlmMessageRole::Assistant
+    };
     let mut out: Vec<LlmChatMessage> = Vec::with_capacity(sys_end + recent.len() + 1);
     out.extend_from_slice(&messages[..sys_end]);
-    out.push(LlmChatMessage::new(LlmMessageRole::Assistant, summary_text));
+    out.push(LlmChatMessage::new(summary_role, summary_text));
     out.extend_from_slice(recent);
     (out, before_tokens.saturating_sub(after_tokens))
 }

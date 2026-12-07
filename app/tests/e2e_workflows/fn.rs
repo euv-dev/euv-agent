@@ -181,3 +181,144 @@ fn android_mobile_host_boots_renders_and_polls_runtime_cleanly() {
     state.stop_local_peer_host();
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
 }
+
+fn settle_e2e_frames(app: &mut App, max_steps: usize) {
+    let _: FrameStats = app.step_frame().unwrap();
+    for _ in 0..max_steps {
+        if !app.has_active_animations() {
+            break;
+        }
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let _: FrameStats = app.step_frame().unwrap();
+}
+
+#[test]
+fn live_workspace_switch_a2a_skills_and_multi_viewport_light_dark_zero_anomalies() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let ws_a: PathBuf = make_app_temp_dir("e2e-live-ws-a");
+    let ws_b: PathBuf = make_app_temp_dir("e2e-live-ws-b");
+    seed_sample_workspace(&ws_a);
+    seed_sample_workspace(&ws_b);
+    let skill_b: PathBuf = ws_b.join(".agents/skills/ws-b-special");
+    fs::create_dir_all(&skill_b).unwrap();
+    fs::write(
+        skill_b.join("SKILL.md"),
+        "---\nname: ws-b-special\ndescription: Special workspace B skill\n---\n# Workspace B\n",
+    )
+    .unwrap();
+    let viewports: [(u32, u32, PlatformKind); 5] = [
+        (360, 800, PlatformKind::Android),
+        (412, 915, PlatformKind::Android),
+        (768, 1024, PlatformKind::Ios),
+        (1280, 800, PlatformKind::MacOs),
+        (1920, 1080, PlatformKind::MacOs),
+    ];
+    for (vw, vh, platform) in viewports.into_iter() {
+        reset_reactive_runtime();
+        let mut spec: AgentBootSpec = AgentBootSpec::new(
+            platform,
+            RenderMode::Software,
+            vw,
+            vh,
+            ws_a.clone(),
+            PermissionMode::Yolo,
+        );
+        if vw <= 420 {
+            spec.set_safe_area(SafeAreaInsets::new(28.0, 0.0, 24.0, 0.0));
+        }
+        let (mut app, state): (App, AgentClientState) =
+            create_agent_app_for_platform(spec).expect("boot app");
+        let switched: String = state
+            .switch_workspace_root(&ws_b.to_string_lossy())
+            .expect("switch to workspace B");
+        assert!(switched.contains("e2e-live-ws-b"));
+        assert!(
+            state
+                .get_recent_workspaces()
+                .get_untracked()
+                .iter()
+                .any(|p: &String| p.contains("e2e-live-ws-b"))
+        );
+        assert!(
+            state
+                .get_progressive_state()
+                .get_untracked()
+                .get_discovered()
+                .iter()
+                .any(|s: &SkillMetadata| s.get_name() == "ws-b-special")
+        );
+        state.submit_user_input("/a2a start 0");
+        assert!(state.get_a2a_server_running().get_untracked());
+        settle_e2e_frames(&mut app, 25);
+        let light_chat: UiAnomalyReport =
+            UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
+        assert_eq!(
+            light_chat.get_error_count(),
+            0,
+            "Light Chat errors at {vw}x{vh}: {:?}",
+            light_chat.get_findings()
+        );
+        state.toggle_chat_inspector_tab(ChatInspectorTab::Skills);
+        settle_e2e_frames(&mut app, 25);
+        let skills_rep: UiAnomalyReport =
+            UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
+        assert_eq!(
+            skills_rep.get_error_count(),
+            0,
+            "Skills inspector errors at {vw}x{vh}: {:?}",
+            skills_rep.get_findings()
+        );
+        state.toggle_chat_inspector_tab(ChatInspectorTab::Skills);
+        settle_e2e_frames(&mut app, 25);
+        state.push_overlay(OverlayLayer::SettingsModal);
+        settle_e2e_frames(&mut app, 25);
+        let settings_rep: UiAnomalyReport =
+            UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
+        assert_eq!(
+            settings_rep.get_error_count(),
+            0,
+            "Settings errors at {vw}x{vh}: {:?}",
+            settings_rep.get_findings()
+        );
+        state.pop_top_overlay();
+        settle_e2e_frames(&mut app, 25);
+        state.toggle_theme_mode();
+        state.push_overlay(OverlayLayer::VoiceCallOverlay);
+        settle_e2e_frames(&mut app, 25);
+        let voice_rep: UiAnomalyReport =
+            UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
+        assert_eq!(
+            voice_rep.get_error_count(),
+            0,
+            "Dark Voice Call errors at {vw}x{vh}: {:?}",
+            voice_rep.get_findings()
+        );
+        state.pop_top_overlay();
+        settle_e2e_frames(&mut app, 25);
+        state.select_plugin_view(VIEW_ID_ANALYTICS);
+        settle_e2e_frames(&mut app, 25);
+        let analytics_rep: UiAnomalyReport =
+            UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
+        assert_eq!(
+            analytics_rep.get_error_count(),
+            0,
+            "Dark Analytics errors at {vw}x{vh}: {:?}",
+            analytics_rep.get_findings()
+        );
+        state.select_plugin_view(VIEW_ID_BUILTIN_SCHEDULES);
+        settle_e2e_frames(&mut app, 25);
+        let sched_rep: UiAnomalyReport =
+            UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
+        assert_eq!(
+            sched_rep.get_error_count(),
+            0,
+            "Dark Schedules errors at {vw}x{vh}: {:?}",
+            sched_rep.get_findings()
+        );
+        state.stop_local_a2a_server();
+        state.stop_local_peer_host();
+    }
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws_a);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws_b);
+}
