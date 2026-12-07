@@ -1353,3 +1353,170 @@ fn send_dispatch_queue_interrupt_and_regenerate_message_work_deterministically()
     );
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
 }
+
+#[test]
+fn composer_toolbar_controls_render_in_one_row_with_unified_visual_spec() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("composer-toolbar-row");
+    seed_sample_workspace(&ws);
+    reset_reactive_runtime();
+    let mut spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1280,
+        820,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    spec.set_initial_scale(2.0);
+    let (mut app, state): (App, AgentClientState) = create_agent_app_for_platform(spec).unwrap();
+    let _: bool = state
+        .get_queued_user_prompts()
+        .set(vec!["queued test prompt".to_string()]);
+    let _: FrameStats = app.step_frame().unwrap();
+    let expected_labels: [&str; 5] = [
+        CHAT_VOICE_A11Y_MIC,
+        CHAT_VOICE_A11Y_SPEAK,
+        CHAT_VOICE_CALL_A11Y_BTN,
+        CHAT_DISPATCH_A11Y_TOGGLE,
+        CHAT_DISPATCH_A11Y_CLEAR_QUEUE,
+    ];
+    let (send_mode_pos, clear_queue_pos): ((f32, f32), (f32, f32)) = app.get_scene().with_read(
+        |tree: &SceneTree| -> ((f32, f32), (f32, f32)) {
+            let mut parents: Vec<NodeId> = Vec::with_capacity(expected_labels.len());
+            let mut bounds_list: Vec<Rect> = Vec::with_capacity(expected_labels.len());
+            let mut idle_paints: Vec<PaintStyle> = Vec::with_capacity(expected_labels.len());
+            let mut hover_paints: Vec<PaintStyle> = Vec::with_capacity(expected_labels.len());
+            let mut text_specs: Vec<(f32, FontWeight, Color)> =
+                Vec::with_capacity(expected_labels.len());
+            for label in expected_labels.iter() {
+                let mut matched_id: Option<NodeId> = None;
+                for (idx, node) in tree.get_nodes().iter().enumerate() {
+                    if !node.get_alive() {
+                        continue;
+                    }
+                    let is_target: bool = node.a11y_props_ref().is_some_and(|a: &A11yProps| {
+                        a.get_role() == A11yRole::Button && a.get_label() == *label
+                    });
+                    if is_target {
+                        matched_id = Some(NodeId::new(idx as u32, node.get_generation()));
+                        break;
+                    }
+                }
+                let nid: NodeId =
+                    matched_id.expect("expected composer toolbar chip must be mounted");
+                let node: &SceneNode = tree.get_node(nid).expect("mounted toolbar chip node");
+                let parent_id: NodeId = node.parent_id().expect("toolbar chip must have parent");
+                let bounds: Rect = tree.node_screen_bounds(nid).expect("chip screen bounds");
+                let idle_paint: PaintStyle = *node.paint_ref();
+                let hover_paint: PaintStyle = node
+                    .hover_paint()
+                    .expect("composer toolbar chip must define hover style");
+                let mut text_spec: Option<(f32, FontWeight, Color)> = None;
+                for child_id in tree.children_vec(nid) {
+                    if let Some(child_node) = tree.get_node(child_id)
+                        && matches!(child_node.get_kind(), NodeKind::Text(_))
+                    {
+                        let ts: &TextStyle = child_node.text_ref();
+                        text_spec = Some((ts.get_font_size(), ts.get_weight(), ts.get_color()));
+                    }
+                }
+                parents.push(parent_id);
+                bounds_list.push(bounds);
+                idle_paints.push(idle_paint);
+                hover_paints.push(hover_paint);
+                text_specs.push(text_spec.expect("composer toolbar chip must contain text child"));
+            }
+            let shared_parent: NodeId = parents[0];
+            let row_y: f32 = bounds_list[0].get_y();
+            let expected_radius: CornerRadius = CornerRadius::all(RADIUS_PILL);
+            for idx in 0..expected_labels.len() {
+                assert_eq!(
+                    parents[idx], shared_parent,
+                    "chip {idx} must share the exact same single-row toolbar parent"
+                );
+                assert!(
+                    (bounds_list[idx].get_y() - row_y).abs() < 0.5,
+                    "chip {idx} y={} must match row y={row_y}",
+                    bounds_list[idx].get_y()
+                );
+                assert!(
+                    (bounds_list[idx].get_height() - CHAT_TOOLBAR_CHIP_HEIGHT_PX).abs() < 0.5,
+                    "chip {idx} height={} must equal {CHAT_TOOLBAR_CHIP_HEIGHT_PX}",
+                    bounds_list[idx].get_height()
+                );
+                assert_eq!(idle_paints[idx].get_radius(), expected_radius);
+                assert_eq!(hover_paints[idx].get_radius(), expected_radius);
+                assert_eq!(
+                    hover_paints[idx].get_border(),
+                    idle_paints[idx].get_border()
+                );
+                assert!((text_specs[idx].0 - CHAT_TOOLBAR_CHIP_FONT_PX).abs() < 0.01);
+                assert_eq!(text_specs[idx].1, FontWeight::Medium);
+                if idx > 0 {
+                    assert!(
+                        bounds_list[idx].get_x() > bounds_list[idx - 1].right() + 1.0,
+                        "chip {idx} x={} must sit strictly right of chip {} right={}",
+                        bounds_list[idx].get_x(),
+                        idx - 1,
+                        bounds_list[idx - 1].right()
+                    );
+                }
+            }
+            for idx in 1..4 {
+                assert_eq!(
+                    idle_paints[idx].background_color(),
+                    idle_paints[0].background_color()
+                );
+                assert_eq!(idle_paints[idx].get_border(), idle_paints[0].get_border());
+                assert_eq!(
+                    hover_paints[idx].background_color(),
+                    hover_paints[0].background_color()
+                );
+                assert_eq!(text_specs[idx].2, text_specs[0].2);
+            }
+            (
+                (
+                    bounds_list[3].get_x() + bounds_list[3].get_width() * 0.5,
+                    bounds_list[3].get_y() + bounds_list[3].get_height() * 0.5,
+                ),
+                (
+                    bounds_list[4].get_x() + bounds_list[4].get_width() * 0.5,
+                    bounds_list[4].get_y() + bounds_list[4].get_height() * 0.5,
+                ),
+            )
+        },
+        ((0.0, 0.0), (0.0, 0.0)),
+    );
+    dispatch_click(&mut app, send_mode_pos.0, send_mode_pos.1);
+    let _: FrameStats = app.step_frame().unwrap();
+    assert_eq!(
+        state
+            .get_user_preferences()
+            .get_untracked()
+            .get_send_dispatch_mode(),
+        SendDispatchMode::Interrupt
+    );
+    dispatch_click(&mut app, clear_queue_pos.0, clear_queue_pos.1);
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!(state.get_queued_user_prompts().get_untracked().is_empty());
+    let report_light: UiAnomalyReport =
+        UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
+    assert_eq!(
+        report_light.get_error_count(),
+        0,
+        "Light composer toolbar UI anomaly errors: {:?}",
+        report_light.get_findings()
+    );
+    state.toggle_theme_mode();
+    let _: FrameStats = app.step_frame().unwrap();
+    let report_dark: UiAnomalyReport =
+        UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
+    assert_eq!(
+        report_dark.get_error_count(),
+        0,
+        "Dark composer toolbar UI anomaly errors: {:?}",
+        report_dark.get_findings()
+    );
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}

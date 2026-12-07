@@ -245,3 +245,24 @@ pub const CHAT_VOICE_CALL_BTN_LABEL: &str = "Voice Call";
 
 /// Accessibility label for the Voice Call launch button in chat.
 pub const CHAT_VOICE_CALL_A11Y_BTN: &str = "Start real-time local open-source Voice Call";
+
+/// Accessibility label for the unified single-row chat composer toolbar.
+pub const CHAT_COMPOSER_TOOLBAR_A11Y: &str = "Composer toolbar controls";
+
+/// Unified height in logical pixels for every chip in the chat composer toolbar.
+pub const CHAT_TOOLBAR_CHIP_HEIGHT_PX: f32 = 28.0;
+
+/// Unified horizontal padding in logical pixels for every chip in the chat composer toolbar.
+pub const CHAT_TOOLBAR_CHIP_PAD_X_PX: f32 = 10.0;
+
+/// Unified vector icon edge size in logical pixels for every chip in the chat composer toolbar.
+pub const CHAT_TOOLBAR_CHIP_ICON_PX: f32 = 13.0;
+
+/// Unified icon-to-label gap in logical pixels inside every chip in the chat composer toolbar.
+pub const CHAT_TOOLBAR_CHIP_GAP_PX: f32 = 6.0;
+
+/// Unified label font size in logical pixels for every chip in the chat composer toolbar.
+pub const CHAT_TOOLBAR_CHIP_FONT_PX: f32 = 12.0;
+
+/// Horizontal and vertical wrap gap in logical pixels between chips in the chat composer toolbar.
+pub const CHAT_TOOLBAR_ROW_GAP_PX: f32 = 6.0;

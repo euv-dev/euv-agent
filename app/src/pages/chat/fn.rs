@@ -576,25 +576,25 @@ fn mount_editorial_welcome_stage(
     stage
 }
 
-/// Mounts a compact theme-tokenized icon pill button for the chat voice control strip.
+/// Mounts one unified theme-tokenized icon pill chip for the single-row chat composer toolbar.
 ///
 /// # Arguments
 ///
-/// - `AppIconGlyph` - Vector icon glyph painted inside the pill.
-/// - `&str` - Visible pill label text.
+/// - `&'static str` - Vector icon lookup key painted inside the chip.
+/// - `&str` - Visible chip label text.
 /// - `&str` - Accessibility button label.
-/// - `bool` - `true` to emphasize active recording or playback state using primary tokens.
+/// - `ComposerChipTone` - Visual emphasis tone for idle, active, warning, or queue states.
 /// - `ThemeTokens` - Active design tokens.
 /// - `ClickFn` - Click event callback.
 ///
 /// # Returns
 ///
-/// - `NodeId` - Mounted pill button node handle.
-fn mount_voice_pill_button<ClickFn>(
-    glyph: AppIconGlyph,
+/// - `NodeId` - Mounted composer toolbar chip node handle.
+fn mount_composer_toolbar_chip<ClickFn>(
+    icon_key: &'static str,
     label: &str,
     a11y_label: &str,
-    is_active: bool,
+    tone: ComposerChipTone,
     tokens: ThemeTokens,
     on_click_fn: ClickFn,
 ) -> NodeId
@@ -603,50 +603,59 @@ where
 {
     let pal: ThemePalette = tokens.get_palette();
     let geo: ThemeGeometry = tokens.get_geometry();
-    let bg_color: Color = if is_active {
-        pal.get_primary()
-    } else {
-        pal.get_card()
-    };
-    let fg_color: Color = if is_active {
-        pal.get_primary_foreground()
-    } else {
-        pal.get_foreground()
-    };
-    let border_color: Color = if is_active {
-        pal.get_primary()
-    } else {
-        pal.get_border()
-    };
-    let hover_bg: Color = if is_active {
-        pal.get_primary()
-    } else {
-        pal.get_accent()
+    let (bg_color, fg_color, border_color, hover_bg): (Color, Color, Color, Color) = match tone {
+        ComposerChipTone::Neutral => (
+            pal.get_card(),
+            pal.get_foreground(),
+            pal.get_border(),
+            pal.get_muted(),
+        ),
+        ComposerChipTone::PrimaryActive => {
+            let active_bg: Color = pal.get_primary();
+            let active_fg: Color =
+                pal.readable_foreground_with(pal.get_primary_foreground(), active_bg);
+            let active_hover: Color = blend_over(pal.get_foreground().with_alpha(24), active_bg);
+            (active_bg, active_fg, active_bg, active_hover)
+        }
+        ComposerChipTone::WarningActive => (
+            pal.get_warning().with_alpha(28),
+            pal.get_foreground(),
+            pal.get_warning().with_alpha(140),
+            pal.get_warning().with_alpha(44),
+        ),
+        ComposerChipTone::AccentQueue => (
+            pal.get_primary().with_alpha(24),
+            pal.get_primary(),
+            pal.get_primary().with_alpha(120),
+            pal.get_primary().with_alpha(44),
+        ),
     };
     let icon_style: Style = style! {
-        Width(Length::Px(13.0))
-        Height(Length::Px(13.0))
+        Width(Length::Px(CHAT_TOOLBAR_CHIP_ICON_PX))
+        Height(Length::Px(CHAT_TOOLBAR_CHIP_ICON_PX))
         FlexShrink(0.0)
         PointerEvents::None
     };
     let paint_icon = move |bounds: Rect, dl: &mut DisplayList| {
         let cur_tok: ThemeTokens = live_tokens_untracked(tokens);
         let fg: Color = remap_theme_color(fg_color, tokens, cur_tok);
-        draw_app_icon_glyph(glyph, bounds, dl, fg);
+        draw_exquisite_icon_by_key(icon_key, bounds, dl, fg);
     };
     let lbl_style: Style = style! {
-        FontSize(12.0)
+        FontSize(CHAT_TOOLBAR_CHIP_FONT_PX)
         FontWeight::Medium
         TextColor(fg_color)
         FlexShrink(0.0)
+        PointerEvents::None
     };
-    let pill_style: Style = style! {
+    let chip_style: Style = style! {
         Width(Length::FitContent)
-        Height(Length::Px(28.0))
+        Height(Length::Px(CHAT_TOOLBAR_CHIP_HEIGHT_PX))
         FlexDirection::Row
         AlignItems::Center
-        Gap(6.0)
-        Padding(Edges::new(0.0, 10.0, 0.0, 10.0))
+        JustifyContent::Center
+        Gap(CHAT_TOOLBAR_CHIP_GAP_PX)
+        Padding(Edges::new(0.0, CHAT_TOOLBAR_CHIP_PAD_X_PX, 0.0, CHAT_TOOLBAR_CHIP_PAD_X_PX))
         Background(bg_color)
         Border::new(geo.get_border_width(), border_color)
         Radius(RADIUS_PILL)
@@ -655,9 +664,9 @@ where
     };
     let label_owned: String = label.to_string();
     let a11y_owned: String = a11y_label.to_string();
-    let pill_node: NodeId = view! {
+    let chip_node: NodeId = view! {
         row {
-            style: pill_style
+            style: chip_style
             role: A11yRole::Button
             a11y_label: a11y_owned
             on_click: on_click_fn
@@ -680,13 +689,13 @@ where
     let ctx: Context = current_context();
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
-            if let Some(node) = tree.get_node_mut(pill_node) {
+            if let Some(node) = tree.get_node_mut(chip_node) {
                 let _: &mut SceneNode = node.set_hover_style(Some(hover_paint));
             }
         },
         (),
     );
-    pill_node
+    chip_node
 }
 
 /// Mounts the unified Center Chat stage with Editorial Welcome Stage, Quick-Connect Model Card, live `UserPreferences` lane/density/telemetry wiring, dynamic plugin `/` autocomplete, inline per-message `DynamicUiBlock`s, live SSE streaming Markdown, and wired message copy actions.
@@ -1023,337 +1032,181 @@ pub fn mount_chat_panel(
     let voice_speaking_sig: Signal<bool> = state.get_voice_is_speaking();
     let voice_busy_sig: Signal<bool> = state.get_voice_busy();
     let voice_notice_sig: Signal<String> = state.get_voice_notice();
-    let st_voice_strip: AgentClientState = state.clone();
-    let build_voice_strip = move || -> Vec<NodeId> {
+    let queued_prompts_sig: Signal<Vec<String>> = state.get_queued_user_prompts();
+    let st_toolbar: AgentClientState = state.clone();
+    let build_composer_toolbar = move || -> Vec<NodeId> {
+        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let lp: ThemePalette = live_tok.get_palette();
         let snaps: Vec<PluginStatusSnapshot> = snaps_sig.get();
         let voice_enabled: bool = snaps.iter().any(|snap: &PluginStatusSnapshot| {
             snap.get_manifest().get_id() == PLUGIN_ID_BUILTIN_VOICE && snap.get_enabled()
         });
-        if !voice_enabled {
-            return Vec::new();
+        let mode: SendDispatchMode = prefs_sig.get().get_send_dispatch_mode();
+        let queued_len: usize = queued_prompts_sig.get().len();
+        let is_interrupt: bool = mode == SendDispatchMode::Interrupt;
+        let mut chips: Vec<NodeId> = Vec::with_capacity(6);
+        let mut notice_opt: Option<String> = None;
+        if voice_enabled {
+            let is_recording: bool = voice_recording_sig.get();
+            let is_busy: bool = voice_busy_sig.get();
+            let is_speaking: bool = voice_speaking_sig.get();
+            let notice: String = voice_notice_sig.get();
+            if !notice.trim().is_empty() {
+                notice_opt = Some(notice);
+            }
+            let mic_label: &str = if is_recording {
+                CHAT_VOICE_BTN_RECORDING
+            } else if is_busy {
+                CHAT_VOICE_BTN_TRANSCRIBING
+            } else {
+                CHAT_VOICE_BTN_DICTATE
+            };
+            let mic_tone: ComposerChipTone = if is_recording {
+                ComposerChipTone::PrimaryActive
+            } else {
+                ComposerChipTone::Neutral
+            };
+            let st_mic: AgentClientState = st_toolbar.clone();
+            let mic_chip: NodeId = mount_composer_toolbar_chip(
+                ICON_KEY_VOICE,
+                mic_label,
+                CHAT_VOICE_A11Y_MIC,
+                mic_tone,
+                live_tok,
+                move |_: &UiEvent| {
+                    st_mic.toggle_voice_recording();
+                },
+            );
+            chips.push(mic_chip);
+            let speak_label: &str = if is_speaking {
+                CHAT_VOICE_BTN_STOP_SPEAKING
+            } else {
+                CHAT_VOICE_BTN_SPEAK_LATEST
+            };
+            let speak_tone: ComposerChipTone = if is_speaking {
+                ComposerChipTone::PrimaryActive
+            } else {
+                ComposerChipTone::Neutral
+            };
+            let st_speak: AgentClientState = st_toolbar.clone();
+            let speak_chip: NodeId = mount_composer_toolbar_chip(
+                ICON_KEY_VOLUME,
+                speak_label,
+                CHAT_VOICE_A11Y_SPEAK,
+                speak_tone,
+                live_tok,
+                move |_: &UiEvent| {
+                    if st_speak.get_voice_is_speaking().get_untracked() {
+                        st_speak.stop_voice_speaking();
+                    } else {
+                        st_speak.speak_latest_assistant_reply();
+                    }
+                },
+            );
+            chips.push(speak_chip);
         }
-        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
-        let lp: ThemePalette = live_tok.get_palette();
-        let is_recording: bool = voice_recording_sig.get();
-        let is_busy: bool = voice_busy_sig.get();
-        let is_speaking: bool = voice_speaking_sig.get();
-        let notice: String = voice_notice_sig.get();
-        let mic_label: &str = if is_recording {
-            CHAT_VOICE_BTN_RECORDING
-        } else if is_busy {
-            CHAT_VOICE_BTN_TRANSCRIBING
-        } else {
-            CHAT_VOICE_BTN_DICTATE
-        };
-        let st_mic: AgentClientState = st_voice_strip.clone();
-        let mic_pill: NodeId = mount_voice_pill_button(
-            AppIconGlyph::Voice,
-            mic_label,
-            CHAT_VOICE_A11Y_MIC,
-            is_recording,
+        let st_call: AgentClientState = st_toolbar.clone();
+        let call_chip: NodeId = mount_composer_toolbar_chip(
+            ICON_KEY_PHONE,
+            CHAT_VOICE_CALL_BTN_LABEL,
+            CHAT_VOICE_CALL_A11Y_BTN,
+            ComposerChipTone::Neutral,
             live_tok,
             move |_: &UiEvent| {
-                st_mic.toggle_voice_recording();
+                st_call.start_voice_call();
             },
         );
-        let speak_label: &str = if is_speaking {
-            CHAT_VOICE_BTN_STOP_SPEAKING
+        chips.push(call_chip);
+        let mode_label: &str = if is_interrupt {
+            CHAT_DISPATCH_INTERRUPT_PILL
         } else {
-            CHAT_VOICE_BTN_SPEAK_LATEST
+            CHAT_DISPATCH_QUEUE_PILL
         };
-        let st_speak: AgentClientState = st_voice_strip.clone();
-        let speak_pill: NodeId = mount_voice_pill_button(
-            AppIconGlyph::Volume,
-            speak_label,
-            CHAT_VOICE_A11Y_SPEAK,
-            is_speaking,
+        let mode_tone: ComposerChipTone = if is_interrupt {
+            ComposerChipTone::WarningActive
+        } else {
+            ComposerChipTone::Neutral
+        };
+        let st_toggle: AgentClientState = st_toolbar.clone();
+        let mode_chip: NodeId = mount_composer_toolbar_chip(
+            ICON_KEY_SEND,
+            mode_label,
+            CHAT_DISPATCH_A11Y_TOGGLE,
+            mode_tone,
             live_tok,
             move |_: &UiEvent| {
-                if st_speak.get_voice_is_speaking().get_untracked() {
-                    st_speak.stop_voice_speaking();
-                } else {
-                    st_speak.speak_latest_assistant_reply();
+                let _: SendDispatchMode = st_toggle.toggle_send_dispatch_mode();
+            },
+        );
+        chips.push(mode_chip);
+        if queued_len > 0 {
+            let st_clear: AgentClientState = st_toolbar.clone();
+            let queue_label: String = format!("Queued ({queued_len}) ×");
+            let queue_chip: NodeId = mount_composer_toolbar_chip(
+                ICON_KEY_CLOCK,
+                &queue_label,
+                CHAT_DISPATCH_A11Y_CLEAR_QUEUE,
+                ComposerChipTone::AccentQueue,
+                live_tok,
+                move |_: &UiEvent| {
+                    st_clear.clear_queued_user_prompts();
+                },
+            );
+            chips.push(queue_chip);
+        }
+        if let Some(notice_text) = notice_opt {
+            let notice_style: Style = style! {
+                FontSize(11.5)
+                TextColor(lp.get_muted_foreground())
+                Overflow::Hidden
+                TextOverflow::Ellipsis
+                FlexGrow(1.0)
+                FlexShrink(1.0)
+                MinWidth(Length::Px(0.0))
+            };
+            let notice_node: NodeId = view! {
+                text {
+                    style: notice_style
+                    { notice_text }
                 }
-            },
-        );
-        let has_notice: bool = !notice.trim().is_empty();
-        let notice_style: Style = style! {
-            FontSize(11.5)
-            TextColor(lp.get_muted_foreground())
-            Overflow::Hidden
-            TextOverflow::Ellipsis
-            FlexGrow(1.0)
-            FlexShrink(1.0)
-            MinWidth(Length::Px(0.0))
-        };
+            };
+            chips.push(notice_node);
+        }
         let strip_row_style: Style = style! {
             Width(Length::Percent(100.0))
             FlexDirection::Row
             AlignItems::Center
             FlexWrap::Wrap
-            Gap(SPACE_XS)
+            Gap(CHAT_TOOLBAR_ROW_GAP_PX)
             FlexShrink(0.0)
         };
         let strip: NodeId = view! {
             row {
                 style: strip_row_style
                 role: A11yRole::Group
-                a11y_label: CHAT_VOICE_A11Y_BAR.to_string()
-                { mic_pill }
-                { speak_pill }
-                if has_notice {
-                    text {
-                        style: notice_style
-                        { notice }
-                    }
-                }
+                a11y_label: CHAT_COMPOSER_TOOLBAR_A11Y.to_string()
             }
         };
+        let ctx_tb: Context = current_context();
+        ctx_tb.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                for chip in chips {
+                    tree.append_child(strip, chip);
+                }
+            },
+            (),
+        );
         vec![strip]
     };
-    let voice_initially_enabled: bool = state.is_plugin_enabled(PLUGIN_ID_BUILTIN_VOICE);
-    let voice_host_style: Style = style! {
-        Width(Length::Percent(100.0))
-        if voice_initially_enabled { Display::Flex } else { Display::None }
-        FlexDirection::Column
-        FlexShrink(0.0)
-    };
-    let mut voice_host_node: NodeId = NodeId::default();
-    let voice_host: NodeId = view! {
-        column {
-            node_ref: voice_host_node
-            style: voice_host_style
-            bind_children: build_voice_strip
-        }
-    };
-    let queued_prompts_sig: Signal<Vec<String>> = state.get_queued_user_prompts();
-    let st_dispatch: AgentClientState = state.clone();
-    let build_dispatch_strip = move || -> Vec<NodeId> {
-        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
-        let lp: ThemePalette = live_tok.get_palette();
-        let lg: ThemeGeometry = live_tok.get_geometry();
-        let mode: SendDispatchMode = prefs_sig.get().get_send_dispatch_mode();
-        let queued_len: usize = queued_prompts_sig.get().len();
-        let is_interrupt: bool = mode == SendDispatchMode::Interrupt;
-        let pill_label: &str = if is_interrupt {
-            CHAT_DISPATCH_INTERRUPT_PILL
-        } else {
-            CHAT_DISPATCH_QUEUE_PILL
-        };
-        let pill_radius: f32 = lg.get_radius_sm();
-        let pill_bg: Color = if is_interrupt {
-            lp.get_warning().with_alpha(28)
-        } else {
-            lp.get_secondary()
-        };
-        let pill_border: Color = if is_interrupt {
-            lp.get_warning().with_alpha(140)
-        } else {
-            lp.get_border()
-        };
-        let pill_fg: Color = if is_interrupt {
-            lp.get_foreground()
-        } else {
-            lp.get_muted_foreground()
-        };
-        let mode_btn_style: Style = style! {
-            Height(Length::Px(22.0))
-            Padding(Edges::new(0.0, 8.0, 0.0, 8.0))
-            FlexDirection::Row
-            AlignItems::Center
-            Radius(pill_radius)
-            Background(pill_bg)
-            Border::new(lg.get_border_width(), pill_border)
-            CursorIcon::Pointer
-            FlexShrink(0.0)
-        };
-        let mode_hover_style: Style = style! {
-            Radius(pill_radius)
-            Background(lp.get_accent())
-            Border::new(lg.get_border_width(), pill_border)
-        };
-        let mode_text_style: Style = style! {
-            FontSize(11.0)
-            FontWeight::Medium
-            TextColor(pill_fg)
-            PointerEvents::None
-        };
-        let st_toggle: AgentClientState = st_dispatch.clone();
-        let mode_pill: NodeId = view! {
-            row {
-                style: mode_btn_style
-                role: A11yRole::Button
-                a11y_label: CHAT_DISPATCH_A11Y_TOGGLE.to_string()
-                on_click: move |_: &UiEvent| {
-                    let _: SendDispatchMode = st_toggle.toggle_send_dispatch_mode();
-                }
-                text {
-                    style: mode_text_style
-                    { pill_label }
-                }
-            }
-        };
-        let mode_hover_paint: PaintStyle = mode_hover_style.get_paint();
-        let ctx_disp: Context = current_context();
-        ctx_disp.get_scene().with_write(
-            |tree: &mut SceneTree| {
-                if let Some(node) = tree.get_node_mut(mode_pill) {
-                    let _: &mut SceneNode = node.set_hover_style(Some(mode_hover_paint));
-                }
-            },
-            (),
-        );
-        let call_btn_style: Style = style! {
-            Height(Length::Px(22.0))
-            Padding(Edges::new(0.0, 8.0, 0.0, 7.0))
-            FlexDirection::Row
-            AlignItems::Center
-            Gap(4.0)
-            Radius(pill_radius)
-            Background(lp.get_secondary())
-            Border::new(lg.get_border_width(), lp.get_border())
-            CursorIcon::Pointer
-            FlexShrink(0.0)
-        };
-        let call_hover_style: Style = style! {
-            Radius(pill_radius)
-            Background(lp.get_accent())
-            Border::new(lg.get_border_width(), lp.get_border())
-        };
-        let call_icon_style: Style = style! {
-            Width(Length::Px(12.0))
-            Height(Length::Px(12.0))
-            PointerEvents::None
-            FlexShrink(0.0)
-        };
-        let call_fg: Color = lp.get_foreground();
-        let call_text_style: Style = style! {
-            FontSize(11.0)
-            FontWeight::Medium
-            TextColor(call_fg)
-            PointerEvents::None
-        };
-        let paint_phone = move |bounds: Rect, dl: &mut DisplayList| {
-            let cur_tok: ThemeTokens = live_tokens_untracked(live_tok);
-            let fg: Color = remap_theme_color(call_fg, live_tok, cur_tok);
-            draw_exquisite_icon_by_key(ICON_KEY_PHONE, bounds, dl, fg);
-        };
-        let st_call: AgentClientState = st_dispatch.clone();
-        let call_pill: NodeId = view! {
-            row {
-                style: call_btn_style
-                role: A11yRole::Button
-                a11y_label: CHAT_VOICE_CALL_A11Y_BTN.to_string()
-                on_click: move |_: &UiEvent| {
-                    st_call.start_voice_call();
-                }
-                canvas {
-                    style: call_icon_style
-                    painter: paint_phone
-                }
-                text {
-                    style: call_text_style
-                    { CHAT_VOICE_CALL_BTN_LABEL }
-                }
-            }
-        };
-        let call_hover_paint: PaintStyle = call_hover_style.get_paint();
-        ctx_disp.get_scene().with_write(
-            |tree: &mut SceneTree| {
-                if let Some(node) = tree.get_node_mut(call_pill) {
-                    let _: &mut SceneNode = node.set_hover_style(Some(call_hover_paint));
-                }
-            },
-            (),
-        );
-        let strip_style: Style = style! {
-            Width(Length::Percent(100.0))
-            FlexDirection::Row
-            AlignItems::Center
-            FlexWrap::Wrap
-            Gap(SPACE_XS)
-            FlexShrink(0.0)
-        };
-        if queued_len == 0 {
-            let strip: NodeId = view! {
-                row {
-                    style: strip_style
-                    role: A11yRole::Group
-                    a11y_label: CHAT_DISPATCH_A11Y_BAR.to_string()
-                    { mode_pill }
-                    { call_pill }
-                }
-            };
-            return vec![strip];
-        }
-        let queue_btn_style: Style = style! {
-            Height(Length::Px(22.0))
-            Padding(Edges::new(0.0, 8.0, 0.0, 8.0))
-            FlexDirection::Row
-            AlignItems::Center
-            Radius(pill_radius)
-            Background(lp.get_primary().with_alpha(24))
-            Border::new(lg.get_border_width(), lp.get_primary().with_alpha(120))
-            CursorIcon::Pointer
-            FlexShrink(0.0)
-        };
-        let queue_hover_style: Style = style! {
-            Radius(pill_radius)
-            Background(lp.get_primary().with_alpha(44))
-            Border::new(lg.get_border_width(), lp.get_primary())
-        };
-        let queue_text_style: Style = style! {
-            FontSize(11.0)
-            FontWeight::Medium
-            TextColor(lp.get_primary())
-            PointerEvents::None
-        };
-        let st_clear: AgentClientState = st_dispatch.clone();
-        let queue_label: String = format!("Queued ({queued_len}) ×");
-        let queue_pill: NodeId = view! {
-            row {
-                style: queue_btn_style
-                role: A11yRole::Button
-                a11y_label: CHAT_DISPATCH_A11Y_CLEAR_QUEUE.to_string()
-                on_click: move |_: &UiEvent| {
-                    st_clear.clear_queued_user_prompts();
-                }
-                text {
-                    style: queue_text_style
-                    { queue_label }
-                }
-            }
-        };
-        let queue_hover_paint: PaintStyle = queue_hover_style.get_paint();
-        ctx_disp.get_scene().with_write(
-            |tree: &mut SceneTree| {
-                if let Some(node) = tree.get_node_mut(queue_pill) {
-                    let _: &mut SceneNode = node.set_hover_style(Some(queue_hover_paint));
-                }
-            },
-            (),
-        );
-        let strip: NodeId = view! {
-            row {
-                style: strip_style
-                role: A11yRole::Group
-                a11y_label: CHAT_DISPATCH_A11Y_BAR.to_string()
-                { mode_pill }
-                { call_pill }
-                { queue_pill }
-            }
-        };
-        vec![strip]
-    };
-    let dispatch_host_style: Style = style! {
+    let composer_toolbar_host_style: Style = style! {
         Width(Length::Percent(100.0))
         FlexDirection::Column
         FlexShrink(0.0)
     };
-    let dispatch_host: NodeId = view! {
+    let composer_toolbar_host: NodeId = view! {
         column {
-            style: dispatch_host_style
-            bind_children: build_dispatch_strip
+            style: composer_toolbar_host_style
+            bind_children: build_composer_toolbar
         }
     };
     let st_composer: AgentClientState = state.clone();
@@ -1475,8 +1328,7 @@ pub fn mount_chat_panel(
                     style: dock_style
                     { approval_dock }
                     { slash_host }
-                    { voice_host }
-                    { dispatch_host }
+                    { composer_toolbar_host }
                     { composer_host }
                 }
             }
@@ -1485,33 +1337,9 @@ pub fn mount_chat_panel(
     let ctx: Context = current_context();
     let handle_prefs: SceneHandle = ctx.get_scene().clone();
     let handle_scroll: SceneHandle = ctx.get_scene().clone();
-    let handle_voice_vis: SceneHandle = ctx.get_scene().clone();
     let model_idx_sig: Signal<usize> = state.get_selected_model_idx();
     let st_model_watch: AgentClientState = state.clone();
     let (panel_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
-        let _: Effect = Effect::new(move || {
-            let snaps: Vec<PluginStatusSnapshot> = snaps_sig.get();
-            let voice_on: bool = snaps.iter().any(|snap: &PluginStatusSnapshot| {
-                snap.get_manifest().get_id() == PLUGIN_ID_BUILTIN_VOICE && snap.get_enabled()
-            });
-            handle_voice_vis.with_write(
-                |tree: &mut SceneTree| {
-                    if let Some(node) = tree.get_node_mut(voice_host_node) {
-                        let _: &mut LayoutStyle = node
-                            .get_mut_style()
-                            .get_mut_layout()
-                            .set_display(if voice_on {
-                                Display::Flex
-                            } else {
-                                Display::None
-                            });
-                        let dirty_layout_sub: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                        tree.mark_dirty(voice_host_node, dirty_layout_sub | DIRTY_PAINT);
-                    }
-                },
-                (),
-            );
-        });
         let _: Effect = Effect::new(move || {
             let safe: SafeAreaInsets = safe_sig.get();
             let prefs: UserPreferences = prefs_sig.get();
