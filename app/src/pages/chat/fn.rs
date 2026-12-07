@@ -698,6 +698,1157 @@ where
     chip_node
 }
 
+/// Formats a raw call argument or output string as indented JSON when valid, returning trimmed text verbatim otherwise.
+///
+/// # Arguments
+///
+/// - `&str` - Raw argument JSON or output payload string.
+///
+/// # Returns
+///
+/// - `String` - Pretty-printed JSON or verbatim fallback text.
+#[must_use]
+fn pretty_format_trace_payload(raw: &str) -> String {
+    let trimmed: &str = raw.trim();
+    if trimmed.is_empty() {
+        return "{}".to_string();
+    }
+    if let Ok(parsed) = from_str::<Value>(trimmed)
+        && let Ok(pretty) = to_string_pretty(&parsed)
+    {
+        return pretty;
+    }
+    trimmed.to_string()
+}
+
+/// Evaluates whether an [`AgentCallCategory`] matches the active [`ChatTraceFilter`].
+///
+/// # Arguments
+///
+/// - `AgentCallCategory` - Category of the execution trace record.
+/// - `ChatTraceFilter` - Active filter chip selection.
+///
+/// # Returns
+///
+/// - `bool` - `true` when the record should be displayed under `filter`.
+#[must_use]
+fn matches_trace_filter(category: AgentCallCategory, filter: ChatTraceFilter) -> bool {
+    match filter {
+        ChatTraceFilter::All => true,
+        ChatTraceFilter::Mcp => category == AgentCallCategory::McpCall,
+        ChatTraceFilter::Tools => matches!(
+            category,
+            AgentCallCategory::ToolCall | AgentCallCategory::ClientControl
+        ),
+        ChatTraceFilter::Skills => category == AgentCallCategory::SkillLoad,
+    }
+}
+
+/// Resolves `(badge_bg, badge_fg)` theme colors for an [`AgentCallCategory`] tag pill.
+///
+/// # Arguments
+///
+/// - `AgentCallCategory` - Execution call category.
+/// - `ThemePalette` - Active theme color palette.
+///
+/// # Returns
+///
+/// - `(Color, Color)` - Contrast-safe `(background, foreground)` color pair.
+#[must_use]
+fn call_category_colors(category: AgentCallCategory, pal: ThemePalette) -> (Color, Color) {
+    let card_bg: Color = pal.get_card();
+    match category {
+        AgentCallCategory::McpCall => {
+            let bg: Color = blend_over(pal.get_primary().with_alpha(32), card_bg);
+            let fg: Color = pal.readable_foreground_with(pal.get_primary(), bg);
+            (bg, fg)
+        }
+        AgentCallCategory::ToolCall => {
+            let bg: Color = pal.get_muted();
+            let fg: Color = pal.readable_foreground_with(pal.get_foreground(), bg);
+            (bg, fg)
+        }
+        AgentCallCategory::ClientControl => {
+            let bg: Color = blend_over(pal.get_warning().with_alpha(34), card_bg);
+            let fg: Color = pal.readable_foreground_with(pal.get_foreground(), bg);
+            (bg, fg)
+        }
+        AgentCallCategory::SkillLoad => {
+            let bg: Color = blend_over(pal.get_success().with_alpha(32), card_bg);
+            let fg: Color = pal.readable_foreground_with(pal.get_foreground(), bg);
+            (bg, fg)
+        }
+    }
+}
+
+/// Resolves `(dot_color, badge_bg, badge_fg)` theme colors for an [`AgentCallStatus`] indicator.
+///
+/// # Arguments
+///
+/// - `AgentCallStatus` - Lifecycle status of the execution call.
+/// - `ThemePalette` - Active theme color palette.
+///
+/// # Returns
+///
+/// - `(Color, Color, Color)` - Tuple of `(status_dot_color, badge_background, badge_foreground)`.
+#[must_use]
+fn call_status_colors(status: AgentCallStatus, pal: ThemePalette) -> (Color, Color, Color) {
+    let card_bg: Color = pal.get_card();
+    match status {
+        AgentCallStatus::Running => {
+            let dot: Color = pal.get_primary();
+            let bg: Color = blend_over(dot.with_alpha(26), card_bg);
+            let fg: Color = pal.readable_foreground_with(dot, bg);
+            (dot, bg, fg)
+        }
+        AgentCallStatus::Succeeded => {
+            let dot: Color = pal.get_success();
+            let bg: Color = blend_over(dot.with_alpha(26), card_bg);
+            let fg: Color = pal.readable_foreground_with(pal.get_foreground(), bg);
+            (dot, bg, fg)
+        }
+        AgentCallStatus::Failed => {
+            let dot: Color = pal.get_destructive();
+            let bg: Color = blend_over(dot.with_alpha(28), card_bg);
+            let fg: Color = pal.readable_foreground_with(dot, bg);
+            (dot, bg, fg)
+        }
+        AgentCallStatus::AwaitingApproval => {
+            let dot: Color = pal.get_warning();
+            let bg: Color = blend_over(dot.with_alpha(32), card_bg);
+            let fg: Color = pal.readable_foreground_with(pal.get_foreground(), bg);
+            (dot, bg, fg)
+        }
+    }
+}
+
+/// Mounts a compact theme-tokenized pill chip for drawer filters, copy actions, and skill load toggles.
+///
+/// # Arguments
+///
+/// - `Option<&'static str>` - Optional leading vector icon key.
+/// - `&str` - Visible chip label text.
+/// - `&str` - Accessibility button label.
+/// - `bool` - `true` when selected/active.
+/// - `ThemeTokens` - Active design tokens.
+/// - `ClickFn` - Click event callback.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted compact pill chip node handle.
+fn mount_inspector_mini_chip<ClickFn>(
+    icon_key: Option<&'static str>,
+    label: &str,
+    a11y_label: &str,
+    selected: bool,
+    tokens: ThemeTokens,
+    on_click_fn: ClickFn,
+) -> NodeId
+where
+    ClickFn: Fn(&UiEvent) + 'static,
+{
+    let pal: ThemePalette = tokens.get_palette();
+    let geo: ThemeGeometry = tokens.get_geometry();
+    let (bg, fg, border_col, hover_bg): (Color, Color, Color, Color) = if selected {
+        let active_bg: Color = pal.get_primary();
+        let active_fg: Color =
+            pal.readable_foreground_with(pal.get_primary_foreground(), active_bg);
+        let active_hover: Color = blend_over(pal.get_foreground().with_alpha(24), active_bg);
+        (active_bg, active_fg, active_bg, active_hover)
+    } else {
+        (
+            pal.get_muted(),
+            pal.get_foreground(),
+            pal.get_border(),
+            pal.get_accent(),
+        )
+    };
+    let lbl_style: Style = style! {
+        FontSize(11.0)
+        FontWeight::Medium
+        TextColor(fg)
+        FlexShrink(0.0)
+        PointerEvents::None
+    };
+    let chip_style: Style = style! {
+        Width(Length::FitContent)
+        Height(Length::Px(CHAT_INSPECTOR_MINI_CHIP_HEIGHT_PX))
+        FlexDirection::Row
+        AlignItems::Center
+        JustifyContent::Center
+        Gap(4.0)
+        Padding(Edges::new(0.0, 9.0, 0.0, 9.0))
+        Background(bg)
+        Border::new(geo.get_border_width(), border_col)
+        Radius(RADIUS_PILL)
+        FlexShrink(0.0)
+        CursorIcon::Pointer
+    };
+    let label_owned: String = label.to_string();
+    let a11y_owned: String = a11y_label.to_string();
+    let chip_node: NodeId = view! {
+        row {
+            style: chip_style
+            role: A11yRole::Button
+            a11y_label: a11y_owned
+            on_click: on_click_fn
+        }
+    };
+    let icon_opt: Option<NodeId> = icon_key.map(|key: &'static str| {
+        let icon_style: Style = style! {
+            Width(Length::Px(11.0))
+            Height(Length::Px(11.0))
+            FlexShrink(0.0)
+            PointerEvents::None
+        };
+        let paint_icon = move |bounds: Rect, dl: &mut DisplayList| {
+            let cur_tok: ThemeTokens = live_tokens_untracked(tokens);
+            let mapped_fg: Color = remap_theme_color(fg, tokens, cur_tok);
+            draw_exquisite_icon_by_key(key, bounds, dl, mapped_fg);
+        };
+        view! {
+            canvas {
+                style: icon_style
+                painter: paint_icon
+            }
+        }
+    });
+    let text_node: NodeId = view! {
+        text {
+            style: lbl_style
+            { label_owned }
+        }
+    };
+    let hover_paint: PaintStyle = style! {
+        Background(hover_bg)
+        Border::new(geo.get_border_width(), border_col)
+        Radius(RADIUS_PILL)
+    }
+    .get_paint();
+    let ctx: Context = current_context();
+    ctx.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            if let Some(ic) = icon_opt {
+                tree.append_child(chip_node, ic);
+            }
+            tree.append_child(chip_node, text_node);
+            if let Some(node) = tree.get_node_mut(chip_node) {
+                let _: &mut SceneNode = node.set_hover_style(Some(hover_paint));
+            }
+        },
+        (),
+    );
+    chip_node
+}
+
+/// Mounts a sleek collapsible call record card showing category badge, target name, status dot, latency, and click-to-expand Input JSON + Result/Error payload with copy actions.
+///
+/// # Arguments
+///
+/// - `&AgentCallRecord` - Execution trace record to render.
+/// - `bool` - `true` when the detail payload sections are currently expanded.
+/// - `&AgentClientState` - Shared reactive client state handling expand toggles and clipboard logging.
+/// - `ThemeTokens` - Active design tokens.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted call record card node handle.
+#[must_use]
+fn mount_call_record_card(
+    record: &AgentCallRecord,
+    is_expanded: bool,
+    state: &AgentClientState,
+    tokens: ThemeTokens,
+) -> NodeId {
+    let pal: ThemePalette = tokens.get_palette();
+    let geo: ThemeGeometry = tokens.get_geometry();
+    let (cat_bg, cat_fg): (Color, Color) = call_category_colors(record.get_category(), pal);
+    let (dot_col, st_bg, st_fg): (Color, Color, Color) =
+        call_status_colors(record.get_status(), pal);
+    let card_radius: f32 = geo.get_radius_sm();
+    let cat_badge_style: Style = style! {
+        Width(Length::FitContent)
+        FontSize(10.0)
+        FontWeight::SemiBold
+        TextColor(cat_fg)
+        Background(cat_bg)
+        Radius(RADIUS_PILL)
+        Padding(Edges::new(2.0, 6.0, 2.0, 6.0))
+        FlexShrink(0.0)
+        PointerEvents::None
+    };
+    let target_style: Style = style! {
+        FontFamily::Monospace
+        FontSize(12.0)
+        FontWeight::Medium
+        TextColor(pal.get_foreground())
+        FlexGrow(1.0)
+        FlexShrink(1.0)
+        MinWidth(Length::Px(0.0))
+        Overflow::Hidden
+        TextOverflow::Ellipsis
+        PointerEvents::None
+    };
+    let dot_style: Style = style! {
+        Width(Length::Px(7.0))
+        Height(Length::Px(7.0))
+        Radius(RADIUS_PILL)
+        Background(dot_col)
+        FlexShrink(0.0)
+        PointerEvents::None
+    };
+    let st_badge_style: Style = style! {
+        Width(Length::FitContent)
+        FontSize(10.0)
+        FontWeight::Medium
+        TextColor(st_fg)
+        Background(st_bg)
+        Radius(RADIUS_PILL)
+        Padding(Edges::new(2.0, 6.0, 2.0, 6.0))
+        FlexShrink(0.0)
+        PointerEvents::None
+    };
+    let latency_text: String = if record.get_status().is_terminal() {
+        format!("{}ms", record.get_duration_ms())
+    } else {
+        CHAT_CALL_LATENCY_LIVE.to_string()
+    };
+    let latency_style: Style = style! {
+        FontFamily::Monospace
+        FontSize(10.5)
+        TextColor(pal.get_muted_foreground())
+        FlexShrink(0.0)
+        PointerEvents::None
+    };
+    let chev_key: &'static str = if is_expanded {
+        ICON_KEY_CHEVRON_DOWN
+    } else {
+        ICON_KEY_CHEVRON_RIGHT
+    };
+    let chev_fg: Color = pal.get_muted_foreground();
+    let chev_style: Style = style! {
+        Width(Length::Px(12.0))
+        Height(Length::Px(12.0))
+        FlexShrink(0.0)
+        PointerEvents::None
+    };
+    let paint_chev = move |bounds: Rect, dl: &mut DisplayList| {
+        let cur_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let mapped: Color = remap_theme_color(chev_fg, tokens, cur_tok);
+        draw_exquisite_icon_by_key(chev_key, bounds, dl, mapped);
+    };
+    let target_label: String = record.display_target();
+    let cat_text: String = record.get_category().badge_label().to_string();
+    let st_text: String = record.get_status().badge_label().to_string();
+    let toggle_a11y: String = format!("{cat_text} {target_label} {st_text}");
+    let rec_id_toggle: String = record.get_id().clone();
+    let st_toggle: AgentClientState = state.clone();
+    let on_toggle = move |_: &UiEvent| {
+        st_toggle.toggle_call_record_expanded(&rec_id_toggle);
+    };
+    let header_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Row
+        AlignItems::Center
+        Gap(6.0)
+        Padding(Edges::new(6.0, 10.0, 6.0, 10.0))
+        Background(COLOR_TRANSPARENT)
+        Radius(card_radius)
+        CursorIcon::Pointer
+        FlexShrink(0.0)
+    };
+    let header_row: NodeId = view! {
+        row {
+            style: header_style
+            role: A11yRole::Button
+            a11y_label: toggle_a11y
+            on_click: on_toggle
+            text {
+                style: cat_badge_style
+                { cat_text }
+            }
+            text {
+                style: target_style
+                { target_label }
+            }
+            view {
+                style: dot_style
+            }
+            text {
+                style: st_badge_style
+                { st_text }
+            }
+            text {
+                style: latency_style
+                { latency_text }
+            }
+            canvas {
+                style: chev_style
+                painter: paint_chev
+            }
+        }
+    };
+    let header_hover: PaintStyle = style! {
+        Background(pal.get_muted())
+        Radius(card_radius)
+    }
+    .get_paint();
+    let card_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Column
+        Gap(0.0)
+        Background(pal.get_card())
+        Border::new(geo.get_border_width(), pal.get_border())
+        Radius(card_radius)
+        FlexShrink(0.0)
+    };
+    let card_node: NodeId = view! {
+        column {
+            style: card_style
+            { header_row }
+        }
+    };
+    let body_opt: Option<NodeId> = if is_expanded {
+        let pretty_args: String = pretty_format_trace_payload(record.get_arguments_json());
+        let raw_output: &str = record.get_output_text().trim();
+        let pretty_output: String = if raw_output.is_empty() {
+            CHAT_CALL_OUTPUT_PENDING.to_string()
+        } else {
+            pretty_format_trace_payload(raw_output)
+        };
+        let out_heading: &str = if record.get_status() == AgentCallStatus::Failed {
+            CHAT_CALL_ERROR_LABEL
+        } else {
+            CHAT_CALL_OUTPUT_LABEL
+        };
+        let meta_caption: String = if record.get_timestamp().trim().is_empty() {
+            format!(
+                "{} · {}",
+                record.get_category().display_name(),
+                record.get_source_label()
+            )
+        } else {
+            format!(
+                "{} · {} · {}",
+                record.get_category().display_name(),
+                record.get_source_label(),
+                record.get_timestamp()
+            )
+        };
+        let meta_style: Style = style! {
+            FontSize(11.0)
+            TextColor(pal.get_muted_foreground())
+            TextOverflow::Wrap
+        };
+        let sec_hdr_row_style: Style = style! {
+            Width(Length::Percent(100.0))
+            FlexDirection::Row
+            AlignItems::Center
+            JustifyContent::SpaceBetween
+            Gap(SPACE_XS)
+        };
+        let sec_lbl_style: Style = style! {
+            FontSize(11.0)
+            FontWeight::SemiBold
+            TextColor(pal.get_muted_foreground())
+        };
+        let sec_lbl_style_out: Style = style! {
+            FontSize(11.0)
+            FontWeight::SemiBold
+            TextColor(if record.get_status() == AgentCallStatus::Failed {
+                pal.get_destructive()
+                } else {
+                    pal.get_muted_foreground()
+            })
+        };
+        let well_bg: Color = blend_over(pal.get_muted().with_alpha(180), pal.get_card());
+        let well_fg: Color = pal.readable_foreground_with(pal.get_foreground(), well_bg);
+        let code_text_style_in: Style = style! {
+            Width(Length::Percent(100.0))
+            MaxWidth(Length::Percent(100.0))
+            FontFamily::Monospace
+            FontSize(11.5)
+            LineHeight(1.38)
+            TextColor(well_fg)
+            TextOverflow::Wrap
+            TextSelectMode::SelectAndCopy
+        };
+        let code_text_style_out: Style = style! {
+            Width(Length::Percent(100.0))
+            MaxWidth(Length::Percent(100.0))
+            FontFamily::Monospace
+            FontSize(11.5)
+            LineHeight(1.38)
+            TextColor(well_fg)
+            TextOverflow::Wrap
+            TextSelectMode::SelectAndCopy
+        };
+        let well_style_in: Style = style! {
+            Width(Length::Percent(100.0))
+            FlexDirection::Column
+            Padding(Edges::new(6.0, 8.0, 6.0, 8.0))
+            Background(well_bg)
+            Border::new(geo.get_border_width(), pal.get_border())
+            Radius(geo.get_radius_sm())
+            FlexShrink(0.0)
+        };
+        let well_style_out: Style = style! {
+            Width(Length::Percent(100.0))
+            FlexDirection::Column
+            Padding(Edges::new(6.0, 8.0, 6.0, 8.0))
+            Background(well_bg)
+            Border::new(geo.get_border_width(), pal.get_border())
+            Radius(geo.get_radius_sm())
+            FlexShrink(0.0)
+        };
+        let args_copy_text: String = pretty_args.clone();
+        let st_copy_in: AgentClientState = state.clone();
+        let copy_in_btn: NodeId = mount_inspector_mini_chip(
+            Some(ICON_KEY_COPY),
+            CHAT_CALL_BTN_COPY,
+            CHAT_CALL_A11Y_COPY_INPUT,
+            false,
+            tokens,
+            move |_: &UiEvent| {
+                let _: bool = current_context().copy_to_clipboard(&args_copy_text);
+                st_copy_in.push_log(
+                    LogLevel::Info,
+                    CHAT_LOG_SRC_COPY,
+                    CHAT_LOG_COPIED_CALL.to_string(),
+                );
+            },
+        );
+        let out_copy_text: String = pretty_output.clone();
+        let st_copy_out: AgentClientState = state.clone();
+        let copy_out_btn: NodeId = mount_inspector_mini_chip(
+            Some(ICON_KEY_COPY),
+            CHAT_CALL_BTN_COPY,
+            CHAT_CALL_A11Y_COPY_OUTPUT,
+            false,
+            tokens,
+            move |_: &UiEvent| {
+                let _: bool = current_context().copy_to_clipboard(&out_copy_text);
+                st_copy_out.push_log(
+                    LogLevel::Info,
+                    CHAT_LOG_SRC_COPY,
+                    CHAT_LOG_COPIED_CALL.to_string(),
+                );
+            },
+        );
+        let detail_col_style: Style = style! {
+            Width(Length::Percent(100.0))
+            FlexDirection::Column
+            Gap(6.0)
+            Padding(Edges::new(4.0, 10.0, 10.0, 10.0))
+            FlexShrink(0.0)
+        };
+        let detail_node: NodeId = view! {
+            column {
+                style: detail_col_style
+                text {
+                    style: meta_style
+                    { meta_caption }
+                }
+                row {
+                    style: sec_hdr_row_style
+                    text {
+                        style: sec_lbl_style
+                        { CHAT_CALL_INPUT_LABEL }
+                    }
+                    { copy_in_btn }
+                }
+                column {
+                    style: well_style_in
+                    text {
+                        style: code_text_style_in
+                        { pretty_args }
+                    }
+                }
+                row {
+                    style: sec_hdr_row_style
+                    text {
+                        style: sec_lbl_style_out
+                        { out_heading }
+                    }
+                    { copy_out_btn }
+                }
+                column {
+                    style: well_style_out
+                    text {
+                        style: code_text_style_out
+                        { pretty_output }
+                    }
+                }
+            }
+        };
+        Some(detail_node)
+    } else {
+        None
+    };
+    let ctx: Context = current_context();
+    ctx.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            if let Some(node) = tree.get_node_mut(header_row) {
+                let _: &mut SceneNode = node.set_hover_style(Some(header_hover));
+            }
+            if let Some(detail) = body_opt {
+                tree.append_child(card_node, detail);
+            }
+        },
+        (),
+    );
+    card_node
+}
+
+/// Mounts the collapsible detail drawer for the selected Chat Inspector tab (`Skills`, `Mcp`, or `Calls`).
+///
+/// # Arguments
+///
+/// - `ChatInspectorTab` - Active inspector drawer tab.
+/// - `&AgentClientState` - Shared reactive client state.
+/// - `&[LoadedSkillSummary]` - Real discovered and active skill summaries.
+/// - `&[LoadedMcpSummary]` - Real configured and plugin-bridged MCP server summaries.
+/// - `&[AgentCallRecord]` - Active thread execution trace records.
+/// - `ThemeTokens` - Active design tokens.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted collapsible drawer container handle.
+#[must_use]
+fn mount_chat_inspector_drawer_inner(
+    tab: ChatInspectorTab,
+    state: &AgentClientState,
+    skills: &[LoadedSkillSummary],
+    mcps: &[LoadedMcpSummary],
+    records: &[AgentCallRecord],
+    tokens: ThemeTokens,
+) -> NodeId {
+    let filter: ChatTraceFilter = state.get_chat_trace_filter().get_untracked();
+    let expanded_ids: BTreeSet<String> = state.get_expanded_call_ids().get_untracked();
+    let pal: ThemePalette = tokens.get_palette();
+    let geo: ThemeGeometry = tokens.get_geometry();
+    let drawer_title: &str = match tab {
+        ChatInspectorTab::Skills => CHAT_INSPECTOR_TITLE_SKILLS,
+        ChatInspectorTab::Mcp => CHAT_INSPECTOR_TITLE_MCP,
+        ChatInspectorTab::Calls => CHAT_INSPECTOR_TITLE_CALLS,
+    };
+    let title_style: Style = style! {
+        FontSize(12.5)
+        FontWeight::SemiBold
+        TextColor(pal.get_foreground())
+        FlexGrow(1.0)
+        FlexShrink(1.0)
+        MinWidth(Length::Px(0.0))
+    };
+    let close_fg: Color = pal.get_muted_foreground();
+    let close_icon_style: Style = style! {
+        Width(Length::Px(13.0))
+        Height(Length::Px(13.0))
+        PointerEvents::None
+    };
+    let paint_close = move |bounds: Rect, dl: &mut DisplayList| {
+        let cur_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let mapped: Color = remap_theme_color(close_fg, tokens, cur_tok);
+        draw_exquisite_icon_by_key(ICON_KEY_CLOSE, bounds, dl, mapped);
+    };
+    let close_btn_style: Style = style! {
+        Width(Length::Px(24.0))
+        Height(Length::Px(24.0))
+        FlexDirection::Row
+        AlignItems::Center
+        JustifyContent::Center
+        Background(COLOR_TRANSPARENT)
+        Radius(RADIUS_PILL)
+        CursorIcon::Pointer
+        FlexShrink(0.0)
+    };
+    let st_close: AgentClientState = state.clone();
+    let close_btn: NodeId = view! {
+        row {
+            style: close_btn_style
+            role: A11yRole::Button
+            a11y_label: CHAT_INSPECTOR_CLOSE_A11Y.to_string()
+            on_click: move |_: &UiEvent| {
+                st_close.close_chat_inspector();
+            }
+            canvas {
+                style: close_icon_style
+                painter: paint_close
+            }
+        }
+    };
+    let close_hover: PaintStyle = style! {
+        Background(pal.get_muted())
+        Radius(RADIUS_PILL)
+    }
+    .get_paint();
+    let hdr_row_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Row
+        AlignItems::Center
+        JustifyContent::SpaceBetween
+        Gap(SPACE_XS)
+        FlexShrink(0.0)
+    };
+    let mut body_items: Vec<NodeId> = Vec::new();
+    let empty_style: Style = style! {
+        FontSize(12.0)
+        TextColor(pal.get_muted_foreground())
+        TextOverflow::Wrap
+        Padding(Edges::new(4.0, 2.0, 4.0, 2.0))
+    };
+    match tab {
+        ChatInspectorTab::Skills => {
+            if skills.is_empty() {
+                body_items.push(view! {
+                    text {
+                        style: empty_style
+                        { CHAT_INSPECTOR_EMPTY_SKILLS }
+                    }
+                });
+            } else {
+                for skill in skills.iter() {
+                    let row_radius: f32 = geo.get_radius_sm();
+                    let status_lbl: &str = if skill.get_active() {
+                        CHAT_SKILL_BADGE_ACTIVE
+                    } else {
+                        CHAT_SKILL_BADGE_TIER0
+                    };
+                    let (badge_bg, badge_fg): (Color, Color) = if skill.get_active() {
+                        let bg: Color =
+                            blend_over(pal.get_success().with_alpha(30), pal.get_card());
+                        let fg: Color = pal.readable_foreground_with(pal.get_foreground(), bg);
+                        (bg, fg)
+                    } else {
+                        (pal.get_muted(), pal.get_muted_foreground())
+                    };
+                    let name_style: Style = style! {
+                        FontSize(12.5)
+                        FontWeight::SemiBold
+                        TextColor(pal.get_foreground())
+                        FlexShrink(0.0)
+                    };
+                    let badge_style: Style = style! {
+                        Width(Length::FitContent)
+                        FontSize(10.0)
+                        FontWeight::Medium
+                        TextColor(badge_fg)
+                        Background(badge_bg)
+                        Radius(RADIUS_PILL)
+                        Padding(Edges::new(2.0, 6.0, 2.0, 6.0))
+                        FlexShrink(0.0)
+                    };
+                    let src_style: Style = style! {
+                        Width(Length::FitContent)
+                        FontSize(10.0)
+                        TextColor(pal.get_muted_foreground())
+                        Background(pal.get_muted())
+                        Radius(RADIUS_PILL)
+                        Padding(Edges::new(2.0, 6.0, 2.0, 6.0))
+                        FlexShrink(0.0)
+                    };
+                    let desc_style: Style = style! {
+                        FontSize(11.5)
+                        TextColor(pal.get_muted_foreground())
+                        TextOverflow::Wrap
+                    };
+                    let top_left_style: Style = style! {
+                        FlexGrow(1.0)
+                        FlexShrink(1.0)
+                        MinWidth(Length::Px(0.0))
+                        FlexDirection::Row
+                        FlexWrap::Wrap
+                        AlignItems::Center
+                        Gap(6.0)
+                    };
+                    let actions_row_style: Style = style! {
+                        FlexDirection::Row
+                        AlignItems::Center
+                        Gap(4.0)
+                        FlexShrink(0.0)
+                    };
+                    let top_row_style: Style = style! {
+                        Width(Length::Percent(100.0))
+                        FlexDirection::Row
+                        AlignItems::Center
+                        JustifyContent::SpaceBetween
+                        Gap(SPACE_SM)
+                    };
+                    let preview_path: String = skill.get_entry_path().clone();
+                    let preview_title: String = skill.get_name().clone();
+                    let st_prev: AgentClientState = state.clone();
+                    let preview_btn: NodeId = mount_inspector_mini_chip(
+                        None,
+                        CHAT_SKILL_BTN_PREVIEW,
+                        &format!("{CHAT_SKILL_BTN_PREVIEW} {}", skill.get_name()),
+                        false,
+                        tokens,
+                        move |_: &UiEvent| {
+                            st_prev.open_local_file_preview(&preview_path, &preview_title);
+                        },
+                    );
+                    let sid_act: String = skill.get_id().clone();
+                    let is_act: bool = skill.get_active();
+                    let st_act: AgentClientState = state.clone();
+                    let action_lbl: &str = if is_act {
+                        CHAT_SKILL_BTN_UNLOAD
+                    } else {
+                        CHAT_SKILL_BTN_LOAD
+                    };
+                    let action_btn: NodeId = mount_inspector_mini_chip(
+                        None,
+                        action_lbl,
+                        &format!("{action_lbl} {}", skill.get_name()),
+                        is_act,
+                        tokens,
+                        move |_: &UiEvent| {
+                            if is_act {
+                                st_act.unload_progressive_skill(&sid_act);
+                            } else {
+                                st_act.load_progressive_skill(&sid_act);
+                            }
+                        },
+                    );
+                    let row_card_style: Style = style! {
+                        Width(Length::Percent(100.0))
+                        FlexDirection::Column
+                        Gap(4.0)
+                        Padding(Edges::new(7.0, 10.0, 7.0, 10.0))
+                        Background(pal.get_background())
+                        Border::new(geo.get_border_width(), pal.get_border())
+                        Radius(row_radius)
+                        FlexShrink(0.0)
+                    };
+                    let item_node: NodeId = view! {
+                        column {
+                            style: row_card_style
+                            row {
+                                style: top_row_style
+                                row {
+                                    style: top_left_style
+                                    text {
+                                        style: name_style
+                                        { skill.get_name().clone() }
+                                    }
+                                    text {
+                                        style: badge_style
+                                        { status_lbl }
+                                    }
+                                    text {
+                                        style: src_style
+                                        { skill.get_source_label().clone() }
+                                    }
+                                }
+                                row {
+                                    style: actions_row_style
+                                    { preview_btn }
+                                    { action_btn }
+                                }
+                            }
+                            text {
+                                style: desc_style
+                                { skill.get_description().clone() }
+                            }
+                        }
+                    };
+                    body_items.push(item_node);
+                }
+            }
+        }
+        ChatInspectorTab::Mcp => {
+            if mcps.is_empty() {
+                body_items.push(view! {
+                    text {
+                        style: empty_style
+                        { CHAT_INSPECTOR_EMPTY_MCP }
+                    }
+                });
+            } else {
+                for srv in mcps.iter() {
+                    let row_radius: f32 = geo.get_radius_sm();
+                    let dot_color: Color = if srv.get_enabled() {
+                        pal.get_success()
+                    } else {
+                        pal.get_muted_foreground()
+                    };
+                    let dot_style: Style = style! {
+                        Width(Length::Px(7.0))
+                        Height(Length::Px(7.0))
+                        Radius(RADIUS_PILL)
+                        Background(dot_color)
+                        FlexShrink(0.0)
+                    };
+                    let name_style: Style = style! {
+                        FontSize(12.5)
+                        FontWeight::SemiBold
+                        TextColor(pal.get_foreground())
+                        FlexShrink(0.0)
+                    };
+                    let tr_badge_style: Style = style! {
+                        Width(Length::FitContent)
+                        FontFamily::Monospace
+                        FontSize(10.0)
+                        FontWeight::Medium
+                        TextColor(pal.get_foreground())
+                        Background(pal.get_muted())
+                        Radius(RADIUS_PILL)
+                        Padding(Edges::new(2.0, 6.0, 2.0, 6.0))
+                        FlexShrink(0.0)
+                    };
+                    let st_lbl: &str = if srv.get_enabled() {
+                        CHAT_MCP_STATUS_ENABLED
+                    } else {
+                        CHAT_MCP_STATUS_DISABLED
+                    };
+                    let st_style: Style = style! {
+                        FontSize(10.5)
+                        TextColor(pal.get_muted_foreground())
+                        FlexShrink(0.0)
+                    };
+                    let top_row_style: Style = style! {
+                        Width(Length::Percent(100.0))
+                        FlexDirection::Row
+                        FlexWrap::Wrap
+                        AlignItems::Center
+                        Gap(6.0)
+                    };
+                    let ep_style: Style = style! {
+                        Width(Length::Percent(100.0))
+                        FontFamily::Monospace
+                        FontSize(11.0)
+                        TextColor(pal.get_muted_foreground())
+                        Overflow::Hidden
+                        TextOverflow::Ellipsis
+                    };
+                    let card_style: Style = style! {
+                        Width(Length::Percent(100.0))
+                        FlexDirection::Column
+                        Gap(5.0)
+                        Padding(Edges::new(7.0, 10.0, 7.0, 10.0))
+                        Background(pal.get_background())
+                        Border::new(geo.get_border_width(), pal.get_border())
+                        Radius(row_radius)
+                        FlexShrink(0.0)
+                    };
+                    let endpoint_owned: String = srv.get_endpoint().clone();
+                    let srv_card: NodeId = view! {
+                        column {
+                            style: card_style
+                            row {
+                                style: top_row_style
+                                view {
+                                    style: dot_style
+                                }
+                                text {
+                                    style: name_style
+                                    { srv.get_name().clone() }
+                                }
+                                text {
+                                    style: tr_badge_style
+                                    { srv.get_transport().clone() }
+                                }
+                                text {
+                                    style: st_style
+                                    { st_lbl }
+                                }
+                            }
+                            if !endpoint_owned.is_empty() {
+                                text {
+                                    style: ep_style
+                                    { endpoint_owned }
+                                }
+                            }
+                        }
+                    };
+                    if !srv.get_exposed_tools().is_empty() {
+                        let tools_row_style: Style = style! {
+                            Width(Length::Percent(100.0))
+                            FlexDirection::Row
+                            FlexWrap::Wrap
+                            Gap(4.0)
+                        };
+                        let tools_row: NodeId = view! {
+                            row {
+                                style: tools_row_style
+                            }
+                        };
+                        let mut tool_chips: Vec<NodeId> =
+                            Vec::with_capacity(srv.get_exposed_tools().len());
+                        for tname in srv.get_exposed_tools().iter() {
+                            let chip_bg: Color =
+                                blend_over(pal.get_primary().with_alpha(20), pal.get_background());
+                            let chip_fg: Color =
+                                pal.readable_foreground_with(pal.get_primary(), chip_bg);
+                            let tchip_style: Style = style! {
+                                Width(Length::FitContent)
+                                FontFamily::Monospace
+                                FontSize(10.5)
+                                TextColor(chip_fg)
+                                Background(chip_bg)
+                                Radius(RADIUS_PILL)
+                                Padding(Edges::new(2.0, 7.0, 2.0, 7.0))
+                                FlexShrink(0.0)
+                            };
+                            tool_chips.push(view! {
+                                text {
+                                    style: tchip_style
+                                    { tname.clone() }
+                                }
+                            });
+                        }
+                        let ctx_t: Context = current_context();
+                        ctx_t.get_scene().with_write(
+                            |tree: &mut SceneTree| {
+                                for chip in tool_chips {
+                                    tree.append_child(tools_row, chip);
+                                }
+                                tree.append_child(srv_card, tools_row);
+                            },
+                            (),
+                        );
+                    }
+                    body_items.push(srv_card);
+                }
+            }
+        }
+        ChatInspectorTab::Calls => {
+            let filtered: Vec<&AgentCallRecord> = records
+                .iter()
+                .rev()
+                .filter(|rec: &&AgentCallRecord| matches_trace_filter(rec.get_category(), filter))
+                .collect();
+            if filtered.is_empty() {
+                body_items.push(view! {
+                    text {
+                        style: empty_style
+                        { CHAT_INSPECTOR_EMPTY_CALLS }
+                    }
+                });
+            } else {
+                for rec in filtered.into_iter() {
+                    let is_exp: bool = expanded_ids.contains(rec.get_id());
+                    body_items.push(mount_call_record_card(rec, is_exp, state, tokens));
+                }
+            }
+        }
+    }
+    let filter_row_opt: Option<NodeId> = if tab == ChatInspectorTab::Calls {
+        let filters: [(ChatTraceFilter, &str); 4] = [
+            (ChatTraceFilter::All, CHAT_TRACE_FILTER_ALL),
+            (ChatTraceFilter::Mcp, CHAT_TRACE_FILTER_MCP),
+            (ChatTraceFilter::Tools, CHAT_TRACE_FILTER_TOOLS),
+            (ChatTraceFilter::Skills, CHAT_TRACE_FILTER_SKILLS),
+        ];
+        let filter_row_style: Style = style! {
+            Width(Length::Percent(100.0))
+            FlexDirection::Row
+            FlexWrap::Wrap
+            AlignItems::Center
+            Gap(4.0)
+            FlexShrink(0.0)
+        };
+        let f_row: NodeId = view! {
+            row {
+                style: filter_row_style
+            }
+        };
+        let mut f_chips: Vec<NodeId> = Vec::with_capacity(4);
+        for (f_kind, f_lbl) in filters.into_iter() {
+            let st_f: AgentClientState = state.clone();
+            let f_chip: NodeId = mount_inspector_mini_chip(
+                None,
+                f_lbl,
+                f_lbl,
+                filter == f_kind,
+                tokens,
+                move |_: &UiEvent| {
+                    st_f.select_chat_trace_filter(f_kind);
+                },
+            );
+            f_chips.push(f_chip);
+        }
+        let ctx_f: Context = current_context();
+        ctx_f.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                for chip in f_chips {
+                    tree.append_child(f_row, chip);
+                }
+            },
+            (),
+        );
+        Some(f_row)
+    } else {
+        None
+    };
+    let scroll_inner_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Column
+        Gap(6.0)
+        FlexShrink(0.0)
+    };
+    let scroll_inner: NodeId = view! {
+        column {
+            style: scroll_inner_style
+        }
+    };
+    let scroll_box_style: Style = style! {
+        Width(Length::Percent(100.0))
+        MaxHeight(Length::Px(CHAT_INSPECTOR_MAX_BODY_PX))
+        FlexDirection::Column
+        Overflow::Scroll
+    };
+    let drawer_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Column
+        Gap(SPACE_XS)
+        Padding(Edges::all(10.0))
+        Background(pal.get_card())
+        Border::new(geo.get_border_width(), pal.get_border())
+        Radius(geo.get_radius_md())
+        FlexShrink(0.0)
+    };
+    let drawer_node: NodeId = view! {
+        column {
+            style: drawer_style
+            role: A11yRole::Group
+            a11y_label: CHAT_INSPECTOR_DRAWER_A11Y.to_string()
+            row {
+                style: hdr_row_style
+                text {
+                    style: title_style
+                    { drawer_title }
+                }
+                { close_btn }
+            }
+        }
+    };
+    let scroll_node: NodeId = view! {
+        scroll {
+            style: scroll_box_style
+            { scroll_inner }
+        }
+    };
+    let reduced_motion: bool = is_app_reduced_motion(state);
+    let ctx: Context = current_context();
+    ctx.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            if let Some(node) = tree.get_node_mut(close_btn) {
+                let _: &mut SceneNode = node.set_hover_style(Some(close_hover));
+            }
+            if let Some(f_row) = filter_row_opt {
+                tree.append_child(drawer_node, f_row);
+            }
+            for item in body_items {
+                tree.append_child(scroll_inner, item);
+            }
+            tree.append_child(drawer_node, scroll_node);
+            animate_reveal_section(tree, drawer_node, reduced_motion);
+        },
+        (),
+    );
+    drawer_node
+}
+
 /// Mounts the unified Center Chat stage with Editorial Welcome Stage, Quick-Connect Model Card, live `UserPreferences` lane/density/telemetry wiring, dynamic plugin `/` autocomplete, inline per-message `DynamicUiBlock`s, live SSE streaming Markdown, and wired message copy actions.
 ///
 /// # Arguments
@@ -724,6 +1875,11 @@ pub fn mount_chat_panel(
     let init_prefs: UserPreferences = prefs_sig.get_untracked();
     let messages_sig: Signal<Vec<ChatMessageData>> = state.get_chat_messages();
     let msg_blocks_sig: Signal<BTreeMap<String, Vec<DynamicUiBlock>>> = state.get_message_blocks();
+    let call_records_sig: Signal<Vec<AgentCallRecord>> = state.get_thread_call_records();
+    let expanded_calls_sig: Signal<BTreeSet<String>> = state.get_expanded_call_ids();
+    let prog_sig: Signal<ProgressiveContextState> = state.get_progressive_state();
+    let inspector_tab_sig: Signal<Option<ChatInspectorTab>> = state.get_chat_inspector_tab();
+    let trace_filter_sig: Signal<ChatTraceFilter> = state.get_chat_trace_filter();
     let streaming_sig: Signal<bool> = state.get_composer_streaming();
     let stream_content_sig: Signal<String> = state.get_streaming_msg_content();
     let stream_author_sig: Signal<String> = state.get_streaming_msg_author();
@@ -739,6 +1895,8 @@ pub fn mount_chat_panel(
         let live_tok: ThemeTokens = live_tokens_untracked(tokens);
         let messages: Vec<ChatMessageData> = messages_sig.get();
         let blocks_map: BTreeMap<String, Vec<DynamicUiBlock>> = msg_blocks_sig.get();
+        let all_calls: Vec<AgentCallRecord> = call_records_sig.get();
+        let expanded_ids: BTreeSet<String> = expanded_calls_sig.get();
         let prefs: UserPreferences = prefs_sig.get();
         if messages.is_empty() && !streaming_sig.get() {
             let store: ModelConfigStore = store_sig.get();
@@ -748,7 +1906,8 @@ pub fn mount_chat_panel(
             )];
         }
         let show_msg_tokens: bool = prefs.get_telemetry().get_show_message_tokens();
-        let mut nodes: Vec<NodeId> = Vec::with_capacity(messages.len() + blocks_map.len());
+        let mut nodes: Vec<NodeId> =
+            Vec::with_capacity(messages.len() + blocks_map.len() + all_calls.len());
         for msg in messages.iter() {
             let content_sig: Signal<String> = Signal::new(msg.get_content().clone());
             let is_streaming_sig: Signal<bool> = Signal::new(msg.get_is_streaming());
@@ -786,6 +1945,12 @@ pub fn mount_chat_panel(
                 msg_widget = msg_widget.citations(Signal::new(msg.get_citations().clone()));
             }
             nodes.push(msg_widget.mount());
+            for rec in all_calls.iter() {
+                if rec.get_message_id() == msg.get_id() {
+                    let is_exp: bool = expanded_ids.contains(rec.get_id());
+                    nodes.push(mount_call_record_card(rec, is_exp, &st_stream, live_tok));
+                }
+            }
             if let Some(inline_blocks) = blocks_map.get(msg.get_id()) {
                 for block in inline_blocks.iter() {
                     nodes.push(mount_dynamic_ui_block(block, &st_stream, live_tok));
@@ -796,6 +1961,164 @@ pub fn mount_chat_panel(
     };
     let (init_lane_pad, init_msg_gap, _): (f32, f32, f32) =
         chat_density_metrics(init_prefs.get_density(), is_compact);
+    let st_inspector: AgentClientState = state.clone();
+    let build_agent_inspector = move || -> Vec<NodeId> {
+        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let _prog: ProgressiveContextState = prog_sig.get();
+        let _snaps: Vec<PluginStatusSnapshot> = snaps_sig.get();
+        let active_tab: Option<ChatInspectorTab> = inspector_tab_sig.get();
+        let records: Vec<AgentCallRecord> = call_records_sig.get();
+        let skills: Vec<LoadedSkillSummary> = st_inspector.loaded_skill_summaries();
+        let mcps: Vec<LoadedMcpSummary> = st_inspector.loaded_mcp_summaries();
+        let active_skills_count: usize = skills
+            .iter()
+            .filter(|s: &&LoadedSkillSummary| s.get_active())
+            .count();
+        let skills_label: String = if active_skills_count > 0 {
+            format!("Skills ({active_skills_count}/{})", skills.len())
+        } else {
+            format!("Skills ({})", skills.len())
+        };
+        let mcp_label: String = format!("MCP ({})", mcps.len());
+        let mcp_call_count: usize = records
+            .iter()
+            .filter(|r: &&AgentCallRecord| r.get_category() == AgentCallCategory::McpCall)
+            .count();
+        let tool_call_count: usize = records
+            .iter()
+            .filter(|r: &&AgentCallRecord| {
+                matches!(
+                    r.get_category(),
+                    AgentCallCategory::ToolCall | AgentCallCategory::ClientControl
+                )
+            })
+            .count();
+        let skill_call_count: usize = records
+            .iter()
+            .filter(|r: &&AgentCallRecord| r.get_category() == AgentCallCategory::SkillLoad)
+            .count();
+        let has_live_call: bool = records.iter().any(|r: &AgentCallRecord| {
+            matches!(
+                r.get_status(),
+                AgentCallStatus::Running | AgentCallStatus::AwaitingApproval
+            )
+        });
+        let calls_label: String = if records.is_empty() {
+            CHAT_CALLS_EMPTY_CHIP.to_string()
+        } else if skill_call_count > 0 {
+            format!(
+                "Calls ({} · MCP: {mcp_call_count} · Tools: {tool_call_count} · Skills: {skill_call_count})",
+                records.len()
+            )
+        } else {
+            format!(
+                "Calls ({} · MCP: {mcp_call_count} · Tools: {tool_call_count})",
+                records.len()
+            )
+        };
+        let skills_tone: ComposerChipTone = if active_tab == Some(ChatInspectorTab::Skills) {
+            ComposerChipTone::PrimaryActive
+        } else {
+            ComposerChipTone::Neutral
+        };
+        let mcp_tone: ComposerChipTone = if active_tab == Some(ChatInspectorTab::Mcp) {
+            ComposerChipTone::PrimaryActive
+        } else {
+            ComposerChipTone::Neutral
+        };
+        let calls_tone: ComposerChipTone = if active_tab == Some(ChatInspectorTab::Calls) {
+            ComposerChipTone::PrimaryActive
+        } else if has_live_call {
+            ComposerChipTone::WarningActive
+        } else {
+            ComposerChipTone::Neutral
+        };
+        let st_sk: AgentClientState = st_inspector.clone();
+        let skills_chip: NodeId = mount_composer_toolbar_chip(
+            ICON_KEY_RULES,
+            &skills_label,
+            CHAT_INSPECTOR_A11Y_SKILLS,
+            skills_tone,
+            live_tok,
+            move |_: &UiEvent| {
+                st_sk.toggle_chat_inspector_tab(ChatInspectorTab::Skills);
+            },
+        );
+        let st_mc: AgentClientState = st_inspector.clone();
+        let mcp_chip: NodeId = mount_composer_toolbar_chip(
+            ICON_KEY_PLUGINS,
+            &mcp_label,
+            CHAT_INSPECTOR_A11Y_MCP,
+            mcp_tone,
+            live_tok,
+            move |_: &UiEvent| {
+                st_mc.toggle_chat_inspector_tab(ChatInspectorTab::Mcp);
+            },
+        );
+        let st_cl: AgentClientState = st_inspector.clone();
+        let calls_chip: NodeId = mount_composer_toolbar_chip(
+            ICON_KEY_TERMINAL,
+            &calls_label,
+            CHAT_INSPECTOR_A11Y_CALLS,
+            calls_tone,
+            live_tok,
+            move |_: &UiEvent| {
+                st_cl.toggle_chat_inspector_tab(ChatInspectorTab::Calls);
+            },
+        );
+        let strip_row_style: Style = style! {
+            Width(Length::Percent(100.0))
+            FlexDirection::Row
+            AlignItems::Center
+            FlexWrap::Wrap
+            Gap(CHAT_TOOLBAR_ROW_GAP_PX)
+            FlexShrink(0.0)
+        };
+        let strip_row: NodeId = view! {
+            row {
+                style: strip_row_style
+                role: A11yRole::Group
+                a11y_label: CHAT_INSPECTOR_STRIP_A11Y.to_string()
+                { skills_chip }
+                { mcp_chip }
+                { calls_chip }
+            }
+        };
+        let mut out: Vec<NodeId> = Vec::with_capacity(2);
+        out.push(strip_row);
+        if let Some(tab) = active_tab {
+            let _filter: ChatTraceFilter = trace_filter_sig.get();
+            let _expanded_ids: BTreeSet<String> = expanded_calls_sig.get();
+            let drawer: NodeId = mount_chat_inspector_drawer_inner(
+                tab,
+                &st_inspector,
+                &skills,
+                &mcps,
+                &records,
+                live_tok,
+            );
+            out.push(drawer);
+        }
+        out
+    };
+    let inspector_host_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Column
+        Gap(SPACE_XS)
+        Padding(Edges::new(
+            CHAT_INSPECTOR_STRIP_PAD_TOP_PX,
+            init_lane_pad,
+            CHAT_INSPECTOR_STRIP_PAD_BOTTOM_PX,
+            init_lane_pad,
+        ))
+        FlexShrink(0.0)
+    };
+    let inspector_host: NodeId = view! {
+        column {
+            style: inspector_host_style
+            bind_children: build_agent_inspector
+        }
+    };
     let msg_list_style: Style = style! {
         Width(Length::Percent(100.0))
         FlexDirection::Column
@@ -815,6 +2138,8 @@ pub fn mount_chat_panel(
         }
         let live_tok: ThemeTokens = live_tokens_untracked(tokens);
         let author: String = stream_author_sig.get_untracked();
+        let all_calls: Vec<AgentCallRecord> = call_records_sig.get();
+        let expanded_ids: BTreeSet<String> = expanded_calls_sig.get();
         let st_copy: AgentClientState = st_live_copy.clone();
         let live_item_style: Style = style! {
             FlexShrink(0.0)
@@ -838,7 +2163,15 @@ pub fn mount_chat_panel(
             );
         })
         .mount();
-        vec![live_msg]
+        let mut nodes: Vec<NodeId> = Vec::with_capacity(1 + all_calls.len());
+        nodes.push(live_msg);
+        for rec in all_calls.iter() {
+            if rec.get_message_id().is_empty() {
+                let is_exp: bool = expanded_ids.contains(rec.get_id());
+                nodes.push(mount_call_record_card(rec, is_exp, &st_live_copy, live_tok));
+            }
+        }
+        nodes
     };
     let streaming_host_style: Style = style! {
         Width(Length::Percent(100.0))
@@ -1310,6 +2643,7 @@ pub fn mount_chat_panel(
             column {
                 node_ref: reading_lane_node
                 style: reading_lane_style
+                { inspector_host }
                 scroll {
                     style: stream_scroll_style
                     column {
@@ -1348,6 +2682,12 @@ pub fn mount_chat_panel(
                 chat_density_metrics(prefs.get_density(), is_compact);
             let next_dock_pad: Edges = compute_dock_pad(safe, prefs.get_density());
             let next_inner_pad: Edges = Edges::new(lane_pad, lane_pad, SPACE_SM, lane_pad);
+            let next_inspector_pad: Edges = Edges::new(
+                CHAT_INSPECTOR_STRIP_PAD_TOP_PX,
+                lane_pad,
+                CHAT_INSPECTOR_STRIP_PAD_BOTTOM_PX,
+                lane_pad,
+            );
             handle_prefs.with_write(
                 |tree: &mut SceneTree| {
                     if let Some(node) = tree.get_node_mut(reading_lane_node) {
@@ -1356,6 +2696,13 @@ pub fn mount_chat_panel(
                             .get_mut_layout()
                             .set_max_width(next_max_w);
                         tree.mark_dirty(reading_lane_node, DIRTY_LAYOUT | DIRTY_PAINT);
+                    }
+                    if let Some(node) = tree.get_node_mut(inspector_host) {
+                        let _: &mut LayoutStyle = node
+                            .get_mut_style()
+                            .get_mut_layout()
+                            .set_padding(next_inspector_pad);
+                        tree.mark_dirty(inspector_host, DIRTY_LAYOUT | DIRTY_PAINT);
                     }
                     if let Some(node) = tree.get_node_mut(stream_inner_node) {
                         let layout: &mut LayoutStyle = node.get_mut_style().get_mut_layout();

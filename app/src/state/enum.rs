@@ -69,6 +69,31 @@ pub enum OverlayLayer {
     VoiceCallOverlay,
 }
 
+/// Active expandable drawer tab inside the slim Chat Agent Context & Trace Strip.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum ChatInspectorTab {
+    /// Discovered and actively loaded progressive Skills list.
+    Skills,
+    /// Configured and plugin-bridged MCP servers and exposed tools list.
+    Mcp,
+    /// Chronological execution trace of MCP calls, workspace/plugin tool calls, client-control actions, and skill loads.
+    Calls,
+}
+
+/// Quick category filter applied inside the Chat Execution Trace Drawer.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub enum ChatTraceFilter {
+    /// Display all execution records regardless of category.
+    #[default]
+    All,
+    /// Display only MCP server tool invocations (`AgentCallCategory::McpCall`).
+    Mcp,
+    /// Display workspace, plugin, and client-control tool invocations (`ToolCall` and `ClientControl`).
+    Tools,
+    /// Display only progressive skill activations (`AgentCallCategory::SkillLoad`).
+    Skills,
+}
+
 /// Asynchronous event emitted by background voice TTS, STT, and model download threads.
 #[derive(Clone, Debug, PartialEq)]
 pub enum VoiceAsyncEvent {

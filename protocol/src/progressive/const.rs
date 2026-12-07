@@ -201,3 +201,15 @@ pub const VENDOR_LABEL_CLINE: &str = "Cline";
 
 /// Display label for OpenCode.
 pub const VENDOR_LABEL_OPENCODE: &str = "OpenCode";
+
+/// Display label for global user-level rule and skill scope.
+pub const SCOPE_LABEL_GLOBAL: &str = "Global";
+
+/// Display label for workspace-root rule and skill scope.
+pub const SCOPE_LABEL_WORKSPACE: &str = "Workspace";
+
+/// Display label for directory-local rule and skill scope.
+pub const SCOPE_LABEL_LOCAL: &str = "Local";
+
+/// Source path caption for MCP servers contributed by an enabled plugin bridge.
+pub const MCP_SOURCE_PLUGIN_BRIDGE: &str = "plugin-mcp-bridge";

@@ -171,3 +171,51 @@ pub const EFFORT_LABEL_MEDIUM: &str = "medium";
 
 /// Reasoning effort string label for `High`.
 pub const EFFORT_LABEL_HIGH: &str = "high";
+
+/// Compact category badge label for skill activation records.
+pub const CALL_CAT_BADGE_SKILL: &str = "SKILL";
+
+/// Compact category badge label for MCP server tool invocations.
+pub const CALL_CAT_BADGE_MCP: &str = "MCP";
+
+/// Compact category badge label for built-in and plugin tool calls.
+pub const CALL_CAT_BADGE_TOOL: &str = "TOOL";
+
+/// Compact category badge label for host client-control actions.
+pub const CALL_CAT_BADGE_CLIENT: &str = "CLIENT";
+
+/// Human-readable category display name for skill loads.
+pub const CALL_CAT_DISPLAY_SKILL: &str = "Skill Load";
+
+/// Human-readable category display name for MCP calls.
+pub const CALL_CAT_DISPLAY_MCP: &str = "MCP Call";
+
+/// Human-readable category display name for workspace/plugin tool calls.
+pub const CALL_CAT_DISPLAY_TOOL: &str = "Tool Call";
+
+/// Human-readable category display name for host client-control calls.
+pub const CALL_CAT_DISPLAY_CLIENT: &str = "Client Control";
+
+/// Compact status badge label for an in-flight call.
+pub const CALL_STATUS_BADGE_RUNNING: &str = "Running";
+
+/// Compact status badge label for a succeeded call.
+pub const CALL_STATUS_BADGE_OK: &str = "OK";
+
+/// Compact status badge label for a failed call.
+pub const CALL_STATUS_BADGE_ERR: &str = "Err";
+
+/// Compact status badge label for a call awaiting permission approval.
+pub const CALL_STATUS_BADGE_APPROVAL: &str = "Approval";
+
+/// Canonical source label for built-in runtime workspace tools.
+pub const CALL_SOURCE_BUILTIN: &str = "builtin";
+
+/// Canonical source label for plugin-contributed tools.
+pub const CALL_SOURCE_PLUGIN: &str = "plugin";
+
+/// Canonical source label for native client-control host tools.
+pub const CALL_SOURCE_CLIENT: &str = "client";
+
+/// Canonical source label for progressive skill loads.
+pub const CALL_SOURCE_SKILL: &str = "skill";

@@ -1181,3 +1181,146 @@ fn tool_call_reliability_upgrades_repair_json_edit_file_budget_loop_guard_inline
     retry_srv.join().unwrap();
     let _: Result<(), io::Error> = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn classify_and_stream_agent_calls_emit_live_mcp_tool_client_and_skill_records() {
+    let mut mcp_spec: PluginToolSpec = PluginToolSpec::new(
+        "search_issues".to_string(),
+        "Search remote issues via MCP".to_string(),
+        "{}".to_string(),
+        0,
+    );
+    mcp_spec.set_transport(Some(DynamicToolTransport::McpBridge {
+        server_name: "github".to_string(),
+        mcp_transport: MCP_TRANSPORT_HTTP.to_string(),
+        command_or_url: "http://127.0.0.1:9/mcp".to_string(),
+        args: Vec::new(),
+        env_keys: Vec::new(),
+    }));
+    let plugin_tools: Vec<PluginToolSpec> = vec![mcp_spec];
+    let (cat_mcp, src_mcp, name_mcp): (AgentCallCategory, String, String) =
+        classify_agent_call("search_issues", r#"{"q":"euv"}"#, &plugin_tools);
+    assert_eq!(cat_mcp, AgentCallCategory::McpCall);
+    assert_eq!(src_mcp, "github");
+    assert_eq!(name_mcp, "search_issues");
+    let (cat_pref, src_pref, name_pref): (AgentCallCategory, String, String) =
+        classify_agent_call("mcp__blender__get_scene", "{}", &[]);
+    assert_eq!(cat_pref, AgentCallCategory::McpCall);
+    assert_eq!(src_pref, "blender");
+    assert_eq!(name_pref, "get_scene");
+    let (cat_tool, src_tool, name_tool): (AgentCallCategory, String, String) =
+        classify_agent_call(TOOL_READ_FILE, r#"{"path":"README.md"}"#, &plugin_tools);
+    assert_eq!(cat_tool, AgentCallCategory::ToolCall);
+    assert_eq!(src_tool, CALL_SOURCE_BUILTIN);
+    assert_eq!(name_tool, TOOL_READ_FILE);
+    let (cat_cc, src_cc, name_cc): (AgentCallCategory, String, String) =
+        classify_agent_call(TOOL_CLIENT_LIST_THREADS, "{}", &plugin_tools);
+    assert_eq!(cat_cc, AgentCallCategory::ClientControl);
+    assert_eq!(src_cc, CALL_SOURCE_CLIENT);
+    assert_eq!(name_cc, TOOL_CLIENT_LIST_THREADS);
+    let (cat_sk, src_sk, name_sk): (AgentCallCategory, String, String) = classify_agent_call(
+        TOOL_LOAD_SKILL,
+        r#"{"skill_id":"rust-audit"}"#,
+        &plugin_tools,
+    );
+    assert_eq!(cat_sk, AgentCallCategory::SkillLoad);
+    assert_eq!(src_sk, CALL_SOURCE_SKILL);
+    assert_eq!(name_sk, "rust-audit");
+    let root: PathBuf = make_temp_dir("call-trace-stream");
+    fs::write(root.join("README.md"), "# Trace Demo\n").unwrap();
+    let skill_dir: PathBuf = root.join(".agents").join("skills").join("rust-audit");
+    fs::create_dir_all(&skill_dir).unwrap();
+    fs::write(
+        skill_dir.join("SKILL.md"),
+        "---\nname: rust-audit\ndescription: Audit Rust style\n---\n# Rust Audit\n",
+    )
+    .unwrap();
+    let engine: AgentRuntimeEngine = AgentRuntimeEngine::create(
+        root.clone(),
+        None,
+        DevicePlatform::MacOs,
+        PermissionMode::Yolo,
+    );
+    let listener: TcpListener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let mock_addr: String = format!("http://{}", listener.local_addr().unwrap());
+    let srv: JoinHandle<()> = spawn(move || {
+        let scripted: [&str; 2] = [
+            r#"{"choices":[{"message":{"role":"assistant","content":"","tool_calls":[{"id":"c-read","type":"function","function":{"name":"read_file","arguments":"{\"path\":\"README.md\"}"}},{"id":"c-mcp","type":"function","function":{"name":"search_issues","arguments":"{\"q\":\"trace\"}"}},{"id":"c-cc","type":"function","function":{"name":"client_list_threads","arguments":"{}"}},{"id":"c-skill","type":"function","function":{"name":"load_skill","arguments":"{\"skill_id\":\"rust-audit\"}"}}]}}],"usage":{"prompt_tokens":30,"completion_tokens":20}}"#,
+            r#"{"choices":[{"message":{"role":"assistant","content":"All 4 categorized calls completed."}}],"usage":{"prompt_tokens":60,"completion_tokens":12}}"#,
+        ];
+        for body in scripted.into_iter() {
+            let Ok((mut stream, _)) = listener.accept() else {
+                break;
+            };
+            let _: String = read_http_request_body(&mut stream);
+            let resp: String = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _: Result<(), io::Error> = stream.write_all(resp.as_bytes());
+            let _: Result<(), io::Error> = stream.flush();
+        }
+    });
+    let profile: ModelProviderProfile = ModelProviderProfile::with_defaults(
+        "mock-trace".to_string(),
+        "Mock Trace".to_string(),
+        ProviderWireApi::OpenAiChat,
+        format!("{mock_addr}/v1"),
+        "sk-trace".to_string(),
+        "trace-model".to_string(),
+    );
+    let cc_handler: ClientControlHandler =
+        Arc::new(|_action: ClientControlAction| Ok(Value::String("threads-ok".to_string())));
+    let cancel: AtomicBool = AtomicBool::new(false);
+    let mut started_ids: Vec<String> = Vec::new();
+    let mut finished_ids: Vec<String> = Vec::new();
+    let turn: LlmAgentTurnResult = run_agent_turn_streaming_with_client_control(
+        &engine,
+        &profile,
+        &[LlmChatMessage::new(
+            LlmMessageRole::User,
+            "Run all categories".to_string(),
+        )],
+        (&plugin_tools, None, Some(&cc_handler)),
+        &cancel,
+        |ev: LlmStreamEvent| match ev {
+            LlmStreamEvent::CallStarted(rec) => started_ids.push(rec.get_id().clone()),
+            LlmStreamEvent::CallFinished(rec) => finished_ids.push(rec.get_id().clone()),
+            _ => {}
+        },
+        |req: &PluginToolCallRequest| {
+            if req.get_tool_name() == "search_issues" {
+                Some(PluginToolCallResult::new(
+                    true,
+                    r#"{"issues":[{"id":101}]}"#.to_string(),
+                ))
+            } else {
+                None
+            }
+        },
+    )
+    .unwrap();
+    srv.join().unwrap();
+    assert_eq!(started_ids, vec!["c-read", "c-mcp", "c-cc", "c-skill"]);
+    assert_eq!(finished_ids, vec!["c-read", "c-mcp", "c-cc", "c-skill"]);
+    let recs: &Vec<AgentCallRecord> = turn.get_call_records();
+    assert_eq!(recs.len(), 4);
+    assert_eq!(recs[0].get_category(), AgentCallCategory::ToolCall);
+    assert_eq!(recs[0].get_source_label(), CALL_SOURCE_BUILTIN);
+    assert_eq!(recs[0].get_status(), AgentCallStatus::Succeeded);
+    assert!(recs[0].get_output_text().contains("Trace Demo"));
+    assert_eq!(recs[1].get_category(), AgentCallCategory::McpCall);
+    assert_eq!(recs[1].get_source_label(), "github");
+    assert_eq!(recs[1].get_status(), AgentCallStatus::Succeeded);
+    assert!(recs[1].get_output_text().contains("101"));
+    assert_eq!(recs[2].get_category(), AgentCallCategory::ClientControl);
+    assert_eq!(recs[2].get_source_label(), CALL_SOURCE_CLIENT);
+    assert_eq!(recs[2].get_status(), AgentCallStatus::Succeeded);
+    assert!(recs[2].get_output_text().contains("threads-ok"));
+    assert_eq!(recs[3].get_category(), AgentCallCategory::SkillLoad);
+    assert_eq!(recs[3].get_source_label(), CALL_SOURCE_SKILL);
+    assert_eq!(recs[3].get_name(), "rust-audit");
+    assert_eq!(recs[3].get_status(), AgentCallStatus::Succeeded);
+    assert!(!recs[3].get_timestamp().is_empty());
+    let _: Result<(), io::Error> = fs::remove_dir_all(&root);
+}

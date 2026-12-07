@@ -94,6 +94,53 @@ pub struct DiscoveredMcpServer {
     pub(crate) disabled: bool,
 }
 
+/// Compact summary of one discovered or actively loaded skill for the Chat Context Inspector.
+#[derive(Clone, Data, Debug, Default, Deserialize, Eq, New, PartialEq, Serialize)]
+#[serde(default)]
+pub struct LoadedSkillSummary {
+    /// Stable skill or rule identifier.
+    pub(crate) id: String,
+    /// Human-readable skill or rule display name.
+    pub(crate) name: String,
+    /// Concise Tier 0 discovery summary.
+    pub(crate) description: String,
+    /// Formatted vendor and scope source badge (for example `"AgentSkills · Workspace"`).
+    pub(crate) source_label: String,
+    /// Canonical filesystem path to the `SKILL.md` or rule entry document.
+    pub(crate) entry_path: String,
+    /// `true` when Tier 1 instructions are actively loaded into working context.
+    #[get(type(copy))]
+    pub(crate) active: bool,
+    /// Estimated token cost (`loaded_tokens` when active, otherwise Tier 0 metadata tokens).
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) estimated_tokens: usize,
+    /// Number of auxiliary Tier 2 resource files discovered inside the skill directory.
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) resource_count: usize,
+}
+
+/// Compact summary of one discovered or plugin-bridged MCP server and its exposed tools for the Chat Context Inspector.
+#[derive(Clone, Data, Debug, Default, Deserialize, Eq, New, PartialEq, Serialize)]
+#[serde(default)]
+pub struct LoadedMcpSummary {
+    /// Configured MCP server identifier.
+    pub(crate) name: String,
+    /// Transport kind (`stdio`, `http`, `sse`, or `unknown`).
+    pub(crate) transport: String,
+    /// Executable command or remote HTTP/SSE endpoint URL.
+    pub(crate) endpoint: String,
+    /// Source configuration file path or plugin bridge marker.
+    pub(crate) source_path: String,
+    /// `true` when the server is enabled and available for tool dispatch.
+    #[get(type(copy))]
+    pub(crate) enabled: bool,
+    /// Sorted names of LLM-callable tools currently exposed through this MCP server.
+    #[new(skip)]
+    pub(crate) exposed_tools: Vec<String>,
+}
+
 /// Complete progressive rule and skill loading state guaranteeing zero built-in prompts or skills.
 #[derive(Clone, Data, Debug, Default, Deserialize, Eq, New, PartialEq, Serialize)]
 pub struct ProgressiveContextState {

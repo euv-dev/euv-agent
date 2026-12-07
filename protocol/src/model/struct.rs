@@ -144,6 +144,39 @@ pub struct LlmPendingApproval {
     pub(crate) tool_name: String,
 }
 
+/// Structured execution trace record for a single skill load, MCP call, workspace/plugin tool call, or client-control action.
+#[derive(Clone, Data, Debug, Default, Deserialize, Eq, New, PartialEq, Serialize)]
+#[serde(default)]
+pub struct AgentCallRecord {
+    /// Stable unique call correlation identifier.
+    pub(crate) id: String,
+    /// Owning assistant chat message identifier (empty while the turn is still streaming).
+    #[new(skip)]
+    pub(crate) message_id: String,
+    /// Classification distinguishing skill loads, MCP calls, tool calls, and client-control actions.
+    #[get(type(copy))]
+    pub(crate) category: AgentCallCategory,
+    /// Originating provider label (for example MCP server name, `"builtin"`, `"plugin"`, `"client"`, or `"skill"`).
+    pub(crate) source_label: String,
+    /// Invoked tool function name or loaded skill identifier.
+    pub(crate) name: String,
+    /// JSON-serialized call arguments payload.
+    pub(crate) arguments_json: String,
+    /// Untruncated execution output, JSON payload, or diagnostic error text.
+    #[new(skip)]
+    pub(crate) output_text: String,
+    /// Current or terminal lifecycle execution status.
+    #[get(type(copy))]
+    pub(crate) status: AgentCallStatus,
+    /// Measured wall-clock execution duration in milliseconds (`0` while running).
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) duration_ms: u64,
+    /// Formatted wall-clock timestamp when the call started.
+    #[new(skip)]
+    pub(crate) timestamp: String,
+}
+
 /// Result of one complete multi-turn agentic LLM execution (including tool calls and dynamic UI).
 #[derive(Clone, Data, Debug, Default, Deserialize, New, PartialEq, Serialize)]
 pub struct LlmAgentTurnResult {
@@ -177,4 +210,8 @@ pub struct LlmAgentTurnResult {
     #[new(skip)]
     #[serde(default)]
     pub(crate) suspended_convo: Vec<LlmChatMessage>,
+    /// Detailed chronological records of every skill load, MCP call, tool call, and client-control call executed in this turn.
+    #[new(skip)]
+    #[serde(default)]
+    pub(crate) call_records: Vec<AgentCallRecord>,
 }

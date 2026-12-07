@@ -104,3 +104,103 @@ fn glob_matcher_handles_recursive_and_single_segment_wildcards() {
     assert!(matches_glob_pattern("file?.md", "file1.md"));
     assert!(!matches_glob_pattern("file?.md", "file12.md"));
 }
+
+#[test]
+fn progressive_skill_and_mcp_summaries_reflect_real_inventory_and_plugin_bridges() {
+    let mut state: ProgressiveContextState = ProgressiveContextState::new_clean();
+    let mut skill_a: SkillMetadata = SkillMetadata::new(
+        "zeta-skill".to_string(),
+        "zeta-skill".to_string(),
+        "Zeta helper".to_string(),
+        AgentRuleVendor::AgentSkills,
+        RuleScope::WorkspaceRoot,
+        "/repo/.agents/skills/zeta-skill/SKILL.md".to_string(),
+    );
+    skill_a.set_estimated_meta_tokens(18);
+    skill_a.set_resource_paths(vec!["references/api.md".to_string()]);
+    state.register_discovered(skill_a);
+    let mut skill_b: SkillMetadata = SkillMetadata::new(
+        "alpha-skill".to_string(),
+        "alpha-skill".to_string(),
+        "Alpha helper".to_string(),
+        AgentRuleVendor::ClaudeCode,
+        RuleScope::GlobalUser,
+        "/home/.claude/skills/alpha-skill/SKILL.md".to_string(),
+    );
+    skill_b.set_estimated_meta_tokens(12);
+    state.register_discovered(skill_b);
+    state
+        .activate_tier1(
+            "zeta-skill",
+            "# Zeta\nLoaded instructions body.".to_string(),
+        )
+        .unwrap();
+    let skill_list: Vec<LoadedSkillSummary> = state.skill_summaries();
+    assert_eq!(skill_list.len(), 2);
+    assert_eq!(skill_list[0].get_id(), "zeta-skill");
+    assert!(skill_list[0].get_active());
+    assert_eq!(skill_list[0].get_source_label(), "AgentSkills · Workspace");
+    assert_eq!(skill_list[0].get_resource_count(), 1);
+    assert_eq!(skill_list[1].get_id(), "alpha-skill");
+    assert!(!skill_list[1].get_active());
+    assert_eq!(skill_list[1].get_source_label(), "Claude Code · Global");
+    let srv_gh: DiscoveredMcpServer = DiscoveredMcpServer::new(
+        "github".to_string(),
+        RuleScope::WorkspaceRoot,
+        MCP_TRANSPORT_HTTP.to_string(),
+        "https://mcp.example.com/github".to_string(),
+        "/repo/.mcp.json".to_string(),
+    );
+    state.register_mcp_server(srv_gh);
+    let mut srv_disabled: DiscoveredMcpServer = DiscoveredMcpServer::new(
+        "legacy-db".to_string(),
+        RuleScope::GlobalUser,
+        MCP_TRANSPORT_STDIO.to_string(),
+        "legacy-mcp".to_string(),
+        "/home/.mcp.json".to_string(),
+    );
+    srv_disabled.set_disabled(true);
+    state.register_mcp_server(srv_disabled);
+    let mut gh_tool: PluginToolSpec = PluginToolSpec::new(
+        "search_issues".to_string(),
+        "Search GitHub issues".to_string(),
+        "{}".to_string(),
+        0,
+    );
+    gh_tool.set_transport(Some(DynamicToolTransport::McpBridge {
+        server_name: "github".to_string(),
+        mcp_transport: MCP_TRANSPORT_HTTP.to_string(),
+        command_or_url: "https://mcp.example.com/github".to_string(),
+        args: Vec::new(),
+        env_keys: Vec::new(),
+    }));
+    let mut extra_tool: PluginToolSpec = PluginToolSpec::new(
+        "list_scenes".to_string(),
+        "Inspect Blender scenes".to_string(),
+        "{}".to_string(),
+        0,
+    );
+    extra_tool.set_transport(Some(DynamicToolTransport::McpBridge {
+        server_name: "blender".to_string(),
+        mcp_transport: MCP_TRANSPORT_STDIO.to_string(),
+        command_or_url: "blender-mcp".to_string(),
+        args: Vec::new(),
+        env_keys: Vec::new(),
+    }));
+    let mcps: Vec<LoadedMcpSummary> = state.mcp_summaries(&[gh_tool, extra_tool]);
+    assert_eq!(mcps.len(), 3);
+    assert_eq!(mcps[0].get_name(), "blender");
+    assert!(mcps[0].get_enabled());
+    assert_eq!(
+        mcps[0].get_exposed_tools(),
+        &vec!["list_scenes".to_string()]
+    );
+    assert_eq!(mcps[1].get_name(), "github");
+    assert!(mcps[1].get_enabled());
+    assert_eq!(
+        mcps[1].get_exposed_tools(),
+        &vec!["search_issues".to_string()]
+    );
+    assert_eq!(mcps[2].get_name(), "legacy-db");
+    assert!(!mcps[2].get_enabled());
+}

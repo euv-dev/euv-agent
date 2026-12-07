@@ -1520,3 +1520,234 @@ fn composer_toolbar_controls_render_in_one_row_with_unified_visual_spec() {
     );
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
 }
+
+#[test]
+fn chat_agent_context_inspector_strip_and_inline_call_cards_render_cleanly() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("chat-inspector-ui");
+    seed_sample_workspace(&ws);
+    let skill_dir: PathBuf = ws.join(".agents").join("skills").join("rust-audit");
+    fs::create_dir_all(&skill_dir).unwrap();
+    fs::write(
+        skill_dir.join("SKILL.md"),
+        "---\nname: rust-audit\ndescription: Enforces Rust architecture and clippy standards\n---\n# Rust Audit\nVerify clippy.\n",
+    )
+    .unwrap();
+    fs::write(
+        ws.join(".mcp.json"),
+        r#"{"mcpServers":{"github":{"url":"https://mcp.example.com/github","type":"http"}}}"#,
+    )
+    .unwrap();
+    reset_reactive_runtime();
+    let mut spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1440,
+        900,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    spec.set_initial_scale(2.0);
+    let (mut app, state): (App, AgentClientState) = create_agent_app_for_platform(spec).unwrap();
+    assert_eq!(state.get_chat_inspector_tab().get_untracked(), None);
+    let skills: Vec<LoadedSkillSummary> = state.loaded_skill_summaries();
+    assert!(
+        skills
+            .iter()
+            .any(|s: &LoadedSkillSummary| s.get_name() == "rust-audit")
+    );
+    let mcps: Vec<LoadedMcpSummary> = state.loaded_mcp_summaries();
+    assert!(
+        mcps.iter()
+            .any(|m: &LoadedMcpSummary| m.get_name() == "github")
+    );
+    let _: FrameStats = app.step_frame().unwrap();
+    let mut strip_rect: Option<Rect> = None;
+    let mut chip_rects: Vec<Rect> = Vec::new();
+    let mut chip_radii: Vec<(CornerRadius, CornerRadius)> = Vec::new();
+    let wanted_labels: [&str; 3] = [
+        CHAT_INSPECTOR_A11Y_SKILLS,
+        CHAT_INSPECTOR_A11Y_MCP,
+        CHAT_INSPECTOR_A11Y_CALLS,
+    ];
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            for (idx, node) in tree.get_nodes().iter().enumerate() {
+                if !node.get_alive() {
+                    continue;
+                }
+                let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                if node
+                    .a11y_props_ref()
+                    .is_some_and(|a: &A11yProps| a.get_label() == CHAT_INSPECTOR_STRIP_A11Y)
+                {
+                    strip_rect = tree.node_screen_bounds(nid);
+                }
+            }
+            for label in wanted_labels.iter() {
+                for (idx, node) in tree.get_nodes().iter().enumerate() {
+                    if !node.get_alive() {
+                        continue;
+                    }
+                    let is_target: bool = node.a11y_props_ref().is_some_and(|a: &A11yProps| {
+                        a.get_role() == A11yRole::Button && a.get_label() == *label
+                    });
+                    if is_target {
+                        let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                        let bounds: Rect =
+                            tree.node_screen_bounds(nid).expect("inspector chip bounds");
+                        let idle_r: CornerRadius = node.paint_ref().get_radius();
+                        let hover_r: CornerRadius = node
+                            .hover_paint()
+                            .expect("inspector chip hover paint")
+                            .get_radius();
+                        chip_rects.push(bounds);
+                        chip_radii.push((idle_r, hover_r));
+                        break;
+                    }
+                }
+            }
+        },
+        (),
+    );
+    let strip_r: Rect = strip_rect.expect("inspector strip must mount");
+    assert!(
+        strip_r.get_height() <= 34.0,
+        "collapsed inspector strip height {} exceeded 34px",
+        strip_r.get_height()
+    );
+    assert_eq!(chip_rects.len(), 3);
+    let expected_radius: CornerRadius = CornerRadius::all(RADIUS_PILL);
+    for (idx, r) in chip_rects.iter().enumerate() {
+        assert!((r.get_height() - CHAT_TOOLBAR_CHIP_HEIGHT_PX).abs() < 0.5);
+        assert!((r.get_y() - chip_rects[0].get_y()).abs() < 0.5);
+        assert_eq!(chip_radii[idx].0, expected_radius);
+        assert_eq!(chip_radii[idx].1, expected_radius);
+        if idx > 0 {
+            assert!(r.get_x() > chip_rects[idx - 1].right() + 1.0);
+        }
+    }
+    let collapsed_report: UiAnomalyReport =
+        UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
+    assert_eq!(
+        collapsed_report.get_error_count(),
+        0,
+        "Collapsed chat inspector UI anomaly errors: {:?}",
+        collapsed_report.get_findings()
+    );
+    let msg_id: String = state.push_chat_turn_with_usage_returning_id(
+        ChatRole::Assistant,
+        "test-model",
+        "Checked repository and GitHub issues.".to_string(),
+        Vec::new(),
+        None,
+    );
+    let mut mcp_rec: AgentCallRecord = AgentCallRecord::new(
+        "rec-mcp-1".to_string(),
+        AgentCallCategory::McpCall,
+        "github".to_string(),
+        "search_issues".to_string(),
+        r#"{"query":"inspector"}"#.to_string(),
+        AgentCallStatus::Succeeded,
+    );
+    mcp_rec.set_output_text(r#"{"matched":2}"#.to_string());
+    mcp_rec.set_duration_ms(38);
+    mcp_rec.set_timestamp("14:20:01".to_string());
+    let mut tool_rec: AgentCallRecord = AgentCallRecord::new(
+        "rec-tool-1".to_string(),
+        AgentCallCategory::ToolCall,
+        CALL_SOURCE_BUILTIN.to_string(),
+        "read_file".to_string(),
+        r#"{"path":"src/lib.rs"}"#.to_string(),
+        AgentCallStatus::Succeeded,
+    );
+    tool_rec.set_output_text("pub fn demo() {}".to_string());
+    tool_rec.set_duration_ms(7);
+    tool_rec.set_timestamp("14:20:02".to_string());
+    state.bind_turn_call_records_to_message(&msg_id, &[mcp_rec, tool_rec]);
+    state.load_progressive_skill("rust-audit");
+    assert!(
+        state
+            .get_thread_call_records()
+            .get_untracked()
+            .iter()
+            .any(|r: &AgentCallRecord| r.get_category() == AgentCallCategory::SkillLoad)
+    );
+    state.toggle_call_record_expanded("rec-mcp-1");
+    for tab in [
+        ChatInspectorTab::Skills,
+        ChatInspectorTab::Mcp,
+        ChatInspectorTab::Calls,
+    ] {
+        state.toggle_chat_inspector_tab(tab);
+        assert_eq!(state.get_chat_inspector_tab().get_untracked(), Some(tab));
+        let _: FrameStats = app.step_frame().unwrap();
+        for _ in 0..24 {
+            if !app.has_active_animations() {
+                break;
+            }
+            let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+        }
+        let rep: UiAnomalyReport =
+            UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
+        assert_eq!(
+            rep.get_error_count(),
+            0,
+            "Expanded inspector tab {:?} UI anomaly errors: {:?}",
+            tab,
+            rep.get_findings()
+        );
+    }
+    for filter in [
+        ChatTraceFilter::Mcp,
+        ChatTraceFilter::Tools,
+        ChatTraceFilter::Skills,
+        ChatTraceFilter::All,
+    ] {
+        state.select_chat_trace_filter(filter);
+        let _: FrameStats = app.step_frame().unwrap();
+    }
+    state.toggle_theme_mode();
+    let _: FrameStats = app.step_frame().unwrap();
+    let dark_rep: UiAnomalyReport =
+        UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
+    assert_eq!(
+        dark_rep.get_error_count(),
+        0,
+        "Dark expanded inspector UI anomaly errors: {:?}",
+        dark_rep.get_findings()
+    );
+    state.toggle_chat_inspector_tab(ChatInspectorTab::Calls);
+    assert_eq!(state.get_chat_inspector_tab().get_untracked(), None);
+    let _: FrameStats = app.step_frame().unwrap();
+    reset_reactive_runtime();
+    let mut mobile_spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::Ios,
+        RenderMode::Software,
+        390,
+        844,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    mobile_spec.set_initial_scale(3.0);
+    mobile_spec.set_safe_area(SafeAreaInsets::new(47.0, 0.0, 34.0, 0.0));
+    let (mut mobile_app, mobile_state): (App, AgentClientState) =
+        create_agent_app_for_platform(mobile_spec).unwrap();
+    mobile_state.toggle_chat_inspector_tab(ChatInspectorTab::Skills);
+    let _: FrameStats = mobile_app.step_frame().unwrap();
+    for _ in 0..24 {
+        if !mobile_app.has_active_animations() {
+            break;
+        }
+        let _: FrameStats = mobile_app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let mob_rep: UiAnomalyReport =
+        UiAnomalyAuditor::audit_app(&mobile_app, &UiAnomalyAuditConfig::default());
+    assert_eq!(
+        mob_rep.get_error_count(),
+        0,
+        "Mobile chat inspector UI anomaly errors: {:?}",
+        mob_rep.get_findings()
+    );
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}

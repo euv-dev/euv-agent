@@ -24,6 +24,23 @@ impl AgentRuleVendor {
     }
 }
 
+/// Display helpers for [`RuleScope`].
+impl RuleScope {
+    /// Returns the concise human-readable scope badge label.
+    ///
+    /// # Returns
+    ///
+    /// - `&'static str` - Scope display label (`"Global"`, `"Workspace"`, or `"Local"`).
+    #[must_use]
+    pub fn display_label(&self) -> &'static str {
+        match self {
+            Self::GlobalUser => SCOPE_LABEL_GLOBAL,
+            Self::WorkspaceRoot => SCOPE_LABEL_WORKSPACE,
+            Self::DirectoryLocal => SCOPE_LABEL_LOCAL,
+        }
+    }
+}
+
 /// Behavioral methods for [`ProgressiveContextState`].
 impl ProgressiveContextState {
     /// Creates an empty progressive loading state with zero built-in prompts and zero built-in skills.
@@ -256,5 +273,116 @@ impl ProgressiveContextState {
             .sum();
         self.set_total_tier0_tokens(tier0);
         self.set_total_loaded_tokens(loaded);
+    }
+
+    /// Builds ordered [`LoadedSkillSummary`] items from real discovered and active progressive skills (active skills first).
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<LoadedSkillSummary>` - Deterministic summary list with zero synthetic or mock entries.
+    #[must_use]
+    pub fn skill_summaries(&self) -> Vec<LoadedSkillSummary> {
+        let mut summaries: Vec<LoadedSkillSummary> =
+            Vec::with_capacity(self.get_discovered().len());
+        for meta in self.get_discovered().iter() {
+            let active_entry: Option<&LoadedSkill> = self.get_active_skills().get(meta.get_id());
+            let is_active: bool = active_entry.is_some();
+            let est_tokens: usize = active_entry
+                .map(|loaded: &LoadedSkill| loaded.get_loaded_tokens())
+                .unwrap_or_else(|| meta.get_estimated_meta_tokens());
+            let source_label: String = format!(
+                "{} · {}",
+                meta.get_vendor().display_name(),
+                meta.get_scope().display_label()
+            );
+            let mut summary: LoadedSkillSummary = LoadedSkillSummary::new(
+                meta.get_id().clone(),
+                meta.get_name().clone(),
+                meta.get_description().clone(),
+                source_label,
+                meta.get_entry_path().clone(),
+                is_active,
+            );
+            summary.set_estimated_tokens(est_tokens);
+            summary.set_resource_count(meta.get_resource_paths().len());
+            summaries.push(summary);
+        }
+        summaries.sort_by(|a: &LoadedSkillSummary, b: &LoadedSkillSummary| {
+            b.get_active().cmp(&a.get_active()).then_with(|| {
+                a.get_name()
+                    .to_ascii_lowercase()
+                    .cmp(&b.get_name().to_ascii_lowercase())
+            })
+        });
+        summaries
+    }
+
+    /// Builds ordered [`LoadedMcpSummary`] entries merging discovered MCP server configs with active MCP-bridge plugin tools.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[PluginToolSpec]` - Active plugin tool specifications inspected for [`DynamicToolTransport::McpBridge`] bindings.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<LoadedMcpSummary>` - Deterministic summary list of real configured and plugin-bridged MCP servers.
+    #[must_use]
+    pub fn mcp_summaries(&self, plugin_tools: &[PluginToolSpec]) -> Vec<LoadedMcpSummary> {
+        let mut by_server: BTreeMap<String, LoadedMcpSummary> = BTreeMap::new();
+        for srv in self.get_mcp_servers().iter() {
+            let entry: LoadedMcpSummary = LoadedMcpSummary::new(
+                srv.get_name().clone(),
+                srv.get_transport().clone(),
+                srv.get_command_or_url().clone(),
+                srv.get_source_path().clone(),
+                !srv.get_disabled(),
+            );
+            let _: Option<LoadedMcpSummary> = by_server.insert(srv.get_name().clone(), entry);
+        }
+        for tool in plugin_tools.iter() {
+            if let Some(DynamicToolTransport::McpBridge {
+                server_name,
+                mcp_transport,
+                command_or_url,
+                ..
+            }) = tool.transport_ref()
+            {
+                let clean_srv: String = server_name.trim().to_string();
+                if clean_srv.is_empty() {
+                    continue;
+                }
+                let entry: &mut LoadedMcpSummary =
+                    by_server.entry(clean_srv.clone()).or_insert_with(|| {
+                        let tr: String = if mcp_transport.trim().is_empty() {
+                            MCP_TRANSPORT_UNKNOWN.to_string()
+                        } else {
+                            mcp_transport.trim().to_ascii_lowercase()
+                        };
+                        LoadedMcpSummary::new(
+                            clean_srv,
+                            tr,
+                            command_or_url.trim().to_string(),
+                            MCP_SOURCE_PLUGIN_BRIDGE.to_string(),
+                            true,
+                        )
+                    });
+                let tool_name: String = tool.get_name().trim().to_string();
+                if !tool_name.is_empty() && !entry.get_exposed_tools().contains(&tool_name) {
+                    entry.get_mut_exposed_tools().push(tool_name);
+                }
+            }
+        }
+        let mut out: Vec<LoadedMcpSummary> = by_server.into_values().collect();
+        for item in out.iter_mut() {
+            item.get_mut_exposed_tools().sort();
+        }
+        out.sort_by(|a: &LoadedMcpSummary, b: &LoadedMcpSummary| {
+            b.get_enabled().cmp(&a.get_enabled()).then_with(|| {
+                a.get_name()
+                    .to_ascii_lowercase()
+                    .cmp(&b.get_name().to_ascii_lowercase())
+            })
+        });
+        out
     }
 }

@@ -266,3 +266,117 @@ pub const CHAT_TOOLBAR_CHIP_FONT_PX: f32 = 12.0;
 
 /// Horizontal and vertical wrap gap in logical pixels between chips in the chat composer toolbar.
 pub const CHAT_TOOLBAR_ROW_GAP_PX: f32 = 6.0;
+
+/// Accessibility label for the slim Agent Context & Trace Strip at the top of the chat pane.
+pub const CHAT_INSPECTOR_STRIP_A11Y: &str = "Agent context and execution trace strip";
+
+/// Accessibility label for the Skills inventory chip in the Chat Inspector Strip.
+pub const CHAT_INSPECTOR_A11Y_SKILLS: &str = "Toggle loaded Skills inspector";
+
+/// Accessibility label for the MCP servers inventory chip in the Chat Inspector Strip.
+pub const CHAT_INSPECTOR_A11Y_MCP: &str = "Toggle loaded MCP servers inspector";
+
+/// Accessibility label for the Calls execution trace chip in the Chat Inspector Strip.
+pub const CHAT_INSPECTOR_A11Y_CALLS: &str = "Toggle MCP and tool call execution trace";
+
+/// Accessibility label for the collapsible detail drawer panel in the Chat Inspector.
+pub const CHAT_INSPECTOR_DRAWER_A11Y: &str = "Agent context inspector drawer";
+
+/// Accessibility label for closing the collapsible Chat Inspector drawer.
+pub const CHAT_INSPECTOR_CLOSE_A11Y: &str = "Close context inspector drawer";
+
+/// Drawer title for the Skills inventory view.
+pub const CHAT_INSPECTOR_TITLE_SKILLS: &str = "Loaded Skills";
+
+/// Drawer title for the MCP servers inventory view.
+pub const CHAT_INSPECTOR_TITLE_MCP: &str = "MCP Servers & Tools";
+
+/// Drawer title for the Execution Trace view.
+pub const CHAT_INSPECTOR_TITLE_CALLS: &str = "Execution Trace";
+
+/// Empty-state message when zero external skills are discovered in the workspace.
+pub const CHAT_INSPECTOR_EMPTY_SKILLS: &str =
+    "No external skills discovered in this workspace (0 built-in skills).";
+
+/// Empty-state message when zero MCP servers are configured or plugin-bridged.
+pub const CHAT_INSPECTOR_EMPTY_MCP: &str =
+    "No MCP servers configured in workspace or user MCP configs.";
+
+/// Empty-state message when zero execution calls match the current trace filter.
+pub const CHAT_INSPECTOR_EMPTY_CALLS: &str =
+    "No tool, MCP, client-control, or skill calls recorded in this thread yet.";
+
+/// Status badge text for a skill actively loaded into Tier 1 working context.
+pub const CHAT_SKILL_BADGE_ACTIVE: &str = "Active";
+
+/// Status badge text for a skill indexed at Tier 0 metadata-only discovery.
+pub const CHAT_SKILL_BADGE_TIER0: &str = "Tier 0";
+
+/// Compact action button label activating a Tier 0 skill into Tier 1 context.
+pub const CHAT_SKILL_BTN_LOAD: &str = "Load";
+
+/// Compact action button label unloading a Tier 1 skill back to Tier 0 metadata.
+pub const CHAT_SKILL_BTN_UNLOAD: &str = "Unload";
+
+/// Compact action button label opening a read-only preview of a skill file.
+pub const CHAT_SKILL_BTN_PREVIEW: &str = "View";
+
+/// Status badge text for an enabled MCP server.
+pub const CHAT_MCP_STATUS_ENABLED: &str = "Enabled";
+
+/// Status badge text for a disabled MCP server.
+pub const CHAT_MCP_STATUS_DISABLED: &str = "Disabled";
+
+/// Quick filter chip label displaying all execution trace categories.
+pub const CHAT_TRACE_FILTER_ALL: &str = "All";
+
+/// Quick filter chip label filtering execution trace to MCP calls.
+pub const CHAT_TRACE_FILTER_MCP: &str = "MCP";
+
+/// Quick filter chip label filtering execution trace to workspace, plugin, and client-control tool calls.
+pub const CHAT_TRACE_FILTER_TOOLS: &str = "Tools";
+
+/// Quick filter chip label filtering execution trace to skill activations.
+pub const CHAT_TRACE_FILTER_SKILLS: &str = "Skills";
+
+/// Section label for the JSON input payload inside an expanded call record card.
+pub const CHAT_CALL_INPUT_LABEL: &str = "Input (JSON)";
+
+/// Section label for the succeeded or pending output payload inside an expanded call record card.
+pub const CHAT_CALL_OUTPUT_LABEL: &str = "Result / Output";
+
+/// Section label for the error diagnostic payload inside a failed call record card.
+pub const CHAT_CALL_ERROR_LABEL: &str = "Error Output";
+
+/// Placeholder caption shown when an in-flight call has not produced output yet.
+pub const CHAT_CALL_OUTPUT_PENDING: &str = "Waiting for execution result…";
+
+/// Compact clipboard copy button label inside expanded call record cards.
+pub const CHAT_CALL_BTN_COPY: &str = "Copy";
+
+/// Accessibility label for copying a call record's JSON arguments.
+pub const CHAT_CALL_A11Y_COPY_INPUT: &str = "Copy call input JSON";
+
+/// Accessibility label for copying a call record's output or error text.
+pub const CHAT_CALL_A11Y_COPY_OUTPUT: &str = "Copy call output text";
+
+/// Latency badge text shown while a call record is still executing.
+pub const CHAT_CALL_LATENCY_LIVE: &str = "live";
+
+/// Log message recorded when call payload text is copied from the trace inspector.
+pub const CHAT_LOG_COPIED_CALL: &str = "Copied call trace payload to clipboard";
+
+/// Maximum scrollable body height in logical pixels for the expanded Chat Inspector drawer.
+pub const CHAT_INSPECTOR_MAX_BODY_PX: f32 = 240.0;
+
+/// Compact vertical top padding in logical pixels for the slim Agent Context & Trace Strip.
+pub const CHAT_INSPECTOR_STRIP_PAD_TOP_PX: f32 = 4.0;
+
+/// Compact vertical bottom padding in logical pixels for the slim Agent Context & Trace Strip.
+pub const CHAT_INSPECTOR_STRIP_PAD_BOTTOM_PX: f32 = 2.0;
+
+/// Compact height in logical pixels for filter and action chips inside the expanded inspector drawer.
+pub const CHAT_INSPECTOR_MINI_CHIP_HEIGHT_PX: f32 = 24.0;
+
+/// Default Calls chip label when zero calls have been recorded in the active thread.
+pub const CHAT_CALLS_EMPTY_CHIP: &str = "Calls (0)";

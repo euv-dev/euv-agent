@@ -49,6 +49,40 @@ pub enum LlmMessageRole {
     Tool,
 }
 
+/// Functional category classifying an agent execution trace record.
+#[derive(
+    Clone, Copy, Debug, Default, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentCallCategory {
+    /// Progressive Tier 1/2 skill activation or loading event.
+    SkillLoad,
+    /// Model Context Protocol (`MCP`) server tool invocation.
+    McpCall,
+    /// Built-in workspace or plugin tool execution.
+    #[default]
+    ToolCall,
+    /// Native host client-control (`client_*`) action.
+    ClientControl,
+}
+
+/// Lifecycle execution status of a single [`AgentCallRecord`].
+#[derive(
+    Clone, Copy, Debug, Default, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentCallStatus {
+    /// Call is currently executing.
+    #[default]
+    Running,
+    /// Call completed successfully without error.
+    Succeeded,
+    /// Call terminated with an error payload or transport failure.
+    Failed,
+    /// Call paused awaiting interactive user permission approval.
+    AwaitingApproval,
+}
+
 /// Incremental streaming event emitted by an asynchronous LLM agent turn.
 #[derive(Clone, Debug, PartialEq)]
 pub enum LlmStreamEvent {
@@ -56,6 +90,10 @@ pub enum LlmStreamEvent {
     Delta(String),
     /// Notification that the agent started executing a named workspace tool.
     ToolStarted(String),
+    /// Structured live notification emitted when a tool, MCP, client-control, or skill call starts.
+    CallStarted(AgentCallRecord),
+    /// Structured live notification emitted when a tool, MCP, client-control, or skill call finishes.
+    CallFinished(AgentCallRecord),
     /// Terminal completion payload containing the finalized turn result or error string.
     Completed(Result<LlmAgentTurnResult, String>),
 }

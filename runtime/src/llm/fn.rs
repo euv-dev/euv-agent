@@ -573,6 +573,100 @@ fn is_builtin_runtime_tool(tool_name: &str) -> bool {
     )
 }
 
+/// Classifies an agent tool invocation into `(category, source_label, display_name)` distinguishing skill loads, MCP calls, client-control actions, built-in tools, and plugin tools.
+///
+/// # Arguments
+///
+/// - `&str` - Invoked tool function name.
+/// - `&str` - Normalized JSON arguments string.
+/// - `&[PluginToolSpec]` - Active plugin tool specifications inspected for MCP bridge metadata.
+///
+/// # Returns
+///
+/// - `(AgentCallCategory, String, String)` - Resolved `(category, source_label, resolved_name)` tuple.
+#[must_use]
+pub fn classify_agent_call(
+    tool_name: &str,
+    normalized_args_json: &str,
+    plugin_tools: &[PluginToolSpec],
+) -> (AgentCallCategory, String, String) {
+    if tool_name == TOOL_LOAD_SKILL {
+        let skill_id: String = from_str::<Value>(normalized_args_json)
+            .ok()
+            .and_then(|val: Value| {
+                val.get(JKEY_SKILL_ID)
+                    .and_then(|v: &Value| v.as_str())
+                    .map(|s: &str| s.trim().to_string())
+            })
+            .filter(|s: &String| !s.is_empty())
+            .unwrap_or_else(|| tool_name.to_string());
+        return (
+            AgentCallCategory::SkillLoad,
+            CALL_SOURCE_SKILL.to_string(),
+            skill_id,
+        );
+    }
+    if ClientControlAction::is_client_control_tool(tool_name) {
+        return (
+            AgentCallCategory::ClientControl,
+            CALL_SOURCE_CLIENT.to_string(),
+            tool_name.to_string(),
+        );
+    }
+    if let Some(spec) = plugin_tools
+        .iter()
+        .find(|item: &&PluginToolSpec| item.get_name() == tool_name)
+    {
+        if let Some(DynamicToolTransport::McpBridge { server_name, .. }) = spec.transport_ref() {
+            let srv: String = if server_name.trim().is_empty() {
+                MCP_SOURCE_FALLBACK_LABEL.to_string()
+            } else {
+                server_name.trim().to_string()
+            };
+            return (AgentCallCategory::McpCall, srv, tool_name.to_string());
+        }
+        return (
+            AgentCallCategory::ToolCall,
+            CALL_SOURCE_PLUGIN.to_string(),
+            tool_name.to_string(),
+        );
+    }
+    if let Some(rest) = tool_name.strip_prefix(MCP_TOOL_PREFIX_DOUBLE) {
+        let (srv, resolved): (&str, &str) = match rest.split_once("__") {
+            Some((s, t)) if !s.trim().is_empty() && !t.trim().is_empty() => (s.trim(), t.trim()),
+            _ => (MCP_SOURCE_FALLBACK_LABEL, rest),
+        };
+        return (
+            AgentCallCategory::McpCall,
+            srv.to_string(),
+            resolved.to_string(),
+        );
+    }
+    if let Some(rest) = tool_name.strip_prefix(MCP_TOOL_PREFIX_SINGLE) {
+        let (srv, resolved): (&str, &str) = match rest.split_once('_') {
+            Some((s, t)) if !s.trim().is_empty() && !t.trim().is_empty() => (s.trim(), t.trim()),
+            _ => (MCP_SOURCE_FALLBACK_LABEL, rest),
+        };
+        return (
+            AgentCallCategory::McpCall,
+            srv.to_string(),
+            resolved.to_string(),
+        );
+    }
+    if is_builtin_runtime_tool(tool_name) {
+        return (
+            AgentCallCategory::ToolCall,
+            CALL_SOURCE_BUILTIN.to_string(),
+            tool_name.to_string(),
+        );
+    }
+    (
+        AgentCallCategory::ToolCall,
+        CALL_SOURCE_PLUGIN.to_string(),
+        tool_name.to_string(),
+    )
+}
+
 /// Extracts a pending HITL approval request from a plugin tool execution result when present.
 ///
 /// # Arguments
@@ -3418,6 +3512,7 @@ where
     let mut raw_spans: Vec<(String, f32, DynamicTone)> = Vec::new();
     let mut pending_approvals: Vec<LlmPendingApproval> = Vec::new();
     let mut suspended_convo: Vec<LlmChatMessage> = Vec::new();
+    let mut call_records: Vec<AgentCallRecord> = Vec::new();
     let mut final_text: String = String::new();
     let mut loop_guard: ToolCallLoopGuard = ToolCallLoopGuard::default();
     for step_idx in 0..MAX_AGENT_TOOL_STEPS {
@@ -3486,6 +3581,27 @@ where
             let tool_start: Instant = Instant::now();
             let (_repaired_val, normalized_args): (Value, String) =
                 repair_tool_call_arguments(call.get_name(), call.get_arguments_json());
+            let (call_category, call_source, call_display_name): (
+                AgentCallCategory,
+                String,
+                String,
+            ) = classify_agent_call(call.get_name(), &normalized_args, plugin_tools);
+            let record_id: String = if call.get_call_id().trim().is_empty() {
+                format!("call-{}-{}", step_idx + 1, call_records.len() + 1)
+            } else {
+                call.get_call_id().clone()
+            };
+            let started_at: String = Local::now().format(CALL_TRACE_TIME_FORMAT).to_string();
+            let mut active_record: AgentCallRecord = AgentCallRecord::new(
+                record_id,
+                call_category,
+                call_source,
+                call_display_name,
+                normalized_args.clone(),
+                AgentCallStatus::Running,
+            );
+            active_record.set_timestamp(started_at);
+            on_event(LlmStreamEvent::CallStarted(active_record.clone()));
             let (raw_tool_json, mutated, maybe_approval): (
                 String,
                 bool,
@@ -3497,12 +3613,23 @@ where
                 client_control,
             );
             let tool_ms: f32 = tool_start.elapsed().as_secs_f32() * 1000.0;
+            let tool_dur_ms: u64 = tool_start.elapsed().as_millis() as u64;
             if mutated {
                 workspace_mutated = true;
             }
             if let Some(mut approval) = maybe_approval {
                 approval.set_tool_call_id(call.get_call_id().clone());
                 approval.set_tool_name(call.get_name().clone());
+                let approval_note: String = format!(
+                    "Awaiting approval ({}): {}",
+                    approval.get_approval_id(),
+                    approval.get_reason()
+                );
+                active_record.set_status(AgentCallStatus::AwaitingApproval);
+                active_record.set_duration_ms(tool_dur_ms);
+                active_record.set_output_text(approval_note);
+                on_event(LlmStreamEvent::CallFinished(active_record.clone()));
+                call_records.push(active_record);
                 pending_approvals.push(approval);
                 step_paused_for_approval = true;
                 raw_spans.push((
@@ -3513,6 +3640,17 @@ where
                 continue;
             }
             let is_err: bool = is_tool_result_error(&raw_tool_json);
+            let trace_output: String =
+                budget_tool_output(&raw_tool_json, MAX_CALL_RECORD_OUTPUT_CHARS);
+            active_record.set_status(if is_err {
+                AgentCallStatus::Failed
+            } else {
+                AgentCallStatus::Succeeded
+            });
+            active_record.set_duration_ms(tool_dur_ms);
+            active_record.set_output_text(trace_output);
+            on_event(LlmStreamEvent::CallFinished(active_record.clone()));
+            call_records.push(active_record);
             let mut budgeted_json: String =
                 budget_tool_output(&raw_tool_json, MAX_TOOL_OUTPUT_CHARS);
             if let Some(loop_hint) =
@@ -3555,6 +3693,7 @@ where
     result.set_pending_approvals(pending_approvals);
     result.set_workspace_mutated(workspace_mutated);
     result.set_suspended_convo(suspended_convo);
+    result.set_call_records(call_records);
     Ok(result)
 }
 

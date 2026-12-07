@@ -287,6 +287,11 @@ impl AgentClientState {
             chat_messages: Signal::new(Vec::new()),
             dynamic_blocks: Signal::new(Vec::new()),
             message_blocks: Signal::new(BTreeMap::new()),
+            thread_call_records: Signal::new(Vec::new()),
+            chat_inspector_tab: Signal::new(None),
+            chat_trace_filter: Signal::new(ChatTraceFilter::All),
+            expanded_call_ids: Signal::new(BTreeSet::new()),
+            next_call_seq: Rc::new(Cell::new(1)),
             streaming_msg_content: Signal::new(String::new()),
             streaming_msg_author: Signal::new(CHAT_AUTHOR_CLIENT.to_string()),
             composer_draft: Signal::new(String::new()),
@@ -398,6 +403,7 @@ impl AgentClientState {
         let blocks: Vec<DynamicUiBlock> = self.get_dynamic_blocks().get_untracked();
         let msg_blocks: BTreeMap<String, Vec<DynamicUiBlock>> =
             self.get_message_blocks().get_untracked();
+        let call_records: Vec<AgentCallRecord> = self.get_thread_call_records().get_untracked();
         let mut threads: Vec<AgentConversationThread> = self.get_threads().get_untracked();
         if let Some(entry) = threads
             .iter_mut()
@@ -424,6 +430,7 @@ impl AgentClientState {
             entry.set_messages(messages);
             entry.set_dynamic_blocks(blocks);
             entry.set_message_blocks(msg_blocks);
+            entry.set_call_records(call_records);
         }
         let _: bool = self.get_threads().set(threads);
     }
@@ -456,6 +463,8 @@ impl AgentClientState {
         let _: bool = self.get_chat_messages().set(Vec::new());
         let _: bool = self.get_dynamic_blocks().set(Vec::new());
         let _: bool = self.get_message_blocks().set(BTreeMap::new());
+        let _: bool = self.get_thread_call_records().set(Vec::new());
+        let _: bool = self.get_expanded_call_ids().set(BTreeSet::new());
         let _: bool = self
             .get_streaming_msg_content()
             .set_if_changed(String::new());
@@ -668,6 +677,10 @@ impl AgentClientState {
             let _: bool = self
                 .get_message_blocks()
                 .set(target.get_message_blocks().clone());
+            let _: bool = self
+                .get_thread_call_records()
+                .set(target.get_call_records().clone());
+            let _: bool = self.get_expanded_call_ids().set(BTreeSet::new());
             let _: bool = self
                 .get_center_view()
                 .set_if_changed(WorkspaceCenterView::Chat);
@@ -1319,6 +1332,7 @@ impl AgentClientState {
             let expected_gen: u64 = self.get_active_llm_generation().get();
             let mut delta_buf: String = String::new();
             let mut tool_notice: Option<String> = None;
+            let mut call_events: Vec<(bool, AgentCallRecord)> = Vec::new();
             let mut completed_outcome: Option<LlmTurnOutcome> = None;
             {
                 let mut guard: RefMut<'_, Option<(u64, Receiver<LlmStreamEvent>)>> =
@@ -1335,6 +1349,13 @@ impl AgentClientState {
                                 }
                                 Ok(LlmStreamEvent::ToolStarted(tool_name)) => {
                                     tool_notice = Some(tool_name);
+                                }
+                                Ok(LlmStreamEvent::CallStarted(record)) => {
+                                    tool_notice = Some(record.display_target());
+                                    call_events.push((false, record));
+                                }
+                                Ok(LlmStreamEvent::CallFinished(record)) => {
+                                    call_events.push((true, record));
                                 }
                                 Ok(LlmStreamEvent::Completed(outcome)) => {
                                     completed_outcome = Some(outcome);
@@ -1358,10 +1379,21 @@ impl AgentClientState {
                     *guard = None;
                 }
             }
+            let had_call_events: bool = !call_events.is_empty();
+            let mut refresh_prog_needed: bool = false;
+            for (finished, rec) in call_events.into_iter() {
+                if finished && rec.get_category() == AgentCallCategory::SkillLoad {
+                    refresh_prog_needed = true;
+                }
+                self.upsert_call_record(rec);
+            }
+            if refresh_prog_needed {
+                self.rescan_progressive_rules();
+            }
             if let Some(tool_name) = tool_notice {
                 let _: bool = self
                     .get_status_banner()
-                    .set_if_changed(format!("Running tool `{tool_name}`…"));
+                    .set_if_changed(format!("Running `{tool_name}`…"));
             }
             let voice_call_active: bool = self.get_voice_call_open().get_untracked();
             if voice_call_active && !delta_buf.is_empty() {
@@ -1379,7 +1411,7 @@ impl AgentClientState {
                 if self.get_composer_streaming().get_untracked() {
                     self.refresh_composer_telemetry();
                 }
-                return cc_handled;
+                return cc_handled || had_call_events;
             };
             *llm_cancel_flag.borrow_mut() = None;
             *llm_turn_started_at.borrow_mut() = None;
@@ -1511,13 +1543,21 @@ impl AgentClientState {
                         None
                     };
                     let directive_source: String = body.clone();
-                    self.push_chat_turn_with_usage(
+                    let turn_msg_id: String = self.push_chat_turn_with_usage_returning_id(
                         ChatRole::Assistant,
                         &author,
                         body,
                         extra_blocks,
                         Some(usage_label),
                     );
+                    self.bind_turn_call_records_to_message(&turn_msg_id, turn.get_call_records());
+                    let had_skill_load: bool =
+                        turn.get_call_records().iter().any(|r: &AgentCallRecord| {
+                            r.get_category() == AgentCallCategory::SkillLoad
+                        });
+                    if had_skill_load && !turn.get_workspace_mutated() {
+                        self.rescan_progressive_rules();
+                    }
                     if let Some(spoken_text) = auto_speak_body {
                         self.speak_text_now(&spoken_text);
                     }
@@ -2137,6 +2177,36 @@ impl AgentClientState {
         extra_blocks: Vec<DynamicUiBlock>,
         token_usage_override: Option<String>,
     ) {
+        let _: String = self.push_chat_turn_with_usage_returning_id(
+            role,
+            author,
+            content,
+            extra_blocks,
+            token_usage_override,
+        );
+    }
+
+    /// Appends a chat message with an explicit or estimated per-message token usage caption and returns its stable message identifier.
+    ///
+    /// # Arguments
+    ///
+    /// - `ChatRole` - Participant role (`User`, `Assistant`, or `System`).
+    /// - `&str` - Display author label.
+    /// - `String` - Raw Markdown content (optionally containing fenced `euv-ui` blocks).
+    /// - `Vec<DynamicUiBlock>` - Additional structured dynamic UI blocks emitted programmatically.
+    /// - `Option<String>` - Optional explicit token usage caption (falls back to estimated tokens when `None`).
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Newly assigned stable chat message identifier.
+    pub fn push_chat_turn_with_usage_returning_id(
+        &self,
+        role: ChatRole,
+        author: &str,
+        content: String,
+        extra_blocks: Vec<DynamicUiBlock>,
+        token_usage_override: Option<String>,
+    ) -> String {
         let seq: u64 = self.get_next_msg_seq().get();
         self.get_next_msg_seq().set(seq.saturating_add(1));
         let msg_id: String = format!("turn-{seq}");
@@ -2174,7 +2244,7 @@ impl AgentClientState {
             }
         });
         let mut msg: ChatMessageData = ChatMessageData::new(
-            msg_id,
+            msg_id.clone(),
             role,
             author.to_string(),
             current_runtime_timestamp(),
@@ -2186,6 +2256,166 @@ impl AgentClientState {
         let _: bool = self.get_chat_messages().set(messages);
         self.refresh_composer_telemetry();
         self.sync_active_thread_snapshot();
+        msg_id
+    }
+
+    /// Returns real discovered and actively loaded progressive skills ordered with active skills first.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<LoadedSkillSummary>` - Real skill summaries derived from `progressive_state`.
+    #[must_use]
+    pub fn loaded_skill_summaries(&self) -> Vec<LoadedSkillSummary> {
+        self.get_progressive_state()
+            .get_untracked()
+            .skill_summaries()
+    }
+
+    /// Returns real configured and plugin-bridged MCP servers together with their exposed tool names.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<LoadedMcpSummary>` - Real MCP server summaries derived from `progressive_state` and enabled plugins.
+    #[must_use]
+    pub fn loaded_mcp_summaries(&self) -> Vec<LoadedMcpSummary> {
+        let plugin_tools: Vec<PluginToolSpec> = self
+            .read_plugin_registry()
+            .active_tools()
+            .into_iter()
+            .map(|(_, spec): (String, PluginToolSpec)| spec)
+            .collect();
+        self.get_progressive_state()
+            .get_untracked()
+            .mcp_summaries(&plugin_tools)
+    }
+
+    /// Toggles an expandable tab inside the Chat Agent Context & Trace Strip, collapsing if already open.
+    ///
+    /// # Arguments
+    ///
+    /// - `ChatInspectorTab` - Target inspector tab (`Skills`, `Mcp`, or `Calls`).
+    pub fn toggle_chat_inspector_tab(&self, tab: ChatInspectorTab) {
+        let current: Option<ChatInspectorTab> = self.get_chat_inspector_tab().get_untracked();
+        let next: Option<ChatInspectorTab> = if current == Some(tab) {
+            None
+        } else {
+            Some(tab)
+        };
+        let _: bool = self.get_chat_inspector_tab().set_if_changed(next);
+    }
+
+    /// Collapses the Chat Agent Context & Trace Strip detail drawer back to its single-row chip strip.
+    pub fn close_chat_inspector(&self) {
+        let _: bool = self.get_chat_inspector_tab().set_if_changed(None);
+    }
+
+    /// Updates the active category filter inside the Chat Execution Trace Drawer.
+    ///
+    /// # Arguments
+    ///
+    /// - `ChatTraceFilter` - Category filter selection (`All`, `Mcp`, `Tools`, or `Skills`).
+    pub fn select_chat_trace_filter(&self, filter: ChatTraceFilter) {
+        let _: bool = self.get_chat_trace_filter().set_if_changed(filter);
+    }
+
+    /// Toggles the expanded JSON input/output body for a single [`AgentCallRecord`] by identifier.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Call record identifier to expand or collapse.
+    pub fn toggle_call_record_expanded(&self, call_id: &str) {
+        let mut set: BTreeSet<String> = self.get_expanded_call_ids().get_untracked();
+        if !set.remove(call_id) {
+            let _: bool = set.insert(call_id.to_string());
+        }
+        let _: bool = self.get_expanded_call_ids().set(set);
+    }
+
+    /// Inserts or updates one [`AgentCallRecord`] in the active thread's reactive trace list.
+    ///
+    /// # Arguments
+    ///
+    /// - `AgentCallRecord` - Live or completed execution trace record.
+    pub fn upsert_call_record(&self, record: AgentCallRecord) {
+        let mut records: Vec<AgentCallRecord> = self.get_thread_call_records().get_untracked();
+        if let Some(existing) = records
+            .iter_mut()
+            .find(|item: &&mut AgentCallRecord| item.get_id() == record.get_id())
+        {
+            let keep_msg_id: String = if record.get_message_id().is_empty() {
+                existing.get_message_id().clone()
+            } else {
+                record.get_message_id().clone()
+            };
+            *existing = record;
+            existing.set_message_id(keep_msg_id);
+        } else {
+            records.push(record);
+        }
+        let _: bool = self.get_thread_call_records().set(records);
+        self.sync_active_thread_snapshot();
+    }
+
+    /// Binds all completed and in-flight call records from an assistant turn to `message_id`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Stable assistant chat message identifier owning these calls.
+    /// - `&[AgentCallRecord]` - Finalized call records returned by the completed LLM turn.
+    pub fn bind_turn_call_records_to_message(
+        &self,
+        message_id: &str,
+        final_records: &[AgentCallRecord],
+    ) {
+        let mut records: Vec<AgentCallRecord> = self.get_thread_call_records().get_untracked();
+        for fin in final_records.iter() {
+            let mut bound: AgentCallRecord = fin.clone();
+            bound.set_message_id(message_id.to_string());
+            if let Some(existing) = records
+                .iter_mut()
+                .find(|item: &&mut AgentCallRecord| item.get_id() == bound.get_id())
+            {
+                *existing = bound;
+            } else {
+                records.push(bound);
+            }
+        }
+        for rec in records.iter_mut() {
+            if rec.get_message_id().is_empty() {
+                rec.set_message_id(message_id.to_string());
+            }
+        }
+        let _: bool = self.get_thread_call_records().set(records);
+        self.sync_active_thread_snapshot();
+    }
+
+    /// Records a local interactive progressive skill load attempt in the active thread execution trace.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Target progressive skill identifier.
+    /// - `bool` - `true` when Tier 1 activation succeeded.
+    /// - `String` - Concise output or error diagnostic.
+    fn record_skill_activation_trace(&self, skill_id: &str, ok: bool, detail: String) {
+        let seq: u64 = self.get_next_call_seq().get();
+        self.get_next_call_seq().set(seq.saturating_add(1));
+        let rec_id: String = format!("skill-load-{seq}");
+        let args_json: String = json!({ "skill_id": skill_id }).to_string();
+        let mut record: AgentCallRecord = AgentCallRecord::new(
+            rec_id,
+            AgentCallCategory::SkillLoad,
+            CALL_SOURCE_SKILL.to_string(),
+            skill_id.to_string(),
+            args_json,
+            if ok {
+                AgentCallStatus::Succeeded
+            } else {
+                AgentCallStatus::Failed
+            },
+        );
+        record.set_output_text(detail);
+        record.set_timestamp(current_runtime_timestamp());
+        self.upsert_call_record(record);
     }
 
     /// Switches permission mode (including YOLO) on the active Local or Remote Peer target.
@@ -2664,17 +2894,22 @@ impl AgentClientState {
             });
         match resp {
             AgentRpcResponse::ProgressiveState(state) => {
+                let loaded_tok: usize = state
+                    .get_active_skills()
+                    .get(skill_id)
+                    .map(|loaded: &LoadedSkill| loaded.get_loaded_tokens())
+                    .unwrap_or(0);
                 let _: bool = self.get_progressive_state().set(state);
                 let _: bool = self
                     .get_selected_skill_id()
                     .set_if_changed(skill_id.to_string());
-                self.push_log(
-                    LogLevel::Info,
-                    LOG_SRC_PROGRESSIVE,
-                    format!("Loaded Tier 1 skill `{skill_id}`"),
-                );
+                let detail: String =
+                    format!("Loaded Tier 1 skill `{skill_id}` (~{loaded_tok} tokens)");
+                self.record_skill_activation_trace(skill_id, true, detail.clone());
+                self.push_log(LogLevel::Info, LOG_SRC_PROGRESSIVE, detail);
             }
             AgentRpcResponse::Error { message, .. } => {
+                self.record_skill_activation_trace(skill_id, false, message.clone());
                 self.push_log(LogLevel::Error, LOG_SRC_PROGRESSIVE, message);
             }
             _ => {}
@@ -3242,6 +3477,8 @@ impl AgentClientState {
                 let _: bool = self.get_chat_messages().set(Vec::new());
                 let _: bool = self.get_dynamic_blocks().set(Vec::new());
                 let _: bool = self.get_message_blocks().set(BTreeMap::new());
+                let _: bool = self.get_thread_call_records().set(Vec::new());
+                let _: bool = self.get_expanded_call_ids().set(BTreeSet::new());
                 let _: bool = self
                     .get_streaming_msg_content()
                     .set_if_changed(String::new());

@@ -16,6 +16,9 @@ pub struct AgentConversationThread {
     /// Stored dynamic AI UI blocks grouped by their originating chat message ID.
     #[new(skip)]
     pub(crate) message_blocks: BTreeMap<String, Vec<DynamicUiBlock>>,
+    /// Persisted execution trace records (MCP calls, tool calls, client-control actions, and skill loads) for this thread.
+    #[new(skip)]
+    pub(crate) call_records: Vec<AgentCallRecord>,
 }
 
 /// Suspended LLM tool-calling turn awaiting one or more interactive permission approvals before resuming.
@@ -206,6 +209,20 @@ pub struct AgentClientState {
     /// Reactive map from chat message ID to inline dynamic native UI blocks rendered inside the message stream.
     #[get(type(copy))]
     pub(crate) message_blocks: Signal<BTreeMap<String, Vec<DynamicUiBlock>>>,
+    /// Reactive execution trace records for the active thread (updated live while streaming and persisted per thread).
+    #[get(type(copy))]
+    pub(crate) thread_call_records: Signal<Vec<AgentCallRecord>>,
+    /// Active expanded drawer tab in the Chat Agent Context & Trace Strip (`None` = collapsed by default).
+    #[get(type(copy))]
+    pub(crate) chat_inspector_tab: Signal<Option<ChatInspectorTab>>,
+    /// Active category filter inside the Chat Execution Trace Drawer.
+    #[get(type(copy))]
+    pub(crate) chat_trace_filter: Signal<ChatTraceFilter>,
+    /// Set of call record identifiers currently expanded to reveal full JSON input and output payloads.
+    #[get(type(copy))]
+    pub(crate) expanded_call_ids: Signal<BTreeSet<String>>,
+    /// Monotonic counter generating unique identifiers for locally recorded skill load trace entries.
+    pub(crate) next_call_seq: Rc<Cell<u64>>,
     /// Live streaming assistant Markdown buffer incrementally fed by SSE deltas.
     #[get(type(copy))]
     pub(crate) streaming_msg_content: Signal<String>,

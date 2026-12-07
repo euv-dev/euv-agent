@@ -56,3 +56,32 @@ fn custom_model_store_validates_upserts_selects_and_parses_env_refs() {
     assert_eq!(store.active_profile().unwrap().get_id(), "deepseek");
     assert_eq!(parse_agent_command("/models"), Ok(AgentCommand::Models));
 }
+
+#[test]
+fn agent_call_record_round_trips_serde_and_formats_category_status_and_target() {
+    let mut mcp_rec: AgentCallRecord = AgentCallRecord::new(
+        "call-1".to_string(),
+        AgentCallCategory::McpCall,
+        "github".to_string(),
+        "search_issues".to_string(),
+        r#"{"query":"bug"}"#.to_string(),
+        AgentCallStatus::Succeeded,
+    );
+    mcp_rec.set_message_id("turn-4".to_string());
+    mcp_rec.set_output_text(r#"{"count":3}"#.to_string());
+    mcp_rec.set_duration_ms(42);
+    mcp_rec.set_timestamp("12:34:56".to_string());
+    assert_eq!(mcp_rec.get_category().badge_label(), CALL_CAT_BADGE_MCP);
+    assert_eq!(mcp_rec.get_status().badge_label(), CALL_STATUS_BADGE_OK);
+    assert!(mcp_rec.get_status().is_terminal());
+    assert_eq!(mcp_rec.display_target(), "github/search_issues");
+    let encoded: String = to_string(&mcp_rec).unwrap();
+    let decoded: AgentCallRecord = from_str(&encoded).unwrap();
+    assert_eq!(decoded, mcp_rec);
+    let legacy_partial: AgentCallRecord =
+        from_str(r#"{"id":"call-legacy","name":"read_file"}"#).unwrap();
+    assert_eq!(legacy_partial.get_category(), AgentCallCategory::ToolCall);
+    assert_eq!(legacy_partial.get_status(), AgentCallStatus::Running);
+    assert!(!legacy_partial.get_status().is_terminal());
+    assert_eq!(legacy_partial.display_target(), "read_file");
+}

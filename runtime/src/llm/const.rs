@@ -964,3 +964,15 @@ pub(crate) const RETRYABLE_HTTP_MARKERS: [&str; 6] = [
     "Upstream HTTP 504",
     "HTTP POST `",
 ];
+
+pub(crate) const MCP_TOOL_PREFIX_DOUBLE: &str = "mcp__";
+
+pub(crate) const MCP_TOOL_PREFIX_SINGLE: &str = "mcp_";
+
+pub(crate) const MCP_SOURCE_FALLBACK_LABEL: &str = "mcp";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const CALL_TRACE_TIME_FORMAT: &str = "%H:%M:%S";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const MAX_CALL_RECORD_OUTPUT_CHARS: usize = 8192;

@@ -261,3 +261,83 @@ impl ModelConfigStore {
         false
     }
 }
+
+/// Display label helpers for [`AgentCallCategory`].
+impl AgentCallCategory {
+    /// Returns the compact uppercase badge label for UI chips and inline call headers.
+    ///
+    /// # Returns
+    ///
+    /// - `&'static str` - Compact uppercase category tag (`"SKILL"`, `"MCP"`, `"TOOL"`, or `"CLIENT"`).
+    #[must_use]
+    pub fn badge_label(&self) -> &'static str {
+        match self {
+            Self::SkillLoad => CALL_CAT_BADGE_SKILL,
+            Self::McpCall => CALL_CAT_BADGE_MCP,
+            Self::ToolCall => CALL_CAT_BADGE_TOOL,
+            Self::ClientControl => CALL_CAT_BADGE_CLIENT,
+        }
+    }
+
+    /// Returns the human-readable category title for detail panels and logs.
+    ///
+    /// # Returns
+    ///
+    /// - `&'static str` - Descriptive category label.
+    #[must_use]
+    pub fn display_name(&self) -> &'static str {
+        match self {
+            Self::SkillLoad => CALL_CAT_DISPLAY_SKILL,
+            Self::McpCall => CALL_CAT_DISPLAY_MCP,
+            Self::ToolCall => CALL_CAT_DISPLAY_TOOL,
+            Self::ClientControl => CALL_CAT_DISPLAY_CLIENT,
+        }
+    }
+}
+
+/// Display and lifecycle state helpers for [`AgentCallStatus`].
+impl AgentCallStatus {
+    /// Returns the compact status badge text for UI chips and inline call cards.
+    ///
+    /// # Returns
+    ///
+    /// - `&'static str` - Concise status badge text (`"Running"`, `"OK"`, `"Err"`, or `"Approval"`).
+    #[must_use]
+    pub fn badge_label(&self) -> &'static str {
+        match self {
+            Self::Running => CALL_STATUS_BADGE_RUNNING,
+            Self::Succeeded => CALL_STATUS_BADGE_OK,
+            Self::Failed => CALL_STATUS_BADGE_ERR,
+            Self::AwaitingApproval => CALL_STATUS_BADGE_APPROVAL,
+        }
+    }
+
+    /// Returns `true` when the call has reached a non-running state.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` for `Succeeded`, `Failed`, or `AwaitingApproval`.
+    #[must_use]
+    pub fn is_terminal(&self) -> bool {
+        !matches!(self, Self::Running)
+    }
+}
+
+/// Formatting helpers for [`AgentCallRecord`].
+impl AgentCallRecord {
+    /// Returns the compact display target label (`"server/tool"` for MCP calls, or `name` otherwise).
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Formatted target label for single-line headers.
+    #[must_use]
+    pub fn display_target(&self) -> String {
+        if self.get_category() == AgentCallCategory::McpCall
+            && !self.get_source_label().trim().is_empty()
+        {
+            format!("{}/{}", self.get_source_label().trim(), self.get_name())
+        } else {
+            self.get_name().clone()
+        }
+    }
+}
