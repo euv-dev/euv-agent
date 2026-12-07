@@ -29,7 +29,7 @@ use std::{
     env,
     fs::File,
     io::{self, BufReader, Write},
-    process::{Child, ChildStdout, Command, ExitStatus, Stdio},
+    process::{Child, ChildStdout, ExitStatus},
     sync::{
         atomic::{AtomicBool, Ordering},
         mpsc::{Receiver, RecvTimeoutError, SendError, Sender, TryRecvError, channel},

@@ -242,3 +242,270 @@ fn voice_call_controller_transitions_streaming_tts_barge_in_mute_and_end_cleanly
     assert_eq!(ended.get_state(), VoiceCallState::Inactive);
     let _: Result<(), io::Error> = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn first_clause_fast_start_chunker_flushes_cjk_and_english_micro_pauses_then_smooth_continuation() {
+    let mut cjk_splitter: SentenceStreamSplitter = SentenceStreamSplitter::new();
+    assert!(!cjk_splitter.is_first_chunk_emitted());
+    let first_cjk: Vec<String> = cjk_splitter.push_delta("我帮你查一下，马上告诉你详细结果。");
+    assert_eq!(first_cjk.len(), 2);
+    assert_eq!(first_cjk[0], "我帮你查一下，");
+    assert_eq!(first_cjk[1], "马上告诉你详细结果。");
+    assert!(cjk_splitter.is_first_chunk_emitted());
+    let cont_short: Vec<String> = cjk_splitter.push_delta("短暂停顿，");
+    assert!(cont_short.is_empty());
+    let cont_full: Vec<String> =
+        cjk_splitter.push_delta("现在继续输出完整自然句子来保持语调流畅，后面再收尾。");
+    assert!(!cont_full.is_empty());
+    let mut en_splitter: SentenceStreamSplitter = SentenceStreamSplitter::new();
+    let first_en: Vec<String> =
+        en_splitter.push_delta("Sure thing here, let me check https://example.com/raw right now.");
+    assert_eq!(first_en.len(), 2);
+    assert_eq!(first_en[0], "Sure thing here,");
+    assert!(!first_en[1].contains("https://example.com"));
+    let mut force_splitter: SentenceStreamSplitter = SentenceStreamSplitter::new();
+    let forced: Vec<String> =
+        force_splitter.push_delta("这是一个没有任何标点符号的超长开场白句子用于测试强制切分");
+    assert!(!forced.is_empty());
+    assert!(force_splitter.is_first_chunk_emitted());
+}
+
+#[test]
+fn adaptive_vad_tracks_noise_floor_preserves_200ms_pre_roll_rejects_clicks_and_honors_endpointing()
+{
+    let mut vad: VoiceActivityDetector = VoiceActivityDetector::default();
+    assert_eq!(vad.endpointing_mode(), VoiceEndpointingMode::Turbo);
+    let ambient_frame: Vec<i16> = (0..320)
+        .map(|i: usize| if i.is_multiple_of(2) { 260 } else { -260 })
+        .collect();
+    for _ in 0..15 {
+        let out: VadFrameOutcome = vad.process_pcm_i16(&ambient_frame);
+        assert!(!out.get_is_speech());
+        assert!(!out.get_speech_onset());
+    }
+    assert!(vad.noise_floor() > 0.005);
+    let mut click_frame: Vec<i16> = vec![0; 320];
+    click_frame[10] = 9_500;
+    click_frame[11] = -9_500;
+    for (idx, sample) in click_frame.iter_mut().enumerate().skip(12) {
+        *sample = if idx.is_multiple_of(2) { 12 } else { -12 };
+    }
+    let click_out: VadFrameOutcome = vad.process_pcm_i16(&click_frame);
+    assert!(!click_out.get_is_speech());
+    let speech_frame: Vec<i16> = (0..320)
+        .map(|i: usize| if i.is_multiple_of(4) { 10_000 } else { -10_000 })
+        .collect();
+    let onset_out: VadFrameOutcome = vad.process_pcm_i16(&speech_frame);
+    assert!(onset_out.get_is_speech());
+    assert!(onset_out.get_speech_onset());
+    let pre_roll: Vec<i16> = vad.take_pre_roll_samples();
+    assert_eq!(pre_roll.len(), VOICE_VAD_PRE_ROLL_FRAMES * 320);
+    let quiet_20ms: Vec<i16> = vec![20; 320];
+    let mut ended_at_frame: usize = 0;
+    for step in 1..=20 {
+        let out: VadFrameOutcome = vad.process_pcm_i16(&quiet_20ms);
+        if out.get_utterance_ended() {
+            ended_at_frame = step;
+            break;
+        }
+    }
+    assert_eq!(ended_at_frame, 14);
+    vad.set_endpointing_mode(VoiceEndpointingMode::Balanced);
+    let _: VadFrameOutcome = vad.process_pcm_i16(&speech_frame);
+    let mut balanced_frames: usize = 0;
+    for step in 1..=30 {
+        let out: VadFrameOutcome = vad.process_pcm_i16(&quiet_20ms);
+        if out.get_utterance_ended() {
+            balanced_frames = step;
+            break;
+        }
+    }
+    assert_eq!(balanced_frames, 21);
+    vad.set_endpointing_mode(VoiceEndpointingMode::Relaxed);
+    let _: VadFrameOutcome = vad.process_pcm_i16(&speech_frame);
+    let mut relaxed_frames: usize = 0;
+    for step in 1..=45 {
+        let out: VadFrameOutcome = vad.process_pcm_i16(&quiet_20ms);
+        if out.get_utterance_ended() {
+            relaxed_frames = step;
+            break;
+        }
+    }
+    assert_eq!(relaxed_frames, 35);
+}
+
+#[test]
+fn automatic_full_duplex_voice_barge_in_triggers_after_three_loud_frames_and_clears_pipeline() {
+    let dir: PathBuf = make_temp_dir("voice-barge-in");
+    let engine: VoiceEngineHandle = VoiceEngineHandle::new(VoiceConfig::default(), dir.clone());
+    let ctrl: VoiceCallController = VoiceCallController::new(engine);
+    let _: VoiceCallSnapshot = ctrl.toggle_earcon();
+    let _: VoiceCallSnapshot = ctrl.start_call();
+    ctrl.set_thinking("测试自动打断功能");
+    let _: Vec<String> = ctrl.push_llm_delta("第一句正在播报中，请听我说完。");
+    assert_eq!(ctrl.snapshot().get_state(), VoiceCallState::Speaking);
+    let loud_frame: Vec<i16> = (0..320)
+        .map(|i: usize| if i.is_multiple_of(4) { 14_000 } else { -14_000 })
+        .collect();
+    let f1: VadFrameOutcome = ctrl.push_audio_frame(&loud_frame);
+    assert!(!f1.get_barge_in_triggered());
+    let f2: VadFrameOutcome = ctrl.push_audio_frame(&loud_frame);
+    assert!(!f2.get_barge_in_triggered());
+    let f3: VadFrameOutcome = ctrl.push_audio_frame(&loud_frame);
+    assert!(f3.get_barge_in_triggered());
+    assert!(ctrl.take_barge_in_signal());
+    assert!(!ctrl.take_barge_in_signal());
+    let after: VoiceCallSnapshot = ctrl.snapshot();
+    assert_eq!(after.get_state(), VoiceCallState::Listening);
+    assert_eq!(after.get_queued_tts_sentences(), 0);
+    let _: VoiceCallSnapshot = ctrl.end_call();
+    let _: Result<(), io::Error> = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn parallel_prefetch_ordered_playback_queue_reorders_out_of_order_chunks_and_cancels_on_barge_in() {
+    let mut queue: OrderedPcmPlaybackQueue = OrderedPcmPlaybackQueue::new(1);
+    let c2: SynthesizedPcmChunk =
+        SynthesizedPcmChunk::new(2, 1, 22_050, Arc::new(vec![2u8; 8]), 30, false, false);
+    let c1: SynthesizedPcmChunk =
+        SynthesizedPcmChunk::new(1, 1, 22_050, Arc::new(vec![1u8; 8]), 20, false, false);
+    let c0: SynthesizedPcmChunk =
+        SynthesizedPcmChunk::new(0, 1, 22_050, Arc::new(vec![0u8; 8]), 15, true, true);
+    assert!(queue.push_synthesized(c2));
+    assert!(queue.push_synthesized(c1));
+    assert_eq!(queue.pending_count(), 2);
+    assert!(queue.pop_next_ready().is_none());
+    assert!(queue.push_synthesized(c0));
+    assert_eq!(queue.pop_next_ready().unwrap().get_seq(), 0);
+    assert_eq!(queue.pop_next_ready().unwrap().get_seq(), 1);
+    assert_eq!(queue.pop_next_ready().unwrap().get_seq(), 2);
+    assert!(queue.pop_next_ready().is_none());
+    let c3_old: SynthesizedPcmChunk =
+        SynthesizedPcmChunk::new(3, 1, 22_050, Arc::new(vec![3u8; 8]), 10, false, false);
+    assert!(queue.push_synthesized(c3_old));
+    queue.reset(2);
+    assert_eq!(queue.pending_count(), 0);
+    let stale_chunk: SynthesizedPcmChunk =
+        SynthesizedPcmChunk::new(0, 1, 22_050, Arc::new(vec![9u8; 8]), 10, false, true);
+    assert!(!queue.push_synthesized(stale_chunk));
+    let fresh_chunk: SynthesizedPcmChunk =
+        SynthesizedPcmChunk::new(0, 2, 22_050, Arc::new(vec![7u8; 8]), 0, true, true);
+    assert!(queue.push_synthesized(fresh_chunk));
+    assert_eq!(queue.pop_next_ready().unwrap().get_generation_id(), 2);
+}
+
+#[test]
+fn ram_lru_phrase_cache_hits_misses_evicts_oldest_and_skips_long_phrases() {
+    let cache: VoicePhraseAudioCache = VoicePhraseAudioCache::new(2);
+    assert!(cache.get(VOICE_MODEL_ID_KOKORO_V1, 1.0, "好的").is_none());
+    let pcm_a: CachedPcmAudio = CachedPcmAudio::new(22_050, Arc::new(vec![1u8; 16]));
+    let pcm_b: CachedPcmAudio = CachedPcmAudio::new(22_050, Arc::new(vec![2u8; 16]));
+    let pcm_c: CachedPcmAudio = CachedPcmAudio::new(22_050, Arc::new(vec![3u8; 16]));
+    assert!(cache.insert(VOICE_MODEL_ID_KOKORO_V1, 1.0, "好的", pcm_a.clone()));
+    assert!(cache.insert(VOICE_MODEL_ID_KOKORO_V1, 1.0, "没问题", pcm_b.clone()));
+    assert!(!cache.insert(
+        VOICE_MODEL_ID_KOKORO_V1,
+        1.0,
+        "这是一句超过二十四个字符的长句子不应该进入短语缓存以免浪费内存",
+        pcm_c.clone()
+    ));
+    let hit_a: CachedPcmAudio = cache
+        .get(VOICE_MODEL_ID_KOKORO_V1, 1.0, "  好的  ")
+        .unwrap();
+    assert_eq!(hit_a, pcm_a);
+    assert!(cache.insert(VOICE_MODEL_ID_KOKORO_V1, 1.0, "明白", pcm_c.clone()));
+    assert!(cache.get(VOICE_MODEL_ID_KOKORO_V1, 1.0, "没问题").is_none());
+    assert!(cache.get(VOICE_MODEL_ID_KOKORO_V1, 1.0, "好的").is_some());
+    assert!(cache.get(VOICE_MODEL_ID_KOKORO_V1, 1.0, "明白").is_some());
+    assert!(cache.get(VOICE_MODEL_ID_KOKORO_V1, 1.5, "好的").is_none());
+    let (hits, misses, len): (u64, u64, usize) = cache.stats();
+    assert_eq!(hits, 3);
+    assert_eq!(misses, 3);
+    assert_eq!(len, 2);
+}
+
+#[test]
+fn pure_rust_earcon_wav_round_trip_cpu_threads_and_telemetry_controls_work_cleanly() {
+    let threads: usize = optimal_voice_cpu_threads();
+    assert!((VOICE_MIN_CPU_THREADS..=VOICE_MAX_CPU_THREADS).contains(&threads));
+    for kind in [
+        VoiceEarconKind::CallConnected,
+        VoiceEarconKind::SpeechEnded,
+        VoiceEarconKind::BargeIn,
+    ] {
+        let pcm: Vec<i16> = generate_earcon_pcm_i16(kind, VOICE_DEFAULT_RAW_PCM_RATE);
+        assert!(pcm.len() >= 1_000);
+        assert_eq!(pcm[0], 0);
+        assert_eq!(*pcm.last().unwrap(), 0);
+        let max_abs: i32 = pcm
+            .iter()
+            .map(|s: &i16| i32::from(*s).abs())
+            .max()
+            .unwrap_or(0);
+        assert!(max_abs > 1_500 && max_abs < 10_000);
+        let raw_bytes: Vec<u8> = pcm_i16_to_le_bytes(&pcm);
+        let wav_bytes: Vec<u8> = encode_pcm_le_to_wav_bytes(VOICE_DEFAULT_RAW_PCM_RATE, &raw_bytes);
+        let (parsed_sr, parsed_pcm): (u32, Vec<u8>) = parse_wav_pcm_bytes(&wav_bytes).unwrap();
+        assert_eq!(parsed_sr, VOICE_DEFAULT_RAW_PCM_RATE);
+        assert_eq!(parsed_pcm, raw_bytes);
+    }
+    let dir: PathBuf = make_temp_dir("voice-telemetry");
+    let engine: VoiceEngineHandle = VoiceEngineHandle::new(VoiceConfig::default(), dir.clone());
+    let ctrl: VoiceCallController = VoiceCallController::new(engine);
+    let _: VoiceCallSnapshot = ctrl.toggle_earcon();
+    let _: VoiceCallSnapshot = ctrl.start_call();
+    ctrl.set_interim_transcript("正在实时识别...");
+    let s1: VoiceCallSnapshot = ctrl.snapshot();
+    assert_eq!(s1.get_interim_transcript(), "正在实时识别...");
+    ctrl.record_latency_telemetry(92, 165, 38, 295);
+    let s2: VoiceCallSnapshot = ctrl.set_endpointing_mode(VoiceEndpointingMode::Balanced);
+    assert_eq!(s2.get_last_stt_ms(), 92);
+    assert_eq!(s2.get_last_llm_ttft_ms(), 165);
+    assert_eq!(s2.get_last_tts_first_audio_ms(), 38);
+    assert_eq!(s2.get_last_turn_ttfa_ms(), 295);
+    assert_eq!(s2.get_endpointing_mode(), VoiceEndpointingMode::Balanced);
+    let s3: VoiceCallSnapshot = ctrl.toggle_auto_barge_in();
+    assert!(!s3.get_auto_barge_in());
+    let _: VoiceCallSnapshot = ctrl.end_call();
+    let _: Result<(), io::Error> = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn voice_runtime_sources_contain_zero_std_mutex_and_zero_os_speech_fallbacks() {
+    let voice_dir: PathBuf = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("src")
+        .join("voice");
+    for entry_res in fs::read_dir(&voice_dir).unwrap() {
+        let path: PathBuf = entry_res.unwrap().path();
+        if path.extension().and_then(|e: &OsStr| e.to_str()) != Some("rs") {
+            continue;
+        }
+        let body: String = fs::read_to_string(&path).unwrap();
+        for line in body.lines() {
+            let trimmed: &str = line.trim();
+            if trimmed.starts_with("//") {
+                continue;
+            }
+            assert!(
+                !trimmed.contains("std::sync::Mutex"),
+                "forbidden std::sync::Mutex in {}",
+                path.display()
+            );
+            assert!(
+                !trimmed.contains("Condvar"),
+                "forbidden Condvar in {}",
+                path.display()
+            );
+            assert!(
+                !trimmed.contains("SFSpeechRecognizer"),
+                "forbidden OS speech fallback SFSpeechRecognizer in {}",
+                path.display()
+            );
+            assert!(
+                !trimmed.contains("Command::new(\"say\")"),
+                "forbidden macOS say fallback in {}",
+                path.display()
+            );
+        }
+    }
+}

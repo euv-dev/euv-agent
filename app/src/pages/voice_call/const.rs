@@ -34,6 +34,12 @@ pub const VCALL_BTN_INTERRUPT: &str = "Interrupt";
 /// Bold destructive button label ending the active voice call.
 pub const VCALL_BTN_END_CALL: &str = "End Call";
 
+/// Toggle pill label for automatic full-duplex voice barge-in.
+pub const VCALL_BTN_BARGE_IN: &str = "Auto Barge-In";
+
+/// Toggle pill label for pure-Rust instant acoustic earcon chimes.
+pub const VCALL_BTN_EARCON: &str = "Chime";
+
 /// Accessible label for toggling microphone mute.
 pub(crate) const VCALL_A11Y_MUTE: &str = "Toggle microphone mute";
 
@@ -46,20 +52,47 @@ pub(crate) const VCALL_A11Y_INTERRUPT: &str = "Interrupt AI speech playback";
 /// Accessible label for ending the active voice call.
 pub(crate) const VCALL_A11Y_END_CALL: &str = "End active voice call";
 
+/// Accessible label for selecting Turbo (280ms) VAD endpointing mode.
+pub(crate) const VCALL_A11Y_ENDPOINT_TURBO: &str = "Set Turbo 280ms voice endpointing";
+
+/// Accessible label for selecting Balanced (420ms) VAD endpointing mode.
+pub(crate) const VCALL_A11Y_ENDPOINT_BALANCED: &str = "Set Balanced 420ms voice endpointing";
+
+/// Accessible label for selecting Relaxed (700ms) VAD endpointing mode.
+pub(crate) const VCALL_A11Y_ENDPOINT_RELAXED: &str = "Set Relaxed 700ms voice endpointing";
+
+/// Accessible label for toggling automatic full-duplex voice barge-in.
+pub(crate) const VCALL_A11Y_BARGE_IN: &str = "Toggle automatic voice barge-in interruption";
+
+/// Accessible label for toggling instant acoustic feedback earcon chimes.
+pub(crate) const VCALL_A11Y_EARCON: &str = "Toggle instant voice earcon chimes";
+
 /// Banner heading shown when local open-source STT/TTS weights are not yet downloaded.
 pub(crate) const VCALL_MODELS_BANNER_TITLE: &str = "Local Open-Source Models Needed";
 
 /// Micro-badge suffix showing queued TTS sentences in the streaming pipeline.
 pub(crate) const VCALL_QUEUE_SUFFIX: &str = "queued";
 
+/// Live speculative interim STT badge label shown while the user is still speaking.
+pub(crate) const VCALL_LIVE_INTERIM_BADGE: &str = "Live";
+
+/// Placeholder dash rendered in the Latency Telemetry HUD before the first completed turn.
+pub(crate) const VCALL_HUD_DASH: &str = "--";
+
+/// Micro-badge prefix showing RAM LRU phrase cache hits.
+pub(crate) const VCALL_HUD_CACHE_PREFIX: &str = "Cache";
+
 /// GPU voice orb and waveform canvas width in logical pixels.
 pub(crate) const VCALL_CANVAS_WIDTH_PX: f32 = 340.0;
 
 /// GPU voice orb and waveform canvas height in logical pixels.
-pub(crate) const VCALL_CANVAS_HEIGHT_PX: f32 = 224.0;
+pub(crate) const VCALL_CANVAS_HEIGHT_PX: f32 = 212.0;
 
 /// Maximum width of the centered Voice Call card surface in logical pixels.
-pub(crate) const VCALL_CARD_MAX_WIDTH_PX: f32 = 540.0;
+pub(crate) const VCALL_CARD_MAX_WIDTH_PX: f32 = 560.0;
 
 /// Height of tactile circular/pill Voice Call control buttons in logical pixels.
 pub(crate) const VCALL_CTRL_BTN_HEIGHT_PX: f32 = 40.0;
+
+/// Height of compact endpointing and low-latency toggle pills in logical pixels.
+pub(crate) const VCALL_CHIP_BTN_HEIGHT_PX: f32 = 28.0;

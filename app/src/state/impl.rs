@@ -3726,10 +3726,18 @@ impl AgentClientState {
                 .collect();
             let prefs_snap: UserPreferences = self.get_user_preferences().get_untracked();
             let persona_trimmed: String = prefs_snap.get_custom_system_persona().trim().to_string();
-            let custom_persona: Option<String> = if persona_trimmed.is_empty() {
-                None
-            } else {
-                Some(persona_trimmed)
+            let voice_call_live: bool = self.get_voice_call_open().get_untracked();
+            if voice_call_live {
+                self.voice_call_controller().mark_llm_request_sent();
+            }
+            let custom_persona: Option<String> = match (persona_trimmed.is_empty(), voice_call_live)
+            {
+                (true, false) => None,
+                (true, true) => Some(VOICE_CALL_FAST_SYSTEM_DIRECTIVE.to_string()),
+                (false, false) => Some(persona_trimmed),
+                (false, true) => Some(format!(
+                    "{persona_trimmed}\n\n{VOICE_CALL_FAST_SYSTEM_DIRECTIVE}"
+                )),
             };
             self.push_log(
                 LogLevel::Info,
@@ -6447,9 +6455,34 @@ impl AgentClientState {
         self.sync_voice_call_snapshot();
     }
 
-    /// Immediately interrupts active AI speech output (barge-in) during a voice call.
+    /// Immediately interrupts active AI speech output and cancels any active streaming LLM turn (barge-in) during a voice call.
     pub fn interrupt_voice_call_speech(&self) {
+        if self.get_composer_streaming().get_untracked() {
+            self.cancel_active_llm_turn();
+        }
         let snap: VoiceCallSnapshot = self.voice_call_controller().interrupt_ai_speech();
+        let _: bool = self.get_voice_call_snapshot().set(snap);
+    }
+
+    /// Updates the active Voice Call VAD endpointing profile (`Turbo` `280ms` | `Balanced` `420ms` | `Relaxed` `700ms`).
+    ///
+    /// # Arguments
+    ///
+    /// - `VoiceEndpointingMode` - Target silence endpointing profile.
+    pub fn set_voice_call_endpointing_mode(&self, mode: VoiceEndpointingMode) {
+        let snap: VoiceCallSnapshot = self.voice_call_controller().set_endpointing_mode(mode);
+        let _: bool = self.get_voice_call_snapshot().set(snap);
+    }
+
+    /// Toggles automatic full-duplex voice barge-in during an active voice call.
+    pub fn toggle_voice_call_auto_barge_in(&self) {
+        let snap: VoiceCallSnapshot = self.voice_call_controller().toggle_auto_barge_in();
+        let _: bool = self.get_voice_call_snapshot().set(snap);
+    }
+
+    /// Toggles pure-Rust instant acoustic earcon chimes during an active voice call.
+    pub fn toggle_voice_call_earcon(&self) {
+        let snap: VoiceCallSnapshot = self.voice_call_controller().toggle_earcon();
         let _: bool = self.get_voice_call_snapshot().set(snap);
     }
 
@@ -6460,16 +6493,22 @@ impl AgentClientState {
         self.download_voice_model_async(cfg.get_active_tts_model_id());
     }
 
-    /// Non-blockingly polls real-time Voice Call transcripts and refreshes live orb/waveform/timer snapshots (`false` immediately when call overlay is closed for 0% idle CPU).
+    /// Non-blockingly polls real-time Voice Call barge-in signals, transcripts, and live 60Hz orb/waveform/telemetry snapshots (`false` immediately when call overlay is closed for 0% idle CPU).
     ///
     /// # Returns
     ///
-    /// - `bool` - `true` when voice call state changed or a recognized utterance was dispatched.
+    /// - `bool` - `true` when voice call state changed, barge-in cancelled LLM, or a recognized utterance was dispatched.
     pub fn poll_voice_call(&self) -> bool {
         if !self.get_voice_call_open().get_untracked() {
             return false;
         }
         let mut changed: bool = false;
+        if self.voice_call_controller().take_barge_in_signal() {
+            changed = true;
+            if self.get_composer_streaming().get_untracked() {
+                self.cancel_active_llm_turn();
+            }
+        }
         #[cfg(not(target_arch = "wasm32"))]
         {
             let mut utterances: Vec<Result<String, String>> = Vec::new();
@@ -6517,7 +6556,7 @@ impl AgentClientState {
         changed
     }
 
-    /// Spawns a cross-platform open-source `ffmpeg` 16 kHz mono PCM capture thread feeding [`VoiceCallController`] VAD and local open-source STT.
+    /// Spawns a zero-buffering cross-platform open-source `ffmpeg` 16 kHz mono PCM capture thread feeding adaptive VAD, 200ms pre-roll, automatic barge-in, speculative partial STT previews, and finalized open-source STT.
     #[cfg(not(target_arch = "wasm32"))]
     fn start_voice_call_capture_thread(&self) {
         let stop_flag: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
@@ -6535,39 +6574,9 @@ impl AgentClientState {
             *voice_call_utterance_rx.borrow_mut() = Some(rx);
         }
         let controller: VoiceCallController = self.voice_call_controller();
+        let spec_engine: VoiceEngineHandle = self.voice_engine();
         let _: JoinHandle<()> = spawn(move || {
-            let Some(ffmpeg_bin) = resolve_voice_runner_binary(&["ffmpeg"]) else {
-                return;
-            };
-            #[cfg(target_os = "macos")]
-            let (fmt, input): (&str, &str) = ("avfoundation", ":0");
-            #[cfg(target_os = "linux")]
-            let (fmt, input): (&str, &str) = ("pulse", "default");
-            #[cfg(target_os = "windows")]
-            let (fmt, input): (&str, &str) = ("dshow", "audio=default");
-            #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
-            let (fmt, input): (&str, &str) = ("pulse", "default");
-            let Ok(mut child): Result<Child, io::Error> = Command::new(&ffmpeg_bin)
-                .args([
-                    "-loglevel",
-                    "quiet",
-                    "-f",
-                    fmt,
-                    "-i",
-                    input,
-                    "-ac",
-                    "1",
-                    "-ar",
-                    "16000",
-                    "-f",
-                    "s16le",
-                    "pipe:1",
-                ])
-                .stdin(Stdio::null())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::null())
-                .spawn()
-            else {
+            let Ok(mut child): Result<Child, String> = spawn_low_latency_ffmpeg_pcm_stream() else {
                 return;
             };
             let Some(stdout): Option<ChildStdout> = child.stdout.take() else {
@@ -6577,19 +6586,67 @@ impl AgentClientState {
             let mut reader: BufReader<ChildStdout> = BufReader::new(stdout);
             let mut utterance_pcm: Vec<i16> = Vec::new();
             let mut utter_seq: u64 = 0;
+            let mut last_spec_samples: usize = 0;
+            let spec_in_flight: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
             while !stop_flag.load(Ordering::Acquire) {
-                let Ok(frame) = read_pcm_frame_from_stdout(&mut reader, 320) else {
+                let Ok(frame) =
+                    read_pcm_frame_from_stdout(&mut reader, VOICE_CALL_PCM_FRAME_SAMPLES)
+                else {
                     break;
                 };
                 if frame.is_empty() {
                     break;
                 }
                 let vad: VadFrameOutcome = controller.push_audio_frame(&frame);
+                if vad.get_barge_in_triggered() {
+                    utterance_pcm.clear();
+                    last_spec_samples = 0;
+                    utterance_pcm.extend_from_slice(&frame);
+                    continue;
+                }
+                if vad.get_speech_onset() && utterance_pcm.is_empty() {
+                    let pre_roll: Vec<i16> = controller.take_vad_pre_roll();
+                    utterance_pcm.extend_from_slice(&pre_roll);
+                }
                 if vad.get_is_speech() || !utterance_pcm.is_empty() {
                     utterance_pcm.extend_from_slice(&frame);
                 }
-                if vad.get_utterance_ended() && utterance_pcm.len() >= 3200 {
+                let ready_for_spec: bool = vad.get_is_speech()
+                    && !vad.get_utterance_ended()
+                    && utterance_pcm.len() >= VOICE_CALL_SPECULATIVE_MIN_SAMPLES
+                    && utterance_pcm.len().saturating_sub(last_spec_samples)
+                        >= VOICE_CALL_SPECULATIVE_STEP_SAMPLES;
+                if ready_for_spec
+                    && spec_in_flight
+                        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+                        .is_ok()
+                {
+                    last_spec_samples = utterance_pcm.len();
+                    let pcm_snap: Vec<i16> = utterance_pcm.clone();
+                    let bg_ctrl: VoiceCallController = controller.clone();
+                    let bg_eng: VoiceEngineHandle = spec_engine.clone();
+                    let bg_flag: Arc<AtomicBool> = Arc::clone(&spec_in_flight);
+                    let spec_id: u64 = utter_seq.saturating_add(1);
+                    let _: JoinHandle<()> = spawn(move || {
+                        let spec_wav: PathBuf =
+                            env::temp_dir().join(format!("euv-voice-spec-{spec_id}.wav"));
+                        if write_pcm16_mono_16k_wav(&spec_wav, &pcm_snap).is_ok() {
+                            if let Ok(partial) = bg_eng.transcribe_audio_file(&spec_wav) {
+                                let preview: &str = partial.get_text().trim();
+                                if !preview.is_empty() {
+                                    bg_ctrl.set_interim_transcript(preview);
+                                }
+                            }
+                            let _: Result<(), io::Error> = fs::remove_file(&spec_wav);
+                        }
+                        bg_flag.store(false, Ordering::Release);
+                    });
+                }
+                if vad.get_utterance_ended()
+                    && utterance_pcm.len() >= VOICE_CALL_MIN_UTTERANCE_SAMPLES
+                {
                     utter_seq = utter_seq.saturating_add(1);
+                    last_spec_samples = 0;
                     let wav_path: PathBuf =
                         env::temp_dir().join(format!("euv-voice-call-{utter_seq}.wav"));
                     let write_ok: bool =

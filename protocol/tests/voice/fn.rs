@@ -82,3 +82,77 @@ fn voice_config_defaults_to_open_source_models_migrates_legacy_ids_and_clamps_ra
     assert_eq!(snap.get_waveform_bars().len(), VOICE_CALL_WAVEFORM_BARS);
     assert_eq!(VoiceCallState::Speaking.display_label(), "Speaking");
 }
+
+#[test]
+fn voice_endpointing_modes_earcons_and_latency_snapshot_round_trip() {
+    assert_eq!(VoiceEndpointingMode::default(), VoiceEndpointingMode::Turbo);
+    assert_eq!(
+        VoiceEndpointingMode::Turbo.silence_timeout_ms(),
+        VOICE_ENDPOINTING_TURBO_MS
+    );
+    assert_eq!(
+        VoiceEndpointingMode::Balanced.silence_timeout_ms(),
+        VOICE_ENDPOINTING_BALANCED_MS
+    );
+    assert_eq!(
+        VoiceEndpointingMode::Relaxed.silence_timeout_ms(),
+        VOICE_ENDPOINTING_RELAXED_MS
+    );
+    assert_eq!(VoiceEndpointingMode::Turbo.as_str(), "turbo");
+    assert_eq!(VoiceEndpointingMode::Balanced.as_str(), "balanced");
+    assert_eq!(VoiceEndpointingMode::Relaxed.as_str(), "relaxed");
+    assert_eq!(VoiceEndpointingMode::Turbo.display_label(), "Turbo");
+    assert_eq!(VoiceEndpointingMode::Balanced.display_label(), "Balanced");
+    assert_eq!(VoiceEndpointingMode::Relaxed.display_label(), "Relaxed");
+    assert_eq!(
+        VoiceEndpointingMode::from_index(0),
+        VoiceEndpointingMode::Turbo
+    );
+    assert_eq!(
+        VoiceEndpointingMode::from_index(1),
+        VoiceEndpointingMode::Balanced
+    );
+    assert_eq!(
+        VoiceEndpointingMode::from_index(2),
+        VoiceEndpointingMode::Relaxed
+    );
+    assert_eq!(VoiceEndpointingMode::Balanced.to_index(), 1);
+    let earcons: [VoiceEarconKind; 3] = [
+        VoiceEarconKind::CallConnected,
+        VoiceEarconKind::SpeechEnded,
+        VoiceEarconKind::BargeIn,
+    ];
+    for kind in earcons.iter() {
+        let encoded: String = serde_json::to_string(kind).unwrap();
+        let decoded: VoiceEarconKind = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(&decoded, kind);
+    }
+    let mut snap: VoiceCallSnapshot = VoiceCallSnapshot::default();
+    assert_eq!(snap.get_endpointing_mode(), VoiceEndpointingMode::Turbo);
+    assert!(snap.get_auto_barge_in());
+    assert!(snap.get_earcon_enabled());
+    assert_eq!(
+        snap.get_pipeline_mode_label(),
+        VOICE_PIPELINE_LABEL_PREFETCH
+    );
+    let _: &mut VoiceCallSnapshot = snap
+        .set_last_stt_ms(85)
+        .set_last_llm_ttft_ms(140)
+        .set_last_tts_first_audio_ms(42)
+        .set_last_turn_ttfa_ms(267)
+        .set_cache_hits(4)
+        .set_pipeline_mode_label(VOICE_PIPELINE_LABEL_PERSISTENT.to_string())
+        .set_endpointing_mode(VoiceEndpointingMode::Balanced)
+        .set_auto_barge_in(false)
+        .set_earcon_enabled(false)
+        .set_interim_transcript("testing partial".to_string());
+    let snap_json: String = serde_json::to_string(&snap).unwrap();
+    let snap_back: VoiceCallSnapshot = serde_json::from_str(&snap_json).unwrap();
+    assert_eq!(snap_back, snap);
+    let empty_snap: VoiceCallSnapshot = serde_json::from_str("{}").unwrap();
+    assert_eq!(
+        empty_snap.get_endpointing_mode(),
+        VoiceEndpointingMode::Turbo
+    );
+    assert!(empty_snap.get_auto_barge_in());
+}

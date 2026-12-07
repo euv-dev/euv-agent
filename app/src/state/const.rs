@@ -498,8 +498,27 @@ pub const MSG_REGENERATING_TURN: &str = "Regenerating response…";
 #[cfg(not(target_arch = "wasm32"))]
 pub const CLIENT_CONTROL_TIMEOUT_SECS: u64 = 10;
 
-/// Polling interval in milliseconds while the custom GPU Voice Call overlay is active.
-pub const VOICE_CALL_POLL_INTERVAL_MS: u64 = 33;
+/// High-frequency 60 Hz (`16ms`) polling interval ONLY while the custom GPU Voice Call overlay is open (0 Hz / 0% idle CPU when closed).
+pub const VOICE_CALL_POLL_INTERVAL_MS: u64 = 16;
+
+/// Concise voice-call system directive appended during active Voice Calls to minimize LLM TTFT and opening-clause latency.
+pub const VOICE_CALL_FAST_SYSTEM_DIRECTIVE: &str = "You are in a live real-time voice call. Reply concisely in natural spoken prose. Deliver the direct answer in the opening short clause (4-15 words) so speech playback begins immediately. Avoid markdown tables, raw URLs, and verbose preambles.";
+
+/// PCM frame length in samples for real-time 16 kHz Voice Call capture (`20ms` = `320` samples).
+#[cfg(not(target_arch = "wasm32"))]
+pub const VOICE_CALL_PCM_FRAME_SAMPLES: usize = 320;
+
+/// Minimum captured 16 kHz PCM samples (`0.2s` = `3_200`) required before submitting a finalized utterance to local STT.
+#[cfg(not(target_arch = "wasm32"))]
+pub const VOICE_CALL_MIN_UTTERANCE_SAMPLES: usize = 3_200;
+
+/// Minimum captured 16 kHz PCM samples (`1.2s` = `19_200`) before firing a non-blocking speculative partial STT preview.
+#[cfg(not(target_arch = "wasm32"))]
+pub const VOICE_CALL_SPECULATIVE_MIN_SAMPLES: usize = 19_200;
+
+/// Minimum additional 16 kHz PCM samples (`0.8s` = `12_800`) between consecutive speculative partial STT previews.
+#[cfg(not(target_arch = "wasm32"))]
+pub const VOICE_CALL_SPECULATIVE_STEP_SAMPLES: usize = 12_800;
 
 /// Polling interval in milliseconds while at least one long-running scheduled task is executing.
 pub const SCHEDULE_ACTIVE_POLL_INTERVAL_MS: u64 = 120;

@@ -1,6 +1,860 @@
 use super::*;
 
-/// Inherent implementation of [`VoiceEngineInner`].
+impl Default for VoicePhraseAudioCache {
+    /// Creates an in-memory LRU phrase synthesis cache with the default 64-entry capacity.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Empty thread-safe phrase audio cache.
+    fn default() -> Self {
+        Self::new(VOICE_PHRASE_CACHE_CAPACITY)
+    }
+}
+
+impl VoicePhraseAudioCache {
+    /// Creates a new thread-safe RAM LRU phrase audio cache bounded to `capacity` entries.
+    ///
+    /// # Arguments
+    ///
+    /// - `usize` - Maximum number of cached phrase entries (`>= 1`).
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Ready LRU phrase cache backed by `tokio::sync::RwLock`.
+    #[must_use]
+    pub fn new(capacity: usize) -> Self {
+        let cap: usize = capacity.max(1);
+        let inner: VoicePhraseCacheInner = VoicePhraseCacheInner {
+            capacity: cap,
+            entries: HashMap::with_capacity(cap),
+            lru_order: VecDeque::with_capacity(cap),
+            hits: 0,
+            misses: 0,
+        };
+        Self {
+            inner: Arc::new(RwLock::new(inner)),
+        }
+    }
+
+    /// Looks up cached raw PCM audio for `(model_id, tts_rate, text)` with 0ms hit latency and updates LRU recency.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Active TTS model identifier.
+    /// - `f32` - Active TTS playback rate multiplier.
+    /// - `&str` - Spoken phrase text.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<CachedPcmAudio>` - Cloned shared PCM buffer on cache hit.
+    #[must_use]
+    pub fn get(&self, model_id: &str, tts_rate: f32, text: &str) -> Option<CachedPcmAudio> {
+        let normalized: String = normalize_phrase_cache_text(text);
+        if normalized.is_empty() || normalized.chars().count() > VOICE_PHRASE_CACHE_MAX_CHARS {
+            return None;
+        }
+        let key: VoicePhraseCacheKey = VoicePhraseCacheKey {
+            model_id: model_id.to_string(),
+            speed_bucket: tts_rate_to_speed_bucket(tts_rate),
+            normalized_text: normalized,
+        };
+        let mut guard: RwLockWriteGuard<'_, VoicePhraseCacheInner> = self.write_inner();
+        if let Some(found) = guard.entries.get(&key).cloned() {
+            if let Some(pos) = guard
+                .lru_order
+                .iter()
+                .position(|k: &VoicePhraseCacheKey| k == &key)
+            {
+                let _: Option<VoicePhraseCacheKey> = guard.lru_order.remove(pos);
+            }
+            guard.lru_order.push_back(key);
+            guard.hits = guard.hits.saturating_add(1);
+            Some(found)
+        } else {
+            guard.misses = guard.misses.saturating_add(1);
+            None
+        }
+    }
+
+    /// Inserts synthesized raw PCM audio into the RAM LRU cache when the phrase length is within `VOICE_PHRASE_CACHE_MAX_CHARS` (`<= 24` chars), evicting the least-recently-used entry when full.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Active TTS model identifier.
+    /// - `f32` - Active TTS playback rate multiplier.
+    /// - `&str` - Spoken phrase text.
+    /// - `CachedPcmAudio` - Synthesized PCM sample rate and shared byte buffer.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when stored in the cache, `false` when skipped due to length bounds.
+    pub fn insert(&self, model_id: &str, tts_rate: f32, text: &str, audio: CachedPcmAudio) -> bool {
+        let normalized: String = normalize_phrase_cache_text(text);
+        if normalized.is_empty() || normalized.chars().count() > VOICE_PHRASE_CACHE_MAX_CHARS {
+            return false;
+        }
+        let key: VoicePhraseCacheKey = VoicePhraseCacheKey {
+            model_id: model_id.to_string(),
+            speed_bucket: tts_rate_to_speed_bucket(tts_rate),
+            normalized_text: normalized,
+        };
+        let mut guard: RwLockWriteGuard<'_, VoicePhraseCacheInner> = self.write_inner();
+        if guard.entries.contains_key(&key) {
+            if let Some(pos) = guard
+                .lru_order
+                .iter()
+                .position(|k: &VoicePhraseCacheKey| k == &key)
+            {
+                let _: Option<VoicePhraseCacheKey> = guard.lru_order.remove(pos);
+            }
+            let _: Option<CachedPcmAudio> = guard.entries.insert(key.clone(), audio);
+            guard.lru_order.push_back(key);
+            return true;
+        }
+        while guard.entries.len() >= guard.capacity {
+            if let Some(oldest) = guard.lru_order.pop_front() {
+                let _: Option<CachedPcmAudio> = guard.entries.remove(&oldest);
+            } else {
+                break;
+            }
+        }
+        let _: Option<CachedPcmAudio> = guard.entries.insert(key.clone(), audio);
+        guard.lru_order.push_back(key);
+        true
+    }
+
+    /// Returns `(hits, misses, cached_entries)` telemetry counters for this phrase cache.
+    ///
+    /// # Returns
+    ///
+    /// - `(u64, u64, usize)` - Cumulative hits, cumulative misses, and current cached entry count.
+    #[must_use]
+    pub fn stats(&self) -> (u64, u64, usize) {
+        let guard: RwLockReadGuard<'_, VoicePhraseCacheInner> = self.read_inner();
+        (guard.hits, guard.misses, guard.entries.len())
+    }
+
+    /// Returns cumulative 0ms cache hit count for HUD telemetry.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Total phrase cache hits.
+    #[must_use]
+    pub fn hits(&self) -> u64 {
+        let guard: RwLockReadGuard<'_, VoicePhraseCacheInner> = self.read_inner();
+        guard.hits
+    }
+
+    /// Clears all cached entries without resetting lifetime hit telemetry.
+    pub fn clear(&self) {
+        let mut guard: RwLockWriteGuard<'_, VoicePhraseCacheInner> = self.write_inner();
+        guard.entries.clear();
+        guard.lru_order.clear();
+    }
+
+    /// Acquires a shared read guard over the phrase cache.
+    ///
+    /// # Returns
+    ///
+    /// - `RwLockReadGuard<'_, VoicePhraseCacheInner>` - Shared read guard.
+    fn read_inner(&self) -> RwLockReadGuard<'_, VoicePhraseCacheInner> {
+        let Self { inner } = self;
+        if let Ok(guard) = inner.try_read() {
+            return guard;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if Handle::try_current().is_ok() {
+                block_in_place(|| inner.blocking_read())
+            } else {
+                inner.blocking_read()
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            inner.try_read().expect(ERR_RUNTIME_LOCK_POISONED)
+        }
+    }
+
+    /// Acquires an exclusive write guard over the phrase cache.
+    ///
+    /// # Returns
+    ///
+    /// - `RwLockWriteGuard<'_, VoicePhraseCacheInner>` - Exclusive write guard.
+    fn write_inner(&self) -> RwLockWriteGuard<'_, VoicePhraseCacheInner> {
+        let Self { inner } = self;
+        if let Ok(guard) = inner.try_write() {
+            return guard;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if Handle::try_current().is_ok() {
+                block_in_place(|| inner.blocking_write())
+            } else {
+                inner.blocking_write()
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            inner.try_write().expect(ERR_RUNTIME_LOCK_POISONED)
+        }
+    }
+}
+
+impl Default for PersistentRawPcmPlayer {
+    /// Creates an idle persistent raw-PCM audio sink handle.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Unstarted persistent raw-PCM sink.
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl PersistentRawPcmPlayer {
+    /// Creates a new persistent raw-PCM audio player handle backed by `tokio::sync::RwLock`.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Ready persistent raw-PCM audio sink handle.
+    #[must_use]
+    pub fn new() -> Self {
+        let inner: PersistentRawPcmSinkInner = PersistentRawPcmSinkInner {
+            #[cfg(not(target_arch = "wasm32"))]
+            child: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            stdin: None,
+            sample_rate_hz: VOICE_DEFAULT_RAW_PCM_RATE,
+            #[cfg(not(target_arch = "wasm32"))]
+            playing_until: None,
+        };
+        Self {
+            inner: Arc::new(RwLock::new(inner)),
+        }
+    }
+
+    /// Pre-warms or ensures the persistent `ffplay` raw-PCM sink is running at `sample_rate_hz`.
+    ///
+    /// # Arguments
+    ///
+    /// - `u32` - Mono PCM sample rate in Hz.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), String>` - `Ok(())` when the persistent audio sink is hot and ready.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn ensure_warm(&self, sample_rate_hz: u32) -> Result<(), String> {
+        let target_sr: u32 = sample_rate_hz.max(8_000);
+        let mut guard: RwLockWriteGuard<'_, PersistentRawPcmSinkInner> = self.write_inner();
+        let alive_same_rate: bool = guard.sample_rate_hz == target_sr
+            && guard.stdin.is_some()
+            && guard
+                .child
+                .as_mut()
+                .is_some_and(|c: &mut Child| matches!(c.try_wait(), Ok(None)));
+        if alive_same_rate {
+            return Ok(());
+        }
+        Self::kill_locked(&mut guard);
+        let mut child: Child = spawn_persistent_ffplay_raw_pcm_sink(target_sr)?;
+        let stdin_pipe: Option<ChildStdin> = child.stdin.take();
+        guard.child = Some(child);
+        guard.stdin = stdin_pipe;
+        guard.sample_rate_hz = target_sr;
+        Ok(())
+    }
+
+    /// WebAssembly stub rejecting native raw-PCM audio sink pre-warming.
+    ///
+    /// # Arguments
+    ///
+    /// - `u32` - Ignored sample rate on WebAssembly.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), String>` - Unsupported error diagnostic on WebAssembly.
+    #[cfg(target_arch = "wasm32")]
+    pub fn ensure_warm(&self, sample_rate_hz: u32) -> Result<(), String> {
+        let _: u32 = sample_rate_hz;
+        Err(ERR_VOICE_WASM_UNSUPPORTED.to_string())
+    }
+
+    /// Streams raw `s16le` mono PCM bytes straight into the persistent `ffplay` stdin pipe with 0ms inter-chunk silence and automatic broken-pipe respawn.
+    ///
+    /// # Arguments
+    ///
+    /// - `u32` - Mono PCM sample rate in Hz.
+    /// - `&[u8]` - Raw little-endian signed 16-bit PCM byte slice.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), String>` - `Ok(())` once written and flushed into the audio sink pipe.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn write_pcm(&self, sample_rate_hz: u32, pcm_le_bytes: &[u8]) -> Result<(), String> {
+        if pcm_le_bytes.is_empty() {
+            return Ok(());
+        }
+        let target_sr: u32 = sample_rate_hz.max(8_000);
+        let mut guard: RwLockWriteGuard<'_, PersistentRawPcmSinkInner> = self.write_inner();
+        let alive_same_rate: bool = guard.sample_rate_hz == target_sr
+            && guard.stdin.is_some()
+            && guard
+                .child
+                .as_mut()
+                .is_some_and(|c: &mut Child| matches!(c.try_wait(), Ok(None)));
+        if !alive_same_rate {
+            Self::kill_locked(&mut guard);
+            let mut child: Child = spawn_persistent_ffplay_raw_pcm_sink(target_sr)?;
+            let stdin_pipe: Option<ChildStdin> = child.stdin.take();
+            guard.child = Some(child);
+            guard.stdin = stdin_pipe;
+            guard.sample_rate_hz = target_sr;
+        }
+        let write_ok: bool = if let Some(stdin_pipe) = guard.stdin.as_mut() {
+            stdin_pipe.write_all(pcm_le_bytes).is_ok() && stdin_pipe.flush().is_ok()
+        } else {
+            false
+        };
+        if !write_ok {
+            Self::kill_locked(&mut guard);
+            let mut child: Child = spawn_persistent_ffplay_raw_pcm_sink(target_sr)?;
+            let mut stdin_pipe: Option<ChildStdin> = child.stdin.take();
+            if let Some(pipe) = stdin_pipe.as_mut() {
+                pipe.write_all(pcm_le_bytes)
+                    .map_err(|err: io::Error| format!("write raw pcm sink failed: {err}"))?;
+                pipe.flush()
+                    .map_err(|err: io::Error| format!("flush raw pcm sink failed: {err}"))?;
+            }
+            guard.child = Some(child);
+            guard.stdin = stdin_pipe;
+            guard.sample_rate_hz = target_sr;
+        }
+        let sample_count: u64 = (pcm_le_bytes.len() / 2) as u64;
+        let dur_ms: u64 = sample_count
+            .saturating_mul(1_000)
+            .checked_div(u64::from(target_sr))
+            .unwrap_or(0);
+        let now: Instant = Instant::now();
+        let base: Instant = guard
+            .playing_until
+            .filter(|t: &Instant| *t > now)
+            .unwrap_or(now);
+        guard.playing_until = base.checked_add(Duration::from_millis(dur_ms));
+        Ok(())
+    }
+
+    /// WebAssembly stub rejecting raw-PCM sink writes.
+    ///
+    /// # Arguments
+    ///
+    /// - `u32` - Ignored sample rate on WebAssembly.
+    /// - `&[u8]` - Ignored PCM byte slice on WebAssembly.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), String>` - Unsupported error diagnostic on WebAssembly.
+    #[cfg(target_arch = "wasm32")]
+    pub fn write_pcm(&self, sample_rate_hz: u32, pcm_le_bytes: &[u8]) -> Result<(), String> {
+        let _: (u32, &[u8]) = (sample_rate_hz, pcm_le_bytes);
+        Err(ERR_VOICE_WASM_UNSUPPORTED.to_string())
+    }
+
+    /// Returns `true` while previously streamed PCM audio is still estimated to be playing through the hardware buffer.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the persistent sink is actively outputting audio.
+    #[must_use]
+    pub fn is_playing(&self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let guard: RwLockReadGuard<'_, PersistentRawPcmSinkInner> = self.read_inner();
+            guard
+                .playing_until
+                .is_some_and(|until: Instant| Instant::now() < until)
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            false
+        }
+    }
+
+    /// Immediately kills the persistent `ffplay` sink (`<15ms` hardware cut on barge-in) and clears playback timing.
+    pub fn kill_and_reset(&self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let mut guard: RwLockWriteGuard<'_, PersistentRawPcmSinkInner> = self.write_inner();
+            Self::kill_locked(&mut guard);
+        }
+    }
+
+    /// Plays a 55ms pure-Rust acoustic feedback earcon asynchronously through the persistent audio sink without blocking the caller.
+    ///
+    /// # Arguments
+    ///
+    /// - `VoiceEarconKind` - Semantic chime kind (`CallConnected`, `SpeechEnded`, or `BargeIn`).
+    pub fn play_earcon_nonblocking(&self, kind: VoiceEarconKind) {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let sink: Self = self.clone();
+            let _: JoinHandle<()> = spawn(move || {
+                let rate: u32 = {
+                    let guard: RwLockReadGuard<'_, PersistentRawPcmSinkInner> = sink.read_inner();
+                    guard.sample_rate_hz.max(8_000)
+                };
+                let samples: Vec<i16> = generate_earcon_pcm_i16(kind, rate);
+                let bytes: Vec<u8> = pcm_i16_to_le_bytes(&samples);
+                let _: Result<(), String> = sink.write_pcm(rate, &bytes);
+            });
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _: VoiceEarconKind = kind;
+        }
+    }
+
+    /// Internal locked kill helper terminating the child process immediately.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut PersistentRawPcmSinkInner` - Locked inner sink state.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn kill_locked(guard: &mut PersistentRawPcmSinkInner) {
+        let _: Option<ChildStdin> = guard.stdin.take();
+        if let Some(mut child) = guard.child.take() {
+            let _: Result<(), io::Error> = child.kill();
+            let _: Result<ExitStatus, io::Error> = child.wait();
+        }
+        guard.playing_until = None;
+    }
+
+    /// Returns the currently configured mono PCM sample rate in Hz for this audio sink.
+    ///
+    /// # Returns
+    ///
+    /// - `u32` - Active PCM sample rate in Hz.
+    #[must_use]
+    pub fn sample_rate_hz(&self) -> u32 {
+        let guard: RwLockReadGuard<'_, PersistentRawPcmSinkInner> = self.read_inner();
+        guard.sample_rate_hz
+    }
+
+    /// Acquires a shared read guard over the raw-PCM sink state.
+    ///
+    /// # Returns
+    ///
+    /// - `RwLockReadGuard<'_, PersistentRawPcmSinkInner>` - Shared read guard.
+    fn read_inner(&self) -> RwLockReadGuard<'_, PersistentRawPcmSinkInner> {
+        let Self { inner } = self;
+        if let Ok(guard) = inner.try_read() {
+            return guard;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if Handle::try_current().is_ok() {
+                block_in_place(|| inner.blocking_read())
+            } else {
+                inner.blocking_read()
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            inner.try_read().expect(ERR_RUNTIME_LOCK_POISONED)
+        }
+    }
+
+    /// Acquires an exclusive write guard over the raw-PCM sink state.
+    ///
+    /// # Returns
+    ///
+    /// - `RwLockWriteGuard<'_, PersistentRawPcmSinkInner>` - Exclusive write guard.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn write_inner(&self) -> RwLockWriteGuard<'_, PersistentRawPcmSinkInner> {
+        let Self { inner } = self;
+        if let Ok(guard) = inner.try_write() {
+            return guard;
+        }
+        if Handle::try_current().is_ok() {
+            block_in_place(|| inner.blocking_write())
+        } else {
+            inner.blocking_write()
+        }
+    }
+}
+
+impl Default for PersistentPiperDaemon {
+    /// Creates an unstarted persistent Piper streaming daemon handle.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Idle persistent Piper daemon handle.
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl PersistentPiperDaemon {
+    /// Creates a new persistent streaming Piper daemon handle backed by `tokio::sync::RwLock`.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Ready persistent Piper daemon handle.
+    #[must_use]
+    pub fn new() -> Self {
+        let inner: PersistentPiperDaemonInner = PersistentPiperDaemonInner {
+            #[cfg(not(target_arch = "wasm32"))]
+            child: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            stdin: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            model_path: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            rate_bucket: tts_rate_to_speed_bucket(VOICE_TTS_RATE_DEFAULT),
+            sample_rate_hz: VOICE_DEFAULT_RAW_PCM_RATE,
+            #[cfg(not(target_arch = "wasm32"))]
+            pump_stop: None,
+        };
+        Self {
+            inner: Arc::new(RwLock::new(inner)),
+        }
+    }
+
+    /// Checks whether the active TTS configuration can be served by the long-lived `piper --output-raw` streaming daemon.
+    ///
+    /// # Arguments
+    ///
+    /// - `&VoiceConfig` - Active voice configuration.
+    /// - `&Path` - Local voice models directory.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<PathBuf>` - Resolved Piper `.onnx` weight path when both weights and `piper` binary are present.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[must_use]
+    pub fn resolve_streamable_model(config: &VoiceConfig, models_dir: &Path) -> Option<PathBuf> {
+        let model_id: &str = config.get_active_tts_model_id().as_str();
+        let is_piper: bool =
+            model_id == VOICE_MODEL_ID_PIPER_ZH || model_id == VOICE_MODEL_ID_PIPER_EN;
+        if !is_piper {
+            return None;
+        }
+        let spec: BuiltInVoiceModelSpec = find_voice_model_spec(model_id)?;
+        let weight_file: PathBuf = resolve_voice_model_path(models_dir, &spec);
+        if !weight_file.is_file() {
+            return None;
+        }
+        let _: PathBuf = resolve_voice_runner_binary(&[VOICE_CMD_PIPER])?;
+        let _: PathBuf = resolve_voice_runner_binary(&[VOICE_CMD_FFPLAY])?;
+        Some(weight_file)
+    }
+
+    /// WebAssembly stub returning `None` for native Piper daemon resolution.
+    ///
+    /// # Arguments
+    ///
+    /// - `&VoiceConfig` - Ignored configuration on WebAssembly.
+    /// - `&Path` - Ignored models directory on WebAssembly.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<PathBuf>` - Always `None` on WebAssembly.
+    #[cfg(target_arch = "wasm32")]
+    #[must_use]
+    pub fn resolve_streamable_model(config: &VoiceConfig, models_dir: &Path) -> Option<PathBuf> {
+        let _: (&VoiceConfig, &Path) = (config, models_dir);
+        None
+    }
+
+    /// Ensures the persistent `piper --output-raw` daemon is running with hot weights and forwarding raw PCM directly into `sink`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Path` - Local Piper `.onnx` model path.
+    /// - `f32` - Playback speech rate multiplier.
+    /// - `PersistentRawPcmPlayer` - Target persistent raw-PCM sink receiving real-time audio blocks.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), String>` - `Ok(())` when the daemon is hot and ready for 0ms-reload text lines.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn ensure_warm(
+        &self,
+        model_path: &Path,
+        tts_rate: f32,
+        sink: PersistentRawPcmPlayer,
+    ) -> Result<(), String> {
+        let Some(piper_bin) = resolve_voice_runner_binary(&[VOICE_CMD_PIPER]) else {
+            return Err(ERR_VOICE_PIPER_UNAVAILABLE.to_string());
+        };
+        let bucket: u16 = tts_rate_to_speed_bucket(tts_rate);
+        let mut guard: RwLockWriteGuard<'_, PersistentPiperDaemonInner> = self.write_inner();
+        let already_hot: bool = guard.rate_bucket == bucket
+            && guard.model_path.as_deref() == Some(model_path)
+            && guard.stdin.is_some()
+            && guard
+                .child
+                .as_mut()
+                .is_some_and(|c: &mut Child| matches!(c.try_wait(), Ok(None)));
+        if already_hot {
+            return Ok(());
+        }
+        Self::kill_locked(&mut guard);
+        let threads_str: String = optimal_voice_cpu_threads().to_string();
+        let safe_rate: f32 = tts_rate.clamp(VOICE_TTS_RATE_MIN, VOICE_TTS_RATE_MAX);
+        let length_scale: String = format!("{:.3}", 1.0 / safe_rate);
+        let mut child: Child = Command::new(&piper_bin)
+            .arg(VOICE_ARG_MODEL)
+            .arg(model_path)
+            .arg(VOICE_PIPER_ARG_OUTPUT_RAW)
+            .arg(VOICE_PIPER_ARG_LENGTH_SCALE)
+            .arg(&length_scale)
+            .env(VOICE_ENV_OMP_NUM_THREADS, &threads_str)
+            .env(VOICE_ENV_ORT_NUM_THREADS, &threads_str)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|err: io::Error| format!("spawn persistent piper daemon failed: {err}"))?;
+        let stdin_pipe: Option<ChildStdin> = child.stdin.take();
+        let stdout_pipe: Option<ChildStdout> = child.stdout.take();
+        let stop_flag: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+        let sr: u32 = guard.sample_rate_hz;
+        if let Some(mut stdout_reader) = stdout_pipe {
+            let pump_stop: Arc<AtomicBool> = Arc::clone(&stop_flag);
+            let _: JoinHandle<()> = spawn(move || {
+                let mut buf: Vec<u8> = vec![0u8; VOICE_PIPER_PUMP_BUF_BYTES];
+                while !pump_stop.load(Ordering::Acquire) {
+                    match stdout_reader.read(&mut buf) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => {
+                            if pump_stop.load(Ordering::Acquire) {
+                                break;
+                            }
+                            let _: Result<(), String> = sink.write_pcm(sr, &buf[..n]);
+                        }
+                    }
+                }
+            });
+        }
+        guard.child = Some(child);
+        guard.stdin = stdin_pipe;
+        guard.model_path = Some(model_path.to_path_buf());
+        guard.rate_bucket = bucket;
+        guard.pump_stop = Some(stop_flag);
+        Ok(())
+    }
+
+    /// Streams one newline-terminated clause straight into the warm Piper daemon's `stdin` (0ms model reload).
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Sanitized spoken clause to synthesize immediately.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), String>` - `Ok(())` once flushed into Piper stdin.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn send_sentence(&self, text: &str) -> Result<(), String> {
+        let single_line: String = text.split_whitespace().collect::<Vec<&str>>().join(" ");
+        if single_line.is_empty() {
+            return Ok(());
+        }
+        let mut guard: RwLockWriteGuard<'_, PersistentPiperDaemonInner> = self.write_inner();
+        let Some(stdin_pipe) = guard.stdin.as_mut() else {
+            return Err(ERR_VOICE_PIPER_UNAVAILABLE.to_string());
+        };
+        let payload: String = format!("{single_line}\n");
+        if stdin_pipe.write_all(payload.as_bytes()).is_err() || stdin_pipe.flush().is_err() {
+            Self::kill_locked(&mut guard);
+            return Err(ERR_VOICE_PIPER_UNAVAILABLE.to_string());
+        }
+        Ok(())
+    }
+
+    /// Terminates the persistent Piper daemon and its stdout forwarding pump immediately.
+    pub fn kill_and_reset(&self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let mut guard: RwLockWriteGuard<'_, PersistentPiperDaemonInner> = self.write_inner();
+            Self::kill_locked(&mut guard);
+        }
+    }
+
+    /// Internal locked kill helper for the Piper daemon.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut PersistentPiperDaemonInner` - Locked daemon state.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn kill_locked(guard: &mut PersistentPiperDaemonInner) {
+        if let Some(flag) = guard.pump_stop.take() {
+            flag.store(true, Ordering::Release);
+        }
+        let _: Option<ChildStdin> = guard.stdin.take();
+        if let Some(mut child) = guard.child.take() {
+            let _: Result<(), io::Error> = child.kill();
+            let _: Result<ExitStatus, io::Error> = child.wait();
+        }
+        guard.model_path = None;
+    }
+
+    /// Returns the configured raw PCM output sample rate in Hz for the persistent Piper daemon.
+    ///
+    /// # Returns
+    ///
+    /// - `u32` - Mono PCM sample rate in Hz (`22_050` default).
+    #[must_use]
+    pub fn sample_rate_hz(&self) -> u32 {
+        let guard: RwLockReadGuard<'_, PersistentPiperDaemonInner> = self.read_inner();
+        guard.sample_rate_hz
+    }
+
+    /// Acquires a shared read guard over the Piper daemon state.
+    ///
+    /// # Returns
+    ///
+    /// - `RwLockReadGuard<'_, PersistentPiperDaemonInner>` - Shared read guard.
+    fn read_inner(&self) -> RwLockReadGuard<'_, PersistentPiperDaemonInner> {
+        let Self { inner } = self;
+        if let Ok(guard) = inner.try_read() {
+            return guard;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if Handle::try_current().is_ok() {
+                block_in_place(|| inner.blocking_read())
+            } else {
+                inner.blocking_read()
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            inner.try_read().expect(ERR_RUNTIME_LOCK_POISONED)
+        }
+    }
+
+    /// Acquires an exclusive write guard over the Piper daemon state.
+    ///
+    /// # Returns
+    ///
+    /// - `RwLockWriteGuard<'_, PersistentPiperDaemonInner>` - Exclusive write guard.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn write_inner(&self) -> RwLockWriteGuard<'_, PersistentPiperDaemonInner> {
+        let Self { inner } = self;
+        if let Ok(guard) = inner.try_write() {
+            return guard;
+        }
+        if Handle::try_current().is_ok() {
+            block_in_place(|| inner.blocking_write())
+        } else {
+            inner.blocking_write()
+        }
+    }
+}
+
+impl Drop for PersistentRawPcmSinkInner {
+    /// Terminates any lingering `ffplay` raw-PCM sink process when the voice engine drops.
+    fn drop(&mut self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        PersistentRawPcmPlayer::kill_locked(self);
+    }
+}
+
+impl Drop for PersistentPiperDaemonInner {
+    /// Terminates any lingering `piper --output-raw` streaming daemon when the voice engine drops.
+    fn drop(&mut self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        PersistentPiperDaemon::kill_locked(self);
+    }
+}
+
+impl OrderedPcmPlaybackQueue {
+    /// Creates an empty ordered playback queue pinned to `generation_id`.
+    ///
+    /// # Arguments
+    ///
+    /// - `u64` - Initial active turn generation counter.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Fresh ordered playback buffer starting at sequence `0`.
+    #[must_use]
+    pub fn new(generation_id: u64) -> Self {
+        Self {
+            generation_id,
+            next_play_seq: 0,
+            ready: BTreeMap::new(),
+        }
+    }
+
+    /// Resets the queue for a new barge-in generation, instantly discarding all buffered pre-interrupt audio chunks.
+    ///
+    /// # Arguments
+    ///
+    /// - `u64` - New active generation identifier.
+    pub fn reset(&mut self, next_generation_id: u64) {
+        let Self {
+            generation_id,
+            next_play_seq,
+            ready,
+        } = self;
+        *generation_id = next_generation_id;
+        *next_play_seq = 0;
+        ready.clear();
+    }
+
+    /// Inserts a completed parallel prefetch chunk into the ordered map, silently rejecting stale generations or already-played sequences.
+    ///
+    /// # Arguments
+    ///
+    /// - `SynthesizedPcmChunk` - Synthesized PCM chunk produced by a parallel worker.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` if accepted into the active generation playback buffer.
+    pub fn push_synthesized(&mut self, chunk: SynthesizedPcmChunk) -> bool {
+        let Self {
+            generation_id,
+            next_play_seq,
+            ready,
+        } = self;
+        if chunk.get_generation_id() != *generation_id || chunk.get_seq() < *next_play_seq {
+            return false;
+        }
+        let seq: u64 = chunk.get_seq();
+        let _: Option<SynthesizedPcmChunk> = ready.insert(seq, chunk);
+        true
+    }
+
+    /// Pops the next strictly in-order chunk (`seq == next_play_seq`) when ready, advancing the playback cursor.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<SynthesizedPcmChunk>` - Next sequential PCM chunk ready for gapless hardware output.
+    pub fn pop_next_ready(&mut self) -> Option<SynthesizedPcmChunk> {
+        let Self {
+            next_play_seq,
+            ready,
+            ..
+        } = self;
+        let next_chunk: SynthesizedPcmChunk = ready.remove(next_play_seq)?;
+        *next_play_seq = next_play_seq.saturating_add(1);
+        Some(next_chunk)
+    }
+
+    /// Returns the number of prefetched PCM chunks currently buffered awaiting playback.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Buffered ready chunk count.
+    #[must_use]
+    pub fn pending_count(&self) -> usize {
+        let Self { ready, .. } = self;
+        ready.len()
+    }
+}
+
 impl VoiceEngineInner {
     /// Polls any active playback child process and cleans up finished temporary audio files.
     ///
@@ -12,6 +866,7 @@ impl VoiceEngineInner {
         let Self {
             playback_child,
             playback_temp_file,
+            pcm_player,
             ..
         } = self;
         let finished: bool = match playback_child.as_mut() {
@@ -27,7 +882,7 @@ impl VoiceEngineInner {
                 let _: Result<(), io::Error> = fs::remove_file(tmp);
             }
         }
-        playback_child.is_some()
+        playback_child.is_some() || pcm_player.is_playing()
     }
 
     /// WebAssembly playback state probe (always inactive).
@@ -82,6 +937,8 @@ impl VoiceEngineInner {
         let Self {
             playback_child,
             playback_temp_file,
+            pcm_player,
+            piper_daemon,
             ..
         } = self;
         if let Some(mut child) = playback_child.take() {
@@ -91,6 +948,8 @@ impl VoiceEngineInner {
         if let Some(tmp) = playback_temp_file.take() {
             let _: Result<(), io::Error> = fs::remove_file(tmp);
         }
+        pcm_player.kill_and_reset();
+        piper_daemon.kill_and_reset();
     }
 
     /// WebAssembly playback stop no-op.
@@ -98,7 +957,6 @@ impl VoiceEngineInner {
     fn stop_playback_locked(&mut self) {}
 }
 
-/// Inherent implementation of [`VoiceEngineHandle`].
 impl VoiceEngineHandle {
     /// Creates a new thread-safe open-source voice engine handle backed by `config` and `models_dir`.
     ///
@@ -129,6 +987,9 @@ impl VoiceEngineHandle {
             record_audio_path: None,
             #[cfg(not(target_arch = "wasm32"))]
             record_started_at: None,
+            phrase_cache: VoicePhraseAudioCache::default(),
+            pcm_player: PersistentRawPcmPlayer::new(),
+            piper_daemon: PersistentPiperDaemon::new(),
         };
         Self {
             inner: Arc::new(RwLock::new(inner)),
@@ -146,6 +1007,148 @@ impl VoiceEngineHandle {
         let models_dir: PathBuf = default_voice_models_dir();
         let config: VoiceConfig = load_voice_config(&config_path);
         Self::new(config, models_dir)
+    }
+
+    /// Returns a cloned handle to the RAM LRU phrase synthesis cache.
+    ///
+    /// # Returns
+    ///
+    /// - `VoicePhraseAudioCache` - Shared thread-safe phrase audio cache.
+    #[must_use]
+    pub fn phrase_cache(&self) -> VoicePhraseAudioCache {
+        let guard: RwLockReadGuard<'_, VoiceEngineInner> = self.read_inner();
+        guard.phrase_cache.clone()
+    }
+
+    /// Returns a cloned handle to the persistent gapless raw-PCM audio sink.
+    ///
+    /// # Returns
+    ///
+    /// - `PersistentRawPcmPlayer` - Shared thread-safe raw-PCM audio player.
+    #[must_use]
+    pub fn pcm_player(&self) -> PersistentRawPcmPlayer {
+        let guard: RwLockReadGuard<'_, VoiceEngineInner> = self.read_inner();
+        guard.pcm_player.clone()
+    }
+
+    /// Returns a cloned handle to the persistent streaming Piper TTS daemon.
+    ///
+    /// # Returns
+    ///
+    /// - `PersistentPiperDaemon` - Shared thread-safe Piper streaming daemon handle.
+    #[must_use]
+    pub fn piper_daemon(&self) -> PersistentPiperDaemon {
+        let guard: RwLockReadGuard<'_, VoiceEngineInner> = self.read_inner();
+        guard.piper_daemon.clone()
+    }
+
+    /// Returns the human-readable execution pipeline badge matching the active TTS backend (`"Persistent Stream"`, `"Parallel Prefetch"`, or `"Cloud API Stream"`).
+    ///
+    /// # Returns
+    ///
+    /// - `&'static str` - Active low-latency TTS pipeline mode label.
+    #[must_use]
+    pub fn active_pipeline_mode_label(&self) -> &'static str {
+        let (cfg, models_dir): (VoiceConfig, PathBuf) = {
+            let guard: RwLockReadGuard<'_, VoiceEngineInner> = self.read_inner();
+            (guard.config.clone(), guard.models_dir.clone())
+        };
+        if cfg.get_active_tts_model_id().as_str() == VOICE_MODEL_ID_API_TTS {
+            return VOICE_PIPELINE_LABEL_API;
+        }
+        if PersistentPiperDaemon::resolve_streamable_model(&cfg, &models_dir).is_some() {
+            VOICE_PIPELINE_LABEL_PERSISTENT
+        } else {
+            VOICE_PIPELINE_LABEL_PREFETCH
+        }
+    }
+
+    /// Asynchronously pre-warms the persistent raw-PCM audio sink, persistent Piper streaming daemon (when selected), runner discovery cache, and OS page cache on active local STT/TTS model weight files during call start.
+    pub fn prewarm_for_voice_call(&self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let engine: Self = self.clone();
+            let _: JoinHandle<()> = spawn(move || {
+                let (cfg, models_dir, sink, piper): (
+                    VoiceConfig,
+                    PathBuf,
+                    PersistentRawPcmPlayer,
+                    PersistentPiperDaemon,
+                ) = {
+                    let guard: RwLockReadGuard<'_, VoiceEngineInner> = engine.read_inner();
+                    (
+                        guard.config.clone(),
+                        guard.models_dir.clone(),
+                        guard.pcm_player.clone(),
+                        guard.piper_daemon.clone(),
+                    )
+                };
+                let runners: Vec<String> = list_open_source_voice_runners();
+                {
+                    let mut guard: RwLockWriteGuard<'_, VoiceEngineInner> = engine.write_inner();
+                    guard.cached_runners = runners;
+                    guard.runners_loaded = true;
+                }
+                let _: Result<(), String> = sink.ensure_warm(VOICE_DEFAULT_RAW_PCM_RATE);
+                if let Some(piper_model) =
+                    PersistentPiperDaemon::resolve_streamable_model(&cfg, &models_dir)
+                {
+                    let _: Result<(), String> =
+                        piper.ensure_warm(&piper_model, cfg.get_tts_rate(), sink.clone());
+                }
+                if let Some(stt_spec) =
+                    find_voice_model_spec(cfg.get_active_stt_model_id().as_str())
+                {
+                    let stt_path: PathBuf = resolve_voice_model_path(&models_dir, &stt_spec);
+                    if stt_path.is_file() {
+                        warm_file_os_page_cache(&stt_path, VOICE_PREWARM_MAX_BYTES);
+                    }
+                }
+                if let Some(tts_spec) =
+                    find_voice_model_spec(cfg.get_active_tts_model_id().as_str())
+                {
+                    let tts_path: PathBuf = resolve_voice_model_path(&models_dir, &tts_spec);
+                    if tts_path.is_file() {
+                        warm_file_os_page_cache(&tts_path, VOICE_PREWARM_MAX_BYTES);
+                    }
+                }
+            });
+        }
+    }
+
+    /// Synthesizes `text` into shared raw `s16le` PCM bytes in RAM, returning a 0ms hit from the LRU phrase cache when available.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Spoken text clause to synthesize.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(CachedPcmAudio, u64, bool), String>` - `(cached_pcm, synth_ms, from_cache)` or error diagnostic.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn synthesize_pcm_cached(&self, text: &str) -> Result<(CachedPcmAudio, u64, bool), String> {
+        let spoken: String = prepare_spoken_response_text(text);
+        if spoken.is_empty() {
+            return Err(ERR_VOICE_EMPTY_TEXT.to_string());
+        }
+        let (cfg, models_dir, cache): (VoiceConfig, PathBuf, VoicePhraseAudioCache) = {
+            let guard: RwLockReadGuard<'_, VoiceEngineInner> = self.read_inner();
+            (
+                guard.config.clone(),
+                guard.models_dir.clone(),
+                guard.phrase_cache.clone(),
+            )
+        };
+        let model_id: &str = cfg.get_active_tts_model_id().as_str();
+        let rate: f32 = cfg.get_tts_rate();
+        if let Some(cached) = cache.get(model_id, rate, &spoken) {
+            return Ok((cached, 0, true));
+        }
+        let (sample_rate_hz, raw_pcm, synth_ms): (u32, Vec<u8>, u64) =
+            synthesize_to_pcm_in_dir(&spoken, &cfg, &models_dir)?;
+        let audio: CachedPcmAudio = CachedPcmAudio::new(sample_rate_hz, Arc::new(raw_pcm));
+        let _: bool = cache.insert(model_id, rate, &spoken, audio.clone());
+        Ok((audio, synth_ms, false))
     }
 
     /// Returns a cloned snapshot of the active sanitized `VoiceConfig`.
@@ -252,7 +1255,7 @@ impl VoiceEngineHandle {
         tts_ready && stt_ready
     }
 
-    /// Immediately stops any in-progress TTS playback child and cleans up temporary playback audio.
+    /// Immediately stops any in-progress TTS playback child, persistent raw-PCM sink, and Piper daemon.
     pub fn stop_speaking(&self) {
         let mut guard: RwLockWriteGuard<'_, VoiceEngineInner> = self.write_inner();
         guard.stop_playback_locked();
@@ -589,30 +1592,28 @@ impl VoiceEngineHandle {
     }
 }
 
-/// Default construction for [`VoiceActivityDetector`].
 impl Default for VoiceActivityDetector {
-    /// Creates a 16 kHz mono VAD with default energy threshold (`0.025`) and `750ms` silence timeout.
+    /// Creates a 16 kHz adaptive mono VAD configured with `Turbo` (`280ms`) ultra-low-latency endpointing and 200ms pre-roll.
     ///
     /// # Returns
     ///
-    /// - `Self` - Default 16 kHz voice activity detector.
+    /// - `Self` - Default 16 kHz adaptive voice activity detector.
     fn default() -> Self {
         Self::new(
             VOICE_VAD_DEFAULT_SAMPLE_RATE,
             VOICE_VAD_DEFAULT_THRESHOLD,
-            VOICE_VAD_DEFAULT_SILENCE_MS,
+            VoiceEndpointingMode::Turbo.silence_timeout_ms(),
         )
     }
 }
 
-/// Inherent implementation of [`VoiceActivityDetector`].
 impl VoiceActivityDetector {
-    /// Creates a configurable pure-Rust RMS energy voice activity detector.
+    /// Creates a configurable pure-Rust adaptive noise-floor voice activity detector with 200ms pre-roll ring buffer.
     ///
     /// # Arguments
     ///
     /// - `u32` - PCM sample rate in Hz (e.g. `16_000`).
-    /// - `f32` - Normalized RMS speech onset threshold in `0.0..=1.0`.
+    /// - `f32` - Minimum normalized RMS speech onset threshold in `0.0..=1.0`.
     /// - `u64` - Trailing silence duration in milliseconds concluding an utterance.
     ///
     /// # Returns
@@ -626,30 +1627,153 @@ impl VoiceActivityDetector {
         } else {
             VOICE_VAD_DEFAULT_THRESHOLD
         };
+        let safe_timeout: u64 = silence_timeout_ms.max(100);
+        let mode: VoiceEndpointingMode = if safe_timeout <= VOICE_ENDPOINTING_TURBO_MS {
+            VoiceEndpointingMode::Turbo
+        } else if safe_timeout <= VOICE_ENDPOINTING_BALANCED_MS {
+            VoiceEndpointingMode::Balanced
+        } else {
+            VoiceEndpointingMode::Relaxed
+        };
         Self {
             sample_rate_hz: safe_sr,
             energy_threshold: safe_thresh,
-            silence_timeout_ms: silence_timeout_ms.max(100),
+            noise_floor_ema: VOICE_VAD_NOISE_FLOOR_INIT,
+            silence_timeout_ms: safe_timeout,
+            endpointing_mode: mode,
             in_speech: false,
             speech_ms: 0,
             silence_ms: 0,
+            pre_roll_ring: VecDeque::with_capacity(VOICE_VAD_PRE_ROLL_FRAMES),
+            barge_in_frames: 0,
         }
     }
 
-    /// Resets internal speech/silence tracking counters between utterances.
+    /// Updates the silence endpointing profile (`Turbo` `280ms` | `Balanced` `420ms` | `Relaxed` `700ms`).
+    ///
+    /// # Arguments
+    ///
+    /// - `VoiceEndpointingMode` - Target endpointing responsiveness profile.
+    pub fn set_endpointing_mode(&mut self, mode: VoiceEndpointingMode) {
+        let Self {
+            endpointing_mode,
+            silence_timeout_ms,
+            ..
+        } = self;
+        *endpointing_mode = mode;
+        *silence_timeout_ms = mode.silence_timeout_ms();
+    }
+
+    /// Returns the currently configured silence endpointing profile.
+    ///
+    /// # Returns
+    ///
+    /// - `VoiceEndpointingMode` - Active endpointing mode.
+    #[must_use]
+    pub fn endpointing_mode(&self) -> VoiceEndpointingMode {
+        let Self {
+            endpointing_mode, ..
+        } = self;
+        *endpointing_mode
+    }
+
+    /// Returns the continuously adapted EMA ambient noise floor (`0.0..=1.0`).
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Estimated ambient noise floor RMS.
+    #[must_use]
+    pub fn noise_floor(&self) -> f32 {
+        let Self {
+            noise_floor_ema, ..
+        } = self;
+        *noise_floor_ema
+    }
+
+    /// Computes the active adaptive speech onset threshold (`max(min_threshold, floor * 2.8)`).
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Dynamic speech onset RMS threshold.
+    #[must_use]
+    pub fn onset_threshold(&self) -> f32 {
+        let Self {
+            energy_threshold,
+            noise_floor_ema,
+            ..
+        } = self;
+        energy_threshold.max(*noise_floor_ema * VOICE_VAD_ONSET_FLOOR_MULT)
+    }
+
+    /// Drains and returns all buffered 200ms pre-roll PCM samples captured immediately prior to speech onset so opening syllables are never clipped.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<i16>` - Concatenated pre-roll mono 16-bit PCM samples.
+    pub fn take_pre_roll_samples(&mut self) -> Vec<i16> {
+        let Self { pre_roll_ring, .. } = self;
+        let total_len: usize = pre_roll_ring.iter().map(|f: &Vec<i16>| f.len()).sum();
+        let mut out: Vec<i16> = Vec::with_capacity(total_len);
+        while let Some(frame) = pre_roll_ring.pop_front() {
+            out.extend_from_slice(&frame);
+        }
+        out
+    }
+
+    /// Resets internal speech, silence, pre-roll, and barge-in counters between utterances while preserving the learned ambient noise floor.
     pub fn reset(&mut self) {
         let Self {
             in_speech,
             speech_ms,
             silence_ms,
+            pre_roll_ring,
+            barge_in_frames,
             ..
         } = self;
         *in_speech = false;
         *speech_ms = 0;
         *silence_ms = 0;
+        pre_roll_ring.clear();
+        *barge_in_frames = 0;
     }
 
-    /// Processes one signed 16-bit PCM frame, returning scalar RMS energy, 24-bar normalized spectrum, speech state, and end-of-utterance signal.
+    /// Evaluates one audio frame against the echo-guarded automatic barge-in threshold (`>= 3` consecutive frames).
+    ///
+    /// # Arguments
+    ///
+    /// - `&[i16]` - Mono 16-bit PCM audio frame captured while AI is thinking or speaking.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` on the frame that completes sustained user barge-in speech.
+    pub fn evaluate_barge_in_frame(&mut self, samples: &[i16]) -> bool {
+        if samples.is_empty() {
+            return false;
+        }
+        let (rms, peak, zcr): (f32, f32, f32) = Self::analyze_frame_metrics(samples);
+        let onset: f32 = self.onset_threshold();
+        let barge_thresh: f32 =
+            (onset * VOICE_VAD_BARGE_IN_FLOOR_MULT).max(VOICE_VAD_BARGE_IN_MIN_RMS);
+        let crest: f32 = if rms > 1e-6 { peak / rms } else { 0.0 };
+        let is_click: bool = crest >= VOICE_VAD_CLICK_CREST_MIN
+            && zcr >= VOICE_VAD_CLICK_ZCR_MIN
+            && rms < barge_thresh * 2.5;
+        let Self {
+            barge_in_frames, ..
+        } = self;
+        if rms >= barge_thresh && !is_click {
+            *barge_in_frames = barge_in_frames.saturating_add(1);
+            if *barge_in_frames >= VOICE_VAD_BARGE_IN_FRAMES {
+                *barge_in_frames = 0;
+                return true;
+            }
+        } else {
+            *barge_in_frames = 0;
+        }
+        false
+    }
+
+    /// Processes one signed 16-bit PCM frame with adaptive noise-floor tracking, hysteresis release, ZCR click rejection, and 200ms pre-roll buffering.
     ///
     /// # Arguments
     ///
@@ -657,15 +1781,19 @@ impl VoiceActivityDetector {
     ///
     /// # Returns
     ///
-    /// - `VadFrameOutcome` - Real-time energy, 24-bar waveform, speech state, and silence-timeout trigger.
+    /// - `VadFrameOutcome` - Real-time energy, 24-bar waveform, onset/speech state, noise floor, and silence-timeout trigger.
     pub fn process_pcm_i16(&mut self, samples: &[i16]) -> VadFrameOutcome {
+        let onset_thresh: f32 = self.onset_threshold();
         let Self {
             sample_rate_hz,
             energy_threshold,
+            noise_floor_ema,
             silence_timeout_ms,
             in_speech,
             speech_ms,
             silence_ms,
+            pre_roll_ring,
+            ..
         } = self;
         if samples.is_empty() {
             return VadFrameOutcome {
@@ -673,17 +1801,118 @@ impl VoiceActivityDetector {
                 waveform_bars: vec![0.0; VOICE_CALL_WAVEFORM_BARS],
                 is_speech: *in_speech,
                 utterance_ended: false,
+                speech_onset: false,
+                noise_floor: *noise_floor_ema,
+                speech_duration_ms: *speech_ms,
+                barge_in_triggered: false,
             };
         }
+        let (rms, peak, zcr): (f32, f32, f32) = Self::analyze_frame_metrics(samples);
+        let bars: Vec<f32> = Self::compute_spectrum_bars(samples);
+        let frame_ms: u64 = ((samples.len() as u64).saturating_mul(1_000))
+            .checked_div(u64::from(*sample_rate_hz))
+            .unwrap_or(20)
+            .max(1);
+        let release_thresh: f32 =
+            (*energy_threshold * 0.65).max(*noise_floor_ema * VOICE_VAD_RELEASE_FLOOR_MULT);
+        let crest: f32 = if rms > 1e-6 { peak / rms } else { 0.0 };
+        let is_click: bool = !*in_speech
+            && crest >= VOICE_VAD_CLICK_CREST_MIN
+            && zcr >= VOICE_VAD_CLICK_ZCR_MIN
+            && rms < onset_thresh * 3.0;
+        let was_in_speech: bool = *in_speech;
+        let mut speech_onset: bool = false;
+        let mut utterance_ended: bool = false;
+        if *in_speech {
+            if rms >= release_thresh {
+                *speech_ms = speech_ms.saturating_add(frame_ms);
+                *silence_ms = 0;
+            } else {
+                *silence_ms = silence_ms.saturating_add(frame_ms);
+                if *silence_ms >= *silence_timeout_ms {
+                    utterance_ended = true;
+                    *in_speech = false;
+                    *speech_ms = 0;
+                    *silence_ms = 0;
+                }
+            }
+        } else if rms >= onset_thresh && !is_click {
+            *in_speech = true;
+            *speech_ms = frame_ms;
+            *silence_ms = 0;
+            speech_onset = !was_in_speech;
+        } else {
+            let next_floor: f32 = (*noise_floor_ema * (1.0 - VOICE_VAD_NOISE_FLOOR_ALPHA)
+                + rms * VOICE_VAD_NOISE_FLOOR_ALPHA)
+                .clamp(VOICE_VAD_NOISE_FLOOR_MIN, VOICE_VAD_NOISE_FLOOR_MAX);
+            *noise_floor_ema = next_floor;
+            if pre_roll_ring.len() >= VOICE_VAD_PRE_ROLL_FRAMES {
+                let _: Option<Vec<i16>> = pre_roll_ring.pop_front();
+            }
+            pre_roll_ring.push_back(samples.to_vec());
+        }
+        VadFrameOutcome {
+            energy_level: rms,
+            waveform_bars: bars,
+            is_speech: *in_speech,
+            utterance_ended,
+            speech_onset,
+            noise_floor: *noise_floor_ema,
+            speech_duration_ms: *speech_ms,
+            barge_in_triggered: false,
+        }
+    }
+
+    /// Computes normalized `(rms, peak, zero_crossing_rate)` for one PCM frame.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[i16]` - Mono 16-bit PCM samples.
+    ///
+    /// # Returns
+    ///
+    /// - `(f32, f32, f32)` - Normalized RMS energy, peak amplitude, and zero-crossing rate.
+    fn analyze_frame_metrics(samples: &[i16]) -> (f32, f32, f32) {
         let inv_max: f64 = 1.0 / 32_768.0;
         let mut sq_sum: f64 = 0.0;
-        for sample in samples.iter() {
+        let mut peak: f64 = 0.0;
+        let mut crossings: usize = 0;
+        let mut prev_pos: bool = samples.first().copied().unwrap_or(0) >= 0;
+        for (idx, sample) in samples.iter().enumerate() {
             let norm: f64 = f64::from(*sample) * inv_max;
+            let abs_n: f64 = norm.abs();
+            if abs_n > peak {
+                peak = abs_n;
+            }
             sq_sum += norm * norm;
+            let cur_pos: bool = *sample >= 0;
+            if idx > 0 && cur_pos != prev_pos {
+                crossings += 1;
+            }
+            prev_pos = cur_pos;
         }
-        let rms: f32 = ((sq_sum / (samples.len() as f64)).sqrt() as f32).clamp(0.0, 1.0);
+        let rms: f32 = ((sq_sum / (samples.len().max(1) as f64)).sqrt() as f32).clamp(0.0, 1.0);
+        let zcr: f32 = if samples.len() > 1 {
+            (crossings as f32) / ((samples.len() - 1) as f32)
+        } else {
+            0.0
+        };
+        (rms, (peak as f32).clamp(0.0, 1.0), zcr.clamp(0.0, 1.0))
+    }
+
+    /// Computes the normalized 24-bar audio energy spectrum for GPU waveform rendering.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[i16]` - Mono 16-bit PCM samples.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<f32>` - 24 normalized energy levels in `0.0..=1.0`.
+    fn compute_spectrum_bars(samples: &[i16]) -> Vec<f32> {
+        let inv_max: f64 = 1.0 / 32_768.0;
         let mut bars: Vec<f32> = Vec::with_capacity(VOICE_CALL_WAVEFORM_BARS);
-        let total_samples: usize = samples.len();
+        let total_samples: usize = samples.len().max(1);
         for bar_idx in 0..VOICE_CALL_WAVEFORM_BARS {
             let start: usize = bar_idx.saturating_mul(total_samples) / VOICE_CALL_WAVEFORM_BARS;
             let end: usize = ((bar_idx + 1).saturating_mul(total_samples)
@@ -700,36 +1929,12 @@ impl VoiceActivityDetector {
             let visual_gain: f32 = (bin_rms * 2.4).clamp(0.0, 1.0);
             bars.push(visual_gain);
         }
-        let frame_ms: u64 = ((samples.len() as u64).saturating_mul(1_000))
-            .checked_div(u64::from(*sample_rate_hz))
-            .unwrap_or(20)
-            .max(1);
-        let mut utterance_ended: bool = false;
-        if rms >= *energy_threshold {
-            *in_speech = true;
-            *speech_ms = speech_ms.saturating_add(frame_ms);
-            *silence_ms = 0;
-        } else if *in_speech {
-            *silence_ms = silence_ms.saturating_add(frame_ms);
-            if *silence_ms >= *silence_timeout_ms {
-                utterance_ended = true;
-                *in_speech = false;
-                *speech_ms = 0;
-                *silence_ms = 0;
-            }
-        }
-        VadFrameOutcome {
-            energy_level: rms,
-            waveform_bars: bars,
-            is_speech: *in_speech,
-            utterance_ended,
-        }
+        bars
     }
 }
 
-/// Inherent implementation of [`SentenceStreamSplitter`].
 impl SentenceStreamSplitter {
-    /// Creates an empty incremental LLM-delta sentence splitter.
+    /// Creates an empty adaptive dual-tier streaming clause/sentence splitter armed in First-Clause Fast-Start mode.
     ///
     /// # Returns
     ///
@@ -739,19 +1944,35 @@ impl SentenceStreamSplitter {
         Self::default()
     }
 
-    /// Clears all buffered partial text and fence/think tracking state.
+    /// Clears all buffered partial text, fence/think tracking state, and re-arms First-Clause Fast-Start mode for the next turn.
     pub fn clear(&mut self) {
         let Self {
             raw_buffer,
             in_think_block,
             in_code_fence,
+            first_chunk_emitted,
         } = self;
         raw_buffer.clear();
         *in_think_block = false;
         *in_code_fence = false;
+        *first_chunk_emitted = false;
     }
 
-    /// Ingests one streaming LLM text delta and extracts any completed natural Chinese/English sentences sanitized for TTS.
+    /// Returns `true` after the opening ultra-low-latency first clause has been emitted for the current turn.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when operating in Smooth Continuation Mode.
+    #[must_use]
+    pub fn is_first_chunk_emitted(&self) -> bool {
+        let Self {
+            first_chunk_emitted,
+            ..
+        } = self;
+        *first_chunk_emitted
+    }
+
+    /// Ingests one streaming LLM text delta and extracts ready spoken clauses/sentences using adaptive dual-tier chunking (fast-start first clause -> smooth continuation).
     ///
     /// # Arguments
     ///
@@ -759,7 +1980,7 @@ impl SentenceStreamSplitter {
     ///
     /// # Returns
     ///
-    /// - `Vec<String>` - Zero or more complete spoken sentences ready for immediate TTS synthesis.
+    /// - `Vec<String>` - Zero or more sanitized spoken chunks ready for immediate TTS synthesis.
     pub fn push_delta(&mut self, delta: &str) -> Vec<String> {
         if delta.is_empty() {
             return Vec::new();
@@ -776,8 +1997,13 @@ impl SentenceStreamSplitter {
     /// - `Option<String>` - Final sanitized spoken sentence when non-empty.
     pub fn flush(&mut self) -> Option<String> {
         let tail: String = {
-            let Self { raw_buffer, .. } = self;
-            if raw_buffer.trim().is_empty() {
+            let Self {
+                raw_buffer,
+                in_think_block,
+                in_code_fence,
+                ..
+            } = self;
+            if *in_think_block || *in_code_fence || raw_buffer.trim().is_empty() {
                 String::new()
             } else {
                 raw_buffer.clone()
@@ -795,16 +2021,17 @@ impl SentenceStreamSplitter {
         }
     }
 
-    /// Scans `raw_buffer` for safe sentence boundaries outside `<think>` and fenced code blocks.
+    /// Scans `raw_buffer` for safe clause/sentence boundaries outside `<think>` and fenced code blocks without blocking on unclosed fences.
     ///
     /// # Returns
     ///
-    /// - `Vec<String>` - Sanitized ready sentences removed from the front of `raw_buffer`.
+    /// - `Vec<String>` - Sanitized ready clauses removed from the front of `raw_buffer`.
     fn extract_ready_sentences(&mut self) -> Vec<String> {
         let Self {
             raw_buffer,
             in_think_block,
             in_code_fence,
+            first_chunk_emitted,
         } = self;
         let mut emitted: Vec<String> = Vec::new();
         loop {
@@ -822,6 +2049,7 @@ impl SentenceStreamSplitter {
                     let before: String = raw_buffer.drain(..open_idx).collect();
                     let clean_before: String = prepare_spoken_response_text(&before);
                     if !clean_before.is_empty() {
+                        *first_chunk_emitted = true;
                         emitted.push(clean_before);
                     }
                 }
@@ -830,7 +2058,10 @@ impl SentenceStreamSplitter {
                 continue;
             }
             if *in_code_fence {
-                if let Some(close_idx) = raw_buffer.find(VOICE_FENCE_BACKTICK) {
+                if let Some(close_idx) = raw_buffer
+                    .find(VOICE_FENCE_BACKTICK)
+                    .or_else(|| raw_buffer.find(VOICE_FENCE_TILDE))
+                {
                     let after: usize = close_idx + VOICE_FENCE_BACKTICK.len();
                     let end_line: usize = raw_buffer[after..]
                         .find('\n')
@@ -842,11 +2073,15 @@ impl SentenceStreamSplitter {
                 }
                 break;
             }
-            if let Some(fence_idx) = raw_buffer.find(VOICE_FENCE_BACKTICK) {
+            if let Some(fence_idx) = raw_buffer
+                .find(VOICE_FENCE_BACKTICK)
+                .or_else(|| raw_buffer.find(VOICE_FENCE_TILDE))
+            {
                 if fence_idx > 0 {
                     let before: String = raw_buffer.drain(..fence_idx).collect();
                     let clean_before: String = prepare_spoken_response_text(&before);
                     if !clean_before.is_empty() {
+                        *first_chunk_emitted = true;
                         emitted.push(clean_before);
                     }
                 }
@@ -858,33 +2093,159 @@ impl SentenceStreamSplitter {
                 }
                 break;
             }
-            let Some(split_byte_end) = Self::find_sentence_split_byte(raw_buffer) else {
+            if Self::has_partial_open_tag_suffix(raw_buffer) {
+                break;
+            }
+            let split_opt: Option<usize> = if !*first_chunk_emitted {
+                Self::find_first_clause_split_byte(raw_buffer)
+            } else {
+                Self::find_continuation_split_byte(raw_buffer)
+            };
+            let Some(split_byte_end) = split_opt else {
                 break;
             };
             let chunk: String = raw_buffer.drain(..split_byte_end).collect();
             let cleaned: String = prepare_spoken_response_text(&chunk);
             if !cleaned.is_empty() {
+                *first_chunk_emitted = true;
                 emitted.push(cleaned);
             }
         }
         emitted
     }
 
-    /// Finds the earliest natural Chinese or English sentence boundary byte offset in `text`.
+    /// Returns `true` when `text` ends with a partial prefix of `<think>` or a fence delimiter so streaming never leaks raw tag fragments.
     ///
     /// # Arguments
     ///
-    /// - `&str` - Buffered streaming text.
+    /// - `&str` - Current raw buffer contents.
     ///
     /// # Returns
     ///
-    /// - `Option<usize>` - Exclusive byte offset immediately after the sentence terminator.
-    fn find_sentence_split_byte(text: &str) -> Option<usize> {
+    /// - `bool` - `true` when trailing characters could complete `<think>` or ` ``` `.
+    fn has_partial_open_tag_suffix(text: &str) -> bool {
+        let trimmed: &str = text.trim_end();
+        if trimmed.is_empty() {
+            return false;
+        }
+        for len in 1..VOICE_TAG_THINK_OPEN.len() {
+            if trimmed.ends_with(&VOICE_TAG_THINK_OPEN[..len]) {
+                return true;
+            }
+        }
+        trimmed.ends_with('`') && !trimmed.ends_with(VOICE_FENCE_BACKTICK) && trimmed.len() <= 2
+    }
+
+    /// Returns `true` when `ch` is a CJK Unified Ideograph.
+    ///
+    /// # Arguments
+    ///
+    /// - `char` - Character to inspect.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` for CJK ideographs.
+    fn is_cjk_char(ch: char) -> bool {
+        let code: u32 = ch as u32;
+        (0x3400..=0x4DBF).contains(&code)
+            || (0x4E00..=0x9FFF).contains(&code)
+            || (0xF900..=0xFAFF).contains(&code)
+    }
+
+    /// Finds the earliest ultra-low-latency First-Clause Fast-Start boundary (flushing aggressively on the first micro-pause once `>= 4` CJK chars or `>= 14` ASCII chars / `>= 3` words, or force-breaking safely at `>= 18` chars).
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Buffered opening reply text.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<usize>` - Exclusive byte offset for the opening TTS clause.
+    fn find_first_clause_split_byte(text: &str) -> Option<usize> {
+        let mut total_chars: usize = 0;
+        let mut cjk_chars: usize = 0;
+        let mut ascii_chars: usize = 0;
+        let mut word_count: usize = 0;
+        let mut in_word: bool = false;
+        let mut last_safe_break: Option<usize> = None;
+        let bytes: &[u8] = text.as_bytes();
+        for (byte_idx, ch) in text.char_indices() {
+            total_chars += 1;
+            let next_byte: usize = byte_idx + ch.len_utf8();
+            if Self::is_cjk_char(ch) {
+                cjk_chars += 1;
+                in_word = false;
+                last_safe_break = Some(next_byte);
+            } else if ch.is_ascii_alphanumeric() {
+                ascii_chars += 1;
+                if !in_word {
+                    word_count += 1;
+                    in_word = true;
+                }
+            } else {
+                in_word = false;
+                if ch.is_whitespace() {
+                    last_safe_break = Some(next_byte);
+                }
+            }
+            let is_hard_cjk: bool = matches!(ch, '。' | '！' | '？');
+            if is_hard_cjk && total_chars >= VOICE_VAD_MIN_CJK_SENTENCE_CHARS {
+                return Some(next_byte);
+            }
+            let is_hard_ascii: bool = matches!(ch, '.' | '!' | '?');
+            if is_hard_ascii && total_chars >= VOICE_STREAM_MIN_SENTENCE_CHARS {
+                let valid_tail: bool = next_byte >= bytes.len()
+                    || bytes[next_byte].is_ascii_whitespace()
+                    || !bytes[next_byte].is_ascii_alphanumeric();
+                if valid_tail {
+                    return Some(next_byte);
+                }
+            }
+            let is_ascii_pause: bool = matches!(ch, ',' | ';' | ':')
+                && (next_byte >= bytes.len() || bytes[next_byte].is_ascii_whitespace());
+            let is_micro_pause: bool =
+                matches!(ch, '，' | '；' | '：' | '、' | '—' | '\n') || is_ascii_pause;
+            if is_micro_pause {
+                let enough_cjk: bool = cjk_chars >= VOICE_CALL_FIRST_CLAUSE_MIN_CJK;
+                let enough_ascii: bool = ascii_chars >= VOICE_CALL_FIRST_CLAUSE_MIN_ASCII
+                    || word_count >= VOICE_CALL_FIRST_CLAUSE_MIN_WORDS;
+                if enough_cjk || enough_ascii {
+                    return Some(next_byte);
+                }
+            }
+            if total_chars >= VOICE_CALL_FIRST_CLAUSE_MAX_CHARS {
+                if let Some(break_at) = last_safe_break
+                    && break_at > 0
+                {
+                    return Some(break_at);
+                }
+                if ch.is_whitespace() || Self::is_cjk_char(ch) {
+                    return Some(next_byte);
+                }
+            }
+        }
+        None
+    }
+
+    /// Finds a fluid Smooth Continuation Mode boundary (`18..=96` chars on clause/sentence punctuation or safe word/CJK force-break) to preserve natural prosody while prefetch stays ahead.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Buffered continuation text.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<usize>` - Exclusive byte offset for the next continuation phrase.
+    fn find_continuation_split_byte(text: &str) -> Option<usize> {
         let mut char_count: usize = 0;
+        let mut last_safe_break: Option<usize> = None;
         let bytes: &[u8] = text.as_bytes();
         for (byte_idx, ch) in text.char_indices() {
             char_count += 1;
             let next_byte: usize = byte_idx + ch.len_utf8();
+            if Self::is_cjk_char(ch) || ch.is_whitespace() {
+                last_safe_break = Some(next_byte);
+            }
             let is_cjk_end: bool = matches!(ch, '。' | '！' | '？');
             if is_cjk_end && char_count >= VOICE_VAD_MIN_CJK_SENTENCE_CHARS {
                 return Some(next_byte);
@@ -894,21 +2255,35 @@ impl SentenceStreamSplitter {
             }
             let is_ascii_end: bool = matches!(ch, '.' | '!' | '?');
             if is_ascii_end && char_count >= VOICE_STREAM_MIN_SENTENCE_CHARS {
-                let followed_by_space_or_end: bool = next_byte >= bytes.len()
+                let valid_tail: bool = next_byte >= bytes.len()
                     || bytes[next_byte].is_ascii_whitespace()
                     || !bytes[next_byte].is_ascii_alphanumeric();
-                if followed_by_space_or_end {
+                if valid_tail {
                     return Some(next_byte);
                 }
+            }
+            let is_ascii_soft: bool = matches!(ch, ',' | ';' | ':')
+                && (next_byte >= bytes.len() || bytes[next_byte].is_ascii_whitespace());
+            let is_soft_clause: bool =
+                matches!(ch, '，' | '；' | '：' | '、' | '—') || is_ascii_soft;
+            if is_soft_clause && char_count >= VOICE_CALL_CONT_MIN_CHARS {
+                return Some(next_byte);
+            }
+            if char_count >= VOICE_CALL_CONT_MAX_CHARS {
+                if let Some(break_at) = last_safe_break
+                    && break_at > 0
+                {
+                    return Some(break_at);
+                }
+                return Some(next_byte);
             }
         }
         None
     }
 }
 
-/// Inherent implementation of [`VoiceCallController`].
 impl VoiceCallController {
-    /// Creates a new real-time Voice Call controller backed by `tokio::sync::RwLock` and `tokio::sync::Notify` (zero `std::sync::Mutex`).
+    /// Creates a new ultra-low-latency Voice Call controller backed by `tokio::sync::RwLock` and `tokio::sync::Notify` (zero `std::sync::Mutex`).
     ///
     /// # Arguments
     ///
@@ -916,15 +2291,17 @@ impl VoiceCallController {
     ///
     /// # Returns
     ///
-    /// - `Self` - Ready inactive call controller.
+    /// - `Self` - Ready inactive call controller configured with Turbo endpointing, auto barge-in, and earcon feedback.
     #[must_use]
     pub fn new(engine: VoiceEngineHandle) -> Self {
+        let pipeline_label: String = engine.active_pipeline_mode_label().to_string();
         let inner: VoiceCallInner = VoiceCallInner {
             state: VoiceCallState::Inactive,
             #[cfg(not(target_arch = "wasm32"))]
             started_at: None,
             muted: false,
             user_transcript: String::new(),
+            interim_transcript: String::new(),
             ai_transcript: String::new(),
             waveform_bars: vec![0.0; VOICE_CALL_WAVEFORM_BARS],
             energy_level: 0.0,
@@ -932,27 +2309,52 @@ impl VoiceCallController {
             vad: VoiceActivityDetector::default(),
             splitter: SentenceStreamSplitter::new(),
             tts_queue: VecDeque::new(),
+            next_tts_seq: 0,
+            playback_queue: OrderedPcmPlaybackQueue::new(0),
             generation_id: 0,
+            endpointing_mode: VoiceEndpointingMode::Turbo,
+            auto_barge_in: true,
+            earcon_enabled: true,
+            barge_in_pending: false,
+            pipeline_mode_label: pipeline_label,
+            last_stt_ms: 0,
+            last_llm_ttft_ms: 0,
+            last_tts_first_audio_ms: 0,
+            last_turn_ttfa_ms: 0,
+            turn_first_chunk_queued: false,
+            llm_stream_open: false,
+            llm_first_delta_recorded: false,
+            tts_first_audio_recorded: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            turn_speech_ended_at: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            llm_request_sent_at: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            first_tts_enqueued_at: None,
         };
         Self {
             engine,
             inner: Arc::new(RwLock::new(inner)),
             tts_notify: Arc::new(Notify::new()),
+            playback_notify: Arc::new(Notify::new()),
             #[cfg(not(target_arch = "wasm32"))]
             worker_running: Arc::new(AtomicBool::new(false)),
+            #[cfg(not(target_arch = "wasm32"))]
+            playback_worker_running: Arc::new(AtomicBool::new(false)),
         }
     }
 
-    /// Captures a live [`VoiceCallSnapshot`] for reactive GPU Voice Call UI rendering.
+    /// Captures a live [`VoiceCallSnapshot`] including real-time latency telemetry, pipeline mode, endpointing profile, barge-in toggle, earcon toggle, and interim transcript.
     ///
     /// # Returns
     ///
-    /// - `VoiceCallSnapshot` - Current state, timer, models, transcripts, 24-bar spectrum, and queue depth.
+    /// - `VoiceCallSnapshot` - Current reactive call telemetry snapshot.
     #[must_use]
     pub fn snapshot(&self) -> VoiceCallSnapshot {
         let Self { engine, .. } = self;
         let cfg: VoiceConfig = engine.config();
         let models_ready: bool = engine.are_active_models_ready();
+        let cache_hits: u64 = engine.phrase_cache().hits();
         let guard: RwLockReadGuard<'_, VoiceCallInner> = self.read_call_inner();
         #[cfg(not(target_arch = "wasm32"))]
         let elapsed_secs: u64 = guard
@@ -961,6 +2363,17 @@ impl VoiceCallController {
             .unwrap_or(0);
         #[cfg(target_arch = "wasm32")]
         let elapsed_secs: u64 = 0;
+        let active_gen: u64 = guard.generation_id;
+        let queued_active: usize = guard
+            .tts_queue
+            .iter()
+            .filter(|chunk: &&TtsQueuedChunk| {
+                let _: (u64, bool) = (chunk.seq, chunk.is_first_of_turn);
+                chunk.generation_id == active_gen && !chunk.text.is_empty()
+            })
+            .count();
+        let queued_total: usize =
+            queued_active.saturating_add(guard.playback_queue.pending_count());
         let mut snap: VoiceCallSnapshot = VoiceCallSnapshot::default();
         let _: &mut VoiceCallSnapshot = snap
             .set_state(guard.state)
@@ -972,13 +2385,23 @@ impl VoiceCallController {
             .set_ai_transcript(guard.ai_transcript.clone())
             .set_waveform_bars(guard.waveform_bars.clone())
             .set_energy_level(guard.energy_level)
-            .set_queued_tts_sentences(guard.tts_queue.len())
+            .set_queued_tts_sentences(queued_total)
             .set_models_ready(models_ready)
-            .set_status_hint(guard.status_hint.clone());
+            .set_status_hint(guard.status_hint.clone())
+            .set_last_stt_ms(guard.last_stt_ms)
+            .set_last_llm_ttft_ms(guard.last_llm_ttft_ms)
+            .set_last_tts_first_audio_ms(guard.last_tts_first_audio_ms)
+            .set_last_turn_ttfa_ms(guard.last_turn_ttfa_ms)
+            .set_cache_hits(cache_hits)
+            .set_pipeline_mode_label(guard.pipeline_mode_label.clone())
+            .set_endpointing_mode(guard.endpointing_mode)
+            .set_auto_barge_in(guard.auto_barge_in)
+            .set_earcon_enabled(guard.earcon_enabled)
+            .set_interim_transcript(guard.interim_transcript.clone());
         snap
     }
 
-    /// Starts a live real-time voice call session, arming local open-source STT/TTS and spawning the pipelined TTS worker.
+    /// Starts a live voice call session, asynchronously pre-warming local STT/TTS runners, OS page cache, persistent audio sink, and parallel synthesis workers.
     ///
     /// # Returns
     ///
@@ -986,61 +2409,188 @@ impl VoiceCallController {
     pub fn start_call(&self) -> VoiceCallSnapshot {
         let Self { engine, .. } = self;
         let models_ready: bool = engine.are_active_models_ready();
-        {
+        let pipeline_label: String = engine.active_pipeline_mode_label().to_string();
+        let play_chime: bool = {
             let mut guard: RwLockWriteGuard<'_, VoiceCallInner> = self.write_call_inner();
-            guard.generation_id = guard.generation_id.saturating_add(1);
+            let next_gen: u64 = guard.generation_id.saturating_add(1);
+            guard.generation_id = next_gen;
             guard.state = VoiceCallState::Listening;
             #[cfg(not(target_arch = "wasm32"))]
             {
                 guard.started_at = Some(Instant::now());
+                guard.turn_speech_ended_at = None;
+                guard.llm_request_sent_at = None;
+                guard.first_tts_enqueued_at = None;
             }
             guard.muted = false;
             guard.user_transcript.clear();
+            guard.interim_transcript.clear();
             guard.ai_transcript.clear();
             guard.waveform_bars = vec![0.0; VOICE_CALL_WAVEFORM_BARS];
             guard.energy_level = 0.0;
             guard.vad.reset();
+            let ep_mode: VoiceEndpointingMode = guard.endpointing_mode;
+            guard.vad.set_endpointing_mode(ep_mode);
             guard.splitter.clear();
             guard.tts_queue.clear();
+            guard.next_tts_seq = 0;
+            guard.playback_queue.reset(next_gen);
+            guard.barge_in_pending = false;
+            guard.pipeline_mode_label = pipeline_label;
+            guard.turn_first_chunk_queued = false;
+            guard.llm_stream_open = false;
+            guard.llm_first_delta_recorded = false;
+            guard.tts_first_audio_recorded = false;
             guard.status_hint = if models_ready {
                 VOICE_CALL_HINT_READY.to_string()
             } else {
                 VOICE_CALL_HINT_MISSING_MODELS.to_string()
             };
+            guard.earcon_enabled
+        };
+        engine.prewarm_for_voice_call();
+        if play_chime {
+            engine
+                .pcm_player()
+                .play_earcon_nonblocking(VoiceEarconKind::CallConnected);
         }
         self.ensure_tts_worker_spawned();
         self.snapshot()
     }
 
-    /// Terminates the active voice call immediately, cancelling speech synthesis, recording, and queued sentences.
+    /// Terminates the active voice call immediately, killing the persistent audio sink, Piper daemon, queued synthesis jobs, and microphone capture.
     ///
     /// # Returns
     ///
     /// - `VoiceCallSnapshot` - Updated `Inactive` snapshot.
     pub fn end_call(&self) -> VoiceCallSnapshot {
         let Self {
-            engine, tts_notify, ..
+            engine,
+            tts_notify,
+            playback_notify,
+            ..
         } = self;
         {
             let mut guard: RwLockWriteGuard<'_, VoiceCallInner> = self.write_call_inner();
-            guard.generation_id = guard.generation_id.saturating_add(1);
+            let next_gen: u64 = guard.generation_id.saturating_add(1);
+            guard.generation_id = next_gen;
             guard.state = VoiceCallState::Inactive;
             #[cfg(not(target_arch = "wasm32"))]
             {
                 guard.started_at = None;
+                guard.turn_speech_ended_at = None;
+                guard.llm_request_sent_at = None;
+                guard.first_tts_enqueued_at = None;
             }
             guard.muted = false;
+            guard.interim_transcript.clear();
             guard.waveform_bars = vec![0.0; VOICE_CALL_WAVEFORM_BARS];
             guard.energy_level = 0.0;
             guard.vad.reset();
             guard.splitter.clear();
             guard.tts_queue.clear();
+            guard.next_tts_seq = 0;
+            guard.playback_queue.reset(next_gen);
+            guard.barge_in_pending = false;
+            guard.llm_stream_open = false;
             guard.status_hint.clear();
         }
         engine.stop_speaking();
         engine.cancel_mic_recording();
         tts_notify.notify_waiters();
+        playback_notify.notify_waiters();
         self.snapshot()
+    }
+
+    /// Switches the active VAD silence endpointing responsiveness profile (`Turbo` `280ms` | `Balanced` `420ms` | `Relaxed` `700ms`).
+    ///
+    /// # Arguments
+    ///
+    /// - `VoiceEndpointingMode` - Target endpointing profile.
+    ///
+    /// # Returns
+    ///
+    /// - `VoiceCallSnapshot` - Updated call snapshot.
+    pub fn set_endpointing_mode(&self, mode: VoiceEndpointingMode) -> VoiceCallSnapshot {
+        {
+            let mut guard: RwLockWriteGuard<'_, VoiceCallInner> = self.write_call_inner();
+            guard.endpointing_mode = mode;
+            guard.vad.set_endpointing_mode(mode);
+        }
+        self.snapshot()
+    }
+
+    /// Toggles automatic full-duplex voice barge-in while AI is thinking or speaking.
+    ///
+    /// # Returns
+    ///
+    /// - `VoiceCallSnapshot` - Updated call snapshot.
+    pub fn toggle_auto_barge_in(&self) -> VoiceCallSnapshot {
+        {
+            let mut guard: RwLockWriteGuard<'_, VoiceCallInner> = self.write_call_inner();
+            guard.auto_barge_in = !guard.auto_barge_in;
+        }
+        self.snapshot()
+    }
+
+    /// Toggles pure-Rust instant acoustic feedback earcon chimes.
+    ///
+    /// # Returns
+    ///
+    /// - `VoiceCallSnapshot` - Updated call snapshot.
+    pub fn toggle_earcon(&self) -> VoiceCallSnapshot {
+        {
+            let mut guard: RwLockWriteGuard<'_, VoiceCallInner> = self.write_call_inner();
+            guard.earcon_enabled = !guard.earcon_enabled;
+        }
+        self.snapshot()
+    }
+
+    /// Updates the speculative live interim STT transcript preview shown while the user is still speaking.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Interim partial transcription text.
+    pub fn set_interim_transcript(&self, text: &str) {
+        let trimmed: &str = text.trim();
+        let mut guard: RwLockWriteGuard<'_, VoiceCallInner> = self.write_call_inner();
+        if guard.state == VoiceCallState::Listening {
+            guard.interim_transcript = trimmed.to_string();
+        }
+    }
+
+    /// Records the exact wall-clock timestamp when an LLM request is dispatched so `last_llm_ttft_ms` measures real time-to-first-token.
+    pub fn mark_llm_request_sent(&self) {
+        let mut guard: RwLockWriteGuard<'_, VoiceCallInner> = self.write_call_inner();
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            guard.llm_request_sent_at = Some(Instant::now());
+        }
+        guard.llm_first_delta_recorded = false;
+        guard.tts_first_audio_recorded = false;
+        guard.turn_first_chunk_queued = false;
+    }
+
+    /// Consumes and returns `true` when automatic full-duplex voice barge-in has fired and requests immediate cancellation of any active LLM stream.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` once per automatic barge-in trigger.
+    pub fn take_barge_in_signal(&self) -> bool {
+        let mut guard: RwLockWriteGuard<'_, VoiceCallInner> = self.write_call_inner();
+        let fired: bool = guard.barge_in_pending;
+        guard.barge_in_pending = false;
+        fired
+    }
+
+    /// Drains the 200ms pre-roll PCM samples buffered by the adaptive VAD immediately prior to speech onset.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<i16>` - Pre-roll mono 16-bit PCM samples to prepend onto the captured utterance.
+    pub fn take_vad_pre_roll(&self) -> Vec<i16> {
+        let mut guard: RwLockWriteGuard<'_, VoiceCallInner> = self.write_call_inner();
+        guard.vad.take_pre_roll_samples()
     }
 
     /// Toggles microphone mute state (`Listening <-> Muted`) while preserving the active call session.
@@ -1069,7 +2619,7 @@ impl VoiceCallController {
         self.snapshot()
     }
 
-    /// Feeds one real-time 16 kHz PCM audio frame into the internal VAD and updates waveform energy bars.
+    /// Feeds one real-time 16 kHz PCM audio frame into the adaptive VAD, updates waveform spectrum bars, and executes `<20ms` automatic full-duplex voice barge-in when sustained user speech occurs during `Thinking` or `Speaking`.
     ///
     /// # Arguments
     ///
@@ -1077,24 +2627,104 @@ impl VoiceCallController {
     ///
     /// # Returns
     ///
-    /// - `VadFrameOutcome` - Computed RMS energy, 24-bar spectrum, speech flag, and silence-timeout trigger.
+    /// - `VadFrameOutcome` - Adaptive RMS energy, 24-bar spectrum, onset/speech flags, and barge-in trigger status.
     pub fn push_audio_frame(&self, pcm_i16: &[i16]) -> VadFrameOutcome {
-        let mut guard: RwLockWriteGuard<'_, VoiceCallInner> = self.write_call_inner();
-        if guard.muted || guard.state == VoiceCallState::Inactive {
-            return VadFrameOutcome {
-                energy_level: 0.0,
-                waveform_bars: vec![0.0; VOICE_CALL_WAVEFORM_BARS],
-                is_speech: false,
-                utterance_ended: false,
-            };
+        let Self {
+            engine,
+            tts_notify,
+            playback_notify,
+            ..
+        } = self;
+        let (outcome, triggered_barge, play_speech_end_chime, play_barge_chime): (
+            VadFrameOutcome,
+            bool,
+            bool,
+            bool,
+        ) = {
+            let mut guard: RwLockWriteGuard<'_, VoiceCallInner> = self.write_call_inner();
+            if guard.muted || guard.state == VoiceCallState::Inactive {
+                return VadFrameOutcome {
+                    energy_level: 0.0,
+                    waveform_bars: vec![0.0; VOICE_CALL_WAVEFORM_BARS],
+                    is_speech: false,
+                    utterance_ended: false,
+                    speech_onset: false,
+                    noise_floor: guard.vad.noise_floor(),
+                    speech_duration_ms: 0,
+                    barge_in_triggered: false,
+                };
+            }
+            let in_ai_turn: bool = matches!(
+                guard.state,
+                VoiceCallState::Speaking | VoiceCallState::Thinking
+            );
+            if in_ai_turn {
+                let (rms, _, _): (f32, f32, f32) =
+                    VoiceActivityDetector::analyze_frame_metrics(pcm_i16);
+                let bars: Vec<f32> = VoiceActivityDetector::compute_spectrum_bars(pcm_i16);
+                guard.energy_level = rms;
+                guard.waveform_bars = bars.clone();
+                let barged: bool =
+                    guard.auto_barge_in && guard.vad.evaluate_barge_in_frame(pcm_i16);
+                let mut chime_barge: bool = false;
+                if barged {
+                    let next_gen: u64 = guard.generation_id.saturating_add(1);
+                    guard.generation_id = next_gen;
+                    guard.tts_queue.clear();
+                    guard.next_tts_seq = 0;
+                    guard.playback_queue.reset(next_gen);
+                    guard.splitter.clear();
+                    guard.interim_transcript.clear();
+                    guard.barge_in_pending = true;
+                    guard.llm_stream_open = false;
+                    guard.state = VoiceCallState::Listening;
+                    guard.status_hint = VOICE_CALL_HINT_BARGE_IN.to_string();
+                    chime_barge = guard.earcon_enabled;
+                }
+                let out: VadFrameOutcome = VadFrameOutcome {
+                    energy_level: rms,
+                    waveform_bars: bars,
+                    is_speech: barged,
+                    utterance_ended: false,
+                    speech_onset: barged,
+                    noise_floor: guard.vad.noise_floor(),
+                    speech_duration_ms: 0,
+                    barge_in_triggered: barged,
+                };
+                (out, barged, false, chime_barge)
+            } else {
+                let out: VadFrameOutcome = guard.vad.process_pcm_i16(pcm_i16);
+                guard.energy_level = out.get_energy_level();
+                guard.waveform_bars = out.get_waveform_bars().clone();
+                let mut chime_end: bool = false;
+                if out.get_utterance_ended() {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    {
+                        guard.turn_speech_ended_at = Some(Instant::now());
+                    }
+                    chime_end = guard.earcon_enabled;
+                }
+                (out, false, chime_end, false)
+            }
+        };
+        if triggered_barge {
+            engine.stop_speaking();
+            tts_notify.notify_waiters();
+            playback_notify.notify_waiters();
+            if play_barge_chime {
+                engine
+                    .pcm_player()
+                    .play_earcon_nonblocking(VoiceEarconKind::BargeIn);
+            }
+        } else if play_speech_end_chime {
+            engine
+                .pcm_player()
+                .play_earcon_nonblocking(VoiceEarconKind::SpeechEnded);
         }
-        let outcome: VadFrameOutcome = guard.vad.process_pcm_i16(pcm_i16);
-        guard.energy_level = outcome.get_energy_level();
-        guard.waveform_bars = outcome.get_waveform_bars().clone();
         outcome
     }
 
-    /// Transcribes a captured utterance `.wav` file locally using open-source STT and advances state `Transcribing -> Thinking`.
+    /// Transcribes a captured utterance `.wav` file locally using open-source STT, records `last_stt_ms` telemetry, and advances state `Transcribing -> Thinking`.
     ///
     /// # Arguments
     ///
@@ -1112,13 +2742,26 @@ impl VoiceCallController {
             let mut guard: RwLockWriteGuard<'_, VoiceCallInner> = self.write_call_inner();
             guard.state = VoiceCallState::Transcribing;
             guard.status_hint = VOICE_CALL_HINT_TRANSCRIBING.to_string();
+            #[cfg(not(target_arch = "wasm32"))]
+            if guard.turn_speech_ended_at.is_none() {
+                guard.turn_speech_ended_at = Some(Instant::now());
+            }
         }
         match engine.transcribe_audio_file(wav_path) {
             Ok(result) => {
                 let mut guard: RwLockWriteGuard<'_, VoiceCallInner> = self.write_call_inner();
+                guard.last_stt_ms = result.get_duration_ms();
                 guard.user_transcript = result.get_text().clone();
+                guard.interim_transcript.clear();
                 guard.ai_transcript.clear();
                 guard.splitter.clear();
+                guard.turn_first_chunk_queued = false;
+                guard.llm_first_delta_recorded = false;
+                guard.tts_first_audio_recorded = false;
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    guard.llm_request_sent_at = Some(Instant::now());
+                }
                 guard.state = VoiceCallState::Thinking;
                 guard.status_hint = VOICE_CALL_HINT_THINKING.to_string();
                 Ok(result)
@@ -1132,7 +2775,7 @@ impl VoiceCallController {
         }
     }
 
-    /// Transitions an active call into `Thinking` for a user prompt and resets streaming AI caption buffers.
+    /// Transitions an active call into `Thinking` for a user prompt and resets streaming AI caption buffers and per-turn latency clocks.
     ///
     /// # Arguments
     ///
@@ -1143,13 +2786,27 @@ impl VoiceCallController {
             return;
         }
         guard.user_transcript = user_text.to_string();
+        guard.interim_transcript.clear();
         guard.ai_transcript.clear();
         guard.splitter.clear();
+        guard.turn_first_chunk_queued = false;
+        guard.llm_stream_open = true;
+        guard.llm_first_delta_recorded = false;
+        guard.tts_first_audio_recorded = false;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let now: Instant = Instant::now();
+            if guard.turn_speech_ended_at.is_none() {
+                guard.turn_speech_ended_at = Some(now);
+            }
+            guard.llm_request_sent_at = Some(now);
+            guard.first_tts_enqueued_at = None;
+        }
         guard.state = VoiceCallState::Thinking;
         guard.status_hint = VOICE_CALL_HINT_THINKING.to_string();
     }
 
-    /// Ingests a live `LlmStreamEvent::Delta` chunk, updates live AI captions, splits completed sentences, and enqueues them for pipelined open-source TTS playback.
+    /// Ingests a live `LlmStreamEvent::Delta` chunk, measures `last_llm_ttft_ms`, applies First-Clause Fast-Start chunking, and enqueues clauses into the parallel look-ahead TTS prefetch pipeline.
     ///
     /// # Arguments
     ///
@@ -1157,7 +2814,7 @@ impl VoiceCallController {
     ///
     /// # Returns
     ///
-    /// - `Vec<String>` - Sentences newly enqueued into the TTS playback pipeline.
+    /// - `Vec<String>` - Clauses newly enqueued into the ultra-low-latency TTS pipeline.
     pub fn push_llm_delta(&self, delta: &str) -> Vec<String> {
         let Self { tts_notify, .. } = self;
         let sentences: Vec<String> = {
@@ -1165,11 +2822,35 @@ impl VoiceCallController {
             if guard.state == VoiceCallState::Inactive {
                 return Vec::new();
             }
+            if !delta.is_empty() && !guard.llm_first_delta_recorded {
+                guard.llm_first_delta_recorded = true;
+                #[cfg(not(target_arch = "wasm32"))]
+                if let Some(sent_at) = guard.llm_request_sent_at {
+                    guard.last_llm_ttft_ms = sent_at.elapsed().as_millis() as u64;
+                }
+            }
             guard.ai_transcript.push_str(delta);
+            guard.llm_stream_open = true;
             let ready: Vec<String> = guard.splitter.push_delta(delta);
             if !ready.is_empty() {
+                let gen_id: u64 = guard.generation_id;
                 for sentence in ready.iter() {
-                    guard.tts_queue.push_back(sentence.clone());
+                    let is_first: bool = !guard.turn_first_chunk_queued;
+                    if is_first {
+                        guard.turn_first_chunk_queued = true;
+                        #[cfg(not(target_arch = "wasm32"))]
+                        {
+                            guard.first_tts_enqueued_at = Some(Instant::now());
+                        }
+                    }
+                    let seq: u64 = guard.next_tts_seq;
+                    guard.next_tts_seq = guard.next_tts_seq.saturating_add(1);
+                    guard.tts_queue.push_back(TtsQueuedChunk {
+                        seq,
+                        generation_id: gen_id,
+                        text: sentence.clone(),
+                        is_first_of_turn: is_first,
+                    });
                 }
                 guard.state = VoiceCallState::Speaking;
                 guard.status_hint = VOICE_CALL_HINT_SPEAKING.to_string();
@@ -1178,7 +2859,7 @@ impl VoiceCallController {
         };
         if !sentences.is_empty() {
             self.ensure_tts_worker_spawned();
-            tts_notify.notify_one();
+            tts_notify.notify_waiters();
         }
         sentences
     }
@@ -1197,12 +2878,32 @@ impl VoiceCallController {
             if guard.state == VoiceCallState::Inactive {
                 return None;
             }
+            guard.llm_stream_open = false;
             let maybe_tail: Option<String> = guard.splitter.flush();
             if let Some(ref sentence) = maybe_tail {
-                guard.tts_queue.push_back(sentence.clone());
+                let is_first: bool = !guard.turn_first_chunk_queued;
+                if is_first {
+                    guard.turn_first_chunk_queued = true;
+                    #[cfg(not(target_arch = "wasm32"))]
+                    {
+                        guard.first_tts_enqueued_at = Some(Instant::now());
+                    }
+                }
+                let seq: u64 = guard.next_tts_seq;
+                guard.next_tts_seq = guard.next_tts_seq.saturating_add(1);
+                let gen_id: u64 = guard.generation_id;
+                guard.tts_queue.push_back(TtsQueuedChunk {
+                    seq,
+                    generation_id: gen_id,
+                    text: sentence.clone(),
+                    is_first_of_turn: is_first,
+                });
                 guard.state = VoiceCallState::Speaking;
                 guard.status_hint = VOICE_CALL_HINT_SPEAKING.to_string();
-            } else if guard.tts_queue.is_empty() && !engine.is_speaking() {
+            } else if guard.tts_queue.is_empty()
+                && guard.playback_queue.pending_count() == 0
+                && !engine.is_speaking()
+            {
                 guard.state = if guard.muted {
                     VoiceCallState::Muted
                 } else {
@@ -1213,37 +2914,52 @@ impl VoiceCallController {
         };
         if tail.is_some() {
             self.ensure_tts_worker_spawned();
-            tts_notify.notify_one();
+            tts_notify.notify_waiters();
         }
         tail
     }
 
-    /// Immediately barges in to interrupt AI speech, clearing queued TTS sentences and stopping audio playback without ending the call.
+    /// Immediately barges in to interrupt AI speech, clearing queued TTS chunks, flushing the ordered prefetch buffer, and killing the persistent audio sink (`<15ms`) without ending the call.
     ///
     /// # Returns
     ///
     /// - `VoiceCallSnapshot` - Updated `Listening` (or `Muted`) snapshot.
     pub fn interrupt_ai_speech(&self) -> VoiceCallSnapshot {
         let Self {
-            engine, tts_notify, ..
+            engine,
+            tts_notify,
+            playback_notify,
+            ..
         } = self;
-        {
+        let play_chime: bool = {
             let mut guard: RwLockWriteGuard<'_, VoiceCallInner> = self.write_call_inner();
             if guard.state == VoiceCallState::Inactive {
                 return self.snapshot();
             }
-            guard.generation_id = guard.generation_id.saturating_add(1);
+            let next_gen: u64 = guard.generation_id.saturating_add(1);
+            guard.generation_id = next_gen;
             guard.tts_queue.clear();
+            guard.next_tts_seq = 0;
+            guard.playback_queue.reset(next_gen);
             guard.splitter.clear();
+            guard.barge_in_pending = true;
+            guard.llm_stream_open = false;
             guard.state = if guard.muted {
                 VoiceCallState::Muted
             } else {
                 VoiceCallState::Listening
             };
             guard.status_hint = VOICE_CALL_HINT_INTERRUPTED.to_string();
-        }
+            guard.earcon_enabled
+        };
         engine.stop_speaking();
         tts_notify.notify_waiters();
+        playback_notify.notify_waiters();
+        if play_chime {
+            engine
+                .pcm_player()
+                .play_earcon_nonblocking(VoiceEarconKind::BargeIn);
+        }
         self.snapshot()
     }
 
@@ -1258,86 +2974,282 @@ impl VoiceCallController {
         guard.status_hint = message.to_string();
     }
 
-    /// Spawns a single background pipelined TTS consumer thread draining queued sentences via `tokio::sync::Notify` while active.
+    /// Explicitly records per-turn latency telemetry (`stt_ms`, `llm_ttft_ms`, `tts_first_audio_ms`, `turn_ttfa_ms`) onto the live snapshot.
+    ///
+    /// # Arguments
+    ///
+    /// - `u64` - STT recognition latency in milliseconds.
+    /// - `u64` - LLM time-to-first-token latency in milliseconds.
+    /// - `u64` - TTS time-to-first-audio latency in milliseconds.
+    /// - `u64` - End-to-end turn Time-To-First-Audio latency in milliseconds.
+    pub fn record_latency_telemetry(
+        &self,
+        stt_ms: u64,
+        llm_ttft_ms: u64,
+        tts_first_audio_ms: u64,
+        turn_ttfa_ms: u64,
+    ) {
+        let mut guard: RwLockWriteGuard<'_, VoiceCallInner> = self.write_call_inner();
+        guard.last_stt_ms = stt_ms;
+        guard.last_llm_ttft_ms = llm_ttft_ms;
+        guard.last_tts_first_audio_ms = tts_first_audio_ms;
+        guard.last_turn_ttfa_ms = turn_ttfa_ms;
+    }
+
+    /// Records the first audible audio timing for the active turn once chunk `#0` reaches hardware playback.
+    ///
+    /// # Arguments
+    ///
+    /// - `u64` - Generation ID of the played chunk.
+    /// - `u64` - Synthesis duration in milliseconds (`0` on RAM cache hit).
     #[cfg(not(target_arch = "wasm32"))]
-    fn ensure_tts_worker_spawned(&self) {
-        let Self { worker_running, .. } = self;
-        if worker_running
-            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-            .is_err()
-        {
+    async fn record_first_audio_reached(&self, gen_id: u64, synth_ms: u64) {
+        let mut guard: RwLockWriteGuard<'_, VoiceCallInner> = self.inner.write().await;
+        if guard.generation_id != gen_id || guard.tts_first_audio_recorded {
             return;
         }
-        let controller: Self = self.clone();
-        let _: JoinHandle<()> = spawn(move || {
-            let rt_res: Result<Runtime, io::Error> =
-                Builder::new_current_thread().enable_time().build();
-            let Ok(rt) = rt_res else {
-                controller.worker_running.store(false, Ordering::Release);
-                return;
-            };
-            rt.block_on(async move {
-                loop {
-                    let next_item: Option<(String, u64, bool)> = {
-                        let mut guard: RwLockWriteGuard<'_, VoiceCallInner> =
-                            controller.inner.write().await;
-                        if guard.state == VoiceCallState::Inactive {
-                            break;
+        guard.tts_first_audio_recorded = true;
+        let tts_ms: u64 = guard
+            .first_tts_enqueued_at
+            .map(|t: Instant| t.elapsed().as_millis() as u64)
+            .unwrap_or(synth_ms);
+        guard.last_tts_first_audio_ms = tts_ms;
+        let ttfa_ms: u64 = guard
+            .turn_speech_ended_at
+            .map(|t: Instant| t.elapsed().as_millis() as u64)
+            .unwrap_or_else(|| {
+                guard
+                    .last_stt_ms
+                    .saturating_add(guard.last_llm_ttft_ms)
+                    .saturating_add(tts_ms)
+            });
+        guard.last_turn_ttfa_ms = ttfa_ms;
+        guard.turn_speech_ended_at = None;
+    }
+
+    /// Spawns the 2-worker parallel look-ahead TTS synthesis pool and the dedicated strictly ordered gapless playback worker.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn ensure_tts_worker_spawned(&self) {
+        let Self {
+            worker_running,
+            playback_worker_running,
+            ..
+        } = self;
+        if worker_running
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+        {
+            for worker_idx in 0..VOICE_PARALLEL_SYNTH_WORKERS {
+                let controller: Self = self.clone();
+                let running_flag: Arc<AtomicBool> = Arc::clone(worker_running);
+                let is_primary: bool = worker_idx == 0;
+                let _: JoinHandle<()> = spawn(move || {
+                    let rt_res: Result<Runtime, io::Error> =
+                        Builder::new_current_thread().enable_time().build();
+                    let Ok(rt) = rt_res else {
+                        if is_primary {
+                            running_flag.store(false, Ordering::Release);
                         }
-                        let gen_id: u64 = guard.generation_id;
-                        let is_muted: bool = guard.muted;
-                        guard
-                            .tts_queue
-                            .pop_front()
-                            .map(|sentence: String| (sentence, gen_id, is_muted))
+                        return;
                     };
-                    if let Some((sentence, gen_id, _)) = next_item {
-                        let synth_outcome: Result<VoiceSynthesisResult, String> =
-                            controller.engine.speak_text(&sentence);
-                        if let Err(err) = synth_outcome {
+                    rt.block_on(async move {
+                        loop {
+                            let next_item: Option<TtsQueuedChunk> = {
+                                let mut guard: RwLockWriteGuard<'_, VoiceCallInner> =
+                                    controller.inner.write().await;
+                                if guard.state == VoiceCallState::Inactive {
+                                    break;
+                                }
+                                guard.tts_queue.pop_front()
+                            };
+                            if let Some(chunk) = next_item {
+                                let cfg: VoiceConfig = controller.engine.config();
+                                let models_dir: PathBuf = controller.engine.models_dir();
+                                if let Some(piper_model) =
+                                    PersistentPiperDaemon::resolve_streamable_model(
+                                        &cfg,
+                                        &models_dir,
+                                    )
+                                {
+                                    let sink: PersistentRawPcmPlayer =
+                                        controller.engine.pcm_player();
+                                    let daemon: PersistentPiperDaemon =
+                                        controller.engine.piper_daemon();
+                                    let start_t: Instant = Instant::now();
+                                    if daemon
+                                        .ensure_warm(&piper_model, cfg.get_tts_rate(), sink)
+                                        .is_ok()
+                                        && daemon.send_sentence(&chunk.text).is_ok()
+                                    {
+                                        if chunk.is_first_of_turn {
+                                            controller
+                                                .record_first_audio_reached(
+                                                    chunk.generation_id,
+                                                    start_t.elapsed().as_millis() as u64,
+                                                )
+                                                .await;
+                                        }
+                                        continue;
+                                    }
+                                }
+                                match controller.engine.synthesize_pcm_cached(&chunk.text) {
+                                    Ok((audio, synth_ms, from_cache)) => {
+                                        let ready_chunk: SynthesizedPcmChunk =
+                                            SynthesizedPcmChunk::new(
+                                                chunk.seq,
+                                                chunk.generation_id,
+                                                audio.get_sample_rate_hz(),
+                                                Arc::clone(audio.get_pcm_bytes()),
+                                                synth_ms,
+                                                from_cache,
+                                                chunk.is_first_of_turn,
+                                            );
+                                        let pushed: bool = {
+                                            let mut guard: RwLockWriteGuard<'_, VoiceCallInner> =
+                                                controller.inner.write().await;
+                                            guard.playback_queue.push_synthesized(ready_chunk)
+                                        };
+                                        if pushed {
+                                            controller.playback_notify.notify_one();
+                                        }
+                                    }
+                                    Err(err) => {
+                                        let mut guard: RwLockWriteGuard<'_, VoiceCallInner> =
+                                            controller.inner.write().await;
+                                        if guard.generation_id == chunk.generation_id
+                                            && guard.state != VoiceCallState::Inactive
+                                        {
+                                            guard.status_hint = err;
+                                            guard.playback_queue.next_play_seq = guard
+                                                .playback_queue
+                                                .next_play_seq
+                                                .max(chunk.seq.saturating_add(1));
+                                        }
+                                        controller.playback_notify.notify_one();
+                                    }
+                                }
+                                continue;
+                            }
+                            let _: Result<(), _> = timeout(
+                                Duration::from_millis(120),
+                                controller.tts_notify.notified(),
+                            )
+                            .await;
+                        }
+                    });
+                    if is_primary {
+                        running_flag.store(false, Ordering::Release);
+                    }
+                });
+            }
+        }
+        if playback_worker_running
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+        {
+            let controller: Self = self.clone();
+            let pb_flag: Arc<AtomicBool> = Arc::clone(playback_worker_running);
+            let _: JoinHandle<()> = spawn(move || {
+                let rt_res: Result<Runtime, io::Error> =
+                    Builder::new_current_thread().enable_time().build();
+                let Ok(rt) = rt_res else {
+                    pb_flag.store(false, Ordering::Release);
+                    return;
+                };
+                rt.block_on(async move {
+                    loop {
+                        let next_ready: Option<SynthesizedPcmChunk> = {
                             let mut guard: RwLockWriteGuard<'_, VoiceCallInner> =
                                 controller.inner.write().await;
-                            if guard.generation_id == gen_id
-                                && guard.state != VoiceCallState::Inactive
-                            {
-                                guard.status_hint = err;
+                            if guard.state == VoiceCallState::Inactive {
+                                break;
                             }
-                            continue;
-                        }
-                        while controller.engine.is_speaking() {
-                            let still_same: bool = {
+                            guard.playback_queue.pop_next_ready()
+                        };
+                        if let Some(chunk) = next_ready {
+                            let gen_id: u64 = chunk.get_generation_id();
+                            let still_valid: bool = {
                                 let guard: RwLockReadGuard<'_, VoiceCallInner> =
                                     controller.inner.read().await;
                                 guard.generation_id == gen_id
                                     && guard.state != VoiceCallState::Inactive
                             };
-                            if !still_same {
-                                controller.engine.stop_speaking();
-                                break;
+                            if !still_valid {
+                                continue;
                             }
-                            sleep(Duration::from_millis(VOICE_CALL_WORKER_POLL_MS));
+                            if chunk.get_is_first_of_turn() {
+                                controller
+                                    .record_first_audio_reached(gen_id, chunk.get_synth_ms())
+                                    .await;
+                            }
+                            let pcm_sink: PersistentRawPcmPlayer = controller.engine.pcm_player();
+                            let sr: u32 = chunk.get_sample_rate_hz();
+                            let pcm_slice: &[u8] = chunk.get_pcm_bytes().as_slice();
+                            if pcm_sink.write_pcm(sr, pcm_slice).is_err() {
+                                let wav_bytes: Vec<u8> = encode_pcm_le_to_wav_bytes(sr, pcm_slice);
+                                let tmp_wav: PathBuf =
+                                    make_voice_temp_path(VOICE_STEM_NEURAL_TTS, VOICE_WAV_EXT);
+                                if fs::write(&tmp_wav, &wav_bytes).is_ok() {
+                                    if let Ok(mut child) = spawn_audio_file_playback(&tmp_wav) {
+                                        loop {
+                                            let keep_playing: bool = {
+                                                let guard: RwLockReadGuard<'_, VoiceCallInner> =
+                                                    controller.inner.read().await;
+                                                guard.generation_id == gen_id
+                                                    && guard.state != VoiceCallState::Inactive
+                                            };
+                                            if !keep_playing {
+                                                let _: Result<(), io::Error> = child.kill();
+                                                let _: Result<ExitStatus, io::Error> = child.wait();
+                                                break;
+                                            }
+                                            if matches!(child.try_wait(), Ok(Some(_)) | Err(_)) {
+                                                break;
+                                            }
+                                            sleep(Duration::from_millis(VOICE_CALL_WORKER_POLL_MS));
+                                        }
+                                    }
+                                    let _: Result<(), io::Error> = fs::remove_file(&tmp_wav);
+                                }
+                            }
+                            continue;
                         }
-                        let mut guard: RwLockWriteGuard<'_, VoiceCallInner> =
-                            controller.inner.write().await;
-                        if guard.generation_id == gen_id
-                            && guard.state == VoiceCallState::Speaking
-                            && guard.tts_queue.is_empty()
-                        {
-                            guard.state = if guard.muted {
-                                VoiceCallState::Muted
-                            } else {
-                                VoiceCallState::Listening
-                            };
-                            guard.status_hint = VOICE_CALL_HINT_READY.to_string();
+                        let should_finish_speaking: bool = {
+                            let guard: RwLockReadGuard<'_, VoiceCallInner> =
+                                controller.inner.read().await;
+                            guard.state == VoiceCallState::Speaking
+                                && !guard.llm_stream_open
+                                && guard.tts_queue.is_empty()
+                                && guard.playback_queue.pending_count() == 0
+                                && !controller.engine.is_speaking()
+                        };
+                        if should_finish_speaking {
+                            let mut guard: RwLockWriteGuard<'_, VoiceCallInner> =
+                                controller.inner.write().await;
+                            if guard.state == VoiceCallState::Speaking
+                                && !guard.llm_stream_open
+                                && guard.tts_queue.is_empty()
+                                && guard.playback_queue.pending_count() == 0
+                                && !controller.engine.is_speaking()
+                            {
+                                guard.state = if guard.muted {
+                                    VoiceCallState::Muted
+                                } else {
+                                    VoiceCallState::Listening
+                                };
+                                guard.status_hint = VOICE_CALL_HINT_READY.to_string();
+                            }
                         }
-                        continue;
+                        let _: Result<(), _> = timeout(
+                            Duration::from_millis(VOICE_CALL_WORKER_POLL_MS * 4),
+                            controller.playback_notify.notified(),
+                        )
+                        .await;
                     }
-                    let _: Result<(), _> =
-                        timeout(Duration::from_millis(250), controller.tts_notify.notified()).await;
-                }
+                });
+                pb_flag.store(false, Ordering::Release);
             });
-            controller.worker_running.store(false, Ordering::Release);
-        });
+        }
     }
 
     /// WebAssembly no-op worker launcher.

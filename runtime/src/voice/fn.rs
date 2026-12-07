@@ -811,7 +811,241 @@ fn strip_inline_markdown_for_speech(line: &str) -> String {
         out.push(ch);
         idx += 1;
     }
-    out.split_whitespace().collect::<Vec<&str>>().join(" ")
+    out.split_whitespace()
+        .filter(|tok: &&str| {
+            let trimmed: &str =
+                tok.trim_matches(|c: char| matches!(c, '(' | ')' | '<' | '>' | '"'));
+            !trimmed.starts_with(VOICE_URL_PREFIX_HTTPS)
+                && !trimmed.starts_with(VOICE_URL_PREFIX_HTTP)
+        })
+        .collect::<Vec<&str>>()
+        .join(" ")
+}
+
+/// Returns the auto-tuned CPU thread count (`2..=8`) for local ONNX and Whisper voice runners.
+///
+/// # Returns
+///
+/// - `usize` - Clamped worker thread count derived from `available_parallelism`.
+#[must_use]
+pub fn optimal_voice_cpu_threads() -> usize {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        available_parallelism()
+            .map(|n: NonZeroUsize| n.get())
+            .unwrap_or(4)
+            .clamp(VOICE_MIN_CPU_THREADS, VOICE_MAX_CPU_THREADS)
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        VOICE_MIN_CPU_THREADS
+    }
+}
+
+/// Converts a speech rate multiplier (`0.5..=2.0`) into a quantized 5%-step cache bucket key.
+///
+/// # Arguments
+///
+/// - `f32` - Normalized TTS playback rate multiplier.
+///
+/// # Returns
+///
+/// - `u16` - Quantized integer rate bucket (`10..=40`).
+#[must_use]
+pub fn tts_rate_to_speed_bucket(tts_rate: f32) -> u16 {
+    let clamped: f32 = if tts_rate.is_finite() {
+        tts_rate.clamp(VOICE_TTS_RATE_MIN, VOICE_TTS_RATE_MAX)
+    } else {
+        VOICE_TTS_RATE_DEFAULT
+    };
+    (clamped * 20.0).round() as u16
+}
+
+/// Normalizes short spoken phrase text for case-insensitive whitespace-collapsed RAM LRU cache lookups.
+///
+/// # Arguments
+///
+/// - `&str` - Spoken phrase candidate.
+///
+/// # Returns
+///
+/// - `String` - Normalized lowercase collapsed phrase string.
+#[must_use]
+pub fn normalize_phrase_cache_text(text: &str) -> String {
+    text.split_whitespace()
+        .collect::<Vec<&str>>()
+        .join(" ")
+        .trim()
+        .to_lowercase()
+}
+
+/// Generates a pure-Rust 55ms soft sine-fade acoustic feedback earcon chime (`s16le` mono PCM samples, zero external audio assets).
+///
+/// # Arguments
+///
+/// - `VoiceEarconKind` - Semantic earcon cue (`CallConnected`, `SpeechEnded`, or `BargeIn`).
+/// - `u32` - Target PCM sample rate in Hz (e.g. `22_050` or `16_000`).
+///
+/// # Returns
+///
+/// - `Vec<i16>` - Smoothly enveloped signed 16-bit mono PCM samples (`55ms` duration).
+#[must_use]
+pub fn generate_earcon_pcm_i16(kind: VoiceEarconKind, sample_rate_hz: u32) -> Vec<i16> {
+    let sr: u32 = sample_rate_hz.max(8_000);
+    let total_samples: usize = ((u64::from(sr).saturating_mul(u64::from(VOICE_EARCON_DURATION_MS)))
+        / 1_000)
+        .max(64) as usize;
+    let (freq_start, freq_end): (f32, f32) = match kind {
+        VoiceEarconKind::CallConnected => (880.0, 1_174.66),
+        VoiceEarconKind::SpeechEnded => (783.99, 783.99),
+        VoiceEarconKind::BargeIn => (740.0, 587.33),
+    };
+    let mut out: Vec<i16> = Vec::with_capacity(total_samples);
+    let denom: f32 = (total_samples.saturating_sub(1)).max(1) as f32;
+    let sr_f: f32 = sr as f32;
+    let mut phase: f32 = 0.0;
+    for idx in 0..total_samples {
+        let progress: f32 = (idx as f32) / denom;
+        let freq: f32 = freq_start + (freq_end - freq_start) * progress;
+        phase += 2.0 * PI * freq / sr_f;
+        let hann: f32 = 0.5 * (1.0 - (2.0 * PI * progress).cos());
+        let sample_f: f32 = phase.sin() * hann * VOICE_EARCON_AMPLITUDE * 32_767.0;
+        let sample_i16: i16 = sample_f.round().clamp(-32_767.0, 32_767.0) as i16;
+        out.push(sample_i16);
+    }
+    out
+}
+
+/// Encodes signed 16-bit mono PCM samples into packed little-endian `s16le` bytes.
+///
+/// # Arguments
+///
+/// - `&[i16]` - Signed 16-bit PCM samples.
+///
+/// # Returns
+///
+/// - `Vec<u8>` - Packed little-endian raw PCM byte buffer (`samples.len() * 2` bytes).
+#[must_use]
+pub fn pcm_i16_to_le_bytes(samples: &[i16]) -> Vec<u8> {
+    let mut bytes: Vec<u8> = Vec::with_capacity(samples.len().saturating_mul(2));
+    for &sample in samples.iter() {
+        bytes.extend_from_slice(&sample.to_le_bytes());
+    }
+    bytes
+}
+
+/// Parses a standard RIFF/WAVE file byte slice to extract `(sample_rate_hz, raw_s16le_pcm_bytes)` in RAM without touching disk.
+///
+/// # Arguments
+///
+/// - `&[u8]` - Complete RIFF/WAVE binary payload.
+///
+/// # Returns
+///
+/// - `Option<(u32, Vec<u8>)>` - Extracted PCM sample rate in Hz and raw `data` chunk bytes when valid.
+#[must_use]
+pub fn parse_wav_pcm_bytes(wav_bytes: &[u8]) -> Option<(u32, Vec<u8>)> {
+    if wav_bytes.len() < 44 {
+        return None;
+    }
+    if &wav_bytes[0..4] != VOICE_WAV_RIFF_MAGIC || &wav_bytes[8..12] != VOICE_WAV_WAVE_MAGIC {
+        return None;
+    }
+    let mut cursor: usize = 12;
+    let mut sample_rate_hz: u32 = VOICE_DEFAULT_RAW_PCM_RATE;
+    let mut pcm_data: Option<Vec<u8>> = None;
+    while cursor.saturating_add(8) <= wav_bytes.len() {
+        let chunk_id: &[u8] = &wav_bytes[cursor..cursor + 4];
+        let size_bytes: [u8; 4] = [
+            wav_bytes[cursor + 4],
+            wav_bytes[cursor + 5],
+            wav_bytes[cursor + 6],
+            wav_bytes[cursor + 7],
+        ];
+        let chunk_size: usize = u32::from_le_bytes(size_bytes) as usize;
+        let data_start: usize = cursor + 8;
+        let data_end: usize = data_start.saturating_add(chunk_size).min(wav_bytes.len());
+        if chunk_id == VOICE_WAV_FMT_MAGIC && data_end.saturating_sub(data_start) >= 16 {
+            let sr_bytes: [u8; 4] = [
+                wav_bytes[data_start + 4],
+                wav_bytes[data_start + 5],
+                wav_bytes[data_start + 6],
+                wav_bytes[data_start + 7],
+            ];
+            let parsed_sr: u32 = u32::from_le_bytes(sr_bytes);
+            if parsed_sr >= 8_000 {
+                sample_rate_hz = parsed_sr;
+            }
+        } else if chunk_id == VOICE_WAV_DATA_MAGIC {
+            pcm_data = Some(wav_bytes[data_start..data_end].to_vec());
+            break;
+        }
+        let padded: usize = chunk_size.saturating_add(chunk_size % 2);
+        let next_cursor: usize = data_start.saturating_add(padded);
+        if next_cursor <= cursor {
+            break;
+        }
+        cursor = next_cursor;
+    }
+    pcm_data.map(|bytes: Vec<u8>| (sample_rate_hz, bytes))
+}
+
+/// Wraps raw mono 16-bit little-endian PCM bytes into an in-memory RIFF/WAVE container.
+///
+/// # Arguments
+///
+/// - `u32` - Mono PCM sample rate in Hz.
+/// - `&[u8]` - Raw little-endian signed 16-bit PCM byte buffer.
+///
+/// # Returns
+///
+/// - `Vec<u8>` - Complete RIFF/WAVE binary payload.
+#[must_use]
+pub fn encode_pcm_le_to_wav_bytes(sample_rate_hz: u32, pcm_le_bytes: &[u8]) -> Vec<u8> {
+    let sr: u32 = sample_rate_hz.max(8_000);
+    let data_len: u32 = pcm_le_bytes.len().min(u32::MAX as usize) as u32;
+    let riff_size: u32 = 36u32.saturating_add(data_len);
+    let byte_rate: u32 = sr.saturating_mul(2);
+    let mut out: Vec<u8> = Vec::with_capacity(44usize.saturating_add(pcm_le_bytes.len()));
+    out.extend_from_slice(VOICE_WAV_RIFF_MAGIC);
+    out.extend_from_slice(&riff_size.to_le_bytes());
+    out.extend_from_slice(VOICE_WAV_WAVE_MAGIC);
+    out.extend_from_slice(VOICE_WAV_FMT_MAGIC);
+    out.extend_from_slice(&16u32.to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&sr.to_le_bytes());
+    out.extend_from_slice(&byte_rate.to_le_bytes());
+    out.extend_from_slice(&2u16.to_le_bytes());
+    out.extend_from_slice(&16u16.to_le_bytes());
+    out.extend_from_slice(VOICE_WAV_DATA_MAGIC);
+    out.extend_from_slice(&data_len.to_le_bytes());
+    out.extend_from_slice(pcm_le_bytes);
+    out
+}
+
+/// Sequentially touches up to `max_bytes` of a local model file to warm the OS filesystem page cache asynchronously.
+///
+/// # Arguments
+///
+/// - `&Path` - Local model weight path on disk.
+/// - `usize` - Maximum number of leading bytes to read into the OS page cache.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn warm_file_os_page_cache(path: &Path, max_bytes: usize) {
+    let Ok(mut file) = File::open(path) else {
+        return;
+    };
+    let mut buf: Vec<u8> = vec![0u8; VOICE_PREWARM_CHUNK_BYTES];
+    let mut total: usize = 0;
+    while total < max_bytes {
+        let to_read: usize = (max_bytes - total).min(buf.len());
+        match file.read(&mut buf[..to_read]) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => {
+                total = total.saturating_add(n);
+            }
+        }
+    }
 }
 
 /// Converts a raw displayed assistant Markdown message into clean natural spoken prose matching on-screen text while stripping hidden `euv-ui`/`subagent` JSON fences and Markdown markers.
@@ -1244,6 +1478,7 @@ fn synthesize_local_neural_to_wav(
             weight_file.display()
         ));
     }
+    let threads_str: String = optimal_voice_cpu_threads().to_string();
     let is_piper_model: bool =
         model_id == VOICE_MODEL_ID_PIPER_ZH || model_id == VOICE_MODEL_ID_PIPER_EN;
     if !is_piper_model
@@ -1257,6 +1492,8 @@ fn synthesize_local_neural_to_wav(
         let output: Output = Command::new(&sherpa_bin)
             .arg(model_flag)
             .arg(&weight_file)
+            .arg(VOICE_SHERPA_ARG_NUM_THREADS)
+            .arg(&threads_str)
             .arg(VOICE_SHERPA_ARG_OUTPUT_FILENAME)
             .arg(output_path)
             .arg(text)
@@ -1284,6 +1521,8 @@ fn synthesize_local_neural_to_wav(
             .arg(VOICE_ARG_OUTPUT)
             .arg(output_path)
             .arg(text)
+            .env(VOICE_ENV_OMP_NUM_THREADS, &threads_str)
+            .env(VOICE_ENV_ORT_NUM_THREADS, &threads_str)
             .output()
             .map_err(|err: io::Error| format!("launch kokoro-tts failed: {err}"))?;
         if !output.status.success() {
@@ -1300,11 +1539,19 @@ fn synthesize_local_neural_to_wav(
         ));
     }
     if let Some(piper_bin) = resolve_voice_runner_binary(&[VOICE_CMD_PIPER]) {
+        let safe_rate: f32 = config
+            .get_tts_rate()
+            .clamp(VOICE_TTS_RATE_MIN, VOICE_TTS_RATE_MAX);
+        let length_scale: String = format!("{:.3}", 1.0 / safe_rate);
         let mut child: Child = Command::new(&piper_bin)
             .arg(VOICE_ARG_MODEL)
             .arg(&weight_file)
+            .arg(VOICE_PIPER_ARG_LENGTH_SCALE)
+            .arg(&length_scale)
             .arg(VOICE_ARG_OUTPUT_FILE)
             .arg(output_path)
+            .env(VOICE_ENV_OMP_NUM_THREADS, &threads_str)
+            .env(VOICE_ENV_ORT_NUM_THREADS, &threads_str)
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
@@ -1452,8 +1699,13 @@ fn transcribe_local_onnx(
         .parent()
         .unwrap_or(models_dir)
         .join(VOICE_SHERPA_ARG_TOKENS_FILE);
+    let threads_str: String = optimal_voice_cpu_threads().to_string();
     let mut cmd: Command = Command::new(&sherpa_bin);
-    let _: &mut Command = cmd.arg(VOICE_SHERPA_ARG_SENSEVOICE_MODEL).arg(&model_path);
+    let _: &mut Command = cmd
+        .arg(VOICE_SHERPA_ARG_SENSEVOICE_MODEL)
+        .arg(&model_path)
+        .arg(VOICE_SHERPA_ARG_NUM_THREADS)
+        .arg(&threads_str);
     if tokens_path.is_file() {
         let _: &mut Command = cmd.arg(VOICE_SHERPA_ARG_TOKENS).arg(&tokens_path);
     }
@@ -1524,6 +1776,7 @@ fn transcribe_local_whisper(
     };
     let lang: String = config.get_stt_language().clone();
     let iso_lang: &str = lang.split(['-', '_']).next().unwrap_or(VOICE_LANG_AUTO);
+    let threads_str: String = optimal_voice_cpu_threads().to_string();
     let output: Output = Command::new(&cli_bin)
         .arg("-m")
         .arg(&model_path)
@@ -1531,7 +1784,13 @@ fn transcribe_local_whisper(
         .arg(audio_path)
         .arg("-l")
         .arg(iso_lang)
-        .arg("-nt")
+        .arg("-t")
+        .arg(&threads_str)
+        .arg(VOICE_WHISPER_ARG_BEAM_SIZE)
+        .arg("1")
+        .arg(VOICE_WHISPER_ARG_BEST_OF)
+        .arg("1")
+        .arg(VOICE_WHISPER_ARG_NO_TIMESTAMPS)
         .output()
         .map_err(|err: io::Error| format!("launch {} failed: {err}", cli_bin.display()))?;
     if !output.status.success() {
@@ -1652,6 +1911,14 @@ pub(crate) fn spawn_ffmpeg_mic_recorder(out_wav: &Path) -> Result<Child, String>
         .arg("-y")
         .arg(VOICE_FFMPEG_ARG_LOGLEVEL)
         .arg(VOICE_FFMPEG_ARG_QUIET)
+        .arg(VOICE_FFMPEG_ARG_FFLAGS)
+        .arg(VOICE_FFMPEG_VAL_NOBUFFER)
+        .arg(VOICE_FFMPEG_ARG_FLAGS)
+        .arg(VOICE_FFMPEG_VAL_LOW_DELAY)
+        .arg(VOICE_FFMPEG_ARG_PROBESIZE)
+        .arg(VOICE_FFMPEG_VAL_PROBESIZE)
+        .arg(VOICE_FFMPEG_ARG_ANALYZEDURATION)
+        .arg(VOICE_FFMPEG_VAL_ZERO)
         .arg("-f")
         .arg(fmt)
         .arg("-i")
@@ -1668,6 +1935,125 @@ pub(crate) fn spawn_ffmpeg_mic_recorder(out_wav: &Path) -> Result<Child, String>
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|err: io::Error| format!("spawn cross-platform ffmpeg recorder failed: {err}"))
+}
+
+/// Spawns a zero-buffering cross-platform open-source `ffmpeg` live 16 kHz mono `s16le` PCM capture stream to `stdout` (`pipe:1`), eliminating 200–500ms default input buffering.
+///
+/// # Returns
+///
+/// - `Result<Child, String>` - Live `ffmpeg` capture child process with `stdout` piped.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn spawn_low_latency_ffmpeg_pcm_stream() -> Result<Child, String> {
+    let Some(ffmpeg_bin) = resolve_voice_runner_binary(&[VOICE_CMD_FFMPEG]) else {
+        return Err(ERR_VOICE_FFMPEG_MISSING.to_string());
+    };
+    #[cfg(target_os = "macos")]
+    let (fmt, input): (&str, &str) = (VOICE_FFMPEG_FMT_MACOS, VOICE_FFMPEG_INPUT_MACOS);
+    #[cfg(target_os = "linux")]
+    let (fmt, input): (&str, &str) = (VOICE_FFMPEG_FMT_LINUX, VOICE_FFMPEG_INPUT_LINUX);
+    #[cfg(target_os = "windows")]
+    let (fmt, input): (&str, &str) = (VOICE_FFMPEG_FMT_WIN, VOICE_FFMPEG_INPUT_WIN);
+    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+    let (fmt, input): (&str, &str) = ("pulse", "default");
+    Command::new(&ffmpeg_bin)
+        .arg(VOICE_FFMPEG_ARG_LOGLEVEL)
+        .arg(VOICE_FFMPEG_ARG_QUIET)
+        .arg(VOICE_FFMPEG_ARG_FFLAGS)
+        .arg(VOICE_FFMPEG_VAL_NOBUFFER)
+        .arg(VOICE_FFMPEG_ARG_FLAGS)
+        .arg(VOICE_FFMPEG_VAL_LOW_DELAY)
+        .arg(VOICE_FFMPEG_ARG_PROBESIZE)
+        .arg(VOICE_FFMPEG_VAL_PROBESIZE)
+        .arg(VOICE_FFMPEG_ARG_ANALYZEDURATION)
+        .arg(VOICE_FFMPEG_VAL_ZERO)
+        .arg("-f")
+        .arg(fmt)
+        .arg("-i")
+        .arg(input)
+        .arg("-ac")
+        .arg("1")
+        .arg("-ar")
+        .arg(VOICE_FFMPEG_RATE_16K)
+        .arg("-f")
+        .arg(VOICE_FFMPEG_VAL_S16LE)
+        .arg(VOICE_FFMPEG_VAL_PIPE1)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|err: io::Error| format!("spawn low-latency ffmpeg pcm stream failed: {err}"))
+}
+
+/// Spawns a persistent low-latency `ffplay` raw `s16le` PCM sink accepting continuous audio chunks on `stdin` with 0ms inter-chunk silence.
+///
+/// # Arguments
+///
+/// - `u32` - Mono PCM sample rate in Hz (e.g. `22_050` or `24_000`).
+///
+/// # Returns
+///
+/// - `Result<Child, String>` - Long-lived `ffplay` child process with piped `stdin`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn spawn_persistent_ffplay_raw_pcm_sink(sample_rate_hz: u32) -> Result<Child, String> {
+    let Some(ffplay_bin) = resolve_voice_runner_binary(&[VOICE_CMD_FFPLAY]) else {
+        return Err(ERR_VOICE_NO_PLAYER.to_string());
+    };
+    let rate_str: String = sample_rate_hz.max(8_000).to_string();
+    Command::new(&ffplay_bin)
+        .arg("-f")
+        .arg(VOICE_FFMPEG_VAL_S16LE)
+        .arg("-ar")
+        .arg(&rate_str)
+        .arg("-ac")
+        .arg("1")
+        .arg(VOICE_FFMPEG_ARG_NODISP)
+        .arg(VOICE_FFMPEG_ARG_AUTOEXIT)
+        .arg(VOICE_FFMPEG_ARG_LOGLEVEL)
+        .arg(VOICE_FFMPEG_ARG_QUIET)
+        .arg(VOICE_FFMPEG_ARG_FFLAGS)
+        .arg(VOICE_FFMPEG_VAL_NOBUFFER)
+        .arg(VOICE_FFMPEG_ARG_FLAGS)
+        .arg(VOICE_FFMPEG_VAL_LOW_DELAY)
+        .arg(VOICE_FFMPEG_ARG_PROBESIZE)
+        .arg(VOICE_FFMPEG_VAL_PROBESIZE)
+        .arg(VOICE_FFMPEG_ARG_ANALYZEDURATION)
+        .arg(VOICE_FFMPEG_VAL_ZERO)
+        .arg("-")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|err: io::Error| format!("spawn persistent ffplay raw pcm sink failed: {err}"))
+}
+
+/// Synthesizes `text` into an in-memory `(sample_rate_hz, raw_s16le_pcm_bytes, duration_ms)` tuple using local open-source neural runners or OpenAI-compatible WAV endpoints, immediately removing any transient file.
+///
+/// # Arguments
+///
+/// - `&str` - Non-empty text to synthesize.
+/// - `&VoiceConfig` - Active voice configuration.
+/// - `&Path` - Root local voice models directory.
+///
+/// # Returns
+///
+/// - `Result<(u32, Vec<u8>, u64), String>` - Sample rate, raw `s16le` PCM bytes, and elapsed synthesis ms.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn synthesize_to_pcm_in_dir(
+    text: &str,
+    config: &VoiceConfig,
+    models_dir: &Path,
+) -> Result<(u32, Vec<u8>, u64), String> {
+    let tmp_wav: PathBuf = make_voice_temp_path(VOICE_STEM_NEURAL_TTS, VOICE_WAV_EXT);
+    let synth_res: VoiceSynthesisResult =
+        synthesize_to_wav_in_dir(text, config, models_dir, &tmp_wav)?;
+    let wav_bytes: Vec<u8> = fs::read(&tmp_wav).map_err(|err: io::Error| {
+        let _: Result<(), io::Error> = fs::remove_file(&tmp_wav);
+        format!("read synthesized wav failed: {err}")
+    })?;
+    let _: Result<(), io::Error> = fs::remove_file(&tmp_wav);
+    let (sample_rate_hz, pcm_bytes): (u32, Vec<u8>) =
+        parse_wav_pcm_bytes(&wav_bytes).ok_or_else(|| ERR_VOICE_INVALID_WAV_HEADER.to_string())?;
+    Ok((sample_rate_hz, pcm_bytes, synth_res.get_duration_ms()))
 }
 
 /// Reads one mono 16-bit little-endian PCM frame (`frame_samples` samples) from a live `ffmpeg` stdout pipe for real-time VAD analysis.

@@ -16,6 +16,24 @@ fn format_voice_call_elapsed(elapsed_secs: u64) -> String {
     format!("{mins:02}:{secs:02}")
 }
 
+/// Formats a millisecond latency metric (`"120ms"` or `"--"` when not yet measured).
+///
+/// # Arguments
+///
+/// - `u64` - Latency measurement in milliseconds (`0` when not yet recorded).
+///
+/// # Returns
+///
+/// - `String` - Compact millisecond text or dash placeholder.
+#[must_use]
+fn format_voice_latency_ms(ms: u64) -> String {
+    if ms == 0 {
+        VCALL_HUD_DASH.to_string()
+    } else {
+        format!("{ms}ms")
+    }
+}
+
 /// Resolves the semantic orb base color for a [`VoiceCallState`] strictly from [`ThemePalette`].
 ///
 /// # Arguments
@@ -156,6 +174,103 @@ fn draw_voice_call_orb_and_waveform(
     }
 }
 
+/// Mounts a compact segmented/toggle pill chip for the Voice Call latency tuning bar with strictly matching `Radius(RADIUS_PILL)` across idle and hover states.
+///
+/// # Arguments
+///
+/// - `&str` - Concise visible chip label.
+/// - `&str` - Accessible screen-reader / automation label.
+/// - `bool` - Whether the chip is currently selected/enabled.
+/// - `ThemeTokens` - Active design tokens.
+/// - `F` - Click event handler closure.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted compact tuning pill button handle.
+#[must_use]
+fn mount_voice_call_tuning_chip<F>(
+    label: &str,
+    a11y_label: &str,
+    active: bool,
+    tokens: ThemeTokens,
+    on_click: F,
+) -> NodeId
+where
+    F: Fn(&UiEvent) + 'static,
+{
+    let pal: ThemePalette = tokens.get_palette();
+    let geo: ThemeGeometry = tokens.get_geometry();
+    let idle_bg: Color = if active {
+        pal.get_primary()
+    } else {
+        pal.get_card()
+    };
+    let hover_bg: Color = if active {
+        blend_over(pal.get_foreground().with_alpha(24), pal.get_primary())
+    } else {
+        pal.get_muted()
+    };
+    let border_col: Color = if active {
+        pal.get_primary()
+    } else {
+        pal.get_border()
+    };
+    let fg_col: Color = if active {
+        pal.readable_foreground_with(pal.get_primary_foreground(), idle_bg)
+    } else {
+        pal.readable_foreground_with(pal.get_foreground(), idle_bg)
+    };
+    let lbl_style: Style = style! {
+        FontSize(11.0)
+        FontWeight::SemiBold
+        TextColor(fg_col)
+        PointerEvents::None
+    };
+    let chip_style: Style = style! {
+        Width(Length::FitContent)
+        Height(Length::Px(VCALL_CHIP_BTN_HEIGHT_PX))
+        FlexDirection::Row
+        AlignItems::Center
+        JustifyContent::Center
+        Padding(Edges::symmetric(0.0, 10.0))
+        Background(idle_bg)
+        Border::new(geo.get_border_width(), border_col)
+        Radius(RADIUS_PILL)
+        CursorIcon::Pointer
+        FlexShrink(0.0)
+    };
+    let hover_paint: PaintStyle = style! {
+        Background(hover_bg)
+        Border::new(geo.get_border_width(), border_col)
+        Radius(RADIUS_PILL)
+    }
+    .get_paint();
+    let lbl_owned: String = label.to_string();
+    let a11y_owned: String = a11y_label.to_string();
+    let chip: NodeId = view! {
+        row {
+            style: chip_style
+            role: A11yRole::Button
+            a11y_label: a11y_owned
+            on_click: on_click
+            text {
+                style: lbl_style
+                { lbl_owned }
+            }
+        }
+    };
+    let ctx: Context = current_context();
+    ctx.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            if let Some(node) = tree.get_node_mut(chip) {
+                let _: &mut SceneNode = node.set_hover_style(Some(hover_paint));
+            }
+        },
+        (),
+    );
+    chip
+}
+
 /// Mounts a tactile circular/pill control button for the Voice Call dock with strictly matching `Radius(RADIUS_PILL)` across idle and hover states.
 ///
 /// # Arguments
@@ -261,13 +376,83 @@ where
     btn
 }
 
-/// Mounts the custom-drawn full-featured GPU Voice Call interface with live status header, animated orb + 24-bar waveform, dual-stream STT/TTS captions, open-source model readiness CTA, and tactile circular call controls.
+/// Mounts the real-time Latency Telemetry HUD pill bar showing active pipeline mode, `STT · LLM · TTS · TTFA` timings, and RAM phrase cache hits.
 ///
 /// # Arguments
 ///
-/// - `Signal<VoiceCallSnapshot>` - Reactive live voice call snapshot driving orb, waveform, timer, and captions.
-/// - `(FMute, FFlush, FInterrupt)` - Tuple of `(on_toggle_mute, on_flush_utterance, on_interrupt)` callbacks.
-/// - `(FEnd, FDownload)` - Tuple of `(on_end_call, on_download_models)` callbacks.
+/// - `&VoiceCallSnapshot` - Current live voice call telemetry snapshot.
+/// - `ThemeTokens` - Active live design tokens.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted compact latency telemetry pill bar node.
+#[must_use]
+fn mount_voice_call_latency_hud(snap: &VoiceCallSnapshot, tokens: ThemeTokens) -> NodeId {
+    let pal: ThemePalette = tokens.get_palette();
+    let geo: ThemeGeometry = tokens.get_geometry();
+    let pipeline_badge: NodeId = view! {
+        EuvBadge {
+            label: snap.get_pipeline_mode_label().clone()
+            tone: EuvTone::Primary
+            tokens: tokens
+        }
+    };
+    let metrics_text: String = format!(
+        "STT {} · LLM {} · TTS {} · TTFA {}",
+        format_voice_latency_ms(snap.get_last_stt_ms()),
+        format_voice_latency_ms(snap.get_last_llm_ttft_ms()),
+        format_voice_latency_ms(snap.get_last_tts_first_audio_ms()),
+        format_voice_latency_ms(snap.get_last_turn_ttfa_ms()),
+    );
+    let metrics_style: Style = style! {
+        FontFamily::Monospace
+        FontSize(11.0)
+        FontWeight::Medium
+        TextColor(pal.get_muted_foreground())
+        FlexShrink(1.0)
+    };
+    let cache_hits: u64 = snap.get_cache_hits();
+    let cache_label: String = format!("{VCALL_HUD_CACHE_PREFIX} {cache_hits}");
+    let hud_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Row
+        FlexWrap::Wrap
+        AlignItems::Center
+        JustifyContent::SpaceBetween
+        Gap(6.0)
+        Padding(Edges::symmetric(6.0, 10.0))
+        Background(blend_over(pal.get_muted().with_alpha(110), pal.get_card()))
+        Border::new(geo.get_border_width(), pal.get_border())
+        Radius(geo.get_radius_md())
+        FlexShrink(0.0)
+    };
+    view! {
+        row {
+            style: hud_style
+            { pipeline_badge }
+            text {
+                style: metrics_style
+                { metrics_text }
+            }
+            if cache_hits > 0 {
+                EuvBadge {
+                    label: cache_label
+                    tone: EuvTone::Neutral
+                    tokens: tokens
+                }
+            }
+        }
+    }
+}
+
+/// Mounts the custom-drawn full-featured Ultra-Low-Latency GPU Voice Call interface with live status header, real-time Latency Telemetry HUD, animated orb + 24-bar waveform, live interim + final dual-stream STT/TTS captions, Turbo/Balanced/Relaxed endpointing + Auto Barge-In + Chime controls, open-source model readiness CTA, and tactile circular call controls.
+///
+/// # Arguments
+///
+/// - `Signal<VoiceCallSnapshot>` - Reactive live voice call snapshot driving orb, waveform, latency HUD, timer, and captions.
+/// - `(FM, FF, FI)` - Tuple of `(on_toggle_mute, on_flush_utterance, on_interrupt)` callbacks.
+/// - `(FE, FD)` - Tuple of `(on_end_call, on_download_models)` callbacks.
+/// - `(FMode, FB, FC)` - Tuple of `(on_set_endpointing, on_toggle_auto_barge_in, on_toggle_earcon)` low-latency tuning callbacks.
 /// - `ThemeTokens` - Active design tokens.
 /// - `bool` - Whether reduced-motion mode is enabled.
 ///
@@ -275,27 +460,35 @@ where
 ///
 /// - `NodeId` - Mounted custom GPU Voice Call overlay panel handle.
 #[must_use]
-pub fn mount_voice_call_overlay<FMute, FFlush, FInterrupt, FEnd, FDownload>(
+pub fn mount_voice_call_overlay<FM, FF, FI, FE, FD, FMode, FB, FC>(
     snapshot_sig: Signal<VoiceCallSnapshot>,
-    speech_actions: (FMute, FFlush, FInterrupt),
-    session_actions: (FEnd, FDownload),
+    speech_actions: (FM, FF, FI),
+    session_actions: (FE, FD),
+    tuning_actions: (FMode, FB, FC),
     tokens: ThemeTokens,
     reduced_motion: bool,
 ) -> NodeId
 where
-    FMute: Fn(&UiEvent) + 'static,
-    FFlush: Fn(&UiEvent) + 'static,
-    FInterrupt: Fn(&UiEvent) + 'static,
-    FEnd: Fn(&UiEvent) + 'static,
-    FDownload: Fn(&UiEvent) + 'static,
+    FM: Fn(&UiEvent) + 'static,
+    FF: Fn(&UiEvent) + 'static,
+    FI: Fn(&UiEvent) + 'static,
+    FE: Fn(&UiEvent) + 'static,
+    FD: Fn(&UiEvent) + 'static,
+    FMode: Fn(VoiceEndpointingMode) + 'static,
+    FB: Fn(&UiEvent) + 'static,
+    FC: Fn(&UiEvent) + 'static,
 {
-    let (on_mute_raw, on_flush_raw, on_interrupt_raw): (FMute, FFlush, FInterrupt) = speech_actions;
-    let (on_end_raw, on_download_raw): (FEnd, FDownload) = session_actions;
-    let on_mute: Rc<FMute> = Rc::new(on_mute_raw);
-    let on_flush: Rc<FFlush> = Rc::new(on_flush_raw);
-    let on_interrupt: Rc<FInterrupt> = Rc::new(on_interrupt_raw);
-    let on_end: Rc<FEnd> = Rc::new(on_end_raw);
-    let on_download: Rc<FDownload> = Rc::new(on_download_raw);
+    let (on_mute_raw, on_flush_raw, on_interrupt_raw): (FM, FF, FI) = speech_actions;
+    let (on_end_raw, on_download_raw): (FE, FD) = session_actions;
+    let (on_endpoint_raw, on_barge_raw, on_earcon_raw): (FMode, FB, FC) = tuning_actions;
+    let on_mute: Rc<FM> = Rc::new(on_mute_raw);
+    let on_flush: Rc<FF> = Rc::new(on_flush_raw);
+    let on_interrupt: Rc<FI> = Rc::new(on_interrupt_raw);
+    let on_end: Rc<FE> = Rc::new(on_end_raw);
+    let on_download: Rc<FD> = Rc::new(on_download_raw);
+    let on_endpoint: Rc<FMode> = Rc::new(on_endpoint_raw);
+    let on_barge: Rc<FB> = Rc::new(on_barge_raw);
+    let on_earcon: Rc<FC> = Rc::new(on_earcon_raw);
     let (safe_sig, _): (Signal<SafeAreaInsets>, Signal<ThemeMode>) = use_window();
     let init_safe: SafeAreaInsets = safe_sig.get_untracked();
     let build_call_card = move || -> Vec<NodeId> {
@@ -373,6 +566,7 @@ where
                 }
             }
         };
+        let latency_hud: NodeId = mount_voice_call_latency_hud(&snap, live_tok);
         let energy: f32 = snap.get_energy_level();
         let bars_owned: Vec<f32> = snap.get_waveform_bars().clone();
         let canvas_style: Style = style! {
@@ -398,7 +592,7 @@ where
             FlexDirection::Column
             AlignItems::Center
             JustifyContent::Center
-            Padding(Edges::symmetric(4.0, 0.0))
+            Padding(Edges::symmetric(2.0, 0.0))
             FlexShrink(0.0)
         };
         let orb_stage: NodeId = view! {
@@ -416,12 +610,16 @@ where
             TextColor(pal.get_muted_foreground())
             FlexShrink(0.0)
         };
-        let you_text: String = if snap.get_user_transcript().trim().is_empty() {
+        let has_interim: bool = call_state == VoiceCallState::Listening
+            && !snap.get_interim_transcript().trim().is_empty();
+        let you_text: String = if has_interim {
+            snap.get_interim_transcript().clone()
+        } else if snap.get_user_transcript().trim().is_empty() {
             VCALL_EMPTY_YOU.to_string()
         } else {
             snap.get_user_transcript().clone()
         };
-        let you_color: Color = if snap.get_user_transcript().trim().is_empty() {
+        let you_color: Color = if !has_interim && snap.get_user_transcript().trim().is_empty() {
             pal.get_muted_foreground()
         } else {
             pal.get_foreground()
@@ -452,7 +650,7 @@ where
         };
         let queued_count: usize = snap.get_queued_tts_sentences();
         let queue_label: String = format!("{queued_count} {VCALL_QUEUE_SUFFIX}");
-        let ai_head_style: Style = style! {
+        let cap_head_style: Style = style! {
             Width(Length::Percent(100.0))
             FlexDirection::Row
             JustifyContent::SpaceBetween
@@ -473,9 +671,19 @@ where
         let caption_panel: NodeId = view! {
             column {
                 style: caption_card_style
-                text {
-                    style: cap_label_style
-                    { VCALL_CAPTION_YOU }
+                row {
+                    style: cap_head_style
+                    text {
+                        style: cap_label_style
+                        { VCALL_CAPTION_YOU }
+                    }
+                    if has_interim {
+                        EuvBadge {
+                            label: VCALL_LIVE_INTERIM_BADGE.to_string()
+                            tone: EuvTone::Warning
+                            tokens: live_tok
+                        }
+                    }
                 }
                 text {
                     style: you_body_style
@@ -483,7 +691,7 @@ where
                 }
                 { cap_div }
                 row {
-                    style: ai_head_style
+                    style: cap_head_style
                     text {
                         style: cap_label_style
                         { VCALL_CAPTION_AI }
@@ -502,12 +710,84 @@ where
                 }
             }
         };
+        let ep_mode: VoiceEndpointingMode = snap.get_endpointing_mode();
+        let cb_ep_turbo: Rc<FMode> = Rc::clone(&on_endpoint);
+        let turbo_chip: NodeId = mount_voice_call_tuning_chip(
+            VoiceEndpointingMode::Turbo.display_label(),
+            VCALL_A11Y_ENDPOINT_TURBO,
+            ep_mode == VoiceEndpointingMode::Turbo,
+            live_tok,
+            move |_: &UiEvent| cb_ep_turbo(VoiceEndpointingMode::Turbo),
+        );
+        let cb_ep_bal: Rc<FMode> = Rc::clone(&on_endpoint);
+        let bal_chip: NodeId = mount_voice_call_tuning_chip(
+            VoiceEndpointingMode::Balanced.display_label(),
+            VCALL_A11Y_ENDPOINT_BALANCED,
+            ep_mode == VoiceEndpointingMode::Balanced,
+            live_tok,
+            move |_: &UiEvent| cb_ep_bal(VoiceEndpointingMode::Balanced),
+        );
+        let cb_ep_rel: Rc<FMode> = Rc::clone(&on_endpoint);
+        let rel_chip: NodeId = mount_voice_call_tuning_chip(
+            VoiceEndpointingMode::Relaxed.display_label(),
+            VCALL_A11Y_ENDPOINT_RELAXED,
+            ep_mode == VoiceEndpointingMode::Relaxed,
+            live_tok,
+            move |_: &UiEvent| cb_ep_rel(VoiceEndpointingMode::Relaxed),
+        );
+        let cb_barge: Rc<FB> = Rc::clone(&on_barge);
+        let barge_chip: NodeId = mount_voice_call_tuning_chip(
+            VCALL_BTN_BARGE_IN,
+            VCALL_A11Y_BARGE_IN,
+            snap.get_auto_barge_in(),
+            live_tok,
+            move |ev: &UiEvent| cb_barge(ev),
+        );
+        let cb_earcon: Rc<FC> = Rc::clone(&on_earcon);
+        let earcon_chip: NodeId = mount_voice_call_tuning_chip(
+            VCALL_BTN_EARCON,
+            VCALL_A11Y_EARCON,
+            snap.get_earcon_enabled(),
+            live_tok,
+            move |ev: &UiEvent| cb_earcon(ev),
+        );
+        let seg_group_style: Style = style! {
+            FlexDirection::Row
+            AlignItems::Center
+            Gap(4.0)
+            FlexShrink(0.0)
+        };
+        let tuning_row_style: Style = style! {
+            Width(Length::Percent(100.0))
+            FlexDirection::Row
+            FlexWrap::Wrap
+            JustifyContent::SpaceBetween
+            AlignItems::Center
+            Gap(6.0)
+            FlexShrink(0.0)
+        };
+        let tuning_row: NodeId = view! {
+            row {
+                style: tuning_row_style
+                row {
+                    style: seg_group_style
+                    { turbo_chip }
+                    { bal_chip }
+                    { rel_chip }
+                }
+                row {
+                    style: seg_group_style
+                    { barge_chip }
+                    { earcon_chip }
+                }
+            }
+        };
         let mute_lbl: &str = if snap.get_muted() {
             VCALL_BTN_UNMUTE
         } else {
             VCALL_BTN_MUTE
         };
-        let cb_mute: Rc<FMute> = Rc::clone(&on_mute);
+        let cb_mute: Rc<FM> = Rc::clone(&on_mute);
         let mute_btn: NodeId = mount_voice_call_control_btn(
             mute_lbl,
             VCALL_A11Y_MUTE,
@@ -516,7 +796,7 @@ where
             live_tok,
             move |ev: &UiEvent| cb_mute(ev),
         );
-        let cb_flush: Rc<FFlush> = Rc::clone(&on_flush);
+        let cb_flush: Rc<FF> = Rc::clone(&on_flush);
         let flush_btn: NodeId = mount_voice_call_control_btn(
             VCALL_BTN_FLUSH,
             VCALL_A11Y_FLUSH,
@@ -525,7 +805,7 @@ where
             live_tok,
             move |ev: &UiEvent| cb_flush(ev),
         );
-        let cb_int: Rc<FInterrupt> = Rc::clone(&on_interrupt);
+        let cb_int: Rc<FI> = Rc::clone(&on_interrupt);
         let interrupt_btn: NodeId = mount_voice_call_control_btn(
             VCALL_BTN_INTERRUPT,
             VCALL_A11Y_INTERRUPT,
@@ -534,7 +814,7 @@ where
             live_tok,
             move |ev: &UiEvent| cb_int(ev),
         );
-        let cb_end: Rc<FEnd> = Rc::clone(&on_end);
+        let cb_end: Rc<FE> = Rc::clone(&on_end);
         let end_btn: NodeId = mount_voice_call_control_btn(
             VCALL_BTN_END_CALL,
             VCALL_A11Y_END_CALL,
@@ -562,7 +842,13 @@ where
                 { end_btn }
             }
         };
-        let mut sections: Vec<NodeId> = vec![header_row, orb_stage, caption_panel];
+        let mut sections: Vec<NodeId> = vec![
+            header_row,
+            latency_hud,
+            orb_stage,
+            caption_panel,
+            tuning_row,
+        ];
         if !snap.get_models_ready() {
             let hint_text: String = snap.get_status_hint().clone();
             let warn_alert: NodeId = view! {
@@ -573,7 +859,7 @@ where
                     tokens: live_tok
                 }
             };
-            let cb_dl: Rc<FDownload> = Rc::clone(&on_download);
+            let cb_dl: Rc<FD> = Rc::clone(&on_download);
             let dl_btn: NodeId = view! {
                 EuvButton {
                     label: VCALL_BTN_DOWNLOAD_MODELS.to_string()

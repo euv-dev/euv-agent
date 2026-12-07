@@ -153,4 +153,32 @@ pub struct VoiceCallSnapshot {
     pub(crate) models_ready: bool,
     /// Concise status or actionable model-download guidance message.
     pub(crate) status_hint: String,
+    /// Elapsed milliseconds for the most recent local open-source STT transcription (`0` before first turn).
+    #[get(type(copy))]
+    pub(crate) last_stt_ms: u64,
+    /// Elapsed milliseconds from LLM request dispatch to first streamed response delta (`0` before first turn).
+    #[get(type(copy))]
+    pub(crate) last_llm_ttft_ms: u64,
+    /// Elapsed milliseconds from first TTS chunk enqueue to first synthesized audio output (`0` before first turn).
+    #[get(type(copy))]
+    pub(crate) last_tts_first_audio_ms: u64,
+    /// Total end-to-end Time-To-First-Audio (speech end to first audible AI sample) in milliseconds.
+    #[get(type(copy))]
+    pub(crate) last_turn_ttfa_ms: u64,
+    /// Cumulative number of 0ms RAM LRU phrase synthesis cache hits during this call.
+    #[get(type(copy))]
+    pub(crate) cache_hits: u64,
+    /// Active TTS execution pipeline label (`"Persistent Stream"`, `"Parallel Prefetch"`, or `"Cloud API Stream"`).
+    pub(crate) pipeline_mode_label: String,
+    /// Active VAD silence endpointing profile (`Turbo`, `Balanced`, or `Relaxed`).
+    #[get(type(copy))]
+    pub(crate) endpointing_mode: VoiceEndpointingMode,
+    /// Whether full-duplex automatic voice barge-in is enabled while AI is thinking or speaking.
+    #[get(type(copy))]
+    pub(crate) auto_barge_in: bool,
+    /// Whether pure-Rust instant acoustic feedback earcon chimes are enabled.
+    #[get(type(copy))]
+    pub(crate) earcon_enabled: bool,
+    /// Live speculative partial STT preview captured while the user is still speaking an utterance.
+    pub(crate) interim_transcript: String,
 }

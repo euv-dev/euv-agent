@@ -118,6 +118,82 @@ impl VoiceCallState {
     }
 }
 
+impl VoiceEndpointingMode {
+    /// Returns the trailing silence timeout in milliseconds for this endpointing profile.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Silence duration in milliseconds (`280`, `420`, or `700`).
+    #[must_use]
+    pub fn silence_timeout_ms(self) -> u64 {
+        match self {
+            Self::Turbo => VOICE_ENDPOINTING_TURBO_MS,
+            Self::Balanced => VOICE_ENDPOINTING_BALANCED_MS,
+            Self::Relaxed => VOICE_ENDPOINTING_RELAXED_MS,
+        }
+    }
+
+    /// Returns the canonical lowercase string label for this endpointing profile.
+    ///
+    /// # Returns
+    ///
+    /// - `&'static str` - `"turbo"`, `"balanced"`, or `"relaxed"`.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Turbo => VOICE_ENDPOINTING_LABEL_TURBO,
+            Self::Balanced => VOICE_ENDPOINTING_LABEL_BALANCED,
+            Self::Relaxed => VOICE_ENDPOINTING_LABEL_RELAXED,
+        }
+    }
+
+    /// Returns the human-readable segmented pill label shown in the Voice Call HUD.
+    ///
+    /// # Returns
+    ///
+    /// - `&'static str` - `"Turbo"`, `"Balanced"`, or `"Relaxed"`.
+    #[must_use]
+    pub fn display_label(self) -> &'static str {
+        match self {
+            Self::Turbo => VOICE_ENDPOINTING_DISPLAY_TURBO,
+            Self::Balanced => VOICE_ENDPOINTING_DISPLAY_BALANCED,
+            Self::Relaxed => VOICE_ENDPOINTING_DISPLAY_RELAXED,
+        }
+    }
+
+    /// Maps a segmented control index (`0..=2`) to its corresponding [`VoiceEndpointingMode`].
+    ///
+    /// # Arguments
+    ///
+    /// - `usize` - Zero-based segmented control index.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Matching endpointing profile (defaults to `Turbo` for unknown indices).
+    #[must_use]
+    pub fn from_index(idx: usize) -> Self {
+        match idx {
+            1 => Self::Balanced,
+            2 => Self::Relaxed,
+            _ => Self::Turbo,
+        }
+    }
+
+    /// Converts this endpointing profile to its zero-based segmented control index (`0..=2`).
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - `0` for `Turbo`, `1` for `Balanced`, `2` for `Relaxed`.
+    #[must_use]
+    pub fn to_index(self) -> usize {
+        match self {
+            Self::Turbo => 0,
+            Self::Balanced => 1,
+            Self::Relaxed => 2,
+        }
+    }
+}
+
 /// Default construction for [`VoiceConfig`].
 impl Default for VoiceConfig {
     /// Returns the default cross-platform open-source local TTS (`kokoro-v1.0-multi`) and STT (`sensevoice-small-onnx`) configuration.
@@ -246,6 +322,16 @@ impl Default for VoiceCallSnapshot {
             queued_tts_sentences: 0,
             models_ready: false,
             status_hint: String::new(),
+            last_stt_ms: 0,
+            last_llm_ttft_ms: 0,
+            last_tts_first_audio_ms: 0,
+            last_turn_ttfa_ms: 0,
+            cache_hits: 0,
+            pipeline_mode_label: VOICE_PIPELINE_LABEL_PREFETCH.to_string(),
+            endpointing_mode: VoiceEndpointingMode::Turbo,
+            auto_barge_in: true,
+            earcon_enabled: true,
+            interim_transcript: String::new(),
         }
     }
 }

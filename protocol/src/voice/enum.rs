@@ -71,3 +71,28 @@ pub enum VoiceCallState {
     /// Recoverable local model or microphone error surfaced in the call UI.
     Error,
 }
+
+/// Configurable VAD silence endpointing responsiveness profile for Voice Call turns.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VoiceEndpointingMode {
+    /// Ultra-low-latency `280ms` endpointing for rapid back-and-forth voice calls.
+    #[default]
+    Turbo,
+    /// Balanced `420ms` endpointing tolerating brief mid-thought pauses.
+    Balanced,
+    /// Relaxed `700ms` endpointing for slow or reflective dictation.
+    Relaxed,
+}
+
+/// Pure-Rust acoustic feedback earcon cue kinds generated without external sound assets.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VoiceEarconKind {
+    /// Gentle ascending two-tone chime played when a voice call connects.
+    CallConnected,
+    /// Crisp soft single-tone pulse played when VAD finalizes user speech.
+    SpeechEnded,
+    /// Subtle warm descending tap played on instant barge-in interruption.
+    BargeIn,
+}

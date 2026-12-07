@@ -1471,6 +1471,9 @@ pub fn mount_agent_root(state: &AgentClientState) -> NodeId {
             let st_int: AgentClientState = st.clone();
             let st_end: AgentClientState = st.clone();
             let st_dl: AgentClientState = st.clone();
+            let st_ep: AgentClientState = st.clone();
+            let st_barge: AgentClientState = st.clone();
+            let st_earcon: AgentClientState = st.clone();
             let reduced: bool = is_app_reduced_motion(st);
             let body: NodeId = mount_voice_call_overlay(
                 st.get_voice_call_snapshot(),
@@ -1482,6 +1485,11 @@ pub fn mount_agent_root(state: &AgentClientState) -> NodeId {
                 (
                     move |_: &UiEvent| st_end.end_voice_call(),
                     move |_: &UiEvent| st_dl.download_default_voice_call_models(),
+                ),
+                (
+                    move |mode: VoiceEndpointingMode| st_ep.set_voice_call_endpointing_mode(mode),
+                    move |_: &UiEvent| st_barge.toggle_voice_call_auto_barge_in(),
+                    move |_: &UiEvent| st_earcon.toggle_voice_call_earcon(),
                 ),
                 tok,
                 reduced,

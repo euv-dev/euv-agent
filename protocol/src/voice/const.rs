@@ -83,13 +83,73 @@ pub const VOICE_DEFAULT_EN_VOICE: &str = "Samantha";
 pub const VOICE_CALL_WAVEFORM_BARS: usize = 24;
 
 /// Default silence timeout in milliseconds before VAD concludes an utterance.
-pub const VOICE_VAD_DEFAULT_SILENCE_MS: u64 = 750;
+pub const VOICE_VAD_DEFAULT_SILENCE_MS: u64 = 280;
+
+/// Ultra-fast Turbo VAD endpointing silence timeout in milliseconds (`280ms`).
+pub const VOICE_ENDPOINTING_TURBO_MS: u64 = 280;
+
+/// Balanced VAD endpointing silence timeout in milliseconds (`420ms`).
+pub const VOICE_ENDPOINTING_BALANCED_MS: u64 = 420;
+
+/// Relaxed VAD endpointing silence timeout in milliseconds (`700ms`).
+pub const VOICE_ENDPOINTING_RELAXED_MS: u64 = 700;
+
+/// Number of 20 ms audio frames preserved in the VAD pre-roll ring buffer (`200ms`).
+pub const VOICE_VAD_PRE_ROLL_FRAMES: usize = 10;
+
+/// Consecutive loud speech frames required to trigger automatic full-duplex voice barge-in.
+pub const VOICE_VAD_BARGE_IN_FRAMES: u8 = 3;
 
 /// Default normalized RMS energy threshold (`0.0..=1.0`) for VAD speech onset detection.
 pub const VOICE_VAD_DEFAULT_THRESHOLD: f32 = 0.025;
 
 /// Minimum character length before splitting a streaming LLM reply on sentence punctuation.
 pub const VOICE_STREAM_MIN_SENTENCE_CHARS: usize = 8;
+
+/// Minimum CJK characters before flushing the opening voice-call clause on a micro-pause.
+pub const VOICE_CALL_FIRST_CLAUSE_MIN_CJK: usize = 4;
+
+/// Minimum ASCII characters before flushing the opening voice-call clause on a micro-pause.
+pub const VOICE_CALL_FIRST_CLAUSE_MIN_ASCII: usize = 14;
+
+/// Minimum whitespace-separated words before flushing the opening voice-call clause on a micro-pause.
+pub const VOICE_CALL_FIRST_CLAUSE_MIN_WORDS: usize = 3;
+
+/// Maximum characters buffered before force-breaking the opening voice-call clause on a safe boundary.
+pub const VOICE_CALL_FIRST_CLAUSE_MAX_CHARS: usize = 18;
+
+/// Minimum characters before splitting continuation clauses on soft punctuation (`，`, `,`, `；`, `;`).
+pub const VOICE_CALL_CONT_MIN_CHARS: usize = 18;
+
+/// Maximum characters buffered in continuation mode before force-breaking on a safe boundary.
+pub const VOICE_CALL_CONT_MAX_CHARS: usize = 96;
+
+/// Maximum normalized character length eligible for RAM LRU phrase synthesis caching.
+pub const VOICE_PHRASE_CACHE_MAX_CHARS: usize = 24;
+
+/// Maximum entries retained in the in-memory LRU phrase synthesis audio cache.
+pub const VOICE_PHRASE_CACHE_CAPACITY: usize = 64;
+
+/// Pipeline mode telemetry badge when a persistent streaming TTS daemon + raw PCM sink is active.
+pub const VOICE_PIPELINE_LABEL_PERSISTENT: &str = "Persistent Stream";
+
+/// Pipeline mode telemetry badge when the 2-worker parallel look-ahead prefetch pool is active.
+pub const VOICE_PIPELINE_LABEL_PREFETCH: &str = "Parallel Prefetch";
+
+/// Pipeline mode telemetry badge when OpenAI-compatible streaming synthesis is active.
+pub const VOICE_PIPELINE_LABEL_API: &str = "Cloud API Stream";
+
+pub(crate) const VOICE_ENDPOINTING_LABEL_TURBO: &str = "turbo";
+
+pub(crate) const VOICE_ENDPOINTING_LABEL_BALANCED: &str = "balanced";
+
+pub(crate) const VOICE_ENDPOINTING_LABEL_RELAXED: &str = "relaxed";
+
+pub(crate) const VOICE_ENDPOINTING_DISPLAY_TURBO: &str = "Turbo";
+
+pub(crate) const VOICE_ENDPOINTING_DISPLAY_BALANCED: &str = "Balanced";
+
+pub(crate) const VOICE_ENDPOINTING_DISPLAY_RELAXED: &str = "Relaxed";
 
 pub(crate) const VOICE_LEGACY_WHISPER_TINY: &str = "local-whisper-tiny";
 

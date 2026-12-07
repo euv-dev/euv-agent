@@ -16,6 +16,24 @@ pub const VOICE_RUNTIME_URL_LINUX_ARM64: &str = "https://github.com/k2-fsa/sherp
 /// Portable open-source sherpa-onnx runtime archive URL for Windows `x86_64`.
 pub const VOICE_RUNTIME_URL_WINDOWS_X64: &str = "https://github.com/k2-fsa/sherpa-onnx/releases/latest/download/sherpa-onnx-v1.11.3-win-x64-shared.tar.bz2";
 
+/// Duration in milliseconds of the pure-Rust instant acoustic feedback earcon chime (`55ms`).
+pub const VOICE_EARCON_DURATION_MS: u32 = 55;
+
+/// Default PCM sample rate in Hz used for pure-Rust acoustic earcon chimes and raw PCM sinks (`22_050 Hz`).
+pub const VOICE_DEFAULT_RAW_PCM_RATE: u32 = 22_050;
+
+/// Number of parallel look-ahead TTS synthesis workers (`N+1` / `N+2` prefetch concurrency).
+pub const VOICE_PARALLEL_SYNTH_WORKERS: usize = 2;
+
+/// Minimum auto-tuned CPU worker threads passed to local ONNX and Whisper runners.
+pub const VOICE_MIN_CPU_THREADS: usize = 2;
+
+/// Maximum auto-tuned CPU worker threads passed to local ONNX and Whisper runners.
+pub const VOICE_MAX_CPU_THREADS: usize = 8;
+
+/// Maximum bytes sequentially prefetched into OS page cache per model file during call-start pre-warming (`8 MB`).
+pub const VOICE_PREWARM_MAX_BYTES: usize = 8 * 1024 * 1024;
+
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const VOICE_TMP_EXT: &str = "tmp";
 
@@ -374,6 +392,14 @@ pub(crate) const ERR_VOICE_FFMPEG_MISSING: &str = "cross-platform microphone cap
 pub(crate) const ERR_VOICE_NO_PLAYER: &str =
     "no cross-platform audio player found (install `ffplay` / `ffmpeg` on PATH)";
 
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const ERR_VOICE_INVALID_WAV_HEADER: &str =
+    "synthesized wav payload has invalid RIFF/WAVE header";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const ERR_VOICE_PIPER_UNAVAILABLE: &str =
+    "persistent piper streaming daemon unavailable for active TTS model";
+
 pub(crate) const VOICE_CALL_HINT_READY: &str =
     "Open-source local STT & TTS ready — speak naturally.";
 
@@ -389,9 +415,105 @@ pub(crate) const VOICE_CALL_HINT_SPEAKING: &str = "Streaming open-source TTS alo
 
 pub(crate) const VOICE_CALL_HINT_INTERRUPTED: &str = "Interrupted AI speech — listening.";
 
+pub(crate) const VOICE_CALL_HINT_BARGE_IN: &str = "Auto barge-in detected — listening.";
+
 pub(crate) const VOICE_VAD_DEFAULT_SAMPLE_RATE: u32 = 16_000;
 
 pub(crate) const VOICE_VAD_MIN_CJK_SENTENCE_CHARS: usize = 2;
 
+pub(crate) const VOICE_VAD_NOISE_FLOOR_INIT: f32 = 0.005;
+
+pub(crate) const VOICE_VAD_NOISE_FLOOR_ALPHA: f32 = 0.06;
+
+pub(crate) const VOICE_VAD_NOISE_FLOOR_MIN: f32 = 0.001;
+
+pub(crate) const VOICE_VAD_NOISE_FLOOR_MAX: f32 = 0.08;
+
+pub(crate) const VOICE_VAD_ONSET_FLOOR_MULT: f32 = 2.8;
+
+pub(crate) const VOICE_VAD_RELEASE_FLOOR_MULT: f32 = 1.8;
+
+pub(crate) const VOICE_VAD_BARGE_IN_FLOOR_MULT: f32 = 1.45;
+
+pub(crate) const VOICE_VAD_BARGE_IN_MIN_RMS: f32 = 0.065;
+
+pub(crate) const VOICE_VAD_CLICK_CREST_MIN: f32 = 7.5;
+
+pub(crate) const VOICE_VAD_CLICK_ZCR_MIN: f32 = 0.55;
+
+pub(crate) const VOICE_EARCON_AMPLITUDE: f32 = 0.18;
+
+pub(crate) const VOICE_URL_PREFIX_HTTPS: &str = "https://";
+
+pub(crate) const VOICE_URL_PREFIX_HTTP: &str = "http://";
+
+pub(crate) const VOICE_WAV_RIFF_MAGIC: &[u8; 4] = b"RIFF";
+
+pub(crate) const VOICE_WAV_WAVE_MAGIC: &[u8; 4] = b"WAVE";
+
+pub(crate) const VOICE_WAV_FMT_MAGIC: &[u8; 4] = b"fmt ";
+
+pub(crate) const VOICE_WAV_DATA_MAGIC: &[u8; 4] = b"data";
+
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) const VOICE_CALL_WORKER_POLL_MS: u64 = 40;
+pub(crate) const VOICE_CALL_WORKER_POLL_MS: u64 = 12;
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_FFMPEG_ARG_FFLAGS: &str = "-fflags";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_FFMPEG_VAL_NOBUFFER: &str = "nobuffer";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_FFMPEG_ARG_FLAGS: &str = "-flags";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_FFMPEG_VAL_LOW_DELAY: &str = "low_delay";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_FFMPEG_ARG_PROBESIZE: &str = "-probesize";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_FFMPEG_VAL_PROBESIZE: &str = "32";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_FFMPEG_ARG_ANALYZEDURATION: &str = "-analyzeduration";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_FFMPEG_VAL_ZERO: &str = "0";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_FFMPEG_VAL_S16LE: &str = "s16le";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_FFMPEG_VAL_PIPE1: &str = "pipe:1";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_SHERPA_ARG_NUM_THREADS: &str = "--num-threads";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_WHISPER_ARG_BEAM_SIZE: &str = "--beam-size";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_WHISPER_ARG_BEST_OF: &str = "--best-of";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_WHISPER_ARG_NO_TIMESTAMPS: &str = "--no-timestamps";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_PIPER_ARG_OUTPUT_RAW: &str = "--output-raw";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_PIPER_ARG_LENGTH_SCALE: &str = "--length_scale";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_ENV_OMP_NUM_THREADS: &str = "OMP_NUM_THREADS";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_ENV_ORT_NUM_THREADS: &str = "ONNXRUNTIME_NUM_THREADS";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_PREWARM_CHUNK_BYTES: usize = 256 * 1024;
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_PIPER_PUMP_BUF_BYTES: usize = 4_096;
