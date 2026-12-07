@@ -351,39 +351,13 @@ pub fn center_view_for_view_id(view_id: &str) -> Option<WorkspaceCenterView> {
     }
 }
 
-/// Reorders trailing `Tool` messages in `convo` to match the `tool_calls` order of the preceding `Assistant` turn.
+/// Reorders and completes trailing `Tool` messages in `convo` so every `tool_call_id` on the preceding `Assistant` turn has an exact 1:1 matching result.
 ///
 /// # Arguments
 ///
-/// - `&mut [LlmChatMessage]` - Mutable slice of conversation messages ending with resolved tool results.
-pub(crate) fn align_trailing_tool_results_to_assistant(convo: &mut [LlmChatMessage]) {
-    let tool_start: usize = convo
-        .iter()
-        .rposition(|m: &LlmChatMessage| m.get_role() != LlmMessageRole::Tool)
-        .map(|idx: usize| idx + 1)
-        .unwrap_or(0);
-    if tool_start == 0 || tool_start >= convo.len() {
-        return;
-    }
-    let assistant_idx: usize = tool_start - 1;
-    if convo[assistant_idx].get_role() != LlmMessageRole::Assistant {
-        return;
-    }
-    let call_order: Vec<String> = convo[assistant_idx]
-        .get_tool_calls()
-        .iter()
-        .map(|tc: &LlmToolCall| tc.get_call_id().clone())
-        .collect();
-    if call_order.is_empty() {
-        return;
-    }
-    let trailing: &mut [LlmChatMessage] = &mut convo[tool_start..];
-    trailing.sort_by_key(|m: &LlmChatMessage| {
-        call_order
-            .iter()
-            .position(|cid: &String| cid.as_str() == m.get_tool_call_id().as_str())
-            .unwrap_or(usize::MAX)
-    });
+/// - `&mut Vec<LlmChatMessage>` - Mutable conversation messages ending with resolved tool results.
+pub(crate) fn align_trailing_tool_results_to_assistant(convo: &mut Vec<LlmChatMessage>) {
+    ensure_complete_trailing_tool_results(convo);
 }
 
 /// Formats a caught thread panic payload into a concise human-readable diagnostic message.

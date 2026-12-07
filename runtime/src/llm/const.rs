@@ -38,7 +38,16 @@ pub const LLM_MAX_REDIRECTS: usize = 5;
 pub const LLM_PROBE_TIMEOUT_SECS: u64 = 20;
 
 /// Maximum iterative tool-calling rounds per single agent turn preventing runaway loops.
-pub const MAX_AGENT_TOOL_STEPS: usize = 8;
+pub const MAX_AGENT_TOOL_STEPS: usize = 40;
+
+/// Maximum automatic continuation retries per turn when a model stops prematurely with empty output, `max_tokens` truncation, or plan-only narration.
+pub const MAX_PREMATURE_STOP_RETRIES: usize = 2;
+
+/// Built-in static autonomous execution system prompt emitted first in every agent turn for KV-cache stability and reliable tool-driven completion.
+pub const BUILTIN_AGENT_EXECUTION_PROMPT: &str = "You are an autonomous task-execution and coding agent inside euv-agent.\n\nExecution Contract:\n1. NEVER stop after stating a plan, greeting, or announcing what you will do next. Immediately invoke the required tools (`list_directory`, `read_file`, `search_files`, `edit_file`, `write_file`, `run_command`, `git_clone`, etc.) and keep iterating until the user's request is 100% completed and verified.\n2. For multi-step or coding tasks: inspect relevant files first, make exact surgical edits (`edit_file` for targeted changes, `write_file` for new files), verify your work via `run_command` (build, test, or check), fix any errors you discover, and ONLY return a final non-tool summary once the task is genuinely complete (or genuinely blocked on user input or permission approval).\n3. If you need client controls, schedules, voice, analytics, sub-agents, or MCP tools not currently listed in your toolset, call `expand_toolset` immediately instead of giving up.\n4. Keep responses concise, factual, and grounded strictly in observed tool outputs.";
+
+/// Supplementary read-only posture guidance appended to the built-in system prompt when `PlanReadOnly` permission mode is active.
+pub const BUILTIN_PLAN_READONLY_NOTE: &str = "Plan (Read-Only) mode is active: inspect files and report verified findings or a concrete plan without mutating files or running mutating shell commands.";
 
 /// HTTP header name for Bearer authorization.
 pub const HEADER_AUTHORIZATION: &str = "Authorization";
@@ -808,6 +817,70 @@ pub const TOOL_DESC_CLIENT_VOICE_STOP: &str =
 /// Tool description for `client_voice_config`.
 pub const TOOL_DESC_CLIENT_VOICE_CONFIG: &str = "Update client TTS/STT model selection, playback rate, language, auto-speak, or auto-submit dictation preferences.";
 
+/// JSON pointer `/choices/0/finish_reason` for OpenAI Chat truncation detection.
+pub const JPTR_CHOICES_0_FINISH_REASON: &str = "/choices/0/finish_reason";
+
+/// JSON key `stop_reason` in Anthropic non-streaming responses.
+pub const JKEY_STOP_REASON: &str = "stop_reason";
+
+/// JSON pointer `/delta/stop_reason` in Anthropic `message_delta` SSE events.
+pub const JPTR_ANTHROPIC_DELTA_STOP_REASON: &str = "/delta/stop_reason";
+
+/// JSON pointer `/candidates/0/finishReason` in Gemini responses.
+pub const JPTR_GEMINI_CANDIDATES_0_FINISH_REASON: &str = "/candidates/0/finishReason";
+
+/// JSON pointer `/incomplete_details/reason` in OpenAI Responses payloads.
+pub const JPTR_RESPONSES_INCOMPLETE_REASON: &str = "/incomplete_details/reason";
+
+/// JSON key `reasoning_content` emitted by DeepSeek R1 / Qwen / reasoning-capable proxies.
+pub const JKEY_REASONING_CONTENT: &str = "reasoning_content";
+
+/// JSON key `reasoning` emitted by alternate OpenAI-compatible reasoning proxies.
+pub const JKEY_REASONING: &str = "reasoning";
+
+/// OpenAI Responses SSE event type indicating an incomplete response (such as `max_output_tokens`).
+pub const SSE_EV_RESPONSE_INCOMPLETE: &str = "response.incomplete";
+
+/// OpenAI Chat `finish_reason` value indicating output hit the token limit.
+pub const FINISH_REASON_LENGTH: &str = "length";
+
+/// Anthropic `stop_reason` value indicating output hit the token limit.
+pub const FINISH_REASON_MAX_TOKENS: &str = "max_tokens";
+
+/// OpenAI Responses `incomplete_details.reason` value indicating output hit the token limit.
+pub const FINISH_REASON_MAX_OUTPUT_TOKENS: &str = "max_output_tokens";
+
+/// Gemini `finishReason` value indicating output hit the token limit.
+pub const FINISH_REASON_GEMINI_MAX_TOKENS: &str = "MAX_TOKENS";
+
+/// OpenAI Responses `status` value indicating an incomplete response.
+pub const FINISH_STATUS_INCOMPLETE: &str = "incomplete";
+
+/// JSON key embedding a step-limit wrap-up synthesis instruction inside a trailing JSON tool message.
+pub const JKEY_WRAPUP_INSTRUCTION: &str = "_wrapup_instruction";
+
+/// Final wrap-up synthesis prompt used when an agent turn reaches `MAX_AGENT_TOOL_STEPS`.
+pub const MSG_STEP_LIMIT_WRAPUP_PROMPT: &str = "You have reached the maximum tool-call step budget for this turn. Do NOT call any more tools. Provide a concise, factual summary of everything completed and verified, plus any remaining steps.";
+
+/// Auto-continuation prompt nudging the model to execute tools instead of stopping at plan narration.
+pub const MSG_CONTINUE_PREMATURE_PROMPT: &str = "Continue executing immediately using your tools. Do not stop at explaining next steps—complete and verify the task now.";
+
+/// Auto-continuation prompt nudging the model to finish after hitting `max_tokens` truncation.
+pub const MSG_CONTINUE_TRUNCATED_PROMPT: &str = "Your previous response was cut off at max_tokens. Continue directly from where you stopped and complete/verify the task now.";
+
+/// Auto-continuation prompt nudging the model when it emitted an empty response with no tool calls.
+pub const MSG_CONTINUE_EMPTY_PROMPT: &str = "Your previous response was empty. Proceed immediately: invoke the necessary tools to complete and verify the user's request, or provide the completed answer.";
+
+/// Placeholder assistant text inserted when preserving strict role alternation after an empty reply following a tool round.
+pub const MSG_EMPTY_STEP_PLACEHOLDER: &str = "(continuing execution)";
+
+/// Structured error code used when a tool call in a multi-tool batch is cancelled or skipped before execution.
+pub const ERR_TOOL_CANCELLED_CODE: &str = "cancelled";
+
+/// Structured error message used when a tool call in a multi-tool batch is cancelled or skipped before execution.
+pub const MSG_TOOL_CANCELLED_BEFORE_EXEC: &str =
+    "Tool call was cancelled or skipped before execution completed.";
+
 pub(crate) const PARAM_DESC_THREAD_ID: &str = "Target conversation thread identifier.";
 
 pub(crate) const PARAM_DESC_LAST_N: &str = "Optional maximum number of trailing messages to read.";
@@ -975,3 +1048,88 @@ pub(crate) const CALL_TRACE_TIME_FORMAT: &str = "%H:%M:%S";
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const MAX_CALL_RECORD_OUTPUT_CHARS: usize = 8192;
+
+pub(crate) const PREMATURE_NARRATION_MAX_CHARS: usize = 480;
+
+pub(crate) const PREMATURE_PROSPECTIVE_MARKERS: [&str; 43] = [
+    "我先来",
+    "我先",
+    "让我先",
+    "让我来",
+    "接下来我将",
+    "接下来我来",
+    "接下来我会",
+    "下面我将",
+    "下面我来",
+    "下面我会",
+    "现在我将",
+    "现在我来",
+    "现在开始",
+    "我将先",
+    "我会先",
+    "首先我来",
+    "首先我将",
+    "好的，我先",
+    "好的, 我先",
+    "好的，让我",
+    "好的，接下来",
+    "好的，我现在",
+    "收到，我先",
+    "明白，我先",
+    "正在为你",
+    "正在为您",
+    "马上为你",
+    "开始检查",
+    "开始查看",
+    "开始执行",
+    "开始修改",
+    "let me ",
+    "i will now ",
+    "i'll now ",
+    "i'll first ",
+    "i will first ",
+    "i'm going to ",
+    "i am going to ",
+    "next, i will ",
+    "next, i'll ",
+    "first, let me ",
+    "first, i will ",
+    "now let me ",
+];
+
+pub(crate) const PREMATURE_COMPLETION_MARKERS: [&str; 16] = [
+    "已完成",
+    "修改完成",
+    "全部通过",
+    "测试通过",
+    "已修复",
+    "已创建",
+    "已更新",
+    "全部完成",
+    "检查完成",
+    "completed",
+    "finished",
+    "all tests pass",
+    "successfully",
+    "has been updated",
+    "has been fixed",
+    "done.",
+];
+
+pub(crate) const PREMATURE_BLOCKER_MARKERS: [&str; 15] = [
+    "请告诉我",
+    "请问",
+    "需要您",
+    "请提供",
+    "请确认",
+    "无法继续",
+    "权限被拒绝",
+    "could you",
+    "please provide",
+    "please confirm",
+    "which one",
+    "cannot proceed",
+    "need your input",
+    "permission denied",
+    "blocked by",
+];

@@ -88,6 +88,12 @@ pub const CKEY_MILESTONES_DONE: &str = "milestones_done";
 /// JSON key `milestones_total` returned by `update_task_charter`.
 pub const CKEY_MILESTONES_TOTAL: &str = "milestones_total";
 
+/// Minimum zero-based tool round index before injecting `<mission_anchor>` on simple tasks without explicit milestones, constraints, or compaction.
+pub const MISSION_ANCHOR_MIN_ROUND: usize = 3;
+
+/// JSON key embedding `<mission_anchor>` cleanly inside a trailing JSON `Tool` observation message without breaking wire role alternation.
+pub const JKEY_MISSION_ANCHOR: &str = "_mission_anchor";
+
 /// Tool prefix identifying client schedule tools.
 pub(crate) const PREFIX_CLIENT_SCHEDULE: &str = "client_schedule_";
 
@@ -205,49 +211,46 @@ pub(crate) const COACH_GENERIC_TOOL: &str = "Recovery coach: verify exact parame
 /// Sub-agent read-only system boundary directive.
 pub(crate) const CONTRACT_READONLY_DIRECTIVE: &str = "Read-only role enforced: inspect files and report verified findings only; never mutate workspace files or run mutating commands.";
 
-/// Keywords activating the `WorkspaceWrite` domain during intent-based tool filtering.
-pub(crate) const INTENT_WRITE_KEYWORDS: [&str; 14] = [
-    "edit",
-    "write",
-    "modify",
-    "fix",
-    "implement",
-    "refactor",
-    "create",
-    "add ",
-    "update",
-    "delete",
-    "patch",
-    "clone",
-    "修改",
-    "实现",
-];
-
-/// Keywords activating the `Shell` domain during intent-based tool filtering.
-pub(crate) const INTENT_SHELL_KEYWORDS: [&str; 15] = [
-    "run", "exec", "shell", "cargo", "test", "build", "clippy", "fmt", "git ", "npm", "python",
-    "bash", "compile", "测试", "编译",
-];
-
 /// Keywords activating the `Schedule` domain during intent-based tool filtering.
-pub(crate) const INTENT_SCHEDULE_KEYWORDS: [&str; 8] = [
+pub(crate) const INTENT_SCHEDULE_KEYWORDS: [&str; 16] = [
     "schedule",
     "cron",
     "timer",
     "recurring",
     "periodic",
     "interval",
+    "every day",
+    "hourly",
+    "daily",
     "定时",
     "计划任务",
+    "周期",
+    "每天",
+    "每小时",
+    "提醒",
+    "排程",
 ];
 
 /// Keywords activating the `Voice` domain during intent-based tool filtering.
-pub(crate) const INTENT_VOICE_KEYWORDS: [&str; 8] = [
-    "voice", "speak", "tts", "stt", "dictat", "audio", "语音", "朗读",
+pub(crate) const INTENT_VOICE_KEYWORDS: [&str; 14] = [
+    "voice",
+    "speak",
+    "tts",
+    "stt",
+    "dictat",
+    "audio",
+    "speech",
+    "read aloud",
+    "语音",
+    "朗读",
+    "播报",
+    "听写",
+    "配音",
+    "声音",
 ];
 
 /// Keywords activating the `ClientControl` domain during intent-based tool filtering.
-pub(crate) const INTENT_CLIENT_KEYWORDS: [&str; 12] = [
+pub(crate) const INTENT_CLIENT_KEYWORDS: [&str; 29] = [
     "theme",
     "dark",
     "light",
@@ -259,27 +262,71 @@ pub(crate) const INTENT_CLIENT_KEYWORDS: [&str; 12] = [
     "pane",
     "permission",
     "yolo",
+    "model",
+    "switch view",
+    "open file",
     "主题",
+    "深色",
+    "浅色",
+    "暗色",
+    "插件",
+    "会话",
+    "对话",
+    "压缩",
+    "偏好",
+    "设置",
+    "侧边栏",
+    "权限",
+    "切换模型",
+    "切换视图",
+    "打开文件",
 ];
 
 /// Keywords activating the `Analytics` domain during intent-based tool filtering.
-pub(crate) const INTENT_ANALYTICS_KEYWORDS: [&str; 6] =
-    ["analytics", "usage", "token", "cost", "latency", "统计"];
+pub(crate) const INTENT_ANALYTICS_KEYWORDS: [&str; 13] = [
+    "analytics",
+    "usage",
+    "token",
+    "cost",
+    "latency",
+    "metric",
+    "stats",
+    "统计",
+    "用量",
+    "消耗",
+    "费用",
+    "耗时",
+    "延迟",
+];
 
 /// Keywords activating the `SubAgent` domain during intent-based tool filtering.
-pub(crate) const INTENT_SUBAGENT_KEYWORDS: [&str; 7] = [
+pub(crate) const INTENT_SUBAGENT_KEYWORDS: [&str; 13] = [
     "subagent",
     "sub-agent",
     "swarm",
     "delegate",
     "parallel",
     "worker",
+    "multi-agent",
     "子代理",
+    "分身",
+    "并行",
+    "委派",
+    "协作",
+    "多智能体",
 ];
 
 /// Keywords activating the `Mcp` domain during intent-based tool filtering.
-pub(crate) const INTENT_MCP_KEYWORDS: [&str; 5] =
-    ["mcp", "bridge", "external tool", "blender", "server"];
+pub(crate) const INTENT_MCP_KEYWORDS: [&str; 8] = [
+    "mcp",
+    "bridge",
+    "external tool",
+    "blender",
+    "server",
+    "模型上下文",
+    "外部工具",
+    "桥接",
+];
 
 /// Default actor label recorded when `update_task_charter` omits an owner.
 pub(crate) const DEFAULT_COORD_ACTOR: &str = "main";

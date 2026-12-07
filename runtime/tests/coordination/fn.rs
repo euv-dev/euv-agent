@@ -69,6 +69,26 @@ fn charter_survives_compaction_and_anchors_recency_with_static_system_prefix() {
         tool_reply,
     ];
     let after_tool: Vec<LlmChatMessage> = inject_recency_mission_anchor(&tool_convo, &charter, 1);
+    assert_eq!(after_tool.len(), tool_convo.len());
+    assert_eq!(
+        after_tool.last().expect("trailing tool").get_role(),
+        LlmMessageRole::Tool
+    );
+    let embedded_tool_json: Value =
+        from_str(after_tool.last().expect("trailing tool").get_content()).expect("valid json");
+    assert_eq!(
+        embedded_tool_json
+            .get("ok")
+            .and_then(|v: &Value| v.as_bool()),
+        Some(true)
+    );
+    assert!(
+        embedded_tool_json
+            .get(JKEY_MISSION_ANCHOR)
+            .and_then(|v: &Value| v.as_str())
+            .is_some_and(|s: &str| s.contains(MISSION_ANCHOR_OPEN_TAG)
+                && s.contains("Zero std::sync::Mutex"))
+    );
     let anth_profile: ModelProviderProfile = ModelProviderProfile::with_defaults(
         "anth".to_string(),
         "Anth".to_string(),
@@ -91,8 +111,14 @@ fn charter_survives_compaction_and_anchors_recency_with_static_system_prefix() {
     let last_anth_content: &Vec<Value> = anth_msgs[2]
         .get(JKEY_CONTENT)
         .and_then(|v: &Value| v.as_array())
-        .expect("merged user content blocks");
-    assert_eq!(last_anth_content.len(), 2);
+        .expect("tool result content blocks");
+    assert_eq!(last_anth_content.len(), 1);
+    assert_eq!(
+        last_anth_content[0]
+            .get(JKEY_TYPE)
+            .and_then(|v: &Value| v.as_str()),
+        Some(JVAL_TOOL_RESULT)
+    );
     let gem_profile: ModelProviderProfile = ModelProviderProfile::with_defaults(
         "gem".to_string(),
         "Gem".to_string(),
@@ -111,8 +137,19 @@ fn charter_survives_compaction_and_anchors_recency_with_static_system_prefix() {
     let last_gem_parts: &Vec<Value> = gem_contents[2]
         .get(JKEY_PARTS)
         .and_then(|v: &Value| v.as_array())
-        .expect("merged gemini parts");
-    assert_eq!(last_gem_parts.len(), 2);
+        .expect("gemini functionResponse parts");
+    assert_eq!(last_gem_parts.len(), 1);
+    assert!(
+        last_gem_parts[0]
+            .pointer("/functionResponse/response/_mission_anchor")
+            .and_then(|v: &Value| v.as_str())
+            .is_some_and(|s: &str| s.contains(MISSION_ANCHOR_OPEN_TAG))
+    );
+    let simple_charter: TaskCharter = TaskCharter::new("Fix typo".to_string());
+    assert!(!should_inject_mission_anchor(&simple_charter, 0));
+    assert!(!should_inject_mission_anchor(&simple_charter, 1));
+    assert!(!should_inject_mission_anchor(&simple_charter, 2));
+    assert!(should_inject_mission_anchor(&simple_charter, 3));
 }
 
 #[test]
@@ -190,6 +227,74 @@ fn dynamic_tool_filtering_saves_over_30_pct_sorts_deterministically_and_enforces
             .get_active_domains()
             .contains(&ToolDomain::Voice)
     );
+}
+
+#[test]
+fn builder_always_keeps_write_and_shell_tools_on_chinese_prompts_while_deferring_secondary_domains()
+{
+    let all_tools: Vec<Value> = build_agent_tool_schemas_with_coordination(&[]);
+    let full_tokens: u64 = estimate_tool_schemas_tokens(&all_tools);
+    let zh_out: ToolFilterOutcome = filter_tools_for_turn(
+        &all_tools,
+        AgentCoordinationRole::Builder,
+        "帮我写个脚本并整理下目录",
+        &[],
+        &[],
+    );
+    let names: Vec<String> = zh_out
+        .get_tools()
+        .iter()
+        .filter_map(|v: &Value| {
+            v.pointer(JPTR_FUNCTION_NAME)
+                .and_then(|n: &Value| n.as_str())
+                .map(str::to_string)
+        })
+        .collect();
+    assert!(names.iter().any(|n: &String| n == TOOL_WRITE_FILE));
+    assert!(names.iter().any(|n: &String| n == TOOL_EDIT_FILE));
+    assert!(names.iter().any(|n: &String| n == TOOL_RUN_COMMAND));
+    assert!(names.iter().any(|n: &String| n == TOOL_GIT_CLONE));
+    assert!(names.iter().any(|n: &String| n == TOOL_READ_FILE));
+    assert!(names.iter().any(|n: &String| n == TOOL_EXPAND_TOOLSET));
+    assert!(
+        !names
+            .iter()
+            .any(|n: &String| n == TOOL_CLIENT_SCHEDULE_CREATE)
+    );
+    assert!(!names.iter().any(|n: &String| n == TOOL_CLIENT_VOICE_SPEAK));
+    assert!(!names.iter().any(|n: &String| n == TOOL_CLIENT_SET_THEME));
+    assert!(zh_out.get_saved_schema_tokens() * 100 >= full_tokens * 30);
+    let zh_sched_out: ToolFilterOutcome = filter_tools_for_turn(
+        &all_tools,
+        AgentCoordinationRole::Builder,
+        "每天定时提醒我检查编译状态并切换深色主题",
+        &[],
+        &[],
+    );
+    assert!(
+        zh_sched_out
+            .get_active_domains()
+            .contains(&ToolDomain::Schedule)
+    );
+    assert!(
+        zh_sched_out
+            .get_active_domains()
+            .contains(&ToolDomain::ClientControl)
+    );
+    let coord_out: ToolFilterOutcome = filter_tools_for_turn(
+        &all_tools,
+        AgentCoordinationRole::Coordinator,
+        "帮我建一个演示项目",
+        &[],
+        &[],
+    );
+    assert!(
+        coord_out
+            .get_active_domains()
+            .contains(&ToolDomain::WorkspaceWrite)
+    );
+    assert!(coord_out.get_active_domains().contains(&ToolDomain::Shell));
+    assert_eq!(DEFAULT_WORK_CONTRACT_MAX_ROUNDS, 16);
 }
 
 #[test]

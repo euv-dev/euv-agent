@@ -574,6 +574,21 @@ impl TaskCharter {
         (done, total)
     }
 
+    /// Returns `true` when at least one tracked milestone is still `Pending` or `InProgress`.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when actionable incomplete milestones remain on the charter.
+    #[must_use]
+    pub fn has_incomplete_milestones(&self) -> bool {
+        self.get_milestones().iter().any(|m: &CharterMilestone| {
+            matches!(
+                m.get_status(),
+                MilestoneStatus::Pending | MilestoneStatus::InProgress
+            )
+        })
+    }
+
     /// Renders a compact, strictly token-capped `<mission_anchor>` block placed at the recency edge to defeat lost-in-the-middle drift.
     ///
     /// # Arguments

@@ -2633,15 +2633,14 @@ impl AgentClientState {
             approve,
             switch_to_yolo,
         });
-        let mut tool_result_json: Option<String> = None;
-        match resp {
+        let tool_result_json: String = match resp {
             AgentRpcResponse::CommandResult(outcome) => {
                 self.record_command_outcome(&outcome);
-                tool_result_json = Some(if approve {
+                if approve {
                     format_command_outcome_tool_json(&outcome)
                 } else {
                     format_approval_denied_tool_json()
-                });
+                }
             }
             AgentRpcResponse::FileWriteResult(outcome) => {
                 let _: bool = self.get_latest_diff().set(Some(outcome.get_diff().clone()));
@@ -2664,11 +2663,11 @@ impl AgentClientState {
                     ),
                     Vec::new(),
                 );
-                tool_result_json = Some(if approve {
+                if approve {
                     format_file_write_outcome_tool_json(&outcome)
                 } else {
                     format_approval_denied_tool_json()
-                });
+                }
             }
             AgentRpcResponse::Error { code, message } => {
                 self.push_log(LogLevel::Warn, LOG_SRC_POLICY, message.clone());
@@ -2679,13 +2678,19 @@ impl AgentClientState {
                         format!("Denied pending action `{approval_id}`."),
                         Vec::new(),
                     );
-                    tool_result_json = Some(format_approval_denied_tool_json());
+                    format_approval_denied_tool_json()
                 } else {
-                    tool_result_json = Some(format_tool_error_json(&code, &message));
+                    format_tool_error_json(&code, &message)
                 }
             }
-            _ => {}
-        }
+            _ => {
+                if approve {
+                    format_tool_error_json(RPC_ERR_EXECUTION_FAILED, MSG_TOOL_CANCELLED_BEFORE_EXEC)
+                } else {
+                    format_approval_denied_tool_json()
+                }
+            }
+        };
         if approve && switch_to_yolo {
             self.set_permission_mode(PermissionMode::Yolo);
         } else {
@@ -2695,9 +2700,8 @@ impl AgentClientState {
         }
         self.refresh_workspace_tree();
         self.sync_active_thread_snapshot();
-        if let Some(json_payload) = tool_result_json
-            && let Some(resumed_convo) =
-                self.apply_resolved_approval_to_pending_turn(approval_id, json_payload)
+        if let Some(resumed_convo) =
+            self.apply_resolved_approval_to_pending_turn(approval_id, tool_result_json)
         {
             self.spawn_llm_turn_with_exact_history(resumed_convo);
         }

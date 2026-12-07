@@ -330,22 +330,13 @@ pub fn filter_tools_for_turn(
     let _: bool = active_set.insert(ToolDomain::WorkspaceRead);
     match role {
         AgentCoordinationRole::Builder => {
-            if matches_any_keyword(&lower, &INTENT_WRITE_KEYWORDS) || lower.trim().is_empty() {
-                let _: bool = active_set.insert(ToolDomain::WorkspaceWrite);
-            }
-            if matches_any_keyword(&lower, &INTENT_SHELL_KEYWORDS) {
-                let _: bool = active_set.insert(ToolDomain::Shell);
-            }
+            let _: bool = active_set.insert(ToolDomain::WorkspaceWrite);
+            let _: bool = active_set.insert(ToolDomain::Shell);
         }
         AgentCoordinationRole::Coordinator => {
+            let _: bool = active_set.insert(ToolDomain::WorkspaceWrite);
+            let _: bool = active_set.insert(ToolDomain::Shell);
             let _: bool = active_set.insert(ToolDomain::SubAgent);
-            let _: bool = active_set.insert(ToolDomain::ClientControl);
-            if matches_any_keyword(&lower, &INTENT_WRITE_KEYWORDS) {
-                let _: bool = active_set.insert(ToolDomain::WorkspaceWrite);
-            }
-            if matches_any_keyword(&lower, &INTENT_SHELL_KEYWORDS) {
-                let _: bool = active_set.insert(ToolDomain::Shell);
-            }
         }
         AgentCoordinationRole::Researcher
         | AgentCoordinationRole::Reviewer
@@ -556,19 +547,19 @@ pub fn execute_expand_toolset_tool(
 ///
 /// # Returns
 ///
-/// - `bool` - `true` when `round >= 1`, a compaction occurred, or explicit milestones/constraints are active.
+/// - `bool` - `true` when `round >= 3`, a compaction occurred, or explicit milestones/constraints are active.
 #[must_use]
 pub fn should_inject_mission_anchor(charter: &TaskCharter, round_idx: usize) -> bool {
     if !charter.has_active_content() {
         return false;
     }
-    round_idx >= 1
+    round_idx >= MISSION_ANCHOR_MIN_ROUND
         || charter.get_compaction_count() > 0
         || !charter.get_milestones().is_empty()
         || !charter.get_hard_constraints().is_empty()
 }
 
-/// Produces a request message view with `<mission_anchor>` placed at the recency edge while leaving the leading `System` prefix 100% static for prompt/KV-cache hits.
+/// Produces a request message view with `<mission_anchor>` placed at the recency edge while leaving the leading `System` prefix 100% static and preserving strict `[Assistant(tool_calls) -> Tool]` wire alternation.
 ///
 /// # Arguments
 ///
@@ -593,18 +584,38 @@ pub fn inject_recency_mission_anchor(
     if anchor.is_empty() {
         return out;
     }
-    if let Some(last) = out.last_mut()
-        && last.get_role() == LlmMessageRole::User
-    {
-        if !last.get_content().contains(MISSION_ANCHOR_OPEN_TAG) {
-            let combined: String = if last.get_content().trim().is_empty() {
-                anchor
-            } else {
-                format!("{}\n\n{anchor}", last.get_content())
-            };
-            let _: &mut LlmChatMessage = last.set_content(combined);
+    if let Some(last) = out.last_mut() {
+        match last.get_role() {
+            LlmMessageRole::User => {
+                if !last.get_content().contains(MISSION_ANCHOR_OPEN_TAG) {
+                    let combined: String = if last.get_content().trim().is_empty() {
+                        anchor
+                    } else {
+                        format!("{}\n\n{anchor}", last.get_content())
+                    };
+                    let _: &mut LlmChatMessage = last.set_content(combined);
+                }
+                return out;
+            }
+            LlmMessageRole::Tool => {
+                if !last.get_content().contains(MISSION_ANCHOR_OPEN_TAG) {
+                    let updated: String =
+                        if let Ok(Value::Object(mut map)) = from_str::<Value>(last.get_content()) {
+                            let _: Option<Value> =
+                                map.insert(JKEY_MISSION_ANCHOR.to_string(), Value::String(anchor));
+                            to_string(&Value::Object(map))
+                                .unwrap_or_else(|_| last.get_content().clone())
+                        } else if last.get_content().trim().is_empty() {
+                            anchor
+                        } else {
+                            format!("{}\n\n{anchor}", last.get_content())
+                        };
+                    let _: &mut LlmChatMessage = last.set_content(updated);
+                }
+                return out;
+            }
+            LlmMessageRole::System | LlmMessageRole::Assistant => {}
         }
-        return out;
     }
     out.push(LlmChatMessage::new(LlmMessageRole::User, anchor));
     out

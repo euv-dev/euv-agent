@@ -110,15 +110,53 @@ fn plugin_tool_schemas_custom_persona_and_registry_dispatch_integrate_cleanly() 
         DevicePlatform::MacOs,
         PermissionMode::AutoSafe,
     );
-    let empty_sys: Vec<LlmChatMessage> = compose_system_context_messages(&engine, None);
-    assert!(empty_sys.is_empty());
+    let default_sys: Vec<LlmChatMessage> = compose_system_context_messages(&engine, None);
+    assert_eq!(default_sys.len(), 1);
+    assert_eq!(default_sys[0].get_role(), LlmMessageRole::System);
+    assert!(
+        default_sys[0]
+            .get_content()
+            .starts_with(BUILTIN_AGENT_EXECUTION_PROMPT)
+    );
+    assert!(
+        default_sys[0]
+            .get_content()
+            .contains(&root.to_string_lossy().to_string())
+    );
+    assert!(
+        default_sys[0]
+            .get_content()
+            .contains(PermissionMode::AutoSafe.display_label())
+    );
     let blank_sys: Vec<LlmChatMessage> = compose_system_context_messages(&engine, Some("   \n\t "));
-    assert!(blank_sys.is_empty());
+    assert_eq!(blank_sys, default_sys);
     let custom_sys: Vec<LlmChatMessage> =
         compose_system_context_messages(&engine, Some("  Reply as a Rust reviewer.  "));
     assert_eq!(custom_sys.len(), 1);
     assert_eq!(custom_sys[0].get_role(), LlmMessageRole::System);
-    assert_eq!(custom_sys[0].get_content(), "Reply as a Rust reviewer.");
+    assert!(
+        custom_sys[0]
+            .get_content()
+            .starts_with(BUILTIN_AGENT_EXECUTION_PROMPT)
+    );
+    assert!(
+        custom_sys[0]
+            .get_content()
+            .ends_with("Reply as a Rust reviewer.")
+    );
+    let plan_engine: AgentRuntimeEngine = AgentRuntimeEngine::create(
+        root.clone(),
+        None,
+        DevicePlatform::MacOs,
+        PermissionMode::PlanReadOnly,
+    );
+    let plan_sys: Vec<LlmChatMessage> = compose_system_context_messages(&plan_engine, None);
+    assert_eq!(plan_sys.len(), 1);
+    assert!(
+        plan_sys[0]
+            .get_content()
+            .contains(BUILTIN_PLAN_READONLY_NOTE)
+    );
     let custom_tool: PluginToolSpec = PluginToolSpec::new(
         "sample_wave_greet".to_string(),
         "Emit a greeting from the Hello Wave plugin.".to_string(),
@@ -1322,5 +1360,312 @@ fn classify_and_stream_agent_calls_emit_live_mcp_tool_client_and_skill_records()
     assert_eq!(recs[3].get_name(), "rust-audit");
     assert_eq!(recs[3].get_status(), AgentCallStatus::Succeeded);
     assert!(!recs[3].get_timestamp().is_empty());
+    let _: Result<(), io::Error> = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn step_limit_premature_narration_detector_and_auto_continuation_guard_recover_stalled_turns() {
+    assert_eq!(MAX_AGENT_TOOL_STEPS, 40);
+    let empty_charter: TaskCharter = TaskCharter::default();
+    assert!(looks_like_premature_plan_narration(
+        "好的，我先来查看一下文件…",
+        0,
+        &empty_charter
+    ));
+    assert!(looks_like_premature_plan_narration(
+        "接下来我将修改 runtime/src/llm/fn.rs",
+        0,
+        &empty_charter
+    ));
+    assert!(looks_like_premature_plan_narration(
+        "Let me inspect the codebase first.",
+        0,
+        &empty_charter
+    ));
+    assert!(looks_like_premature_plan_narration(
+        "I will now run the build:",
+        0,
+        &empty_charter
+    ));
+    assert!(!looks_like_premature_plan_narration(
+        "你好！有什么可以帮你？",
+        0,
+        &empty_charter
+    ));
+    assert!(!looks_like_premature_plan_narration(
+        "2 + 2 = 4",
+        0,
+        &empty_charter
+    ));
+    assert!(!looks_like_premature_plan_narration(
+        "已完成修改，全部测试通过。",
+        2,
+        &empty_charter
+    ));
+    assert!(!looks_like_premature_plan_narration(
+        "Should I overwrite config.json?",
+        0,
+        &empty_charter
+    ));
+    assert!(!looks_like_premature_plan_narration(
+        "正在检查完成！",
+        0,
+        &empty_charter
+    ));
+    let mut milestone_charter: TaskCharter = TaskCharter::new("Ship feature".to_string());
+    let _: bool = milestone_charter.upsert_milestone(
+        "m-1",
+        "Run verification",
+        MilestoneStatus::InProgress,
+        "main",
+        "",
+    );
+    assert!(milestone_charter.has_incomplete_milestones());
+    assert!(looks_like_premature_plan_narration(
+        "接下来我将运行测试验证：",
+        1,
+        &milestone_charter
+    ));
+    let root: PathBuf = make_temp_dir("llm-auto-continue");
+    fs::write(root.join("README.md"), "# Auto Continue Demo\n").unwrap();
+    let engine: AgentRuntimeEngine = AgentRuntimeEngine::create(
+        root.clone(),
+        None,
+        DevicePlatform::MacOs,
+        PermissionMode::Yolo,
+    );
+    let step_1: &str = r#"{"choices":[{"message":{"role":"assistant","content":"好的，我先来查看一下 README.md…"},"finish_reason":"stop"}],"usage":{"prompt_tokens":30,"completion_tokens":10}}"#;
+    let step_2: &str = r#"{"choices":[{"message":{"role":"assistant","content":"","tool_calls":[{"id":"c_cont_1","type":"function","function":{"name":"read_file","arguments":"{\"path\":\"README.md\"}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":50,"completion_tokens":15}}"#;
+    let step_3: &str = r#"{"choices":[{"message":{"role":"assistant","content":"已完成检查：README.md 标题为 Auto Continue Demo。"},"finish_reason":"stop"}],"usage":{"prompt_tokens":80,"completion_tokens":18}}"#;
+    let (mock_url, recorded, srv): (String, Arc<RwLock<Vec<String>>>, JoinHandle<()>) =
+        spawn_recording_mock_llm_server(vec![step_1, step_2, step_3]);
+    let profile: ModelProviderProfile = ModelProviderProfile::with_defaults(
+        "mock-cont".to_string(),
+        "Mock Cont".to_string(),
+        ProviderWireApi::OpenAiChat,
+        format!("{mock_url}/v1"),
+        "sk-cont".to_string(),
+        "mock-coder".to_string(),
+    );
+    let mut charter: TaskCharter = TaskCharter::default();
+    let bb: CoordinationBlackboard = CoordinationBlackboard::default();
+    let cancel: AtomicBool = AtomicBool::new(false);
+    let turn: LlmAgentTurnResult = run_agent_turn_streaming_coordinated(
+        &engine,
+        &profile,
+        &[LlmChatMessage::new(
+            LlmMessageRole::User,
+            "帮我看看 README.md 写了什么".to_string(),
+        )],
+        (&[], None, None),
+        (&mut charter, &bb, AgentCoordinationRole::Builder, 10, 75),
+        (
+            &cancel,
+            |_: LlmStreamEvent| {},
+            |_: &PluginToolCallRequest| None,
+        ),
+    )
+    .unwrap();
+    srv.join().unwrap();
+    assert_eq!(recorded.blocking_read().len(), 3);
+    assert_eq!(turn.get_tool_calls_executed(), 1);
+    assert!(turn.get_assistant_markdown().contains("Auto Continue Demo"));
+    let trunc_1: &str = r#"{"choices":[{"message":{"role":"assistant","content":""},"finish_reason":"stop"}],"usage":{"prompt_tokens":20,"completion_tokens":0}}"#;
+    let trunc_2: &str = r#"{"choices":[{"message":{"role":"assistant","content":"Part 1 of answer"},"finish_reason":"length"}],"usage":{"prompt_tokens":30,"completion_tokens":20}}"#;
+    let trunc_3: &str = r#"{"choices":[{"message":{"role":"assistant","content":"Part 2 complete."},"finish_reason":"stop"}],"usage":{"prompt_tokens":45,"completion_tokens":10}}"#;
+    let (trunc_url, trunc_rec, trunc_srv): (String, Arc<RwLock<Vec<String>>>, JoinHandle<()>) =
+        spawn_recording_mock_llm_server(vec![trunc_1, trunc_2, trunc_3]);
+    let trunc_profile: ModelProviderProfile = ModelProviderProfile::with_defaults(
+        "mock-trunc".to_string(),
+        "Mock Trunc".to_string(),
+        ProviderWireApi::OpenAiChat,
+        format!("{trunc_url}/v1"),
+        "sk-trunc".to_string(),
+        "mock-coder".to_string(),
+    );
+    let mut charter2: TaskCharter = TaskCharter::default();
+    let turn2: LlmAgentTurnResult = run_agent_turn_streaming_coordinated(
+        &engine,
+        &trunc_profile,
+        &[LlmChatMessage::new(
+            LlmMessageRole::User,
+            "Explain summary".to_string(),
+        )],
+        (&[], None, None),
+        (&mut charter2, &bb, AgentCoordinationRole::Builder, 10, 75),
+        (
+            &cancel,
+            |_: LlmStreamEvent| {},
+            |_: &PluginToolCallRequest| None,
+        ),
+    )
+    .unwrap();
+    trunc_srv.join().unwrap();
+    assert_eq!(trunc_rec.blocking_read().len(), 3);
+    assert!(turn2.get_assistant_markdown().contains("Part 1 of answer"));
+    assert!(turn2.get_assistant_markdown().contains("Part 2 complete."));
+    let _: Result<(), io::Error> = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn sse_detailed_handles_missing_index_repeated_id_split_name_reasoning_and_max_tokens_across_apis()
+{
+    let cancel: AtomicBool = AtomicBool::new(false);
+    let openai_sse: &str = concat!(
+        "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"thinking step...\"}}]}\n\n",
+        "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"id\":\"call_dup\",\"function\":{\"name\":\"read_\",\"arguments\":\"{\\\"path\\\":\"}}]}}]}\n\n",
+        "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"id\":\"call_dup\",\"function\":{\"name\":\"file\",\"arguments\":\"\\\"a.rs\\\"}\"}}]}}]}\n\n",
+        "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"id\":\"call_obj\",\"function\":{\"name\":\"write_file\",\"arguments\":{\"path\":\"b.rs\",\"content\":\"hi\"}}}]},\"finish_reason\":\"length\"}]}\n\n",
+        "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"id\":\"call_obj\",\"function\":{\"name\":\"write_file\"}}]}}]}\n\n",
+        "data: [DONE]\n\n"
+    );
+    let oai_resp: ProviderStepResponse = read_provider_sse_stream_detailed(
+        ProviderWireApi::OpenAiChat,
+        io::Cursor::new(openai_sse.as_bytes()),
+        &cancel,
+        &mut |_: &str| {},
+    )
+    .unwrap();
+    assert!(oai_resp.get_had_reasoning());
+    assert!(oai_resp.get_was_truncated());
+    assert_eq!(oai_resp.get_finish_reason(), FINISH_REASON_LENGTH);
+    assert_eq!(oai_resp.get_tool_calls().len(), 2);
+    assert_eq!(oai_resp.get_tool_calls()[0].get_call_id(), "call_dup");
+    assert_eq!(oai_resp.get_tool_calls()[0].get_name(), "read_file");
+    assert_eq!(
+        oai_resp.get_tool_calls()[0].get_arguments_json(),
+        "{\"path\":\"a.rs\"}"
+    );
+    assert_eq!(oai_resp.get_tool_calls()[1].get_call_id(), "call_obj");
+    assert_eq!(oai_resp.get_tool_calls()[1].get_name(), "write_file");
+    assert!(
+        oai_resp.get_tool_calls()[1]
+            .get_arguments_json()
+            .contains("\"b.rs\"")
+    );
+    let anth_sse: &str = concat!(
+        "data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":55}}}\n\n",
+        "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"toolu_1\",\"name\":\"edit_file\",\"input\":{}}}\n\n",
+        "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"path\\\":\\\"lib.rs\\\"}\"}}\n\n",
+        "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"max_tokens\"},\"usage\":{\"output_tokens\":99}}\n\n"
+    );
+    let anth_resp: ProviderStepResponse = read_provider_sse_stream_detailed(
+        ProviderWireApi::AnthropicMessages,
+        io::Cursor::new(anth_sse.as_bytes()),
+        &cancel,
+        &mut |_: &str| {},
+    )
+    .unwrap();
+    assert!(anth_resp.get_was_truncated());
+    assert_eq!(anth_resp.get_finish_reason(), FINISH_REASON_MAX_TOKENS);
+    assert_eq!(anth_resp.get_prompt_tokens(), 55);
+    assert_eq!(anth_resp.get_completion_tokens(), 99);
+    assert_eq!(anth_resp.get_tool_calls().len(), 1);
+    assert_eq!(anth_resp.get_tool_calls()[0].get_name(), "edit_file");
+    let gem_sse: &str = concat!(
+        "data: {\"candidates\":[{\"content\":{\"parts\":[{\"functionCall\":{\"name\":\"read_file\",\"args\":{\"path\":\"a.rs\"}}}]}}]}\n\n",
+        "data: {\"candidates\":[{\"content\":{\"parts\":[{\"functionCall\":{\"name\":\"read_file\",\"args\":{\"path\":\"b.rs\"}}}]},\"finishReason\":\"MAX_TOKENS\"}]}\n\n"
+    );
+    let gem_resp: ProviderStepResponse = read_provider_sse_stream_detailed(
+        ProviderWireApi::GeminiGenerateContent,
+        io::Cursor::new(gem_sse.as_bytes()),
+        &cancel,
+        &mut |_: &str| {},
+    )
+    .unwrap();
+    assert!(gem_resp.get_was_truncated());
+    assert_eq!(gem_resp.get_tool_calls().len(), 2);
+    assert_ne!(
+        gem_resp.get_tool_calls()[0].get_call_id(),
+        gem_resp.get_tool_calls()[1].get_call_id()
+    );
+    let resp_sse: &str = concat!(
+        "data: {\"type\":\"response.output_text.delta\",\"delta\":\"partial\"}\n\n",
+        "data: {\"type\":\"response.incomplete\",\"response\":{\"status\":\"incomplete\",\"incomplete_details\":{\"reason\":\"max_output_tokens\"},\"output\":[],\"usage\":{\"input_tokens\":10,\"output_tokens\":20}}}\n\n"
+    );
+    let resp_out: ProviderStepResponse = read_provider_sse_stream_detailed(
+        ProviderWireApi::OpenAiResponses,
+        io::Cursor::new(resp_sse.as_bytes()),
+        &cancel,
+        &mut |_: &str| {},
+    )
+    .unwrap();
+    assert!(resp_out.get_was_truncated());
+    assert_eq!(resp_out.get_text(), "partial");
+}
+
+#[test]
+fn multi_tool_partial_approval_suspended_convo_preserves_every_tool_call_id_cleanly() {
+    let root: PathBuf = make_temp_dir("llm-multi-tool-approval");
+    fs::write(root.join("info.txt"), "hello info\n").unwrap();
+    let engine: AgentRuntimeEngine = AgentRuntimeEngine::create(
+        root.clone(),
+        None,
+        DevicePlatform::MacOs,
+        PermissionMode::AskAlways,
+    );
+    let mock_step_1: &str = r#"{"choices":[{"message":{"role":"assistant","content":"","tool_calls":[{"id":"c_read","type":"function","function":{"name":"read_file","arguments":"{\"path\":\"info.txt\"}"}},{"id":"c_write","type":"function","function":{"name":"write_file","arguments":"{\"path\":\"out.txt\",\"content\":\"done\"}"}},{"id":"c_cmd","type":"function","function":{"name":"run_command","arguments":"{\"command\":\"echo hi\"}"}}]}}],"usage":{"prompt_tokens":40,"completion_tokens":20}}"#;
+    let (mock_url, srv): (String, JoinHandle<()>) = spawn_mock_llm_server(vec![mock_step_1]);
+    let profile: ModelProviderProfile = ModelProviderProfile::with_defaults(
+        "mock-multi".to_string(),
+        "Mock Multi".to_string(),
+        ProviderWireApi::OpenAiChat,
+        format!("{mock_url}/v1"),
+        "sk-multi".to_string(),
+        "mock-coder".to_string(),
+    );
+    let mut charter: TaskCharter = TaskCharter::default();
+    let bb: CoordinationBlackboard = CoordinationBlackboard::default();
+    let cancel: AtomicBool = AtomicBool::new(false);
+    let turn: LlmAgentTurnResult = run_agent_turn_streaming_coordinated(
+        &engine,
+        &profile,
+        &[LlmChatMessage::new(
+            LlmMessageRole::User,
+            "Read info.txt, write out.txt, and echo hi".to_string(),
+        )],
+        (&[], None, None),
+        (&mut charter, &bb, AgentCoordinationRole::Builder, 10, 75),
+        (
+            &cancel,
+            |_: LlmStreamEvent| {},
+            |_: &PluginToolCallRequest| None,
+        ),
+    )
+    .unwrap();
+    srv.join().unwrap();
+    assert_eq!(turn.get_tool_calls_executed(), 1);
+    assert_eq!(turn.get_pending_approvals().len(), 2);
+    let mut resumed: Vec<LlmChatMessage> = turn.get_suspended_convo().clone();
+    assert!(
+        resumed
+            .iter()
+            .all(|m: &LlmChatMessage| m.get_role() != LlmMessageRole::System)
+    );
+    let mut cmd_tool: LlmChatMessage =
+        LlmChatMessage::new(LlmMessageRole::Tool, r#"{"verdict":"allow"}"#.to_string());
+    cmd_tool.set_tool_call_id("c_cmd".to_string());
+    cmd_tool.set_tool_name(TOOL_RUN_COMMAND.to_string());
+    resumed.push(cmd_tool);
+    let mut write_tool: LlmChatMessage =
+        LlmChatMessage::new(LlmMessageRole::Tool, r#"{"verdict":"allow"}"#.to_string());
+    write_tool.set_tool_call_id("c_write".to_string());
+    write_tool.set_tool_name(TOOL_WRITE_FILE.to_string());
+    resumed.push(write_tool);
+    ensure_complete_trailing_tool_results(&mut resumed);
+    let trailing_ids: Vec<String> = resumed
+        .iter()
+        .filter(|m: &&LlmChatMessage| m.get_role() == LlmMessageRole::Tool)
+        .map(|m: &LlmChatMessage| m.get_tool_call_id().clone())
+        .collect();
+    assert_eq!(trailing_ids, vec!["c_read", "c_write", "c_cmd"]);
+    let mut partial: Vec<LlmChatMessage> = turn.get_suspended_convo().clone();
+    ensure_complete_trailing_tool_results(&mut partial);
+    let repaired_ids: Vec<String> = partial
+        .iter()
+        .filter(|m: &&LlmChatMessage| m.get_role() == LlmMessageRole::Tool)
+        .map(|m: &LlmChatMessage| m.get_tool_call_id().clone())
+        .collect();
+    assert_eq!(repaired_ids, vec!["c_read", "c_write", "c_cmd"]);
     let _: Result<(), io::Error> = fs::remove_dir_all(&root);
 }

@@ -11,7 +11,7 @@ pub const HANDOVER_SUMMARY_MAX_CHARS: usize = 600;
 pub const CHARTER_GOAL_MAX_CHARS: usize = 240;
 
 /// Default maximum tool-calling rounds assigned to a scoped [`WorkContract`].
-pub const DEFAULT_WORK_CONTRACT_MAX_ROUNDS: usize = 6;
+pub const DEFAULT_WORK_CONTRACT_MAX_ROUNDS: usize = 16;
 
 /// Default token budget assigned to a scoped [`WorkContract`].
 pub const DEFAULT_WORK_CONTRACT_TOKEN_BUDGET: u32 = 16_000;
