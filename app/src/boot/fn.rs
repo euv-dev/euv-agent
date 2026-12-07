@@ -129,8 +129,8 @@ pub fn create_agent_app_with_viewport(
     } else {
         #[cfg(not(target_arch = "wasm32"))]
         {
-            env::var_os("HOME")
-                .or_else(|| env::var_os("USERPROFILE"))
+            env::var_os(ENV_HOME)
+                .or_else(|| env::var_os(ENV_USERPROFILE))
                 .map(PathBuf::from)
         }
         #[cfg(target_arch = "wasm32")]
@@ -198,6 +198,60 @@ pub fn create_agent_app_for_platform(
     let mount_state: AgentClientState = state.clone();
     let _: NodeId = app.mount(move || mount_agent_root(&mount_state));
     Ok((app, state))
+}
+
+/// Resolves the default writable workspace root directory for native mobile hosts.
+///
+/// # Returns
+///
+/// - `PathBuf` - Resolved workspace directory path from `EUV_AGENT_WORKSPACE`, `HOME`, `USERPROFILE`, or `"."`.
+#[must_use]
+fn resolve_mobile_workspace_root() -> PathBuf {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        if let Some(raw_ws) = env::var_os(ENV_AGENT_WORKSPACE)
+            && !raw_ws.is_empty()
+        {
+            return PathBuf::from(raw_ws);
+        }
+        if let Some(raw_home) = env::var_os(ENV_HOME).or_else(|| env::var_os(ENV_USERPROFILE))
+            && !raw_home.is_empty()
+        {
+            return PathBuf::from(raw_home);
+        }
+        PathBuf::from(FALLBACK_WORKSPACE_DIR)
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        PathBuf::from(FALLBACK_WORKSPACE_DIR)
+    }
+}
+
+/// Builds an `euv` [`App`] and [`AgentClientState`] configured for a native mobile host (Android, Wear OS, iOS, or HarmonyOS).
+///
+/// # Arguments
+///
+/// - `PlatformKind` - Active native mobile host platform identity.
+/// - `RenderMode` - Initial rendering pipeline mode (`Auto`, `Hardware`, `Hybrid`, or `Software`).
+///
+/// # Returns
+///
+/// - `Result<(App, AgentClientState), PlatformError>` - Mounted mobile host app and reactive state.
+pub fn create_agent_app_for_mobile_host(
+    platform: PlatformKind,
+    mode: RenderMode,
+) -> Result<(App, AgentClientState), PlatformError> {
+    install_panic_forensics_hook();
+    let workspace_root: PathBuf = resolve_mobile_workspace_root();
+    let spec: AgentBootSpec = AgentBootSpec::new(
+        platform,
+        mode,
+        APP_DEFAULT_WIDTH,
+        APP_DEFAULT_HEIGHT,
+        workspace_root,
+        PermissionMode::AutoSafe,
+    );
+    create_agent_app_for_platform(spec)
 }
 
 /// Runs a deterministic single-frame headless render smoke check of the agent client.

@@ -1,0 +1,750 @@
+#!/usr/bin/env python3
+"""Build, align, sign, verify, and optionally install the euv-agent Android APK."""
+
+from __future__ import annotations
+
+import argparse
+import os
+import platform
+import re
+import shutil
+import subprocess
+import sys
+import zipfile
+from pathlib import Path
+
+PACKAGE_ID = "dev.euv.agent"
+APP_LABEL = "Euv Agent"
+ACTIVITY_COMPONENT = ".EuvActivity"
+HOST_CRATE_NAME = "euv-agent-android-host"
+HOST_LIB_STEM = "euv_agent_android_host"
+HOST_SO_NAME = f"lib{HOST_LIB_STEM}.so"
+DEFAULT_API_LEVEL = "35"
+DEFAULT_BUILD_TOOLS = "35.0.0"
+MIN_SDK_LEVEL = "30"
+JAVA_BYTECODE_LEVEL = "11"
+DEFAULT_KEYSTORE_PASS = "android"
+DEFAULT_KEY_ALIAS = "androiddebugkey"
+DEBUG_DNAME = "CN=Android Debug,O=Android,C=US"
+
+ABI_SPECS = {
+    "arm64-v8a": {
+        "rust_triple": "aarch64-linux-android",
+        "clang_prefix": "aarch64-linux-android",
+        "env_triple": "aarch64_linux_android",
+        "linker_env": "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER",
+    },
+    "armeabi-v7a": {
+        "rust_triple": "armv7-linux-androideabi",
+        "clang_prefix": "armv7a-linux-androideabi",
+        "env_triple": "armv7_linux_androideabi",
+        "linker_env": "CARGO_TARGET_ARMV7_LINUX_ANDROIDEABI_LINKER",
+    },
+    "x86_64": {
+        "rust_triple": "x86_64-linux-android",
+        "clang_prefix": "x86_64-linux-android",
+        "env_triple": "x86_64_linux_android",
+        "linker_env": "CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER",
+    },
+}
+
+RENDER_MODE_EXPRS = {
+    "auto": "RenderMode::Auto",
+    "hardware": "RenderMode::Hardware",
+    "hybrid": "RenderMode::Hybrid",
+    "software": "RenderMode::Software",
+}
+
+DEVTOOLS_MARKERS = [
+    b"euv.ai.schema.v1",
+    b"euv.ai.schema.v2",
+    b"euv-verify-protocol",
+    b"euv-display-snapshot",
+    b"euv-event-trace",
+    b"euv-runtime-telemetry",
+    b"__euvAiProtocol",
+    b"euv_ai_protocol_dispatch",
+]
+
+MIPMAP_DENSITIES = [
+    ("mipmap-mdpi", 48),
+    ("mipmap-hdpi", 72),
+    ("mipmap-xhdpi", 96),
+    ("mipmap-xxhdpi", 144),
+    ("mipmap-xxxhdpi", 192),
+]
+
+MIPMAP_ADAPTIVE_DENSITIES = [
+    ("mipmap-mdpi", 108),
+    ("mipmap-hdpi", 162),
+    ("mipmap-xhdpi", 216),
+    ("mipmap-xxhdpi", 324),
+    ("mipmap-xxxhdpi", 432),
+]
+
+STYLES_LIGHT_XML = """<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="euv_launch_bg">#FAFAFA</color>
+    <style name="EuvLaunchTheme" parent="@android:style/Theme.DeviceDefault.Light.NoActionBar">
+        <item name="android:windowBackground">@color/euv_launch_bg</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:enforceStatusBarContrast">false</item>
+        <item name="android:enforceNavigationBarContrast">false</item>
+    </style>
+</resources>
+"""
+
+STYLES_NIGHT_XML = """<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="euv_launch_bg">#09090B</color>
+    <style name="EuvLaunchTheme" parent="@android:style/Theme.DeviceDefault.NoActionBar">
+        <item name="android:windowBackground">@color/euv_launch_bg</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:enforceStatusBarContrast">false</item>
+        <item name="android:enforceNavigationBarContrast">false</item>
+    </style>
+</resources>
+"""
+
+STYLES_V31_XML = """<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="EuvLaunchTheme" parent="@android:style/Theme.DeviceDefault.Light.NoActionBar">
+        <item name="android:windowBackground">@color/euv_launch_bg</item>
+        <item name="android:windowSplashScreenBackground">@color/euv_launch_bg</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:enforceStatusBarContrast">false</item>
+        <item name="android:enforceNavigationBarContrast">false</item>
+    </style>
+</resources>
+"""
+
+STYLES_NIGHT_V31_XML = """<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="EuvLaunchTheme" parent="@android:style/Theme.DeviceDefault.NoActionBar">
+        <item name="android:windowBackground">@color/euv_launch_bg</item>
+        <item name="android:windowSplashScreenBackground">@color/euv_launch_bg</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:enforceStatusBarContrast">false</item>
+        <item name="android:enforceNavigationBarContrast">false</item>
+    </style>
+</resources>
+"""
+
+IC_LAUNCHER_BG_XML = """<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="euv_ic_launcher_bg">#FFFFFF</color>
+</resources>
+"""
+
+ADAPTIVE_LAUNCHER_XML = """<?xml version="1.0" encoding="utf-8"?>
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@color/euv_ic_launcher_bg" />
+    <foreground android:drawable="@mipmap/ic_launcher_foreground" />
+</adaptive-icon>
+"""
+
+
+def run_checked(cmd: list[str], cwd: Path | None = None, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+    merged_env = os.environ.copy()
+    if env:
+        merged_env.update(env)
+    proc = subprocess.run(cmd, cwd=cwd, env=merged_env, text=True, capture_output=True)
+    if proc.returncode != 0:
+        raise RuntimeError(
+            f"Command failed ({proc.returncode}): {' '.join(cmd)}\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
+        )
+    return proc
+
+
+def version_sort_key(raw: str) -> tuple[int, ...]:
+    nums: list[int] = []
+    for part in raw.replace("-", ".").split("."):
+        if part.isdigit():
+            nums.append(int(part))
+    return tuple(nums)
+
+
+def read_workspace_version(cargo_toml: Path) -> str:
+    in_ws_pkg = False
+    for raw_line in cargo_toml.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if line.startswith("[") and line.endswith("]"):
+            in_ws_pkg = line == "[workspace.package]"
+            continue
+        if in_ws_pkg:
+            m = re.match(r'^version\s*=\s*"([^"]+)"', line)
+            if m:
+                return m.group(1)
+    return "0.1.0"
+
+
+def compute_version_code(version: str) -> int:
+    core = version.split("-", 1)[0]
+    parts = [int(p) if p.isdigit() else 0 for p in core.split(".")]
+    major = parts[0] if len(parts) > 0 else 0
+    minor = parts[1] if len(parts) > 1 else 0
+    patch = parts[2] if len(parts) > 2 else 0
+    return max(1, major * 10000 + minor * 100 + patch)
+
+
+def detect_android_sdk() -> Path:
+    for env_key in ("ANDROID_HOME", "ANDROID_SDK_ROOT"):
+        val = os.environ.get(env_key, "").strip()
+        if val and Path(val).is_dir():
+            return Path(val)
+    home = Path.home()
+    candidates = [
+        home / "Library" / "Android" / "sdk",
+        home / "Android" / "Sdk",
+        Path("/usr/local/lib/android/sdk"),
+    ]
+    for cand in candidates:
+        if cand.is_dir():
+            return cand
+    raise FileNotFoundError("Android SDK not found (set ANDROID_HOME or ANDROID_SDK_ROOT)")
+
+
+def detect_android_ndk(sdk_root: Path) -> Path:
+    for env_key in ("ANDROID_NDK_LATEST_HOME", "ANDROID_NDK_HOME"):
+        val = os.environ.get(env_key, "").strip()
+        if val and Path(val).is_dir():
+            return Path(val)
+    ndk_dir = sdk_root / "ndk"
+    if ndk_dir.is_dir():
+        versions = [p for p in ndk_dir.iterdir() if p.is_dir()]
+        if versions:
+            versions.sort(key=lambda p: (version_sort_key(p.name), p.name))
+            return versions[-1]
+    raise FileNotFoundError(f"Android NDK not found under {ndk_dir}")
+
+
+def detect_host_tag() -> str:
+    sys_name = platform.system().lower()
+    if sys_name == "darwin":
+        return "darwin-x86_64"
+    if sys_name == "windows":
+        return "windows-x86_64"
+    return "linux-x86_64"
+
+
+def resolve_ndk_linker(ndk_llvm_bin: Path, clang_prefix: str, api_level: str) -> Path:
+    exact = ndk_llvm_bin / f"{clang_prefix}{api_level}-clang"
+    if exact.is_file():
+        return exact
+    matches: list[tuple[tuple[int, ...], Path]] = []
+    for entry in ndk_llvm_bin.iterdir():
+        if entry.is_file() and entry.name.startswith(clang_prefix) and entry.name.endswith("-clang"):
+            api = entry.name[len(clang_prefix) : -len("-clang")]
+            if api.isdigit():
+                matches.append((version_sort_key(api), entry))
+    if not matches:
+        raise FileNotFoundError(f"NDK clang linker for {clang_prefix} not found in {ndk_llvm_bin}")
+    matches.sort(key=lambda item: item[0])
+    return matches[-1][1]
+
+
+def replace_exact(source: str, old: str, new: str, label: str) -> str:
+    if old not in source:
+        raise RuntimeError(f"Template patch anchor missing for {label}: {old!r}")
+    return source.replace(old, new)
+
+
+def render_manifest_xml(version: str, version_code: int, api_level: str) -> str:
+    return f"""<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="{PACKAGE_ID}"
+    android:versionCode="{version_code}"
+    android:versionName="{version}">
+    <uses-sdk android:minSdkVersion="{MIN_SDK_LEVEL}" android:targetSdkVersion="{api_level}" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.NEARBY_WIFI_DEVICES" />
+    <application
+        android:label="{APP_LABEL}"
+        android:usesCleartextTraffic="true"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:theme="@style/EuvLaunchTheme"
+        android:hardwareAccelerated="true">
+        <activity
+            android:name="{ACTIVITY_COMPONENT}"
+            android:launchMode="singleTop"
+            android:exported="true"
+            android:windowSoftInputMode="adjustResize|stateHidden"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|density|fontScale|uiMode|locale|keyboard|keyboardHidden|navigation">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="euv-agent" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>
+"""
+
+
+def write_resources(res_dir: Path, icon_src: Path) -> None:
+    if res_dir.exists():
+        shutil.rmtree(res_dir)
+    for subdir, body in (
+        ("values", STYLES_LIGHT_XML),
+        ("values-night", STYLES_NIGHT_XML),
+        ("values-v31", STYLES_V31_XML),
+        ("values-night-v31", STYLES_NIGHT_V31_XML),
+    ):
+        d = res_dir / subdir
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "styles.xml").write_text(body, encoding="utf-8")
+    (res_dir / "values" / "ic_launcher_background.xml").write_text(IC_LAUNCHER_BG_XML, encoding="utf-8")
+    anydpi = res_dir / "mipmap-anydpi-v26"
+    anydpi.mkdir(parents=True, exist_ok=True)
+    (anydpi / "ic_launcher.xml").write_text(ADAPTIVE_LAUNCHER_XML, encoding="utf-8")
+    (anydpi / "ic_launcher_round.xml").write_text(ADAPTIVE_LAUNCHER_XML, encoding="utf-8")
+
+    try:
+        from PIL import Image, ImageDraw
+    except ImportError:
+        Image = None
+        ImageDraw = None
+
+    if Image is not None and icon_src.is_file():
+        base_img = Image.open(icon_src).convert("RGBA")
+        bbox = base_img.getbbox()
+        if bbox is not None:
+            base_img = base_img.crop(bbox)
+        for density, size in MIPMAP_DENSITIES:
+            out_dir = res_dir / density
+            out_dir.mkdir(parents=True, exist_ok=True)
+            emblem_px = max(8, int(round(size * 0.68)))
+            emblem = base_img.resize((emblem_px, emblem_px), Image.Resampling.LANCZOS)
+            offset = ((size - emblem_px) // 2, (size - emblem_px) // 2)
+
+            legacy = Image.new("RGBA", (size, size), (255, 255, 255, 255))
+            legacy.alpha_composite(emblem, offset)
+            legacy.save(out_dir / "ic_launcher.png", format="PNG")
+
+            round_img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+            mask = Image.new("L", (size, size), 0)
+            draw = ImageDraw.Draw(mask)
+            draw.ellipse((0, 0, size - 1, size - 1), fill=255)
+            round_img.paste(legacy, (0, 0), mask)
+            round_img.save(out_dir / "ic_launcher_round.png", format="PNG")
+
+        for density, layer_size in MIPMAP_ADAPTIVE_DENSITIES:
+            out_dir = res_dir / density
+            out_dir.mkdir(parents=True, exist_ok=True)
+            fg = Image.new("RGBA", (layer_size, layer_size), (0, 0, 0, 0))
+            emblem_px = max(8, int(round(layer_size * (56.0 / 108.0))))
+            emblem = base_img.resize((emblem_px, emblem_px), Image.Resampling.LANCZOS)
+            offset = ((layer_size - emblem_px) // 2, (layer_size - emblem_px) // 2)
+            fg.alpha_composite(emblem, offset)
+            fg.save(out_dir / "ic_launcher_foreground.png", format="PNG")
+    else:
+        for density, _ in MIPMAP_DENSITIES:
+            out_dir = res_dir / density
+            out_dir.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(icon_src, out_dir / "ic_launcher.png")
+            shutil.copyfile(icon_src, out_dir / "ic_launcher_round.png")
+            shutil.copyfile(icon_src, out_dir / "ic_launcher_foreground.png")
+
+
+def generate_host_project(
+    repo_root: Path,
+    euv_root: Path,
+    build_dir: Path,
+    version: str,
+    version_code: int,
+    api_level: str,
+    render_mode: str,
+) -> None:
+    tmpl_dir = euv_root / "cli" / "src" / "builder" / "android"
+    host_lib_tmpl = (tmpl_dir / "host_lib.rs.tmpl").read_text(encoding="utf-8")
+    bridge_java_tmpl = (tmpl_dir / "euv_native_bridge.java.tmpl").read_text(encoding="utf-8")
+    activity_java_tmpl = (tmpl_dir / "euv_activity.java.tmpl").read_text(encoding="utf-8")
+
+    host_lib_rs = host_lib_tmpl
+    host_lib_rs = replace_exact(
+        host_lib_rs,
+        "use euv_example::{ShowcaseState, create_showcase_app_for_platform};",
+        "use euv_agent_app::{AgentClientState, create_agent_app_for_mobile_host};",
+        "host_lib import",
+    )
+    host_lib_rs = replace_exact(
+        host_lib_rs,
+        "    _state: ShowcaseState,",
+        "    state: AgentClientState,",
+        "host_lib state field",
+    )
+    host_lib_rs = replace_exact(
+        host_lib_rs,
+        "        _state: state,",
+        "        state,",
+        "host_lib state init",
+    )
+    host_lib_rs = replace_exact(
+        host_lib_rs,
+        "    let Ok((mut app, state)) = create_showcase_app_for_platform(",
+        "    let Ok((mut app, state)) = create_agent_app_for_mobile_host(",
+        "host_lib create call",
+    )
+    host_lib_rs = replace_exact(
+        host_lib_rs,
+        "impl Drop for EuvAndroidHandle {\n    fn drop(&mut self) {",
+        "impl Drop for EuvAndroidHandle {\n    fn drop(&mut self) {\n        self.state.stop_local_peer_host();",
+        "host_lib drop hook",
+    )
+    host_lib_rs = replace_exact(
+        host_lib_rs,
+        "        || h.app.has_pending_work()\n        || is_frame_needed()",
+        "        || h.app.has_pending_work()\n        || h.state.has_pending_mobile_runtime_work()\n        || is_frame_needed()",
+        "host_lib needs_frame poll",
+    )
+    host_lib_rs = replace_exact(
+        host_lib_rs,
+        "    let step_res = h.app.step_game_frame(dt.clamp(1.0e-5, 0.05));",
+        "    let _: bool = h.state.poll_mobile_runtime();\n    let step_res = h.app.step_game_frame(dt.clamp(1.0e-5, 0.05));",
+        "host_lib surface step poll",
+    )
+    host_lib_rs = replace_exact(
+        host_lib_rs,
+        "        let _jni_guard: JniEnvGuard = JniEnvGuard::enter(env);\n        h.app.step_game_frame(dt.clamp(1.0e-5, 0.05))",
+        "        let _jni_guard: JniEnvGuard = JniEnvGuard::enter(env);\n        let _: bool = h.state.poll_mobile_runtime();\n        h.app.step_game_frame(dt.clamp(1.0e-5, 0.05))",
+        "host_lib direct/int step poll",
+    )
+    host_lib_rs = host_lib_rs.replace("Java_dev_euv_showcase_EuvNativeBridge_", "Java_dev_euv_agent_EuvNativeBridge_")
+
+    for forbidden in ("euv_example", "ShowcaseState", "create_showcase_app_for_platform", "Java_dev_euv_showcase_"):
+        if forbidden in host_lib_rs:
+            raise RuntimeError(f"Unpatched showcase symbol {forbidden!r} remained in generated host lib.rs")
+
+    bridge_java = bridge_java_tmpl
+    bridge_java = replace_exact(bridge_java, "package dev.euv.showcase;", f"package {PACKAGE_ID};", "bridge package")
+    bridge_java = replace_exact(
+        bridge_java,
+        'System.loadLibrary("euv_android_host");',
+        f'System.loadLibrary("{HOST_LIB_STEM}");',
+        "bridge loadLibrary",
+    )
+    bridge_java = bridge_java.replace('"Euv Studio"', f'"{APP_LABEL}"')
+
+    activity_java = activity_java_tmpl
+    activity_java = replace_exact(activity_java, "package dev.euv.showcase;", f"package {PACKAGE_ID};", "activity package")
+    activity_java = replace_exact(
+        activity_java,
+        "        super.onCreate(savedInstanceState);",
+        (
+            "        super.onCreate(savedInstanceState);\n"
+            "        try {\n"
+            "            String appFilesDir = getFilesDir().getAbsolutePath();\n"
+            '            android.system.Os.setenv("HOME", appFilesDir, true);\n'
+            '            android.system.Os.setenv("EUV_AGENT_WORKSPACE", appFilesDir, true);\n'
+            "        } catch (Throwable ignored) {}"
+        ),
+        "activity workspace env init",
+    )
+
+    rust_dir = build_dir / "rust"
+    rust_src = rust_dir / "src"
+    java_pkg_dir = build_dir / "java" / Path(*PACKAGE_ID.split("."))
+    res_dir = build_dir / "res"
+    rust_src.mkdir(parents=True, exist_ok=True)
+    java_pkg_dir.mkdir(parents=True, exist_ok=True)
+
+    render_expr = RENDER_MODE_EXPRS[render_mode]
+    host_config_rs = (
+        "use euv::{PlatformKind, RenderMode};\n\n"
+        "pub const HOST_PLATFORM_KIND: PlatformKind = PlatformKind::Android;\n"
+        f"pub const HOST_RENDER_MODE: RenderMode = {render_expr};\n"
+        "pub const HOST_IS_WEAROS: bool = false;\n"
+    )
+    euv_path_toml = str(euv_root.resolve()).replace("\\", "/")
+    app_path_toml = str((repo_root / "app").resolve()).replace("\\", "/")
+    cargo_toml = (
+        "[workspace]\n\n"
+        "[package]\n"
+        f'name = "{HOST_CRATE_NAME}"\n'
+        f'version = "{version}"\n'
+        'edition = "2024"\n\n'
+        "[lib]\n"
+        'crate-type = ["cdylib"]\n\n'
+        "[dependencies]\n"
+        f'euv = {{ path = "{euv_path_toml}" }}\n'
+        f'euv-agent-app = {{ path = "{app_path_toml}" }}\n\n'
+        "[profile.release]\n"
+        "opt-level = 3\n"
+        'lto = "thin"\n'
+        "codegen-units = 1\n"
+        'panic = "abort"\n'
+        'strip = "symbols"\n'
+    )
+
+    (rust_dir / "Cargo.toml").write_text(cargo_toml, encoding="utf-8")
+    root_lock = repo_root / "Cargo.lock"
+    host_lock = rust_dir / "Cargo.lock"
+    if root_lock.is_file() and not host_lock.is_file():
+        shutil.copyfile(root_lock, host_lock)
+    (rust_src / "host_config.rs").write_text(host_config_rs, encoding="utf-8")
+    (rust_src / "lib.rs").write_text(host_lib_rs, encoding="utf-8")
+    (java_pkg_dir / "EuvNativeBridge.java").write_text(bridge_java, encoding="utf-8")
+    (java_pkg_dir / "EuvActivity.java").write_text(activity_java, encoding="utf-8")
+    (build_dir / "AndroidManifest.xml").write_text(render_manifest_xml(version, version_code, api_level), encoding="utf-8")
+    write_resources(res_dir, euv_root / "ui" / "assets" / "euv-brand-256.png")
+
+
+def verify_release_so_clean(so_path: Path) -> None:
+    data = so_path.read_bytes()
+    leaks = {marker.decode("ascii"): data.count(marker) for marker in DEVTOOLS_MARKERS if data.count(marker) > 0}
+    if leaks:
+        raise RuntimeError(f"Release binary {so_path} leaked dev-only AI/devtools markers: {leaks}")
+
+
+def append_stored_entries(apk_path: Path, entries: list[tuple[str, bytes]]) -> None:
+    with zipfile.ZipFile(apk_path, mode="a", compression=zipfile.ZIP_STORED) as zf:
+        for arcname, payload in entries:
+            info = zipfile.ZipInfo(arcname)
+            info.compress_type = zipfile.ZIP_STORED
+            zf.writestr(info, payload, compress_type=zipfile.ZIP_STORED)
+
+
+def ensure_keystore(keystore_path: Path, store_pass: str, key_pass: str, alias: str) -> None:
+    if keystore_path.is_file():
+        return
+    keystore_path.parent.mkdir(parents=True, exist_ok=True)
+    run_checked(
+        [
+            "keytool",
+            "-genkeypair",
+            "-v",
+            "-keystore",
+            str(keystore_path),
+            "-storepass",
+            store_pass,
+            "-alias",
+            alias,
+            "-keypass",
+            key_pass,
+            "-keyalg",
+            "RSA",
+            "-keysize",
+            "2048",
+            "-validity",
+            "10000",
+            "-dname",
+            DEBUG_DNAME,
+        ]
+    )
+
+
+def list_online_devices(adb_bin: Path) -> list[str]:
+    proc = run_checked([str(adb_bin), "devices"])
+    serials: list[str] = []
+    for line in proc.stdout.splitlines()[1:]:
+        parts = line.split()
+        if len(parts) >= 2 and parts[1] == "device":
+            serials.append(parts[0])
+    return serials
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Build and optionally install the euv-agent Android APK.")
+    parser.add_argument("--debug", action="store_true", help="Build debug APK instead of release APK.")
+    parser.add_argument("--release", action="store_true", help="Build release APK (default).")
+    parser.add_argument("--render", choices=tuple(RENDER_MODE_EXPRS.keys()), default="auto", help="Android render mode.")
+    parser.add_argument("--abi", action="append", choices=tuple(ABI_SPECS.keys()), help="Target Android ABI(s).")
+    parser.add_argument("--api-level", default=os.environ.get("ANDROID_API_LEVEL", DEFAULT_API_LEVEL))
+    parser.add_argument("--build-tools", default=os.environ.get("ANDROID_BUILD_TOOLS", DEFAULT_BUILD_TOOLS))
+    parser.add_argument("--out", type=Path, help="Output APK path.")
+    parser.add_argument("--install", action="store_true", help="Install APK via adb onto connected device(s).")
+    parser.add_argument("--serial", help="Specific adb device serial to install/launch onto.")
+    parser.add_argument("--no-launch", action="store_true", help="Do not launch Activity after installing.")
+    parser.add_argument("--offline", action="store_true", help="Pass --offline to cargo build.")
+    args = parser.parse_args()
+
+    release = not args.debug
+    abis = args.abi if args.abi else ["arm64-v8a"]
+    repo_root = Path(__file__).resolve().parent.parent
+    euv_root = (repo_root.parent / "euv").resolve()
+    if not (euv_root / "cli" / "src" / "builder" / "android" / "host_lib.rs.tmpl").is_file():
+        raise FileNotFoundError(f"Sibling euv checkout not found at {euv_root}")
+
+    version = read_workspace_version(repo_root / "Cargo.toml")
+    version_code = compute_version_code(version)
+
+    sdk_root = detect_android_sdk()
+    ndk_root = detect_android_ndk(sdk_root)
+    ndk_llvm_bin = ndk_root / "toolchains" / "llvm" / "prebuilt" / detect_host_tag() / "bin"
+    android_jar = sdk_root / "platforms" / f"android-{args.api_level}" / "android.jar"
+    bt_dir = sdk_root / "build-tools" / args.build_tools
+    aapt2 = bt_dir / "aapt2"
+    d8 = bt_dir / "d8"
+    zipalign = bt_dir / "zipalign"
+    apksigner = bt_dir / "apksigner"
+    adb = sdk_root / "platform-tools" / "adb"
+
+    for req_file in (android_jar, aapt2, d8, zipalign, apksigner):
+        if not req_file.is_file():
+            raise FileNotFoundError(f"Required Android SDK tool/file missing: {req_file}")
+
+    build_dir = repo_root / "target" / "mobile-hosts" / "android-host"
+    apk_name = "EuvAgent-release.apk" if release else "EuvAgent-debug.apk"
+    apk_out = args.out.resolve() if args.out else (repo_root / "dist" / "android" / apk_name)
+    apk_out.parent.mkdir(parents=True, exist_ok=True)
+
+    print(f"[1/6] Generating Android host project ({PACKAGE_ID} v{version}, render={args.render}, release={release})...")
+    generate_host_project(repo_root, euv_root, build_dir, version, version_code, args.api_level, args.render)
+
+    rust_dir = build_dir / "rust"
+    llvm_ar = ndk_llvm_bin / "llvm-ar"
+    staged_entries: list[tuple[str, bytes]] = []
+
+    print(f"[2/6] Compiling Rust native library for {', '.join(abis)}...")
+    for abi in abis:
+        spec = ABI_SPECS[abi]
+        linker = resolve_ndk_linker(ndk_llvm_bin, spec["clang_prefix"], args.api_level)
+        cargo_cmd = ["cargo", "build", "--target", spec["rust_triple"]]
+        if release:
+            cargo_cmd.append("--release")
+        if args.offline:
+            cargo_cmd.append("--offline")
+        cargo_env = {
+            spec["linker_env"]: str(linker),
+            f"CC_{spec['env_triple']}": str(linker),
+            f"AR_{spec['env_triple']}": str(llvm_ar),
+        }
+        run_checked(cargo_cmd, cwd=rust_dir, env=cargo_env)
+        profile_dir = "release" if release else "debug"
+        so_path = rust_dir / "target" / spec["rust_triple"] / profile_dir / HOST_SO_NAME
+        if release:
+            verify_release_so_clean(so_path)
+        staged_entries.append((f"lib/{abi}/{HOST_SO_NAME}", so_path.read_bytes()))
+        print(f"      Built {so_path} ({so_path.stat().st_size:,} bytes, devtools_markers=0)")
+
+    print("[3/6] Compiling Android Java bridge and Activity to classes.dex...")
+    classes_dir = build_dir / "classes"
+    dex_dir = build_dir / "dex"
+    shutil.rmtree(classes_dir, ignore_errors=True)
+    shutil.rmtree(dex_dir, ignore_errors=True)
+    classes_dir.mkdir(parents=True, exist_ok=True)
+    dex_dir.mkdir(parents=True, exist_ok=True)
+    java_pkg_dir = build_dir / "java" / Path(*PACKAGE_ID.split("."))
+    run_checked(
+        [
+            "javac",
+            "-source",
+            JAVA_BYTECODE_LEVEL,
+            "-target",
+            JAVA_BYTECODE_LEVEL,
+            "-classpath",
+            str(android_jar),
+            "-d",
+            str(classes_dir),
+            str(java_pkg_dir / "EuvNativeBridge.java"),
+            str(java_pkg_dir / "EuvActivity.java"),
+        ]
+    )
+    class_files = sorted(str(p) for p in classes_dir.rglob("*.class"))
+    run_checked(
+        [
+            str(d8),
+            "--min-api",
+            MIN_SDK_LEVEL,
+            "--lib",
+            str(android_jar),
+            "--output",
+            str(dex_dir),
+            *class_files,
+        ]
+    )
+    dex_bytes = (dex_dir / "classes.dex").read_bytes()
+
+    print("[4/6] Packaging resources and aligning APK (16 KiB page-aligned)...")
+    res_zip = build_dir / "res.zip"
+    unaligned_apk = build_dir / "unaligned.apk"
+    aligned_apk = build_dir / "aligned.apk"
+    for tmp in (res_zip, unaligned_apk, aligned_apk, apk_out):
+        if tmp.exists():
+            tmp.unlink()
+
+    run_checked([str(aapt2), "compile", "--dir", str(build_dir / "res"), "-o", str(res_zip)])
+    run_checked(
+        [
+            str(aapt2),
+            "link",
+            "-I",
+            str(android_jar),
+            "--manifest",
+            str(build_dir / "AndroidManifest.xml"),
+            "--auto-add-overlay",
+            "-R",
+            str(res_zip),
+            "-o",
+            str(unaligned_apk),
+        ]
+    )
+    append_stored_entries(unaligned_apk, [("classes.dex", dex_bytes), *staged_entries])
+    run_checked([str(zipalign), "-f", "-P", "16", "4", str(unaligned_apk), str(aligned_apk)])
+
+    print("[5/6] Signing and verifying APK...")
+    ks_path = Path(os.environ.get("EUV_ANDROID_KEYSTORE", str(Path.home() / ".android" / "debug.keystore")))
+    ks_pass = os.environ.get("EUV_ANDROID_KEYSTORE_PASS", DEFAULT_KEYSTORE_PASS)
+    key_pass = os.environ.get("EUV_ANDROID_KEY_PASS", ks_pass)
+    key_alias = os.environ.get("EUV_ANDROID_KEY_ALIAS", DEFAULT_KEY_ALIAS)
+    ensure_keystore(ks_path, ks_pass, key_pass, key_alias)
+    run_checked(
+        [
+            str(apksigner),
+            "sign",
+            "--ks",
+            str(ks_path),
+            "--ks-pass",
+            f"pass:{ks_pass}",
+            "--key-pass",
+            f"pass:{key_pass}",
+            "--ks-key-alias",
+            key_alias,
+            "--out",
+            str(apk_out),
+            str(aligned_apk),
+        ]
+    )
+    run_checked([str(apksigner), "verify", str(apk_out)])
+    print(f"      Signed APK ready: {apk_out} ({apk_out.stat().st_size:,} bytes)")
+
+    if args.install:
+        print("[6/6] Installing APK onto connected ADB device(s)...")
+        run_checked([str(adb), "start-server"])
+        serials = [args.serial] if args.serial else list_online_devices(adb)
+        if not serials:
+            raise RuntimeError("No online ADB device found")
+        component = f"{PACKAGE_ID}/{ACTIVITY_COMPONENT}"
+        for serial in serials:
+            run_checked([str(adb), "-s", serial, "install", "-r", str(apk_out)])
+            print(f"      Installed {PACKAGE_ID} onto {serial}")
+            if not args.no_launch:
+                run_checked([str(adb), "-s", serial, "shell", "am", "start", "-n", component])
+                print(f"      Launched {component} on {serial}")
+    else:
+        print("[6/6] Skipping ADB install (pass --install to deploy).")
+
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except Exception as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        sys.exit(1)

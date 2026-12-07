@@ -7206,4 +7206,42 @@ impl AgentClientState {
             let _: Result<ExitStatus, io::Error> = child.wait();
         });
     }
+
+    /// Non-blockingly polls all background client runtimes (LLM streaming, schedules, plugins, voice, subagents, control bridge) for mobile frame pumps.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when any background runtime produced reactive state updates requiring a redraw.
+    pub fn poll_mobile_runtime(&self) -> bool {
+        let control_changed: bool = self.poll_client_control_requests();
+        let llm_changed: bool = self.poll_pending_llm_turn();
+        let schedule_changed: bool = self.poll_scheduled_tasks();
+        let plugin_changed: bool = self.poll_plugin_background_ticks();
+        let voice_changed: bool = self.poll_voice_events();
+        let call_changed: bool = self.poll_voice_call();
+        let subagent_changed: bool = self.poll_async_subagents();
+        control_changed
+            || llm_changed
+            || schedule_changed
+            || plugin_changed
+            || voice_changed
+            || call_changed
+            || subagent_changed
+    }
+
+    /// Returns whether any asynchronous mobile runtime task requires continued frame polling before entering zero-CPU idle sleep.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` while an LLM turn, voice session, or async subagent task is actively running.
+    #[must_use]
+    pub fn has_pending_mobile_runtime_work(&self) -> bool {
+        let llm_busy: bool = self.get_composer_streaming().get_untracked();
+        let voice_call_active: bool = self.get_voice_call_open().get_untracked();
+        let voice_active: bool = self.get_voice_busy().get_untracked()
+            || self.get_voice_is_recording().get_untracked()
+            || self.get_voice_is_speaking().get_untracked();
+        let subagent_active: bool = self.subagent_scheduler().active_task_count() > 0;
+        llm_busy || voice_call_active || voice_active || subagent_active
+    }
 }

@@ -158,3 +158,26 @@ fn end_to_end_pc_mobile_interop_progressive_yolo_clone_edit_and_swarm() {
     let _: Result<(), io::Error> = fs::remove_dir_all(&mobile_ws);
     let _: Result<(), io::Error> = fs::remove_dir_all(&bare_repo);
 }
+
+#[test]
+fn android_mobile_host_boots_renders_and_polls_runtime_cleanly() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("android-host");
+    seed_sample_workspace(&ws);
+    let spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::Android,
+        RenderMode::Software,
+        412,
+        915,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (mut app, state): (App, AgentClientState) = create_agent_app_for_platform(spec).unwrap();
+    let stats: FrameStats = app.step_frame().unwrap();
+    assert!(stats.get_layout_nodes() > 0);
+    assert!(stats.get_draw_commands() > 0);
+    let _: bool = state.poll_mobile_runtime();
+    assert!(!state.has_pending_mobile_runtime_work());
+    state.stop_local_peer_host();
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}

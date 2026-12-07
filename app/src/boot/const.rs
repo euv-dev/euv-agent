@@ -31,6 +31,18 @@ pub const CLI_FLAG_CONNECT: &str = "--connect";
 /// Environment variable overriding the `devtools`-gated `DevAutomationBridge` bind address.
 pub const ENV_AGENT_INSPECTOR_ADDR: &str = "EUV_AGENT_INSPECTOR_ADDR";
 
+/// Environment variable overriding the writable workspace directory on native mobile hosts.
+pub const ENV_AGENT_WORKSPACE: &str = "EUV_AGENT_WORKSPACE";
+
+/// Unix home directory environment variable key.
+pub const ENV_HOME: &str = "HOME";
+
+/// Windows user profile directory environment variable key.
+pub const ENV_USERPROFILE: &str = "USERPROFILE";
+
+/// Relative fallback workspace path when no host workspace environment variable is set.
+pub const FALLBACK_WORKSPACE_DIR: &str = ".";
+
 /// Minimum non-zero frame delta preventing division-by-zero on high-refresh displays.
 pub const AGENT_MIN_FRAME_DT_SECS: f32 = 1.0e-6;
 
