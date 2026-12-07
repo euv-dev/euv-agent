@@ -177,6 +177,17 @@ impl AgentRuntimeEngine {
         guard.get_workspace_root().clone()
     }
 
+    /// Returns the optional user home directory configured for this runtime engine (`None` in isolated headless sessions).
+    ///
+    /// # Returns
+    ///
+    /// - `Option<PathBuf>` - Configured user home directory when enabled.
+    #[must_use]
+    pub fn user_home(&self) -> Option<PathBuf> {
+        let guard: RwLockReadGuard<'_, RuntimeInner> = self.read_inner();
+        guard.user_home_path().map(Path::to_path_buf)
+    }
+
     /// Updates the workspace root directory and immediately rescans Tier 0 progressive metadata.
     ///
     /// # Arguments

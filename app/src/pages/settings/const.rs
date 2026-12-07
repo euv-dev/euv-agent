@@ -453,6 +453,67 @@ pub const SET_BTN_WS_BROWSE: &str = "Browse";
 /// Secondary button label navigating up one parent directory.
 pub const SET_BTN_WS_PARENT: &str = "Parent";
 
+/// Section title for the A2A (Agent2Agent) protocol server and remote peer controls in the Peer tab.
+pub const SET_SEC_A2A_TITLE: &str = "A2A Protocol (Agent2Agent)";
+
+/// Field label for the local A2A server bind address.
+pub const SET_A2A_BIND_LABEL: &str = "A2A Bind Address";
+
+/// Placeholder for the local A2A server bind address.
+pub const SET_A2A_BIND_PLACEHOLDER: &str = "127.0.0.1:9420";
+
+/// Field label for the optional local A2A server Bearer token.
+pub const SET_A2A_TOKEN_LABEL: &str = "Server Bearer Token";
+
+/// Placeholder for the optional local A2A server Bearer token.
+pub const SET_A2A_TOKEN_PLACEHOLDER: &str = "Optional Bearer token";
+
+/// Button label starting the local A2A server.
+pub const SET_A2A_BTN_START: &str = "Start A2A";
+
+/// Button label stopping the local A2A server.
+pub const SET_A2A_BTN_STOP: &str = "Stop A2A";
+
+/// Field label for adding a friendly remote A2A peer name.
+pub const SET_A2A_PEER_NAME_LABEL: &str = "Peer Name";
+
+/// Placeholder for a remote A2A peer name.
+pub const SET_A2A_PEER_NAME_PLACEHOLDER: &str = "reviewer-agent";
+
+/// Field label for a remote A2A peer URL.
+pub const SET_A2A_PEER_URL_LABEL: &str = "Agent URL";
+
+/// Placeholder for a remote A2A peer base URL.
+pub const SET_A2A_PEER_URL_PLACEHOLDER: &str = "http://127.0.0.1:9420";
+
+/// Field label for a remote A2A peer Bearer token.
+pub const SET_A2A_PEER_TOKEN_LABEL: &str = "Peer Bearer Token";
+
+/// Field label for a quick A2A task message draft.
+pub const SET_A2A_MSG_LABEL: &str = "Quick Task Message";
+
+/// Placeholder for a quick A2A task message draft.
+pub const SET_A2A_MSG_PLACEHOLDER: &str = "Ask remote A2A agent to inspect or verify...";
+
+/// Button label discovering a remote A2A Agent Card.
+pub const SET_A2A_BTN_DISCOVER: &str = "Discover";
+
+/// Button label adding a remote A2A peer.
+pub const SET_A2A_BTN_ADD: &str = "Add Peer";
+
+/// Button label re-testing/discovering a saved A2A peer card.
+pub const SET_A2A_BTN_TEST: &str = "Test";
+
+/// Button label sending a quick streaming A2A task to a peer.
+pub const SET_A2A_BTN_SEND: &str = "Send";
+
+/// Button label removing a saved A2A peer.
+pub const SET_A2A_BTN_REMOVE: &str = "Remove";
+
+/// Empty state caption displayed when no remote A2A peers are registered yet.
+pub const SET_A2A_EMPTY_PEERS: &str =
+    "No remote A2A peers registered yet. Enter an Agent URL above and click Discover or Add Peer.";
+
 /// Parent directory navigation argument passed to `switch_workspace_root`.
 pub(crate) const SET_WS_PARENT_ARG: &str = "..";
 
@@ -470,3 +531,9 @@ pub(crate) const SET_ICON_BTN_PX: f32 = 28.0;
 
 /// Minimum width in logical pixels for paired peer fields before stacking cleanly on mobile.
 pub(crate) const SET_PAIR_FIELD_MIN_PX: f32 = 156.0;
+
+/// Horizontal inner padding for `28px` A2A `RADIUS_PILL` action buttons.
+pub(crate) const SET_A2A_PILL_PAD_X_PX: f32 = 12.0;
+
+/// Font size for `28px` A2A `RADIUS_PILL` action buttons.
+pub(crate) const SET_A2A_PILL_FONT_PX: f32 = 12.0;

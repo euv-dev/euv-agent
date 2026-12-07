@@ -1,3 +1,4 @@
+mod a2a;
 mod common;
 mod config_bundle;
 mod dynamic_ui_render;

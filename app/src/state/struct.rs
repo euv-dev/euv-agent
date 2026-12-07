@@ -481,4 +481,42 @@ pub struct AgentClientState {
     #[debug(skip)]
     #[get(skip)]
     pub(crate) voice_call_utterance_rx: VoiceCallUtteranceRxSlot,
+    /// Thread-safe persistent A2A (Agent2Agent) peer registry and local server config (`~/.euv-agent/a2a_peers.json`).
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) a2a_registry: A2aPeerRegistry,
+    /// Optional live local HTTP + JSON-RPC 2.0 + SSE A2A server handle.
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) a2a_server_host: Rc<RefCell<Option<A2aServerHandle>>>,
+    /// Reactive list of registered remote A2A peers displayed in Settings Peer tab.
+    #[get(type(copy))]
+    pub(crate) a2a_peers: Signal<Vec<A2aPeerProfile>>,
+    /// Whether the local A2A server is currently listening.
+    #[get(type(copy))]
+    pub(crate) a2a_server_running: Signal<bool>,
+    /// Live advertised Agent Card URL of the local A2A server (or `"Stopped"`).
+    #[get(type(copy))]
+    pub(crate) a2a_server_url: Signal<String>,
+    /// Bind address input signal for the local A2A server (default `"127.0.0.1:9420"`).
+    #[get(type(copy))]
+    pub(crate) a2a_bind_input: Signal<String>,
+    /// Optional Bearer authentication token input signal for the local A2A server.
+    #[get(type(copy))]
+    pub(crate) a2a_token_input: Signal<String>,
+    /// Friendly name draft input for adding a new remote A2A peer.
+    #[get(type(copy))]
+    pub(crate) a2a_peer_name_input: Signal<String>,
+    /// Base URL draft input for discovering or adding a remote A2A peer.
+    #[get(type(copy))]
+    pub(crate) a2a_peer_url_input: Signal<String>,
+    /// Optional Bearer token draft input for discovering or adding a remote A2A peer.
+    #[get(type(copy))]
+    pub(crate) a2a_peer_token_input: Signal<String>,
+    /// Quick task prompt draft input for sending messages to an A2A peer from Settings.
+    #[get(type(copy))]
+    pub(crate) a2a_send_msg_input: Signal<String>,
+    /// Latest live A2A discovery, server, or task execution status notice.
+    #[get(type(copy))]
+    pub(crate) a2a_status_notice: Signal<String>,
 }

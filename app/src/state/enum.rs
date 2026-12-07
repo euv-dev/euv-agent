@@ -135,4 +135,24 @@ pub enum VoiceAsyncEvent {
     ModelConnectionTested(ModelConnectionTestResult),
     /// Native desktop folder picker dialog completed with an optional selected directory path.
     WorkspacePicked(Result<Option<String>, String>),
+    /// Background remote A2A Agent Card discovery completed.
+    A2aDiscovered {
+        /// Queried remote A2A base URL.
+        url: String,
+        /// Optional friendly peer name to register and persist on success.
+        save_name: Option<String>,
+        /// Optional Bearer token used during discovery.
+        bearer_token: String,
+        /// Decoded Agent Card or discovery error diagnostic.
+        outcome: Result<A2aAgentCard, String>,
+    },
+    /// Background remote A2A task send/stream invocation completed.
+    A2aTaskFinished {
+        /// Target peer label or URL.
+        peer_label: String,
+        /// Delegated user prompt summary.
+        message: String,
+        /// Resulting `(A2aTask, streamed_events_count)` or error diagnostic.
+        outcome: Result<(A2aTask, usize), String>,
+    },
 }

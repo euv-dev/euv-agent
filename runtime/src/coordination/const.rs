@@ -8,7 +8,7 @@ pub const TOOL_EXPAND_TOOLSET: &str = "expand_toolset";
 pub const TOOL_DESC_UPDATE_TASK_CHARTER: &str = "Pin or update the active TaskCharter goal, hard constraints, milestones, settled decisions, verified facts, or immediate focus so attention survives context compaction.";
 
 /// Description emitted in the JSON schema for `expand_toolset`.
-pub const TOOL_DESC_EXPAND_TOOLSET: &str = "Unlock additional authorized tool domains (workspace_write, shell, client_control, schedule, voice, analytics, subagent, mcp) for the remainder of this turn.";
+pub const TOOL_DESC_EXPAND_TOOLSET: &str = "Unlock additional authorized tool domains (workspace_write, shell, client_control, schedule, voice, analytics, subagent, mcp, a2a) for the remainder of this turn.";
 
 /// Default number of most recent tool-calling rounds retained at full fidelity during observation folding.
 pub const DEFAULT_OBSERVATION_KEEP_ROUNDS: usize = 2;
@@ -154,7 +154,7 @@ pub(crate) const PDESC_CHARTER_FOCUS: &str =
     "Immediate next step pinned at the recency attention anchor.";
 
 /// Parameter description for `expand_toolset.domains`.
-pub(crate) const PDESC_EXPAND_DOMAINS: &str = "Comma-separated domain names to unlock (workspace_write, shell, client_control, schedule, voice, analytics, subagent, mcp).";
+pub(crate) const PDESC_EXPAND_DOMAINS: &str = "Comma-separated domain names to unlock (workspace_write, shell, client_control, schedule, voice, analytics, subagent, mcp, a2a).";
 
 /// Error returned when a blackboard lock cannot be acquired on single-threaded WebAssembly.
 #[cfg(target_arch = "wasm32")]
@@ -189,6 +189,18 @@ pub(crate) const ERR_PREFLIGHT_MISSING_URL: &str =
 /// Error returned when `load_skill` omits `skill_id`.
 pub(crate) const ERR_PREFLIGHT_MISSING_SKILL_ID: &str =
     "missing required non-empty `skill_id` parameter for load_skill";
+
+/// Error returned when an A2A tool omits `peer`.
+pub(crate) const ERR_PREFLIGHT_MISSING_A2A_PEER: &str =
+    "missing required non-empty `peer` parameter for A2A tool";
+
+/// Error returned when `a2a_send_task` omits `message`.
+pub(crate) const ERR_PREFLIGHT_MISSING_A2A_MESSAGE: &str =
+    "missing required non-empty `message` parameter for a2a_send_task";
+
+/// Error returned when `a2a_get_task` or `a2a_cancel_task` omits `task_id`.
+pub(crate) const ERR_PREFLIGHT_MISSING_A2A_TASK_ID: &str =
+    "missing required non-empty `task_id` parameter for A2A task operation";
 
 /// First-failure recovery coaching tailored for `edit_file`.
 pub(crate) const COACH_EDIT_FILE: &str = "Recovery coach: call `read_file` on the target path first to verify exact surrounding lines and whitespace, then supply a unique `old_text` block or set `replace_all: true`.";
@@ -326,6 +338,19 @@ pub(crate) const INTENT_MCP_KEYWORDS: [&str; 8] = [
     "模型上下文",
     "外部工具",
     "桥接",
+];
+
+/// Keywords activating the `A2a` domain during intent-based tool filtering.
+pub(crate) const INTENT_A2A_KEYWORDS: [&str; 9] = [
+    "a2a",
+    "agent2agent",
+    "agent card",
+    "agent-card",
+    "well-known/agent",
+    "远程agent",
+    "远端agent",
+    "远程智能体",
+    "远端智能体",
 ];
 
 /// Default actor label recorded when `update_task_charter` omits an owner.

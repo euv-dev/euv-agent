@@ -160,6 +160,7 @@ impl ToolDomain {
             Self::Analytics => TOOL_DOMAIN_ANALYTICS,
             Self::SubAgent => TOOL_DOMAIN_SUBAGENT,
             Self::Mcp => TOOL_DOMAIN_MCP,
+            Self::A2a => TOOL_DOMAIN_A2A,
         }
     }
 
@@ -192,6 +193,7 @@ impl ToolDomain {
             TOOL_DOMAIN_ANALYTICS => Some(Self::Analytics),
             TOOL_DOMAIN_SUBAGENT | DOMAIN_ALIAS_SWARM => Some(Self::SubAgent),
             TOOL_DOMAIN_MCP => Some(Self::Mcp),
+            TOOL_DOMAIN_A2A | DOMAIN_ALIAS_AGENT2AGENT => Some(Self::A2a),
             _ => None,
         }
     }

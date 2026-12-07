@@ -1577,7 +1577,621 @@ fn mount_storage_path_row(
     }
 }
 
-/// Mounts the Peer Interop & Execution Safety tab with a 3-tier Approval Policy (`Ask` / `Auto` / `YOLO`), orthogonal read-only Plan Mode toggle, Local Host Bridge, and Remote Peer Connection controls.
+/// Mounts a uniform `28px` `RADIUS_PILL` action button for A2A controls with identical idle/hover geometry and borders across all 34 themes.
+///
+/// # Arguments
+///
+/// - `String` - Button display label.
+/// - `String` - Accessible button label.
+/// - `EuvTone` - Semantic button tone (`Primary`, `Destructive`, or `Neutral`).
+/// - `ThemeTokens` - Active design tokens.
+/// - `F` - Click callback closure.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted pill button handle.
+#[must_use]
+fn mount_a2a_pill_btn<F>(
+    label: String,
+    a11y_label: String,
+    tone: EuvTone,
+    tokens: ThemeTokens,
+    on_click: F,
+) -> NodeId
+where
+    F: Fn(&UiEvent) + 'static,
+{
+    let pal: ThemePalette = tokens.get_palette();
+    let geo: ThemeGeometry = tokens.get_geometry();
+    let (idle_bg, hover_bg, fg, border_col): (Color, Color, Color, Color) = match tone {
+        EuvTone::Primary => {
+            let bg: Color = pal.get_primary();
+            let text_col: Color = pal.readable_foreground_with(pal.get_primary_foreground(), bg);
+            let hov: Color = blend_over(pal.get_background().with_alpha(32), bg);
+            (bg, hov, text_col, bg)
+        }
+        EuvTone::Destructive => {
+            let bg: Color = pal.get_destructive();
+            let text_col: Color =
+                pal.readable_foreground_with(pal.get_destructive_foreground(), bg);
+            let hov: Color = blend_over(pal.get_background().with_alpha(32), bg);
+            (bg, hov, text_col, bg)
+        }
+        EuvTone::Neutral | EuvTone::Success | EuvTone::Warning => (
+            pal.get_muted(),
+            pal.get_accent(),
+            pal.get_foreground(),
+            pal.get_border(),
+        ),
+    };
+    let lbl_style: Style = style! {
+        FontSize(SET_A2A_PILL_FONT_PX)
+        FontWeight::Medium
+        TextColor(fg)
+        PointerEvents::None
+    };
+    let btn_style: Style = style! {
+        Width(Length::FitContent)
+        Height(Length::Px(SET_ICON_BTN_PX))
+        FlexDirection::Row
+        AlignItems::Center
+        JustifyContent::Center
+        Padding(Edges::new(0.0, SET_A2A_PILL_PAD_X_PX, 0.0, SET_A2A_PILL_PAD_X_PX))
+        Background(idle_bg)
+        Border::new(geo.get_border_width(), border_col)
+        Radius(RADIUS_PILL)
+        CursorIcon::Pointer
+        FlexShrink(0.0)
+    };
+    let hover_paint: PaintStyle = style! {
+        Background(hover_bg)
+        Border::new(geo.get_border_width(), border_col)
+        Radius(RADIUS_PILL)
+    }
+    .get_paint();
+    let btn: NodeId = view! {
+        row {
+            style: btn_style
+            role: A11yRole::Button
+            a11y_label: a11y_label
+            on_click: on_click
+            text {
+                style: lbl_style
+                { label }
+            }
+        }
+    };
+    let ctx: Context = current_context();
+    ctx.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            if let Some(node) = tree.get_node_mut(btn) {
+                let _: &mut SceneNode = node.set_hover_style(Some(hover_paint));
+            }
+        },
+        (),
+    );
+    btn
+}
+
+/// Mounts the responsive A2A Protocol (Agent2Agent) server and remote peer management section inside the Settings Peer tab.
+///
+/// # Arguments
+///
+/// - `&AgentClientState` - Shared reactive client state.
+/// - `ThemeTokens` - Active design tokens.
+/// - `Style` - Responsive paired-input row style (`FlexWrap::Wrap`).
+/// - `Style` - Responsive paired-input cell style (`SET_PAIR_FIELD_MIN_PX`).
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted `EuvSection` containing local A2A server controls, remote peer discovery form, and live peer cards.
+#[must_use]
+fn mount_a2a_protocol_section(
+    state: &AgentClientState,
+    tokens: ThemeTokens,
+    pair_row_style: Style,
+    pair_cell_style: Style,
+) -> NodeId {
+    let srv_running_sig: Signal<bool> = state.get_a2a_server_running();
+    let srv_url_sig: Signal<String> = state.get_a2a_server_url();
+    let build_a2a_status = move || -> Vec<NodeId> {
+        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let lp: ThemePalette = live_tok.get_palette();
+        let running: bool = srv_running_sig.get();
+        let url_text: String = srv_url_sig.get();
+        let tone: EuvTone = if running {
+            EuvTone::Success
+        } else {
+            EuvTone::Neutral
+        };
+        let badge_lbl: String = if running {
+            LABEL_A2A_RUNNING.to_string()
+        } else {
+            LABEL_A2A_STOPPED.to_string()
+        };
+        let badge: NodeId = view! {
+            EuvBadge {
+                label: badge_lbl
+                tone: tone
+                tokens: live_tok
+            }
+        };
+        let url_style: Style = style! {
+            FontSize(12.0)
+            TextColor(lp.get_muted_foreground())
+            TextOverflow::Wrap
+            FlexGrow(1.0)
+            MinWidth(Length::Px(0.0))
+        };
+        let url_node: NodeId = view! {
+            text {
+                style: url_style
+                { url_text }
+            }
+        };
+        vec![badge, url_node]
+    };
+    let status_row_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Row
+        FlexWrap::Wrap
+        AlignItems::Center
+        Gap(SPACE_SM)
+        FlexShrink(0.0)
+    };
+    let status_row: NodeId = view! {
+        row {
+            style: status_row_style
+            bind_children: build_a2a_status
+        }
+    };
+    let a2a_bind_input: NodeId = view! {
+        EuvInput {
+            value: state.get_a2a_bind_input()
+            placeholder: SET_A2A_BIND_PLACEHOLDER.to_string()
+            tokens: tokens
+        }
+    };
+    let a2a_bind_field: NodeId = view! {
+        EuvField {
+            label: SET_A2A_BIND_LABEL.to_string()
+            error: String::new()
+            control: a2a_bind_input
+            tokens: tokens
+        }
+    };
+    let a2a_token_input: NodeId = view! {
+        EuvInput {
+            value: state.get_a2a_token_input()
+            placeholder: SET_A2A_TOKEN_PLACEHOLDER.to_string()
+            tokens: tokens
+        }
+    };
+    let a2a_token_field: NodeId = view! {
+        EuvField {
+            label: SET_A2A_TOKEN_LABEL.to_string()
+            error: String::new()
+            control: a2a_token_input
+            tokens: tokens
+        }
+    };
+    let srv_fields_row: NodeId = view! {
+        row {
+            style: pair_row_style
+            column {
+                style: pair_cell_style
+                { a2a_bind_field }
+            }
+            column {
+                style: pair_cell_style
+                { a2a_token_field }
+            }
+        }
+    };
+    let st_toggle: AgentClientState = state.clone();
+    let on_start_a2a = move |_: &UiEvent| {
+        let addr: String = st_toggle.get_a2a_bind_input().get_untracked();
+        let tok: String = st_toggle.get_a2a_token_input().get_untracked();
+        let tok_opt: Option<String> = if tok.trim().is_empty() {
+            None
+        } else {
+            Some(tok)
+        };
+        if let Err(err_msg) = st_toggle.start_local_a2a_server(&addr, tok_opt) {
+            let _: bool = st_toggle
+                .get_a2a_status_notice()
+                .set_if_changed(err_msg.clone());
+            st_toggle.push_log(LogLevel::Error, LOG_SRC_A2A, err_msg);
+        }
+    };
+    let start_a2a_btn: NodeId = mount_a2a_pill_btn(
+        SET_A2A_BTN_START.to_string(),
+        SET_A2A_BTN_START.to_string(),
+        EuvTone::Primary,
+        tokens,
+        on_start_a2a,
+    );
+    let st_stop_a2a: AgentClientState = state.clone();
+    let on_stop_a2a = move |_: &UiEvent| {
+        st_stop_a2a.stop_local_a2a_server();
+        let _: bool = st_stop_a2a
+            .get_a2a_status_notice()
+            .set_if_changed(MSG_A2A_SERVER_STOPPED.to_string());
+    };
+    let stop_a2a_btn: NodeId = mount_a2a_pill_btn(
+        SET_A2A_BTN_STOP.to_string(),
+        SET_A2A_BTN_STOP.to_string(),
+        EuvTone::Neutral,
+        tokens,
+        on_stop_a2a,
+    );
+    let wrap_actions_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Row
+        FlexWrap::Wrap
+        AlignItems::Center
+        Gap(SPACE_SM)
+        FlexShrink(0.0)
+    };
+    let srv_actions_row: NodeId = view! {
+        row {
+            style: wrap_actions_style
+            { start_a2a_btn }
+            { stop_a2a_btn }
+        }
+    };
+    let peer_name_input: NodeId = view! {
+        EuvInput {
+            value: state.get_a2a_peer_name_input()
+            placeholder: SET_A2A_PEER_NAME_PLACEHOLDER.to_string()
+            tokens: tokens
+        }
+    };
+    let peer_name_field: NodeId = view! {
+        EuvField {
+            label: SET_A2A_PEER_NAME_LABEL.to_string()
+            error: String::new()
+            control: peer_name_input
+            tokens: tokens
+        }
+    };
+    let peer_url_input: NodeId = view! {
+        EuvInput {
+            value: state.get_a2a_peer_url_input()
+            placeholder: SET_A2A_PEER_URL_PLACEHOLDER.to_string()
+            tokens: tokens
+        }
+    };
+    let peer_url_field: NodeId = view! {
+        EuvField {
+            label: SET_A2A_PEER_URL_LABEL.to_string()
+            error: String::new()
+            control: peer_url_input
+            tokens: tokens
+        }
+    };
+    let peer_fields_row: NodeId = view! {
+        row {
+            style: pair_row_style
+            column {
+                style: pair_cell_style
+                { peer_name_field }
+            }
+            column {
+                style: pair_cell_style
+                { peer_url_field }
+            }
+        }
+    };
+    let peer_tok_input: NodeId = view! {
+        EuvInput {
+            value: state.get_a2a_peer_token_input()
+            placeholder: SET_A2A_TOKEN_PLACEHOLDER.to_string()
+            tokens: tokens
+        }
+    };
+    let peer_tok_field: NodeId = view! {
+        EuvField {
+            label: SET_A2A_PEER_TOKEN_LABEL.to_string()
+            error: String::new()
+            control: peer_tok_input
+            tokens: tokens
+        }
+    };
+    let msg_input: NodeId = view! {
+        EuvInput {
+            value: state.get_a2a_send_msg_input()
+            placeholder: SET_A2A_MSG_PLACEHOLDER.to_string()
+            tokens: tokens
+        }
+    };
+    let msg_field: NodeId = view! {
+        EuvField {
+            label: SET_A2A_MSG_LABEL.to_string()
+            error: String::new()
+            control: msg_input
+            tokens: tokens
+        }
+    };
+    let peer_extra_row: NodeId = view! {
+        row {
+            style: pair_row_style
+            column {
+                style: pair_cell_style
+                { peer_tok_field }
+            }
+            column {
+                style: pair_cell_style
+                { msg_field }
+            }
+        }
+    };
+    let st_discover: AgentClientState = state.clone();
+    let on_discover = move |_: &UiEvent| {
+        let url: String = st_discover.get_a2a_peer_url_input().get_untracked();
+        let name: String = st_discover.get_a2a_peer_name_input().get_untracked();
+        let tok: String = st_discover.get_a2a_peer_token_input().get_untracked();
+        let tok_opt: Option<String> = if tok.trim().is_empty() {
+            None
+        } else {
+            Some(tok)
+        };
+        let save_opt: Option<String> = if name.trim().is_empty() {
+            None
+        } else {
+            Some(name)
+        };
+        st_discover.discover_a2a_peer_async(&url, tok_opt, save_opt);
+    };
+    let discover_btn: NodeId = mount_a2a_pill_btn(
+        SET_A2A_BTN_DISCOVER.to_string(),
+        SET_A2A_BTN_DISCOVER.to_string(),
+        EuvTone::Primary,
+        tokens,
+        on_discover,
+    );
+    let st_add_peer: AgentClientState = state.clone();
+    let on_add_peer = move |_: &UiEvent| {
+        let name: String = st_add_peer.get_a2a_peer_name_input().get_untracked();
+        let url: String = st_add_peer.get_a2a_peer_url_input().get_untracked();
+        let tok: String = st_add_peer.get_a2a_peer_token_input().get_untracked();
+        match st_add_peer.add_or_update_a2a_peer(&name, &url, &tok) {
+            Ok(saved) => {
+                let _: bool = st_add_peer.get_a2a_peer_name_input().set(String::new());
+                let _: bool = st_add_peer.get_a2a_peer_url_input().set(String::new());
+                let tok_opt: Option<String> = if saved.get_bearer_token().trim().is_empty() {
+                    None
+                } else {
+                    Some(saved.get_bearer_token().clone())
+                };
+                st_add_peer.discover_a2a_peer_async(
+                    saved.get_url(),
+                    tok_opt,
+                    Some(saved.get_name().clone()),
+                );
+            }
+            Err(err_msg) => {
+                let _: bool = st_add_peer.get_a2a_status_notice().set_if_changed(err_msg);
+            }
+        }
+    };
+    let add_peer_btn: NodeId = mount_a2a_pill_btn(
+        SET_A2A_BTN_ADD.to_string(),
+        SET_A2A_BTN_ADD.to_string(),
+        EuvTone::Neutral,
+        tokens,
+        on_add_peer,
+    );
+    let peer_actions_row: NodeId = view! {
+        row {
+            style: wrap_actions_style
+            { discover_btn }
+            { add_peer_btn }
+        }
+    };
+    let notice_sig: Signal<String> = state.get_a2a_status_notice();
+    let build_notice = move || -> Vec<NodeId> {
+        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let lp: ThemePalette = live_tok.get_palette();
+        let text_val: String = notice_sig.get();
+        if text_val.trim().is_empty() {
+            return Vec::new();
+        }
+        let notice_style: Style = style! {
+            FontSize(12.0)
+            TextColor(lp.get_muted_foreground())
+            TextOverflow::Wrap
+        };
+        let node: NodeId = view! {
+            text {
+                style: notice_style
+                { text_val }
+            }
+        };
+        vec![node]
+    };
+    let notice_host_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Column
+        FlexShrink(0.0)
+    };
+    let notice_host: NodeId = view! {
+        column {
+            style: notice_host_style
+            bind_children: build_notice
+        }
+    };
+    let peers_sig: Signal<Vec<A2aPeerProfile>> = state.get_a2a_peers();
+    let st_cards: AgentClientState = state.clone();
+    let build_peer_cards = move || -> Vec<NodeId> {
+        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let lp: ThemePalette = live_tok.get_palette();
+        let geo: ThemeGeometry = live_tok.get_geometry();
+        let peers: Vec<A2aPeerProfile> = peers_sig.get();
+        if peers.is_empty() {
+            let empty_style: Style = style! {
+                FontSize(12.0)
+                TextColor(lp.get_muted_foreground())
+                TextOverflow::Wrap
+            };
+            let empty_node: NodeId = view! {
+                text {
+                    style: empty_style
+                    { SET_A2A_EMPTY_PEERS }
+                }
+            };
+            return vec![empty_node];
+        }
+        let mut nodes: Vec<NodeId> = Vec::with_capacity(peers.len());
+        for peer in peers.into_iter() {
+            let peer_id: String = peer.get_id().clone();
+            let peer_name: String = peer.get_name().clone();
+            let peer_url: String = peer.get_url().clone();
+            let peer_tok: String = peer.get_bearer_token().clone();
+            let card_meta: String = match peer.try_get_card() {
+                Some(c) => format!("v{} · {} skill(s)", c.get_version(), c.get_skills().len()),
+                None => LABEL_A2A_STOPPED.to_string(),
+            };
+            let card_style: Style = style! {
+                Width(Length::Percent(100.0))
+                FlexDirection::Column
+                Gap(SPACE_XS)
+                Padding(Edges::all(SPACE_SM))
+                Background(lp.get_card())
+                Border::new(geo.get_border_width(), lp.get_border())
+                Radius(geo.get_radius_md())
+                FlexShrink(0.0)
+            };
+            let hdr_style: Style = style! {
+                Width(Length::Percent(100.0))
+                FlexDirection::Row
+                FlexWrap::Wrap
+                AlignItems::Center
+                JustifyContent::SpaceBetween
+                Gap(SPACE_XS)
+            };
+            let name_style: Style = style! {
+                FontSize(13.0)
+                FontWeight::SemiBold
+                TextColor(lp.get_foreground())
+                TextOverflow::Wrap
+            };
+            let url_style: Style = style! {
+                FontSize(11.5)
+                TextColor(lp.get_muted_foreground())
+                TextOverflow::Wrap
+            };
+            let badge: NodeId = view! {
+                EuvBadge {
+                    label: card_meta
+                    tone: if peer.try_get_card().is_some() { EuvTone::Success } else { EuvTone::Neutral }
+                    tokens: live_tok
+                }
+            };
+            let st_test: AgentClientState = st_cards.clone();
+            let test_url: String = peer_url.clone();
+            let test_name: String = peer_name.clone();
+            let test_tok: String = peer_tok;
+            let on_test = move |_: &UiEvent| {
+                let tok_opt: Option<String> = if test_tok.trim().is_empty() {
+                    None
+                } else {
+                    Some(test_tok.clone())
+                };
+                st_test.discover_a2a_peer_async(&test_url, tok_opt, Some(test_name.clone()));
+            };
+            let test_btn: NodeId = mount_a2a_pill_btn(
+                SET_A2A_BTN_TEST.to_string(),
+                format!("Test A2A peer {peer_name}"),
+                EuvTone::Neutral,
+                live_tok,
+                on_test,
+            );
+            let st_send: AgentClientState = st_cards.clone();
+            let send_id: String = peer_id.clone();
+            let on_send = move |_: &UiEvent| {
+                let draft: String = st_send.get_a2a_send_msg_input().get_untracked();
+                st_send.send_a2a_task_async(&send_id, &draft);
+            };
+            let send_btn: NodeId = mount_a2a_pill_btn(
+                SET_A2A_BTN_SEND.to_string(),
+                format!("Send A2A task to {peer_name}"),
+                EuvTone::Primary,
+                live_tok,
+                on_send,
+            );
+            let st_rm: AgentClientState = st_cards.clone();
+            let rm_id: String = peer_id;
+            let on_remove = move |_: &UiEvent| {
+                let _: bool = st_rm.remove_a2a_peer(&rm_id);
+            };
+            let rm_btn: NodeId = mount_a2a_pill_btn(
+                SET_A2A_BTN_REMOVE.to_string(),
+                format!("Remove A2A peer {peer_name}"),
+                EuvTone::Destructive,
+                live_tok,
+                on_remove,
+            );
+            let card_actions_style: Style = style! {
+                Width(Length::Percent(100.0))
+                FlexDirection::Row
+                FlexWrap::Wrap
+                AlignItems::Center
+                Gap(SPACE_XS)
+            };
+            let card_node: NodeId = view! {
+                column {
+                    style: card_style
+                    row {
+                        style: hdr_style
+                        text {
+                            style: name_style
+                            { peer_name }
+                        }
+                        { badge }
+                    }
+                    text {
+                        style: url_style
+                        { peer_url }
+                    }
+                    row {
+                        style: card_actions_style
+                        { test_btn }
+                        { send_btn }
+                        { rm_btn }
+                    }
+                }
+            };
+            nodes.push(card_node);
+        }
+        nodes
+    };
+    let peers_list_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Column
+        Gap(SPACE_XS)
+        FlexShrink(0.0)
+    };
+    let peers_list_host: NodeId = view! {
+        column {
+            style: peers_list_style
+            bind_children: build_peer_cards
+        }
+    };
+    EuvSection::new(SET_SEC_A2A_TITLE.to_string(), tokens)
+        .style(style! { FlexShrink(0.0) })
+        .child(status_row)
+        .child(srv_fields_row)
+        .child(srv_actions_row)
+        .child(peer_fields_row)
+        .child(peer_extra_row)
+        .child(peer_actions_row)
+        .child(notice_host)
+        .child(peers_list_host)
+        .mount()
+}
+
+/// Mounts the Peer Interop & Execution Safety tab with a 3-tier Approval Policy (`Ask` / `Auto` / `YOLO`), orthogonal read-only Plan Mode toggle, Local Host Bridge, Remote Peer Connection, and A2A Protocol controls.
 ///
 /// # Arguments
 ///
@@ -1867,6 +2481,8 @@ fn mount_peer_interop_tab(
         .child(cfg_path_row)
         .child(sec_path_row)
         .mount();
+    let a2a_section: NodeId =
+        mount_a2a_protocol_section(state, tokens, pair_row_style, pair_cell_style);
     let col_style: Style = style! {
         Width(Length::Percent(100.0))
         FlexDirection::Column
@@ -1877,6 +2493,7 @@ fn mount_peer_interop_tab(
         column {
             style: col_style
             { perm_section }
+            { a2a_section }
             { storage_section }
             { host_section }
             { remote_section }

@@ -63,6 +63,8 @@ pub enum ToolDomain {
     SubAgent,
     /// External Model Context Protocol (`MCP`) server tools.
     Mcp,
+    /// Agent2Agent (`A2A`) remote agent discovery and task delegation tools.
+    A2a,
 }
 
 /// Three-tier context fiscal budget governor state controlling observation folding and charter-preserving compaction.

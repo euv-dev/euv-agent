@@ -653,6 +653,67 @@ pub const ERR_WORKSPACE_EMPTY_PATH: &str = "Workspace directory path cannot be e
 pub const ERR_WORKSPACE_WASM_UNSUPPORTED: &str =
     "Local workspace directory switching is unavailable on WebAssembly.";
 
+/// Slash command trigger managing the local A2A server and remote A2A peer agents.
+pub const CMD_A2A_TRIGGER: &str = "/a2a";
+
+/// Subcommand keyword displaying local A2A server status and registered peers.
+pub const A2A_SUBCMD_STATUS: &str = "status";
+
+/// Subcommand keyword starting the local A2A JSON-RPC + SSE server.
+pub const A2A_SUBCMD_START: &str = "start";
+
+/// Subcommand keyword stopping the local A2A server.
+pub const A2A_SUBCMD_STOP: &str = "stop";
+
+/// Subcommand keyword discovering a remote A2A Agent Card.
+pub const A2A_SUBCMD_DISCOVER: &str = "discover";
+
+/// Subcommand keyword registering a named remote A2A peer.
+pub const A2A_SUBCMD_ADD: &str = "add";
+
+/// Subcommand keyword sending a task message to a remote A2A peer.
+pub const A2A_SUBCMD_SEND: &str = "send";
+
+/// Subcommand keyword listing tasks tracked by the local A2A server.
+pub const A2A_SUBCMD_TASKS: &str = "tasks";
+
+/// Log source label recorded for A2A server and client activity.
+pub const LOG_SRC_A2A: &str = "a2a";
+
+/// Default bind host prefix prepended when `/a2a start <port>` supplies only a port number.
+pub const A2A_LOCALHOST_PREFIX: &str = "127.0.0.1:";
+
+/// Default ping message sent when clicking `Send` on an A2A peer card with an empty draft.
+pub const A2A_DEFAULT_PING_MESSAGE: &str = "Hello from Euv Agent — please confirm readiness.";
+
+/// Usage help text shown for `/a2a` when subcommand arguments are invalid.
+pub const MSG_A2A_USAGE: &str = "Usage: /a2a [status | start [port|addr] | stop | discover <url> | add <name> <url> | send <peer> <msg> | tasks]";
+
+/// Label indicating the local A2A server is running.
+pub const LABEL_A2A_RUNNING: &str = "Running";
+
+/// Label indicating the local A2A server is stopped.
+pub const LABEL_A2A_STOPPED: &str = "Stopped";
+
+/// Chat confirmation message when `/a2a stop` stops the local A2A server.
+pub const MSG_A2A_SERVER_STOPPED: &str = "Local A2A server stopped.";
+
+/// Chat message shown when `/a2a tasks` finds no local A2A tasks.
+pub const MSG_A2A_NO_TASKS: &str = "No tasks recorded on the local A2A server yet.";
+
+/// Status notice displayed while discovering a remote A2A Agent Card asynchronously.
+#[cfg(not(target_arch = "wasm32"))]
+pub const MSG_A2A_DISCOVERING: &str = "Discovering remote A2A Agent Card…";
+
+/// Status notice displayed while streaming a task to a remote A2A peer asynchronously.
+#[cfg(not(target_arch = "wasm32"))]
+pub const MSG_A2A_SENDING: &str = "Sending A2A task stream…";
+
+/// Notice displayed on WebAssembly when native A2A networking is invoked.
+#[cfg(target_arch = "wasm32")]
+pub const ERR_A2A_UI_WASM_UNSUPPORTED: &str =
+    "Native A2A TCP server and background HTTP calls are unavailable on WebAssembly.";
+
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const ENV_KEY_HOME: &str = "HOME";
 

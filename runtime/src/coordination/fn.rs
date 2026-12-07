@@ -205,6 +205,9 @@ pub fn classify_tool_domain(tool_name: &str, plugin_tools: &[PluginToolSpec]) ->
     if tool_name.starts_with(PREFIX_CLIENT_ANALYTICS) {
         return ToolDomain::Analytics;
     }
+    if tool_name.starts_with(PREFIX_A2A) {
+        return ToolDomain::A2a;
+    }
     if tool_name.starts_with(PREFIX_SUBAGENT) || tool_name.starts_with(PREFIX_SWARM) {
         return ToolDomain::SubAgent;
     }
@@ -337,6 +340,7 @@ pub fn filter_tools_for_turn(
             let _: bool = active_set.insert(ToolDomain::WorkspaceWrite);
             let _: bool = active_set.insert(ToolDomain::Shell);
             let _: bool = active_set.insert(ToolDomain::SubAgent);
+            let _: bool = active_set.insert(ToolDomain::A2a);
         }
         AgentCoordinationRole::Researcher
         | AgentCoordinationRole::Reviewer
@@ -359,6 +363,9 @@ pub fn filter_tools_for_turn(
     }
     if matches_any_keyword(&lower, &INTENT_MCP_KEYWORDS) {
         let _: bool = active_set.insert(ToolDomain::Mcp);
+    }
+    if matches_any_keyword(&lower, &INTENT_A2A_KEYWORDS) {
+        let _: bool = active_set.insert(ToolDomain::A2a);
     }
     for extra in expanded_domains.iter() {
         if is_domain_authorized_for_role(role, *extra) {
@@ -964,6 +971,35 @@ pub fn preflight_validate_tool_call(
         TOOL_LOAD_SKILL => {
             if get_non_empty(JKEY_SKILL_ID).is_none() {
                 Some(ERR_PREFLIGHT_MISSING_SKILL_ID.to_string())
+            } else {
+                None
+            }
+        }
+        TOOL_A2A_DISCOVER_AGENT => {
+            if get_non_empty(A2A_KEY_URL).is_none() {
+                Some(ERR_PREFLIGHT_MISSING_URL.to_string())
+            } else {
+                None
+            }
+        }
+        TOOL_A2A_SEND_TASK => {
+            if get_non_empty(A2A_KEY_PEER).is_none() {
+                Some(ERR_PREFLIGHT_MISSING_A2A_PEER.to_string())
+            } else if get_non_empty(A2A_KEY_MESSAGE).is_none() {
+                Some(ERR_PREFLIGHT_MISSING_A2A_MESSAGE.to_string())
+            } else {
+                None
+            }
+        }
+        TOOL_A2A_GET_TASK | TOOL_A2A_CANCEL_TASK => {
+            if get_non_empty(A2A_KEY_PEER).is_none() {
+                Some(ERR_PREFLIGHT_MISSING_A2A_PEER.to_string())
+            } else if get_non_empty(A2A_KEY_TASK_ID_SNAKE)
+                .or_else(|| get_non_empty(A2A_KEY_TASK_ID))
+                .or_else(|| get_non_empty(A2A_KEY_ID))
+                .is_none()
+            {
+                Some(ERR_PREFLIGHT_MISSING_A2A_TASK_ID.to_string())
             } else {
                 None
             }

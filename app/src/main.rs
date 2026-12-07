@@ -196,6 +196,7 @@ fn run_interactive_agent(app: &mut App, state: &AgentClientState) -> FrameStats 
         }
     }
     state.stop_local_peer_host();
+    state.stop_local_a2a_server();
     last_stats
 }
 
@@ -298,6 +299,7 @@ fn main() {
             } else if let Ok(stats) = app.run_frames(Some(1)) {
                 print_frame_stats(&stats);
                 state.stop_local_peer_host();
+                state.stop_local_a2a_server();
             }
         }
         Err(err) => eprintln!("{err}"),

@@ -727,7 +727,7 @@ fn is_builtin_runtime_tool(tool_name: &str) -> bool {
             | TOOL_LOAD_SKILL
             | TOOL_UPDATE_TASK_CHARTER
             | TOOL_EXPAND_TOOLSET
-    )
+    ) || is_a2a_tool_name(tool_name)
 }
 
 /// Classifies an agent tool invocation into `(category, source_label, display_name)` distinguishing skill loads, MCP calls, client-control actions, built-in tools, and plugin tools.
@@ -808,6 +808,13 @@ pub fn classify_agent_call(
             AgentCallCategory::McpCall,
             srv.to_string(),
             resolved.to_string(),
+        );
+    }
+    if is_a2a_tool_name(tool_name) {
+        return (
+            AgentCallCategory::ToolCall,
+            CALL_SOURCE_A2A.to_string(),
+            tool_name.to_string(),
         );
     }
     if is_builtin_runtime_tool(tool_name) {
@@ -1350,6 +1357,7 @@ pub fn build_agent_tool_schemas() -> Vec<Value> {
             &[JKEY_SKILL_ID],
         ),
     ];
+    schemas.extend(build_a2a_tool_schemas());
     schemas.extend(build_client_control_tool_schemas());
     schemas
 }
@@ -2120,6 +2128,14 @@ pub fn execute_agent_tool_call(
     let origin: String = engine.device_info().get_device_id().clone();
     if call.get_name().as_str() == TOOL_EDIT_FILE {
         return execute_edit_file_tool(engine, &args, &origin, call);
+    }
+    if is_a2a_tool_name(call.get_name()) {
+        let registry: A2aPeerRegistry = a2a_registry_for_engine(engine);
+        return (
+            execute_a2a_tool_call(&registry, call.get_name(), &args),
+            false,
+            None,
+        );
     }
     let mut mutated: bool = false;
     let resp: AgentRpcResponse = match call.get_name().as_str() {

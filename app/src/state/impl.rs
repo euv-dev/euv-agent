@@ -99,6 +99,15 @@ impl AgentClientState {
                 .join(ANALYTICS_FILE_NAME)
         };
         let analytics_store: AnalyticsStore = AnalyticsStore::open(analytics_path);
+        let a2a_registry: A2aPeerRegistry = a2a_registry_for_engine(&engine);
+        let initial_a2a_peers: Vec<A2aPeerProfile> = a2a_registry.list_peers();
+        let initial_a2a_srv: A2aServerConfig = a2a_registry.server_config();
+        let initial_a2a_bind: String = if initial_a2a_srv.get_bind_addr().trim().is_empty() {
+            A2A_DEFAULT_BIND_ADDR.to_string()
+        } else {
+            initial_a2a_srv.get_bind_addr().clone()
+        };
+        let initial_a2a_token: String = initial_a2a_srv.get_auth_token().clone();
         let initial_analytics_gran: AnalyticsGranularity = AnalyticsGranularity::Day;
         let initial_analytics_snap: AnalyticsDashboardSnapshot =
             analytics_store.aggregate(initial_analytics_gran, current_epoch_secs(), None);
@@ -383,6 +392,18 @@ impl AgentClientState {
             voice_call_capture_stop: Rc::new(RefCell::new(None)),
             #[cfg(not(target_arch = "wasm32"))]
             voice_call_utterance_rx: Rc::new(RefCell::new(None)),
+            a2a_registry,
+            a2a_server_host: Rc::new(RefCell::new(None)),
+            a2a_peers: Signal::new(initial_a2a_peers),
+            a2a_server_running: Signal::new(false),
+            a2a_server_url: Signal::new(STATUS_BRIDGE_STOPPED.to_string()),
+            a2a_bind_input: Signal::new(initial_a2a_bind),
+            a2a_token_input: Signal::new(initial_a2a_token),
+            a2a_peer_name_input: Signal::new(String::new()),
+            a2a_peer_url_input: Signal::new(String::new()),
+            a2a_peer_token_input: Signal::new(String::new()),
+            a2a_send_msg_input: Signal::new(String::new()),
+            a2a_status_notice: Signal::new(String::new()),
         };
         client.push_log(LogLevel::Info, LOG_SRC_POLICY, STATUS_READY.to_string());
         client
@@ -3442,6 +3463,11 @@ impl AgentClientState {
                 self.handle_workspace_command(trimmed, rest);
                 return;
             }
+            if head.eq_ignore_ascii_case(CMD_A2A_TRIGGER) {
+                let rest: &str = trimmed.strip_prefix(head).unwrap_or("").trim();
+                self.handle_a2a_command(trimmed, rest);
+                return;
+            }
             self.push_chat_turn(
                 ChatRole::User,
                 CHAT_AUTHOR_USER,
@@ -6299,6 +6325,106 @@ impl AgentClientState {
                         self.push_log(LogLevel::Warn, LOG_SRC_EXEC, err_msg);
                     }
                 },
+                VoiceAsyncEvent::A2aDiscovered {
+                    url,
+                    save_name,
+                    bearer_token,
+                    outcome,
+                } => match outcome {
+                    Ok(card) => {
+                        let reg: A2aPeerRegistry = self.a2a_registry();
+                        let mut peer_name: String = save_name
+                            .unwrap_or_else(|| card.get_name().clone())
+                            .trim()
+                            .to_string();
+                        if peer_name.is_empty() {
+                            peer_name = url.clone();
+                        }
+                        let mut profile: A2aPeerProfile = A2aPeerProfile::create(
+                            slugify_a2a_peer_id(&peer_name),
+                            peer_name.clone(),
+                            url.clone(),
+                            bearer_token,
+                        );
+                        let _: &mut A2aPeerProfile = profile
+                            .set_card(Some(card.clone()))
+                            .set_last_discovered_at(current_a2a_timestamp());
+                        let _: Result<A2aPeerProfile, String> = reg.upsert_peer(profile);
+                        self.refresh_a2a_peers();
+                        let skill_count: usize = card.get_skills().len();
+                        let notice: String = format!(
+                            "Discovered A2A agent `{}` v{} ({skill_count} skill(s)) at {}",
+                            card.get_name(),
+                            card.get_version(),
+                            card.get_url()
+                        );
+                        let _: bool = self.get_a2a_status_notice().set_if_changed(notice.clone());
+                        let _: bool = self.get_status_banner().set_if_changed(notice.clone());
+                        self.push_log(LogLevel::Info, LOG_SRC_A2A, notice.clone());
+                        self.push_chat_turn(
+                            ChatRole::Assistant,
+                            CHAT_AUTHOR_CLIENT,
+                            notice,
+                            Vec::new(),
+                        );
+                    }
+                    Err(err_msg) => {
+                        let notice: String = format!("A2A discover `{url}` failed: {err_msg}");
+                        let _: bool = self.get_a2a_status_notice().set_if_changed(notice.clone());
+                        let _: bool = self.get_status_banner().set_if_changed(notice.clone());
+                        self.push_log(LogLevel::Error, LOG_SRC_A2A, notice.clone());
+                        self.push_chat_turn(
+                            ChatRole::Assistant,
+                            CHAT_AUTHOR_CLIENT,
+                            notice,
+                            Vec::new(),
+                        );
+                    }
+                },
+                VoiceAsyncEvent::A2aTaskFinished {
+                    peer_label,
+                    message,
+                    outcome,
+                } => match outcome {
+                    Ok((task, events_count)) => {
+                        let out_text: String = task.primary_output_text();
+                        let state_str: &str = task.get_status().get_state().as_str();
+                        let summary: String = format!(
+                            "A2A `{peer_label}` [{state_str}] (task {}, {events_count} SSE event(s)):\n{out_text}",
+                            task.get_id()
+                        );
+                        let notice: String = format!(
+                            "A2A `{peer_label}` [{state_str}] task {} completed",
+                            task.get_id()
+                        );
+                        let _: bool = self.get_a2a_status_notice().set_if_changed(notice.clone());
+                        let _: bool = self.get_status_banner().set_if_changed(notice);
+                        self.push_log(
+                            LogLevel::Info,
+                            LOG_SRC_A2A,
+                            format!("A2A send `{message}` -> {peer_label} [{state_str}]"),
+                        );
+                        self.push_chat_turn(
+                            ChatRole::Assistant,
+                            CHAT_AUTHOR_CLIENT,
+                            summary,
+                            Vec::new(),
+                        );
+                    }
+                    Err(err_msg) => {
+                        let notice: String =
+                            format!("A2A send to `{peer_label}` failed: {err_msg}");
+                        let _: bool = self.get_a2a_status_notice().set_if_changed(notice.clone());
+                        let _: bool = self.get_status_banner().set_if_changed(notice.clone());
+                        self.push_log(LogLevel::Error, LOG_SRC_A2A, notice.clone());
+                        self.push_chat_turn(
+                            ChatRole::Assistant,
+                            CHAT_AUTHOR_CLIENT,
+                            notice,
+                            Vec::new(),
+                        );
+                    }
+                },
             }
         }
         let next_busy: bool = remaining_channels > 0;
@@ -7878,5 +8004,515 @@ impl AgentClientState {
         let sched_active: bool = self.schedule_engine().running_count() > 0;
         let subagent_active: bool = self.subagent_scheduler().active_task_count() > 0;
         llm_busy || voice_call_active || voice_active || sched_active || subagent_active
+    }
+
+    /// Returns a cloned handle to the persistent [`A2aPeerRegistry`].
+    ///
+    /// # Returns
+    ///
+    /// - `A2aPeerRegistry` - Shared A2A peer and server configuration registry.
+    #[must_use]
+    pub fn a2a_registry(&self) -> A2aPeerRegistry {
+        let Self { a2a_registry, .. } = self;
+        a2a_registry.clone()
+    }
+
+    /// Refreshes the reactive `a2a_peers` signal from the persistent [`A2aPeerRegistry`].
+    pub fn refresh_a2a_peers(&self) {
+        let peers: Vec<A2aPeerProfile> = self.a2a_registry().list_peers();
+        let _: bool = self.get_a2a_peers().set(peers);
+    }
+
+    /// Starts the local HTTP + JSON-RPC 2.0 + SSE A2A server bound to `bind_addr` with live workspace skills.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Socket bind address (for example `"127.0.0.1:9420"` or `"9420"`).
+    /// - `Option<String>` - Optional Bearer authentication token.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<String, String>` - Advertised Agent Card discovery URL or bind error.
+    pub fn start_local_a2a_server(
+        &self,
+        bind_addr: &str,
+        auth_token: Option<String>,
+    ) -> Result<String, String> {
+        self.stop_local_a2a_server();
+        let trimmed: &str = bind_addr.trim();
+        let resolved_addr: String = if trimmed.is_empty() {
+            A2A_DEFAULT_BIND_ADDR.to_string()
+        } else if trimmed.chars().all(|ch: char| ch.is_ascii_digit()) {
+            format!("{A2A_LOCALHOST_PREFIX}{trimmed}")
+        } else {
+            trimmed.to_string()
+        };
+        let clean_token: Option<String> = auth_token
+            .map(|t: String| t.trim().to_string())
+            .filter(|t: &String| !t.is_empty());
+        let reg: A2aPeerRegistry = self.a2a_registry();
+        let mut srv_cfg: A2aServerConfig = reg.server_config();
+        let _: &mut A2aServerConfig = srv_cfg
+            .set_enabled(true)
+            .set_bind_addr(resolved_addr.clone())
+            .set_auth_token(clean_token.clone().unwrap_or_default());
+        let card: A2aAgentCard = build_local_a2a_agent_card(
+            self.get_engine(),
+            "",
+            Some(srv_cfg.get_agent_name()),
+            Some(srv_cfg.get_agent_description()),
+        );
+        let executor: A2aTaskExecutor = build_default_a2a_executor(self.get_engine().clone());
+        let handle: A2aServerHandle =
+            start_a2a_server(&resolved_addr, card, clean_token, executor)?;
+        let card_url: String = handle.agent_card_url();
+        let Self {
+            a2a_server_host, ..
+        } = self;
+        *a2a_server_host.borrow_mut() = Some(handle);
+        let _: Result<(), String> = reg.set_server_config(srv_cfg);
+        let _: bool = self.get_a2a_server_running().set_if_changed(true);
+        let _: bool = self.get_a2a_server_url().set_if_changed(card_url.clone());
+        let notice: String = format!("Local A2A server running: {card_url}");
+        let _: bool = self.get_a2a_status_notice().set_if_changed(notice.clone());
+        let _: bool = self.get_status_banner().set_if_changed(notice.clone());
+        self.push_log(LogLevel::Info, LOG_SRC_A2A, notice);
+        Ok(card_url)
+    }
+
+    /// Stops the local A2A server cleanly if currently running.
+    pub fn stop_local_a2a_server(&self) {
+        let Self {
+            a2a_server_host, ..
+        } = self;
+        let maybe_handle: Option<A2aServerHandle> = a2a_server_host.borrow_mut().take();
+        if let Some(mut handle) = maybe_handle {
+            handle.stop();
+        }
+        let _: bool = self.get_a2a_server_running().set_if_changed(false);
+        let _: bool = self
+            .get_a2a_server_url()
+            .set_if_changed(STATUS_BRIDGE_STOPPED.to_string());
+    }
+
+    /// Toggles the local A2A server between running and stopped using the configured bind address and token signals.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<String, String>` - Active Agent Card URL when started, or `"Stopped"` when stopped.
+    pub fn toggle_a2a_server(&self) -> Result<String, String> {
+        if self.get_a2a_server_running().get_untracked() {
+            self.stop_local_a2a_server();
+            let notice: String = STATUS_BRIDGE_STOPPED.to_string();
+            let _: bool = self.get_a2a_status_notice().set_if_changed(notice.clone());
+            return Ok(notice);
+        }
+        let bind_addr: String = self.get_a2a_bind_input().get_untracked();
+        let token: String = self.get_a2a_token_input().get_untracked();
+        let tok_opt: Option<String> = if token.trim().is_empty() {
+            None
+        } else {
+            Some(token)
+        };
+        self.start_local_a2a_server(&bind_addr, tok_opt)
+    }
+
+    /// Saves or updates a remote A2A peer in `~/.euv-agent/a2a_peers.json` and refreshes reactive UI state.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Friendly peer name.
+    /// - `&str` - Remote A2A base URL or JSON-RPC endpoint URL.
+    /// - `&str` - Optional Bearer authentication token.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<A2aPeerProfile, String>` - Persisted peer profile or validation error.
+    pub fn add_or_update_a2a_peer(
+        &self,
+        name: &str,
+        url: &str,
+        bearer_token: &str,
+    ) -> Result<A2aPeerProfile, String> {
+        let clean_name: String = if name.trim().is_empty() {
+            url.trim().to_string()
+        } else {
+            name.trim().to_string()
+        };
+        let profile: A2aPeerProfile = A2aPeerProfile::create(
+            slugify_a2a_peer_id(&clean_name),
+            clean_name,
+            url.trim().to_string(),
+            bearer_token.trim().to_string(),
+        );
+        let saved: A2aPeerProfile = self.a2a_registry().upsert_peer(profile)?;
+        self.refresh_a2a_peers();
+        let notice: String = format!(
+            "Saved A2A peer `{}` ({})",
+            saved.get_name(),
+            saved.get_url()
+        );
+        let _: bool = self.get_a2a_status_notice().set_if_changed(notice.clone());
+        self.push_log(LogLevel::Info, LOG_SRC_A2A, notice);
+        Ok(saved)
+    }
+
+    /// Removes a remote A2A peer by ID, name, or URL and refreshes reactive UI state.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Peer ID, display name, or URL to remove.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when a matching peer was removed.
+    pub fn remove_a2a_peer(&self, id_or_name: &str) -> bool {
+        let removed: bool = self.a2a_registry().remove_peer(id_or_name).unwrap_or(false);
+        if removed {
+            self.refresh_a2a_peers();
+            let notice: String = format!("Removed A2A peer `{id_or_name}`");
+            let _: bool = self.get_a2a_status_notice().set_if_changed(notice.clone());
+            self.push_log(LogLevel::Info, LOG_SRC_A2A, notice);
+        }
+        removed
+    }
+
+    /// Returns tasks currently tracked by the running local A2A server (empty when stopped).
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<A2aTask>` - Ordered list of local A2A tasks.
+    #[must_use]
+    pub fn list_local_a2a_tasks(&self) -> Vec<A2aTask> {
+        let Self {
+            a2a_server_host, ..
+        } = self;
+        match a2a_server_host.borrow().as_ref() {
+            Some(handle) => handle.task_store().list_tasks(),
+            None => Vec::new(),
+        }
+    }
+
+    /// Discovers a remote A2A Agent Card asynchronously without blocking the UI thread.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Remote A2A base URL or RPC URL.
+    /// - `Option<String>` - Optional Bearer authentication token.
+    /// - `Option<String>` - Optional friendly peer name under which to persist the discovered agent.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn discover_a2a_peer_async(
+        &self,
+        url: &str,
+        bearer_token: Option<String>,
+        save_name: Option<String>,
+    ) {
+        let clean_url: String = url.trim().to_string();
+        if clean_url.is_empty() {
+            let _: bool = self
+                .get_a2a_status_notice()
+                .set_if_changed(MSG_A2A_USAGE.to_string());
+            return;
+        }
+        let clean_tok: String = bearer_token.unwrap_or_default().trim().to_string();
+        let _: bool = self
+            .get_a2a_status_notice()
+            .set_if_changed(MSG_A2A_DISCOVERING.to_string());
+        let _: bool = self.get_voice_busy().set_if_changed(true);
+        let (tx, rx): (Sender<VoiceAsyncEvent>, Receiver<VoiceAsyncEvent>) = channel();
+        let Self {
+            pending_voice_rxs, ..
+        } = self;
+        pending_voice_rxs.borrow_mut().push(rx);
+        let _: JoinHandle<()> = spawn(move || {
+            let tok_opt: Option<&str> = if clean_tok.is_empty() {
+                None
+            } else {
+                Some(clean_tok.as_str())
+            };
+            let outcome: Result<A2aAgentCard, String> =
+                discover_a2a_agent_card(&clean_url, tok_opt);
+            let _: Result<(), SendError<VoiceAsyncEvent>> =
+                tx.send(VoiceAsyncEvent::A2aDiscovered {
+                    url: clean_url,
+                    save_name,
+                    bearer_token: clean_tok,
+                    outcome,
+                });
+        });
+    }
+
+    /// WebAssembly stub for `discover_a2a_peer_async`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Ignored URL on WebAssembly.
+    /// - `Option<String>` - Ignored Bearer token on WebAssembly.
+    /// - `Option<String>` - Ignored save name on WebAssembly.
+    #[cfg(target_arch = "wasm32")]
+    pub fn discover_a2a_peer_async(
+        &self,
+        url: &str,
+        bearer_token: Option<String>,
+        save_name: Option<String>,
+    ) {
+        let _: (&str, Option<String>, Option<String>) = (url, bearer_token, save_name);
+        let _: bool = self
+            .get_a2a_status_notice()
+            .set_if_changed(ERR_A2A_UI_WASM_UNSUPPORTED.to_string());
+    }
+
+    /// Sends a streaming A2A task message to `peer_ref` asynchronously without blocking the UI thread.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Registered peer name/ID or direct remote `http(s)://` URL.
+    /// - `&str` - Task prompt text to delegate.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn send_a2a_task_async(&self, peer_ref: &str, message: &str) {
+        let clean_peer: String = peer_ref.trim().to_string();
+        let clean_msg: String = if message.trim().is_empty() {
+            A2A_DEFAULT_PING_MESSAGE.to_string()
+        } else {
+            message.trim().to_string()
+        };
+        let resolved_peer: Result<A2aPeerProfile, String> =
+            if let Some(found) = self.a2a_registry().find_peer(&clean_peer) {
+                Ok(found)
+            } else {
+                normalize_a2a_url(&clean_peer).map(|norm: String| {
+                    A2aPeerProfile::create(
+                        slugify_a2a_peer_id(&norm),
+                        norm.clone(),
+                        norm,
+                        String::new(),
+                    )
+                })
+            };
+        let peer_profile: A2aPeerProfile = match resolved_peer {
+            Ok(p) => p,
+            Err(err_msg) => {
+                let _: bool = self.get_a2a_status_notice().set_if_changed(err_msg.clone());
+                self.push_chat_turn(ChatRole::Assistant, CHAT_AUTHOR_CLIENT, err_msg, Vec::new());
+                return;
+            }
+        };
+        let peer_label: String = peer_profile.get_name().clone();
+        let _: bool = self
+            .get_a2a_status_notice()
+            .set_if_changed(MSG_A2A_SENDING.to_string());
+        let _: bool = self.get_voice_busy().set_if_changed(true);
+        let (tx, rx): (Sender<VoiceAsyncEvent>, Receiver<VoiceAsyncEvent>) = channel();
+        let Self {
+            pending_voice_rxs, ..
+        } = self;
+        pending_voice_rxs.borrow_mut().push(rx);
+        let _: JoinHandle<()> = spawn(move || {
+            let mut events_count: usize = 0;
+            let outcome: Result<(A2aTask, usize), String> = stream_a2a_message(
+                &peer_profile,
+                &clean_msg,
+                None,
+                None,
+                |_ev: &A2aStreamEvent| {
+                    events_count = events_count.saturating_add(1);
+                },
+            )
+            .map(|task: A2aTask| (task, events_count));
+            let _: Result<(), SendError<VoiceAsyncEvent>> =
+                tx.send(VoiceAsyncEvent::A2aTaskFinished {
+                    peer_label,
+                    message: clean_msg,
+                    outcome,
+                });
+        });
+    }
+
+    /// WebAssembly stub for `send_a2a_task_async`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Ignored peer target on WebAssembly.
+    /// - `&str` - Ignored task message on WebAssembly.
+    #[cfg(target_arch = "wasm32")]
+    pub fn send_a2a_task_async(&self, peer_ref: &str, message: &str) {
+        let _: (&str, &str) = (peer_ref, message);
+        let _: bool = self
+            .get_a2a_status_notice()
+            .set_if_changed(ERR_A2A_UI_WASM_UNSUPPORTED.to_string());
+    }
+
+    /// Executes `/a2a [status|start|stop|discover|add|send|tasks]` slash commands from chat or command palette.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Original raw user slash command line.
+    /// - `&str` - Argument slice following `/a2a`.
+    pub fn handle_a2a_command(&self, raw_cmd: &str, rest: &str) {
+        self.push_chat_turn(
+            ChatRole::User,
+            CHAT_AUTHOR_USER,
+            raw_cmd.to_string(),
+            Vec::new(),
+        );
+        let tokens: Vec<&str> = rest.split_whitespace().collect();
+        let sub: &str = tokens.first().copied().unwrap_or(A2A_SUBCMD_STATUS);
+        if sub.eq_ignore_ascii_case(A2A_SUBCMD_STATUS) {
+            let running: bool = self.get_a2a_server_running().get_untracked();
+            let srv_url: String = self.get_a2a_server_url().get_untracked();
+            let peers: Vec<A2aPeerProfile> = self.a2a_registry().list_peers();
+            let mut lines: Vec<String> = vec![format!(
+                "A2A Server: {} ({srv_url}) | Registered peers: {}",
+                if running {
+                    LABEL_A2A_RUNNING
+                } else {
+                    LABEL_A2A_STOPPED
+                },
+                peers.len()
+            )];
+            for peer in peers.iter() {
+                let skills_n: usize = peer
+                    .try_get_card()
+                    .map(|c: &A2aAgentCard| c.get_skills().len())
+                    .unwrap_or(0);
+                lines.push(format!(
+                    "- {} (`{}`) — {} ({skills_n} skill(s))",
+                    peer.get_name(),
+                    peer.get_id(),
+                    peer.get_url()
+                ));
+            }
+            self.push_chat_turn(
+                ChatRole::Assistant,
+                CHAT_AUTHOR_CLIENT,
+                lines.join("\n"),
+                Vec::new(),
+            );
+            return;
+        }
+        if sub.eq_ignore_ascii_case(A2A_SUBCMD_START) {
+            let bind_arg: String = tokens
+                .get(1)
+                .copied()
+                .map(str::to_string)
+                .unwrap_or_else(|| self.get_a2a_bind_input().get_untracked());
+            let tok_raw: String = self.get_a2a_token_input().get_untracked();
+            let tok_opt: Option<String> = if tok_raw.trim().is_empty() {
+                None
+            } else {
+                Some(tok_raw)
+            };
+            let reply: String = match self.start_local_a2a_server(&bind_arg, tok_opt) {
+                Ok(card_url) => format!("Local A2A server started. Agent Card: {card_url}"),
+                Err(err_msg) => format!("Failed to start local A2A server: {err_msg}"),
+            };
+            self.push_chat_turn(ChatRole::Assistant, CHAT_AUTHOR_CLIENT, reply, Vec::new());
+            return;
+        }
+        if sub.eq_ignore_ascii_case(A2A_SUBCMD_STOP) {
+            self.stop_local_a2a_server();
+            self.push_chat_turn(
+                ChatRole::Assistant,
+                CHAT_AUTHOR_CLIENT,
+                MSG_A2A_SERVER_STOPPED.to_string(),
+                Vec::new(),
+            );
+            return;
+        }
+        if sub.eq_ignore_ascii_case(A2A_SUBCMD_DISCOVER) {
+            let Some(url) = tokens.get(1).copied() else {
+                self.push_chat_turn(
+                    ChatRole::Assistant,
+                    CHAT_AUTHOR_CLIENT,
+                    MSG_A2A_USAGE.to_string(),
+                    Vec::new(),
+                );
+                return;
+            };
+            self.discover_a2a_peer_async(url, None, None);
+            return;
+        }
+        if sub.eq_ignore_ascii_case(A2A_SUBCMD_ADD) {
+            let (Some(name), Some(url)) = (tokens.get(1).copied(), tokens.get(2).copied()) else {
+                self.push_chat_turn(
+                    ChatRole::Assistant,
+                    CHAT_AUTHOR_CLIENT,
+                    MSG_A2A_USAGE.to_string(),
+                    Vec::new(),
+                );
+                return;
+            };
+            match self.add_or_update_a2a_peer(name, url, "") {
+                Ok(saved) => {
+                    self.push_chat_turn(
+                        ChatRole::Assistant,
+                        CHAT_AUTHOR_CLIENT,
+                        format!(
+                            "Added A2A peer `{}` ({}) — discovering Agent Card…",
+                            saved.get_name(),
+                            saved.get_url()
+                        ),
+                        Vec::new(),
+                    );
+                    self.discover_a2a_peer_async(
+                        saved.get_url(),
+                        None,
+                        Some(saved.get_name().clone()),
+                    );
+                }
+                Err(err_msg) => {
+                    self.push_chat_turn(
+                        ChatRole::Assistant,
+                        CHAT_AUTHOR_CLIENT,
+                        err_msg,
+                        Vec::new(),
+                    );
+                }
+            }
+            return;
+        }
+        if sub.eq_ignore_ascii_case(A2A_SUBCMD_SEND) {
+            let Some(peer) = tokens.get(1).copied() else {
+                self.push_chat_turn(
+                    ChatRole::Assistant,
+                    CHAT_AUTHOR_CLIENT,
+                    MSG_A2A_USAGE.to_string(),
+                    Vec::new(),
+                );
+                return;
+            };
+            let msg_text: String = if tokens.len() > 2 {
+                tokens[2..].join(" ")
+            } else {
+                A2A_DEFAULT_PING_MESSAGE.to_string()
+            };
+            self.send_a2a_task_async(peer, &msg_text);
+            return;
+        }
+        if sub.eq_ignore_ascii_case(A2A_SUBCMD_TASKS) {
+            let tasks: Vec<A2aTask> = self.list_local_a2a_tasks();
+            let reply: String = if tasks.is_empty() {
+                MSG_A2A_NO_TASKS.to_string()
+            } else {
+                let mut lines: Vec<String> = vec![format!("Local A2A tasks ({}):", tasks.len())];
+                for task in tasks.iter() {
+                    lines.push(format!(
+                        "- {} [{}] ({})",
+                        task.get_id(),
+                        task.get_status().get_state().as_str(),
+                        task.get_status().get_timestamp()
+                    ));
+                }
+                lines.join("\n")
+            };
+            self.push_chat_turn(ChatRole::Assistant, CHAT_AUTHOR_CLIENT, reply, Vec::new());
+            return;
+        }
+        self.push_chat_turn(
+            ChatRole::Assistant,
+            CHAT_AUTHOR_CLIENT,
+            MSG_A2A_USAGE.to_string(),
+            Vec::new(),
+        );
     }
 }

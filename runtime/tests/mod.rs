@@ -1,3 +1,4 @@
+mod a2a;
 mod analytics;
 mod bridge_interop;
 mod command_exec;

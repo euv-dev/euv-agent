@@ -1,3 +1,4 @@
+mod a2a;
 mod analytics;
 mod client_control;
 mod command;

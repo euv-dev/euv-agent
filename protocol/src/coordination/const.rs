@@ -112,6 +112,9 @@ pub const TOOL_DOMAIN_SUBAGENT: &str = "subagent";
 /// Canonical token for `ToolDomain::Mcp`.
 pub const TOOL_DOMAIN_MCP: &str = "mcp";
 
+/// Canonical token for `ToolDomain::A2a`.
+pub const TOOL_DOMAIN_A2A: &str = "a2a";
+
 /// Canonical label for `BudgetTier::Normal`.
 pub const BUDGET_TIER_NORMAL: &str = "Normal (<60%)";
 
@@ -219,6 +222,9 @@ pub(crate) const DOMAIN_ALIAS_CRON: &str = "cron";
 
 /// Alternate token alias for `ToolDomain::SubAgent` (`swarm`).
 pub(crate) const DOMAIN_ALIAS_SWARM: &str = "swarm";
+
+/// Alternate token alias for `ToolDomain::A2a` (`agent2agent`).
+pub(crate) const DOMAIN_ALIAS_AGENT2AGENT: &str = "agent2agent";
 
 /// Alternate token alias for `HandoverStatus::Completed` (`done`).
 pub(crate) const HANDOVER_ALIAS_DONE: &str = "done";

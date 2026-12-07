@@ -5,6 +5,7 @@
 //! permission-gated command execution, Antigravity Swarm worktree orchestration,
 //! and authenticated PC-mobile peer-to-peer interop.
 
+mod a2a;
 mod analytics;
 mod bridge;
 mod command_exec;
@@ -26,8 +27,8 @@ mod workspace;
 mod tests;
 
 pub use {
-    analytics::*, bridge::*, command_exec::*, config_store::*, coordination::*, engine::*, llm::*,
-    plugin_exec::*, preferences_store::*, progressive_loader::*, scheduler::*, skills::*,
+    a2a::*, analytics::*, bridge::*, command_exec::*, config_store::*, coordination::*, engine::*,
+    llm::*, plugin_exec::*, preferences_store::*, progressive_loader::*, scheduler::*, skills::*,
     swarm_runner::*, voice::*, workspace::*,
 };
 
@@ -71,14 +72,14 @@ use {
     },
     euv_agent_protocol::*,
     lombok_macros::{Data, New},
-    serde_json::{Error, Map, Value, from_str, to_string, to_string_pretty},
+    serde_json::{Error, Map, Value, from_str, to_string, to_string_pretty, to_value},
     tokio::sync::{Notify, RwLock, RwLockReadGuard, RwLockWriteGuard},
 };
 #[cfg(not(target_arch = "wasm32"))]
 use {
     euv_agent_kernel::load_plugin_registry_config,
     http_request::{HttpClient, HttpResponse, RequestBuilder, RequestError},
-    serde_json::{from_slice, to_vec},
+    serde_json::{from_slice, from_value, to_vec},
     tokio::{
         runtime::{Builder, Handle, Runtime},
         sync::Semaphore,

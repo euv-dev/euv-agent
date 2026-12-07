@@ -4,6 +4,7 @@
 //! command and permission engine, dynamic AI UI component schema, Antigravity Swarm
 //! state machine, and bidirectional PC-mobile RPC contracts with zero built-in skills or prompts.
 
+mod a2a;
 mod analytics;
 mod client_control;
 mod command;
@@ -26,7 +27,7 @@ mod voice;
 mod tests;
 
 pub use {
-    analytics::*, client_control::*, command::*, config::*, coordination::*, dynamic_ui::*,
+    a2a::*, analytics::*, client_control::*, command::*, config::*, coordination::*, dynamic_ui::*,
     model::*, permission::*, plugin::*, preferences::*, progressive::*, rpc::*, session::*,
     skills::*, swarm::*, voice::*,
 };
