@@ -91,10 +91,34 @@ pub fn mount_terminal_panel(state: &AgentClientState, tokens: ThemeTokens) -> No
             }
         })
     });
+    let target_wrap_style: Style = style! {
+        Width(Length::Px(190.0))
+        MaxWidth(Length::Percent(100.0))
+        FlexShrink(0.0)
+        FlexDirection::Column
+    };
+    let target_wrap: NodeId = view! {
+        column {
+            style: target_wrap_style
+            { target_seg }
+        }
+    };
+    let perm_wrap_style: Style = style! {
+        Width(Length::Px(360.0))
+        MaxWidth(Length::Percent(100.0))
+        FlexShrink(1.0)
+        FlexDirection::Column
+    };
+    let perm_wrap: NodeId = view! {
+        column {
+            style: perm_wrap_style
+            { perm_seg }
+        }
+    };
     let policy_bar: NodeId = EuvToolbar::new(tokens)
         .surface(true)
-        .left_item(target_seg)
-        .right_item(perm_seg)
+        .left_item(target_wrap)
+        .right_item(perm_wrap)
         .mount();
     let cmd_input: NodeId = view! {
         EuvInput {

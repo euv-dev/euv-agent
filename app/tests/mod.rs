@@ -4,20 +4,27 @@ mod e2e_workflows;
 mod perf;
 mod plugins_e2e;
 mod theme_parity;
+mod tool_approval;
 mod ui_anomaly;
 
 use std::{
-    env, fs, io,
+    env, fs,
+    io::{self, Read, Write},
+    net::{TcpListener, TcpStream},
     path::Path,
     process::{self, Command, Output},
     sync::{
         Mutex, MutexGuard, PoisonError,
         atomic::{AtomicU64, Ordering},
     },
-    time::Instant,
+    thread::sleep,
+    time::{Duration, Instant},
 };
 
-use euv_automation::{UiAnomalyAuditConfig, UiAnomalyAuditor, UiAnomalyReport};
+use {
+    euv_automation::{UiAnomalyAuditConfig, UiAnomalyAuditor, UiAnomalyReport},
+    serde_json::Value,
+};
 
 use super::*;
 use common::r#fn::{init_test_git_repo, lock_ui_runtime, make_app_temp_dir, seed_sample_workspace};

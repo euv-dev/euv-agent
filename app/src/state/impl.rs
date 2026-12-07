@@ -183,6 +183,7 @@ impl AgentClientState {
             llm_cancel_flag: Rc::new(RefCell::new(None)),
             #[cfg(not(target_arch = "wasm32"))]
             llm_turn_started_at: Rc::new(RefCell::new(None)),
+            pending_tool_resume: Rc::new(RefCell::new(None)),
             left_pane_open: Signal::new(initial_prefs.get_default_left_pane_open()),
             right_pane_open: Signal::new(initial_prefs.get_default_right_pane_open()),
             tablet_history_drawer_open: Signal::new(false),
@@ -329,6 +330,7 @@ impl AgentClientState {
     ///
     /// - `String` - Newly allocated thread identifier.
     pub fn create_new_thread(&self) -> String {
+        self.clear_pending_tool_resume();
         self.sync_active_thread_snapshot();
         let seq: u64 = self.get_next_thread_seq().get();
         self.get_next_thread_seq().set(seq.saturating_add(1));
@@ -523,6 +525,10 @@ impl AgentClientState {
     ///
     /// - `&str` - Target conversation thread identifier.
     pub fn select_thread(&self, thread_id: &str) {
+        let current_thread_id: String = self.get_active_thread_id().get_untracked();
+        if current_thread_id.as_str() != thread_id {
+            self.clear_pending_tool_resume();
+        }
         self.sync_active_thread_snapshot();
         let threads: Vec<AgentConversationThread> = self.get_threads().get_untracked();
         if let Some(target) = threads
@@ -1065,6 +1071,22 @@ impl AgentClientState {
             let _: bool = self.get_composer_streaming().set_if_changed(false);
             match turn_result {
                 Ok(turn) => {
+                    if !turn.get_pending_approvals().is_empty() {
+                        let active_thread_id: String = self.get_active_thread_id().get_untracked();
+                        let resume_state: PendingToolResumeState = PendingToolResumeState::new(
+                            active_thread_id,
+                            turn.get_suspended_convo().clone(),
+                            turn.get_pending_approvals().clone(),
+                        );
+                        let Self {
+                            pending_tool_resume,
+                            ..
+                        } = self;
+                        let _: Option<PendingToolResumeState> =
+                            pending_tool_resume.replace(Some(resume_state));
+                    } else {
+                        self.clear_pending_tool_resume();
+                    }
                     let mut extra_blocks: Vec<DynamicUiBlock> = Vec::new();
                     for pending in turn.get_pending_approvals().iter() {
                         extra_blocks.push(DynamicUiBlock::ApprovalGate {
@@ -1077,7 +1099,21 @@ impl AgentClientState {
                     }
                     let author: String = turn.get_model_id().clone();
                     let body: String = if turn.get_assistant_markdown().trim().is_empty() {
-                        format!("Completed {} tool call(s).", turn.get_tool_calls_executed())
+                        if let Some(first_pending) = turn.get_pending_approvals().first() {
+                            if turn.get_pending_approvals().len() == 1 {
+                                format!(
+                                    "Awaiting permission approval to run `{}`.",
+                                    first_pending.get_command_or_path()
+                                )
+                            } else {
+                                format!(
+                                    "Awaiting permission approval for {} pending operation(s).",
+                                    turn.get_pending_approvals().len()
+                                )
+                            }
+                        } else {
+                            format!("Completed {} tool call(s).", turn.get_tool_calls_executed())
+                        }
                     } else {
                         turn.get_assistant_markdown().clone()
                     };
@@ -1507,6 +1543,72 @@ impl AgentClientState {
         self.set_permission_mode(next);
     }
 
+    /// Returns a cloned snapshot of any suspended LLM tool turn currently awaiting permission approval.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<PendingToolResumeState>` - Active suspended tool turn, if any.
+    #[must_use]
+    pub fn pending_tool_resume_snapshot(&self) -> Option<PendingToolResumeState> {
+        let Self {
+            pending_tool_resume,
+            ..
+        } = self;
+        pending_tool_resume.borrow().clone()
+    }
+
+    /// Clears any suspended LLM tool turn waiting on permission approvals.
+    fn clear_pending_tool_resume(&self) {
+        let Self {
+            pending_tool_resume,
+            ..
+        } = self;
+        let _: Option<PendingToolResumeState> = pending_tool_resume.replace(None);
+    }
+
+    /// Appends a resolved approval's structured tool result to the suspended LLM turn and returns the complete resumed history once all pending approvals from that step are resolved.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Resolved approval identifier (`apr-...`).
+    /// - `String` - Structured JSON tool result payload to pair with the suspended `tool_call_id`.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<Vec<LlmChatMessage>>` - Complete resumed protocol conversation when ready to resume, or `None` if unrelated or still waiting on sibling approvals.
+    #[must_use]
+    pub fn apply_resolved_approval_to_pending_turn(
+        &self,
+        approval_id: &str,
+        tool_result_json: String,
+    ) -> Option<Vec<LlmChatMessage>> {
+        let Self {
+            pending_tool_resume,
+            ..
+        } = self;
+        let mut state: PendingToolResumeState = pending_tool_resume.replace(None)?;
+        let maybe_pos: Option<usize> = state
+            .get_pending()
+            .iter()
+            .position(|item: &LlmPendingApproval| item.get_approval_id().as_str() == approval_id);
+        let Some(pos) = maybe_pos else {
+            let _: Option<PendingToolResumeState> = pending_tool_resume.replace(Some(state));
+            return None;
+        };
+        let matched: LlmPendingApproval = state.get_mut_pending().remove(pos);
+        let mut tool_msg: LlmChatMessage =
+            LlmChatMessage::new(LlmMessageRole::Tool, tool_result_json);
+        tool_msg.set_tool_call_id(matched.get_tool_call_id().clone());
+        tool_msg.set_tool_name(matched.get_tool_name().clone());
+        state.get_mut_convo().push(tool_msg);
+        if state.get_pending().is_empty() {
+            align_trailing_tool_results_to_assistant(state.get_mut_convo());
+            return Some(state.get_convo().clone());
+        }
+        let _: Option<PendingToolResumeState> = pending_tool_resume.replace(Some(state));
+        None
+    }
+
     /// Resolves a pending gated approval request and refreshes workspace/policy state.
     ///
     /// # Arguments
@@ -1540,11 +1642,15 @@ impl AgentClientState {
             approve,
             switch_to_yolo,
         });
-        let mut should_resume_llm: bool = false;
+        let mut tool_result_json: Option<String> = None;
         match resp {
             AgentRpcResponse::CommandResult(outcome) => {
                 self.record_command_outcome(&outcome);
-                should_resume_llm = approve && outcome.get_verdict() == PermissionVerdict::Allow;
+                tool_result_json = Some(if approve {
+                    format_command_outcome_tool_json(&outcome)
+                } else {
+                    format_approval_denied_tool_json()
+                });
             }
             AgentRpcResponse::FileWriteResult(outcome) => {
                 let _: bool = self.get_latest_diff().set(Some(outcome.get_diff().clone()));
@@ -1567,9 +1673,13 @@ impl AgentClientState {
                     ),
                     Vec::new(),
                 );
-                should_resume_llm = approve && outcome.get_verdict() == PermissionVerdict::Allow;
+                tool_result_json = Some(if approve {
+                    format_file_write_outcome_tool_json(&outcome)
+                } else {
+                    format_approval_denied_tool_json()
+                });
             }
-            AgentRpcResponse::Error { message, .. } => {
+            AgentRpcResponse::Error { code, message } => {
                 self.push_log(LogLevel::Warn, LOG_SRC_POLICY, message.clone());
                 if !approve {
                     self.push_chat_turn(
@@ -1578,6 +1688,9 @@ impl AgentClientState {
                         format!("Denied pending action `{approval_id}`."),
                         Vec::new(),
                     );
+                    tool_result_json = Some(format_approval_denied_tool_json());
+                } else {
+                    tool_result_json = Some(format_tool_error_json(&code, &message));
                 }
             }
             _ => {}
@@ -1591,10 +1704,11 @@ impl AgentClientState {
         }
         self.refresh_workspace_tree();
         self.sync_active_thread_snapshot();
-        if should_resume_llm {
-            self.spawn_llm_turn_from_history(
-                "Permission was approved and the command has completed. Continue and return the final result.",
-            );
+        if let Some(json_payload) = tool_result_json
+            && let Some(resumed_convo) =
+                self.apply_resolved_approval_to_pending_turn(approval_id, json_payload)
+        {
+            self.spawn_llm_turn_with_exact_history(resumed_convo);
         }
     }
 
@@ -2324,6 +2438,7 @@ impl AgentClientState {
                 );
             }
             AgentCommand::Clear => {
+                self.clear_pending_tool_resume();
                 let _: bool = self.get_chat_messages().set(Vec::new());
                 let _: bool = self.get_dynamic_blocks().set(Vec::new());
                 let _: bool = self.get_message_blocks().set(BTreeMap::new());
@@ -2698,6 +2813,7 @@ impl AgentClientState {
                     );
                     return;
                 }
+                self.clear_pending_tool_resume();
                 self.spawn_llm_turn_from_history(&prompt_text);
             }
         }
@@ -2707,12 +2823,8 @@ impl AgentClientState {
     ///
     /// # Arguments
     ///
-    /// - `&str` - Fallback user instruction appended when resuming after an approved command or empty history.
+    /// - `&str` - Fallback user instruction appended when history is empty or ends with an assistant turn.
     fn spawn_llm_turn_from_history(&self, fallback_prompt: &str) {
-        let store: ModelConfigStore = self.get_model_store().get_untracked();
-        let Some(profile) = store.active_profile().cloned() else {
-            return;
-        };
         let mut llm_history: Vec<LlmChatMessage> = self
             .get_chat_messages()
             .get_untracked()
@@ -2739,6 +2851,19 @@ impl AgentClientState {
                 fallback_prompt.to_string(),
             ));
         }
+        self.spawn_llm_turn_with_exact_history(llm_history);
+    }
+
+    /// Dispatches an asynchronous LLM agent turn with an exact protocol-level message sequence (preserving `Assistant(tool_calls)` and `Tool` results).
+    ///
+    /// # Arguments
+    ///
+    /// - `Vec<LlmChatMessage>` - Exact protocol-level conversation messages to send to the active model provider.
+    fn spawn_llm_turn_with_exact_history(&self, llm_history: Vec<LlmChatMessage>) {
+        let store: ModelConfigStore = self.get_model_store().get_untracked();
+        let Some(profile) = store.active_profile().cloned() else {
+            return;
+        };
         #[cfg(not(target_arch = "wasm32"))]
         {
             let (tx, rx): (Sender<LlmStreamEvent>, Receiver<LlmStreamEvent>) = channel();
@@ -2815,6 +2940,7 @@ impl AgentClientState {
         #[cfg(target_arch = "wasm32")]
         {
             let _: &ModelProviderProfile = &profile;
+            let _: Vec<LlmChatMessage> = llm_history;
             self.push_chat_turn(
                 ChatRole::Assistant,
                 CHAT_AUTHOR_CLIENT,

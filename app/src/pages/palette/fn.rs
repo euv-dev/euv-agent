@@ -625,12 +625,7 @@ pub fn mount_command_palette_body(state: &AgentClientState, tokens: ThemeTokens)
         Width(Length::Percent(100.0))
         FlexDirection::Column
         Gap(2.0)
-    };
-    let scroll_style: Style = style! {
-        Width(Length::Percent(100.0))
-        MaxHeight(Length::Px(360.0))
-        FlexDirection::Column
-        Overflow::Scroll
+        FlexShrink(0.0)
     };
     let build_footer = move || -> Vec<NodeId> {
         let _mode_track: ThemeMode = mode_sig.get();
@@ -678,18 +673,16 @@ pub fn mount_command_palette_body(state: &AgentClientState, tokens: ThemeTokens)
         Width(Length::Percent(100.0))
         FlexDirection::Column
         Gap(SPACE_SM)
+        FlexShrink(0.0)
     };
     view! {
         column {
             style: wrap_style
             { search_bar }
             { top_divider }
-            scroll {
-                style: scroll_style
-                column {
-                    style: list_style
-                    bind_children: build_results
-                }
+            column {
+                style: list_style
+                bind_children: build_results
             }
             row {
                 style: footer_style

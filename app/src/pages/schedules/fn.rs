@@ -362,13 +362,21 @@ pub fn mount_schedules_panel(state: &AgentClientState, tokens: ThemeTokens) -> N
         FlexDirection::Column
         Gap(4.0)
     };
+    let (safe_sig, _): (Signal<SafeAreaInsets>, Signal<ThemeMode>) = use_window();
+    let init_safe: SafeAreaInsets = safe_sig.get_untracked();
+    let init_pad: Edges = Edges::new(
+        SPACE_MD,
+        SPACE_MD + init_safe.get_right().max(0.0),
+        SPACE_MD + init_safe.get_bottom().max(0.0),
+        SPACE_MD + init_safe.get_left().max(0.0),
+    );
     let inner_col_style: Style = style! {
         Width(Length::Percent(100.0))
         MaxWidth(Length::Px(CENTER_READING_MAX_WIDTH_PX))
         AlignSelf::Center
         FlexDirection::Column
         Gap(SPACE_MD)
-        Padding(Edges::all(SPACE_MD))
+        Padding(init_pad)
     };
     let scroll_style: Style = style! {
         Width(Length::Percent(100.0))
@@ -377,10 +385,12 @@ pub fn mount_schedules_panel(state: &AgentClientState, tokens: ThemeTokens) -> N
         Overflow::Scroll
         Background(pal.get_background())
     };
-    view! {
+    let mut inner_col: NodeId = NodeId::default();
+    let root: NodeId = view! {
         scroll {
             style: scroll_style
             column {
+                node_ref: inner_col
                 style: inner_col_style
                 column {
                     style: hdr_col_style
@@ -397,5 +407,35 @@ pub fn mount_schedules_panel(state: &AgentClientState, tokens: ThemeTokens) -> N
                 { list_section }
             }
         }
-    }
+    };
+    let ctx: Context = current_context();
+    let handle_safe: SceneHandle = ctx.get_scene().clone();
+    let (safe_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        Effect::new(move || {
+            let safe: SafeAreaInsets = safe_sig.get();
+            let next_pad: Edges = Edges::new(
+                SPACE_MD,
+                SPACE_MD + safe.get_right().max(0.0),
+                SPACE_MD + safe.get_bottom().max(0.0),
+                SPACE_MD + safe.get_left().max(0.0),
+            );
+            handle_safe.with_write(
+                |tree: &mut SceneTree| {
+                    if let Some(node) = tree.get_node_mut(inner_col) {
+                        let _: &mut LayoutStyle =
+                            node.get_mut_style().get_mut_layout().set_padding(next_pad);
+                        tree.mark_dirty(inner_col, DIRTY_LAYOUT | DIRTY_PAINT);
+                    }
+                },
+                (),
+            );
+        })
+    });
+    ctx.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.attach_scope(root, safe_scope);
+        },
+        (),
+    );
+    root
 }

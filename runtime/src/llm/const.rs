@@ -408,3 +408,72 @@ pub const JPTR_GEMINI_CANDIDATE_TOKENS: &str = "/usageMetadata/candidatesTokenCo
 
 /// JSON pointer `/candidates/0/content/parts`.
 pub const JPTR_GEMINI_CANDIDATES_0_PARTS: &str = "/candidates/0/content/parts";
+
+/// JSON key `verdict`.
+pub const JKEY_VERDICT: &str = "verdict";
+
+/// JSON key `exit_code`.
+pub const JKEY_EXIT_CODE: &str = "exit_code";
+
+/// JSON key `duration_ms`.
+pub const JKEY_DURATION_MS: &str = "duration_ms";
+
+/// JSON key `cwd`.
+pub const JKEY_CWD: &str = "cwd";
+
+/// JSON key `stdout`.
+pub const JKEY_STDOUT: &str = "stdout";
+
+/// JSON key `stderr`.
+pub const JKEY_STDERR: &str = "stderr";
+
+/// JSON key `rel_path`.
+pub const JKEY_REL_PATH: &str = "rel_path";
+
+/// JSON key `bytes_written`.
+pub const JKEY_BYTES_WRITTEN: &str = "bytes_written";
+
+/// JSON key `diff`.
+pub const JKEY_DIFF: &str = "diff";
+
+/// JSON key `added_lines`.
+pub const JKEY_ADDED_LINES: &str = "added_lines";
+
+/// JSON key `removed_lines`.
+pub const JKEY_REMOVED_LINES: &str = "removed_lines";
+
+/// JSON key `approved`.
+pub const JKEY_APPROVED: &str = "approved";
+
+/// JSON key `reason`.
+pub const JKEY_REASON: &str = "reason";
+
+/// JSON key `code`.
+pub const JKEY_CODE: &str = "code";
+
+/// JSON key `message`.
+pub const JKEY_MESSAGE: &str = "message";
+
+/// JSON key `stream`.
+pub const JKEY_STREAM: &str = "stream";
+
+/// JSON key `stream_options`.
+pub const JKEY_STREAM_OPTIONS: &str = "stream_options";
+
+/// JSON key `include_usage`.
+pub const JKEY_INCLUDE_USAGE: &str = "include_usage";
+
+/// JSON literal `allow`.
+pub const JVAL_ALLOW: &str = "allow";
+
+/// JSON literal `require_approval`.
+pub const JVAL_REQUIRE_APPROVAL: &str = "require_approval";
+
+/// JSON literal `deny`.
+pub const JVAL_DENY: &str = "deny";
+
+/// JSON literal `error`.
+pub const JVAL_ERROR: &str = "error";
+
+/// Structured denial rationale returned to the model when a user explicitly rejects a permission gate.
+pub const MSG_TOOL_APPROVAL_DENIED: &str = "User explicitly denied permission for this operation. Do not retry this action without user consent.";

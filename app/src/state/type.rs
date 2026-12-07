@@ -17,3 +17,6 @@ pub type LlmTurnStartSlot = Rc<RefCell<Option<Instant>>>;
 
 /// Thread-safe shared handle to the microkernel [`PluginRegistry`] used across UI and background LLM turns.
 pub type SharedPluginRegistry = Arc<Mutex<PluginRegistry>>;
+
+/// Shared slot holding a suspended LLM tool conversation awaiting interactive user permission approvals.
+pub type PendingToolResumeSlot = Rc<RefCell<Option<PendingToolResumeState>>>;

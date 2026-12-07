@@ -18,6 +18,17 @@ pub struct AgentConversationThread {
     pub(crate) message_blocks: BTreeMap<String, Vec<DynamicUiBlock>>,
 }
 
+/// Suspended LLM tool-calling turn awaiting one or more interactive permission approvals before resuming.
+#[derive(Clone, Data, Debug, Default, New, PartialEq)]
+pub struct PendingToolResumeState {
+    /// Conversation thread identifier that owns this suspended tool turn.
+    pub(crate) thread_id: String,
+    /// Protocol-level conversation history up to the suspended assistant tool call(s).
+    pub(crate) convo: Vec<LlmChatMessage>,
+    /// Remaining unresolved permission approvals from the suspended assistant step.
+    pub(crate) pending: Vec<LlmPendingApproval>,
+}
+
 /// Flattened visible row entry rendered inside the Codex right-hand Code Explorer pane.
 #[derive(Clone, Data, Debug, Default, New, PartialEq)]
 pub struct CodeTreeVisibleRow {
@@ -105,6 +116,10 @@ pub struct AgentClientState {
     #[debug(skip)]
     #[get(skip)]
     pub(crate) llm_turn_started_at: LlmTurnStartSlot,
+    /// Suspended LLM tool conversation awaiting interactive user permission approvals.
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) pending_tool_resume: PendingToolResumeSlot,
     /// Desktop left Conversation History pane visibility toggle signal.
     #[get(type(copy))]
     pub(crate) left_pane_open: Signal<bool>,

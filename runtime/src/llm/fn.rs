@@ -670,6 +670,100 @@ pub fn build_agent_tool_schemas() -> Vec<Value> {
     ]
 }
 
+/// Formats a [`CommandExecutionOutcome`] as a flat structured JSON tool result payload for LLM consumption.
+///
+/// # Arguments
+///
+/// - `&CommandExecutionOutcome` - Executed command outcome containing exit code, cwd, stdout, and stderr.
+///
+/// # Returns
+///
+/// - `String` - Compact JSON string encoding the command verdict, exit code, duration, cwd, stdout, and stderr.
+#[must_use]
+pub fn format_command_outcome_tool_json(outcome: &CommandExecutionOutcome) -> String {
+    let verdict: &str = match outcome.get_verdict() {
+        PermissionVerdict::Allow => JVAL_ALLOW,
+        PermissionVerdict::RequireApproval => JVAL_REQUIRE_APPROVAL,
+        PermissionVerdict::Deny => JVAL_DENY,
+    };
+    let payload: Value = json_obj(vec![
+        (JKEY_VERDICT, jstr(verdict)),
+        (JKEY_COMMAND, jstr(outcome.get_command())),
+        (JKEY_CWD, jstr(outcome.get_cwd())),
+        (JKEY_EXIT_CODE, Value::from(outcome.get_exit_code())),
+        (JKEY_DURATION_MS, Value::from(outcome.get_duration_ms())),
+        (JKEY_STDOUT, jstr(outcome.get_stdout())),
+        (JKEY_STDERR, jstr(outcome.get_stderr())),
+    ]);
+    to_string(&payload).unwrap_or_else(|_| EMPTY_JSON_OBJ.to_string())
+}
+
+/// Formats a [`FileWriteOutcome`] as a flat structured JSON tool result payload for LLM consumption.
+///
+/// # Arguments
+///
+/// - `&FileWriteOutcome` - Executed file write outcome containing relative path, byte count, and diff stats.
+///
+/// # Returns
+///
+/// - `String` - Compact JSON string encoding the write verdict, relative path, bytes written, and diff summary.
+#[must_use]
+pub fn format_file_write_outcome_tool_json(outcome: &FileWriteOutcome) -> String {
+    let verdict: &str = match outcome.get_verdict() {
+        PermissionVerdict::Allow => JVAL_ALLOW,
+        PermissionVerdict::RequireApproval => JVAL_REQUIRE_APPROVAL,
+        PermissionVerdict::Deny => JVAL_DENY,
+    };
+    let diff: &FileDiffPayload = outcome.get_diff();
+    let diff_obj: Value = json_obj(vec![
+        (JKEY_REL_PATH, jstr(diff.get_rel_path())),
+        (JKEY_ADDED_LINES, Value::from(diff.get_added_lines())),
+        (JKEY_REMOVED_LINES, Value::from(diff.get_removed_lines())),
+    ]);
+    let payload: Value = json_obj(vec![
+        (JKEY_VERDICT, jstr(verdict)),
+        (JKEY_REL_PATH, jstr(outcome.get_rel_path())),
+        (JKEY_BYTES_WRITTEN, Value::from(outcome.get_bytes_written())),
+        (JKEY_DIFF, diff_obj),
+    ]);
+    to_string(&payload).unwrap_or_else(|_| EMPTY_JSON_OBJ.to_string())
+}
+
+/// Formats an explicit user permission denial as a structured JSON tool result payload for LLM consumption.
+///
+/// # Returns
+///
+/// - `String` - Compact JSON string informing the model that permission was denied by the user.
+#[must_use]
+pub fn format_approval_denied_tool_json() -> String {
+    let payload: Value = json_obj(vec![
+        (JKEY_VERDICT, jstr(JVAL_DENY)),
+        (JKEY_APPROVED, Value::Bool(false)),
+        (JKEY_REASON, jstr(MSG_TOOL_APPROVAL_DENIED)),
+    ]);
+    to_string(&payload).unwrap_or_else(|_| EMPTY_JSON_OBJ.to_string())
+}
+
+/// Formats a runtime tool execution error as a structured JSON tool result payload for LLM consumption.
+///
+/// # Arguments
+///
+/// - `&str` - Machine-readable error code.
+/// - `&str` - Human-readable error message.
+///
+/// # Returns
+///
+/// - `String` - Compact JSON string encoding the error verdict, code, and message.
+#[must_use]
+pub fn format_tool_error_json(code: &str, message: &str) -> String {
+    let payload: Value = json_obj(vec![
+        (JKEY_VERDICT, jstr(JVAL_ERROR)),
+        (JKEY_CODE, jstr(code)),
+        (JKEY_MESSAGE, jstr(message)),
+    ]);
+    to_string(&payload).unwrap_or_else(|_| EMPTY_JSON_OBJ.to_string())
+}
+
 /// Executes a single LLM-requested tool call against `engine` respecting active Permission/YOLO rules.
 ///
 /// # Arguments
@@ -817,26 +911,37 @@ pub fn execute_agent_tool_call(
                 } else {
                     res.get_stderr().clone()
                 };
-                LlmPendingApproval::new(aid.to_string(), res.get_command().clone(), reason)
+                let mut approval: LlmPendingApproval =
+                    LlmPendingApproval::new(aid.to_string(), res.get_command().clone(), reason);
+                approval.set_tool_call_id(call.get_call_id().clone());
+                approval.set_tool_name(call.get_name().clone());
+                approval
             })
         }
         AgentRpcResponse::FileWriteResult(res)
             if res.get_verdict() == PermissionVerdict::RequireApproval =>
         {
             res.pending_approval_id().map(|aid: &str| {
-                LlmPendingApproval::new(
+                let mut approval: LlmPendingApproval = LlmPendingApproval::new(
                     aid.to_string(),
                     res.get_rel_path().clone(),
                     format!(
                         "File write to `{}` requires permission approval.",
                         res.get_rel_path()
                     ),
-                )
+                );
+                approval.set_tool_call_id(call.get_call_id().clone());
+                approval.set_tool_name(call.get_name().clone());
+                approval
             })
         }
         _ => None,
     };
-    let serialized: String = to_string(&resp).unwrap_or_else(|_| EMPTY_JSON_OBJ.to_string());
+    let serialized: String = match &resp {
+        AgentRpcResponse::CommandResult(res) => format_command_outcome_tool_json(res),
+        AgentRpcResponse::FileWriteResult(res) => format_file_write_outcome_tool_json(res),
+        _ => to_string(&resp).unwrap_or_else(|_| EMPTY_JSON_OBJ.to_string()),
+    };
     (serialized, mutated, pending_approval)
 }
 
@@ -1516,35 +1621,25 @@ where
     Ok((full_text, direct_calls, prompt_tokens, completion_tokens))
 }
 
-/// Performs one HTTP turn against `profile` with native SSE streaming and automatic non-SSE JSON fallback.
+/// Builds the wire-protocol endpoint URL and JSON request payload for a single LLM completion step across all supported provider APIs.
 ///
 /// # Arguments
 ///
-/// - `&Agent` - Configured `ureq` HTTP client.
-/// - `&ModelProviderProfile` - Active provider profile.
-/// - `&str` - Resolved API key secret.
-/// - `&[LlmChatMessage]` - Conversation history payload.
-/// - `&[Value]` - Tool schema declarations.
-/// - `(bool, &AtomicBool)` - Tuple of `(request_stream, cancel_flag)`.
-/// - `&mut DeltaFn` - Live delta callback invoked with incoming Markdown text chunks.
+/// - `&ModelProviderProfile` - Target provider profile specifying wire protocol, endpoint base URL, and generation parameters.
+/// - `&[LlmChatMessage]` - Ordered conversation history including system instructions, user turns, assistant tool calls, and tool outputs.
+/// - `&[Value]` - OpenAI-style function tool schemas available to the model.
+/// - `bool` - Whether SSE streaming fields or endpoint variants should be enabled.
 ///
 /// # Returns
 ///
-/// - `Result<(String, Vec<LlmToolCall>, u32, u32), String>` - Assistant text, requested tool calls, prompt tokens, and completion tokens.
-#[cfg(not(target_arch = "wasm32"))]
-fn call_provider_once_streaming<DeltaFn>(
-    agent: &Agent,
+/// - `(String, Value)` - Target HTTP endpoint URL and serialized JSON request payload.
+#[must_use]
+pub fn build_provider_request_payload(
     profile: &ModelProviderProfile,
-    resolved_key: &str,
     messages: &[LlmChatMessage],
     tools: &[Value],
-    stream_ctrl: (bool, &AtomicBool),
-    on_delta: &mut DeltaFn,
-) -> Result<(String, Vec<LlmToolCall>, u32, u32), String>
-where
-    DeltaFn: FnMut(&str),
-{
-    let (request_stream, cancel_flag): (bool, &AtomicBool) = stream_ctrl;
+    request_stream: bool,
+) -> (String, Value) {
     let base: String = profile.normalized_base_url();
     let max_tokens: u32 = if profile.get_max_tokens() == 0 {
         DEFAULT_MODEL_MAX_TOKENS
@@ -1731,10 +1826,24 @@ where
                             (JKEY_TOOL_USE_ID, jstr(m.get_tool_call_id())),
                             (JKEY_CONTENT, jstr(m.get_content())),
                         ]);
-                        wire_msgs.push(json_obj(vec![
-                            (JKEY_ROLE, jstr(JVAL_USER)),
-                            (JKEY_CONTENT, Value::Array(vec![tool_block])),
-                        ]));
+                        let merged: bool = if let Some(prev) = wire_msgs.last_mut()
+                            && prev.get(JKEY_ROLE).and_then(|v: &Value| v.as_str())
+                                == Some(JVAL_USER)
+                            && let Some(arr) = prev
+                                .get_mut(JKEY_CONTENT)
+                                .and_then(|v: &mut Value| v.as_array_mut())
+                        {
+                            arr.push(tool_block.clone());
+                            true
+                        } else {
+                            false
+                        };
+                        if !merged {
+                            wire_msgs.push(json_obj(vec![
+                                (JKEY_ROLE, jstr(JVAL_USER)),
+                                (JKEY_CONTENT, Value::Array(vec![tool_block])),
+                            ]));
+                        }
                     }
                 }
             }
@@ -1806,10 +1915,11 @@ where
                         ]));
                     }
                     LlmMessageRole::Tool => {
-                        let resp_val: Value =
-                            from_str::<Value>(m.get_content()).unwrap_or_else(|_| {
-                                json_obj(vec![(JKEY_OUTPUT, jstr(m.get_content()))])
-                            });
+                        let resp_val: Value = match from_str::<Value>(m.get_content()) {
+                            Ok(val @ Value::Object(_)) => val,
+                            Ok(other) => json_obj(vec![(JKEY_OUTPUT, other)]),
+                            Err(_) => json_obj(vec![(JKEY_OUTPUT, jstr(m.get_content()))]),
+                        };
                         let fn_resp_part: Value = json_obj(vec![(
                             JKEY_FUNCTION_RESPONSE,
                             json_obj(vec![
@@ -1817,10 +1927,28 @@ where
                                 (JKEY_RESPONSE, resp_val),
                             ]),
                         )]);
-                        contents.push(json_obj(vec![
-                            (JKEY_ROLE, jstr(JVAL_USER)),
-                            (JKEY_PARTS, Value::Array(vec![fn_resp_part])),
-                        ]));
+                        let merged: bool = if let Some(prev) = contents.last_mut()
+                            && prev.get(JKEY_ROLE).and_then(|v: &Value| v.as_str())
+                                == Some(JVAL_USER)
+                            && let Some(parts) = prev
+                                .get_mut(JKEY_PARTS)
+                                .and_then(|v: &mut Value| v.as_array_mut())
+                            && parts
+                                .first()
+                                .and_then(|p: &Value| p.get(JKEY_FUNCTION_RESPONSE))
+                                .is_some()
+                        {
+                            parts.push(fn_resp_part.clone());
+                            true
+                        } else {
+                            false
+                        };
+                        if !merged {
+                            contents.push(json_obj(vec![
+                                (JKEY_ROLE, jstr(JVAL_USER)),
+                                (JKEY_PARTS, Value::Array(vec![fn_resp_part])),
+                            ]));
+                        }
                     }
                 }
             }
@@ -1877,14 +2005,48 @@ where
         )
         && let Some(obj) = payload.as_object_mut()
     {
-        let _: Option<Value> = obj.insert("stream".to_string(), Value::Bool(true));
+        let _: Option<Value> = obj.insert(JKEY_STREAM.to_string(), Value::Bool(true));
         if profile.get_wire_api() == ProviderWireApi::OpenAiChat {
             let _: Option<Value> = obj.insert(
-                "stream_options".to_string(),
-                json_obj(vec![("include_usage", Value::Bool(true))]),
+                JKEY_STREAM_OPTIONS.to_string(),
+                json_obj(vec![(JKEY_INCLUDE_USAGE, Value::Bool(true))]),
             );
         }
     }
+    (url, payload)
+}
+
+/// Performs one HTTP turn against `profile` with native SSE streaming and automatic non-SSE JSON fallback.
+///
+/// # Arguments
+///
+/// - `&Agent` - Configured `ureq` HTTP client.
+/// - `&ModelProviderProfile` - Active provider profile.
+/// - `&str` - Resolved API key secret.
+/// - `&[LlmChatMessage]` - Conversation history payload.
+/// - `&[Value]` - Tool schema declarations.
+/// - `(bool, &AtomicBool)` - Tuple of `(request_stream, cancel_flag)`.
+/// - `&mut DeltaFn` - Live delta callback invoked with incoming Markdown text chunks.
+///
+/// # Returns
+///
+/// - `Result<(String, Vec<LlmToolCall>, u32, u32), String>` - Assistant text, requested tool calls, prompt tokens, and completion tokens.
+#[cfg(not(target_arch = "wasm32"))]
+fn call_provider_once_streaming<DeltaFn>(
+    agent: &Agent,
+    profile: &ModelProviderProfile,
+    resolved_key: &str,
+    messages: &[LlmChatMessage],
+    tools: &[Value],
+    stream_ctrl: (bool, &AtomicBool),
+    on_delta: &mut DeltaFn,
+) -> Result<(String, Vec<LlmToolCall>, u32, u32), String>
+where
+    DeltaFn: FnMut(&str),
+{
+    let (request_stream, cancel_flag): (bool, &AtomicBool) = stream_ctrl;
+    let (url, payload): (String, Value) =
+        build_provider_request_payload(profile, messages, tools, request_stream);
     let req_bytes: Vec<u8> =
         to_vec(&payload).map_err(|err: Error| format!("encode LLM payload failed: {err}"))?;
     let req: RequestBuilder<WithBody> = apply_post_headers(agent.post(&url), profile, resolved_key);
@@ -1971,6 +2133,7 @@ where
     let mut convo: Vec<LlmChatMessage> = Vec::with_capacity(history.len() + 8);
     let sys_msgs: Vec<LlmChatMessage> =
         compose_system_context_messages(engine, custom_system_persona);
+    let sys_len: usize = sys_msgs.len();
     convo.extend(sys_msgs);
     convo.extend(history.iter().cloned());
     let turn_start: Instant = Instant::now();
@@ -1980,6 +2143,7 @@ where
     let mut workspace_mutated: bool = false;
     let mut raw_spans: Vec<(String, f32, DynamicTone)> = Vec::new();
     let mut pending_approvals: Vec<LlmPendingApproval> = Vec::new();
+    let mut suspended_convo: Vec<LlmChatMessage> = Vec::new();
     let mut final_text: String = String::new();
     for step_idx in 0..MAX_AGENT_TOOL_STEPS {
         if cancel_flag.load(Ordering::Acquire) {
@@ -2030,6 +2194,7 @@ where
             LlmChatMessage::new(LlmMessageRole::Assistant, text.clone());
         assistant_msg.set_tool_calls(calls.clone());
         convo.push(assistant_msg);
+        let mut step_paused_for_approval: bool = false;
         for call in calls.iter() {
             if cancel_flag.load(Ordering::Acquire) {
                 break;
@@ -2042,8 +2207,17 @@ where
             if mutated {
                 workspace_mutated = true;
             }
-            if let Some(approval) = maybe_approval {
+            if let Some(mut approval) = maybe_approval {
+                approval.set_tool_call_id(call.get_call_id().clone());
+                approval.set_tool_name(call.get_name().clone());
                 pending_approvals.push(approval);
+                step_paused_for_approval = true;
+                raw_spans.push((
+                    format!("tool.{} (awaiting approval)", call.get_name()),
+                    tool_ms,
+                    DynamicTone::Warning,
+                ));
+                continue;
             }
             total_tools += 1;
             raw_spans.push((
@@ -2055,6 +2229,10 @@ where
             tool_msg.set_tool_call_id(call.get_call_id().clone());
             tool_msg.set_tool_name(call.get_name().clone());
             convo.push(tool_msg);
+        }
+        if step_paused_for_approval {
+            suspended_convo = convo[sys_len..].to_vec();
+            break;
         }
     }
     let total_ms: f32 = (turn_start.elapsed().as_secs_f32() * 1000.0).max(0.01);
@@ -2079,6 +2257,7 @@ where
     result.set_trace_spans(spans);
     result.set_pending_approvals(pending_approvals);
     result.set_workspace_mutated(workspace_mutated);
+    result.set_suspended_convo(suspended_convo);
     Ok(result)
 }
 

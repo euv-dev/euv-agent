@@ -134,6 +134,14 @@ pub struct LlmPendingApproval {
     pub(crate) command_or_path: String,
     /// Policy rationale explaining why confirmation is required.
     pub(crate) reason: String,
+    /// Provider-assigned tool call correlation identifier matching the suspended assistant tool call.
+    #[new(skip)]
+    #[serde(default)]
+    pub(crate) tool_call_id: String,
+    /// Tool function name requested by the suspended assistant tool call.
+    #[new(skip)]
+    #[serde(default)]
+    pub(crate) tool_name: String,
 }
 
 /// Result of one complete multi-turn agentic LLM execution (including tool calls and dynamic UI).
@@ -165,4 +173,8 @@ pub struct LlmAgentTurnResult {
     #[new(skip)]
     #[get(type(copy))]
     pub(crate) workspace_mutated: bool,
+    /// Protocol-level conversation history up to the suspended tool call(s) when awaiting user approval.
+    #[new(skip)]
+    #[serde(default)]
+    pub(crate) suspended_convo: Vec<LlmChatMessage>,
 }

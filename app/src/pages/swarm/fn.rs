@@ -68,10 +68,35 @@ pub fn mount_swarm_panel(state: &AgentClientState, tokens: ThemeTokens) -> NodeI
             tokens: tokens
         }
     };
-    let ws_row: NodeId = EuvSettingRow::new(SWARM_ROW_WS_LABEL.to_string(), ws_seg, tokens)
-        .description(SWARM_ROW_WS_DESC)
-        .divider(false)
-        .mount();
+    let pal: ThemePalette = tokens.get_palette();
+    let ws_desc_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(12.0)
+        TextColor(pal.get_muted_foreground())
+    };
+    let ws_col_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Column
+        Gap(SPACE_XS)
+    };
+    let ws_control: NodeId = view! {
+        column {
+            style: ws_col_style
+            { ws_seg }
+            text {
+                style: ws_desc_style
+                { SWARM_ROW_WS_DESC }
+            }
+        }
+    };
+    let ws_row: NodeId = view! {
+        EuvField {
+            label: SWARM_ROW_WS_LABEL.to_string()
+            error: String::new()
+            control: ws_control
+            tokens: tokens
+        }
+    };
     let st_spawn: AgentClientState = state.clone();
     let on_spawn = move |_: &UiEvent| {
         let name: String = st_spawn.get_swarm_name_input().get_untracked();
@@ -201,21 +226,68 @@ pub fn mount_swarm_panel(state: &AgentClientState, tokens: ThemeTokens) -> NodeI
         .child(post_input)
         .child(post_actions)
         .mount();
+    let (safe_sig, _): (Signal<SafeAreaInsets>, Signal<ThemeMode>) = use_window();
+    let init_safe: SafeAreaInsets = safe_sig.get_untracked();
+    let init_pad: Edges = Edges::new(
+        SPACE_SM,
+        SPACE_SM + init_safe.get_right().max(0.0),
+        SPACE_SM + init_safe.get_bottom().max(0.0),
+        SPACE_SM + init_safe.get_left().max(0.0),
+    );
+    let inner_col_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Column
+        Gap(SPACE_MD)
+        Padding(init_pad)
+    };
     let scroll_style: Style = style! {
         Width(Length::Percent(100.0))
         FlexGrow(1.0)
         MinHeight(Length::Px(0.0))
         FlexDirection::Column
-        Gap(SPACE_MD)
-        Padding(Edges::all(SPACE_SM))
         Overflow::Scroll
     };
-    view! {
+    let mut inner_col: NodeId = NodeId::default();
+    let root: NodeId = view! {
         scroll {
             style: scroll_style
-            { spawn_section }
-            { kanban_section }
-            { board_section }
+            column {
+                node_ref: inner_col
+                style: inner_col_style
+                { spawn_section }
+                { kanban_section }
+                { board_section }
+            }
         }
-    }
+    };
+    let ctx: Context = current_context();
+    let handle_safe: SceneHandle = ctx.get_scene().clone();
+    let (safe_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        Effect::new(move || {
+            let safe: SafeAreaInsets = safe_sig.get();
+            let next_pad: Edges = Edges::new(
+                SPACE_SM,
+                SPACE_SM + safe.get_right().max(0.0),
+                SPACE_SM + safe.get_bottom().max(0.0),
+                SPACE_SM + safe.get_left().max(0.0),
+            );
+            handle_safe.with_write(
+                |tree: &mut SceneTree| {
+                    if let Some(node) = tree.get_node_mut(inner_col) {
+                        let _: &mut LayoutStyle =
+                            node.get_mut_style().get_mut_layout().set_padding(next_pad);
+                        tree.mark_dirty(inner_col, DIRTY_LAYOUT | DIRTY_PAINT);
+                    }
+                },
+                (),
+            );
+        })
+    });
+    ctx.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.attach_scope(root, safe_scope);
+        },
+        (),
+    );
+    root
 }

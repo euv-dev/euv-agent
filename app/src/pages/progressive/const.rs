@@ -33,3 +33,23 @@ pub const PROG_MCP_EMPTY_TITLE: &str = "No local MCP servers found";
 
 /// Empty state description when no local MCP configuration files exist.
 pub const PROG_MCP_EMPTY_DESC: &str = "Scans workspace .mcp.json/.cursor/mcp.json/.vscode/mcp.json and user ~/.gemini/antigravity/mcp_config.json, ~/.claude.json, ~/.cursor/mcp.json, ~/.codex/config.toml (read-only).";
+
+pub(crate) const PROG_FILES_SINGULAR: &str = "file";
+
+pub(crate) const PROG_FILES_PLURAL: &str = "files";
+
+pub(crate) const PROG_TOGGLE_A11Y_EXPAND: &str = "Expand skill files for";
+
+pub(crate) const PROG_TOGGLE_A11Y_COLLAPSE: &str = "Collapse skill files for";
+
+pub(crate) const PROG_OPEN_SKILL_A11Y: &str = "Open skill definition";
+
+pub(crate) const PROG_FILES_WELL_HEADER: &str = "SKILL RESOURCES";
+
+pub(crate) const PROG_FILES_TOGGLE_HEIGHT_PX: f32 = 24.0;
+
+pub(crate) const PROG_FILES_CHEVRON_PX: f32 = 12.0;
+
+pub(crate) const PROG_SUB_FILE_ICON_PX: f32 = 13.0;
+
+pub(crate) const PROG_GUIDE_BAR_WIDTH_PX: f32 = 2.0;

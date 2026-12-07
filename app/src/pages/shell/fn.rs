@@ -585,6 +585,7 @@ pub(crate) fn mount_compact_config_modal(
                 |tree: &mut SceneTree| {
                     if !is_open {
                         tree.clear_subtree_hover(backdrop);
+                        tree.set_scroll_offset(body_wrap, Point::default());
                     }
                     if let Some(node) = tree.get_node_mut(backdrop) {
                         let _: &mut LayoutStyle = node

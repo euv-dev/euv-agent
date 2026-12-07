@@ -1313,10 +1313,16 @@ pub fn mount_plugins_panel(state: &AgentClientState, tokens: ThemeTokens) -> Nod
             tokens: live_tok
         }
     };
+    let tabs_wrap_style: Style = style! {
+        FlexGrow(1.0)
+        FlexShrink(1.0)
+        MinWidth(Length::Px(280.0))
+        FlexDirection::Column
+    };
     let search_wrap_style: Style = style! {
         FlexGrow(1.0)
         FlexShrink(1.0)
-        MinWidth(Length::Px(210.0))
+        MinWidth(Length::Px(200.0))
         MaxWidth(Length::Px(340.0))
         FlexDirection::Column
     };
@@ -1331,7 +1337,10 @@ pub fn mount_plugins_panel(state: &AgentClientState, tokens: ThemeTokens) -> Nod
     let filter_toolbar: NodeId = view! {
         row {
             style: toolbar_style
-            { filter_tabs }
+            column {
+                style: tabs_wrap_style
+                { filter_tabs }
+            }
             column {
                 style: search_wrap_style
                 { search_input }

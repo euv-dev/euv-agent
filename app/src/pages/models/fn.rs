@@ -83,6 +83,7 @@ pub fn mount_models_modal_body(state: &AgentClientState, tokens: ThemeTokens) ->
                 FlexDirection::Row
                 AlignItems::Center
                 Gap(SPACE_XS)
+                FlexShrink(0.0)
             };
             let controls: NodeId = view! {
                 row {
@@ -100,6 +101,7 @@ pub fn mount_models_modal_body(state: &AgentClientState, tokens: ThemeTokens) ->
             );
             let row_node: NodeId = EuvSettingRow::new(title, controls, live_tok)
                 .description(profile.normalized_base_url())
+                .style(style! { FlexShrink(0.0) })
                 .mount();
             rows.push(row_node);
         }
@@ -109,6 +111,7 @@ pub fn mount_models_modal_body(state: &AgentClientState, tokens: ThemeTokens) ->
         Width(Length::Percent(100.0))
         FlexDirection::Column
         Gap(SPACE_XS)
+        FlexShrink(0.0)
     };
     let saved_host: NodeId = view! {
         column {
@@ -118,6 +121,7 @@ pub fn mount_models_modal_body(state: &AgentClientState, tokens: ThemeTokens) ->
     };
     let saved_section: NodeId = EuvSection::new(MOD_SEC_SAVED_TITLE.to_string(), tokens)
         .subtitle(MOD_SEC_SAVED_SUB)
+        .style(style! { FlexShrink(0.0) })
         .child(saved_host)
         .mount();
     let id_input: NodeId = view! {
@@ -161,6 +165,7 @@ pub fn mount_models_modal_body(state: &AgentClientState, tokens: ThemeTokens) ->
         FlexDirection::Row
         AlignItems::Start
         Gap(SPACE_SM)
+        FlexShrink(0.0)
     };
     let id_name_row: NodeId = view! {
         row {
@@ -373,6 +378,7 @@ pub fn mount_models_modal_body(state: &AgentClientState, tokens: ThemeTokens) ->
     let notice_col_style: Style = style! {
         Width(Length::Percent(100.0))
         FlexDirection::Column
+        FlexShrink(0.0)
     };
     let notice_host: NodeId = view! {
         column {
@@ -408,6 +414,7 @@ pub fn mount_models_modal_body(state: &AgentClientState, tokens: ThemeTokens) ->
         }
         let sec: NodeId = EuvSection::new(MOD_SEC_DISCOVERED_TITLE.to_string(), live_tok)
             .subtitle(MOD_SEC_DISCOVERED_SUB)
+            .style(style! { FlexShrink(0.0) })
             .child(chip_row.mount())
             .mount();
         vec![sec]
@@ -415,6 +422,7 @@ pub fn mount_models_modal_body(state: &AgentClientState, tokens: ThemeTokens) ->
     let disc_col_style: Style = style! {
         Width(Length::Percent(100.0))
         FlexDirection::Column
+        FlexShrink(0.0)
     };
     let discovered_host: NodeId = view! {
         column {
@@ -423,6 +431,7 @@ pub fn mount_models_modal_body(state: &AgentClientState, tokens: ThemeTokens) ->
         }
     };
     let editor_section: NodeId = EuvSection::new(MOD_SEC_EDITOR_TITLE.to_string(), tokens)
+        .style(style! { FlexShrink(0.0) })
         .child(id_name_row)
         .child(wire_row)
         .child(url_field)
@@ -437,6 +446,7 @@ pub fn mount_models_modal_body(state: &AgentClientState, tokens: ThemeTokens) ->
         Width(Length::Percent(100.0))
         FlexDirection::Column
         Gap(SPACE_SM)
+        FlexShrink(0.0)
     };
     view! {
         column {

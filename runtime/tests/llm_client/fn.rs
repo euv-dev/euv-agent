@@ -184,3 +184,393 @@ fn plugin_tool_schemas_custom_persona_and_registry_dispatch_integrate_cleanly() 
     srv_handle.join().unwrap();
     let _: Result<(), io::Error> = fs::remove_dir_all(&root);
 }
+
+fn read_http_request_body(stream: &mut TcpStream) -> String {
+    let mut raw: Vec<u8> = Vec::new();
+    let mut chunk: [u8; 4096] = [0_u8; 4096];
+    let mut header_end: Option<usize> = None;
+    let mut content_len: usize = 0;
+    loop {
+        let n: usize = match stream.read(&mut chunk) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => n,
+        };
+        raw.extend_from_slice(&chunk[..n]);
+        if header_end.is_none()
+            && let Some(pos) = raw.windows(4).position(|w: &[u8]| w == b"\r\n\r\n")
+        {
+            let end_idx: usize = pos + 4;
+            header_end = Some(end_idx);
+            let header_str: String = String::from_utf8_lossy(&raw[..end_idx]).to_string();
+            for line in header_str.lines() {
+                if let Some((k, v)) = line.split_once(':')
+                    && k.trim().eq_ignore_ascii_case("content-length")
+                {
+                    content_len = v.trim().parse::<usize>().unwrap_or(0);
+                }
+            }
+        }
+        if let Some(end_idx) = header_end
+            && raw.len() >= end_idx.saturating_add(content_len)
+        {
+            break;
+        }
+    }
+    if let Some(end_idx) = header_end {
+        String::from_utf8_lossy(&raw[end_idx..]).to_string()
+    } else {
+        String::from_utf8_lossy(&raw).to_string()
+    }
+}
+
+fn spawn_recording_mock_llm_server(
+    responses: Vec<&'static str>,
+) -> (String, Arc<Mutex<Vec<String>>>, JoinHandle<()>) {
+    let listener: TcpListener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr: String = format!("http://{}", listener.local_addr().unwrap());
+    let recorded: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let recorded_bg: Arc<Mutex<Vec<String>>> = Arc::clone(&recorded);
+    let handle: JoinHandle<()> = spawn(move || {
+        for body in responses.into_iter() {
+            let Ok((mut stream, _)) = listener.accept() else {
+                break;
+            };
+            let req_body: String = read_http_request_body(&mut stream);
+            if let Ok(mut guard) = recorded_bg.lock() {
+                guard.push(req_body);
+            }
+            let resp: String = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _: Result<(), io::Error> = stream.write_all(resp.as_bytes());
+            let _: Result<(), io::Error> = stream.flush();
+        }
+    });
+    (addr, recorded, handle)
+}
+
+#[test]
+fn tool_call_requiring_approval_pauses_immediately_with_clean_suspended_convo() {
+    let root: PathBuf = make_temp_dir("llm-approval-pause");
+    let engine: AgentRuntimeEngine = AgentRuntimeEngine::create(
+        root.clone(),
+        None,
+        DevicePlatform::MacOs,
+        PermissionMode::AskAlways,
+    );
+    let mock_step_1: &str = "{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"\",\"tool_calls\":[{\"id\":\"call_cmd_1\",\"type\":\"function\",\"function\":{\"name\":\"run_command\",\"arguments\":\"{\\\"command\\\":\\\"echo hello_approval\\\"}\"}}]}}],\"usage\":{\"prompt_tokens\":30,\"completion_tokens\":10}}";
+    let mock_step_2: &str = "{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"Output verified: hello_approval\"}}],\"usage\":{\"prompt_tokens\":60,\"completion_tokens\":15}}";
+    let (mock_url, recorded, srv_handle): (String, Arc<Mutex<Vec<String>>>, JoinHandle<()>) =
+        spawn_recording_mock_llm_server(vec![mock_step_1, mock_step_2]);
+    let profile: ModelProviderProfile = ModelProviderProfile::with_defaults(
+        "mock-approval".to_string(),
+        "Mock Approval".to_string(),
+        ProviderWireApi::OpenAiChat,
+        format!("{mock_url}/v1"),
+        "sk-mock".to_string(),
+        "step-5".to_string(),
+    );
+    let cancel_flag: AtomicBool = AtomicBool::new(false);
+    let turn: LlmAgentTurnResult = run_agent_turn_streaming_with_plugins(
+        &engine,
+        &profile,
+        &[LlmChatMessage::new(
+            LlmMessageRole::User,
+            "Run echo hello_approval".to_string(),
+        )],
+        (&[], Some("Be concise.")),
+        &cancel_flag,
+        |_: LlmStreamEvent| {},
+        |_: &PluginToolCallRequest| None,
+    )
+    .unwrap();
+    assert_eq!(recorded.lock().unwrap().len(), 1);
+    assert_eq!(turn.get_tool_calls_executed(), 0);
+    assert_eq!(turn.get_pending_approvals().len(), 1);
+    let apr: &LlmPendingApproval = &turn.get_pending_approvals()[0];
+    assert_eq!(apr.get_tool_call_id(), "call_cmd_1");
+    assert_eq!(apr.get_tool_name(), TOOL_RUN_COMMAND);
+    assert_eq!(apr.get_command_or_path(), "echo hello_approval");
+    assert!(!apr.get_approval_id().is_empty());
+    let suspended: &[LlmChatMessage] = turn.get_suspended_convo();
+    assert_eq!(suspended.len(), 2);
+    assert_eq!(suspended[0].get_role(), LlmMessageRole::User);
+    assert_eq!(suspended[1].get_role(), LlmMessageRole::Assistant);
+    assert_eq!(suspended[1].get_tool_calls().len(), 1);
+    assert_eq!(suspended[1].get_tool_calls()[0].get_call_id(), "call_cmd_1");
+    assert!(
+        suspended
+            .iter()
+            .all(|m: &LlmChatMessage| m.get_role() != LlmMessageRole::System)
+    );
+    assert!(
+        suspended
+            .iter()
+            .all(|m: &LlmChatMessage| m.get_role() != LlmMessageRole::Tool)
+    );
+    let rpc_resp: AgentRpcResponse = engine.dispatch_rpc(AgentRpcRequest::ResolveApproval {
+        approval_id: apr.get_approval_id().clone(),
+        approve: true,
+        switch_to_yolo: false,
+    });
+    let outcome: CommandExecutionOutcome = match rpc_resp {
+        AgentRpcResponse::CommandResult(res) => res,
+        other => panic!("expected CommandResult after ResolveApproval, got {other:?}"),
+    };
+    assert_eq!(outcome.get_exit_code(), 0);
+    assert_eq!(outcome.get_stdout().trim(), "hello_approval");
+    let tool_json: String = format_command_outcome_tool_json(&outcome);
+    let mut resumed_convo: Vec<LlmChatMessage> = suspended.to_vec();
+    let mut tool_msg: LlmChatMessage = LlmChatMessage::new(LlmMessageRole::Tool, tool_json);
+    tool_msg.set_tool_call_id(apr.get_tool_call_id().clone());
+    tool_msg.set_tool_name(apr.get_tool_name().clone());
+    resumed_convo.push(tool_msg);
+    let resumed_turn: LlmAgentTurnResult = run_agent_turn_streaming_with_plugins(
+        &engine,
+        &profile,
+        &resumed_convo,
+        (&[], Some("Be concise.")),
+        &cancel_flag,
+        |_: LlmStreamEvent| {},
+        |_: &PluginToolCallRequest| None,
+    )
+    .unwrap();
+    assert!(
+        resumed_turn
+            .get_assistant_markdown()
+            .contains("hello_approval")
+    );
+    assert!(resumed_turn.get_pending_approvals().is_empty());
+    let reqs: Vec<String> = recorded.lock().unwrap().clone();
+    assert_eq!(reqs.len(), 2);
+    let req2: Value = from_str::<Value>(&reqs[1]).unwrap();
+    let msgs2: &[Value] = req2.get("messages").unwrap().as_array().unwrap();
+    let sys_count: usize = msgs2
+        .iter()
+        .filter(|m: &&Value| m.get("role").and_then(|v: &Value| v.as_str()) == Some("system"))
+        .count();
+    assert_eq!(sys_count, 1);
+    let tool_entry: &Value = msgs2
+        .iter()
+        .find(|m: &&Value| m.get("role").and_then(|v: &Value| v.as_str()) == Some("tool"))
+        .unwrap();
+    assert_eq!(
+        tool_entry
+            .get("tool_call_id")
+            .and_then(|v: &Value| v.as_str()),
+        Some("call_cmd_1")
+    );
+    let tool_content: Value =
+        from_str::<Value>(tool_entry.get("content").unwrap().as_str().unwrap()).unwrap();
+    assert_eq!(
+        tool_content.get("verdict").and_then(|v: &Value| v.as_str()),
+        Some("allow")
+    );
+    assert_eq!(
+        tool_content
+            .get("exit_code")
+            .and_then(|v: &Value| v.as_i64()),
+        Some(0)
+    );
+    assert_eq!(
+        tool_content
+            .get("stdout")
+            .and_then(|v: &Value| v.as_str())
+            .map(|s: &str| s.trim()),
+        Some("hello_approval")
+    );
+    srv_handle.join().unwrap();
+    let _: Result<(), io::Error> = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn resumed_tool_conversation_serializes_cleanly_across_all_four_wire_apis() {
+    let cmd_outcome: CommandExecutionOutcome = CommandExecutionOutcome::new(
+        "date '+%Y-%m-%d %H:%M:%S %Z'".to_string(),
+        "/workspace".to_string(),
+        0,
+        "2026-12-07 12:53:30 CST\n".to_string(),
+        String::new(),
+        5,
+        PermissionVerdict::Allow,
+    );
+    let cmd_json: String = format_command_outcome_tool_json(&cmd_outcome);
+    let mut assistant_msg: LlmChatMessage =
+        LlmChatMessage::new(LlmMessageRole::Assistant, String::new());
+    assistant_msg.set_tool_calls(vec![
+        LlmToolCall::new(
+            "call_1".to_string(),
+            TOOL_RUN_COMMAND.to_string(),
+            r#"{"command":"date '+%Y-%m-%d %H:%M:%S %Z'"}"#.to_string(),
+        ),
+        LlmToolCall::new(
+            "call_2".to_string(),
+            TOOL_READ_FILE.to_string(),
+            r#"{"path":"src/lib.rs"}"#.to_string(),
+        ),
+    ]);
+    let mut tool_msg_1: LlmChatMessage = LlmChatMessage::new(LlmMessageRole::Tool, cmd_json);
+    tool_msg_1.set_tool_call_id("call_1".to_string());
+    tool_msg_1.set_tool_name(TOOL_RUN_COMMAND.to_string());
+    let mut tool_msg_2: LlmChatMessage = LlmChatMessage::new(
+        LlmMessageRole::Tool,
+        r#"{"content":"pub fn ok() {}"}"#.to_string(),
+    );
+    tool_msg_2.set_tool_call_id("call_2".to_string());
+    tool_msg_2.set_tool_name(TOOL_READ_FILE.to_string());
+    let convo: Vec<LlmChatMessage> = vec![
+        LlmChatMessage::new(LlmMessageRole::System, "Be precise.".to_string()),
+        LlmChatMessage::new(
+            LlmMessageRole::User,
+            "Check date and read src/lib.rs".to_string(),
+        ),
+        assistant_msg,
+        tool_msg_1,
+        tool_msg_2,
+    ];
+    let tools: Vec<Value> = build_agent_tool_schemas();
+    let openai_chat: ModelProviderProfile = ModelProviderProfile::with_defaults(
+        "oai".to_string(),
+        "OpenAI".to_string(),
+        ProviderWireApi::OpenAiChat,
+        "https://api.example.com/v1".to_string(),
+        "sk-1".to_string(),
+        "step-5".to_string(),
+    );
+    let (chat_url, chat_body): (String, Value) =
+        build_provider_request_payload(&openai_chat, &convo, &tools, false);
+    assert!(chat_url.ends_with("/chat/completions"));
+    let chat_msgs: &[Value] = chat_body.get("messages").unwrap().as_array().unwrap();
+    assert_eq!(chat_msgs.len(), 5);
+    assert_eq!(
+        chat_msgs[2]
+            .get("tool_calls")
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    assert_eq!(
+        chat_msgs[3]
+            .get("tool_call_id")
+            .and_then(|v: &Value| v.as_str()),
+        Some("call_1")
+    );
+    assert!(
+        chat_msgs[3]
+            .get("content")
+            .and_then(|v: &Value| v.as_str())
+            .unwrap()
+            .contains("2026-12-07 12:53:30 CST")
+    );
+    let openai_resp: ModelProviderProfile = ModelProviderProfile::with_defaults(
+        "oai-resp".to_string(),
+        "OpenAI Responses".to_string(),
+        ProviderWireApi::OpenAiResponses,
+        "https://api.example.com/v1".to_string(),
+        "sk-2".to_string(),
+        "gpt-5".to_string(),
+    );
+    let (resp_url, resp_body): (String, Value) =
+        build_provider_request_payload(&openai_resp, &convo, &tools, false);
+    assert!(resp_url.ends_with("/responses"));
+    assert_eq!(
+        resp_body
+            .get("instructions")
+            .and_then(|v: &Value| v.as_str()),
+        Some("Be precise.")
+    );
+    let resp_input: &[Value] = resp_body.get("input").unwrap().as_array().unwrap();
+    assert_eq!(resp_input.len(), 5);
+    assert_eq!(
+        resp_input[1].get("type").and_then(|v: &Value| v.as_str()),
+        Some("function_call")
+    );
+    assert_eq!(
+        resp_input[3].get("type").and_then(|v: &Value| v.as_str()),
+        Some("function_call_output")
+    );
+    assert_eq!(
+        resp_input[3]
+            .get("call_id")
+            .and_then(|v: &Value| v.as_str()),
+        Some("call_1")
+    );
+    assert!(
+        resp_input[3]
+            .get("output")
+            .and_then(|v: &Value| v.as_str())
+            .unwrap()
+            .contains("2026-12-07 12:53:30 CST")
+    );
+    let anthropic: ModelProviderProfile = ModelProviderProfile::with_defaults(
+        "anth".to_string(),
+        "Anthropic".to_string(),
+        ProviderWireApi::AnthropicMessages,
+        "https://api.anthropic.com".to_string(),
+        "sk-ant".to_string(),
+        "claude-sonnet-4".to_string(),
+    );
+    let (anth_url, anth_body): (String, Value) =
+        build_provider_request_payload(&anthropic, &convo, &tools, false);
+    assert!(anth_url.ends_with("/v1/messages"));
+    assert_eq!(
+        anth_body.get("system").and_then(|v: &Value| v.as_str()),
+        Some("Be precise.")
+    );
+    let anth_msgs: &[Value] = anth_body.get("messages").unwrap().as_array().unwrap();
+    assert_eq!(anth_msgs.len(), 3);
+    assert_eq!(
+        anth_msgs[1]
+            .get("content")
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    let anth_tool_results: &[Value] = anth_msgs[2].get("content").unwrap().as_array().unwrap();
+    assert_eq!(anth_tool_results.len(), 2);
+    assert_eq!(
+        anth_tool_results[0]
+            .get("tool_use_id")
+            .and_then(|v: &Value| v.as_str()),
+        Some("call_1")
+    );
+    assert!(
+        anth_tool_results[0]
+            .get("content")
+            .and_then(|v: &Value| v.as_str())
+            .unwrap()
+            .contains("2026-12-07 12:53:30 CST")
+    );
+    let gemini: ModelProviderProfile = ModelProviderProfile::with_defaults(
+        "gem".to_string(),
+        "Gemini".to_string(),
+        ProviderWireApi::GeminiGenerateContent,
+        "https://generativelanguage.googleapis.com/v1beta".to_string(),
+        "AIza-test".to_string(),
+        "gemini-2.5-pro".to_string(),
+    );
+    let (gem_url, gem_body): (String, Value) =
+        build_provider_request_payload(&gemini, &convo, &tools, false);
+    assert!(gem_url.contains(":generateContent"));
+    let gem_contents: &[Value] = gem_body.get("contents").unwrap().as_array().unwrap();
+    assert_eq!(gem_contents.len(), 3);
+    let gem_fn_resps: &[Value] = gem_contents[2].get("parts").unwrap().as_array().unwrap();
+    assert_eq!(gem_fn_resps.len(), 2);
+    assert_eq!(
+        gem_fn_resps[0]
+            .pointer("/functionResponse/name")
+            .and_then(|v: &Value| v.as_str()),
+        Some(TOOL_RUN_COMMAND)
+    );
+    assert_eq!(
+        gem_fn_resps[0]
+            .pointer("/functionResponse/response/stdout")
+            .and_then(|v: &Value| v.as_str()),
+        Some("2026-12-07 12:53:30 CST\n")
+    );
+}

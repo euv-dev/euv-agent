@@ -1,5 +1,277 @@
 use super::*;
 
+/// Mounts a compact pill disclosure button showing a crisp vector chevron and sub-file count with hover feedback isolated strictly to the button surface.
+///
+/// # Arguments
+///
+/// - `&str` - Skill display name used in accessibility labels.
+/// - `usize` - Number of nested skill resource files.
+/// - `bool` - Whether the skill resource drawer is currently expanded.
+/// - `ThemeTokens` - Active design tokens.
+/// - `F` - Click event handler toggling expanded state.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted disclosure pill button handle.
+#[must_use]
+fn mount_skill_files_toggle_btn<F>(
+    skill_name: &str,
+    sub_count: usize,
+    is_expanded: bool,
+    tokens: ThemeTokens,
+    on_toggle: F,
+) -> NodeId
+where
+    F: Fn(&UiEvent) + 'static,
+{
+    let pal: ThemePalette = tokens.get_palette();
+    let geo: ThemeGeometry = tokens.get_geometry();
+    let base_fg: Color = pal.get_foreground();
+    let idle_bg: Color = if is_expanded {
+        pal.get_accent()
+    } else {
+        pal.get_muted()
+    };
+    let unit_word: &str = if sub_count == 1 {
+        PROG_FILES_SINGULAR
+    } else {
+        PROG_FILES_PLURAL
+    };
+    let label_text: String = format!("{sub_count} {unit_word}");
+    let a11y_prefix: &str = if is_expanded {
+        PROG_TOGGLE_A11Y_COLLAPSE
+    } else {
+        PROG_TOGGLE_A11Y_EXPAND
+    };
+    let a11y_text: String = format!("{a11y_prefix} {skill_name}");
+    let chev_style: Style = style! {
+        Width(Length::Px(PROG_FILES_CHEVRON_PX))
+        Height(Length::Px(PROG_FILES_CHEVRON_PX))
+        PointerEvents::None
+        FlexShrink(0.0)
+    };
+    let paint_chev = move |bounds: Rect, dl: &mut DisplayList| {
+        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let fg: Color = remap_theme_color(base_fg, tokens, live_tok);
+        draw_disclosure_chevron(is_expanded, bounds, dl, fg);
+    };
+    let lbl_style: Style = style! {
+        FontSize(11.5)
+        FontWeight::Medium
+        TextColor(base_fg)
+        PointerEvents::None
+    };
+    let btn_style: Style = style! {
+        Width(Length::FitContent)
+        Height(Length::Px(PROG_FILES_TOGGLE_HEIGHT_PX))
+        FlexDirection::Row
+        AlignItems::Center
+        Gap(4.0)
+        Padding(Edges::new(0.0, 9.0, 0.0, 7.0))
+        Background(idle_bg)
+        Border::new(geo.get_border_width(), pal.get_border())
+        Radius(RADIUS_PILL)
+        CursorIcon::Pointer
+        FlexShrink(0.0)
+    };
+    let hover_paint: PaintStyle = style! {
+        Background(pal.get_accent())
+        Border::new(geo.get_border_width(), pal.get_border())
+        Radius(RADIUS_PILL)
+    }
+    .get_paint();
+    let btn: NodeId = view! {
+        row {
+            style: btn_style
+            role: A11yRole::Button
+            a11y_label: a11y_text
+            on_click: on_toggle
+            canvas {
+                style: chev_style
+                painter: paint_chev
+            }
+            text {
+                style: lbl_style
+                { label_text }
+            }
+        }
+    };
+    let ctx: Context = current_context();
+    ctx.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            if let Some(node) = tree.get_node_mut(btn) {
+                let _: &mut SceneNode = node.set_hover_style(Some(hover_paint));
+            }
+        },
+        (),
+    );
+    btn
+}
+
+/// Mounts the nested expanded skill resource file drawer with a left vertical guide line, zero inter-row gaps to eliminate gap-hover flicker, and crisp single-row hover feedback.
+///
+/// # Arguments
+///
+/// - `&str` - Skill root directory path on disk.
+/// - `&str` - Skill display name prefix for preview titles.
+/// - `&[String]` - Relative resource file paths inside the skill directory.
+/// - `&AgentClientState` - Shared reactive client state.
+/// - `ThemeTokens` - Active design tokens.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted expanded resource drawer container handle.
+#[must_use]
+fn mount_expanded_skill_files_drawer(
+    root_dir: &str,
+    skill_name: &str,
+    sub_files: &[String],
+    state: &AgentClientState,
+    tokens: ThemeTokens,
+) -> NodeId {
+    let pal: ThemePalette = tokens.get_palette();
+    let geo: ThemeGeometry = tokens.get_geometry();
+    let well_radius: f32 = concentric_radius(geo.get_radius_md(), 2.0);
+    let row_radius: f32 = concentric_radius(well_radius, 2.0);
+    let icon_base_fg: Color = pal.get_muted_foreground();
+    let hdr_style: Style = style! {
+        FontSize(10.0)
+        FontWeight::SemiBold
+        TextColor(pal.get_muted_foreground())
+        Padding(Edges::new(2.0, 8.0, 4.0, 8.0))
+    };
+    let rows_col_style: Style = style! {
+        FlexGrow(1.0)
+        FlexShrink(1.0)
+        MinWidth(Length::Px(0.0))
+        FlexDirection::Column
+        Gap(0.0)
+    };
+    let rows_col: NodeId = view! {
+        column {
+            style: rows_col_style
+        }
+    };
+    let ctx: Context = current_context();
+    let mut row_nodes: Vec<NodeId> = Vec::with_capacity(sub_files.len());
+    for rel in sub_files.iter() {
+        let full_sub: String = Path::new(root_dir).join(rel).to_string_lossy().to_string();
+        let display_lbl: String = format!("{skill_name}/{rel}");
+        let st_sub: AgentClientState = state.clone();
+        let on_open_sub = move |_: &UiEvent| {
+            st_sub.open_local_file_preview(&full_sub, &display_lbl);
+        };
+        let icon_style: Style = style! {
+            Width(Length::Px(PROG_SUB_FILE_ICON_PX))
+            Height(Length::Px(PROG_SUB_FILE_ICON_PX))
+            PointerEvents::None
+            FlexShrink(0.0)
+        };
+        let paint_file_icon = move |bounds: Rect, dl: &mut DisplayList| {
+            let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+            let fg: Color = remap_theme_color(icon_base_fg, tokens, live_tok);
+            draw_app_icon_glyph(AppIconGlyph::Rules, bounds, dl, fg);
+        };
+        let sub_txt_style: Style = style! {
+            FlexGrow(1.0)
+            FlexShrink(1.0)
+            MinWidth(Length::Px(0.0))
+            FontSize(12.0)
+            TextColor(pal.get_foreground())
+            Overflow::Hidden
+            TextOverflow::Ellipsis
+            PointerEvents::None
+        };
+        let sub_row_style: Style = style! {
+            Width(Length::Percent(100.0))
+            FlexDirection::Row
+            AlignItems::Center
+            Gap(SPACE_SM)
+            Padding(Edges::new(5.0, 8.0, 5.0, 8.0))
+            Radius(row_radius)
+            Background(COLOR_TRANSPARENT)
+            CursorIcon::Pointer
+        };
+        let rel_owned: String = rel.clone();
+        let row_node: NodeId = view! {
+            row {
+                style: sub_row_style
+                role: A11yRole::Button
+                a11y_label: rel_owned.clone()
+                on_click: on_open_sub
+                canvas {
+                    style: icon_style
+                    painter: paint_file_icon
+                }
+                text {
+                    style: sub_txt_style
+                    { rel_owned }
+                }
+            }
+        };
+        let sub_hover: PaintStyle = style! {
+            Background(pal.get_accent())
+            Radius(row_radius)
+        }
+        .get_paint();
+        ctx.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                if let Some(node) = tree.get_node_mut(row_node) {
+                    let _: &mut SceneNode = node.set_hover_style(Some(sub_hover));
+                }
+            },
+            (),
+        );
+        row_nodes.push(row_node);
+    }
+    ctx.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            for row_n in row_nodes.into_iter() {
+                tree.append_child(rows_col, row_n);
+            }
+        },
+        (),
+    );
+    let guide_style: Style = style! {
+        Width(Length::Px(PROG_GUIDE_BAR_WIDTH_PX))
+        AlignSelf::Stretch
+        FlexShrink(0.0)
+        Radius(RADIUS_PILL)
+        Background(pal.get_border())
+    };
+    let inner_row_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Row
+        AlignItems::Stretch
+        Gap(SPACE_XS)
+    };
+    let well_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Column
+        Gap(2.0)
+        Padding(Edges::new(6.0, 6.0, 6.0, 8.0))
+        Background(pal.get_muted())
+        Border::new(geo.get_border_width(), pal.get_border())
+        Radius(well_radius)
+    };
+    view! {
+        column {
+            style: well_style
+            text {
+                style: hdr_style
+                { PROG_FILES_WELL_HEADER }
+            }
+            row {
+                style: inner_row_style
+                view {
+                    style: guide_style
+                }
+                { rows_col }
+            }
+        }
+    }
+}
+
 /// Mounts the strictly read-only Local Skills & MCP inspector panel verifying zero built-ins and allowing read-only document preview.
 ///
 /// # Arguments
@@ -173,11 +445,16 @@ pub fn mount_progressive_panel(state: &AgentClientState, tokens: ThemeTokens) ->
                     FlexDirection::Row
                     AlignItems::Center
                     Gap(SPACE_XS)
+                    FlexShrink(0.0)
                 };
                 let name_style: Style = style! {
                     FontSize(13.0)
                     FontWeight::SemiBold
                     TextColor(lp.get_foreground())
+                    FlexShrink(1.0)
+                    MinWidth(Length::Px(0.0))
+                    Overflow::Hidden
+                    TextOverflow::Ellipsis
                 };
                 let target_style: Style = style! {
                     FontSize(12.0)
@@ -266,6 +543,7 @@ pub fn mount_progressive_panel(state: &AgentClientState, tokens: ThemeTokens) ->
             return vec![empty];
         }
         let mut nodes: Vec<NodeId> = Vec::with_capacity(prog.get_discovered().len());
+        let row_ctx: Context = current_context();
         for meta in prog.get_discovered().iter() {
             let scope_text: &str = match meta.get_scope() {
                 RuleScope::GlobalUser => PROG_SCOPE_USER,
@@ -288,12 +566,11 @@ pub fn mount_progressive_panel(state: &AgentClientState, tokens: ThemeTokens) ->
             let card_style: Style = style! {
                 Width(Length::Percent(100.0))
                 FlexDirection::Column
-                Gap(4.0)
+                Gap(SPACE_SM)
                 Padding(Edges::new(SPACE_SM, SPACE_MD, SPACE_SM, SPACE_MD))
                 Background(lp.get_card())
                 Border::new(lg.get_border_width(), lp.get_border())
                 Radius(lg.get_radius_md())
-                CursorIcon::Pointer
             };
             let top_row_style: Style = style! {
                 Width(Length::Percent(100.0))
@@ -301,54 +578,91 @@ pub fn mount_progressive_panel(state: &AgentClientState, tokens: ThemeTokens) ->
                 FlexWrap::Wrap
                 AlignItems::Center
                 JustifyContent::SpaceBetween
-                Gap(SPACE_XS)
+                Gap(SPACE_SM)
             };
             let badge_row_style: Style = style! {
                 FlexDirection::Row
+                FlexWrap::Wrap
                 AlignItems::Center
-                Gap(SPACE_XS)
+                Gap(6.0)
+                FlexShrink(0.0)
             };
             let name_style: Style = style! {
-                FontSize(13.0)
+                FontSize(13.5)
                 FontWeight::SemiBold
                 TextColor(lp.get_foreground())
+                Overflow::Hidden
+                TextOverflow::Ellipsis
+                PointerEvents::None
             };
             let desc_style: Style = style! {
+                Width(Length::Percent(100.0))
                 FontSize(12.0)
                 TextColor(lp.get_muted_foreground())
                 Overflow::Hidden
                 TextOverflow::Ellipsis
+                PointerEvents::None
             };
             let path_style: Style = style! {
+                Width(Length::Percent(100.0))
                 FontSize(11.0)
                 TextColor(lp.get_muted_foreground())
                 Overflow::Hidden
                 TextOverflow::Ellipsis
+                PointerEvents::None
             };
             let entry_path: String = meta.get_entry_path().clone();
             let skill_name: String = meta.get_name().clone();
-            let st_click_title: AgentClientState = st_view.clone();
-            let entry_title: String = entry_path.clone();
-            let name_title: String = skill_name.clone();
-            let on_open_skill = move |_: &UiEvent| {
-                st_click_title.open_local_file_preview(&entry_title, &name_title);
+            let st_click_entry: AgentClientState = st_view.clone();
+            let entry_for_title: String = entry_path.clone();
+            let name_for_title: String = skill_name.clone();
+            let on_open_title = move |_: &UiEvent| {
+                st_click_entry.open_local_file_preview(&entry_for_title, &name_for_title);
             };
             let st_click_body: AgentClientState = st_view.clone();
-            let on_open_skill_body = move |_: &UiEvent| {
+            let on_open_body = move |_: &UiEvent| {
                 st_click_body.open_local_file_preview(&entry_path, &skill_name);
             };
             let sub_files: Vec<String> = meta.get_resource_paths().clone();
             let sub_count: usize = sub_files.len();
             let is_expanded: bool = expanded_set.contains(meta.get_id());
-            let mut card_children: Vec<NodeId> = Vec::new();
-            let title_click_style: Style = style! {
+            let title_btn_style: Style = style! {
                 FlexGrow(1.0)
                 FlexShrink(1.0)
-                MinWidth(Length::Px(0.0))
+                MinWidth(Length::Px(140.0))
                 FlexDirection::Row
                 AlignItems::Center
+                Padding(Edges::new(3.0, 6.0, 3.0, 6.0))
+                Radius(lg.get_radius_sm())
+                Background(COLOR_TRANSPARENT)
                 CursorIcon::Pointer
             };
+            let title_hover: PaintStyle = style! {
+                Background(lp.get_accent())
+                Radius(lg.get_radius_sm())
+            }
+            .get_paint();
+            let open_a11y: String = format!("{PROG_OPEN_SKILL_A11Y} {}", meta.get_name());
+            let title_btn: NodeId = view! {
+                row {
+                    style: title_btn_style
+                    role: A11yRole::Button
+                    a11y_label: open_a11y
+                    on_click: on_open_title
+                    text {
+                        style: name_style
+                        { meta.get_name().clone() }
+                    }
+                }
+            };
+            row_ctx.get_scene().with_write(
+                |tree: &mut SceneTree| {
+                    if let Some(node) = tree.get_node_mut(title_btn) {
+                        let _: &mut SceneNode = node.set_hover_style(Some(title_hover));
+                    }
+                },
+                (),
+            );
             let top_row: NodeId = if sub_count > 0 {
                 let toggle_id: String = meta.get_id().clone();
                 let exp_sig: Signal<BTreeSet<String>> = expanded_skills;
@@ -359,31 +673,17 @@ pub fn mount_progressive_panel(state: &AgentClientState, tokens: ThemeTokens) ->
                     }
                     let _: bool = exp_sig.set(next);
                 };
-                let files_label: String = if is_expanded {
-                    format!("v {sub_count} files")
-                } else {
-                    format!("> {sub_count} files")
-                };
-                let files_btn: NodeId = view! {
-                    EuvButton {
-                        label: files_label
-                        tokens: live_tok
-                        outline()
-                        small()
-                        on_click: on_toggle_files
-                    }
-                };
+                let files_btn: NodeId = mount_skill_files_toggle_btn(
+                    meta.get_name(),
+                    sub_count,
+                    is_expanded,
+                    live_tok,
+                    on_toggle_files,
+                );
                 view! {
                     row {
                         style: top_row_style
-                        row {
-                            style: title_click_style
-                            on_click: on_open_skill
-                            text {
-                                style: name_style
-                                { meta.get_name().clone() }
-                            }
-                        }
+                        { title_btn }
                         row {
                             style: badge_row_style
                             { files_btn }
@@ -396,14 +696,7 @@ pub fn mount_progressive_panel(state: &AgentClientState, tokens: ThemeTokens) ->
                 view! {
                     row {
                         style: top_row_style
-                        row {
-                            style: title_click_style
-                            on_click: on_open_skill
-                            text {
-                                style: name_style
-                                { meta.get_name().clone() }
-                            }
-                        }
+                        { title_btn }
                         row {
                             style: badge_row_style
                             { vendor_badge }
@@ -416,12 +709,13 @@ pub fn mount_progressive_panel(state: &AgentClientState, tokens: ThemeTokens) ->
                 Width(Length::Percent(100.0))
                 FlexDirection::Column
                 Gap(2.0)
+                Padding(Edges::new(0.0, 6.0, 0.0, 6.0))
                 CursorIcon::Pointer
             };
             let meta_body: NodeId = view! {
                 column {
                     style: body_click_style
-                    on_click: on_open_skill_body
+                    on_click: on_open_body
                     text {
                         style: desc_style
                         { meta.get_description().clone() }
@@ -432,92 +726,23 @@ pub fn mount_progressive_panel(state: &AgentClientState, tokens: ThemeTokens) ->
                     }
                 }
             };
-            card_children.push(top_row);
-            card_children.push(meta_body);
+            let mut card_children: Vec<NodeId> = vec![top_row, meta_body];
             if is_expanded && !sub_files.is_empty() {
-                let sub_list_style: Style = style! {
-                    Width(Length::Percent(100.0))
-                    FlexDirection::Column
-                    Gap(2.0)
-                    Padding(Edges::new(SPACE_XS, 0.0, 0.0, SPACE_SM))
-                };
-                let sub_list: NodeId = view! {
-                    column {
-                        style: sub_list_style
-                    }
-                };
-                let root_dir: String = meta.get_root_dir().clone();
-                let skill_prefix: String = meta.get_name().clone();
-                let mut sub_rows: Vec<NodeId> = Vec::with_capacity(sub_files.len());
-                for rel in sub_files.into_iter() {
-                    let full_sub: String = Path::new(&root_dir)
-                        .join(&rel)
-                        .to_string_lossy()
-                        .to_string();
-                    let display_lbl: String = format!("{skill_prefix}/{rel}");
-                    let st_sub: AgentClientState = st_view.clone();
-                    let on_open_sub = move |_: &UiEvent| {
-                        st_sub.open_local_file_preview(&full_sub, &display_lbl);
-                    };
-                    let sub_row_style: Style = style! {
-                        Width(Length::Percent(100.0))
-                        FlexDirection::Row
-                        AlignItems::Center
-                        Padding(Edges::new(3.0, SPACE_XS, 3.0, SPACE_XS))
-                        Radius(lg.get_radius_sm())
-                        Background(lp.get_background())
-                        CursorIcon::Pointer
-                    };
-                    let sub_txt_style: Style = style! {
-                        FontSize(11.5)
-                        TextColor(lp.get_foreground())
-                        Overflow::Hidden
-                        TextOverflow::Ellipsis
-                    };
-                    let row_node: NodeId = view! {
-                        row {
-                            style: sub_row_style
-                            on_click: on_open_sub
-                            text {
-                                style: sub_txt_style
-                                { rel }
-                            }
-                        }
-                    };
-                    let sub_hover: PaintStyle = style! {
-                        Background(lp.get_accent())
-                        Radius(lg.get_radius_sm())
-                    }
-                    .get_paint();
-                    let sub_row_ctx: Context = current_context();
-                    sub_row_ctx.get_scene().with_write(
-                        |tree: &mut SceneTree| {
-                            if let Some(node) = tree.get_node_mut(row_node) {
-                                let _: &mut SceneNode = node.set_hover_style(Some(sub_hover));
-                            }
-                        },
-                        (),
-                    );
-                    sub_rows.push(row_node);
-                }
-                let sub_ctx: Context = current_context();
-                sub_ctx.get_scene().with_write(
-                    |tree: &mut SceneTree| {
-                        for row_n in sub_rows.into_iter() {
-                            tree.append_child(sub_list, row_n);
-                        }
-                    },
-                    (),
+                let drawer: NodeId = mount_expanded_skill_files_drawer(
+                    meta.get_root_dir(),
+                    meta.get_name(),
+                    &sub_files,
+                    &st_view,
+                    live_tok,
                 );
-                card_children.push(sub_list);
+                card_children.push(drawer);
             }
             let item: NodeId = view! {
                 column {
                     style: card_style
                 }
             };
-            let item_ctx: Context = current_context();
-            item_ctx.get_scene().with_write(
+            row_ctx.get_scene().with_write(
                 |tree: &mut SceneTree| {
                     for child in card_children.into_iter() {
                         tree.append_child(item, child);
@@ -529,17 +754,25 @@ pub fn mount_progressive_panel(state: &AgentClientState, tokens: ThemeTokens) ->
         }
         nodes
     };
+    let (safe_sig, _): (Signal<SafeAreaInsets>, Signal<ThemeMode>) = use_window();
+    let init_safe: SafeAreaInsets = safe_sig.get_untracked();
+    let init_list_pad: Edges = Edges::new(
+        SPACE_MD,
+        SPACE_MD + init_safe.get_right().max(0.0),
+        SPACE_MD + init_safe.get_bottom().max(0.0),
+        SPACE_MD + init_safe.get_left().max(0.0),
+    );
     let list_col_style: Style = style! {
         Width(Length::Percent(100.0))
         FlexDirection::Column
         Gap(SPACE_SM)
+        Padding(init_list_pad)
     };
     let scroll_style: Style = style! {
         Width(Length::Percent(100.0))
         FlexGrow(1.0)
         MinHeight(Length::Px(0.0))
         FlexDirection::Column
-        Padding(Edges::all(SPACE_MD))
         Overflow::Scroll
     };
     let outer_style: Style = style! {
@@ -548,7 +781,8 @@ pub fn mount_progressive_panel(state: &AgentClientState, tokens: ThemeTokens) ->
         FlexDirection::Column
         Background(pal.get_background())
     };
-    view! {
+    let mut list_col: NodeId = NodeId::default();
+    let root: NodeId = view! {
         column {
             style: outer_style
             { header_bar }
@@ -556,10 +790,41 @@ pub fn mount_progressive_panel(state: &AgentClientState, tokens: ThemeTokens) ->
             scroll {
                 style: scroll_style
                 column {
+                    node_ref: list_col
                     style: list_col_style
                     bind_children: build_tab_body
                 }
             }
         }
-    }
+    };
+    let ctx: Context = current_context();
+    let handle_safe: SceneHandle = ctx.get_scene().clone();
+    let (safe_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        Effect::new(move || {
+            let safe: SafeAreaInsets = safe_sig.get();
+            let next_pad: Edges = Edges::new(
+                SPACE_MD,
+                SPACE_MD + safe.get_right().max(0.0),
+                SPACE_MD + safe.get_bottom().max(0.0),
+                SPACE_MD + safe.get_left().max(0.0),
+            );
+            handle_safe.with_write(
+                |tree: &mut SceneTree| {
+                    if let Some(node) = tree.get_node_mut(list_col) {
+                        let _: &mut LayoutStyle =
+                            node.get_mut_style().get_mut_layout().set_padding(next_pad);
+                        tree.mark_dirty(list_col, DIRTY_LAYOUT | DIRTY_PAINT);
+                    }
+                },
+                (),
+            );
+        })
+    });
+    ctx.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.attach_scope(root, safe_scope);
+        },
+        (),
+    );
+    root
 }

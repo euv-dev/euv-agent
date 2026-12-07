@@ -424,6 +424,7 @@ fn mount_appearance_tab(
     };
     let dark_row: NodeId = EuvSettingRow::new(SET_ROW_DARK_LABEL.to_string(), dark_switch, tokens)
         .description(SET_ROW_DARK_DESC)
+        .style(style! { FlexShrink(0.0) })
         .mount();
     let motion_switch: NodeId = view! {
         EuvSwitch {
@@ -436,9 +437,11 @@ fn mount_appearance_tab(
         EuvSettingRow::new(SET_ROW_MOTION_LABEL.to_string(), motion_switch, tokens)
             .description(SET_ROW_MOTION_DESC)
             .divider(false)
+            .style(style! { FlexShrink(0.0) })
             .mount();
     let mode_section: NodeId = EuvSection::new(SET_SEC_APPEARANCE_TITLE.to_string(), tokens)
         .subtitle(SET_SEC_APPEARANCE_SUB)
+        .style(style! { FlexShrink(0.0) })
         .child(dark_row)
         .child(motion_row)
         .mount();
@@ -463,6 +466,7 @@ fn mount_appearance_tab(
         FlexDirection::Row
         FlexWrap::Wrap
         Gap(SPACE_XS)
+        FlexShrink(0.0)
     };
     let swatch_grid: NodeId = view! {
         row {
@@ -472,6 +476,7 @@ fn mount_appearance_tab(
     };
     let schemes_section: NodeId = EuvSection::new(SET_SEC_SCHEMES_TITLE.to_string(), tokens)
         .subtitle(SET_SEC_SCHEMES_SUB)
+        .style(style! { FlexShrink(0.0) })
         .child(swatch_grid)
         .mount();
     let density_seg: NodeId = view! {
@@ -532,6 +537,7 @@ fn mount_appearance_tab(
         }
     };
     let geometry_section: NodeId = EuvSection::new(SET_SEC_GEOMETRY_TITLE.to_string(), tokens)
+        .style(style! { FlexShrink(0.0) })
         .child(density_field)
         .child(radius_field)
         .child(font_field)
@@ -540,6 +546,7 @@ fn mount_appearance_tab(
         Width(Length::Percent(100.0))
         FlexDirection::Column
         Gap(SPACE_SM)
+        FlexShrink(0.0)
     };
     view! {
         column {
@@ -629,6 +636,7 @@ fn mount_layout_tab(
     let left_row: NodeId =
         EuvSettingRow::new(SET_ROW_LEFT_PANE_LABEL.to_string(), left_switch, tokens)
             .description(SET_ROW_LEFT_PANE_DESC)
+            .style(style! { FlexShrink(0.0) })
             .mount();
     let right_switch: NodeId = view! {
         EuvSwitch {
@@ -641,9 +649,11 @@ fn mount_layout_tab(
         EuvSettingRow::new(SET_ROW_RIGHT_PANE_LABEL.to_string(), right_switch, tokens)
             .description(SET_ROW_RIGHT_PANE_DESC)
             .divider(false)
+            .style(style! { FlexShrink(0.0) })
             .mount();
     let layout_section: NodeId = EuvSection::new(SET_SEC_LAYOUT_TITLE.to_string(), tokens)
         .subtitle(SET_SEC_LAYOUT_SUB)
+        .style(style! { FlexShrink(0.0) })
         .child(lane_field)
         .child(sidebar_field)
         .child(left_row)
@@ -659,6 +669,7 @@ fn mount_layout_tab(
     let elapsed_row: NodeId =
         EuvSettingRow::new(SET_ROW_TELE_ELAPSED_LABEL.to_string(), elapsed_sw, tokens)
             .description(SET_ROW_TELE_ELAPSED_DESC)
+            .style(style! { FlexShrink(0.0) })
             .mount();
     let comp_sw: NodeId = view! {
         EuvSwitch {
@@ -670,6 +681,7 @@ fn mount_layout_tab(
     let comp_row: NodeId =
         EuvSettingRow::new(SET_ROW_TELE_COMPOSER_LABEL.to_string(), comp_sw, tokens)
             .description(SET_ROW_TELE_COMPOSER_DESC)
+            .style(style! { FlexShrink(0.0) })
             .mount();
     let msg_sw: NodeId = view! {
         EuvSwitch {
@@ -680,6 +692,7 @@ fn mount_layout_tab(
     };
     let msg_row: NodeId = EuvSettingRow::new(SET_ROW_TELE_MSG_LABEL.to_string(), msg_sw, tokens)
         .description(SET_ROW_TELE_MSG_DESC)
+        .style(style! { FlexShrink(0.0) })
         .mount();
     let skills_sw: NodeId = view! {
         EuvSwitch {
@@ -692,6 +705,7 @@ fn mount_layout_tab(
         EuvSettingRow::new(SET_ROW_TELE_SKILLS_LABEL.to_string(), skills_sw, tokens)
             .description(SET_ROW_TELE_SKILLS_DESC)
             .divider(false)
+            .style(style! { FlexShrink(0.0) })
             .mount();
     let st_reset: AgentClientState = state.clone();
     let on_reset = move |_: &UiEvent| {
@@ -709,6 +723,7 @@ fn mount_layout_tab(
     let reset_row: NodeId = EuvActionRow::new().child(reset_btn).mount();
     let tele_section: NodeId = EuvSection::new(SET_SEC_TELEMETRY_TITLE.to_string(), tokens)
         .subtitle(SET_SEC_TELEMETRY_SUB)
+        .style(style! { FlexShrink(0.0) })
         .child(elapsed_row)
         .child(comp_row)
         .child(msg_row)
@@ -719,6 +734,7 @@ fn mount_layout_tab(
         Width(Length::Percent(100.0))
         FlexDirection::Column
         Gap(SPACE_SM)
+        FlexShrink(0.0)
     };
     view! {
         column {
@@ -789,6 +805,7 @@ fn mount_persona_tab(
     let status_row_style: Style = style! {
         FlexDirection::Row
         AlignItems::Center
+        FlexShrink(0.0)
     };
     let status_host: NodeId = view! {
         row {
@@ -825,6 +842,7 @@ fn mount_persona_tab(
     let actions_row: NodeId = EuvActionRow::new().child(clear_btn).mount();
     let persona_section: NodeId = EuvSection::new(SET_SEC_PERSONA_TITLE.to_string(), tokens)
         .subtitle(SET_SEC_PERSONA_SUB)
+        .style(style! { FlexShrink(0.0) })
         .child(status_host)
         .child(persona_field)
         .child(guidance_node)
@@ -834,6 +852,7 @@ fn mount_persona_tab(
         Width(Length::Percent(100.0))
         FlexDirection::Column
         Gap(SPACE_SM)
+        FlexShrink(0.0)
     };
     view! {
         column {
@@ -892,9 +911,11 @@ fn mount_peer_interop_tab(
     let yolo_row: NodeId = EuvSettingRow::new(SET_ROW_YOLO_LABEL.to_string(), yolo_switch, tokens)
         .description(SET_ROW_YOLO_DESC)
         .divider(false)
+        .style(style! { FlexShrink(0.0) })
         .mount();
     let perm_section: NodeId = EuvSection::new(SET_SEC_PERM_TITLE.to_string(), tokens)
         .subtitle(SET_SEC_PERM_SUB)
+        .style(style! { FlexShrink(0.0) })
         .child(perm_field)
         .child(yolo_row)
         .mount();
@@ -979,6 +1000,7 @@ fn mount_peer_interop_tab(
     let badge_row_style: Style = style! {
         FlexDirection::Row
         AlignItems::Center
+        FlexShrink(0.0)
     };
     let host_badge_host: NodeId = view! {
         row {
@@ -997,6 +1019,7 @@ fn mount_peer_interop_tab(
         FlexDirection::Row
         AlignItems::Start
         Gap(SPACE_SM)
+        FlexShrink(0.0)
     };
     let host_fields_row: NodeId = view! {
         row {
@@ -1013,6 +1036,7 @@ fn mount_peer_interop_tab(
     };
     let host_section: NodeId = EuvSection::new(SET_SEC_HOST_TITLE.to_string(), tokens)
         .subtitle(SET_SEC_HOST_SUB)
+        .style(style! { FlexShrink(0.0) })
         .child(host_badge_host)
         .child(host_fields_row)
         .child(host_actions)
@@ -1081,6 +1105,7 @@ fn mount_peer_interop_tab(
         .mount();
     let remote_section: NodeId = EuvSection::new(SET_SEC_REMOTE_TITLE.to_string(), tokens)
         .subtitle(SET_SEC_REMOTE_SUB)
+        .style(style! { FlexShrink(0.0) })
         .child(endpoint_field)
         .child(remote_actions)
         .mount();
@@ -1088,6 +1113,7 @@ fn mount_peer_interop_tab(
         Width(Length::Percent(100.0))
         FlexDirection::Column
         Gap(SPACE_SM)
+        FlexShrink(0.0)
     };
     view! {
         column {
@@ -1328,19 +1354,29 @@ pub fn mount_settings_modal_body(state: &AgentClientState, tokens: ThemeTokens) 
         };
         vec![content]
     };
+    let tab_bar_wrap_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Column
+        FlexShrink(0.0)
+    };
     let tab_content_style: Style = style! {
         Width(Length::Percent(100.0))
         FlexDirection::Column
+        FlexShrink(0.0)
     };
     let body_style: Style = style! {
         Width(Length::Percent(100.0))
         FlexDirection::Column
         Gap(SPACE_SM)
+        FlexShrink(0.0)
     };
     let body_node: NodeId = view! {
         column {
             style: body_style
-            { tab_bar }
+            column {
+                style: tab_bar_wrap_style
+                { tab_bar }
+            }
             column {
                 style: tab_content_style
                 bind_children: build_tab_body
