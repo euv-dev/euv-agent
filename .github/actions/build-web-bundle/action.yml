@@ -193,7 +193,11 @@ runs:
                 assert target.stat().st_size > 0, f'Empty web bundle artifact: {rel}'
 
         entries = []
-        for path in sorted(p for p in out_dir.rglob('*') if p.is_file() and p.name != 'euv-release.json'):
+        for path in sorted(
+            p
+            for p in out_dir.rglob('*')
+            if p.is_file() and p.name != 'euv-release.json' and not p.name.startswith('.')
+        ):
             rel = path.relative_to(out_dir).as_posix()
             data = path.read_bytes()
             entries.append({
