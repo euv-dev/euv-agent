@@ -46,15 +46,16 @@ fn user_preferences_defaults_sanitizes_and_deserializes_partial_json() {
         partial.get_auto_compact_keep_recent_turns(),
         DEFAULT_AUTO_COMPACT_KEEP_RECENT_TURNS
     );
-    assert_eq!(
-        partial.get_context_window_override_tokens(),
-        DEFAULT_CONTEXT_WINDOW_OVERRIDE_TOKENS
-    );
+    let legacy_with_override: UserPreferences = from_str::<UserPreferences>(
+        r#"{"design_scheme":"linear","theme_mode":"dark","context_window_override_tokens":64000}"#,
+    )
+    .unwrap();
+    assert_eq!(legacy_with_override.get_design_scheme(), "linear");
+    assert!(legacy_with_override.is_dark_mode());
     let mut bounds_low: UserPreferences = defaults.clone();
     let _: &mut UserPreferences = bounds_low
         .set_auto_compact_threshold_pct(5)
-        .set_auto_compact_keep_recent_turns(0)
-        .set_context_window_override_tokens(128);
+        .set_auto_compact_keep_recent_turns(0);
     let clean_low: UserPreferences = bounds_low.sanitized();
     assert_eq!(
         clean_low.get_auto_compact_threshold_pct(),
@@ -64,15 +65,10 @@ fn user_preferences_defaults_sanitizes_and_deserializes_partial_json() {
         clean_low.get_auto_compact_keep_recent_turns(),
         MIN_AUTO_COMPACT_KEEP_RECENT_TURNS
     );
-    assert_eq!(
-        clean_low.get_context_window_override_tokens(),
-        MIN_CONTEXT_WINDOW_OVERRIDE_TOKENS
-    );
     let mut bounds_high: UserPreferences = defaults;
     let _: &mut UserPreferences = bounds_high
         .set_auto_compact_threshold_pct(100)
-        .set_auto_compact_keep_recent_turns(999)
-        .set_context_window_override_tokens(9_999_999);
+        .set_auto_compact_keep_recent_turns(999);
     let clean_high: UserPreferences = bounds_high.sanitized();
     assert_eq!(
         clean_high.get_auto_compact_threshold_pct(),
@@ -81,9 +77,5 @@ fn user_preferences_defaults_sanitizes_and_deserializes_partial_json() {
     assert_eq!(
         clean_high.get_auto_compact_keep_recent_turns(),
         MAX_AUTO_COMPACT_KEEP_RECENT_TURNS
-    );
-    assert_eq!(
-        clean_high.get_context_window_override_tokens(),
-        MAX_CONTEXT_WINDOW_OVERRIDE_TOKENS
     );
 }

@@ -180,20 +180,6 @@ impl ClientPreferencesPatch {
         *auto_compact_keep_recent_turns
     }
 
-    /// Returns the optional context window token override.
-    ///
-    /// # Returns
-    ///
-    /// - `Option<u64>` - Requested token override when specified.
-    #[must_use]
-    pub fn try_get_context_window_override_tokens(&self) -> Option<u64> {
-        let Self {
-            context_window_override_tokens,
-            ..
-        } = self;
-        *context_window_override_tokens
-    }
-
     /// Returns the optional custom system persona string slice.
     ///
     /// # Returns
@@ -243,9 +229,6 @@ impl ClientPreferencesPatch {
         }
         if let Some(keep) = self.try_get_auto_compact_keep_recent_turns() {
             let _: &mut UserPreferences = next.set_auto_compact_keep_recent_turns(keep);
-        }
-        if let Some(tokens) = self.try_get_context_window_override_tokens() {
-            let _: &mut UserPreferences = next.set_context_window_override_tokens(tokens);
         }
         if let Some(persona) = self.try_get_custom_system_persona() {
             let _: &mut UserPreferences = next.set_custom_system_persona(persona.to_string());
@@ -925,17 +908,6 @@ impl ClientControlAction {
         if let Some(keep) = Self::opt_usize(obj, CC_KEY_AUTO_COMPACT_KEEP_RECENT_TURNS)? {
             let _: &mut ClientPreferencesPatch =
                 patch.set_auto_compact_keep_recent_turns(Some(keep));
-        }
-        if let Some(val) = obj.get(CC_KEY_CONTEXT_WINDOW_OVERRIDE_TOKENS)
-            && !val.is_null()
-        {
-            let Some(tokens) = val.as_u64() else {
-                return Err(format!(
-                    "field `{CC_KEY_CONTEXT_WINDOW_OVERRIDE_TOKENS}` must be a non-negative integer"
-                ));
-            };
-            let _: &mut ClientPreferencesPatch =
-                patch.set_context_window_override_tokens(Some(tokens));
         }
         if let Some(val) = obj.get(CC_KEY_CUSTOM_SYSTEM_PERSONA)
             && !val.is_null()

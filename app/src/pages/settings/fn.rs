@@ -235,31 +235,6 @@ fn compact_keep_to_index(turns: usize) -> usize {
     best_idx
 }
 
-/// Finds the closest context window override preset index (`0..=4`) for `tokens_limit`.
-///
-/// # Arguments
-///
-/// - `u64` - Configured context window override (`0` = auto-detect).
-///
-/// # Returns
-///
-/// - `usize` - Closest index into [`SET_CTX_WINDOW_PRESETS`].
-fn ctx_window_to_index(tokens_limit: u64) -> usize {
-    if tokens_limit == 0 {
-        return 0;
-    }
-    let mut best_idx: usize = 2;
-    let mut best_dist: u64 = u64::MAX;
-    for (idx, preset) in SET_CTX_WINDOW_PRESETS.iter().enumerate().skip(1) {
-        let dist: u64 = tokens_limit.abs_diff(*preset);
-        if dist < best_dist {
-            best_dist = dist;
-            best_idx = idx;
-        }
-    }
-    best_idx
-}
-
 /// Formats a token window capacity into a compact human-readable label (`128K`, `1.0M`).
 ///
 /// # Arguments
@@ -1093,7 +1068,7 @@ fn mount_layout_tab(
 /// - `ThemeTokens` - Active design tokens.
 /// - `Signal<String>` - Reactive persona editor text signal.
 /// - `Signal<bool>` - Reactive auto-compact enabled switch signal.
-/// - `(Signal<usize>, Signal<usize>, Signal<usize>)` - `(compact_threshold_idx, compact_keep_idx, ctx_window_idx)` preset selector signals.
+/// - `(Signal<usize>, Signal<usize>)` - `(compact_threshold_idx, compact_keep_idx)` preset selector signals.
 ///
 /// # Returns
 ///
@@ -1103,22 +1078,20 @@ fn mount_persona_tab(
     tokens: ThemeTokens,
     persona_draft: Signal<String>,
     auto_compact_checked: Signal<bool>,
-    compact_presets: (Signal<usize>, Signal<usize>, Signal<usize>),
+    compact_presets: (Signal<usize>, Signal<usize>),
 ) -> NodeId {
-    let (compact_threshold_idx, compact_keep_idx, ctx_window_idx): (
-        Signal<usize>,
-        Signal<usize>,
-        Signal<usize>,
-    ) = compact_presets;
+    let (compact_threshold_idx, compact_keep_idx): (Signal<usize>, Signal<usize>) = compact_presets;
     let prefs_sig: Signal<UserPreferences> = state.get_user_preferences();
     let msgs_sig: Signal<Vec<ChatMessageData>> = state.get_chat_messages();
     let tele_sig: Signal<String> = state.get_composer_telemetry();
+    let model_store_sig: Signal<ModelConfigStore> = state.get_model_store();
     let st_ctx_badge: AgentClientState = state.clone();
     let build_ctx_status = move || -> Vec<NodeId> {
         let cur_tok: ThemeTokens = use_live_tokens(tokens);
         let prefs: UserPreferences = prefs_sig.get();
         let _msg_len: usize = msgs_sig.get().len();
         let _tele: String = tele_sig.get();
+        let _store: ModelConfigStore = model_store_sig.get();
         let pct: u8 = st_ctx_badge.context_occupancy_pct();
         let thresh: u8 = prefs.get_auto_compact_threshold_pct();
         let win_str: String = format_window_tokens(st_ctx_badge.active_context_window_tokens());
@@ -1177,18 +1150,6 @@ fn mount_persona_tab(
         compact_keep_idx,
         tokens,
     );
-    let win_field: NodeId = mount_segmented_field(
-        SET_FIELD_CTX_WINDOW_LABEL,
-        &[
-            SET_OPT_WINDOW_AUTO,
-            SET_OPT_WINDOW_32K,
-            SET_OPT_WINDOW_128K,
-            SET_OPT_WINDOW_200K,
-            SET_OPT_WINDOW_1M,
-        ],
-        ctx_window_idx,
-        tokens,
-    );
     let st_compact_now: AgentClientState = state.clone();
     let on_compact_now = move |_: &UiEvent| {
         let _: bool = st_compact_now.compact_active_conversation(SET_COMPACT_TRIGGER_MANUAL);
@@ -1207,7 +1168,6 @@ fn mount_persona_tab(
         .child(auto_compact_row)
         .child(thresh_field)
         .child(keep_field)
-        .child(win_field)
         .mount();
     let area_style: Style = style! {
         Width(Length::Percent(100.0))
@@ -3238,16 +3198,12 @@ pub fn mount_settings_modal_body(state: &AgentClientState, tokens: ThemeTokens) 
         compact_threshold_to_index(init_prefs.get_auto_compact_threshold_pct());
     let init_keep_idx: usize =
         compact_keep_to_index(init_prefs.get_auto_compact_keep_recent_turns());
-    let init_win_idx: usize = ctx_window_to_index(init_prefs.get_context_window_override_tokens());
     let compact_threshold_idx: Signal<usize> = Signal::new(init_thresh_idx);
     let compact_keep_idx: Signal<usize> = Signal::new(init_keep_idx);
-    let ctx_window_idx: Signal<usize> = Signal::new(init_win_idx);
     let prev_thresh_idx: Rc<Cell<usize>> = Rc::new(Cell::new(init_thresh_idx));
     let prev_keep_idx: Rc<Cell<usize>> = Rc::new(Cell::new(init_keep_idx));
-    let prev_win_idx: Rc<Cell<usize>> = Rc::new(Cell::new(init_win_idx));
     let prev_thresh_sync: Rc<Cell<usize>> = Rc::clone(&prev_thresh_idx);
     let prev_keep_sync: Rc<Cell<usize>> = Rc::clone(&prev_keep_idx);
-    let prev_win_sync: Rc<Cell<usize>> = Rc::clone(&prev_win_idx);
     let init_approval_idx: usize = approval_tier_to_index(init_perm).unwrap_or(1);
     let approval_idx: Signal<usize> = Signal::new(init_approval_idx);
     let plan_mode_checked: Signal<bool> = Signal::new(init_perm == PermissionMode::PlanReadOnly);
@@ -3268,7 +3224,6 @@ pub fn mount_settings_modal_body(state: &AgentClientState, tokens: ThemeTokens) 
     let st_compact_en: AgentClientState = state.clone();
     let st_compact_th: AgentClientState = state.clone();
     let st_compact_kp: AgentClientState = state.clone();
-    let st_ctx_win: AgentClientState = state.clone();
     let st_perm: AgentClientState = state.clone();
     let st_plan: AgentClientState = state.clone();
     let (settings_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
@@ -3297,9 +3252,6 @@ pub fn mount_settings_modal_body(state: &AgentClientState, tokens: ThemeTokens) 
             let next_kp: usize = compact_keep_to_index(prefs.get_auto_compact_keep_recent_turns());
             prev_keep_sync.set(next_kp);
             let _: bool = compact_keep_idx.set_if_changed(next_kp);
-            let next_wn: usize = ctx_window_to_index(prefs.get_context_window_override_tokens());
-            prev_win_sync.set(next_wn);
-            let _: bool = ctx_window_idx.set_if_changed(next_wn);
         });
         let _: Effect = Effect::new(move || {
             let is_dark: bool = theme_mode_sig.get() == ThemeMode::Dark;
@@ -3440,18 +3392,6 @@ pub fn mount_settings_modal_body(state: &AgentClientState, tokens: ThemeTokens) 
             }
         });
         let _: Effect = Effect::new(move || {
-            let idx: usize = ctx_window_idx.get().min(SET_CTX_WINDOW_PRESETS.len() - 1);
-            if prev_win_idx.replace(idx) == idx {
-                return;
-            }
-            let desired_win: u64 = SET_CTX_WINDOW_PRESETS[idx];
-            let mut next: UserPreferences = st_ctx_win.get_user_preferences().get_untracked();
-            if next.get_context_window_override_tokens() != desired_win {
-                let _: &mut UserPreferences = next.set_context_window_override_tokens(desired_win);
-                st_ctx_win.update_preferences(next);
-            }
-        });
-        let _: Effect = Effect::new(move || {
             let next_idx: usize = approval_idx.get();
             if prev_approval_idx.replace(next_idx) == next_idx {
                 return;
@@ -3510,7 +3450,7 @@ pub fn mount_settings_modal_body(state: &AgentClientState, tokens: ThemeTokens) 
                 cur_tok,
                 persona_draft,
                 auto_compact_checked,
-                (compact_threshold_idx, compact_keep_idx, ctx_window_idx),
+                (compact_threshold_idx, compact_keep_idx),
             ),
             3 => mount_peer_interop_tab(&st_tabs, cur_tok, approval_idx, plan_mode_checked),
             _ => mount_appearance_tab(

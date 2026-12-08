@@ -1172,11 +1172,6 @@ pub fn build_client_control_tool_schemas() -> Vec<Value> {
                     PARAM_DESC_AUTO_COMPACT_KEEP_RECENT,
                 ),
                 (
-                    JKEY_CONTEXT_WINDOW_OVERRIDE_TOKENS,
-                    JVAL_INTEGER,
-                    PARAM_DESC_CONTEXT_WINDOW_OVERRIDE,
-                ),
-                (
                     JKEY_CUSTOM_SYSTEM_PERSONA,
                     JVAL_STRING,
                     PARAM_DESC_CUSTOM_PERSONA,

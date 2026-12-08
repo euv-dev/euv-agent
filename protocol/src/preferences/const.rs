@@ -57,12 +57,3 @@ pub const MIN_AUTO_COMPACT_KEEP_RECENT_TURNS: usize = 2;
 
 /// Maximum allowed recent conversation turns preserved verbatim during compaction (`40`).
 pub const MAX_AUTO_COMPACT_KEEP_RECENT_TURNS: usize = 40;
-
-/// Default context window override token budget (`0` = auto-detect from active model).
-pub const DEFAULT_CONTEXT_WINDOW_OVERRIDE_TOKENS: u64 = 0;
-
-/// Minimum allowed non-zero context window override token budget (`4,096`).
-pub const MIN_CONTEXT_WINDOW_OVERRIDE_TOKENS: u64 = 4_096;
-
-/// Maximum allowed non-zero context window override token budget (`2,000,000`).
-pub const MAX_CONTEXT_WINDOW_OVERRIDE_TOKENS: u64 = 2_000_000;

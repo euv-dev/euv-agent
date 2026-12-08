@@ -407,7 +407,7 @@ pub const COMPACT_SUBCMD_AUTO: &str = "auto";
 /// Subcommand name for setting preserved recent turns (`/compact keep <2-40>`).
 pub const COMPACT_SUBCMD_KEEP: &str = "keep";
 
-/// Subcommand name for overriding the context window budget (`/compact window <0|4096-2000000>`).
+/// Subcommand name for setting the active model context window budget (`/compact window <4096-2000000>`).
 pub const COMPACT_SUBCMD_WINDOW: &str = "window";
 
 /// Subcommand name for inspecting current context occupancy and compaction settings (`/compact status`).
@@ -459,7 +459,11 @@ pub const COMPACT_ERR_AUTO: &str = "Usage: /compact auto <on|off>";
 pub const COMPACT_ERR_KEEP: &str = "Usage: /compact keep <2-40>";
 
 /// Usage hint returned when `/compact window` receives an invalid token count.
-pub const COMPACT_ERR_WINDOW: &str = "Usage: /compact window <0 | 4096-2000000>";
+pub const COMPACT_ERR_WINDOW: &str = "Usage: /compact window <4096-2000000>";
+
+/// Error returned when `/compact window` is run without any active model profile configured.
+pub const COMPACT_ERR_WINDOW_NO_MODEL: &str =
+    "No active model profile configured; add a model via /models first.";
 
 /// URL scheme prefix excluded when extracting workspace file paths during compaction.
 pub const COMPACT_URL_SCHEME_MARKER: &str = "://";

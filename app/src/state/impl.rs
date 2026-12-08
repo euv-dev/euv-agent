@@ -250,6 +250,17 @@ impl AgentClientState {
             .as_ref()
             .map(|p: &ModelProviderProfile| p.get_model_id().clone())
             .unwrap_or_else(|| PRESET_MODEL_OPENAI.to_string());
+        let init_form_ctx_win: String = seed_profile
+            .as_ref()
+            .map(|p: &ModelProviderProfile| {
+                let win: u32 = if p.get_context_window() > 0 {
+                    p.get_context_window()
+                } else {
+                    DEFAULT_MODEL_CONTEXT_WINDOW
+                };
+                win.to_string()
+            })
+            .unwrap_or_else(|| DEFAULT_MODEL_CONTEXT_WINDOW.to_string());
         let init_form_max_tok: String = seed_profile
             .as_ref()
             .map(|p: &ModelProviderProfile| p.get_max_tokens().to_string())
@@ -442,6 +453,7 @@ impl AgentClientState {
             model_form_base_url: Signal::new(init_form_url),
             model_form_api_key: Signal::new(init_form_key),
             model_form_model_id: Signal::new(init_form_model),
+            model_form_context_window: Signal::new(init_form_ctx_win),
             model_form_max_tokens: Signal::new(init_form_max_tok),
             model_form_temperature: Signal::new(init_form_temp),
             model_form_effort_idx: Signal::new(init_form_effort),
@@ -1212,6 +1224,15 @@ impl AgentClientState {
             3 => ReasoningEffort::High,
             _ => ReasoningEffort::Default,
         };
+        let context_window: u32 = self
+            .get_model_form_context_window()
+            .get_untracked()
+            .trim()
+            .parse::<u32>()
+            .ok()
+            .filter(|v: &u32| *v > 0)
+            .unwrap_or(DEFAULT_MODEL_CONTEXT_WINDOW)
+            .clamp(MIN_MODEL_CONTEXT_WINDOW, MAX_MODEL_CONTEXT_WINDOW);
         let max_tokens: u32 = self
             .get_model_form_max_tokens()
             .get_untracked()
@@ -1263,6 +1284,7 @@ impl AgentClientState {
                 .trim()
                 .to_string(),
         );
+        profile.set_context_window(context_window);
         profile.set_max_tokens(max_tokens);
         profile.set_temperature(temperature);
         profile.set_reasoning_effort(effort);
@@ -1340,6 +1362,14 @@ impl AgentClientState {
         let _: bool = self
             .get_model_form_model_id()
             .set_if_changed(profile.get_model_id().clone());
+        let ctx_win: u32 = if profile.get_context_window() > 0 {
+            profile.get_context_window()
+        } else {
+            DEFAULT_MODEL_CONTEXT_WINDOW
+        };
+        let _: bool = self
+            .get_model_form_context_window()
+            .set_if_changed(ctx_win.to_string());
         let _: bool = self
             .get_model_form_max_tokens()
             .set_if_changed(profile.get_max_tokens().to_string());
@@ -1386,6 +1416,7 @@ impl AgentClientState {
                 .set_if_changed(active.get_api_key().clone());
         }
         self.sync_pc_bridge_active_model();
+        self.refresh_composer_telemetry();
     }
 
     /// Validates, saves, and activates the custom model profile currently entered in the editor form.
@@ -1450,6 +1481,9 @@ impl AgentClientState {
                 let _: bool = self.get_model_form_id().set_if_changed(String::new());
                 let _: bool = self.get_model_form_name().set_if_changed(String::new());
                 let _: bool = self.get_model_form_model_id().set_if_changed(String::new());
+                let _: bool = self
+                    .get_model_form_context_window()
+                    .set_if_changed(DEFAULT_MODEL_CONTEXT_WINDOW.to_string());
                 let _: bool = self.get_model_discovered_list().set(Vec::new());
             }
             self.commit_model_store(store);
@@ -3155,32 +3189,20 @@ impl AgentClientState {
         }
     }
 
-    /// Resolves the effective context window token limit, honoring user preference override and active model metadata.
+    /// Resolves the active model profile's configured context window token capacity, falling back to [`DEFAULT_MODEL_CONTEXT_WINDOW`] when unset or `0`.
     ///
     /// # Returns
     ///
     /// - `u64` - Context window size in tokens.
     #[must_use]
     pub fn active_context_window_tokens(&self) -> u64 {
-        let prefs: UserPreferences = self.get_user_preferences().get_untracked().sanitized();
-        let override_tokens: u64 = prefs.get_context_window_override_tokens();
-        if override_tokens > 0 {
-            return override_tokens;
-        }
         let store: ModelConfigStore = self.get_model_store().get_untracked();
         if let Some(profile) = store.active_profile()
             && profile.get_context_window() > 0
         {
             return u64::from(profile.get_context_window());
         }
-        let model_lower: String = self.get_active_model().get_untracked().to_ascii_lowercase();
-        if model_lower.contains(COMPACT_MODEL_GEMINI) {
-            COMPACT_WINDOW_GEMINI
-        } else if model_lower.contains(COMPACT_MODEL_CLAUDE) {
-            COMPACT_WINDOW_CLAUDE
-        } else {
-            COMPACT_WINDOW_DEFAULT
-        }
+        u64::from(DEFAULT_MODEL_CONTEXT_WINDOW)
     }
 
     /// Computes current conversation context occupancy as an integer percentage (`0..=100`).
@@ -5127,11 +5149,6 @@ impl AgentClientState {
                 .map(|mut prof: ModelProviderProfile| {
                     let resolved_key: String = self.resolve_runtime_secret(prof.get_api_key());
                     let _: &mut ModelProviderProfile = prof.set_api_key(resolved_key);
-                    let effective_win: u64 = self.active_context_window_tokens();
-                    if effective_win > 0 {
-                        let _: &mut ModelProviderProfile =
-                            prof.set_context_window(effective_win.min(u64::from(u32::MAX)) as u32);
-                    }
                     prof
                 });
         let active_label: String = self.get_active_model().get_untracked();
@@ -6639,11 +6656,6 @@ impl AgentClientState {
         };
         let resolved_key: String = self.resolve_runtime_secret(profile.get_api_key());
         profile.set_api_key(resolved_key);
-        let effective_win: u64 = self.active_context_window_tokens();
-        if effective_win > 0 {
-            let _: &mut ModelProviderProfile =
-                profile.set_context_window(effective_win.min(u64::from(u32::MAX)) as u32);
-        }
         #[cfg(not(target_arch = "wasm32"))]
         {
             let next_gen: u64 = self.bump_llm_generation_and_cancel_thread(thread_id);
@@ -9218,7 +9230,10 @@ impl AgentClientState {
             return;
         }
         if subcmd.eq_ignore_ascii_case(COMPACT_SUBCMD_WINDOW) {
-            let Some(parsed) = value_arg.and_then(|v: &str| v.parse::<u64>().ok()) else {
+            let Some(parsed) = value_arg
+                .and_then(|v: &str| v.parse::<u32>().ok())
+                .filter(|v: &u32| *v > 0)
+            else {
                 self.push_chat_turn(
                     ChatRole::Assistant,
                     CHAT_AUTHOR_CLIENT,
@@ -9227,16 +9242,40 @@ impl AgentClientState {
                 );
                 return;
             };
-            let mut prefs: UserPreferences = self.get_user_preferences().get_untracked();
-            let _: &mut UserPreferences = prefs.set_context_window_override_tokens(parsed);
-            self.update_preferences(prefs);
+            let clamped: u32 = parsed.clamp(MIN_MODEL_CONTEXT_WINDOW, MAX_MODEL_CONTEXT_WINDOW);
+            let mut store: ModelConfigStore = self.get_model_store().get_untracked();
+            let active_id: String = store
+                .active_profile()
+                .map(|p: &ModelProviderProfile| p.get_id().clone())
+                .unwrap_or_default();
+            let Some(profile) =
+                store
+                    .get_mut_profiles()
+                    .iter_mut()
+                    .find(|entry: &&mut ModelProviderProfile| {
+                        entry.get_id().as_str() == active_id.as_str()
+                    })
+            else {
+                self.push_chat_turn(
+                    ChatRole::Assistant,
+                    CHAT_AUTHOR_CLIENT,
+                    COMPACT_ERR_WINDOW_NO_MODEL.to_string(),
+                    Vec::new(),
+                );
+                return;
+            };
+            let _: &mut ModelProviderProfile = profile.set_context_window(clamped);
+            let model_name: String = profile.get_name().clone();
+            let _: bool = self
+                .get_model_form_context_window()
+                .set_if_changed(clamped.to_string());
+            self.commit_model_store(store);
             let effective: u64 = self.active_context_window_tokens();
-            self.refresh_composer_telemetry();
             self.push_chat_turn(
                 ChatRole::Assistant,
                 CHAT_AUTHOR_CLIENT,
                 format!(
-                    "Effective context window budget is now **{} tok** (saved to `config.json`).",
+                    "Model **{model_name}** context window set to **{} tok** (saved to `config.json`).",
                     Self::format_compact_tokens(effective)
                 ),
                 Vec::new(),

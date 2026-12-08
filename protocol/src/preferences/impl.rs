@@ -36,7 +36,6 @@ impl Default for UserPreferences {
             auto_compact_enabled: DEFAULT_AUTO_COMPACT_ENABLED,
             auto_compact_threshold_pct: DEFAULT_AUTO_COMPACT_THRESHOLD_PCT,
             auto_compact_keep_recent_turns: DEFAULT_AUTO_COMPACT_KEEP_RECENT_TURNS,
-            context_window_override_tokens: DEFAULT_CONTEXT_WINDOW_OVERRIDE_TOKENS,
             send_dispatch_mode: SendDispatchMode::Queue,
         }
     }
@@ -129,16 +128,6 @@ impl UserPreferences {
             MAX_AUTO_COMPACT_KEEP_RECENT_TURNS,
         );
         let _: &mut Self = out.set_auto_compact_keep_recent_turns(clean_keep);
-        let raw_window: u64 = out.get_context_window_override_tokens();
-        let clean_window: u64 = if raw_window == 0 {
-            0
-        } else {
-            raw_window.clamp(
-                MIN_CONTEXT_WINDOW_OVERRIDE_TOKENS,
-                MAX_CONTEXT_WINDOW_OVERRIDE_TOKENS,
-            )
-        };
-        let _: &mut Self = out.set_context_window_override_tokens(clean_window);
         out
     }
 }

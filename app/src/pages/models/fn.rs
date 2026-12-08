@@ -1,5 +1,32 @@
 use super::*;
 
+/// Formats a model profile context window token capacity into a compact label (`128K ctx`, `1.0M ctx`).
+///
+/// # Arguments
+///
+/// - `u32` - Model context window token capacity (`0` falls back to [`DEFAULT_MODEL_CONTEXT_WINDOW`]).
+///
+/// # Returns
+///
+/// - `String` - Compact human-readable context window label.
+#[must_use]
+fn format_model_ctx_window(window_tokens: u32) -> String {
+    let effective: u32 = if window_tokens > 0 {
+        window_tokens
+    } else {
+        DEFAULT_MODEL_CONTEXT_WINDOW
+    };
+    if effective >= 1_000_000 {
+        let millions: f64 = f64::from(effective) / 1_000_000.0;
+        format!("{millions:.1}M ctx")
+    } else if effective >= 1_000 {
+        let thousands: u32 = effective / 1_000;
+        format!("{thousands}K ctx")
+    } else {
+        format!("{effective} ctx")
+    }
+}
+
 /// Mounts a single labeled [`EuvInput`] wrapped in [`EuvField`] with optional password masking.
 ///
 /// # Arguments
@@ -148,8 +175,13 @@ pub fn mount_models_modal_body(state: &AgentClientState, tokens: ThemeTokens) ->
                 profile.get_model_id(),
                 profile.get_wire_api().display_label()
             );
+            let desc: String = format!(
+                "{} · {}",
+                format_model_ctx_window(profile.get_context_window()),
+                profile.normalized_base_url()
+            );
             let row_node: NodeId = EuvSettingRow::new(title, controls, live_tok)
-                .description(profile.normalized_base_url())
+                .description(desc)
                 .style(style! { FlexShrink(0.0) })
                 .mount();
             rows.push(row_node);
@@ -256,6 +288,13 @@ pub fn mount_models_modal_body(state: &AgentClientState, tokens: ThemeTokens) ->
         false,
         tokens,
     );
+    let ctx_win_field: NodeId = mount_model_text_field(
+        MOD_FIELD_CTX_WIN_LABEL,
+        state.get_model_form_context_window(),
+        MOD_FIELD_CTX_WIN_PLACEHOLDER,
+        false,
+        tokens,
+    );
     let max_tok_field: NodeId = mount_model_text_field(
         MOD_FIELD_MAX_TOK_LABEL,
         state.get_model_form_max_tokens(),
@@ -273,6 +312,10 @@ pub fn mount_models_modal_body(state: &AgentClientState, tokens: ThemeTokens) ->
     let numeric_pair_row: NodeId = view! {
         row {
             style: pair_row_style
+            column {
+                style: pair_cell_style
+                { ctx_win_field }
+            }
             column {
                 style: pair_cell_style
                 { max_tok_field }

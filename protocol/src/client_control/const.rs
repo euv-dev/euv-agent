@@ -127,8 +127,6 @@ pub(crate) const CC_KEY_AUTO_COMPACT_THRESHOLD_PCT: &str = "auto_compact_thresho
 
 pub(crate) const CC_KEY_AUTO_COMPACT_KEEP_RECENT_TURNS: &str = "auto_compact_keep_recent_turns";
 
-pub(crate) const CC_KEY_CONTEXT_WINDOW_OVERRIDE_TOKENS: &str = "context_window_override_tokens";
-
 pub(crate) const CC_KEY_CUSTOM_SYSTEM_PERSONA: &str = "custom_system_persona";
 
 pub(crate) const CC_KEY_VIEW_ID: &str = "view_id";

@@ -388,11 +388,27 @@ fn wave9_pre_turn_and_three_message_overflow_compaction() {
         PermissionMode::AutoSafe,
     );
     let (_app, state): (App, AgentClientState) = create_agent_app_for_platform(spec).unwrap();
+    let _: bool = state
+        .get_model_form_id()
+        .set("wave9-compact-model".to_string());
+    let _: bool = state
+        .get_model_form_name()
+        .set("Wave9 Compact Model".to_string());
+    let _: bool = state
+        .get_model_form_base_url()
+        .set("https://api.example.com/v1".to_string());
+    let _: bool = state.get_model_form_api_key().set("sk-wave9".to_string());
+    let _: bool = state
+        .get_model_form_model_id()
+        .set("wave9-compact".to_string());
+    let _: bool = state
+        .get_model_form_context_window()
+        .set("4096".to_string());
+    state.save_model_form_and_activate().unwrap();
     let mut prefs: UserPreferences = state.get_user_preferences().get_untracked();
     let _: &mut UserPreferences = prefs
         .set_auto_compact_enabled(true)
         .set_auto_compact_threshold_pct(70)
-        .set_context_window_override_tokens(4096)
         .set_auto_compact_keep_recent_turns(6);
     state.update_preferences(prefs);
     let huge_body: String = "overflow diagnostics message body token load ".repeat(220);

@@ -244,6 +244,9 @@ pub struct AgentClientState {
     /// Form input signal for target upstream model ID.
     #[get(type(copy))]
     pub(crate) model_form_model_id: Signal<String>,
+    /// Form input signal for per-model context window token capacity string.
+    #[get(type(copy))]
+    pub(crate) model_form_context_window: Signal<String>,
     /// Form input signal for max output tokens string.
     #[get(type(copy))]
     pub(crate) model_form_max_tokens: Signal<String>,

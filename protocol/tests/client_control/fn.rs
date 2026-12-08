@@ -168,7 +168,7 @@ fn parses_all_client_control_tool_calls_and_executes_bridge() {
     }
     let prefs_action: ClientControlAction = ClientControlAction::from_tool_call(
         TOOL_CLIENT_UPDATE_PREFERENCES,
-        r#"{"density":"compact","corner_radius":"rounded","font_scale":"110","reading_lane_width":"wide","sidebar_width_px":280.0,"auto_compact_enabled":true,"auto_compact_threshold_pct":80,"auto_compact_keep_recent_turns":12,"context_window_override_tokens":128000,"custom_system_persona":"Be concise."}"#,
+        r#"{"density":"compact","corner_radius":"rounded","font_scale":"110","reading_lane_width":"wide","sidebar_width_px":280.0,"auto_compact_enabled":true,"auto_compact_threshold_pct":80,"auto_compact_keep_recent_turns":12,"custom_system_persona":"Be concise."}"#,
     )
     .unwrap();
     let ClientControlAction::UpdatePreferences(patch) = prefs_action else {
@@ -188,10 +188,6 @@ fn parses_all_client_control_tool_calls_and_executes_bridge() {
     assert_eq!(patch.try_get_auto_compact_enabled(), Some(true));
     assert_eq!(patch.try_get_auto_compact_threshold_pct(), Some(80));
     assert_eq!(patch.try_get_auto_compact_keep_recent_turns(), Some(12));
-    assert_eq!(
-        patch.try_get_context_window_override_tokens(),
-        Some(128_000)
-    );
     assert_eq!(patch.try_get_custom_system_persona(), Some("Be concise."));
     let applied_prefs: UserPreferences = patch.apply_to_preferences(&UserPreferences::default());
     assert_eq!(applied_prefs.get_density(), UiDensity::Compact);

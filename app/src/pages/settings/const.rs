@@ -326,27 +326,6 @@ pub const SET_OPT_KEEP_12: &str = "12";
 /// Segmented option label for keeping 20 recent turns.
 pub const SET_OPT_KEEP_20: &str = "20";
 
-/// Field label for the optional context window token override selector.
-pub const SET_FIELD_CTX_WINDOW_LABEL: &str = "Context Window";
-
-/// Preset context window token limits (`0` = auto-detect, `32K`, `128K`, `200K`, `1M`).
-pub const SET_CTX_WINDOW_PRESETS: [u64; 5] = [0, 32_768, 128_000, 200_000, 1_000_000];
-
-/// Segmented option label for automatic model context window detection.
-pub const SET_OPT_WINDOW_AUTO: &str = "Auto";
-
-/// Segmented option label for 32K context window override.
-pub const SET_OPT_WINDOW_32K: &str = "32K";
-
-/// Segmented option label for 128K context window override.
-pub const SET_OPT_WINDOW_128K: &str = "128K";
-
-/// Segmented option label for 200K context window override.
-pub const SET_OPT_WINDOW_200K: &str = "200K";
-
-/// Segmented option label for 1M context window override.
-pub const SET_OPT_WINDOW_1M: &str = "1M";
-
 /// Button label manually triggering context compaction from Settings.
 pub const SET_BTN_COMPACT_NOW: &str = "Compact Now";
 

@@ -28,9 +28,6 @@ pub struct ClientPreferencesPatch {
     /// Optional count of recent turns kept verbatim during compaction.
     #[get(skip)]
     pub(crate) auto_compact_keep_recent_turns: Option<usize>,
-    /// Optional explicit context window token budget override.
-    #[get(skip)]
-    pub(crate) context_window_override_tokens: Option<u64>,
     /// Optional user-authored custom system persona override.
     #[get(skip)]
     pub(crate) custom_system_persona: Option<String>,

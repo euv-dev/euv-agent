@@ -118,12 +118,28 @@ fn auto_compact_triggers_at_configured_threshold_preserves_recent_and_supports_s
         PermissionMode::AutoSafe,
     );
     let (_app, state): (App, AgentClientState) = create_agent_app_for_platform(spec).unwrap();
+    let _: bool = state
+        .get_model_form_id()
+        .set("compact-test-model".to_string());
+    let _: bool = state
+        .get_model_form_name()
+        .set("Compact Test Model".to_string());
+    let _: bool = state
+        .get_model_form_base_url()
+        .set("https://api.example.com/v1".to_string());
+    let _: bool = state.get_model_form_api_key().set("sk-test".to_string());
+    let _: bool = state
+        .get_model_form_model_id()
+        .set("compact-model".to_string());
+    let _: bool = state
+        .get_model_form_context_window()
+        .set("4096".to_string());
+    state.save_model_form_and_activate().unwrap();
     let mut prefs: UserPreferences = state.get_user_preferences().get_untracked();
     let _: &mut UserPreferences = prefs
         .set_auto_compact_enabled(true)
         .set_auto_compact_threshold_pct(50)
-        .set_auto_compact_keep_recent_turns(3)
-        .set_context_window_override_tokens(4_096);
+        .set_auto_compact_keep_recent_turns(3);
     state.update_preferences(prefs);
     assert_eq!(state.active_context_window_tokens(), 4_096);
     state.push_chat_turn(
@@ -378,6 +394,118 @@ fn latest_speakable_assistant_text_tracks_live_streaming_and_skips_client_noise(
     assert_eq!(
         state.latest_speakable_assistant_text().as_deref(),
         Some("正在流式输出\n第一条实时响应")
+    );
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn per_model_context_window_switches_cleanly_and_ignores_legacy_global_override() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("per-model-ctx-win");
+    seed_sample_workspace(&ws);
+    reset_reactive_runtime();
+    let spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1280,
+        800,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (_app, state): (App, AgentClientState) = create_agent_app_for_platform(spec).unwrap();
+    assert_eq!(
+        state.active_context_window_tokens(),
+        u64::from(DEFAULT_MODEL_CONTEXT_WINDOW)
+    );
+    let _: bool = state.get_model_form_id().set("model-a".to_string());
+    let _: bool = state.get_model_form_name().set("Model A".to_string());
+    let _: bool = state
+        .get_model_form_base_url()
+        .set("https://api.model-a.example/v1".to_string());
+    let _: bool = state.get_model_form_api_key().set("sk-model-a".to_string());
+    let _: bool = state.get_model_form_model_id().set("small-32k".to_string());
+    let _: bool = state
+        .get_model_form_context_window()
+        .set("32000".to_string());
+    state.save_model_form_and_activate().unwrap();
+    assert_eq!(state.active_context_window_tokens(), 32_000);
+    let _: bool = state.get_model_form_id().set("model-b".to_string());
+    let _: bool = state.get_model_form_name().set("Model B".to_string());
+    let _: bool = state
+        .get_model_form_base_url()
+        .set("https://api.model-b.example/v1".to_string());
+    let _: bool = state.get_model_form_api_key().set("sk-model-b".to_string());
+    let _: bool = state
+        .get_model_form_model_id()
+        .set("large-200k".to_string());
+    let _: bool = state
+        .get_model_form_context_window()
+        .set("200000".to_string());
+    state.save_model_form_and_activate().unwrap();
+    assert_eq!(state.active_context_window_tokens(), 200_000);
+    state.get_last_context_tokens().set(16_000);
+    assert_eq!(state.context_occupancy_pct(), 8);
+    assert!(state.select_model_profile("model-a"));
+    assert_eq!(state.active_context_window_tokens(), 32_000);
+    assert_eq!(state.context_occupancy_pct(), 50);
+    assert_eq!(
+        state.get_model_form_context_window().get_untracked(),
+        "32000"
+    );
+    assert!(state.select_model_profile("model-b"));
+    assert_eq!(state.active_context_window_tokens(), 200_000);
+    assert_eq!(state.context_occupancy_pct(), 8);
+    assert_eq!(
+        state.get_model_form_context_window().get_untracked(),
+        "200000"
+    );
+    state.submit_user_input("/compact window 64000");
+    assert_eq!(state.active_context_window_tokens(), 64_000);
+    assert_eq!(state.context_occupancy_pct(), 25);
+    assert_eq!(
+        state.get_model_form_context_window().get_untracked(),
+        "64000"
+    );
+    assert!(state.select_model_profile("model-a"));
+    assert_eq!(state.active_context_window_tokens(), 32_000);
+    let config_path: PathBuf = state.get_client_config_path().clone();
+    let raw_cfg: String = fs::read_to_string(&config_path).unwrap();
+    let mut cfg_json: Value = from_str::<Value>(&raw_cfg).unwrap();
+    if let Some(prefs_obj) = cfg_json
+        .get_mut("preferences")
+        .and_then(|v: &mut Value| v.as_object_mut())
+    {
+        let _: Option<Value> = prefs_obj.insert(
+            "context_window_override_tokens".to_string(),
+            Value::from(64_000_u64),
+        );
+    }
+    let injected_raw: String = to_string(&cfg_json).unwrap();
+    fs::write(&config_path, injected_raw).unwrap();
+    let (reloaded_bundle, _): (ClientConfigBundle, SecretVaultStore) =
+        load_client_config_bundle(&config_path);
+    assert_eq!(
+        reloaded_bundle
+            .get_models()
+            .active_profile()
+            .unwrap()
+            .get_context_window(),
+        32_000
+    );
+    reset_reactive_runtime();
+    let spec2: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1280,
+        800,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (_app2, state2): (App, AgentClientState) = create_agent_app_for_platform(spec2).unwrap();
+    assert_eq!(state2.active_context_window_tokens(), 32_000);
+    assert_eq!(
+        state2.get_model_form_context_window().get_untracked(),
+        "32000"
     );
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
 }

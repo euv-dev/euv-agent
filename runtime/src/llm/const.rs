@@ -678,9 +678,6 @@ pub const JKEY_AUTO_COMPACT_THRESHOLD_PCT: &str = "auto_compact_threshold_pct";
 /// JSON key `auto_compact_keep_recent_turns`.
 pub const JKEY_AUTO_COMPACT_KEEP_RECENT_TURNS: &str = "auto_compact_keep_recent_turns";
 
-/// JSON key `context_window_override_tokens`.
-pub const JKEY_CONTEXT_WINDOW_OVERRIDE_TOKENS: &str = "context_window_override_tokens";
-
 /// JSON key `custom_system_persona`.
 pub const JKEY_CUSTOM_SYSTEM_PERSONA: &str = "custom_system_persona";
 
@@ -1116,9 +1113,6 @@ pub(crate) const PARAM_DESC_AUTO_COMPACT_THRESHOLD_PCT: &str =
 
 pub(crate) const PARAM_DESC_AUTO_COMPACT_KEEP_RECENT: &str =
     "Recent turns preserved verbatim during compaction (2..=40).";
-
-pub(crate) const PARAM_DESC_CONTEXT_WINDOW_OVERRIDE: &str =
-    "Explicit context window token override (0 = auto-detect).";
 
 pub(crate) const PARAM_DESC_CUSTOM_PERSONA: &str = "User-authored custom system persona text.";
 

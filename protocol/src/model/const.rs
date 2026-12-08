@@ -1,6 +1,12 @@
 /// Default context window token limit for newly created custom model profiles.
 pub const DEFAULT_MODEL_CONTEXT_WINDOW: u32 = 128_000;
 
+/// Minimum allowed context window token limit for a custom model profile (`4,096`).
+pub const MIN_MODEL_CONTEXT_WINDOW: u32 = 4_096;
+
+/// Maximum allowed context window token limit for a custom model profile (`2,000,000`).
+pub const MAX_MODEL_CONTEXT_WINDOW: u32 = 2_000_000;
+
 /// Default maximum output token budget for newly created custom model profiles.
 pub const DEFAULT_MODEL_MAX_TOKENS: u32 = 8192;
 

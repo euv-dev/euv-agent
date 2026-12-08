@@ -55,6 +55,12 @@ pub const MOD_FIELD_MODEL_LABEL: &str = "Model ID";
 /// Field placeholder for upstream Model ID.
 pub const MOD_FIELD_MODEL_PLACEHOLDER: &str = "gpt-5 / claude-sonnet-4-5 / deepseek-chat";
 
+/// Field label for model context window token capacity.
+pub const MOD_FIELD_CTX_WIN_LABEL: &str = "Context Window";
+
+/// Field placeholder for model context window token capacity.
+pub const MOD_FIELD_CTX_WIN_PLACEHOLDER: &str = "128000";
+
 /// Field label for maximum output tokens.
 pub const MOD_FIELD_MAX_TOK_LABEL: &str = "Max Tokens";
 
