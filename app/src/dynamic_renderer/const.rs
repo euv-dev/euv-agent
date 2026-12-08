@@ -104,3 +104,39 @@ pub(crate) const LIVE_APP_CARD_A11Y: &str = "Dynamic Live EUV App";
 
 /// Placeholder toast prefix when a dynamic logic expression fails during execution.
 pub(crate) const ERR_DYNAMIC_LOGIC_PREFIX: &str = "Logic error";
+
+/// Fallback title for `EuvDynamicNode::Viewport3d` when omitted.
+pub(crate) const VIEWPORT3D_FALLBACK_TITLE: &str = "Interactive 3D Viewport";
+
+/// Button label resetting interactive 3D camera yaw and pitch angles.
+pub(crate) const BTN_RESET_3D_VIEW: &str = "Reset View";
+
+/// Hint caption describing pointer-drag 3D rotation interaction.
+pub(crate) const VIEWPORT3D_DRAG_HINT: &str = "Drag to rotate";
+
+/// Shape badge label for `Dynamic3dShape::Cube`.
+pub(crate) const SHAPE_LABEL_CUBE: &str = "Cube";
+
+/// Shape badge label for `Dynamic3dShape::Octahedron`.
+pub(crate) const SHAPE_LABEL_OCTAHEDRON: &str = "Octahedron";
+
+/// Shape badge label for `Dynamic3dShape::Sphere`.
+pub(crate) const SHAPE_LABEL_SPHERE: &str = "Sphere";
+
+/// Shape badge label for `Dynamic3dShape::Torus`.
+pub(crate) const SHAPE_LABEL_TORUS: &str = "Torus";
+
+/// Shape badge label for `Dynamic3dShape::Pyramid`.
+pub(crate) const SHAPE_LABEL_PYRAMID: &str = "Pyramid";
+
+/// Fallback label for `EuvDynamicNode::Collapsible` when title is empty.
+pub(crate) const COLLAPSIBLE_FALLBACK_TITLE: &str = "Details";
+
+/// Default logical canvas height in pixels for `EuvDynamicNode::Viewport3d`.
+pub(crate) const VIEWPORT3D_CANVAS_HEIGHT_PX: f32 = 200.0;
+
+/// Initial camera yaw angle in radians for `EuvDynamicNode::Viewport3d`.
+pub(crate) const VIEWPORT3D_INIT_YAW: f32 = 0.62;
+
+/// Initial camera pitch angle in radians for `EuvDynamicNode::Viewport3d`.
+pub(crate) const VIEWPORT3D_INIT_PITCH: f32 = 0.44;

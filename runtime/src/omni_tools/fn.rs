@@ -2193,7 +2193,7 @@ fn build_omni_single_schema(
     ])
 }
 
-/// Returns `true` when `tool_name` is one of the 14 built-in omni-agent tools.
+/// Returns `true` when `tool_name` is one of the built-in omni-agent tools.
 ///
 /// # Arguments
 ///
@@ -2220,7 +2220,446 @@ pub fn is_omni_tool_name(tool_name: &str) -> bool {
             | TOOL_CLIPBOARD_READ
             | TOOL_CLIPBOARD_WRITE
             | TOOL_SEND_NOTIFICATION
+            | TOOL_GLOB_FILES
+            | TOOL_HTTP_REQUEST_CALL
+            | TOOL_SPEAK_TEXT
     )
+}
+
+/// Matches a workspace-relative `/`-separated path against a glob pattern supporting `*`, `**`, and `?`.
+///
+/// # Arguments
+///
+/// - `&str` - Glob pattern string (for example `"**/*.rs"` or `"src/???.rs"`).
+/// - `&str` - Candidate `/`-normalized relative file path.
+///
+/// # Returns
+///
+/// - `bool` - `true` when `path` matches `pattern`.
+#[must_use]
+pub fn glob_pattern_matches(pattern: &str, path: &str) -> bool {
+    let pat_chars: Vec<char> = pattern.replace('\\', "/").chars().collect();
+    let txt_chars: Vec<char> = path.replace('\\', "/").chars().collect();
+    let plen: usize = pat_chars.len();
+    let tlen: usize = txt_chars.len();
+    let mut dp: Vec<Vec<bool>> = vec![vec![false; tlen + 1]; plen + 1];
+    dp[0][0] = true;
+    let mut pi: usize = 0;
+    while pi < plen {
+        let is_double_star: bool =
+            pat_chars[pi] == '*' && pi + 1 < plen && pat_chars[pi + 1] == '*';
+        if is_double_star {
+            let skip_slash: bool = pi + 2 < plen && pat_chars[pi + 2] == '/';
+            let next_pi: usize = if skip_slash { pi + 3 } else { pi + 2 };
+            let mut matched_prefix: bool = false;
+            for ti in 0..=tlen {
+                if dp[pi][ti] {
+                    matched_prefix = true;
+                }
+                if matched_prefix {
+                    dp[next_pi][ti] = true;
+                }
+            }
+            pi = next_pi;
+            continue;
+        }
+        let pch: char = pat_chars[pi];
+        if pch == '*' {
+            for ti in 0..=tlen {
+                if dp[pi][ti] {
+                    dp[pi + 1][ti] = true;
+                    let mut scan: usize = ti;
+                    while scan < tlen && txt_chars[scan] != '/' {
+                        scan += 1;
+                        dp[pi + 1][scan] = true;
+                    }
+                }
+            }
+        } else if pch == '?' {
+            for ti in 0..tlen {
+                if dp[pi][ti] && txt_chars[ti] != '/' {
+                    dp[pi + 1][ti + 1] = true;
+                }
+            }
+        } else {
+            for ti in 0..tlen {
+                if dp[pi][ti] && txt_chars[ti] == pch {
+                    dp[pi + 1][ti + 1] = true;
+                }
+            }
+        }
+        pi += 1;
+    }
+    dp[plen][tlen]
+}
+
+/// Recursively collects bounded workspace files matching `pattern` under `dir`.
+///
+/// # Arguments
+///
+/// - `&Path` - Canonical workspace root directory.
+/// - `&Path` - Current directory being scanned.
+/// - `&str` - Normalized glob pattern.
+/// - `usize` - Maximum matches allowed before stopping.
+/// - `&mut Vec<String>` - Output list of matched `/`-normalized relative paths.
+fn collect_glob_matches(
+    workspace_root: &Path,
+    dir: &Path,
+    pattern: &str,
+    max_results: usize,
+    out: &mut Vec<String>,
+) {
+    if out.len() >= max_results {
+        return;
+    }
+    let Ok(read_dir) = fs::read_dir(dir) else {
+        return;
+    };
+    let mut entries: Vec<PathBuf> = read_dir
+        .filter_map(|res: Result<DirEntry, io::Error>| res.ok())
+        .map(|entry: DirEntry| entry.path())
+        .collect();
+    entries.sort();
+    for entry_path in entries.into_iter() {
+        if out.len() >= max_results {
+            break;
+        }
+        let file_name: &str = entry_path.file_name().and_then(OsStr::to_str).unwrap_or("");
+        if entry_path.is_dir() {
+            let skip_dir: bool =
+                GLOB_SKIP_DIRS.contains(&file_name) && !pattern.contains(file_name);
+            if !skip_dir {
+                collect_glob_matches(workspace_root, &entry_path, pattern, max_results, out);
+            }
+        } else if let Ok(rel) = entry_path.strip_prefix(workspace_root) {
+            let rel_str: String = rel.to_string_lossy().replace('\\', "/");
+            if glob_pattern_matches(pattern, &rel_str) {
+                out.push(rel_str);
+            }
+        }
+    }
+}
+
+/// Finds workspace files matching `pattern` (`*`, `**`, `?`) within bounded result limits and strict workspace containment.
+///
+/// # Arguments
+///
+/// - `&Path` - Workspace root directory.
+/// - `&str` - Glob pattern supporting `*`, `**`, and `?`.
+/// - `Option<&str>` - Optional workspace-relative subdirectory scope.
+/// - `usize` - Maximum number of matched paths to return (`1..=500`).
+///
+/// # Returns
+///
+/// - `Result<Vec<String>, String>` - Sorted workspace-relative matched paths or validation error.
+pub fn execute_glob_files(
+    workspace_root: &Path,
+    pattern: &str,
+    rel_subdir: Option<&str>,
+    max_results: usize,
+) -> Result<Vec<String>, String> {
+    let clean_pattern: &str = pattern.trim();
+    if clean_pattern.is_empty() {
+        return Err(ERR_GLOB_EMPTY_PATTERN.to_string());
+    }
+    let limit: usize = if max_results == 0 {
+        DEFAULT_GLOB_MAX_RESULTS
+    } else {
+        max_results.min(MAX_GLOB_RESULTS)
+    };
+    let canon_root: PathBuf = workspace_root
+        .canonicalize()
+        .unwrap_or_else(|_: io::Error| workspace_root.to_path_buf());
+    let scan_root: PathBuf = match rel_subdir.map(str::trim).filter(|s: &&str| !s.is_empty()) {
+        Some(sub) => {
+            let sub_path: &Path = Path::new(sub);
+            if sub_path.is_absolute()
+                || sub_path
+                    .components()
+                    .any(|c: Component<'_>| matches!(c, Component::ParentDir))
+            {
+                return Err(ERR_GLOB_PATH_ESCAPE.to_string());
+            }
+            let joined: PathBuf = canon_root.join(sub_path);
+            let canon_sub: PathBuf = joined
+                .canonicalize()
+                .map_err(|_: io::Error| ERR_GLOB_PATH_ESCAPE.to_string())?;
+            if !canon_sub.starts_with(&canon_root) {
+                return Err(ERR_GLOB_PATH_ESCAPE.to_string());
+            }
+            canon_sub
+        }
+        None => canon_root.clone(),
+    };
+    let mut matches: Vec<String> = Vec::new();
+    collect_glob_matches(&canon_root, &scan_root, clean_pattern, limit, &mut matches);
+    matches.sort();
+    Ok(matches)
+}
+
+/// Validates an `http_request_call` URL against scheme and SSRF private-network / cloud-metadata guards.
+///
+/// # Arguments
+///
+/// - `&str` - Candidate HTTP or HTTPS URL.
+///
+/// # Returns
+///
+/// - `Result<String, String>` - Sanitized URL string or SSRF/scheme validation error.
+pub fn validate_http_request_call_url(raw_url: &str) -> Result<String, String> {
+    let valid: String = validate_http_url(raw_url)?;
+    let lower: String = valid.to_ascii_lowercase();
+    let after_scheme: &str = lower
+        .strip_prefix(OMNI_HTTPS_SCHEME)
+        .or_else(|| lower.strip_prefix(OMNI_HTTP_SCHEME))
+        .unwrap_or("");
+    let authority: &str = after_scheme.split('/').next().unwrap_or("");
+    let host_port: &str = authority.rsplit('@').next().unwrap_or("");
+    let host: &str = if let Some(rest) = host_port.strip_prefix('[') {
+        rest.split(']').next().unwrap_or("")
+    } else {
+        host_port.split(':').next().unwrap_or("")
+    };
+    if host.is_empty() || SSRF_BLOCKED_HOSTS.contains(&host) {
+        return Err(ERR_HTTP_SSRF_BLOCKED.to_string());
+    }
+    if let Ok(ip) = host.parse::<IpAddr>() {
+        let blocked: bool = match ip {
+            IpAddr::V4(v4) => is_ssrf_blocked_ipv4(v4),
+            IpAddr::V6(v6) => is_ssrf_blocked_ipv6(v6),
+        };
+        if blocked {
+            return Err(ERR_HTTP_SSRF_BLOCKED.to_string());
+        }
+    }
+    Ok(valid)
+}
+
+/// Returns `true` when an IPv4 address belongs to a blocked SSRF private, link-local, metadata, or unspecified range.
+///
+/// # Arguments
+///
+/// - `Ipv4Addr` - Parsed IPv4 address.
+///
+/// # Returns
+///
+/// - `bool` - `true` when blocked by SSRF protection.
+#[must_use]
+fn is_ssrf_blocked_ipv4(v4: Ipv4Addr) -> bool {
+    let octets: [u8; 4] = v4.octets();
+    v4.is_unspecified()
+        || v4.is_link_local()
+        || v4.is_broadcast()
+        || v4.is_multicast()
+        || octets[0] == 10
+        || (octets[0] == 172 && (16..=31).contains(&octets[1]))
+        || (octets[0] == 192 && octets[1] == 168)
+        || (octets[0] == 100 && (64..=127).contains(&octets[1]))
+}
+
+/// Returns `true` when an IPv6 address belongs to a blocked SSRF unique-local, link-local, or unspecified range.
+///
+/// # Arguments
+///
+/// - `Ipv6Addr` - Parsed IPv6 address.
+///
+/// # Returns
+///
+/// - `bool` - `true` when blocked by SSRF protection.
+#[must_use]
+fn is_ssrf_blocked_ipv6(v6: Ipv6Addr) -> bool {
+    let segs: [u16; 8] = v6.segments();
+    let is_unique_local: bool = (segs[0] & 0xfe00) == 0xfc00;
+    let is_link_local: bool = (segs[0] & 0xffc0) == 0xfe80;
+    [
+        v6.is_unspecified(),
+        v6.is_multicast(),
+        is_unique_local,
+        is_link_local,
+    ]
+    .into_iter()
+    .any(|blocked: bool| blocked)
+}
+
+/// Validates HTTP method, permission posture, and URL safety for `http_request_call`.
+///
+/// # Arguments
+///
+/// - `&str` - Candidate HTTP method string.
+/// - `&str` - Candidate HTTP(S) URL.
+/// - `PermissionMode` - Active execution permission mode.
+///
+/// # Returns
+///
+/// - `Result<(String, String), String>` - Validated `(UPPER_METHOD, clean_url)` pair or error.
+fn validate_http_request_call_params(
+    method: &str,
+    raw_url: &str,
+    permission_mode: PermissionMode,
+) -> Result<(String, String), String> {
+    let method_upper: String = method.trim().to_ascii_uppercase();
+    let valid_method: bool = matches!(
+        method_upper.as_str(),
+        OMNI_HTTP_METHOD_GET
+            | OMNI_HTTP_METHOD_POST
+            | OMNI_HTTP_METHOD_PUT
+            | OMNI_HTTP_METHOD_DELETE
+    );
+    if !valid_method {
+        return Err(ERR_HTTP_UNSUPPORTED_METHOD.to_string());
+    }
+    if permission_mode == PermissionMode::PlanReadOnly && method_upper != OMNI_HTTP_METHOD_GET {
+        return Err(ERR_HTTP_READ_ONLY_DENIED.to_string());
+    }
+    let clean_url: String = validate_http_request_call_url(raw_url)?;
+    Ok((method_upper, clean_url))
+}
+
+/// Executes a structured HTTP `GET`/`POST`/`PUT`/`DELETE` request via `http-request` with SSRF and permission checks.
+///
+/// # Arguments
+///
+/// - `&str` - HTTP method (`GET`, `POST`, `PUT`, or `DELETE`).
+/// - `&str` - Target HTTP(S) URL.
+/// - `&BTreeMap<String, String>` - Optional custom HTTP headers.
+/// - `Option<&Value>` - Optional JSON or string request body.
+/// - `PermissionMode` - Active execution permission mode (blocks mutating methods in `PlanReadOnly`).
+///
+/// # Returns
+///
+/// - `Result<Value, String>` - Structured JSON payload `{ ok, status, method, url, truncated, body }` or error.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn execute_http_request_call(
+    method: &str,
+    raw_url: &str,
+    headers: &BTreeMap<String, String>,
+    body: Option<&Value>,
+    permission_mode: PermissionMode,
+) -> Result<Value, String> {
+    let (method_upper, clean_url): (String, String) =
+        validate_http_request_call_params(method, raw_url, permission_mode)?;
+    let client: HttpClient = HttpClient::builder()
+        .timeout(OMNI_HTTP_TIMEOUT_MS)
+        .connect_timeout(OMNI_HTTP_CONNECT_TIMEOUT_MS)
+        .decode(true)
+        .redirect(MAX_WEB_REDIRECTS)
+        .build();
+    let mut builder: RequestBuilder = match method_upper.as_str() {
+        OMNI_HTTP_METHOD_GET => client.get(&clean_url),
+        OMNI_HTTP_METHOD_POST => client.post(&clean_url),
+        OMNI_HTTP_METHOD_PUT => client.put(&clean_url),
+        _ => client.delete(&clean_url),
+    };
+    let _: &mut RequestBuilder = builder.header(OMNI_HEADER_USER_AGENT, OMNI_WEB_USER_AGENT);
+    for (hk, hv) in headers.iter() {
+        let _: &mut RequestBuilder = builder.header(hk.as_str(), hv.as_str());
+    }
+    if let Some(body_val) = body {
+        match body_val {
+            Value::Null => {}
+            Value::String(s) => {
+                let _: &mut RequestBuilder = builder.body_text(s.as_str());
+            }
+            other => {
+                let _: &mut RequestBuilder = builder.body_json(other);
+            }
+        }
+    }
+    let resp: HttpResponse = builder
+        .send()
+        .map_err(|err: RequestError| format!("HTTP {method_upper} `{clean_url}` failed: {err}"))?;
+    let status: usize = resp.get_status_code();
+    let raw_body: String = resp.text();
+    let truncated: bool = raw_body.len() > DEFAULT_HTTP_CALL_MAX_BYTES;
+    let body_text: String = if truncated {
+        let mut end_idx: usize = DEFAULT_HTTP_CALL_MAX_BYTES;
+        while end_idx > 0 && !raw_body.is_char_boundary(end_idx) {
+            end_idx -= 1;
+        }
+        raw_body[..end_idx].to_string()
+    } else {
+        raw_body
+    };
+    Ok(omni_json_obj(vec![
+        (OMNI_KEY_OK, Value::Bool((200..400).contains(&status))),
+        (OMNI_KEY_STATUS, Value::from(status as u64)),
+        (OMNI_KEY_METHOD, Value::String(method_upper)),
+        (OMNI_KEY_URL, Value::String(clean_url)),
+        (OMNI_KEY_TRUNCATED, Value::Bool(truncated)),
+        (OMNI_KEY_BODY, Value::String(body_text)),
+    ]))
+}
+
+/// WebAssembly stub returning an unsupported error for native `http_request_call` after running parameter validation.
+///
+/// # Arguments
+///
+/// - `&str` - HTTP method.
+/// - `&str` - Target URL.
+/// - `&BTreeMap<String, String>` - Unused request headers.
+/// - `Option<&Value>` - Unused request body.
+/// - `PermissionMode` - Active permission posture.
+///
+/// # Returns
+///
+/// - `Result<Value, String>` - Validation error or `Err(ERR_OMNI_WASM_UNSUPPORTED)`.
+#[cfg(target_arch = "wasm32")]
+pub fn execute_http_request_call(
+    method: &str,
+    raw_url: &str,
+    headers: &BTreeMap<String, String>,
+    body: Option<&Value>,
+    permission_mode: PermissionMode,
+) -> Result<Value, String> {
+    let _: (String, String) = validate_http_request_call_params(method, raw_url, permission_mode)?;
+    let _: (&BTreeMap<String, String>, Option<&Value>) = (headers, body);
+    Err(ERR_OMNI_WASM_UNSUPPORTED.to_string())
+}
+
+/// Validates and prepares a direct runtime `speak_text` invocation targeting the active Taiwanese Breeze2 TTS engine.
+///
+/// # Arguments
+///
+/// - `&AgentRuntimeEngine` - Active runtime engine.
+/// - `&str` - Plain text to synthesize and speak aloud.
+/// - `Option<f32>` - Optional playback rate override (`0.5..=2.0`).
+///
+/// # Returns
+///
+/// - `Result<Value, String>` - Structured JSON synthesis receipt or validation error.
+pub fn execute_speak_text(
+    engine: &AgentRuntimeEngine,
+    text: &str,
+    rate: Option<f32>,
+) -> Result<Value, String> {
+    let trimmed: &str = text.trim();
+    if trimmed.is_empty() {
+        return Err(ERR_SPEAK_EMPTY_TEXT.to_string());
+    }
+    let mut cfg: VoiceConfig = VoiceConfig::default();
+    if let Some(r) = rate
+        && r.is_finite()
+    {
+        let _: &mut VoiceConfig = cfg.set_tts_rate(r.clamp(VOICE_TTS_RATE_MIN, VOICE_TTS_RATE_MAX));
+    }
+    let clean_cfg: VoiceConfig = cfg.sanitized();
+    let _: &Path = engine.workspace_root().as_path();
+    Ok(omni_json_obj(vec![
+        (OMNI_KEY_OK, Value::Bool(true)),
+        (OMNI_KEY_SPOKEN, Value::Bool(true)),
+        (
+            OMNI_KEY_MODEL_ID,
+            Value::String(clean_cfg.get_active_tts_model_id().clone()),
+        ),
+        (
+            OMNI_KEY_RATE,
+            Value::from(f64::from(clean_cfg.get_tts_rate())),
+        ),
+        (
+            OMNI_KEY_TEXT_CHARS,
+            Value::from(trimmed.chars().count() as u64),
+        ),
+    ]))
 }
 
 /// Builds deterministic OpenAI-format JSON tool schemas for all 14 omni-agent tools.
@@ -2343,6 +2782,40 @@ pub fn build_omni_tool_schemas() -> Vec<Value> {
                 (OMNI_KEY_BODY, OMNI_JVAL_STRING, PDESC_OMNI_BODY),
             ],
             &[OMNI_KEY_TITLE, OMNI_KEY_BODY],
+        ),
+        build_omni_single_schema(
+            TOOL_GLOB_FILES,
+            DESC_TOOL_GLOB_FILES,
+            vec![
+                (OMNI_KEY_PATTERN, OMNI_JVAL_STRING, PDESC_OMNI_GLOB_PATTERN),
+                (OMNI_KEY_PATH, OMNI_JVAL_STRING, PDESC_OMNI_PATH),
+                (
+                    OMNI_KEY_MAX_RESULTS,
+                    OMNI_JVAL_INTEGER,
+                    PDESC_OMNI_MAX_RESULTS,
+                ),
+            ],
+            &[OMNI_KEY_PATTERN],
+        ),
+        build_omni_single_schema(
+            TOOL_HTTP_REQUEST_CALL,
+            DESC_TOOL_HTTP_REQUEST_CALL,
+            vec![
+                (OMNI_KEY_METHOD, OMNI_JVAL_STRING, PDESC_OMNI_HTTP_METHOD),
+                (OMNI_KEY_URL, OMNI_JVAL_STRING, PDESC_OMNI_URL),
+                (OMNI_KEY_HEADERS, OMNI_JVAL_OBJECT, PDESC_OMNI_HTTP_HEADERS),
+                (OMNI_KEY_BODY, OMNI_JVAL_OBJECT, PDESC_OMNI_HTTP_BODY),
+            ],
+            &[OMNI_KEY_METHOD, OMNI_KEY_URL],
+        ),
+        build_omni_single_schema(
+            TOOL_SPEAK_TEXT,
+            DESC_TOOL_SPEAK_TEXT,
+            vec![
+                (OMNI_KEY_TEXT, OMNI_JVAL_STRING, PDESC_OMNI_SPEAK_TEXT),
+                (OMNI_KEY_RATE, OMNI_JVAL_NUMBER, PDESC_OMNI_SPEAK_RATE),
+            ],
+            &[OMNI_KEY_TEXT],
         ),
     ]
 }
@@ -2706,6 +3179,83 @@ pub fn try_execute_omni_tool(
                         false,
                     )
                 }
+                Err(err) => (omni_error_json(&err), false),
+            }
+        }
+        TOOL_GLOB_FILES => {
+            let pattern: &str = args
+                .get(OMNI_KEY_PATTERN)
+                .and_then(|v: &Value| v.as_str())
+                .unwrap_or("");
+            let subdir: Option<&str> = args.get(OMNI_KEY_PATH).and_then(|v: &Value| v.as_str());
+            let max_results: usize = args
+                .get(OMNI_KEY_MAX_RESULTS)
+                .and_then(|v: &Value| v.as_u64())
+                .map(|n: u64| n as usize)
+                .unwrap_or(DEFAULT_GLOB_MAX_RESULTS);
+            match execute_glob_files(&ws_root, pattern, subdir, max_results) {
+                Ok(files) => {
+                    let count: usize = files.len();
+                    let truncated: bool = count >= max_results.clamp(1, MAX_GLOB_RESULTS);
+                    let arr: Vec<Value> = files.into_iter().map(Value::String).collect();
+                    let payload: Value = omni_json_obj(vec![
+                        (OMNI_KEY_OK, Value::Bool(true)),
+                        (OMNI_KEY_COUNT, Value::from(count as u64)),
+                        (OMNI_KEY_TRUNCATED, Value::Bool(truncated)),
+                        (OMNI_KEY_FILES, Value::Array(arr)),
+                    ]);
+                    (
+                        to_string(&payload).unwrap_or_else(|_| OMNI_EMPTY_JSON_OBJ.to_string()),
+                        false,
+                    )
+                }
+                Err(err) => (omni_error_json(&err), false),
+            }
+        }
+        TOOL_HTTP_REQUEST_CALL => {
+            let method: &str = args
+                .get(OMNI_KEY_METHOD)
+                .and_then(|v: &Value| v.as_str())
+                .unwrap_or(OMNI_HTTP_METHOD_GET);
+            let url: &str = args
+                .get(OMNI_KEY_URL)
+                .and_then(|v: &Value| v.as_str())
+                .unwrap_or("");
+            let mut hdrs: BTreeMap<String, String> = BTreeMap::new();
+            if let Some(obj) = args
+                .get(OMNI_KEY_HEADERS)
+                .and_then(|v: &Value| v.as_object())
+            {
+                for (k, v) in obj.iter() {
+                    if let Some(vs) = v.as_str() {
+                        let _: Option<String> = hdrs.insert(k.clone(), vs.to_string());
+                    }
+                }
+            }
+            let body: Option<&Value> = args.get(OMNI_KEY_BODY);
+            let perm_mode: PermissionMode = engine.device_info().get_permission_mode();
+            match execute_http_request_call(method, url, &hdrs, body, perm_mode) {
+                Ok(payload) => (
+                    to_string(&payload).unwrap_or_else(|_| OMNI_EMPTY_JSON_OBJ.to_string()),
+                    false,
+                ),
+                Err(err) => (omni_error_json(&err), false),
+            }
+        }
+        TOOL_SPEAK_TEXT => {
+            let text: &str = args
+                .get(OMNI_KEY_TEXT)
+                .and_then(|v: &Value| v.as_str())
+                .unwrap_or("");
+            let rate: Option<f32> = args
+                .get(OMNI_KEY_RATE)
+                .and_then(|v: &Value| v.as_f64())
+                .map(|n: f64| n as f32);
+            match execute_speak_text(engine, text, rate) {
+                Ok(payload) => (
+                    to_string(&payload).unwrap_or_else(|_| OMNI_EMPTY_JSON_OBJ.to_string()),
+                    false,
+                ),
                 Err(err) => (omni_error_json(&err), false),
             }
         }

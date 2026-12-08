@@ -50,7 +50,7 @@ use std::{
     fs::ReadDir,
     io::{BufRead, BufReader, Write},
     mem::transmute,
-    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream, UdpSocket},
+    net::{SocketAddr, TcpListener, TcpStream, UdpSocket},
     num::NonZeroUsize,
     panic::{AssertUnwindSafe, catch_unwind},
     process::{Child, ChildStdin, ChildStdout, Command, ExitStatus, Output, Stdio},
@@ -70,6 +70,7 @@ use std::{
     ffi::OsStr,
     fs::{self, DirEntry, File, Metadata},
     io::{self, Read},
+    net::{IpAddr, Ipv4Addr, Ipv6Addr},
     path::{Component, Path, PathBuf},
     str::SplitWhitespace,
     sync::{

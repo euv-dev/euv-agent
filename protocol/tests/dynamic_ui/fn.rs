@@ -239,3 +239,171 @@ fn rejects_live_euv_app_exceeding_nesting_depth_limit() {
     };
     assert!(validate_dynamic_ui_block(&deep_app).is_err());
 }
+
+#[test]
+fn parses_enriched_control_flow_gpu_nodes_array_ops_fences_and_aliases() {
+    let fenced_payload: String = format!(
+        "```json\n{}\n```",
+        r##"{
+            "type": "live_app",
+            "title": "Enriched Euv Studio",
+            "state": {
+                "show_details": true,
+                "step": 1,
+                "tasks": [
+                    { "title": "Build GPU Canvas", "done": false },
+                    { "title": "Wire 3D Viewport", "done": true }
+                ]
+            },
+            "root": {
+                "type": "vstack",
+                "gap": 10,
+                "children": [
+                    {
+                        "type": "hstack",
+                        "wrap": true,
+                        "children": [
+                            { "type": "stat", "label": "Tasks", "value": "{{len(state.tasks)}}", "delta": "+2", "tone": "primary" },
+                            { "type": "btn", "label": "Add Task", "variant": "primary", "action_id": "add" },
+                            { "type": "btn", "label": "Reset", "variant": "outline", "action_id": "reset" }
+                        ]
+                    },
+                    { "type": "steps", "items": ["Design", "Build", "Verify"], "active_expr": "state.step" },
+                    {
+                        "type": "if",
+                        "when_expr": "state.show_details",
+                        "then_nodes": [
+                            {
+                                "type": "collapsible",
+                                "title": "Metadata & Visuals",
+                                "default_open": true,
+                                "children": [
+                                    {
+                                        "type": "key_value",
+                                        "items": [
+                                            { "key": "Engine", "value": "euv GPU" },
+                                            { "key": "Step", "value": "{{state.step}}" }
+                                        ]
+                                    },
+                                    {
+                                        "type": "canvas2d",
+                                        "width": 320,
+                                        "height": 160,
+                                        "background": "#101828",
+                                        "commands": [
+                                            { "op": "rect", "x": 10, "y": 10, "w": 60, "h": 30, "radius": 6, "tone": "primary" },
+                                            { "op": "circle", "cx": 110, "cy": 40, "r": 16, "tone": "success" },
+                                            { "op": "line", "x1": 10, "y1": 80, "x2": 200, "y2": 80, "width": 2, "tone": "warning" },
+                                            { "op": "polyline", "points": [[20, 120], [80, 95], [150, 130], [220, 100]], "width": 2, "tone": "primary" },
+                                            { "op": "text", "x": 14, "y": 140, "text": "Count={{len(state.tasks)}}", "size": 12, "tone": "neutral" }
+                                        ]
+                                    },
+                                    {
+                                        "type": "viewport3d",
+                                        "title": "Interactive Cube",
+                                        "shape": "cube",
+                                        "accent_hex": "#3b82f6",
+                                        "auto_rotate": true
+                                    }
+                                ]
+                            }
+                        ],
+                        "else_nodes": [
+                            { "type": "text", "text": "Hidden", "muted": true }
+                        ]
+                    },
+                    {
+                        "type": "list",
+                        "items_key": "tasks",
+                        "item_var": "task",
+                        "index_var": "idx",
+                        "empty_text": "No tasks yet",
+                        "template": {
+                            "type": "hstack",
+                            "children": [
+                                { "type": "text", "text": "{{idx}}: {{task.title}} ({{task.done}})" },
+                                { "type": "btn", "label": "Toggle", "action_id": "toggle_task" },
+                                { "type": "btn", "label": "Rename", "action_id": "rename_task" },
+                                { "type": "btn", "label": "Delete", "variant": "destructive", "action_id": "remove_task" }
+                            ]
+                        }
+                    }
+                ]
+            },
+            "handlers": {
+                "add": [
+                    { "op": "append_item", "key": "tasks", "value_expr": "{\"title\":\"Ship\",\"done\":false}" }
+                ],
+                "toggle_task": [
+                    { "op": "toggle_item_field", "key": "tasks", "index_expr": "idx", "field": "done" }
+                ],
+                "rename_task": [
+                    { "op": "update_item_field", "key": "tasks", "index_expr": "idx", "field": "title", "value_expr": "'Done #' + idx" }
+                ],
+                "remove_task": [
+                    { "op": "remove_item", "key": "tasks", "index_expr": "idx" }
+                ],
+                "reset": [
+                    { "op": "reset_state" }
+                ]
+            }
+        }"##
+    );
+    let string_wrapped: serde_json::Value = serde_json::Value::String(fenced_payload);
+    let block: DynamicUiBlock =
+        parse_dynamic_ui_payload(&string_wrapped).expect("parses fenced enriched app");
+    assert_eq!(block.component_kind(), "live_euv_app");
+    let DynamicUiBlock::LiveEuvApp { root, handlers, .. } = &block else {
+        panic!("expected LiveEuvApp");
+    };
+    let EuvDynamicNode::Column { children, .. } = root.as_ref() else {
+        panic!("vstack should normalize to Column");
+    };
+    assert_eq!(children.len(), 4);
+    assert!(matches!(children[0], EuvDynamicNode::Row { .. }));
+    assert!(matches!(children[1], EuvDynamicNode::Steps { .. }));
+    assert!(matches!(children[2], EuvDynamicNode::Conditional { .. }));
+    assert!(matches!(children[3], EuvDynamicNode::Repeat { .. }));
+    assert!(matches!(
+        handlers
+            .get("add")
+            .and_then(|v: &Vec<DynamicLogicOp>| v.first()),
+        Some(DynamicLogicOp::AppendItem { .. })
+    ));
+    assert!(matches!(
+        handlers
+            .get("toggle_task")
+            .and_then(|v: &Vec<DynamicLogicOp>| v.first()),
+        Some(DynamicLogicOp::ToggleItemField { .. })
+    ));
+    assert!(matches!(
+        handlers
+            .get("rename_task")
+            .and_then(|v: &Vec<DynamicLogicOp>| v.first()),
+        Some(DynamicLogicOp::UpdateItemField { .. })
+    ));
+    assert!(matches!(
+        handlers
+            .get("remove_task")
+            .and_then(|v: &Vec<DynamicLogicOp>| v.first()),
+        Some(DynamicLogicOp::RemoveItem { .. })
+    ));
+    assert!(matches!(
+        handlers
+            .get("reset")
+            .and_then(|v: &Vec<DynamicLogicOp>| v.first()),
+        Some(DynamicLogicOp::ResetState)
+    ));
+    let shapes: [&str; 5] = ["cube", "octahedron", "sphere", "torus", "pyramid"];
+    for shape_name in shapes {
+        let shape_json: serde_json::Value = from_str(&format!(
+            "{{\"type\":\"live_euv_app\",\"root\":{{\"type\":\"viewport3d\",\"title\":\"Shape\",\"shape\":\"{shape_name}\",\"accent_hex\":\"#10b981\",\"auto_rotate\":false}}}}"
+        ))
+        .unwrap();
+        let parsed_shape: DynamicUiBlock = parse_dynamic_ui_payload(&shape_json).unwrap();
+        assert!(validate_dynamic_ui_block(&parsed_shape).is_ok());
+    }
+    let encoded: String = to_string(&block).unwrap();
+    let decoded: DynamicUiBlock = from_str(&encoded).unwrap();
+    assert_eq!(decoded, block);
+}

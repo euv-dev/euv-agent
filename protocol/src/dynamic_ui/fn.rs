@@ -140,6 +140,63 @@ pub(crate) fn default_increment_delta() -> f64 {
     DEFAULT_DYNAMIC_INCREMENT_DELTA
 }
 
+/// Returns the default loop item variable name (`"item"`) for `EuvDynamicNode::Repeat`.
+///
+/// # Returns
+///
+/// - `String` - Default item variable identifier.
+#[must_use]
+pub(crate) fn default_repeat_item_var() -> String {
+    DEFAULT_REPEAT_ITEM_VAR.to_string()
+}
+
+/// Returns the default loop index variable name (`"index"`) for `EuvDynamicNode::Repeat`.
+///
+/// # Returns
+///
+/// - `String` - Default index variable identifier.
+#[must_use]
+pub(crate) fn default_repeat_index_var() -> String {
+    DEFAULT_REPEAT_INDEX_VAR.to_string()
+}
+
+/// Returns the default `auto_rotate` flag (`true`) for `EuvDynamicNode::Viewport3d`.
+///
+/// # Returns
+///
+/// - `bool` - Default `auto_rotate` flag.
+#[must_use]
+pub(crate) fn default_viewport3d_auto_rotate() -> bool {
+    true
+}
+
+/// Strips optional leading/trailing triple-backtick Markdown JSON fences emitted around LLM dynamic UI payloads.
+///
+/// # Arguments
+///
+/// - `&str` - Raw string potentially wrapped in Markdown code fences.
+///
+/// # Returns
+///
+/// - `&str` - Inner JSON text slice ready for `serde_json` parsing.
+#[must_use]
+pub fn strip_dynamic_ui_json_fence(raw: &str) -> &str {
+    let trimmed: &str = raw.trim();
+    let Some(after_open) = trimmed.strip_prefix(MARKDOWN_FENCE_PREFIX) else {
+        return trimmed;
+    };
+    let body_start: &str = match after_open.find('\n') {
+        Some(nl) => &after_open[nl + 1..],
+        None => after_open,
+    };
+    let body_trimmed: &str = body_start.trim_end();
+    if let Some(without_close) = body_trimmed.strip_suffix(MARKDOWN_FENCE_PREFIX) {
+        without_close.trim()
+    } else {
+        body_trimmed.trim()
+    }
+}
+
 /// Returns `true` when `url` is a syntactically safe non-empty `http://` or `https://` web URL.
 ///
 /// # Arguments
@@ -205,11 +262,28 @@ fn validate_dynamic_node(
         | EuvDynamicNode::Row { children, .. }
         | EuvDynamicNode::Card { children, .. }
         | EuvDynamicNode::Grid { children, .. }
-        | EuvDynamicNode::Scroll { children, .. } => {
+        | EuvDynamicNode::Scroll { children, .. }
+        | EuvDynamicNode::Collapsible { children, .. } => {
             for child in children.iter() {
                 validate_dynamic_node(child, depth + 1, total_nodes)?;
             }
             Ok(())
+        }
+        EuvDynamicNode::Conditional {
+            then_nodes,
+            else_nodes,
+            ..
+        } => {
+            for child in then_nodes.iter() {
+                validate_dynamic_node(child, depth + 1, total_nodes)?;
+            }
+            for child in else_nodes.iter() {
+                validate_dynamic_node(child, depth + 1, total_nodes)?;
+            }
+            Ok(())
+        }
+        EuvDynamicNode::Repeat { template, .. } => {
+            validate_dynamic_node(template, depth + 1, total_nodes)
         }
         EuvDynamicNode::Tabs { tabs, .. } => {
             for pane in tabs.iter() {
@@ -352,10 +426,21 @@ fn normalize_dynamic_node_json(node_val: &mut serde_json::Value) {
     }
     if let Some(serde_json::Value::String(raw_type)) = obj.get(PAYLOAD_KEY_TYPE).cloned() {
         let lower: String = raw_type.trim().to_ascii_lowercase();
-        let canonical: &str = if lower == ALIAS_WEB_VIEW || lower == COMP_KIND_WEBVIEW_SURFACE {
-            ALIAS_WEBVIEW
-        } else {
-            lower.as_str()
+        let canonical: &str = match lower.as_str() {
+            ALIAS_WEB_VIEW | COMP_KIND_WEBVIEW_SURFACE => ALIAS_WEBVIEW,
+            ALIAS_VSTACK | ALIAS_VBOX => CANON_NODE_COLUMN,
+            ALIAS_HSTACK | ALIAS_HBOX => CANON_NODE_ROW,
+            ALIAS_BTN => CANON_NODE_BUTTON,
+            ALIAS_IF | ALIAS_COND => CANON_NODE_CONDITIONAL,
+            ALIAS_LIST | ALIAS_EACH | ALIAS_FOR_EACH => CANON_NODE_REPEAT,
+            ALIAS_CANVAS_2D => CANON_NODE_CANVAS2D,
+            ALIAS_VIEWPORT_3D | ALIAS_MESH_3D => CANON_NODE_VIEWPORT3D,
+            "3d" => CANON_NODE_VIEWPORT3D,
+            "kv" => CANON_NODE_KEY_VALUE,
+            ALIAS_KPI | ALIAS_METRIC => CANON_NODE_STAT,
+            ALIAS_ACCORDION | ALIAS_DETAILS => CANON_NODE_COLLAPSIBLE,
+            ALIAS_STEPPER => CANON_NODE_STEPS,
+            other => other,
         };
         if canonical != raw_type.as_str() {
             let _: Option<serde_json::Value> = obj.insert(
@@ -364,9 +449,60 @@ fn normalize_dynamic_node_json(node_val: &mut serde_json::Value) {
             );
         }
     }
-    if let Some(serde_json::Value::Array(children)) = obj.get_mut(PAYLOAD_KEY_CHILDREN) {
-        for child in children.iter_mut() {
-            normalize_dynamic_node_json(child);
+    if !obj.contains_key(PAYLOAD_KEY_WHEN_EXPR) {
+        for alt_key in [
+            PAYLOAD_KEY_WHEN,
+            PAYLOAD_KEY_CONDITION,
+            PAYLOAD_KEY_CONDITION_EXPR,
+        ]
+        .into_iter()
+        {
+            if let Some(val) = obj.remove(alt_key) {
+                let _: Option<serde_json::Value> =
+                    obj.insert(PAYLOAD_KEY_WHEN_EXPR.to_string(), val);
+                break;
+            }
+        }
+    }
+    if !obj.contains_key(PAYLOAD_KEY_THEN_NODES)
+        && let Some(val) = obj.remove(PAYLOAD_KEY_THEN)
+    {
+        let _: Option<serde_json::Value> = obj.insert(PAYLOAD_KEY_THEN_NODES.to_string(), val);
+    }
+    if !obj.contains_key(PAYLOAD_KEY_ELSE_NODES)
+        && let Some(val) = obj.remove(PAYLOAD_KEY_ELSE)
+    {
+        let _: Option<serde_json::Value> = obj.insert(PAYLOAD_KEY_ELSE_NODES.to_string(), val);
+    }
+    for array_key in [
+        PAYLOAD_KEY_CHILDREN,
+        PAYLOAD_KEY_THEN_NODES,
+        PAYLOAD_KEY_ELSE_NODES,
+    ]
+    .into_iter()
+    {
+        if let Some(serde_json::Value::Array(children)) = obj.get_mut(array_key) {
+            for child in children.iter_mut() {
+                normalize_dynamic_node_json(child);
+            }
+        }
+    }
+    if let Some(template_val) = obj.get_mut(PAYLOAD_KEY_TEMPLATE) {
+        normalize_dynamic_node_json(template_val);
+    }
+    if let Some(serde_json::Value::Array(cmds)) = obj.get_mut(PAYLOAD_KEY_COMMANDS) {
+        for cmd in cmds.iter_mut() {
+            if let Some(cmd_obj) = cmd.as_object_mut()
+                && !cmd_obj.contains_key(PAYLOAD_KEY_OP)
+            {
+                if let Some(alt) = cmd_obj.remove(PAYLOAD_KEY_CMD) {
+                    let _: Option<serde_json::Value> =
+                        cmd_obj.insert(PAYLOAD_KEY_OP.to_string(), alt);
+                } else if let Some(alt) = cmd_obj.remove(PAYLOAD_KEY_TYPE) {
+                    let _: Option<serde_json::Value> =
+                        cmd_obj.insert(PAYLOAD_KEY_OP.to_string(), alt);
+                }
+            }
         }
     }
     if let Some(serde_json::Value::Array(tabs)) = obj.get_mut(PAYLOAD_KEY_TABS) {
@@ -399,6 +535,21 @@ fn normalize_dynamic_logic_op_json(op_val: &mut serde_json::Value) {
             let _: Option<serde_json::Value> = obj.insert(PAYLOAD_KEY_OP.to_string(), alt);
         }
     }
+    if let Some(serde_json::Value::String(raw_op)) = obj.get(PAYLOAD_KEY_OP).cloned() {
+        let lower: String = raw_op.trim().to_ascii_lowercase();
+        let canonical: &str = match lower.as_str() {
+            ALIAS_OP_APPEND => CANON_OP_APPEND_ITEM,
+            ALIAS_OP_REMOVE => CANON_OP_REMOVE_ITEM,
+            ALIAS_OP_RESET => CANON_OP_RESET_STATE,
+            other => other,
+        };
+        if canonical != raw_op.as_str() {
+            let _: Option<serde_json::Value> = obj.insert(
+                PAYLOAD_KEY_OP.to_string(),
+                serde_json::Value::String(canonical.to_string()),
+            );
+        }
+    }
     if let Some(serde_json::Value::Array(then_list)) = obj.get_mut(PAYLOAD_KEY_THEN_OPS) {
         for item in then_list.iter_mut() {
             normalize_dynamic_logic_op_json(item);
@@ -424,7 +575,8 @@ fn unwrap_dynamic_ui_object(
     args: &serde_json::Value,
 ) -> Result<Map<String, serde_json::Value>, String> {
     if let Some(raw_str) = args.as_str() {
-        let parsed: serde_json::Value = from_str::<serde_json::Value>(raw_str.trim())
+        let clean_str: &str = strip_dynamic_ui_json_fence(raw_str);
+        let parsed: serde_json::Value = from_str::<serde_json::Value>(clean_str)
             .map_err(|err: Error| format!("{ERR_INVALID_DYNAMIC_UI_PAYLOAD}: {err}"))?;
         return unwrap_dynamic_ui_object(&parsed);
     }
@@ -1272,7 +1424,8 @@ fn find_auto_open_webview_in_node(
         | EuvDynamicNode::Row { children, .. }
         | EuvDynamicNode::Card { children, .. }
         | EuvDynamicNode::Grid { children, .. }
-        | EuvDynamicNode::Scroll { children, .. } => {
+        | EuvDynamicNode::Scroll { children, .. }
+        | EuvDynamicNode::Collapsible { children, .. } => {
             for child in children.iter() {
                 if let Some(found) = find_auto_open_webview_in_node(child, state) {
                     return Some(found);
@@ -1280,6 +1433,19 @@ fn find_auto_open_webview_in_node(
             }
             None
         }
+        EuvDynamicNode::Conditional {
+            then_nodes,
+            else_nodes,
+            ..
+        } => {
+            for child in then_nodes.iter().chain(else_nodes.iter()) {
+                if let Some(found) = find_auto_open_webview_in_node(child, state) {
+                    return Some(found);
+                }
+            }
+            None
+        }
+        EuvDynamicNode::Repeat { template, .. } => find_auto_open_webview_in_node(template, state),
         EuvDynamicNode::Tabs { tabs, .. } => {
             for pane in tabs.iter() {
                 for child in pane.get_children().iter() {

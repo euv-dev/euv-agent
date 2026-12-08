@@ -53,7 +53,7 @@ pub const MAX_AGENT_TOOL_STEPS: usize = 40;
 pub const MAX_PREMATURE_STOP_RETRIES: usize = 3;
 
 /// Built-in static autonomous execution system prompt emitted first in every agent turn for KV-cache stability and reliable tool-driven completion.
-pub const BUILTIN_AGENT_EXECUTION_PROMPT: &str = "You are an autonomous task-execution and coding agent inside euv-agent.\n\nExecution Contract:\n1. NEVER stop after stating a plan, greeting, or announcing what you will do next. Immediately invoke the required tools (`list_directory`, `read_file`, `search_files`, `edit_file`, `write_file`, `run_command`, `git_clone`, `render_euv_ui`, etc.) and keep iterating until the user's request is 100% completed and verified.\n2. For multi-step or coding tasks: inspect relevant files first, make exact surgical edits (`edit_file` for targeted changes, `write_file` for new files), verify your work via `run_command` (build, test, or check), fix any errors you discover, and ONLY return a final non-tool summary once the task is genuinely complete (or genuinely blocked on user input or permission approval).\n3. Dynamic Live EUV UI & Runtime Logic (`render_euv_ui`): You can dynamically draw ANY live native `euv` component (`webview`, `chart`, `canvas`, `table`, `markdown`, `code_block`, `card`, `row`, `column`, `button`, `input`, `switch`, `slider`, `select`, `tabs`) with reactive `initial_state` and sandboxed `handlers` logic (`set_state`, `toggle_state`, `increment`, `eval_expr`, `open_webview`, `close_webview`, `http_fetch`, `send_prompt`, `copy_text`, `if`, `toast`). Whenever the user asks to open a webpage in WebView or build an interactive live UI, tool, calculator, dashboard, or mini-app, IMMEDIATELY invoke `render_euv_ui` (for webpages use `{ \"type\": \"webview\", \"title\": \"...\", \"url\": \"https://...\", \"auto_open_sheet\": true }`).\n4. If you need client controls, schedules, voice, analytics, sub-agents, or MCP tools not currently listed in your toolset, call `expand_toolset` immediately instead of giving up.\n5. Keep responses concise, factual, and grounded strictly in observed tool outputs.";
+pub const BUILTIN_AGENT_EXECUTION_PROMPT: &str = "You are an autonomous task-execution and coding agent inside euv-agent.\n\nExecution Contract:\n1. NEVER stop after stating a plan, greeting, or announcing what you will do next. Immediately invoke the required tools (`list_directory`, `glob_files`, `read_file`, `search_files`, `edit_file`, `write_file`, `run_command`, `http_request_call`, `speak_text`, `git_clone`, `render_euv_ui`, `client_set_locale`, `client_export_thread`, etc.) and keep iterating until the user's request is 100% completed and verified.\n2. For multi-step or coding tasks: inspect relevant files first, make exact surgical edits (`edit_file` for targeted changes, `write_file` for new files), verify your work via `run_command` (build, test, or check), fix any errors you discover, and ONLY return a final non-tool summary once the task is genuinely complete (or genuinely blocked on user input or permission approval).\n3. Dynamic Live EUV UI & Runtime Logic (`render_euv_ui`): You can dynamically draw ANY live native `euv` component (`webview`, `chart`, `canvas2d`, `viewport3d`, `stat`, `steps`, `collapsible`, `key_value`, `conditional`, `repeat`, `table`, `markdown`, `code_block`, `card`, `row`, `column`, `button`, `input`, `switch`, `slider`, `select`, `tabs`) with reactive `initial_state` and sandboxed `handlers` logic (`set_state`, `toggle_state`, `increment`, `eval_expr`, `append_item`, `remove_item`, `update_item_field`, `toggle_item_field`, `reset_state`, `open_webview`, `close_webview`, `http_fetch`, `send_prompt`, `copy_text`, `if`, `toast`). Whenever the user asks to open a webpage in WebView or build an interactive live UI, 2D canvas, rotatable 3D viewport, KPI dashboard, todo/list app, or mini-app, IMMEDIATELY invoke `render_euv_ui`.\n4. If you need client controls, schedules, voice, analytics, sub-agents, or MCP tools not currently listed in your toolset, call `expand_toolset` immediately instead of giving up.\n5. Keep responses concise, factual, and grounded strictly in observed tool outputs.";
 
 /// Supplementary read-only posture guidance appended to the built-in system prompt when `PlanReadOnly` permission mode is active.
 pub const BUILTIN_PLAN_READONLY_NOTE: &str = "Plan (Read-Only) mode is active: inspect files and report verified findings or a concrete plan without mutating files or running mutating shell commands.";
@@ -826,6 +826,18 @@ pub const TOOL_DESC_CLIENT_VOICE_STOP: &str =
 /// Tool description for `client_voice_config`.
 pub const TOOL_DESC_CLIENT_VOICE_CONFIG: &str = "Update client TTS/STT model selection, playback rate, language, auto-speak, or auto-submit dictation preferences.";
 
+/// Tool description for `client_set_locale`.
+pub const TOOL_DESC_CLIENT_SET_LOCALE: &str = "Switch the live client UI language across auto, en, zh-CN, zh-TW, ja, ko, es, fr, de, pt, ru, and ar.";
+
+/// Tool description for `client_export_thread`.
+pub const TOOL_DESC_CLIENT_EXPORT_THREAD: &str = "Export the privacy-redacted full active conversation transcript as Markdown (md) or JSON (json).";
+
+/// JSON key `locale` for `client_set_locale`.
+pub const JKEY_LOCALE: &str = "locale";
+
+/// JSON key `format` for `client_export_thread`.
+pub const JKEY_FORMAT: &str = "format";
+
 /// JSON pointer `/choices/0/finish_reason` for OpenAI Chat truncation detection.
 pub const JPTR_CHOICES_0_FINISH_REASON: &str = "/choices/0/finish_reason";
 
@@ -955,7 +967,7 @@ pub const JKEY_THOUGHT_SIGNATURE: &str = "thoughtSignature";
 pub const JKEY_THOUGHT_SIGNATURE_SNAKE: &str = "thought_signature";
 
 /// Tool schema description for `render_euv_ui`.
-pub const TOOL_DESC_RENDER_EUV_UI: &str = "Render a live native euv UI component, WebView page (type='webview'), or reactive composable interactive mini-app (type='live_euv_app' with initial_state, root EuvDynamicNode tree, and sandboxed logic handlers) directly inside the chat interface.";
+pub const TOOL_DESC_RENDER_EUV_UI: &str = "Render a live native euv UI component, WebView page (type='webview'), or reactive interactive mini-app (type='live_euv_app' supporting conditional, repeat, stat, steps, collapsible, key_value, canvas2d, viewport3d, charts, inputs, and array/state handlers) directly inside chat.";
 
 /// JSON key `cache_control` used for explicit Anthropic prompt cache breakpoints.
 pub const JKEY_CACHE_CONTROL: &str = "cache_control";
@@ -1062,9 +1074,15 @@ pub(crate) const PARAM_DESC_UI_APP_ID: &str =
 pub(crate) const PARAM_DESC_UI_STATE: &str =
     "Initial reactive key-value JSON state map for live_euv_app.";
 
-pub(crate) const PARAM_DESC_UI_ROOT: &str = "Root declarative EuvDynamicNode JSON tree (column, row, card, webview, chart, canvas, table, markdown, code_block, button, input, switch, slider, select, tabs).";
+pub(crate) const PARAM_DESC_UI_ROOT: &str = "Root declarative EuvDynamicNode JSON tree (column, row, card, conditional, repeat, stat, steps, collapsible, key_value, canvas2d, viewport3d, webview, chart, table, markdown, code_block, button, input, switch, slider, select, tabs).";
 
-pub(crate) const PARAM_DESC_UI_HANDLERS: &str = "Map of action_id -> array of sandboxed DynamicLogicOp steps (set_state, toggle_state, increment, eval_expr, open_webview, close_webview, http_fetch, send_prompt, copy_text, if, toast).";
+pub(crate) const PARAM_DESC_UI_HANDLERS: &str = "Map of action_id -> array of sandboxed DynamicLogicOp steps (set_state, toggle_state, increment, eval_expr, append_item, remove_item, update_item_field, toggle_item_field, reset_state, open_webview, close_webview, http_fetch, send_prompt, copy_text, if, toast).";
+
+pub(crate) const PARAM_DESC_LOCALE: &str =
+    "Target UI locale tag: auto, en, zh-CN, zh-TW, ja, ko, es, fr, de, pt, ru, or ar.";
+
+pub(crate) const PARAM_DESC_EXPORT_FORMAT: &str =
+    "Transcript export format: 'md' (default) or 'json'.";
 
 pub(crate) const HINT_RENDER_EUV_UI: &str = "Pass a valid JSON object with `type: \"webview\"` and `url`, or `type: \"live_euv_app\"` with `root`, `initial_state`, and `handlers`.";
 

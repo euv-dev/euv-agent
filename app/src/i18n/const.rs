@@ -568,6 +568,12 @@ pub const I18N_KEY_VISION_CAPTURING: &str = "vision.capturing";
 /// Translation key for active live vision attachment hint.
 pub const I18N_KEY_VISION_LIVE_HINT: &str = "vision.live_attached_hint";
 
+/// Translation key for Settings Appearance toggle controlling scroll-to-hide navigation bar and composer dock.
+pub const I18N_KEY_SET_ROW_AUTO_HIDE_CHROME: &str = "settings.row_auto_hide_chrome";
+
+/// Translation key for the subtle floating pill button revealing hidden top navigation bar and composer dock.
+pub const I18N_KEY_CHAT_REVEAL_CHROME: &str = "chat.reveal_chrome";
+
 pub(crate) const I18N_FALLBACK_EMPTY: &str = "";
 
 pub(crate) const I18N_LANG_EN: &str = "en";

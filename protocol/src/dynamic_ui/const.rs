@@ -52,6 +52,15 @@ pub const DEFAULT_DYNAMIC_CANVAS_FONT_PX: f32 = 13.0;
 /// Default numeric increment delta for `DynamicLogicOp::Increment`.
 pub const DEFAULT_DYNAMIC_INCREMENT_DELTA: f64 = 1.0;
 
+/// Default loop item binding variable name for `EuvDynamicNode::Repeat`.
+pub const DEFAULT_REPEAT_ITEM_VAR: &str = "item";
+
+/// Default loop index binding variable name for `EuvDynamicNode::Repeat`.
+pub const DEFAULT_REPEAT_INDEX_VAR: &str = "index";
+
+/// Default 3D viewport accent hex color when omitted.
+pub const DEFAULT_VIEWPORT3D_ACCENT_HEX: &str = "#3b82f6";
+
 /// Maximum permitted nesting depth for declarative `EuvDynamicNode` trees.
 pub const MAX_DYNAMIC_NODE_DEPTH: usize = 16;
 
@@ -161,11 +170,57 @@ pub(crate) const PAYLOAD_KEY_OP: &str = "op";
 pub(crate) const PAYLOAD_KEY_ACTION: &str = "action";
 pub(crate) const PAYLOAD_KEY_THEN_OPS: &str = "then_ops";
 pub(crate) const PAYLOAD_KEY_ELSE_OPS: &str = "else_ops";
+pub(crate) const PAYLOAD_KEY_THEN_NODES: &str = "then_nodes";
+pub(crate) const PAYLOAD_KEY_ELSE_NODES: &str = "else_nodes";
+pub(crate) const PAYLOAD_KEY_THEN: &str = "then";
+pub(crate) const PAYLOAD_KEY_ELSE: &str = "else";
+pub(crate) const PAYLOAD_KEY_WHEN_EXPR: &str = "when_expr";
+pub(crate) const PAYLOAD_KEY_WHEN: &str = "when";
+pub(crate) const PAYLOAD_KEY_CONDITION: &str = "condition";
+pub(crate) const PAYLOAD_KEY_CONDITION_EXPR: &str = "condition_expr";
+pub(crate) const PAYLOAD_KEY_TEMPLATE: &str = "template";
+pub(crate) const PAYLOAD_KEY_COMMANDS: &str = "commands";
+pub(crate) const PAYLOAD_KEY_CMD: &str = "cmd";
 
 pub(crate) const ALIAS_WEBVIEW: &str = "webview";
 pub(crate) const ALIAS_WEB_VIEW: &str = "web_view";
 pub(crate) const ALIAS_LIVE_APP: &str = "live_app";
 pub(crate) const ALIAS_APP: &str = "app";
+pub(crate) const ALIAS_VSTACK: &str = "vstack";
+pub(crate) const ALIAS_VBOX: &str = "vbox";
+pub(crate) const ALIAS_HSTACK: &str = "hstack";
+pub(crate) const ALIAS_HBOX: &str = "hbox";
+pub(crate) const ALIAS_BTN: &str = "btn";
+pub(crate) const ALIAS_IF: &str = "if";
+pub(crate) const ALIAS_COND: &str = "cond";
+pub(crate) const ALIAS_LIST: &str = "list";
+pub(crate) const ALIAS_EACH: &str = "each";
+pub(crate) const ALIAS_FOR_EACH: &str = "for_each";
+pub(crate) const ALIAS_CANVAS_2D: &str = "canvas_2d";
+pub(crate) const ALIAS_VIEWPORT_3D: &str = "viewport_3d";
+pub(crate) const ALIAS_MESH_3D: &str = "mesh3d";
+pub(crate) const ALIAS_KPI: &str = "kpi";
+pub(crate) const ALIAS_METRIC: &str = "metric";
+pub(crate) const ALIAS_ACCORDION: &str = "accordion";
+pub(crate) const ALIAS_DETAILS: &str = "details";
+pub(crate) const ALIAS_STEPPER: &str = "stepper";
+pub(crate) const CANON_NODE_COLUMN: &str = "column";
+pub(crate) const CANON_NODE_ROW: &str = "row";
+pub(crate) const CANON_NODE_BUTTON: &str = "button";
+pub(crate) const CANON_NODE_CONDITIONAL: &str = "conditional";
+pub(crate) const CANON_NODE_REPEAT: &str = "repeat";
+pub(crate) const CANON_NODE_CANVAS2D: &str = "canvas2d";
+pub(crate) const CANON_NODE_VIEWPORT3D: &str = "viewport3d";
+pub(crate) const CANON_NODE_KEY_VALUE: &str = "key_value";
+pub(crate) const CANON_NODE_STAT: &str = "stat";
+pub(crate) const CANON_NODE_COLLAPSIBLE: &str = "collapsible";
+pub(crate) const CANON_NODE_STEPS: &str = "steps";
+pub(crate) const ALIAS_OP_APPEND: &str = "append";
+pub(crate) const ALIAS_OP_REMOVE: &str = "remove";
+pub(crate) const ALIAS_OP_RESET: &str = "reset";
+pub(crate) const CANON_OP_APPEND_ITEM: &str = "append_item";
+pub(crate) const CANON_OP_REMOVE_ITEM: &str = "remove_item";
+pub(crate) const CANON_OP_RESET_STATE: &str = "reset_state";
 
 pub(crate) const URL_SCHEME_HTTP: &str = "http://";
 pub(crate) const URL_SCHEME_HTTPS: &str = "https://";

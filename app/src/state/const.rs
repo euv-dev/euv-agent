@@ -1293,3 +1293,18 @@ pub(crate) const MSG_VISION_FRAME_SNAPPED: &str = "Live vision frame attached to
 /// Status banner emitted when a live capture attempt fails.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const MSG_VISION_CAPTURE_UNAVAILABLE: &str = "Live capture unavailable on this device";
+
+/// Top vertical scroll offset threshold (px) below which hidden chrome immediately reveals.
+pub(crate) const CHROME_AUTO_HIDE_TOP_REVEAL_Y: f32 = 16.0;
+
+/// Minimum vertical scroll offset (px) required before downward scrolling hides topbar and composer chrome.
+pub(crate) const CHROME_AUTO_HIDE_MIN_SCROLL_Y: f32 = 48.0;
+
+/// Accumulated downward scroll delta (px) required to hide topbar and composer chrome.
+pub(crate) const CHROME_AUTO_HIDE_DOWN_THRESHOLD: f32 = 28.0;
+
+/// Accumulated upward scroll delta (px) required to reveal hidden topbar and composer chrome.
+pub(crate) const CHROME_AUTO_HIDE_UP_THRESHOLD: f32 = 18.0;
+
+/// Number of residual downward scroll momentum samples suppressed immediately after programmatic chrome reveal.
+pub(crate) const CHROME_AUTO_HIDE_SUPPRESS_TICKS: u8 = 2;

@@ -397,5 +397,7 @@
   "vision.snap": "التقاط",
   "vision.stop": "إيقاف",
   "vision.capturing": "جارٍ الالتقاط...",
-  "vision.live_attached_hint": "البث المرئي نشط"
+  "vision.live_attached_hint": "البث المرئي نشط",
+  "settings.row_auto_hide_chrome": "إخفاء شريط التنقل والإدخال عند التمرير",
+  "chat.reveal_chrome": "إظهار شريط التنقل والإدخال"
 }

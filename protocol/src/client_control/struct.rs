@@ -31,6 +31,9 @@ pub struct ClientPreferencesPatch {
     /// Optional user-authored custom system persona override.
     #[get(skip)]
     pub(crate) custom_system_persona: Option<String>,
+    /// Optional scroll-to-hide navigation bar and composer dock toggle.
+    #[get(skip)]
+    pub(crate) auto_hide_chrome_on_scroll: Option<bool>,
 }
 
 /// Partial update payload applied to persisted [`VoiceConfig`] via `client_voice_config`.

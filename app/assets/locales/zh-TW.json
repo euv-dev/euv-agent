@@ -397,5 +397,7 @@
   "vision.snap": "擷取",
   "vision.stop": "停止",
   "vision.capturing": "擷取中...",
-  "vision.live_attached_hint": "即時畫面已啟用"
+  "vision.live_attached_hint": "即時畫面已啟用",
+  "settings.row_auto_hide_chrome": "捲動時自動隱藏導覽列與輸入框",
+  "chat.reveal_chrome": "顯示導覽列與輸入框"
 }

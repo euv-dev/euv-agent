@@ -38,6 +38,7 @@ impl Default for UserPreferences {
             auto_compact_keep_recent_turns: DEFAULT_AUTO_COMPACT_KEEP_RECENT_TURNS,
             send_dispatch_mode: SendDispatchMode::Queue,
             ui_locale: AppLocale::Auto,
+            auto_hide_chrome_on_scroll: DEFAULT_AUTO_HIDE_CHROME_ON_SCROLL,
         }
     }
 }
@@ -95,6 +96,52 @@ impl AppLocale {
     #[must_use]
     pub fn all_picker() -> &'static [Self] {
         &ALL_PICKER_LOCALES
+    }
+
+    /// Parses a case-insensitive BCP-47 tag or `"auto"` string into an [`AppLocale`].
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Raw locale tag (`"auto"`, `"en"`, `"zh-CN"`, `"zh-TW"`, `"ja"`, `"ko"`, `"es"`, `"fr"`, `"de"`, `"pt"`, `"ru"`, `"ar"`).
+    ///
+    /// # Returns
+    ///
+    /// - `Option<Self>` - Matching locale variant when recognized.
+    #[must_use]
+    pub fn from_tag_loose(raw: &str) -> Option<Self> {
+        let normalized: String = raw.trim().replace('_', "-").to_ascii_lowercase();
+        if normalized.is_empty() {
+            return None;
+        }
+        if normalized == LOCALE_TAG_AUTO {
+            return Some(Self::Auto);
+        }
+        if normalized == LOCALE_LOWER_ZH_TW
+            || normalized == LOCALE_LOWER_ZH_HK
+            || normalized == LOCALE_LOWER_ZH_MO
+            || normalized.starts_with(LOCALE_LOWER_ZH_HANT)
+        {
+            return Some(Self::ZhTw);
+        }
+        if normalized == "zh"
+            || normalized == LOCALE_LOWER_ZH_CN
+            || normalized.starts_with(LOCALE_LOWER_ZH_HANS)
+        {
+            return Some(Self::ZhCn);
+        }
+        let primary: &str = normalized.split('-').next().unwrap_or("");
+        match primary {
+            "en" => Some(Self::En),
+            "ja" => Some(Self::Ja),
+            "ko" => Some(Self::Ko),
+            "es" => Some(Self::Es),
+            "fr" => Some(Self::Fr),
+            "de" => Some(Self::De),
+            "pt" => Some(Self::Pt),
+            "ru" => Some(Self::Ru),
+            "ar" => Some(Self::Ar),
+            _ => None,
+        }
     }
 }
 

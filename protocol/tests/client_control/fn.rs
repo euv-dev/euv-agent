@@ -247,3 +247,84 @@ fn parses_all_client_control_tool_calls_and_executes_bridge() {
         serde_json::Value::String(TOOL_CLIENT_LIST_THREADS.to_string())
     );
 }
+
+#[test]
+fn parses_client_set_locale_export_thread_and_auto_hide_chrome_preference() {
+    let locale_cases: [(&str, AppLocale); 12] = [
+        ("auto", AppLocale::Auto),
+        ("en", AppLocale::En),
+        ("zh-CN", AppLocale::ZhCn),
+        ("zh-TW", AppLocale::ZhTw),
+        ("ja", AppLocale::Ja),
+        ("ko", AppLocale::Ko),
+        ("es", AppLocale::Es),
+        ("fr", AppLocale::Fr),
+        ("de", AppLocale::De),
+        ("pt", AppLocale::Pt),
+        ("ru", AppLocale::Ru),
+        ("ar", AppLocale::Ar),
+    ];
+    assert!(ClientControlAction::is_client_control_tool(
+        TOOL_CLIENT_SET_LOCALE
+    ));
+    for (tag, expected_locale) in locale_cases {
+        let parsed: ClientControlAction = ClientControlAction::from_tool_call(
+            TOOL_CLIENT_SET_LOCALE,
+            &format!("{{\"locale\":\"{tag}\"}}"),
+        )
+        .unwrap();
+        assert_eq!(
+            parsed,
+            ClientControlAction::SetLocale {
+                locale: expected_locale
+            }
+        );
+        assert_eq!(parsed.tool_name(), TOOL_CLIENT_SET_LOCALE);
+    }
+    assert!(
+        ClientControlAction::from_tool_call(TOOL_CLIENT_SET_LOCALE, r#"{"locale":"zz-ZZ"}"#)
+            .is_err()
+    );
+    assert!(ClientControlAction::is_client_control_tool(
+        TOOL_CLIENT_EXPORT_THREAD
+    ));
+    let export_default: ClientControlAction =
+        ClientControlAction::from_tool_call(TOOL_CLIENT_EXPORT_THREAD, "{}").unwrap();
+    assert_eq!(
+        export_default,
+        ClientControlAction::ExportThread {
+            format: ClientExportFormat::Markdown
+        }
+    );
+    let export_json: ClientControlAction =
+        ClientControlAction::from_tool_call(TOOL_CLIENT_EXPORT_THREAD, r#"{"format":"json"}"#)
+            .unwrap();
+    assert_eq!(
+        export_json,
+        ClientControlAction::ExportThread {
+            format: ClientExportFormat::Json
+        }
+    );
+    assert!(
+        ClientControlAction::from_tool_call(TOOL_CLIENT_EXPORT_THREAD, r#"{"format":"pdf"}"#)
+            .is_err()
+    );
+    let prefs_default: UserPreferences = UserPreferences::default();
+    assert!(prefs_default.get_auto_hide_chrome_on_scroll());
+    let partial: UserPreferences = from_str::<UserPreferences>(r#"{"theme_mode":"dark"}"#).unwrap();
+    assert!(partial.get_auto_hide_chrome_on_scroll());
+    let disabled: UserPreferences =
+        from_str::<UserPreferences>(r#"{"auto_hide_chrome_on_scroll":false}"#).unwrap();
+    assert!(!disabled.get_auto_hide_chrome_on_scroll());
+    let patch_action: ClientControlAction = ClientControlAction::from_tool_call(
+        TOOL_CLIENT_UPDATE_PREFERENCES,
+        r#"{"auto_hide_chrome_on_scroll":false}"#,
+    )
+    .unwrap();
+    let ClientControlAction::UpdatePreferences(patch) = patch_action else {
+        panic!("expected UpdatePreferences");
+    };
+    assert_eq!(patch.try_get_auto_hide_chrome_on_scroll(), Some(false));
+    let patched: UserPreferences = patch.apply_to_preferences(&prefs_default);
+    assert!(!patched.get_auto_hide_chrome_on_scroll());
+}

@@ -397,5 +397,7 @@
   "vision.snap": "캡처",
   "vision.stop": "중지",
   "vision.capturing": "캡처 중...",
-  "vision.live_attached_hint": "실시간 화면 활성"
+  "vision.live_attached_hint": "실시간 화면 활성",
+  "settings.row_auto_hide_chrome": "스크롤 시 내비게이션 및 입력창 자동 숨김",
+  "chat.reveal_chrome": "내비게이션 및 입력창 표시"
 }

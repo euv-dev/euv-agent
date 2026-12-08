@@ -126,6 +126,134 @@ pub enum DynamicCanvasOp {
     },
 }
 
+/// Interactive 3D mesh primitive geometry rendered inside `EuvDynamicNode::Viewport3d`.
+#[derive(
+    Clone, Copy, Debug, Default, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum Dynamic3dShape {
+    /// Six-faced unit cube mesh.
+    #[default]
+    Cube,
+    /// Eight-faced diamond octahedron mesh.
+    Octahedron,
+    /// Latitude-longitude UV sphere mesh.
+    Sphere,
+    /// Parametric ring torus mesh.
+    Torus,
+    /// Four-sided square-base pyramid mesh.
+    Pyramid,
+}
+
+/// Declarative GPU 2D vector drawing command executed natively via `euv` `DisplayList` inside `EuvDynamicNode::Canvas2d`.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum DynamicCanvas2dCommand {
+    /// Draws a filled or outlined rounded rectangle.
+    Rect {
+        /// Horizontal origin in logical pixels.
+        x: f32,
+        /// Vertical origin in logical pixels.
+        y: f32,
+        /// Rectangle width in logical pixels.
+        w: f32,
+        /// Rectangle height in logical pixels.
+        h: f32,
+        /// Optional corner radius in logical pixels.
+        #[serde(default)]
+        radius: f32,
+        /// Optional hex color override (`#RRGGBB` or `#RRGGBBAA`).
+        #[serde(default)]
+        color: String,
+        /// Semantic color tone fallback when `color` is empty.
+        #[serde(default)]
+        tone: DynamicTone,
+        /// Draws a filled shape when `true`, or an outlined stroke when `false`.
+        #[serde(default = "default_canvas_filled")]
+        filled: bool,
+        /// Stroke width in logical pixels when `filled` is `false`.
+        #[serde(default = "default_canvas_stroke_px")]
+        stroke_width: f32,
+    },
+    /// Draws a filled or outlined circle.
+    Circle {
+        /// Center X coordinate in logical pixels.
+        cx: f32,
+        /// Center Y coordinate in logical pixels.
+        cy: f32,
+        /// Circle radius in logical pixels.
+        r: f32,
+        /// Optional hex color override (`#RRGGBB` or `#RRGGBBAA`).
+        #[serde(default)]
+        color: String,
+        /// Semantic color tone fallback when `color` is empty.
+        #[serde(default)]
+        tone: DynamicTone,
+        /// Draws a filled disk when `true`, or an outlined ring when `false`.
+        #[serde(default = "default_canvas_filled")]
+        filled: bool,
+        /// Stroke width in logical pixels when `filled` is `false`.
+        #[serde(default = "default_canvas_stroke_px")]
+        stroke_width: f32,
+    },
+    /// Draws a straight vector line segment.
+    Line {
+        /// Start X coordinate in logical pixels.
+        x1: f32,
+        /// Start Y coordinate in logical pixels.
+        y1: f32,
+        /// End X coordinate in logical pixels.
+        x2: f32,
+        /// End Y coordinate in logical pixels.
+        y2: f32,
+        /// Stroke thickness in logical pixels.
+        #[serde(default = "default_canvas_stroke_px")]
+        width: f32,
+        /// Optional hex color override (`#RRGGBB` or `#RRGGBBAA`).
+        #[serde(default)]
+        color: String,
+        /// Semantic color tone fallback when `color` is empty.
+        #[serde(default)]
+        tone: DynamicTone,
+    },
+    /// Draws a connected multi-segment vector polyline (optionally closed).
+    Polyline {
+        /// Ordered `[x, y]` vertex coordinates in logical pixels.
+        #[serde(default)]
+        points: Vec<[f32; 2]>,
+        /// Stroke thickness in logical pixels.
+        #[serde(default = "default_canvas_stroke_px")]
+        width: f32,
+        /// Optional hex color override (`#RRGGBB` or `#RRGGBBAA`).
+        #[serde(default)]
+        color: String,
+        /// Semantic color tone fallback when `color` is empty.
+        #[serde(default)]
+        tone: DynamicTone,
+        /// Connects the last point back to the first point when `true`.
+        #[serde(default)]
+        closed: bool,
+    },
+    /// Draws vector-positioned text supporting `{{state.key}}` live interpolation.
+    Text {
+        /// Horizontal anchor in logical pixels.
+        x: f32,
+        /// Vertical anchor in logical pixels.
+        y: f32,
+        /// Raw or templated display text.
+        text: String,
+        /// Font size in logical pixels.
+        #[serde(default = "default_canvas_font_px")]
+        size: f32,
+        /// Optional hex color override (`#RRGGBB` or `#RRGGBBAA`).
+        #[serde(default)]
+        color: String,
+        /// Semantic color tone fallback when `color` is empty.
+        #[serde(default)]
+        tone: DynamicTone,
+    },
+}
+
 /// Safe sandboxed dynamic runtime logic operation executed in response to `LiveEuvApp` interactive control events.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
@@ -202,6 +330,42 @@ pub enum DynamicLogicOp {
         /// Template or expression resolving to the toast message text.
         message_expr: String,
     },
+    /// Evaluates `value_expr` and appends the resulting JSON value to the array at `state[key]`.
+    AppendItem {
+        /// Target reactive array state key.
+        key: String,
+        /// JSON literal, template, or sandboxed expression producing the item to append.
+        value_expr: String,
+    },
+    /// Evaluates `index_expr` and removes the element at that zero-based index from the array at `state[key]`.
+    RemoveItem {
+        /// Target reactive array state key.
+        key: String,
+        /// Expression or template resolving to the zero-based item index.
+        index_expr: String,
+    },
+    /// Evaluates `index_expr` and `value_expr` and updates `state[key][index][field]`.
+    UpdateItemField {
+        /// Target reactive array state key.
+        key: String,
+        /// Expression or template resolving to the zero-based item index.
+        index_expr: String,
+        /// Object property name to update on the indexed item.
+        field: String,
+        /// JSON literal, template, or sandboxed expression producing the updated field value.
+        value_expr: String,
+    },
+    /// Evaluates `index_expr` and flips the boolean field `state[key][index][field]`.
+    ToggleItemField {
+        /// Target reactive array state key.
+        key: String,
+        /// Expression or template resolving to the zero-based item index.
+        index_expr: String,
+        /// Boolean object property name to toggle on the indexed item.
+        field: String,
+    },
+    /// Resets the entire `LiveEuvApp` reactive state map back to its original `initial_state`.
+    ResetState,
 }
 
 /// Declarative composable native `euv-ui` node tree rendered live inside `DynamicUiBlock::LiveEuvApp`.
@@ -445,6 +609,107 @@ pub enum EuvDynamicNode {
         /// Ordered selectable option labels.
         #[serde(default)]
         options: Vec<String>,
+    },
+    /// Dynamic conditional branch rendering `then_nodes` when `when_expr` is truthy or `else_nodes` otherwise.
+    #[serde(alias = "if", alias = "cond")]
+    Conditional {
+        /// Sandboxed boolean condition expression.
+        when_expr: String,
+        /// Child nodes rendered when `when_expr` evaluates truthy.
+        #[serde(default)]
+        then_nodes: Vec<EuvDynamicNode>,
+        /// Child nodes rendered when `when_expr` evaluates falsy.
+        #[serde(default)]
+        else_nodes: Vec<EuvDynamicNode>,
+    },
+    /// Dynamic list repeater binding `{{item.field}}` and `{{index}}` across nested nodes and logic ops.
+    #[serde(alias = "list", alias = "each", alias = "for_each")]
+    Repeat {
+        /// Reactive state key referencing a JSON array.
+        items_key: String,
+        /// Loop variable identifier exposing the current element (defaults to `"item"`).
+        #[serde(default = "default_repeat_item_var")]
+        item_var: String,
+        /// Loop variable identifier exposing the current zero-based index (defaults to `"index"`).
+        #[serde(default = "default_repeat_index_var")]
+        index_var: String,
+        /// Declarative template node instantiated once per element.
+        template: Box<EuvDynamicNode>,
+        /// Optional muted fallback text shown when the array is empty.
+        #[serde(default)]
+        empty_text: String,
+    },
+    /// Native KPI metric stat card rendered via `EuvStatCard` with live interpolation and semantic tone.
+    Stat {
+        /// Metric label caption.
+        label: String,
+        /// Primary displayed metric value.
+        value: String,
+        /// Optional trend or delta caption.
+        #[serde(default)]
+        delta: String,
+        /// Semantic accent tone.
+        #[serde(default)]
+        tone: DynamicTone,
+    },
+    /// Reactive workflow progress stepper rendered via `EuvSteps` driven by `active_expr`.
+    Steps {
+        /// Ordered step labels.
+        #[serde(default)]
+        items: Vec<String>,
+        /// Expression resolving to the zero-based active step index.
+        #[serde(default)]
+        active_expr: String,
+    },
+    /// Expandable disclosure section rendered natively via `EuvCollapsible`.
+    Collapsible {
+        /// Header title text supporting live interpolation.
+        title: String,
+        /// Whether the section starts expanded on initial mount.
+        #[serde(default)]
+        default_open: bool,
+        /// Ordered child nodes inside the collapsible body.
+        #[serde(default)]
+        children: Vec<EuvDynamicNode>,
+    },
+    /// Structured metadata key-value list rendered via `EuvDescriptions`.
+    #[serde(rename = "key_value", alias = "kv")]
+    KeyValue {
+        /// Ordered key-value metadata items supporting live interpolation.
+        #[serde(default)]
+        items: Vec<DynamicKeyValue>,
+    },
+    /// Declarative GPU 2D vector canvas executing [`DynamicCanvas2dCommand`] primitives natively via `euv` `DisplayList`.
+    #[serde(rename = "canvas2d", alias = "canvas_2d")]
+    Canvas2d {
+        /// Canvas logical width in pixels.
+        #[serde(default = "default_canvas_width_px")]
+        width: f32,
+        /// Canvas logical height in pixels.
+        #[serde(default = "default_canvas_height_px")]
+        height: f32,
+        /// Optional hex canvas background color (`#RRGGBB` or `#RRGGBBAA`).
+        #[serde(default)]
+        background: String,
+        /// Ordered vector draw commands (`rect`, `circle`, `line`, `polyline`, `text`).
+        #[serde(default)]
+        commands: Vec<DynamicCanvas2dCommand>,
+    },
+    /// Interactive rotatable 3D GPU shaded/wireframe primitive viewport rendered natively via `euv` `DisplayList`.
+    #[serde(rename = "viewport3d", alias = "viewport_3d")]
+    Viewport3d {
+        /// Viewport header title supporting live interpolation.
+        #[serde(default)]
+        title: String,
+        /// 3D geometric mesh primitive (`cube`, `octahedron`, `sphere`, `torus`, `pyramid`).
+        #[serde(default)]
+        shape: Dynamic3dShape,
+        /// Optional hex accent color (`#RRGGBB`) tinting shaded faces and wireframe edges.
+        #[serde(default)]
+        accent_hex: String,
+        /// Enables automatic idle rotation indicator and drag-reset posture.
+        #[serde(default = "default_viewport3d_auto_rotate")]
+        auto_rotate: bool,
     },
 }
 

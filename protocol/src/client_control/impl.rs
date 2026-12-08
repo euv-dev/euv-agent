@@ -44,6 +44,28 @@ impl ClientFileOpenMode {
     }
 }
 
+/// Parsing helpers for [`ClientExportFormat`].
+impl ClientExportFormat {
+    /// Parses a case-insensitive transcript export format (`"md"`, `"markdown"`, or `"json"`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Raw export format string.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<Self>` - Matching [`ClientExportFormat`] if recognized.
+    #[must_use]
+    pub fn from_str_loose(raw: &str) -> Option<Self> {
+        let lower: String = raw.trim().to_ascii_lowercase();
+        match lower.as_str() {
+            CLIENT_EXPORT_FORMAT_MD | CLIENT_EXPORT_FORMAT_MARKDOWN => Some(Self::Markdown),
+            CLIENT_EXPORT_FORMAT_JSON => Some(Self::Json),
+            _ => None,
+        }
+    }
+}
+
 /// Debug formatting for [`ClientControlBridge`].
 impl Debug for ClientControlBridge {
     /// Formats a compact diagnostic label without inspecting the opaque closure.
@@ -194,6 +216,20 @@ impl ClientPreferencesPatch {
         custom_system_persona.as_deref()
     }
 
+    /// Returns the optional scroll-to-hide chrome toggle override.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<bool>` - Requested auto-hide chrome flag when specified.
+    #[must_use]
+    pub fn try_get_auto_hide_chrome_on_scroll(&self) -> Option<bool> {
+        let Self {
+            auto_hide_chrome_on_scroll,
+            ..
+        } = self;
+        *auto_hide_chrome_on_scroll
+    }
+
     /// Applies all populated fields from this patch onto `prefs` and returns the sanitized result.
     ///
     /// # Arguments
@@ -232,6 +268,9 @@ impl ClientPreferencesPatch {
         }
         if let Some(persona) = self.try_get_custom_system_persona() {
             let _: &mut UserPreferences = next.set_custom_system_persona(persona.to_string());
+        }
+        if let Some(auto_hide) = self.try_get_auto_hide_chrome_on_scroll() {
+            let _: &mut UserPreferences = next.set_auto_hide_chrome_on_scroll(auto_hide);
         }
         next.sanitized()
     }
@@ -389,6 +428,8 @@ impl ClientControlAction {
                 | TOOL_CLIENT_VOICE_SPEAK
                 | TOOL_CLIENT_VOICE_STOP
                 | TOOL_CLIENT_VOICE_CONFIG
+                | TOOL_CLIENT_SET_LOCALE
+                | TOOL_CLIENT_EXPORT_THREAD
         )
     }
 
@@ -424,6 +465,8 @@ impl ClientControlAction {
             Self::VoiceSpeak { .. } => TOOL_CLIENT_VOICE_SPEAK,
             Self::VoiceStop => TOOL_CLIENT_VOICE_STOP,
             Self::VoiceConfig(_) => TOOL_CLIENT_VOICE_CONFIG,
+            Self::SetLocale { .. } => TOOL_CLIENT_SET_LOCALE,
+            Self::ExportThread { .. } => TOOL_CLIENT_EXPORT_THREAD,
         }
     }
 
@@ -579,6 +622,25 @@ impl ClientControlAction {
             }
             TOOL_CLIENT_VOICE_STOP => Ok(Self::VoiceStop),
             TOOL_CLIENT_VOICE_CONFIG => Self::parse_voice_config(&obj),
+            TOOL_CLIENT_SET_LOCALE => {
+                let raw_locale: String = Self::require_non_empty_str(&obj, CC_KEY_LOCALE)?;
+                let locale: AppLocale = AppLocale::from_tag_loose(&raw_locale).ok_or_else(|| {
+                    format!("invalid locale `{raw_locale}`; expected auto, en, zh-CN, zh-TW, ja, ko, es, fr, de, pt, ru, or ar")
+                })?;
+                Ok(Self::SetLocale { locale })
+            }
+            TOOL_CLIENT_EXPORT_THREAD => {
+                let format: ClientExportFormat = match Self::opt_non_empty_str(&obj, CC_KEY_FORMAT)
+                {
+                    Some(raw_fmt) => {
+                        ClientExportFormat::from_str_loose(&raw_fmt).ok_or_else(|| {
+                            format!("invalid export format `{raw_fmt}`; expected `md` or `json`")
+                        })?
+                    }
+                    None => ClientExportFormat::Markdown,
+                };
+                Ok(Self::ExportThread { format })
+            }
             other => Err(format!("unknown client control tool `{other}`")),
         }
     }
@@ -919,6 +981,10 @@ impl ClientControlAction {
             };
             let _: &mut ClientPreferencesPatch =
                 patch.set_custom_system_persona(Some(persona.to_string()));
+        }
+        if let Some(auto_hide) = Self::opt_bool(obj, CC_KEY_AUTO_HIDE_CHROME_ON_SCROLL)? {
+            let _: &mut ClientPreferencesPatch =
+                patch.set_auto_hide_chrome_on_scroll(Some(auto_hide));
         }
         Ok(Self::UpdatePreferences(patch))
     }

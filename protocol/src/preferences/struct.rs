@@ -71,4 +71,8 @@ pub struct UserPreferences {
     #[serde(default)]
     #[get(type(copy))]
     pub(crate) ui_locale: AppLocale,
+    /// Whether scrolling down the chat timeline automatically hides the top navigation bar and bottom composer dock.
+    #[serde(default = "default_auto_hide_chrome")]
+    #[get(type(copy))]
+    pub(crate) auto_hide_chrome_on_scroll: bool,
 }

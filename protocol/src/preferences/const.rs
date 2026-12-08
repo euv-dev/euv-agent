@@ -42,6 +42,9 @@ pub const READING_LANE_STANDARD_PX: f32 = 840.0;
 /// Default flag enabling automatic context compaction when context occupancy reaches threshold.
 pub const DEFAULT_AUTO_COMPACT_ENABLED: bool = true;
 
+/// Default flag enabling automatic hiding of the top navigation bar and bottom composer dock on downward chat scroll.
+pub const DEFAULT_AUTO_HIDE_CHROME_ON_SCROLL: bool = true;
+
 /// Default context occupancy percentage threshold triggering automatic context compaction (`75%`).
 pub const DEFAULT_AUTO_COMPACT_THRESHOLD_PCT: u8 = 75;
 
@@ -126,3 +129,10 @@ pub const ALL_PICKER_LOCALES: [AppLocale; 12] = [
     AppLocale::Ru,
     AppLocale::Ar,
 ];
+
+pub(crate) const LOCALE_LOWER_ZH_TW: &str = "zh-tw";
+pub(crate) const LOCALE_LOWER_ZH_HK: &str = "zh-hk";
+pub(crate) const LOCALE_LOWER_ZH_MO: &str = "zh-mo";
+pub(crate) const LOCALE_LOWER_ZH_HANT: &str = "zh-hant";
+pub(crate) const LOCALE_LOWER_ZH_CN: &str = "zh-cn";
+pub(crate) const LOCALE_LOWER_ZH_HANS: &str = "zh-hans";

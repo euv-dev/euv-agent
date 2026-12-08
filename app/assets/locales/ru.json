@@ -397,5 +397,7 @@
   "vision.snap": "Снимок",
   "vision.stop": "Стоп",
   "vision.capturing": "Захват...",
-  "vision.live_attached_hint": "Видео в реальном времени"
+  "vision.live_attached_hint": "Видео в реальном времени",
+  "settings.row_auto_hide_chrome": "Скрывать панель и ввод при прокрутке",
+  "chat.reveal_chrome": "Показать панель и ввод"
 }

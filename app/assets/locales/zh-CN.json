@@ -397,5 +397,7 @@
   "vision.snap": "抓拍",
   "vision.stop": "停止",
   "vision.capturing": "捕获中...",
-  "vision.live_attached_hint": "实时画面已开启"
+  "vision.live_attached_hint": "实时画面已开启",
+  "settings.row_auto_hide_chrome": "滚动时自动隐藏导航栏与输入框",
+  "chat.reveal_chrome": "显示导航栏与输入框"
 }

@@ -80,3 +80,11 @@ opt-level = 1
 lto = false
 codegen-units = 16
 debug = false
+
+[profile.coverage]
+inherits = "dev"
+opt-level = 1
+lto = false
+codegen-units = 16
+debug = false
+strip = "none"

@@ -2537,6 +2537,31 @@ pub(crate) fn mount_workspace_header(
     let ctx_hdr: Context = current_context();
     let handle_hdr_safe: SceneHandle = ctx_hdr.get_scene().clone();
     let handle_hdr_theme: SceneHandle = ctx_hdr.get_scene().clone();
+    let handle_hdr_vis: SceneHandle = ctx_hdr.get_scene().clone();
+    let chrome_hidden_sig: Signal<bool> = state.get_chrome_hidden();
+    let hdr_prefs_sig: Signal<UserPreferences> = state.get_user_preferences();
+    let hdr_view_sig: Signal<String> = state.get_active_plugin_view_id();
+    let hdr_kb_sig: Signal<bool> = ctx_hdr.get_keyboard_visible();
+    let init_hdr_hidden: bool = chrome_hidden_sig.get_untracked()
+        && hdr_prefs_sig
+            .get_untracked()
+            .get_auto_hide_chrome_on_scroll()
+        && hdr_view_sig.get_untracked().as_str() == VIEW_ID_CORE_CHAT
+        && !hdr_kb_sig.get_untracked();
+    let bottom_divider: NodeId = EuvDivider::horizontal(init_tok).mount();
+    let wrap_style: Style = style! {
+        if init_hdr_hidden { Display::None } else { Display::Flex }
+        Width(Length::Percent(100.0))
+        FlexDirection::Column
+        FlexShrink(0.0)
+    };
+    let header_wrap: NodeId = view! {
+        column {
+            style: wrap_style
+            { header_row }
+            { bottom_divider }
+        }
+    };
     let prev_hdr_theme: Cell<ThemeKey> = Cell::new(init_tok.key());
     let (hdr_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         let _: Effect = Effect::new(move || {
@@ -2568,7 +2593,7 @@ pub(crate) fn mount_workspace_header(
                 (),
             );
         });
-        Effect::new(move || {
+        let _: Effect = Effect::new(move || {
             let next_top: f32 = safe_sig.get().get_top().max(0.0) + 6.0;
             handle_hdr_safe.with_write(
                 |tree: &mut SceneTree| {
@@ -2582,21 +2607,31 @@ pub(crate) fn mount_workspace_header(
                 },
                 (),
             );
+        });
+        Effect::new(move || {
+            let should_hide: bool = chrome_hidden_sig.get()
+                && hdr_prefs_sig.get().get_auto_hide_chrome_on_scroll()
+                && hdr_view_sig.get().as_str() == VIEW_ID_CORE_CHAT
+                && !hdr_kb_sig.get();
+            let desired_display: Display = if should_hide {
+                Display::None
+            } else {
+                Display::Flex
+            };
+            handle_hdr_vis.with_write(
+                |tree: &mut SceneTree| {
+                    if let Some(node) = tree.get_node_mut(header_wrap) {
+                        let layout: &mut LayoutStyle = node.get_mut_style().get_mut_layout();
+                        if layout.get_display() != desired_display {
+                            let _: &mut LayoutStyle = layout.set_display(desired_display);
+                            tree.mark_dirty(header_wrap, DIRTY_LAYOUT | DIRTY_PAINT);
+                        }
+                    }
+                },
+                (),
+            );
         })
     });
-    let bottom_divider: NodeId = EuvDivider::horizontal(init_tok).mount();
-    let wrap_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FlexDirection::Column
-        FlexShrink(0.0)
-    };
-    let header_wrap: NodeId = view! {
-        column {
-            style: wrap_style
-            { header_row }
-            { bottom_divider }
-        }
-    };
     ctx_hdr.get_scene().with_write(
         |tree: &mut SceneTree| {
             mark_theme_owned(tree, &[header_row, brand_node]);

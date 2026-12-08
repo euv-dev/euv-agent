@@ -397,5 +397,7 @@
   "vision.snap": "Aufnahme",
   "vision.stop": "Stopp",
   "vision.capturing": "Erfasse...",
-  "vision.live_attached_hint": "Live-Ansicht aktiv"
+  "vision.live_attached_hint": "Live-Ansicht aktiv",
+  "settings.row_auto_hide_chrome": "Navigation & Eingabe beim Scrollen ausblenden",
+  "chat.reveal_chrome": "Navigation & Eingabe anzeigen"
 }

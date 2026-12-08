@@ -1,5 +1,113 @@
 use super::*;
 
+/// Hysteresis state machine helpers for [`ChromeScrollAutoHideTracker`].
+impl ChromeScrollAutoHideTracker {
+    /// Clears accumulated scroll deltas and suppresses `ticks` subsequent downward coasting events after a reveal.
+    ///
+    /// # Arguments
+    ///
+    /// - `u8` - Number of residual downward inertia samples to absorb.
+    pub fn reset_with_suppression(&mut self, ticks: u8) {
+        let _: &mut Self = self
+            .set_has_sample(false)
+            .set_last_scroll_y(0.0)
+            .set_accum_delta_y(0.0)
+            .set_suppress_hide_ticks(ticks);
+    }
+
+    /// Processes a vertical scroll sample and returns `Some(next_hidden)` when topbar and composer chrome visibility should change.
+    ///
+    /// # Arguments
+    ///
+    /// - `f32` - Latest vertical scroll offset in logical pixels.
+    /// - `f32` - Signed vertical scroll event delta in logical pixels (positive = scrolling down).
+    /// - `bool` - Current chrome hidden state.
+    /// - `bool` - Whether `auto_hide_chrome_on_scroll` preference is enabled.
+    /// - `bool` - Whether active interaction forces chrome to stay visible (keyboard, focus, streaming, recording, vision, non-chat view).
+    ///
+    /// # Returns
+    ///
+    /// - `Option<bool>` - Desired next `chrome_hidden` state, or `None` when unchanged.
+    #[must_use]
+    pub fn on_scroll(
+        &mut self,
+        scroll_y: f32,
+        event_dy: f32,
+        currently_hidden: bool,
+        enabled: bool,
+        force_visible: bool,
+    ) -> Option<bool> {
+        if !enabled || force_visible {
+            let _: &mut Self = self.set_accum_delta_y(0.0).set_suppress_hide_ticks(0);
+            return if currently_hidden { Some(false) } else { None };
+        }
+        let clamped_y: f32 = if scroll_y.is_finite() {
+            scroll_y.max(0.0)
+        } else {
+            0.0
+        };
+        let clean_event_dy: f32 = if event_dy.is_finite() { event_dy } else { 0.0 };
+        let dy: f32 = if !self.get_has_sample() {
+            let _: &mut Self = self
+                .set_has_sample(true)
+                .set_last_scroll_y(clamped_y)
+                .set_accum_delta_y(0.0);
+            if clean_event_dy.abs() > 0.5 && (clamped_y > 0.5 || clean_event_dy < 0.0) {
+                clean_event_dy
+            } else {
+                0.0
+            }
+        } else {
+            let prev_y: f32 = self.get_last_scroll_y();
+            let _: &mut Self = self.set_last_scroll_y(clamped_y);
+            let raw_dy: f32 = clamped_y - prev_y;
+            if raw_dy.abs() > 0.5 {
+                raw_dy
+            } else if clean_event_dy.abs() > 0.5 {
+                clean_event_dy
+            } else {
+                0.0
+            }
+        };
+        if clamped_y <= CHROME_AUTO_HIDE_TOP_REVEAL_Y {
+            let _: &mut Self = self.set_accum_delta_y(0.0).set_suppress_hide_ticks(0);
+            return if currently_hidden { Some(false) } else { None };
+        }
+        if dy.abs() <= 0.5 {
+            return None;
+        }
+        let suppress: u8 = self.get_suppress_hide_ticks();
+        if dy > 0.0 && suppress > 0 {
+            let _: &mut Self = self
+                .set_suppress_hide_ticks(suppress - 1)
+                .set_accum_delta_y(0.0);
+            return None;
+        }
+        if dy < 0.0 && suppress > 0 {
+            let _: &mut Self = self.set_suppress_hide_ticks(0);
+        }
+        let prev_acc: f32 = self.get_accum_delta_y();
+        let next_acc: f32 = if (prev_acc > 0.0 && dy < 0.0) || (prev_acc < 0.0 && dy > 0.0) {
+            dy
+        } else {
+            prev_acc + dy
+        };
+        let _: &mut Self = self.set_accum_delta_y(next_acc);
+        if !currently_hidden
+            && clamped_y > CHROME_AUTO_HIDE_MIN_SCROLL_Y
+            && next_acc >= CHROME_AUTO_HIDE_DOWN_THRESHOLD
+        {
+            let _: &mut Self = self.set_accum_delta_y(0.0);
+            return Some(true);
+        }
+        if currently_hidden && next_acc <= -CHROME_AUTO_HIDE_UP_THRESHOLD {
+            let _: &mut Self = self.set_accum_delta_y(0.0);
+            return Some(false);
+        }
+        None
+    }
+}
+
 /// Non-blocking channel drainage helpers for [`ActiveThreadRun`].
 #[cfg(not(target_arch = "wasm32"))]
 impl ActiveThreadRun {
@@ -676,6 +784,8 @@ impl AgentClientState {
             pending_vision_captures: Rc::new(RefCell::new(Vec::new())),
             #[cfg(not(target_arch = "wasm32"))]
             last_vision_refresh: Rc::new(Cell::new(None)),
+            chrome_hidden: Signal::new(false),
+            chrome_scroll_tracker: Rc::new(Cell::new(ChromeScrollAutoHideTracker::default())),
         };
         client.sync_pc_bridge_active_model();
         client.refresh_composer_telemetry();
@@ -1067,10 +1177,13 @@ impl AgentClientState {
 
     /// Switches the workspace to an existing conversation thread from the left history list without cancelling any running threads, immediately hydrating the target thread's persisted messages and live streaming state.
     ///
+    /// Switches the active conversation thread by identifier and immediately reveals auto-hidden chrome.
+    ///
     /// # Arguments
     ///
     /// - `&str` - Target conversation thread identifier.
     pub fn select_thread(&self, thread_id: &str) {
+        self.reveal_chrome();
         self.adopt_legacy_test_llm_slot();
         self.sync_active_thread_snapshot();
         let threads: Vec<AgentConversationThread> = self.get_threads().get_untracked();
@@ -8856,7 +8969,11 @@ impl AgentClientState {
         let next_locale: AppLocale = resolve_effective_locale(clean.get_ui_locale());
         set_current_ui_locale(next_locale);
         let _: bool = self.get_active_locale().set_if_changed(next_locale);
+        let auto_hide_enabled: bool = clean.get_auto_hide_chrome_on_scroll();
         let _: bool = self.get_user_preferences().set_if_changed(clean);
+        if !auto_hide_enabled {
+            self.reveal_chrome();
+        }
         self.refresh_composer_telemetry();
         self.persist_unified_client_config();
     }
@@ -11739,6 +11856,109 @@ impl AgentClientState {
                 self.update_voice_config(next.clone());
                 Ok(json!({ "ok": true, "voice": next }))
             }
+            ClientControlAction::SetLocale { locale } => {
+                self.set_ui_locale(locale);
+                let effective: AppLocale = self.active_locale_untracked();
+                Ok(json!({
+                    "ok": true,
+                    "requested_locale": locale.tag(),
+                    "effective_locale": effective.tag(),
+                    "rtl": effective.is_rtl(),
+                }))
+            }
+            ClientControlAction::ExportThread { format } => {
+                let export_fmt: ExportFormat = match format {
+                    ClientExportFormat::Markdown => ExportFormat::Markdown,
+                    ClientExportFormat::Json => ExportFormat::Json,
+                };
+                let (dest, stats): (PathBuf, RedactionStats) =
+                    self.export_active_thread_with_notice(export_fmt)?;
+                let fmt_label: &str = match format {
+                    ClientExportFormat::Markdown => CLIENT_EXPORT_FORMAT_MD,
+                    ClientExportFormat::Json => CLIENT_EXPORT_FORMAT_JSON,
+                };
+                Ok(json!({
+                    "ok": true,
+                    "format": fmt_label,
+                    "path": dest.display().to_string(),
+                    "redacted_count": stats.total(),
+                    "summary": stats.summary_text(),
+                }))
+            }
+        }
+    }
+
+    /// Returns `true` when active interactive states require the top navigation bar and bottom composer dock to stay visible.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when streaming, recording, vision capture, approvals, non-chat views, or user preference disable auto-hide.
+    #[must_use]
+    pub fn is_chrome_force_visible(&self) -> bool {
+        let prefs_enabled: bool = self
+            .get_user_preferences()
+            .get_untracked()
+            .get_auto_hide_chrome_on_scroll();
+        if !prefs_enabled {
+            return true;
+        }
+        self.get_composer_streaming().get_untracked()
+            || self.get_voice_is_recording().get_untracked()
+            || self.get_vision_capture_busy().get_untracked()
+            || self.get_camera_active().get_untracked()
+            || self.get_screen_share_active().get_untracked()
+            || self.get_active_plugin_view_id().get_untracked().as_str() != VIEW_ID_CORE_CHAT
+    }
+
+    /// Immediately reveals the top navigation bar and bottom composer dock while suppressing residual downward scroll inertia.
+    pub fn reveal_chrome(&self) {
+        let Self {
+            chrome_scroll_tracker,
+            ..
+        } = self;
+        let mut tracker: ChromeScrollAutoHideTracker = chrome_scroll_tracker.get();
+        tracker.reset_with_suppression(CHROME_AUTO_HIDE_SUPPRESS_TICKS);
+        chrome_scroll_tracker.set(tracker);
+        let _: bool = self.get_chrome_hidden().set_if_changed(false);
+    }
+
+    /// Processes a chat timeline scroll event and updates [`AgentClientState::chrome_hidden`] with hysteresis and safety guards.
+    ///
+    /// # Arguments
+    ///
+    /// - `f32` - Latest vertical scroll offset of the chat stream container in logical pixels.
+    /// - `f32` - Signed vertical scroll event delta in logical pixels (positive = scrolling down).
+    /// - `bool` - Whether the OS virtual keyboard is currently visible.
+    /// - `bool` - Whether the bottom composer input currently holds keyboard focus.
+    pub fn handle_chat_scroll(
+        &self,
+        scroll_y: f32,
+        event_dy: f32,
+        keyboard_visible: bool,
+        composer_focused: bool,
+    ) {
+        let enabled: bool = self
+            .get_user_preferences()
+            .get_untracked()
+            .get_auto_hide_chrome_on_scroll();
+        let force_visible: bool = [
+            keyboard_visible,
+            composer_focused,
+            self.is_chrome_force_visible(),
+        ]
+        .into_iter()
+        .any(|flag: bool| flag);
+        let currently_hidden: bool = self.get_chrome_hidden().get_untracked();
+        let Self {
+            chrome_scroll_tracker,
+            ..
+        } = self;
+        let mut tracker: ChromeScrollAutoHideTracker = chrome_scroll_tracker.get();
+        let next_opt: Option<bool> =
+            tracker.on_scroll(scroll_y, event_dy, currently_hidden, enabled, force_visible);
+        chrome_scroll_tracker.set(tracker);
+        if let Some(next_hidden) = next_opt {
+            let _: bool = self.get_chrome_hidden().set_if_changed(next_hidden);
         }
     }
 

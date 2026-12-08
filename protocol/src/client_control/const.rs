@@ -70,6 +70,21 @@ pub const TOOL_CLIENT_VOICE_STOP: &str = "client_voice_stop";
 /// Tool name updating client TTS/STT voice settings.
 pub const TOOL_CLIENT_VOICE_CONFIG: &str = "client_voice_config";
 
+/// Tool name switching the live UI language across `auto` and all 11 supported locales.
+pub const TOOL_CLIENT_SET_LOCALE: &str = "client_set_locale";
+
+/// Tool name exporting the privacy-redacted full conversation transcript as Markdown or JSON.
+pub const TOOL_CLIENT_EXPORT_THREAD: &str = "client_export_thread";
+
+/// Canonical export format keyword for Markdown.
+pub const CLIENT_EXPORT_FORMAT_MD: &str = "md";
+
+/// Alternate export format keyword for Markdown.
+pub const CLIENT_EXPORT_FORMAT_MARKDOWN: &str = "markdown";
+
+/// Canonical export format keyword for JSON.
+pub const CLIENT_EXPORT_FORMAT_JSON: &str = "json";
+
 /// Canonical theme mode toggle keyword accepted by `client_set_theme`.
 pub const THEME_MODE_TOGGLE: &str = "toggle";
 
@@ -158,6 +173,12 @@ pub(crate) const CC_KEY_STT_LANGUAGE: &str = "stt_language";
 pub(crate) const CC_KEY_AUTO_SPEAK_REPLIES: &str = "auto_speak_replies";
 
 pub(crate) const CC_KEY_AUTO_SUBMIT_DICTATION: &str = "auto_submit_dictation";
+
+pub(crate) const CC_KEY_LOCALE: &str = "locale";
+
+pub(crate) const CC_KEY_FORMAT: &str = "format";
+
+pub(crate) const CC_KEY_AUTO_HIDE_CHROME_ON_SCROLL: &str = "auto_hide_chrome_on_scroll";
 
 pub(crate) const CC_DENSITY_COMPACT: &str = "compact";
 

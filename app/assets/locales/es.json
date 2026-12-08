@@ -397,5 +397,7 @@
   "vision.snap": "Capturar",
   "vision.stop": "Detener",
   "vision.capturing": "Capturando...",
-  "vision.live_attached_hint": "Visión en vivo activa"
+  "vision.live_attached_hint": "Visión en vivo activa",
+  "settings.row_auto_hide_chrome": "Ocultar navegación y entrada al desplazarse",
+  "chat.reveal_chrome": "Mostrar navegación y entrada"
 }

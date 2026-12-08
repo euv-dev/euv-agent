@@ -1,5 +1,6 @@
 mod a2a;
 mod chat_timeline;
+mod chrome_auto_hide;
 mod common;
 mod config_bundle;
 mod dynamic_ui_render;

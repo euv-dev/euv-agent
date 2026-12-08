@@ -638,3 +638,117 @@ pub(crate) const URL_UNRESERVED_PUNCT: &[u8] = b"-_.~";
 
 /// Valid tag-name boundary bytes following an opening HTML tag prefix.
 pub(crate) const HTML_TAG_BOUNDARY_BYTES: &[u8] = b">/ \t\r\n";
+
+/// Directory names skipped during workspace glob discovery unless explicitly named in the pattern.
+pub(crate) const GLOB_SKIP_DIRS: [&str; 5] = [".git", "target", "node_modules", ".next", "dist"];
+
+/// Blocked cloud metadata and internal SSRF hostnames rejected by `http_request_call`.
+pub(crate) const SSRF_BLOCKED_HOSTS: [&str; 4] = [
+    "metadata.google.internal",
+    "metadata.azure.com",
+    "metadata.internal",
+    "metadata",
+];
+
+/// Supported HTTP method literal `GET`.
+pub(crate) const OMNI_HTTP_METHOD_GET: &str = "GET";
+
+/// Supported HTTP method literal `POST`.
+pub(crate) const OMNI_HTTP_METHOD_POST: &str = "POST";
+
+/// Supported HTTP method literal `PUT`.
+pub(crate) const OMNI_HTTP_METHOD_PUT: &str = "PUT";
+
+/// Supported HTTP method literal `DELETE`.
+pub(crate) const OMNI_HTTP_METHOD_DELETE: &str = "DELETE";
+
+/// JSON key `pattern` for `glob_files`.
+pub(crate) const OMNI_KEY_PATTERN: &str = "pattern";
+
+/// JSON key `files` returned by `glob_files`.
+pub(crate) const OMNI_KEY_FILES: &str = "files";
+
+/// JSON key `count` returned by `glob_files`.
+pub(crate) const OMNI_KEY_COUNT: &str = "count";
+
+/// JSON key `truncated` returned by `glob_files` and `http_request_call`.
+pub(crate) const OMNI_KEY_TRUNCATED: &str = "truncated";
+
+/// JSON key `method` for `http_request_call`.
+pub(crate) const OMNI_KEY_METHOD: &str = "method";
+
+/// JSON key `headers` for `http_request_call`.
+pub(crate) const OMNI_KEY_HEADERS: &str = "headers";
+
+/// JSON key `status` returned by `http_request_call`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const OMNI_KEY_STATUS: &str = "status";
+
+/// JSON key `rate` for `speak_text`.
+pub(crate) const OMNI_KEY_RATE: &str = "rate";
+
+/// JSON key `model_id` returned by `speak_text`.
+pub(crate) const OMNI_KEY_MODEL_ID: &str = "model_id";
+
+/// JSON key `spoken` returned by `speak_text`.
+pub(crate) const OMNI_KEY_SPOKEN: &str = "spoken";
+
+/// JSON key `text_chars` returned by `speak_text`.
+pub(crate) const OMNI_KEY_TEXT_CHARS: &str = "text_chars";
+
+/// JSON schema type literal `number`.
+pub(crate) const OMNI_JVAL_NUMBER: &str = "number";
+
+/// Tool description for `glob_files`.
+pub(crate) const DESC_TOOL_GLOB_FILES: &str =
+    "Find workspace files matching a bounded glob pattern supporting *, **, and ?.";
+
+/// Tool description for `http_request_call`.
+pub(crate) const DESC_TOOL_HTTP_REQUEST_CALL: &str = "Execute a structured HTTP GET, POST, PUT, or DELETE request with optional headers and JSON/text body under SSRF and permission guards.";
+
+/// Tool description for `speak_text`.
+pub(crate) const DESC_TOOL_SPEAK_TEXT: &str =
+    "Synthesize and speak text aloud via the active warm Taiwanese Breeze2 TTS engine.";
+
+/// Parameter description for `glob_files.pattern`.
+pub(crate) const PDESC_OMNI_GLOB_PATTERN: &str =
+    "Glob pattern supporting *, **, and ? (for example '**/*.rs' or 'src/???.rs').";
+
+/// Parameter description for `http_request_call.method`.
+pub(crate) const PDESC_OMNI_HTTP_METHOD: &str = "HTTP method: GET, POST, PUT, or DELETE.";
+
+/// Parameter description for `http_request_call.headers`.
+pub(crate) const PDESC_OMNI_HTTP_HEADERS: &str =
+    "Optional map of HTTP request header key-value strings.";
+
+/// Parameter description for `http_request_call.body`.
+pub(crate) const PDESC_OMNI_HTTP_BODY: &str =
+    "Optional JSON object/array or plain text request body for POST/PUT/DELETE.";
+
+/// Parameter description for `speak_text.text`.
+pub(crate) const PDESC_OMNI_SPEAK_TEXT: &str = "Plain text to synthesize and speak aloud.";
+
+/// Parameter description for `speak_text.rate`.
+pub(crate) const PDESC_OMNI_SPEAK_RATE: &str =
+    "Optional speech rate multiplier (0.5 to 2.0, default 1.0).";
+
+/// Error returned when `glob_files` receives an empty glob pattern.
+pub(crate) const ERR_GLOB_EMPTY_PATTERN: &str = "glob pattern must not be empty";
+
+/// Error returned when `glob_files` subdirectory escapes workspace root.
+pub(crate) const ERR_GLOB_PATH_ESCAPE: &str = "glob subdirectory points outside workspace";
+
+/// Error returned when `http_request_call` targets a blocked SSRF or private network host.
+pub(crate) const ERR_HTTP_SSRF_BLOCKED: &str =
+    "target host is blocked by SSRF private-network and metadata protection";
+
+/// Error returned when `http_request_call` receives an unsupported HTTP method.
+pub(crate) const ERR_HTTP_UNSUPPORTED_METHOD: &str =
+    "unsupported HTTP method; expected GET, POST, PUT, or DELETE";
+
+/// Error returned when `http_request_call` attempts a mutating request in `PlanReadOnly` mode.
+pub(crate) const ERR_HTTP_READ_ONLY_DENIED: &str =
+    "mutating HTTP requests (POST/PUT/DELETE) are blocked in PlanReadOnly mode";
+
+/// Error returned when `speak_text` receives empty text.
+pub(crate) const ERR_SPEAK_EMPTY_TEXT: &str = "speak_text requires non-empty text";

@@ -4976,8 +4976,10 @@ pub fn mount_chat_panel(
         FlexShrink(0.0)
     };
     let mut reading_lane_node: NodeId = NodeId::default();
+    let mut stream_scroll_node: NodeId = NodeId::default();
     let mut stream_inner_node: NodeId = NodeId::default();
     let mut composer_dock: NodeId = NodeId::default();
+    let mut reveal_chrome_bar: NodeId = NodeId::default();
     let mut stream_anchor: NodeId = NodeId::default();
     let anchor_style: Style = style! {
         Width(Length::Percent(100.0))
@@ -5062,6 +5064,31 @@ pub fn mount_chat_panel(
             { mode_banner_node }
         }
     };
+    let chrome_hidden_sig: Signal<bool> = state.get_chrome_hidden();
+    let init_chrome_hidden: bool = chrome_hidden_sig.get_untracked()
+        && init_prefs.get_auto_hide_chrome_on_scroll()
+        && !init_kb_vis;
+    let st_reveal_btn: AgentClientState = state.clone();
+    let reveal_loc: AppLocale = state.active_locale_untracked();
+    let reveal_pill_btn: NodeId = EuvButton::new(
+        t(reveal_loc, I18N_KEY_CHAT_REVEAL_CHROME).to_string(),
+        tokens,
+    )
+    .outline()
+    .small()
+    .on_click(move |_: &UiEvent| {
+        st_reveal_btn.reveal_chrome();
+    })
+    .mount();
+    let reveal_bar_style: Style = style! {
+        if init_chrome_hidden { Display::Flex } else { Display::None }
+        Width(Length::Percent(100.0))
+        FlexDirection::Row
+        JustifyContent::Center
+        AlignItems::Center
+        Padding(Edges::new(4.0, SPACE_SM, 6.0, SPACE_SM))
+        FlexShrink(0.0)
+    };
     let dyn_blocks_sig: Signal<Vec<DynamicUiBlock>> = state.get_dynamic_blocks();
     let root: NodeId = view! {
         column {
@@ -5072,6 +5099,7 @@ pub fn mount_chat_panel(
                 { inspector_host }
                 { mode_banner_host }
                 scroll {
+                    node_ref: stream_scroll_node
                     style: stream_scroll_style
                     column {
                         node_ref: stream_inner_node
@@ -5083,6 +5111,11 @@ pub fn mount_chat_panel(
                             style: anchor_style
                         }
                     }
+                }
+                row {
+                    node_ref: reveal_chrome_bar
+                    style: reveal_bar_style
+                    { reveal_pill_btn }
                 }
                 column {
                     node_ref: composer_dock
@@ -5097,6 +5130,35 @@ pub fn mount_chat_panel(
         }
     };
     let mut ctx: Context = current_context();
+    let st_scroll_chat: AgentClientState = state.clone();
+    let scroll_scene_handle: SceneHandle = ctx.get_scene().clone();
+    ctx.on_scroll(stream_scroll_node, move |ev: &UiEvent| {
+        let event_dy: f32 = match ev.get_kind() {
+            UiEventKind::Scroll(delta) => delta.get_y(),
+            _ => 0.0,
+        };
+        let (scroll_y, focused_input): (f32, bool) = scroll_scene_handle.with_read(
+            |tree: &SceneTree| {
+                let sy: f32 = tree
+                    .get_node(stream_scroll_node)
+                    .map(|n: &SceneNode| n.get_layout_box().get_scroll_offset().get_y())
+                    .unwrap_or(0.0);
+                let mut has_focus: bool = false;
+                let mut cursor: Option<NodeId> = tree.get_focus().focused_node();
+                while let Some(nid) = cursor {
+                    if nid == composer_dock {
+                        has_focus = true;
+                        break;
+                    }
+                    cursor = tree.get_node(nid).and_then(|n: &SceneNode| n.parent_id());
+                }
+                (sy, has_focus)
+            },
+            (0.0, false),
+        );
+        let kb_open: bool = kb_vis_sig.get_untracked();
+        st_scroll_chat.handle_chat_scroll(scroll_y, event_dy, kb_open, focused_input);
+    });
     let st_ptt_up: AgentClientState = state.clone();
     ctx.on_pointer_up(root, move |_: &UiEvent| {
         if st_ptt_up.get_voice_is_recording().get_untracked() {
@@ -5112,9 +5174,59 @@ pub fn mount_chat_panel(
     let handle_theme: SceneHandle = ctx.get_scene().clone();
     let handle_prefs: SceneHandle = ctx.get_scene().clone();
     let handle_scroll: SceneHandle = ctx.get_scene().clone();
+    let handle_chrome_vis: SceneHandle = ctx.get_scene().clone();
     let model_idx_sig: Signal<usize> = state.get_selected_model_idx();
     let st_model_watch: AgentClientState = state.clone();
+    let st_chrome_guard: AgentClientState = state.clone();
+    let voice_rec_sig: Signal<bool> = state.get_voice_is_recording();
+    let vision_busy_sig: Signal<bool> = state.get_vision_capture_busy();
+    let cam_active_sig: Signal<bool> = state.get_camera_active();
+    let scr_active_sig: Signal<bool> = state.get_screen_share_active();
     let (panel_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        let _: Effect = Effect::new(move || {
+            let kb_open: bool = kb_vis_sig.get();
+            let is_live: bool = streaming_sig.get();
+            let is_rec: bool = voice_rec_sig.get();
+            let is_vis: bool =
+                vision_busy_sig.get() || cam_active_sig.get() || scr_active_sig.get();
+            let allow_hide: bool = prefs_sig.get().get_auto_hide_chrome_on_scroll();
+            let keep_visible: bool = [kb_open, is_live, is_rec, is_vis, !allow_hide]
+                .into_iter()
+                .any(|flag: bool| flag);
+            if keep_visible {
+                st_chrome_guard.reveal_chrome();
+            }
+            let hidden_now: bool = chrome_hidden_sig.get() && !keep_visible;
+            let dock_disp: Display = if hidden_now {
+                Display::None
+            } else {
+                Display::Flex
+            };
+            let pill_disp: Display = if hidden_now {
+                Display::Flex
+            } else {
+                Display::None
+            };
+            handle_chrome_vis.with_write(
+                |tree: &mut SceneTree| {
+                    if let Some(node) = tree.get_node_mut(composer_dock) {
+                        let layout: &mut LayoutStyle = node.get_mut_style().get_mut_layout();
+                        if layout.get_display() != dock_disp {
+                            let _: &mut LayoutStyle = layout.set_display(dock_disp);
+                            tree.mark_dirty(composer_dock, DIRTY_LAYOUT | DIRTY_PAINT);
+                        }
+                    }
+                    if let Some(node) = tree.get_node_mut(reveal_chrome_bar) {
+                        let layout: &mut LayoutStyle = node.get_mut_style().get_mut_layout();
+                        if layout.get_display() != pill_disp {
+                            let _: &mut LayoutStyle = layout.set_display(pill_disp);
+                            tree.mark_dirty(reveal_chrome_bar, DIRTY_LAYOUT | DIRTY_PAINT);
+                        }
+                    }
+                },
+                (),
+            );
+        });
         let _: Effect = Effect::new(move || {
             let live_tok: ThemeTokens = use_live_tokens(tokens);
             let bg: Color = live_tok.get_palette().get_background();

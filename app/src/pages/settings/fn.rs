@@ -969,7 +969,7 @@ fn mount_language_section(state: &AgentClientState, tokens: ThemeTokens) -> Node
 ///
 /// - `&AgentClientState` - Shared reactive client state.
 /// - `ThemeTokens` - Active design tokens.
-/// - `(Signal<bool>, Signal<bool>)` - Tuple of `(dark_checked, motion_checked)` switches.
+/// - `(Signal<bool>, Signal<bool>, Signal<bool>)` - Tuple of `(dark_checked, motion_checked, auto_hide_checked)` switches.
 /// - `(Signal<usize>, Signal<usize>, Signal<usize>)` - Tuple of `(density_idx, radius_idx, font_idx)` selectors.
 ///
 /// # Returns
@@ -978,12 +978,16 @@ fn mount_language_section(state: &AgentClientState, tokens: ThemeTokens) -> Node
 fn mount_appearance_tab(
     state: &AgentClientState,
     tokens: ThemeTokens,
-    toggles: (Signal<bool>, Signal<bool>),
+    toggles: (Signal<bool>, Signal<bool>, Signal<bool>),
     controls: (Signal<usize>, Signal<usize>, Signal<usize>),
 ) -> NodeId {
     let loc: AppLocale = state.active_locale_untracked();
     let language_section: NodeId = mount_language_section(state, tokens);
-    let (dark_checked, motion_checked): (Signal<bool>, Signal<bool>) = toggles;
+    let (dark_checked, motion_checked, auto_hide_checked): (
+        Signal<bool>,
+        Signal<bool>,
+        Signal<bool>,
+    ) = toggles;
     let (density_idx, radius_idx, font_idx): (Signal<usize>, Signal<usize>, Signal<usize>) =
         controls;
     let build_mode_icons = move || -> Vec<NodeId> {
@@ -1034,10 +1038,17 @@ fn mount_appearance_tab(
         false,
         tokens,
     );
+    let auto_hide_row: NodeId = mount_setting_switch_row(
+        t(loc, I18N_KEY_SET_ROW_AUTO_HIDE_CHROME),
+        auto_hide_checked,
+        false,
+        tokens,
+    );
     let mode_section: NodeId = EuvSection::new(t(loc, I18N_KEY_SET_SEC_THEME).to_string(), tokens)
         .style(style! { FlexShrink(0.0) })
         .child(dark_row)
         .child(motion_row)
+        .child(auto_hide_row)
         .mount();
     let mode_sig: Signal<ThemeMode> = state.get_theme().get_mode();
     let scheme_sig: Signal<DesignScheme> = state.get_theme().get_scheme();
@@ -3560,6 +3571,7 @@ pub fn mount_settings_modal_body(state: &AgentClientState, tokens: ThemeTokens) 
     let active_tab: Signal<usize> = Signal::new(0);
     let dark_checked: Signal<bool> = Signal::new(init_mode == ThemeMode::Dark);
     let motion_checked: Signal<bool> = Signal::new(init_prefs.get_reduced_motion());
+    let auto_hide_checked: Signal<bool> = Signal::new(init_prefs.get_auto_hide_chrome_on_scroll());
     let density_idx: Signal<usize> = Signal::new(density_to_index(init_prefs.get_density()));
     let radius_idx: Signal<usize> = Signal::new(radius_to_index(init_prefs.get_corner_radius()));
     let font_idx: Signal<usize> = Signal::new(font_scale_to_index(init_prefs.get_font_scale()));
@@ -3594,6 +3606,7 @@ pub fn mount_settings_modal_body(state: &AgentClientState, tokens: ThemeTokens) 
     let perm_policy_sig: Signal<PermissionPolicy> = state.get_permission_policy();
     let st_dark: AgentClientState = state.clone();
     let st_motion: AgentClientState = state.clone();
+    let st_auto_hide: AgentClientState = state.clone();
     let st_density: AgentClientState = state.clone();
     let st_radius: AgentClientState = state.clone();
     let st_font: AgentClientState = state.clone();
@@ -3612,6 +3625,7 @@ pub fn mount_settings_modal_body(state: &AgentClientState, tokens: ThemeTokens) 
             let prefs: UserPreferences = prefs_sig.get();
             let tele: TelemetryVisibility = prefs.get_telemetry();
             let _: bool = motion_checked.set_if_changed(prefs.get_reduced_motion());
+            let _: bool = auto_hide_checked.set_if_changed(prefs.get_auto_hide_chrome_on_scroll());
             let _: bool = density_idx.set_if_changed(density_to_index(prefs.get_density()));
             let _: bool = radius_idx.set_if_changed(radius_to_index(prefs.get_corner_radius()));
             let _: bool = font_idx.set_if_changed(font_scale_to_index(prefs.get_font_scale()));
@@ -3660,6 +3674,14 @@ pub fn mount_settings_modal_body(state: &AgentClientState, tokens: ThemeTokens) 
             if next.get_reduced_motion() != want_motion {
                 let _: &mut UserPreferences = next.set_reduced_motion(want_motion);
                 st_motion.update_preferences(next);
+            }
+        });
+        let _: Effect = Effect::new(move || {
+            let want_auto_hide: bool = auto_hide_checked.get();
+            let mut next: UserPreferences = st_auto_hide.get_user_preferences().get_untracked();
+            if next.get_auto_hide_chrome_on_scroll() != want_auto_hide {
+                let _: &mut UserPreferences = next.set_auto_hide_chrome_on_scroll(want_auto_hide);
+                st_auto_hide.update_preferences(next);
             }
         });
         let _: Effect = Effect::new(move || {
@@ -3838,7 +3860,7 @@ pub fn mount_settings_modal_body(state: &AgentClientState, tokens: ThemeTokens) 
             _ => mount_appearance_tab(
                 &st_tabs,
                 cur_tok,
-                (dark_checked, motion_checked),
+                (dark_checked, motion_checked, auto_hide_checked),
                 (density_idx, radius_idx, font_idx),
             ),
         };

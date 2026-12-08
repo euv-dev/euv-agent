@@ -26,6 +26,19 @@ pub enum ClientFileOpenMode {
     Diff,
 }
 
+/// Sanitized transcript export format targeted by `client_export_thread`.
+#[derive(
+    Clone, Copy, Debug, Default, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum ClientExportFormat {
+    /// Human-readable Markdown transcript (`.md`).
+    #[default]
+    Markdown,
+    /// Structured JSON transcript (`.json`).
+    Json,
+}
+
 /// Complete typed action catalog allowing the AI to control every `euv-agent` client capability natively.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
@@ -159,4 +172,14 @@ pub enum ClientControlAction {
     VoiceStop,
     /// Applies a partial patch to persisted [`VoiceConfig`] settings.
     VoiceConfig(ClientVoiceConfigPatch),
+    /// Switches the active client UI language live across `auto` and all 11 supported locales.
+    SetLocale {
+        /// Target UI locale preference.
+        locale: AppLocale,
+    },
+    /// Exports the privacy-redacted full conversation transcript as Markdown or JSON.
+    ExportThread {
+        /// Output transcript format (`Markdown` or `Json`).
+        format: ClientExportFormat,
+    },
 }

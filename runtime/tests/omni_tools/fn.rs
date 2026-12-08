@@ -222,7 +222,7 @@ fn omni_memory_store_persists_atomically_and_ranks_bm25_relevance() {
 #[test]
 fn omni_tool_schemas_dispatcher_permissions_and_conversation_export_work() {
     let schemas: Vec<Value> = build_omni_tool_schemas();
-    assert_eq!(schemas.len(), 14);
+    assert_eq!(schemas.len(), 17);
     for schema in schemas.iter() {
         let name: &str = schema["function"]["name"].as_str().unwrap();
         assert!(is_omni_tool_name(name));
@@ -306,4 +306,171 @@ fn omni_tool_schemas_dispatcher_permissions_and_conversation_export_work() {
     assert_eq!(exported["message_count"], Value::from(2));
     assert_eq!(exported["messages"].as_array().unwrap().len(), 2);
     let _: Result<(), io::Error> = fs::remove_dir_all(&repo);
+}
+
+#[test]
+fn glob_files_http_request_call_and_speak_text_omni_tools_work_with_guards() {
+    let ws: PathBuf = make_temp_dir("omni-euv-powers");
+    fs::create_dir_all(ws.join("src/nested")).unwrap();
+    fs::create_dir_all(ws.join("target/debug")).unwrap();
+    fs::write(ws.join("src/lib.rs"), "pub fn a() {}").unwrap();
+    fs::write(ws.join("src/nested/fn.rs"), "pub fn b() {}").unwrap();
+    fs::write(ws.join("src/notes.md"), "# notes").unwrap();
+    fs::write(ws.join("target/debug/skip.rs"), "skip").unwrap();
+    let rs_hits: Vec<String> = execute_glob_files(&ws, "**/*.rs", None, 50).unwrap();
+    assert_eq!(
+        rs_hits,
+        vec!["src/lib.rs".to_string(), "src/nested/fn.rs".to_string()]
+    );
+    let single_hits: Vec<String> = execute_glob_files(&ws, "src/???.rs", None, 50).unwrap();
+    assert_eq!(single_hits, vec!["src/lib.rs".to_string()]);
+    assert!(execute_glob_files(&ws, "*.rs", Some("../outside"), 10).is_err());
+    assert!(execute_glob_files(&ws, "   ", None, 10).is_err());
+
+    assert!(validate_http_request_call_url("file:///etc/passwd").is_err());
+    assert!(validate_http_request_call_url("ftp://example.com/a").is_err());
+    assert!(validate_http_request_call_url("http://169.254.169.254/latest/meta-data").is_err());
+    assert!(
+        validate_http_request_call_url("http://metadata.google.internal/computeMetadata").is_err()
+    );
+    assert!(validate_http_request_call_url("http://10.0.0.5/secret").is_err());
+    assert!(validate_http_request_call_url("http://192.168.1.1/admin").is_err());
+    assert!(validate_http_request_call_url("http://172.16.0.9/internal").is_err());
+    assert!(validate_http_request_call_url("http://0.0.0.0:8080/x").is_err());
+
+    let listener: TcpListener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr: SocketAddr = listener.local_addr().unwrap();
+    let srv_handle: JoinHandle<()> = spawn(move || {
+        for _ in 0..4 {
+            let Ok((mut stream, _)) = listener.accept() else {
+                break;
+            };
+            let mut buf: [u8; 4096] = [0_u8; 4096];
+            let n: usize = stream.read(&mut buf).unwrap_or(0);
+            let req_str: String = String::from_utf8_lossy(&buf[..n]).to_string();
+            let first_line: &str = req_str.lines().next().unwrap_or("");
+            let method: &str = first_line.split_whitespace().next().unwrap_or("GET");
+            let has_header: bool = req_str.to_ascii_lowercase().contains("x-demo-key: ok-42");
+            let body_json: String =
+                format!("{{\"method\":\"{method}\",\"header_ok\":{has_header}}}");
+            let resp: String = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body_json}",
+                body_json.len()
+            );
+            let _: Result<(), io::Error> = stream.write_all(resp.as_bytes());
+            let _: Result<(), io::Error> = stream.flush();
+        }
+    });
+    let base: String = format!("http://{addr}/api/item");
+    let mut hdrs: BTreeMap<String, String> = BTreeMap::new();
+    let _: Option<String> = hdrs.insert("X-Demo-Key".to_string(), "ok-42".to_string());
+    for method_name in ["GET", "POST", "PUT", "DELETE"] {
+        let body_opt: Option<Value> = if method_name == "POST" || method_name == "PUT" {
+            Some(from_str::<Value>(r#"{"hello":"world"}"#).unwrap())
+        } else {
+            None
+        };
+        let res: Value = execute_http_request_call(
+            method_name,
+            &base,
+            &hdrs,
+            body_opt.as_ref(),
+            PermissionMode::AutoSafe,
+        )
+        .unwrap();
+        assert_eq!(res["ok"], Value::Bool(true));
+        assert_eq!(res["status"], Value::from(200));
+        let parsed_body: Value = from_str(res["body"].as_str().unwrap()).unwrap();
+        assert_eq!(
+            parsed_body["method"],
+            Value::String(method_name.to_string())
+        );
+        assert_eq!(parsed_body["header_ok"], Value::Bool(true));
+    }
+    let _: Result<(), Box<dyn Any + Send>> = srv_handle.join();
+    assert!(
+        execute_http_request_call("POST", &base, &hdrs, None, PermissionMode::PlanReadOnly)
+            .is_err()
+    );
+
+    let schemas: Vec<Value> = build_agent_tool_schemas();
+    let names: Vec<String> = schemas
+        .iter()
+        .filter_map(|s: &Value| s["function"]["name"].as_str().map(str::to_string))
+        .collect();
+    for expected in [
+        TOOL_GLOB_FILES,
+        TOOL_HTTP_REQUEST_CALL,
+        TOOL_SPEAK_TEXT,
+        TOOL_CLIENT_SET_LOCALE,
+        TOOL_CLIENT_EXPORT_THREAD,
+    ] {
+        assert!(
+            names.iter().any(|n: &String| n == expected),
+            "missing tool schema `{expected}`"
+        );
+    }
+
+    let engine: AgentRuntimeEngine = AgentRuntimeEngine::create(
+        ws.clone(),
+        None,
+        DevicePlatform::MacOs,
+        PermissionMode::AutoSafe,
+    );
+    let mem_store: OmniMemoryStore = OmniMemoryStore::open(ws.join("mem.json"));
+    let (glob_json, mutated): (String, bool) = try_execute_omni_tool(
+        &engine,
+        &mem_store,
+        TOOL_GLOB_FILES,
+        &from_str::<Value>(r#"{"pattern":"**/*.rs"}"#).unwrap(),
+    )
+    .unwrap();
+    assert!(!mutated);
+    let glob_val: Value = from_str(&glob_json).unwrap();
+    assert_eq!(glob_val["ok"], Value::Bool(true));
+    assert_eq!(glob_val["count"], Value::from(2));
+
+    let (empty_speak_json, _): (String, bool) = try_execute_omni_tool(
+        &engine,
+        &mem_store,
+        TOOL_SPEAK_TEXT,
+        &from_str::<Value>(r#"{"text":"   "}"#).unwrap(),
+    )
+    .unwrap();
+    let empty_speak_val: Value = from_str(&empty_speak_json).unwrap();
+    assert_eq!(empty_speak_val["ok"], Value::Bool(false));
+
+    let captured: Arc<RwLock<Vec<ClientControlAction>>> = Arc::new(RwLock::new(Vec::new()));
+    let captured_cb: Arc<RwLock<Vec<ClientControlAction>>> = Arc::clone(&captured);
+    let handler: ClientControlHandler = Arc::new(
+        move |action: ClientControlAction| -> Result<Value, String> {
+            captured_cb.blocking_write().push(action);
+            Ok(from_str::<Value>(r#"{"spoken":true,"model_id":"local-breeze2-vits-tw"}"#).unwrap())
+        },
+    );
+    let speak_call: LlmToolCall = LlmToolCall::new(
+        "call-speak-1".to_string(),
+        TOOL_SPEAK_TEXT.to_string(),
+        r#"{"text":"Hello Taiwanese Breeze2"}"#.to_string(),
+    );
+    fn no_plugin(_: &PluginToolCallRequest) -> Option<PluginToolCallResult> {
+        None
+    }
+    let mut no_plugin_fn: fn(&PluginToolCallRequest) -> Option<PluginToolCallResult> = no_plugin;
+    let (speak_out, _, _): (String, bool, Option<LlmPendingApproval>) =
+        execute_agent_tool_call_with_client_control(
+            &engine,
+            &speak_call,
+            &mut no_plugin_fn,
+            Some(&handler),
+        );
+    let speak_val: Value = from_str(&speak_out).unwrap();
+    assert_eq!(speak_val["ok"], Value::Bool(true));
+    assert_eq!(
+        captured.blocking_read().first(),
+        Some(&ClientControlAction::VoiceSpeak {
+            text: "Hello Taiwanese Breeze2".to_string()
+        })
+    );
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
 }

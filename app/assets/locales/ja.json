@@ -397,5 +397,7 @@
   "vision.snap": "撮影",
   "vision.stop": "停止",
   "vision.capturing": "取得中...",
-  "vision.live_attached_hint": "ライブ映像有効"
+  "vision.live_attached_hint": "ライブ映像有効",
+  "settings.row_auto_hide_chrome": "スクロール時にナビと入力欄を自動非表示",
+  "chat.reveal_chrome": "ナビと入力欄を表示"
 }

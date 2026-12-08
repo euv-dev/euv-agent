@@ -1146,7 +1146,386 @@ pub fn mount_webview_surface_card(
     }
 }
 
-/// Executes a sandboxed sequence of [`DynamicLogicOp`] instructions against a live per-app reactive state store.
+/// Parses an optional hex color string (`#RGB`, `#RRGGBB`, or `#RRGGBBAA`) into a [`Color`].
+///
+/// # Arguments
+///
+/// - `&str` - Candidate hex color string.
+///
+/// # Returns
+///
+/// - `Option<Color>` - Parsed RGBA color or `None` when empty or invalid.
+#[must_use]
+fn parse_dynamic_hex_color(raw: &str) -> Option<Color> {
+    let hex: &str = raw.trim().strip_prefix('#')?;
+    let bytes: &[u8] = hex.as_bytes();
+    match bytes.len() {
+        3 => {
+            let r: u8 = u8::from_str_radix(&hex[0..1], 16).ok()? * 17;
+            let g: u8 = u8::from_str_radix(&hex[1..2], 16).ok()? * 17;
+            let b: u8 = u8::from_str_radix(&hex[2..3], 16).ok()? * 17;
+            Some(Color::rgb(r, g, b))
+        }
+        6 => {
+            let r: u8 = u8::from_str_radix(&hex[0..2], 16).ok()?;
+            let g: u8 = u8::from_str_radix(&hex[2..4], 16).ok()?;
+            let b: u8 = u8::from_str_radix(&hex[4..6], 16).ok()?;
+            Some(Color::rgb(r, g, b))
+        }
+        8 => {
+            let r: u8 = u8::from_str_radix(&hex[0..2], 16).ok()?;
+            let g: u8 = u8::from_str_radix(&hex[2..4], 16).ok()?;
+            let b: u8 = u8::from_str_radix(&hex[4..6], 16).ok()?;
+            let a: u8 = u8::from_str_radix(&hex[6..8], 16).ok()?;
+            Some(Color::rgba(r, g, b, a))
+        }
+        _ => None,
+    }
+}
+
+/// Builds a merged state lookup map overlaying scoped `Repeat` loop variables on top of `base`.
+///
+/// # Arguments
+///
+/// - `&BTreeMap<String, Value>` - Reactive app state map.
+/// - `&BTreeMap<String, Value>` - Scoped loop variables (`item`, `index`, etc.).
+///
+/// # Returns
+///
+/// - `BTreeMap<String, Value>` - Merged read-only evaluation map.
+#[must_use]
+fn merged_dynamic_state(
+    base: &BTreeMap<String, Value>,
+    locals: &BTreeMap<String, Value>,
+) -> BTreeMap<String, Value> {
+    if locals.is_empty() {
+        return base.clone();
+    }
+    let mut out: BTreeMap<String, Value> = base.clone();
+    for (k, v) in locals.iter() {
+        let _: Option<Value> = out.insert(k.clone(), v.clone());
+    }
+    out
+}
+
+/// Evaluates a dynamic value expression supporting JSON literals, `{{...}}` templates, and sandboxed expressions.
+///
+/// # Arguments
+///
+/// - `&str` - Raw value expression string.
+/// - `&BTreeMap<String, Value>` - Merged state and loop-local lookup map.
+///
+/// # Returns
+///
+/// - `Value` - Evaluated JSON value.
+#[must_use]
+fn eval_dynamic_value_expr(expr: &str, eval_map: &BTreeMap<String, Value>) -> Value {
+    let trimmed: &str = expr.trim();
+    if trimmed.is_empty() {
+        return Value::Null;
+    }
+    let expanded: String = if trimmed.contains("{{") {
+        interpolate_dynamic_template(trimmed, eval_map)
+    } else {
+        trimmed.to_string()
+    };
+    let clean: &str = expanded.trim();
+    let is_json_container: bool = (clean.starts_with('{') && clean.ends_with('}'))
+        || (clean.starts_with('[') && clean.ends_with(']'));
+    if is_json_container && let Ok(parsed) = from_str::<Value>(clean) {
+        return parsed;
+    }
+    if let Ok(val) = evaluate_dynamic_expr(trimmed, eval_map)
+        && !val.is_null()
+    {
+        return val;
+    }
+    if let Ok(parsed) = from_str::<Value>(clean) {
+        return parsed;
+    }
+    Value::String(expanded)
+}
+
+/// Evaluates a zero-based non-negative array index expression against `eval_map`.
+///
+/// # Arguments
+///
+/// - `&str` - Index expression or template (for example `"index"`, `"0"`, or `"{{idx}}"`).
+/// - `&BTreeMap<String, Value>` - Merged state and loop-local lookup map.
+///
+/// # Returns
+///
+/// - `Option<usize>` - Parsed non-negative array index when valid.
+#[must_use]
+fn eval_dynamic_index_expr(expr: &str, eval_map: &BTreeMap<String, Value>) -> Option<usize> {
+    let trimmed: &str = expr.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Ok(val) = evaluate_dynamic_expr(trimmed, eval_map) {
+        if let Some(u) = val.as_u64() {
+            return Some(u as usize);
+        }
+        if let Some(f) = val.as_f64()
+            && f.is_finite()
+            && f >= 0.0
+        {
+            return Some(f.round() as usize);
+        }
+        if let Some(s) = val.as_str()
+            && let Ok(u) = s.trim().parse::<usize>()
+        {
+            return Some(u);
+        }
+    }
+    let expanded: String = interpolate_dynamic_template(trimmed, eval_map);
+    expanded.trim().parse::<usize>().ok()
+}
+
+/// Generates 3D vertices and triangle face indices for a [`Dynamic3dShape`] primitive.
+///
+/// # Arguments
+///
+/// - `Dynamic3dShape` - Requested geometric primitive shape.
+///
+/// # Returns
+///
+/// - `(Vec<[f32; 3]>, Vec<[usize; 3]>)` - Mesh vertex positions and counter-clockwise triangle index triples.
+#[must_use]
+fn build_dynamic_3d_mesh(shape: Dynamic3dShape) -> (Vec<[f32; 3]>, Vec<[usize; 3]>) {
+    match shape {
+        Dynamic3dShape::Cube => {
+            let verts: Vec<[f32; 3]> = vec![
+                [-0.85, -0.85, -0.85],
+                [0.85, -0.85, -0.85],
+                [0.85, 0.85, -0.85],
+                [-0.85, 0.85, -0.85],
+                [-0.85, -0.85, 0.85],
+                [0.85, -0.85, 0.85],
+                [0.85, 0.85, 0.85],
+                [-0.85, 0.85, 0.85],
+            ];
+            let tris: Vec<[usize; 3]> = vec![
+                [0, 2, 1],
+                [0, 3, 2],
+                [4, 5, 6],
+                [4, 6, 7],
+                [0, 1, 5],
+                [0, 5, 4],
+                [2, 3, 7],
+                [2, 7, 6],
+                [1, 2, 6],
+                [1, 6, 5],
+                [3, 0, 4],
+                [3, 4, 7],
+            ];
+            (verts, tris)
+        }
+        Dynamic3dShape::Octahedron => {
+            let verts: Vec<[f32; 3]> = vec![
+                [0.0, 1.15, 0.0],
+                [1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0],
+                [-1.0, 0.0, 0.0],
+                [0.0, 0.0, -1.0],
+                [0.0, -1.15, 0.0],
+            ];
+            let tris: Vec<[usize; 3]> = vec![
+                [0, 2, 1],
+                [0, 3, 2],
+                [0, 4, 3],
+                [0, 1, 4],
+                [5, 1, 2],
+                [5, 2, 3],
+                [5, 3, 4],
+                [5, 4, 1],
+            ];
+            (verts, tris)
+        }
+        Dynamic3dShape::Pyramid => {
+            let verts: Vec<[f32; 3]> = vec![
+                [0.0, 1.05, 0.0],
+                [-0.95, -0.75, -0.95],
+                [0.95, -0.75, -0.95],
+                [0.95, -0.75, 0.95],
+                [-0.95, -0.75, 0.95],
+            ];
+            let tris: Vec<[usize; 3]> = vec![
+                [0, 1, 2],
+                [0, 2, 3],
+                [0, 3, 4],
+                [0, 4, 1],
+                [1, 3, 2],
+                [1, 4, 3],
+            ];
+            (verts, tris)
+        }
+        Dynamic3dShape::Sphere => {
+            let rings: usize = 8;
+            let segs: usize = 12;
+            let mut verts: Vec<[f32; 3]> = Vec::new();
+            let mut tris: Vec<[usize; 3]> = Vec::new();
+            for r in 0..=rings {
+                let phi: f32 = PI * (r as f32) / (rings as f32);
+                let y: f32 = phi.cos() * 1.05;
+                let ring_r: f32 = phi.sin() * 1.05;
+                for s in 0..segs {
+                    let theta: f32 = 2.0 * PI * (s as f32) / (segs as f32);
+                    verts.push([ring_r * theta.cos(), y, ring_r * theta.sin()]);
+                }
+            }
+            for r in 0..rings {
+                for s in 0..segs {
+                    let next_s: usize = (s + 1) % segs;
+                    let a: usize = r * segs + s;
+                    let b: usize = r * segs + next_s;
+                    let c: usize = (r + 1) * segs + s;
+                    let d: usize = (r + 1) * segs + next_s;
+                    tris.push([a, c, b]);
+                    tris.push([b, c, d]);
+                }
+            }
+            (verts, tris)
+        }
+        Dynamic3dShape::Torus => {
+            let major_segs: usize = 12;
+            let minor_segs: usize = 8;
+            let major_r: f32 = 0.82;
+            let minor_r: f32 = 0.34;
+            let mut verts: Vec<[f32; 3]> = Vec::new();
+            let mut tris: Vec<[usize; 3]> = Vec::new();
+            for i in 0..major_segs {
+                let u: f32 = 2.0 * PI * (i as f32) / (major_segs as f32);
+                let cu: f32 = u.cos();
+                let su: f32 = u.sin();
+                for j in 0..minor_segs {
+                    let v: f32 = 2.0 * PI * (j as f32) / (minor_segs as f32);
+                    let cv: f32 = v.cos();
+                    let sv: f32 = v.sin();
+                    let ring: f32 = major_r + minor_r * cv;
+                    verts.push([ring * cu, minor_r * sv, ring * su]);
+                }
+            }
+            for i in 0..major_segs {
+                let ni: usize = (i + 1) % major_segs;
+                for j in 0..minor_segs {
+                    let nj: usize = (j + 1) % minor_segs;
+                    let a: usize = i * minor_segs + j;
+                    let b: usize = ni * minor_segs + j;
+                    let c: usize = i * minor_segs + nj;
+                    let d: usize = ni * minor_segs + nj;
+                    tris.push([a, b, c]);
+                    tris.push([b, d, c]);
+                }
+            }
+            (verts, tris)
+        }
+    }
+}
+
+/// Paints a rotatable shaded and wireframe 3D mesh primitive directly onto an `euv` [`DisplayList`].
+///
+/// # Arguments
+///
+/// - `&mut DisplayList` - Target GPU vector display list.
+/// - `Rect` - Canvas bounds in logical pixels.
+/// - `Dynamic3dShape` - Selected 3D mesh primitive.
+/// - `f32` - Camera yaw angle in radians.
+/// - `f32` - Camera pitch angle in radians.
+/// - `Color` - Accent tint color for shaded faces and wireframe edges.
+/// - `ThemePalette` - Active theme palette for background and edge contrast.
+fn paint_dynamic_viewport_3d(
+    dl: &mut DisplayList,
+    bounds: Rect,
+    shape: Dynamic3dShape,
+    yaw: f32,
+    pitch: f32,
+    accent: Color,
+    pal: ThemePalette,
+) {
+    dl.push(DrawCommand::PushClip(bounds));
+    let (verts, tris): (Vec<[f32; 3]>, Vec<[usize; 3]>) = build_dynamic_3d_mesh(shape);
+    let cy: f32 = yaw.cos();
+    let sy: f32 = yaw.sin();
+    let cp: f32 = pitch.cos();
+    let sp: f32 = pitch.sin();
+    let cx: f32 = bounds.get_x() + bounds.get_width() * 0.5;
+    let cy_px: f32 = bounds.get_y() + bounds.get_height() * 0.5;
+    let focal: f32 = bounds.get_width().min(bounds.get_height()) * 0.92;
+    let mut transformed: Vec<[f32; 3]> = Vec::with_capacity(verts.len());
+    let mut projected: Vec<Point> = Vec::with_capacity(verts.len());
+    for v in verts.iter() {
+        let x1: f32 = v[0] * cy + v[2] * sy;
+        let z1: f32 = -v[0] * sy + v[2] * cy;
+        let y2: f32 = v[1] * cp - z1 * sp;
+        let z2: f32 = v[1] * sp + z1 * cp;
+        transformed.push([x1, y2, z2]);
+        let depth: f32 = (z2 + 3.4).max(0.6);
+        let px: f32 = cx + (x1 * focal) / depth;
+        let py: f32 = cy_px - (y2 * focal) / depth;
+        projected.push(Point::new(px, py));
+    }
+    let mut sorted_faces: Vec<(f32, [usize; 3], f32)> = Vec::with_capacity(tris.len());
+    for tri in tris.iter() {
+        let a: [f32; 3] = transformed[tri[0]];
+        let b: [f32; 3] = transformed[tri[1]];
+        let c: [f32; 3] = transformed[tri[2]];
+        let ux: f32 = b[0] - a[0];
+        let uy: f32 = b[1] - a[1];
+        let uz: f32 = b[2] - a[2];
+        let vx: f32 = c[0] - a[0];
+        let vy: f32 = c[1] - a[1];
+        let vz: f32 = c[2] - a[2];
+        let nx: f32 = uy * vz - uz * vy;
+        let ny: f32 = uz * vx - ux * vz;
+        let nz: f32 = ux * vy - uy * vx;
+        let nlen: f32 = (nx * nx + ny * ny + nz * nz).sqrt().max(1e-5);
+        let lum: f32 = ((nx * 0.45 + ny * 0.65 - nz * 0.62) / nlen)
+            .abs()
+            .clamp(0.22, 1.0);
+        let avg_z: f32 = (a[2] + b[2] + c[2]) / 3.0;
+        sorted_faces.push((avg_z, *tri, lum));
+    }
+    sorted_faces
+        .sort_by(|a: &(f32, [usize; 3], f32), b: &(f32, [usize; 3], f32)| b.0.total_cmp(&a.0));
+    let edge_color: Color = blend_over(accent.with_alpha(230), pal.get_foreground());
+    for (_, tri, lum) in sorted_faces.into_iter() {
+        let p0: Point = projected[tri[0]];
+        let p1: Point = projected[tri[1]];
+        let p2: Point = projected[tri[2]];
+        let r: u8 = ((f32::from(accent.get_red()) * lum).clamp(0.0, 255.0)) as u8;
+        let g: u8 = ((f32::from(accent.get_green()) * lum).clamp(0.0, 255.0)) as u8;
+        let b: u8 = ((f32::from(accent.get_blue()) * lum).clamp(0.0, 255.0)) as u8;
+        let face_col: Color = Color::rgba(r, g, b, 195);
+        dl.push(DrawCommand::Triangle {
+            p0,
+            p1,
+            p2,
+            color: face_col,
+        });
+        dl.push(DrawCommand::Line {
+            from: p0,
+            to: p1,
+            color: edge_color,
+            width: 1.0,
+        });
+        dl.push(DrawCommand::Line {
+            from: p1,
+            to: p2,
+            color: edge_color,
+            width: 1.0,
+        });
+        dl.push(DrawCommand::Line {
+            from: p2,
+            to: p0,
+            color: edge_color,
+            width: 1.0,
+        });
+    }
+    dl.push(DrawCommand::PopClip);
+}
+
+/// Executes a sandboxed [`DynamicLogicOp`] pipeline with explicit `initial_state` reset support and scoped `Repeat` loop variables.
 ///
 /// # Arguments
 ///
@@ -1155,12 +1534,16 @@ pub fn mount_webview_surface_card(
 /// - `Signal<String>` - Reactive per-app toast banner signal.
 /// - `&AgentClientState` - Shared client state for `OpenWebView`, `CloseWebView`, `SendPrompt`, and `HttpFetch`.
 /// - `usize` - Current recursive `If` nesting depth.
-pub fn execute_dynamic_logic_ops(
+/// - `&Rc<BTreeMap<String, Value>>` - Original `initial_state` snapshot restored by `DynamicLogicOp::ResetState`.
+/// - `&BTreeMap<String, Value>` - Scoped `Repeat` loop variables (`item`, `index`) overlaid during expression evaluation.
+pub fn execute_dynamic_logic_ops_with_context(
     ops: &[DynamicLogicOp],
     app_state_sig: Signal<BTreeMap<String, Value>>,
     toast_sig: Signal<String>,
     state: &AgentClientState,
     depth: usize,
+    initial_state: &Rc<BTreeMap<String, Value>>,
+    repeat_locals: &BTreeMap<String, Value>,
 ) {
     if depth > MAX_LOGIC_EXEC_DEPTH || ops.is_empty() {
         return;
@@ -1168,11 +1551,12 @@ pub fn execute_dynamic_logic_ops(
     let mut map: BTreeMap<String, Value> = app_state_sig.get_untracked();
     let mut dirty: bool = false;
     for op in ops.iter() {
+        let eval_map: BTreeMap<String, Value> = merged_dynamic_state(&map, repeat_locals);
         match op {
             DynamicLogicOp::SetState { key, value } => {
                 let resolved_val: Value = match value {
                     Value::String(raw) if raw.contains("{{") => {
-                        Value::String(interpolate_dynamic_template(raw, &map))
+                        Value::String(interpolate_dynamic_template(raw, &eval_map))
                     }
                     other => other.clone(),
                 };
@@ -1206,7 +1590,7 @@ pub fn execute_dynamic_logic_ops(
                 dirty = true;
             }
             DynamicLogicOp::EvalExpr { target_key, expr } => {
-                match evaluate_dynamic_expr(expr, &map) {
+                match evaluate_dynamic_expr(expr, &eval_map) {
                     Ok(result) => {
                         let _: Option<Value> = map.insert(target_key.clone(), result);
                         dirty = true;
@@ -1221,20 +1605,20 @@ pub fn execute_dynamic_logic_ops(
                 url_expr,
                 title_expr,
             } => {
-                let url: String = resolve_dynamic_string_expr(url_expr, &map);
-                let title: String = resolve_dynamic_string_expr(title_expr, &map);
+                let url: String = resolve_dynamic_string_expr(url_expr, &eval_map);
+                let title: String = resolve_dynamic_string_expr(title_expr, &eval_map);
                 let _: bool = state.open_dynamic_webview(&url, &title);
             }
             DynamicLogicOp::CloseWebView => {
                 state.close_dynamic_webview();
             }
             DynamicLogicOp::CopyText { text_expr } => {
-                let text: String = resolve_dynamic_string_expr(text_expr, &map);
+                let text: String = resolve_dynamic_string_expr(text_expr, &eval_map);
                 let _: bool = current_context().copy_to_clipboard(&text);
                 let _: bool = toast_sig.set(TOAST_COPIED_TO_CLIPBOARD.to_string());
             }
             DynamicLogicOp::SendPrompt { prompt_expr } => {
-                let prompt: String = resolve_dynamic_string_expr(prompt_expr, &map);
+                let prompt: String = resolve_dynamic_string_expr(prompt_expr, &eval_map);
                 if !prompt.trim().is_empty() {
                     state.submit_user_input(&prompt);
                 }
@@ -1243,7 +1627,7 @@ pub fn execute_dynamic_logic_ops(
                 url_expr,
                 target_key,
             } => {
-                let url: String = resolve_dynamic_string_expr(url_expr, &map);
+                let url: String = resolve_dynamic_string_expr(url_expr, &eval_map);
                 if is_valid_dynamic_webview_url(&url) {
                     #[cfg(not(target_arch = "wasm32"))]
                     {
@@ -1290,25 +1674,126 @@ pub fn execute_dynamic_logic_ops(
                     let _: bool = app_state_sig.set(map.clone());
                     dirty = false;
                 }
-                let cond_ok: bool = evaluate_dynamic_expr(condition_expr, &map)
+                let cond_ok: bool = evaluate_dynamic_expr(condition_expr, &eval_map)
                     .map(|val: Value| value_is_truthy(&val))
                     .unwrap_or(false);
                 if cond_ok {
-                    execute_dynamic_logic_ops(then_ops, app_state_sig, toast_sig, state, depth + 1);
+                    execute_dynamic_logic_ops_with_context(
+                        then_ops,
+                        app_state_sig,
+                        toast_sig,
+                        state,
+                        depth + 1,
+                        initial_state,
+                        repeat_locals,
+                    );
                 } else {
-                    execute_dynamic_logic_ops(else_ops, app_state_sig, toast_sig, state, depth + 1);
+                    execute_dynamic_logic_ops_with_context(
+                        else_ops,
+                        app_state_sig,
+                        toast_sig,
+                        state,
+                        depth + 1,
+                        initial_state,
+                        repeat_locals,
+                    );
                 }
                 map = app_state_sig.get_untracked();
             }
             DynamicLogicOp::Toast { message_expr } => {
-                let msg: String = resolve_dynamic_string_expr(message_expr, &map);
+                let msg: String = resolve_dynamic_string_expr(message_expr, &eval_map);
                 let _: bool = toast_sig.set(msg);
+            }
+            DynamicLogicOp::AppendItem { key, value_expr } => {
+                let item_val: Value = eval_dynamic_value_expr(value_expr, &eval_map);
+                let entry: &mut Value = map
+                    .entry(key.clone())
+                    .or_insert_with(|| Value::Array(Vec::new()));
+                if let Value::Array(arr) = entry {
+                    arr.push(item_val);
+                } else {
+                    *entry = Value::Array(vec![item_val]);
+                }
+                dirty = true;
+            }
+            DynamicLogicOp::RemoveItem { key, index_expr } => {
+                if let Some(idx) = eval_dynamic_index_expr(index_expr, &eval_map)
+                    && let Some(Value::Array(arr)) = map.get_mut(key)
+                    && idx < arr.len()
+                {
+                    let _: Value = arr.remove(idx);
+                    dirty = true;
+                }
+            }
+            DynamicLogicOp::UpdateItemField {
+                key,
+                index_expr,
+                field,
+                value_expr,
+            } => {
+                if let Some(idx) = eval_dynamic_index_expr(index_expr, &eval_map) {
+                    let next_val: Value = eval_dynamic_value_expr(value_expr, &eval_map);
+                    if let Some(Value::Array(arr)) = map.get_mut(key)
+                        && let Some(Value::Object(obj)) = arr.get_mut(idx)
+                    {
+                        let _: Option<Value> = obj.insert(field.clone(), next_val);
+                        dirty = true;
+                    }
+                }
+            }
+            DynamicLogicOp::ToggleItemField {
+                key,
+                index_expr,
+                field,
+            } => {
+                if let Some(idx) = eval_dynamic_index_expr(index_expr, &eval_map)
+                    && let Some(Value::Array(arr)) = map.get_mut(key)
+                    && let Some(Value::Object(obj)) = arr.get_mut(idx)
+                {
+                    let next_flag: bool = !obj.get(field).is_some_and(value_is_truthy);
+                    let _: Option<Value> = obj.insert(field.clone(), Value::Bool(next_flag));
+                    dirty = true;
+                }
+            }
+            DynamicLogicOp::ResetState => {
+                map = (**initial_state).clone();
+                let _: bool = toast_sig.set(String::new());
+                dirty = true;
             }
         }
     }
     if dirty {
         let _: bool = app_state_sig.set(map);
     }
+}
+
+/// Executes a sandboxed [`DynamicLogicOp`] pipeline triggered by a `LiveEuvApp` interactive control.
+///
+/// # Arguments
+///
+/// - `&[DynamicLogicOp]` - Ordered logic operations to execute.
+/// - `Signal<BTreeMap<String, Value>>` - Reactive per-app state signal.
+/// - `Signal<String>` - Reactive per-app toast banner signal.
+/// - `&AgentClientState` - Shared client state for `OpenWebView`, `CloseWebView`, `SendPrompt`, and `HttpFetch`.
+/// - `usize` - Current recursive `If` nesting depth.
+pub fn execute_dynamic_logic_ops(
+    ops: &[DynamicLogicOp],
+    app_state_sig: Signal<BTreeMap<String, Value>>,
+    toast_sig: Signal<String>,
+    state: &AgentClientState,
+    depth: usize,
+) {
+    let empty_init: Rc<BTreeMap<String, Value>> = Rc::new(BTreeMap::new());
+    let empty_locals: BTreeMap<String, Value> = BTreeMap::new();
+    execute_dynamic_logic_ops_with_context(
+        ops,
+        app_state_sig,
+        toast_sig,
+        state,
+        depth,
+        &empty_init,
+        &empty_locals,
+    );
 }
 
 /// Mounts a declarative [`DynamicUiBlock::LiveEuvApp`] backed by a real reactive per-app state store and sandboxed dynamic logic handlers.
@@ -1340,6 +1825,8 @@ pub fn mount_live_euv_app(
     let pal: ThemePalette = init_tok.get_palette();
     let geo: ThemeGeometry = init_tok.get_geometry();
     let app_state_sig: Signal<BTreeMap<String, Value>> = Signal::new(initial_state.clone());
+    let init_state_rc: Rc<BTreeMap<String, Value>> = Rc::new(initial_state.clone());
+    let empty_locals: Rc<BTreeMap<String, Value>> = Rc::new(BTreeMap::new());
     let toast_sig: Signal<String> = Signal::new(String::new());
     let handlers_rc: Rc<BTreeMap<String, Vec<DynamicLogicOp>>> = Rc::new(handlers.clone());
     let display_title: String = if title.trim().is_empty() {
@@ -1356,9 +1843,12 @@ pub fn mount_live_euv_app(
     };
     let body_node: NodeId = mount_euv_dynamic_node(
         root,
-        app_state_sig,
-        toast_sig,
-        Rc::clone(&handlers_rc),
+        (app_state_sig, toast_sig),
+        (
+            Rc::clone(&handlers_rc),
+            Rc::clone(&init_state_rc),
+            Rc::clone(&empty_locals),
+        ),
         state,
         init_tok,
     );
@@ -1454,9 +1944,8 @@ pub fn mount_live_euv_app(
 /// # Arguments
 ///
 /// - `&EuvDynamicNode` - Declarative dynamic node specification.
-/// - `Signal<BTreeMap<String, Value>>` - Reactive per-app state signal.
-/// - `Signal<String>` - Reactive per-app toast message signal.
-/// - `Rc<BTreeMap<String, Vec<DynamicLogicOp>>>` - Shared map of named logic handlers.
+/// - `(Signal<BTreeMap<String, Value>>, Signal<String>)` - Tuple of `(app_state_sig, toast_sig)`.
+/// - `DynamicNodeCtxMaps` - Tuple of `(handlers, initial_state, repeat_locals)`.
 /// - `&AgentClientState` - Shared client state.
 /// - `ThemeTokens` - Live resolved design tokens.
 ///
@@ -1466,12 +1955,13 @@ pub fn mount_live_euv_app(
 #[must_use]
 fn mount_euv_dynamic_node(
     node: &EuvDynamicNode,
-    app_state_sig: Signal<BTreeMap<String, Value>>,
-    toast_sig: Signal<String>,
-    handlers: Rc<BTreeMap<String, Vec<DynamicLogicOp>>>,
+    signals: (Signal<BTreeMap<String, Value>>, Signal<String>),
+    ctx_maps: DynamicNodeCtxMaps,
     state: &AgentClientState,
     tokens: ThemeTokens,
 ) -> NodeId {
+    let (app_state_sig, toast_sig): (Signal<BTreeMap<String, Value>>, Signal<String>) = signals;
+    let (handlers, initial_state, repeat_locals): DynamicNodeCtxMaps = ctx_maps;
     let live_tok: ThemeTokens = live_tokens_untracked(tokens);
     let pal: ThemePalette = live_tok.get_palette();
     let geo: ThemeGeometry = live_tok.get_geometry();
@@ -1489,9 +1979,12 @@ fn mount_euv_dynamic_node(
                 .map(|child: &EuvDynamicNode| {
                     mount_euv_dynamic_node(
                         child,
-                        app_state_sig,
-                        toast_sig,
-                        Rc::clone(&handlers),
+                        (app_state_sig, toast_sig),
+                        (
+                            Rc::clone(&handlers),
+                            Rc::clone(&initial_state),
+                            Rc::clone(&repeat_locals),
+                        ),
                         state,
                         live_tok,
                     )
@@ -1535,9 +2028,12 @@ fn mount_euv_dynamic_node(
                 .map(|child: &EuvDynamicNode| {
                     mount_euv_dynamic_node(
                         child,
-                        app_state_sig,
-                        toast_sig,
-                        Rc::clone(&handlers),
+                        (app_state_sig, toast_sig),
+                        (
+                            Rc::clone(&handlers),
+                            Rc::clone(&initial_state),
+                            Rc::clone(&repeat_locals),
+                        ),
                         state,
                         live_tok,
                     )
@@ -1587,19 +2083,29 @@ fn mount_euv_dynamic_node(
             let sub_tpl: String = subtitle.clone();
             let has_title: bool = !title_tpl.trim().is_empty();
             let has_sub: bool = !sub_tpl.trim().is_empty();
+            let title_locals: Rc<BTreeMap<String, Value>> = Rc::clone(&repeat_locals);
+            let sub_locals: Rc<BTreeMap<String, Value>> = Rc::clone(&repeat_locals);
             let title_closure = move || -> String {
-                interpolate_dynamic_template(&title_tpl, &app_state_sig.get())
+                let merged: BTreeMap<String, Value> =
+                    merged_dynamic_state(&app_state_sig.get(), &title_locals);
+                interpolate_dynamic_template(&title_tpl, &merged)
             };
-            let sub_closure =
-                move || -> String { interpolate_dynamic_template(&sub_tpl, &app_state_sig.get()) };
+            let sub_closure = move || -> String {
+                let merged: BTreeMap<String, Value> =
+                    merged_dynamic_state(&app_state_sig.get(), &sub_locals);
+                interpolate_dynamic_template(&sub_tpl, &merged)
+            };
             let mounted: Vec<NodeId> = children
                 .iter()
                 .map(|child: &EuvDynamicNode| {
                     mount_euv_dynamic_node(
                         child,
-                        app_state_sig,
-                        toast_sig,
-                        Rc::clone(&handlers),
+                        (app_state_sig, toast_sig),
+                        (
+                            Rc::clone(&handlers),
+                            Rc::clone(&initial_state),
+                            Rc::clone(&repeat_locals),
+                        ),
                         state,
                         live_tok,
                     )
@@ -1651,9 +2157,12 @@ fn mount_euv_dynamic_node(
             for child in children.iter() {
                 let inner_node: NodeId = mount_euv_dynamic_node(
                     child,
-                    app_state_sig,
-                    toast_sig,
-                    Rc::clone(&handlers),
+                    (app_state_sig, toast_sig),
+                    (
+                        Rc::clone(&handlers),
+                        Rc::clone(&initial_state),
+                        Rc::clone(&repeat_locals),
+                    ),
                     state,
                     live_tok,
                 );
@@ -1711,6 +2220,8 @@ fn mount_euv_dynamic_node(
             };
             let panes_owned: Vec<DynamicTabPane> = tabs.clone();
             let handlers_tabs: Rc<BTreeMap<String, Vec<DynamicLogicOp>>> = Rc::clone(&handlers);
+            let init_tabs: Rc<BTreeMap<String, Value>> = Rc::clone(&initial_state);
+            let locals_tabs: Rc<BTreeMap<String, Value>> = Rc::clone(&repeat_locals);
             let state_tabs: AgentClientState = state.clone();
             let build_pane = move || -> Vec<NodeId> {
                 let tok_now: ThemeTokens = use_live_tokens(live_tok);
@@ -1723,9 +2234,12 @@ fn mount_euv_dynamic_node(
                     .map(|child: &EuvDynamicNode| {
                         mount_euv_dynamic_node(
                             child,
-                            app_state_sig,
-                            toast_sig,
-                            Rc::clone(&handlers_tabs),
+                            (app_state_sig, toast_sig),
+                            (
+                                Rc::clone(&handlers_tabs),
+                                Rc::clone(&init_tabs),
+                                Rc::clone(&locals_tabs),
+                            ),
                             &state_tabs,
                             tok_now,
                         )
@@ -1796,9 +2310,12 @@ fn mount_euv_dynamic_node(
                 .map(|child: &EuvDynamicNode| {
                     mount_euv_dynamic_node(
                         child,
-                        app_state_sig,
-                        toast_sig,
-                        Rc::clone(&handlers),
+                        (app_state_sig, toast_sig),
+                        (
+                            Rc::clone(&handlers),
+                            Rc::clone(&initial_state),
+                            Rc::clone(&repeat_locals),
+                        ),
                         state,
                         live_tok,
                     )
@@ -1841,8 +2358,12 @@ fn mount_euv_dynamic_node(
                 TextOverflow::Wrap
             };
             let tpl: String = text.clone();
-            let text_closure =
-                move || -> String { interpolate_dynamic_template(&tpl, &app_state_sig.get()) };
+            let txt_locals: Rc<BTreeMap<String, Value>> = Rc::clone(&repeat_locals);
+            let text_closure = move || -> String {
+                let merged: BTreeMap<String, Value> =
+                    merged_dynamic_state(&app_state_sig.get(), &txt_locals);
+                interpolate_dynamic_template(&tpl, &merged)
+            };
             view! {
                 text {
                     style: txt_style
@@ -1865,8 +2386,12 @@ fn mount_euv_dynamic_node(
                 TextOverflow::Wrap
             };
             let tpl: String = text.clone();
-            let hd_closure =
-                move || -> String { interpolate_dynamic_template(&tpl, &app_state_sig.get()) };
+            let hd_locals: Rc<BTreeMap<String, Value>> = Rc::clone(&repeat_locals);
+            let hd_closure = move || -> String {
+                let merged: BTreeMap<String, Value> =
+                    merged_dynamic_state(&app_state_sig.get(), &hd_locals);
+                interpolate_dynamic_template(&tpl, &merged)
+            };
             view! {
                 text {
                     style: hd_style
@@ -1887,8 +2412,12 @@ fn mount_euv_dynamic_node(
                 FlexShrink(0.0)
             };
             let tpl: String = label.clone();
-            let lbl_closure =
-                move || -> String { interpolate_dynamic_template(&tpl, &app_state_sig.get()) };
+            let lbl_locals: Rc<BTreeMap<String, Value>> = Rc::clone(&repeat_locals);
+            let lbl_closure = move || -> String {
+                let merged: BTreeMap<String, Value> =
+                    merged_dynamic_state(&app_state_sig.get(), &lbl_locals);
+                interpolate_dynamic_template(&tpl, &merged)
+            };
             view! {
                 text {
                     style: badge_style
@@ -2253,8 +2782,9 @@ fn mount_euv_dynamic_node(
             variant,
             action_id,
         } => {
-            let init_label: String =
-                interpolate_dynamic_template(label, &app_state_sig.get_untracked());
+            let init_merged: BTreeMap<String, Value> =
+                merged_dynamic_state(&app_state_sig.get_untracked(), &repeat_locals);
+            let init_label: String = interpolate_dynamic_template(label, &init_merged);
             let clean_label: String = if init_label.trim().is_empty() {
                 LIVE_BTN_FALLBACK_LABEL.to_string()
             } else {
@@ -2262,6 +2792,8 @@ fn mount_euv_dynamic_node(
             };
             let action_owned: String = action_id.clone();
             let handlers_btn: Rc<BTreeMap<String, Vec<DynamicLogicOp>>> = Rc::clone(&handlers);
+            let init_btn: Rc<BTreeMap<String, Value>> = Rc::clone(&initial_state);
+            let locals_btn: Rc<BTreeMap<String, Value>> = Rc::clone(&repeat_locals);
             let st_btn: AgentClientState = state.clone();
             let mut btn: EuvButton = EuvButton::new(clean_label, live_tok);
             btn = match *variant {
@@ -2274,7 +2806,15 @@ fn mount_euv_dynamic_node(
             btn.small()
                 .on_click(move |_: &UiEvent| {
                     if let Some(ops) = handlers_btn.get(&action_owned) {
-                        execute_dynamic_logic_ops(ops, app_state_sig, toast_sig, &st_btn, 0);
+                        execute_dynamic_logic_ops_with_context(
+                            ops,
+                            app_state_sig,
+                            toast_sig,
+                            &st_btn,
+                            0,
+                            &init_btn,
+                            &locals_btn,
+                        );
                     }
                 })
                 .mount()
@@ -2507,6 +3047,747 @@ fn mount_euv_dynamic_node(
                 (),
             );
             sel_node
+        }
+        EuvDynamicNode::Conditional {
+            when_expr,
+            then_nodes,
+            else_nodes,
+        } => {
+            let cond_expr: String = when_expr.clone();
+            let then_owned: Vec<EuvDynamicNode> = then_nodes.clone();
+            let else_owned: Vec<EuvDynamicNode> = else_nodes.clone();
+            let handlers_c: Rc<BTreeMap<String, Vec<DynamicLogicOp>>> = Rc::clone(&handlers);
+            let init_c: Rc<BTreeMap<String, Value>> = Rc::clone(&initial_state);
+            let locals_c: Rc<BTreeMap<String, Value>> = Rc::clone(&repeat_locals);
+            let st_c: AgentClientState = state.clone();
+            let build_branch = move || -> Vec<NodeId> {
+                let tok_now: ThemeTokens = use_live_tokens(live_tok);
+                let merged: BTreeMap<String, Value> =
+                    merged_dynamic_state(&app_state_sig.get(), &locals_c);
+                let ok: bool = evaluate_dynamic_expr(&cond_expr, &merged)
+                    .map(|val: Value| value_is_truthy(&val))
+                    .unwrap_or(false);
+                let active_nodes: &[EuvDynamicNode] = if ok { &then_owned } else { &else_owned };
+                active_nodes
+                    .iter()
+                    .map(|child: &EuvDynamicNode| {
+                        mount_euv_dynamic_node(
+                            child,
+                            (app_state_sig, toast_sig),
+                            (
+                                Rc::clone(&handlers_c),
+                                Rc::clone(&init_c),
+                                Rc::clone(&locals_c),
+                            ),
+                            &st_c,
+                            tok_now,
+                        )
+                    })
+                    .collect()
+            };
+            let host_style: Style = style! {
+                Width(Length::Percent(100.0))
+                FlexDirection::Column
+                Gap(SPACE_XS)
+                FlexShrink(0.0)
+            };
+            view! {
+                column {
+                    style: host_style
+                    bind_children: build_branch
+                }
+            }
+        }
+        EuvDynamicNode::Repeat {
+            items_key,
+            item_var,
+            index_var,
+            template,
+            empty_text,
+        } => {
+            let key_owned: String = items_key.clone();
+            let item_v: String = if item_var.trim().is_empty() {
+                DEFAULT_REPEAT_ITEM_VAR.to_string()
+            } else {
+                item_var.trim().to_string()
+            };
+            let index_v: String = if index_var.trim().is_empty() {
+                DEFAULT_REPEAT_INDEX_VAR.to_string()
+            } else {
+                index_var.trim().to_string()
+            };
+            let tpl_node: EuvDynamicNode = (**template).clone();
+            let empty_owned: String = empty_text.clone();
+            let handlers_r: Rc<BTreeMap<String, Vec<DynamicLogicOp>>> = Rc::clone(&handlers);
+            let init_r: Rc<BTreeMap<String, Value>> = Rc::clone(&initial_state);
+            let parent_locals: Rc<BTreeMap<String, Value>> = Rc::clone(&repeat_locals);
+            let st_r: AgentClientState = state.clone();
+            let build_rows = move || -> Vec<NodeId> {
+                let tok_now: ThemeTokens = use_live_tokens(live_tok);
+                let lp: ThemePalette = tok_now.get_palette();
+                let merged: BTreeMap<String, Value> =
+                    merged_dynamic_state(&app_state_sig.get(), &parent_locals);
+                let items_slice: Vec<Value> = lookup_dynamic_state_path(&key_owned, &merged)
+                    .and_then(|val: &Value| val.as_array())
+                    .cloned()
+                    .unwrap_or_default();
+                if items_slice.is_empty() {
+                    if empty_owned.trim().is_empty() {
+                        return Vec::new();
+                    }
+                    let empty_style: Style = style! {
+                        Width(Length::Percent(100.0))
+                        FontSize(12.0)
+                        TextColor(lp.get_muted_foreground())
+                        TextOverflow::Wrap
+                    };
+                    let empty_str: String = interpolate_dynamic_template(&empty_owned, &merged);
+                    return vec![view! {
+                        text {
+                            style: empty_style
+                            { empty_str }
+                        }
+                    }];
+                }
+                let mut rows: Vec<NodeId> = Vec::with_capacity(items_slice.len());
+                for (idx, item_val) in items_slice.into_iter().enumerate() {
+                    let mut row_locals: BTreeMap<String, Value> = (*parent_locals).clone();
+                    let _: Option<Value> = row_locals.insert(item_v.clone(), item_val);
+                    let _: Option<Value> =
+                        row_locals.insert(index_v.clone(), Value::from(idx as u64));
+                    rows.push(mount_euv_dynamic_node(
+                        &tpl_node,
+                        (app_state_sig, toast_sig),
+                        (
+                            Rc::clone(&handlers_r),
+                            Rc::clone(&init_r),
+                            Rc::new(row_locals),
+                        ),
+                        &st_r,
+                        tok_now,
+                    ));
+                }
+                rows
+            };
+            let list_style: Style = style! {
+                Width(Length::Percent(100.0))
+                FlexDirection::Column
+                Gap(SPACE_XS)
+                FlexShrink(0.0)
+            };
+            view! {
+                column {
+                    style: list_style
+                    bind_children: build_rows
+                }
+            }
+        }
+        EuvDynamicNode::Stat {
+            label,
+            value,
+            delta,
+            tone,
+        } => {
+            let lbl_tpl: String = label.clone();
+            let val_tpl: String = value.clone();
+            let delta_tpl: String = delta.clone();
+            let stat_tone: DynamicTone = *tone;
+            let locals_s: Rc<BTreeMap<String, Value>> = Rc::clone(&repeat_locals);
+            let build_stat = move || -> Vec<NodeId> {
+                let tok_now: ThemeTokens = use_live_tokens(live_tok);
+                let lp: ThemePalette = tok_now.get_palette();
+                let lg: ThemeGeometry = tok_now.get_geometry();
+                let merged: BTreeMap<String, Value> =
+                    merged_dynamic_state(&app_state_sig.get(), &locals_s);
+                let exp_lbl: String = interpolate_dynamic_template(&lbl_tpl, &merged);
+                let exp_val: String = interpolate_dynamic_template(&val_tpl, &merged);
+                let exp_delta: String = interpolate_dynamic_template(&delta_tpl, &merged);
+                let tone_col: Color = resolve_dynamic_tone_color(stat_tone, lp);
+                let card_style: Style = style! {
+                    Width(Length::Percent(100.0))
+                    FlexDirection::Column
+                    Gap(4.0)
+                    Padding(Edges::new(10.0, 12.0, 10.0, 12.0))
+                    Background(lp.get_background())
+                    Border::new(lg.get_border_width(), lp.get_border())
+                    Radius(lg.get_radius_md())
+                    FlexShrink(0.0)
+                };
+                let top_row_style: Style = style! {
+                    Width(Length::Percent(100.0))
+                    FlexDirection::Row
+                    AlignItems::Center
+                    JustifyContent::SpaceBetween
+                    Gap(SPACE_XS)
+                };
+                let lbl_style: Style = style! {
+                    FontSize(11.5)
+                    FontWeight::Medium
+                    TextColor(lp.get_muted_foreground())
+                };
+                let val_style: Style = style! {
+                    FontSize(20.0)
+                    FontWeight::Bold
+                    TextColor(lp.get_foreground())
+                };
+                let accent_dot_style: Style = style! {
+                    Width(Length::Px(8.0))
+                    Height(Length::Px(8.0))
+                    Radius(RADIUS_PILL)
+                    Background(tone_col)
+                    FlexShrink(0.0)
+                };
+                let has_delta: bool = !exp_delta.trim().is_empty();
+                let delta_badge: NodeId = view! {
+                    EuvBadge {
+                        label: exp_delta
+                        tone: map_dynamic_tone(stat_tone)
+                        tokens: tok_now
+                    }
+                };
+                vec![view! {
+                    column {
+                        style: card_style
+                        row {
+                            style: top_row_style
+                            text {
+                                style: lbl_style
+                                { exp_lbl }
+                            }
+                            column {
+                                style: accent_dot_style
+                            }
+                        }
+                        text {
+                            style: val_style
+                            { exp_val }
+                        }
+                        if has_delta {
+                            { delta_badge }
+                        }
+                    }
+                }]
+            };
+            let stat_host_style: Style = style! {
+                Width(Length::Percent(100.0))
+                FlexDirection::Column
+                FlexShrink(0.0)
+            };
+            view! {
+                column {
+                    style: stat_host_style
+                    bind_children: build_stat
+                }
+            }
+        }
+        EuvDynamicNode::Steps { items, active_expr } => {
+            let step_labels: Vec<String> = items.clone();
+            let max_idx: usize = step_labels.len().saturating_sub(1);
+            let expr_owned: String = active_expr.clone();
+            let locals_st: Rc<BTreeMap<String, Value>> = Rc::clone(&repeat_locals);
+            let init_merged: BTreeMap<String, Value> =
+                merged_dynamic_state(&app_state_sig.get_untracked(), &locals_st);
+            let init_idx: usize = eval_dynamic_index_expr(&expr_owned, &init_merged)
+                .unwrap_or(0)
+                .min(max_idx);
+            let active_sig: Signal<usize> = Signal::new(init_idx);
+            let steps_node: NodeId = view! {
+                EuvSteps {
+                    labels: step_labels
+                    active: active_sig
+                    tokens: live_tok
+                }
+            };
+            let (steps_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+                Effect::new(move || {
+                    let merged: BTreeMap<String, Value> =
+                        merged_dynamic_state(&app_state_sig.get(), &locals_st);
+                    let next_idx: usize = eval_dynamic_index_expr(&expr_owned, &merged)
+                        .unwrap_or(0)
+                        .min(max_idx);
+                    let _: bool = active_sig.set_if_changed(next_idx);
+                })
+            });
+            let ctx: Context = current_context();
+            ctx.get_scene().with_write(
+                |tree: &mut SceneTree| {
+                    tree.attach_scope(steps_node, steps_scope);
+                },
+                (),
+            );
+            steps_node
+        }
+        EuvDynamicNode::Collapsible {
+            title,
+            default_open,
+            children,
+        } => {
+            let init_merged: BTreeMap<String, Value> =
+                merged_dynamic_state(&app_state_sig.get_untracked(), &repeat_locals);
+            let expanded_title: String = interpolate_dynamic_template(title, &init_merged);
+            let clean_title: String = if expanded_title.trim().is_empty() {
+                COLLAPSIBLE_FALLBACK_TITLE.to_string()
+            } else {
+                expanded_title
+            };
+            let open_sig: Signal<bool> = Signal::new(*default_open);
+            let body_style: Style = style! {
+                Width(Length::Percent(100.0))
+                FlexDirection::Column
+                Gap(SPACE_XS)
+                FlexShrink(0.0)
+            };
+            let mounted: Vec<NodeId> = children
+                .iter()
+                .map(|child: &EuvDynamicNode| {
+                    mount_euv_dynamic_node(
+                        child,
+                        (app_state_sig, toast_sig),
+                        (
+                            Rc::clone(&handlers),
+                            Rc::clone(&initial_state),
+                            Rc::clone(&repeat_locals),
+                        ),
+                        state,
+                        live_tok,
+                    )
+                })
+                .collect();
+            let body_col: NodeId = view! {
+                column {
+                    style: body_style
+                }
+            };
+            let ctx: Context = current_context();
+            ctx.get_scene().with_write(
+                |tree: &mut SceneTree| {
+                    tree.append_children(body_col, &mounted);
+                },
+                (),
+            );
+            view! {
+                EuvCollapsible {
+                    open: open_sig
+                    title: clean_title
+                    content: body_col
+                    tokens: live_tok
+                }
+            }
+        }
+        EuvDynamicNode::KeyValue { items } => {
+            let items_owned: Vec<DynamicKeyValue> = items.clone();
+            let locals_kv: Rc<BTreeMap<String, Value>> = Rc::clone(&repeat_locals);
+            let build_kv = move || -> Vec<NodeId> {
+                let tok_now: ThemeTokens = use_live_tokens(live_tok);
+                let merged: BTreeMap<String, Value> =
+                    merged_dynamic_state(&app_state_sig.get(), &locals_kv);
+                let desc_items: Vec<EuvDescriptionItem> = items_owned
+                    .iter()
+                    .map(|kv: &DynamicKeyValue| {
+                        EuvDescriptionItem::new(
+                            interpolate_dynamic_template(kv.get_key(), &merged),
+                            interpolate_dynamic_template(kv.get_value(), &merged),
+                        )
+                    })
+                    .collect();
+                vec![
+                    EuvDescriptions::new(desc_items, tok_now)
+                        .columns(2)
+                        .bordered(true)
+                        .mount(),
+                ]
+            };
+            let kv_host_style: Style = style! {
+                Width(Length::Percent(100.0))
+                FlexDirection::Column
+                FlexShrink(0.0)
+            };
+            view! {
+                column {
+                    style: kv_host_style
+                    bind_children: build_kv
+                }
+            }
+        }
+        EuvDynamicNode::Canvas2d {
+            width,
+            height,
+            background,
+            commands,
+        } => {
+            let w: f32 = width.clamp(80.0, 960.0);
+            let h: f32 = height.clamp(40.0, 640.0);
+            let bg_override: Option<Color> = parse_dynamic_hex_color(background);
+            let canvas_bg: Color = bg_override.unwrap_or_else(|| pal.get_background());
+            let cmds_owned: Vec<DynamicCanvas2dCommand> = commands.clone();
+            let locals_cv: Rc<BTreeMap<String, Value>> = Rc::clone(&repeat_locals);
+            let canvas_style: Style = style! {
+                Width(Length::Percent(100.0))
+                MaxWidth(Length::Px(w))
+                Height(Length::Px(h))
+                Background(canvas_bg)
+                Border::new(geo.get_border_width(), pal.get_border())
+                Radius(geo.get_radius_md())
+                FlexShrink(0.0)
+            };
+            let painter = move |bounds: Rect, dl: &mut DisplayList| {
+                let lp: ThemePalette = live_tokens_untracked(live_tok).get_palette();
+                let merged: BTreeMap<String, Value> =
+                    merged_dynamic_state(&app_state_sig.get_untracked(), &locals_cv);
+                let ox: f32 = bounds.get_x();
+                let oy: f32 = bounds.get_y();
+                dl.push(DrawCommand::PushClip(bounds));
+                for cmd in cmds_owned.iter() {
+                    match cmd {
+                        DynamicCanvas2dCommand::Rect {
+                            x,
+                            y,
+                            w: rw,
+                            h: rh,
+                            radius,
+                            color,
+                            tone,
+                            filled,
+                            stroke_width,
+                        } => {
+                            let col: Color = parse_dynamic_hex_color(color)
+                                .unwrap_or_else(|| resolve_dynamic_tone_color(*tone, lp));
+                            let sw: f32 = stroke_width.clamp(0.5, 16.0);
+                            let (fill_c, border): (Color, Border) = if *filled {
+                                (col, Border::new(0.0, COLOR_TRANSPARENT))
+                            } else {
+                                (COLOR_TRANSPARENT, Border::new(sw, col))
+                            };
+                            dl.push(DrawCommand::FillRoundedRect {
+                                rect: Rect::new(ox + *x, oy + *y, rw.max(1.0), rh.max(1.0)),
+                                color: fill_c,
+                                radius: CornerRadius::all(radius.max(0.0)),
+                                border,
+                            });
+                        }
+                        DynamicCanvas2dCommand::Circle {
+                            cx,
+                            cy,
+                            r,
+                            color,
+                            tone,
+                            filled,
+                            stroke_width,
+                        } => {
+                            let col: Color = parse_dynamic_hex_color(color)
+                                .unwrap_or_else(|| resolve_dynamic_tone_color(*tone, lp));
+                            let rad: f32 = r.max(1.0);
+                            if *filled {
+                                dl.push(DrawCommand::Circle {
+                                    center: Point::new(ox + *cx, oy + *cy),
+                                    radius: rad,
+                                    color: col,
+                                });
+                            } else {
+                                dl.push(DrawCommand::FillRoundedRect {
+                                    rect: Rect::new(
+                                        ox + *cx - rad,
+                                        oy + *cy - rad,
+                                        rad * 2.0,
+                                        rad * 2.0,
+                                    ),
+                                    color: COLOR_TRANSPARENT,
+                                    radius: CornerRadius::all(rad),
+                                    border: Border::new(stroke_width.clamp(0.5, 16.0), col),
+                                });
+                            }
+                        }
+                        DynamicCanvas2dCommand::Line {
+                            x1,
+                            y1,
+                            x2,
+                            y2,
+                            width: lw,
+                            color,
+                            tone,
+                        } => {
+                            let col: Color = parse_dynamic_hex_color(color)
+                                .unwrap_or_else(|| resolve_dynamic_tone_color(*tone, lp));
+                            dl.push(DrawCommand::Line {
+                                from: Point::new(ox + *x1, oy + *y1),
+                                to: Point::new(ox + *x2, oy + *y2),
+                                color: col,
+                                width: lw.clamp(0.5, 16.0),
+                            });
+                        }
+                        DynamicCanvas2dCommand::Polyline {
+                            points,
+                            width: lw,
+                            color,
+                            closed,
+                            tone,
+                        } => {
+                            if points.len() >= 2 {
+                                let col: Color = parse_dynamic_hex_color(color)
+                                    .unwrap_or_else(|| resolve_dynamic_tone_color(*tone, lp));
+                                let sw: f32 = lw.clamp(0.5, 16.0);
+                                for seg in points.windows(2) {
+                                    dl.push(DrawCommand::Line {
+                                        from: Point::new(ox + seg[0][0], oy + seg[0][1]),
+                                        to: Point::new(ox + seg[1][0], oy + seg[1][1]),
+                                        color: col,
+                                        width: sw,
+                                    });
+                                }
+                                if *closed && points.len() >= 3 {
+                                    let first: [f32; 2] = points[0];
+                                    let last: [f32; 2] = points[points.len() - 1];
+                                    dl.push(DrawCommand::Line {
+                                        from: Point::new(ox + last[0], oy + last[1]),
+                                        to: Point::new(ox + first[0], oy + first[1]),
+                                        color: col,
+                                        width: sw,
+                                    });
+                                }
+                            }
+                        }
+                        DynamicCanvas2dCommand::Text {
+                            x,
+                            y,
+                            text,
+                            size,
+                            color,
+                            tone,
+                        } => {
+                            let col: Color = parse_dynamic_hex_color(color)
+                                .unwrap_or_else(|| resolve_dynamic_tone_color(*tone, lp));
+                            let expanded: String = interpolate_dynamic_template(text, &merged);
+                            let mut ts: TextStyle = TextStyle::default();
+                            let _: &mut TextStyle =
+                                ts.set_font_size(size.clamp(9.0, 48.0)).set_color(col);
+                            dl.push(DrawCommand::TextRun {
+                                rect: Rect::new(
+                                    ox + *x,
+                                    oy + *y,
+                                    (bounds.get_width() - *x).max(20.0),
+                                    size.clamp(9.0, 48.0) * 1.4,
+                                ),
+                                text: expanded,
+                                style: ts,
+                            });
+                        }
+                    }
+                }
+                dl.push(DrawCommand::PopClip);
+            };
+            let canvas_node: NodeId = view! {
+                canvas {
+                    style: canvas_style
+                    painter: painter
+                }
+            };
+            let ctx: Context = current_context();
+            let paint_scene: SceneHandle = ctx.get_scene().clone();
+            let (canvas_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+                Effect::new(move || {
+                    let _: BTreeMap<String, Value> = app_state_sig.get();
+                    paint_scene.with_write(
+                        |tree: &mut SceneTree| {
+                            tree.mark_dirty(canvas_node, DIRTY_PAINT);
+                        },
+                        (),
+                    );
+                })
+            });
+            ctx.get_scene().with_write(
+                |tree: &mut SceneTree| {
+                    tree.attach_scope(canvas_node, canvas_scope);
+                },
+                (),
+            );
+            canvas_node
+        }
+        EuvDynamicNode::Viewport3d {
+            title,
+            shape,
+            accent_hex,
+            auto_rotate,
+        } => {
+            let init_merged: BTreeMap<String, Value> =
+                merged_dynamic_state(&app_state_sig.get_untracked(), &repeat_locals);
+            let resolved_title: String = interpolate_dynamic_template(title, &init_merged);
+            let display_title: String = if resolved_title.trim().is_empty() {
+                VIEWPORT3D_FALLBACK_TITLE.to_string()
+            } else {
+                resolved_title
+            };
+            let shape_val: Dynamic3dShape = *shape;
+            let shape_label: &str = match shape_val {
+                Dynamic3dShape::Cube => SHAPE_LABEL_CUBE,
+                Dynamic3dShape::Octahedron => SHAPE_LABEL_OCTAHEDRON,
+                Dynamic3dShape::Sphere => SHAPE_LABEL_SPHERE,
+                Dynamic3dShape::Torus => SHAPE_LABEL_TORUS,
+                Dynamic3dShape::Pyramid => SHAPE_LABEL_PYRAMID,
+            };
+            let accent_override: Option<Color> = parse_dynamic_hex_color(accent_hex);
+            let init_yaw: f32 = if *auto_rotate {
+                VIEWPORT3D_INIT_YAW + 0.18
+            } else {
+                VIEWPORT3D_INIT_YAW
+            };
+            let yaw_sig: Signal<f32> = Signal::new(init_yaw);
+            let pitch_sig: Signal<f32> = Signal::new(VIEWPORT3D_INIT_PITCH);
+            let dragging: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+            let last_pt: Rc<Cell<(f32, f32)>> = Rc::new(Cell::new((0.0, 0.0)));
+            let canvas_style: Style = style! {
+                Width(Length::Percent(100.0))
+                Height(Length::Px(VIEWPORT3D_CANVAS_HEIGHT_PX))
+                Background(pal.get_background())
+                Border::new(geo.get_border_width(), pal.get_border())
+                Radius(geo.get_radius_md())
+                CursorIcon::Grab
+                FlexShrink(0.0)
+            };
+            let painter = move |bounds: Rect, dl: &mut DisplayList| {
+                let lp: ThemePalette = live_tokens_untracked(live_tok).get_palette();
+                let accent: Color = accent_override.unwrap_or_else(|| lp.get_primary());
+                paint_dynamic_viewport_3d(
+                    dl,
+                    bounds,
+                    shape_val,
+                    yaw_sig.get_untracked(),
+                    pitch_sig.get_untracked(),
+                    accent,
+                    lp,
+                );
+            };
+            let canvas_node: NodeId = view! {
+                canvas {
+                    style: canvas_style
+                    painter: painter
+                }
+            };
+            let mut ctx: Context = current_context();
+            let drag_down: Rc<Cell<bool>> = Rc::clone(&dragging);
+            let pt_down: Rc<Cell<(f32, f32)>> = Rc::clone(&last_pt);
+            ctx.on_pointer_down(canvas_node, move |ev: &UiEvent| {
+                if let UiEventKind::PointerDown(pt) = ev.get_kind() {
+                    drag_down.set(true);
+                    pt_down.set((pt.get_x(), pt.get_y()));
+                }
+            });
+            let drag_move: Rc<Cell<bool>> = Rc::clone(&dragging);
+            let pt_move: Rc<Cell<(f32, f32)>> = Rc::clone(&last_pt);
+            ctx.on_pointer_move(canvas_node, move |ev: &UiEvent| {
+                if !drag_move.get() {
+                    return;
+                }
+                if let UiEventKind::PointerMove(pt) = ev.get_kind() {
+                    let nx: f32 = pt.get_x();
+                    let ny: f32 = pt.get_y();
+                    let (px, py): (f32, f32) = pt_move.replace((nx, ny));
+                    let dx: f32 = nx - px;
+                    let dy: f32 = ny - py;
+                    let next_yaw: f32 = yaw_sig.get_untracked() + dx * 0.012;
+                    let next_pitch: f32 =
+                        (pitch_sig.get_untracked() + dy * 0.012).clamp(-1.45, 1.45);
+                    let _: bool = yaw_sig.set(next_yaw);
+                    let _: bool = pitch_sig.set(next_pitch);
+                }
+            });
+            let drag_up: Rc<Cell<bool>> = Rc::clone(&dragging);
+            ctx.on_pointer_up(canvas_node, move |_: &UiEvent| {
+                drag_up.set(false);
+            });
+            let drag_cancel: Rc<Cell<bool>> = Rc::clone(&dragging);
+            ctx.on_pointer_cancel(canvas_node, move |_: &UiEvent| {
+                drag_cancel.set(false);
+            });
+            let paint_scene: SceneHandle = ctx.get_scene().clone();
+            let (vp_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+                Effect::new(move || {
+                    let _: f32 = yaw_sig.get();
+                    let _: f32 = pitch_sig.get();
+                    paint_scene.with_write(
+                        |tree: &mut SceneTree| {
+                            tree.mark_dirty(canvas_node, DIRTY_PAINT);
+                        },
+                        (),
+                    );
+                })
+            });
+            let reset_btn: NodeId = EuvButton::new(BTN_RESET_3D_VIEW.to_string(), live_tok)
+                .outline()
+                .small()
+                .on_click(move |_: &UiEvent| {
+                    let _: bool = yaw_sig.set(init_yaw);
+                    let _: bool = pitch_sig.set(VIEWPORT3D_INIT_PITCH);
+                })
+                .mount();
+            let shape_badge: NodeId = view! {
+                EuvBadge {
+                    label: shape_label.to_string()
+                    tone: EuvTone::Primary
+                    tokens: live_tok
+                }
+            };
+            let wrap_style: Style = style! {
+                Width(Length::Percent(100.0))
+                FlexDirection::Column
+                Gap(SPACE_XS)
+                Padding(Edges::all(SPACE_SM))
+                Background(pal.get_card())
+                Border::new(geo.get_border_width(), pal.get_border())
+                Radius(geo.get_radius_md())
+                FlexShrink(0.0)
+            };
+            let head_style: Style = style! {
+                Width(Length::Percent(100.0))
+                FlexDirection::Row
+                AlignItems::Center
+                JustifyContent::SpaceBetween
+                Gap(SPACE_XS)
+            };
+            let title_grp_style: Style = style! {
+                FlexDirection::Row
+                AlignItems::Center
+                Gap(SPACE_XS)
+                FlexShrink(1.0)
+                MinWidth(Length::Px(0.0))
+            };
+            let title_style: Style = style! {
+                FontSize(12.5)
+                FontWeight::SemiBold
+                TextColor(pal.get_foreground())
+            };
+            let hint_style: Style = style! {
+                FontSize(11.0)
+                TextColor(pal.get_muted_foreground())
+            };
+            let vp_card: NodeId = view! {
+                column {
+                    style: wrap_style
+                    row {
+                        style: head_style
+                        row {
+                            style: title_grp_style
+                            { shape_badge }
+                            text {
+                                style: title_style
+                                { display_title }
+                            }
+                        }
+                        { reset_btn }
+                    }
+                    { canvas_node }
+                    text {
+                        style: hint_style
+                        { VIEWPORT3D_DRAG_HINT }
+                    }
+                }
+            };
+            ctx.get_scene().with_write(
+                |tree: &mut SceneTree| {
+                    tree.attach_scope(vp_card, vp_scope);
+                },
+                (),
+            );
+            vp_card
         }
     }
 }

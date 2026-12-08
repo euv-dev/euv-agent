@@ -40,6 +40,15 @@ pub const TOOL_CLIPBOARD_WRITE: &str = "clipboard_write";
 /// Tool name for sending a native desktop notification.
 pub const TOOL_SEND_NOTIFICATION: &str = "send_notification";
 
+/// Tool name for fast bounded workspace glob pattern file discovery.
+pub const TOOL_GLOB_FILES: &str = "glob_files";
+
+/// Tool name for structured HTTP GET/POST/PUT/DELETE API calls with SSRF and permission guards.
+pub const TOOL_HTTP_REQUEST_CALL: &str = "http_request_call";
+
+/// Tool name for speaking text aloud via the active warm Taiwanese Breeze2 TTS engine.
+pub const TOOL_SPEAK_TEXT: &str = "speak_text";
+
 /// Default maximum character limit returned by `web_fetch`.
 pub const DEFAULT_WEB_FETCH_MAX_CHARS: usize = 16_000;
 
@@ -51,6 +60,15 @@ pub const DEFAULT_GIT_LOG_LIMIT: usize = 20;
 
 /// Default maximum memory search results returned by `memory_search`.
 pub const DEFAULT_MEMORY_SEARCH_LIMIT: usize = 8;
+
+/// Default maximum matched paths returned by `glob_files`.
+pub const DEFAULT_GLOB_MAX_RESULTS: usize = 100;
+
+/// Hard upper bound on matched paths returned by `glob_files`.
+pub const MAX_GLOB_RESULTS: usize = 500;
+
+/// Maximum UTF-8 response body byte length returned by `http_request_call`.
+pub const DEFAULT_HTTP_CALL_MAX_BYTES: usize = 65_536;
 
 /// Default maximum byte length eligible for inline base64 data URI encoding in `inspect_image`.
 pub const DEFAULT_IMAGE_BASE64_MAX_BYTES: usize = 524_288;

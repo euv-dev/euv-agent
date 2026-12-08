@@ -1,5 +1,22 @@
 use super::*;
 
+/// Scroll-direction hysteresis tracker driving automatic hide/reveal of the top navigation bar and bottom composer dock.
+#[derive(Clone, Copy, Data, Debug, Default, PartialEq)]
+pub struct ChromeScrollAutoHideTracker {
+    /// Whether at least one scroll offset sample has been recorded.
+    #[get(type(copy))]
+    pub(crate) has_sample: bool,
+    /// Last observed vertical scroll offset in logical pixels.
+    #[get(type(copy))]
+    pub(crate) last_scroll_y: f32,
+    /// Signed accumulated vertical scroll delta in the current direction.
+    #[get(type(copy))]
+    pub(crate) accum_delta_y: f32,
+    /// Remaining downward inertia samples to absorb after a programmatic reveal.
+    #[get(type(copy))]
+    pub(crate) suppress_hide_ticks: u8,
+}
+
 /// Persistent conversation thread entry displayed in the left Codex-style history sidebar.
 #[derive(Clone, Data, Debug, Default, New, PartialEq)]
 pub struct AgentConversationThread {
@@ -829,4 +846,11 @@ pub struct AgentClientState {
     #[debug(skip)]
     #[get(skip)]
     pub(crate) last_vision_refresh: LastVisionRefreshSlot,
+    /// Reactive visibility state indicating whether top navigation bar and bottom composer dock are auto-hidden on downward chat scroll.
+    #[get(type(copy))]
+    pub(crate) chrome_hidden: Signal<bool>,
+    /// UI-thread scroll-direction hysteresis tracker computing chrome auto-hide transitions.
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) chrome_scroll_tracker: Rc<Cell<ChromeScrollAutoHideTracker>>,
 }

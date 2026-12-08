@@ -31,6 +31,7 @@ use js_sys::Reflect;
 use std::{
     cell::{Cell, Ref, RefCell, RefMut},
     collections::{BTreeMap, BTreeSet, HashMap},
+    f32::consts::PI,
     ffi::OsStr,
     fs,
     io::Read,

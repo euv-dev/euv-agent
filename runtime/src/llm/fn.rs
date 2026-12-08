@@ -938,6 +938,36 @@ where
 {
     let (_repaired_val, normalized_args): (Value, String) =
         repair_tool_call_arguments(call.get_name(), call.get_arguments_json());
+    if call.get_name() == TOOL_SPEAK_TEXT
+        && let Some(handler) = client_control
+    {
+        let text: String = from_str::<Value>(&normalized_args)
+            .ok()
+            .and_then(|val: Value| {
+                val.get(JKEY_TEXT)
+                    .and_then(|v: &Value| v.as_str())
+                    .map(|s: &str| s.trim().to_string())
+            })
+            .unwrap_or_default();
+        if !text.is_empty() {
+            let output: String = match handler(ClientControlAction::VoiceSpeak { text }) {
+                Ok(result_val) => {
+                    let payload: Value = json_obj(vec![
+                        (JKEY_OK, Value::Bool(true)),
+                        (JKEY_RESULT, result_val),
+                    ]);
+                    to_string(&payload).unwrap_or_else(|_| EMPTY_JSON_OBJ.to_string())
+                }
+                Err(err_msg) => format_tool_error_with_hint(
+                    call.get_name(),
+                    RPC_ERR_EXECUTION_FAILED,
+                    &err_msg,
+                    HINT_CLIENT_CONTROL_EXEC,
+                ),
+            };
+            return (output, false, None);
+        }
+    }
     if ClientControlAction::is_client_control_tool(call.get_name()) {
         let action: ClientControlAction =
             match ClientControlAction::from_tool_call(call.get_name(), &normalized_args) {
@@ -1274,6 +1304,18 @@ pub fn build_client_control_tool_schemas() -> Vec<Value> {
                     PARAM_DESC_AUTO_SUBMIT_DICTATION,
                 ),
             ],
+            &[],
+        ),
+        build_tool_schema(
+            TOOL_CLIENT_SET_LOCALE,
+            TOOL_DESC_CLIENT_SET_LOCALE,
+            vec![(JKEY_LOCALE, JVAL_STRING, PARAM_DESC_LOCALE)],
+            &[JKEY_LOCALE],
+        ),
+        build_tool_schema(
+            TOOL_CLIENT_EXPORT_THREAD,
+            TOOL_DESC_CLIENT_EXPORT_THREAD,
+            vec![(JKEY_FORMAT, JVAL_STRING, PARAM_DESC_EXPORT_FORMAT)],
             &[],
         ),
     ]
