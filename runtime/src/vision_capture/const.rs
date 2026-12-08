@@ -267,11 +267,11 @@ pub(crate) const FFMPEG_DSHOW_ALT_NAME_MARKER: &str = "Alternative name";
 pub(crate) const FFMPEG_CAPTURE_SCREEN_PREFIX: &str = "capture screen";
 
 /// Binary name for `ffmpeg`.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub(crate) const BIN_FFMPEG: &str = "ffmpeg";
 
 /// `ffmpeg` version probe flag `"-version"`.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub(crate) const ARG_FFMPEG_VERSION: &str = "-version";
 
 /// Linux `grim` format string `"jpeg"`.
@@ -323,15 +323,15 @@ pub(crate) const ARG_SIPS_OUT: &str = "--out";
 pub(crate) const ARG_FFMPEG_AVFOUNDATION: &str = "avfoundation";
 
 /// `ffmpeg` device list flag `"-list_devices"`.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 pub(crate) const ARG_FFMPEG_LIST_DEVICES: &str = "-list_devices";
 
 /// `ffmpeg` boolean true flag `"true"`.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 pub(crate) const ARG_FFMPEG_TRUE: &str = "true";
 
 /// `ffmpeg` single-frame count flag `"-frames:v"`.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub(crate) const ARG_FFMPEG_FRAMES_V: &str = "-frames:v";
 
 /// `ffmpeg` framerate flag `"-framerate"`.
@@ -347,29 +347,29 @@ pub(crate) const ARG_FFMPEG_VIDEO_SIZE: &str = "-video_size";
 pub(crate) const ARG_FFMPEG_DEFAULT_SIZE: &str = "1280x720";
 
 /// `ffmpeg` scale filter prefix for bounding maximum edge.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub(crate) const ARG_FFMPEG_SCALE_FILTER_1280: &str =
     "scale='min(1280,iw)':'min(1280,ih)':force_original_aspect_ratio=decrease";
 
 /// `ffmpeg` preview scale filter bounding thumbnail to 240px.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub(crate) const ARG_FFMPEG_SCALE_FILTER_240: &str =
     "scale='min(240,iw)':'min(240,ih)':force_original_aspect_ratio=decrease";
 
 /// `ffmpeg` video filter flag `"-vf"`.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub(crate) const ARG_FFMPEG_VF: &str = "-vf";
 
 /// `ffmpeg` JPEG quality flag `"-q:v"`.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub(crate) const ARG_FFMPEG_QV: &str = "-q:v";
 
 /// `ffmpeg` loglevel flag `"-loglevel"`.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub(crate) const ARG_FFMPEG_LOGLEVEL: &str = "-loglevel";
 
 /// `ffmpeg` loglevel value `"error"`.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub(crate) const ARG_FFMPEG_ERROR: &str = "error";
 
 /// Linux `grim` Wayland screenshot utility.
@@ -445,11 +445,11 @@ pub(crate) const ARG_PS_NON_INTERACTIVE: &str = "-NonInteractive";
 pub(crate) const ARG_PS_COMMAND: &str = "-Command";
 
 /// Temporary filename prefix for captured vision files.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub(crate) const VISION_TMP_FILE_PREFIX: &str = "euv-agent-vision";
 
 /// Default fallback camera device name when enumeration metadata is absent.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub(crate) const DEFAULT_CAMERA_FALLBACK_NAME: &str = "Default Camera";
 
 /// Tool message emitted when camera facing is switched via `flip_camera`.
@@ -459,11 +459,11 @@ pub(crate) const MSG_CAMERA_FLIPPED: &str = "Camera lens facing updated.";
 pub(crate) const ERR_UNKNOWN_VISION_TOOL: &str = "Unknown vision capture tool requested.";
 
 /// Stringified maximum capture dimension `"1280"` passed to OS resize tools.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(target_os = "macos")]
 pub(crate) const VISION_MAX_DIM_ARG: &str = "1280";
 
 /// Stringified thumbnail maximum dimension `"240"` passed to OS resize tools.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(target_os = "macos")]
 pub(crate) const VISION_PREVIEW_DIM_ARG: &str = "240";
 
 /// `ffmpeg` audio-disabled specifier `"none"`.

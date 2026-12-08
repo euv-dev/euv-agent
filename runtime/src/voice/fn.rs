@@ -3576,6 +3576,7 @@ fn preload_sibling_onnxruntime(capi_lib_path: &Path) -> Vec<*mut c_void> {
 fn load_sherpa_capi_library() -> Result<SherpaCapiLibrary, String> {
     let lib_path: PathBuf = resolve_sherpa_capi_library()
         .ok_or_else(|| ERR_VOICE_WARM_SHERPA_UNAVAILABLE.to_string())?;
+    #[cfg(target_os = "macos")]
     if let Some(lib_dir) = lib_path.parent() {
         clear_macos_quarantine(lib_dir, true);
     }

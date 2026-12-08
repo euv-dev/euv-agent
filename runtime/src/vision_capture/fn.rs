@@ -785,7 +785,7 @@ pub fn select_camera_for_facing(
 /// # Returns
 ///
 /// - `PathBuf` - Unique temporary file path ready for capture output.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 #[must_use]
 fn allocate_vision_temp_path(ext: &str) -> PathBuf {
     let seq: u64 = VISION_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
@@ -802,7 +802,7 @@ fn allocate_vision_temp_path(ext: &str) -> PathBuf {
 /// # Arguments
 ///
 /// - `&[&Path]` - Temporary file paths to delete.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 fn cleanup_vision_temp_files(paths: &[&Path]) {
     for path in paths.iter() {
         let _: Result<(), io::Error> = fs::remove_file(path);
@@ -814,7 +814,7 @@ fn cleanup_vision_temp_files(paths: &[&Path]) {
 /// # Returns
 ///
 /// - `Option<PathBuf>` - Resolved `ffmpeg` path when available.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 #[must_use]
 fn resolve_ffmpeg_binary() -> Option<PathBuf> {
     let probe: Result<Output, io::Error> = Command::new(BIN_FFMPEG)
@@ -849,7 +849,7 @@ fn resolve_ffmpeg_binary() -> Option<PathBuf> {
 /// # Returns
 ///
 /// - `Option<(u32, u32, Vec<u8>)>` - Decoded RGBA8 preview thumbnail when conversion succeeds.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 #[must_use]
 fn generate_rgba_preview_from_file(image_path: &Path) -> Option<(u32, u32, Vec<u8>)> {
     let bmp_path: PathBuf = allocate_vision_temp_path(VISION_EXT_BMP);
