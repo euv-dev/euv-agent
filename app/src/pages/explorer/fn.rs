@@ -973,12 +973,14 @@ pub fn mount_code_tree_pane(state: &AgentClientState, tokens: ThemeTokens) -> No
             Background(vsc.get_sidebar_bg())
             FlexShrink(0.0)
         };
+        let exp_loc: AppLocale = st_pane.active_locale_untracked();
+        let exp_title: &str = t(exp_loc, I18N_KEY_EXPLORER_TITLE);
         let top_bar: NodeId = view! {
             row {
                 style: top_bar_style
                 text {
                     style: top_title_style
-                    { EXP_TREE_PANE_TITLE }
+                    { exp_title }
                 }
                 row {
                     style: actions_style
@@ -1087,6 +1089,7 @@ pub fn mount_code_tree_pane(state: &AgentClientState, tokens: ThemeTokens) -> No
             Background(lp.get_accent())
             Border::new(1.0, vsc.get_border())
         };
+        let switch_lbl: &str = t(exp_loc, I18N_KEY_EXPLORER_SWITCH);
         let section_header: NodeId = view! {
             row {
                 style: section_hdr_style
@@ -1102,7 +1105,7 @@ pub fn mount_code_tree_pane(state: &AgentClientState, tokens: ThemeTokens) -> No
                     style: switch_pill_style
                     text {
                         style: switch_pill_txt_style
-                        { EXP_WS_BTN_SWITCH }
+                        { switch_lbl }
                     }
                 }
             }
@@ -1119,7 +1122,7 @@ pub fn mount_code_tree_pane(state: &AgentClientState, tokens: ThemeTokens) -> No
         let filter_input: NodeId = view! {
             EuvInput {
                 value: st_pane.get_tree_filter_query()
-                placeholder: EXP_TREE_FILTER_PLACEHOLDER.to_string()
+                placeholder: t(exp_loc, I18N_KEY_EXPLORER_FILTER).to_string()
                 tokens: live_tok
             }
         };

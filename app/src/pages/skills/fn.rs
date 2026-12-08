@@ -1484,6 +1484,8 @@ pub fn mount_skills_manager_section(state: &AgentClientState, tokens: ThemeToken
         FlexDirection::Column
         Gap(SPACE_SM)
     };
+    let skills_loc: AppLocale = state.active_locale_untracked();
+    let skills_mgr_title: &str = t(skills_loc, I18N_KEY_SKILLS_MGR_TITLE);
     view! {
         column {
             style: root_style
@@ -1493,7 +1495,7 @@ pub fn mount_skills_manager_section(state: &AgentClientState, tokens: ThemeToken
                     style: card_hdr_row_style
                     text {
                         style: title_style
-                        { SKILLS_MGR_TITLE }
+                        { skills_mgr_title }
                     }
                     { hdr_controls_row }
                 }

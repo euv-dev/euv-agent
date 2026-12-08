@@ -37,7 +37,64 @@ impl Default for UserPreferences {
             auto_compact_threshold_pct: DEFAULT_AUTO_COMPACT_THRESHOLD_PCT,
             auto_compact_keep_recent_turns: DEFAULT_AUTO_COMPACT_KEEP_RECENT_TURNS,
             send_dispatch_mode: SendDispatchMode::Queue,
+            ui_locale: AppLocale::Auto,
         }
+    }
+}
+
+/// BCP-47 tag, layout direction, and enumeration helpers for [`AppLocale`].
+impl AppLocale {
+    /// Returns the canonical BCP-47 language tag (or `"auto"` for system detection).
+    ///
+    /// # Returns
+    ///
+    /// - `&'static str` - Canonical BCP-47 tag string for this locale preference.
+    #[must_use]
+    pub fn tag(&self) -> &'static str {
+        match self {
+            Self::Auto => LOCALE_TAG_AUTO,
+            Self::En => LOCALE_TAG_EN,
+            Self::ZhCn => LOCALE_TAG_ZH_CN,
+            Self::ZhTw => LOCALE_TAG_ZH_TW,
+            Self::Ja => LOCALE_TAG_JA,
+            Self::Ko => LOCALE_TAG_KO,
+            Self::Es => LOCALE_TAG_ES,
+            Self::Fr => LOCALE_TAG_FR,
+            Self::De => LOCALE_TAG_DE,
+            Self::Pt => LOCALE_TAG_PT,
+            Self::Ru => LOCALE_TAG_RU,
+            Self::Ar => LOCALE_TAG_AR,
+        }
+    }
+
+    /// Returns `true` when this locale uses right-to-left reading direction.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` for Arabic (`AppLocale::Ar`), `false` otherwise.
+    #[must_use]
+    pub fn is_rtl(&self) -> bool {
+        matches!(self, Self::Ar)
+    }
+
+    /// Returns all 11 concrete supported locales backed by embedded translation catalogs.
+    ///
+    /// # Returns
+    ///
+    /// - `&'static [Self]` - Ordered slice of concrete locales.
+    #[must_use]
+    pub fn all_concrete() -> &'static [Self] {
+        &ALL_SUPPORTED_LOCALES
+    }
+
+    /// Returns all 12 language picker choices starting with [`Self::Auto`].
+    ///
+    /// # Returns
+    ///
+    /// - `&'static [Self]` - Ordered slice of language picker options.
+    #[must_use]
+    pub fn all_picker() -> &'static [Self] {
+        &ALL_PICKER_LOCALES
     }
 }
 

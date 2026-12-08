@@ -488,7 +488,8 @@ fn mount_workspace_switcher_section(state: &AgentClientState, tokens: ThemeToken
             { switch_btn }
         }
     };
-    EuvSection::new(SET_SEC_WORKSPACE_TITLE.to_string(), tokens)
+    let loc: AppLocale = state.active_locale_untracked();
+    EuvSection::new(t(loc, I18N_KEY_SET_SEC_WORKSPACE).to_string(), tokens)
         .style(style! { FlexShrink(0.0) })
         .child(ws_row)
         .mount()
@@ -802,7 +803,167 @@ where
     btn
 }
 
-/// Mounts the Appearance customization tab with Light/Dark mode, 17-Scheme live preview grid, density, corner radius, and font scale controls.
+/// Mounts the interactive Interface Language picker card (`System Default` plus all 11 supported languages in native script).
+///
+/// # Arguments
+///
+/// - `&AgentClientState` - Shared reactive client state.
+/// - `ThemeTokens` - Active design tokens.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted language selection section handle.
+#[must_use]
+fn mount_language_section(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
+    let prefs_sig: Signal<UserPreferences> = state.get_user_preferences();
+    let locale_sig: Signal<AppLocale> = state.get_active_locale();
+    let init_loc: AppLocale = state.active_locale_untracked();
+    let st_lang: AgentClientState = state.clone();
+    let build_lang_body = move || -> Vec<NodeId> {
+        let selected_pref: AppLocale = prefs_sig.get().get_ui_locale();
+        let active_loc: AppLocale = locale_sig.get();
+        let cur_tok: ThemeTokens = use_live_tokens(tokens);
+        let lp: ThemePalette = cur_tok.get_palette();
+        let lg: ThemeGeometry = cur_tok.get_geometry();
+        let pill_radius: f32 = lg.get_radius_sm();
+        let border_w: f32 = lg.get_border_width();
+        let active_prefix: &str = t(active_loc, I18N_KEY_LOCALE_ACTIVE_PREFIX);
+        let active_native: &str = locale_native_label(active_loc);
+        let status_text: String = format!("{active_prefix} {active_native}");
+        let status_style: Style = style! {
+            FontSize(11.5)
+            TextColor(lp.get_muted_foreground())
+            FlexShrink(0.0)
+        };
+        let status_node: NodeId = view! {
+            text {
+                style: status_style
+                { status_text }
+            }
+        };
+        let mut pills: Vec<NodeId> = Vec::with_capacity(AppLocale::all_picker().len());
+        let ctx_p: Context = current_context();
+        for option_ref in AppLocale::all_picker() {
+            let option: AppLocale = *option_ref;
+            let is_selected: bool = option == selected_pref;
+            let label_text: String = locale_picker_option_label(option, active_loc);
+            let pill_bg: Color = if is_selected {
+                lp.get_primary()
+            } else {
+                lp.get_secondary()
+            };
+            let pill_fg: Color = if is_selected {
+                lp.readable_foreground_with(lp.get_primary_foreground(), pill_bg)
+            } else {
+                lp.readable_foreground_with(lp.get_foreground(), pill_bg)
+            };
+            let pill_border_col: Color = if is_selected {
+                lp.get_primary()
+            } else {
+                lp.get_border()
+            };
+            let hover_bg: Color = if is_selected {
+                lp.get_primary()
+            } else {
+                lp.get_accent()
+            };
+            let pill_style: Style = style! {
+                Width(Length::FitContent)
+                Height(Length::Px(SET_LOCALE_PILL_H_PX))
+                FlexDirection::Row
+                AlignItems::Center
+                JustifyContent::Center
+                Padding(Edges::new(0.0, SET_LOCALE_PILL_PAD_X_PX, 0.0, SET_LOCALE_PILL_PAD_X_PX))
+                Background(pill_bg)
+                Border::new(border_w, pill_border_col)
+                Radius(pill_radius)
+                FlexShrink(0.0)
+                CursorIcon::Pointer
+            };
+            let lbl_style: Style = style! {
+                FontSize(SET_LOCALE_PILL_FONT_PX)
+                FontWeight::Medium
+                TextColor(pill_fg)
+                FlexShrink(0.0)
+                PointerEvents::None
+            };
+            let st_click: AgentClientState = st_lang.clone();
+            let on_pick = move |_: &UiEvent| {
+                st_click.set_ui_locale(option);
+            };
+            let a11y_lbl: String = label_text.clone();
+            let pill_node: NodeId = view! {
+                row {
+                    style: pill_style
+                    role: A11yRole::Button
+                    a11y_label: a11y_lbl
+                    on_click: on_pick
+                    text {
+                        style: lbl_style
+                        { label_text }
+                    }
+                }
+            };
+            let hover_paint: PaintStyle = style! {
+                Background(hover_bg)
+                Border::new(border_w, pill_border_col)
+                Radius(pill_radius)
+            }
+            .get_paint();
+            ctx_p.get_scene().with_write(
+                |tree: &mut SceneTree| {
+                    if let Some(node) = tree.get_node_mut(pill_node) {
+                        let _: &mut SceneNode = node.set_hover_style(Some(hover_paint));
+                    }
+                },
+                (),
+            );
+            pills.push(pill_node);
+        }
+        let pills_wrap_style: Style = style! {
+            Width(Length::Percent(100.0))
+            FlexDirection::Row
+            FlexWrap::Wrap
+            Gap(SPACE_XS)
+            FlexShrink(0.0)
+        };
+        let mut pills_row: NodeId = NodeId::default();
+        let pills_host: NodeId = view! {
+            row {
+                node_ref: pills_row
+                style: pills_wrap_style
+            }
+        };
+        ctx_p.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                tree.append_children(pills_row, &pills);
+            },
+            (),
+        );
+        vec![status_node, pills_host]
+    };
+    let lang_col_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Column
+        Gap(SPACE_XS)
+        FlexShrink(0.0)
+    };
+    let lang_body: NodeId = view! {
+        column {
+            style: lang_col_style
+            bind_children: build_lang_body
+        }
+    };
+    EuvSection::new(
+        t(init_loc, I18N_KEY_LOCALE_SECTION_TITLE).to_string(),
+        tokens,
+    )
+    .style(style! { FlexShrink(0.0) })
+    .child(lang_body)
+    .mount()
+}
+
+/// Mounts the Appearance customization tab with Interface Language selector, Light/Dark mode, 17-Scheme live preview grid, density, corner radius, and font scale controls.
 ///
 /// # Arguments
 ///
@@ -820,6 +981,8 @@ fn mount_appearance_tab(
     toggles: (Signal<bool>, Signal<bool>),
     controls: (Signal<usize>, Signal<usize>, Signal<usize>),
 ) -> NodeId {
+    let loc: AppLocale = state.active_locale_untracked();
+    let language_section: NodeId = mount_language_section(state, tokens);
     let (dark_checked, motion_checked): (Signal<bool>, Signal<bool>) = toggles;
     let (density_idx, radius_idx, font_idx): (Signal<usize>, Signal<usize>, Signal<usize>) =
         controls;
@@ -858,13 +1021,20 @@ fn mount_appearance_tab(
             bind_children: build_mode_icons
         }
     };
-    let dark_row: NodeId =
-        EuvSettingRow::new(SET_ROW_DARK_LABEL.to_string(), mode_icons_host, tokens)
-            .style(style! { FlexShrink(0.0) })
-            .mount();
-    let motion_row: NodeId =
-        mount_setting_switch_row(SET_ROW_MOTION_LABEL, motion_checked, false, tokens);
-    let mode_section: NodeId = EuvSection::new(SET_SEC_APPEARANCE_TITLE.to_string(), tokens)
+    let dark_row: NodeId = EuvSettingRow::new(
+        t(loc, I18N_KEY_SET_ROW_DARK).to_string(),
+        mode_icons_host,
+        tokens,
+    )
+    .style(style! { FlexShrink(0.0) })
+    .mount();
+    let motion_row: NodeId = mount_setting_switch_row(
+        t(loc, I18N_KEY_SET_ROW_MOTION),
+        motion_checked,
+        false,
+        tokens,
+    );
+    let mode_section: NodeId = EuvSection::new(t(loc, I18N_KEY_SET_SEC_THEME).to_string(), tokens)
         .style(style! { FlexShrink(0.0) })
         .child(dark_row)
         .child(motion_row)
@@ -898,42 +1068,44 @@ fn mount_appearance_tab(
             bind_children: build_swatch_grid
         }
     };
-    let schemes_section: NodeId = EuvSection::new(SET_SEC_SCHEMES_TITLE.to_string(), tokens)
-        .style(style! { FlexShrink(0.0) })
-        .child(swatch_grid)
-        .mount();
+    let schemes_section: NodeId =
+        EuvSection::new(t(loc, I18N_KEY_SET_SEC_SCHEMES).to_string(), tokens)
+            .style(style! { FlexShrink(0.0) })
+            .child(swatch_grid)
+            .mount();
     let density_field: NodeId = mount_segmented_field(
-        SET_FIELD_DENSITY_LABEL,
+        t(loc, I18N_KEY_SET_FIELD_DENSITY),
         &[
-            SET_OPT_DENSITY_COMPACT,
-            SET_OPT_DENSITY_COMFORTABLE,
-            SET_OPT_DENSITY_SPACIOUS,
+            t(loc, I18N_KEY_SET_OPT_COMPACT),
+            t(loc, I18N_KEY_SET_OPT_COMFORTABLE),
+            t(loc, I18N_KEY_SET_OPT_SPACIOUS),
         ],
         density_idx,
         tokens,
     );
     let radius_field: NodeId = mount_segmented_field(
-        SET_FIELD_RADIUS_LABEL,
+        t(loc, I18N_KEY_SET_FIELD_RADIUS),
         &[
-            SET_OPT_RADIUS_SHARP,
-            SET_OPT_RADIUS_BALANCED,
-            SET_OPT_RADIUS_ROUNDED,
+            t(loc, I18N_KEY_SET_OPT_SHARP),
+            t(loc, I18N_KEY_SET_OPT_BALANCED),
+            t(loc, I18N_KEY_SET_OPT_ROUNDED),
         ],
         radius_idx,
         tokens,
     );
     let font_field: NodeId = mount_segmented_field(
-        SET_FIELD_FONT_LABEL,
+        t(loc, I18N_KEY_SET_FIELD_FONT),
         &[SET_OPT_FONT_90, SET_OPT_FONT_100, SET_OPT_FONT_110],
         font_idx,
         tokens,
     );
-    let geometry_section: NodeId = EuvSection::new(SET_SEC_GEOMETRY_TITLE.to_string(), tokens)
-        .style(style! { FlexShrink(0.0) })
-        .child(density_field)
-        .child(radius_field)
-        .child(font_field)
-        .mount();
+    let geometry_section: NodeId =
+        EuvSection::new(t(loc, I18N_KEY_SET_SEC_GEOMETRY).to_string(), tokens)
+            .style(style! { FlexShrink(0.0) })
+            .child(density_field)
+            .child(radius_field)
+            .child(font_field)
+            .mount();
     let col_style: Style = style! {
         Width(Length::Percent(100.0))
         FlexDirection::Column
@@ -943,6 +1115,7 @@ fn mount_appearance_tab(
     view! {
         column {
             style: col_style
+            { language_section }
             { mode_section }
             { schemes_section }
             { geometry_section }
@@ -3624,13 +3797,14 @@ pub fn mount_settings_modal_body(state: &AgentClientState, tokens: ThemeTokens) 
             }
         })
     });
+    let loc: AppLocale = state.active_locale_untracked();
     let tab_bar: NodeId = view! {
         EuvSegmented {
             options: vec![
-                SET_TAB_APPEARANCE.to_string(),
-                SET_TAB_LAYOUT.to_string(),
-                SET_TAB_PERSONA.to_string(),
-                SET_TAB_PEER.to_string(),
+                t(loc, I18N_KEY_SET_TAB_THEME).to_string(),
+                t(loc, I18N_KEY_SET_TAB_LAYOUT).to_string(),
+                t(loc, I18N_KEY_SET_TAB_CONTEXT).to_string(),
+                t(loc, I18N_KEY_SET_TAB_PEER).to_string(),
             ]
             selected: active_tab
             tokens: tokens

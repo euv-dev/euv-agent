@@ -477,8 +477,9 @@ fn draw_voice_call_orb(
 #[must_use]
 fn resolve_live_voice_caption(snap: &VoiceCallSnapshot) -> (String, bool) {
     let call_state: VoiceCallState = snap.get_state();
+    let loc: AppLocale = current_ui_locale();
     let (raw_text, is_muted_style): (&str, bool) = if call_state == VoiceCallState::Muted {
-        return (VCALL_MUTED_CAPTION.to_string(), true);
+        return (t(loc, I18N_KEY_VOICE_MUTED_CAPTION).to_string(), true);
     } else if call_state == VoiceCallState::Speaking && !snap.get_ai_transcript().trim().is_empty()
     {
         (snap.get_ai_transcript().trim(), false)
@@ -494,7 +495,7 @@ fn resolve_live_voice_caption(snap: &VoiceCallSnapshot) -> (String, bool) {
         let prominent: bool = call_state == VoiceCallState::Error || !snap.get_models_ready();
         (snap.get_status_hint().trim(), !prominent)
     } else {
-        return (VCALL_EMPTY_CAPTION.to_string(), true);
+        return (t(loc, I18N_KEY_VOICE_EMPTY_CAPTION).to_string(), true);
     };
     let char_count: usize = raw_text.chars().count();
     if char_count <= VCALL_CAPTION_MAX_CHARS {
@@ -734,10 +735,11 @@ where
     let hover_bg: Color = pal.get_muted();
     let border_col: Color = pal.get_border();
     let fg: Color = pal.readable_foreground_with(pal.get_primary(), bg);
+    let loc: AppLocale = current_ui_locale();
     let init_label: &str = if initially_busy {
-        VCALL_BTN_DOWNLOADING_MODELS
+        t(loc, I18N_KEY_VOICE_DOWNLOADING)
     } else {
-        VCALL_BTN_DOWNLOAD_MODELS
+        t(loc, I18N_KEY_VOICE_DOWNLOAD)
     };
     let lbl_style: Style = style! {
         FontSize(12.5)

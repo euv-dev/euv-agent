@@ -365,6 +365,8 @@ pub fn mount_progressive_panel(state: &AgentClientState, tokens: ThemeTokens) ->
         Background(pal.get_background())
         FlexShrink(0.0)
     };
+    let prog_loc: AppLocale = state.active_locale_untracked();
+    let prog_title: &str = t(prog_loc, I18N_KEY_SKILLS_TITLE);
     let header_bar: NodeId = view! {
         row {
             style: header_bar_style
@@ -372,7 +374,7 @@ pub fn mount_progressive_panel(state: &AgentClientState, tokens: ThemeTokens) ->
                 style: left_hdr_style
                 text {
                     style: title_style
-                    { PROG_PAGE_TITLE }
+                    { prog_title }
                 }
                 { readonly_badge }
             }

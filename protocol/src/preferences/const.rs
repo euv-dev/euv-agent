@@ -1,3 +1,5 @@
+use super::*;
+
 /// Default `euv-ui` design scheme identifier.
 pub const DEFAULT_DESIGN_SCHEME: &str = "shadcn";
 
@@ -57,3 +59,70 @@ pub const MIN_AUTO_COMPACT_KEEP_RECENT_TURNS: usize = 2;
 
 /// Maximum allowed recent conversation turns preserved verbatim during compaction (`40`).
 pub const MAX_AUTO_COMPACT_KEEP_RECENT_TURNS: usize = 40;
+
+/// Automatic system language preference identifier.
+pub const LOCALE_TAG_AUTO: &str = "auto";
+
+/// BCP-47 language tag for English.
+pub const LOCALE_TAG_EN: &str = "en";
+
+/// BCP-47 language tag for Simplified Chinese.
+pub const LOCALE_TAG_ZH_CN: &str = "zh-CN";
+
+/// BCP-47 language tag for Traditional Chinese.
+pub const LOCALE_TAG_ZH_TW: &str = "zh-TW";
+
+/// BCP-47 language tag for Japanese.
+pub const LOCALE_TAG_JA: &str = "ja";
+
+/// BCP-47 language tag for Korean.
+pub const LOCALE_TAG_KO: &str = "ko";
+
+/// BCP-47 language tag for Spanish.
+pub const LOCALE_TAG_ES: &str = "es";
+
+/// BCP-47 language tag for French.
+pub const LOCALE_TAG_FR: &str = "fr";
+
+/// BCP-47 language tag for German.
+pub const LOCALE_TAG_DE: &str = "de";
+
+/// BCP-47 language tag for Portuguese.
+pub const LOCALE_TAG_PT: &str = "pt";
+
+/// BCP-47 language tag for Russian.
+pub const LOCALE_TAG_RU: &str = "ru";
+
+/// BCP-47 language tag for Arabic.
+pub const LOCALE_TAG_AR: &str = "ar";
+
+/// Ordered list of all 11 concrete UI locales supported with full translation catalogs.
+pub const ALL_SUPPORTED_LOCALES: [AppLocale; 11] = [
+    AppLocale::En,
+    AppLocale::ZhCn,
+    AppLocale::ZhTw,
+    AppLocale::Ja,
+    AppLocale::Ko,
+    AppLocale::Es,
+    AppLocale::Fr,
+    AppLocale::De,
+    AppLocale::Pt,
+    AppLocale::Ru,
+    AppLocale::Ar,
+];
+
+/// Ordered list of all 12 UI language picker choices (`Auto` plus all 11 concrete locales).
+pub const ALL_PICKER_LOCALES: [AppLocale; 12] = [
+    AppLocale::Auto,
+    AppLocale::En,
+    AppLocale::ZhCn,
+    AppLocale::ZhTw,
+    AppLocale::Ja,
+    AppLocale::Ko,
+    AppLocale::Es,
+    AppLocale::Fr,
+    AppLocale::De,
+    AppLocale::Pt,
+    AppLocale::Ru,
+    AppLocale::Ar,
+];

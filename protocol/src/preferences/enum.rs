@@ -74,3 +74,36 @@ pub enum SendDispatchMode {
     /// Cancels the active streaming turn immediately, preserves any partial assistant output, and dispatches the new prompt.
     Interrupt,
 }
+
+/// Supported user interface localization language preference with automatic OS system detection.
+#[derive(
+    Clone, Copy, Debug, Default, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum AppLocale {
+    /// Automatically detects and tracks the host operating system language on startup.
+    #[default]
+    Auto,
+    /// English (`en`).
+    En,
+    /// Simplified Chinese (`zh-CN`).
+    ZhCn,
+    /// Traditional Chinese (`zh-TW`).
+    ZhTw,
+    /// Japanese (`ja`).
+    Ja,
+    /// Korean (`ko`).
+    Ko,
+    /// Spanish (`es`).
+    Es,
+    /// French (`fr`).
+    Fr,
+    /// German (`de`).
+    De,
+    /// Portuguese (`pt`).
+    Pt,
+    /// Russian (`ru`).
+    Ru,
+    /// Arabic (`ar`).
+    Ar,
+}

@@ -67,4 +67,8 @@ pub struct UserPreferences {
     /// Scheduling policy controlling whether prompts submitted while streaming are queued FIFO or interrupt the active turn immediately.
     #[get(type(copy))]
     pub(crate) send_dispatch_mode: SendDispatchMode,
+    /// User interface language preference (`Auto` detects the host operating system language on startup).
+    #[serde(default)]
+    #[get(type(copy))]
+    pub(crate) ui_locale: AppLocale,
 }

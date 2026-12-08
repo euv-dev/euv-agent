@@ -1,0 +1,599 @@
+/// Embedded English (`en`) translation catalog JSON.
+pub const LOCALE_JSON_EN: &str = include_str!("../../assets/locales/en.json");
+
+/// Embedded Simplified Chinese (`zh-CN`) translation catalog JSON.
+pub const LOCALE_JSON_ZH_CN: &str = include_str!("../../assets/locales/zh-CN.json");
+
+/// Embedded Traditional Chinese (`zh-TW`) translation catalog JSON.
+pub const LOCALE_JSON_ZH_TW: &str = include_str!("../../assets/locales/zh-TW.json");
+
+/// Embedded Japanese (`ja`) translation catalog JSON.
+pub const LOCALE_JSON_JA: &str = include_str!("../../assets/locales/ja.json");
+
+/// Embedded Korean (`ko`) translation catalog JSON.
+pub const LOCALE_JSON_KO: &str = include_str!("../../assets/locales/ko.json");
+
+/// Embedded Spanish (`es`) translation catalog JSON.
+pub const LOCALE_JSON_ES: &str = include_str!("../../assets/locales/es.json");
+
+/// Embedded French (`fr`) translation catalog JSON.
+pub const LOCALE_JSON_FR: &str = include_str!("../../assets/locales/fr.json");
+
+/// Embedded German (`de`) translation catalog JSON.
+pub const LOCALE_JSON_DE: &str = include_str!("../../assets/locales/de.json");
+
+/// Embedded Portuguese (`pt`) translation catalog JSON.
+pub const LOCALE_JSON_PT: &str = include_str!("../../assets/locales/pt.json");
+
+/// Embedded Russian (`ru`) translation catalog JSON.
+pub const LOCALE_JSON_RU: &str = include_str!("../../assets/locales/ru.json");
+
+/// Embedded Arabic (`ar`) translation catalog JSON.
+pub const LOCALE_JSON_AR: &str = include_str!("../../assets/locales/ar.json");
+
+/// Environment variable overriding detected OS locale (populated by Android host and tests).
+pub const I18N_ENV_APP_LOCALE: &str = "EUV_AGENT_LOCALE";
+
+/// POSIX environment variable checked first for locale overrides.
+pub const I18N_ENV_LC_ALL: &str = "LC_ALL";
+
+/// POSIX environment variable checked for message localization.
+pub const I18N_ENV_LC_MESSAGES: &str = "LC_MESSAGES";
+
+/// POSIX default environment variable carrying OS language tag.
+pub const I18N_ENV_LANG: &str = "LANG";
+
+/// GNU colon-separated fallback language preference list environment variable.
+pub const I18N_ENV_LANGUAGE: &str = "LANGUAGE";
+
+/// Translation key for the automatic system language option label.
+pub const I18N_KEY_LOCALE_AUTO: &str = "locale.auto";
+
+/// Translation key for the automatic system language helper description.
+pub const I18N_KEY_LOCALE_AUTO_DESC: &str = "locale.system_default_desc";
+
+/// Translation key for the Settings Language card heading.
+pub const I18N_KEY_LOCALE_SECTION_TITLE: &str = "locale.section_title";
+
+/// Translation key for the Settings Language card subtitle.
+pub const I18N_KEY_LOCALE_SECTION_SUB: &str = "locale.section_sub";
+
+/// Translation key for the Settings Language selector field label.
+pub const I18N_KEY_LOCALE_FIELD_LABEL: &str = "locale.field_label";
+
+/// Translation key for the active detected language caption prefix.
+pub const I18N_KEY_LOCALE_ACTIVE_PREFIX: &str = "locale.active_prefix";
+
+/// Translation key for the native display name of English.
+pub const I18N_KEY_NATIVE_EN: &str = "locale.native.en";
+
+/// Translation key for the native display name of Simplified Chinese.
+pub const I18N_KEY_NATIVE_ZH_CN: &str = "locale.native.zh_cn";
+
+/// Translation key for the native display name of Traditional Chinese.
+pub const I18N_KEY_NATIVE_ZH_TW: &str = "locale.native.zh_tw";
+
+/// Translation key for the native display name of Japanese.
+pub const I18N_KEY_NATIVE_JA: &str = "locale.native.ja";
+
+/// Translation key for the native display name of Korean.
+pub const I18N_KEY_NATIVE_KO: &str = "locale.native.ko";
+
+/// Translation key for the native display name of Spanish.
+pub const I18N_KEY_NATIVE_ES: &str = "locale.native.es";
+
+/// Translation key for the native display name of French.
+pub const I18N_KEY_NATIVE_FR: &str = "locale.native.fr";
+
+/// Translation key for the native display name of German.
+pub const I18N_KEY_NATIVE_DE: &str = "locale.native.de";
+
+/// Translation key for the native display name of Portuguese.
+pub const I18N_KEY_NATIVE_PT: &str = "locale.native.pt";
+
+/// Translation key for the native display name of Russian.
+pub const I18N_KEY_NATIVE_RU: &str = "locale.native.ru";
+
+/// Translation key for the native display name of Arabic.
+pub const I18N_KEY_NATIVE_AR: &str = "locale.native.ar";
+
+/// Translation key for Chat navigation label.
+pub const I18N_KEY_NAV_CHAT: &str = "nav.chat";
+
+/// Translation key for Scheduled Tasks navigation label.
+pub const I18N_KEY_NAV_SCHEDULES: &str = "nav.schedules";
+
+/// Translation key for Terminal navigation label.
+pub const I18N_KEY_NAV_TERMINAL: &str = "nav.terminal";
+
+/// Translation key for Exec tab label.
+pub const I18N_KEY_NAV_EXEC: &str = "nav.exec";
+
+/// Translation key for Swarm navigation label.
+pub const I18N_KEY_NAV_SWARM: &str = "nav.swarm";
+
+/// Translation key for Skills & MCP navigation label.
+pub const I18N_KEY_NAV_SKILLS: &str = "nav.skills";
+
+/// Translation key for Rules tab label.
+pub const I18N_KEY_NAV_RULES: &str = "nav.rules";
+
+/// Translation key for Plugins navigation label.
+pub const I18N_KEY_NAV_PLUGINS: &str = "nav.plugins";
+
+/// Translation key for Analytics navigation label.
+pub const I18N_KEY_NAV_ANALYTICS: &str = "nav.analytics";
+
+/// Translation key for Models button label.
+pub const I18N_KEY_NAV_MODELS: &str = "nav.models";
+
+/// Translation key for Settings button label.
+pub const I18N_KEY_NAV_SETTINGS: &str = "nav.settings";
+
+/// Translation key for Voice label.
+pub const I18N_KEY_NAV_VOICE: &str = "nav.voice";
+
+/// Translation key for sidebar new thread button.
+pub const I18N_KEY_SIDEBAR_NEW_THREAD: &str = "sidebar.new_thread";
+
+/// Translation key for sidebar workspace section title.
+pub const I18N_KEY_SIDEBAR_WORKSPACE: &str = "sidebar.workspace";
+
+/// Translation key for sidebar threads section title.
+pub const I18N_KEY_SIDEBAR_THREADS: &str = "sidebar.threads";
+
+/// Translation key for empty sidebar threads message.
+pub const I18N_KEY_SIDEBAR_EMPTY_THREADS: &str = "sidebar.empty_threads";
+
+/// Translation key for sidebar message count suffix.
+pub const I18N_KEY_SIDEBAR_MSGS_SUFFIX: &str = "sidebar.msgs_suffix";
+
+/// Translation key for sidebar approval badge.
+pub const I18N_KEY_SIDEBAR_STATUS_APPROVAL: &str = "sidebar.status_approval";
+
+/// Translation key for sidebar running status.
+pub const I18N_KEY_SIDEBAR_STATUS_RUNNING: &str = "sidebar.status_running";
+
+/// Translation key for sidebar failed status.
+pub const I18N_KEY_SIDEBAR_STATUS_FAILED: &str = "sidebar.status_failed";
+
+/// Translation key for topbar threads button.
+pub const I18N_KEY_SHELL_BTN_HISTORY: &str = "shell.btn_history";
+
+/// Translation key for topbar files button.
+pub const I18N_KEY_SHELL_BTN_FILES: &str = "shell.btn_files";
+
+/// Translation key for topbar models button.
+pub const I18N_KEY_SHELL_BTN_MODELS: &str = "shell.btn_models";
+
+/// Translation key for topbar settings button.
+pub const I18N_KEY_SHELL_BTN_SETTINGS: &str = "shell.btn_settings";
+
+/// Translation key for topbar theme button.
+pub const I18N_KEY_SHELL_BTN_THEME: &str = "shell.btn_theme";
+
+/// Translation key for topbar command palette button.
+pub const I18N_KEY_SHELL_BTN_PALETTE: &str = "shell.btn_palette";
+
+/// Translation key for topbar home button.
+pub const I18N_KEY_SHELL_BTN_HOME_CHAT: &str = "shell.btn_home_chat";
+
+/// Translation key for topbar new chat button.
+pub const I18N_KEY_SHELL_BTN_NEW_CHAT: &str = "shell.btn_new_chat";
+
+/// Translation key for history drawer title.
+pub const I18N_KEY_SHELL_DRAWER_HISTORY: &str = "shell.drawer_history";
+
+/// Translation key for files drawer title.
+pub const I18N_KEY_SHELL_DRAWER_FILES: &str = "shell.drawer_files";
+
+/// Translation key for settings modal title.
+pub const I18N_KEY_SHELL_MODAL_SETTINGS: &str = "shell.modal_settings";
+
+/// Translation key for new chat target picker title.
+pub const I18N_KEY_SHELL_PICKER_TITLE: &str = "shell.picker_title";
+
+/// Translation key for local device option title.
+pub const I18N_KEY_SHELL_PICKER_LOCAL_TITLE: &str = "shell.picker_local_title";
+
+/// Translation key for local device option subtitle.
+pub const I18N_KEY_SHELL_PICKER_LOCAL_SUB: &str = "shell.picker_local_sub";
+
+/// Translation key for pair new PC action.
+pub const I18N_KEY_SHELL_PICKER_PAIR_NEW: &str = "shell.picker_pair_new";
+
+/// Translation key for chat welcome headline.
+pub const I18N_KEY_CHAT_WELCOME: &str = "chat.welcome_headline";
+
+/// Translation key for chat quick-connect card title.
+pub const I18N_KEY_CHAT_QC_TITLE: &str = "chat.qc_title";
+
+/// Translation key for chat quick-connect card subtitle.
+pub const I18N_KEY_CHAT_QC_SUB: &str = "chat.qc_sub";
+
+/// Translation key for chat configure model button.
+pub const I18N_KEY_CHAT_BTN_CONFIG_MODEL: &str = "chat.btn_configure_model";
+
+/// Translation key for Explore Diff starter title.
+pub const I18N_KEY_CHAT_STARTER_DIFF_TITLE: &str = "chat.starter_diff_title";
+
+/// Translation key for Explore Diff starter description.
+pub const I18N_KEY_CHAT_STARTER_DIFF_DESC: &str = "chat.starter_diff_desc";
+
+/// Translation key for DeepSearch starter title.
+pub const I18N_KEY_CHAT_STARTER_SEARCH_TITLE: &str = "chat.starter_search_title";
+
+/// Translation key for DeepSearch starter description.
+pub const I18N_KEY_CHAT_STARTER_SEARCH_DESC: &str = "chat.starter_search_desc";
+
+/// Translation key for Long-Term Memory starter title.
+pub const I18N_KEY_CHAT_STARTER_MEMORY_TITLE: &str = "chat.starter_memory_title";
+
+/// Translation key for Long-Term Memory starter description.
+pub const I18N_KEY_CHAT_STARTER_MEMORY_DESC: &str = "chat.starter_memory_desc";
+
+/// Translation key for Plugins starter title.
+pub const I18N_KEY_CHAT_STARTER_PLUGINS_TITLE: &str = "chat.starter_plugins_title";
+
+/// Translation key for Plugins starter description.
+pub const I18N_KEY_CHAT_STARTER_PLUGINS_DESC: &str = "chat.starter_plugins_desc";
+
+/// Translation key for chat composer placeholder.
+pub const I18N_KEY_COMPOSER_PLACEHOLDER: &str = "composer.placeholder";
+
+/// Translation key for composer dictate button.
+pub const I18N_KEY_COMPOSER_DICTATE: &str = "composer.dictate";
+
+/// Translation key for composer recording status.
+pub const I18N_KEY_COMPOSER_RECORDING: &str = "composer.recording";
+
+/// Translation key for composer transcribing status.
+pub const I18N_KEY_COMPOSER_TRANSCRIBING: &str = "composer.transcribing";
+
+/// Translation key for composer voice call button.
+pub const I18N_KEY_COMPOSER_VOICE_CALL: &str = "composer.voice_call";
+
+/// Translation key for composer queue mode pill.
+pub const I18N_KEY_COMPOSER_QUEUE: &str = "composer.queue";
+
+/// Translation key for composer interrupt mode pill.
+pub const I18N_KEY_COMPOSER_INTERRUPT: &str = "composer.interrupt";
+
+/// Translation key for export button label.
+pub const I18N_KEY_EXPORT_BTN: &str = "export.btn_label";
+
+/// Translation key for explorer pane title.
+pub const I18N_KEY_EXPLORER_TITLE: &str = "explorer.title";
+
+/// Translation key for explorer filter placeholder.
+pub const I18N_KEY_EXPLORER_FILTER: &str = "explorer.filter_placeholder";
+
+/// Translation key for explorer empty no matches text.
+pub const I18N_KEY_EXPLORER_NO_MATCHES: &str = "explorer.no_matches";
+
+/// Translation key for explorer footer prompt.
+pub const I18N_KEY_EXPLORER_FOOTER: &str = "explorer.footer_no_file";
+
+/// Translation key for explorer switch button.
+pub const I18N_KEY_EXPLORER_SWITCH: &str = "explorer.btn_switch";
+
+/// Translation key for explorer open button.
+pub const I18N_KEY_EXPLORER_OPEN: &str = "explorer.btn_open";
+
+/// Translation key for explorer browse button.
+pub const I18N_KEY_EXPLORER_BROWSE: &str = "explorer.btn_browse";
+
+/// Translation key for explorer recent caption.
+pub const I18N_KEY_EXPLORER_RECENT: &str = "explorer.recent";
+
+/// Translation key for explorer code tab.
+pub const I18N_KEY_EXPLORER_CODE: &str = "explorer.mode_code";
+
+/// Translation key for explorer diff tab.
+pub const I18N_KEY_EXPLORER_DIFF: &str = "explorer.mode_diff";
+
+/// Translation key for explorer read-only badge.
+pub const I18N_KEY_EXPLORER_READONLY: &str = "explorer.badge_readonly";
+
+/// Translation key for explorer close button.
+pub const I18N_KEY_EXPLORER_CLOSE: &str = "explorer.btn_close";
+
+/// Translation key for settings Theme tab.
+pub const I18N_KEY_SET_TAB_THEME: &str = "settings.tab_appearance";
+
+/// Translation key for settings Layout tab.
+pub const I18N_KEY_SET_TAB_LAYOUT: &str = "settings.tab_layout";
+
+/// Translation key for settings Context tab.
+pub const I18N_KEY_SET_TAB_CONTEXT: &str = "settings.tab_persona";
+
+/// Translation key for settings Peer tab.
+pub const I18N_KEY_SET_TAB_PEER: &str = "settings.tab_peer";
+
+/// Translation key for settings Theme section title.
+pub const I18N_KEY_SET_SEC_THEME: &str = "settings.sec_theme";
+
+/// Translation key for settings Theme section subtitle.
+pub const I18N_KEY_SET_SEC_THEME_SUB: &str = "settings.sec_theme_sub";
+
+/// Translation key for settings Schemes section title.
+pub const I18N_KEY_SET_SEC_SCHEMES: &str = "settings.sec_schemes";
+
+/// Translation key for settings Schemes section subtitle.
+pub const I18N_KEY_SET_SEC_SCHEMES_SUB: &str = "settings.sec_schemes_sub";
+
+/// Translation key for settings Geometry section title.
+pub const I18N_KEY_SET_SEC_GEOMETRY: &str = "settings.sec_geometry";
+
+/// Translation key for settings Color Mode row.
+pub const I18N_KEY_SET_ROW_DARK: &str = "settings.row_dark";
+
+/// Translation key for settings Color Mode description.
+pub const I18N_KEY_SET_ROW_DARK_DESC: &str = "settings.row_dark_desc";
+
+/// Translation key for settings Reduced Motion row.
+pub const I18N_KEY_SET_ROW_MOTION: &str = "settings.row_motion";
+
+/// Translation key for settings Reduced Motion description.
+pub const I18N_KEY_SET_ROW_MOTION_DESC: &str = "settings.row_motion_desc";
+
+/// Translation key for settings UI Density field label.
+pub const I18N_KEY_SET_FIELD_DENSITY: &str = "settings.field_density";
+
+/// Translation key for settings Corner Radius field label.
+pub const I18N_KEY_SET_FIELD_RADIUS: &str = "settings.field_radius";
+
+/// Translation key for settings Font Scale field label.
+pub const I18N_KEY_SET_FIELD_FONT: &str = "settings.field_font";
+
+/// Translation key for compact UI density option.
+pub const I18N_KEY_SET_OPT_COMPACT: &str = "settings.opt_compact";
+
+/// Translation key for comfortable UI density option.
+pub const I18N_KEY_SET_OPT_COMFORTABLE: &str = "settings.opt_comfortable";
+
+/// Translation key for spacious UI density option.
+pub const I18N_KEY_SET_OPT_SPACIOUS: &str = "settings.opt_spacious";
+
+/// Translation key for sharp corner radius option.
+pub const I18N_KEY_SET_OPT_SHARP: &str = "settings.opt_sharp";
+
+/// Translation key for balanced corner radius option.
+pub const I18N_KEY_SET_OPT_BALANCED: &str = "settings.opt_balanced";
+
+/// Translation key for rounded corner radius option.
+pub const I18N_KEY_SET_OPT_ROUNDED: &str = "settings.opt_rounded";
+
+/// Translation key for settings Reset Defaults button.
+pub const I18N_KEY_SET_BTN_RESET: &str = "settings.btn_reset";
+
+/// Translation key for Pair local host section title.
+pub const I18N_KEY_PAIR_SEC_HOST: &str = "pair.sec_host";
+
+/// Translation key for Pair remote peer section title.
+pub const I18N_KEY_PAIR_SEC_REMOTE: &str = "pair.sec_remote";
+
+/// Translation key for A2A protocol section title.
+pub const I18N_KEY_PAIR_SEC_A2A: &str = "pair.sec_a2a";
+
+/// Translation key for Models endpoint section title.
+pub const I18N_KEY_MODELS_EDITOR: &str = "models.sec_editor";
+
+/// Translation key for Models empty title.
+pub const I18N_KEY_MODELS_EMPTY_TITLE: &str = "models.empty_title";
+
+/// Translation key for Skills managed section title.
+pub const I18N_KEY_SKILLS_MGR_TITLE: &str = "skills.mgr_title";
+
+/// Translation key for Skills tab label.
+pub const I18N_KEY_SKILLS_TAB_SKILLS: &str = "skills.tab_skills";
+
+/// Translation key for Skills MCP tab label.
+pub const I18N_KEY_SKILLS_TAB_MCP: &str = "skills.tab_mcp";
+
+/// Translation key for Plugins subtitle.
+pub const I18N_KEY_PLUGINS_SUBTITLE: &str = "plugins.page_subtitle";
+
+/// Translation key for Plugins search placeholder.
+pub const I18N_KEY_PLUGINS_SEARCH: &str = "plugins.search_placeholder";
+
+/// Translation key for Plugins dynamic import studio title.
+pub const I18N_KEY_PLUGINS_STUDIO: &str = "plugins.studio_title";
+
+/// Translation key for Schedules new task button.
+pub const I18N_KEY_SCHEDULES_BTN_NEW: &str = "schedules.btn_new";
+
+/// Translation key for Schedules configured list section.
+pub const I18N_KEY_SCHEDULES_SEC_LIST: &str = "schedules.sec_list";
+
+/// Translation key for Schedules empty title.
+pub const I18N_KEY_SCHEDULES_EMPTY: &str = "schedules.empty_title";
+
+/// Translation key for Logs policy section title.
+pub const I18N_KEY_LOGS_SEC_POLICY: &str = "logs.sec_policy";
+
+/// Translation key for Logs run command section title.
+pub const I18N_KEY_LOGS_SEC_RUN: &str = "logs.sec_run";
+
+/// Translation key for Logs execute button.
+pub const I18N_KEY_LOGS_BTN_RUN: &str = "logs.btn_run";
+
+/// Translation key for Logs audit stream section title.
+pub const I18N_KEY_LOGS_SEC_STREAM: &str = "logs.sec_stream";
+
+/// Translation key for Analytics all models filter chip.
+pub const I18N_KEY_ANALYTICS_FILTER_ALL: &str = "analytics.filter_all";
+
+/// Translation key for Analytics total tokens KPI label.
+pub const I18N_KEY_ANALYTICS_KPI_TOKENS: &str = "analytics.kpi_tokens";
+
+/// Translation key for Analytics sessions and turns KPI label.
+pub const I18N_KEY_ANALYTICS_KPI_TURNS: &str = "analytics.kpi_turns";
+
+/// Translation key for Analytics tools and latency KPI label.
+pub const I18N_KEY_ANALYTICS_KPI_TOOLS: &str = "analytics.kpi_tools";
+
+/// Translation key for Analytics top model KPI label.
+pub const I18N_KEY_ANALYTICS_KPI_MODEL: &str = "analytics.kpi_model";
+
+/// Translation key for Analytics trend section title.
+pub const I18N_KEY_ANALYTICS_SEC_TREND: &str = "analytics.sec_trend";
+
+/// Translation key for Analytics heatmap section title.
+pub const I18N_KEY_ANALYTICS_SEC_HEATMAP: &str = "analytics.sec_heatmap";
+
+/// Translation key for Analytics models section title.
+pub const I18N_KEY_ANALYTICS_SEC_MODELS: &str = "analytics.sec_models";
+
+/// Translation key for Analytics sessions section title.
+pub const I18N_KEY_ANALYTICS_SEC_SESSIONS: &str = "analytics.sec_sessions";
+
+/// Translation key for Command Palette search placeholder.
+pub const I18N_KEY_PALETTE_PLACEHOLDER: &str = "palette.placeholder";
+
+/// Translation key for Command Palette empty state message.
+pub const I18N_KEY_PALETTE_EMPTY: &str = "palette.empty";
+
+/// Translation key for Command Palette views heading.
+pub const I18N_KEY_PALETTE_SEC_VIEWS: &str = "palette.sec_views";
+
+/// Translation key for Command Palette commands heading.
+pub const I18N_KEY_PALETTE_SEC_COMMANDS: &str = "palette.sec_commands";
+
+/// Translation key for Command Palette plugins heading.
+pub const I18N_KEY_PALETTE_SEC_PLUGINS: &str = "palette.sec_plugins";
+
+/// Translation key for Command Palette models heading.
+pub const I18N_KEY_PALETTE_SEC_MODELS: &str = "palette.sec_models";
+
+/// Translation key for Command Palette actions heading.
+pub const I18N_KEY_PALETTE_SEC_ACTIONS: &str = "palette.sec_actions";
+
+/// Translation key for settings Workspace section title.
+pub const I18N_KEY_SET_SEC_WORKSPACE: &str = "settings.sec_workspace";
+
+/// Translation key for settings Panes section title.
+pub const I18N_KEY_SET_SEC_PANES: &str = "settings.sec_panes";
+
+/// Translation key for settings Telemetry section title.
+pub const I18N_KEY_SET_SEC_TELEMETRY: &str = "settings.sec_telemetry";
+
+/// Translation key for settings Persona section title.
+pub const I18N_KEY_SET_SEC_PERSONA: &str = "settings.sec_persona";
+
+/// Translation key for settings Auto-Compact section title.
+pub const I18N_KEY_SET_SEC_COMPACT: &str = "settings.sec_compact";
+
+/// Translation key for settings Storage section title.
+pub const I18N_KEY_SET_SEC_STORAGE: &str = "settings.sec_storage";
+
+/// Translation key for settings Safety section title.
+pub const I18N_KEY_SET_SEC_SAFETY: &str = "settings.sec_safety";
+
+/// Translation key for Models modal title.
+pub const I18N_KEY_MODELS_TITLE: &str = "models.modal_title";
+
+/// Translation key for Models saved profiles section.
+pub const I18N_KEY_MODELS_SAVED: &str = "models.sec_saved";
+
+/// Translation key for Models save button.
+pub const I18N_KEY_MODELS_SAVE: &str = "models.btn_save";
+
+/// Translation key for Skills page title.
+pub const I18N_KEY_SKILLS_TITLE: &str = "skills.page_title";
+
+/// Translation key for Plugins page title.
+pub const I18N_KEY_PLUGINS_TITLE: &str = "plugins.page_title";
+
+/// Translation key for Schedules page title.
+pub const I18N_KEY_SCHEDULES_TITLE: &str = "schedules.page_title";
+
+/// Translation key for Pair host section title.
+pub const I18N_KEY_PAIR_QR_HOST: &str = "pair.sec_qr_host";
+
+/// Translation key for Pair with PC section title.
+pub const I18N_KEY_PAIR_PC_TITLE: &str = "pair.sec_pair_pc";
+
+/// Translation key for Voice Call download button.
+pub const I18N_KEY_VOICE_DOWNLOAD: &str = "voice.btn_download";
+
+/// Translation key for Voice Call downloading button.
+pub const I18N_KEY_VOICE_DOWNLOADING: &str = "voice.btn_downloading";
+
+/// Translation key for Voice Call empty caption.
+pub const I18N_KEY_VOICE_EMPTY_CAPTION: &str = "voice.empty_caption";
+
+/// Translation key for Voice Call muted caption.
+pub const I18N_KEY_VOICE_MUTED_CAPTION: &str = "voice.muted_caption";
+
+/// Translation key for Logs page title.
+pub const I18N_KEY_LOGS_TITLE: &str = "logs.page_title";
+
+/// Translation key for Analytics page title.
+pub const I18N_KEY_ANALYTICS_TITLE: &str = "analytics.page_title";
+
+/// Translation key for Command Palette title.
+pub const I18N_KEY_PALETTE_TITLE: &str = "palette.title";
+
+/// Translation key for Swarm page title.
+pub const I18N_KEY_SWARM_TITLE: &str = "swarm.page_title";
+
+/// Translation key for locale updated status notice.
+pub const I18N_KEY_STATUS_LOCALE_UPDATED: &str = "status.locale_updated";
+
+pub(crate) const I18N_FALLBACK_EMPTY: &str = "";
+
+pub(crate) const I18N_LANG_EN: &str = "en";
+
+pub(crate) const I18N_LANG_ZH: &str = "zh";
+
+pub(crate) const I18N_LANG_JA: &str = "ja";
+
+pub(crate) const I18N_LANG_KO: &str = "ko";
+
+pub(crate) const I18N_LANG_ES: &str = "es";
+
+pub(crate) const I18N_LANG_FR: &str = "fr";
+
+pub(crate) const I18N_LANG_DE: &str = "de";
+
+pub(crate) const I18N_LANG_PT: &str = "pt";
+
+pub(crate) const I18N_LANG_RU: &str = "ru";
+
+pub(crate) const I18N_LANG_AR: &str = "ar";
+
+pub(crate) const I18N_SCRIPT_HANT: &str = "hant";
+
+pub(crate) const I18N_REGION_TW: &str = "tw";
+
+pub(crate) const I18N_REGION_HK: &str = "hk";
+
+pub(crate) const I18N_REGION_MO: &str = "mo";
+
+pub(crate) const I18N_TAG_CHT: &str = "cht";
+
+pub(crate) const I18N_LOCALE_C: &str = "c";
+
+pub(crate) const I18N_LOCALE_POSIX: &str = "posix";
+
+#[cfg(target_os = "macos")]
+pub(crate) const I18N_MACOS_DEFAULTS_BIN: &str = "defaults";
+
+#[cfg(target_os = "macos")]
+pub(crate) const I18N_MACOS_DEFAULTS_READ: &str = "read";
+
+#[cfg(target_os = "macos")]
+pub(crate) const I18N_MACOS_DEFAULTS_GLOBAL: &str = "-g";
+
+#[cfg(target_os = "macos")]
+pub(crate) const I18N_MACOS_APPLE_LANGUAGES: &str = "AppleLanguages";
+
+#[cfg(target_os = "windows")]
+pub(crate) const I18N_WIN_LOCALE_NAME_MAX_LEN: usize = 85;
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) const I18N_WASM_PROP_NAVIGATOR: &str = "navigator";
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) const I18N_WASM_PROP_LANGUAGE: &str = "language";

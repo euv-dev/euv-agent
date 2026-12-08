@@ -1361,6 +1361,9 @@ pub fn mount_plugins_panel(state: &AgentClientState, tokens: ThemeTokens) -> Nod
         JustifyContent::SpaceBetween
         Gap(SPACE_SM)
     };
+    let plg_loc: AppLocale = state.active_locale_untracked();
+    let plg_title: &str = t(plg_loc, I18N_KEY_PLUGINS_TITLE);
+    let plg_sub: &str = t(plg_loc, I18N_KEY_PLUGINS_SUBTITLE);
     let header_row: NodeId = view! {
         row {
             style: hdr_row_style
@@ -1371,11 +1374,11 @@ pub fn mount_plugins_panel(state: &AgentClientState, tokens: ThemeTokens) -> Nod
                     style: hdr_left_text_style
                     text {
                         style: title_style
-                        { PLG_PAGE_TITLE }
+                        { plg_title }
                     }
                     text {
                         style: sub_style
-                        { PLG_PAGE_SUBTITLE }
+                        { plg_sub }
                     }
                 }
             }
@@ -1409,7 +1412,7 @@ pub fn mount_plugins_panel(state: &AgentClientState, tokens: ThemeTokens) -> Nod
     let search_input: NodeId = view! {
         EuvInput {
             value: state.get_plugin_search_query()
-            placeholder: PLG_SEARCH_PLACEHOLDER.to_string()
+            placeholder: t(plg_loc, I18N_KEY_PLUGINS_SEARCH).to_string()
             tokens: live_tok
         }
     };

@@ -200,7 +200,8 @@ pub fn mount_models_modal_body(state: &AgentClientState, tokens: ThemeTokens) ->
             bind_children: build_saved_rows
         }
     };
-    let saved_section: NodeId = EuvSection::new(MOD_SEC_SAVED_TITLE.to_string(), tokens)
+    let loc: AppLocale = state.active_locale_untracked();
+    let saved_section: NodeId = EuvSection::new(t(loc, I18N_KEY_MODELS_SAVED).to_string(), tokens)
         .style(style! { FlexShrink(0.0) })
         .child(saved_host)
         .mount();
@@ -357,7 +358,7 @@ pub fn mount_models_modal_body(state: &AgentClientState, tokens: ThemeTokens) ->
     };
     let save_btn: NodeId = view! {
         EuvButton {
-            label: MOD_BTN_SAVE.to_string()
+            label: t(loc, I18N_KEY_MODELS_SAVE).to_string()
             tokens: tokens
             small()
             style: save_btn_style
@@ -492,20 +493,21 @@ pub fn mount_models_modal_body(state: &AgentClientState, tokens: ThemeTokens) ->
             bind_children: build_discovered
         }
     };
-    let editor_section: NodeId = EuvSection::new(MOD_SEC_EDITOR_TITLE.to_string(), tokens)
-        .trailing_action(fetch_btn)
-        .trailing_action(test_btn)
-        .trailing_action(save_btn)
-        .style(style! { FlexShrink(0.0) })
-        .child(id_name_row)
-        .child(wire_row)
-        .child(url_field)
-        .child(key_field)
-        .child(model_field)
-        .child(numeric_pair_row)
-        .child(effort_row)
-        .child(notice_host)
-        .mount();
+    let editor_section: NodeId =
+        EuvSection::new(t(loc, I18N_KEY_MODELS_EDITOR).to_string(), tokens)
+            .trailing_action(fetch_btn)
+            .trailing_action(test_btn)
+            .trailing_action(save_btn)
+            .style(style! { FlexShrink(0.0) })
+            .child(id_name_row)
+            .child(wire_row)
+            .child(url_field)
+            .child(key_field)
+            .child(model_field)
+            .child(numeric_pair_row)
+            .child(effort_row)
+            .child(notice_host)
+            .mount();
     let body_style: Style = style! {
         Width(Length::Percent(100.0))
         FlexDirection::Column

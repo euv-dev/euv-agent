@@ -1260,6 +1260,8 @@ where
         Overflow::Scroll
         Background(pal.get_background())
     };
+    let analytics_loc: AppLocale = current_ui_locale();
+    let analytics_title: &str = t(analytics_loc, I18N_KEY_ANALYTICS_TITLE);
     let mut inner_node: NodeId = NodeId::default();
     let root: NodeId = view! {
         scroll {
@@ -1271,7 +1273,7 @@ where
                     style: header_row_style
                     text {
                         style: title_style
-                        { ANALYTICS_PAGE_TITLE }
+                        { analytics_title }
                     }
                     row {
                         style: hdr_controls_style

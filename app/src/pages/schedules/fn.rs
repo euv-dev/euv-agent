@@ -721,6 +721,9 @@ pub fn mount_schedules_panel(state: &AgentClientState, tokens: ThemeTokens) -> N
         Overflow::Hidden
         TextOverflow::Ellipsis
     };
+    let sched_loc: AppLocale = state.active_locale_untracked();
+    let sched_close_lbl: &str = t_or(sched_loc, I18N_KEY_EXPLORER_CLOSE, SCHED_BTN_CLOSE_CREATOR);
+    let sched_new_lbl: &str = t_or(sched_loc, I18N_KEY_SCHEDULES_BTN_NEW, SCHED_BTN_NEW_TASK);
     let build_new_toggle = move || -> Vec<NodeId> {
         let cur_tok: ThemeTokens = use_live_tokens(tokens);
         let is_open: bool = creator_open.get();
@@ -735,7 +738,7 @@ pub fn mount_schedules_panel(state: &AgentClientState, tokens: ThemeTokens) -> N
         let btn: NodeId = if is_open {
             view! {
                 EuvButton {
-                    label: SCHED_BTN_CLOSE_CREATOR.to_string()
+                    label: sched_close_lbl.to_string()
                     tokens: cur_tok
                     outline()
                     small()
@@ -746,7 +749,7 @@ pub fn mount_schedules_panel(state: &AgentClientState, tokens: ThemeTokens) -> N
         } else {
             view! {
                 EuvButton {
-                    label: SCHED_BTN_NEW_TASK.to_string()
+                    label: sched_new_lbl.to_string()
                     tokens: cur_tok
                     small()
                     style: toggle_btn_style
@@ -769,12 +772,13 @@ pub fn mount_schedules_panel(state: &AgentClientState, tokens: ThemeTokens) -> N
         Gap(SPACE_SM)
         FlexShrink(0.0)
     };
+    let sched_title: &str = t(sched_loc, I18N_KEY_SCHEDULES_TITLE);
     let header_row: NodeId = view! {
         row {
             style: hdr_row_style
             text {
                 style: heading_style
-                { SCHED_PAGE_TITLE }
+                { sched_title }
             }
             row {
                 style: toggle_slot_style

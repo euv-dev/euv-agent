@@ -621,3 +621,12 @@ pub(crate) const SET_PAIR_DOT_PX: f32 = 8.0;
 
 /// Horizontal padding in logical pixels for compact `28px` fit-content pairing pill buttons.
 pub(crate) const SET_PAIR_PILL_PAD_X_PX: f32 = 10.0;
+
+/// Logical height in pixels for language picker pills matching the unified 28px toolbar rhythm.
+pub(crate) const SET_LOCALE_PILL_H_PX: f32 = 28.0;
+
+/// Horizontal padding in logical pixels inside each language picker pill.
+pub(crate) const SET_LOCALE_PILL_PAD_X_PX: f32 = 10.0;
+
+/// Label font size in logical pixels inside each language picker pill.
+pub(crate) const SET_LOCALE_PILL_FONT_PX: f32 = 12.0;

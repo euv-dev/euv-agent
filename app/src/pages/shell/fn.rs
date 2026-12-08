@@ -475,6 +475,13 @@ pub(crate) fn mount_compact_config_modal(
         Overflow::Hidden
         TextOverflow::Ellipsis
     };
+    let loc: AppLocale = state.active_locale_untracked();
+    let visible_title: String = match layer {
+        OverlayLayer::SettingsModal => t(loc, I18N_KEY_SHELL_MODAL_SETTINGS).to_string(),
+        OverlayLayer::ModelsModal => t(loc, I18N_KEY_MODELS_TITLE).to_string(),
+        OverlayLayer::CommandPalette => t(loc, I18N_KEY_PALETTE_TITLE).to_string(),
+        _ => title.to_string(),
+    };
     let title_text: String = title.to_string();
     let header_style: Style = style! {
         Width(Length::Percent(100.0))
@@ -493,7 +500,7 @@ pub(crate) fn mount_compact_config_modal(
             text {
                 node_ref: title_node
                 style: title_style
-                { title_text.clone() }
+                { visible_title }
             }
             { close_btn }
         }
@@ -1468,13 +1475,14 @@ pub(crate) fn mount_slide_over_drawer(
 #[must_use]
 pub(crate) fn mount_tablet_history_drawer(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
     let init_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let loc: AppLocale = state.active_locale_untracked();
     let history_body: NodeId = mount_history_pane(state, init_tok);
     mount_slide_over_drawer(
         state,
         OverlayLayer::TabletHistoryDrawer,
         DrawerSide::Left,
         (
-            SHELL_DRAWER_HISTORY_TITLE,
+            t(loc, I18N_KEY_SHELL_DRAWER_HISTORY),
             SHELL_DRAWER_HISTORY_TITLE,
             SHELL_OVERLAY_TABLET_HISTORY,
         ),
@@ -1769,6 +1777,9 @@ fn mount_new_chat_target_picker_overlay(state: &AgentClientState, tokens: ThemeT
         let paint_cpu = move |bounds: Rect, dl: &mut DisplayList| {
             draw_app_icon_glyph(AppIconGlyph::Cpu, bounds, dl, icon_fg);
         };
+        let picker_loc: AppLocale = st_build.active_locale_untracked();
+        let local_title_txt: &str = t(picker_loc, I18N_KEY_SHELL_PICKER_LOCAL_TITLE);
+        let local_sub_txt: &str = t(picker_loc, I18N_KEY_SHELL_PICKER_LOCAL_SUB);
         let local_row: NodeId = view! {
             row {
                 style: opt_row_style
@@ -1786,11 +1797,11 @@ fn mount_new_chat_target_picker_overlay(state: &AgentClientState, tokens: ThemeT
                     style: text_col_style
                     text {
                         style: local_title_style
-                        { SHELL_PICKER_LOCAL_TITLE }
+                        { local_title_txt }
                     }
                     text {
                         style: local_sub_style
-                        { SHELL_PICKER_LOCAL_SUB }
+                        { local_sub_txt }
                     }
                 }
             }
@@ -1975,6 +1986,7 @@ fn mount_new_chat_target_picker_overlay(state: &AgentClientState, tokens: ThemeT
             st_pair_new.push_overlay(OverlayLayer::SettingsModal);
             st_pair_new.scan_qr_to_pair_pc();
         };
+        let pair_new_lbl: &str = t(picker_loc, I18N_KEY_SHELL_PICKER_PAIR_NEW);
         let pair_new_btn: NodeId = view! {
             row {
                 style: footer_btn_style
@@ -1987,7 +1999,7 @@ fn mount_new_chat_target_picker_overlay(state: &AgentClientState, tokens: ThemeT
                 }
                 text {
                     style: footer_lbl_style
-                    { SHELL_PICKER_PAIR_NEW }
+                    { pair_new_lbl }
                 }
             }
         };
@@ -2772,6 +2784,16 @@ pub(crate) fn mount_lazy_overlay_slot<BuildFn>(
 where
     BuildFn: Fn(&AgentClientState, ThemeTokens) -> NodeId + 'static,
 {
+    let locale_sig: Signal<AppLocale> = state.get_active_locale();
+    let mounted_locale: Signal<Option<AppLocale>> = Signal::new(None);
+    let st_clone: AgentClientState = state.clone();
+    let build_slot = move || -> Vec<NodeId> {
+        let Some(_) = mounted_locale.get() else {
+            return Vec::new();
+        };
+        let live_tok: ThemeTokens = untracked(|| st_clone.get_theme().get_tokens().get());
+        vec![build_overlay(&st_clone, live_tok)]
+    };
     let slot_style: Style = style! {
         Position::Absolute
         Width(Length::Px(0.0))
@@ -2780,29 +2802,17 @@ where
     let slot: NodeId = view! {
         column {
             style: slot_style
+            bind_children: build_slot
         }
     };
-    let mounted: Rc<Cell<bool>> = Rc::new(Cell::new(false));
-    let st_clone: AgentClientState = state.clone();
     let ctx: Context = current_context();
-    let ov_ctx: Context = ctx.clone();
     let (lazy_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         Effect::new(move || {
-            if !open_sig.get() || mounted.get() {
-                return;
+            let is_open: bool = open_sig.get();
+            let cur_loc: AppLocale = locale_sig.get();
+            if is_open && mounted_locale.get_untracked() != Some(cur_loc) {
+                let _: bool = mounted_locale.set(Some(cur_loc));
             }
-            mounted.set(true);
-            let live_tok: ThemeTokens = untracked(|| st_clone.get_theme().get_tokens().get());
-            let overlay_node: NodeId =
-                with_context(ov_ctx.clone(), || build_overlay(&st_clone, live_tok));
-            ov_ctx.get_scene().with_write(
-                |tree: &mut SceneTree| {
-                    let dirty: u16 = DIRTY_CHILDREN + DIRTY_LAYOUT + DIRTY_PAINT;
-                    tree.append_child(slot, overlay_node);
-                    tree.mark_dirty(slot, dirty);
-                },
-                (),
-            );
         })
     });
     ctx.get_scene().with_write(
@@ -3063,11 +3073,13 @@ pub fn mount_agent_root(state: &AgentClientState) -> NodeId {
             .get_sidebar_width_px(),
     );
     let st_shell: AgentClientState = state.clone();
+    let locale_sig: Signal<AppLocale> = state.get_active_locale();
     let left_open_sig: Signal<bool> = state.get_left_pane_open();
     let right_open_sig: Signal<bool> = state.get_right_pane_open();
     let code_open_sig: Signal<bool> = state.get_code_modal_open();
     let mobile_pane_sig: Signal<MobileWorkspacePane> = state.get_mobile_pane();
     let build_responsive_workspace = move || -> Vec<NodeId> {
+        let _active_locale: AppLocale = locale_sig.get();
         let live_tok: ThemeTokens = live_tokens_untracked(tokens);
         let vp_mode: WorkspaceViewportMode = vp_mode_sig.get();
         let vp: Size = vp_sig.get_untracked();

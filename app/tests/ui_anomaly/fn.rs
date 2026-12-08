@@ -939,7 +939,8 @@ fn scheduled_tasks_sidebar_view_and_automatic_periodic_agent_wakeup() {
     spec.set_initial_scale(2.0);
     let (mut app, state): (App, AgentClientState) = create_agent_app_for_platform(spec).unwrap();
     let _: FrameStats = app.step_frame().unwrap();
-    let sched_nav_pos: (f32, f32) = find_text_node_center(&app, HIST_NAV_SCHEDULES)
+    let sched_nav_lbl: &str = t(state.active_locale_untracked(), I18N_KEY_NAV_SCHEDULES);
+    let sched_nav_pos: (f32, f32) = find_text_node_center(&app, sched_nav_lbl)
         .expect("Scheduled Tasks sidebar nav item must appear under Chat");
     dispatch_click(&mut app, sched_nav_pos.0, sched_nav_pos.1);
     let _: FrameStats = app.step_frame().unwrap();
@@ -1053,14 +1054,16 @@ fn hovering_overlay_tabs_and_surfaces_keeps_backdrop_mask_pixels_invariant() {
     assert!(settle_modal <= 25 && !app.has_active_animations());
     let backdrop_probes: [(u32, u32); 4] = [(40, 40), (1240, 40), (40, 780), (1240, 780)];
     let baseline: Vec<[u8; 4]> = sample_backdrop_pixels(&app, &backdrop_probes);
+    let loc: AppLocale = state.active_locale_untracked();
     let appearance_tab: (f32, f32) =
-        find_text_node_center(&app, "Theme").expect("Theme tab must exist");
-    let layout_tab: (f32, f32) =
-        find_text_node_center(&app, "Layout").expect("Layout tab must exist");
-    let context_tab: (f32, f32) =
-        find_text_node_center(&app, "Context").expect("Context tab must exist");
-    let header_title: (f32, f32) = find_text_node_center(&app, SHELL_MODAL_SETTINGS_TITLE)
-        .expect("Settings modal title must exist");
+        find_text_node_center(&app, t(loc, I18N_KEY_SET_TAB_THEME)).expect("Theme tab must exist");
+    let layout_tab: (f32, f32) = find_text_node_center(&app, t(loc, I18N_KEY_SET_TAB_LAYOUT))
+        .expect("Layout tab must exist");
+    let context_tab: (f32, f32) = find_text_node_center(&app, t(loc, I18N_KEY_SET_TAB_CONTEXT))
+        .expect("Context tab must exist");
+    let header_title: (f32, f32) =
+        find_text_node_center(&app, t(loc, I18N_KEY_SHELL_MODAL_SETTINGS))
+            .expect("Settings modal title must exist");
     let hover_targets: [(&str, f32, f32); 6] = [
         (
             "modal-header-non-interactive",

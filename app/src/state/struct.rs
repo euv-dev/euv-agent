@@ -633,6 +633,9 @@ pub struct AgentClientState {
     /// Reactive deep customization preferences (17 schemes, density, corner radius, font scale, persona, telemetry).
     #[get(type(copy))]
     pub(crate) user_preferences: Signal<UserPreferences>,
+    /// Resolved concrete active UI locale synchronized live with `user_preferences.ui_locale` and host OS detection.
+    #[get(type(copy))]
+    pub(crate) active_locale: Signal<AppLocale>,
     /// Unified `Cmd+K` Command Palette modal open visibility signal.
     #[get(type(copy))]
     pub(crate) command_palette_open: Signal<bool>,

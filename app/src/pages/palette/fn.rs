@@ -238,10 +238,11 @@ pub fn mount_command_palette_body(state: &AgentClientState, tokens: ThemeTokens)
         let fg: Color = remap_theme_color(search_icon_fg, live_tok, cur_tok);
         draw_app_icon_glyph(AppIconGlyph::Search, bounds, dl, fg);
     };
+    let pal_loc: AppLocale = state.active_locale_untracked();
     let search_input: NodeId = view! {
         EuvInput {
             value: query_sig
-            placeholder: PAL_INPUT_PLACEHOLDER.to_string()
+            placeholder: t(pal_loc, I18N_KEY_PALETTE_PLACEHOLDER).to_string()
             tokens: live_tok
         }
     };
@@ -583,12 +584,13 @@ pub fn mount_command_palette_body(state: &AgentClientState, tokens: ThemeTokens)
                 Background(cp.get_muted())
                 Radius(cg.get_radius_md())
             };
+            let pal_empty_lbl: &str = t(pal_loc, I18N_KEY_PALETTE_EMPTY);
             let empty_node: NodeId = view! {
                 column {
                     style: empty_box_style
                     text {
                         style: empty_title_style
-                        { PAL_EMPTY_RESULTS }
+                        { pal_empty_lbl }
                     }
                     text {
                         style: empty_sub_style
@@ -600,23 +602,38 @@ pub fn mount_command_palette_body(state: &AgentClientState, tokens: ThemeTokens)
         }
         let mut sections: Vec<NodeId> = Vec::with_capacity(total_matches + 5);
         if !view_rows.is_empty() {
-            sections.push(mount_palette_section_header(PAL_SEC_VIEWS, cur_tok));
+            sections.push(mount_palette_section_header(
+                t(pal_loc, I18N_KEY_PALETTE_SEC_VIEWS),
+                cur_tok,
+            ));
             sections.extend(view_rows);
         }
         if !cmd_rows.is_empty() {
-            sections.push(mount_palette_section_header(PAL_SEC_COMMANDS, cur_tok));
+            sections.push(mount_palette_section_header(
+                t(pal_loc, I18N_KEY_PALETTE_SEC_COMMANDS),
+                cur_tok,
+            ));
             sections.extend(cmd_rows);
         }
         if !plugin_rows.is_empty() {
-            sections.push(mount_palette_section_header(PAL_SEC_PLUGINS, cur_tok));
+            sections.push(mount_palette_section_header(
+                t(pal_loc, I18N_KEY_PALETTE_SEC_PLUGINS),
+                cur_tok,
+            ));
             sections.extend(plugin_rows);
         }
         if !model_rows.is_empty() {
-            sections.push(mount_palette_section_header(PAL_SEC_MODELS, cur_tok));
+            sections.push(mount_palette_section_header(
+                t(pal_loc, I18N_KEY_PALETTE_SEC_MODELS),
+                cur_tok,
+            ));
             sections.extend(model_rows);
         }
         if !action_rows.is_empty() {
-            sections.push(mount_palette_section_header(PAL_SEC_ACTIONS, cur_tok));
+            sections.push(mount_palette_section_header(
+                t(pal_loc, I18N_KEY_PALETTE_SEC_ACTIONS),
+                cur_tok,
+            ));
             sections.extend(action_rows);
         }
         sections

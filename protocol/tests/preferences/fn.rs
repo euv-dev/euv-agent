@@ -79,3 +79,34 @@ fn user_preferences_defaults_sanitizes_and_deserializes_partial_json() {
         MAX_AUTO_COMPACT_KEEP_RECENT_TURNS
     );
 }
+
+#[test]
+fn app_locale_defaults_to_auto_and_roundtrips_json() {
+    let defaults: UserPreferences = UserPreferences::default();
+    assert_eq!(defaults.get_ui_locale(), AppLocale::Auto);
+    assert_eq!(AppLocale::Auto.tag(), LOCALE_TAG_AUTO);
+    assert_eq!(AppLocale::En.tag(), LOCALE_TAG_EN);
+    assert_eq!(AppLocale::ZhCn.tag(), LOCALE_TAG_ZH_CN);
+    assert_eq!(AppLocale::ZhTw.tag(), LOCALE_TAG_ZH_TW);
+    assert_eq!(AppLocale::Ja.tag(), LOCALE_TAG_JA);
+    assert_eq!(AppLocale::Ko.tag(), LOCALE_TAG_KO);
+    assert_eq!(AppLocale::Es.tag(), LOCALE_TAG_ES);
+    assert_eq!(AppLocale::Fr.tag(), LOCALE_TAG_FR);
+    assert_eq!(AppLocale::De.tag(), LOCALE_TAG_DE);
+    assert_eq!(AppLocale::Pt.tag(), LOCALE_TAG_PT);
+    assert_eq!(AppLocale::Ru.tag(), LOCALE_TAG_RU);
+    assert_eq!(AppLocale::Ar.tag(), LOCALE_TAG_AR);
+    assert!(AppLocale::Ar.is_rtl());
+    assert!(!AppLocale::En.is_rtl());
+    assert_eq!(AppLocale::all_concrete().len(), 11);
+    assert_eq!(AppLocale::all_picker().len(), 12);
+    assert_eq!(AppLocale::all_picker()[0], AppLocale::Auto);
+    let legacy: UserPreferences =
+        from_str::<UserPreferences>(r#"{"design_scheme":"shadcn","theme_mode":"light"}"#).unwrap();
+    assert_eq!(legacy.get_ui_locale(), AppLocale::Auto);
+    let mut customized: UserPreferences = UserPreferences::default();
+    let _: &mut UserPreferences = customized.set_ui_locale(AppLocale::ZhCn);
+    let raw: String = to_string(&customized).unwrap();
+    let roundtripped: UserPreferences = from_str::<UserPreferences>(&raw).unwrap();
+    assert_eq!(roundtripped.get_ui_locale(), AppLocale::ZhCn);
+}

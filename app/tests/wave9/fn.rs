@@ -281,8 +281,9 @@ fn wave9_voice_call_open_close_slide_animations_stable_60hz_clicks_and_unified_m
         .set_status_hint(String::new());
     let _: bool = state.get_voice_call_snapshot().set(missing_snap);
     let _: FrameStats = app.step_frame().unwrap();
+    let vcall_dl_lbl: &str = t(state.active_locale_untracked(), I18N_KEY_VOICE_DOWNLOAD);
     let (dl_btn_nid, dl_x, dl_y): (NodeId, f32, f32) =
-        find_visible_text_node_and_center(&app, VCALL_BTN_DOWNLOAD_MODELS)
+        find_visible_text_node_and_center(&app, vcall_dl_lbl)
             .expect("voice call download models pill");
     let flush_btn_nid: NodeId =
         find_node_by_a11y_label(&app, VCALL_A11Y_FLUSH).expect("voice call paper-airplane button");
@@ -294,9 +295,8 @@ fn wave9_voice_call_open_close_slide_animations_stable_60hz_clicks_and_unified_m
         let _: bool = state.get_voice_call_snapshot().set(s);
         let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
     }
-    let dl_after_60hz: (NodeId, f32, f32) =
-        find_visible_text_node_and_center(&app, VCALL_BTN_DOWNLOAD_MODELS)
-            .expect("download models pill after 60Hz ticks");
+    let dl_after_60hz: (NodeId, f32, f32) = find_visible_text_node_and_center(&app, vcall_dl_lbl)
+        .expect("download models pill after 60Hz ticks");
     let flush_after_60hz: NodeId = find_node_by_a11y_label(&app, VCALL_A11Y_FLUSH)
         .expect("paper-airplane button after 60Hz ticks");
     assert_eq!(dl_after_60hz.0, dl_btn_nid);
@@ -1073,11 +1073,12 @@ fn wave9_all_viewports_all_screens_light_dark_ui_consistency_audit() {
             let _: FrameStats = settle_app_animations(&mut app);
             state.push_overlay(OverlayLayer::SettingsModal);
             let _: FrameStats = settle_app_animations(&mut app);
+            let set_loc: AppLocale = state.active_locale_untracked();
             for tab_lbl in [
-                SET_TAB_APPEARANCE,
-                SET_TAB_LAYOUT,
-                SET_TAB_PERSONA,
-                SET_TAB_PEER,
+                t(set_loc, I18N_KEY_SET_TAB_THEME),
+                t(set_loc, I18N_KEY_SET_TAB_LAYOUT),
+                t(set_loc, I18N_KEY_SET_TAB_CONTEXT),
+                t(set_loc, I18N_KEY_SET_TAB_PEER),
             ] {
                 if let Some((_, tx, ty)) = find_visible_text_node_and_center(&app, tab_lbl) {
                     click_at(&mut app, tx, ty);

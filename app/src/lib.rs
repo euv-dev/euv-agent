@@ -7,6 +7,7 @@
 
 mod boot;
 mod dynamic_renderer;
+mod i18n;
 mod icons;
 mod motion;
 mod pages;
@@ -17,12 +18,16 @@ mod state;
 #[path = "../tests/mod.rs"]
 mod tests;
 
-pub use {boot::*, dynamic_renderer::*, icons::*, motion::*, pages::*, plugin_ui::*, state::*};
+pub use {
+    boot::*, dynamic_renderer::*, i18n::*, icons::*, motion::*, pages::*, plugin_ui::*, state::*,
+};
 
 pub use {euv_agent_kernel::*, euv_agent_plugins::*};
 
 #[cfg(target_arch = "wasm32")]
 use euv_automation::install_wasm_ai_protocol_bridge;
+#[cfg(target_arch = "wasm32")]
+use js_sys::Reflect;
 use std::{
     cell::{Cell, Ref, RefCell, RefMut},
     collections::{BTreeMap, BTreeSet, HashMap},
@@ -32,7 +37,10 @@ use std::{
     path::{Path, PathBuf},
     rc::Rc,
     str::SplitWhitespace,
-    sync::{Arc, OnceLock},
+    sync::{
+        Arc, OnceLock,
+        atomic::{AtomicU8, Ordering},
+    },
 };
 #[cfg(not(target_arch = "wasm32"))]
 use std::{
@@ -42,14 +50,16 @@ use std::{
     io::{self, BufReader, Write},
     process::{self, Child, ChildStdout, Command, ExitStatus, Output},
     sync::{
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64},
         mpsc::{Receiver, RecvTimeoutError, SendError, Sender, TryRecvError, channel},
     },
     thread::{JoinHandle, spawn},
     time::{Duration, Instant},
 };
 #[cfg(target_arch = "wasm32")]
-use wasm_bindgen::prelude::wasm_bindgen;
+use wasm_bindgen::{JsValue, prelude::wasm_bindgen};
+#[cfg(target_arch = "wasm32")]
+use web_sys::{Window, window};
 use {
     chrono::Local,
     euv::*,

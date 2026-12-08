@@ -130,9 +130,14 @@ fn build_thread_status_decoration(
     row_eff_bg: Color,
     lp: ThemePalette,
 ) -> (Option<NodeId>, String, String) {
+    let locale: AppLocale = current_ui_locale();
     let msg_count: usize = entry.get_messages().len();
     let updated_at: &str = entry.get_updated_at().as_str();
     let elapsed_text: String = format_elapsed_compact(elapsed_secs);
+    let msgs_lbl: &str = t(locale, I18N_KEY_SIDEBAR_MSGS_SUFFIX);
+    let approval_lbl: &str = t(locale, I18N_KEY_SIDEBAR_STATUS_APPROVAL);
+    let running_lbl: &str = t(locale, I18N_KEY_SIDEBAR_STATUS_RUNNING);
+    let failed_lbl: &str = t(locale, I18N_KEY_SIDEBAR_STATUS_FAILED);
     match status {
         ThreadRunStatus::AwaitingApproval => {
             let warn_col: Color = lp.get_warning();
@@ -140,9 +145,9 @@ fn build_thread_status_decoration(
                 blend_over(warn_col.with_alpha(HIST_APPROVAL_BADGE_ALPHA), row_eff_bg);
             let badge_fg: Color = lp.readable_foreground_with(lp.get_foreground(), badge_bg);
             let badge_text: String = if pending_approvals > 1 {
-                format!("{HIST_STATUS_APPROVAL} ({pending_approvals})")
+                format!("{approval_lbl} ({pending_approvals})")
             } else {
-                HIST_STATUS_APPROVAL.to_string()
+                approval_lbl.to_string()
             };
             let icon_style: Style = style! {
                 Width(Length::Px(HIST_STATUS_ICON_PX))
@@ -186,11 +191,11 @@ fn build_thread_status_decoration(
                 }
             };
             let meta_line: String = if elapsed_secs > 0 {
-                format!("{msg_count} {HIST_MSG_SUFFIX} · {elapsed_text} · {HIST_STATUS_APPROVAL}")
+                format!("{msg_count} {msgs_lbl} · {elapsed_text} · {approval_lbl}")
             } else {
-                format!("{msg_count} {HIST_MSG_SUFFIX} · {HIST_STATUS_APPROVAL} · {updated_at}")
+                format!("{msg_count} {msgs_lbl} · {approval_lbl} · {updated_at}")
             };
-            let a11y_suffix: String = format!(" · {HIST_STATUS_APPROVAL}");
+            let a11y_suffix: String = format!(" · {approval_lbl}");
             (Some(badge_node), meta_line, a11y_suffix)
         }
         ThreadRunStatus::Running => {
@@ -239,11 +244,11 @@ fn build_thread_status_decoration(
             };
             let trimmed_hint: &str = active_hint.trim();
             let meta_line: String = if !trimmed_hint.is_empty() {
-                format!("{HIST_STATUS_RUNNING} · {elapsed_text} · {trimmed_hint}")
+                format!("{running_lbl} · {elapsed_text} · {trimmed_hint}")
             } else {
-                format!("{HIST_STATUS_RUNNING} · {elapsed_text} · {msg_count} {HIST_MSG_SUFFIX}")
+                format!("{running_lbl} · {elapsed_text} · {msg_count} {msgs_lbl}")
             };
-            let a11y_suffix: String = format!(" · {HIST_STATUS_RUNNING} {elapsed_text}");
+            let a11y_suffix: String = format!(" · {running_lbl} {elapsed_text}");
             (Some(badge_node), meta_line, a11y_suffix)
         }
         ThreadRunStatus::Completed => {
@@ -305,9 +310,9 @@ fn build_thread_status_decoration(
                 }
             };
             let meta_line: String = if elapsed_secs > 0 {
-                format!("{msg_count} {HIST_MSG_SUFFIX} · {elapsed_text} · {updated_at}")
+                format!("{msg_count} {msgs_lbl} · {elapsed_text} · {updated_at}")
             } else {
-                format!("{msg_count} {HIST_MSG_SUFFIX} · {updated_at}")
+                format!("{msg_count} {msgs_lbl} · {updated_at}")
             };
             let a11y_suffix: String = format!(" · {HIST_GLYPH_DONE} {elapsed_text}");
             (Some(badge_node), meta_line, a11y_suffix)
@@ -345,13 +350,12 @@ fn build_thread_status_decoration(
                     }
                 }
             };
-            let meta_line: String =
-                format!("{msg_count} {HIST_MSG_SUFFIX} · {HIST_STATUS_FAILED} · {updated_at}");
-            let a11y_suffix: String = format!(" · {HIST_STATUS_FAILED}");
+            let meta_line: String = format!("{msg_count} {msgs_lbl} · {failed_lbl} · {updated_at}");
+            let a11y_suffix: String = format!(" · {failed_lbl}");
             (Some(badge_node), meta_line, a11y_suffix)
         }
         ThreadRunStatus::Idle => {
-            let meta_line: String = format!("{msg_count} {HIST_MSG_SUFFIX} · {updated_at}");
+            let meta_line: String = format!("{msg_count} {msgs_lbl} · {updated_at}");
             (None, meta_line, String::new())
         }
     }
@@ -534,16 +538,20 @@ pub fn mount_history_pane(state: &AgentClientState, tokens: ThemeTokens) -> Node
         TextColor(pal.get_muted_foreground())
         Padding(Edges::new(SPACE_XS, SPACE_SM, 2.0, SPACE_SM))
     };
+    let hist_loc: AppLocale = state.active_locale_untracked();
+    let sec_ws_title: &str = t(hist_loc, I18N_KEY_SIDEBAR_WORKSPACE);
     let sec_label_node: NodeId = view! {
         text {
             style: sec_label_style
-            { HIST_SEC_WORKSPACE }
+            { sec_ws_title }
         }
     };
     let active_vid_sig: Signal<String> = state.get_active_plugin_view_id();
     let snaps_nav_sig: Signal<Vec<PluginStatusSnapshot>> = state.get_plugin_snapshots();
+    let locale_nav_sig: Signal<AppLocale> = state.get_active_locale();
     let st_nav: AgentClientState = state.clone();
     let build_nav_rows = move || -> Vec<NodeId> {
+        let nav_loc: AppLocale = locale_nav_sig.get();
         let live_tok: ThemeTokens = use_live_tokens(tokens);
         let lp: ThemePalette = live_tok.get_palette();
         let lg: ThemeGeometry = live_tok.get_geometry();
@@ -569,7 +577,8 @@ pub fn mount_history_pane(state: &AgentClientState, tokens: ThemeTokens) -> Node
         for view_spec in nav_views.into_iter() {
             let target_vid: String = view_spec.get_id().clone();
             let icon_key: String = view_spec.get_icon().clone();
-            let label_text: String = view_spec.get_title().clone();
+            let label_text: String =
+                localized_plugin_view_title(nav_loc, &target_vid, view_spec.get_title());
             let is_active: bool = active_vid == target_vid;
             let row_bg: Color = if is_active {
                 lp.get_accent()
@@ -687,18 +696,21 @@ pub fn mount_history_pane(state: &AgentClientState, tokens: ThemeTokens) -> Node
         Padding(Edges::new(SPACE_XS, SPACE_SM, 2.0, SPACE_SM))
         FlexShrink(0.0)
     };
+    let sec_threads_title: &str = t(hist_loc, I18N_KEY_SIDEBAR_THREADS);
     let threads_heading: NodeId = view! {
         text {
             style: threads_heading_style
-            { HIST_SEC_THREADS }
+            { sec_threads_title }
         }
     };
     let threads_sig: Signal<Vec<AgentConversationThread>> = state.get_threads();
     let active_id_sig: Signal<String> = state.get_active_thread_id();
     let run_states_sig: Signal<BTreeMap<String, ThreadSidebarRuntime>> =
         state.get_thread_run_states();
+    let locale_list_sig: Signal<AppLocale> = state.get_active_locale();
     let st_list: AgentClientState = state.clone();
     let build_thread_rows = move || -> Vec<NodeId> {
+        let list_loc: AppLocale = locale_list_sig.get();
         let live_tok: ThemeTokens = use_live_tokens(tokens);
         let lp: ThemePalette = live_tok.get_palette();
         let lg: ThemeGeometry = live_tok.get_geometry();
@@ -711,10 +723,11 @@ pub fn mount_history_pane(state: &AgentClientState, tokens: ThemeTokens) -> Node
                 TextColor(lp.get_muted_foreground())
                 Padding(Edges::all(SPACE_SM))
             };
+            let empty_lbl: &str = t(list_loc, I18N_KEY_SIDEBAR_EMPTY_THREADS);
             let empty_node: NodeId = view! {
                 text {
                     style: empty_style
-                    { HIST_EMPTY_LABEL }
+                    { empty_lbl }
                 }
             };
             mark_history_nodes_theme_owned(&[empty_node]);

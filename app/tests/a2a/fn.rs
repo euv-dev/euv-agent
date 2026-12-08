@@ -120,7 +120,8 @@ fn settings_peer_tab_a2a_section_renders_with_zero_ui_anomalies_on_mobile_and_de
             .expect("add peer");
         state.push_overlay(OverlayLayer::SettingsModal);
         let _: FrameStats = settle_app_animations(&mut app);
-        if let Some((px, py)) = find_text_center_in_app(&app, SET_TAB_PEER) {
+        let peer_tab_lbl: &str = t(state.active_locale_untracked(), I18N_KEY_SET_TAB_PEER);
+        if let Some((px, py)) = find_text_center_in_app(&app, peer_tab_lbl) {
             click_point_in_app(&mut app, px, py);
             let _: FrameStats = settle_app_animations(&mut app);
         }

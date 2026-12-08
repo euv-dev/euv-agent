@@ -439,6 +439,9 @@ fn mount_quick_connect_card(
         Border::new(geo.get_border_width(), pal.get_border())
         Radius(card_radius)
     };
+    let qc_loc: AppLocale = state.active_locale_untracked();
+    let qc_title: &str = t(qc_loc, I18N_KEY_CHAT_QC_TITLE);
+    let qc_sub: &str = t(qc_loc, I18N_KEY_CHAT_QC_SUB);
     view! {
         column {
             style: card_style
@@ -452,14 +455,14 @@ fn mount_quick_connect_card(
                     }
                     text {
                         style: title_style
-                        { CHAT_QC_TITLE }
+                        { qc_title }
                     }
                 }
                 { badge_node }
             }
             text {
                 style: sub_style
-                { CHAT_QC_SUB }
+                { qc_sub }
             }
             { presets_node }
         }
@@ -543,6 +546,8 @@ fn mount_editorial_welcome_stage(
         AlignItems::Center
         Gap(SPACE_XS)
     };
+    let loc: AppLocale = state.active_locale_untracked();
+    let welcome_headline: &str = t(loc, I18N_KEY_CHAT_WELCOME);
     let hero_node: NodeId = view! {
         column {
             style: hero_col_style
@@ -555,7 +560,7 @@ fn mount_editorial_welcome_stage(
             }
             text {
                 style: headline_style
-                { CHAT_WELCOME_HEADLINE }
+                { welcome_headline }
             }
             text {
                 style: sub_style
@@ -566,8 +571,8 @@ fn mount_editorial_welcome_stage(
     let st_diff: AgentClientState = state.clone();
     let card_diff: NodeId = mount_starter_action_card(
         AppIconGlyph::Files,
-        CHAT_STARTER_DIFF_TITLE,
-        CHAT_STARTER_DIFF_DESC,
+        t(loc, I18N_KEY_CHAT_STARTER_DIFF_TITLE),
+        t(loc, I18N_KEY_CHAT_STARTER_DIFF_DESC),
         is_compact,
         prefs,
         tokens,
@@ -578,8 +583,8 @@ fn mount_editorial_welcome_stage(
     let st_search: AgentClientState = state.clone();
     let card_search: NodeId = mount_starter_action_card(
         AppIconGlyph::Search,
-        CHAT_STARTER_SEARCH_TITLE,
-        CHAT_STARTER_SEARCH_DESC,
+        t(loc, I18N_KEY_CHAT_STARTER_SEARCH_TITLE),
+        t(loc, I18N_KEY_CHAT_STARTER_SEARCH_DESC),
         is_compact,
         prefs,
         tokens,
@@ -594,8 +599,8 @@ fn mount_editorial_welcome_stage(
     let st_mem: AgentClientState = state.clone();
     let card_memory: NodeId = mount_starter_action_card(
         AppIconGlyph::Memory,
-        CHAT_STARTER_MEMORY_TITLE,
-        CHAT_STARTER_MEMORY_DESC,
+        t(loc, I18N_KEY_CHAT_STARTER_MEMORY_TITLE),
+        t(loc, I18N_KEY_CHAT_STARTER_MEMORY_DESC),
         is_compact,
         prefs,
         tokens,
@@ -610,8 +615,8 @@ fn mount_editorial_welcome_stage(
     let st_plug: AgentClientState = state.clone();
     let card_plugins: NodeId = mount_starter_action_card(
         AppIconGlyph::Plugins,
-        CHAT_STARTER_PLUGINS_TITLE,
-        CHAT_STARTER_PLUGINS_DESC,
+        t(loc, I18N_KEY_CHAT_STARTER_PLUGINS_TITLE),
+        t(loc, I18N_KEY_CHAT_STARTER_PLUGINS_DESC),
         is_compact,
         prefs,
         tokens,
@@ -4324,10 +4329,11 @@ pub fn mount_chat_panel(
             },
         );
         chips.push(call_btn);
+        let tb_loc: AppLocale = st_toolbar.active_locale_untracked();
         let mode_label: &str = if is_interrupt {
-            CHAT_DISPATCH_INTERRUPT_PILL
+            t(tb_loc, I18N_KEY_COMPOSER_INTERRUPT)
         } else {
-            CHAT_DISPATCH_QUEUE_PILL
+            t(tb_loc, I18N_KEY_COMPOSER_QUEUE)
         };
         let mode_tone: ComposerChipTone = if is_interrupt {
             ComposerChipTone::WarningActive
@@ -4452,12 +4458,13 @@ pub fn mount_chat_panel(
         let labels: Vec<String> = st_composer.composer_model_labels();
         let st_send: AgentClientState = st_composer.clone();
         let st_stop: AgentClientState = st_composer.clone();
+        let comp_loc: AppLocale = st_composer.active_locale_untracked();
         let composer: NodeId = EuvChatComposer::new(
             st_composer.get_composer_draft(),
             st_composer.get_composer_streaming(),
             live_tok,
         )
-        .placeholder(CHAT_COMPOSER_PLACEHOLDER)
+        .placeholder(t(comp_loc, I18N_KEY_COMPOSER_PLACEHOLDER))
         .models(labels)
         .selected_model(st_composer.get_selected_model_idx())
         .status_text(filtered_telemetry_sig)

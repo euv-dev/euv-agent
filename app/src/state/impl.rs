@@ -607,6 +607,11 @@ impl AgentClientState {
             plugin_registry,
             plugin_snapshots: Signal::new(initial_plugin_snapshots),
             active_plugin_view_id: Signal::new(VIEW_ID_CORE_CHAT.to_string()),
+            active_locale: Signal::new({
+                let init_loc: AppLocale = resolve_effective_locale(initial_prefs.get_ui_locale());
+                set_current_ui_locale(init_loc);
+                init_loc
+            }),
             user_preferences: Signal::new(initial_prefs),
             command_palette_open: Signal::new(false),
             command_palette_query: Signal::new(String::new()),
@@ -8829,9 +8834,52 @@ impl AgentClientState {
         let _: bool = self
             .get_reduced_motion()
             .set_if_changed(clean.get_reduced_motion());
+        let next_locale: AppLocale = resolve_effective_locale(clean.get_ui_locale());
+        set_current_ui_locale(next_locale);
+        let _: bool = self.get_active_locale().set_if_changed(next_locale);
         let _: bool = self.get_user_preferences().set_if_changed(clean);
         self.refresh_composer_telemetry();
         self.persist_unified_client_config();
+    }
+
+    /// Returns the reactively tracked resolved UI [`AppLocale`] (subscribes the active reactive observer).
+    ///
+    /// # Returns
+    ///
+    /// - `AppLocale` - Concrete resolved UI locale active for rendering.
+    #[must_use]
+    pub fn active_locale(&self) -> AppLocale {
+        self.get_active_locale().get()
+    }
+
+    /// Returns the resolved UI [`AppLocale`] without creating a reactive subscription.
+    ///
+    /// # Returns
+    ///
+    /// - `AppLocale` - Concrete resolved UI locale active for rendering.
+    #[must_use]
+    pub fn active_locale_untracked(&self) -> AppLocale {
+        self.get_active_locale().get_untracked()
+    }
+
+    /// Switches the user's preferred UI language (`Auto` or any concrete locale) live with zero restart and persists it atomically.
+    ///
+    /// # Arguments
+    ///
+    /// - `AppLocale` - Target locale preference (`AppLocale::Auto` tracks host OS system language).
+    pub fn set_ui_locale(&self, locale: AppLocale) {
+        let mut next: UserPreferences = self.get_user_preferences().get_untracked();
+        if next.get_ui_locale() == locale {
+            let resolved: AppLocale = resolve_effective_locale(locale);
+            let _: bool = self.get_active_locale().set_if_changed(resolved);
+            return;
+        }
+        let _: &mut UserPreferences = next.set_ui_locale(locale);
+        self.update_preferences(next);
+        let effective: AppLocale = resolve_effective_locale(locale);
+        let notice: &str = t(effective, I18N_KEY_STATUS_LOCALE_UPDATED);
+        let native: &str = locale_native_label(effective);
+        self.push_log(LogLevel::Info, LOG_SRC_PREFS, format!("{notice}: {native}"));
     }
 
     /// Resets [`UserPreferences`] to clean defaults and persists them atomically.
@@ -10208,6 +10256,9 @@ impl AgentClientState {
         let _: bool = self
             .get_right_pane_open()
             .set_if_changed(reloaded_prefs.get_default_right_pane_open());
+        let reloaded_locale: AppLocale = resolve_effective_locale(reloaded_prefs.get_ui_locale());
+        set_current_ui_locale(reloaded_locale);
+        let _: bool = self.get_active_locale().set_if_changed(reloaded_locale);
         let _: bool = self.get_user_preferences().set(reloaded_prefs);
         let reloaded_models: ModelConfigStore = reloaded_bundle.get_models().clone();
         let next_model_label: String = reloaded_models

@@ -874,9 +874,10 @@ pub fn mount_terminal_panel(state: &AgentClientState, tokens: ThemeTokens) -> No
         Width(Length::FitContent)
         FlexShrink(0.0)
     };
+    let term_loc: AppLocale = state.active_locale_untracked();
     let run_btn: NodeId = view! {
         EuvButton {
-            label: TERM_BTN_RUN.to_string()
+            label: t(term_loc, I18N_KEY_LOGS_BTN_RUN).to_string()
             tokens: tokens
             style: run_btn_style
             on_click: on_run

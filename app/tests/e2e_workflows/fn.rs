@@ -514,6 +514,10 @@ fn wave8_true_concurrent_multi_session_non_cancellation_and_sidebar_approval_lif
     );
     assert!(state.has_any_running_thread());
     settle_e2e_frames(&mut app, 15);
+    let running_lbl: &str = t(
+        state.active_locale_untracked(),
+        I18N_KEY_SIDEBAR_STATUS_RUNNING,
+    );
     let running_rows_seen: usize = app.get_scene().with_read(
         |tree: &SceneTree| -> usize {
             tree.get_nodes()
@@ -521,8 +525,7 @@ fn wave8_true_concurrent_multi_session_non_cancellation_and_sidebar_approval_lif
                 .filter(|n: &&SceneNode| {
                     n.get_alive()
                         && n.a11y_props_ref().is_some_and(|a: &A11yProps| {
-                            a.get_role() == A11yRole::Button
-                                && a.get_label().contains(HIST_STATUS_RUNNING)
+                            a.get_role() == A11yRole::Button && a.get_label().contains(running_lbl)
                         })
                 })
                 .count()
@@ -548,7 +551,7 @@ fn wave8_true_concurrent_multi_session_non_cancellation_and_sidebar_approval_lif
                 n.get_alive()
                     && n.a11y_props_ref().is_some_and(|a: &A11yProps| {
                         a.get_role() == A11yRole::Button
-                            && a.get_label().contains(HIST_STATUS_RUNNING)
+                            && a.get_label().contains(running_lbl)
                             && a.get_label().contains("1s")
                     })
             })
@@ -631,6 +634,10 @@ fn wave8_true_concurrent_multi_session_non_cancellation_and_sidebar_approval_lif
         .get()
         .get_palette()
         .get_warning();
+    let approval_lbl: &str = t(
+        state.active_locale_untracked(),
+        I18N_KEY_SIDEBAR_STATUS_APPROVAL,
+    );
     let (approval_row_warn_highlighted, done_row_found): (bool, bool) = app.get_scene().with_read(
         |tree: &SceneTree| -> (bool, bool) {
             let mut warn_ok: bool = false;
@@ -641,7 +648,7 @@ fn wave8_true_concurrent_multi_session_non_cancellation_and_sidebar_approval_lif
                 }
                 if let Some(a11y) = node.a11y_props_ref() {
                     if a11y.get_role() == A11yRole::Button
-                        && a11y.get_label().contains(HIST_STATUS_APPROVAL)
+                        && a11y.get_label().contains(approval_lbl)
                     {
                         let border: Border = node.get_style().get_paint().get_border();
                         let bg: Option<Color> = node.get_style().get_paint().background_color();

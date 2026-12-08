@@ -708,12 +708,13 @@ fn wave11_all_viewports_pair_ui_light_dark_consistency_audit() {
             state.request_new_chat_from_plus_button();
             let _: FrameStats = settle_app_animations(&mut app);
             assert!(state.get_new_chat_target_picker_open().get_untracked());
+            let loc: AppLocale = state.active_locale_untracked();
             assert!(
                 scene_visible_text_contains_w11(&app, SHELL_PICKER_TITLE),
                 "[{tag}] New Chat Target Picker title must be visible"
             );
             assert!(
-                scene_visible_text_contains_w11(&app, SHELL_PICKER_LOCAL_TITLE),
+                scene_visible_text_contains_w11(&app, t(loc, I18N_KEY_SHELL_PICKER_LOCAL_TITLE)),
                 "[{tag}] Local Device option must be visible in picker"
             );
             assert!(
@@ -721,7 +722,7 @@ fn wave11_all_viewports_pair_ui_light_dark_consistency_audit() {
                 "[{tag}] Paired PC option must be visible in picker"
             );
             assert!(
-                scene_visible_text_contains_w11(&app, SHELL_PICKER_PAIR_NEW),
+                scene_visible_text_contains_w11(&app, t(loc, I18N_KEY_SHELL_PICKER_PAIR_NEW)),
                 "[{tag}] Pair New PC action must be visible in picker"
             );
             all_violations.extend(collect_wave11_ui_violations(
@@ -732,7 +733,9 @@ fn wave11_all_viewports_pair_ui_light_dark_consistency_audit() {
             let _: FrameStats = settle_app_animations(&mut app);
             state.push_overlay(OverlayLayer::SettingsModal);
             let _: FrameStats = settle_app_animations(&mut app);
-            if let Some((_, px, py)) = find_visible_text_center_w11(&app, SET_TAB_PEER) {
+            if let Some((_, px, py)) =
+                find_visible_text_center_w11(&app, t(loc, I18N_KEY_SET_TAB_PEER))
+            {
                 click_point_w11(&mut app, px, py);
                 let _: FrameStats = settle_app_animations(&mut app);
             }

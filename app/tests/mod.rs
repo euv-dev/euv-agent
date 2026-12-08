@@ -4,6 +4,7 @@ mod common;
 mod config_bundle;
 mod dynamic_ui_render;
 mod e2e_workflows;
+mod i18n;
 mod perf;
 mod plugins_e2e;
 mod privacy_export;
