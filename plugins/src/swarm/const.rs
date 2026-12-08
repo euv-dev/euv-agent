@@ -8,10 +8,10 @@ pub(crate) const SWARM_VIEW_TITLE: &str = "Swarm";
 
 pub(crate) const CMD_SWARM: &str = "/swarm";
 
-pub(crate) const CMD_SWARM_USAGE: &str = "/swarm [status|add <name>|post <msg>|kill <name>]";
+pub(crate) const CMD_SWARM_USAGE: &str = "/swarm <task> | board | status | title <t> | stop";
 
 pub(crate) const CMD_SWARM_DESC: &str =
-    "Open the Antigravity Swarm orchestration board and manage workers.";
+    "Run Antigravity Swarm mode inline inside Chat and inspect the live board.";
 
 pub(crate) const CMD_AGENT: &str = "/agent";
 

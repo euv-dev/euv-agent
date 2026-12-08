@@ -1,0 +1,309 @@
+use super::*;
+
+fn spawn_loopback_web_server() -> (String, JoinHandle<()>) {
+    let listener: TcpListener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr: SocketAddr = listener.local_addr().unwrap();
+    let handle: JoinHandle<()> = spawn(move || {
+        for _ in 0..4 {
+            let Ok((mut stream, _)) = listener.accept() else {
+                break;
+            };
+            let mut buf: [u8; 4096] = [0_u8; 4096];
+            let read_n: usize = stream.read(&mut buf).unwrap_or(0);
+            let req_text: String = String::from_utf8_lossy(&buf[..read_n]).to_string();
+            let first_line: &str = req_text.lines().next().unwrap_or("");
+            let path: &str = first_line.split_whitespace().nth(1).unwrap_or("/");
+            let response: String = if path == "/redirect" {
+                "HTTP/1.1 302 Found\r\nLocation: /article\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_string()
+            } else if path == "/article" {
+                let html: &str = "<!DOCTYPE html><html><head><title>Omni Guide &amp; Docs</title><style>.x{color:red}</style><script>var secret = 1;</script></head><body><noscript>nojs</noscript><h1>Welcome Agent</h1><p>Visit <a href=\"https://example.com/ref\">Reference</a> today.</p><ul><li>Fast</li><li>Reliable</li></ul></body></html>";
+                format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{html}",
+                    html.len()
+                )
+            } else if path.starts_with("/search") {
+                let html: &str = "<html><body><div class=\"result\"><a class=\"result__a\" href=\"/l/?uddg=https%3A%2F%2Fwww.rust-lang.org%2Flearn\">Learn Rust</a><a class=\"result__snippet\">Fast &amp; memory-safe systems language.</a></div><div class=\"result\"><a class=\"result__a\" href=\"https://docs.rs/tokio\">Tokio Docs</a><div class=\"result__snippet\">Async runtime for Rust.</div></div></body></html>";
+                format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{html}",
+                    html.len()
+                )
+            } else {
+                "HTTP/1.1 404 Not Found\r\nContent-Length: 9\r\nConnection: close\r\n\r\nNot Found"
+                    .to_string()
+            };
+            let _: Result<(), io::Error> = stream.write_all(response.as_bytes());
+            let _: Result<(), io::Error> = stream.flush();
+        }
+    });
+    (format!("http://{addr}"), handle)
+}
+
+fn build_minimal_png_bytes(width: u32, height: u32) -> Vec<u8> {
+    let mut bytes: Vec<u8> = Vec::new();
+    bytes.extend_from_slice(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]);
+    bytes.extend_from_slice(&13_u32.to_be_bytes());
+    bytes.extend_from_slice(b"IHDR");
+    bytes.extend_from_slice(&width.to_be_bytes());
+    bytes.extend_from_slice(&height.to_be_bytes());
+    bytes.extend_from_slice(&[8, 2, 0, 0, 0]);
+    bytes.extend_from_slice(&[0, 0, 0, 0]);
+    bytes
+}
+
+#[test]
+fn web_fetch_follows_302_redirect_strips_scripts_and_web_search_parses_loopback_html() {
+    let (base_url, handle): (String, JoinHandle<()>) = spawn_loopback_web_server();
+    let fetch_res: WebFetchResult =
+        execute_web_fetch(&format!("{base_url}/redirect"), 16_000).unwrap();
+    assert_eq!(fetch_res.get_status_code(), 200);
+    assert_eq!(fetch_res.get_redirect_count(), 1);
+    assert_eq!(fetch_res.get_url(), &format!("{base_url}/article"));
+    assert_eq!(fetch_res.get_title(), "Omni Guide & Docs");
+    assert!(!fetch_res.get_truncated());
+    assert!(fetch_res.get_markdown().contains("# Welcome Agent"));
+    assert!(
+        fetch_res
+            .get_markdown()
+            .contains("[Reference](https://example.com/ref)")
+    );
+    assert!(fetch_res.get_markdown().contains("- Fast"));
+    assert!(!fetch_res.get_markdown().contains("secret"));
+    assert!(!fetch_res.get_markdown().contains("color:red"));
+    assert!(!fetch_res.get_markdown().contains("nojs"));
+    let truncated_res: WebFetchResult =
+        execute_web_fetch(&format!("{base_url}/article"), 20).unwrap();
+    assert!(truncated_res.get_truncated());
+    assert_eq!(truncated_res.get_markdown().chars().count(), 20);
+    let search_hits: Vec<WebSearchHit> =
+        execute_web_search("rust async", 5, Some(&format!("{base_url}/search"))).unwrap();
+    assert_eq!(search_hits.len(), 2);
+    assert_eq!(search_hits[0].get_title(), "Learn Rust");
+    assert_eq!(search_hits[0].get_url(), "https://www.rust-lang.org/learn");
+    assert_eq!(
+        search_hits[0].get_snippet(),
+        "Fast & memory-safe systems language."
+    );
+    assert_eq!(search_hits[1].get_title(), "Tokio Docs");
+    assert_eq!(search_hits[1].get_url(), "https://docs.rs/tokio");
+    let _: Result<(), Box<dyn Any + Send>> = handle.join();
+    assert!(execute_web_fetch("file:///etc/passwd", 100).is_err());
+    assert!(execute_web_search("   ", 5, None).is_err());
+}
+
+#[test]
+fn git_tools_workspace_file_ops_and_image_inspection_work_end_to_end() {
+    let repo: PathBuf = make_temp_dir("omni-git");
+    init_sample_git_repo(&repo);
+    let clean_status: GitStatusSnapshot = execute_git_status(&repo).unwrap();
+    assert!(clean_status.get_clean());
+    assert!(!clean_status.get_branch().is_empty());
+    let logs: Vec<GitLogEntry> = execute_git_log(&repo, 5).unwrap();
+    assert!(!logs.is_empty());
+    assert!(!logs[0].get_commit_hash().is_empty());
+    assert!(!logs[0].get_subject().is_empty());
+    let readme_path: PathBuf = repo.join("README.md");
+    fs::write(&readme_path, "# Updated Repo\nAdded line\n").unwrap();
+    fs::write(repo.join("notes.txt"), "hello world").unwrap();
+    let dirty_status: GitStatusSnapshot = execute_git_status(&repo).unwrap();
+    assert!(!dirty_status.get_clean());
+    assert!(
+        dirty_status
+            .get_entries()
+            .iter()
+            .any(|e: &GitStatusEntry| e.get_path() == "notes.txt")
+    );
+    let diff_text: String = execute_git_diff(&repo, Some("README.md"), false).unwrap();
+    assert!(diff_text.contains("Added line"));
+    assert!(execute_git_diff(&repo, Some("../outside.txt"), false).is_err());
+    let moved: String = execute_move_file(&repo, "notes.txt", "archive/notes_v2.txt").unwrap();
+    assert_eq!(moved, "archive/notes_v2.txt");
+    assert!(!repo.join("notes.txt").exists());
+    assert!(repo.join("archive/notes_v2.txt").exists());
+    assert!(execute_move_file(&repo, "archive/notes_v2.txt", "../escape.txt").is_err());
+    assert!(execute_move_file(&repo, ".git/HEAD", "stolen.txt").is_err());
+    let deleted: String = execute_delete_file(&repo, "archive/notes_v2.txt").unwrap();
+    assert_eq!(deleted, "archive/notes_v2.txt");
+    assert!(!repo.join("archive/notes_v2.txt").exists());
+    assert!(execute_delete_file(&repo, "archive").is_err());
+    assert!(execute_delete_file(&repo, "../escape.txt").is_err());
+    assert!(execute_delete_file(&repo, ".git/HEAD").is_err());
+    let png_bytes: Vec<u8> = build_minimal_png_bytes(640, 480);
+    fs::write(repo.join("sample.png"), &png_bytes).unwrap();
+    let img: ImageInspectionResult = execute_inspect_image(&repo, "sample.png", true).unwrap();
+    assert_eq!(img.get_format(), ImageFormatKind::Png);
+    assert_eq!(img.get_mime_type(), IMAGE_MIME_PNG);
+    assert_eq!(img.get_width(), 640);
+    assert_eq!(img.get_height(), 480);
+    assert_eq!(img.get_byte_size(), png_bytes.len() as u64);
+    assert!(img.get_data_uri().starts_with("data:image/png;base64,"));
+    let gif_bytes: [u8; 10] = [b'G', b'I', b'F', b'8', b'9', b'a', 120, 0, 80, 0];
+    let gif_res: ImageInspectionResult =
+        inspect_image_bytes("anim.gif", &gif_bytes, false).unwrap();
+    assert_eq!(gif_res.get_format(), ImageFormatKind::Gif);
+    assert_eq!(gif_res.get_width(), 120);
+    assert_eq!(gif_res.get_height(), 80);
+    assert!(gif_res.get_data_uri().is_empty());
+    let jpeg_bytes: [u8; 15] = [
+        0xFF, 0xD8, 0xFF, 0xC0, 0x00, 0x0B, 0x08, 0x04, 0x38, 0x07, 0x80, 0x01, 0x01, 0x11, 0x00,
+    ];
+    let jpeg_res: ImageInspectionResult =
+        inspect_image_bytes("photo.jpg", &jpeg_bytes, false).unwrap();
+    assert_eq!(jpeg_res.get_format(), ImageFormatKind::Jpeg);
+    assert_eq!(jpeg_res.get_width(), 1920);
+    assert_eq!(jpeg_res.get_height(), 1080);
+    let mut webp_bytes: Vec<u8> = Vec::new();
+    webp_bytes.extend_from_slice(b"RIFF");
+    webp_bytes.extend_from_slice(&22_u32.to_le_bytes());
+    webp_bytes.extend_from_slice(b"WEBPVP8X");
+    webp_bytes.extend_from_slice(&10_u32.to_le_bytes());
+    webp_bytes.extend_from_slice(&[0, 0, 0, 0]);
+    webp_bytes.extend_from_slice(&[0x2B, 0x01, 0x00]);
+    webp_bytes.extend_from_slice(&[0xC7, 0x00, 0x00]);
+    let webp_res: ImageInspectionResult =
+        inspect_image_bytes("banner.webp", &webp_bytes, false).unwrap();
+    assert_eq!(webp_res.get_format(), ImageFormatKind::Webp);
+    assert_eq!(webp_res.get_width(), 300);
+    assert_eq!(webp_res.get_height(), 200);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&repo);
+}
+
+#[test]
+fn omni_memory_store_persists_atomically_and_ranks_bm25_relevance() {
+    let dir: PathBuf = make_temp_dir("omni-memory");
+    let mem_path: PathBuf = dir.join("memory.json");
+    let store: OmniMemoryStore = OmniMemoryStore::open(mem_path.clone());
+    let first: OmniMemoryEntry = store
+        .save_memory(
+            "kv_cache_rule",
+            "Keep system prompts static and append tools monotonically for high KV cache hit rates.",
+            vec!["performance".to_string(), "kv-cache".to_string()],
+        )
+        .unwrap();
+    let _: OmniMemoryEntry = store
+        .save_memory(
+            "ui_tokens",
+            "Always derive colors from ThemeTokens for Light and Dark mode parity.",
+            vec!["ui".to_string(), "theme".to_string()],
+        )
+        .unwrap();
+    let _: OmniMemoryEntry = store
+        .save_memory(
+            "git_hygiene",
+            "Never force push main and verify remote ref after push.",
+            vec!["git".to_string()],
+        )
+        .unwrap();
+    let updated: OmniMemoryEntry = store
+        .save_memory(
+            "kv_cache_rule",
+            "Keep system prompts static, use Anthropic 3-point cache_control, and append tools monotonically for KV cache hit rate.",
+            vec!["Performance".to_string(), "kv-cache".to_string(), "kv-cache".to_string()],
+        )
+        .unwrap();
+    assert_eq!(updated.get_id(), first.get_id());
+    assert_eq!(updated.get_tags().len(), 2);
+    drop(store);
+    let reloaded: OmniMemoryStore = OmniMemoryStore::open(mem_path.clone());
+    assert_eq!(reloaded.list_memories().len(), 3);
+    let hits: Vec<OmniMemorySearchHit> =
+        recall_relevant_memories(&reloaded, "Anthropic kv cache hit rate", 3);
+    assert!(!hits.is_empty());
+    assert_eq!(hits[0].get_entry().get_key(), "kv_cache_rule");
+    assert!(hits[0].get_score() > 0.0);
+    let deleted_ok: bool = reloaded.delete_memory("ui_tokens").unwrap();
+    assert!(deleted_ok);
+    let deleted_missing: bool = reloaded.delete_memory("nonexistent").unwrap();
+    assert!(!deleted_missing);
+    let reloaded_after_delete: OmniMemoryStore = OmniMemoryStore::open(mem_path);
+    assert_eq!(reloaded_after_delete.list_memories().len(), 2);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn omni_tool_schemas_dispatcher_permissions_and_conversation_export_work() {
+    let schemas: Vec<Value> = build_omni_tool_schemas();
+    assert_eq!(schemas.len(), 14);
+    for schema in schemas.iter() {
+        let name: &str = schema["function"]["name"].as_str().unwrap();
+        assert!(is_omni_tool_name(name));
+    }
+    let repo: PathBuf = make_temp_dir("omni-dispatch");
+    init_sample_git_repo(&repo);
+    let mem_store: OmniMemoryStore = OmniMemoryStore::open(repo.join(".euv-agent/memory.json"));
+    let ro_engine: AgentRuntimeEngine = AgentRuntimeEngine::create(
+        repo.clone(),
+        None,
+        DevicePlatform::MacOs,
+        PermissionMode::PlanReadOnly,
+    );
+    let (status_out, status_mutated): (String, bool) = try_execute_omni_tool(
+        &ro_engine,
+        &mem_store,
+        TOOL_GIT_STATUS,
+        &Value::Object(Map::new()),
+    )
+    .unwrap();
+    assert!(!status_mutated);
+    let status_val: Value = from_str(&status_out).unwrap();
+    assert_eq!(status_val["clean"], Value::Bool(true));
+    let mut del_args: Map<String, Value> = Map::new();
+    let _: Option<Value> =
+        del_args.insert("path".to_string(), Value::String("README.md".to_string()));
+    let (denied_out, denied_mutated): (String, bool) = try_execute_omni_tool(
+        &ro_engine,
+        &mem_store,
+        TOOL_DELETE_FILE,
+        &Value::Object(del_args),
+    )
+    .unwrap();
+    assert!(!denied_mutated);
+    let denied_val: Value = from_str(&denied_out).unwrap();
+    assert_eq!(denied_val["ok"], Value::Bool(false));
+    assert_eq!(
+        denied_val["code"],
+        Value::String("permission_denied".to_string())
+    );
+    assert!(repo.join("README.md").exists());
+    assert!(
+        try_execute_omni_tool(
+            &ro_engine,
+            &mem_store,
+            "read_file",
+            &Value::Object(Map::new())
+        )
+        .is_none()
+    );
+    let mut msg1: AgentMessageRecord = AgentMessageRecord::new(
+        "m1".to_string(),
+        "user".to_string(),
+        "Alice".to_string(),
+        "2026-12-08 10:00:00".to_string(),
+        "Explain BM25".to_string(),
+        Vec::new(),
+        "dev-mac".to_string(),
+    );
+    let mut msg2: AgentMessageRecord = AgentMessageRecord::new(
+        "m2".to_string(),
+        "assistant".to_string(),
+        "Omni".to_string(),
+        "2026-12-08 10:00:02".to_string(),
+        "BM25 ranks documents by term frequency and inverse document frequency.".to_string(),
+        Vec::new(),
+        "dev-mac".to_string(),
+    );
+    let _: &mut AgentMessageRecord = msg1.set_reasoning_content(String::new());
+    let _: &mut AgentMessageRecord =
+        msg2.set_reasoning_content("Recall Okapi BM25 formula.".to_string());
+    let messages: Vec<AgentMessageRecord> = vec![msg1, msg2];
+    let md: String = export_conversation_to_markdown("Search Notes", &messages);
+    assert!(md.contains("# Search Notes"));
+    assert!(md.contains("## Alice (user)"));
+    assert!(md.contains("<summary>Thinking</summary>"));
+    assert!(md.contains("Recall Okapi BM25 formula."));
+    let json_text: String = export_conversation_to_json("Search Notes", &messages).unwrap();
+    let exported: Value = from_str(&json_text).unwrap();
+    assert_eq!(exported["title"], Value::String("Search Notes".to_string()));
+    assert_eq!(exported["message_count"], Value::from(2));
+    assert_eq!(exported["messages"].as_array().unwrap().len(), 2);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&repo);
+}

@@ -384,6 +384,37 @@ impl LlmThinkingBlock {
     }
 }
 
+/// Multimodal attachment inspection helpers for [`LlmMediaAttachment`].
+impl LlmMediaAttachment {
+    /// Returns `true` when this attachment carries an image MIME type and non-empty base64 payload.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` for encodable multimodal image attachments.
+    #[must_use]
+    pub fn is_image(&self) -> bool {
+        self.get_mime_type()
+            .trim()
+            .to_ascii_lowercase()
+            .starts_with(MEDIA_MIME_IMAGE_PREFIX)
+            && !self.get_base64_data().trim().is_empty()
+    }
+
+    /// Formats a `data:<mime>;base64,<payload>` URI for OpenAI-compatible multimodal image blocks.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Formatted data URI string.
+    #[must_use]
+    pub fn data_uri(&self) -> String {
+        format!(
+            "data:{};base64,{}",
+            self.get_mime_type().trim(),
+            self.get_base64_data().trim()
+        )
+    }
+}
+
 /// Optional charter accessor for [`LlmAgentTurnResult`].
 impl LlmAgentTurnResult {
     /// Returns the updated [`TaskCharter`] snapshot when mutated during this agent turn.

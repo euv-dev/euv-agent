@@ -6,12 +6,14 @@
 
 mod a2a;
 mod analytics;
+mod chat_modes;
 mod client_control;
 mod command;
 mod config;
 mod coordination;
 mod dynamic_ui;
 mod model;
+mod omni;
 mod permission;
 mod plugin;
 mod preferences;
@@ -27,9 +29,9 @@ mod voice;
 mod tests;
 
 pub use {
-    a2a::*, analytics::*, client_control::*, command::*, config::*, coordination::*, dynamic_ui::*,
-    model::*, permission::*, plugin::*, preferences::*, progressive::*, rpc::*, session::*,
-    skills::*, swarm::*, voice::*,
+    a2a::*, analytics::*, chat_modes::*, client_control::*, command::*, config::*, coordination::*,
+    dynamic_ui::*, model::*, omni::*, permission::*, plugin::*, preferences::*, progressive::*,
+    rpc::*, session::*, skills::*, swarm::*, voice::*,
 };
 
 use std::{

@@ -552,9 +552,22 @@ fn resumed_tool_conversation_serializes_cleanly_across_all_four_wire_apis() {
     let (anth_url, anth_body): (String, Value) =
         build_provider_request_payload(&anthropic, &convo, &tools, false);
     assert!(anth_url.ends_with("/v1/messages"));
+    let anth_sys_blocks: &[Value] = anth_body
+        .get("system")
+        .and_then(|v: &Value| v.as_array())
+        .expect("anthropic system array");
+    assert_eq!(anth_sys_blocks.len(), 1);
     assert_eq!(
-        anth_body.get("system").and_then(|v: &Value| v.as_str()),
+        anth_sys_blocks[0]
+            .get("text")
+            .and_then(|v: &Value| v.as_str()),
         Some("Be precise.")
+    );
+    assert_eq!(
+        anth_sys_blocks[0]
+            .pointer("/cache_control/type")
+            .and_then(|v: &Value| v.as_str()),
+        Some(JVAL_EPHEMERAL)
     );
     let anth_msgs: &[Value] = anth_body.get("messages").unwrap().as_array().unwrap();
     assert_eq!(anth_msgs.len(), 3);
@@ -2262,4 +2275,604 @@ fn wave9_mid_turn_compaction_at_five_messages_and_http_400_overflow_auto_recover
         "Recovered cleanly after HTTP 400 compaction."
     );
     let _: Result<(), io::Error> = fs::remove_dir_all(&root);
+}
+
+fn count_cache_control_markers(val: &Value) -> usize {
+    match val {
+        Value::Object(map) => {
+            let self_hit: usize = usize::from(map.contains_key(JKEY_CACHE_CONTROL));
+            let nested: usize = map.values().map(count_cache_control_markers).sum();
+            self_hit.saturating_add(nested)
+        }
+        Value::Array(items) => items.iter().map(count_cache_control_markers).sum(),
+        _ => 0,
+    }
+}
+
+#[test]
+fn anthropic_payload_emits_exact_three_point_ephemeral_cache_control_and_openai_prompt_cache_key() {
+    let anth_profile: ModelProviderProfile = ModelProviderProfile::with_defaults(
+        "anth-kv".to_string(),
+        "Anthropic KV".to_string(),
+        ProviderWireApi::AnthropicMessages,
+        "https://api.anthropic.com".to_string(),
+        "sk-ant".to_string(),
+        "claude-sonnet-4-5".to_string(),
+    );
+    let tools: Vec<Value> = build_agent_tool_schemas();
+    let mut asst_1: LlmChatMessage = LlmChatMessage::new(LlmMessageRole::Assistant, String::new());
+    asst_1.set_tool_calls(vec![LlmToolCall::new(
+        "call_kv_1".to_string(),
+        TOOL_READ_FILE.to_string(),
+        r#"{"path":"Cargo.toml"}"#.to_string(),
+    )]);
+    let mut tool_1: LlmChatMessage =
+        LlmChatMessage::new(LlmMessageRole::Tool, r#"{"ok":true,"step":1}"#.to_string());
+    tool_1.set_tool_call_id("call_kv_1".to_string());
+    tool_1.set_tool_name(TOOL_READ_FILE.to_string());
+    let mut asst_2: LlmChatMessage = LlmChatMessage::new(LlmMessageRole::Assistant, String::new());
+    asst_2.set_tool_calls(vec![LlmToolCall::new(
+        "call_kv_2".to_string(),
+        TOOL_LIST_DIRECTORY.to_string(),
+        r#"{"path":"src"}"#.to_string(),
+    )]);
+    let mut tool_2: LlmChatMessage =
+        LlmChatMessage::new(LlmMessageRole::Tool, r#"{"ok":true,"step":2}"#.to_string());
+    tool_2.set_tool_call_id("call_kv_2".to_string());
+    tool_2.set_tool_name(TOOL_LIST_DIRECTORY.to_string());
+    let convo: Vec<LlmChatMessage> = vec![
+        LlmChatMessage::new(LlmMessageRole::System, "Static KV contract.".to_string()),
+        LlmChatMessage::new(LlmMessageRole::User, "Inspect workspace.".to_string()),
+        asst_1,
+        tool_1,
+        asst_2,
+        tool_2,
+    ];
+    let (_, anth_body): (String, Value) =
+        build_provider_request_payload(&anth_profile, &convo, &tools, true);
+    assert_eq!(count_cache_control_markers(&anth_body), 3);
+    let sys_blocks: &[Value] = anth_body
+        .get(JKEY_SYSTEM)
+        .and_then(|v: &Value| v.as_array())
+        .expect("system array");
+    assert_eq!(sys_blocks.len(), 1);
+    assert_eq!(
+        sys_blocks[0]
+            .pointer("/cache_control/type")
+            .and_then(|v: &Value| v.as_str()),
+        Some(JVAL_EPHEMERAL)
+    );
+    let anth_tools: &[Value] = anth_body
+        .get(JKEY_TOOLS)
+        .and_then(|v: &Value| v.as_array())
+        .expect("tools array");
+    assert!(anth_tools.len() >= 2);
+    assert!(anth_tools[0].get(JKEY_CACHE_CONTROL).is_none());
+    assert_eq!(
+        anth_tools
+            .last()
+            .expect("last tool")
+            .pointer("/cache_control/type")
+            .and_then(|v: &Value| v.as_str()),
+        Some(JVAL_EPHEMERAL)
+    );
+    let anth_msgs: &[Value] = anth_body
+        .get(JKEY_MESSAGES)
+        .and_then(|v: &Value| v.as_array())
+        .expect("messages array");
+    assert_eq!(anth_msgs.len(), 5);
+    let penultimate_blocks: &[Value] = anth_msgs[2]
+        .get(JKEY_CONTENT)
+        .and_then(|v: &Value| v.as_array())
+        .expect("penultimate tool_result blocks");
+    assert_eq!(
+        penultimate_blocks
+            .last()
+            .expect("last block")
+            .pointer("/cache_control/type")
+            .and_then(|v: &Value| v.as_str()),
+        Some(JVAL_EPHEMERAL)
+    );
+    let tail_blocks: &[Value] = anth_msgs[4]
+        .get(JKEY_CONTENT)
+        .and_then(|v: &Value| v.as_array())
+        .expect("tail tool_result blocks");
+    assert!(tail_blocks[0].get(JKEY_CACHE_CONTROL).is_none());
+    let openai_chat: ModelProviderProfile = ModelProviderProfile::with_defaults(
+        "oai-chat".to_string(),
+        "OpenAI Chat".to_string(),
+        ProviderWireApi::OpenAiChat,
+        "https://api.openai.com/v1".to_string(),
+        "sk-test".to_string(),
+        "gpt-5".to_string(),
+    );
+    let openai_resp: ModelProviderProfile = ModelProviderProfile::with_defaults(
+        "oai-resp".to_string(),
+        "OpenAI Resp".to_string(),
+        ProviderWireApi::OpenAiResponses,
+        "https://api.openai.com/v1".to_string(),
+        "sk-test".to_string(),
+        "gpt-5".to_string(),
+    );
+    let (_, chat_step1): (String, Value) =
+        build_provider_request_payload(&openai_chat, &convo[..2], &tools, true);
+    let (_, chat_step3): (String, Value) =
+        build_provider_request_payload(&openai_chat, &convo, &tools, true);
+    let (_, resp_step3): (String, Value) =
+        build_provider_request_payload(&openai_resp, &convo, &tools, true);
+    let key1: &str = chat_step1
+        .get(JKEY_PROMPT_CACHE_KEY)
+        .and_then(|v: &Value| v.as_str())
+        .expect("prompt_cache_key on step 1");
+    let key3: &str = chat_step3
+        .get(JKEY_PROMPT_CACHE_KEY)
+        .and_then(|v: &Value| v.as_str())
+        .expect("prompt_cache_key on step 3");
+    let resp_key3: &str = resp_step3
+        .get(JKEY_PROMPT_CACHE_KEY)
+        .and_then(|v: &Value| v.as_str())
+        .expect("prompt_cache_key on responses");
+    assert!(key1.starts_with(PROMPT_CACHE_KEY_PREFIX));
+    assert_eq!(key1, key3);
+    assert_eq!(key3, resp_key3);
+    let other_thread: Vec<LlmChatMessage> = vec![
+        LlmChatMessage::new(LlmMessageRole::System, "Static KV contract.".to_string()),
+        LlmChatMessage::new(LlmMessageRole::User, "Different thread prompt.".to_string()),
+    ];
+    let (_, other_body): (String, Value) =
+        build_provider_request_payload(&openai_chat, &other_thread, &tools, true);
+    assert_ne!(
+        other_body
+            .get(JKEY_PROMPT_CACHE_KEY)
+            .and_then(|v: &Value| v.as_str()),
+        Some(key1)
+    );
+}
+
+#[test]
+fn six_step_tool_loop_under_normal_budget_keeps_tools_and_prefix_byte_identical_and_appends_expanded_tools()
+ {
+    let root: PathBuf = make_temp_dir("kv-cache-6-step");
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(root.join("src/a.rs"), "pub fn a() -> u32 { 1 }\n").unwrap();
+    fs::write(root.join("src/b.rs"), "pub fn b() -> u32 { 2 }\n").unwrap();
+    let engine: AgentRuntimeEngine = AgentRuntimeEngine::create(
+        root.clone(),
+        None,
+        DevicePlatform::MacOs,
+        PermissionMode::Yolo,
+    );
+    let step_1: &str = r#"{"choices":[{"message":{"role":"assistant","content":"","tool_calls":[{"id":"c1","type":"function","function":{"name":"read_file","arguments":"{\"path\":\"src/a.rs\"}"}}]}}],"usage":{"prompt_tokens":1000,"completion_tokens":20,"prompt_tokens_details":{"cached_tokens":0}}}"#;
+    let step_2: &str = r#"{"choices":[{"message":{"role":"assistant","content":"","tool_calls":[{"id":"c2","type":"function","function":{"name":"update_task_charter","arguments":"{\"current_focus\":\"切换深色主题并配置定时任务检查\"}"}}]}}],"usage":{"prompt_tokens":1200,"completion_tokens":20,"prompt_tokens_details":{"cached_tokens":950}}}"#;
+    let step_3: &str = r#"{"choices":[{"message":{"role":"assistant","content":"","tool_calls":[{"id":"c3","type":"function","function":{"name":"read_file","arguments":"{\"path\":\"src/b.rs\"}"}}]}}],"usage":{"prompt_tokens":1400,"completion_tokens":20,"prompt_tokens_details":{"cached_tokens":1150}}}"#;
+    let step_4: &str = r#"{"choices":[{"message":{"role":"assistant","content":"","tool_calls":[{"id":"c4","type":"function","function":{"name":"expand_toolset","arguments":"{\"domains\":\"schedule\"}"}}]}}],"usage":{"prompt_tokens":1600,"completion_tokens":20,"prompt_tokens_details":{"cached_tokens":1350}}}"#;
+    let step_5: &str = r#"{"choices":[{"message":{"role":"assistant","content":"","tool_calls":[{"id":"c5","type":"function","function":{"name":"list_directory","arguments":"{\"path\":\"src\"}"}}]}}],"usage":{"prompt_tokens":1800,"completion_tokens":20,"prompt_tokens_details":{"cached_tokens":1550}}}"#;
+    let step_6: &str = r#"{"choices":[{"message":{"role":"assistant","content":"Completed 6-step KV-cache verified turn."}}],"usage":{"prompt_tokens":2000,"completion_tokens":30,"prompt_tokens_details":{"cached_tokens":1800}}}"#;
+    let (mock_url, recorded, srv_handle): (String, Arc<RwLock<Vec<String>>>, JoinHandle<()>) =
+        spawn_recording_mock_llm_server(vec![step_1, step_2, step_3, step_4, step_5, step_6]);
+    let mut profile: ModelProviderProfile = ModelProviderProfile::with_defaults(
+        "kv-6-step".to_string(),
+        "KV 6 Step".to_string(),
+        ProviderWireApi::OpenAiChat,
+        format!("{mock_url}/v1"),
+        "sk-kv".to_string(),
+        "gpt-5".to_string(),
+    );
+    let _: &mut ModelProviderProfile = profile.set_context_window(128_000);
+    let mut charter: TaskCharter = TaskCharter::default();
+    let bb: CoordinationBlackboard = CoordinationBlackboard::default();
+    let cancel: AtomicBool = AtomicBool::new(false);
+    let turn: LlmAgentTurnResult = run_agent_turn_streaming_coordinated(
+        &engine,
+        &profile,
+        &[LlmChatMessage::new(
+            LlmMessageRole::User,
+            "Read src/a.rs and src/b.rs in a 6-step loop.".to_string(),
+        )],
+        (&[], Some("Static custom persona."), None),
+        (&mut charter, &bb, AgentCoordinationRole::Builder, 10, 75),
+        (
+            &cancel,
+            |_: LlmStreamEvent| {},
+            |_: &PluginToolCallRequest| None,
+        ),
+    )
+    .expect("6-step coordinated turn");
+    srv_handle.join().unwrap();
+    let raw_reqs: Vec<String> = recorded.blocking_read().clone();
+    assert_eq!(raw_reqs.len(), 6);
+    let reqs: Vec<Value> = raw_reqs
+        .iter()
+        .map(|s: &String| from_str::<Value>(s).expect("valid request json"))
+        .collect();
+    let base_tools: &[Value] = reqs[0]
+        .get(JKEY_TOOLS)
+        .and_then(|v: &Value| v.as_array())
+        .expect("step 0 tools");
+    let base_tools_json: String = to_string(base_tools).unwrap();
+    let base_sys: String = to_string(&reqs[0]["messages"][0]).unwrap();
+    for req_item in reqs.iter().take(4).skip(1) {
+        let cur_tools: &[Value] = req_item
+            .get(JKEY_TOOLS)
+            .and_then(|v: &Value| v.as_array())
+            .expect("step tools");
+        assert_eq!(to_string(cur_tools).unwrap(), base_tools_json);
+    }
+    let expanded_tools: &[Value] = reqs[4]
+        .get(JKEY_TOOLS)
+        .and_then(|v: &Value| v.as_array())
+        .expect("step 4 expanded tools");
+    assert!(expanded_tools.len() > base_tools.len());
+    assert_eq!(
+        to_string(&expanded_tools[..base_tools.len()]).unwrap(),
+        base_tools_json
+    );
+    assert!(expanded_tools[base_tools.len()..].iter().any(|t: &Value| {
+        t.pointer(JPTR_FUNCTION_NAME)
+            .and_then(|v: &Value| v.as_str())
+            == Some(TOOL_CLIENT_SCHEDULE_CREATE)
+    }));
+    for step_i in 1..reqs.len() {
+        assert_eq!(to_string(&reqs[step_i]["messages"][0]).unwrap(), base_sys);
+        let prev_msgs: &[Value] = reqs[step_i - 1]["messages"].as_array().unwrap();
+        let cur_msgs: &[Value] = reqs[step_i]["messages"].as_array().unwrap();
+        assert!(cur_msgs.len() > prev_msgs.len());
+        assert_eq!(
+            to_string(&cur_msgs[..prev_msgs.len()]).unwrap(),
+            to_string(prev_msgs).unwrap()
+        );
+    }
+    let metrics: &CoordinationMetrics = turn.get_coordination_metrics();
+    assert_eq!(metrics.get_folded_tokens_saved(), 0);
+    assert_eq!(metrics.get_total_prompt_tokens(), 9000);
+    assert_eq!(metrics.get_cache_read_tokens(), 6800);
+    assert_eq!(metrics.cache_hit_rate_pct(), 75);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn all_four_wire_apis_parse_cache_read_and_creation_tokens_and_compute_hit_rate() {
+    let cancel: AtomicBool = AtomicBool::new(false);
+    let anth_sse: &str = concat!(
+        "event: message_start\n",
+        "data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":200,\"cache_creation_input_tokens\":400,\"cache_read_input_tokens\":1400,\"output_tokens\":10}}}\n\n",
+        "event: content_block_delta\n",
+        "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"ok\"}}\n\n",
+        "event: message_delta\n",
+        "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":25}}\n\n"
+    );
+    let anth_res: ProviderStepResponse = read_provider_sse_stream_detailed(
+        ProviderWireApi::AnthropicMessages,
+        io::BufReader::new(anth_sse.as_bytes()),
+        &cancel,
+        &mut |_: &str| {},
+    )
+    .expect("anthropic sse");
+    assert_eq!(anth_res.get_prompt_tokens(), 2000);
+    assert_eq!(anth_res.get_cache_read_tokens(), 1400);
+    assert_eq!(anth_res.get_cache_creation_tokens(), 400);
+    let oai_chat_sse: &str = concat!(
+        "data: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\n",
+        "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":1000,\"completion_tokens\":12,\"prompt_tokens_details\":{\"cached_tokens\":800}}}\n\n",
+        "data: [DONE]\n\n"
+    );
+    let oai_chat_res: ProviderStepResponse = read_provider_sse_stream_detailed(
+        ProviderWireApi::OpenAiChat,
+        io::BufReader::new(oai_chat_sse.as_bytes()),
+        &cancel,
+        &mut |_: &str| {},
+    )
+    .expect("openai chat sse");
+    assert_eq!(oai_chat_res.get_prompt_tokens(), 1000);
+    assert_eq!(oai_chat_res.get_cache_read_tokens(), 800);
+    let oai_resp_sse: &str = concat!(
+        "data: {\"type\":\"response.output_text.delta\",\"delta\":\"done\"}\n\n",
+        "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"output\":[{\"type\":\"message\",\"content\":[{\"type\":\"output_text\",\"text\":\"done\"}]}],\"usage\":{\"input_tokens\":500,\"output_tokens\":15,\"input_tokens_details\":{\"cached_tokens\":350}}}}\n\n"
+    );
+    let oai_resp_res: ProviderStepResponse = read_provider_sse_stream_detailed(
+        ProviderWireApi::OpenAiResponses,
+        io::BufReader::new(oai_resp_sse.as_bytes()),
+        &cancel,
+        &mut |_: &str| {},
+    )
+    .expect("openai responses sse");
+    assert_eq!(oai_resp_res.get_prompt_tokens(), 500);
+    assert_eq!(oai_resp_res.get_cache_read_tokens(), 350);
+    let gem_sse: &str = "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"gem\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":1200,\"candidatesTokenCount\":30,\"cachedContentTokenCount\":900}}\n\n";
+    let gem_res: ProviderStepResponse = read_provider_sse_stream_detailed(
+        ProviderWireApi::GeminiGenerateContent,
+        io::BufReader::new(gem_sse.as_bytes()),
+        &cancel,
+        &mut |_: &str| {},
+    )
+    .expect("gemini sse");
+    assert_eq!(gem_res.get_prompt_tokens(), 1200);
+    assert_eq!(gem_res.get_cache_read_tokens(), 900);
+    let mut metrics: CoordinationMetrics = CoordinationMetrics::default();
+    assert_eq!(metrics.cache_hit_rate_pct(), 0);
+    let mut delta_a: CoordinationMetrics = CoordinationMetrics::default();
+    let _: &mut CoordinationMetrics = delta_a
+        .set_cache_read_tokens(anth_res.get_cache_read_tokens())
+        .set_cache_creation_tokens(anth_res.get_cache_creation_tokens())
+        .set_total_prompt_tokens(u64::from(anth_res.get_prompt_tokens()));
+    metrics.merge_turn_delta(&delta_a);
+    assert_eq!(metrics.cache_hit_rate_pct(), 70);
+    let mut delta_b: CoordinationMetrics = CoordinationMetrics::default();
+    let _: &mut CoordinationMetrics = delta_b
+        .set_cache_read_tokens(oai_chat_res.get_cache_read_tokens())
+        .set_total_prompt_tokens(u64::from(oai_chat_res.get_prompt_tokens()));
+    metrics.merge_turn_delta(&delta_b);
+    assert_eq!(metrics.get_cache_read_tokens(), 2200);
+    assert_eq!(metrics.get_cache_creation_tokens(), 400);
+    assert_eq!(metrics.get_total_prompt_tokens(), 3000);
+    assert_eq!(metrics.cache_hit_rate_pct(), 73);
+}
+
+#[test]
+fn render_euv_ui_tool_parses_webview_and_live_euv_app_and_emits_dynamic_ui_mounted_live() {
+    let root: PathBuf = make_temp_dir("render-euv-ui-live");
+    let engine: AgentRuntimeEngine = AgentRuntimeEngine::create(
+        root.clone(),
+        None,
+        DevicePlatform::MacOs,
+        PermissionMode::PlanReadOnly,
+    );
+    let all_tools: Vec<Value> = build_agent_tool_schemas_with_coordination(&[]);
+    let ro_filter: ToolFilterOutcome = filter_tools_for_turn(
+        &all_tools,
+        AgentCoordinationRole::PlanReadOnly,
+        "Open https://example.com",
+        &[],
+        &[],
+    );
+    assert!(ro_filter.get_tools().iter().any(|t: &Value| {
+        t.pointer(JPTR_FUNCTION_NAME)
+            .and_then(|v: &Value| v.as_str())
+            == Some(TOOL_RENDER_EUV_UI)
+    }));
+    let webview_args: String = serde_json::json!({
+        "type": "webview",
+        "title": "Example Live WebView",
+        "url": "https://example.com",
+        "auto_open_sheet": true
+    })
+    .to_string();
+    let app_args: String = serde_json::json!({
+        "type": "live_euv_app",
+        "app_id": "calc-demo",
+        "title": "Reactive Counter",
+        "initial_state": { "count": 1 },
+        "root": {
+            "type": "column",
+            "children": [
+                { "type": "heading", "text": "Count: {{state.count}}" },
+                { "type": "button", "label": "+1", "variant": "primary", "action_id": "inc" }
+            ]
+        },
+        "handlers": {
+            "inc": [
+                { "op": "increment", "key": "count", "delta": 1 }
+            ]
+        }
+    })
+    .to_string();
+    let step_1: String = serde_json::json!({
+        "choices": [{
+            "message": {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                    {
+                        "id": "call_ui_1",
+                        "type": "function",
+                        "function": { "name": TOOL_RENDER_EUV_UI, "arguments": webview_args }
+                    },
+                    {
+                        "id": "call_ui_2",
+                        "type": "function",
+                        "function": { "name": TOOL_RENDER_EUV_UI, "arguments": app_args }
+                    }
+                ]
+            }
+        }],
+        "usage": { "prompt_tokens": 300, "completion_tokens": 50 }
+    })
+    .to_string();
+    let step_2: String = serde_json::json!({
+        "choices": [{
+            "message": {
+                "role": "assistant",
+                "content": "Mounted live WebView and reactive counter app."
+            }
+        }],
+        "usage": { "prompt_tokens": 420, "completion_tokens": 20 }
+    })
+    .to_string();
+    let listener: TcpListener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr: String = format!("http://{}", listener.local_addr().unwrap());
+    let srv_handle: JoinHandle<()> = spawn(move || {
+        for body in [step_1, step_2].into_iter() {
+            let Ok((mut stream, _)) = listener.accept() else {
+                break;
+            };
+            let _: String = read_http_request_body(&mut stream);
+            let resp: String = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _: Result<(), io::Error> = stream.write_all(resp.as_bytes());
+            let _: Result<(), io::Error> = stream.flush();
+        }
+    });
+    let profile: ModelProviderProfile = ModelProviderProfile::with_defaults(
+        "ui-mock".to_string(),
+        "UI Mock".to_string(),
+        ProviderWireApi::OpenAiChat,
+        format!("{addr}/v1"),
+        "sk-ui".to_string(),
+        "gpt-5".to_string(),
+    );
+    let mut charter: TaskCharter = TaskCharter::default();
+    let bb: CoordinationBlackboard = CoordinationBlackboard::default();
+    let cancel: AtomicBool = AtomicBool::new(false);
+    let mut mounted_events: Vec<DynamicUiBlock> = Vec::new();
+    let turn: LlmAgentTurnResult = run_agent_turn_streaming_coordinated(
+        &engine,
+        &profile,
+        &[LlmChatMessage::new(
+            LlmMessageRole::User,
+            "Open https://example.com in webview and build a counter.".to_string(),
+        )],
+        (&[], None, None),
+        (
+            &mut charter,
+            &bb,
+            AgentCoordinationRole::PlanReadOnly,
+            10,
+            75,
+        ),
+        (
+            &cancel,
+            |ev: LlmStreamEvent| {
+                if let LlmStreamEvent::DynamicUiMounted(block) = ev {
+                    mounted_events.push(block);
+                }
+            },
+            |_: &PluginToolCallRequest| None,
+        ),
+    )
+    .expect("render_euv_ui coordinated turn");
+    srv_handle.join().unwrap();
+    assert_eq!(mounted_events.len(), 2);
+    assert_eq!(turn.get_dynamic_blocks().len(), 2);
+    assert!(matches!(
+        &mounted_events[0],
+        DynamicUiBlock::WebViewSurface { url, auto_open_sheet, .. }
+            if url == "https://example.com" && *auto_open_sheet
+    ));
+    assert!(matches!(
+        &mounted_events[1],
+        DynamicUiBlock::LiveEuvApp { app_id, title, .. }
+            if app_id == "calc-demo" && title == "Reactive Counter"
+    ));
+    let _: Result<(), io::Error> = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn multimodal_attachments_serialize_across_all_four_wire_apis_and_dynamic_http_get_fetches_loopback()
+ {
+    let mut user_msg: LlmChatMessage = LlmChatMessage::new(
+        LlmMessageRole::User,
+        "Describe this screenshot.".to_string(),
+    );
+    user_msg.set_attachments(vec![
+        LlmMediaAttachment::new(
+            "image/png".to_string(),
+            "shot.png".to_string(),
+            "iVBORw0KGgo=".to_string(),
+            String::new(),
+        ),
+        LlmMediaAttachment::new(
+            "text/plain".to_string(),
+            "notes.txt".to_string(),
+            String::new(),
+            "important log line".to_string(),
+        ),
+    ]);
+    let msgs: Vec<LlmChatMessage> = vec![
+        LlmChatMessage::new(LlmMessageRole::System, "Vision assistant.".to_string()),
+        user_msg,
+    ];
+    let oai_chat: ModelProviderProfile = ModelProviderProfile::with_defaults(
+        "o1".to_string(),
+        "O1".to_string(),
+        ProviderWireApi::OpenAiChat,
+        "https://api.openai.com/v1".to_string(),
+        "sk".to_string(),
+        "gpt-5".to_string(),
+    );
+    let (_, chat_body): (String, Value) =
+        build_provider_request_payload(&oai_chat, &msgs, &[], false);
+    let chat_parts: &[Value] = chat_body["messages"][1]["content"].as_array().unwrap();
+    assert_eq!(chat_parts.len(), 2);
+    assert!(
+        chat_parts[0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("important log line")
+    );
+    assert_eq!(
+        chat_parts[1]
+            .pointer("/image_url/url")
+            .and_then(|v: &Value| v.as_str()),
+        Some("data:image/png;base64,iVBORw0KGgo=")
+    );
+    let oai_resp: ModelProviderProfile = ModelProviderProfile::with_defaults(
+        "o2".to_string(),
+        "O2".to_string(),
+        ProviderWireApi::OpenAiResponses,
+        "https://api.openai.com/v1".to_string(),
+        "sk".to_string(),
+        "gpt-5".to_string(),
+    );
+    let (_, resp_body): (String, Value) =
+        build_provider_request_payload(&oai_resp, &msgs, &[], false);
+    let resp_parts: &[Value] = resp_body["input"][0]["content"].as_array().unwrap();
+    assert_eq!(resp_parts[0]["type"].as_str(), Some(JVAL_INPUT_TEXT));
+    assert_eq!(resp_parts[1]["type"].as_str(), Some(JVAL_INPUT_IMAGE));
+    assert_eq!(
+        resp_parts[1]["image_url"].as_str(),
+        Some("data:image/png;base64,iVBORw0KGgo=")
+    );
+    let anth: ModelProviderProfile = ModelProviderProfile::with_defaults(
+        "a1".to_string(),
+        "A1".to_string(),
+        ProviderWireApi::AnthropicMessages,
+        "https://api.anthropic.com".to_string(),
+        "sk".to_string(),
+        "claude-sonnet-4-5".to_string(),
+    );
+    let (_, anth_body): (String, Value) = build_provider_request_payload(&anth, &msgs, &[], false);
+    let anth_parts: &[Value] = anth_body["messages"][0]["content"].as_array().unwrap();
+    assert_eq!(anth_parts[0]["type"].as_str(), Some(JVAL_IMAGE));
+    assert_eq!(
+        anth_parts[0]
+            .pointer("/source/media_type")
+            .and_then(|v: &Value| v.as_str()),
+        Some("image/png")
+    );
+    assert_eq!(
+        anth_parts[0]
+            .pointer("/source/data")
+            .and_then(|v: &Value| v.as_str()),
+        Some("iVBORw0KGgo=")
+    );
+    let gem: ModelProviderProfile = ModelProviderProfile::with_defaults(
+        "g1".to_string(),
+        "G1".to_string(),
+        ProviderWireApi::GeminiGenerateContent,
+        "https://generativelanguage.googleapis.com/v1beta".to_string(),
+        "gk".to_string(),
+        "gemini-2.5-pro".to_string(),
+    );
+    let (_, gem_body): (String, Value) = build_provider_request_payload(&gem, &msgs, &[], false);
+    let gem_parts: &[Value] = gem_body["contents"][0]["parts"].as_array().unwrap();
+    assert_eq!(
+        gem_parts[1]
+            .pointer("/inlineData/mimeType")
+            .and_then(|v: &Value| v.as_str()),
+        Some("image/png")
+    );
+    assert_eq!(
+        gem_parts[1]
+            .pointer("/inlineData/data")
+            .and_then(|v: &Value| v.as_str()),
+        Some("iVBORw0KGgo=")
+    );
+    assert!(fetch_dynamic_ui_http_get("file:///etc/passwd").is_err());
+    let (http_url, srv): (String, JoinHandle<()>) =
+        spawn_mock_llm_server(vec![r#"{"status":"live","value":42}"#]);
+    let fetched: String = fetch_dynamic_ui_http_get(&format!("{http_url}/data")).expect("http get");
+    srv.join().unwrap();
+    assert_eq!(fetched, r#"{"status":"live","value":42}"#);
 }

@@ -1,0 +1,2715 @@
+use super::*;
+
+/// Returns the default persistent JSON path (`~/.euv-agent/memory.json`) for cross-session long-term memories.
+///
+/// # Returns
+///
+/// - `PathBuf` - Resolved local JSON file path.
+#[must_use]
+pub fn default_omni_memory_path() -> PathBuf {
+    if let Some(home) = default_skill_user_home() {
+        return home.join(AGENT_CONFIG_DIR_NAME).join(OMNI_MEMORY_FILE_NAME);
+    }
+    PathBuf::from(AGENT_CONFIG_DIR_NAME).join(OMNI_MEMORY_FILE_NAME)
+}
+
+/// Resolves an [`OmniMemoryStore`] scoped to `engine` (user home `~/.euv-agent/memory.json` when available, else workspace-local `.euv-agent/memory.json`).
+///
+/// # Arguments
+///
+/// - `&AgentRuntimeEngine` - Active workspace runtime engine.
+///
+/// # Returns
+///
+/// - `OmniMemoryStore` - Loaded persistent long-term memory store.
+#[must_use]
+pub fn omni_memory_store_for_engine(engine: &AgentRuntimeEngine) -> OmniMemoryStore {
+    let path: PathBuf = match engine.user_home() {
+        Some(home) => home.join(AGENT_CONFIG_DIR_NAME).join(OMNI_MEMORY_FILE_NAME),
+        None => engine
+            .workspace_root()
+            .join(OMNI_SESSION_CONFIG_DIR)
+            .join(OMNI_MEMORY_FILE_NAME),
+    };
+    OmniMemoryStore::open(path)
+}
+
+/// Recalls the top `limit` long-term memories from `store` relevant to `query` using BM25 scoring.
+///
+/// # Arguments
+///
+/// - `&OmniMemoryStore` - Active long-term memory store.
+/// - `&str` - Natural-language or keyword recall query.
+/// - `usize` - Maximum number of hits to return (`0` defaults to [`DEFAULT_MEMORY_SEARCH_LIMIT`]).
+///
+/// # Returns
+///
+/// - `Vec<OmniMemorySearchHit>` - Ranked relevant memory hits.
+#[must_use]
+pub fn recall_relevant_memories(
+    store: &OmniMemoryStore,
+    query: &str,
+    limit: usize,
+) -> Vec<OmniMemorySearchHit> {
+    store.search_memories(query, limit)
+}
+
+/// Formats the current local timestamp string recorded on memory entries and exports.
+///
+/// # Returns
+///
+/// - `String` - Formatted `YYYY-MM-DD HH:MM:SS` local timestamp.
+#[must_use]
+pub(crate) fn current_omni_timestamp() -> String {
+    Local::now().format(OMNI_TIMESTAMP_FORMAT).to_string()
+}
+
+/// Generates a deterministic-prefix unique identifier for a newly inserted memory entry.
+///
+/// # Arguments
+///
+/// - `&str` - Memory key used to derive a readable slug suffix.
+///
+/// # Returns
+///
+/// - `String` - Unique memory identifier string.
+#[must_use]
+pub(crate) fn next_omni_memory_id(key: &str) -> String {
+    let slug: String = key
+        .chars()
+        .map(|ch: char| {
+            if ch.is_ascii_alphanumeric() {
+                ch.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
+        .take(24)
+        .collect();
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let nanos: u128 = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|dur: Duration| dur.as_nanos())
+            .unwrap_or(0);
+        format!("mem-{nanos}-{slug}")
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        format!("mem-wasm-{slug}")
+    }
+}
+
+/// Loads persisted [`OmniMemoryEntry`] records from `path`, returning an empty vector when absent or invalid.
+///
+/// # Arguments
+///
+/// - `&Path` - Source JSON file path.
+///
+/// # Returns
+///
+/// - `Vec<OmniMemoryEntry>` - Loaded entries or empty vector.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+pub(crate) fn load_omni_memory_entries(path: &Path) -> Vec<OmniMemoryEntry> {
+    let Ok(raw) = fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    from_str::<Vec<OmniMemoryEntry>>(&raw).unwrap_or_default()
+}
+
+/// WebAssembly stub returning an empty memory entry list.
+///
+/// # Arguments
+///
+/// - `&Path` - Unused path on WebAssembly.
+///
+/// # Returns
+///
+/// - `Vec<OmniMemoryEntry>` - Empty vector on WebAssembly.
+#[cfg(target_arch = "wasm32")]
+#[must_use]
+pub(crate) fn load_omni_memory_entries(path: &Path) -> Vec<OmniMemoryEntry> {
+    let _: &Path = path;
+    Vec::new()
+}
+
+/// Atomically persists `entries` as pretty-printed JSON to `path` via sibling `.tmp` and rename.
+///
+/// # Arguments
+///
+/// - `&Path` - Destination JSON file path.
+/// - `&[OmniMemoryEntry]` - Memory entries to serialize and write.
+///
+/// # Returns
+///
+/// - `Result<(), String>` - `Ok(())` on durable commit or error description.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn save_omni_memory_entries(
+    path: &Path,
+    entries: &[OmniMemoryEntry],
+) -> Result<(), String> {
+    let json_text: String = to_string_pretty(entries)
+        .map_err(|err: Error| format!("serialize omni memory store failed: {err}"))?;
+    atomic_write_text_file(path, &json_text)
+}
+
+/// WebAssembly no-op stub for `save_omni_memory_entries`.
+///
+/// # Arguments
+///
+/// - `&Path` - Unused destination path on WebAssembly.
+/// - `&[OmniMemoryEntry]` - Unused entries slice on WebAssembly.
+///
+/// # Returns
+///
+/// - `Result<(), String>` - Always `Ok(())` on WebAssembly.
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn save_omni_memory_entries(
+    path: &Path,
+    entries: &[OmniMemoryEntry],
+) -> Result<(), String> {
+    let _: (&Path, &[OmniMemoryEntry]) = (path, entries);
+    Ok(())
+}
+
+/// Normalizes, deduplicates, and lowercases user-supplied memory tags.
+///
+/// # Arguments
+///
+/// - `Vec<String>` - Raw tag list.
+///
+/// # Returns
+///
+/// - `Vec<String>` - Deduplicated non-empty lowercase tags.
+#[must_use]
+pub(crate) fn normalize_memory_tags(tags: Vec<String>) -> Vec<String> {
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut out: Vec<String> = Vec::new();
+    for raw in tags.into_iter() {
+        let clean: String = raw.trim().to_ascii_lowercase();
+        if !clean.is_empty() && seen.insert(clean.clone()) {
+            out.push(clean);
+        }
+    }
+    out
+}
+
+/// Tokenizes arbitrary UTF-8 text into lowercase alphanumeric search terms for BM25 scoring.
+///
+/// # Arguments
+///
+/// - `&str` - Input text to tokenize.
+///
+/// # Returns
+///
+/// - `Vec<String>` - Ordered lowercase search tokens.
+#[must_use]
+fn tokenize_for_bm25(text: &str) -> Vec<String> {
+    let mut tokens: Vec<String> = Vec::new();
+    let mut current: String = String::new();
+    for ch in text.chars() {
+        if ch.is_alphanumeric() {
+            for lower_ch in ch.to_lowercase() {
+                current.push(lower_ch);
+            }
+        } else if !current.is_empty() {
+            tokens.push(current);
+            current = String::new();
+        }
+    }
+    if !current.is_empty() {
+        tokens.push(current);
+    }
+    tokens
+}
+
+/// Ranks `entries` against `query` using Okapi BM25 relevance scoring over key, tags, and content.
+///
+/// # Arguments
+///
+/// - `&[OmniMemoryEntry]` - Corpus of stored memory entries.
+/// - `&str` - Search query string.
+/// - `usize` - Maximum number of ranked hits to return.
+///
+/// # Returns
+///
+/// - `Vec<OmniMemorySearchHit>` - Ranked hits sorted by descending BM25 score.
+#[must_use]
+pub(crate) fn score_memories_bm25(
+    entries: &[OmniMemoryEntry],
+    query: &str,
+    limit: usize,
+) -> Vec<OmniMemorySearchHit> {
+    if entries.is_empty() || limit == 0 {
+        return Vec::new();
+    }
+    let query_tokens: Vec<String> = tokenize_for_bm25(query);
+    if query_tokens.is_empty() {
+        let mut recent: Vec<OmniMemorySearchHit> = entries
+            .iter()
+            .rev()
+            .take(limit)
+            .map(|entry: &OmniMemoryEntry| OmniMemorySearchHit::new(entry.clone(), 1.0))
+            .collect();
+        recent.sort_by(|a: &OmniMemorySearchHit, b: &OmniMemorySearchHit| {
+            b.get_entry()
+                .get_updated_at()
+                .cmp(a.get_entry().get_updated_at())
+                .then_with(|| a.get_entry().get_key().cmp(b.get_entry().get_key()))
+        });
+        return recent;
+    }
+    let doc_count: usize = entries.len();
+    let mut doc_term_freqs: Vec<HashMap<String, f64>> = Vec::with_capacity(doc_count);
+    let mut doc_lengths: Vec<f64> = Vec::with_capacity(doc_count);
+    let mut doc_freq: HashMap<String, usize> = HashMap::new();
+    let mut total_len: f64 = 0.0;
+    for entry in entries.iter() {
+        let mut tf: HashMap<String, f64> = HashMap::new();
+        let mut weighted_len: f64 = 0.0;
+        for tok in tokenize_for_bm25(entry.get_key()).into_iter() {
+            let slot: &mut f64 = tf.entry(tok).or_insert(0.0);
+            *slot += 2.0;
+            weighted_len += 2.0;
+        }
+        for tag in entry.get_tags().iter() {
+            for tok in tokenize_for_bm25(tag).into_iter() {
+                let slot: &mut f64 = tf.entry(tok).or_insert(0.0);
+                *slot += 2.0;
+                weighted_len += 2.0;
+            }
+        }
+        for tok in tokenize_for_bm25(entry.get_content()).into_iter() {
+            let slot: &mut f64 = tf.entry(tok).or_insert(0.0);
+            *slot += 1.0;
+            weighted_len += 1.0;
+        }
+        for term in tf.keys() {
+            let df_slot: &mut usize = doc_freq.entry(term.clone()).or_insert(0);
+            *df_slot += 1;
+        }
+        total_len += weighted_len;
+        doc_lengths.push(weighted_len);
+        doc_term_freqs.push(tf);
+    }
+    let avg_dl: f64 = (total_len / (doc_count as f64)).max(1.0);
+    let n_f64: f64 = doc_count as f64;
+    let mut unique_query: Vec<String> = Vec::new();
+    let mut q_seen: HashSet<String> = HashSet::new();
+    for tok in query_tokens.into_iter() {
+        if q_seen.insert(tok.clone()) {
+            unique_query.push(tok);
+        }
+    }
+    let mut scored: Vec<OmniMemorySearchHit> = Vec::new();
+    for (idx, entry) in entries.iter().enumerate() {
+        let tf_map: &HashMap<String, f64> = &doc_term_freqs[idx];
+        let dl: f64 = doc_lengths[idx];
+        let mut score: f64 = 0.0;
+        for q_tok in unique_query.iter() {
+            let tf: f64 = tf_map.get(q_tok).copied().unwrap_or(0.0);
+            if tf <= 0.0 {
+                continue;
+            }
+            let df: f64 = doc_freq.get(q_tok).copied().unwrap_or(0) as f64;
+            let idf: f64 = (((n_f64 - df + 0.5) / (df + 0.5)) + 1.0).ln();
+            let denom: f64 = tf + BM25_K1 * (1.0 - BM25_B + BM25_B * (dl / avg_dl));
+            score += idf * ((tf * (BM25_K1 + 1.0)) / denom.max(0.0001));
+        }
+        if score > 0.0 {
+            scored.push(OmniMemorySearchHit::new(entry.clone(), score));
+        }
+    }
+    scored.sort_by(|a: &OmniMemorySearchHit, b: &OmniMemorySearchHit| {
+        b.get_score()
+            .total_cmp(&a.get_score())
+            .then_with(|| {
+                b.get_entry()
+                    .get_updated_at()
+                    .cmp(a.get_entry().get_updated_at())
+            })
+            .then_with(|| a.get_entry().get_key().cmp(b.get_entry().get_key()))
+    });
+    scored.truncate(limit);
+    scored
+}
+
+/// Validates that `raw_url` is a clean `http://` or `https://` URL without embedded whitespace.
+///
+/// # Arguments
+///
+/// - `&str` - Candidate URL string.
+///
+/// # Returns
+///
+/// - `Result<String, String>` - Trimmed validated URL or validation error.
+pub fn validate_http_url(raw_url: &str) -> Result<String, String> {
+    let trimmed: &str = raw_url.trim();
+    let lower: String = trimmed.to_ascii_lowercase();
+    let valid_scheme: bool =
+        lower.starts_with(OMNI_HTTP_SCHEME) || lower.starts_with(OMNI_HTTPS_SCHEME);
+    if !valid_scheme || trimmed.chars().any(char::is_whitespace) {
+        return Err(ERR_OMNI_INVALID_URL.to_string());
+    }
+    let after_scheme: &str = if lower.starts_with(OMNI_HTTPS_SCHEME) {
+        &trimmed[OMNI_HTTPS_SCHEME.len()..]
+    } else {
+        &trimmed[OMNI_HTTP_SCHEME.len()..]
+    };
+    let host: &str = after_scheme.split('/').next().unwrap_or("");
+    if host.is_empty() {
+        return Err(ERR_OMNI_INVALID_URL.to_string());
+    }
+    Ok(trimmed.to_string())
+}
+
+/// Percent-encodes a UTF-8 query component safely for HTTP query strings.
+///
+/// # Arguments
+///
+/// - `&str` - Raw query string.
+///
+/// # Returns
+///
+/// - `String` - RFC 3986 percent-encoded query value.
+#[must_use]
+pub fn url_encode_query_component(raw: &str) -> String {
+    let mut out: String = String::with_capacity(raw.len());
+    for byte in raw.as_bytes().iter().copied() {
+        let is_unreserved: bool =
+            byte.is_ascii_alphanumeric() || URL_UNRESERVED_PUNCT.contains(&byte);
+        if is_unreserved {
+            out.push(byte as char);
+        } else if byte == b' ' {
+            out.push('+');
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
+/// Decodes a percent-encoded URL component (treating `+` as space when decoding query parameters).
+///
+/// # Arguments
+///
+/// - `&str` - Percent-encoded input string.
+///
+/// # Returns
+///
+/// - `String` - Decoded UTF-8 string.
+#[must_use]
+pub fn url_decode_percent(raw: &str) -> String {
+    let bytes: &[u8] = raw.as_bytes();
+    let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
+    let mut idx: usize = 0;
+    while idx < bytes.len() {
+        let b: u8 = bytes[idx];
+        if b == b'+' {
+            out.push(b' ');
+            idx += 1;
+        } else if b == b'%' && idx + 2 < bytes.len() {
+            let hi: Option<u8> = hex_nibble(bytes[idx + 1]);
+            let lo: Option<u8> = hex_nibble(bytes[idx + 2]);
+            if let (Some(h), Some(l)) = (hi, lo) {
+                out.push((h << 4) | l);
+                idx += 3;
+                continue;
+            }
+            out.push(b);
+            idx += 1;
+        } else {
+            out.push(b);
+            idx += 1;
+        }
+    }
+    String::from_utf8_lossy(&out).to_string()
+}
+
+/// Converts a single ASCII hex digit byte into its numeric nibble `0..=15`.
+///
+/// # Arguments
+///
+/// - `u8` - ASCII byte candidate.
+///
+/// # Returns
+///
+/// - `Option<u8>` - Decoded 4-bit value when valid ASCII hex.
+#[must_use]
+fn hex_nibble(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
+}
+
+/// Resolves an HTTP redirect `Location` header relative to `current_url`.
+///
+/// # Arguments
+///
+/// - `&str` - Current absolute HTTP or HTTPS URL.
+/// - `&str` - Raw `Location` header value.
+///
+/// # Returns
+///
+/// - `Result<String, String>` - Next absolute HTTP/HTTPS URL or validation error.
+#[cfg(not(target_arch = "wasm32"))]
+fn resolve_omni_redirect_url(current_url: &str, location: &str) -> Result<String, String> {
+    let loc: &str = location.trim();
+    let lower_loc: String = loc.to_ascii_lowercase();
+    if lower_loc.starts_with(OMNI_HTTP_SCHEME) || lower_loc.starts_with(OMNI_HTTPS_SCHEME) {
+        return validate_http_url(loc);
+    }
+    let lower_cur: String = current_url.to_ascii_lowercase();
+    let (scheme, after_scheme): (&str, &str) = if lower_cur.starts_with(OMNI_HTTPS_SCHEME) {
+        (OMNI_HTTPS_SCHEME, &current_url[OMNI_HTTPS_SCHEME.len()..])
+    } else if lower_cur.starts_with(OMNI_HTTP_SCHEME) {
+        (OMNI_HTTP_SCHEME, &current_url[OMNI_HTTP_SCHEME.len()..])
+    } else {
+        return Err(ERR_OMNI_INVALID_URL.to_string());
+    };
+    let authority: &str = after_scheme.split('/').next().unwrap_or("");
+    if authority.is_empty() {
+        return Err(ERR_OMNI_INVALID_URL.to_string());
+    }
+    if let Some(proto_rel) = loc.strip_prefix("//") {
+        return validate_http_url(&format!("{scheme}{proto_rel}"));
+    }
+    if loc.starts_with('/') {
+        return validate_http_url(&format!("{scheme}{authority}{loc}"));
+    }
+    let base_dir: &str = current_url
+        .rsplit_once('/')
+        .map(|(prefix, _): (&str, &str)| prefix)
+        .unwrap_or(current_url);
+    validate_http_url(&format!("{base_dir}/{loc}"))
+}
+
+/// Performs a bounded HTTP GET using `http-request` with manual redirect tracking, returning `(final_url, status_code, content_type, body_text, redirect_count)`.
+///
+/// # Arguments
+///
+/// - `&str` - Initial HTTP or HTTPS URL.
+///
+/// # Returns
+///
+/// - `Result<(String, u16, String, String, usize), String>` - Final response metadata and decoded text body.
+#[cfg(not(target_arch = "wasm32"))]
+fn fetch_http_text_following_redirects(
+    initial_url: &str,
+) -> Result<(String, u16, String, String, usize), String> {
+    let validated: String = validate_http_url(initial_url)?;
+    let client: HttpClient = HttpClient::builder()
+        .timeout(OMNI_HTTP_TIMEOUT_MS)
+        .connect_timeout(OMNI_HTTP_CONNECT_TIMEOUT_MS)
+        .decode(true)
+        .no_redirect()
+        .build();
+    let mut current_url: String = validated;
+    let mut visited: HashSet<String> = HashSet::new();
+    for redirect_count in 0..=MAX_WEB_REDIRECTS {
+        if !visited.insert(current_url.clone()) {
+            return Err(ERR_OMNI_TOO_MANY_REDIRECTS.to_string());
+        }
+        let mut req: RequestBuilder = client.get(&current_url);
+        let _: &mut RequestBuilder = req
+            .header(OMNI_HEADER_USER_AGENT, OMNI_WEB_USER_AGENT)
+            .header(OMNI_HEADER_ACCEPT, OMNI_WEB_ACCEPT);
+        let resp: HttpResponse = req
+            .send()
+            .map_err(|err: RequestError| format!("HTTP GET `{current_url}` failed: {err}"))?;
+        let status: usize = resp.get_status_code();
+        if OMNI_HTTP_REDIRECT_STATUSES.contains(&status) {
+            let Some(loc) = resp.location() else {
+                return Err(format!("HTTP {status} redirect missing Location header"));
+            };
+            current_url = resolve_omni_redirect_url(&current_url, loc)?;
+            continue;
+        }
+        if !resp.is_success() {
+            return Err(format!("HTTP {status} fetching `{current_url}`"));
+        }
+        let content_type: String = resp.content_type().unwrap_or("").to_string();
+        let body: String = resp.text();
+        return Ok((
+            current_url,
+            status as u16,
+            content_type,
+            body,
+            redirect_count,
+        ));
+    }
+    Err(ERR_OMNI_TOO_MANY_REDIRECTS.to_string())
+}
+
+/// Decodes common named and numeric HTML character entities into UTF-8 text.
+///
+/// # Arguments
+///
+/// - `&str` - HTML text fragment possibly containing character entities.
+///
+/// # Returns
+///
+/// - `String` - Decoded UTF-8 text.
+#[must_use]
+pub fn decode_html_entities(input: &str) -> String {
+    let basic: String = input
+        .replace(HTML_ENT_AMP, "&")
+        .replace(HTML_ENT_LT, "<")
+        .replace(HTML_ENT_GT, ">")
+        .replace(HTML_ENT_QUOT, "\"")
+        .replace(HTML_ENT_SQ, "'")
+        .replace(HTML_ENT_APOS, "'")
+        .replace(HTML_ENT_NBSP, " ");
+    let mut out: String = String::with_capacity(basic.len());
+    let chars: Vec<char> = basic.chars().collect();
+    let mut idx: usize = 0;
+    while idx < chars.len() {
+        if chars[idx] == '&' && idx + 3 < chars.len() && chars[idx + 1] == '#' {
+            let mut end: usize = idx + 2;
+            while end < chars.len() && end - idx < 10 && chars[end] != ';' {
+                end += 1;
+            }
+            if end < chars.len() && chars[end] == ';' {
+                let num_str: String = chars[(idx + 2)..end].iter().collect();
+                let parsed: Option<u32> = if let Some(hex) = num_str
+                    .strip_prefix('x')
+                    .or_else(|| num_str.strip_prefix('X'))
+                {
+                    u32::from_str_radix(hex, 16).ok()
+                } else {
+                    num_str.parse::<u32>().ok()
+                };
+                if let Some(code) = parsed
+                    && let Some(decoded_ch) = char::from_u32(code)
+                {
+                    out.push(decoded_ch);
+                    idx = end + 1;
+                    continue;
+                }
+            }
+        }
+        out.push(chars[idx]);
+        idx += 1;
+    }
+    out
+}
+
+/// Strips all occurrences of `<tag ...>...</tag>` case-insensitively from `html`.
+///
+/// # Arguments
+///
+/// - `&str` - Source HTML string.
+/// - `&str` - Lowercase tag name to strip (for example `"script"`).
+///
+/// # Returns
+///
+/// - `String` - HTML with all matching tag subtrees removed.
+#[must_use]
+fn strip_html_block_tag(html: &str, tag: &str) -> String {
+    let open_pat: String = format!("<{tag}");
+    let close_pat: String = format!("</{tag}>");
+    let mut current: String = html.to_string();
+    loop {
+        let lower: String = current.to_ascii_lowercase();
+        let Some(start) = lower.find(&open_pat) else {
+            break;
+        };
+        let after_open: usize = start + open_pat.len();
+        let valid_boundary: bool = lower
+            .as_bytes()
+            .get(after_open)
+            .is_none_or(|b: &u8| HTML_TAG_BOUNDARY_BYTES.contains(b));
+        if !valid_boundary {
+            let mut rebuilt: String = String::with_capacity(current.len());
+            rebuilt.push_str(&current[..after_open]);
+            rebuilt.push_str(&strip_html_block_tag(&current[after_open..], tag));
+            return rebuilt;
+        }
+        let end: usize = if let Some(close_rel) = lower[after_open..].find(&close_pat) {
+            after_open + close_rel + close_pat.len()
+        } else {
+            current.len()
+        };
+        let mut next: String = String::with_capacity(current.len().saturating_sub(end - start));
+        next.push_str(&current[..start]);
+        next.push_str(&current[end..]);
+        current = next;
+    }
+    current
+}
+
+/// Strips all HTML comments (`<!-- ... -->`) from `html`.
+///
+/// # Arguments
+///
+/// - `&str` - Source HTML string.
+///
+/// # Returns
+///
+/// - `String` - HTML with comments removed.
+#[must_use]
+fn strip_html_comments(html: &str) -> String {
+    let mut current: String = html.to_string();
+    while let Some(start) = current.find(HTML_COMMENT_OPEN) {
+        let after_open: usize = start + HTML_COMMENT_OPEN.len();
+        let end: usize = if let Some(close_rel) = current[after_open..].find(HTML_COMMENT_CLOSE) {
+            after_open + close_rel + HTML_COMMENT_CLOSE.len()
+        } else {
+            current.len()
+        };
+        let mut next: String = String::with_capacity(current.len().saturating_sub(end - start));
+        next.push_str(&current[..start]);
+        next.push_str(&current[end..]);
+        current = next;
+    }
+    current
+}
+
+/// Extracts the decoded text inside the first `<title>...</title>` element when present.
+///
+/// # Arguments
+///
+/// - `&str` - Raw HTML document.
+///
+/// # Returns
+///
+/// - `String` - Trimmed decoded title text or empty string.
+#[must_use]
+fn extract_html_title(html: &str) -> String {
+    let lower: String = html.to_ascii_lowercase();
+    let Some(open_idx) = lower.find(HTML_TITLE_OPEN) else {
+        return String::new();
+    };
+    let Some(gt_rel) = lower[open_idx..].find('>') else {
+        return String::new();
+    };
+    let content_start: usize = open_idx + gt_rel + 1;
+    let Some(close_rel) = lower[content_start..].find(HTML_TITLE_CLOSE) else {
+        return String::new();
+    };
+    let raw_title: &str = &html[content_start..(content_start + close_rel)];
+    decode_html_entities(raw_title)
+        .split_whitespace()
+        .collect::<Vec<&str>>()
+        .join(" ")
+}
+
+/// Extracts an `href="..."` or `href='...'` attribute value from an HTML opening tag string.
+///
+/// # Arguments
+///
+/// - `&str` - Tag body between `<` and `>`.
+///
+/// # Returns
+///
+/// - `Option<String>` - Decoded href string when present and non-empty.
+#[must_use]
+fn extract_href_attr(tag_body: &str) -> Option<String> {
+    let lower: String = tag_body.to_ascii_lowercase();
+    let idx: usize = lower.find(HTML_ATTR_HREF)?;
+    let rest: &str = tag_body[(idx + HTML_ATTR_HREF.len())..].trim_start();
+    let raw: &str = if let Some(after_q) = rest.strip_prefix('"') {
+        after_q.split('"').next().unwrap_or("")
+    } else if let Some(after_q) = rest.strip_prefix('\'') {
+        after_q.split('\'').next().unwrap_or("")
+    } else {
+        rest.split_whitespace().next().unwrap_or("")
+    };
+    let decoded: String = decode_html_entities(raw).trim().to_string();
+    if decoded.is_empty() {
+        None
+    } else {
+        Some(decoded)
+    }
+}
+
+/// Extracts the inner plain text of an HTML fragment by stripping all angle-bracket tags and decoding entities.
+///
+/// # Arguments
+///
+/// - `&str` - HTML fragment.
+///
+/// # Returns
+///
+/// - `String` - Normalized single-space plain text.
+#[must_use]
+fn strip_all_tags_plain(fragment: &str) -> String {
+    let mut out: String = String::with_capacity(fragment.len());
+    let mut in_tag: bool = false;
+    for ch in fragment.chars() {
+        if ch == '<' {
+            in_tag = true;
+            out.push(' ');
+        } else if ch == '>' {
+            in_tag = false;
+        } else if !in_tag {
+            out.push(ch);
+        }
+    }
+    decode_html_entities(&out)
+        .split_whitespace()
+        .collect::<Vec<&str>>()
+        .join(" ")
+}
+
+/// Converts an HTML document into `(title, clean_markdown)` by stripping scripts/styles/noscript/svg/comments and preserving headings, links, list items, and paragraphs.
+///
+/// # Arguments
+///
+/// - `&str` - Raw HTML document string.
+///
+/// # Returns
+///
+/// - `(String, String)` - Extracted page title and readable Markdown text.
+#[must_use]
+pub fn html_to_clean_markdown(html: &str) -> (String, String) {
+    let title: String = extract_html_title(html);
+    let mut cleaned: String = strip_html_comments(html);
+    for tag in HTML_STRIP_BLOCKS.iter() {
+        cleaned = strip_html_block_tag(&cleaned, tag);
+    }
+    cleaned = strip_html_block_tag(&cleaned, "title");
+    let mut out: String = String::with_capacity(cleaned.len() / 2);
+    let bytes: &[u8] = cleaned.as_bytes();
+    let mut idx: usize = 0;
+    let mut active_link_href: Option<String> = None;
+    let mut active_link_text: String = String::new();
+    while idx < bytes.len() {
+        if bytes[idx] == b'<' {
+            let Some(rel_end) = cleaned[idx..].find('>') else {
+                break;
+            };
+            let tag_inner: &str = cleaned[(idx + 1)..(idx + rel_end)].trim();
+            idx += rel_end + 1;
+            let is_closing: bool = tag_inner.starts_with('/');
+            let name_src: &str = tag_inner.trim_start_matches('/');
+            let tag_name: String = name_src
+                .split(|c: char| c.is_whitespace() || c == '/')
+                .next()
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            if tag_name == "a" {
+                if !is_closing {
+                    active_link_href = extract_href_attr(tag_inner);
+                    active_link_text.clear();
+                } else {
+                    let link_label: String = decode_html_entities(&active_link_text)
+                        .split_whitespace()
+                        .collect::<Vec<&str>>()
+                        .join(" ");
+                    if let Some(href) = active_link_href.take() {
+                        if !link_label.is_empty() {
+                            out.push_str(&format!("[{link_label}]({href})"));
+                        }
+                    } else if !link_label.is_empty() {
+                        out.push_str(&link_label);
+                    }
+                    active_link_text.clear();
+                }
+                continue;
+            }
+            if active_link_href.is_some() {
+                continue;
+            }
+            match tag_name.as_str() {
+                "h1" if !is_closing => out.push_str("\n\n# "),
+                "h2" if !is_closing => out.push_str("\n\n## "),
+                "h3" if !is_closing => out.push_str("\n\n### "),
+                "h4" if !is_closing => out.push_str("\n\n#### "),
+                "h5" if !is_closing => out.push_str("\n\n##### "),
+                "h6" if !is_closing => out.push_str("\n\n###### "),
+                "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => out.push_str("\n\n"),
+                "li" if !is_closing => out.push_str("\n- "),
+                "li" => out.push('\n'),
+                _ if HTML_BLOCK_TAGS.contains(&tag_name.as_str()) => out.push('\n'),
+                _ => {}
+            }
+            continue;
+        }
+        let next_lt: usize = cleaned[idx..]
+            .find('<')
+            .map(|off: usize| idx + off)
+            .unwrap_or(cleaned.len());
+        let text_chunk: &str = &cleaned[idx..next_lt];
+        if active_link_href.is_some() {
+            active_link_text.push_str(text_chunk);
+        } else {
+            out.push_str(&decode_html_entities(text_chunk));
+        }
+        idx = next_lt;
+    }
+    let mut normalized_lines: Vec<String> = Vec::new();
+    let mut last_blank: bool = true;
+    for raw_line in out.lines() {
+        let collapsed: String = raw_line.split_whitespace().collect::<Vec<&str>>().join(" ");
+        if collapsed.is_empty() {
+            if !last_blank {
+                normalized_lines.push(String::new());
+                last_blank = true;
+            }
+        } else {
+            normalized_lines.push(collapsed);
+            last_blank = false;
+        }
+    }
+    let body: String = normalized_lines.join("\n").trim().to_string();
+    (title, body)
+}
+
+/// Fetches `url` over HTTP or HTTPS following redirects via `http-request` and returns clean readable Markdown bounded to `max_chars`.
+///
+/// # Arguments
+///
+/// - `&str` - Target `http://` or `https://` URL.
+/// - `usize` - Maximum characters in the returned body (`0` defaults to [`DEFAULT_WEB_FETCH_MAX_CHARS`]).
+///
+/// # Returns
+///
+/// - `Result<WebFetchResult, String>` - Structured fetch result with title, Markdown body, status, and redirect count.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn execute_web_fetch(url: &str, max_chars: usize) -> Result<WebFetchResult, String> {
+    let effective_max: usize = if max_chars == 0 {
+        DEFAULT_WEB_FETCH_MAX_CHARS
+    } else {
+        max_chars
+    };
+    let (final_url, status_code, content_type, body, redirect_count): (
+        String,
+        u16,
+        String,
+        String,
+        usize,
+    ) = fetch_http_text_following_redirects(url)?;
+    let ct_lower: String = content_type.to_ascii_lowercase();
+    let trimmed_start: String = body
+        .trim_start()
+        .chars()
+        .take(32)
+        .collect::<String>()
+        .to_ascii_lowercase();
+    let is_html: bool = ct_lower.contains(OMNI_CONTENT_TYPE_HTML)
+        || trimmed_start.starts_with(HTML_DOCTYPE_MARKER)
+        || trimmed_start.starts_with(HTML_ROOT_MARKER);
+    let (title, full_text): (String, String) = if is_html {
+        html_to_clean_markdown(&body)
+    } else {
+        (String::new(), body.trim().to_string())
+    };
+    let total_chars: usize = full_text.chars().count();
+    let truncated: bool = total_chars > effective_max;
+    let markdown: String = if truncated {
+        full_text.chars().take(effective_max).collect()
+    } else {
+        full_text
+    };
+    Ok(WebFetchResult::new(
+        final_url,
+        status_code,
+        content_type,
+        title,
+        markdown,
+        truncated,
+        redirect_count,
+    ))
+}
+
+/// WebAssembly stub rejecting network `web_fetch` cleanly.
+///
+/// # Arguments
+///
+/// - `&str` - Ignored URL on WebAssembly.
+/// - `usize` - Ignored character cap on WebAssembly.
+///
+/// # Returns
+///
+/// - `Result<WebFetchResult, String>` - Unsupported error diagnostic on WebAssembly.
+#[cfg(target_arch = "wasm32")]
+pub fn execute_web_fetch(url: &str, max_chars: usize) -> Result<WebFetchResult, String> {
+    let _: (&str, usize) = (url, max_chars);
+    Err(ERR_OMNI_WASM_UNSUPPORTED.to_string())
+}
+
+/// Unwraps DuckDuckGo `/l/?uddg=<encoded_url>` redirect links into their real target URLs.
+///
+/// # Arguments
+///
+/// - `&str` - Raw anchor `href` attribute value.
+///
+/// # Returns
+///
+/// - `String` - Unwrapped destination URL string.
+#[must_use]
+fn unwrap_search_result_url(raw_href: &str) -> String {
+    let trimmed: &str = raw_href.trim();
+    if let Some(pos) = trimmed.find(DDG_UDDG_PARAM) {
+        let after: &str = &trimmed[(pos + DDG_UDDG_PARAM.len())..];
+        let encoded: &str = after.split('&').next().unwrap_or("");
+        let decoded: String = url_decode_percent(encoded);
+        if !decoded.is_empty() {
+            return decoded;
+        }
+    }
+    if let Some(proto_rel) = trimmed.strip_prefix("//") {
+        return format!("{OMNI_HTTPS_SCHEME}{proto_rel}");
+    }
+    trimmed.to_string()
+}
+
+/// Extracts structured [`WebSearchHit`] entries from DuckDuckGo HTML or generic search result HTML.
+///
+/// # Arguments
+///
+/// - `&str` - HTML response body returned by a search endpoint.
+/// - `usize` - Maximum number of hits to extract.
+///
+/// # Returns
+///
+/// - `Vec<WebSearchHit>` - Extracted search result titles, URLs, and snippets.
+#[must_use]
+pub fn parse_web_search_html(html: &str, max_results: usize) -> Vec<WebSearchHit> {
+    if max_results == 0 {
+        return Vec::new();
+    }
+    let mut hits: Vec<WebSearchHit> = Vec::new();
+    let lower: String = html.to_ascii_lowercase();
+    let mut cursor: usize = 0;
+    while hits.len() < max_results && cursor < html.len() {
+        let Some(rel_class) = lower[cursor..].find(DDG_RESULT_ANCHOR_CLASS) else {
+            break;
+        };
+        let class_pos: usize = cursor + rel_class;
+        let Some(tag_start) = lower[..class_pos].rfind(HTML_ANCHOR_OPEN) else {
+            cursor = class_pos + DDG_RESULT_ANCHOR_CLASS.len();
+            continue;
+        };
+        let Some(gt_rel) = html[tag_start..].find('>') else {
+            break;
+        };
+        let tag_end: usize = tag_start + gt_rel;
+        let tag_inner: &str = &html[(tag_start + 1)..tag_end];
+        let Some(close_rel) = lower[(tag_end + 1)..].find(HTML_ANCHOR_CLOSE) else {
+            cursor = tag_end + 1;
+            continue;
+        };
+        let inner_html: &str = &html[(tag_end + 1)..(tag_end + 1 + close_rel)];
+        let after_anchor: usize = tag_end + 1 + close_rel + HTML_ANCHOR_CLOSE.len();
+        let next_anchor_pos: usize = lower[after_anchor..]
+            .find(DDG_RESULT_ANCHOR_CLASS)
+            .map(|off: usize| after_anchor + off)
+            .unwrap_or(html.len());
+        let snippet: String = extract_ddg_snippet(&html[after_anchor..next_anchor_pos]);
+        let title: String = strip_all_tags_plain(inner_html);
+        if let Some(raw_href) = extract_href_attr(tag_inner) {
+            let resolved_url: String = unwrap_search_result_url(&raw_href);
+            if !title.is_empty() && !resolved_url.is_empty() {
+                hits.push(WebSearchHit::new(title, resolved_url, snippet));
+            }
+        }
+        cursor = after_anchor;
+    }
+    if !hits.is_empty() {
+        return hits;
+    }
+    let mut seen_urls: HashSet<String> = HashSet::new();
+    cursor = 0;
+    while hits.len() < max_results && cursor < html.len() {
+        let Some(rel_a) = lower[cursor..].find(HTML_ANCHOR_OPEN) else {
+            break;
+        };
+        let tag_start: usize = cursor + rel_a;
+        let Some(gt_rel) = html[tag_start..].find('>') else {
+            break;
+        };
+        let tag_end: usize = tag_start + gt_rel;
+        let tag_inner: &str = &html[(tag_start + 1)..tag_end];
+        let Some(close_rel) = lower[(tag_end + 1)..].find(HTML_ANCHOR_CLOSE) else {
+            cursor = tag_end + 1;
+            continue;
+        };
+        let inner_html: &str = &html[(tag_end + 1)..(tag_end + 1 + close_rel)];
+        cursor = tag_end + 1 + close_rel + HTML_ANCHOR_CLOSE.len();
+        let title: String = strip_all_tags_plain(inner_html);
+        if let Some(raw_href) = extract_href_attr(tag_inner) {
+            let resolved_url: String = unwrap_search_result_url(&raw_href);
+            let is_http: bool = resolved_url.starts_with(OMNI_HTTP_SCHEME)
+                || resolved_url.starts_with(OMNI_HTTPS_SCHEME);
+            if is_http && !title.is_empty() && seen_urls.insert(resolved_url.clone()) {
+                hits.push(WebSearchHit::new(title, resolved_url, String::new()));
+            }
+        }
+    }
+    hits
+}
+
+/// Extracts the text of the first element carrying `result__snippet` inside a single search result slice.
+///
+/// # Arguments
+///
+/// - `&str` - HTML slice between two DuckDuckGo result anchors.
+///
+/// # Returns
+///
+/// - `String` - Decoded plain-text snippet or empty string.
+#[must_use]
+fn extract_ddg_snippet(slice: &str) -> String {
+    let lower: String = slice.to_ascii_lowercase();
+    let Some(class_pos) = lower.find(DDG_RESULT_SNIPPET_CLASS) else {
+        return String::new();
+    };
+    let Some(gt_rel) = slice[class_pos..].find('>') else {
+        return String::new();
+    };
+    let content_start: usize = class_pos + gt_rel + 1;
+    let Some(close_rel) = slice[content_start..].find("</") else {
+        return String::new();
+    };
+    strip_all_tags_plain(&slice[content_start..(content_start + close_rel)])
+}
+
+/// Parses structured [`WebSearchHit`] items from a JSON search response (`{"results": [...]}` or `[...]`).
+///
+/// # Arguments
+///
+/// - `&str` - JSON response body.
+/// - `usize` - Maximum number of hits to extract.
+///
+/// # Returns
+///
+/// - `Vec<WebSearchHit>` - Parsed search hits.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+fn parse_web_search_json(body: &str, max_results: usize) -> Vec<WebSearchHit> {
+    let Ok(val) = from_str::<Value>(body) else {
+        return Vec::new();
+    };
+    let items_opt: Option<&Vec<Value>> = val
+        .as_array()
+        .or_else(|| val.get(OMNI_KEY_RESULTS).and_then(|v: &Value| v.as_array()))
+        .or_else(|| val.get(OMNI_KEY_HITS).and_then(|v: &Value| v.as_array()));
+    let Some(items) = items_opt else {
+        return Vec::new();
+    };
+    let mut hits: Vec<WebSearchHit> = Vec::new();
+    for item in items.iter().take(max_results) {
+        let title: String = item
+            .get(OMNI_KEY_TITLE)
+            .and_then(|v: &Value| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let url: String = item
+            .get(OMNI_KEY_URL)
+            .or_else(|| item.get(SEARCH_KEY_LINK))
+            .and_then(|v: &Value| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let snippet: String = item
+            .get(OMNI_KEY_SNIPPET)
+            .or_else(|| item.get(SEARCH_KEY_DESCRIPTION))
+            .and_then(|v: &Value| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        if !title.is_empty() && !url.is_empty() {
+            hits.push(WebSearchHit::new(title, url, snippet));
+        }
+    }
+    hits
+}
+
+/// Queries a configurable search endpoint (or DuckDuckGo HTML by default) via `http-request` and returns structured search hits.
+///
+/// # Arguments
+///
+/// - `&str` - Search query string.
+/// - `usize` - Maximum number of hits (`0` defaults to [`DEFAULT_WEB_SEARCH_MAX_RESULTS`]).
+/// - `Option<&str>` - Optional custom HTTP/HTTPS search endpoint override.
+///
+/// # Returns
+///
+/// - `Result<Vec<WebSearchHit>, String>` - Structured list of search hits or network/validation error.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn execute_web_search(
+    query: &str,
+    max_results: usize,
+    endpoint_override: Option<&str>,
+) -> Result<Vec<WebSearchHit>, String> {
+    let trimmed_query: &str = query.trim();
+    if trimmed_query.is_empty() {
+        return Err(ERR_OMNI_EMPTY_QUERY.to_string());
+    }
+    let effective_max: usize = if max_results == 0 {
+        DEFAULT_WEB_SEARCH_MAX_RESULTS
+    } else {
+        max_results
+    };
+    let base_endpoint: String = match endpoint_override
+        .map(str::trim)
+        .filter(|s: &&str| !s.is_empty())
+    {
+        Some(custom) => validate_http_url(custom)?,
+        None => DEFAULT_WEB_SEARCH_ENDPOINT.to_string(),
+    };
+    let encoded_q: String = url_encode_query_component(trimmed_query);
+    let search_url: String = if base_endpoint.contains('?') {
+        format!("{base_endpoint}&q={encoded_q}")
+    } else {
+        format!("{base_endpoint}?q={encoded_q}")
+    };
+    let (_final_url, _status, content_type, body, _redirects): (
+        String,
+        u16,
+        String,
+        String,
+        usize,
+    ) = fetch_http_text_following_redirects(&search_url)?;
+    let ct_lower: String = content_type.to_ascii_lowercase();
+    if ct_lower.contains(OMNI_CONTENT_TYPE_JSON)
+        || body.trim_start().starts_with('{')
+        || body.trim_start().starts_with('[')
+    {
+        let json_hits: Vec<WebSearchHit> = parse_web_search_json(&body, effective_max);
+        if !json_hits.is_empty() {
+            return Ok(json_hits);
+        }
+    }
+    Ok(parse_web_search_html(&body, effective_max))
+}
+
+/// WebAssembly stub rejecting network `web_search` cleanly.
+///
+/// # Arguments
+///
+/// - `&str` - Ignored query on WebAssembly.
+/// - `usize` - Ignored max results on WebAssembly.
+/// - `Option<&str>` - Ignored endpoint override on WebAssembly.
+///
+/// # Returns
+///
+/// - `Result<Vec<WebSearchHit>, String>` - Unsupported error diagnostic on WebAssembly.
+#[cfg(target_arch = "wasm32")]
+pub fn execute_web_search(
+    query: &str,
+    max_results: usize,
+    endpoint_override: Option<&str>,
+) -> Result<Vec<WebSearchHit>, String> {
+    let _: (&str, usize, Option<&str>) = (query, max_results, endpoint_override);
+    Err(ERR_OMNI_WASM_UNSUPPORTED.to_string())
+}
+
+/// Runs a read-only `git status --porcelain=v1 -b` inside `workspace_root` and returns a structured [`GitStatusSnapshot`].
+///
+/// # Arguments
+///
+/// - `&Path` - Active workspace root directory.
+///
+/// # Returns
+///
+/// - `Result<GitStatusSnapshot, String>` - Structured branch and changed-file status snapshot.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn execute_git_status(workspace_root: &Path) -> Result<GitStatusSnapshot, String> {
+    let output: Output = Command::new(OMNI_GIT_CMD)
+        .arg(OMNI_GIT_ARG_C)
+        .arg(workspace_root)
+        .arg(OMNI_GIT_ARG_STATUS)
+        .arg(OMNI_GIT_ARG_PORCELAIN)
+        .arg(OMNI_GIT_ARG_BRANCH)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|err: io::Error| format!("git status failed to spawn: {err}"))?;
+    if !output.status.success() {
+        let stderr: String = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(format!("git status failed: {stderr}"));
+    }
+    let stdout: String = String::from_utf8_lossy(&output.stdout).to_string();
+    let mut branch: String = String::new();
+    let mut entries: Vec<GitStatusEntry> = Vec::new();
+    for line in stdout.lines() {
+        if let Some(rest) = line.strip_prefix(OMNI_GIT_BRANCH_PREFIX) {
+            branch = rest.trim().to_string();
+            continue;
+        }
+        if line.len() >= 4 {
+            let index_status: String = line[0..1].to_string();
+            let worktree_status: String = line[1..2].to_string();
+            let path: String = line[3..].trim().to_string();
+            entries.push(GitStatusEntry::new(index_status, worktree_status, path));
+        }
+    }
+    let clean: bool = entries.is_empty();
+    Ok(GitStatusSnapshot::new(branch, clean, entries))
+}
+
+/// WebAssembly stub rejecting `git_status` cleanly.
+///
+/// # Arguments
+///
+/// - `&Path` - Ignored workspace root on WebAssembly.
+///
+/// # Returns
+///
+/// - `Result<GitStatusSnapshot, String>` - Unsupported error on WebAssembly.
+#[cfg(target_arch = "wasm32")]
+pub fn execute_git_status(workspace_root: &Path) -> Result<GitStatusSnapshot, String> {
+    let _: &Path = workspace_root;
+    Err(ERR_OMNI_WASM_UNSUPPORTED.to_string())
+}
+
+/// Runs a read-only `git diff` inside `workspace_root`, optionally scoped to `rel_path` and/or `--cached` staged changes.
+///
+/// # Arguments
+///
+/// - `&Path` - Active workspace root directory.
+/// - `Option<&str>` - Optional workspace-relative path filter (validated against traversal).
+/// - `bool` - When `true`, inspects staged (`--cached`) changes.
+///
+/// # Returns
+///
+/// - `Result<String, String>` - Bounded unified diff text or error.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn execute_git_diff(
+    workspace_root: &Path,
+    rel_path: Option<&str>,
+    staged: bool,
+) -> Result<String, String> {
+    let validated_rel: Option<String> =
+        match rel_path.map(str::trim).filter(|s: &&str| !s.is_empty()) {
+            Some(raw) => {
+                let _: PathBuf = resolve_workspace_path(workspace_root, raw)?;
+                Some(raw.trim_start_matches("./").to_string())
+            }
+            None => None,
+        };
+    let mut cmd: Command = Command::new(OMNI_GIT_CMD);
+    let _: &mut Command = cmd
+        .arg(OMNI_GIT_ARG_C)
+        .arg(workspace_root)
+        .arg(OMNI_GIT_ARG_DIFF);
+    if staged {
+        let _: &mut Command = cmd.arg(OMNI_GIT_ARG_CACHED);
+    }
+    if let Some(ref clean_rel) = validated_rel {
+        let _: &mut Command = cmd.arg(OMNI_GIT_ARG_SEP).arg(clean_rel);
+    }
+    let output: Output = cmd
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|err: io::Error| format!("git diff failed to spawn: {err}"))?;
+    if !output.status.success() {
+        let stderr: String = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(format!("git diff failed: {stderr}"));
+    }
+    let text: String = String::from_utf8_lossy(&output.stdout).to_string();
+    if text.chars().count() > MAX_GIT_DIFF_CHARS {
+        let prefix: String = text.chars().take(MAX_GIT_DIFF_CHARS).collect();
+        return Ok(format!("{prefix}{GIT_DIFF_TRUNCATED_NOTE}"));
+    }
+    Ok(text)
+}
+
+/// WebAssembly stub rejecting `git_diff` cleanly.
+///
+/// # Arguments
+///
+/// - `&Path` - Ignored workspace root on WebAssembly.
+/// - `Option<&str>` - Ignored path filter on WebAssembly.
+/// - `bool` - Ignored staged flag on WebAssembly.
+///
+/// # Returns
+///
+/// - `Result<String, String>` - Unsupported error on WebAssembly.
+#[cfg(target_arch = "wasm32")]
+pub fn execute_git_diff(
+    workspace_root: &Path,
+    rel_path: Option<&str>,
+    staged: bool,
+) -> Result<String, String> {
+    let _: (&Path, Option<&str>, bool) = (workspace_root, rel_path, staged);
+    Err(ERR_OMNI_WASM_UNSUPPORTED.to_string())
+}
+
+/// Runs a read-only `git log` inside `workspace_root` and returns structured [`GitLogEntry`] commit metadata.
+///
+/// # Arguments
+///
+/// - `&Path` - Active workspace root directory.
+/// - `usize` - Maximum number of commits (`0` defaults to [`DEFAULT_GIT_LOG_LIMIT`], clamped to [`MAX_GIT_LOG_LIMIT`]).
+///
+/// # Returns
+///
+/// - `Result<Vec<GitLogEntry>, String>` - Ordered list of recent commits.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn execute_git_log(workspace_root: &Path, limit: usize) -> Result<Vec<GitLogEntry>, String> {
+    let effective_limit: usize = if limit == 0 {
+        DEFAULT_GIT_LOG_LIMIT
+    } else {
+        limit.min(MAX_GIT_LOG_LIMIT)
+    };
+    let output: Output = Command::new(OMNI_GIT_CMD)
+        .arg(OMNI_GIT_ARG_C)
+        .arg(workspace_root)
+        .arg(OMNI_GIT_ARG_LOG)
+        .arg(OMNI_GIT_ARG_COUNT)
+        .arg(effective_limit.to_string())
+        .arg(OMNI_GIT_LOG_PRETTY)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|err: io::Error| format!("git log failed to spawn: {err}"))?;
+    if !output.status.success() {
+        let stderr: String = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(format!("git log failed: {stderr}"));
+    }
+    let stdout: String = String::from_utf8_lossy(&output.stdout).to_string();
+    let mut entries: Vec<GitLogEntry> = Vec::new();
+    for line in stdout.lines() {
+        let parts: Vec<&str> = line.split('\x1f').collect();
+        if parts.len() >= 5 {
+            entries.push(GitLogEntry::new(
+                parts[0].to_string(),
+                parts[1].to_string(),
+                parts[2].to_string(),
+                parts[3].to_string(),
+                parts[4].to_string(),
+            ));
+        }
+    }
+    Ok(entries)
+}
+
+/// WebAssembly stub rejecting `git_log` cleanly.
+///
+/// # Arguments
+///
+/// - `&Path` - Ignored workspace root on WebAssembly.
+/// - `usize` - Ignored limit on WebAssembly.
+///
+/// # Returns
+///
+/// - `Result<Vec<GitLogEntry>, String>` - Unsupported error on WebAssembly.
+#[cfg(target_arch = "wasm32")]
+pub fn execute_git_log(workspace_root: &Path, limit: usize) -> Result<Vec<GitLogEntry>, String> {
+    let _: (&Path, usize) = (workspace_root, limit);
+    Err(ERR_OMNI_WASM_UNSUPPORTED.to_string())
+}
+
+/// Validates a non-root, non-`.git`, traversal-safe file path strictly inside `workspace_root`.
+///
+/// # Arguments
+///
+/// - `&Path` - Workspace root directory.
+/// - `&str` - Workspace-relative file path.
+///
+/// # Returns
+///
+/// - `Result<PathBuf, String>` - Safe resolved path inside `workspace_root`.
+fn resolve_strict_mutable_workspace_file(
+    workspace_root: &Path,
+    rel_path: &str,
+) -> Result<PathBuf, String> {
+    let trimmed: &str = rel_path.trim().trim_start_matches("./");
+    if trimmed.is_empty() || trimmed == "." {
+        return Err(ERR_OMNI_FORBIDDEN_PATH.to_string());
+    }
+    for comp in Path::new(trimmed).components() {
+        if let Component::Normal(seg) = comp
+            && seg == OsStr::new(GIT_META_DIR_NAME)
+        {
+            return Err(ERR_OMNI_FORBIDDEN_PATH.to_string());
+        }
+    }
+    let resolved: PathBuf = resolve_workspace_path(workspace_root, trimmed)?;
+    if resolved == workspace_root {
+        return Err(ERR_OMNI_FORBIDDEN_PATH.to_string());
+    }
+    if let (Ok(canon_root), Some(parent)) = (fs::canonicalize(workspace_root), resolved.parent())
+        && let Ok(canon_parent) = fs::canonicalize(parent)
+        && !canon_parent.starts_with(&canon_root)
+    {
+        return Err(ERR_OMNI_FORBIDDEN_PATH.to_string());
+    }
+    Ok(resolved)
+}
+
+/// Safely deletes a regular file strictly inside `workspace_root`, rejecting `..` traversal, outside paths, `.git`, and directories.
+///
+/// # Arguments
+///
+/// - `&Path` - Active workspace root directory.
+/// - `&str` - Workspace-relative file path to delete.
+///
+/// # Returns
+///
+/// - `Result<String, String>` - Normalized deleted relative path on success or error diagnostic.
+pub fn execute_delete_file(workspace_root: &Path, rel_path: &str) -> Result<String, String> {
+    let target: PathBuf = resolve_strict_mutable_workspace_file(workspace_root, rel_path)?;
+    let meta: Metadata = fs::symlink_metadata(&target)
+        .map_err(|err: io::Error| format!("cannot inspect `{rel_path}`: {err}"))?;
+    if meta.is_dir() {
+        return Err(ERR_OMNI_DELETE_NOT_FILE.to_string());
+    }
+    fs::remove_file(&target)
+        .map_err(|err: io::Error| format!("delete `{rel_path}` failed: {err}"))?;
+    Ok(rel_path.trim().trim_start_matches("./").to_string())
+}
+
+/// Safely moves or renames a file strictly inside `workspace_root`, rejecting `..` traversal, outside paths, and `.git`.
+///
+/// # Arguments
+///
+/// - `&Path` - Active workspace root directory.
+/// - `&str` - Workspace-relative source path.
+/// - `&str` - Workspace-relative destination path.
+///
+/// # Returns
+///
+/// - `Result<String, String>` - Normalized destination relative path on success or error diagnostic.
+pub fn execute_move_file(
+    workspace_root: &Path,
+    from_rel: &str,
+    to_rel: &str,
+) -> Result<String, String> {
+    let src: PathBuf = resolve_strict_mutable_workspace_file(workspace_root, from_rel)?;
+    let dst: PathBuf = resolve_strict_mutable_workspace_file(workspace_root, to_rel)?;
+    if !src.exists() {
+        return Err(ERR_OMNI_MOVE_SOURCE_MISSING.to_string());
+    }
+    if let Some(parent) = dst.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent)
+            .map_err(|err: io::Error| format!("create destination parent failed: {err}"))?;
+    }
+    fs::rename(&src, &dst)
+        .map_err(|err: io::Error| format!("move `{from_rel}` -> `{to_rel}` failed: {err}"))?;
+    Ok(to_rel.trim().trim_start_matches("./").to_string())
+}
+
+/// Encodes arbitrary bytes into standard RFC 4648 base64 without external dependencies.
+///
+/// # Arguments
+///
+/// - `&[u8]` - Raw binary input bytes.
+///
+/// # Returns
+///
+/// - `String` - Base64-encoded ASCII string.
+#[must_use]
+pub fn encode_base64_standard(input: &[u8]) -> String {
+    let mut out: String = String::with_capacity(input.len().div_ceil(3) * 4);
+    let mut idx: usize = 0;
+    while idx < input.len() {
+        let b0: u32 = u32::from(input[idx]);
+        let has_b1: bool = idx + 1 < input.len();
+        let has_b2: bool = idx + 2 < input.len();
+        let b1: u32 = if has_b1 { u32::from(input[idx + 1]) } else { 0 };
+        let b2: u32 = if has_b2 { u32::from(input[idx + 2]) } else { 0 };
+        let triple: u32 = (b0 << 16) | (b1 << 8) | b2;
+        out.push(BASE64_ALPHABET[((triple >> 18) & 0x3F) as usize] as char);
+        out.push(BASE64_ALPHABET[((triple >> 12) & 0x3F) as usize] as char);
+        if has_b1 {
+            out.push(BASE64_ALPHABET[((triple >> 6) & 0x3F) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if has_b2 {
+            out.push(BASE64_ALPHABET[(triple & 0x3F) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        idx += 3;
+    }
+    out
+}
+
+/// Parses binary headers for PNG, JPEG, GIF, and WebP images to extract `(format, width, height)`.
+///
+/// # Arguments
+///
+/// - `&[u8]` - Raw image file bytes.
+///
+/// # Returns
+///
+/// - `Option<(ImageFormatKind, u32, u32)>` - Detected image format and pixel dimensions.
+#[must_use]
+fn parse_image_dimensions(bytes: &[u8]) -> Option<(ImageFormatKind, u32, u32)> {
+    if bytes.len() >= 24 && bytes[0..8] == PNG_MAGIC && bytes[12..16] == PNG_IHDR_TAG {
+        let w: u32 = u32::from_be_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]);
+        let h: u32 = u32::from_be_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]);
+        return Some((ImageFormatKind::Png, w, h));
+    }
+    if bytes.len() >= 10 && (bytes[0..6] == GIF87A_MAGIC || bytes[0..6] == GIF89A_MAGIC) {
+        let w: u32 = u32::from(u16::from_le_bytes([bytes[6], bytes[7]]));
+        let h: u32 = u32::from(u16::from_le_bytes([bytes[8], bytes[9]]));
+        return Some((ImageFormatKind::Gif, w, h));
+    }
+    if bytes.len() >= 16 && bytes[0..4] == RIFF_MAGIC && bytes[8..12] == WEBP_MAGIC {
+        return parse_webp_dimensions(bytes);
+    }
+    if bytes.len() >= 4 && bytes[0] == 0xFF && bytes[1] == 0xD8 {
+        return parse_jpeg_dimensions(bytes);
+    }
+    None
+}
+
+/// Parses WebP `VP8 `, `VP8L`, and `VP8X` chunks for pixel dimensions.
+///
+/// # Arguments
+///
+/// - `&[u8]` - Complete WebP file bytes.
+///
+/// # Returns
+///
+/// - `Option<(ImageFormatKind, u32, u32)>` - WebP dimensions when header chunk is valid.
+#[must_use]
+fn parse_webp_dimensions(bytes: &[u8]) -> Option<(ImageFormatKind, u32, u32)> {
+    let chunk: &[u8] = &bytes[12..16];
+    if chunk == WEBP_CHUNK_VP8X && bytes.len() >= 30 {
+        let w_minus_1: u32 = u32::from_le_bytes([bytes[24], bytes[25], bytes[26], 0]);
+        let h_minus_1: u32 = u32::from_le_bytes([bytes[27], bytes[28], bytes[29], 0]);
+        return Some((ImageFormatKind::Webp, w_minus_1 + 1, h_minus_1 + 1));
+    }
+    if chunk == WEBP_CHUNK_VP8L && bytes.len() >= 25 && bytes[20] == 0x2F {
+        let bits: u32 = u32::from_le_bytes([bytes[21], bytes[22], bytes[23], bytes[24]]);
+        let w: u32 = (bits & 0x3FFF) + 1;
+        let h: u32 = ((bits >> 14) & 0x3FFF) + 1;
+        return Some((ImageFormatKind::Webp, w, h));
+    }
+    if chunk == WEBP_CHUNK_VP8 && bytes.len() >= 30 && bytes[23..26] == [0x9D, 0x01, 0x2A] {
+        let w: u32 = u32::from(u16::from_le_bytes([bytes[26], bytes[27]]) & 0x3FFF);
+        let h: u32 = u32::from(u16::from_le_bytes([bytes[28], bytes[29]]) & 0x3FFF);
+        return Some((ImageFormatKind::Webp, w, h));
+    }
+    None
+}
+
+/// Scans JPEG SOF marker segments to extract pixel width and height.
+///
+/// # Arguments
+///
+/// - `&[u8]` - Complete JPEG file bytes.
+///
+/// # Returns
+///
+/// - `Option<(ImageFormatKind, u32, u32)>` - JPEG dimensions when a valid SOF segment is found.
+#[must_use]
+fn parse_jpeg_dimensions(bytes: &[u8]) -> Option<(ImageFormatKind, u32, u32)> {
+    let mut idx: usize = 2;
+    while idx + 4 <= bytes.len() {
+        if bytes[idx] != 0xFF {
+            idx += 1;
+            continue;
+        }
+        while idx < bytes.len() && bytes[idx] == 0xFF {
+            idx += 1;
+        }
+        if idx >= bytes.len() {
+            break;
+        }
+        let marker: u8 = bytes[idx];
+        idx += 1;
+        if marker == 0xD9 || marker == 0xDA {
+            break;
+        }
+        if (0xD0..=0xD8).contains(&marker) || marker == 0x01 {
+            continue;
+        }
+        if idx + 2 > bytes.len() {
+            break;
+        }
+        let seg_len: usize = usize::from(u16::from_be_bytes([bytes[idx], bytes[idx + 1]]));
+        if seg_len < 2 || idx + seg_len > bytes.len() {
+            break;
+        }
+        let is_sof: bool = matches!(
+            marker,
+            0xC0 | 0xC1
+                | 0xC2
+                | 0xC3
+                | 0xC5
+                | 0xC6
+                | 0xC7
+                | 0xC9
+                | 0xCA
+                | 0xCB
+                | 0xCD
+                | 0xCE
+                | 0xCF
+        );
+        if is_sof && seg_len >= 7 {
+            let h: u32 = u32::from(u16::from_be_bytes([bytes[idx + 3], bytes[idx + 4]]));
+            let w: u32 = u32::from(u16::from_be_bytes([bytes[idx + 5], bytes[idx + 6]]));
+            return Some((ImageFormatKind::Jpeg, w, h));
+        }
+        idx += seg_len;
+    }
+    None
+}
+
+/// Inspects raw image bytes (`PNG`, `JPEG`, `GIF`, `WebP`) and returns real dimensions, MIME type, byte length, and optional bounded base64 data URI.
+///
+/// # Arguments
+///
+/// - `&str` - Logical path label stored on the returned result.
+/// - `&[u8]` - Raw image file bytes.
+/// - `bool` - When `true` and `bytes.len() <= DEFAULT_IMAGE_BASE64_MAX_BYTES`, includes a `data:<mime>;base64,...` URI.
+///
+/// # Returns
+///
+/// - `Result<ImageInspectionResult, String>` - Parsed image metadata or header error.
+pub fn inspect_image_bytes(
+    path_label: &str,
+    bytes: &[u8],
+    include_base64: bool,
+) -> Result<ImageInspectionResult, String> {
+    let Some((format, width, height)) = parse_image_dimensions(bytes) else {
+        return Err(ERR_IMAGE_UNRECOGNIZED.to_string());
+    };
+    let mime: &'static str = format.mime_type();
+    let mut result: ImageInspectionResult = ImageInspectionResult::new(
+        path_label.to_string(),
+        format,
+        mime.to_string(),
+        width,
+        height,
+        bytes.len() as u64,
+    );
+    if include_base64 && bytes.len() <= DEFAULT_IMAGE_BASE64_MAX_BYTES {
+        let encoded: String = encode_base64_standard(bytes);
+        let data_uri: String = format!("{DATA_URI_PREFIX}{mime}{DATA_URI_BASE64_SEP}{encoded}");
+        let _: &mut ImageInspectionResult = result.set_data_uri(data_uri);
+    }
+    Ok(result)
+}
+
+/// Inspects an image file strictly inside `workspace_root`, parsing real `PNG`/`JPEG`/`GIF`/`WebP` headers and optionally encoding a bounded base64 data URI.
+///
+/// # Arguments
+///
+/// - `&Path` - Active workspace root directory.
+/// - `&str` - Workspace-relative image path.
+/// - `bool` - When `true`, attaches a bounded base64 data URI for multimodal vision.
+///
+/// # Returns
+///
+/// - `Result<ImageInspectionResult, String>` - Structured image inspection metadata or error.
+pub fn execute_inspect_image(
+    workspace_root: &Path,
+    rel_path: &str,
+    include_base64: bool,
+) -> Result<ImageInspectionResult, String> {
+    let resolved: PathBuf = resolve_workspace_path(workspace_root, rel_path)?;
+    let bytes: Vec<u8> = fs::read(&resolved)
+        .map_err(|err: io::Error| format!("read image `{rel_path}` failed: {err}"))?;
+    inspect_image_bytes(rel_path.trim(), &bytes, include_base64)
+}
+
+/// Reads UTF-8 text from the host operating system clipboard (`pbpaste` on macOS, `wl-paste`/`xclip` on Linux, PowerShell on Windows).
+///
+/// # Returns
+///
+/// - `Result<String, String>` - Clipboard text payload or graceful platform error.
+#[cfg(target_os = "macos")]
+pub fn clipboard_read() -> Result<String, String> {
+    let output: Output = Command::new(CMD_PBPASTE)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|err: io::Error| format!("pbpaste failed: {err}"))?;
+    if !output.status.success() {
+        let stderr: String = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(format!("pbpaste exited with error: {stderr}"));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).to_string())
+}
+
+/// Reads UTF-8 text from the Linux desktop clipboard using `wl-paste` with `xclip` fallback.
+///
+/// # Returns
+///
+/// - `Result<String, String>` - Clipboard text payload or diagnostic error.
+#[cfg(target_os = "linux")]
+pub fn clipboard_read() -> Result<String, String> {
+    if let Ok(output) = Command::new(CMD_WL_PASTE).stdin(Stdio::null()).output()
+        && output.status.success()
+    {
+        return Ok(String::from_utf8_lossy(&output.stdout).to_string());
+    }
+    let output: Output = Command::new(CMD_XCLIP)
+        .arg(ARG_XCLIP_SELECTION)
+        .arg(ARG_XCLIP_CLIPBOARD)
+        .arg(ARG_XCLIP_OUT)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|err: io::Error| format!("clipboard read failed (wl-paste/xclip): {err}"))?;
+    if !output.status.success() {
+        let stderr: String = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(format!("xclip exited with error: {stderr}"));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).to_string())
+}
+
+/// Reads UTF-8 text from the Windows clipboard using PowerShell `Get-Clipboard`.
+///
+/// # Returns
+///
+/// - `Result<String, String>` - Clipboard text payload or diagnostic error.
+#[cfg(target_os = "windows")]
+pub fn clipboard_read() -> Result<String, String> {
+    let output: Output = Command::new(CMD_POWERSHELL)
+        .arg(ARG_PS_NO_PROFILE)
+        .arg(ARG_PS_COMMAND)
+        .arg(PS_GET_CLIPBOARD)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|err: io::Error| format!("PowerShell Get-Clipboard failed: {err}"))?;
+    if !output.status.success() {
+        let stderr: String = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(format!("Get-Clipboard failed: {stderr}"));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).to_string())
+}
+
+/// Returns a graceful unsupported error for clipboard reads on Android, iOS, and WebAssembly.
+///
+/// # Returns
+///
+/// - `Result<String, String>` - Graceful unsupported diagnostic.
+#[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+pub fn clipboard_read() -> Result<String, String> {
+    Err(ERR_CLIPBOARD_UNSUPPORTED.to_string())
+}
+
+/// Writes UTF-8 `text` into the macOS system clipboard using `pbcopy`.
+///
+/// # Arguments
+///
+/// - `&str` - UTF-8 text to place on the clipboard.
+///
+/// # Returns
+///
+/// - `Result<(), String>` - `Ok(())` on success or diagnostic error.
+#[cfg(target_os = "macos")]
+pub fn clipboard_write(text: &str) -> Result<(), String> {
+    let mut child: Child = Command::new(CMD_PBCOPY)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|err: io::Error| format!("pbcopy failed to spawn: {err}"))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin
+            .write_all(text.as_bytes())
+            .map_err(|err: io::Error| format!("pbcopy stdin write failed: {err}"))?;
+    }
+    let output: Output = child
+        .wait_with_output()
+        .map_err(|err: io::Error| format!("pbcopy wait failed: {err}"))?;
+    if !output.status.success() {
+        let stderr: String = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(format!("pbcopy exited with error: {stderr}"));
+    }
+    Ok(())
+}
+
+/// Writes UTF-8 `text` into the Linux clipboard via `wl-copy` with `xclip` fallback.
+///
+/// # Arguments
+///
+/// - `&str` - UTF-8 text to place on the clipboard.
+///
+/// # Returns
+///
+/// - `Result<(), String>` - `Ok(())` on success or diagnostic error.
+#[cfg(target_os = "linux")]
+pub fn clipboard_write(text: &str) -> Result<(), String> {
+    if let Ok(mut child) = Command::new(CMD_WL_COPY)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    {
+        if let Some(mut stdin) = child.stdin.take() {
+            let _: Result<(), io::Error> = stdin.write_all(text.as_bytes());
+        }
+        if let Ok(status) = child.wait()
+            && status.success()
+        {
+            return Ok(());
+        }
+    }
+    let mut child: Child = Command::new(CMD_XCLIP)
+        .arg(ARG_XCLIP_SELECTION)
+        .arg(ARG_XCLIP_CLIPBOARD)
+        .arg(ARG_XCLIP_IN)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|err: io::Error| format!("clipboard write failed (wl-copy/xclip): {err}"))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin
+            .write_all(text.as_bytes())
+            .map_err(|err: io::Error| format!("xclip stdin write failed: {err}"))?;
+    }
+    let output: Output = child
+        .wait_with_output()
+        .map_err(|err: io::Error| format!("xclip wait failed: {err}"))?;
+    if !output.status.success() {
+        let stderr: String = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(format!("xclip exited with error: {stderr}"));
+    }
+    Ok(())
+}
+
+/// Writes UTF-8 `text` into the Windows clipboard via PowerShell `Set-Clipboard`.
+///
+/// # Arguments
+///
+/// - `&str` - UTF-8 text to place on the clipboard.
+///
+/// # Returns
+///
+/// - `Result<(), String>` - `Ok(())` on success or diagnostic error.
+#[cfg(target_os = "windows")]
+pub fn clipboard_write(text: &str) -> Result<(), String> {
+    let mut child: Child = Command::new(CMD_POWERSHELL)
+        .arg(ARG_PS_NO_PROFILE)
+        .arg(ARG_PS_COMMAND)
+        .arg(PS_SET_CLIPBOARD)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|err: io::Error| format!("PowerShell Set-Clipboard failed to spawn: {err}"))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin
+            .write_all(text.as_bytes())
+            .map_err(|err: io::Error| format!("Set-Clipboard stdin write failed: {err}"))?;
+    }
+    let output: Output = child
+        .wait_with_output()
+        .map_err(|err: io::Error| format!("Set-Clipboard wait failed: {err}"))?;
+    if !output.status.success() {
+        let stderr: String = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(format!("Set-Clipboard failed: {stderr}"));
+    }
+    Ok(())
+}
+
+/// Returns a graceful unsupported error for clipboard writes on Android, iOS, and WebAssembly.
+///
+/// # Arguments
+///
+/// - `&str` - Ignored clipboard text on unsupported platforms.
+///
+/// # Returns
+///
+/// - `Result<(), String>` - Graceful unsupported diagnostic.
+#[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+pub fn clipboard_write(text: &str) -> Result<(), String> {
+    let _: &str = text;
+    Err(ERR_CLIPBOARD_UNSUPPORTED.to_string())
+}
+
+/// Escapes quotes, backslashes, and control characters for safe inline AppleScript string literals.
+///
+/// # Arguments
+///
+/// - `&str` - Raw notification text.
+///
+/// # Returns
+///
+/// - `String` - Escaped single-line AppleScript string body.
+#[cfg(target_os = "macos")]
+#[must_use]
+fn escape_applescript_literal(raw: &str) -> String {
+    let single_line: String = raw.split_whitespace().collect::<Vec<&str>>().join(" ");
+    single_line.replace('\\', "\\\\").replace('"', "\\\"")
+}
+
+/// Sends a native macOS desktop notification via `osascript`, degrading gracefully to `Ok(false)` in headless sessions.
+///
+/// # Arguments
+///
+/// - `&str` - Notification title.
+/// - `&str` - Notification body message.
+///
+/// # Returns
+///
+/// - `Result<bool, String>` - `Ok(true)` when delivered, `Ok(false)` when gracefully skipped in headless mode.
+#[cfg(target_os = "macos")]
+pub fn send_desktop_notification(title: &str, body: &str) -> Result<bool, String> {
+    let esc_title: String = escape_applescript_literal(title);
+    let esc_body: String = escape_applescript_literal(body);
+    let script: String = format!("display notification \"{esc_body}\" with title \"{esc_title}\"");
+    let Ok(output) = Command::new(CMD_OSASCRIPT)
+        .arg(ARG_OSASCRIPT_E)
+        .arg(script)
+        .stdin(Stdio::null())
+        .output()
+    else {
+        return Ok(false);
+    };
+    Ok(output.status.success())
+}
+
+/// Sends a native Linux desktop notification via `notify-send`, degrading gracefully to `Ok(false)` when headless or unavailable.
+///
+/// # Arguments
+///
+/// - `&str` - Notification title.
+/// - `&str` - Notification body message.
+///
+/// # Returns
+///
+/// - `Result<bool, String>` - `Ok(true)` when delivered, `Ok(false)` when gracefully skipped.
+#[cfg(target_os = "linux")]
+pub fn send_desktop_notification(title: &str, body: &str) -> Result<bool, String> {
+    let Ok(output) = Command::new(CMD_NOTIFY_SEND)
+        .arg(title)
+        .arg(body)
+        .stdin(Stdio::null())
+        .output()
+    else {
+        return Ok(false);
+    };
+    Ok(output.status.success())
+}
+
+/// Sends a Windows desktop notification via PowerShell, degrading gracefully to `Ok(false)` in headless sessions.
+///
+/// # Arguments
+///
+/// - `&str` - Notification title.
+/// - `&str` - Notification body message.
+///
+/// # Returns
+///
+/// - `Result<bool, String>` - `Ok(true)` when delivered, `Ok(false)` when gracefully skipped.
+#[cfg(target_os = "windows")]
+pub fn send_desktop_notification(title: &str, body: &str) -> Result<bool, String> {
+    let safe_title: String = title.replace('\'', "''");
+    let safe_body: String = body.replace('\'', "''");
+    let ps_cmd: String = format!(
+        "[void][System.Reflection.Assembly]::LoadWithPartialName('System.Windows.Forms'); \
+         $n = New-Object System.Windows.Forms.NotifyIcon; \
+         $n.Icon = [System.Drawing.SystemIcons]::Information; \
+         $n.Visible = $true; \
+         $n.ShowBalloonTip(3000, '{safe_title}', '{safe_body}', [System.Windows.Forms.ToolTipIcon]::Info)"
+    );
+    let Ok(output) = Command::new(CMD_POWERSHELL)
+        .arg(ARG_PS_NO_PROFILE)
+        .arg(ARG_PS_COMMAND)
+        .arg(ps_cmd)
+        .stdin(Stdio::null())
+        .output()
+    else {
+        return Ok(false);
+    };
+    Ok(output.status.success())
+}
+
+/// Graceful no-op desktop notification stub on Android, iOS, and WebAssembly.
+///
+/// # Arguments
+///
+/// - `&str` - Ignored notification title.
+/// - `&str` - Ignored notification body.
+///
+/// # Returns
+///
+/// - `Result<bool, String>` - Always `Ok(false)` on headless/mobile/WebAssembly targets.
+#[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+pub fn send_desktop_notification(title: &str, body: &str) -> Result<bool, String> {
+    let _: (&str, &str) = (title, body);
+    Ok(false)
+}
+
+/// Exports a conversation transcript to clean GitHub-flavored Markdown including optional collapsible thinking blocks.
+///
+/// # Arguments
+///
+/// - `&str` - Conversation title heading.
+/// - `&[AgentMessageRecord]` - Ordered conversation messages to export.
+///
+/// # Returns
+///
+/// - `String` - Complete formatted Markdown transcript.
+#[must_use]
+pub fn export_conversation_to_markdown(title: &str, messages: &[AgentMessageRecord]) -> String {
+    let heading: &str = if title.trim().is_empty() {
+        DEFAULT_EXPORT_TITLE
+    } else {
+        title.trim()
+    };
+    let mut out: String = format!("# {heading}\n\n");
+    for (idx, msg) in messages.iter().enumerate() {
+        let author: &str = if msg.get_author().trim().is_empty() {
+            EXPORT_FALLBACK_AUTHOR
+        } else {
+            msg.get_author().trim()
+        };
+        let role: &str = msg.get_role().trim();
+        let ts: &str = msg.get_timestamp().trim();
+        if ts.is_empty() {
+            out.push_str(&format!("## {author} ({role})\n\n"));
+        } else {
+            out.push_str(&format!("## {author} ({role}) · {ts}\n\n"));
+        }
+        let reasoning: &str = msg.get_reasoning_content().trim();
+        if !reasoning.is_empty() {
+            out.push_str(EXPORT_THINKING_OPEN);
+            out.push_str(reasoning);
+            out.push_str(EXPORT_THINKING_CLOSE);
+        }
+        out.push_str(msg.get_markdown().trim_end());
+        out.push('\n');
+        if idx + 1 < messages.len() {
+            out.push_str(EXPORT_SEPARATOR);
+        }
+    }
+    out
+}
+
+/// Exports a conversation transcript to pretty-printed structured JSON with title, timestamp, count, and full message records.
+///
+/// # Arguments
+///
+/// - `&str` - Conversation title label.
+/// - `&[AgentMessageRecord]` - Ordered conversation messages to serialize.
+///
+/// # Returns
+///
+/// - `Result<String, String>` - Pretty-printed JSON string or serialization error.
+pub fn export_conversation_to_json(
+    title: &str,
+    messages: &[AgentMessageRecord],
+) -> Result<String, String> {
+    let effective_title: &str = if title.trim().is_empty() {
+        DEFAULT_EXPORT_TITLE
+    } else {
+        title.trim()
+    };
+    let msg_val: Value = to_value(messages)
+        .map_err(|err: Error| format!("serialize conversation messages failed: {err}"))?;
+    let payload: Value = omni_json_obj(vec![
+        (OMNI_KEY_TITLE, Value::String(effective_title.to_string())),
+        (
+            OMNI_KEY_EXPORTED_AT,
+            Value::String(current_omni_timestamp()),
+        ),
+        (OMNI_KEY_MESSAGE_COUNT, Value::from(messages.len())),
+        (OMNI_KEY_MESSAGES, msg_val),
+    ]);
+    to_string_pretty(&payload)
+        .map_err(|err: Error| format!("format conversation JSON export failed: {err}"))
+}
+
+/// Constructs a JSON object [`Value`] from ordered key-value entries.
+///
+/// # Arguments
+///
+/// - `Vec<(&str, Value)>` - Ordered field entries.
+///
+/// # Returns
+///
+/// - `Value` - Constructed JSON object value.
+#[must_use]
+fn omni_json_obj(entries: Vec<(&str, Value)>) -> Value {
+    let mut map: Map<String, Value> = Map::with_capacity(entries.len());
+    for (key, val) in entries.into_iter() {
+        let _: Option<Value> = map.insert(key.to_string(), val);
+    }
+    Value::Object(map)
+}
+
+/// Builds a single OpenAI-format function tool schema [`Value`] with optional string-array properties.
+///
+/// # Arguments
+///
+/// - `&str` - Tool identifier name.
+/// - `&str` - Tool description shown to the model.
+/// - `Vec<(&str, &str, &str)>` - Parameter triples `(name, json_type, description)`.
+/// - `&[&str]` - Required parameter names.
+///
+/// # Returns
+///
+/// - `Value` - OpenAI function tool schema object.
+#[must_use]
+fn build_omni_single_schema(
+    name: &str,
+    description: &str,
+    properties: Vec<(&str, &str, &str)>,
+    required: &[&str],
+) -> Value {
+    let mut prop_entries: Vec<(&str, Value)> = Vec::with_capacity(properties.len());
+    for (p_name, p_type, p_desc) in properties.into_iter() {
+        let mut field_entries: Vec<(&str, Value)> = vec![
+            (OMNI_JKEY_TYPE, Value::String(p_type.to_string())),
+            (OMNI_JKEY_DESCRIPTION, Value::String(p_desc.to_string())),
+        ];
+        if p_type == OMNI_JVAL_ARRAY {
+            field_entries.push((
+                OMNI_JKEY_ITEMS,
+                omni_json_obj(vec![(
+                    OMNI_JKEY_TYPE,
+                    Value::String(OMNI_JVAL_STRING.to_string()),
+                )]),
+            ));
+        }
+        prop_entries.push((p_name, omni_json_obj(field_entries)));
+    }
+    let mut param_entries: Vec<(&str, Value)> = vec![
+        (OMNI_JKEY_TYPE, Value::String(OMNI_JVAL_OBJECT.to_string())),
+        (OMNI_JKEY_PROPERTIES, omni_json_obj(prop_entries)),
+    ];
+    if !required.is_empty() {
+        let req_arr: Vec<Value> = required
+            .iter()
+            .map(|r: &&str| Value::String((*r).to_string()))
+            .collect();
+        param_entries.push((OMNI_JKEY_REQUIRED, Value::Array(req_arr)));
+    }
+    omni_json_obj(vec![
+        (
+            OMNI_JKEY_TYPE,
+            Value::String(OMNI_JVAL_FUNCTION.to_string()),
+        ),
+        (
+            OMNI_JKEY_FUNCTION,
+            omni_json_obj(vec![
+                (OMNI_JKEY_NAME, Value::String(name.to_string())),
+                (
+                    OMNI_JKEY_DESCRIPTION,
+                    Value::String(description.to_string()),
+                ),
+                (OMNI_JKEY_PARAMETERS, omni_json_obj(param_entries)),
+            ]),
+        ),
+    ])
+}
+
+/// Returns `true` when `tool_name` is one of the 14 built-in omni-agent tools.
+///
+/// # Arguments
+///
+/// - `&str` - Candidate LLM tool function name.
+///
+/// # Returns
+///
+/// - `bool` - `true` when handled by [`try_execute_omni_tool`].
+#[must_use]
+pub fn is_omni_tool_name(tool_name: &str) -> bool {
+    matches!(
+        tool_name,
+        TOOL_WEB_SEARCH
+            | TOOL_WEB_FETCH
+            | TOOL_GIT_STATUS
+            | TOOL_GIT_DIFF
+            | TOOL_GIT_LOG
+            | TOOL_DELETE_FILE
+            | TOOL_MOVE_FILE
+            | TOOL_INSPECT_IMAGE
+            | TOOL_MEMORY_SAVE
+            | TOOL_MEMORY_SEARCH
+            | TOOL_MEMORY_DELETE
+            | TOOL_CLIPBOARD_READ
+            | TOOL_CLIPBOARD_WRITE
+            | TOOL_SEND_NOTIFICATION
+    )
+}
+
+/// Builds deterministic OpenAI-format JSON tool schemas for all 14 omni-agent tools.
+///
+/// # Returns
+///
+/// - `Vec<Value>` - Ordered JSON tool definitions ready to append to LLM request payloads.
+#[must_use]
+pub fn build_omni_tool_schemas() -> Vec<Value> {
+    vec![
+        build_omni_single_schema(
+            TOOL_WEB_SEARCH,
+            DESC_TOOL_WEB_SEARCH,
+            vec![
+                (OMNI_KEY_QUERY, OMNI_JVAL_STRING, PDESC_OMNI_QUERY),
+                (
+                    OMNI_KEY_MAX_RESULTS,
+                    OMNI_JVAL_INTEGER,
+                    PDESC_OMNI_MAX_RESULTS,
+                ),
+                (OMNI_KEY_ENDPOINT, OMNI_JVAL_STRING, PDESC_OMNI_ENDPOINT),
+            ],
+            &[OMNI_KEY_QUERY],
+        ),
+        build_omni_single_schema(
+            TOOL_WEB_FETCH,
+            DESC_TOOL_WEB_FETCH,
+            vec![
+                (OMNI_KEY_URL, OMNI_JVAL_STRING, PDESC_OMNI_URL),
+                (OMNI_KEY_MAX_CHARS, OMNI_JVAL_INTEGER, PDESC_OMNI_MAX_CHARS),
+            ],
+            &[OMNI_KEY_URL],
+        ),
+        build_omni_single_schema(TOOL_GIT_STATUS, DESC_TOOL_GIT_STATUS, Vec::new(), &[]),
+        build_omni_single_schema(
+            TOOL_GIT_DIFF,
+            DESC_TOOL_GIT_DIFF,
+            vec![
+                (OMNI_KEY_PATH, OMNI_JVAL_STRING, PDESC_OMNI_PATH),
+                (OMNI_KEY_STAGED, OMNI_JVAL_BOOLEAN, PDESC_OMNI_STAGED),
+            ],
+            &[],
+        ),
+        build_omni_single_schema(
+            TOOL_GIT_LOG,
+            DESC_TOOL_GIT_LOG,
+            vec![(OMNI_KEY_LIMIT, OMNI_JVAL_INTEGER, PDESC_OMNI_LIMIT)],
+            &[],
+        ),
+        build_omni_single_schema(
+            TOOL_DELETE_FILE,
+            DESC_TOOL_DELETE_FILE,
+            vec![(OMNI_KEY_PATH, OMNI_JVAL_STRING, PDESC_OMNI_PATH)],
+            &[OMNI_KEY_PATH],
+        ),
+        build_omni_single_schema(
+            TOOL_MOVE_FILE,
+            DESC_TOOL_MOVE_FILE,
+            vec![
+                (OMNI_KEY_FROM, OMNI_JVAL_STRING, PDESC_OMNI_FROM),
+                (OMNI_KEY_TO, OMNI_JVAL_STRING, PDESC_OMNI_TO),
+            ],
+            &[OMNI_KEY_FROM, OMNI_KEY_TO],
+        ),
+        build_omni_single_schema(
+            TOOL_INSPECT_IMAGE,
+            DESC_TOOL_INSPECT_IMAGE,
+            vec![
+                (OMNI_KEY_PATH, OMNI_JVAL_STRING, PDESC_OMNI_PATH),
+                (
+                    OMNI_KEY_INCLUDE_BASE64,
+                    OMNI_JVAL_BOOLEAN,
+                    PDESC_OMNI_INCLUDE_BASE64,
+                ),
+            ],
+            &[OMNI_KEY_PATH],
+        ),
+        build_omni_single_schema(
+            TOOL_MEMORY_SAVE,
+            DESC_TOOL_MEMORY_SAVE,
+            vec![
+                (OMNI_KEY_KEY, OMNI_JVAL_STRING, PDESC_OMNI_KEY),
+                (OMNI_KEY_CONTENT, OMNI_JVAL_STRING, PDESC_OMNI_CONTENT),
+                (OMNI_KEY_TAGS, OMNI_JVAL_ARRAY, PDESC_OMNI_TAGS),
+            ],
+            &[OMNI_KEY_KEY, OMNI_KEY_CONTENT],
+        ),
+        build_omni_single_schema(
+            TOOL_MEMORY_SEARCH,
+            DESC_TOOL_MEMORY_SEARCH,
+            vec![
+                (OMNI_KEY_QUERY, OMNI_JVAL_STRING, PDESC_OMNI_QUERY),
+                (OMNI_KEY_LIMIT, OMNI_JVAL_INTEGER, PDESC_OMNI_LIMIT),
+            ],
+            &[OMNI_KEY_QUERY],
+        ),
+        build_omni_single_schema(
+            TOOL_MEMORY_DELETE,
+            DESC_TOOL_MEMORY_DELETE,
+            vec![(OMNI_KEY_ID_OR_KEY, OMNI_JVAL_STRING, PDESC_OMNI_ID_OR_KEY)],
+            &[OMNI_KEY_ID_OR_KEY],
+        ),
+        build_omni_single_schema(
+            TOOL_CLIPBOARD_READ,
+            DESC_TOOL_CLIPBOARD_READ,
+            Vec::new(),
+            &[],
+        ),
+        build_omni_single_schema(
+            TOOL_CLIPBOARD_WRITE,
+            DESC_TOOL_CLIPBOARD_WRITE,
+            vec![(OMNI_KEY_TEXT, OMNI_JVAL_STRING, PDESC_OMNI_TEXT)],
+            &[OMNI_KEY_TEXT],
+        ),
+        build_omni_single_schema(
+            TOOL_SEND_NOTIFICATION,
+            DESC_TOOL_SEND_NOTIFICATION,
+            vec![
+                (OMNI_KEY_TITLE, OMNI_JVAL_STRING, PDESC_OMNI_TITLE),
+                (OMNI_KEY_BODY, OMNI_JVAL_STRING, PDESC_OMNI_BODY),
+            ],
+            &[OMNI_KEY_TITLE, OMNI_KEY_BODY],
+        ),
+    ]
+}
+
+/// Serializes a JSON error payload for an omni-tool failure.
+///
+/// # Arguments
+///
+/// - `&str` - Human-readable error message.
+///
+/// # Returns
+///
+/// - `String` - Compact JSON string `{"ok":false,"error":"..."}`.
+#[must_use]
+fn omni_error_json(message: &str) -> String {
+    let payload: Value = omni_json_obj(vec![
+        (OMNI_KEY_OK, Value::Bool(false)),
+        (OMNI_KEY_ERROR, Value::String(message.to_string())),
+    ]);
+    to_string(&payload).unwrap_or_else(|_| OMNI_EMPTY_JSON_OBJ.to_string())
+}
+
+/// Dispatches any of the 14 built-in omni-agent tools against `engine` and `memory_store`, returning `None` for non-omni tools so callers can integrate in a single hook.
+///
+/// # Arguments
+///
+/// - `&AgentRuntimeEngine` - Active runtime engine supplying workspace root and permission posture.
+/// - `&OmniMemoryStore` - Persistent cross-session memory store.
+/// - `&str` - Invoked LLM tool name.
+/// - `&Value` - Parsed JSON arguments object.
+///
+/// # Returns
+///
+/// - `Option<(String, bool)>` - `Some((serialized_json_output, workspace_mutated))` when `tool_name` is an omni tool, or `None`.
+#[must_use]
+pub fn try_execute_omni_tool(
+    engine: &AgentRuntimeEngine,
+    memory_store: &OmniMemoryStore,
+    tool_name: &str,
+    args: &Value,
+) -> Option<(String, bool)> {
+    if !is_omni_tool_name(tool_name) {
+        return None;
+    }
+    let ws_root: PathBuf = engine.workspace_root();
+    let is_read_only: bool =
+        engine.device_info().get_permission_mode() == PermissionMode::PlanReadOnly;
+    let outcome: (String, bool) = match tool_name {
+        TOOL_WEB_SEARCH => {
+            let query: &str = args
+                .get(OMNI_KEY_QUERY)
+                .and_then(|v: &Value| v.as_str())
+                .unwrap_or("");
+            let max_results: usize = args
+                .get(OMNI_KEY_MAX_RESULTS)
+                .and_then(|v: &Value| v.as_u64())
+                .map(|n: u64| n as usize)
+                .unwrap_or(DEFAULT_WEB_SEARCH_MAX_RESULTS);
+            let endpoint: Option<&str> =
+                args.get(OMNI_KEY_ENDPOINT).and_then(|v: &Value| v.as_str());
+            match execute_web_search(query, max_results, endpoint) {
+                Ok(hits) => {
+                    let payload: Value = omni_json_obj(vec![
+                        (OMNI_KEY_OK, Value::Bool(true)),
+                        (
+                            OMNI_KEY_RESULTS,
+                            to_value(&hits).unwrap_or(Value::Array(Vec::new())),
+                        ),
+                    ]);
+                    (
+                        to_string(&payload).unwrap_or_else(|_| OMNI_EMPTY_JSON_OBJ.to_string()),
+                        false,
+                    )
+                }
+                Err(err) => (omni_error_json(&err), false),
+            }
+        }
+        TOOL_WEB_FETCH => {
+            let url: &str = args
+                .get(OMNI_KEY_URL)
+                .and_then(|v: &Value| v.as_str())
+                .unwrap_or("");
+            let max_chars: usize = args
+                .get(OMNI_KEY_MAX_CHARS)
+                .and_then(|v: &Value| v.as_u64())
+                .map(|n: u64| n as usize)
+                .unwrap_or(DEFAULT_WEB_FETCH_MAX_CHARS);
+            match execute_web_fetch(url, max_chars) {
+                Ok(res) => (
+                    to_string(&res).unwrap_or_else(|_| OMNI_EMPTY_JSON_OBJ.to_string()),
+                    false,
+                ),
+                Err(err) => (omni_error_json(&err), false),
+            }
+        }
+        TOOL_GIT_STATUS => match execute_git_status(&ws_root) {
+            Ok(snap) => (
+                to_string(&snap).unwrap_or_else(|_| OMNI_EMPTY_JSON_OBJ.to_string()),
+                false,
+            ),
+            Err(err) => (omni_error_json(&err), false),
+        },
+        TOOL_GIT_DIFF => {
+            let path: Option<&str> = args.get(OMNI_KEY_PATH).and_then(|v: &Value| v.as_str());
+            let staged: bool = args
+                .get(OMNI_KEY_STAGED)
+                .and_then(|v: &Value| v.as_bool())
+                .unwrap_or(false);
+            match execute_git_diff(&ws_root, path, staged) {
+                Ok(diff) => {
+                    let payload: Value = omni_json_obj(vec![
+                        (OMNI_KEY_OK, Value::Bool(true)),
+                        (OMNI_KEY_DIFF, Value::String(diff)),
+                    ]);
+                    (
+                        to_string(&payload).unwrap_or_else(|_| OMNI_EMPTY_JSON_OBJ.to_string()),
+                        false,
+                    )
+                }
+                Err(err) => (omni_error_json(&err), false),
+            }
+        }
+        TOOL_GIT_LOG => {
+            let limit: usize = args
+                .get(OMNI_KEY_LIMIT)
+                .and_then(|v: &Value| v.as_u64())
+                .map(|n: u64| n as usize)
+                .unwrap_or(DEFAULT_GIT_LOG_LIMIT);
+            match execute_git_log(&ws_root, limit) {
+                Ok(commits) => {
+                    let payload: Value = omni_json_obj(vec![
+                        (OMNI_KEY_OK, Value::Bool(true)),
+                        (
+                            OMNI_KEY_COMMITS,
+                            to_value(&commits).unwrap_or(Value::Array(Vec::new())),
+                        ),
+                    ]);
+                    (
+                        to_string(&payload).unwrap_or_else(|_| OMNI_EMPTY_JSON_OBJ.to_string()),
+                        false,
+                    )
+                }
+                Err(err) => (omni_error_json(&err), false),
+            }
+        }
+        TOOL_DELETE_FILE => {
+            if is_read_only {
+                let payload: Value = omni_json_obj(vec![
+                    (OMNI_KEY_OK, Value::Bool(false)),
+                    (
+                        OMNI_KEY_CODE,
+                        Value::String(OMNI_ERR_CODE_DENIED.to_string()),
+                    ),
+                    (
+                        OMNI_KEY_ERROR,
+                        Value::String(ERR_OMNI_READ_ONLY_DENIED.to_string()),
+                    ),
+                ]);
+                (
+                    to_string(&payload).unwrap_or_else(|_| OMNI_EMPTY_JSON_OBJ.to_string()),
+                    false,
+                )
+            } else {
+                let path: &str = args
+                    .get(OMNI_KEY_PATH)
+                    .and_then(|v: &Value| v.as_str())
+                    .unwrap_or("");
+                match execute_delete_file(&ws_root, path) {
+                    Ok(deleted) => {
+                        let payload: Value = omni_json_obj(vec![
+                            (OMNI_KEY_OK, Value::Bool(true)),
+                            (OMNI_KEY_DELETED, Value::String(deleted)),
+                        ]);
+                        (
+                            to_string(&payload).unwrap_or_else(|_| OMNI_EMPTY_JSON_OBJ.to_string()),
+                            true,
+                        )
+                    }
+                    Err(err) => (omni_error_json(&err), false),
+                }
+            }
+        }
+        TOOL_MOVE_FILE => {
+            if is_read_only {
+                let payload: Value = omni_json_obj(vec![
+                    (OMNI_KEY_OK, Value::Bool(false)),
+                    (
+                        OMNI_KEY_CODE,
+                        Value::String(OMNI_ERR_CODE_DENIED.to_string()),
+                    ),
+                    (
+                        OMNI_KEY_ERROR,
+                        Value::String(ERR_OMNI_READ_ONLY_DENIED.to_string()),
+                    ),
+                ]);
+                (
+                    to_string(&payload).unwrap_or_else(|_| OMNI_EMPTY_JSON_OBJ.to_string()),
+                    false,
+                )
+            } else {
+                let from: &str = args
+                    .get(OMNI_KEY_FROM)
+                    .and_then(|v: &Value| v.as_str())
+                    .unwrap_or("");
+                let to: &str = args
+                    .get(OMNI_KEY_TO)
+                    .and_then(|v: &Value| v.as_str())
+                    .unwrap_or("");
+                match execute_move_file(&ws_root, from, to) {
+                    Ok(moved) => {
+                        let payload: Value = omni_json_obj(vec![
+                            (OMNI_KEY_OK, Value::Bool(true)),
+                            (OMNI_KEY_MOVED, Value::String(moved)),
+                        ]);
+                        (
+                            to_string(&payload).unwrap_or_else(|_| OMNI_EMPTY_JSON_OBJ.to_string()),
+                            true,
+                        )
+                    }
+                    Err(err) => (omni_error_json(&err), false),
+                }
+            }
+        }
+        TOOL_INSPECT_IMAGE => {
+            let path: &str = args
+                .get(OMNI_KEY_PATH)
+                .and_then(|v: &Value| v.as_str())
+                .unwrap_or("");
+            let include_base64: bool = args
+                .get(OMNI_KEY_INCLUDE_BASE64)
+                .and_then(|v: &Value| v.as_bool())
+                .unwrap_or(false);
+            match execute_inspect_image(&ws_root, path, include_base64) {
+                Ok(info) => (
+                    to_string(&info).unwrap_or_else(|_| OMNI_EMPTY_JSON_OBJ.to_string()),
+                    false,
+                ),
+                Err(err) => (omni_error_json(&err), false),
+            }
+        }
+        TOOL_MEMORY_SAVE => {
+            let key: &str = args
+                .get(OMNI_KEY_KEY)
+                .and_then(|v: &Value| v.as_str())
+                .unwrap_or("");
+            let content: &str = args
+                .get(OMNI_KEY_CONTENT)
+                .and_then(|v: &Value| v.as_str())
+                .unwrap_or("");
+            let tags: Vec<String> = args
+                .get(OMNI_KEY_TAGS)
+                .and_then(|v: &Value| v.as_array())
+                .map(|arr: &Vec<Value>| {
+                    arr.iter()
+                        .filter_map(|v: &Value| v.as_str().map(str::to_string))
+                        .collect()
+                })
+                .unwrap_or_default();
+            match memory_store.save_memory(key, content, tags) {
+                Ok(entry) => {
+                    let payload: Value = omni_json_obj(vec![
+                        (OMNI_KEY_OK, Value::Bool(true)),
+                        (OMNI_KEY_ENTRY, to_value(&entry).unwrap_or(Value::Null)),
+                    ]);
+                    (
+                        to_string(&payload).unwrap_or_else(|_| OMNI_EMPTY_JSON_OBJ.to_string()),
+                        false,
+                    )
+                }
+                Err(err) => (omni_error_json(&err), false),
+            }
+        }
+        TOOL_MEMORY_SEARCH => {
+            let query: &str = args
+                .get(OMNI_KEY_QUERY)
+                .and_then(|v: &Value| v.as_str())
+                .unwrap_or("");
+            let limit: usize = args
+                .get(OMNI_KEY_LIMIT)
+                .and_then(|v: &Value| v.as_u64())
+                .map(|n: u64| n as usize)
+                .unwrap_or(DEFAULT_MEMORY_SEARCH_LIMIT);
+            let hits: Vec<OmniMemorySearchHit> = memory_store.search_memories(query, limit);
+            let payload: Value = omni_json_obj(vec![
+                (OMNI_KEY_OK, Value::Bool(true)),
+                (
+                    OMNI_KEY_HITS,
+                    to_value(&hits).unwrap_or(Value::Array(Vec::new())),
+                ),
+            ]);
+            (
+                to_string(&payload).unwrap_or_else(|_| OMNI_EMPTY_JSON_OBJ.to_string()),
+                false,
+            )
+        }
+        TOOL_MEMORY_DELETE => {
+            let target: &str = args
+                .get(OMNI_KEY_ID_OR_KEY)
+                .and_then(|v: &Value| v.as_str())
+                .unwrap_or("");
+            match memory_store.delete_memory(target) {
+                Ok(deleted) => {
+                    let payload: Value = omni_json_obj(vec![
+                        (OMNI_KEY_OK, Value::Bool(true)),
+                        (OMNI_KEY_DELETED, Value::Bool(deleted)),
+                    ]);
+                    (
+                        to_string(&payload).unwrap_or_else(|_| OMNI_EMPTY_JSON_OBJ.to_string()),
+                        false,
+                    )
+                }
+                Err(err) => (omni_error_json(&err), false),
+            }
+        }
+        TOOL_CLIPBOARD_READ => match clipboard_read() {
+            Ok(text) => {
+                let payload: Value = omni_json_obj(vec![
+                    (OMNI_KEY_OK, Value::Bool(true)),
+                    (OMNI_KEY_TEXT, Value::String(text)),
+                ]);
+                (
+                    to_string(&payload).unwrap_or_else(|_| OMNI_EMPTY_JSON_OBJ.to_string()),
+                    false,
+                )
+            }
+            Err(err) => (omni_error_json(&err), false),
+        },
+        TOOL_CLIPBOARD_WRITE => {
+            let text: &str = args
+                .get(OMNI_KEY_TEXT)
+                .and_then(|v: &Value| v.as_str())
+                .unwrap_or("");
+            match clipboard_write(text) {
+                Ok(()) => {
+                    let payload: Value = omni_json_obj(vec![(OMNI_KEY_OK, Value::Bool(true))]);
+                    (
+                        to_string(&payload).unwrap_or_else(|_| OMNI_EMPTY_JSON_OBJ.to_string()),
+                        false,
+                    )
+                }
+                Err(err) => (omni_error_json(&err), false),
+            }
+        }
+        TOOL_SEND_NOTIFICATION => {
+            let title: &str = args
+                .get(OMNI_KEY_TITLE)
+                .and_then(|v: &Value| v.as_str())
+                .unwrap_or("");
+            let body: &str = args
+                .get(OMNI_KEY_BODY)
+                .and_then(|v: &Value| v.as_str())
+                .unwrap_or("");
+            match send_desktop_notification(title, body) {
+                Ok(sent) => {
+                    let payload: Value = omni_json_obj(vec![
+                        (OMNI_KEY_OK, Value::Bool(true)),
+                        (OMNI_KEY_SENT, Value::Bool(sent)),
+                    ]);
+                    (
+                        to_string(&payload).unwrap_or_else(|_| OMNI_EMPTY_JSON_OBJ.to_string()),
+                        false,
+                    )
+                }
+                Err(err) => (omni_error_json(&err), false),
+            }
+        }
+        _ => return None,
+    };
+    Some(outcome)
+}

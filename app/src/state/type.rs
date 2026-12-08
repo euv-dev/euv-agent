@@ -15,10 +15,36 @@ pub type LlmCancelFlagSlot = Rc<RefCell<Option<Arc<AtomicBool>>>>;
 #[cfg(not(target_arch = "wasm32"))]
 pub type ActiveThreadRunMap = Rc<RefCell<BTreeMap<String, ActiveThreadRun>>>;
 
-/// Cloned live UI hydration snapshot for an active running thread (`author`, `text`, `reasoning`, `calls`, `queued_prompts`).
+/// Cloned live UI hydration snapshot for an active running thread (`author`, `text`, `reasoning`, `calls`, `queued_prompts`, `dynamic_blocks`).
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) type ActiveThreadLiveSnapshot =
-    (String, String, String, Vec<AgentCallRecord>, Vec<String>);
+pub(crate) type ActiveThreadLiveSnapshot = (
+    String,
+    String,
+    String,
+    Vec<AgentCallRecord>,
+    Vec<String>,
+    Vec<DynamicUiBlock>,
+);
+
+/// Result payload returned by a background `LiveEuvApp` HTTP GET fetch.
+#[cfg(not(target_arch = "wasm32"))]
+pub type DynamicFetchResult = Result<String, String>;
+
+/// Channel pair carrying a background `LiveEuvApp` HTTP GET fetch result to the UI thread.
+#[cfg(not(target_arch = "wasm32"))]
+pub type DynamicFetchChannel = (Sender<DynamicFetchResult>, Receiver<DynamicFetchResult>);
+
+/// UI-thread completion callback invoked when a dynamic `LiveEuvApp` background `HttpFetch` finishes.
+#[cfg(not(target_arch = "wasm32"))]
+pub type DynamicFetchCallback = Rc<dyn Fn(DynamicFetchResult)>;
+
+/// Single in-flight dynamic `LiveEuvApp` HTTP GET entry pairing a non-blocking receiver with its reactive callback.
+#[cfg(not(target_arch = "wasm32"))]
+pub type DynamicFetchEntry = (Receiver<DynamicFetchResult>, DynamicFetchCallback);
+
+/// Non-blocking UI-thread queue of in-flight dynamic `LiveEuvApp` HTTP GET channels paired with their reactive state callbacks.
+#[cfg(not(target_arch = "wasm32"))]
+pub type PendingDynamicFetchSlot = Rc<RefCell<Vec<DynamicFetchEntry>>>;
 
 /// Thread-safe shared handle to the microkernel [`PluginRegistry`] used across UI and background LLM turns.
 pub type SharedPluginRegistry = Arc<RwLock<PluginRegistry>>;

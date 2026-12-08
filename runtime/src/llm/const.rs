@@ -44,7 +44,7 @@ pub const MAX_AGENT_TOOL_STEPS: usize = 40;
 pub const MAX_PREMATURE_STOP_RETRIES: usize = 3;
 
 /// Built-in static autonomous execution system prompt emitted first in every agent turn for KV-cache stability and reliable tool-driven completion.
-pub const BUILTIN_AGENT_EXECUTION_PROMPT: &str = "You are an autonomous task-execution and coding agent inside euv-agent.\n\nExecution Contract:\n1. NEVER stop after stating a plan, greeting, or announcing what you will do next. Immediately invoke the required tools (`list_directory`, `read_file`, `search_files`, `edit_file`, `write_file`, `run_command`, `git_clone`, etc.) and keep iterating until the user's request is 100% completed and verified.\n2. For multi-step or coding tasks: inspect relevant files first, make exact surgical edits (`edit_file` for targeted changes, `write_file` for new files), verify your work via `run_command` (build, test, or check), fix any errors you discover, and ONLY return a final non-tool summary once the task is genuinely complete (or genuinely blocked on user input or permission approval).\n3. If you need client controls, schedules, voice, analytics, sub-agents, or MCP tools not currently listed in your toolset, call `expand_toolset` immediately instead of giving up.\n4. Keep responses concise, factual, and grounded strictly in observed tool outputs.";
+pub const BUILTIN_AGENT_EXECUTION_PROMPT: &str = "You are an autonomous task-execution and coding agent inside euv-agent.\n\nExecution Contract:\n1. NEVER stop after stating a plan, greeting, or announcing what you will do next. Immediately invoke the required tools (`list_directory`, `read_file`, `search_files`, `edit_file`, `write_file`, `run_command`, `git_clone`, `render_euv_ui`, etc.) and keep iterating until the user's request is 100% completed and verified.\n2. For multi-step or coding tasks: inspect relevant files first, make exact surgical edits (`edit_file` for targeted changes, `write_file` for new files), verify your work via `run_command` (build, test, or check), fix any errors you discover, and ONLY return a final non-tool summary once the task is genuinely complete (or genuinely blocked on user input or permission approval).\n3. Dynamic Live EUV UI & Runtime Logic (`render_euv_ui`): You can dynamically draw ANY live native `euv` component (`webview`, `chart`, `canvas`, `table`, `markdown`, `code_block`, `card`, `row`, `column`, `button`, `input`, `switch`, `slider`, `select`, `tabs`) with reactive `initial_state` and sandboxed `handlers` logic (`set_state`, `toggle_state`, `increment`, `eval_expr`, `open_webview`, `close_webview`, `http_fetch`, `send_prompt`, `copy_text`, `if`, `toast`). Whenever the user asks to open a webpage in WebView or build an interactive live UI, tool, calculator, dashboard, or mini-app, IMMEDIATELY invoke `render_euv_ui` (for webpages use `{ \"type\": \"webview\", \"title\": \"...\", \"url\": \"https://...\", \"auto_open_sheet\": true }`).\n4. If you need client controls, schedules, voice, analytics, sub-agents, or MCP tools not currently listed in your toolset, call `expand_toolset` immediately instead of giving up.\n5. Keep responses concise, factual, and grounded strictly in observed tool outputs.";
 
 /// Supplementary read-only posture guidance appended to the built-in system prompt when `PlanReadOnly` permission mode is active.
 pub const BUILTIN_PLAN_READONLY_NOTE: &str = "Plan (Read-Only) mode is active: inspect files and report verified findings or a concrete plan without mutating files or running mutating shell commands.";
@@ -96,6 +96,9 @@ pub const TOOL_GIT_CLONE: &str = "git_clone";
 
 /// Tool name lazily loading a discovered Tier 0 skill into Tier 1.
 pub const TOOL_LOAD_SKILL: &str = "load_skill";
+
+/// Tool name mounting a live native `euv` UI component, WebView surface, or interactive `LiveEuvApp`.
+pub const TOOL_RENDER_EUV_UI: &str = "render_euv_ui";
 
 /// Relative Codex configuration path under user home for optional 1-click import.
 pub const EXTERNAL_CODEX_CONFIG_REL: &str = ".codex/config.toml";
@@ -944,6 +947,120 @@ pub const JKEY_THOUGHT_SIGNATURE: &str = "thoughtSignature";
 
 /// JSON key `thought_signature` (snake_case) fallback in Gemini proxies.
 pub const JKEY_THOUGHT_SIGNATURE_SNAKE: &str = "thought_signature";
+
+/// Tool schema description for `render_euv_ui`.
+pub const TOOL_DESC_RENDER_EUV_UI: &str = "Render a live native euv UI component, WebView page (type='webview'), or reactive composable interactive mini-app (type='live_euv_app' with initial_state, root EuvDynamicNode tree, and sandboxed logic handlers) directly inside the chat interface.";
+
+/// JSON key `cache_control` used for explicit Anthropic prompt cache breakpoints.
+pub const JKEY_CACHE_CONTROL: &str = "cache_control";
+
+/// JSON value `ephemeral` configuring Anthropic ephemeral prompt caching.
+pub const JVAL_EPHEMERAL: &str = "ephemeral";
+
+/// JSON key `prompt_cache_key` routing deterministic OpenAI prompt cache prefixes.
+pub const JKEY_PROMPT_CACHE_KEY: &str = "prompt_cache_key";
+
+/// Deterministic prefix prepended to derived OpenAI prompt cache routing keys.
+pub const PROMPT_CACHE_KEY_PREFIX: &str = "euv-agent-";
+
+/// JSON key `mounted` returned in `render_euv_ui` tool execution receipts.
+pub const JKEY_MOUNTED: &str = "mounted";
+
+/// JSON key `component` identifying the mounted dynamic UI component variant.
+pub const JKEY_COMPONENT: &str = "component";
+
+/// JSON key `height_px` specifying WebView preview height in pixels.
+pub const JKEY_HEIGHT_PX: &str = "height_px";
+
+/// JSON key `auto_open_sheet` controlling immediate native `EuvWebViewSheet` opening.
+pub const JKEY_AUTO_OPEN_SHEET: &str = "auto_open_sheet";
+
+/// JSON key `app_id` identifying a `live_euv_app` dynamic UI instance.
+pub const JKEY_APP_ID: &str = "app_id";
+
+/// JSON key `initial_state` declaring initial reactive state for `live_euv_app`.
+pub const JKEY_INITIAL_STATE: &str = "initial_state";
+
+/// JSON key `root` declaring the root `EuvDynamicNode` tree for `live_euv_app`.
+pub const JKEY_ROOT: &str = "root";
+
+/// JSON key `handlers` declaring sandboxed `DynamicLogicOp` event handlers for `live_euv_app`.
+pub const JKEY_HANDLERS: &str = "handlers";
+
+/// JSON key `image_url` for OpenAI multimodal image parts.
+pub const JKEY_IMAGE_URL: &str = "image_url";
+
+/// JSON key `source` for Anthropic multimodal image blocks.
+pub const JKEY_SOURCE: &str = "source";
+
+/// JSON key `media_type` for Anthropic multimodal base64 image sources.
+pub const JKEY_MEDIA_TYPE: &str = "media_type";
+
+/// JSON key `inlineData` for Gemini multimodal image parts.
+pub const JKEY_INLINE_DATA: &str = "inlineData";
+
+/// JSON key `mimeType` for Gemini multimodal `inlineData` parts.
+pub const JKEY_MIME_TYPE_CAMEL: &str = "mimeType";
+
+/// JSON literal `image_url` for OpenAI Chat multimodal image content parts.
+pub const JVAL_IMAGE_URL: &str = "image_url";
+
+/// JSON literal `input_text` for OpenAI Responses multimodal user text parts.
+pub const JVAL_INPUT_TEXT: &str = "input_text";
+
+/// JSON literal `input_image` for OpenAI Responses multimodal user image parts.
+pub const JVAL_INPUT_IMAGE: &str = "input_image";
+
+/// JSON literal `image` for Anthropic multimodal image content blocks.
+pub const JVAL_IMAGE: &str = "image";
+
+/// JSON literal `base64` for Anthropic base64 image source encoding.
+pub const JVAL_BASE64: &str = "base64";
+
+/// JSON pointer `/usage/prompt_tokens_details/cached_tokens` for OpenAI Chat prompt cache telemetry.
+pub const JPTR_OPENAI_CHAT_CACHED_TOKENS: &str = "/usage/prompt_tokens_details/cached_tokens";
+
+/// JSON pointer `/usage/input_tokens_details/cached_tokens` for OpenAI Responses prompt cache telemetry.
+pub const JPTR_OPENAI_RESPONSES_CACHED_TOKENS: &str = "/usage/input_tokens_details/cached_tokens";
+
+/// JSON pointer `/usageMetadata/cachedContentTokenCount` for Gemini prompt cache telemetry.
+pub const JPTR_GEMINI_CACHED_TOKENS: &str = "/usageMetadata/cachedContentTokenCount";
+
+/// HTTP timeout in seconds for dynamic UI `HttpFetch` GET requests.
+pub const DYNAMIC_UI_HTTP_TIMEOUT_SECS: u64 = 10;
+
+/// Maximum UTF-8 response body byte length retained by `fetch_dynamic_ui_http_get` (256 KiB).
+pub const DYNAMIC_UI_HTTP_MAX_BYTES: usize = 262_144;
+
+/// Error returned when `fetch_dynamic_ui_http_get` receives a non-HTTP(S) URL.
+pub const ERR_DYNAMIC_UI_URL_SCHEME: &str =
+    "dynamic UI HTTP fetch requires an http:// or https:// URL";
+
+pub(crate) const PARAM_DESC_UI_TYPE: &str = "Dynamic UI type: 'webview' / 'webview_surface' (live WebView), 'live_euv_app' (interactive reactive app), or any DynamicUiBlock component name.";
+
+pub(crate) const PARAM_DESC_UI_TITLE: &str =
+    "Optional heading title for the live UI surface or app.";
+
+pub(crate) const PARAM_DESC_UI_URL: &str =
+    "Target HTTP(S) URL when rendering a live WebView surface.";
+
+pub(crate) const PARAM_DESC_UI_HEIGHT_PX: &str =
+    "Optional preview height in logical pixels for WebView surfaces (default 420).";
+
+pub(crate) const PARAM_DESC_UI_AUTO_OPEN: &str =
+    "When true (default), opens the live native EuvWebViewSheet overlay immediately.";
+
+pub(crate) const PARAM_DESC_UI_APP_ID: &str =
+    "Optional stable identifier for a live_euv_app instance.";
+
+pub(crate) const PARAM_DESC_UI_STATE: &str =
+    "Initial reactive key-value JSON state map for live_euv_app.";
+
+pub(crate) const PARAM_DESC_UI_ROOT: &str = "Root declarative EuvDynamicNode JSON tree (column, row, card, webview, chart, canvas, table, markdown, code_block, button, input, switch, slider, select, tabs).";
+
+pub(crate) const PARAM_DESC_UI_HANDLERS: &str = "Map of action_id -> array of sandboxed DynamicLogicOp steps (set_state, toggle_state, increment, eval_expr, open_webview, close_webview, http_fetch, send_prompt, copy_text, if, toast).";
+
+pub(crate) const HINT_RENDER_EUV_UI: &str = "Pass a valid JSON object with `type: \"webview\"` and `url`, or `type: \"live_euv_app\"` with `root`, `initial_state`, and `handlers`.";
 
 pub(crate) const PARAM_DESC_THREAD_ID: &str = "Target conversation thread identifier.";
 

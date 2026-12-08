@@ -50,14 +50,15 @@ impl SwarmPlugin {
             true,
         );
         let capabilities: Vec<PluginCapability> = vec![
-            PluginCapability::SidebarView,
+            PluginCapability::OverlayModal,
             PluginCapability::SlashCommands,
             PluginCapability::AgentTools,
         ];
-        let views: Vec<PluginViewSpec> = vec![make_sidebar_view(
+        let views: Vec<PluginViewSpec> = vec![make_slot_view(
             VIEW_ID_BUILTIN_SWARM,
             SWARM_VIEW_TITLE,
             SWARM_ICON,
+            PluginSlotKind::OverlayModal,
             SIDEBAR_ORDER_SWARM,
         )];
         let commands: Vec<PluginSlashCommandSpec> = vec![
@@ -568,11 +569,11 @@ impl AgentPlugin for SwarmPlugin {
         };
         Some(make_callout_result(
             true,
-            format!("Swarm orchestration command `{action}` dispatched."),
+            format!("Swarm orchestration command `{action}` dispatched inline in Chat."),
             CALLOUT_SWARM_TITLE,
             format!("Action: {action}"),
             DynamicTone::Primary,
-            Some(VIEW_ID_BUILTIN_SWARM),
+            None,
         ))
     }
 

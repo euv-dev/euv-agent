@@ -8,11 +8,14 @@
 mod a2a;
 mod analytics;
 mod bridge;
+mod chat_modes;
 mod command_exec;
 mod config_store;
 mod coordination;
 mod engine;
 mod llm;
+mod mcp_client;
+mod omni_tools;
 mod plugin_exec;
 mod preferences_store;
 mod progressive_loader;
@@ -27,9 +30,10 @@ mod workspace;
 mod tests;
 
 pub use {
-    a2a::*, analytics::*, bridge::*, command_exec::*, config_store::*, coordination::*, engine::*,
-    llm::*, plugin_exec::*, preferences_store::*, progressive_loader::*, scheduler::*, skills::*,
-    swarm_runner::*, voice::*, workspace::*,
+    a2a::*, analytics::*, bridge::*, chat_modes::*, command_exec::*, config_store::*,
+    coordination::*, engine::*, llm::*, mcp_client::*, omni_tools::*, plugin_exec::*,
+    preferences_store::*, progressive_loader::*, scheduler::*, skills::*, swarm_runner::*,
+    voice::*, workspace::*,
 };
 
 #[cfg(not(target_arch = "wasm32"))]

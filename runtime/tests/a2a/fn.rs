@@ -263,15 +263,36 @@ fn a2a_tools_integrate_with_coordination_filter_call_trace_and_runtime_dispatche
     assert_eq!(src, CALL_SOURCE_A2A);
     assert_eq!(name, TOOL_A2A_SEND_TASK);
     let all_schemas: Vec<Value> = build_agent_tool_schemas_with_coordination(&[]);
-    let filtered_zh: ToolFilterOutcome = filter_tools_for_turn(
+    let filtered_base: ToolFilterOutcome = filter_tools_for_turn(
         &all_schemas,
         AgentCoordinationRole::Builder,
         "请调用远程agent处理任务",
         &[],
         &[],
     );
-    assert!(filtered_zh.get_active_domains().contains(&ToolDomain::A2a));
-    let has_send_tool: bool = filtered_zh.get_tools().iter().any(|s: &Value| {
+    assert!(
+        !filtered_base
+            .get_active_domains()
+            .contains(&ToolDomain::A2a)
+    );
+    let filtered_expanded: ToolFilterOutcome = filter_tools_for_turn(
+        &all_schemas,
+        AgentCoordinationRole::Builder,
+        "请调用远程agent处理任务",
+        &[ToolDomain::A2a],
+        &[],
+    );
+    assert!(
+        filtered_expanded
+            .get_active_domains()
+            .contains(&ToolDomain::A2a)
+    );
+    let base_len: usize = filtered_base.get_tools().len();
+    assert_eq!(
+        &filtered_expanded.get_tools()[..base_len],
+        filtered_base.get_tools().as_slice()
+    );
+    let has_send_tool: bool = filtered_expanded.get_tools().iter().any(|s: &Value| {
         s.pointer("/function/name").and_then(|v: &Value| v.as_str()) == Some(TOOL_A2A_SEND_TASK)
     });
     assert!(has_send_tool);

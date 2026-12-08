@@ -1,0 +1,98 @@
+/// Completion marker tag detected inside worker board posts to mark a worker as `Done`.
+pub const SWARM_BOARD_DONE_MARKER: &str = "[done]";
+
+/// Timestamp format string used for inline Swarm board posts.
+pub(crate) const CHAT_MODE_BOARD_TS_FMT: &str = "%H:%M:%S";
+
+/// Diagnostic message used only if a single-threaded WebAssembly RwLock is unexpectedly contended.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const ERR_SWARM_BOARD_LOCK: &str = "swarm board RwLock contended";
+
+/// Subcommand keyword toggling the inline Swarm Board card in Chat.
+pub(crate) const SUBCMD_BOARD: &str = "board";
+
+/// Subcommand keyword inspecting active mode status.
+pub(crate) const SUBCMD_STATUS: &str = "status";
+
+/// Subcommand keyword updating the active Swarm board title.
+pub(crate) const SUBCMD_TITLE: &str = "title";
+
+/// Subcommand keyword stopping an active Swarm, Goal, Loop, or Plan session.
+pub(crate) const SUBCMD_STOP: &str = "stop";
+
+/// Subcommand keyword cancelling an active Goal or Loop run.
+pub(crate) const SUBCMD_CANCEL: &str = "cancel";
+
+/// Subcommand keyword turning off an active mode.
+pub(crate) const SUBCMD_OFF: &str = "off";
+
+/// Subcommand keyword exiting read-only Plan mode.
+pub(crate) const SUBCMD_EXIT: &str = "exit";
+
+/// Optional flag specifying an explicit iteration cap for `/goal`.
+pub(crate) const FLAG_GOAL_MAX: &str = "--max";
+
+/// Fallback role assigned to a spawned Swarm worker when the caller supplies an empty role.
+pub(crate) const SWARM_FALLBACK_WORKER_ROLE: &str = "Specialist";
+
+/// Fallback name assigned when a normalized Swarm worker name is empty.
+pub(crate) const SWARM_FALLBACK_WORKER_NAME: &str = "worker";
+
+/// Coordinator prompt template aligned with Antigravity (`agy`) Swarm orchestration discipline.
+pub(crate) const SWARM_COORDINATOR_DIRECTIVE_TEMPLATE: &str = "\
+You are the Antigravity Swarm Coordinator inside Chat.\n\
+Objective: {TASK}\n\
+Operating rules:\n\
+1. Split independent work into specialist workers with strictly disjoint file ownership (zero two-worker collisions).\n\
+2. Spawn workers using the sub-agent / swarm tools (`subagent_spawn_async`, `subagent_message`, `subagent_board_read`, `subagent_wait`) with concise, self-contained briefs naming exact owned files and done criteria.\n\
+3. Coordinate via the shared message board: reference earlier posts by `#seq`, require workers to start final handoffs with `[done]`, and dedicate a verifier worker to test and audit deliverables before reporting final completion to the user.\n\
+4. Keep your own coordinator turns crisp: delegate technical work to workers, synthesize verified results, and never claim completion until tests pass.";
+
+/// System directive template injected on every autonomous `/goal` turn.
+pub(crate) const GOAL_SYSTEM_DIRECTIVE_TEMPLATE: &str = "\
+[AUTONOMOUS GOAL MODE — Iteration {ITER}/{MAX}]\n\
+Objective: {OBJECTIVE}\n\
+Rules:\n\
+1. Work autonomously and thoroughly until the entire objective is implemented and verified with real evidence (tests, builds, or checks).\n\
+2. Do NOT stop early on partial progress. If anything remains unverified or broken, continue fixing it.\n\
+3. ONLY after every requirement is genuinely verified, include the exact sentinel `{COMPLETE_MARKER}` at the end of your response.\n\
+4. If the goal is explicitly impossible or aborted by the user, include `{CANCEL_MARKER}` and explain why.";
+
+/// Follow-up audit prompt automatically enqueued when a `/goal` turn finishes without `<!-- GOAL_COMPLETE -->`.
+pub(crate) const GOAL_AUDIT_PROMPT_TEMPLATE: &str = "\
+[GOAL AUTO-AUDIT — Iteration {NEXT_ITER}/{MAX}]\n\
+Your previous turn did not emit `{COMPLETE_MARKER}`.\n\
+Audit every remaining requirement and edge case right now: run concrete verification checks, fix any remaining gaps, and emit `{COMPLETE_MARKER}` ONLY once everything is genuinely complete and verified (or `{CANCEL_MARKER}` if blocked).";
+
+/// Bounded recurring `/loop` prompt header template.
+pub(crate) const LOOP_BOUNDED_TICK_TEMPLATE: &str = "[LOOP RUN {RUN}/{MAX}]\n{PROMPT}";
+
+/// Unlimited recurring `/loop` prompt header template.
+pub(crate) const LOOP_UNBOUNDED_TICK_TEMPLATE: &str = "[LOOP RUN #{RUN}]\n{PROMPT}";
+
+/// Placeholder character replaced by the active task or objective inside templates.
+pub(crate) const PLACEHOLDER_TASK: &str = "{TASK}";
+
+/// Placeholder replaced by the active Goal objective inside templates.
+pub(crate) const PLACEHOLDER_OBJECTIVE: &str = "{OBJECTIVE}";
+
+/// Placeholder replaced by the current iteration number inside templates.
+pub(crate) const PLACEHOLDER_ITER: &str = "{ITER}";
+
+/// Placeholder replaced by the next iteration number inside templates.
+pub(crate) const PLACEHOLDER_NEXT_ITER: &str = "{NEXT_ITER}";
+
+/// Placeholder replaced by the maximum iteration budget inside templates.
+pub(crate) const PLACEHOLDER_MAX: &str = "{MAX}";
+
+/// Placeholder replaced by the run index inside Loop tick templates.
+pub(crate) const PLACEHOLDER_RUN: &str = "{RUN}";
+
+/// Placeholder replaced by the user prompt inside Loop tick templates.
+pub(crate) const PLACEHOLDER_PROMPT: &str = "{PROMPT}";
+
+/// Placeholder replaced by `GOAL_COMPLETE_MARKER` inside Goal templates.
+pub(crate) const PLACEHOLDER_COMPLETE_MARKER: &str = "{COMPLETE_MARKER}";
+
+/// Placeholder replaced by `GOAL_CANCELLED_MARKER` inside Goal templates.
+pub(crate) const PLACEHOLDER_CANCEL_MARKER: &str = "{CANCEL_MARKER}";

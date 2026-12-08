@@ -225,3 +225,6 @@ pub const THINKING_BLOCK_KIND_THINKING: &str = "thinking";
 
 /// Canonical block kind label for opaque redacted thinking blocks (`"redacted_thinking"`).
 pub const THINKING_BLOCK_KIND_REDACTED: &str = "redacted_thinking";
+
+/// MIME type prefix identifying raster or vector image attachments (`"image/"`).
+pub const MEDIA_MIME_IMAGE_PREFIX: &str = "image/";

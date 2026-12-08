@@ -2462,6 +2462,9 @@ fn mount_chat_inspector_drawer_inner(
                 state.get_blackboard_snapshot().get_untracked();
             let saved_total: u64 = metrics.total_tokens_saved();
             let success_pct: u8 = metrics.tool_success_rate_pct();
+            let cache_hit_pct: u8 = metrics.cache_hit_rate_pct();
+            let cache_read_tok: u64 = metrics.get_cache_read_tokens();
+            let total_prompt_tok: u64 = metrics.get_total_prompt_tokens();
             let (m_done, m_total): (usize, usize) = charter.milestone_progress();
             let pill_bg: Color = pal.get_muted();
             let pill_fg: Color = pal.get_foreground();
@@ -2517,6 +2520,19 @@ fn mount_chat_inspector_drawer_inner(
                 ok_bg,
                 ok_fg,
             );
+            let cache_pill: NodeId = metric_chip(
+                if total_prompt_tok > 0 {
+                    format!(
+                        "Cache Hit: {cache_hit_pct}% ({}/{})",
+                        AgentClientState::format_compact_tokens(cache_read_tok),
+                        AgentClientState::format_compact_tokens(total_prompt_tok),
+                    )
+                } else {
+                    format!("Cache Hit: {cache_hit_pct}%")
+                },
+                ok_bg,
+                ok_fg,
+            );
             let tools_pill: NodeId = metric_chip(
                 format!(
                     "Tools {}/{} · Repaired {} · Loops {}",
@@ -2541,6 +2557,7 @@ fn mount_chat_inspector_drawer_inner(
                 row {
                     style: metrics_row_style
                     { saved_pill }
+                    { cache_pill }
                     { rate_pill }
                     { tools_pill }
                     { budget_pill }
@@ -2839,6 +2856,8 @@ pub fn mount_chat_panel(
     let stream_content_sig: Signal<String> = state.get_streaming_msg_content();
     let stream_reasoning_sig: Signal<String> = state.get_streaming_reasoning_content();
     let stream_calls_sig: Signal<Vec<AgentCallRecord>> = state.get_streaming_call_records();
+    let stream_dyn_blocks_sig: Signal<Vec<DynamicUiBlock>> = state.get_streaming_dynamic_blocks();
+    let pending_attachments_sig: Signal<Vec<LlmMediaAttachment>> = state.get_pending_attachments();
     let stream_has_text_sig: Signal<bool> =
         Signal::new(!stream_content_sig.get_untracked().trim().is_empty());
     let stream_author_sig: Signal<String> = state.get_streaming_msg_author();
@@ -3170,6 +3189,7 @@ pub fn mount_chat_panel(
         let streaming_reasoning: String = stream_reasoning_sig.get();
         let live_reasoning_collapsed: bool = live_reasoning_collapsed_sig.get();
         let streaming_calls: Vec<AgentCallRecord> = stream_calls_sig.get();
+        let streaming_dyn_blocks: Vec<DynamicUiBlock> = stream_dyn_blocks_sig.get();
         let all_calls: Vec<AgentCallRecord> = call_records_sig.get();
         let expanded_ids: BTreeSet<String> = expanded_calls_sig.get();
         let has_stream_text: bool = stream_has_text_sig.get();
@@ -3185,7 +3205,8 @@ pub fn mount_chat_panel(
                 live_calls.push(rec);
             }
         }
-        let mut nodes: Vec<NodeId> = Vec::with_capacity(2 + live_calls.len());
+        let mut nodes: Vec<NodeId> =
+            Vec::with_capacity(2 + live_calls.len() + streaming_dyn_blocks.len());
         let has_reasoning: bool = !streaming_reasoning.trim().is_empty();
         if has_reasoning {
             let on_toggle_live_reasoning = move |_: &UiEvent| {
@@ -3204,6 +3225,9 @@ pub fn mount_chat_panel(
         for rec in live_calls.iter().copied() {
             let is_exp: bool = expanded_ids.contains(rec.get_id());
             nodes.push(mount_call_record_card(rec, is_exp, &st_live_copy, live_tok));
+        }
+        for blk in streaming_dyn_blocks.iter() {
+            nodes.push(mount_dynamic_ui_block(blk, &st_live_copy, live_tok));
         }
         if has_stream_text {
             let st_copy: AgentClientState = st_live_copy.clone();
@@ -3232,7 +3256,7 @@ pub fn mount_chat_panel(
             .mount();
             adapt_ultra_narrow_chat_bubble(live_msg);
             nodes.push(live_msg);
-        } else if !has_reasoning && live_calls.is_empty() {
+        } else if !has_reasoning && live_calls.is_empty() && streaming_dyn_blocks.is_empty() {
             nodes.push(mount_streaming_working_indicator(live_tok));
         }
         mark_chat_nodes_theme_owned(&nodes);
@@ -3446,12 +3470,29 @@ pub fn mount_chat_panel(
         let mode: SendDispatchMode = prefs_now.get_send_dispatch_mode();
         let show_ctx_ring: bool = prefs_now.get_telemetry().get_show_composer_telemetry();
         let queued_len: usize = queued_prompts_sig.get().len();
+        let staged_attachments: Vec<LlmMediaAttachment> = pending_attachments_sig.get();
         let in_voice_call: bool = voice_call_open_sig.get();
         let _msg_len: usize = messages_sig.get().len();
         let _tele_now: String = raw_telemetry_sig.get();
         let _store_now: ModelConfigStore = store_sig.get();
         let is_interrupt: bool = mode == SendDispatchMode::Interrupt;
-        let mut chips: Vec<NodeId> = Vec::with_capacity(7);
+        let mut chips: Vec<NodeId> = Vec::with_capacity(8 + staged_attachments.len());
+        let attach_tone: ComposerChipTone = if staged_attachments.is_empty() {
+            ComposerChipTone::Neutral
+        } else {
+            ComposerChipTone::PrimaryActive
+        };
+        let st_attach: AgentClientState = st_toolbar.clone();
+        let attach_btn: NodeId = mount_composer_icon_btn(
+            ICON_KEY_PLUS,
+            CHAT_ATTACH_A11Y_BTN,
+            attach_tone,
+            live_tok,
+            move |_: &UiEvent| {
+                st_attach.pick_attachment_file_native();
+            },
+        );
+        chips.push(attach_btn);
         let mut notice_opt: Option<String> = None;
         if voice_enabled {
             let is_recording: bool = voice_recording_sig.get();
@@ -3575,6 +3616,22 @@ pub fn mount_chat_panel(
                 },
             );
             chips.push(queue_chip);
+        }
+        for (att_idx, att) in staged_attachments.iter().enumerate() {
+            let st_rm: AgentClientState = st_toolbar.clone();
+            let short_name: String = att.get_filename().chars().take(18).collect();
+            let chip_label: String = format!("{short_name} ×");
+            let att_chip: NodeId = mount_composer_toolbar_chip(
+                ICON_KEY_FILES,
+                &chip_label,
+                CHAT_ATTACH_A11Y_REMOVE,
+                ComposerChipTone::AccentQueue,
+                live_tok,
+                move |_: &UiEvent| {
+                    st_rm.remove_pending_attachment(att_idx);
+                },
+            );
+            chips.push(att_chip);
         }
         if let Some(notice_text) = notice_opt {
             let notice_max_w: f32 = if is_compact {
@@ -3764,6 +3821,31 @@ pub fn mount_chat_panel(
             bind_children: build_approval_dock
         }
     };
+    let st_mode_toggle: AgentClientState = state.clone();
+    let st_mode_stop: AgentClientState = state.clone();
+    let st_mode_exit: AgentClientState = state.clone();
+    let mode_banner_node: NodeId = mount_active_chat_mode_banner(
+        state.get_chat_execution_mode(),
+        state.get_swarm_board_snapshot(),
+        tokens,
+        move || st_mode_toggle.toggle_swarm_board(),
+        move || st_mode_stop.stop_active_chat_mode(),
+        move || st_mode_exit.exit_plan_mode(),
+    );
+    let mode_banner_host_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Column
+        Padding(Edges::new(0.0, init_lane_pad, 0.0, init_lane_pad))
+        FlexShrink(1.0)
+        MinHeight(Length::Px(0.0))
+        MinWidth(Length::Px(0.0))
+    };
+    let mode_banner_host: NodeId = view! {
+        column {
+            style: mode_banner_host_style
+            { mode_banner_node }
+        }
+    };
     let dyn_blocks_sig: Signal<Vec<DynamicUiBlock>> = state.get_dynamic_blocks();
     let root: NodeId = view! {
         column {
@@ -3772,6 +3854,7 @@ pub fn mount_chat_panel(
                 node_ref: reading_lane_node
                 style: reading_lane_style
                 { inspector_host }
+                { mode_banner_host }
                 scroll {
                     style: stream_scroll_style
                     column {
@@ -3859,6 +3942,13 @@ pub fn mount_chat_panel(
                             .set_padding(next_inspector_pad);
                         tree.mark_dirty(inspector_host, DIRTY_LAYOUT | DIRTY_PAINT);
                     }
+                    if let Some(node) = tree.get_node_mut(mode_banner_host) {
+                        let _: &mut LayoutStyle = node
+                            .get_mut_style()
+                            .get_mut_layout()
+                            .set_padding(Edges::new(0.0, lane_pad, 0.0, lane_pad));
+                        tree.mark_dirty(mode_banner_host, DIRTY_LAYOUT | DIRTY_PAINT);
+                    }
                     if let Some(node) = tree.get_node_mut(stream_inner_node) {
                         let layout: &mut LayoutStyle = node.get_mut_style().get_mut_layout();
                         let _: &mut LayoutStyle = layout.set_padding(next_inner_pad);
@@ -3898,13 +3988,15 @@ pub fn mount_chat_panel(
             let stream_len: usize = stream_content_sig.get().len();
             let reasoning_len: usize = stream_reasoning_sig.get().len();
             let live_calls_len: usize = stream_calls_sig.get().len();
+            let live_dyn_len: usize = stream_dyn_blocks_sig.get().len();
             let has_content: bool = msg_count > 0
                 || block_msg_count > 0
                 || dyn_block_count > 0
                 || is_streaming_now
                 || stream_len > 0
                 || reasoning_len > 0
-                || live_calls_len > 0;
+                || live_calls_len > 0
+                || live_dyn_len > 0;
             if has_content {
                 handle_scroll.with_write(
                     |tree: &mut SceneTree| {

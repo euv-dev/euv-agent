@@ -80,6 +80,8 @@ pub struct ActiveThreadRun {
     pub(crate) streaming_reasoning: String,
     /// Live in-flight and completed tool/MCP/skill call records emitted during this turn.
     pub(crate) live_call_records: Vec<AgentCallRecord>,
+    /// Live dynamically mounted [`DynamicUiBlock`] instances emitted mid-turn via `render_euv_ui`.
+    pub(crate) streaming_dynamic_blocks: Vec<DynamicUiBlock>,
     /// Optional per-thread non-blocking receiver draining live `ClientControlAction` requests from this worker.
     #[debug(skip)]
     #[get(skip)]
@@ -115,12 +117,16 @@ pub(crate) struct LiveThreadTick {
     pub(crate) live_charter_update: Option<TaskCharter>,
     /// Latest live coordination metrics emitted during this poll cycle, if any.
     pub(crate) live_metrics_update: Option<CoordinationMetrics>,
+    /// Newly mounted live [`DynamicUiBlock`] instances emitted during this poll cycle.
+    pub(crate) newly_mounted_blocks: Vec<DynamicUiBlock>,
     /// Full accumulated reply Markdown snapshot for this thread after applying `delta_chunk`.
     pub(crate) streaming_text_snap: String,
     /// Full accumulated thinking/reasoning snapshot for this thread after applying `reasoning_chunk`.
     pub(crate) streaming_reasoning_snap: String,
     /// Full accumulated live call records snapshot for this thread.
     pub(crate) live_calls_snap: Vec<AgentCallRecord>,
+    /// Full accumulated live dynamically mounted UI blocks snapshot for this thread.
+    pub(crate) streaming_dynamic_blocks_snap: Vec<DynamicUiBlock>,
     /// Concise live stage or active tool hint for the sidebar badge.
     pub(crate) active_tool_hint: String,
     /// Live elapsed wall-clock seconds since this thread turn began.
@@ -159,6 +165,10 @@ pub(crate) struct FinishedThreadTurn {
     pub(crate) live_charter_update: Option<TaskCharter>,
     /// Latest coordination metrics drained immediately before completion, if any.
     pub(crate) live_metrics_update: Option<CoordinationMetrics>,
+    /// All live [`DynamicUiBlock`] instances mounted mid-turn via `render_euv_ui` before completion.
+    pub(crate) mounted_dynamic_blocks: Vec<DynamicUiBlock>,
+    /// Newly mounted dynamic UI blocks drained in the exact same poll cycle as completion.
+    pub(crate) newly_mounted_blocks: Vec<DynamicUiBlock>,
     /// Whether this thread's turn is bound to an active Voice Call overlay.
     pub(crate) voice_call_bound: bool,
 }
@@ -398,6 +408,26 @@ pub struct AgentClientState {
     /// Live in-flight and completed tool/MCP/skill call records for the active thread's currently streaming turn.
     #[get(type(copy))]
     pub(crate) streaming_call_records: Signal<Vec<AgentCallRecord>>,
+    /// Live dynamically mounted [`DynamicUiBlock`] widgets emitted mid-turn via `render_euv_ui` for the active thread.
+    #[get(type(copy))]
+    pub(crate) streaming_dynamic_blocks: Signal<Vec<DynamicUiBlock>>,
+    /// Reactive visibility signal for the shared native `EuvWebViewSheet` overlay mounted in the shell.
+    #[get(type(copy))]
+    pub(crate) dynamic_webview_open: Signal<bool>,
+    /// Reactive destination `http://` or `https://` URL loaded inside the shared `EuvWebViewSheet`.
+    #[get(type(copy))]
+    pub(crate) dynamic_webview_url: Signal<String>,
+    /// Reactive display title associated with the currently open dynamic `EuvWebViewSheet`.
+    #[get(type(copy))]
+    pub(crate) dynamic_webview_title: Signal<String>,
+    /// Staged multimodal image and text file attachments forwarded onto the next outgoing user turn.
+    #[get(type(copy))]
+    pub(crate) pending_attachments: Signal<Vec<LlmMediaAttachment>>,
+    /// Non-blocking UI-thread queue polling background `LiveEuvApp` `HttpFetch` requests (`ZERO std::sync::Mutex`).
+    #[cfg(not(target_arch = "wasm32"))]
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) pending_dynamic_fetches: PendingDynamicFetchSlot,
     /// Display author label for the active live streaming assistant message.
     #[get(type(copy))]
     pub(crate) streaming_msg_author: Signal<String>,
@@ -475,6 +505,16 @@ pub struct AgentClientState {
     /// Active Antigravity Swarm session snapshot.
     #[get(type(copy))]
     pub(crate) swarm_session: Signal<SwarmSession>,
+    /// Active inline Chat execution mode (`Standard`, `Swarm`, `Goal`, `Loop`, or `Plan`).
+    #[get(type(copy))]
+    pub(crate) chat_execution_mode: Signal<ChatExecutionMode>,
+    /// Reactive inline Swarm message board snapshot rendered inside Chat when toggled open.
+    #[get(type(copy))]
+    pub(crate) swarm_board_snapshot: Signal<SwarmBoardSnapshot>,
+    /// Thread-safe `agy`-style inline Swarm shared message board engine (`ZERO std::sync::Mutex`).
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) swarm_board_engine: SwarmBoardEngine,
     /// Reactive Kanban columns derived from `swarm_session` for `EuvKanbanBoard`.
     #[get(type(copy))]
     pub(crate) swarm_kanban_columns: Signal<Vec<EuvKanbanColumn>>,

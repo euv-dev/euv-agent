@@ -20,6 +20,12 @@ pub struct ProviderStepResponse {
     /// Completion or output tokens reported by the provider.
     #[get(type(copy))]
     pub(crate) completion_tokens: u32,
+    /// Prompt input tokens served directly from provider KV/prompt cache on this step.
+    #[get(type(copy))]
+    pub(crate) cache_read_tokens: u64,
+    /// Prompt input tokens written into provider KV/prompt cache on this step.
+    #[get(type(copy))]
+    pub(crate) cache_creation_tokens: u64,
     /// Whether the provider terminated output due to token limits (`length`, `max_tokens`, `max_output_tokens`, or `MAX_TOKENS`).
     #[get(type(copy))]
     pub(crate) was_truncated: bool,

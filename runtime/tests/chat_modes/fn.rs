@@ -1,0 +1,250 @@
+use super::*;
+
+#[test]
+fn parse_swarm_commands_covers_start_board_status_title_and_stop() {
+    assert_eq!(
+        parse_chat_mode_command("/swarm"),
+        Some(ParsedChatModeCommand::SwarmStatus)
+    );
+    assert_eq!(
+        parse_chat_mode_command("/swarm status"),
+        Some(ParsedChatModeCommand::SwarmStatus)
+    );
+    assert_eq!(
+        parse_chat_mode_command("/swarm board"),
+        Some(ParsedChatModeCommand::SwarmBoardToggle)
+    );
+    assert_eq!(
+        parse_chat_mode_command("/swarm title Release Wave 10"),
+        Some(ParsedChatModeCommand::SwarmTitle(
+            "Release Wave 10".to_string()
+        ))
+    );
+    assert_eq!(
+        parse_chat_mode_command("/swarm stop"),
+        Some(ParsedChatModeCommand::SwarmStop)
+    );
+    assert_eq!(
+        parse_chat_mode_command("/swarm refactor parser and verify tests"),
+        Some(ParsedChatModeCommand::SwarmStart(
+            "refactor parser and verify tests".to_string()
+        ))
+    );
+    assert_eq!(parse_chat_mode_command("hello world"), None);
+    assert_eq!(parse_chat_mode_command("/help"), None);
+}
+
+#[test]
+fn parse_goal_commands_covers_default_budget_explicit_cap_status_and_cancel() {
+    assert_eq!(
+        parse_chat_mode_command("/goal"),
+        Some(ParsedChatModeCommand::GoalStatus)
+    );
+    assert_eq!(
+        parse_chat_mode_command("/goal status"),
+        Some(ParsedChatModeCommand::GoalStatus)
+    );
+    assert_eq!(
+        parse_chat_mode_command("/goal cancel"),
+        Some(ParsedChatModeCommand::GoalCancel)
+    );
+    assert_eq!(
+        parse_chat_mode_command("/goal stop"),
+        Some(ParsedChatModeCommand::GoalCancel)
+    );
+    assert_eq!(
+        parse_chat_mode_command("/goal make all tests pass"),
+        Some(ParsedChatModeCommand::GoalStart {
+            objective: "make all tests pass".to_string(),
+            max_iterations: DEFAULT_GOAL_MAX_ITERATIONS,
+        })
+    );
+    assert_eq!(
+        parse_chat_mode_command("/goal --max 6 fix build warnings"),
+        Some(ParsedChatModeCommand::GoalStart {
+            objective: "fix build warnings".to_string(),
+            max_iterations: 6,
+        })
+    );
+    assert_eq!(
+        parse_chat_mode_command("/goal 4x verify e2e suite"),
+        Some(ParsedChatModeCommand::GoalStart {
+            objective: "verify e2e suite".to_string(),
+            max_iterations: 4,
+        })
+    );
+}
+
+#[test]
+fn parse_loop_commands_covers_seconds_minutes_hours_counts_combinations_and_stop() {
+    assert_eq!(
+        parse_chat_mode_command("/loop"),
+        Some(ParsedChatModeCommand::LoopStatus)
+    );
+    assert_eq!(
+        parse_chat_mode_command("/loop status"),
+        Some(ParsedChatModeCommand::LoopStatus)
+    );
+    assert_eq!(
+        parse_chat_mode_command("/loop stop"),
+        Some(ParsedChatModeCommand::LoopStop)
+    );
+    assert_eq!(
+        parse_chat_mode_command("/loop 30s check deployment health"),
+        Some(ParsedChatModeCommand::LoopStart {
+            prompt: "check deployment health".to_string(),
+            interval_secs: 30,
+            max_iterations: DEFAULT_LOOP_MAX_ITERATIONS,
+        })
+    );
+    assert_eq!(
+        parse_chat_mode_command("/loop 5m watch ci queue"),
+        Some(ParsedChatModeCommand::LoopStart {
+            prompt: "watch ci queue".to_string(),
+            interval_secs: 300,
+            max_iterations: DEFAULT_LOOP_MAX_ITERATIONS,
+        })
+    );
+    assert_eq!(
+        parse_chat_mode_command("/loop 1h summarize repo drift"),
+        Some(ParsedChatModeCommand::LoopStart {
+            prompt: "summarize repo drift".to_string(),
+            interval_secs: 3_600,
+            max_iterations: DEFAULT_LOOP_MAX_ITERATIONS,
+        })
+    );
+    assert_eq!(
+        parse_chat_mode_command("/loop 5x poll benchmark latency"),
+        Some(ParsedChatModeCommand::LoopStart {
+            prompt: "poll benchmark latency".to_string(),
+            interval_secs: DEFAULT_LOOP_INTERVAL_SECS,
+            max_iterations: 5,
+        })
+    );
+    assert_eq!(
+        parse_chat_mode_command("/loop 2x 1s ping health"),
+        Some(ParsedChatModeCommand::LoopStart {
+            prompt: "ping health".to_string(),
+            interval_secs: 1,
+            max_iterations: 2,
+        })
+    );
+    assert_eq!(
+        parse_chat_mode_command("/loop check logs"),
+        Some(ParsedChatModeCommand::LoopStart {
+            prompt: "check logs".to_string(),
+            interval_secs: DEFAULT_LOOP_INTERVAL_SECS,
+            max_iterations: DEFAULT_LOOP_MAX_ITERATIONS,
+        })
+    );
+    assert_eq!(
+        parse_chat_mode_command("/loop 5秒 check utf8"),
+        Some(ParsedChatModeCommand::LoopStart {
+            prompt: "5秒 check utf8".to_string(),
+            interval_secs: DEFAULT_LOOP_INTERVAL_SECS,
+            max_iterations: DEFAULT_LOOP_MAX_ITERATIONS,
+        })
+    );
+}
+
+#[test]
+fn parse_plan_commands_covers_start_empty_and_exit() {
+    assert_eq!(
+        parse_chat_mode_command("/plan"),
+        Some(ParsedChatModeCommand::PlanStart(String::new()))
+    );
+    assert_eq!(
+        parse_chat_mode_command("/plan design modular kv cache"),
+        Some(ParsedChatModeCommand::PlanStart(
+            "design modular kv cache".to_string()
+        ))
+    );
+    assert_eq!(
+        parse_chat_mode_command("/plan off"),
+        Some(ParsedChatModeCommand::PlanExit)
+    );
+    assert_eq!(
+        parse_chat_mode_command("/plan exit"),
+        Some(ParsedChatModeCommand::PlanExit)
+    );
+}
+
+#[test]
+fn swarm_board_engine_manages_sequence_roster_done_and_kill_lifecycle() {
+    let engine: SwarmBoardEngine = SwarmBoardEngine::create();
+    assert!(!engine.is_active());
+    let start_snap: SwarmBoardSnapshot =
+        engine.start_swarm("Wave 10 Swarm", "Implement inline chat modes");
+    assert!(engine.is_active());
+    assert_eq!(start_snap.get_title(), "Wave 10 Swarm");
+    assert_eq!(start_snap.get_head_seq(), 1);
+    assert_eq!(start_snap.get_messages().len(), 1);
+    let seq_arch: u64 = engine.add_worker("architect", "Architect", "Design chat_modes protocol");
+    assert_eq!(seq_arch, 2);
+    let seq_ver: u64 = engine.add_worker("verifier", "Verifier", "Verify unit tests and UI");
+    assert_eq!(seq_ver, 3);
+    assert!(engine.mark_worker_state("verifier", SwarmWorkerState::Waiting));
+    let seq_done: u64 =
+        engine.post_message("architect", "@verifier [done] Protocol module complete");
+    assert_eq!(seq_done, 4);
+    let delta: Vec<SwarmBoardPost> = engine.read_board(2);
+    assert_eq!(delta.len(), 2);
+    assert_eq!(delta[0].get_seq(), 3);
+    assert_eq!(delta[1].get_seq(), 4);
+    assert!(engine.kill_worker("verifier"));
+    let updated_title: String = engine.set_title("Wave 10 Verified");
+    assert_eq!(updated_title, "Wave 10 Verified");
+    let snap: SwarmBoardSnapshot = engine.snapshot();
+    assert_eq!(snap.get_title(), "Wave 10 Verified");
+    assert_eq!(snap.get_head_seq(), 5);
+    assert_eq!(snap.get_workers().len(), 2);
+    assert_eq!(snap.get_workers()[0].get_state(), SwarmWorkerState::Done);
+    assert_eq!(snap.get_workers()[1].get_state(), SwarmWorkerState::Killed);
+    assert_eq!(snap.active_worker_count(), 1);
+    let directive: String = engine.format_coordinator_directive("Ship Wave 10");
+    assert!(directive.contains("Ship Wave 10"));
+    assert!(directive.contains("[done]"));
+    assert!(directive.contains("#seq"));
+    engine.stop_swarm();
+    assert!(!engine.is_active());
+}
+
+#[test]
+fn goal_loop_evaluator_handles_complete_cancelled_auto_audit_and_limit() {
+    let directive: String =
+        GoalLoopEvaluator::build_goal_system_directive("Verify all tests pass", 1, 5);
+    assert!(directive.contains("Iteration 1/5"));
+    assert!(directive.contains("Verify all tests pass"));
+    assert!(directive.contains(GOAL_COMPLETE_MARKER));
+    assert!(directive.contains(GOAL_CANCELLED_MARKER));
+    let complete_verdict: GoalTurnDecision = GoalLoopEvaluator::evaluate_goal_turn_output(
+        "All checks passed.\n<!-- GOAL_COMPLETE -->",
+        1,
+        5,
+    );
+    assert_eq!(complete_verdict, GoalTurnDecision::Complete);
+    let cancel_verdict: GoalTurnDecision = GoalLoopEvaluator::evaluate_goal_turn_output(
+        "Blocked by missing secret.\n<!-- GOAL_CANCELLED -->",
+        2,
+        5,
+    );
+    assert_eq!(cancel_verdict, GoalTurnDecision::Cancelled);
+    let audit_verdict: GoalTurnDecision =
+        GoalLoopEvaluator::evaluate_goal_turn_output("Partial progress made.", 2, 5);
+    match audit_verdict {
+        GoalTurnDecision::ContinueWithAudit(prompt) => {
+            assert!(prompt.contains("Iteration 3/5"));
+            assert!(prompt.contains(GOAL_COMPLETE_MARKER));
+        }
+        other => panic!("expected ContinueWithAudit, got {other:?}"),
+    }
+    let limit_verdict: GoalTurnDecision =
+        GoalLoopEvaluator::evaluate_goal_turn_output("Still missing verification.", 5, 5);
+    assert_eq!(limit_verdict, GoalTurnDecision::ReachedLimit);
+    let bounded_tick: String = GoalLoopEvaluator::build_loop_tick_prompt("Check CI", 2, 5);
+    assert!(bounded_tick.contains("2/5"));
+    assert!(bounded_tick.contains("Check CI"));
+    let unbounded_tick: String = GoalLoopEvaluator::build_loop_tick_prompt("Check CI", 4, 0);
+    assert!(unbounded_tick.contains("#4"));
+    assert!(unbounded_tick.contains("Check CI"));
+}

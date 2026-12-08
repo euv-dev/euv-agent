@@ -2664,6 +2664,55 @@ pub fn mount_agent_root(state: &AgentClientState) -> NodeId {
             )
         },
     );
+    let dynamic_webview_slot: NodeId = mount_lazy_overlay_slot(
+        state,
+        state.get_dynamic_webview_open(),
+        |st: &AgentClientState, tok: ThemeTokens| {
+            let live_tok: ThemeTokens = live_tokens_untracked(tok);
+            let raw_title: String = st.get_dynamic_webview_title().get_untracked();
+            let title: String = if raw_title.trim().is_empty() {
+                DEFAULT_SHELL_WEBVIEW_TITLE.to_string()
+            } else {
+                raw_title
+            };
+            let sheet_root: NodeId = EuvWebViewSheet::new(
+                st.get_dynamic_webview_open(),
+                st.get_dynamic_webview_url(),
+                title,
+                live_tok,
+            )
+            .mount();
+            let ctx_wv: Context = current_context();
+            let safe_wv_sig: Signal<SafeAreaInsets> = ctx_wv.get_safe_area();
+            let scene_wv: SceneHandle = ctx_wv.get_scene().clone();
+            let (wv_safe_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+                Effect::new(move || {
+                    let top_inset: f32 = safe_wv_sig.get().get_top().max(0.0);
+                    scene_wv.with_write(
+                        |tree: &mut SceneTree| {
+                            if let Some(node) = tree.get_node_mut(sheet_root) {
+                                let layout: &mut LayoutStyle =
+                                    node.get_mut_style().get_mut_layout();
+                                let _: &mut LayoutStyle = layout
+                                    .set_top(Some(top_inset))
+                                    .set_bottom(Some(0.0))
+                                    .set_height(Length::Auto);
+                                tree.mark_dirty(sheet_root, DIRTY_LAYOUT | DIRTY_PAINT);
+                            }
+                        },
+                        (),
+                    );
+                })
+            });
+            ctx_wv.get_scene().with_write(
+                |tree: &mut SceneTree| {
+                    tree.attach_scope(sheet_root, wv_safe_scope);
+                },
+                (),
+            );
+            sheet_root
+        },
+    );
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
             tree.append_children(
@@ -2677,6 +2726,7 @@ pub fn mount_agent_root(state: &AgentClientState) -> NodeId {
                     models_slot,
                     palette_slot,
                     voice_call_slot,
+                    dynamic_webview_slot,
                 ],
             );
             tree.attach_scope(root_node, global_scope);

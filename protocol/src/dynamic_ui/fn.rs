@@ -1,5 +1,170 @@
 use super::*;
 
+/// Returns the default WebView height in logical pixels for serde deserialization.
+///
+/// # Returns
+///
+/// - `f32` - Default WebView height (`420.0`).
+#[must_use]
+pub(crate) fn default_webview_height_px() -> f32 {
+    DEFAULT_DYNAMIC_WEBVIEW_HEIGHT_PX
+}
+
+/// Returns the default `auto_open_sheet` flag (`true`) for serde deserialization.
+///
+/// # Returns
+///
+/// - `bool` - Default `auto_open_sheet` flag.
+#[must_use]
+pub(crate) fn default_auto_open_sheet() -> bool {
+    true
+}
+
+/// Returns the default node flex gap in logical pixels for serde deserialization.
+///
+/// # Returns
+///
+/// - `f32` - Default child spacing (`8.0`).
+#[must_use]
+pub(crate) fn default_node_gap_px() -> f32 {
+    DEFAULT_DYNAMIC_NODE_GAP_PX
+}
+
+/// Returns the default grid column count for serde deserialization.
+///
+/// # Returns
+///
+/// - `usize` - Default grid columns (`2`).
+#[must_use]
+pub(crate) fn default_grid_columns() -> usize {
+    DEFAULT_DYNAMIC_GRID_COLUMNS
+}
+
+/// Returns the default maximum scroll height in logical pixels for serde deserialization.
+///
+/// # Returns
+///
+/// - `f32` - Default scroll max height (`320.0`).
+#[must_use]
+pub(crate) fn default_scroll_max_height_px() -> f32 {
+    DEFAULT_DYNAMIC_SCROLL_MAX_HEIGHT_PX
+}
+
+/// Returns the default heading level (`2`) for serde deserialization.
+///
+/// # Returns
+///
+/// - `u8` - Default heading level.
+#[must_use]
+pub(crate) fn default_heading_level() -> u8 {
+    DEFAULT_DYNAMIC_HEADING_LEVEL
+}
+
+/// Returns the default canvas width in logical pixels for serde deserialization.
+///
+/// # Returns
+///
+/// - `f32` - Default canvas width (`360.0`).
+#[must_use]
+pub(crate) fn default_canvas_width_px() -> f32 {
+    DEFAULT_DYNAMIC_CANVAS_WIDTH_PX
+}
+
+/// Returns the default canvas height in logical pixels for serde deserialization.
+///
+/// # Returns
+///
+/// - `f32` - Default canvas height (`180.0`).
+#[must_use]
+pub(crate) fn default_canvas_height_px() -> f32 {
+    DEFAULT_DYNAMIC_CANVAS_HEIGHT_PX
+}
+
+/// Returns the default slider upper bound for serde deserialization.
+///
+/// # Returns
+///
+/// - `f32` - Default slider maximum (`100.0`).
+#[must_use]
+pub(crate) fn default_slider_max() -> f32 {
+    DEFAULT_DYNAMIC_SLIDER_MAX
+}
+
+/// Returns the default slider step size for serde deserialization.
+///
+/// # Returns
+///
+/// - `f32` - Default slider step (`1.0`).
+#[must_use]
+pub(crate) fn default_slider_step() -> f32 {
+    DEFAULT_DYNAMIC_SLIDER_STEP
+}
+
+/// Returns the default canvas filled flag (`true`) for serde deserialization.
+///
+/// # Returns
+///
+/// - `bool` - Default filled flag.
+#[must_use]
+pub(crate) fn default_canvas_filled() -> bool {
+    true
+}
+
+/// Returns the default canvas line stroke width in pixels for serde deserialization.
+///
+/// # Returns
+///
+/// - `f32` - Default stroke thickness (`2.0`).
+#[must_use]
+pub(crate) fn default_canvas_stroke_px() -> f32 {
+    DEFAULT_DYNAMIC_CANVAS_STROKE_PX
+}
+
+/// Returns the default canvas text size in logical pixels for serde deserialization.
+///
+/// # Returns
+///
+/// - `f32` - Default canvas font size (`13.0`).
+#[must_use]
+pub(crate) fn default_canvas_font_px() -> f32 {
+    DEFAULT_DYNAMIC_CANVAS_FONT_PX
+}
+
+/// Returns the default numeric increment delta (`1.0`) for serde deserialization.
+///
+/// # Returns
+///
+/// - `f64` - Default increment delta.
+#[must_use]
+pub(crate) fn default_increment_delta() -> f64 {
+    DEFAULT_DYNAMIC_INCREMENT_DELTA
+}
+
+/// Returns `true` when `url` is a syntactically safe non-empty `http://` or `https://` web URL.
+///
+/// # Arguments
+///
+/// - `&str` - Candidate URL string.
+///
+/// # Returns
+///
+/// - `bool` - `true` when `url` begins with `http://` or `https://` followed by a host.
+#[must_use]
+pub fn is_valid_dynamic_webview_url(url: &str) -> bool {
+    let trimmed: &str = url.trim();
+    if trimmed.contains('\n') || trimmed.contains('\r') {
+        return false;
+    }
+    let lower: String = trimmed.to_ascii_lowercase();
+    if let Some(rest) = lower.strip_prefix(URL_SCHEME_HTTPS) {
+        return !rest.trim().is_empty() && !rest.starts_with('/');
+    }
+    if let Some(rest) = lower.strip_prefix(URL_SCHEME_HTTP) {
+        return !rest.trim().is_empty() && !rest.starts_with('/');
+    }
+    false
+}
+
 /// Returns `true` when a Markdown fence language tag denotes a dynamic `euv-ui` component payload.
 ///
 /// # Arguments
@@ -13,6 +178,88 @@ use super::*;
 pub fn is_dynamic_ui_fence_tag(tag: &str) -> bool {
     let lower: String = tag.trim().to_ascii_lowercase();
     lower == FENCE_TAG_EUV_UI || lower == FENCE_TAG_UI_COMPONENT || lower == FENCE_TAG_JSON_UI
+}
+
+/// Recursively validates an [`EuvDynamicNode`] subtree against depth, count, and WebView URL safety invariants.
+///
+/// # Arguments
+///
+/// - `&EuvDynamicNode` - Node to validate.
+/// - `usize` - Current zero-based tree nesting depth.
+/// - `&mut usize` - Running total node counter across the app tree.
+///
+/// # Returns
+///
+/// - `Result<(), String>` - `Ok(())` when compliant or an invariant error message.
+fn validate_dynamic_node(
+    node: &EuvDynamicNode,
+    depth: usize,
+    total_nodes: &mut usize,
+) -> Result<(), String> {
+    *total_nodes += 1;
+    if depth > MAX_DYNAMIC_NODE_DEPTH || *total_nodes > MAX_DYNAMIC_NODE_COUNT {
+        return Err(ERR_DYNAMIC_TREE_LIMIT.to_string());
+    }
+    match node {
+        EuvDynamicNode::Column { children, .. }
+        | EuvDynamicNode::Row { children, .. }
+        | EuvDynamicNode::Card { children, .. }
+        | EuvDynamicNode::Grid { children, .. }
+        | EuvDynamicNode::Scroll { children, .. } => {
+            for child in children.iter() {
+                validate_dynamic_node(child, depth + 1, total_nodes)?;
+            }
+            Ok(())
+        }
+        EuvDynamicNode::Tabs { tabs, .. } => {
+            for pane in tabs.iter() {
+                for child in pane.get_children().iter() {
+                    validate_dynamic_node(child, depth + 1, total_nodes)?;
+                }
+            }
+            Ok(())
+        }
+        EuvDynamicNode::WebView { url, height_px, .. } => {
+            if !height_px.is_finite() || *height_px <= 0.0 {
+                return Err(ERR_INVALID_WEBVIEW_HEIGHT.to_string());
+            }
+            let trimmed: &str = url.trim();
+            if trimmed.is_empty()
+                || (!trimmed.contains(TEMPLATE_OPEN) && !is_valid_dynamic_webview_url(trimmed))
+            {
+                return Err(ERR_INVALID_WEBVIEW_URL.to_string());
+            }
+            Ok(())
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Counts total nested [`DynamicLogicOp`] entries inside a handler pipeline for sandbox safety enforcement.
+///
+/// # Arguments
+///
+/// - `&[DynamicLogicOp]` - Slice of logic operations.
+/// - `&mut usize` - Running total operation counter.
+///
+/// # Returns
+///
+/// - `Result<(), String>` - `Ok(())` when within [`MAX_DYNAMIC_LOGIC_OPS`].
+fn count_dynamic_logic_ops(ops: &[DynamicLogicOp], total: &mut usize) -> Result<(), String> {
+    for op in ops.iter() {
+        *total += 1;
+        if *total > MAX_DYNAMIC_LOGIC_OPS {
+            return Err(ERR_DYNAMIC_LOGIC_LIMIT.to_string());
+        }
+        if let DynamicLogicOp::If {
+            then_ops, else_ops, ..
+        } = op
+        {
+            count_dynamic_logic_ops(then_ops, total)?;
+            count_dynamic_logic_ops(else_ops, total)?;
+        }
+    }
+    Ok(())
 }
 
 /// Validates a parsed [`DynamicUiBlock`] against `euv-ui-standards` design and safety invariants.
@@ -66,9 +313,251 @@ pub fn validate_dynamic_ui_block(block: &DynamicUiBlock) -> Result<(), String> {
             }
             Ok(())
         }
+        DynamicUiBlock::WebViewSurface { url, height_px, .. } => {
+            if !is_valid_dynamic_webview_url(url) {
+                return Err(ERR_INVALID_WEBVIEW_URL.to_string());
+            }
+            if !height_px.is_finite() || *height_px <= 0.0 {
+                return Err(ERR_INVALID_WEBVIEW_HEIGHT.to_string());
+            }
+            Ok(())
+        }
+        DynamicUiBlock::LiveEuvApp { root, handlers, .. } => {
+            let mut total_nodes: usize = 0;
+            validate_dynamic_node(root, 0, &mut total_nodes)?;
+            let mut total_ops: usize = 0;
+            for ops in handlers.values() {
+                count_dynamic_logic_ops(ops, &mut total_ops)?;
+            }
+            Ok(())
+        }
         DynamicUiBlock::ApprovalGate { .. } => Ok(()),
         _ => Ok(()),
     }
+}
+
+/// Normalizes flexible LLM-emitted JSON node objects (for example `"kind"` alias -> `"type"`).
+///
+/// # Arguments
+///
+/// - `&mut serde_json::Value` - Mutable JSON node value to normalize in place.
+fn normalize_dynamic_node_json(node_val: &mut serde_json::Value) {
+    let Some(obj) = node_val.as_object_mut() else {
+        return;
+    };
+    if !obj.contains_key(PAYLOAD_KEY_TYPE)
+        && let Some(kind_val) = obj.remove(PAYLOAD_KEY_KIND)
+    {
+        let _: Option<serde_json::Value> = obj.insert(PAYLOAD_KEY_TYPE.to_string(), kind_val);
+    }
+    if let Some(serde_json::Value::String(raw_type)) = obj.get(PAYLOAD_KEY_TYPE).cloned() {
+        let lower: String = raw_type.trim().to_ascii_lowercase();
+        let canonical: &str = if lower == ALIAS_WEB_VIEW || lower == COMP_KIND_WEBVIEW_SURFACE {
+            ALIAS_WEBVIEW
+        } else {
+            lower.as_str()
+        };
+        if canonical != raw_type.as_str() {
+            let _: Option<serde_json::Value> = obj.insert(
+                PAYLOAD_KEY_TYPE.to_string(),
+                serde_json::Value::String(canonical.to_string()),
+            );
+        }
+    }
+    if let Some(serde_json::Value::Array(children)) = obj.get_mut(PAYLOAD_KEY_CHILDREN) {
+        for child in children.iter_mut() {
+            normalize_dynamic_node_json(child);
+        }
+    }
+    if let Some(serde_json::Value::Array(tabs)) = obj.get_mut(PAYLOAD_KEY_TABS) {
+        for pane in tabs.iter_mut() {
+            if let Some(pane_obj) = pane.as_object_mut()
+                && let Some(serde_json::Value::Array(pane_children)) =
+                    pane_obj.get_mut(PAYLOAD_KEY_CHILDREN)
+            {
+                for child in pane_children.iter_mut() {
+                    normalize_dynamic_node_json(child);
+                }
+            }
+        }
+    }
+}
+
+/// Normalizes flexible LLM-emitted JSON logic operation objects (`"action"`/`"type"` alias -> `"op"`).
+///
+/// # Arguments
+///
+/// - `&mut serde_json::Value` - Mutable JSON logic op value to normalize in place.
+fn normalize_dynamic_logic_op_json(op_val: &mut serde_json::Value) {
+    let Some(obj) = op_val.as_object_mut() else {
+        return;
+    };
+    if !obj.contains_key(PAYLOAD_KEY_OP) {
+        if let Some(alt) = obj.remove(PAYLOAD_KEY_ACTION) {
+            let _: Option<serde_json::Value> = obj.insert(PAYLOAD_KEY_OP.to_string(), alt);
+        } else if let Some(alt) = obj.remove(PAYLOAD_KEY_TYPE) {
+            let _: Option<serde_json::Value> = obj.insert(PAYLOAD_KEY_OP.to_string(), alt);
+        }
+    }
+    if let Some(serde_json::Value::Array(then_list)) = obj.get_mut(PAYLOAD_KEY_THEN_OPS) {
+        for item in then_list.iter_mut() {
+            normalize_dynamic_logic_op_json(item);
+        }
+    }
+    if let Some(serde_json::Value::Array(else_list)) = obj.get_mut(PAYLOAD_KEY_ELSE_OPS) {
+        for item in else_list.iter_mut() {
+            normalize_dynamic_logic_op_json(item);
+        }
+    }
+}
+
+/// Unwraps optional `{ "spec": ... }`, `{ "block": ... }`, or `{ "ui": ... }` envelopes (including stringified JSON payloads).
+///
+/// # Arguments
+///
+/// - `&serde_json::Value` - Candidate tool argument or fenced block JSON value.
+///
+/// # Returns
+///
+/// - `Result<Map<String, serde_json::Value>, String>` - Normalized top-level JSON object map.
+fn unwrap_dynamic_ui_object(
+    args: &serde_json::Value,
+) -> Result<Map<String, serde_json::Value>, String> {
+    if let Some(raw_str) = args.as_str() {
+        let parsed: serde_json::Value = from_str::<serde_json::Value>(raw_str.trim())
+            .map_err(|err: Error| format!("{ERR_INVALID_DYNAMIC_UI_PAYLOAD}: {err}"))?;
+        return unwrap_dynamic_ui_object(&parsed);
+    }
+    let Some(obj) = args.as_object() else {
+        return Err(ERR_INVALID_DYNAMIC_UI_PAYLOAD.to_string());
+    };
+    for wrapper_key in [PAYLOAD_KEY_SPEC, PAYLOAD_KEY_BLOCK, PAYLOAD_KEY_UI].into_iter() {
+        if !obj.contains_key(PAYLOAD_KEY_COMPONENT)
+            && !obj.contains_key(PAYLOAD_KEY_TYPE)
+            && let Some(inner) = obj.get(wrapper_key)
+        {
+            return unwrap_dynamic_ui_object(inner);
+        }
+    }
+    Ok(obj.clone())
+}
+
+/// Parses and validates a flexible JSON payload from either the `render_euv_ui` tool or a ```` ```euv-ui ```` fenced block into a canonical [`DynamicUiBlock`].
+///
+/// # Arguments
+///
+/// - `&serde_json::Value` - Raw JSON tool arguments or parsed fenced JSON value.
+///
+/// # Returns
+///
+/// - `Result<DynamicUiBlock, String>` - Validated [`DynamicUiBlock`] or human-readable schema error.
+pub fn parse_dynamic_ui_payload(args: &serde_json::Value) -> Result<DynamicUiBlock, String> {
+    let mut obj: Map<String, serde_json::Value> = unwrap_dynamic_ui_object(args)?;
+    let raw_tag: String = obj
+        .get(PAYLOAD_KEY_COMPONENT)
+        .or_else(|| obj.get(PAYLOAD_KEY_TYPE))
+        .or_else(|| obj.get(PAYLOAD_KEY_KIND))
+        .and_then(|val: &serde_json::Value| val.as_str())
+        .map(|s: &str| s.trim().to_ascii_lowercase())
+        .unwrap_or_default();
+    let tag: String = if raw_tag.is_empty() && obj.contains_key(PAYLOAD_KEY_URL) {
+        COMP_KIND_WEBVIEW_SURFACE.to_string()
+    } else if raw_tag.is_empty() && obj.contains_key(PAYLOAD_KEY_ROOT) {
+        COMP_KIND_LIVE_EUV_APP.to_string()
+    } else {
+        raw_tag
+    };
+    if tag == ALIAS_WEBVIEW || tag == ALIAS_WEB_VIEW || tag == COMP_KIND_WEBVIEW_SURFACE {
+        let url: String = obj
+            .get(PAYLOAD_KEY_URL)
+            .and_then(|val: &serde_json::Value| val.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let title_raw: String = obj
+            .get(PAYLOAD_KEY_TITLE)
+            .and_then(|val: &serde_json::Value| val.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let title: String = if title_raw.is_empty() {
+            DEFAULT_DYNAMIC_WEBVIEW_TITLE.to_string()
+        } else {
+            title_raw
+        };
+        let height_px: f32 = obj
+            .get(PAYLOAD_KEY_HEIGHT_PX)
+            .or_else(|| obj.get(PAYLOAD_KEY_HEIGHT))
+            .and_then(|val: &serde_json::Value| val.as_f64())
+            .map(|h: f64| h as f32)
+            .unwrap_or(DEFAULT_DYNAMIC_WEBVIEW_HEIGHT_PX)
+            .clamp(MIN_DYNAMIC_WEBVIEW_HEIGHT_PX, MAX_DYNAMIC_WEBVIEW_HEIGHT_PX);
+        let auto_open_sheet: bool = obj
+            .get(PAYLOAD_KEY_AUTO_OPEN_SHEET)
+            .or_else(|| obj.get(PAYLOAD_KEY_AUTO_OPEN))
+            .and_then(|val: &serde_json::Value| val.as_bool())
+            .unwrap_or(true);
+        let block: DynamicUiBlock = DynamicUiBlock::WebViewSurface {
+            title,
+            url,
+            height_px,
+            auto_open_sheet,
+        };
+        validate_dynamic_ui_block(&block)?;
+        return Ok(block);
+    }
+    if tag == COMP_KIND_LIVE_EUV_APP || tag == ALIAS_LIVE_APP || tag == ALIAS_APP {
+        if !obj.contains_key(PAYLOAD_KEY_INITIAL_STATE)
+            && let Some(state_val) = obj.remove(PAYLOAD_KEY_STATE)
+        {
+            let _: Option<serde_json::Value> =
+                obj.insert(PAYLOAD_KEY_INITIAL_STATE.to_string(), state_val);
+        }
+        if !obj.contains_key(PAYLOAD_KEY_HANDLERS)
+            && let Some(logic_val) = obj.remove(PAYLOAD_KEY_LOGIC)
+        {
+            let _: Option<serde_json::Value> =
+                obj.insert(PAYLOAD_KEY_HANDLERS.to_string(), logic_val);
+        }
+        if let Some(root_val) = obj.get_mut(PAYLOAD_KEY_ROOT) {
+            normalize_dynamic_node_json(root_val);
+        }
+        if let Some(serde_json::Value::Object(handlers_map)) = obj.get_mut(PAYLOAD_KEY_HANDLERS) {
+            for op_list in handlers_map.values_mut() {
+                if let serde_json::Value::Array(ops) = op_list {
+                    for op in ops.iter_mut() {
+                        normalize_dynamic_logic_op_json(op);
+                    }
+                }
+            }
+        }
+        let _: Option<serde_json::Value> = obj.insert(
+            PAYLOAD_KEY_COMPONENT.to_string(),
+            serde_json::Value::String(COMP_KIND_LIVE_EUV_APP.to_string()),
+        );
+        let mut block: DynamicUiBlock = serde_json::from_value(serde_json::Value::Object(obj))
+            .map_err(|err: Error| format!("{ERR_INVALID_DYNAMIC_UI_PAYLOAD}: {err}"))?;
+        if let DynamicUiBlock::LiveEuvApp { app_id, title, .. } = &mut block {
+            if app_id.trim().is_empty() {
+                *app_id = DEFAULT_LIVE_APP_ID.to_string();
+            }
+            if title.trim().is_empty() {
+                *title = DEFAULT_LIVE_APP_TITLE.to_string();
+            }
+        }
+        validate_dynamic_ui_block(&block)?;
+        return Ok(block);
+    }
+    if !obj.contains_key(PAYLOAD_KEY_COMPONENT) && !tag.is_empty() {
+        let _: Option<serde_json::Value> = obj.insert(
+            PAYLOAD_KEY_COMPONENT.to_string(),
+            serde_json::Value::String(tag),
+        );
+    }
+    let block: DynamicUiBlock = serde_json::from_value(serde_json::Value::Object(obj))
+        .map_err(|err: Error| format!("{ERR_INVALID_DYNAMIC_UI_PAYLOAD}: {err}"))?;
+    validate_dynamic_ui_block(&block)?;
+    Ok(block)
 }
 
 /// Parses an AI response (complete or mid-stream) into ordered Markdown prose and validated native `DynamicUiBlock` segments.
@@ -112,13 +601,16 @@ pub fn parse_ai_response_segments(raw_markdown: &str) -> ParsedAiResponse {
             markdown_buf.push(line.to_string());
         } else if trimmed == MARKDOWN_FENCE_PREFIX {
             let payload: String = ui_payload_lines.join("\n");
-            let parsed: Result<DynamicUiBlock, Error> = from_str(&payload);
-            match parsed {
-                Ok(block) if validate_dynamic_ui_block(&block).is_ok() => {
+            let parsed_block: Result<DynamicUiBlock, String> =
+                from_str::<serde_json::Value>(&payload)
+                    .map_err(|err: Error| err.to_string())
+                    .and_then(|val: serde_json::Value| parse_dynamic_ui_payload(&val));
+            match parsed_block {
+                Ok(block) => {
                     segments.push(ParsedResponseSegment::UiBlock(block));
                     ui_block_count += 1;
                 }
-                _ => {
+                Err(_) => {
                     markdown_buf.push(format!("{MARKDOWN_FENCE_PREFIX}{active_tag}"));
                     markdown_buf.extend(ui_payload_lines.iter().cloned());
                     markdown_buf.push(MARKDOWN_FENCE_PREFIX.to_string());
@@ -148,4 +640,690 @@ pub fn parse_ai_response_segments(raw_markdown: &str) -> ParsedAiResponse {
         }
     }
     ParsedAiResponse::new(segments, ui_block_count, has_pending_ui_stream)
+}
+
+/// Formats a [`serde_json::Value`] concisely for live `{{state.key}}` template interpolation.
+///
+/// # Arguments
+///
+/// - `&serde_json::Value` - Value stored in a reactive `LiveEuvApp` state map.
+///
+/// # Returns
+///
+/// - `String` - Human-readable string representation (unquoted for strings, clean integers when integral).
+#[must_use]
+pub fn format_dynamic_value(val: &serde_json::Value) -> String {
+    match val {
+        serde_json::Value::Null => String::new(),
+        serde_json::Value::Bool(flag) => flag.to_string(),
+        serde_json::Value::Number(num) => {
+            if let Some(i) = num.as_i64() {
+                i.to_string()
+            } else if let Some(u) = num.as_u64() {
+                u.to_string()
+            } else if let Some(f) = num.as_f64() {
+                if f.fract().abs() <= f64::EPSILON && f.abs() < 1e15 {
+                    (f as i64).to_string()
+                } else {
+                    format!("{f}")
+                }
+            } else {
+                num.to_string()
+            }
+        }
+        serde_json::Value::String(s) => s.clone(),
+        serde_json::Value::Array(_) | serde_json::Value::Object(_) => {
+            to_string(val).unwrap_or_default()
+        }
+    }
+}
+
+/// Evaluates JavaScript-like truthiness of a reactive [`serde_json::Value`].
+///
+/// # Arguments
+///
+/// - `&serde_json::Value` - Candidate value.
+///
+/// # Returns
+///
+/// - `bool` - `false` for `null`, `false`, `0`, empty string, empty array, or empty object; `true` otherwise.
+#[must_use]
+pub fn value_is_truthy(val: &serde_json::Value) -> bool {
+    match val {
+        serde_json::Value::Null => false,
+        serde_json::Value::Bool(flag) => *flag,
+        serde_json::Value::Number(num) => {
+            num.as_f64().is_some_and(|v: f64| v.is_finite() && v != 0.0)
+        }
+        serde_json::Value::String(s) => !s.is_empty(),
+        serde_json::Value::Array(arr) => !arr.is_empty(),
+        serde_json::Value::Object(map) => !map.is_empty(),
+    }
+}
+
+/// Resolves a `key` or dotted `state.key.nested` lookup path against a reactive state map.
+///
+/// # Arguments
+///
+/// - `&str` - Lookup path (`"count"`, `"state.count"`, or `"state.user.name"`).
+/// - `&'a BTreeMap<String, serde_json::Value>` - Reactive app state map.
+///
+/// # Returns
+///
+/// - `Option<&'a serde_json::Value>` - Matching value when found.
+#[must_use]
+pub fn lookup_dynamic_state_path<'a>(
+    raw_path: &str,
+    state: &'a BTreeMap<String, serde_json::Value>,
+) -> Option<&'a serde_json::Value> {
+    let trimmed: &str = raw_path.trim();
+    let stripped: &str = trimmed.strip_prefix(STATE_PREFIX).unwrap_or(trimmed);
+    if let Some(direct) = state.get(stripped) {
+        return Some(direct);
+    }
+    let mut parts: std::str::Split<'_, char> = stripped.split('.');
+    let first: &str = parts.next()?;
+    let mut current: &serde_json::Value = state.get(first)?;
+    for segment in parts {
+        match current {
+            serde_json::Value::Object(map) => {
+                current = map.get(segment)?;
+            }
+            serde_json::Value::Array(arr) => {
+                let idx: usize = segment.parse::<usize>().ok()?;
+                current = arr.get(idx)?;
+            }
+            _ => return None,
+        }
+    }
+    Some(current)
+}
+
+/// Interpolates all `{{state.key}}` and `{{key}}` placeholders inside `template` from `state`.
+///
+/// # Arguments
+///
+/// - `&str` - Template string containing zero or more `{{...}}` placeholders.
+/// - `&BTreeMap<String, serde_json::Value>` - Active reactive state map.
+///
+/// # Returns
+///
+/// - `String` - Expanded string with live state values substituted.
+#[must_use]
+pub fn interpolate_dynamic_template(
+    template: &str,
+    state: &BTreeMap<String, serde_json::Value>,
+) -> String {
+    if !template.contains(TEMPLATE_OPEN) {
+        return template.to_string();
+    }
+    let mut output: String = String::with_capacity(template.len());
+    let mut cursor: usize = 0;
+    while let Some(open_rel) = template[cursor..].find(TEMPLATE_OPEN) {
+        let open_idx: usize = cursor + open_rel;
+        output.push_str(&template[cursor..open_idx]);
+        let expr_start: usize = open_idx + TEMPLATE_OPEN.len();
+        let Some(close_rel) = template[expr_start..].find(TEMPLATE_CLOSE) else {
+            output.push_str(&template[open_idx..]);
+            return output;
+        };
+        let close_idx: usize = expr_start + close_rel;
+        let inner: &str = template[expr_start..close_idx].trim();
+        if let Some(found) = lookup_dynamic_state_path(inner, state) {
+            output.push_str(&format_dynamic_value(found));
+        } else if let Ok(evaluated) = evaluate_dynamic_expr(inner, state) {
+            output.push_str(&format_dynamic_value(&evaluated));
+        }
+        cursor = close_idx + TEMPLATE_CLOSE.len();
+    }
+    output.push_str(&template[cursor..]);
+    output
+}
+
+/// Resolves a string expression or `{{state.key}}` template to a concrete string value.
+///
+/// # Arguments
+///
+/// - `&str` - Template string or sandboxed expression.
+/// - `&BTreeMap<String, serde_json::Value>` - Active reactive state map.
+///
+/// # Returns
+///
+/// - `String` - Resolved string result.
+#[must_use]
+pub fn resolve_dynamic_string_expr(
+    raw_expr: &str,
+    state: &BTreeMap<String, serde_json::Value>,
+) -> String {
+    let trimmed: &str = raw_expr.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    if trimmed.contains(TEMPLATE_OPEN) {
+        return interpolate_dynamic_template(trimmed, state);
+    }
+    if is_valid_dynamic_webview_url(trimmed) {
+        return trimmed.to_string();
+    }
+    if let Ok(evaluated) = evaluate_dynamic_expr(trimmed, state) {
+        let formatted: String = format_dynamic_value(&evaluated);
+        if !formatted.is_empty() || !matches!(evaluated, serde_json::Value::Null) {
+            return formatted;
+        }
+    }
+    trimmed.to_string()
+}
+
+/// Converts a finite `f64` into a compact JSON number (preserving exact integers where lossless).
+///
+/// # Arguments
+///
+/// - `f64` - Numeric value.
+///
+/// # Returns
+///
+/// - `serde_json::Value` - JSON number (or `Null` if non-finite).
+#[must_use]
+pub(crate) fn dynamic_f64_to_json(val: f64) -> serde_json::Value {
+    if !val.is_finite() {
+        return serde_json::Value::Null;
+    }
+    if val.fract().abs() <= f64::EPSILON && val >= (i64::MIN as f64) && val <= (i64::MAX as f64) {
+        return serde_json::Value::Number(serde_json::Number::from(val as i64));
+    }
+    serde_json::Number::from_f64(val)
+        .map(serde_json::Value::Number)
+        .unwrap_or(serde_json::Value::Null)
+}
+
+/// Coerces a [`serde_json::Value`] into a finite `f64` for sandboxed arithmetic and numeric comparisons.
+///
+/// # Arguments
+///
+/// - `&serde_json::Value` - Candidate value.
+///
+/// # Returns
+///
+/// - `f64` - Numeric value (`0.0` when non-numeric or `null`).
+#[must_use]
+pub(crate) fn dynamic_value_to_f64(val: &serde_json::Value) -> f64 {
+    match val {
+        serde_json::Value::Number(num) => num.as_f64().unwrap_or(0.0),
+        serde_json::Value::Bool(flag) => {
+            if *flag {
+                1.0
+            } else {
+                0.0
+            }
+        }
+        serde_json::Value::String(s) => s.trim().parse::<f64>().unwrap_or(0.0),
+        _ => 0.0,
+    }
+}
+
+/// Compares two [`serde_json::Value`] operands for loose dynamic equality.
+///
+/// # Arguments
+///
+/// - `&serde_json::Value` - Left operand.
+/// - `&serde_json::Value` - Right operand.
+///
+/// # Returns
+///
+/// - `bool` - `true` when numerically or structurally equal.
+#[must_use]
+pub(crate) fn dynamic_values_equal(left: &serde_json::Value, right: &serde_json::Value) -> bool {
+    if left == right {
+        return true;
+    }
+    if let (Some(a), Some(b)) = (left.as_f64(), right.as_f64()) {
+        return (a - b).abs() <= f64::EPSILON;
+    }
+    false
+}
+
+/// Orders two [`serde_json::Value`] operands returning `-1`, `0`, or `+1`.
+///
+/// # Arguments
+///
+/// - `&serde_json::Value` - Left operand.
+/// - `&serde_json::Value` - Right operand.
+///
+/// # Returns
+///
+/// - `i8` - Comparison sign (`-1`, `0`, or `1`).
+#[must_use]
+pub(crate) fn dynamic_value_cmp(left: &serde_json::Value, right: &serde_json::Value) -> i8 {
+    if let (serde_json::Value::String(a), serde_json::Value::String(b)) = (left, right) {
+        return match a.cmp(b) {
+            std::cmp::Ordering::Less => -1,
+            std::cmp::Ordering::Equal => 0,
+            std::cmp::Ordering::Greater => 1,
+        };
+    }
+    let a: f64 = dynamic_value_to_f64(left);
+    let b: f64 = dynamic_value_to_f64(right);
+    if (a - b).abs() <= f64::EPSILON {
+        0
+    } else if a < b {
+        -1
+    } else {
+        1
+    }
+}
+
+/// Evaluates a sandboxed built-in expression helper (`len`, `round`, `floor`, `ceil`, `abs`, `min`, `max`, `upper`, `lower`, `trim`, `str`, `num`).
+///
+/// # Arguments
+///
+/// - `&str` - Function identifier.
+/// - `&[serde_json::Value]` - Evaluated argument values.
+///
+/// # Returns
+///
+/// - `Result<serde_json::Value, String>` - Computed value or error for unknown functions.
+pub(crate) fn eval_dynamic_builtin_fn(
+    name: &str,
+    args: &[serde_json::Value],
+) -> Result<serde_json::Value, String> {
+    let lower: String = name.to_ascii_lowercase();
+    match lower.as_str() {
+        EXPR_FN_LEN => {
+            let count: usize = match args.first() {
+                Some(serde_json::Value::String(s)) => s.chars().count(),
+                Some(serde_json::Value::Array(arr)) => arr.len(),
+                Some(serde_json::Value::Object(map)) => map.len(),
+                _ => 0,
+            };
+            Ok(serde_json::Value::Number(serde_json::Number::from(
+                count as u64,
+            )))
+        }
+        EXPR_FN_ROUND => {
+            let val: f64 = args.first().map(dynamic_value_to_f64).unwrap_or(0.0);
+            let digits: i32 = args
+                .get(1)
+                .map(dynamic_value_to_f64)
+                .map(|d: f64| d.clamp(0.0, 6.0) as i32)
+                .unwrap_or(0);
+            if digits == 0 {
+                Ok(dynamic_f64_to_json(val.round()))
+            } else {
+                let scale: f64 = 10.0_f64.powi(digits);
+                Ok(dynamic_f64_to_json((val * scale).round() / scale))
+            }
+        }
+        EXPR_FN_FLOOR => {
+            let val: f64 = args.first().map(dynamic_value_to_f64).unwrap_or(0.0);
+            Ok(dynamic_f64_to_json(val.floor()))
+        }
+        EXPR_FN_CEIL => {
+            let val: f64 = args.first().map(dynamic_value_to_f64).unwrap_or(0.0);
+            Ok(dynamic_f64_to_json(val.ceil()))
+        }
+        EXPR_FN_ABS => {
+            let val: f64 = args.first().map(dynamic_value_to_f64).unwrap_or(0.0);
+            Ok(dynamic_f64_to_json(val.abs()))
+        }
+        EXPR_FN_MIN => {
+            let a: f64 = args.first().map(dynamic_value_to_f64).unwrap_or(0.0);
+            let b: f64 = args.get(1).map(dynamic_value_to_f64).unwrap_or(a);
+            Ok(dynamic_f64_to_json(a.min(b)))
+        }
+        EXPR_FN_MAX => {
+            let a: f64 = args.first().map(dynamic_value_to_f64).unwrap_or(0.0);
+            let b: f64 = args.get(1).map(dynamic_value_to_f64).unwrap_or(a);
+            Ok(dynamic_f64_to_json(a.max(b)))
+        }
+        EXPR_FN_UPPER => {
+            let s: String = args
+                .first()
+                .map(format_dynamic_value)
+                .unwrap_or_default()
+                .to_uppercase();
+            Ok(serde_json::Value::String(s))
+        }
+        EXPR_FN_LOWER => {
+            let s: String = args
+                .first()
+                .map(format_dynamic_value)
+                .unwrap_or_default()
+                .to_lowercase();
+            Ok(serde_json::Value::String(s))
+        }
+        EXPR_FN_TRIM => {
+            let s: String = args
+                .first()
+                .map(format_dynamic_value)
+                .unwrap_or_default()
+                .trim()
+                .to_string();
+            Ok(serde_json::Value::String(s))
+        }
+        EXPR_FN_STR => {
+            let s: String = args.first().map(format_dynamic_value).unwrap_or_default();
+            Ok(serde_json::Value::String(s))
+        }
+        EXPR_FN_NUM => {
+            let val: f64 = args.first().map(dynamic_value_to_f64).unwrap_or(0.0);
+            Ok(dynamic_f64_to_json(val))
+        }
+        _ => Err(format!("{ERR_DYNAMIC_EXPR_UNKNOWN_FN}: {name}")),
+    }
+}
+
+/// Tokenizes a sandboxed dynamic expression string into a flat vector of [`DynamicExprToken`].
+///
+/// # Arguments
+///
+/// - `&str` - Raw expression string.
+///
+/// # Returns
+///
+/// - `Result<Vec<DynamicExprToken>, String>` - Token stream or lexical error.
+fn tokenize_dynamic_expr(input: &str) -> Result<Vec<DynamicExprToken>, String> {
+    let chars: Vec<char> = input.chars().collect();
+    let len: usize = chars.len();
+    let mut idx: usize = 0;
+    let mut tokens: Vec<DynamicExprToken> = Vec::new();
+    while idx < len {
+        let ch: char = chars[idx];
+        if ch.is_whitespace() {
+            idx += 1;
+            continue;
+        }
+        if ch == '{' && idx + 1 < len && chars[idx + 1] == '{' {
+            idx += 2;
+            let start: usize = idx;
+            while idx + 1 < len && !(chars[idx] == '}' && chars[idx + 1] == '}') {
+                idx += 1;
+            }
+            if idx + 1 >= len {
+                return Err(ERR_DYNAMIC_EXPR_SYNTAX.to_string());
+            }
+            let path: String = chars[start..idx]
+                .iter()
+                .collect::<String>()
+                .trim()
+                .to_string();
+            idx += 2;
+            tokens.push(DynamicExprToken::Ident(path));
+            continue;
+        }
+        if ch == '"' || ch == '\'' {
+            let quote: char = ch;
+            idx += 1;
+            let mut buf: String = String::new();
+            let mut closed: bool = false;
+            while idx < len {
+                let c: char = chars[idx];
+                if c == '\\' && idx + 1 < len {
+                    let next: char = chars[idx + 1];
+                    match next {
+                        'n' => buf.push('\n'),
+                        't' => buf.push('\t'),
+                        'r' => buf.push('\r'),
+                        _ => buf.push(next),
+                    }
+                    idx += 2;
+                } else if c == quote {
+                    idx += 1;
+                    closed = true;
+                    break;
+                } else {
+                    buf.push(c);
+                    idx += 1;
+                }
+            }
+            if !closed {
+                return Err(ERR_DYNAMIC_EXPR_SYNTAX.to_string());
+            }
+            tokens.push(DynamicExprToken::String(buf));
+            continue;
+        }
+        if ch.is_ascii_digit() || (ch == '.' && idx + 1 < len && chars[idx + 1].is_ascii_digit()) {
+            let start: usize = idx;
+            let mut seen_dot: bool = false;
+            while idx < len {
+                let c: char = chars[idx];
+                if c.is_ascii_digit() {
+                    idx += 1;
+                } else if c == '.' && !seen_dot {
+                    seen_dot = true;
+                    idx += 1;
+                } else {
+                    break;
+                }
+            }
+            let raw_num: String = chars[start..idx].iter().collect();
+            let parsed: f64 = raw_num
+                .parse::<f64>()
+                .map_err(|_: std::num::ParseFloatError| ERR_DYNAMIC_EXPR_SYNTAX.to_string())?;
+            tokens.push(DynamicExprToken::Number(parsed));
+            continue;
+        }
+        if ch.is_ascii_alphabetic() || ch == '_' {
+            let start: usize = idx;
+            while idx < len
+                && (chars[idx].is_ascii_alphanumeric()
+                    || chars[idx] == '_'
+                    || chars[idx] == '.'
+                    || chars[idx] == '-')
+            {
+                if chars[idx] == '-' {
+                    break;
+                }
+                idx += 1;
+            }
+            let ident: String = chars[start..idx].iter().collect();
+            match ident.as_str() {
+                EXPR_KW_TRUE => tokens.push(DynamicExprToken::Bool(true)),
+                EXPR_KW_FALSE => tokens.push(DynamicExprToken::Bool(false)),
+                EXPR_KW_NULL => tokens.push(DynamicExprToken::Null),
+                _ => tokens.push(DynamicExprToken::Ident(ident)),
+            }
+            continue;
+        }
+        let next_ch: Option<char> = chars.get(idx + 1).copied();
+        match (ch, next_ch) {
+            ('=', Some('=')) => {
+                tokens.push(DynamicExprToken::EqEq);
+                idx += 2;
+            }
+            ('!', Some('=')) => {
+                tokens.push(DynamicExprToken::BangEq);
+                idx += 2;
+            }
+            ('<', Some('=')) => {
+                tokens.push(DynamicExprToken::LtEq);
+                idx += 2;
+            }
+            ('>', Some('=')) => {
+                tokens.push(DynamicExprToken::GtEq);
+                idx += 2;
+            }
+            ('&', Some('&')) => {
+                tokens.push(DynamicExprToken::AndAnd);
+                idx += 2;
+            }
+            ('|', Some('|')) => {
+                tokens.push(DynamicExprToken::OrOr);
+                idx += 2;
+            }
+            ('(', _) => {
+                tokens.push(DynamicExprToken::LParen);
+                idx += 1;
+            }
+            (')', _) => {
+                tokens.push(DynamicExprToken::RParen);
+                idx += 1;
+            }
+            (',', _) => {
+                tokens.push(DynamicExprToken::Comma);
+                idx += 1;
+            }
+            ('+', _) => {
+                tokens.push(DynamicExprToken::Plus);
+                idx += 1;
+            }
+            ('-', _) => {
+                tokens.push(DynamicExprToken::Minus);
+                idx += 1;
+            }
+            ('*', _) => {
+                tokens.push(DynamicExprToken::Star);
+                idx += 1;
+            }
+            ('/', _) => {
+                tokens.push(DynamicExprToken::Slash);
+                idx += 1;
+            }
+            ('%', _) => {
+                tokens.push(DynamicExprToken::Percent);
+                idx += 1;
+            }
+            ('<', _) => {
+                tokens.push(DynamicExprToken::Lt);
+                idx += 1;
+            }
+            ('>', _) => {
+                tokens.push(DynamicExprToken::Gt);
+                idx += 1;
+            }
+            ('!', _) => {
+                tokens.push(DynamicExprToken::Bang);
+                idx += 1;
+            }
+            _ => return Err(ERR_DYNAMIC_EXPR_SYNTAX.to_string()),
+        }
+    }
+    Ok(tokens)
+}
+
+/// Evaluates a safe sandboxed expression supporting arithmetic (`+ - * / %`), parentheses, comparisons (`== != < <= > >=`), boolean logic (`&& || !`), string concatenation, `{{state.key}}` lookup, `len(...)`, and `round(...)`.
+///
+/// # Arguments
+///
+/// - `&str` - Expression source string.
+/// - `&BTreeMap<String, serde_json::Value>` - Reactive state map consulted during variable lookups.
+///
+/// # Returns
+///
+/// - `Result<serde_json::Value, String>` - Evaluated value or human-readable syntax/runtime error.
+pub fn evaluate_dynamic_expr(
+    expr: &str,
+    state: &BTreeMap<String, serde_json::Value>,
+) -> Result<serde_json::Value, String> {
+    let trimmed: &str = expr.trim();
+    if trimmed.is_empty() {
+        return Ok(serde_json::Value::Null);
+    }
+    let tokens: Vec<DynamicExprToken> = tokenize_dynamic_expr(trimmed)?;
+    if tokens.is_empty() {
+        return Ok(serde_json::Value::Null);
+    }
+    let mut parser: DynamicExprParser<'_> = DynamicExprParser {
+        tokens: &tokens,
+        pos: 0,
+        state,
+        depth: 0,
+    };
+    let value: serde_json::Value = parser.parse_or()?;
+    if !parser.is_eof() {
+        return Err(ERR_DYNAMIC_EXPR_SYNTAX.to_string());
+    }
+    Ok(value)
+}
+
+/// Searches an [`EuvDynamicNode`] subtree for the first `WebView` node requesting `auto_open_sheet == true`.
+///
+/// # Arguments
+///
+/// - `&EuvDynamicNode` - Root node to inspect.
+/// - `&BTreeMap<String, serde_json::Value>` - Initial app state for interpolating templated URLs and titles.
+///
+/// # Returns
+///
+/// - `Option<(String, String)>` - `(url, title)` pair when an auto-opening WebView is found.
+fn find_auto_open_webview_in_node(
+    node: &EuvDynamicNode,
+    state: &BTreeMap<String, serde_json::Value>,
+) -> Option<(String, String)> {
+    match node {
+        EuvDynamicNode::WebView {
+            title,
+            url,
+            auto_open_sheet,
+            ..
+        } if *auto_open_sheet => {
+            let resolved_url: String = interpolate_dynamic_template(url, state);
+            if is_valid_dynamic_webview_url(&resolved_url) {
+                let resolved_title: String = interpolate_dynamic_template(title, state);
+                let final_title: String = if resolved_title.trim().is_empty() {
+                    DEFAULT_DYNAMIC_WEBVIEW_TITLE.to_string()
+                } else {
+                    resolved_title
+                };
+                return Some((resolved_url, final_title));
+            }
+            None
+        }
+        EuvDynamicNode::Column { children, .. }
+        | EuvDynamicNode::Row { children, .. }
+        | EuvDynamicNode::Card { children, .. }
+        | EuvDynamicNode::Grid { children, .. }
+        | EuvDynamicNode::Scroll { children, .. } => {
+            for child in children.iter() {
+                if let Some(found) = find_auto_open_webview_in_node(child, state) {
+                    return Some(found);
+                }
+            }
+            None
+        }
+        EuvDynamicNode::Tabs { tabs, .. } => {
+            for pane in tabs.iter() {
+                for child in pane.get_children().iter() {
+                    if let Some(found) = find_auto_open_webview_in_node(child, state) {
+                        return Some(found);
+                    }
+                }
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+/// Returns `(url, title)` when `block` requests immediate native `EuvWebViewSheet` auto-opening on fresh AI mount.
+///
+/// # Arguments
+///
+/// - `&DynamicUiBlock` - Freshly mounted dynamic UI block.
+///
+/// # Returns
+///
+/// - `Option<(String, String)>` - Validated `(url, title)` pair to open immediately, or `None`.
+#[must_use]
+pub fn find_auto_open_webview(block: &DynamicUiBlock) -> Option<(String, String)> {
+    match block {
+        DynamicUiBlock::WebViewSurface {
+            title,
+            url,
+            auto_open_sheet,
+            ..
+        } if *auto_open_sheet && is_valid_dynamic_webview_url(url) => {
+            let final_title: String = if title.trim().is_empty() {
+                DEFAULT_DYNAMIC_WEBVIEW_TITLE.to_string()
+            } else {
+                title.clone()
+            };
+            Some((url.clone(), final_title))
+        }
+        DynamicUiBlock::LiveEuvApp {
+            initial_state,
+            root,
+            ..
+        } => find_auto_open_webview_in_node(root, initial_state),
+        _ => None,
+    }
 }

@@ -942,6 +942,21 @@ impl CoordinationMetrics {
         ((succeeded.saturating_mul(100)) / attempted).min(100) as u8
     }
 
+    /// Returns the integer KV/prompt cache hit-rate percentage (`0..=100`, `0` when zero prompt tokens recorded).
+    ///
+    /// # Returns
+    ///
+    /// - `u8` - Prompt cache hit-rate percentage.
+    #[must_use]
+    pub fn cache_hit_rate_pct(&self) -> u8 {
+        let total: u64 = self.get_total_prompt_tokens();
+        if total == 0 {
+            return 0;
+        }
+        let read: u64 = self.get_cache_read_tokens().min(total);
+        ((read.saturating_mul(100)) / total).min(100) as u8
+    }
+
     /// Accumulates per-turn counters from `delta` into this thread-level metrics record.
     ///
     /// # Arguments
@@ -969,6 +984,15 @@ impl CoordinationMetrics {
         let loops: u64 = self
             .get_doom_loops_prevented()
             .saturating_add(delta.get_doom_loops_prevented());
+        let cache_read: u64 = self
+            .get_cache_read_tokens()
+            .saturating_add(delta.get_cache_read_tokens());
+        let cache_create: u64 = self
+            .get_cache_creation_tokens()
+            .saturating_add(delta.get_cache_creation_tokens());
+        let total_prompt: u64 = self
+            .get_total_prompt_tokens()
+            .saturating_add(delta.get_total_prompt_tokens());
         let _: &mut Self = self
             .set_schema_tokens_saved(schema)
             .set_folded_tokens_saved(folded)
@@ -976,7 +1000,10 @@ impl CoordinationMetrics {
             .set_tool_calls_attempted(attempted)
             .set_tool_calls_succeeded(succeeded)
             .set_tool_calls_repaired(repaired)
-            .set_doom_loops_prevented(loops);
+            .set_doom_loops_prevented(loops)
+            .set_cache_read_tokens(cache_read)
+            .set_cache_creation_tokens(cache_create)
+            .set_total_prompt_tokens(total_prompt);
         if delta.get_total_tool_count() > 0 {
             let _: &mut Self = self
                 .set_active_tool_count(delta.get_active_tool_count())

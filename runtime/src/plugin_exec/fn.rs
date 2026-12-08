@@ -620,9 +620,9 @@ pub(crate) fn execute_mcp_bridge_tool(
             detail: format!("expected MCP bridge transport for tool '{tool_name}'"),
         });
     };
-    let _: (&Vec<String>, &Vec<String>) = (args, env_keys);
     let mut effective_transport: String = mcp_transport.trim().to_ascii_lowercase();
     let mut effective_target: String = command_or_url.trim().to_string();
+    let mut effective_args: Vec<String> = args.clone();
     let scan_resp: AgentRpcResponse = engine.dispatch_rpc(AgentRpcRequest::ScanProgressiveRules {
         workspace_root: None,
     });
@@ -643,6 +643,9 @@ pub(crate) fn execute_mcp_bridge_tool(
         if effective_transport.is_empty() {
             effective_transport = configured.get_transport().to_ascii_lowercase();
         }
+        if effective_args.is_empty() {
+            effective_args = configured.get_args().clone();
+        }
     }
     if effective_target.is_empty() {
         return Err(PluginActionError::ExecutionFailed {
@@ -656,11 +659,19 @@ pub(crate) fn execute_mcp_bridge_tool(
         || effective_target.starts_with(PLUGIN_HTTP_SCHEME_PREFIX)
         || effective_target.starts_with(PLUGIN_HTTPS_SCHEME_PREFIX);
     if !is_http_endpoint {
-        return Err(PluginActionError::ExecutionFailed {
-            detail: format!(
-                "MCP server '{server_name}' ({effective_transport}: '{effective_target}') is unreachable over stdio without an active MCP bridge session"
-            ),
-        });
+        let mut spec: McpServerSpec =
+            McpServerSpec::stdio(server_name.clone(), effective_target, effective_args);
+        let mut env_map: BTreeMap<String, String> = BTreeMap::new();
+        for key in env_keys.iter() {
+            if let Ok(val) = env::var(key) {
+                let _: Option<String> = env_map.insert(key.clone(), val);
+            }
+        }
+        let _: &mut McpServerSpec = spec.set_env(env_map);
+        let output: String = call_mcp_server_tool(&spec, tool_name, parsed_args)
+            .map_err(|detail: String| PluginActionError::ExecutionFailed { detail })?;
+        let bounded: String = output.chars().take(MAX_HTTP_TOOL_RESPONSE_CHARS).collect();
+        return Ok(PluginToolCallResult::new(true, bounded));
     }
     let mut params_map: Map<String, Value> = Map::new();
     let _: Option<Value> =

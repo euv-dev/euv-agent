@@ -1,0 +1,348 @@
+use super::*;
+
+/// Component-kind inspection helpers for [`DynamicUiBlock`].
+impl DynamicUiBlock {
+    /// Returns the canonical snake-case component kind string for this [`DynamicUiBlock`].
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Dynamic UI block reference.
+    ///
+    /// # Returns
+    ///
+    /// - `&'static str` - Canonical component tag name (for example `"webview_surface"` or `"live_euv_app"`).
+    #[must_use]
+    pub fn component_kind(&self) -> &'static str {
+        match self {
+            Self::MetricGrid { .. } => COMP_KIND_METRIC_GRID,
+            Self::Callout { .. } => COMP_KIND_CALLOUT,
+            Self::DataTable { .. } => COMP_KIND_DATA_TABLE,
+            Self::Chart { .. } => COMP_KIND_CHART,
+            Self::Diagram { .. } => COMP_KIND_DIAGRAM,
+            Self::CodePreview { .. } => COMP_KIND_CODE_PREVIEW,
+            Self::DiffPreview { .. } => COMP_KIND_DIFF_PREVIEW,
+            Self::JsonInspector { .. } => COMP_KIND_JSON_INSPECTOR,
+            Self::Questionnaire { .. } => COMP_KIND_QUESTIONNAIRE,
+            Self::ActionPanel { .. } => COMP_KIND_ACTION_PANEL,
+            Self::WorkflowSteps { .. } => COMP_KIND_WORKFLOW_STEPS,
+            Self::ExecutionTrace { .. } => COMP_KIND_EXECUTION_TRACE,
+            Self::ProgressCard { .. } => COMP_KIND_PROGRESS_CARD,
+            Self::KeyValues { .. } => COMP_KIND_KEY_VALUES,
+            Self::ApprovalGate { .. } => COMP_KIND_APPROVAL_GATE,
+            Self::SwarmSummary { .. } => COMP_KIND_SWARM_SUMMARY,
+            Self::WebViewSurface { .. } => COMP_KIND_WEBVIEW_SURFACE,
+            Self::LiveEuvApp { .. } => COMP_KIND_LIVE_EUV_APP,
+        }
+    }
+}
+
+/// Recursive-descent expression evaluation methods for [`DynamicExprParser`].
+impl<'a> DynamicExprParser<'a> {
+    /// Parses and evaluates the top-level expression (`||` precedence).
+    ///
+    /// # Returns
+    ///
+    /// - `Result<serde_json::Value, String>` - Evaluated JSON value or syntax/runtime error.
+    pub(crate) fn parse_or(&mut self) -> Result<serde_json::Value, String> {
+        self.enter_depth()?;
+        let mut left: serde_json::Value = self.parse_and()?;
+        while matches!(self.peek(), Some(DynamicExprToken::OrOr)) {
+            self.pos += 1;
+            let right: serde_json::Value = self.parse_and()?;
+            left = serde_json::Value::Bool(value_is_truthy(&left) || value_is_truthy(&right));
+        }
+        self.leave_depth();
+        Ok(left)
+    }
+
+    /// Parses logical AND expressions (`&&`).
+    ///
+    /// # Returns
+    ///
+    /// - `Result<serde_json::Value, String>` - Evaluated JSON value or error.
+    fn parse_and(&mut self) -> Result<serde_json::Value, String> {
+        let mut left: serde_json::Value = self.parse_equality()?;
+        while matches!(self.peek(), Some(DynamicExprToken::AndAnd)) {
+            self.pos += 1;
+            let right: serde_json::Value = self.parse_equality()?;
+            left = serde_json::Value::Bool(value_is_truthy(&left) && value_is_truthy(&right));
+        }
+        Ok(left)
+    }
+
+    /// Parses equality comparisons (`==`, `!=`).
+    ///
+    /// # Returns
+    ///
+    /// - `Result<serde_json::Value, String>` - Evaluated JSON value or error.
+    fn parse_equality(&mut self) -> Result<serde_json::Value, String> {
+        let mut left: serde_json::Value = self.parse_comparison()?;
+        while let Some(tok) = self.peek().cloned() {
+            match tok {
+                DynamicExprToken::EqEq => {
+                    self.pos += 1;
+                    let right: serde_json::Value = self.parse_comparison()?;
+                    left = serde_json::Value::Bool(dynamic_values_equal(&left, &right));
+                }
+                DynamicExprToken::BangEq => {
+                    self.pos += 1;
+                    let right: serde_json::Value = self.parse_comparison()?;
+                    left = serde_json::Value::Bool(!dynamic_values_equal(&left, &right));
+                }
+                _ => break,
+            }
+        }
+        Ok(left)
+    }
+
+    /// Parses ordered relational comparisons (`<`, `<=`, `>`, `>=`).
+    ///
+    /// # Returns
+    ///
+    /// - `Result<serde_json::Value, String>` - Evaluated JSON value or error.
+    fn parse_comparison(&mut self) -> Result<serde_json::Value, String> {
+        let mut left: serde_json::Value = self.parse_additive()?;
+        while let Some(tok) = self.peek().cloned() {
+            match tok {
+                DynamicExprToken::Lt => {
+                    self.pos += 1;
+                    let right: serde_json::Value = self.parse_additive()?;
+                    left = serde_json::Value::Bool(dynamic_value_cmp(&left, &right) < 0);
+                }
+                DynamicExprToken::LtEq => {
+                    self.pos += 1;
+                    let right: serde_json::Value = self.parse_additive()?;
+                    left = serde_json::Value::Bool(dynamic_value_cmp(&left, &right) <= 0);
+                }
+                DynamicExprToken::Gt => {
+                    self.pos += 1;
+                    let right: serde_json::Value = self.parse_additive()?;
+                    left = serde_json::Value::Bool(dynamic_value_cmp(&left, &right) > 0);
+                }
+                DynamicExprToken::GtEq => {
+                    self.pos += 1;
+                    let right: serde_json::Value = self.parse_additive()?;
+                    left = serde_json::Value::Bool(dynamic_value_cmp(&left, &right) >= 0);
+                }
+                _ => break,
+            }
+        }
+        Ok(left)
+    }
+
+    /// Parses addition, string concatenation, and subtraction (`+`, `-`).
+    ///
+    /// # Returns
+    ///
+    /// - `Result<serde_json::Value, String>` - Evaluated JSON value or error.
+    fn parse_additive(&mut self) -> Result<serde_json::Value, String> {
+        let mut left: serde_json::Value = self.parse_multiplicative()?;
+        while let Some(tok) = self.peek().cloned() {
+            match tok {
+                DynamicExprToken::Plus => {
+                    self.pos += 1;
+                    let right: serde_json::Value = self.parse_multiplicative()?;
+                    if left.is_string() || right.is_string() {
+                        let combined: String = format!(
+                            "{}{}",
+                            format_dynamic_value(&left),
+                            format_dynamic_value(&right)
+                        );
+                        left = serde_json::Value::String(combined);
+                    } else {
+                        let sum: f64 = dynamic_value_to_f64(&left) + dynamic_value_to_f64(&right);
+                        left = dynamic_f64_to_json(sum);
+                    }
+                }
+                DynamicExprToken::Minus => {
+                    self.pos += 1;
+                    let right: serde_json::Value = self.parse_multiplicative()?;
+                    let diff: f64 = dynamic_value_to_f64(&left) - dynamic_value_to_f64(&right);
+                    left = dynamic_f64_to_json(diff);
+                }
+                _ => break,
+            }
+        }
+        Ok(left)
+    }
+
+    /// Parses multiplication, division, and modulo (`*`, `/`, `%`).
+    ///
+    /// # Returns
+    ///
+    /// - `Result<serde_json::Value, String>` - Evaluated JSON value or error.
+    fn parse_multiplicative(&mut self) -> Result<serde_json::Value, String> {
+        let mut left: serde_json::Value = self.parse_unary()?;
+        while let Some(tok) = self.peek().cloned() {
+            match tok {
+                DynamicExprToken::Star => {
+                    self.pos += 1;
+                    let right: serde_json::Value = self.parse_unary()?;
+                    let prod: f64 = dynamic_value_to_f64(&left) * dynamic_value_to_f64(&right);
+                    left = dynamic_f64_to_json(prod);
+                }
+                DynamicExprToken::Slash => {
+                    self.pos += 1;
+                    let right: serde_json::Value = self.parse_unary()?;
+                    let denom: f64 = dynamic_value_to_f64(&right);
+                    if denom.abs() <= f64::EPSILON {
+                        return Err(ERR_DYNAMIC_EXPR_DIV_ZERO.to_string());
+                    }
+                    let quot: f64 = dynamic_value_to_f64(&left) / denom;
+                    left = dynamic_f64_to_json(quot);
+                }
+                DynamicExprToken::Percent => {
+                    self.pos += 1;
+                    let right: serde_json::Value = self.parse_unary()?;
+                    let denom: f64 = dynamic_value_to_f64(&right);
+                    if denom.abs() <= f64::EPSILON {
+                        return Err(ERR_DYNAMIC_EXPR_DIV_ZERO.to_string());
+                    }
+                    let rem: f64 = dynamic_value_to_f64(&left) % denom;
+                    left = dynamic_f64_to_json(rem);
+                }
+                _ => break,
+            }
+        }
+        Ok(left)
+    }
+
+    /// Parses unary negation (`-`) and logical NOT (`!`).
+    ///
+    /// # Returns
+    ///
+    /// - `Result<serde_json::Value, String>` - Evaluated JSON value or error.
+    fn parse_unary(&mut self) -> Result<serde_json::Value, String> {
+        if let Some(tok) = self.peek().cloned() {
+            match tok {
+                DynamicExprToken::Bang => {
+                    self.pos += 1;
+                    let inner: serde_json::Value = self.parse_unary()?;
+                    return Ok(serde_json::Value::Bool(!value_is_truthy(&inner)));
+                }
+                DynamicExprToken::Minus => {
+                    self.pos += 1;
+                    let inner: serde_json::Value = self.parse_unary()?;
+                    return Ok(dynamic_f64_to_json(-dynamic_value_to_f64(&inner)));
+                }
+                DynamicExprToken::Plus => {
+                    self.pos += 1;
+                    let inner: serde_json::Value = self.parse_unary()?;
+                    return Ok(dynamic_f64_to_json(dynamic_value_to_f64(&inner)));
+                }
+                _ => {}
+            }
+        }
+        self.parse_primary()
+    }
+
+    /// Parses literals, parenthesized groups, state identifiers, and sandboxed built-in function calls.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<serde_json::Value, String>` - Evaluated JSON value or error.
+    fn parse_primary(&mut self) -> Result<serde_json::Value, String> {
+        let Some(tok) = self.peek().cloned() else {
+            return Err(ERR_DYNAMIC_EXPR_SYNTAX.to_string());
+        };
+        match tok {
+            DynamicExprToken::Number(num) => {
+                self.pos += 1;
+                Ok(dynamic_f64_to_json(num))
+            }
+            DynamicExprToken::String(raw) => {
+                self.pos += 1;
+                let expanded: String = interpolate_dynamic_template(&raw, self.state);
+                Ok(serde_json::Value::String(expanded))
+            }
+            DynamicExprToken::Bool(flag) => {
+                self.pos += 1;
+                Ok(serde_json::Value::Bool(flag))
+            }
+            DynamicExprToken::Null => {
+                self.pos += 1;
+                Ok(serde_json::Value::Null)
+            }
+            DynamicExprToken::LParen => {
+                self.pos += 1;
+                let inner: serde_json::Value = self.parse_or()?;
+                if !matches!(self.peek(), Some(DynamicExprToken::RParen)) {
+                    return Err(ERR_DYNAMIC_EXPR_SYNTAX.to_string());
+                }
+                self.pos += 1;
+                Ok(inner)
+            }
+            DynamicExprToken::Ident(name) => {
+                self.pos += 1;
+                if matches!(self.peek(), Some(DynamicExprToken::LParen)) {
+                    self.pos += 1;
+                    let mut args: Vec<serde_json::Value> = Vec::new();
+                    if !matches!(self.peek(), Some(DynamicExprToken::RParen)) {
+                        loop {
+                            let arg_val: serde_json::Value = self.parse_or()?;
+                            args.push(arg_val);
+                            if matches!(self.peek(), Some(DynamicExprToken::Comma)) {
+                                self.pos += 1;
+                            } else {
+                                break;
+                            }
+                        }
+                    }
+                    if !matches!(self.peek(), Some(DynamicExprToken::RParen)) {
+                        return Err(ERR_DYNAMIC_EXPR_SYNTAX.to_string());
+                    }
+                    self.pos += 1;
+                    return eval_dynamic_builtin_fn(&name, &args);
+                }
+                Ok(lookup_dynamic_state_path(&name, self.state)
+                    .cloned()
+                    .unwrap_or(serde_json::Value::Null))
+            }
+            _ => Err(ERR_DYNAMIC_EXPR_SYNTAX.to_string()),
+        }
+    }
+
+    /// Peeks the current token without advancing the cursor.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Parser reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&DynamicExprToken>` - Current token when available.
+    pub(crate) fn peek(&self) -> Option<&DynamicExprToken> {
+        self.tokens.get(self.pos)
+    }
+
+    /// Returns `true` when all tokens have been consumed.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Parser reference.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` at end-of-stream.
+    pub(crate) fn is_eof(&self) -> bool {
+        self.pos >= self.tokens.len()
+    }
+
+    /// Increments parser depth and enforces [`MAX_DYNAMIC_EXPR_DEPTH`].
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), String>` - `Ok(())` when within depth budget.
+    fn enter_depth(&mut self) -> Result<(), String> {
+        self.depth += 1;
+        if self.depth > MAX_DYNAMIC_EXPR_DEPTH {
+            return Err(ERR_DYNAMIC_EXPR_DEPTH.to_string());
+        }
+        Ok(())
+    }
+
+    /// Decrements active parser recursion depth.
+    fn leave_depth(&mut self) {
+        self.depth = self.depth.saturating_sub(1);
+    }
+}

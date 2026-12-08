@@ -1,12 +1,15 @@
 mod a2a;
 mod analytics;
 mod bridge_interop;
+mod chat_modes;
 mod command_exec;
 mod common;
 mod config_store;
 mod coordination;
 mod llm_client;
 mod long_task_e2e;
+mod mcp_client;
+mod omni_tools;
 mod plugin_exec;
 mod preferences_store;
 mod progressive_loader;

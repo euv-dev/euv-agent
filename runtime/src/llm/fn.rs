@@ -734,9 +734,11 @@ fn is_builtin_runtime_tool(tool_name: &str) -> bool {
             | TOOL_RUN_COMMAND
             | TOOL_GIT_CLONE
             | TOOL_LOAD_SKILL
+            | TOOL_RENDER_EUV_UI
             | TOOL_UPDATE_TASK_CHARTER
             | TOOL_EXPAND_TOOLSET
     ) || is_a2a_tool_name(tool_name)
+        || is_omni_tool_name(tool_name)
 }
 
 /// Classifies an agent tool invocation into `(category, source_label, display_name)` distinguishing skill loads, MCP calls, client-control actions, built-in tools, and plugin tools.
@@ -1365,7 +1367,24 @@ pub fn build_agent_tool_schemas() -> Vec<Value> {
             vec![(JKEY_SKILL_ID, JVAL_STRING, PARAM_DESC_SKILL_ID)],
             &[JKEY_SKILL_ID],
         ),
+        build_tool_schema(
+            TOOL_RENDER_EUV_UI,
+            TOOL_DESC_RENDER_EUV_UI,
+            vec![
+                (JKEY_TYPE, JVAL_STRING, PARAM_DESC_UI_TYPE),
+                (JKEY_TITLE, JVAL_STRING, PARAM_DESC_UI_TITLE),
+                (JKEY_URL, JVAL_STRING, PARAM_DESC_UI_URL),
+                (JKEY_HEIGHT_PX, JVAL_NUMBER, PARAM_DESC_UI_HEIGHT_PX),
+                (JKEY_AUTO_OPEN_SHEET, JVAL_BOOLEAN, PARAM_DESC_UI_AUTO_OPEN),
+                (JKEY_APP_ID, JVAL_STRING, PARAM_DESC_UI_APP_ID),
+                (JKEY_INITIAL_STATE, JVAL_OBJECT, PARAM_DESC_UI_STATE),
+                (JKEY_ROOT, JVAL_OBJECT, PARAM_DESC_UI_ROOT),
+                (JKEY_HANDLERS, JVAL_OBJECT, PARAM_DESC_UI_HANDLERS),
+            ],
+            &[JKEY_TYPE],
+        ),
     ];
+    schemas.extend(build_omni_tool_schemas());
     schemas.extend(build_a2a_tool_schemas());
     schemas.extend(build_client_control_tool_schemas());
     schemas
@@ -2117,6 +2136,27 @@ fn inject_loop_guard_hint(tool_json: &str, hint: &str) -> String {
     format!("{tool_json}\n[loop_guard_hint]: {hint}")
 }
 
+/// Parses and validates a `render_euv_ui` tool call JSON payload into a live [`DynamicUiBlock`] and compact JSON receipt.
+///
+/// # Arguments
+///
+/// - `&Value` - Repaired JSON arguments object supplied to `render_euv_ui`.
+///
+/// # Returns
+///
+/// - `Result<(DynamicUiBlock, String), String>` - Validated [`DynamicUiBlock`] and compact receipt JSON, or a validation diagnostic.
+pub fn execute_render_euv_ui_tool(args: &Value) -> Result<(DynamicUiBlock, String), String> {
+    let block: DynamicUiBlock = parse_dynamic_ui_payload(args)?;
+    let kind: &str = block.component_kind();
+    let receipt: Value = json_obj(vec![
+        (JKEY_OK, Value::Bool(true)),
+        (JKEY_MOUNTED, Value::Bool(true)),
+        (JKEY_COMPONENT, jstr(kind)),
+    ]);
+    let serialized: String = to_string(&receipt).unwrap_or_else(|_| EMPTY_JSON_OBJ.to_string());
+    Ok((block, serialized))
+}
+
 /// Executes a single LLM-requested tool call against `engine` respecting active Permission/YOLO rules.
 ///
 /// # Arguments
@@ -2138,6 +2178,18 @@ pub fn execute_agent_tool_call(
     if call.get_name().as_str() == TOOL_EDIT_FILE {
         return execute_edit_file_tool(engine, &args, &origin, call);
     }
+    if call.get_name().as_str() == TOOL_RENDER_EUV_UI {
+        let out_json: String = match execute_render_euv_ui_tool(&args) {
+            Ok((_, receipt)) => receipt,
+            Err(err_msg) => format_tool_error_with_hint(
+                TOOL_RENDER_EUV_UI,
+                RPC_ERR_BAD_REQUEST,
+                &err_msg,
+                HINT_RENDER_EUV_UI,
+            ),
+        };
+        return (out_json, false, None);
+    }
     if is_a2a_tool_name(call.get_name()) {
         let registry: A2aPeerRegistry = a2a_registry_for_engine(engine);
         return (
@@ -2145,6 +2197,14 @@ pub fn execute_agent_tool_call(
             false,
             None,
         );
+    }
+    if is_omni_tool_name(call.get_name()) {
+        let mem_store: OmniMemoryStore = omni_memory_store_for_engine(engine);
+        if let Some((out, mutated)) =
+            try_execute_omni_tool(engine, &mem_store, call.get_name(), &args)
+        {
+            return (out, mutated, None);
+        }
     }
     let mut mutated: bool = false;
     let resp: AgentRpcResponse = match call.get_name().as_str() {
@@ -2387,6 +2447,56 @@ fn apply_request_headers(
     }
 }
 
+/// Fetches an HTTP(S) resource for dynamic `LiveEuvApp` `HttpFetch` logic handlers with a 10-second timeout and 256 KiB response body cap.
+///
+/// # Arguments
+///
+/// - `&str` - Target `http://` or `https://` URL.
+///
+/// # Returns
+///
+/// - `Result<String, String>` - Bounded UTF-8 response body text on HTTP 2xx, or diagnostic error string.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn fetch_dynamic_ui_http_get(url: &str) -> Result<String, String> {
+    let trimmed: &str = url.trim();
+    if !(trimmed.starts_with(HTTP_SCHEME_PREFIX) || trimmed.starts_with(HTTPS_SCHEME_PREFIX)) {
+        return Err(ERR_DYNAMIC_UI_URL_SCHEME.to_string());
+    }
+    let client: HttpClient = build_llm_http_client(DYNAMIC_UI_HTTP_TIMEOUT_SECS);
+    let resp: HttpResponse = client
+        .get(trimmed)
+        .send()
+        .map_err(|err: RequestError| format!("HTTP GET `{trimmed}` failed: {err}"))?;
+    let status: usize = resp.get_status_code();
+    let body_text: String = resp.text();
+    if !(200..300).contains(&status) {
+        let snippet: String = body_text.chars().take(240).collect();
+        return Err(format!("HTTP {status} from `{trimmed}`: {snippet}"));
+    }
+    if body_text.len() <= DYNAMIC_UI_HTTP_MAX_BYTES {
+        return Ok(body_text);
+    }
+    let mut end_idx: usize = DYNAMIC_UI_HTTP_MAX_BYTES;
+    while end_idx > 0 && !body_text.is_char_boundary(end_idx) {
+        end_idx -= 1;
+    }
+    Ok(body_text[..end_idx].to_string())
+}
+
+/// WebAssembly stub returning an unsupported error for native dynamic UI HTTP fetches.
+///
+/// # Arguments
+///
+/// - `&str` - Target HTTP(S) URL (unused on WebAssembly).
+///
+/// # Returns
+///
+/// - `Result<String, String>` - Always returns `Err(ERR_WASM_LLM_UNSUPPORTED)`.
+#[cfg(target_arch = "wasm32")]
+pub fn fetch_dynamic_ui_http_get(_url: &str) -> Result<String, String> {
+    Err(ERR_WASM_LLM_UNSUPPORTED.to_string())
+}
+
 /// Fetches available model IDs from the user's configured custom provider endpoint (`GET /models`).
 ///
 /// # Arguments
@@ -2571,6 +2681,10 @@ fn parse_openai_chat_response_detailed(parsed: &Value) -> ProviderStepResponse {
         .pointer(JPTR_USAGE_COMPLETION_TOKENS)
         .and_then(|v: &Value| v.as_u64())
         .unwrap_or(0) as u32;
+    let cache_read_tok: u64 = parsed
+        .pointer(JPTR_OPENAI_CHAT_CACHED_TOKENS)
+        .and_then(|v: &Value| v.as_u64())
+        .unwrap_or(0);
     let finish_reason: String = parsed
         .pointer(JPTR_CHOICES_0_FINISH_REASON)
         .and_then(|v: &Value| v.as_str())
@@ -2581,6 +2695,7 @@ fn parse_openai_chat_response_detailed(parsed: &Value) -> ProviderStepResponse {
     let _: &mut ProviderStepResponse = resp
         .set_prompt_tokens(prompt_tok)
         .set_completion_tokens(comp_tok)
+        .set_cache_read_tokens(cache_read_tok)
         .set_was_truncated(was_truncated)
         .set_finish_reason(finish_reason);
     let Some(msg) = parsed.pointer(JPTR_CHOICES_0_MESSAGE) else {
@@ -2657,6 +2772,10 @@ fn parse_openai_responses_payload_detailed(parsed: &Value) -> ProviderStepRespon
         .pointer(JPTR_USAGE_OUTPUT_TOKENS)
         .and_then(|v: &Value| v.as_u64())
         .unwrap_or(0) as u32;
+    let cache_read_tok: u64 = parsed
+        .pointer(JPTR_OPENAI_RESPONSES_CACHED_TOKENS)
+        .and_then(|v: &Value| v.as_u64())
+        .unwrap_or(0);
     let status: &str = parsed
         .get(JKEY_STATUS)
         .and_then(|v: &Value| v.as_str())
@@ -2745,6 +2864,7 @@ fn parse_openai_responses_payload_detailed(parsed: &Value) -> ProviderStepRespon
         .set_tool_calls(calls)
         .set_prompt_tokens(prompt_tok)
         .set_completion_tokens(comp_tok)
+        .set_cache_read_tokens(cache_read_tok)
         .set_was_truncated(was_truncated)
         .set_finish_reason(finish_reason)
         .set_had_reasoning(had_reasoning)
@@ -2858,6 +2978,8 @@ fn parse_anthropic_response_detailed(parsed: &Value) -> ProviderStepResponse {
         .set_tool_calls(calls)
         .set_prompt_tokens(prompt_tok)
         .set_completion_tokens(comp_tok)
+        .set_cache_read_tokens(cache_read_in)
+        .set_cache_creation_tokens(cache_create_in)
         .set_was_truncated(was_truncated)
         .set_finish_reason(finish_reason)
         .set_had_reasoning(had_reasoning)
@@ -2885,6 +3007,10 @@ fn parse_gemini_response_detailed(parsed: &Value) -> ProviderStepResponse {
         .pointer(JPTR_GEMINI_CANDIDATE_TOKENS)
         .and_then(|v: &Value| v.as_u64())
         .unwrap_or(0) as u32;
+    let cache_read_tok: u64 = parsed
+        .pointer(JPTR_GEMINI_CACHED_TOKENS)
+        .and_then(|v: &Value| v.as_u64())
+        .unwrap_or(0);
     let finish_reason: String = parsed
         .pointer(JPTR_GEMINI_CANDIDATES_0_FINISH_REASON)
         .and_then(|v: &Value| v.as_str())
@@ -2949,6 +3075,7 @@ fn parse_gemini_response_detailed(parsed: &Value) -> ProviderStepResponse {
         .set_tool_calls(calls)
         .set_prompt_tokens(prompt_tok)
         .set_completion_tokens(comp_tok)
+        .set_cache_read_tokens(cache_read_tok)
         .set_was_truncated(was_truncated)
         .set_finish_reason(finish_reason)
         .set_had_reasoning(had_reasoning)
@@ -2983,6 +3110,8 @@ where
     let mut full_reasoning: String = String::new();
     let mut prompt_tokens: u32 = 0;
     let mut completion_tokens: u32 = 0;
+    let mut cache_read_tokens: u64 = 0;
+    let mut cache_creation_tokens: u64 = 0;
     let mut was_truncated: bool = false;
     let mut finish_reason: String = String::new();
     let mut had_reasoning: bool = false;
@@ -3032,6 +3161,12 @@ where
                     .and_then(|v: &Value| v.as_u64())
                 {
                     completion_tokens = c as u32;
+                }
+                if let Some(cr) = val
+                    .pointer(JPTR_OPENAI_CHAT_CACHED_TOKENS)
+                    .and_then(|v: &Value| v.as_u64())
+                {
+                    cache_read_tokens = cache_read_tokens.max(cr);
                 }
                 if let Some(fr) = val
                     .pointer(JPTR_CHOICES_0_FINISH_REASON)
@@ -3183,6 +3318,12 @@ where
                     if total_in > 0 {
                         prompt_tokens = total_in as u32;
                     }
+                    if cache_create_in > 0 {
+                        cache_creation_tokens = cache_creation_tokens.max(cache_create_in);
+                    }
+                    if cache_read_in > 0 {
+                        cache_read_tokens = cache_read_tokens.max(cache_read_in);
+                    }
                     if let Some(out_tok) = val
                         .pointer(JPTR_ANTHROPIC_MSG_OUTPUT_TOKENS)
                         .and_then(|v: &Value| v.as_u64())
@@ -3207,6 +3348,12 @@ where
                         delta_in.saturating_add(delta_cc).saturating_add(delta_cr);
                     if delta_total_in > 0 {
                         prompt_tokens = prompt_tokens.max(delta_total_in as u32);
+                    }
+                    if delta_cc > 0 {
+                        cache_creation_tokens = cache_creation_tokens.max(delta_cc);
+                    }
+                    if delta_cr > 0 {
+                        cache_read_tokens = cache_read_tokens.max(delta_cr);
                     }
                     if let Some(c) = val
                         .pointer(JPTR_USAGE_OUTPUT_TOKENS)
@@ -3361,6 +3508,9 @@ where
                 if chunk_resp.get_completion_tokens() > 0 {
                     completion_tokens = chunk_resp.get_completion_tokens();
                 }
+                if chunk_resp.get_cache_read_tokens() > 0 {
+                    cache_read_tokens = chunk_resp.get_cache_read_tokens();
+                }
                 if !chunk_resp.get_finish_reason().is_empty() {
                     finish_reason = chunk_resp.get_finish_reason().clone();
                 }
@@ -3440,6 +3590,8 @@ where
         .set_tool_calls(direct_calls)
         .set_prompt_tokens(prompt_tokens)
         .set_completion_tokens(completion_tokens)
+        .set_cache_read_tokens(cache_read_tokens)
+        .set_cache_creation_tokens(cache_creation_tokens)
         .set_was_truncated(was_truncated)
         .set_finish_reason(finish_reason)
         .set_had_reasoning(had_reasoning)
@@ -3613,6 +3765,138 @@ fn append_anthropic_role_blocks(
     ]));
 }
 
+/// Constructs Anthropic's `{ "type": "ephemeral" }` prompt cache-control object.
+///
+/// # Returns
+///
+/// - `Value` - Ephemeral `cache_control` JSON object.
+fn ephemeral_cache_control() -> Value {
+    json_obj(vec![(JKEY_TYPE, jstr(JVAL_EPHEMERAL))])
+}
+
+/// Folds `bytes` into a running 64-bit FNV-1a hash value for deterministic cross-platform cache keys.
+///
+/// # Arguments
+///
+/// - `u64` - Current hash state.
+/// - `&[u8]` - Byte slice to absorb.
+///
+/// # Returns
+///
+/// - `u64` - Updated 64-bit FNV-1a digest.
+fn fnv1a_update(mut hash: u64, bytes: &[u8]) -> u64 {
+    for byte in bytes.iter() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash
+}
+
+/// Derives a deterministic, thread-stable OpenAI `prompt_cache_key` from the model ID, static leading system prefix, and initial user turn.
+///
+/// # Arguments
+///
+/// - `&ModelProviderProfile` - Active model provider profile.
+/// - `&[LlmChatMessage]` - Ordered conversation message sequence.
+///
+/// # Returns
+///
+/// - `String` - Deterministic `euv-agent-<hex>` routing key, or empty string when `messages` has no system or user content.
+#[must_use]
+pub fn derive_prompt_cache_key(
+    profile: &ModelProviderProfile,
+    messages: &[LlmChatMessage],
+) -> String {
+    let mut has_seed: bool = false;
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    hash = fnv1a_update(hash, profile.get_model_id().as_bytes());
+    hash = fnv1a_update(hash, b"\x1f");
+    for msg in messages.iter() {
+        if msg.get_role() == LlmMessageRole::System {
+            has_seed = true;
+            hash = fnv1a_update(hash, msg.get_content().as_bytes());
+            hash = fnv1a_update(hash, b"\x1e");
+        } else {
+            break;
+        }
+    }
+    if let Some(first_user) = messages
+        .iter()
+        .find(|m: &&LlmChatMessage| m.get_role() == LlmMessageRole::User)
+    {
+        has_seed = true;
+        hash = fnv1a_update(hash, first_user.get_content().as_bytes());
+    }
+    if !has_seed {
+        return String::new();
+    }
+    format!("{PROMPT_CACHE_KEY_PREFIX}{hash:016x}")
+}
+
+/// Appends any non-image plain-text attachment extracts cleanly onto a user message's text body.
+///
+/// # Arguments
+///
+/// - `&str` - Primary user message text.
+/// - `&[LlmMediaAttachment]` - Message attachments list.
+///
+/// # Returns
+///
+/// - `String` - Combined text preserving primary prompt followed by any non-image text extracts.
+fn format_user_text_with_non_image_attachments(
+    content: &str,
+    attachments: &[LlmMediaAttachment],
+) -> String {
+    let mut out: String = content.to_string();
+    for att in attachments.iter() {
+        if att.is_image() {
+            continue;
+        }
+        let extract: &str = att.get_text_extract().trim();
+        if extract.is_empty() {
+            continue;
+        }
+        let label: &str = if att.get_filename().trim().is_empty() {
+            att.get_mime_type().trim()
+        } else {
+            att.get_filename().trim()
+        };
+        if !out.is_empty() {
+            out.push_str("\n\n");
+        }
+        out.push_str(&format!("[Attachment: {label}]\n{extract}"));
+    }
+    out
+}
+
+/// Attaches `"cache_control": { "type": "ephemeral" }` to the last content block of an Anthropic wire message, promoting plain string `content` to a single-block array when needed.
+///
+/// # Arguments
+///
+/// - `&mut Value` - Mutable Anthropic wire message JSON object.
+fn attach_anthropic_message_cache_control(msg: &mut Value) {
+    let Some(content_val) = msg.get_mut(JKEY_CONTENT) else {
+        return;
+    };
+    if let Some(arr) = content_val.as_array_mut() {
+        if let Some(last_block) = arr.last_mut()
+            && let Some(obj) = last_block.as_object_mut()
+        {
+            let _: Option<Value> =
+                obj.insert(JKEY_CACHE_CONTROL.to_string(), ephemeral_cache_control());
+        }
+        return;
+    }
+    if let Some(txt) = content_val.as_str() {
+        let block: Value = json_obj(vec![
+            (JKEY_TYPE, jstr(JVAL_TEXT)),
+            (JKEY_TEXT, jstr(txt)),
+            (JKEY_CACHE_CONTROL, ephemeral_cache_control()),
+        ]);
+        *content_val = Value::Array(vec![block]);
+    }
+}
+
 /// Builds the wire-protocol endpoint URL and JSON request payload for a single LLM completion step across all supported provider APIs.
 ///
 /// # Arguments
@@ -3638,6 +3922,7 @@ pub fn build_provider_request_payload(
     } else {
         profile.get_max_tokens()
     };
+    let cache_key: String = derive_prompt_cache_key(profile, messages);
     let (url, mut payload): (String, Value) = match profile.get_wire_api() {
         ProviderWireApi::OpenAiChat => {
             let wire_msgs: Vec<Value> = messages
@@ -3647,10 +3932,44 @@ pub fn build_provider_request_payload(
                         (JKEY_ROLE, jstr(JVAL_SYSTEM)),
                         (JKEY_CONTENT, jstr(m.get_content())),
                     ]),
-                    LlmMessageRole::User => json_obj(vec![
-                        (JKEY_ROLE, jstr(JVAL_USER)),
-                        (JKEY_CONTENT, jstr(m.get_content())),
-                    ]),
+                    LlmMessageRole::User => {
+                        let combined_text: String = format_user_text_with_non_image_attachments(
+                            m.get_content(),
+                            m.get_attachments(),
+                        );
+                        let image_atts: Vec<&LlmMediaAttachment> = m
+                            .get_attachments()
+                            .iter()
+                            .filter(|att: &&LlmMediaAttachment| att.is_image())
+                            .collect();
+                        if image_atts.is_empty() {
+                            json_obj(vec![
+                                (JKEY_ROLE, jstr(JVAL_USER)),
+                                (JKEY_CONTENT, jstr(&combined_text)),
+                            ])
+                        } else {
+                            let mut parts: Vec<Value> = Vec::with_capacity(image_atts.len() + 1);
+                            if !combined_text.is_empty() {
+                                parts.push(json_obj(vec![
+                                    (JKEY_TYPE, jstr(JVAL_TEXT)),
+                                    (JKEY_TEXT, jstr(&combined_text)),
+                                ]));
+                            }
+                            for att in image_atts.into_iter() {
+                                parts.push(json_obj(vec![
+                                    (JKEY_TYPE, jstr(JVAL_IMAGE_URL)),
+                                    (
+                                        JKEY_IMAGE_URL,
+                                        json_obj(vec![(JKEY_URL, jstr(&att.data_uri()))]),
+                                    ),
+                                ]));
+                            }
+                            json_obj(vec![
+                                (JKEY_ROLE, jstr(JVAL_USER)),
+                                (JKEY_CONTENT, Value::Array(parts)),
+                            ])
+                        }
+                    }
                     LlmMessageRole::Assistant => {
                         let mut entries: Vec<(&str, Value)> = vec![
                             (JKEY_ROLE, jstr(JVAL_ASSISTANT)),
@@ -3697,6 +4016,9 @@ pub fn build_provider_request_payload(
             if !tools.is_empty() {
                 body_entries.push((JKEY_TOOLS, Value::Array(tools.to_vec())));
             }
+            if !cache_key.is_empty() {
+                body_entries.push((JKEY_PROMPT_CACHE_KEY, jstr(&cache_key)));
+            }
             if profile.get_reasoning_effort() != ReasoningEffort::Default {
                 body_entries.push((
                     JKEY_REASONING_EFFORT,
@@ -3712,10 +4034,39 @@ pub fn build_provider_request_payload(
                 match m.get_role() {
                     LlmMessageRole::System => instructions_parts.push(m.get_content().clone()),
                     LlmMessageRole::User => {
-                        input_items.push(json_obj(vec![
-                            (JKEY_ROLE, jstr(JVAL_USER)),
-                            (JKEY_CONTENT, jstr(m.get_content())),
-                        ]));
+                        let combined_text: String = format_user_text_with_non_image_attachments(
+                            m.get_content(),
+                            m.get_attachments(),
+                        );
+                        let image_atts: Vec<&LlmMediaAttachment> = m
+                            .get_attachments()
+                            .iter()
+                            .filter(|att: &&LlmMediaAttachment| att.is_image())
+                            .collect();
+                        if image_atts.is_empty() {
+                            input_items.push(json_obj(vec![
+                                (JKEY_ROLE, jstr(JVAL_USER)),
+                                (JKEY_CONTENT, jstr(&combined_text)),
+                            ]));
+                        } else {
+                            let mut parts: Vec<Value> = Vec::with_capacity(image_atts.len() + 1);
+                            if !combined_text.is_empty() {
+                                parts.push(json_obj(vec![
+                                    (JKEY_TYPE, jstr(JVAL_INPUT_TEXT)),
+                                    (JKEY_TEXT, jstr(&combined_text)),
+                                ]));
+                            }
+                            for att in image_atts.into_iter() {
+                                parts.push(json_obj(vec![
+                                    (JKEY_TYPE, jstr(JVAL_INPUT_IMAGE)),
+                                    (JKEY_IMAGE_URL, jstr(&att.data_uri())),
+                                ]));
+                            }
+                            input_items.push(json_obj(vec![
+                                (JKEY_ROLE, jstr(JVAL_USER)),
+                                (JKEY_CONTENT, Value::Array(parts)),
+                            ]));
+                        }
                     }
                     LlmMessageRole::Assistant => {
                         if !m.get_content().is_empty() {
@@ -3771,6 +4122,9 @@ pub fn build_provider_request_payload(
             if !instructions_parts.is_empty() {
                 body_entries.push((JKEY_INSTRUCTIONS, jstr(&instructions_parts.join("\n\n"))));
             }
+            if !cache_key.is_empty() {
+                body_entries.push((JKEY_PROMPT_CACHE_KEY, jstr(&cache_key)));
+            }
             (format!("{base}/responses"), json_obj(body_entries))
         }
         ProviderWireApi::AnthropicMessages => {
@@ -3780,16 +4134,36 @@ pub fn build_provider_request_payload(
                 match m.get_role() {
                     LlmMessageRole::System => sys_parts.push(m.get_content().clone()),
                     LlmMessageRole::User => {
-                        let text_block: Value = json_obj(vec![
-                            (JKEY_TYPE, jstr(JVAL_TEXT)),
-                            (JKEY_TEXT, jstr(m.get_content())),
-                        ]);
-                        append_anthropic_role_blocks(
-                            &mut wire_msgs,
-                            JVAL_USER,
-                            vec![text_block],
-                            true,
+                        let combined_text: String = format_user_text_with_non_image_attachments(
+                            m.get_content(),
+                            m.get_attachments(),
                         );
+                        let image_atts: Vec<&LlmMediaAttachment> = m
+                            .get_attachments()
+                            .iter()
+                            .filter(|att: &&LlmMediaAttachment| att.is_image())
+                            .collect();
+                        let mut blocks: Vec<Value> = Vec::with_capacity(image_atts.len() + 1);
+                        for att in image_atts.iter() {
+                            blocks.push(json_obj(vec![
+                                (JKEY_TYPE, jstr(JVAL_IMAGE)),
+                                (
+                                    JKEY_SOURCE,
+                                    json_obj(vec![
+                                        (JKEY_TYPE, jstr(JVAL_BASE64)),
+                                        (JKEY_MEDIA_TYPE, jstr(att.get_mime_type().trim())),
+                                        (JKEY_DATA, jstr(att.get_base64_data().trim())),
+                                    ]),
+                                ),
+                            ]));
+                        }
+                        if !combined_text.is_empty() || blocks.is_empty() {
+                            blocks.push(json_obj(vec![
+                                (JKEY_TYPE, jstr(JVAL_TEXT)),
+                                (JKEY_TEXT, jstr(&combined_text)),
+                            ]));
+                        }
+                        append_anthropic_role_blocks(&mut wire_msgs, JVAL_USER, blocks, false);
                     }
                     LlmMessageRole::Assistant => {
                         let mut blocks: Vec<Value> = Vec::new();
@@ -3854,7 +4228,22 @@ pub fn build_provider_request_payload(
                     }
                 }
             }
-            let anth_tools: Vec<Value> = tools
+            let user_msg_indices: Vec<usize> = wire_msgs
+                .iter()
+                .enumerate()
+                .filter_map(|(idx, msg): (usize, &Value)| {
+                    if msg.get(JKEY_ROLE).and_then(|v: &Value| v.as_str()) == Some(JVAL_USER) {
+                        Some(idx)
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            if user_msg_indices.len() >= 2 {
+                let penultimate_idx: usize = user_msg_indices[user_msg_indices.len() - 2];
+                attach_anthropic_message_cache_control(&mut wire_msgs[penultimate_idx]);
+            }
+            let mut anth_tools: Vec<Value> = tools
                 .iter()
                 .filter_map(|t: &Value| {
                     let f: &Value = t.get(JKEY_FUNCTION)?;
@@ -3871,6 +4260,12 @@ pub fn build_provider_request_payload(
                     ]))
                 })
                 .collect();
+            if let Some(last_tool) = anth_tools.last_mut()
+                && let Some(obj) = last_tool.as_object_mut()
+            {
+                let _: Option<Value> =
+                    obj.insert(JKEY_CACHE_CONTROL.to_string(), ephemeral_cache_control());
+            }
             let mut body_entries: Vec<(&str, Value)> = vec![
                 (JKEY_MODEL, jstr(profile.get_model_id())),
                 (JKEY_MAX_TOKENS, Value::from(max_tokens)),
@@ -3880,7 +4275,12 @@ pub fn build_provider_request_payload(
                 body_entries.push((JKEY_TOOLS, Value::Array(anth_tools)));
             }
             if !sys_parts.is_empty() {
-                body_entries.push((JKEY_SYSTEM, jstr(&sys_parts.join("\n\n"))));
+                let sys_block: Value = json_obj(vec![
+                    (JKEY_TYPE, jstr(JVAL_TEXT)),
+                    (JKEY_TEXT, jstr(&sys_parts.join("\n\n"))),
+                    (JKEY_CACHE_CONTROL, ephemeral_cache_control()),
+                ]);
+                body_entries.push((JKEY_SYSTEM, Value::Array(vec![sys_block])));
             }
             let endpoint: String = if base.ends_with(ANTHROPIC_V1_SUFFIX) {
                 format!("{base}/messages")
@@ -3896,7 +4296,28 @@ pub fn build_provider_request_payload(
                 match m.get_role() {
                     LlmMessageRole::System => sys_parts.push(m.get_content().clone()),
                     LlmMessageRole::User => {
-                        let part: Value = json_obj(vec![(JKEY_TEXT, jstr(m.get_content()))]);
+                        let combined_text: String = format_user_text_with_non_image_attachments(
+                            m.get_content(),
+                            m.get_attachments(),
+                        );
+                        let image_atts: Vec<&LlmMediaAttachment> = m
+                            .get_attachments()
+                            .iter()
+                            .filter(|att: &&LlmMediaAttachment| att.is_image())
+                            .collect();
+                        let mut new_parts: Vec<Value> = Vec::with_capacity(image_atts.len() + 1);
+                        if !combined_text.is_empty() || image_atts.is_empty() {
+                            new_parts.push(json_obj(vec![(JKEY_TEXT, jstr(&combined_text))]));
+                        }
+                        for att in image_atts.into_iter() {
+                            new_parts.push(json_obj(vec![(
+                                JKEY_INLINE_DATA,
+                                json_obj(vec![
+                                    (JKEY_MIME_TYPE_CAMEL, jstr(att.get_mime_type().trim())),
+                                    (JKEY_DATA, jstr(att.get_base64_data().trim())),
+                                ]),
+                            )]));
+                        }
                         let merged: bool = if let Some(prev) = contents.last_mut()
                             && prev.get(JKEY_ROLE).and_then(|v: &Value| v.as_str())
                                 == Some(JVAL_USER)
@@ -3904,7 +4325,7 @@ pub fn build_provider_request_payload(
                                 .get_mut(JKEY_PARTS)
                                 .and_then(|v: &mut Value| v.as_array_mut())
                         {
-                            parts.push(part.clone());
+                            parts.extend(new_parts.iter().cloned());
                             true
                         } else {
                             false
@@ -3912,7 +4333,7 @@ pub fn build_provider_request_payload(
                         if !merged {
                             contents.push(json_obj(vec![
                                 (JKEY_ROLE, jstr(JVAL_USER)),
-                                (JKEY_PARTS, Value::Array(vec![part])),
+                                (JKEY_PARTS, Value::Array(new_parts)),
                             ]));
                         }
                     }
@@ -4660,6 +5081,8 @@ where
     let mut pending_approvals: Vec<LlmPendingApproval> = Vec::new();
     let mut suspended_convo: Vec<LlmChatMessage> = Vec::new();
     let mut call_records: Vec<AgentCallRecord> = Vec::new();
+    let mut dynamic_blocks: Vec<DynamicUiBlock> = Vec::new();
+    let mut cache_metrics: CoordinationMetrics = CoordinationMetrics::default();
     let mut final_text: String = String::new();
     let mut full_reasoning: String = String::new();
     let mut loop_guard: ToolCallLoopGuard = ToolCallLoopGuard::default();
@@ -4710,6 +5133,20 @@ where
         let step_ms: f32 = step_start.elapsed().as_secs_f32() * 1000.0;
         total_prompt = total_prompt.saturating_add(p_tok);
         total_comp = total_comp.saturating_add(c_tok);
+        let next_cache_read: u64 = cache_metrics
+            .get_cache_read_tokens()
+            .saturating_add(step_resp.get_cache_read_tokens());
+        let next_cache_create: u64 = cache_metrics
+            .get_cache_creation_tokens()
+            .saturating_add(step_resp.get_cache_creation_tokens());
+        let next_total_prompt: u64 = cache_metrics
+            .get_total_prompt_tokens()
+            .saturating_add(u64::from(p_tok));
+        let _: &mut CoordinationMetrics = cache_metrics
+            .set_cache_read_tokens(next_cache_read)
+            .set_cache_creation_tokens(next_cache_create)
+            .set_total_prompt_tokens(next_total_prompt);
+        on_event(LlmStreamEvent::MetricsUpdated(cache_metrics.clone()));
         raw_spans.push((
             format!("llm.step.{} ({})", step_idx + 1, profile.get_model_id()),
             step_ms,
@@ -4793,7 +5230,7 @@ where
             }
             on_event(LlmStreamEvent::ToolStarted(call.get_name().clone()));
             let tool_start: Instant = Instant::now();
-            let (_repaired_val, normalized_args): (Value, String) =
+            let (repaired_val, normalized_args): (Value, String) =
                 repair_tool_call_arguments(call.get_name(), call.get_arguments_json());
             let (call_category, call_source, call_display_name): (
                 AgentCallCategory,
@@ -4820,12 +5257,32 @@ where
                 String,
                 bool,
                 Option<LlmPendingApproval>,
-            ) = execute_agent_tool_call_with_client_control(
-                engine,
-                call,
-                &mut plugin_dispatch,
-                client_control,
-            );
+            ) = if call.get_name().as_str() == TOOL_RENDER_EUV_UI {
+                match execute_render_euv_ui_tool(&repaired_val) {
+                    Ok((block, receipt)) => {
+                        on_event(LlmStreamEvent::DynamicUiMounted(block.clone()));
+                        dynamic_blocks.push(block);
+                        (receipt, false, None)
+                    }
+                    Err(err_msg) => (
+                        format_tool_error_with_hint(
+                            TOOL_RENDER_EUV_UI,
+                            RPC_ERR_BAD_REQUEST,
+                            &err_msg,
+                            HINT_RENDER_EUV_UI,
+                        ),
+                        false,
+                        None,
+                    ),
+                }
+            } else {
+                execute_agent_tool_call_with_client_control(
+                    engine,
+                    call,
+                    &mut plugin_dispatch,
+                    client_control,
+                )
+            };
             let tool_ms: f32 = tool_start.elapsed().as_secs_f32() * 1000.0;
             let tool_dur_ms: u64 = tool_start.elapsed().as_millis() as u64;
             if mutated {
@@ -4964,7 +5421,9 @@ where
     result.set_workspace_mutated(workspace_mutated);
     result.set_suspended_convo(suspended_convo);
     result.set_call_records(call_records);
+    result.set_coordination_metrics(cache_metrics);
     result.set_reasoning_content(full_reasoning);
+    result.set_dynamic_blocks(dynamic_blocks);
     Ok(result)
 }
 
@@ -5157,7 +5616,6 @@ where
         .map(|m: &LlmChatMessage| m.get_content().clone())
         .unwrap_or_default();
     let _: bool = charter.init_goal_if_empty(&latest_prompt);
-    let filter_prompt: String = format!("{latest_prompt} {}", charter.get_current_focus());
     let mut expanded_domains: Vec<ToolDomain> = Vec::new();
     let mut convo: Vec<LlmChatMessage> = Vec::with_capacity(history.len() + 8);
     let sys_msgs: Vec<LlmChatMessage> =
@@ -5179,6 +5637,7 @@ where
     let mut pending_approvals: Vec<LlmPendingApproval> = Vec::new();
     let mut suspended_convo: Vec<LlmChatMessage> = Vec::new();
     let mut call_records: Vec<AgentCallRecord> = Vec::new();
+    let mut dynamic_blocks: Vec<DynamicUiBlock> = Vec::new();
     let mut final_text: String = String::new();
     let mut full_reasoning: String = String::new();
     let mut advisor: ToolFailureAdvisor = ToolFailureAdvisor::default();
@@ -5199,13 +5658,6 @@ where
         budget_tier = evaluate_budget_tier(effective_occ_pct, compact_threshold_pct);
         let _: &mut CoordinationMetrics = metrics.set_budget_tier(budget_tier);
         let is_hard_overflow: bool = effective_occ_pct >= COMPACT_HARD_OVERFLOW_PCT;
-        let keep_rounds: usize = if budget_tier == BudgetTier::Normal {
-            DEFAULT_OBSERVATION_KEEP_ROUNDS
-        } else if is_hard_overflow {
-            COMPACT_OVERFLOW_KEEP_ROUNDS
-        } else {
-            AGGRESSIVE_OBSERVATION_KEEP_ROUNDS
-        };
         let cooldown_steps: usize = if is_hard_overflow { 1 } else { 2 };
         let cooldown_ok: bool = last_compacted_step
             .is_none_or(|prev: usize| step_idx >= prev.saturating_add(cooldown_steps));
@@ -5221,16 +5673,12 @@ where
                 is_hard_overflow,
             )
         {
+            convo = inject_recency_mission_anchor(&convo, charter, step_idx);
             last_compacted_step = Some(step_idx);
             on_event(LlmStreamEvent::CharterUpdated(charter.clone()));
         }
-        let filter_out: ToolFilterOutcome = filter_tools_for_turn(
-            &all_tools,
-            role,
-            &filter_prompt,
-            &expanded_domains,
-            plugin_tools,
-        );
+        let filter_out: ToolFilterOutcome =
+            filter_tools_for_turn(&all_tools, role, "", &expanded_domains, plugin_tools);
         let schema_saved_next: u64 = metrics
             .get_schema_tokens_saved()
             .saturating_add(filter_out.get_saved_schema_tokens());
@@ -5238,13 +5686,21 @@ where
             .set_schema_tokens_saved(schema_saved_next)
             .set_active_tool_count(filter_out.get_emitted_tool_count())
             .set_total_tool_count(filter_out.get_total_tool_count());
-        let fold_out: ObservationFoldOutcome = fold_stale_tool_observations(&convo, keep_rounds);
-        if fold_out.get_folded_count() > 0 {
-            convo = fold_out.get_messages().clone();
-            let fold_saved_next: u64 = metrics
-                .get_folded_tokens_saved()
-                .saturating_add(fold_out.get_saved_tokens());
-            let _: &mut CoordinationMetrics = metrics.set_folded_tokens_saved(fold_saved_next);
+        if budget_tier != BudgetTier::Normal {
+            let epoch_keep_rounds: usize = if is_hard_overflow {
+                COMPACT_OVERFLOW_KEEP_ROUNDS
+            } else {
+                AGGRESSIVE_OBSERVATION_KEEP_ROUNDS
+            };
+            let fold_out: ObservationFoldOutcome =
+                fold_stale_tool_observations(&convo, epoch_keep_rounds);
+            if fold_out.get_folded_count() > 0 {
+                convo = fold_out.get_messages().clone();
+                let fold_saved_next: u64 = metrics
+                    .get_folded_tokens_saved()
+                    .saturating_add(fold_out.get_saved_tokens());
+                let _: &mut CoordinationMetrics = metrics.set_folded_tokens_saved(fold_saved_next);
+            }
         }
         on_event(LlmStreamEvent::MetricsUpdated(metrics.clone()));
         let step_start: Instant = Instant::now();
@@ -5252,13 +5708,11 @@ where
         let mut step_reasoning_emitted: bool = false;
         let mut overflow_retries: usize = 0;
         let step_resp: ProviderStepResponse = loop {
-            let outbound_msgs: Vec<LlmChatMessage> =
-                inject_recency_mission_anchor(&convo, charter, step_idx);
             match call_provider_with_retry_dispatch(
                 &client,
                 profile,
                 &resolved_key,
-                &outbound_msgs,
+                &convo,
                 filter_out.get_tools(),
                 (true, cancel_flag),
                 &mut |is_reasoning: bool, chunk: &str| {
@@ -5316,6 +5770,20 @@ where
         let step_ms: f32 = step_start.elapsed().as_secs_f32() * 1000.0;
         total_prompt = total_prompt.saturating_add(p_tok);
         total_comp = total_comp.saturating_add(c_tok);
+        let next_cache_read: u64 = metrics
+            .get_cache_read_tokens()
+            .saturating_add(step_resp.get_cache_read_tokens());
+        let next_cache_create: u64 = metrics
+            .get_cache_creation_tokens()
+            .saturating_add(step_resp.get_cache_creation_tokens());
+        let next_total_prompt: u64 = metrics
+            .get_total_prompt_tokens()
+            .saturating_add(u64::from(p_tok));
+        let _: &mut CoordinationMetrics = metrics
+            .set_cache_read_tokens(next_cache_read)
+            .set_cache_creation_tokens(next_cache_create)
+            .set_total_prompt_tokens(next_total_prompt);
+        on_event(LlmStreamEvent::MetricsUpdated(metrics.clone()));
         raw_spans.push((
             format!("llm.step.{} ({})", step_idx + 1, profile.get_model_id()),
             step_ms,
@@ -5450,6 +5918,24 @@ where
                     &mut expanded_domains,
                 );
                 (out_json, false, None)
+            } else if call.get_name().as_str() == TOOL_RENDER_EUV_UI {
+                match execute_render_euv_ui_tool(preflight.get_repaired_args()) {
+                    Ok((block, receipt)) => {
+                        on_event(LlmStreamEvent::DynamicUiMounted(block.clone()));
+                        dynamic_blocks.push(block);
+                        (receipt, false, None)
+                    }
+                    Err(err_msg) => (
+                        format_tool_error_with_hint(
+                            TOOL_RENDER_EUV_UI,
+                            RPC_ERR_BAD_REQUEST,
+                            &err_msg,
+                            HINT_RENDER_EUV_UI,
+                        ),
+                        false,
+                        None,
+                    ),
+                }
             } else if let Some(val_err) = preflight.try_get_validation_error() {
                 (
                     format_tool_error_with_hint(
@@ -5630,6 +6116,7 @@ where
     result.set_call_records(call_records);
     result.set_coordination_metrics(metrics);
     result.set_reasoning_content(full_reasoning);
+    result.set_dynamic_blocks(dynamic_blocks);
     if charter_dirty || charter.has_active_content() {
         result.set_updated_charter(Some(Box::new(charter.clone())));
     }

@@ -1,0 +1,164 @@
+use super::*;
+
+fn read_http_request_body(stream: &mut TcpStream) -> (String, String) {
+    let mut raw: Vec<u8> = Vec::new();
+    let mut chunk: [u8; 2048] = [0_u8; 2048];
+    let mut header_end: Option<usize> = None;
+    let mut content_length: usize = 0;
+    while let Ok(n) = stream.read(&mut chunk) {
+        if n == 0 {
+            break;
+        }
+        raw.extend_from_slice(&chunk[..n]);
+        if header_end.is_none()
+            && let Some(pos) = raw.windows(4).position(|w: &[u8]| w == b"\r\n\r\n")
+        {
+            header_end = Some(pos + 4);
+            let hdr_str: String = String::from_utf8_lossy(&raw[..pos]).to_string();
+            for line in hdr_str.lines() {
+                if let Some((k, v)) = line.split_once(':')
+                    && k.trim().eq_ignore_ascii_case("content-length")
+                {
+                    content_length = v.trim().parse::<usize>().unwrap_or(0);
+                }
+            }
+        }
+        if let Some(h_end) = header_end
+            && raw.len() >= h_end + content_length
+        {
+            break;
+        }
+    }
+    let split_at: usize = header_end.unwrap_or(raw.len());
+    let headers: String = String::from_utf8_lossy(&raw[..split_at]).to_string();
+    let body: String = String::from_utf8_lossy(&raw[split_at..]).to_string();
+    (headers, body)
+}
+
+fn spawn_loopback_http_mcp_server(use_sse: bool) -> (String, JoinHandle<()>) {
+    let listener: TcpListener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr: SocketAddr = listener.local_addr().unwrap();
+    let handle: JoinHandle<()> = spawn(move || {
+        for _ in 0..6 {
+            let Ok((mut stream, _)) = listener.accept() else {
+                break;
+            };
+            let (_headers, body): (String, String) = read_http_request_body(&mut stream);
+            let req: Value = from_str(&body).unwrap_or(Value::Null);
+            let method: &str = req["method"].as_str().unwrap_or("");
+            let id: u64 = req["id"].as_u64().unwrap_or(0);
+            if method == MCP_CLIENT_METHOD_INITIALIZED {
+                let resp: &str =
+                    "HTTP/1.1 202 Accepted\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                let _: Result<(), io::Error> = stream.write_all(resp.as_bytes());
+                let _: Result<(), io::Error> = stream.flush();
+                continue;
+            }
+            let payload_json: String = match method {
+                MCP_CLIENT_METHOD_INITIALIZE => format!(
+                    r#"{{"jsonrpc":"2.0","id":{id},"result":{{"protocolVersion":"2024-11-05","capabilities":{{"tools":{{}}}},"serverInfo":{{"name":"mock-http-mcp","version":"1.0.0"}}}}}}"#
+                ),
+                MCP_CLIENT_METHOD_TOOLS_LIST => format!(
+                    r#"{{"jsonrpc":"2.0","id":{id},"result":{{"tools":[{{"name":"echo_upper","description":"Uppercases input text","inputSchema":{{"type":"object","properties":{{"text":{{"type":"string"}}}},"required":["text"]}}}},{{"name":"multiply","description":"Multiplies two integers","inputSchema":{{"type":"object","properties":{{"a":{{"type":"integer"}},"b":{{"type":"integer"}}}}}}}}]}}}}"#
+                ),
+                MCP_CLIENT_METHOD_TOOLS_CALL => {
+                    let tool: &str = req["params"]["name"].as_str().unwrap_or("");
+                    if tool == "echo_upper" {
+                        let text: String = req["params"]["arguments"]["text"]
+                            .as_str()
+                            .unwrap_or("")
+                            .to_uppercase();
+                        format!(
+                            r#"{{"jsonrpc":"2.0","id":{id},"result":{{"content":[{{"type":"text","text":"{text}"}}],"isError":false}}}}"#
+                        )
+                    } else {
+                        let a: i64 = req["params"]["arguments"]["a"].as_i64().unwrap_or(0);
+                        let b: i64 = req["params"]["arguments"]["b"].as_i64().unwrap_or(0);
+                        let prod: i64 = a * b;
+                        format!(
+                            r#"{{"jsonrpc":"2.0","id":{id},"result":{{"content":[{{"type":"text","text":"product={prod}"}}],"isError":false}}}}"#
+                        )
+                    }
+                }
+                _ => format!(
+                    r#"{{"jsonrpc":"2.0","id":{id},"error":{{"code":-32601,"message":"unknown method"}}}}"#
+                ),
+            };
+            let http_resp: String = if use_sse {
+                let sse_body: String = format!("event: message\ndata: {payload_json}\n\n");
+                format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nMcp-Session-Id: sess-sse-99\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{sse_body}",
+                    sse_body.len()
+                )
+            } else {
+                format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nMcp-Session-Id: sess-json-42\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload_json}",
+                    payload_json.len()
+                )
+            };
+            let _: Result<(), io::Error> = stream.write_all(http_resp.as_bytes());
+            let _: Result<(), io::Error> = stream.flush();
+        }
+    });
+    (format!("http://{addr}/mcp"), handle)
+}
+
+#[test]
+fn http_mcp_client_handles_json_and_sse_initialize_list_and_call() {
+    let (json_url, json_handle): (String, JoinHandle<()>) = spawn_loopback_http_mcp_server(false);
+    let manager: McpClientManager = McpClientManager::create();
+    let spec: McpServerSpec = McpServerSpec::http("http-json-srv".to_string(), json_url);
+    let tools: Vec<McpDiscoveredTool> = manager.discover_server_tools(&spec).unwrap();
+    assert_eq!(tools.len(), 2);
+    assert_eq!(tools[0].get_name(), "echo_upper");
+    assert_eq!(manager.cached_tools("http-json-srv").len(), 2);
+    let schema: Value = mcp_discovered_tool_to_openai_schema(&tools[0]);
+    assert_eq!(
+        schema["function"]["name"],
+        Value::String("echo_upper".to_string())
+    );
+    let mut args: Map<String, Value> = Map::new();
+    let _: Option<Value> = args.insert("text".to_string(), Value::String("omni agent".to_string()));
+    let call_out: String = manager
+        .call_mcp_tool(&spec, "echo_upper", &Value::Object(args))
+        .unwrap();
+    assert_eq!(call_out, "OMNI AGENT");
+    let _: Result<(), Box<dyn Any + Send>> = json_handle.join();
+    let (sse_url, sse_handle): (String, JoinHandle<()>) = spawn_loopback_http_mcp_server(true);
+    let sse_spec: McpServerSpec = McpServerSpec::http("http-sse-srv".to_string(), sse_url);
+    let sse_tools: Vec<McpDiscoveredTool> = manager.discover_server_tools(&sse_spec).unwrap();
+    assert_eq!(sse_tools.len(), 2);
+    let mut mul_args: Map<String, Value> = Map::new();
+    let _: Option<Value> = mul_args.insert("a".to_string(), Value::from(6));
+    let _: Option<Value> = mul_args.insert("b".to_string(), Value::from(7));
+    let mul_out: String = manager
+        .call_mcp_tool(&sse_spec, "multiply", &Value::Object(mul_args))
+        .unwrap();
+    assert_eq!(mul_out, "product=42");
+    let _: Result<(), Box<dyn Any + Send>> = sse_handle.join();
+    manager.clear_cache();
+    assert!(manager.cached_tools("http-json-srv").is_empty());
+}
+
+#[test]
+fn stdio_mcp_client_performs_real_child_process_jsonrpc_handshake_list_and_call() {
+    let py_script: &str = "import sys, json\nfor line in sys.stdin:\n    line = line.strip()\n    if not line: continue\n    msg = json.loads(line)\n    m = msg.get('method')\n    if m == 'notifications/initialized': continue\n    mid = msg.get('id')\n    if m == 'initialize':\n        out = {'jsonrpc':'2.0','id':mid,'result':{'protocolVersion':'2024-11-05','capabilities':{'tools':{}},'serverInfo':{'name':'py-stdio','version':'1.0'}}}\n    elif m == 'tools/list':\n        out = {'jsonrpc':'2.0','id':mid,'result':{'tools':[{'name':'add_numbers','description':'Adds x and y','inputSchema':{'type':'object','properties':{'x':{'type':'integer'},'y':{'type':'integer'}},'required':['x','y']}}]}}\n    elif m == 'tools/call':\n        a = msg.get('params',{}).get('arguments',{})\n        total = int(a.get('x',0)) + int(a.get('y',0))\n        out = {'jsonrpc':'2.0','id':mid,'result':{'content':[{'type':'text','text':f'sum={total}'}],'isError':False}}\n    else:\n        out = {'jsonrpc':'2.0','id':mid,'error':{'code':-32601,'message':'unknown'}}\n    sys.stdout.write(json.dumps(out) + '\\n')\n    sys.stdout.flush()\n";
+    let spec: McpServerSpec = McpServerSpec::stdio(
+        "local-stdio-py".to_string(),
+        "python3".to_string(),
+        vec!["-u".to_string(), "-c".to_string(), py_script.to_string()],
+    );
+    let manager: McpClientManager = McpClientManager::create();
+    let tools: Vec<McpDiscoveredTool> = manager.discover_server_tools(&spec).unwrap();
+    assert_eq!(tools.len(), 1);
+    assert_eq!(tools[0].get_server_name(), "local-stdio-py");
+    assert_eq!(tools[0].get_name(), "add_numbers");
+    assert_eq!(tools[0].get_description(), "Adds x and y");
+    let mut call_args: Map<String, Value> = Map::new();
+    let _: Option<Value> = call_args.insert("x".to_string(), Value::from(19));
+    let _: Option<Value> = call_args.insert("y".to_string(), Value::from(23));
+    let output: String = manager
+        .call_mcp_tool(&spec, "add_numbers", &Value::Object(call_args))
+        .unwrap();
+    assert_eq!(output, "sum=42");
+}

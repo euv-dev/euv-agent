@@ -99,9 +99,22 @@ fn charter_survives_compaction_and_anchors_recency_with_static_system_prefix() {
     );
     let (_, anth_body): (String, Value) =
         build_provider_request_payload(&anth_profile, &after_tool, &[], false);
+    let anth_sys_blocks: &Vec<Value> = anth_body
+        .get(JKEY_SYSTEM)
+        .and_then(|v: &Value| v.as_array())
+        .expect("anthropic system text block array");
+    assert_eq!(anth_sys_blocks.len(), 1);
     assert_eq!(
-        anth_body.get(JKEY_SYSTEM).and_then(|v: &Value| v.as_str()),
+        anth_sys_blocks[0]
+            .get(JKEY_TEXT)
+            .and_then(|v: &Value| v.as_str()),
         Some("Static persona rules")
+    );
+    assert_eq!(
+        anth_sys_blocks[0]
+            .pointer("/cache_control/type")
+            .and_then(|v: &Value| v.as_str()),
+        Some(JVAL_EPHEMERAL)
     );
     let anth_msgs: &Vec<Value> = anth_body
         .get(JKEY_MESSAGES)
@@ -264,11 +277,24 @@ fn builder_always_keeps_write_and_shell_tools_on_chinese_prompts_while_deferring
     assert!(!names.iter().any(|n: &String| n == TOOL_CLIENT_VOICE_SPEAK));
     assert!(!names.iter().any(|n: &String| n == TOOL_CLIENT_SET_THEME));
     assert!(zh_out.get_saved_schema_tokens() * 100 >= full_tokens * 30);
-    let zh_sched_out: ToolFilterOutcome = filter_tools_for_turn(
+    let zh_sched_stable: ToolFilterOutcome = filter_tools_for_turn(
         &all_tools,
         AgentCoordinationRole::Builder,
         "每天定时提醒我检查编译状态并切换深色主题",
         &[],
+        &[],
+    );
+    assert_eq!(zh_sched_stable.get_tools(), zh_out.get_tools());
+    assert!(
+        !zh_sched_stable
+            .get_active_domains()
+            .contains(&ToolDomain::Schedule)
+    );
+    let zh_sched_out: ToolFilterOutcome = filter_tools_for_turn(
+        &all_tools,
+        AgentCoordinationRole::Builder,
+        "每天定时提醒我检查编译状态并切换深色主题",
+        &[ToolDomain::Schedule, ToolDomain::ClientControl],
         &[],
     );
     assert!(
@@ -280,6 +306,10 @@ fn builder_always_keeps_write_and_shell_tools_on_chinese_prompts_while_deferring
         zh_sched_out
             .get_active_domains()
             .contains(&ToolDomain::ClientControl)
+    );
+    assert_eq!(
+        &zh_sched_out.get_tools()[..zh_out.get_tools().len()],
+        zh_out.get_tools().as_slice()
     );
     let coord_out: ToolFilterOutcome = filter_tools_for_turn(
         &all_tools,

@@ -77,7 +77,6 @@ fn sidebar_views_appear_in_exact_canonical_order() {
             "Voice",
             "Skills & MCP",
             "Terminal",
-            "Swarm",
             "Plugins",
         ]
     );
@@ -93,9 +92,9 @@ fn sidebar_views_appear_in_exact_canonical_order() {
             VIEW_ID_VOICE,
             VIEW_ID_BUILTIN_SKILLS,
             VIEW_ID_BUILTIN_TERMINAL,
-            VIEW_ID_BUILTIN_SWARM,
             VIEW_ID_CORE_PLUGINS,
         ]
     );
+    assert!(!view_ids.contains(&VIEW_ID_BUILTIN_SWARM));
     let _: Result<(), io::Error> = fs::remove_dir_all(&tmp);
 }

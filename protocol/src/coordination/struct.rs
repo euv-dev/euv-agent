@@ -171,6 +171,18 @@ pub struct CoordinationMetrics {
     /// Active three-tier fiscal budget state.
     #[get(type(copy))]
     pub(crate) budget_tier: BudgetTier,
+    /// Total prompt input tokens served from provider KV/prompt cache across this thread or turn.
+    #[get(type(copy))]
+    #[serde(default)]
+    pub(crate) cache_read_tokens: u64,
+    /// Total prompt input tokens written into provider KV/prompt cache across this thread or turn.
+    #[get(type(copy))]
+    #[serde(default)]
+    pub(crate) cache_creation_tokens: u64,
+    /// Total prompt input tokens sent across all LLM steps (cached and uncached combined).
+    #[get(type(copy))]
+    #[serde(default)]
+    pub(crate) total_prompt_tokens: u64,
 }
 
 /// Immutable UI-friendly snapshot of the shared coordination blackboard (active territory leases and verified facts).

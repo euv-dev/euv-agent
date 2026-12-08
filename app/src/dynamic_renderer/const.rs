@@ -40,6 +40,28 @@ pub const PROGRESS_STATUS_RUNNING: &str = "In Progress";
 /// Default minimum width for dynamic table columns in logical pixels.
 pub const DYN_TABLE_COL_WIDTH: f32 = 140.0;
 
+/// Button label launching or focusing the shared native `EuvWebViewSheet`.
+pub const BTN_OPEN_WEBVIEW: &str = "Open in WebView";
+
+/// Button label reloading the target URL inside the shared native `EuvWebViewSheet`.
+pub const BTN_RELOAD_WEBVIEW: &str = "Reload";
+
+/// Badge label shown on dynamically mounted `WebViewSurface` cards.
+pub const BADGE_LIVE_WEBVIEW: &str = "Live WebView";
+
+/// Badge label shown on dynamically mounted interactive `LiveEuvApp` cards.
+pub const BADGE_LIVE_EUV_APP: &str = "Live EUV App";
+
+/// Caption shown inside `WebViewSurface` cards describing the native sheet host.
+pub const WEBVIEW_CARD_CAPTION: &str = "Dynamic native EuvWebViewSheet component";
+
+/// Toast message shown after `DynamicLogicOp::CopyText` copies text to the clipboard.
+pub const TOAST_COPIED_TO_CLIPBOARD: &str = "Copied to clipboard";
+
+/// Diagnostic message written when `DynamicLogicOp::HttpFetch` runs on WebAssembly targets.
+#[cfg(target_arch = "wasm32")]
+pub const ERR_HTTP_FETCH_WASM: &str = "http_fetch is unavailable on WebAssembly";
+
 /// High-visibility warning badge label shown on every `ApprovalGate` card.
 pub(crate) const GATE_BADGE_REQUIRED: &str = "Permission Required";
 
@@ -64,3 +86,21 @@ pub(crate) const GATE_ACCENT_RAIL_PX: f32 = 3.0;
 
 /// Maximum simultaneous `ApprovalGate` cards materialized inside the sticky composer dock.
 pub(crate) const GATE_DOCK_MAX_VISIBLE: usize = 2;
+
+/// Maximum nested `DynamicLogicOp::If` execution depth inside `execute_dynamic_logic_ops`.
+pub(crate) const MAX_LOGIC_EXEC_DEPTH: usize = 16;
+
+/// Fallback display label for `DynamicUiBlock::LiveEuvApp` when its title is empty.
+pub(crate) const LIVE_APP_FALLBACK_TITLE: &str = "Live EUV App";
+
+/// Fallback button label when an interactive dynamic button omits its text.
+pub(crate) const LIVE_BTN_FALLBACK_LABEL: &str = "Run";
+
+/// Accessibility label for a dynamically mounted `WebViewSurface` card.
+pub(crate) const WEBVIEW_CARD_A11Y: &str = "Dynamic WebView surface";
+
+/// Accessibility label for a dynamically mounted `LiveEuvApp` container.
+pub(crate) const LIVE_APP_CARD_A11Y: &str = "Dynamic Live EUV App";
+
+/// Placeholder toast prefix when a dynamic logic expression fails during execution.
+pub(crate) const ERR_DYNAMIC_LOGIC_PREFIX: &str = "Logic error";

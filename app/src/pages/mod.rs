@@ -1,5 +1,6 @@
 mod analytics;
 mod chat;
+mod chat_modes;
 mod explorer;
 mod history;
 mod models;
@@ -15,9 +16,9 @@ mod terminal;
 mod voice_call;
 
 pub use {
-    analytics::*, chat::*, explorer::*, history::*, models::*, palette::*, plugins::*,
-    progressive::*, schedules::*, settings::*, shell::*, skills::*, swarm::*, terminal::*,
-    voice_call::*,
+    analytics::*, chat::*, chat_modes::*, explorer::*, history::*, models::*, palette::*,
+    plugins::*, progressive::*, schedules::*, settings::*, shell::*, skills::*, swarm::*,
+    terminal::*, voice_call::*,
 };
 
 use super::*;

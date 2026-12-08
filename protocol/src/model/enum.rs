@@ -100,6 +100,8 @@ pub enum LlmStreamEvent {
     CharterUpdated(TaskCharter),
     /// Live notification emitted when [`CoordinationMetrics`] advance during an agent turn.
     MetricsUpdated(CoordinationMetrics),
+    /// Live notification emitted immediately when the agent mounts a dynamic UI component via `render_euv_ui`.
+    DynamicUiMounted(DynamicUiBlock),
     /// Terminal completion payload containing the finalized turn result or error string.
     Completed(Result<LlmAgentTurnResult, String>),
 }

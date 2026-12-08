@@ -135,6 +135,8 @@ pub enum VoiceAsyncEvent {
     ModelConnectionTested(ModelConnectionTestResult),
     /// Native desktop folder picker dialog completed with an optional selected directory path.
     WorkspacePicked(Result<Option<String>, String>),
+    /// Native desktop file picker dialog completed with an optional selected attachment file path.
+    AttachmentPicked(Result<Option<String>, String>),
     /// Background remote A2A Agent Card discovery completed.
     A2aDiscovered {
         /// Queried remote A2A base URL.

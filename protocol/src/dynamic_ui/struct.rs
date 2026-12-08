@@ -15,7 +15,7 @@ pub struct DynamicMetricItem {
     pub(crate) tone: DynamicTone,
 }
 
-/// Single numeric datum plotted inside `DynamicUiBlock::Chart`.
+/// Single numeric datum plotted inside `DynamicUiBlock::Chart` and `EuvDynamicNode::Chart`.
 #[derive(Clone, Data, Debug, Default, Deserialize, New, PartialEq, Serialize)]
 pub struct DynamicChartDatum {
     /// Horizontal axis category label.
@@ -58,13 +58,23 @@ pub struct DynamicTraceSpan {
     pub(crate) tone: DynamicTone,
 }
 
-/// Single key-value entry inside `DynamicUiBlock::KeyValues`.
+/// Single key-value entry inside `DynamicUiBlock::KeyValues` and `EuvDynamicNode::KeyValues`.
 #[derive(Clone, Data, Debug, Default, Deserialize, Eq, New, PartialEq, Serialize)]
 pub struct DynamicKeyValue {
     /// Property key label.
     pub(crate) key: String,
     /// Property value text.
     pub(crate) value: String,
+}
+
+/// Single named tab pane inside `EuvDynamicNode::Tabs`.
+#[derive(Clone, Data, Debug, Default, Deserialize, New, PartialEq, Serialize)]
+pub struct DynamicTabPane {
+    /// Visible tab button label.
+    pub(crate) label: String,
+    /// Ordered child dynamic nodes rendered when this tab is selected.
+    #[serde(default)]
+    pub(crate) children: Vec<EuvDynamicNode>,
 }
 
 /// Complete segmented output of parsing an AI response stream.
@@ -78,4 +88,16 @@ pub struct ParsedAiResponse {
     /// `true` when an unclosed UI block fence is currently streaming.
     #[get(type(copy))]
     pub(crate) has_pending_ui_stream: bool,
+}
+
+/// Cursor-based recursive-descent expression parser evaluating sandboxed [`DynamicLogicOp`] expressions.
+pub(crate) struct DynamicExprParser<'a> {
+    /// Tokenized input stream.
+    pub(crate) tokens: &'a [DynamicExprToken],
+    /// Current token index.
+    pub(crate) pos: usize,
+    /// Active reactive app state map consulted during variable lookups.
+    pub(crate) state: &'a BTreeMap<String, serde_json::Value>,
+    /// Current recursion depth for stack safety.
+    pub(crate) depth: usize,
 }

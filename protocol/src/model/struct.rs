@@ -102,6 +102,20 @@ pub struct LlmToolCall {
     pub(crate) thought_signature: String,
 }
 
+/// Multimodal file or image attachment carried alongside a user chat message across all provider wire APIs.
+#[derive(Clone, Data, Debug, Default, Deserialize, Eq, New, PartialEq, Serialize)]
+#[serde(default)]
+pub struct LlmMediaAttachment {
+    /// MIME type of the attached payload (for example `"image/png"`, `"image/jpeg"`, or `"text/plain"`).
+    pub(crate) mime_type: String,
+    /// Display filename of the attached file.
+    pub(crate) filename: String,
+    /// Base64-encoded binary payload used for native multimodal image wire blocks.
+    pub(crate) base64_data: String,
+    /// Extracted plain-text representation inlined for non-image text, code, or document attachments.
+    pub(crate) text_extract: String,
+}
+
 /// Single message turn exchanged with an upstream LLM API.
 #[derive(Clone, Data, Debug, Default, Deserialize, Eq, New, PartialEq, Serialize)]
 pub struct LlmChatMessage {
@@ -130,6 +144,10 @@ pub struct LlmChatMessage {
     #[new(skip)]
     #[serde(default)]
     pub(crate) thinking_blocks: Vec<LlmThinkingBlock>,
+    /// Optional multimodal image or text file attachments sent on this message turn.
+    #[new(skip)]
+    #[serde(default)]
+    pub(crate) attachments: Vec<LlmMediaAttachment>,
 }
 
 /// Result of testing connectivity and authentication against a custom model provider.
@@ -253,4 +271,8 @@ pub struct LlmAgentTurnResult {
     #[new(skip)]
     #[serde(default)]
     pub(crate) reasoning_content: String,
+    /// Live declarative [`DynamicUiBlock`] instances mounted via `render_euv_ui` tool calls during this turn.
+    #[new(skip)]
+    #[serde(default)]
+    pub(crate) dynamic_blocks: Vec<DynamicUiBlock>,
 }

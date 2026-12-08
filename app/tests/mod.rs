@@ -8,6 +8,7 @@ mod plugins_e2e;
 mod theme_parity;
 mod tool_approval;
 mod ui_anomaly;
+mod wave10;
 mod wave9;
 
 use std::{
@@ -27,7 +28,7 @@ use std::{
 
 use {
     euv_automation::{UiAnomalyAuditConfig, UiAnomalyAuditor, UiAnomalyReport, UiAnomalySeverity},
-    serde_json::Value,
+    serde_json::{Value, to_string},
 };
 
 use super::*;

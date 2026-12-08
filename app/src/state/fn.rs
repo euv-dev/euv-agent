@@ -1293,3 +1293,258 @@ pub fn load_threads_bundle(path: &Path) -> Option<PersistedThreadsBundle> {
         None
     }
 }
+
+/// Encodes raw bytes into standard RFC 4648 Base64 without external dependencies.
+///
+/// # Arguments
+///
+/// - `&[u8]` - Raw input byte slice.
+///
+/// # Returns
+///
+/// - `String` - Base64-encoded ASCII string.
+#[must_use]
+pub fn encode_base64_bytes(bytes: &[u8]) -> String {
+    let mut out: String = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    let mut idx: usize = 0;
+    while idx < bytes.len() {
+        let b0: u32 = u32::from(bytes[idx]);
+        let has_b1: bool = idx + 1 < bytes.len();
+        let has_b2: bool = idx + 2 < bytes.len();
+        let b1: u32 = if has_b1 { u32::from(bytes[idx + 1]) } else { 0 };
+        let b2: u32 = if has_b2 { u32::from(bytes[idx + 2]) } else { 0 };
+        let triple: u32 = (b0 << 16) | (b1 << 8) | b2;
+        out.push(BASE64_ALPHABET[((triple >> 18) & 0x3F) as usize] as char);
+        out.push(BASE64_ALPHABET[((triple >> 12) & 0x3F) as usize] as char);
+        if has_b1 {
+            out.push(BASE64_ALPHABET[((triple >> 6) & 0x3F) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if has_b2 {
+            out.push(BASE64_ALPHABET[(triple & 0x3F) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        idx += 3;
+    }
+    out
+}
+
+/// Detects canonical MIME type and whether `path` refers to a native multimodal image format.
+///
+/// # Arguments
+///
+/// - `&Path` - Local filesystem path.
+///
+/// # Returns
+///
+/// - `(&'static str, bool)` - `(mime_type, is_image)` tuple.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+pub(crate) fn detect_attachment_mime_and_is_image(path: &Path) -> (&'static str, bool) {
+    let ext: String = path
+        .extension()
+        .and_then(OsStr::to_str)
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    match ext.as_str() {
+        EXT_PNG => (MIME_IMAGE_PNG, true),
+        EXT_JPG | EXT_JPEG => (MIME_IMAGE_JPEG, true),
+        EXT_GIF => (MIME_IMAGE_GIF, true),
+        EXT_WEBP => (MIME_IMAGE_WEBP, true),
+        _ => (MIME_TEXT_PLAIN, false),
+    }
+}
+
+/// Reads a local image or UTF-8 text file into a bounded [`LlmMediaAttachment`] suitable for multimodal LLM wire APIs.
+///
+/// # Arguments
+///
+/// - `&Path` - Local file path to read.
+///
+/// # Returns
+///
+/// - `Result<LlmMediaAttachment, String>` - Encoded attachment or diagnostic error.
+pub fn read_attachment_from_path(path: &Path) -> Result<LlmMediaAttachment, String> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let raw_bytes: Vec<u8> = fs::read(path)
+            .map_err(|err: io::Error| format!("{ERR_ATTACHMENT_NOT_FOUND}: {err}"))?;
+        let filename: String = path
+            .file_name()
+            .and_then(OsStr::to_str)
+            .unwrap_or(DEFAULT_ATTACHMENT_FILENAME)
+            .to_string();
+        let (mime_type, is_image): (&'static str, bool) = detect_attachment_mime_and_is_image(path);
+        if is_image {
+            if raw_bytes.len() > MAX_ATTACHMENT_IMAGE_BYTES {
+                return Err(format!(
+                    "{ERR_ATTACHMENT_TOO_LARGE} ({} bytes > {} bytes)",
+                    raw_bytes.len(),
+                    MAX_ATTACHMENT_IMAGE_BYTES
+                ));
+            }
+            let b64: String = encode_base64_bytes(&raw_bytes);
+            return Ok(LlmMediaAttachment::new(
+                mime_type.to_string(),
+                filename,
+                b64,
+                String::new(),
+            ));
+        }
+        if raw_bytes.len() > MAX_ATTACHMENT_TEXT_BYTES {
+            return Err(format!(
+                "{ERR_ATTACHMENT_TOO_LARGE} ({} bytes > {} bytes)",
+                raw_bytes.len(),
+                MAX_ATTACHMENT_TEXT_BYTES
+            ));
+        }
+        let text_extract: String = String::from_utf8_lossy(&raw_bytes).into_owned();
+        Ok(LlmMediaAttachment::new(
+            mime_type.to_string(),
+            filename,
+            String::new(),
+            text_extract,
+        ))
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _: &Path = path;
+        Err(ERR_ATTACHMENT_WASM_UNSUPPORTED.to_string())
+    }
+}
+
+/// Launches a blocking OS native file-selection dialog intended to execute strictly on a background worker thread.
+///
+/// # Arguments
+///
+/// - `&Path` - Suggested starting directory for the OS file dialog.
+///
+/// # Returns
+///
+/// - `Result<Option<String>, String>` - Selected absolute path, `Ok(None)` when cancelled, or platform diagnostic error.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn pick_native_attachment_file_dialog(
+    initial_dir: &Path,
+) -> Result<Option<String>, String> {
+    #[cfg(target_os = "macos")]
+    {
+        let escaped_dir: String = initial_dir
+            .to_string_lossy()
+            .replace('\\', "\\\\")
+            .replace('"', "\\\"");
+        let script: String = format!(
+            "try\nPOSIX path of (choose file default location (POSIX file \"{escaped_dir}\"))\non error number -128\nreturn \"\"\nend try"
+        );
+        let output: std::process::Output = std::process::Command::new(OS_TOOL_OSASCRIPT)
+            .arg("-e")
+            .arg(&script)
+            .output()
+            .map_err(|err: io::Error| format!("{ERR_NATIVE_FILE_PICKER_UNAVAILABLE}: {err}"))?;
+        if !output.status.success() {
+            return Ok(None);
+        }
+        let chosen: String = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        if chosen.is_empty() {
+            Ok(None)
+        } else {
+            Ok(Some(chosen))
+        }
+    }
+    #[cfg(all(unix, not(target_os = "macos"), not(target_os = "android")))]
+    {
+        let start_arg: String = format!("--filename={}/", initial_dir.to_string_lossy());
+        let output: std::process::Output = std::process::Command::new(OS_TOOL_ZENITY)
+            .arg(OS_ARG_ZENITY_FILE)
+            .arg(&start_arg)
+            .output()
+            .map_err(|err: io::Error| format!("{ERR_NATIVE_FILE_PICKER_UNAVAILABLE}: {err}"))?;
+        if !output.status.success() {
+            return Ok(None);
+        }
+        let chosen: String = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        if chosen.is_empty() {
+            Ok(None)
+        } else {
+            Ok(Some(chosen))
+        }
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let _: &Path = initial_dir;
+        let output: std::process::Output = std::process::Command::new(OS_TOOL_POWERSHELL)
+            .args([
+                OS_ARG_PS_NOPROFILE,
+                OS_ARG_PS_COMMAND,
+                OS_SCRIPT_PS_PICK_FILE,
+            ])
+            .output()
+            .map_err(|err: io::Error| format!("{ERR_NATIVE_FILE_PICKER_UNAVAILABLE}: {err}"))?;
+        if !output.status.success() {
+            return Ok(None);
+        }
+        let chosen: String = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        if chosen.is_empty() {
+            Ok(None)
+        } else {
+            Ok(Some(chosen))
+        }
+    }
+    #[cfg(target_os = "android")]
+    {
+        let _: &Path = initial_dir;
+        Err(ERR_NATIVE_FILE_PICKER_UNAVAILABLE.to_string())
+    }
+}
+
+/// Formats a conversation thread into a clean standalone Markdown transcript suitable for `/export md`.
+///
+/// # Arguments
+///
+/// - `&str` - Thread display title.
+/// - `&[ChatMessageData]` - Ordered chat messages.
+///
+/// # Returns
+///
+/// - `String` - Exported Markdown document.
+#[must_use]
+pub fn format_thread_export_markdown(title: &str, messages: &[ChatMessageData]) -> String {
+    let mut lines: Vec<String> = Vec::with_capacity(messages.len() * 4 + 2);
+    lines.push(format!("# {title}"));
+    lines.push(String::new());
+    for msg in messages.iter() {
+        let role_label: &str = match msg.get_role() {
+            ChatRole::User => CHAT_AUTHOR_USER,
+            ChatRole::Assistant => msg.get_author().as_str(),
+            ChatRole::System => CHAT_AUTHOR_CLIENT,
+        };
+        lines.push(format!("## {role_label} ({})", msg.get_timestamp()));
+        lines.push(String::new());
+        lines.push(msg.get_content().clone());
+        lines.push(String::new());
+    }
+    lines.join("\n")
+}
+
+/// Formats a conversation thread into pretty-printed JSON suitable for `/export json`.
+///
+/// # Arguments
+///
+/// - `&str` - Thread display title.
+/// - `&[ChatMessageData]` - Ordered chat messages.
+///
+/// # Returns
+///
+/// - `Result<String, String>` - Pretty JSON export string or serialization error.
+pub fn format_thread_export_json(
+    title: &str,
+    messages: &[ChatMessageData],
+) -> Result<String, String> {
+    let msg_vals: Vec<Value> = messages.iter().map(chat_message_to_json_value).collect();
+    let payload: Value = json!({
+        TKEY_TITLE: title,
+        TKEY_MESSAGES: msg_vals,
+    });
+    to_string_pretty(&payload).map_err(|err: serde_json::Error| err.to_string())
+}

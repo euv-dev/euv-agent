@@ -772,6 +772,43 @@ pub const MSG_VOICE_CALL_FLUSH_EMPTY: &str =
 /// Immediate Voice Call status hint shown when the user clicks Download Voice Models.
 pub const MSG_VOICE_CALL_DOWNLOADING_MODELS: &str = "Downloading voice models…";
 
+/// Slash command trigger attaching a local image or text file to the next user prompt.
+pub const CMD_ATTACH_TRIGGER: &str = "/attach";
+
+/// Slash command trigger exporting the active conversation thread to Markdown or JSON.
+pub const CMD_EXPORT_TRIGGER: &str = "/export";
+
+/// Log source tag for dynamic live EUV UI rendering and native WebView events.
+pub const LOG_SRC_DYNAMIC_UI: &str = "dynamic-ui";
+
+/// Status banner message shown while the native OS file picker dialog is open for attachments.
+pub const MSG_ATTACHMENT_PICKER_OPEN: &str = "Choose a file to attach…";
+
+/// Error returned when the native file picker is invoked on WebAssembly targets.
+pub const ERR_ATTACHMENT_WASM_UNSUPPORTED: &str =
+    "Native file picker is unavailable on WebAssembly — paste text or use desktop/mobile";
+
+/// Error returned when an attachment file path does not exist or cannot be read.
+pub const ERR_ATTACHMENT_NOT_FOUND: &str = "Attachment file not found or unreadable";
+
+/// Error returned when an image or text attachment exceeds maximum payload size bounds.
+pub const ERR_ATTACHMENT_TOO_LARGE: &str = "Attachment exceeds maximum allowed size";
+
+/// Maximum permitted binary image attachment size in bytes (`4 MiB`).
+pub const MAX_ATTACHMENT_IMAGE_BYTES: usize = 4 * 1024 * 1024;
+
+/// Maximum permitted plain-text or source code attachment size in bytes (`128 KiB`).
+pub const MAX_ATTACHMENT_TEXT_BYTES: usize = 128 * 1024;
+
+/// Default title applied to the shared dynamic `EuvWebViewSheet` when omitted.
+pub const DEFAULT_SHELL_WEBVIEW_TITLE: &str = "Dynamic WebView";
+
+/// Accessibility label for the composer circular file attachment button.
+pub const CHAT_ATTACH_A11Y_BTN: &str = "Attach image or file to prompt";
+
+/// Accessibility label for a removable staged attachment chip in the chat composer toolbar.
+pub const CHAT_ATTACH_A11Y_REMOVE: &str = "Remove staged attachment";
+
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const ENV_KEY_HOME: &str = "HOME";
 
@@ -883,3 +920,141 @@ pub(crate) const TURN_MSG_ID_PREFIX: &str = "turn-";
 /// Temporary file extension used for atomic rename writes of `threads.json`.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const THREADS_TMP_EXT: &str = "tmp";
+
+/// Standard RFC 4648 Base64 alphabet used for pure-Rust multimodal attachment encoding.
+pub(crate) const BASE64_ALPHABET: &[u8; 64] =
+    b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+/// MIME type for PNG image attachments.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const MIME_IMAGE_PNG: &str = "image/png";
+
+/// MIME type for JPEG image attachments.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const MIME_IMAGE_JPEG: &str = "image/jpeg";
+
+/// MIME type for GIF image attachments.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const MIME_IMAGE_GIF: &str = "image/gif";
+
+/// MIME type for WebP image attachments.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const MIME_IMAGE_WEBP: &str = "image/webp";
+
+/// Fallback MIME type for UTF-8 text and source code attachments.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const MIME_TEXT_PLAIN: &str = "text/plain";
+
+/// Lowercase file extension for PNG images.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const EXT_PNG: &str = "png";
+
+/// Lowercase file extension for JPG images.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const EXT_JPG: &str = "jpg";
+
+/// Lowercase file extension for JPEG images.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const EXT_JPEG: &str = "jpeg";
+
+/// Lowercase file extension for GIF images.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const EXT_GIF: &str = "gif";
+
+/// Lowercase file extension for WebP images.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const EXT_WEBP: &str = "webp";
+
+/// Export format selector token for JSON conversation export.
+pub(crate) const EXPORT_FMT_JSON: &str = "json";
+
+/// File extension for Markdown conversation exports.
+pub(crate) const EXPORT_EXT_MD: &str = "md";
+
+/// Filename prefix for exported conversation artifacts.
+pub(crate) const EXPORT_FILE_PREFIX: &str = "euv-agent-export-";
+
+/// Legacy Swarm plugin subcommands forwarded to `SwarmPlugin` and runtime RPC management.
+pub(crate) const LEGACY_SWARM_RPC_SUBCMDS: [&str; 7] =
+    ["add", "kill", "post", "template", "models", "model", "wait"];
+
+/// Status banner notice displayed when an inline Swarm session is stopped.
+pub(crate) const MSG_CHAT_MODE_SWARM_STOPPED: &str = "Swarm mode stopped.";
+
+/// Status banner notice displayed when an active `/goal` loop is cancelled or stopped.
+pub(crate) const MSG_CHAT_MODE_GOAL_STOPPED: &str = "Goal loop stopped.";
+
+/// Status banner notice displayed when an active `/loop` schedule is stopped.
+pub(crate) const MSG_CHAT_MODE_LOOP_STOPPED: &str = "Loop mode stopped.";
+
+/// Status banner notice displayed when exiting read-only Plan mode.
+pub(crate) const MSG_CHAT_MODE_PLAN_EXITED: &str = "Exited Plan mode (AutoSafe restored).";
+
+/// Status banner notice displayed when `/goal` reaches verified completion.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const MSG_CHAT_MODE_GOAL_VERIFIED: &str = "Goal verified complete.";
+
+/// Status banner notice displayed when `/goal` reaches its maximum iteration budget.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const MSG_CHAT_MODE_GOAL_LIMIT: &str = "Goal loop reached maximum iteration limit.";
+
+/// Status banner notice displayed when `/loop` completes all requested iterations.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const MSG_CHAT_MODE_LOOP_FINISHED: &str = "Loop completed all scheduled iterations.";
+
+/// Reply shown when `/swarm status` is invoked with no active inline Swarm session.
+pub(crate) const MSG_SWARM_IDLE_STATUS: &str = "Swarm mode is idle. Start one inside Chat with `/swarm <task>`, or toggle board with `/swarm board`.";
+
+/// Reply shown when `/goal status` is invoked with no active Goal loop.
+pub(crate) const MSG_GOAL_IDLE_STATUS: &str = "Goal mode is idle. Start an autonomous loop with `/goal <objective>` or `/goal 5x <objective>`.";
+
+/// Reply shown when `/loop status` is invoked with no active Loop schedule.
+pub(crate) const MSG_LOOP_IDLE_STATUS: &str =
+    "Loop mode is idle. Start a recurring loop with `/loop 30s <prompt>` or `/loop 3x <prompt>`.";
+
+/// Reply shown when `/plan` enters read-only planning mode without an immediate task prompt.
+pub(crate) const MSG_PLAN_MODE_ENTERED: &str =
+    "Plan mode enabled (`PlanReadOnly`). Type your task or run `/plan off` to exit.";
+
+/// Default Swarm title prefix when deriving a title from the first words of a `/swarm <task>` prompt.
+pub(crate) const DEFAULT_INLINE_SWARM_TITLE: &str = "Chat Swarm";
+
+/// Maximum UTF-8 characters kept when auto-deriving a Swarm banner title from a task string.
+pub(crate) const INLINE_SWARM_TITLE_MAX_CHARS: usize = 44;
+
+/// macOS `osascript` binary name for native file selection dialog.
+#[cfg(target_os = "macos")]
+pub(crate) const OS_TOOL_OSASCRIPT: &str = "osascript";
+
+/// Linux `zenity` binary name for native file selection dialog.
+#[cfg(all(unix, not(target_os = "macos"), not(target_os = "android")))]
+pub(crate) const OS_TOOL_ZENITY: &str = "zenity";
+
+/// Windows `powershell` binary name for native file selection dialog.
+#[cfg(target_os = "windows")]
+pub(crate) const OS_TOOL_POWERSHELL: &str = "powershell";
+
+/// Diagnostic returned when native file picker is invoked on unsupported mobile/headless OS.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const ERR_NATIVE_FILE_PICKER_UNAVAILABLE: &str =
+    "Native file picker unavailable on this platform — use `/attach <path>` instead";
+
+/// Fallback filename used when an attached filesystem path has no UTF-8 basename.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const DEFAULT_ATTACHMENT_FILENAME: &str = "attachment";
+
+/// Linux `zenity` flag enabling single file selection mode.
+#[cfg(all(unix, not(target_os = "macos"), not(target_os = "android")))]
+pub(crate) const OS_ARG_ZENITY_FILE: &str = "--file-selection";
+
+/// Windows PowerShell flag skipping profile initialization.
+#[cfg(target_os = "windows")]
+pub(crate) const OS_ARG_PS_NOPROFILE: &str = "-NoProfile";
+
+/// Windows PowerShell flag specifying inline command text.
+#[cfg(target_os = "windows")]
+pub(crate) const OS_ARG_PS_COMMAND: &str = "-Command";
+
+/// Windows PowerShell script opening a native `OpenFileDialog`.
+#[cfg(target_os = "windows")]
+pub(crate) const OS_SCRIPT_PS_PICK_FILE: &str = "Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.OpenFileDialog; if ($d.ShowDialog() -eq 'OK') { Write-Output $d.FileName }";

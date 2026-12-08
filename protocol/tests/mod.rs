@@ -1,11 +1,13 @@
 mod a2a;
 mod analytics;
+mod chat_modes;
 mod client_control;
 mod command;
 mod config;
 mod coordination;
 mod dynamic_ui;
 mod model;
+mod omni;
 mod permission;
 mod plugin;
 mod preferences;

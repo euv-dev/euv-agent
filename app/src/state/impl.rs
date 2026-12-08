@@ -487,6 +487,13 @@ impl AgentClientState {
             streaming_msg_content: Signal::new(String::new()),
             streaming_reasoning_content: Signal::new(String::new()),
             streaming_call_records: Signal::new(Vec::new()),
+            streaming_dynamic_blocks: Signal::new(Vec::new()),
+            dynamic_webview_open: Signal::new(false),
+            dynamic_webview_url: Signal::new(String::new()),
+            dynamic_webview_title: Signal::new(DEFAULT_SHELL_WEBVIEW_TITLE.to_string()),
+            pending_attachments: Signal::new(Vec::new()),
+            #[cfg(not(target_arch = "wasm32"))]
+            pending_dynamic_fetches: Rc::new(RefCell::new(Vec::new())),
             streaming_msg_author: Signal::new(CHAT_AUTHOR_CLIENT.to_string()),
             composer_draft: Signal::new(String::new()),
             composer_streaming: Signal::new(false),
@@ -514,6 +521,9 @@ impl AgentClientState {
             progressive_state: Signal::new(initial_progressive),
             selected_skill_id: Signal::new(String::new()),
             swarm_session: Signal::new(initial_swarm),
+            chat_execution_mode: Signal::new(ChatExecutionMode::Standard),
+            swarm_board_snapshot: Signal::new(SwarmBoardSnapshot::default()),
+            swarm_board_engine: SwarmBoardEngine::create(),
             swarm_kanban_columns: Signal::new(initial_kanban),
             swarm_name_input: Signal::new(String::new()),
             swarm_brief_input: Signal::new(String::new()),
@@ -742,6 +752,7 @@ impl AgentClientState {
             .get_streaming_reasoning_content()
             .set_if_changed(String::new());
         let _: bool = self.get_streaming_call_records().set(Vec::new());
+        let _: bool = self.get_streaming_dynamic_blocks().set(Vec::new());
         let _: bool = self.get_queued_user_prompts().set(Vec::new());
         self.get_last_context_tokens().set(0);
         self.refresh_composer_telemetry();
@@ -1575,7 +1586,22 @@ impl AgentClientState {
     /// - `bool` - `true` while lightweight background polling must stay active even when unfocused or minimized.
     #[must_use]
     pub fn has_active_background_work(&self) -> bool {
+        let has_dynamic_fetches: bool = {
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let Self {
+                    pending_dynamic_fetches,
+                    ..
+                } = self;
+                !pending_dynamic_fetches.borrow().is_empty()
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                false
+            }
+        };
         self.has_any_running_thread()
+            || has_dynamic_fetches
             || self
                 .get_voice_downloading_model_id()
                 .get_untracked()
@@ -1585,6 +1611,10 @@ impl AgentClientState {
             || self.get_voice_is_speaking().get_untracked()
             || self.has_pending_voice_async_channels()
             || self.get_voice_call_open().get_untracked()
+            || matches!(
+                self.get_chat_execution_mode().get_untracked(),
+                ChatExecutionMode::Loop { .. }
+            )
             || self.schedule_engine().running_count() > 0
             || self.subagent_scheduler().active_task_count() > 0
             || self.get_peer_connection().get_untracked().get_connected()
@@ -1601,6 +1631,9 @@ impl AgentClientState {
             changed = true;
         }
         if self.poll_pending_llm_turn() {
+            changed = true;
+        }
+        if self.poll_chat_loop_mode() {
             changed = true;
         }
         if self.poll_voice_events() {
@@ -1811,6 +1844,8 @@ impl AgentClientState {
             let reasoning: String = self.get_streaming_reasoning_content().get_untracked();
             let live_calls: Vec<AgentCallRecord> =
                 self.get_streaming_call_records().get_untracked();
+            let live_dyn_blocks: Vec<DynamicUiBlock> =
+                self.get_streaming_dynamic_blocks().get_untracked();
             let queued: Vec<String> = self.get_queued_user_prompts().get_untracked();
             let active_model: String = self.get_active_model().get_untracked();
             let run: ActiveThreadRun = ActiveThreadRun {
@@ -1822,6 +1857,7 @@ impl AgentClientState {
                 streaming_text: text,
                 streaming_reasoning: reasoning,
                 live_call_records: live_calls,
+                streaming_dynamic_blocks: live_dyn_blocks,
                 client_control_rx: None,
                 queued_prompts: queued,
                 active_tool_hint: THREAD_RUN_HINT_STARTING.to_string(),
@@ -1875,10 +1911,11 @@ impl AgentClientState {
                             run.get_streaming_reasoning().clone(),
                             run.get_live_call_records().clone(),
                             run.get_queued_prompts().clone(),
+                            run.get_streaming_dynamic_blocks().clone(),
                         )
                     })
             };
-            if let Some((author, text, reasoning, live_calls, queued)) = live_snap {
+            if let Some((author, text, reasoning, live_calls, queued, live_blocks)) = live_snap {
                 let _: bool = self.get_composer_streaming().set_if_changed(true);
                 let _: bool = self.get_streaming_msg_author().set_if_changed(author);
                 let _: bool = self.get_streaming_msg_content().set_if_changed(text);
@@ -1886,6 +1923,7 @@ impl AgentClientState {
                     .get_streaming_reasoning_content()
                     .set_if_changed(reasoning);
                 let _: bool = self.get_streaming_call_records().set(live_calls);
+                let _: bool = self.get_streaming_dynamic_blocks().set(live_blocks);
                 let _: bool = self.get_queued_user_prompts().set(queued);
                 return;
             }
@@ -1905,6 +1943,7 @@ impl AgentClientState {
             .get_streaming_reasoning_content()
             .set_if_changed(String::new());
         let _: bool = self.get_streaming_call_records().set(Vec::new());
+        let _: bool = self.get_streaming_dynamic_blocks().set(Vec::new());
         let _: bool = self.get_queued_user_prompts().set(Vec::new());
     }
 
@@ -2050,6 +2089,7 @@ impl AgentClientState {
             .get_streaming_reasoning_content()
             .set_if_changed(String::new());
         let _: bool = self.get_streaming_call_records().set(Vec::new());
+        let _: bool = self.get_streaming_dynamic_blocks().set(Vec::new());
         let _: bool = self.get_composer_streaming().set_if_changed(false);
         let removed_ids: Vec<String> = messages[keep_len..]
             .iter()
@@ -2181,6 +2221,7 @@ impl AgentClientState {
                     let mut call_events: Vec<(bool, AgentCallRecord)> = Vec::new();
                     let mut live_charter_update: Option<TaskCharter> = None;
                     let mut live_metrics_update: Option<CoordinationMetrics> = None;
+                    let mut newly_mounted_blocks: Vec<DynamicUiBlock> = Vec::new();
                     let mut completed_outcome: Option<LlmTurnOutcome> = None;
                     let mut live_tick_opt: Option<LiveThreadTick> = None;
                     if let Some(run) = runs_map.get_mut(&tid) {
@@ -2231,6 +2272,10 @@ impl AgentClientState {
                                 Ok(LlmStreamEvent::MetricsUpdated(updated_metrics)) => {
                                     live_metrics_update = Some(updated_metrics);
                                 }
+                                Ok(LlmStreamEvent::DynamicUiMounted(block)) => {
+                                    run.get_mut_streaming_dynamic_blocks().push(block.clone());
+                                    newly_mounted_blocks.push(block);
+                                }
                                 Ok(LlmStreamEvent::Completed(outcome)) => {
                                     completed_outcome = Some(outcome);
                                     break;
@@ -2252,9 +2297,13 @@ impl AgentClientState {
                                 call_events: call_events.clone(),
                                 live_charter_update: live_charter_update.clone(),
                                 live_metrics_update: live_metrics_update.clone(),
+                                newly_mounted_blocks: newly_mounted_blocks.clone(),
                                 streaming_text_snap: run.get_streaming_text().clone(),
                                 streaming_reasoning_snap: run.get_streaming_reasoning().clone(),
                                 live_calls_snap: run.get_live_call_records().clone(),
+                                streaming_dynamic_blocks_snap: run
+                                    .get_streaming_dynamic_blocks()
+                                    .clone(),
                                 active_tool_hint: run.get_active_tool_hint().clone(),
                                 elapsed_secs: run.get_started_at().elapsed().as_secs(),
                                 voice_call_bound: run.get_voice_call_bound(),
@@ -2278,6 +2327,8 @@ impl AgentClientState {
                                 call_events,
                                 live_charter_update,
                                 live_metrics_update,
+                                mounted_dynamic_blocks: run.get_streaming_dynamic_blocks().clone(),
+                                newly_mounted_blocks,
                                 voice_call_bound: run.get_voice_call_bound(),
                             });
                         }
@@ -2298,17 +2349,21 @@ impl AgentClientState {
                     call_events,
                     live_charter_update,
                     live_metrics_update,
+                    newly_mounted_blocks,
                     streaming_text_snap,
                     streaming_reasoning_snap,
                     live_calls_snap,
+                    streaming_dynamic_blocks_snap,
                     active_tool_hint,
                     elapsed_secs,
                     voice_call_bound,
                 } = tick;
                 let is_foreground: bool = thread_id.as_str() == active_id.as_str();
+                let has_new_dynamic_blocks: bool = !newly_mounted_blocks.is_empty();
                 let had_events: bool = !delta_chunk.is_empty()
                     || !reasoning_chunk.is_empty()
                     || !call_events.is_empty()
+                    || has_new_dynamic_blocks
                     || live_charter_update.is_some()
                     || live_metrics_update.is_some()
                     || tool_notice.is_some();
@@ -2351,6 +2406,12 @@ impl AgentClientState {
                             .set_active_tool_count(live_metrics.get_active_tool_count())
                             .set_total_tool_count(live_metrics.get_total_tool_count())
                             .set_budget_tier(live_metrics.get_budget_tier());
+                        if live_metrics.get_total_prompt_tokens() > 0 {
+                            let _: &mut CoordinationMetrics = merged
+                                .set_cache_read_tokens(live_metrics.get_cache_read_tokens())
+                                .set_cache_creation_tokens(live_metrics.get_cache_creation_tokens())
+                                .set_total_prompt_tokens(live_metrics.get_total_prompt_tokens());
+                        }
                         let _: bool = self.get_coordination_metrics().set(merged);
                     }
                     if let Some(tool_name) = tool_notice {
@@ -2369,6 +2430,16 @@ impl AgentClientState {
                     if has_call_events {
                         let _: bool = self.get_streaming_call_records().set(live_calls_snap);
                     }
+                    if has_new_dynamic_blocks {
+                        let _: bool = self
+                            .get_streaming_dynamic_blocks()
+                            .set(streaming_dynamic_blocks_snap);
+                        for blk in newly_mounted_blocks.iter() {
+                            if let Some((url, title)) = find_auto_open_webview(blk) {
+                                let _: bool = self.open_dynamic_webview(&url, &title);
+                            }
+                        }
+                    }
                     if had_events {
                         self.refresh_composer_telemetry();
                     }
@@ -2385,6 +2456,9 @@ impl AgentClientState {
                 self.finalize_thread_llm_turn(finished);
             }
             if self.refresh_thread_run_timers() {
+                changed = true;
+            }
+            if self.poll_chat_loop_mode() {
                 changed = true;
             }
             changed
@@ -2447,6 +2521,8 @@ impl AgentClientState {
             call_events,
             live_charter_update,
             live_metrics_update,
+            mounted_dynamic_blocks,
+            newly_mounted_blocks,
             voice_call_bound,
         } = finished;
         let active_id: String = self.get_active_thread_id().get_untracked();
@@ -2482,7 +2558,13 @@ impl AgentClientState {
                 .get_streaming_reasoning_content()
                 .set_if_changed(String::new());
             let _: bool = self.get_streaming_call_records().set(Vec::new());
+            let _: bool = self.get_streaming_dynamic_blocks().set(Vec::new());
             let _: bool = self.get_composer_streaming().set_if_changed(false);
+            for blk in newly_mounted_blocks.iter() {
+                if let Some((url, title)) = find_auto_open_webview(blk) {
+                    let _: bool = self.open_dynamic_webview(&url, &title);
+                }
+            }
         } else if live_charter_update.is_some() || live_metrics_update.is_some() {
             self.apply_background_thread_coord_updates(
                 &thread_id,
@@ -2529,6 +2611,22 @@ impl AgentClientState {
                     );
                 }
                 let mut extra_blocks: Vec<DynamicUiBlock> = Vec::new();
+                for blk in mounted_dynamic_blocks.iter() {
+                    if !extra_blocks.contains(blk) {
+                        extra_blocks.push(blk.clone());
+                    }
+                }
+                for blk in turn.get_dynamic_blocks().iter() {
+                    if !extra_blocks.contains(blk) {
+                        if is_foreground
+                            && !mounted_dynamic_blocks.contains(blk)
+                            && let Some((url, title)) = find_auto_open_webview(blk)
+                        {
+                            let _: bool = self.open_dynamic_webview(&url, &title);
+                        }
+                        extra_blocks.push(blk.clone());
+                    }
+                }
                 for pending in turn.get_pending_approvals().iter() {
                     extra_blocks.push(DynamicUiBlock::ApprovalGate {
                         approval_id: pending.get_approval_id().clone(),
@@ -2656,6 +2754,17 @@ impl AgentClientState {
                     None
                 };
                 let directive_source: String = body.clone();
+                if is_foreground {
+                    let parsed_fenced: ParsedAiResponse = parse_ai_response_segments(&body);
+                    for seg in parsed_fenced.get_segments().iter() {
+                        if let ParsedResponseSegment::UiBlock(blk) = seg
+                            && !extra_blocks.contains(blk)
+                            && let Some((url, title)) = find_auto_open_webview(blk)
+                        {
+                            let _: bool = self.open_dynamic_webview(&url, &title);
+                        }
+                    }
+                }
                 let turn_msg_id: String = self.append_message_to_thread_returning_id(
                     &thread_id,
                     ChatRole::Assistant,
@@ -2713,6 +2822,8 @@ impl AgentClientState {
                             &next_prompt,
                             queued_prompts,
                         );
+                    } else if is_foreground {
+                        self.advance_chat_mode_after_turn(&thread_id, &directive_source);
                     }
                 }
                 self.persist_threads_store();
@@ -4959,6 +5070,26 @@ impl AgentClientState {
                 self.handle_a2a_command(trimmed, rest);
                 return;
             }
+            if head.eq_ignore_ascii_case(CMD_ATTACH_TRIGGER) {
+                let rest: &str = trimmed.strip_prefix(head).unwrap_or("").trim();
+                self.handle_attach_command(trimmed, rest);
+                return;
+            }
+            if head.eq_ignore_ascii_case(CMD_EXPORT_TRIGGER) {
+                let rest: &str = trimmed.strip_prefix(head).unwrap_or("").trim();
+                self.handle_export_command(trimmed, rest);
+                return;
+            }
+            let is_legacy_swarm_rpc: bool = head.eq_ignore_ascii_case(CHAT_MODE_CMD_SWARM)
+                && parts.get(1).copied().is_some_and(|sub: &str| {
+                    LEGACY_SWARM_RPC_SUBCMDS
+                        .iter()
+                        .any(|kw: &&str| sub.eq_ignore_ascii_case(kw))
+                });
+            if !is_legacy_swarm_rpc && let Some(mode_cmd) = parse_chat_mode_command(trimmed) {
+                self.handle_chat_mode_command(trimmed, mode_cmd);
+                return;
+            }
             self.push_chat_turn(
                 ChatRole::User,
                 CHAT_AUTHOR_USER,
@@ -5027,6 +5158,7 @@ impl AgentClientState {
                         .get_streaming_reasoning_content()
                         .set_if_changed(String::new());
                     let _: bool = self.get_streaming_call_records().set(Vec::new());
+                    let _: bool = self.get_streaming_dynamic_blocks().set(Vec::new());
                     let _: bool = self.get_composer_streaming().set_if_changed(false);
                     if !partial_stream.trim().is_empty() {
                         let author_label: &str = if partial_author.trim().is_empty() {
@@ -5870,8 +6002,19 @@ impl AgentClientState {
                 .map(|t: &AgentConversationThread| t.get_messages().clone())
                 .unwrap_or_default()
         };
-        let llm_history: Vec<LlmChatMessage> =
+        let mut llm_history: Vec<LlmChatMessage> =
             build_llm_history_from_messages(&messages, fallback_prompt);
+        if thread_id == active_id.as_str() {
+            let staged_attachments: Vec<LlmMediaAttachment> = self.take_pending_attachments();
+            if !staged_attachments.is_empty()
+                && let Some(last_user) = llm_history
+                    .iter_mut()
+                    .rev()
+                    .find(|msg: &&mut LlmChatMessage| msg.get_role() == LlmMessageRole::User)
+            {
+                let _: &mut LlmChatMessage = last_user.set_attachments(staged_attachments);
+            }
+        }
         self.spawn_llm_turn_for_thread_with_exact_history(
             thread_id,
             llm_history,
@@ -5943,6 +6086,7 @@ impl AgentClientState {
                 streaming_text: String::new(),
                 streaming_reasoning: String::new(),
                 live_call_records: Vec::new(),
+                streaming_dynamic_blocks: Vec::new(),
                 client_control_rx: Some(cc_rx),
                 queued_prompts: carry_queued_prompts.clone(),
                 active_tool_hint: THREAD_RUN_HINT_STARTING.to_string(),
@@ -5978,6 +6122,7 @@ impl AgentClientState {
                     .get_streaming_reasoning_content()
                     .set_if_changed(String::new());
                 let _: bool = self.get_streaming_call_records().set(Vec::new());
+                let _: bool = self.get_streaming_dynamic_blocks().set(Vec::new());
                 let _: bool = self.get_queued_user_prompts().set(carry_queued_prompts);
                 let _: bool = self.get_composer_streaming().set_if_changed(true);
                 self.refresh_composer_telemetry();
@@ -7943,6 +8088,32 @@ impl AgentClientState {
                         self.push_log(LogLevel::Warn, LOG_SRC_EXEC, err_msg);
                     }
                 },
+                VoiceAsyncEvent::AttachmentPicked(outcome) => match outcome {
+                    Ok(Some(chosen_path)) => match self.attach_file_from_path(&chosen_path) {
+                        Ok(att) => {
+                            let msg: String = format!(
+                                "Attached `{}` ({}).",
+                                att.get_filename(),
+                                att.get_mime_type()
+                            );
+                            let _: bool = self.get_status_banner().set_if_changed(msg.clone());
+                            self.push_log(LogLevel::Info, LOG_SRC_DYNAMIC_UI, msg);
+                        }
+                        Err(err_msg) => {
+                            let _: bool = self.get_status_banner().set_if_changed(err_msg.clone());
+                            self.push_log(LogLevel::Error, LOG_SRC_DYNAMIC_UI, err_msg);
+                        }
+                    },
+                    Ok(None) => {
+                        let _: bool = self
+                            .get_status_banner()
+                            .set_if_changed(STATUS_READY.to_string());
+                    }
+                    Err(err_msg) => {
+                        let _: bool = self.get_status_banner().set_if_changed(err_msg.clone());
+                        self.push_log(LogLevel::Warn, LOG_SRC_DYNAMIC_UI, err_msg);
+                    }
+                },
                 VoiceAsyncEvent::A2aDiscovered {
                     url,
                     save_name,
@@ -8044,6 +8215,9 @@ impl AgentClientState {
                     }
                 },
             }
+        }
+        if self.poll_dynamic_fetches() {
+            changed = true;
         }
         let next_busy: bool = remaining_channels > 0;
         if self.get_voice_busy().set_if_changed(next_busy) {
@@ -9618,6 +9792,7 @@ impl AgentClientState {
     pub fn poll_mobile_runtime(&self) -> bool {
         let control_changed: bool = self.poll_client_control_requests();
         let llm_changed: bool = self.poll_pending_llm_turn();
+        let loop_changed: bool = self.poll_chat_loop_mode();
         let schedule_changed: bool = self.poll_scheduled_tasks();
         let plugin_changed: bool = self.poll_plugin_background_ticks();
         let voice_changed: bool = self.poll_voice_events();
@@ -9625,6 +9800,7 @@ impl AgentClientState {
         let subagent_changed: bool = self.poll_async_subagents();
         control_changed
             || llm_changed
+            || loop_changed
             || schedule_changed
             || plugin_changed
             || voice_changed
@@ -9644,9 +9820,18 @@ impl AgentClientState {
         let voice_active: bool = self.get_voice_busy().get_untracked()
             || self.get_voice_is_recording().get_untracked()
             || self.get_voice_is_speaking().get_untracked();
+        let loop_active: bool = matches!(
+            self.get_chat_execution_mode().get_untracked(),
+            ChatExecutionMode::Loop { .. }
+        );
         let sched_active: bool = self.schedule_engine().running_count() > 0;
         let subagent_active: bool = self.subagent_scheduler().active_task_count() > 0;
-        llm_busy || voice_call_active || voice_active || sched_active || subagent_active
+        llm_busy
+            || voice_call_active
+            || voice_active
+            || loop_active
+            || sched_active
+            || subagent_active
     }
 
     /// Returns a cloned handle to the persistent [`A2aPeerRegistry`].
@@ -10157,5 +10342,798 @@ impl AgentClientState {
             MSG_A2A_USAGE.to_string(),
             Vec::new(),
         );
+    }
+
+    /// Opens or navigates the shared native `EuvWebViewSheet` overlay to `url` with display heading `title`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Validated `http://` or `https://` target URL.
+    /// - `&str` - Display title for the WebView sheet header.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when `url` is valid and the WebView sheet was opened or updated.
+    pub fn open_dynamic_webview(&self, url: &str, title: &str) -> bool {
+        let trimmed_url: &str = url.trim();
+        if !is_valid_dynamic_webview_url(trimmed_url) {
+            return false;
+        }
+        let clean_title: String = if title.trim().is_empty() {
+            DEFAULT_SHELL_WEBVIEW_TITLE.to_string()
+        } else {
+            title.trim().to_string()
+        };
+        let _: bool = self
+            .get_dynamic_webview_title()
+            .set_if_changed(clean_title.clone());
+        let _: bool = self.get_dynamic_webview_url().set(trimmed_url.to_string());
+        let _: bool = self.get_dynamic_webview_open().set_if_changed(true);
+        self.push_log(
+            LogLevel::Info,
+            LOG_SRC_DYNAMIC_UI,
+            format!("Opened dynamic WebView `{clean_title}` -> {trimmed_url}"),
+        );
+        true
+    }
+
+    /// Closes the shared native `EuvWebViewSheet` overlay.
+    pub fn close_dynamic_webview(&self) {
+        let _: bool = self.get_dynamic_webview_open().set_if_changed(false);
+    }
+
+    /// Registers a non-blocking background `LiveEuvApp` HTTP fetch receiver paired with a UI-thread completion callback.
+    ///
+    /// # Arguments
+    ///
+    /// - `Receiver<Result<String, String>>` - Channel receiver delivering the fetched response text or error.
+    /// - `DynamicFetchCallback` - UI-thread closure updating the calling app's reactive state signal.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn register_dynamic_fetch(
+        &self,
+        rx: Receiver<Result<String, String>>,
+        on_done: DynamicFetchCallback,
+    ) {
+        let Self {
+            pending_dynamic_fetches,
+            ..
+        } = self;
+        pending_dynamic_fetches.borrow_mut().push((rx, on_done));
+    }
+
+    /// Drains any completed non-blocking background `LiveEuvApp` HTTP fetch requests and invokes their UI-thread reactive callbacks.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when at least one dynamic fetch resolved during this poll cycle.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn poll_dynamic_fetches(&self) -> bool {
+        let mut completed: Vec<(Result<String, String>, DynamicFetchCallback)> = Vec::new();
+        {
+            let Self {
+                pending_dynamic_fetches,
+                ..
+            } = self;
+            let mut slots: RefMut<'_, Vec<DynamicFetchEntry>> =
+                pending_dynamic_fetches.borrow_mut();
+            let mut keep: Vec<DynamicFetchEntry> = Vec::with_capacity(slots.len());
+            for (rx, cb) in slots.drain(..) {
+                match rx.try_recv() {
+                    Ok(result) => completed.push((result, cb)),
+                    Err(TryRecvError::Empty) => keep.push((rx, cb)),
+                    Err(TryRecvError::Disconnected) => {}
+                }
+            }
+            *slots = keep;
+        }
+        let changed: bool = !completed.is_empty();
+        for (result, cb) in completed.into_iter() {
+            cb(result);
+        }
+        changed
+    }
+
+    /// Stages a local image or text file from `raw_path` onto `pending_attachments` for the next user prompt.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Absolute or workspace-relative filesystem path.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<LlmMediaAttachment, String>` - Staged multimodal attachment or diagnostic error.
+    pub fn attach_file_from_path(&self, raw_path: &str) -> Result<LlmMediaAttachment, String> {
+        let trimmed: &str = raw_path.trim().trim_matches('"').trim_matches('\'');
+        if trimmed.is_empty() {
+            return Err(ERR_ATTACHMENT_NOT_FOUND.to_string());
+        }
+        let candidate: PathBuf = PathBuf::from(trimmed);
+        let resolved: PathBuf = if candidate.is_absolute() {
+            candidate
+        } else {
+            self.get_engine().workspace_root().join(candidate)
+        };
+        let attachment: LlmMediaAttachment = read_attachment_from_path(&resolved)?;
+        let mut current: Vec<LlmMediaAttachment> = self.get_pending_attachments().get_untracked();
+        current.push(attachment.clone());
+        let _: bool = self.get_pending_attachments().set(current);
+        Ok(attachment)
+    }
+
+    /// Removes a staged attachment at zero-based `index` from `pending_attachments`.
+    ///
+    /// # Arguments
+    ///
+    /// - `usize` - Zero-based index to remove.
+    pub fn remove_pending_attachment(&self, index: usize) {
+        let mut current: Vec<LlmMediaAttachment> = self.get_pending_attachments().get_untracked();
+        if index < current.len() {
+            let _: LlmMediaAttachment = current.remove(index);
+            let _: bool = self.get_pending_attachments().set(current);
+        }
+    }
+
+    /// Clears all staged pending attachments.
+    pub fn clear_pending_attachments(&self) {
+        let _: bool = self.get_pending_attachments().set(Vec::new());
+    }
+
+    /// Atomically takes and clears all staged `pending_attachments` when dispatching a user turn.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<LlmMediaAttachment>` - Previously staged attachments.
+    #[must_use]
+    pub fn take_pending_attachments(&self) -> Vec<LlmMediaAttachment> {
+        let current: Vec<LlmMediaAttachment> = self.get_pending_attachments().get_untracked();
+        if !current.is_empty() {
+            let _: bool = self.get_pending_attachments().set(Vec::new());
+        }
+        current
+    }
+
+    /// Launches a non-blocking native OS file picker dialog and stages the chosen image or text file onto `pending_attachments`.
+    pub fn pick_attachment_file_native(&self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let initial_dir: PathBuf = self.get_engine().workspace_root();
+            let (tx, rx): (Sender<VoiceAsyncEvent>, Receiver<VoiceAsyncEvent>) = channel();
+            {
+                let Self {
+                    pending_voice_rxs, ..
+                } = self;
+                pending_voice_rxs.borrow_mut().push(rx);
+            }
+            let _: bool = self.get_voice_busy().set_if_changed(true);
+            let _: bool = self
+                .get_status_banner()
+                .set_if_changed(MSG_ATTACHMENT_PICKER_OPEN.to_string());
+            let _: JoinHandle<()> = spawn(move || {
+                let outcome: Result<Option<String>, String> =
+                    pick_native_attachment_file_dialog(&initial_dir);
+                let _: Result<(), _> = tx.send(VoiceAsyncEvent::AttachmentPicked(outcome));
+            });
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _: bool = self
+                .get_status_banner()
+                .set_if_changed(ERR_ATTACHMENT_WASM_UNSUPPORTED.to_string());
+        }
+    }
+
+    /// Exports the active conversation thread to a timestamped Markdown (`.md`) or JSON (`.json`) file inside the active workspace root.
+    ///
+    /// # Arguments
+    ///
+    /// - `bool` - Exports JSON when `true`, Markdown when `false`.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<PathBuf, String>` - Written artifact path or diagnostic error.
+    pub fn export_active_thread(&self, as_json: bool) -> Result<PathBuf, String> {
+        let active_id: String = self.get_active_thread_id().get_untracked();
+        let title: String = self.thread_title_by_id(&active_id);
+        let messages: Vec<ChatMessageData> = self.get_chat_messages().get_untracked();
+        let content: String = if as_json {
+            format_thread_export_json(&title, &messages)?
+        } else {
+            format_thread_export_markdown(&title, &messages)
+        };
+        let ext: &str = if as_json {
+            EXPORT_FMT_JSON
+        } else {
+            EXPORT_EXT_MD
+        };
+        let stamp: u64 = current_epoch_secs();
+        let filename: String = format!("{EXPORT_FILE_PREFIX}{active_id}-{stamp}.{ext}");
+        let dest: PathBuf = self.get_engine().workspace_root().join(filename);
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            fs::write(&dest, content.as_bytes()).map_err(|err: io::Error| err.to_string())?;
+            Ok(dest)
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _: String = content;
+            Ok(dest)
+        }
+    }
+
+    /// Handles the `/attach <path>` slash command, staging a local image or text file for the next prompt.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Full trimmed raw slash command string.
+    /// - `&str` - File path argument following `/attach`.
+    fn handle_attach_command(&self, trimmed: &str, path_arg: &str) {
+        self.push_chat_turn(
+            ChatRole::User,
+            CHAT_AUTHOR_USER,
+            trimmed.to_string(),
+            Vec::new(),
+        );
+        if path_arg.is_empty() {
+            self.pick_attachment_file_native();
+            return;
+        }
+        let reply: String = match self.attach_file_from_path(path_arg) {
+            Ok(att) => format!(
+                "Attached `{}` (`{}`) to your next prompt.",
+                att.get_filename(),
+                att.get_mime_type()
+            ),
+            Err(err_msg) => format!("Failed to attach `{path_arg}`: {err_msg}"),
+        };
+        self.push_chat_turn(ChatRole::Assistant, CHAT_AUTHOR_CLIENT, reply, Vec::new());
+    }
+
+    /// Handles the `/export [md|json]` slash command, writing the active thread transcript to disk.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Full trimmed raw slash command string.
+    /// - `&str` - Optional format argument (`md` or `json`).
+    fn handle_export_command(&self, trimmed: &str, fmt_arg: &str) {
+        self.push_chat_turn(
+            ChatRole::User,
+            CHAT_AUTHOR_USER,
+            trimmed.to_string(),
+            Vec::new(),
+        );
+        let as_json: bool = fmt_arg.trim().eq_ignore_ascii_case(EXPORT_FMT_JSON);
+        let reply: String = match self.export_active_thread(as_json) {
+            Ok(out_path) => format!("Exported conversation to `{}`.", out_path.display()),
+            Err(err_msg) => format!("Conversation export failed: {err_msg}"),
+        };
+        self.push_chat_turn(ChatRole::Assistant, CHAT_AUTHOR_CLIENT, reply, Vec::new());
+    }
+
+    /// Returns a borrowed reference to the thread-safe inline Swarm shared message board engine.
+    ///
+    /// # Returns
+    ///
+    /// - `&SwarmBoardEngine` - Inline Swarm board engine reference.
+    #[must_use]
+    pub fn swarm_board_engine(&self) -> &SwarmBoardEngine {
+        let Self {
+            swarm_board_engine, ..
+        } = self;
+        swarm_board_engine
+    }
+
+    /// Refreshes the reactive [`SwarmBoardSnapshot`] signal from the backing [`SwarmBoardEngine`].
+    pub fn refresh_swarm_board_snapshot(&self) {
+        let snap: SwarmBoardSnapshot = self.swarm_board_engine().snapshot();
+        let _: bool = self.get_swarm_board_snapshot().set(snap);
+    }
+
+    /// Toggles the collapsible inline Live Swarm Board visibility inside Chat.
+    pub fn toggle_swarm_board(&self) {
+        self.refresh_swarm_board_snapshot();
+        let current: ChatExecutionMode = self.get_chat_execution_mode().get_untracked();
+        let next: ChatExecutionMode = match current {
+            ChatExecutionMode::Swarm { title, board_open } => ChatExecutionMode::Swarm {
+                title,
+                board_open: !board_open,
+            },
+            _ => {
+                let snap: SwarmBoardSnapshot = self.swarm_board_engine().snapshot();
+                let title: String = if snap.get_title().trim().is_empty() {
+                    DEFAULT_INLINE_SWARM_TITLE.to_string()
+                } else {
+                    snap.get_title().clone()
+                };
+                ChatExecutionMode::Swarm {
+                    title,
+                    board_open: true,
+                }
+            }
+        };
+        let opening_board: bool = next.is_swarm_board_open();
+        let _: bool = self.get_chat_execution_mode().set(next);
+        if opening_board {
+            let _: bool = self.get_chat_inspector_tab().set(None);
+        }
+    }
+
+    /// Stops any active inline Swarm, Goal, or Loop execution mode and returns Chat to `Standard` mode.
+    pub fn stop_active_chat_mode(&self) {
+        let current: ChatExecutionMode = self.get_chat_execution_mode().get_untracked();
+        let notice: &str = match current {
+            ChatExecutionMode::Swarm { .. } => {
+                self.swarm_board_engine().stop_swarm();
+                self.refresh_swarm_board_snapshot();
+                MSG_CHAT_MODE_SWARM_STOPPED
+            }
+            ChatExecutionMode::Goal { .. } => MSG_CHAT_MODE_GOAL_STOPPED,
+            ChatExecutionMode::Loop { .. } => MSG_CHAT_MODE_LOOP_STOPPED,
+            ChatExecutionMode::Plan { .. } => {
+                self.exit_plan_mode();
+                return;
+            }
+            ChatExecutionMode::Standard => return,
+        };
+        let active_id: String = self.get_active_thread_id().get_untracked();
+        if self.is_thread_running(&active_id) {
+            let _: u64 = self.bump_llm_generation_and_cancel_thread(&active_id);
+            let _: bool = self.get_composer_streaming().set_if_changed(false);
+        }
+        let _: bool = self
+            .get_chat_execution_mode()
+            .set(ChatExecutionMode::Standard);
+        let _: bool = self.get_status_banner().set_if_changed(notice.to_string());
+    }
+
+    /// Exits read-only Plan mode and restores `PermissionMode::AutoSafe` when currently in `PlanReadOnly`.
+    pub fn exit_plan_mode(&self) {
+        if matches!(
+            self.get_chat_execution_mode().get_untracked(),
+            ChatExecutionMode::Plan { .. }
+        ) {
+            let _: bool = self
+                .get_chat_execution_mode()
+                .set(ChatExecutionMode::Standard);
+        }
+        if self.get_permission_policy().get_untracked().get_mode() == PermissionMode::PlanReadOnly {
+            self.set_permission_mode(PermissionMode::AutoSafe);
+        }
+        let _: bool = self
+            .get_status_banner()
+            .set_if_changed(MSG_CHAT_MODE_PLAN_EXITED.to_string());
+    }
+
+    /// Polls active `/loop` execution timing and dispatches the next bounded tick when due.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when a due loop tick was dispatched on this poll cycle.
+    pub fn poll_chat_loop_mode(&self) -> bool {
+        let mode: ChatExecutionMode = self.get_chat_execution_mode().get_untracked();
+        let ChatExecutionMode::Loop {
+            prompt,
+            interval_secs,
+            max_iterations,
+            completed_runs,
+            next_tick_epoch_secs,
+        } = mode
+        else {
+            return false;
+        };
+        if next_tick_epoch_secs == 0 || self.has_any_running_thread() {
+            return false;
+        }
+        if max_iterations > 0 && completed_runs >= max_iterations {
+            let _: bool = self
+                .get_chat_execution_mode()
+                .set(ChatExecutionMode::Standard);
+            return true;
+        }
+        if current_epoch_secs() < next_tick_epoch_secs {
+            return false;
+        }
+        let _: bool = self.get_chat_execution_mode().set(ChatExecutionMode::Loop {
+            prompt: prompt.clone(),
+            interval_secs,
+            max_iterations,
+            completed_runs,
+            next_tick_epoch_secs: 0,
+        });
+        let run_idx: u32 = completed_runs.saturating_add(1);
+        let tick_prompt: String =
+            GoalLoopEvaluator::build_loop_tick_prompt(&prompt, run_idx, max_iterations);
+        self.dispatch_chat_mode_prompt(&tick_prompt);
+        true
+    }
+
+    /// Dispatches an internal mode-generated prompt onto the active thread if a model profile is configured.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Prompt directive to dispatch to the active LLM profile.
+    fn dispatch_chat_mode_prompt(&self, prompt: &str) {
+        let store: ModelConfigStore = self.get_model_store().get_untracked();
+        if store.active_profile().is_none() {
+            return;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let active_id: String = self.get_active_thread_id().get_untracked();
+            self.clear_pending_tool_resume_for_thread(&active_id);
+            self.spawn_llm_turn_for_thread(&active_id, prompt, Vec::new());
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _: &str = prompt;
+        }
+    }
+
+    /// Advances active `/goal` auto-audit continuation or `/loop` next-tick scheduling after a foreground turn completes.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Active thread identifier whose turn just completed.
+    /// - `&str` - Final assistant Markdown output from the completed turn.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn advance_chat_mode_after_turn(&self, thread_id: &str, assistant_output: &str) {
+        let current: ChatExecutionMode = self.get_chat_execution_mode().get_untracked();
+        match current {
+            ChatExecutionMode::Goal {
+                objective,
+                iteration,
+                max_iterations,
+                verified: false,
+            } => {
+                let decision: GoalTurnDecision = GoalLoopEvaluator::evaluate_goal_turn_output(
+                    assistant_output,
+                    iteration,
+                    max_iterations,
+                );
+                match decision {
+                    GoalTurnDecision::Complete => {
+                        let _: bool = self.get_chat_execution_mode().set(ChatExecutionMode::Goal {
+                            objective,
+                            iteration,
+                            max_iterations,
+                            verified: true,
+                        });
+                        let _: bool = self
+                            .get_status_banner()
+                            .set_if_changed(MSG_CHAT_MODE_GOAL_VERIFIED.to_string());
+                    }
+                    GoalTurnDecision::Cancelled => {
+                        let _: bool = self
+                            .get_chat_execution_mode()
+                            .set(ChatExecutionMode::Standard);
+                        let _: bool = self
+                            .get_status_banner()
+                            .set_if_changed(MSG_CHAT_MODE_GOAL_STOPPED.to_string());
+                    }
+                    GoalTurnDecision::ReachedLimit => {
+                        let _: bool = self
+                            .get_chat_execution_mode()
+                            .set(ChatExecutionMode::Standard);
+                        let _: bool = self
+                            .get_status_banner()
+                            .set_if_changed(MSG_CHAT_MODE_GOAL_LIMIT.to_string());
+                    }
+                    GoalTurnDecision::ContinueWithAudit(audit_prompt) => {
+                        let next_iter: u32 = iteration.saturating_add(1);
+                        let _: bool = self.get_chat_execution_mode().set(ChatExecutionMode::Goal {
+                            objective,
+                            iteration: next_iter,
+                            max_iterations,
+                            verified: false,
+                        });
+                        self.dispatch_user_prompt_for_thread(thread_id, &audit_prompt, Vec::new());
+                    }
+                }
+            }
+            ChatExecutionMode::Loop {
+                prompt,
+                interval_secs,
+                max_iterations,
+                completed_runs,
+                ..
+            } => {
+                let next_runs: u32 = completed_runs.saturating_add(1);
+                if max_iterations > 0 && next_runs >= max_iterations {
+                    let _: bool = self
+                        .get_chat_execution_mode()
+                        .set(ChatExecutionMode::Standard);
+                    let _: bool = self
+                        .get_status_banner()
+                        .set_if_changed(MSG_CHAT_MODE_LOOP_FINISHED.to_string());
+                } else {
+                    let next_due: u64 = current_epoch_secs().saturating_add(interval_secs.max(1));
+                    let _: bool = self.get_chat_execution_mode().set(ChatExecutionMode::Loop {
+                        prompt,
+                        interval_secs,
+                        max_iterations,
+                        completed_runs: next_runs,
+                        next_tick_epoch_secs: next_due,
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Executes a parsed inline Chat mode slash command (`/swarm`, `/goal`, `/loop`, or `/plan`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Original trimmed slash command typed by the user.
+    /// - `ParsedChatModeCommand` - Parsed mode action variant.
+    fn handle_chat_mode_command(&self, trimmed: &str, cmd: ParsedChatModeCommand) {
+        self.push_chat_turn(
+            ChatRole::User,
+            CHAT_AUTHOR_USER,
+            trimmed.to_string(),
+            Vec::new(),
+        );
+        match cmd {
+            ParsedChatModeCommand::SwarmStart(task) => {
+                let derived_title: String = if task.trim().is_empty() {
+                    DEFAULT_INLINE_SWARM_TITLE.to_string()
+                } else {
+                    task.trim()
+                        .chars()
+                        .take(INLINE_SWARM_TITLE_MAX_CHARS)
+                        .collect()
+                };
+                let snap: SwarmBoardSnapshot =
+                    self.swarm_board_engine().start_swarm(&derived_title, &task);
+                let _: bool = self.get_swarm_board_snapshot().set(snap);
+                let _: bool = self
+                    .get_chat_execution_mode()
+                    .set(ChatExecutionMode::Swarm {
+                        title: derived_title.clone(),
+                        board_open: false,
+                    });
+                let directive: String = self
+                    .swarm_board_engine()
+                    .format_coordinator_directive(&task);
+                let has_model: bool = self
+                    .get_model_store()
+                    .get_untracked()
+                    .active_profile()
+                    .is_some();
+                if has_model {
+                    self.dispatch_chat_mode_prompt(&directive);
+                } else {
+                    self.push_chat_turn(
+                        ChatRole::Assistant,
+                        CHAT_AUTHOR_CLIENT,
+                        format!(
+                            "Inline Swarm **{derived_title}** started inside Chat (`{task}`). Run `/swarm board` to inspect the live board."
+                        ),
+                        Vec::new(),
+                    );
+                }
+            }
+            ParsedChatModeCommand::SwarmBoardToggle => {
+                self.toggle_swarm_board();
+                let open: bool = self
+                    .get_chat_execution_mode()
+                    .get_untracked()
+                    .is_swarm_board_open();
+                let snap: SwarmBoardSnapshot = self.get_swarm_board_snapshot().get_untracked();
+                self.push_chat_turn(
+                    ChatRole::Assistant,
+                    CHAT_AUTHOR_CLIENT,
+                    format!(
+                        "Inline Swarm Board **{}** ({} worker(s), head #{}).",
+                        if open { "opened" } else { "collapsed" },
+                        snap.get_workers().len(),
+                        snap.get_head_seq()
+                    ),
+                    Vec::new(),
+                );
+            }
+            ParsedChatModeCommand::SwarmStatus => {
+                self.refresh_swarm_board_snapshot();
+                let snap: SwarmBoardSnapshot = self.get_swarm_board_snapshot().get_untracked();
+                let reply: String = if self.swarm_board_engine().is_active() {
+                    format!(
+                        "Swarm **{}** active — {} worker(s), {} board post(s) (head #{}).",
+                        snap.get_title(),
+                        snap.get_workers().len(),
+                        snap.get_messages().len(),
+                        snap.get_head_seq()
+                    )
+                } else {
+                    MSG_SWARM_IDLE_STATUS.to_string()
+                };
+                self.push_chat_turn(ChatRole::Assistant, CHAT_AUTHOR_CLIENT, reply, Vec::new());
+            }
+            ParsedChatModeCommand::SwarmTitle(title) => {
+                let clean: String = self.swarm_board_engine().set_title(&title);
+                self.refresh_swarm_board_snapshot();
+                if let ChatExecutionMode::Swarm { board_open, .. } =
+                    self.get_chat_execution_mode().get_untracked()
+                {
+                    let _: bool = self
+                        .get_chat_execution_mode()
+                        .set(ChatExecutionMode::Swarm {
+                            title: clean.clone(),
+                            board_open,
+                        });
+                }
+                if !self.dispatch_plugin_command(trimmed) {
+                    self.push_chat_turn(
+                        ChatRole::Assistant,
+                        CHAT_AUTHOR_CLIENT,
+                        format!("Swarm title updated to **{clean}**."),
+                        Vec::new(),
+                    );
+                }
+            }
+            ParsedChatModeCommand::SwarmStop => {
+                self.stop_active_chat_mode();
+                self.push_chat_turn(
+                    ChatRole::Assistant,
+                    CHAT_AUTHOR_CLIENT,
+                    MSG_CHAT_MODE_SWARM_STOPPED.to_string(),
+                    Vec::new(),
+                );
+            }
+            ParsedChatModeCommand::GoalStart {
+                objective,
+                max_iterations,
+            } => {
+                let _: bool = self.get_chat_execution_mode().set(ChatExecutionMode::Goal {
+                    objective: objective.clone(),
+                    iteration: 1,
+                    max_iterations,
+                    verified: false,
+                });
+                let directive: String =
+                    GoalLoopEvaluator::build_goal_system_directive(&objective, 1, max_iterations);
+                let has_model: bool = self
+                    .get_model_store()
+                    .get_untracked()
+                    .active_profile()
+                    .is_some();
+                if has_model {
+                    self.dispatch_chat_mode_prompt(&directive);
+                } else {
+                    self.push_chat_turn(
+                        ChatRole::Assistant,
+                        CHAT_AUTHOR_CLIENT,
+                        format!(
+                            "Goal mode active (1/{max_iterations}): `{objective}`. Configure a model to execute autonomously."
+                        ),
+                        Vec::new(),
+                    );
+                }
+            }
+            ParsedChatModeCommand::GoalStatus => {
+                let reply: String = match self.get_chat_execution_mode().get_untracked() {
+                    ChatExecutionMode::Goal {
+                        objective,
+                        iteration,
+                        max_iterations,
+                        verified,
+                    } => format!(
+                        "Goal ({iteration}/{max_iterations}, verified={verified}): `{objective}`"
+                    ),
+                    _ => MSG_GOAL_IDLE_STATUS.to_string(),
+                };
+                self.push_chat_turn(ChatRole::Assistant, CHAT_AUTHOR_CLIENT, reply, Vec::new());
+            }
+            ParsedChatModeCommand::GoalCancel => {
+                self.stop_active_chat_mode();
+                self.push_chat_turn(
+                    ChatRole::Assistant,
+                    CHAT_AUTHOR_CLIENT,
+                    MSG_CHAT_MODE_GOAL_STOPPED.to_string(),
+                    Vec::new(),
+                );
+            }
+            ParsedChatModeCommand::LoopStart {
+                prompt,
+                interval_secs,
+                max_iterations,
+            } => {
+                let _: bool = self.get_chat_execution_mode().set(ChatExecutionMode::Loop {
+                    prompt: prompt.clone(),
+                    interval_secs,
+                    max_iterations,
+                    completed_runs: 0,
+                    next_tick_epoch_secs: 0,
+                });
+                let tick_prompt: String =
+                    GoalLoopEvaluator::build_loop_tick_prompt(&prompt, 1, max_iterations);
+                let has_model: bool = self
+                    .get_model_store()
+                    .get_untracked()
+                    .active_profile()
+                    .is_some();
+                if has_model {
+                    self.dispatch_chat_mode_prompt(&tick_prompt);
+                } else {
+                    let next_due: u64 = current_epoch_secs().saturating_add(interval_secs.max(1));
+                    let _: bool = self.get_chat_execution_mode().set(ChatExecutionMode::Loop {
+                        prompt: prompt.clone(),
+                        interval_secs,
+                        max_iterations,
+                        completed_runs: 0,
+                        next_tick_epoch_secs: next_due,
+                    });
+                    self.push_chat_turn(
+                        ChatRole::Assistant,
+                        CHAT_AUTHOR_CLIENT,
+                        format!(
+                            "Loop mode armed ({interval_secs}s interval, max={max_iterations}): `{prompt}`."
+                        ),
+                        Vec::new(),
+                    );
+                }
+            }
+            ParsedChatModeCommand::LoopStatus => {
+                let reply: String = match self.get_chat_execution_mode().get_untracked() {
+                    ChatExecutionMode::Loop {
+                        prompt,
+                        interval_secs,
+                        max_iterations,
+                        completed_runs,
+                        ..
+                    } => format!(
+                        "Loop active (completed={completed_runs}, max={max_iterations}, every {interval_secs}s): `{prompt}`"
+                    ),
+                    _ => MSG_LOOP_IDLE_STATUS.to_string(),
+                };
+                self.push_chat_turn(ChatRole::Assistant, CHAT_AUTHOR_CLIENT, reply, Vec::new());
+            }
+            ParsedChatModeCommand::LoopStop => {
+                self.stop_active_chat_mode();
+                self.push_chat_turn(
+                    ChatRole::Assistant,
+                    CHAT_AUTHOR_CLIENT,
+                    MSG_CHAT_MODE_LOOP_STOPPED.to_string(),
+                    Vec::new(),
+                );
+            }
+            ParsedChatModeCommand::PlanStart(objective) => {
+                self.set_permission_mode(PermissionMode::PlanReadOnly);
+                let _: bool = self.get_chat_execution_mode().set(ChatExecutionMode::Plan {
+                    objective: objective.clone(),
+                });
+                if objective.is_empty() {
+                    self.push_chat_turn(
+                        ChatRole::Assistant,
+                        CHAT_AUTHOR_CLIENT,
+                        MSG_PLAN_MODE_ENTERED.to_string(),
+                        Vec::new(),
+                    );
+                } else {
+                    let has_model: bool = self
+                        .get_model_store()
+                        .get_untracked()
+                        .active_profile()
+                        .is_some();
+                    if has_model {
+                        self.dispatch_chat_mode_prompt(&objective);
+                    } else {
+                        self.push_chat_turn(
+                            ChatRole::Assistant,
+                            CHAT_AUTHOR_CLIENT,
+                            format!("Plan mode active (`PlanReadOnly`): `{objective}`."),
+                            Vec::new(),
+                        );
+                    }
+                }
+            }
+            ParsedChatModeCommand::PlanExit => {
+                self.exit_plan_mode();
+                self.push_chat_turn(
+                    ChatRole::Assistant,
+                    CHAT_AUTHOR_CLIENT,
+                    MSG_CHAT_MODE_PLAN_EXITED.to_string(),
+                    Vec::new(),
+                );
+            }
+        }
     }
 }

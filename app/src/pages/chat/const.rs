@@ -113,7 +113,23 @@ pub const CHAT_COMPOSER_PLACEHOLDER: &str =
     "Message or /command (/yolo, /mode, /model set, /plugins, /memory, /deepsearch, /help)...";
 
 /// Hermes slash-command autocomplete entries: `(trigger, usage_hint, instant_exec)`.
-pub const HERMES_SLASH_SUGGESTIONS: [(&str, &str, bool); 20] = [
+pub const HERMES_SLASH_SUGGESTIONS: [(&str, &str, bool); 25] = [
+    (
+        "/swarm",
+        "/swarm <task|board|status|stop> — run multi-agent Swarm inside Chat",
+        false,
+    ),
+    (
+        "/goal",
+        "/goal <objective|status|cancel> — autonomous iterative goal loop",
+        false,
+    ),
+    (
+        "/loop",
+        "/loop <30s|5m|5x> <prompt|status|stop> — recurring prompt loop",
+        false,
+    ),
+    ("/plan", "/plan [task|off] — read-only planning mode", false),
     (
         "/yolo",
         "/yolo [on|off] — toggle YOLO approval bypass",
@@ -129,7 +145,6 @@ pub const HERMES_SLASH_SUGGESTIONS: [(&str, &str, bool); 20] = [
         "/mode [ask|plan|auto|yolo] — switch execution mode",
         false,
     ),
-    ("/plan", "/plan — switch to read-only plan mode", true),
     ("/ask", "/ask — ask before writes & commands", true),
     ("/auto", "/auto — auto-approve safe workspace actions", true),
     (
@@ -138,6 +153,16 @@ pub const HERMES_SLASH_SUGGESTIONS: [(&str, &str, bool); 20] = [
         false,
     ),
     ("/models", "/models — open atomic model form", true),
+    (
+        "/attach",
+        "/attach [path] — attach local image or text file",
+        false,
+    ),
+    (
+        "/export",
+        "/export [md|json] — export active thread to workspace",
+        true,
+    ),
     ("/mcp", "/mcp — inspect local MCP servers (read-only)", true),
     (
         "/skills",
@@ -159,11 +184,6 @@ pub const HERMES_SLASH_SUGGESTIONS: [(&str, &str, bool); 20] = [
     ("/run", "/run <cmd> — execute workspace command", false),
     ("/clone", "/clone <url> [dir] — clone Git repository", false),
     (
-        "/swarm",
-        "/swarm <status|add|post|kill> — manage Swarm",
-        false,
-    ),
-    (
         "/charter",
         "/charter [status|pin constraint|add milestone|done|reset] — mission charter",
         false,
@@ -174,6 +194,7 @@ pub const HERMES_SLASH_SUGGESTIONS: [(&str, &str, bool); 20] = [
         false,
     ),
     ("/settings", "/settings — open Peer & Theme settings", true),
+    ("/help", "/help — list available slash commands", true),
 ];
 
 /// Section title for live agent conversation and composer.

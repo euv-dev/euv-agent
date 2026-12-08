@@ -180,7 +180,7 @@ pub fn build_coordination_tool_schemas() -> Vec<Value> {
 pub fn classify_tool_domain(tool_name: &str, plugin_tools: &[PluginToolSpec]) -> ToolDomain {
     if matches!(
         tool_name,
-        TOOL_UPDATE_TASK_CHARTER | TOOL_EXPAND_TOOLSET | TOOL_LOAD_SKILL
+        TOOL_UPDATE_TASK_CHARTER | TOOL_EXPAND_TOOLSET | TOOL_LOAD_SKILL | TOOL_RENDER_EUV_UI
     ) {
         return ToolDomain::Core;
     }
@@ -190,7 +190,10 @@ pub fn classify_tool_domain(tool_name: &str, plugin_tools: &[PluginToolSpec]) ->
     ) {
         return ToolDomain::WorkspaceRead;
     }
-    if matches!(tool_name, TOOL_EDIT_FILE | TOOL_WRITE_FILE | TOOL_GIT_CLONE) {
+    if matches!(
+        tool_name,
+        TOOL_EDIT_FILE | TOOL_WRITE_FILE | TOOL_GIT_CLONE | TOOL_DELETE_FILE | TOOL_MOVE_FILE
+    ) {
         return ToolDomain::WorkspaceWrite;
     }
     if tool_name == TOOL_RUN_COMMAND {
@@ -250,22 +253,6 @@ pub fn is_domain_authorized_for_role(role: AgentCoordinationRole, domain: ToolDo
     true
 }
 
-/// Returns `true` when `haystack_lower` contains any keyword from `keywords`.
-///
-/// # Arguments
-///
-/// - `&str` - Lowercased prompt and context string.
-/// - `&[&str]` - Domain activation keywords.
-///
-/// # Returns
-///
-/// - `bool` - `true` when at least one keyword matches.
-fn matches_any_keyword(haystack_lower: &str, keywords: &[&str]) -> bool {
-    keywords
-        .iter()
-        .any(|kw: &&str| haystack_lower.contains(*kw))
-}
-
 /// Extracts the function name from an OpenAI-format JSON tool schema value.
 ///
 /// # Arguments
@@ -306,75 +293,62 @@ pub fn estimate_tool_schemas_tokens(schemas: &[Value]) -> u64 {
     }
 }
 
-/// Filters `all_tools` by societal role authority and turn intent, deterministically sorting emitted schemas for KV-cache stability and computing exact saved schema tokens.
+/// Builds a monotonic, thread-stable tool manifest locked deterministically from `(role, plugin_tools)` with `expanded_domains` strictly appended after the immutable sorted base prefix for maximum KV-cache hit rate.
 ///
 /// # Arguments
 ///
 /// - `&[Value]` - Full catalog of OpenAI-compatible tool schemas.
 /// - `AgentCoordinationRole` - Active agent role governing read/write authorization.
-/// - `&str` - Latest user prompt and immediate focus text used for intent detection.
-/// - `&[ToolDomain]` - Extra domains explicitly unlocked via `expand_toolset`.
+/// - `&str` - Ignored turn prompt text (retained for API compatibility; never used to mutate or reorder tools).
+/// - `&[ToolDomain]` - Extra domains explicitly unlocked via `expand_toolset`, appended monotonically after the base prefix.
 /// - `&[PluginToolSpec]` - Active plugin tool specs for MCP bridge classification.
 ///
 /// # Returns
 ///
-/// - `ToolFilterOutcome` - Deterministically sorted active schemas, deferred domains, and exact saved schema token count.
+/// - `ToolFilterOutcome` - Bit-stable base prefix plus monotonically appended expanded schemas, deferred domains, and saved schema token count.
 #[must_use]
 pub fn filter_tools_for_turn(
     all_tools: &[Value],
     role: AgentCoordinationRole,
-    prompt_and_context: &str,
+    _prompt_and_context: &str,
     expanded_domains: &[ToolDomain],
     plugin_tools: &[PluginToolSpec],
 ) -> ToolFilterOutcome {
-    let lower: String = prompt_and_context.to_ascii_lowercase();
-    let mut active_set: HashSet<ToolDomain> = HashSet::new();
-    let _: bool = active_set.insert(ToolDomain::Core);
-    let _: bool = active_set.insert(ToolDomain::WorkspaceRead);
+    let mut base_domains: HashSet<ToolDomain> = HashSet::new();
+    let _: bool = base_domains.insert(ToolDomain::Core);
+    let _: bool = base_domains.insert(ToolDomain::WorkspaceRead);
     match role {
         AgentCoordinationRole::Builder => {
-            let _: bool = active_set.insert(ToolDomain::WorkspaceWrite);
-            let _: bool = active_set.insert(ToolDomain::Shell);
+            let _: bool = base_domains.insert(ToolDomain::WorkspaceWrite);
+            let _: bool = base_domains.insert(ToolDomain::Shell);
         }
         AgentCoordinationRole::Coordinator => {
-            let _: bool = active_set.insert(ToolDomain::WorkspaceWrite);
-            let _: bool = active_set.insert(ToolDomain::Shell);
-            let _: bool = active_set.insert(ToolDomain::SubAgent);
-            let _: bool = active_set.insert(ToolDomain::A2a);
+            let _: bool = base_domains.insert(ToolDomain::WorkspaceWrite);
+            let _: bool = base_domains.insert(ToolDomain::Shell);
+            let _: bool = base_domains.insert(ToolDomain::SubAgent);
+            let _: bool = base_domains.insert(ToolDomain::A2a);
         }
         AgentCoordinationRole::Researcher
         | AgentCoordinationRole::Reviewer
         | AgentCoordinationRole::PlanReadOnly => {}
     }
-    if matches_any_keyword(&lower, &INTENT_SCHEDULE_KEYWORDS) {
-        let _: bool = active_set.insert(ToolDomain::Schedule);
-    }
-    if matches_any_keyword(&lower, &INTENT_VOICE_KEYWORDS) {
-        let _: bool = active_set.insert(ToolDomain::Voice);
-    }
-    if matches_any_keyword(&lower, &INTENT_CLIENT_KEYWORDS) {
-        let _: bool = active_set.insert(ToolDomain::ClientControl);
-    }
-    if matches_any_keyword(&lower, &INTENT_ANALYTICS_KEYWORDS) {
-        let _: bool = active_set.insert(ToolDomain::Analytics);
-    }
-    if matches_any_keyword(&lower, &INTENT_SUBAGENT_KEYWORDS) {
-        let _: bool = active_set.insert(ToolDomain::SubAgent);
-    }
-    if matches_any_keyword(&lower, &INTENT_MCP_KEYWORDS) {
-        let _: bool = active_set.insert(ToolDomain::Mcp);
-    }
-    if matches_any_keyword(&lower, &INTENT_A2A_KEYWORDS) {
-        let _: bool = active_set.insert(ToolDomain::A2a);
-    }
+    base_domains.retain(|dom: &ToolDomain| is_domain_authorized_for_role(role, *dom));
+    let mut ordered_extra_domains: Vec<ToolDomain> = Vec::new();
     for extra in expanded_domains.iter() {
-        if is_domain_authorized_for_role(role, *extra) {
-            let _: bool = active_set.insert(*extra);
+        if is_domain_authorized_for_role(role, *extra)
+            && !base_domains.contains(extra)
+            && !ordered_extra_domains.contains(extra)
+        {
+            ordered_extra_domains.push(*extra);
         }
     }
-    active_set.retain(|dom: &ToolDomain| is_domain_authorized_for_role(role, *dom));
+    let mut active_set: HashSet<ToolDomain> = base_domains.clone();
+    for dom in ordered_extra_domains.iter() {
+        let _: bool = active_set.insert(*dom);
+    }
     let mut deferred_set: HashSet<ToolDomain> = HashSet::new();
-    let mut selected: Vec<Value> = Vec::with_capacity(all_tools.len());
+    let mut base_selected: Vec<Value> = Vec::with_capacity(all_tools.len());
+    let mut extra_by_domain: HashMap<ToolDomain, Vec<Value>> = HashMap::new();
     for schema in all_tools.iter() {
         let name: &str = schema_tool_name(schema);
         if name.is_empty() {
@@ -384,16 +358,25 @@ pub fn filter_tools_for_turn(
         if !is_domain_authorized_for_role(role, domain) {
             continue;
         }
-        if active_set.contains(&domain) {
-            selected.push(schema.clone());
+        if base_domains.contains(&domain) {
+            base_selected.push(schema.clone());
+        } else if active_set.contains(&domain) {
+            extra_by_domain
+                .entry(domain)
+                .or_default()
+                .push(schema.clone());
         } else {
             let _: bool = deferred_set.insert(domain);
         }
     }
-    if deferred_set.is_empty() {
-        selected.retain(|s: &Value| schema_tool_name(s) != TOOL_EXPAND_TOOLSET);
+    base_selected.sort_by(|a: &Value, b: &Value| schema_tool_name(a).cmp(schema_tool_name(b)));
+    let mut selected: Vec<Value> = base_selected;
+    for dom in ordered_extra_domains.iter() {
+        if let Some(mut dom_tools) = extra_by_domain.remove(dom) {
+            dom_tools.sort_by(|a: &Value, b: &Value| schema_tool_name(a).cmp(schema_tool_name(b)));
+            selected.extend(dom_tools);
+        }
     }
-    selected.sort_by(|a: &Value, b: &Value| schema_tool_name(a).cmp(schema_tool_name(b)));
     let mut active_domains: Vec<ToolDomain> = active_set.into_iter().collect();
     active_domains.sort();
     let mut deferred_domains: Vec<ToolDomain> = deferred_set.into_iter().collect();
@@ -519,6 +502,7 @@ pub fn execute_expand_toolset_tool(
         .unwrap_or("");
     let mut unlocked: Vec<Value> = Vec::new();
     let mut denied: Vec<Value> = Vec::new();
+    let mut newly_unlocked: Vec<ToolDomain> = Vec::new();
     for token in raw.split(|c: char| c == ',' || c == ';' || c.is_whitespace()) {
         let trimmed: &str = token.trim();
         if trimmed.is_empty() {
@@ -529,14 +513,16 @@ pub fn execute_expand_toolset_tool(
             continue;
         };
         if is_domain_authorized_for_role(role, dom) {
-            if !expanded_domains.contains(&dom) {
-                expanded_domains.push(dom);
+            if !expanded_domains.contains(&dom) && !newly_unlocked.contains(&dom) {
+                newly_unlocked.push(dom);
             }
             unlocked.push(Value::String(dom.as_str().to_string()));
         } else {
             denied.push(Value::String(dom.as_str().to_string()));
         }
     }
+    newly_unlocked.sort();
+    expanded_domains.extend(newly_unlocked);
     let payload: Value = coord_json_obj(vec![
         (JKEY_OK, Value::Bool(!unlocked.is_empty())),
         (CKEY_UNLOCKED, Value::Array(unlocked)),
