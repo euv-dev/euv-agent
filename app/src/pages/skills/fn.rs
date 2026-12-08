@@ -1,5 +1,26 @@
 use super::*;
 
+/// Builds a [`DotAgentsSkillStore`] bound to `state`'s active workspace and persistent home directory.
+///
+/// # Arguments
+///
+/// - `&AgentClientState` - Shared reactive client state.
+///
+/// # Returns
+///
+/// - `DotAgentsSkillStore` - Skill store scoped to the active workspace and persistent home.
+#[must_use]
+fn skill_store_for_state(state: &AgentClientState) -> DotAgentsSkillStore {
+    let ws_root: PathBuf = state.get_engine().workspace_root();
+    let user_home: Option<PathBuf> = state
+        .active_persistent_home_dir()
+        .or_else(default_skill_user_home);
+    let sources_path: PathBuf = state
+        .active_persistent_data_dir()
+        .join(SKILL_SOURCES_FILE_NAME);
+    DotAgentsSkillStore::new(ws_root, user_home, sources_path)
+}
+
 /// Mounts a unified `28px` `RADIUS_PILL` action button matching `euv-ui` hover invariance across all 34 themes.
 ///
 /// # Arguments
@@ -1090,8 +1111,8 @@ fn mount_managed_skill_card(
     let del_scope: SkillInstallScope = item.get_scope();
     let st_del: AgentClientState = state.clone();
     let on_delete = move |_: &UiEvent| {
-        let ws_root: PathBuf = st_del.get_engine().workspace_root();
-        match delete_managed_skill(&ws_root, &del_name, del_scope) {
+        let store: DotAgentsSkillStore = skill_store_for_state(&st_del);
+        match store.delete_skill(&del_name, del_scope) {
             Ok(()) => {
                 st_del.unload_progressive_skill(&del_name);
                 let _: bool = notice_sig.set((
@@ -1260,13 +1281,13 @@ pub fn mount_skills_manager_section(state: &AgentClientState, tokens: ThemeToken
                 SkillInstallScope::from_index(scope_idx_sig.get_untracked());
             #[cfg(not(target_arch = "wasm32"))]
             {
-                let ws_root: PathBuf = st_fetch.get_engine().workspace_root();
+                let store: DotAgentsSkillStore = skill_store_for_state(&st_fetch);
                 let _: bool = busy_sig.set(SKILLS_MSG_FETCHING_REMOTE.to_string());
                 let _: bool = notice_sig.set((false, SKILLS_MSG_FETCHING_REMOTE.to_string()));
                 let (tx, rx): SkillFetchChannel = channel();
                 let _: JoinHandle<()> = spawn(move || {
                     let res: Result<SkillFetchOutcome, String> =
-                        fetch_skill_from_url(&ws_root, &raw_url, target_scope, None);
+                        store.fetch_from_url(&raw_url, target_scope, None);
                     let _: Result<(), SendError<Result<SkillFetchOutcome, String>>> = tx.send(res);
                 });
                 schedule_fetch_poll(
@@ -1368,8 +1389,8 @@ pub fn mount_skills_manager_section(state: &AgentClientState, tokens: ThemeToken
                 live_tok,
             ));
         }
-        let ws_root: PathBuf = st_conflict.get_engine().workspace_root();
-        let items: Vec<ManagedSkillItem> = list_managed_skills(&ws_root);
+        let store: DotAgentsSkillStore = skill_store_for_state(&st_conflict);
+        let items: Vec<ManagedSkillItem> = store.list_skills();
         let mut seen_dups: BTreeSet<String> = BTreeSet::new();
         for item in items.iter() {
             if item.get_has_duplicate_across_scopes()
@@ -1402,8 +1423,8 @@ pub fn mount_skills_manager_section(state: &AgentClientState, tokens: ThemeToken
         let live_tok: ThemeTokens = use_live_tokens(tokens);
         let _: u64 = refresh_rev.get();
         let prog: ProgressiveContextState = prog_sig.get();
-        let ws_root: PathBuf = st_list.get_engine().workspace_root();
-        let items: Vec<ManagedSkillItem> = list_managed_skills(&ws_root);
+        let store: DotAgentsSkillStore = skill_store_for_state(&st_list);
+        let items: Vec<ManagedSkillItem> = store.list_skills();
         if items.is_empty() {
             let empty: NodeId = view! {
                 EuvEmpty {

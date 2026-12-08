@@ -79,6 +79,9 @@ pub const EMPTY_JSON_OBJECT_SCHEMA: &str = r#"{"type":"object","properties":{}}"
 pub(crate) const EUV_AGENT_HOME_DIR_NAME: &str = ".euv-agent";
 
 #[cfg(not(target_arch = "wasm32"))]
+pub(crate) const ENV_EUV_AGENT_HOME: &str = "EUV_AGENT_HOME";
+
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const ENV_HOME: &str = "HOME";
 
 #[cfg(not(target_arch = "wasm32"))]

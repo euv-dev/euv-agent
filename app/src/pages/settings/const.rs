@@ -333,10 +333,26 @@ pub const SET_BTN_COMPACT_NOW: &str = "Compact Now";
 pub const SET_COMPACT_TRIGGER_MANUAL: &str = "manual";
 
 /// Section title for unified portable configuration and 2nd-level secrets vault paths.
-pub const SET_SEC_STORAGE_TITLE: &str = "Storage";
+pub const SET_SEC_STORAGE_TITLE: &str = "Persistent Storage & Reinstall Survival";
 
 /// Section subtitle explaining single-file config portability and automatic secret redaction.
-pub const SET_SEC_STORAGE_SUB: &str = "Config & secrets paths";
+pub const SET_SEC_STORAGE_SUB: &str = "Uninstall-proof configs, downloads, and secrets";
+
+/// Row label for the active persistent `.euv-agent` home data directory.
+pub const SET_ROW_PERSISTENT_HOME_LABEL: &str = "Persistent Data Directory";
+
+/// Badge label shown when configs, threads, skills, and downloads survive app uninstall and reinstall.
+pub const SET_BADGE_SURVIVES_UNINSTALL: &str = "Survives Uninstall";
+
+/// Badge label shown on Android while data is still inside the ephemeral app sandbox.
+pub const SET_BADGE_APP_SANDBOX: &str = "App Sandbox — Grant Storage Access";
+
+/// Button label launching Android All Files Access settings for uninstall-proof storage.
+pub const SET_BTN_GRANT_STORAGE: &str = "Grant Storage Access";
+
+/// Accessibility label for the Android persistent storage permission button.
+pub const SET_A11Y_GRANT_STORAGE: &str =
+    "Grant persistent shared storage access so data survives app uninstall";
 
 /// Row label for the unified portable config file path.
 pub const SET_ROW_CONFIG_PATH_LABEL: &str = "config.json";

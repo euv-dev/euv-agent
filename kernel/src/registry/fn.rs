@@ -1,5 +1,31 @@
 use super::*;
 
+/// Resolves the active persistent user home directory (`EUV_AGENT_HOME` -> `HOME` -> `USERPROFILE`).
+///
+/// # Returns
+///
+/// - `Option<PathBuf>` - Resolved persistent user home directory when available.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+fn resolve_kernel_home_dir() -> Option<PathBuf> {
+    if let Ok(agent_home) = env::var(ENV_VAR_EUV_AGENT_HOME)
+        && !agent_home.trim().is_empty()
+    {
+        return Some(PathBuf::from(agent_home));
+    }
+    if let Ok(home) = env::var(ENV_VAR_HOME)
+        && !home.trim().is_empty()
+    {
+        return Some(PathBuf::from(home));
+    }
+    if let Ok(profile) = env::var(ENV_VAR_USERPROFILE)
+        && !profile.trim().is_empty()
+    {
+        return Some(PathBuf::from(profile));
+    }
+    None
+}
+
 /// Returns the default persistent path (`~/.euv-agent/plugins.json`) for storing plugin enablement and imported records.
 ///
 /// # Returns
@@ -8,17 +34,8 @@ use super::*;
 #[cfg(not(target_arch = "wasm32"))]
 #[must_use]
 pub fn default_plugins_config_path() -> PathBuf {
-    if let Ok(home) = env::var(ENV_VAR_HOME)
-        && !home.trim().is_empty()
-    {
-        return PathBuf::from(home)
-            .join(KERNEL_CONFIG_DIR_NAME)
-            .join(PLUGINS_CONFIG_FILE_NAME);
-    }
-    if let Ok(profile) = env::var(ENV_VAR_USERPROFILE)
-        && !profile.trim().is_empty()
-    {
-        return PathBuf::from(profile)
+    if let Some(home) = resolve_kernel_home_dir() {
+        return home
             .join(KERNEL_CONFIG_DIR_NAME)
             .join(PLUGINS_CONFIG_FILE_NAME);
     }
@@ -44,19 +61,8 @@ pub fn default_plugins_config_path() -> PathBuf {
 #[cfg(not(target_arch = "wasm32"))]
 #[must_use]
 pub fn default_plugins_dir_path() -> PathBuf {
-    if let Ok(home) = env::var(ENV_VAR_HOME)
-        && !home.trim().is_empty()
-    {
-        return PathBuf::from(home)
-            .join(KERNEL_CONFIG_DIR_NAME)
-            .join(PLUGINS_DIR_NAME);
-    }
-    if let Ok(profile) = env::var(ENV_VAR_USERPROFILE)
-        && !profile.trim().is_empty()
-    {
-        return PathBuf::from(profile)
-            .join(KERNEL_CONFIG_DIR_NAME)
-            .join(PLUGINS_DIR_NAME);
+    if let Some(home) = resolve_kernel_home_dir() {
+        return home.join(KERNEL_CONFIG_DIR_NAME).join(PLUGINS_DIR_NAME);
     }
     PathBuf::from(KERNEL_CONFIG_DIR_NAME).join(PLUGINS_DIR_NAME)
 }

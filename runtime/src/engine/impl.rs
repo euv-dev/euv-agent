@@ -188,6 +188,25 @@ impl AgentRuntimeEngine {
         guard.user_home_path().map(Path::to_path_buf)
     }
 
+    /// Updates the configured user home directory for this runtime engine and immediately rescans Tier 0 progressive rules and skills.
+    ///
+    /// # Arguments
+    ///
+    /// - `Option<PathBuf>` - New persistent user home directory.
+    ///
+    /// # Returns
+    ///
+    /// - `ProgressiveContextState` - Refreshed Tier 0 progressive disclosure state.
+    #[must_use]
+    pub fn set_user_home(&self, user_home: Option<PathBuf>) -> ProgressiveContextState {
+        let mut guard: RwLockWriteGuard<'_, RuntimeInner> = self.write_inner();
+        let ws: PathBuf = guard.get_workspace_root().clone();
+        guard.set_user_home(user_home);
+        let rescanned: ProgressiveContextState = scan_tier0_metadata(&ws, guard.user_home_path());
+        guard.set_progressive(rescanned.clone());
+        rescanned
+    }
+
     /// Updates the workspace root directory and immediately rescans Tier 0 progressive metadata.
     ///
     /// # Arguments

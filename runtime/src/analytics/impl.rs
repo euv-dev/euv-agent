@@ -15,7 +15,7 @@ impl AnalyticsStore {
     pub fn open(path: PathBuf) -> Self {
         let loaded: Vec<SessionUsageEvent> = load_analytics_events(&path);
         Self {
-            path,
+            path: Arc::new(RwLock::new(path)),
             events: Arc::new(RwLock::new(loaded)),
         }
     }
@@ -51,7 +51,7 @@ impl AnalyticsStore {
             let _: Vec<SessionUsageEvent> = clean.drain(..excess).collect();
         }
         Self {
-            path,
+            path: Arc::new(RwLock::new(path)),
             events: Arc::new(RwLock::new(clean)),
         }
     }
@@ -60,11 +60,62 @@ impl AnalyticsStore {
     ///
     /// # Returns
     ///
-    /// - `&Path` - Configured `analytics.json` path.
+    /// - `PathBuf` - Configured `analytics.json` path.
     #[must_use]
-    pub fn path(&self) -> &Path {
+    pub fn path(&self) -> PathBuf {
         let Self { path, .. } = self;
-        path.as_path()
+        if let Ok(guard) = path.try_read() {
+            return guard.clone();
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if Handle::try_current().is_ok() {
+                block_in_place(|| path.blocking_read().clone())
+            } else {
+                path.blocking_read().clone()
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            path.try_read()
+                .map(|guard: RwLockReadGuard<'_, PathBuf>| guard.clone())
+                .unwrap_or_default()
+        }
+    }
+
+    /// Rebinds this analytics store to `new_path` across all cloned handles and reloads persisted events from disk.
+    ///
+    /// # Arguments
+    ///
+    /// - `PathBuf` - Relocated `analytics.json` persistence path.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Number of reloaded usage events.
+    pub fn rebind_and_reload(&self, new_path: PathBuf) -> usize {
+        let loaded: Vec<SessionUsageEvent> = load_analytics_events(&new_path);
+        let count: usize = loaded.len();
+        {
+            let Self { path, .. } = self;
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let mut pguard: RwLockWriteGuard<'_, PathBuf> = if Handle::try_current().is_ok() {
+                    block_in_place(|| path.blocking_write())
+                } else {
+                    path.blocking_write()
+                };
+                *pguard = new_path;
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                if let Ok(mut pguard) = path.try_write() {
+                    *pguard = new_path;
+                }
+            }
+        }
+        let mut guard: RwLockWriteGuard<'_, Vec<SessionUsageEvent>> = self.write_events();
+        *guard = loaded;
+        count
     }
 
     /// Appends a sanitized [`SessionUsageEvent`], enforces the 20,000-event ring cap, and persists atomically to disk.
@@ -86,7 +137,8 @@ impl AnalyticsStore {
             }
             guard.clone()
         };
-        save_analytics_events(self.path(), &snapshot)
+        let target: PathBuf = self.path();
+        save_analytics_events(&target, &snapshot)
     }
 
     /// Clears all recorded events in memory and persists an empty `analytics.json` array.
@@ -99,7 +151,8 @@ impl AnalyticsStore {
             let mut guard: RwLockWriteGuard<'_, Vec<SessionUsageEvent>> = self.write_events();
             guard.clear();
         }
-        save_analytics_events(self.path(), &[])
+        let target: PathBuf = self.path();
+        save_analytics_events(&target, &[])
     }
 
     /// Returns a cloned snapshot of all retained [`SessionUsageEvent`] entries.

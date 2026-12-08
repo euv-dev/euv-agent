@@ -441,11 +441,41 @@ impl AgentClientState {
         let voice_call_controller: VoiceCallController =
             VoiceCallController::new(voice_engine.clone());
         let initial_voice_call_snapshot: VoiceCallSnapshot = voice_call_controller.snapshot();
+        let initial_user_home: Option<PathBuf> = engine.user_home();
+        let initial_survives_uninstall: bool =
+            is_persistent_home_uninstall_proof(initial_user_home.as_deref(), platform);
+        let initial_storage_note: String = if initial_survives_uninstall {
+            PERSISTENT_STORAGE_NOTE_SURVIVES.to_string()
+        } else {
+            PERSISTENT_STORAGE_NOTE_SANDBOX.to_string()
+        };
+        let initial_data_dir_display: String = client_config_path
+            .parent()
+            .filter(|p: &&Path| !p.as_os_str().is_empty())
+            .unwrap_or(client_config_path.as_path())
+            .to_string_lossy()
+            .into_owned();
+        let initial_cfg_display: String = client_config_path.to_string_lossy().into_owned();
+        let initial_vault_display: String = secrets_vault_path.to_string_lossy().into_owned();
+        let persistent_paths: SharedPersistentStoragePaths =
+            Rc::new(RefCell::new(PersistentStoragePaths {
+                user_home: initial_user_home,
+                platform,
+                client_config_path,
+                secrets_vault_path,
+                model_config_path,
+                threads_store_path,
+                paired_pcs_path,
+                schedule_config_path,
+                preferences_path,
+                voice_config_path,
+                headless_isolated,
+            }));
         let client: Self = Self {
             theme,
             settings_modal_open: Signal::new(false),
             models_modal_open: Signal::new(false),
-            model_config_path,
+            persistent_paths,
             model_store: Signal::new(initial_model_store),
             model_form_id: Signal::new(init_form_id),
             model_form_name: Signal::new(init_form_name),
@@ -478,8 +508,6 @@ impl AgentClientState {
             mobile_pane: Signal::new(MobileWorkspacePane::Chat),
             mobile_nav_key: Signal::new(MOBILE_TAB_CHAT.to_string()),
             threads: Signal::new(initial_threads),
-            threads_store_path,
-            headless_isolated,
             active_thread_id: Signal::new(initial_active_thread_id),
             next_thread_seq: Rc::new(Cell::new(initial_next_thread_seq)),
             reduced_motion: Signal::new(initial_prefs.get_reduced_motion()),
@@ -492,7 +520,6 @@ impl AgentClientState {
             peer_endpoint_input: Signal::new(initial_peer_endpoint),
             peer_connection: Signal::new(initial_peer),
             last_peer_event_seq: Signal::new(0),
-            paired_pcs_path,
             paired_pcs: Signal::new(initial_paired_pcs),
             active_thread_target: Signal::new(initial_active_thread_target),
             local_pair_qr_uri: Signal::new(String::new()),
@@ -563,7 +590,6 @@ impl AgentClientState {
             swarm_post_input: Signal::new(String::new()),
             swarm_ws_mode_idx: Signal::new(0),
             next_msg_seq: Rc::new(Cell::new(initial_next_msg_seq)),
-            schedule_config_path,
             scheduled_tasks: Signal::new(initial_schedules),
             schedule_form_name: Signal::new(String::new()),
             schedule_form_prompt: Signal::new(String::new()),
@@ -572,7 +598,6 @@ impl AgentClientState {
             plugin_registry,
             plugin_snapshots: Signal::new(initial_plugin_snapshots),
             active_plugin_view_id: Signal::new(VIEW_ID_CORE_CHAT.to_string()),
-            preferences_path,
             user_preferences: Signal::new(initial_prefs),
             command_palette_open: Signal::new(false),
             command_palette_query: Signal::new(String::new()),
@@ -582,7 +607,6 @@ impl AgentClientState {
             plugin_import_json_input: Signal::new(String::new()),
             plugin_status_notice: Signal::new(String::new()),
             plugin_view_outputs: Signal::new(BTreeMap::new()),
-            voice_config_path,
             voice_engine,
             voice_config: Signal::new(initial_voice_config),
             voice_status: Signal::new(initial_voice_status),
@@ -595,8 +619,6 @@ impl AgentClientState {
             voice_studio_notice: Signal::new(String::new()),
             #[cfg(not(target_arch = "wasm32"))]
             pending_voice_rxs: Rc::new(RefCell::new(Vec::new())),
-            client_config_path,
-            secrets_vault_path,
             subagent_scheduler,
             analytics_store,
             analytics_granularity: Signal::new(initial_analytics_gran),
@@ -623,6 +645,12 @@ impl AgentClientState {
             a2a_peer_token_input: Signal::new(String::new()),
             a2a_send_msg_input: Signal::new(String::new()),
             a2a_status_notice: Signal::new(String::new()),
+            persistent_home_path: Signal::new(initial_data_dir_display),
+            client_config_display_path: Signal::new(initial_cfg_display),
+            secrets_vault_display_path: Signal::new(initial_vault_display),
+            persistent_storage_survives_uninstall: Signal::new(initial_survives_uninstall),
+            persistent_storage_status_note: Signal::new(initial_storage_note),
+            android_grant_storage_cb: Rc::new(RefCell::new(None)),
         };
         client.sync_pc_bridge_active_model();
         client.refresh_composer_telemetry();
@@ -652,7 +680,7 @@ impl AgentClientState {
 
     /// Atomically persists all conversation threads and active selection to `~/.euv-agent/threads.json` (skipped during headless isolated test sessions).
     pub fn persist_threads_store(&self) {
-        if self.get_headless_isolated() {
+        if self.is_headless_isolated() {
             return;
         }
         let bundle: PersistedThreadsBundle = PersistedThreadsBundle::new(
@@ -660,7 +688,8 @@ impl AgentClientState {
             self.get_active_thread_id().get_untracked(),
             self.get_threads().get_untracked(),
         );
-        if let Err(err) = save_threads_bundle(self.get_threads_store_path(), &bundle) {
+        let threads_path: PathBuf = self.active_threads_store_path();
+        if let Err(err) = save_threads_bundle(&threads_path, &bundle) {
             self.push_log(
                 LogLevel::Warn,
                 LOG_SRC_PREFS,
@@ -1404,9 +1433,9 @@ impl AgentClientState {
         let _: bool = self.get_model_store().set(store);
         self.persist_unified_client_config();
         let redacted_store: ModelConfigStore = self.get_model_store().get_untracked();
-        if self.get_model_config_path() != &default_model_config_path()
-            && let Err(err_msg) =
-                save_model_config_store(self.get_model_config_path(), &redacted_store)
+        let model_path: PathBuf = self.active_model_config_path();
+        if model_path != default_model_config_path()
+            && let Err(err_msg) = save_model_config_store(&model_path, &redacted_store)
         {
             self.push_log(LogLevel::Error, LOG_SRC_MODEL, err_msg);
         }
@@ -1570,25 +1599,20 @@ impl AgentClientState {
 
     /// Imports custom model providers discovered in local `~/.codex/config.toml`, `~/.config/opencode/opencode.json`, and `~/.cline/data/settings/providers.json`.
     pub fn import_local_agent_configs(&self) {
-        #[cfg(not(target_arch = "wasm32"))]
-        let home_dir: Option<PathBuf> = env::var("HOME")
-            .or_else(|_: env::VarError| env::var("USERPROFILE"))
-            .ok()
-            .map(PathBuf::from);
-        #[cfg(target_arch = "wasm32")]
-        let home_dir: Option<PathBuf> = None;
+        let home_dir: Option<PathBuf> = self
+            .active_persistent_home_dir()
+            .or_else(resolve_persistent_home_dir);
         let Some(home) = home_dir else {
-            let _: bool = self.get_model_status_notice().set_if_changed(
-                "Unable to locate user home directory for config import.".to_string(),
-            );
+            let _: bool = self
+                .get_model_status_notice()
+                .set_if_changed(ERR_IMPORT_HOME_UNAVAILABLE.to_string());
             return;
         };
         let discovered: Vec<ModelProviderProfile> = import_external_agent_model_configs(&home);
         if discovered.is_empty() {
-            let _: bool = self.get_model_status_notice().set_if_changed(
-                "No custom providers found in ~/.codex, ~/.config/opencode, or ~/.cline."
-                    .to_string(),
-            );
+            let _: bool = self
+                .get_model_status_notice()
+                .set_if_changed(MSG_IMPORT_NO_PROVIDERS.to_string());
             return;
         }
         let imported_count: usize = discovered.len();
@@ -4582,7 +4606,8 @@ impl AgentClientState {
             recent.insert(0, canonical_str.clone());
             recent.truncate(MAX_RECENT_WORKSPACES);
             let _: bool = self.get_recent_workspaces().set(recent.clone());
-            save_recent_workspaces(self.get_client_config_path(), &recent);
+            let cfg_path: PathBuf = self.active_client_config_path();
+            save_recent_workspaces(&cfg_path, &recent);
             let banner: String = format!("Workspace switched to {canonical_str}");
             let _: bool = self.get_status_banner().set_if_changed(banner.clone());
             self.push_log(LogLevel::Info, LOG_SRC_EXEC, banner);
@@ -5123,14 +5148,15 @@ impl AgentClientState {
 
     /// Atomically persists the paired PCs store to `~/.euv-agent/paired_pcs.json` (skipped during headless isolated test sessions).
     pub fn persist_paired_pcs_store(&self) {
-        if self.get_headless_isolated() {
+        if self.is_headless_isolated() {
             return;
         }
         let store: PairedPcStore = PairedPcStore::new(
             PAIRED_PC_STORE_VERSION,
             self.get_paired_pcs().get_untracked(),
         );
-        if let Err(err) = save_paired_pcs(self.get_paired_pcs_path(), &store) {
+        let paired_path: PathBuf = self.active_paired_pcs_path();
+        if let Err(err) = save_paired_pcs(&paired_path, &store) {
             self.push_log(
                 LogLevel::Warn,
                 LOG_SRC_PEER,
@@ -9049,6 +9075,559 @@ impl AgentClientState {
         false
     }
 
+    /// Returns the active unified portable client configuration path (`~/.euv-agent/config.json`).
+    ///
+    /// # Returns
+    ///
+    /// - `PathBuf` - Active `config.json` path (updates live on persistent home relocation).
+    #[must_use]
+    pub fn active_client_config_path(&self) -> PathBuf {
+        let Self {
+            persistent_paths, ..
+        } = self;
+        persistent_paths.borrow().client_config_path.clone()
+    }
+
+    /// Returns the active separate local secrets vault path (`~/.euv-agent/secrets.json`).
+    ///
+    /// # Returns
+    ///
+    /// - `PathBuf` - Active `secrets.json` path.
+    #[must_use]
+    pub fn active_secrets_vault_path(&self) -> PathBuf {
+        let Self {
+            persistent_paths, ..
+        } = self;
+        persistent_paths.borrow().secrets_vault_path.clone()
+    }
+
+    /// Returns the active custom model configuration path (`~/.euv-agent/models.json`).
+    ///
+    /// # Returns
+    ///
+    /// - `PathBuf` - Active `models.json` path.
+    #[must_use]
+    pub fn active_model_config_path(&self) -> PathBuf {
+        let Self {
+            persistent_paths, ..
+        } = self;
+        persistent_paths.borrow().model_config_path.clone()
+    }
+
+    /// Updates the active custom model configuration path across all cloned handles.
+    ///
+    /// # Arguments
+    ///
+    /// - `PathBuf` - New `models.json` persistence path.
+    pub fn set_model_config_path(&self, path: PathBuf) {
+        let Self {
+            persistent_paths, ..
+        } = self;
+        persistent_paths.borrow_mut().model_config_path = path;
+    }
+
+    /// Returns the active persisted conversation threads path (`~/.euv-agent/threads.json`).
+    ///
+    /// # Returns
+    ///
+    /// - `PathBuf` - Active `threads.json` path.
+    #[must_use]
+    pub fn active_threads_store_path(&self) -> PathBuf {
+        let Self {
+            persistent_paths, ..
+        } = self;
+        persistent_paths.borrow().threads_store_path.clone()
+    }
+
+    /// Returns the active paired PCs store path (`~/.euv-agent/paired_pcs.json`).
+    ///
+    /// # Returns
+    ///
+    /// - `PathBuf` - Active `paired_pcs.json` path.
+    #[must_use]
+    pub fn active_paired_pcs_path(&self) -> PathBuf {
+        let Self {
+            persistent_paths, ..
+        } = self;
+        persistent_paths.borrow().paired_pcs_path.clone()
+    }
+
+    /// Returns the active scheduled tasks configuration path (`~/.euv-agent/schedules.json`).
+    ///
+    /// # Returns
+    ///
+    /// - `PathBuf` - Active `schedules.json` path.
+    #[must_use]
+    pub fn active_schedule_config_path(&self) -> PathBuf {
+        let Self {
+            persistent_paths, ..
+        } = self;
+        persistent_paths.borrow().schedule_config_path.clone()
+    }
+
+    /// Returns the active user preferences path (`~/.euv-agent/preferences.json`).
+    ///
+    /// # Returns
+    ///
+    /// - `PathBuf` - Active `preferences.json` path.
+    #[must_use]
+    pub fn active_preferences_path(&self) -> PathBuf {
+        let Self {
+            persistent_paths, ..
+        } = self;
+        persistent_paths.borrow().preferences_path.clone()
+    }
+
+    /// Returns the active voice configuration path (`~/.euv-agent/voice.json`).
+    ///
+    /// # Returns
+    ///
+    /// - `PathBuf` - Active `voice.json` path.
+    #[must_use]
+    pub fn active_voice_config_path(&self) -> PathBuf {
+        let Self {
+            persistent_paths, ..
+        } = self;
+        persistent_paths.borrow().voice_config_path.clone()
+    }
+
+    /// Returns the active persistent user home root directory, or `None` when running in isolated headless mode.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<PathBuf>` - Active persistent user home root directory.
+    #[must_use]
+    pub fn active_persistent_home_dir(&self) -> Option<PathBuf> {
+        let Self {
+            persistent_paths, ..
+        } = self;
+        persistent_paths.borrow().user_home.clone()
+    }
+
+    /// Returns the active persistent `.euv-agent` data directory path.
+    ///
+    /// # Returns
+    ///
+    /// - `PathBuf` - Active `.euv-agent` directory containing `config.json` and downloaded data.
+    #[must_use]
+    pub fn active_persistent_data_dir(&self) -> PathBuf {
+        let cfg_path: PathBuf = self.active_client_config_path();
+        cfg_path
+            .parent()
+            .filter(|p: &&Path| !p.as_os_str().is_empty())
+            .map(Path::to_path_buf)
+            .unwrap_or(cfg_path)
+    }
+
+    /// Returns whether this client instance is currently running in headless isolated test mode.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when thread and paired-PC writes are suppressed for headless isolation.
+    #[must_use]
+    pub fn is_headless_isolated(&self) -> bool {
+        let Self {
+            persistent_paths, ..
+        } = self;
+        persistent_paths.borrow().headless_isolated
+    }
+
+    /// Returns the active host [`DevicePlatform`] recorded for this client state.
+    ///
+    /// # Returns
+    ///
+    /// - `DevicePlatform` - Host platform classification (`Desktop` or `Mobile`).
+    #[must_use]
+    pub fn active_device_platform(&self) -> DevicePlatform {
+        let Self {
+            persistent_paths, ..
+        } = self;
+        persistent_paths.borrow().platform
+    }
+
+    /// Registers an optional host-provided native persistent storage permission launcher callback (such as Android `ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION`).
+    ///
+    /// # Arguments
+    ///
+    /// - `GrantFn` - Zero-argument callback that opens the platform's persistent storage permission UI.
+    pub fn register_android_grant_persistent_storage_callback<GrantFn>(&self, callback: GrantFn)
+    where
+        GrantFn: Fn() + Send + Sync + 'static,
+    {
+        let Self {
+            android_grant_storage_cb,
+            ..
+        } = self;
+        *android_grant_storage_cb.borrow_mut() = Some(Arc::new(callback));
+    }
+
+    /// Invokes the host OS persistent storage access flow (Android All Files Access settings) so user data can relocate out of the app sandbox into uninstall-proof storage.
+    pub fn request_persistent_storage_access_native(&self) {
+        let registered_cb: Option<AndroidGrantStorageCallback> = {
+            let Self {
+                android_grant_storage_cb,
+                ..
+            } = self;
+            android_grant_storage_cb.borrow().clone()
+        };
+        if let Some(cb) = registered_cb {
+            let _: bool = self
+                .get_status_banner()
+                .set_if_changed(MSG_PERSISTENT_STORAGE_SETTINGS_OPEN.to_string());
+            cb();
+            return;
+        }
+        #[cfg(target_os = "android")]
+        {
+            if dispatch_native_action(NATIVE_ACTION_GRANT_PERSISTENT_STORAGE, "", "") {
+                let _: bool = self
+                    .get_status_banner()
+                    .set_if_changed(MSG_PERSISTENT_STORAGE_SETTINGS_OPEN.to_string());
+                return;
+            }
+        }
+        let msg: String = ERR_PERSISTENT_STORAGE_ACTION_UNAVAILABLE.to_string();
+        let _: bool = self.get_status_banner().set_if_changed(msg.clone());
+        self.push_log(LogLevel::Info, LOG_SRC_STORAGE, msg);
+    }
+
+    /// Non-destructively migrates data from the current home into `new_home`, rebinds every storage path across all clones, and immediately hot-reloads models, secrets, preferences, threads, paired PCs, schedules, voice config & models, plugins, skills, A2A peers, and analytics into live reactive UI signals.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Path` - Target uninstall-proof persistent home root (e.g. `/storage/emulated/0/Documents/EuvAgent`).
+    ///
+    /// # Returns
+    ///
+    /// - `Result<String, String>` - Active `.euv-agent` persistent data directory string on success, or an I/O diagnostic error.
+    pub fn relocate_persistent_home(&self, new_home: &Path) -> Result<String, String> {
+        let raw_str: String = new_home.to_string_lossy().trim().to_string();
+        if raw_str.is_empty() {
+            return Err(ERR_PERSISTENT_HOME_EMPTY.to_string());
+        }
+        let target_home: PathBuf = PathBuf::from(&raw_str);
+        let target_data_dir: PathBuf = target_home.join(AGENT_CONFIG_DIR_NAME);
+        let target_agents_dir: PathBuf = target_home.join(DOT_AGENTS_DIR_NAME);
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            fs::create_dir_all(&target_data_dir).map_err(|err: io::Error| {
+                format!(
+                    "failed to initialize persistent data dir '{}': {err}",
+                    target_data_dir.display()
+                )
+            })?;
+        }
+        let (old_home, old_data_dir, platform): (Option<PathBuf>, PathBuf, DevicePlatform) = {
+            let Self {
+                persistent_paths, ..
+            } = self;
+            let guard: Ref<'_, PersistentStoragePaths> = persistent_paths.borrow();
+            let data_dir: PathBuf = guard
+                .client_config_path
+                .parent()
+                .filter(|p: &&Path| !p.as_os_str().is_empty())
+                .map(Path::to_path_buf)
+                .unwrap_or_else(|| guard.client_config_path.clone());
+            (guard.user_home.clone(), data_dir, guard.platform)
+        };
+        if old_data_dir != target_data_dir {
+            let _: usize = copy_dir_non_destructive(&old_data_dir, &target_data_dir)?;
+        }
+        if let Some(prev_home) = old_home.as_ref()
+            && prev_home != &target_home
+        {
+            let prev_agents: PathBuf = prev_home.join(DOT_AGENTS_DIR_NAME);
+            let _: usize = copy_dir_non_destructive(&prev_agents, &target_agents_dir)?;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Ok(raw_sandbox) = env::var(ENV_VAR_EUV_AGENT_APP_FILES_DIR)
+            && !raw_sandbox.trim().is_empty()
+        {
+            let sandbox_home: PathBuf = PathBuf::from(raw_sandbox.trim());
+            if sandbox_home != target_home {
+                let sandbox_data: PathBuf = sandbox_home.join(AGENT_CONFIG_DIR_NAME);
+                if sandbox_data != old_data_dir && sandbox_data != target_data_dir {
+                    let _: usize = copy_dir_non_destructive(&sandbox_data, &target_data_dir)?;
+                }
+                let sandbox_agents: PathBuf = sandbox_home.join(DOT_AGENTS_DIR_NAME);
+                if sandbox_agents != target_agents_dir {
+                    let _: usize = copy_dir_non_destructive(&sandbox_agents, &target_agents_dir)?;
+                }
+            }
+        }
+        let new_client_config_path: PathBuf = target_data_dir.join(CLIENT_CONFIG_FILE_NAME);
+        let new_preferences_path: PathBuf = target_data_dir.join(PREFERENCES_FILE_NAME);
+        let new_plugins_config_path: PathBuf = target_data_dir.join(PLUGINS_CONFIG_FILE_NAME);
+        let new_plugins_dir: PathBuf = target_data_dir.join(PLUGINS_DIR_NAME);
+        let new_voice_config_path: PathBuf = target_data_dir.join(VOICE_CONFIG_FILE_NAME);
+        let new_voice_models_dir: PathBuf = target_data_dir
+            .join(VOICE_MODELS_PARENT_DIR)
+            .join(VOICE_MODELS_SUBDIR_NAME);
+        let new_model_config_path: PathBuf = target_data_dir.join(MODEL_CONFIG_FILE_NAME);
+        let new_schedule_config_path: PathBuf = target_data_dir.join(SCHEDULE_FILE_NAME);
+        let new_threads_store_path: PathBuf = resolve_threads_store_path(&new_client_config_path);
+        let new_paired_pcs_path: PathBuf = resolve_paired_pcs_store_path(&new_client_config_path);
+        let new_analytics_path: PathBuf = target_data_dir.join(ANALYTICS_FILE_NAME);
+        let new_a2a_path: PathBuf = target_data_dir.join(A2A_PEERS_FILE_NAME);
+        let (reloaded_bundle, _reloaded_vault): (ClientConfigBundle, SecretVaultStore) =
+            load_client_config_bundle(&new_client_config_path);
+        let new_secrets_vault_path: PathBuf =
+            resolve_secrets_vault_path(&new_client_config_path, &reloaded_bundle);
+        {
+            let Self {
+                persistent_paths, ..
+            } = self;
+            let mut guard: RefMut<'_, PersistentStoragePaths> = persistent_paths.borrow_mut();
+            guard.user_home = Some(target_home.clone());
+            guard.client_config_path = new_client_config_path.clone();
+            guard.secrets_vault_path = new_secrets_vault_path.clone();
+            guard.model_config_path = new_model_config_path;
+            guard.threads_store_path = new_threads_store_path.clone();
+            guard.paired_pcs_path = new_paired_pcs_path.clone();
+            guard.schedule_config_path = new_schedule_config_path;
+            guard.preferences_path = new_preferences_path;
+            guard.voice_config_path = new_voice_config_path;
+            guard.headless_isolated = false;
+        }
+        let reloaded_prefs: UserPreferences = reloaded_bundle.get_preferences().sanitized();
+        let next_scheme: DesignScheme =
+            resolve_design_scheme_by_name(reloaded_prefs.get_design_scheme());
+        let next_mode: ThemeMode = if reloaded_prefs.is_dark_mode() {
+            ThemeMode::Dark
+        } else {
+            ThemeMode::Light
+        };
+        self.get_theme().select_scheme(next_scheme);
+        let _: bool = self.get_theme().get_mode().set_if_changed(next_mode);
+        let _: bool = self
+            .get_reduced_motion()
+            .set_if_changed(reloaded_prefs.get_reduced_motion());
+        let _: bool = self
+            .get_left_pane_open()
+            .set_if_changed(reloaded_prefs.get_default_left_pane_open());
+        let _: bool = self
+            .get_right_pane_open()
+            .set_if_changed(reloaded_prefs.get_default_right_pane_open());
+        let _: bool = self.get_user_preferences().set(reloaded_prefs);
+        let reloaded_models: ModelConfigStore = reloaded_bundle.get_models().clone();
+        let next_model_label: String = reloaded_models
+            .active_profile()
+            .map(|p: &ModelProviderProfile| p.get_model_id().clone())
+            .unwrap_or_else(|| MODEL_UNCONFIGURED_LABEL.to_string());
+        let active_model_idx: usize = reloaded_models
+            .get_profiles()
+            .iter()
+            .position(|p: &ModelProviderProfile| {
+                p.get_id().as_str() == reloaded_models.get_active_profile_id().as_str()
+            })
+            .unwrap_or(0);
+        if let Some(active_prof) = reloaded_models.active_profile().cloned() {
+            self.load_profile_into_form(&active_prof);
+        }
+        let _: bool = self.get_active_model().set_if_changed(next_model_label);
+        let _: bool = self
+            .get_selected_model_idx()
+            .set_if_changed(active_model_idx);
+        let _: bool = self.get_model_store().set(reloaded_models);
+        let peer_cfg: &PeerClientConfig = reloaded_bundle.get_peer();
+        let _: bool = self
+            .get_host_bind_input()
+            .set_if_changed(peer_cfg.get_host_bind_addr().clone());
+        let _: bool = self
+            .get_peer_endpoint_input()
+            .set_if_changed(peer_cfg.get_remote_endpoint().clone());
+        let next_peer_token: String = if peer_cfg.get_pairing_token_ref().trim().is_empty() {
+            DEFAULT_PAIRING_TOKEN.to_string()
+        } else {
+            peer_cfg.get_pairing_token_ref().clone()
+        };
+        let _: bool = self.get_peer_token_input().set_if_changed(next_peer_token);
+        let reloaded_paired_pcs: Vec<PairedPcProfile> =
+            load_paired_pcs(&new_paired_pcs_path).get_peers().clone();
+        let _: bool = self.get_paired_pcs().set(reloaded_paired_pcs);
+        if let Some(threads_bundle) = load_threads_bundle(&new_threads_store_path) {
+            let threads_list: Vec<AgentConversationThread> = threads_bundle.get_threads().clone();
+            if !threads_list.is_empty() {
+                let active_id: String = if threads_list.iter().any(|t: &AgentConversationThread| {
+                    t.get_id() == threads_bundle.get_active_thread_id()
+                }) {
+                    threads_bundle.get_active_thread_id().clone()
+                } else {
+                    threads_list[0].get_id().clone()
+                };
+                let mut max_thread_num: u64 = threads_list.len() as u64;
+                let mut max_msg_num: u64 = 0;
+                let mut run_map: BTreeMap<String, ThreadSidebarRuntime> = BTreeMap::new();
+                for item in threads_list.iter() {
+                    if let Some(suffix) = item.get_id().strip_prefix(DEFAULT_THREAD_ID_PREFIX)
+                        && let Ok(parsed_num) = suffix.parse::<u64>()
+                    {
+                        max_thread_num = max_thread_num.max(parsed_num);
+                    }
+                    for msg in item.get_messages().iter() {
+                        if let Some(suffix) = msg.get_id().strip_prefix(TURN_MSG_ID_PREFIX)
+                            && let Ok(parsed_msg) = suffix.parse::<u64>()
+                        {
+                            max_msg_num = max_msg_num.max(parsed_msg);
+                        }
+                    }
+                    let _: Option<ThreadSidebarRuntime> = run_map.insert(
+                        item.get_id().clone(),
+                        ThreadSidebarRuntime::new(
+                            item.get_last_run_status(),
+                            item.get_last_run_duration_secs(),
+                            0,
+                            String::new(),
+                        ),
+                    );
+                }
+                if let Some(entry) = threads_list
+                    .iter()
+                    .find(|t: &&AgentConversationThread| t.get_id().as_str() == active_id.as_str())
+                {
+                    let _: bool = self.get_chat_messages().set(entry.get_messages().clone());
+                    let _: bool = self
+                        .get_dynamic_blocks()
+                        .set(entry.get_dynamic_blocks().clone());
+                    let _: bool = self
+                        .get_message_blocks()
+                        .set(entry.get_message_blocks().clone());
+                    let _: bool = self
+                        .get_message_reasonings()
+                        .set(entry.get_message_reasonings().clone());
+                    let _: bool = self
+                        .get_thread_call_records()
+                        .set(entry.get_call_records().clone());
+                    let _: bool = self
+                        .get_task_charter()
+                        .set(entry.get_task_charter().clone());
+                    let _: bool = self
+                        .get_coordination_metrics()
+                        .set(entry.get_coordination_metrics().clone());
+                    let _: bool = self
+                        .get_queued_user_prompts()
+                        .set(entry.get_queued_prompts().clone());
+                    let _: bool = self
+                        .get_active_thread_target()
+                        .set(entry.get_execution_target().clone());
+                }
+                self.get_next_thread_seq()
+                    .set(max_thread_num.saturating_add(1));
+                self.get_next_msg_seq().set(max_msg_num.saturating_add(1));
+                let _: bool = self.get_thread_run_states().set(run_map);
+                let _: bool = self.get_threads().set(threads_list);
+                let _: bool = self.get_active_thread_id().set(active_id);
+            }
+        }
+        let reloaded_schedules: Vec<ScheduledAgentTask> = reloaded_bundle.get_schedules().clone();
+        self.get_next_schedule_seq()
+            .set((reloaded_schedules.len() as u64).saturating_add(1));
+        self.schedule_engine()
+            .sync_tasks(reloaded_schedules.clone());
+        let _: bool = self.get_scheduled_tasks().set(reloaded_schedules);
+        self.subagent_scheduler()
+            .replace_config_store(reloaded_bundle.get_subagents().sanitized());
+        let reloaded_voice: VoiceConfig = reloaded_bundle.get_voice().sanitized();
+        self.voice_engine()
+            .relocate_storage(new_voice_models_dir, reloaded_voice.clone());
+        let _: bool = self.get_voice_config().set(reloaded_voice);
+        let _: bool = self.get_voice_status().set(self.voice_engine().status());
+        let _: usize = self.analytics_store().rebind_and_reload(new_analytics_path);
+        let gran: AnalyticsGranularity = self.get_analytics_granularity().get_untracked();
+        let model_filter: Option<String> = self.get_analytics_model_filter().get_untracked();
+        let next_analytics_snap: AnalyticsDashboardSnapshot =
+            self.analytics_store()
+                .aggregate(gran, current_epoch_secs(), model_filter.as_deref());
+        let next_analytics_models: Vec<String> = next_analytics_snap
+            .get_models()
+            .iter()
+            .map(|row: &AnalyticsModelBreakdown| row.get_model_id().clone())
+            .collect();
+        let _: bool = self
+            .get_analytics_available_models()
+            .set(next_analytics_models);
+        let _: bool = self.get_analytics_snapshot().set(next_analytics_snap);
+        let reloaded_a2a: A2aPeerStore = self.a2a_registry().rebind_and_reload(new_a2a_path);
+        let _: bool = self.get_a2a_peers().set(reloaded_a2a.get_peers().clone());
+        let a2a_srv: &A2aServerConfig = reloaded_a2a.get_server();
+        let a2a_bind: String = if a2a_srv.get_bind_addr().trim().is_empty() {
+            A2A_DEFAULT_BIND_ADDR.to_string()
+        } else {
+            a2a_srv.get_bind_addr().clone()
+        };
+        let _: bool = self.get_a2a_bind_input().set_if_changed(a2a_bind);
+        let _: bool = self
+            .get_a2a_token_input()
+            .set_if_changed(a2a_srv.get_auth_token().clone());
+        let engine_ref: &AgentRuntimeEngine = self.get_engine();
+        let refreshed_prog: ProgressiveContextState =
+            engine_ref.set_user_home(Some(target_home.clone()));
+        let ws_root: PathBuf = engine_ref.workspace_root();
+        let perm_mode: PermissionMode = self.get_permission_policy().get_untracked().get_mode();
+        let tool_executor: SharedToolExecutor = create_shared_tool_executor(engine_ref.clone());
+        let mut rebuilt_reg: PluginRegistry = PluginRegistry::create(
+            ws_root.clone(),
+            perm_mode,
+            new_plugins_config_path,
+            new_plugins_dir,
+            tool_executor,
+        );
+        register_all_first_party_plugins_with_voice(
+            &mut rebuilt_reg,
+            self.subagent_scheduler().clone(),
+            self.analytics_store().clone(),
+            self.voice_engine().clone(),
+        );
+        rebuilt_reg.apply_persisted_config(reloaded_bundle.get_plugins());
+        let _: usize = engine_ref.sync_registry_skill_packs(&rebuilt_reg);
+        let next_plugin_snaps: Vec<PluginStatusSnapshot> = rebuilt_reg.snapshots();
+        {
+            let mut reg_guard: RwLockWriteGuard<'_, PluginRegistry> = self.write_plugin_registry();
+            *reg_guard = rebuilt_reg;
+        }
+        let synced_prog: ProgressiveContextState =
+            match engine_ref.dispatch_rpc(AgentRpcRequest::ScanProgressiveRules {
+                workspace_root: None,
+            }) {
+                AgentRpcResponse::ProgressiveState(prog) => prog,
+                _ => refreshed_prog,
+            };
+        let _: bool = self.get_progressive_state().set(synced_prog);
+        let _: bool = self.get_plugin_snapshots().set(next_plugin_snaps);
+        let ws_str: String = ws_root.to_string_lossy().into_owned();
+        let reloaded_recent: Vec<String> = load_recent_workspaces(&new_client_config_path, &ws_str);
+        let _: bool = self.get_recent_workspaces().set(reloaded_recent);
+        let data_dir_str: String = target_data_dir.to_string_lossy().into_owned();
+        let survives: bool =
+            is_persistent_home_uninstall_proof(Some(target_home.as_path()), platform);
+        let status_note: String = if survives {
+            PERSISTENT_STORAGE_NOTE_SURVIVES.to_string()
+        } else {
+            PERSISTENT_STORAGE_NOTE_SANDBOX.to_string()
+        };
+        let _: bool = self
+            .get_persistent_home_path()
+            .set_if_changed(data_dir_str.clone());
+        let _: bool = self
+            .get_client_config_display_path()
+            .set_if_changed(new_client_config_path.to_string_lossy().into_owned());
+        let _: bool = self
+            .get_secrets_vault_display_path()
+            .set_if_changed(new_secrets_vault_path.to_string_lossy().into_owned());
+        let _: bool = self
+            .get_persistent_storage_survives_uninstall()
+            .set_if_changed(survives);
+        let _: bool = self
+            .get_persistent_storage_status_note()
+            .set_if_changed(status_note);
+        self.sync_pc_bridge_active_model();
+        self.refresh_composer_telemetry();
+        let notice: String = format!("{MSG_PERSISTENT_STORAGE_RELOCATED_PREFIX}{data_dir_str}");
+        let _: bool = self.get_status_banner().set_if_changed(notice.clone());
+        self.push_log(LogLevel::Info, LOG_SRC_STORAGE, notice);
+        Ok(data_dir_str)
+    }
+
     /// Returns the display path string of the single portable client configuration file (`~/.euv-agent/config.json`).
     ///
     /// # Returns
@@ -9056,7 +9635,9 @@ impl AgentClientState {
     /// - `String` - Human-readable path to `config.json`.
     #[must_use]
     pub fn client_config_path_display(&self) -> String {
-        self.get_client_config_path().to_string_lossy().into_owned()
+        self.active_client_config_path()
+            .to_string_lossy()
+            .into_owned()
     }
 
     /// Returns the display path string of the separate local secrets vault (`~/.euv-agent/secrets.json`).
@@ -9066,7 +9647,9 @@ impl AgentClientState {
     /// - `String` - Human-readable path to `secrets.json`.
     #[must_use]
     pub fn secrets_vault_path_display(&self) -> String {
-        self.get_secrets_vault_path().to_string_lossy().into_owned()
+        self.active_secrets_vault_path()
+            .to_string_lossy()
+            .into_owned()
     }
 
     /// Resolves a secret reference (`{secret:...}`, `{env:...}`, or raw literal) against this client's local secrets vault.
@@ -9080,7 +9663,8 @@ impl AgentClientState {
     /// - `String` - Resolved secret string, or empty string when absent.
     #[must_use]
     pub fn resolve_runtime_secret(&self, raw: &str) -> String {
-        resolve_secret_value_from_path(raw, self.get_secrets_vault_path())
+        let vault_path: PathBuf = self.active_secrets_vault_path();
+        resolve_secret_value_from_path(raw, &vault_path)
     }
 
     /// Snapshots all live client settings into ONE portable `config.json`, redacting any plaintext API keys or tokens into `secrets.json` (`0600`).
@@ -9102,7 +9686,8 @@ impl AgentClientState {
             .set_schedules(current_schedules)
             .set_peer(peer_cfg)
             .set_subagents(self.subagent_scheduler().config_store_snapshot());
-        match save_client_config_bundle(self.get_client_config_path(), &bundle) {
+        let cfg_path: PathBuf = self.active_client_config_path();
+        match save_client_config_bundle(&cfg_path, &bundle) {
             Ok((redacted_bundle, _vault)) => {
                 let redacted_models: ModelConfigStore = redacted_bundle.get_models().clone();
                 if self.get_model_store().get_untracked() != redacted_models {

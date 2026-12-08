@@ -90,6 +90,15 @@ pub type AndroidQrScannerCallback = Arc<dyn Fn() + Send + Sync>;
 /// Optional registered host-native QR scanner callback slot invoked by `scan_qr_to_pair_pc`.
 pub type AndroidQrScannerSlot = Rc<RefCell<Option<AndroidQrScannerCallback>>>;
 
+/// Thread-safe callback launching the host persistent storage permission flow (Android All Files Access settings).
+pub type AndroidGrantStorageCallback = Arc<dyn Fn() + Send + Sync>;
+
+/// Optional registered host-native persistent storage permission launcher slot.
+pub type AndroidGrantStorageSlot = Rc<RefCell<Option<AndroidGrantStorageCallback>>>;
+
+/// Shared mutable storage path registry synchronized across all [`AgentClientState`] clones during hot relocation.
+pub type SharedPersistentStoragePaths = Rc<RefCell<PersistentStoragePaths>>;
+
 /// Thread-safe shared active model provider profile read by the PC-side [`PeerBridgeServer`] remote chat executor (`ZERO std::sync::Mutex`).
 pub type SharedPcModelProfile = Arc<RwLock<Option<ModelProviderProfile>>>;
 

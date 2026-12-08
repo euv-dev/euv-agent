@@ -23,9 +23,19 @@ pub use {euv_agent_kernel::*, euv_agent_plugins::*};
 
 #[cfg(target_arch = "wasm32")]
 use euv_automation::install_wasm_ai_protocol_bridge;
+use std::{
+    cell::{Cell, Ref, RefCell, RefMut},
+    collections::{BTreeMap, BTreeSet, HashMap},
+    ffi::OsStr,
+    fs,
+    io::Read,
+    path::{Path, PathBuf},
+    rc::Rc,
+    str::SplitWhitespace,
+    sync::{Arc, OnceLock},
+};
 #[cfg(not(target_arch = "wasm32"))]
 use std::{
-    cell::RefMut,
     env,
     ffi::OsString,
     fs::File,
@@ -37,17 +47,6 @@ use std::{
     },
     thread::{JoinHandle, spawn},
     time::{Duration, Instant},
-};
-use std::{
-    cell::{Cell, RefCell},
-    collections::{BTreeMap, BTreeSet, HashMap},
-    ffi::OsStr,
-    fs,
-    io::Read,
-    path::{Path, PathBuf},
-    rc::Rc,
-    str::SplitWhitespace,
-    sync::{Arc, OnceLock},
 };
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen::prelude::wasm_bindgen;

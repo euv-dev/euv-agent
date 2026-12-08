@@ -273,7 +273,7 @@ pub(crate) fn extract_json_f32(raw_json: &str, key: &str) -> Option<f32> {
     }
 }
 
-/// Resolves the `~/.euv-agent` directory path on native targets.
+/// Resolves the `~/.euv-agent` directory path on native targets (`EUV_AGENT_HOME` -> `HOME` -> `USERPROFILE`).
 ///
 /// # Returns
 ///
@@ -281,6 +281,11 @@ pub(crate) fn extract_json_f32(raw_json: &str, key: &str) -> Option<f32> {
 #[cfg(not(target_arch = "wasm32"))]
 #[must_use]
 pub(crate) fn resolve_euv_agent_home_dir() -> PathBuf {
+    if let Ok(agent_home) = env::var(ENV_EUV_AGENT_HOME)
+        && !agent_home.trim().is_empty()
+    {
+        return PathBuf::from(agent_home).join(EUV_AGENT_HOME_DIR_NAME);
+    }
     if let Ok(home) = env::var(ENV_HOME)
         && !home.trim().is_empty()
     {

@@ -404,8 +404,9 @@ fn command_palette_and_deep_customization_studio_pass_e2e_and_anomalies() {
         state.get_theme().get_mode().get_untracked(),
         ThemeMode::Dark
     );
+    let cfg_path: PathBuf = state.active_client_config_path();
     let (loaded_bundle, _): (ClientConfigBundle, SecretVaultStore) =
-        load_client_config_bundle(state.get_client_config_path());
+        load_client_config_bundle(&cfg_path);
     let loaded_back: UserPreferences = loaded_bundle.get_preferences().clone();
     assert_eq!(loaded_back.get_design_scheme(), "linear");
     assert!(loaded_back.is_dark_mode());

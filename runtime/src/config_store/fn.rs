@@ -1,5 +1,130 @@
 use super::*;
 
+/// Resolves the canonical persistent user home directory (`EUV_AGENT_HOME` -> `HOME` -> `USERPROFILE`) on native targets.
+///
+/// # Returns
+///
+/// - `Option<PathBuf>` - Resolved persistent user home directory when present in the environment.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+pub fn resolve_persistent_home_dir() -> Option<PathBuf> {
+    if let Ok(agent_home) = env::var(ENV_VAR_EUV_AGENT_HOME)
+        && !agent_home.trim().is_empty()
+    {
+        return Some(PathBuf::from(agent_home));
+    }
+    if let Ok(home) = env::var(ENV_VAR_HOME)
+        && !home.trim().is_empty()
+    {
+        return Some(PathBuf::from(home));
+    }
+    if let Ok(profile) = env::var(ENV_VAR_USERPROFILE)
+        && !profile.trim().is_empty()
+    {
+        return Some(PathBuf::from(profile));
+    }
+    None
+}
+
+/// Returns `None` on WebAssembly targets where no host filesystem home exists.
+///
+/// # Returns
+///
+/// - `Option<PathBuf>` - Always `None` on WebAssembly.
+#[cfg(target_arch = "wasm32")]
+#[must_use]
+pub fn resolve_persistent_home_dir() -> Option<PathBuf> {
+    None
+}
+
+/// Returns the canonical persistent data directory (`<persistent_home>/.euv-agent`).
+///
+/// # Returns
+///
+/// - `PathBuf` - Resolved `.euv-agent` data directory path.
+#[must_use]
+pub fn default_persistent_data_dir() -> PathBuf {
+    if let Some(home) = resolve_persistent_home_dir() {
+        return home.join(AGENT_CONFIG_DIR_NAME);
+    }
+    PathBuf::from(AGENT_CONFIG_DIR_NAME)
+}
+
+/// Recursively copies files and subdirectories from `src` into `dst` without ever overwriting existing destination files.
+///
+/// # Arguments
+///
+/// - `&Path` - Source directory tree to migrate from.
+/// - `&Path` - Destination directory tree receiving missing files.
+///
+/// # Returns
+///
+/// - `Result<usize, String>` - Number of newly copied files, or I/O diagnostic error.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn copy_dir_non_destructive(src: &Path, dst: &Path) -> Result<usize, String> {
+    if !src.is_dir() {
+        return Ok(0);
+    }
+    if src == dst {
+        return Ok(0);
+    }
+    fs::create_dir_all(dst).map_err(|err: io::Error| {
+        format!(
+            "failed to create persistent directory '{}': {err}",
+            dst.display()
+        )
+    })?;
+    let mut copied: usize = 0;
+    let entries: ReadDir = fs::read_dir(src).map_err(|err: io::Error| {
+        format!("failed to read source directory '{}': {err}", src.display())
+    })?;
+    for entry_res in entries {
+        let Ok(entry) = entry_res else {
+            continue;
+        };
+        let src_path: PathBuf = entry.path();
+        let file_name: OsString = entry.file_name();
+        let dst_path: PathBuf = dst.join(&file_name);
+        if src_path.is_dir() {
+            let sub_copied: usize = copy_dir_non_destructive(&src_path, &dst_path)?;
+            copied = copied.saturating_add(sub_copied);
+        } else if src_path.is_file() {
+            let ext: Option<&str> = src_path.extension().and_then(OsStr::to_str);
+            if ext == Some(CONFIG_STORE_TMP_EXT) || ext == Some(CONFIG_STORE_PART_EXT) {
+                continue;
+            }
+            if dst_path.exists() {
+                continue;
+            }
+            let _: u64 = fs::copy(&src_path, &dst_path).map_err(|err: io::Error| {
+                format!(
+                    "failed to copy '{}' to '{}': {err}",
+                    src_path.display(),
+                    dst_path.display()
+                )
+            })?;
+            copied = copied.saturating_add(1);
+        }
+    }
+    Ok(copied)
+}
+
+/// No-op non-destructive directory migration stub on WebAssembly targets.
+///
+/// # Arguments
+///
+/// - `&Path` - Ignored source directory path on `wasm32`.
+/// - `&Path` - Ignored destination directory path on `wasm32`.
+///
+/// # Returns
+///
+/// - `Result<usize, String>` - Always `Ok(0)` on WebAssembly.
+#[cfg(target_arch = "wasm32")]
+pub fn copy_dir_non_destructive(src: &Path, dst: &Path) -> Result<usize, String> {
+    let _: (&Path, &Path) = (src, dst);
+    Ok(0)
+}
+
 /// Returns the default unified portable client configuration path (`~/.euv-agent/config.json`).
 ///
 /// # Returns
@@ -8,21 +133,7 @@ use super::*;
 #[cfg(not(target_arch = "wasm32"))]
 #[must_use]
 pub fn default_client_config_path() -> PathBuf {
-    if let Ok(home) = env::var(ENV_VAR_HOME)
-        && !home.trim().is_empty()
-    {
-        return PathBuf::from(home)
-            .join(AGENT_CONFIG_DIR_NAME)
-            .join(CLIENT_CONFIG_FILE_NAME);
-    }
-    if let Ok(profile) = env::var(ENV_VAR_USERPROFILE)
-        && !profile.trim().is_empty()
-    {
-        return PathBuf::from(profile)
-            .join(AGENT_CONFIG_DIR_NAME)
-            .join(CLIENT_CONFIG_FILE_NAME);
-    }
-    PathBuf::from(AGENT_CONFIG_DIR_NAME).join(CLIENT_CONFIG_FILE_NAME)
+    default_persistent_data_dir().join(CLIENT_CONFIG_FILE_NAME)
 }
 
 /// Returns the relative fallback unified configuration path on WebAssembly targets.

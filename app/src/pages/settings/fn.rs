@@ -1255,12 +1255,12 @@ fn mount_persona_tab(
     }
 }
 
-/// Mounts a read-only storage path card row displaying the resolved path, security badge, and copy action.
+/// Mounts a read-only storage path card row displaying the live reactive path, security badge, and copy action.
 ///
 /// # Arguments
 ///
 /// - `&str` - Human-readable storage item label.
-/// - `String` - Resolved filesystem path text.
+/// - `Signal<String>` - Reactive filesystem path text signal.
 /// - `&str` - Security posture badge text.
 /// - `EuvTone` - Badge semantic tone.
 /// - `&AgentClientState` - Shared client state for clipboard logging.
@@ -1271,7 +1271,7 @@ fn mount_persona_tab(
 /// - `NodeId` - Mounted storage path row handle.
 fn mount_storage_path_row(
     label: &str,
-    path_text: String,
+    path_sig: Signal<String>,
     badge_text: &str,
     badge_tone: EuvTone,
     state: &AgentClientState,
@@ -1285,17 +1285,6 @@ fn mount_storage_path_row(
         TextColor(pal.get_foreground())
         FlexShrink(0.0)
     };
-    let path_style: Style = style! {
-        FontFamily::Monospace
-        FontSize(11.5)
-        TextColor(pal.get_muted_foreground())
-        Overflow::Hidden
-        TextOverflow::Ellipsis
-        TextSelectMode::SelectAndCopy
-        FlexGrow(1.0)
-        FlexShrink(1.0)
-        MinWidth(Length::Px(0.0))
-    };
     let badge_node: NodeId = view! {
         EuvBadge {
             label: badge_text.to_string()
@@ -1303,10 +1292,10 @@ fn mount_storage_path_row(
             tokens: tokens
         }
     };
-    let path_copy: String = path_text.clone();
     let st_copy: AgentClientState = state.clone();
     let on_copy = move |_: &UiEvent| {
-        let _: bool = current_context().copy_to_clipboard(path_copy.as_str());
+        let current_path: String = path_sig.get_untracked();
+        let _: bool = current_context().copy_to_clipboard(current_path.as_str());
         st_copy.push_log(
             LogLevel::Info,
             SET_LOG_SRC_SETTINGS,
@@ -1320,6 +1309,37 @@ fn mount_storage_path_row(
         tokens,
         on_copy,
     );
+    let build_path_text = move || -> Vec<NodeId> {
+        let live_tok: ThemeTokens = use_live_tokens(tokens);
+        let live_pal: ThemePalette = live_tok.get_palette();
+        let current_path: String = path_sig.get();
+        let path_style: Style = style! {
+            FontFamily::Monospace
+            FontSize(11.5)
+            TextColor(live_pal.get_muted_foreground())
+            Overflow::Hidden
+            TextOverflow::Ellipsis
+            TextSelectMode::SelectAndCopy
+            FlexGrow(1.0)
+            FlexShrink(1.0)
+            MinWidth(Length::Px(0.0))
+        };
+        let txt: NodeId = view! {
+            text {
+                style: path_style
+                { current_path }
+            }
+        };
+        vec![txt]
+    };
+    let path_host_style: Style = style! {
+        FlexDirection::Row
+        AlignItems::Center
+        FlexGrow(1.0)
+        FlexShrink(1.0)
+        MinWidth(Length::Px(0.0))
+        Overflow::Hidden
+    };
     let head_style: Style = style! {
         Width(Length::Percent(100.0))
         FlexDirection::Row
@@ -1359,12 +1379,197 @@ fn mount_storage_path_row(
             }
             row {
                 style: path_row_style
-                text {
-                    style: path_style
-                    { path_text }
+                row {
+                    style: path_host_style
+                    bind_children: build_path_text
                 }
                 { copy_btn }
             }
+        }
+    }
+}
+
+/// Mounts the reactive "Persistent Storage & Reinstall Survival" card displaying active data path, uninstall survival status, and one-tap Android storage access grant when sandboxed.
+///
+/// # Arguments
+///
+/// - `&AgentClientState` - Shared reactive client state.
+/// - `ThemeTokens` - Active design tokens.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted responsive persistent storage survival card handle.
+fn mount_persistent_storage_card(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
+    let home_sig: Signal<String> = state.get_persistent_home_path();
+    let survives_sig: Signal<bool> = state.get_persistent_storage_survives_uninstall();
+    let note_sig: Signal<String> = state.get_persistent_storage_status_note();
+    let st_card: AgentClientState = state.clone();
+    let build_card = move || -> Vec<NodeId> {
+        let live_tok: ThemeTokens = use_live_tokens(tokens);
+        let pal: ThemePalette = live_tok.get_palette();
+        let geo: ThemeGeometry = live_tok.get_geometry();
+        let active_dir: String = home_sig.get();
+        let survives: bool = survives_sig.get();
+        let note_text: String = note_sig.get();
+        let badge_label: &str = if survives {
+            SET_BADGE_SURVIVES_UNINSTALL
+        } else {
+            SET_BADGE_APP_SANDBOX
+        };
+        let badge_tone: EuvTone = if survives {
+            EuvTone::Success
+        } else {
+            EuvTone::Warning
+        };
+        let label_style: Style = style! {
+            FontSize(12.5)
+            FontWeight::SemiBold
+            TextColor(pal.get_foreground())
+            FlexShrink(0.0)
+        };
+        let path_style: Style = style! {
+            FontFamily::Monospace
+            FontSize(11.5)
+            TextColor(pal.get_muted_foreground())
+            Overflow::Hidden
+            TextOverflow::Ellipsis
+            TextSelectMode::SelectAndCopy
+            FlexGrow(1.0)
+            FlexShrink(1.0)
+            MinWidth(Length::Px(0.0))
+        };
+        let note_style: Style = style! {
+            Width(Length::Percent(100.0))
+            FontSize(11.5)
+            TextColor(pal.get_muted_foreground())
+            LineHeight(1.4)
+        };
+        let badge_node: NodeId = view! {
+            EuvBadge {
+                label: badge_label.to_string()
+                tone: badge_tone
+                tokens: live_tok
+            }
+        };
+        let copy_path: String = active_dir.clone();
+        let st_copy: AgentClientState = st_card.clone();
+        let on_copy = move |_: &UiEvent| {
+            let _: bool = current_context().copy_to_clipboard(copy_path.as_str());
+            st_copy.push_log(
+                LogLevel::Info,
+                SET_LOG_SRC_SETTINGS,
+                SET_LOG_PATH_COPIED.to_string(),
+            );
+        };
+        let copy_btn: NodeId = mount_icon_action_btn(
+            AppIconGlyph::Files,
+            SET_BTN_COPY_PATH,
+            SET_ICON_BTN_PX,
+            live_tok,
+            on_copy,
+        );
+        let head_style: Style = style! {
+            Width(Length::Percent(100.0))
+            FlexDirection::Row
+            FlexWrap::Wrap
+            AlignItems::Center
+            JustifyContent::SpaceBetween
+            Gap(SPACE_XS)
+        };
+        let path_row_style: Style = style! {
+            Width(Length::Percent(100.0))
+            FlexDirection::Row
+            AlignItems::Center
+            JustifyContent::SpaceBetween
+            Gap(SPACE_SM)
+        };
+        let card_style: Style = style! {
+            Width(Length::Percent(100.0))
+            FlexDirection::Column
+            Gap(SPACE_XS)
+            Padding(Edges::all(SPACE_SM))
+            Background(pal.get_muted())
+            Border::new(geo.get_border_width(), pal.get_border())
+            Radius(geo.get_radius_md())
+            FlexShrink(0.0)
+        };
+        let mut action_nodes: Vec<NodeId> = Vec::new();
+        let show_grant: bool = !survives
+            && (cfg!(target_os = "android")
+                || st_card.active_device_platform() == DevicePlatform::Android);
+        if show_grant {
+            let st_grant: AgentClientState = st_card.clone();
+            let on_grant = move |_: &UiEvent| {
+                st_grant.request_persistent_storage_access_native();
+            };
+            let grant_btn: NodeId = mount_a2a_pill_btn(
+                SET_BTN_GRANT_STORAGE.to_string(),
+                SET_A11Y_GRANT_STORAGE.to_string(),
+                EuvTone::Primary,
+                SET_A2A_FORM_BTN_H,
+                live_tok,
+                on_grant,
+            );
+            let grant_row_style: Style = style! {
+                Width(Length::Percent(100.0))
+                FlexDirection::Row
+                FlexWrap::Wrap
+                AlignItems::Center
+                Gap(SPACE_XS)
+            };
+            action_nodes.push(view! {
+                row {
+                    style: grant_row_style
+                    { grant_btn }
+                }
+            });
+        }
+        let card: NodeId = view! {
+            column {
+                style: card_style
+                row {
+                    style: head_style
+                    text {
+                        style: label_style
+                        { SET_ROW_PERSISTENT_HOME_LABEL.to_string() }
+                    }
+                    { badge_node }
+                }
+                row {
+                    style: path_row_style
+                    text {
+                        style: path_style
+                        { active_dir }
+                    }
+                    { copy_btn }
+                }
+                text {
+                    style: note_style
+                    { note_text }
+                }
+            }
+        };
+        if !action_nodes.is_empty() {
+            current_context().get_scene().with_write(
+                |tree: &mut SceneTree| {
+                    for btn_row in action_nodes.into_iter() {
+                        tree.append_child(card, btn_row);
+                    }
+                },
+                (),
+            );
+        }
+        vec![card]
+    };
+    let host_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Column
+        FlexShrink(0.0)
+    };
+    view! {
+        column {
+            style: host_style
+            bind_children: build_card
         }
     }
 }
@@ -3114,9 +3319,10 @@ fn mount_peer_interop_tab(
         .style(style! { FlexShrink(0.0) })
         .child(endpoint_field)
         .mount();
+    let persistent_card: NodeId = mount_persistent_storage_card(state, tokens);
     let cfg_path_row: NodeId = mount_storage_path_row(
         SET_ROW_CONFIG_PATH_LABEL,
-        state.client_config_path_display(),
+        state.get_client_config_display_path(),
         SET_BADGE_CONFIG_REDACTED,
         EuvTone::Primary,
         state,
@@ -3124,14 +3330,16 @@ fn mount_peer_interop_tab(
     );
     let sec_path_row: NodeId = mount_storage_path_row(
         SET_ROW_SECRETS_PATH_LABEL,
-        state.secrets_vault_path_display(),
+        state.get_secrets_vault_display_path(),
         SET_BADGE_SECRETS_VAULT,
         EuvTone::Success,
         state,
         tokens,
     );
     let storage_section: NodeId = EuvSection::new(SET_SEC_STORAGE_TITLE.to_string(), tokens)
+        .subtitle(SET_SEC_STORAGE_SUB.to_string())
         .style(style! { FlexShrink(0.0) })
+        .child(persistent_card)
         .child(cfg_path_row)
         .child(sec_path_row)
         .mount();

@@ -37,8 +37,8 @@ fn app_state_persists_single_redacted_config_and_separate_secrets_vault() {
     let mut prefs: UserPreferences = state.get_user_preferences().get_untracked();
     let _: &mut UserPreferences = prefs.set_reduced_motion(true);
     state.update_preferences(prefs);
-    let config_path: PathBuf = state.get_client_config_path().clone();
-    let vault_path: PathBuf = state.get_secrets_vault_path().clone();
+    let config_path: PathBuf = state.active_client_config_path();
+    let vault_path: PathBuf = state.active_secrets_vault_path();
     assert!(config_path.is_file());
     assert!(vault_path.is_file());
     let raw_config: String = fs::read_to_string(&config_path).unwrap();
@@ -257,8 +257,9 @@ fn auto_compact_triggers_at_configured_threshold_preserves_recent_and_supports_s
             .get_untracked()
             .get_auto_compact_enabled()
     );
+    let cfg_path_compact: PathBuf = state.active_client_config_path();
     let (persisted, _): (ClientConfigBundle, SecretVaultStore) =
-        load_client_config_bundle(state.get_client_config_path());
+        load_client_config_bundle(&cfg_path_compact);
     assert_eq!(
         persisted.get_preferences().get_auto_compact_threshold_pct(),
         65
@@ -312,18 +313,15 @@ fn ai_subagent_directives_define_spawn_drain_and_persist_inside_unified_config()
         msgs.iter()
             .any(|m: &ChatMessageData| m.get_content().contains("@auditor"))
     );
+    let cfg_path_subagent: PathBuf = state.active_client_config_path();
     let (bundle, _): (ClientConfigBundle, SecretVaultStore) =
-        load_client_config_bundle(state.get_client_config_path());
+        load_client_config_bundle(&cfg_path_subagent);
     assert!(bundle.get_subagents().find_profile("auditor").is_some());
     let ws_copy: PathBuf = make_app_temp_dir("subagent-directive-copy");
     seed_sample_workspace(&ws_copy);
     let copy_dir: PathBuf = ws_copy.join(".euv-agent-session");
     fs::create_dir_all(&copy_dir).unwrap();
-    let _: u64 = fs::copy(
-        state.get_client_config_path(),
-        copy_dir.join(CLIENT_CONFIG_FILE_NAME),
-    )
-    .unwrap();
+    let _: u64 = fs::copy(&cfg_path_subagent, copy_dir.join(CLIENT_CONFIG_FILE_NAME)).unwrap();
     reset_reactive_runtime();
     let spec_copy: AgentBootSpec = AgentBootSpec::new(
         PlatformKind::MacOs,
@@ -468,7 +466,7 @@ fn per_model_context_window_switches_cleanly_and_ignores_legacy_global_override(
     );
     assert!(state.select_model_profile("model-a"));
     assert_eq!(state.active_context_window_tokens(), 32_000);
-    let config_path: PathBuf = state.get_client_config_path().clone();
+    let config_path: PathBuf = state.active_client_config_path();
     let raw_cfg: String = fs::read_to_string(&config_path).unwrap();
     let mut cfg_json: Value = from_str::<Value>(&raw_cfg).unwrap();
     if let Some(prefs_obj) = cfg_json

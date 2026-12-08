@@ -765,7 +765,10 @@ pub(crate) const VOICE_ASSET_VOCODER_PREFIX: &str = "vocos";
 #[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
 pub(crate) const VOICE_ENV_DYLD_LIBRARY_PATH: &str = "DYLD_LIBRARY_PATH";
 
-#[cfg(all(not(target_arch = "wasm32"), target_os = "linux"))]
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    any(target_os = "linux", target_os = "android")
+))]
 pub(crate) const VOICE_ENV_LD_LIBRARY_PATH: &str = "LD_LIBRARY_PATH";
 
 #[cfg(all(not(target_arch = "wasm32"), target_os = "android"))]
@@ -777,6 +780,28 @@ pub(crate) const VOICE_SUBDIR_BIN: &str = "bin";
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const VOICE_SUBDIR_LIB: &str = "lib";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_EXEC_FALLBACK_PKG: &str = "standalone";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_SHARED_LIB_EXT_SO: &str = ".so";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_SHARED_LIB_MARKER_SO: &str = ".so.";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_SHARED_LIB_EXT_DYLIB: &str = ".dylib";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_SHARED_LIB_EXT_DLL: &str = ".dll";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_EXEC_MIRROR_SYSTEM_PREFIXES: [&str; 6] =
+    ["/system/", "/vendor/", "/usr/", "/bin/", "/sbin/", "/opt/"];
+
+#[cfg(all(not(target_arch = "wasm32"), unix))]
+pub(crate) const VOICE_EXEC_UNIX_MODE: u32 = 0o755;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const VOICE_ARCHIVE_DEFAULT_NAME: &str = "voice-asset.tar.bz2";

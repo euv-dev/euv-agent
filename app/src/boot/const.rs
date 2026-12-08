@@ -34,6 +34,15 @@ pub const ENV_AGENT_INSPECTOR_ADDR: &str = "EUV_AGENT_INSPECTOR_ADDR";
 /// Environment variable overriding the writable workspace directory on native mobile hosts.
 pub const ENV_AGENT_WORKSPACE: &str = "EUV_AGENT_WORKSPACE";
 
+/// Environment variable specifying the canonical uninstall-proof persistent home directory.
+pub const ENV_AGENT_HOME: &str = "EUV_AGENT_HOME";
+
+/// Environment variable reporting the mobile app-private sandbox files directory.
+pub const ENV_AGENT_APP_FILES_DIR: &str = "EUV_AGENT_APP_FILES_DIR";
+
+/// Environment variable specifying an executable mirror directory for runners on `noexec` storage.
+pub const ENV_AGENT_EXEC_DIR: &str = "EUV_AGENT_EXEC_DIR";
+
 /// Unix home directory environment variable key.
 pub const ENV_HOME: &str = "HOME";
 
@@ -57,3 +66,6 @@ pub const NATIVE_ACTION_PICK_DIRECTORY: &str = "pick_directory";
 
 /// Native action bridge command name requesting the host camera QR scanner on Android.
 pub const NATIVE_ACTION_SCAN_QR: &str = "scan_qr";
+
+/// Native action bridge command name requesting Android persistent shared storage permission (`MANAGE_EXTERNAL_STORAGE`).
+pub const NATIVE_ACTION_GRANT_PERSISTENT_STORAGE: &str = "euv.agent.grant_persistent_storage";

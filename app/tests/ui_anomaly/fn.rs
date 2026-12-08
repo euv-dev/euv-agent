@@ -193,8 +193,7 @@ fn custom_models_modal_saves_profiles_and_passes_ui_anomaly_auditor() {
         PermissionMode::AutoSafe,
     );
     spec.set_initial_scale(2.0);
-    let (mut app, mut state): (App, AgentClientState) =
-        create_agent_app_for_platform(spec).unwrap();
+    let (mut app, state): (App, AgentClientState) = create_agent_app_for_platform(spec).unwrap();
     state.set_model_config_path(ws.join("models.json"));
     let presets: Vec<ProviderPresetSpec> = default_provider_presets();
     state.apply_provider_preset(&presets[4]);

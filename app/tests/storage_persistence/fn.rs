@@ -1,0 +1,501 @@
+use super::*;
+
+#[test]
+fn full_uninstall_reinstall_round_trip_preserves_all_configs_state_and_downloads() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let persistent_home: PathBuf = make_app_temp_dir("persist-reinstall-home");
+    let sandbox_v1: PathBuf = make_app_temp_dir("persist-sandbox-v1");
+    seed_sample_workspace(&sandbox_v1);
+    reset_reactive_runtime();
+    let spec_v1: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::Android,
+        RenderMode::Software,
+        390,
+        844,
+        sandbox_v1.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (_app_v1, state_v1): (App, AgentClientState) =
+        create_agent_app_for_platform_with_home(spec_v1, Some(persistent_home.clone())).unwrap();
+    assert!(
+        state_v1
+            .get_persistent_storage_survives_uninstall()
+            .get_untracked()
+    );
+    let mut custom_model: ModelProviderProfile = ModelProviderProfile::default();
+    let _: &mut ModelProviderProfile = custom_model
+        .set_id("reinstall-model".to_string())
+        .set_name("Reinstall Model".to_string())
+        .set_base_url("https://api.example.com/v1".to_string())
+        .set_api_key("sk-reinstall-secret-777".to_string())
+        .set_model_id("gpt-4.1-mini".to_string());
+    let mut store: ModelConfigStore = state_v1.get_model_store().get_untracked();
+    store.upsert_profile(custom_model, true).unwrap();
+    let _: bool = state_v1.get_model_store().set(store);
+    let mut prefs: UserPreferences = state_v1.get_user_preferences().get_untracked();
+    let _: &mut UserPreferences = prefs
+        .set_design_scheme("linear".to_string())
+        .set_theme_mode("dark".to_string())
+        .set_custom_system_persona("Keep responses crisp.".to_string());
+    state_v1.update_preferences(prefs);
+    let mut voice_cfg: VoiceConfig = state_v1.get_voice_config().get_untracked();
+    let _: &mut VoiceConfig = voice_cfg
+        .set_active_tts_model_id(VOICE_MODEL_ID_PIPER_ZH.to_string())
+        .set_auto_speak_replies(true);
+    state_v1.update_voice_config(voice_cfg);
+    let voice_weight_dir: PathBuf = persistent_home
+        .join(AGENT_CONFIG_DIR_NAME)
+        .join(VOICE_MODELS_PARENT_DIR)
+        .join(VOICE_MODELS_SUBDIR_NAME)
+        .join(VOICE_MODEL_ID_PIPER_ZH);
+    fs::create_dir_all(&voice_weight_dir).unwrap();
+    fs::write(
+        voice_weight_dir.join("zh_CN-huayan-medium.onnx"),
+        b"mock-onnx-weights-payload",
+    )
+    .unwrap();
+    let sched_task: ScheduledAgentTask = ScheduledAgentTask::new(
+        "sched-reinstall-1".to_string(),
+        "Morning Brief".to_string(),
+        "/status".to_string(),
+        300,
+        true,
+    );
+    let _: bool = state_v1.get_scheduled_tasks().set(vec![sched_task]);
+    let manifest_json: &str = r#"{
+        "schema_version": 1,
+        "id": "persist.custom-ext",
+        "name": "Persist Custom Ext",
+        "version": "1.0.0",
+        "description": "External plugin verifying reinstall survival.",
+        "category": "custom",
+        "author": "Persistence Suite",
+        "icon": "sparkles",
+        "default_enabled": true,
+        "capabilities": ["slash_commands"],
+        "commands": [{
+            "trigger": "/persist-ping",
+            "usage": "/persist-ping",
+            "description": "Ping test",
+            "response_template": "pong"
+        }]
+    }"#;
+    let _: DynamicImportOutcome = state_v1
+        .import_plugin_from_json(manifest_json, true)
+        .unwrap();
+    state_v1.persist_unified_client_config();
+    let mut saved_thread: AgentConversationThread = AgentConversationThread::new(
+        "thread-9".to_string(),
+        "Survives Uninstall".to_string(),
+        "2026-12-08T10:00:00Z".to_string(),
+        vec![ChatMessageData::new(
+            "msg-9".to_string(),
+            ChatRole::User,
+            "You".to_string(),
+            "Verify reinstall data recovery".to_string(),
+            "10:00".to_string(),
+        )],
+        Vec::new(),
+    );
+    let _: &mut AgentConversationThread =
+        saved_thread.set_created_at("2026-12-08T10:00:00Z".to_string());
+    let _: bool = state_v1.get_threads().set(vec![saved_thread]);
+    let _: bool = state_v1.get_active_thread_id().set("thread-9".to_string());
+    state_v1.persist_threads_store();
+    let paired_profile: PairedPcProfile = PairedPcProfile::new(
+        "pc-studio-1".to_string(),
+        "Studio Mac".to_string(),
+        "http://192.168.1.50:8787".to_string(),
+        "tok-pair-reinstall".to_string(),
+        "/Users/dev/code".to_string(),
+        "gpt-4.1-mini".to_string(),
+    );
+    let _: bool = state_v1.get_paired_pcs().set(vec![paired_profile]);
+    state_v1.persist_paired_pcs_store();
+    let mut a2a_peer: A2aPeerProfile = A2aPeerProfile::default();
+    let _: &mut A2aPeerProfile = a2a_peer
+        .set_id("peer-alpha".to_string())
+        .set_name("Alpha Peer".to_string())
+        .set_url("http://127.0.0.1:9421".to_string());
+    let _: A2aPeerProfile = state_v1.a2a_registry().upsert_peer(a2a_peer).unwrap();
+    let mut usage_ev: SessionUsageEvent = SessionUsageEvent::default();
+    let _: &mut SessionUsageEvent = usage_ev
+        .set_timestamp_epoch_secs(1_733_650_000)
+        .set_thread_id("thread-9".to_string())
+        .set_thread_title("Survives Uninstall".to_string())
+        .set_provider_name("Reinstall Model".to_string())
+        .set_model_id("gpt-4.1-mini".to_string())
+        .set_prompt_tokens(120)
+        .set_completion_tokens(80)
+        .set_total_tokens(200)
+        .set_elapsed_ms(450)
+        .set_tool_calls(1)
+        .set_success(true);
+    state_v1.analytics_store().record_event(usage_ev).unwrap();
+    let skill_dir: PathBuf = persistent_home
+        .join(".agents")
+        .join("skills")
+        .join("reinstall-audit");
+    fs::create_dir_all(&skill_dir).unwrap();
+    fs::write(
+        skill_dir.join("SKILL.md"),
+        "---\nname: reinstall-audit\ndescription: Global skill surviving uninstall\n---\nAlways verify persistence.\n",
+    )
+    .unwrap();
+    drop(state_v1);
+    drop(_app_v1);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&sandbox_v1);
+    assert!(!sandbox_v1.exists());
+    let sandbox_v2: PathBuf = make_app_temp_dir("persist-sandbox-v2");
+    seed_sample_workspace(&sandbox_v2);
+    reset_reactive_runtime();
+    let spec_v2: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::Android,
+        RenderMode::Software,
+        390,
+        844,
+        sandbox_v2.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (_app_v2, state_v2): (App, AgentClientState) =
+        create_agent_app_for_platform_with_home(spec_v2, Some(persistent_home.clone())).unwrap();
+    let restored_models: ModelConfigStore = state_v2.get_model_store().get_untracked();
+    assert_eq!(restored_models.get_active_profile_id(), "reinstall-model");
+    assert_eq!(
+        state_v2.resolve_runtime_secret("{secret:model.reinstall-model.api_key}"),
+        "sk-reinstall-secret-777"
+    );
+    let restored_prefs: UserPreferences = state_v2.get_user_preferences().get_untracked();
+    assert_eq!(restored_prefs.get_design_scheme(), "linear");
+    assert!(restored_prefs.is_dark_mode());
+    assert_eq!(
+        restored_prefs.get_custom_system_persona(),
+        "Keep responses crisp."
+    );
+    let restored_threads: Vec<AgentConversationThread> = state_v2.get_threads().get_untracked();
+    assert_eq!(restored_threads.len(), 1);
+    assert_eq!(restored_threads[0].get_title(), "Survives Uninstall");
+    assert_eq!(state_v2.get_active_thread_id().get_untracked(), "thread-9");
+    let restored_pcs: Vec<PairedPcProfile> = state_v2.get_paired_pcs().get_untracked();
+    assert_eq!(restored_pcs.len(), 1);
+    assert_eq!(restored_pcs[0].get_name(), "Studio Mac");
+    let restored_scheds: Vec<ScheduledAgentTask> = state_v2.get_scheduled_tasks().get_untracked();
+    assert_eq!(restored_scheds.len(), 1);
+    assert_eq!(restored_scheds[0].get_name(), "Morning Brief");
+    let restored_voice: VoiceConfig = state_v2.get_voice_config().get_untracked();
+    assert_eq!(
+        restored_voice.get_active_tts_model_id(),
+        VOICE_MODEL_ID_PIPER_ZH
+    );
+    assert!(restored_voice.get_auto_speak_replies());
+    let installed_voice: Vec<String> = state_v2
+        .get_voice_status()
+        .get_untracked()
+        .get_installed_model_ids()
+        .clone();
+    assert!(
+        installed_voice
+            .iter()
+            .any(|id: &String| id == VOICE_MODEL_ID_PIPER_ZH)
+    );
+    let restored_skills: ProgressiveContextState = state_v2.get_progressive_state().get_untracked();
+    assert!(
+        restored_skills
+            .get_discovered()
+            .iter()
+            .any(|item: &SkillMetadata| item.get_name() == "reinstall-audit")
+    );
+    let restored_plugins: Vec<PluginStatusSnapshot> =
+        state_v2.get_plugin_snapshots().get_untracked();
+    assert!(
+        restored_plugins
+            .iter()
+            .any(|snap: &PluginStatusSnapshot| snap.get_manifest().get_id() == "persist.custom-ext")
+    );
+    assert_eq!(state_v2.get_a2a_peers().get_untracked().len(), 1);
+    assert_eq!(state_v2.analytics_store().event_count(), 1);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&sandbox_v2);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&persistent_home);
+}
+
+#[test]
+fn android_relocate_first_install_migrates_sandbox_data_and_rebinds_clones() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let sandbox_home: PathBuf = make_app_temp_dir("android-sandbox-first");
+    let shared_home: PathBuf = make_app_temp_dir("android-shared-first");
+    let ws: PathBuf = sandbox_home.join("workspace");
+    seed_sample_workspace(&ws);
+    reset_reactive_runtime();
+    let spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::Android,
+        RenderMode::Software,
+        390,
+        844,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (_app, state): (App, AgentClientState) =
+        create_agent_app_for_platform_with_home(spec, Some(sandbox_home.clone())).unwrap();
+    let cloned_ui_state: AgentClientState = state.clone();
+    let mut profile: ModelProviderProfile = ModelProviderProfile::default();
+    let _: &mut ModelProviderProfile = profile
+        .set_id("first-install-model".to_string())
+        .set_name("First Install".to_string())
+        .set_base_url("https://api.example.com/v1".to_string())
+        .set_api_key("sk-first-install-111".to_string())
+        .set_model_id("claude-3-7-sonnet".to_string());
+    let mut mstore: ModelConfigStore = state.get_model_store().get_untracked();
+    mstore.upsert_profile(profile, true).unwrap();
+    let _: bool = state.get_model_store().set(mstore);
+    state.persist_unified_client_config();
+    let sandbox_weight_dir: PathBuf = sandbox_home
+        .join(AGENT_CONFIG_DIR_NAME)
+        .join(VOICE_MODELS_PARENT_DIR)
+        .join(VOICE_MODELS_SUBDIR_NAME)
+        .join(VOICE_MODEL_ID_PIPER_EN);
+    fs::create_dir_all(&sandbox_weight_dir).unwrap();
+    fs::write(
+        sandbox_weight_dir.join("en_US-lessac-medium.onnx"),
+        b"piper-en",
+    )
+    .unwrap();
+    let sandbox_skill_dir: PathBuf = sandbox_home
+        .join(".agents")
+        .join("skills")
+        .join("sandbox-skill");
+    fs::create_dir_all(&sandbox_skill_dir).unwrap();
+    fs::write(
+        sandbox_skill_dir.join("SKILL.md"),
+        "---\nname: sandbox-skill\ndescription: Migrated from sandbox\n---\nBody.\n",
+    )
+    .unwrap();
+    let shared_str: String = shared_home.to_string_lossy().into_owned();
+    assert!(on_mobile_persistent_storage_ready(&state, &shared_str));
+    let expected_data_dir: PathBuf = shared_home.join(AGENT_CONFIG_DIR_NAME);
+    assert_eq!(
+        cloned_ui_state.active_client_config_path(),
+        expected_data_dir.join(CLIENT_CONFIG_FILE_NAME)
+    );
+    assert_eq!(
+        cloned_ui_state.active_secrets_vault_path(),
+        expected_data_dir.join(SECRETS_VAULT_FILE_NAME)
+    );
+    assert!(expected_data_dir.join(CLIENT_CONFIG_FILE_NAME).is_file());
+    assert!(expected_data_dir.join(SECRETS_VAULT_FILE_NAME).is_file());
+    assert!(
+        expected_data_dir
+            .join(VOICE_MODELS_PARENT_DIR)
+            .join(VOICE_MODELS_SUBDIR_NAME)
+            .join(VOICE_MODEL_ID_PIPER_EN)
+            .join("en_US-lessac-medium.onnx")
+            .is_file()
+    );
+    assert!(
+        shared_home
+            .join(".agents")
+            .join("skills")
+            .join("sandbox-skill")
+            .join("SKILL.md")
+            .is_file()
+    );
+    assert_eq!(
+        cloned_ui_state.resolve_runtime_secret("{secret:model.first-install-model.api_key}"),
+        "sk-first-install-111"
+    );
+    assert!(
+        cloned_ui_state
+            .get_voice_status()
+            .get_untracked()
+            .get_installed_model_ids()
+            .iter()
+            .any(|id: &String| id == VOICE_MODEL_ID_PIPER_EN)
+    );
+    assert!(
+        cloned_ui_state
+            .get_persistent_storage_survives_uninstall()
+            .get_untracked()
+    );
+    assert_eq!(
+        cloned_ui_state.get_persistent_home_path().get_untracked(),
+        expected_data_dir.to_string_lossy().as_ref()
+    );
+    let _: Result<(), io::Error> = fs::remove_dir_all(&sandbox_home);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&shared_home);
+}
+
+#[test]
+fn android_relocate_reinstall_restores_existing_shared_data_without_clobbering() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let existing_shared: PathBuf = make_app_temp_dir("android-shared-reinstall");
+    let fresh_sandbox: PathBuf = make_app_temp_dir("android-fresh-sandbox");
+    let ws_seed: PathBuf = make_app_temp_dir("android-seed-ws");
+    seed_sample_workspace(&ws_seed);
+    reset_reactive_runtime();
+    let seed_spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::Android,
+        RenderMode::Software,
+        390,
+        844,
+        ws_seed.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (_seed_app, seed_state): (App, AgentClientState) =
+        create_agent_app_for_platform_with_home(seed_spec, Some(existing_shared.clone())).unwrap();
+    let mut prior_model: ModelProviderProfile = ModelProviderProfile::default();
+    let _: &mut ModelProviderProfile = prior_model
+        .set_id("prior-model".to_string())
+        .set_name("Prior User Model".to_string())
+        .set_base_url("https://prior.example.com/v1".to_string())
+        .set_api_key("sk-prior-secret-999".to_string())
+        .set_model_id("gpt-4o".to_string());
+    let mut prior_store: ModelConfigStore = seed_state.get_model_store().get_untracked();
+    prior_store.upsert_profile(prior_model, true).unwrap();
+    let _: bool = seed_state.get_model_store().set(prior_store);
+    let mut prior_prefs: UserPreferences = seed_state.get_user_preferences().get_untracked();
+    let _: &mut UserPreferences = prior_prefs
+        .set_design_scheme("geist".to_string())
+        .set_theme_mode("dark".to_string());
+    seed_state.update_preferences(prior_prefs);
+    let mut prior_thread: AgentConversationThread = AgentConversationThread::new(
+        "thread-42".to_string(),
+        "Prior Conversation".to_string(),
+        "2026-12-08T09:00:00Z".to_string(),
+        Vec::new(),
+        Vec::new(),
+    );
+    let _: &mut AgentConversationThread =
+        prior_thread.set_created_at("2026-12-08T09:00:00Z".to_string());
+    let _: bool = seed_state.get_threads().set(vec![prior_thread]);
+    let _: bool = seed_state
+        .get_active_thread_id()
+        .set("thread-42".to_string());
+    seed_state.persist_threads_store();
+    let prior_pc: PairedPcProfile = PairedPcProfile::new(
+        "pc-prior".to_string(),
+        "Prior Workstation".to_string(),
+        "http://192.168.1.99:8787".to_string(),
+        "tok-prior".to_string(),
+        "/work".to_string(),
+        "gpt-4o".to_string(),
+    );
+    let _: bool = seed_state.get_paired_pcs().set(vec![prior_pc]);
+    seed_state.persist_paired_pcs_store();
+    let prior_skill_dir: PathBuf = existing_shared
+        .join(".agents")
+        .join("skills")
+        .join("prior-skill");
+    fs::create_dir_all(&prior_skill_dir).unwrap();
+    fs::write(
+        prior_skill_dir.join("SKILL.md"),
+        "---\nname: prior-skill\ndescription: Prior global skill\n---\nKeep me.\n",
+    )
+    .unwrap();
+    drop(seed_state);
+    drop(_seed_app);
+    let ws_fresh: PathBuf = fresh_sandbox.join("workspace");
+    seed_sample_workspace(&ws_fresh);
+    reset_reactive_runtime();
+    let fresh_spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::Android,
+        RenderMode::Software,
+        390,
+        844,
+        ws_fresh.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (_fresh_app, fresh_state): (App, AgentClientState) =
+        create_agent_app_for_platform_with_home(fresh_spec, Some(fresh_sandbox.clone())).unwrap();
+    let mut fresh_prefs: UserPreferences = fresh_state.get_user_preferences().get_untracked();
+    let _: &mut UserPreferences = fresh_prefs
+        .set_design_scheme("shadcn".to_string())
+        .set_theme_mode("light".to_string());
+    fresh_state.update_preferences(fresh_prefs);
+    fresh_state.persist_threads_store();
+    fresh_state.persist_paired_pcs_store();
+    let relocated: String = fresh_state
+        .relocate_persistent_home(&existing_shared)
+        .unwrap();
+    assert!(relocated.ends_with(AGENT_CONFIG_DIR_NAME));
+    assert_eq!(
+        fresh_state
+            .get_model_store()
+            .get_untracked()
+            .get_active_profile_id(),
+        "prior-model"
+    );
+    assert_eq!(
+        fresh_state.resolve_runtime_secret("{secret:model.prior-model.api_key}"),
+        "sk-prior-secret-999"
+    );
+    assert_eq!(
+        fresh_state
+            .get_user_preferences()
+            .get_untracked()
+            .get_design_scheme(),
+        "geist"
+    );
+    assert!(
+        fresh_state
+            .get_user_preferences()
+            .get_untracked()
+            .is_dark_mode()
+    );
+    assert_eq!(
+        fresh_state.get_active_thread_id().get_untracked(),
+        "thread-42"
+    );
+    assert_eq!(
+        fresh_state.get_threads().get_untracked()[0].get_title(),
+        "Prior Conversation"
+    );
+    assert_eq!(
+        fresh_state.get_paired_pcs().get_untracked()[0].get_name(),
+        "Prior Workstation"
+    );
+    assert!(
+        fresh_state
+            .get_progressive_state()
+            .get_untracked()
+            .get_discovered()
+            .iter()
+            .any(|s: &SkillMetadata| s.get_name() == "prior-skill")
+    );
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws_seed);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&fresh_sandbox);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&existing_shared);
+}
+
+#[test]
+fn settings_persistent_storage_card_renders_cleanly_across_mobile_and_desktop_light_dark() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("storage-card-ui");
+    seed_sample_workspace(&ws);
+    for (platform, width, height) in [
+        (PlatformKind::Android, 320_u32, 680_u32),
+        (PlatformKind::MacOs, 1440_u32, 900_u32),
+    ] {
+        reset_reactive_runtime();
+        let spec: AgentBootSpec = AgentBootSpec::new(
+            platform,
+            RenderMode::Software,
+            width,
+            height,
+            ws.clone(),
+            PermissionMode::AutoSafe,
+        );
+        let (mut app, state): (App, AgentClientState) =
+            create_agent_app_for_platform(spec).unwrap();
+        let grant_called: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+        let grant_flag: Arc<AtomicBool> = Arc::clone(&grant_called);
+        state.register_android_grant_persistent_storage_callback(move || {
+            grant_flag.store(true, Ordering::SeqCst);
+        });
+        state.request_persistent_storage_access_native();
+        assert!(grant_called.load(Ordering::SeqCst));
+        let _: bool = state.get_settings_modal_open().set(true);
+        let _: FrameStats = app.step_frame().unwrap();
+        state.toggle_theme_mode();
+        let _: FrameStats = app.step_frame().unwrap();
+    }
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}

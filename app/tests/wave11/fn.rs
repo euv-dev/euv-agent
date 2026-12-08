@@ -425,7 +425,7 @@ fn wave11_real_two_instance_pc_mobile_qr_pair_proxy_approval_and_cold_restart() 
     assert!(paired_pc.get_online());
     assert_eq!(paired_pc.get_token(), "wave11-real-pair-token");
     assert_eq!(mobile_state.get_paired_pcs().get_untracked().len(), 1);
-    let mobile_paired_path: PathBuf = mobile_state.get_paired_pcs_path().clone();
+    let mobile_paired_path: PathBuf = mobile_state.active_paired_pcs_path();
     assert!(mobile_paired_path.exists());
     let disk_paired_store: PairedPcStore = load_paired_pcs(&mobile_paired_path);
     assert_eq!(disk_paired_store.get_peers().len(), 1);

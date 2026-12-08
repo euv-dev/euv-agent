@@ -154,6 +154,12 @@ pub(crate) const VSCODE_ICONS_CACHE_SUBDIR: &str = "cache";
 pub(crate) const VSCODE_ICONS_TEMP_DIR_NAME: &str = "euv-agent-vscode-icons-13.0.0";
 
 #[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VSCODE_ICONS_ENV_AGENT_HOME: &str = "EUV_AGENT_HOME";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VSCODE_ICONS_ENV_APP_FILES_DIR: &str = "EUV_AGENT_APP_FILES_DIR";
+
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const VSCODE_ICONS_ENV_HOME: &str = "HOME";
 
 #[cfg(not(target_arch = "wasm32"))]

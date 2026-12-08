@@ -59,13 +59,19 @@ fn read_bundle_slice<'a>(bytes: &'a [u8], cursor: &mut usize, len: usize) -> Opt
 ///
 /// # Returns
 ///
-/// - `PathBuf` - Cache root directory containing `icons/` (preferring `$HOME/.euv-agent/cache/vscode-icons-13.0.0`, falling back to `env::temp_dir()`).
+/// - `PathBuf` - Cache root directory containing `icons/` (preferring `$EUV_AGENT_HOME/.euv-agent/cache/vscode-icons-13.0.0`, then `$HOME`/`$USERPROFILE`, then `$EUV_AGENT_APP_FILES_DIR`, falling back to `env::temp_dir()`).
 #[cfg(not(target_arch = "wasm32"))]
 #[must_use]
 fn resolve_vscode_icons_cache_root() -> PathBuf {
-    if let Some(home) = env::var_os(VSCODE_ICONS_ENV_HOME)
-        .or_else(|| env::var_os(VSCODE_ICONS_ENV_USERPROFILE))
+    if let Some(home) = env::var_os(VSCODE_ICONS_ENV_AGENT_HOME)
         .filter(|val: &OsString| !val.is_empty())
+        .or_else(|| env::var_os(VSCODE_ICONS_ENV_HOME).filter(|val: &OsString| !val.is_empty()))
+        .or_else(|| {
+            env::var_os(VSCODE_ICONS_ENV_USERPROFILE).filter(|val: &OsString| !val.is_empty())
+        })
+        .or_else(|| {
+            env::var_os(VSCODE_ICONS_ENV_APP_FILES_DIR).filter(|val: &OsString| !val.is_empty())
+        })
     {
         let candidate: PathBuf = PathBuf::from(home)
             .join(VSCODE_ICONS_CACHE_ROOT_DIR)

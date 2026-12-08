@@ -470,6 +470,48 @@ pub fn format_download_progress_label(downloaded: u64, total: Option<u64>, stage
     }
 }
 
+/// Classifies whether `user_home` sits in an uninstall-proof persistent storage location for `platform`.
+///
+/// # Arguments
+///
+/// - `Option<&Path>` - Active user home root directory (`None` in isolated headless sessions).
+/// - `DevicePlatform` - Host device platform classification.
+///
+/// # Returns
+///
+/// - `bool` - `true` when user configs and downloads survive app uninstall and reinstall.
+#[must_use]
+pub fn is_persistent_home_uninstall_proof(
+    user_home: Option<&Path>,
+    platform: DevicePlatform,
+) -> bool {
+    let Some(home) = user_home else {
+        return false;
+    };
+    let home_str: String = home.to_string_lossy().into_owned();
+    if home_str.trim().is_empty() {
+        return false;
+    }
+    if !platform.is_mobile() && !cfg!(target_os = "android") {
+        return true;
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Ok(raw_app_files) = env::var(ENV_VAR_EUV_AGENT_APP_FILES_DIR)
+        && !raw_app_files.trim().is_empty()
+    {
+        let app_files_path: PathBuf = PathBuf::from(raw_app_files.trim());
+        if home == app_files_path || home.starts_with(&app_files_path) {
+            return false;
+        }
+    }
+    for prefix in ANDROID_SANDBOX_PATH_PREFIXES.iter() {
+        if home_str.starts_with(prefix) {
+            return false;
+        }
+    }
+    !home_str.contains(ANDROID_SANDBOX_PATH_MARKER)
+}
+
 /// Resolves a user-entered workspace path string against `current_root`, expanding leading `~` to the user's home directory on native targets.
 ///
 /// # Arguments
@@ -484,18 +526,13 @@ pub fn format_download_progress_label(downloaded: u64, total: Option<u64>, stage
 pub fn resolve_candidate_workspace_path(current_root: &Path, raw_input: &str) -> PathBuf {
     let trimmed: &str = raw_input.trim();
     #[cfg(not(target_arch = "wasm32"))]
-    if trimmed == "~" || trimmed.starts_with("~/") || trimmed.starts_with("~\\") {
-        let home_opt: Option<PathBuf> = env::var(ENV_KEY_HOME)
-            .or_else(|_: env::VarError| env::var(ENV_KEY_USERPROFILE))
-            .ok()
-            .filter(|val: &String| !val.trim().is_empty())
-            .map(PathBuf::from);
-        if let Some(home) = home_opt {
-            if trimmed == "~" {
-                return home;
-            }
-            return home.join(&trimmed[2..]);
+    if (trimmed == "~" || trimmed.starts_with("~/") || trimmed.starts_with("~\\"))
+        && let Some(home) = resolve_persistent_home_dir()
+    {
+        if trimmed == "~" {
+            return home;
         }
+        return home.join(&trimmed[2..]);
     }
     let candidate: PathBuf = PathBuf::from(trimmed);
     if candidate.is_absolute() {

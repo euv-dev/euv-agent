@@ -825,21 +825,7 @@ pub fn current_pairing_epoch_secs() -> u64 {
 #[cfg(not(target_arch = "wasm32"))]
 #[must_use]
 pub fn default_paired_pcs_path() -> PathBuf {
-    if let Ok(home) = env::var(ENV_VAR_HOME)
-        && !home.trim().is_empty()
-    {
-        return PathBuf::from(home)
-            .join(AGENT_CONFIG_DIR_NAME)
-            .join(PAIRED_PCS_FILE_NAME);
-    }
-    if let Ok(profile) = env::var(ENV_VAR_USERPROFILE)
-        && !profile.trim().is_empty()
-    {
-        return PathBuf::from(profile)
-            .join(AGENT_CONFIG_DIR_NAME)
-            .join(PAIRED_PCS_FILE_NAME);
-    }
-    PathBuf::from(AGENT_CONFIG_DIR_NAME).join(PAIRED_PCS_FILE_NAME)
+    default_persistent_data_dir().join(PAIRED_PCS_FILE_NAME)
 }
 
 /// Returns the relative fallback paired PCs store path on WebAssembly targets.

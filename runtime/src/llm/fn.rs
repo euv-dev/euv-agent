@@ -86,21 +86,7 @@ fn build_tool_schema(
 /// - `PathBuf` - Resolved local JSON configuration file path.
 #[must_use]
 pub fn default_model_config_path() -> PathBuf {
-    if let Ok(home) = env::var(ENV_VAR_HOME)
-        && !home.trim().is_empty()
-    {
-        return PathBuf::from(home)
-            .join(AGENT_CONFIG_DIR_NAME)
-            .join(MODEL_CONFIG_FILE_NAME);
-    }
-    if let Ok(profile) = env::var(ENV_VAR_USERPROFILE)
-        && !profile.trim().is_empty()
-    {
-        return PathBuf::from(profile)
-            .join(AGENT_CONFIG_DIR_NAME)
-            .join(MODEL_CONFIG_FILE_NAME);
-    }
-    PathBuf::from(AGENT_CONFIG_DIR_NAME).join(MODEL_CONFIG_FILE_NAME)
+    default_persistent_data_dir().join(MODEL_CONFIG_FILE_NAME)
 }
 
 /// Loads persisted custom model configurations from `config_path`, returning an empty clean store if absent.

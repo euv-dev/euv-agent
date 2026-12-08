@@ -74,6 +74,30 @@ impl AsyncSubAgentScheduler {
         runtime.as_ref().map(|rt: &Arc<Runtime>| rt.block_on(fut))
     }
 
+    /// Replaces the in-memory [`SubAgentConfigStore`] with a sanitized snapshot (used during persistent home relocation).
+    ///
+    /// # Arguments
+    ///
+    /// - `SubAgentConfigStore` - Reloaded sub-agent configuration store.
+    pub fn replace_config_store(&self, store: SubAgentConfigStore) {
+        let clean: SubAgentConfigStore = store.sanitized();
+        let Self { inner, .. } = self;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _: Option<()> = self.run_blocking(async {
+                let mut guard: RwLockWriteGuard<'_, AsyncSubAgentSchedulerInner> =
+                    inner.write().await;
+                guard.store = clean;
+            });
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            if let Ok(mut guard) = inner.try_write() {
+                guard.store = clean;
+            }
+        }
+    }
+
     /// Dynamically defines or updates a [`SubAgentProfile`] at runtime.
     ///
     /// # Arguments

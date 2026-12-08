@@ -942,3 +942,85 @@ fn live_kokoro_tts_synthesis_produces_playable_wav_when_local_model_is_installed
     assert!(!pcm.is_empty());
     let _: Result<(), io::Error> = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn voice_runner_exec_mirror_copies_binary_and_shared_libs_with_0755_for_noexec_storage() {
+    let persistent_dir: PathBuf = make_temp_dir("voice-noexec-src");
+    let exec_dir: PathBuf = make_temp_dir("voice-exec-mirror");
+    let pkg_bin_dir: PathBuf = persistent_dir
+        .join("bin")
+        .join("voice")
+        .join("sherpa-onnx-v1.11.3-android-arm64")
+        .join("bin");
+    let pkg_lib_dir: PathBuf = persistent_dir
+        .join("bin")
+        .join("voice")
+        .join("sherpa-onnx-v1.11.3-android-arm64")
+        .join("lib");
+    fs::create_dir_all(&pkg_bin_dir).unwrap();
+    fs::create_dir_all(&pkg_lib_dir).unwrap();
+    let src_bin: PathBuf = pkg_bin_dir.join("sherpa-onnx-offline-tts");
+    let src_lib: PathBuf = pkg_lib_dir.join("libonnxruntime.so");
+    fs::write(&src_bin, b"#!/bin/sh\necho mirrored\n").unwrap();
+    fs::write(&src_lib, b"elf-shared-library-bytes").unwrap();
+    #[cfg(unix)]
+    {
+        fs::set_permissions(&src_bin, Permissions::from_mode(0o644)).unwrap();
+        fs::set_permissions(&src_lib, Permissions::from_mode(0o644)).unwrap();
+    }
+    let mirrored: PathBuf = mirror_runner_binary_for_exec_in_dir(&src_bin, &exec_dir);
+    assert!(mirrored.starts_with(&exec_dir));
+    assert!(mirrored.is_file());
+    assert_eq!(fs::read(&mirrored).unwrap(), b"#!/bin/sh\necho mirrored\n");
+    let mirrored_lib: PathBuf = exec_dir
+        .join("sherpa-onnx-v1.11.3-android-arm64")
+        .join("lib")
+        .join("libonnxruntime.so");
+    assert!(mirrored_lib.is_file());
+    assert_eq!(
+        fs::read(&mirrored_lib).unwrap(),
+        b"elf-shared-library-bytes"
+    );
+    #[cfg(unix)]
+    {
+        let bin_mode: u32 = fs::metadata(&mirrored).unwrap().permissions().mode();
+        let lib_mode: u32 = fs::metadata(&mirrored_lib).unwrap().permissions().mode();
+        assert_eq!(bin_mode & 0o755, 0o755);
+        assert_eq!(lib_mode & 0o755, 0o755);
+    }
+    let idempotent: PathBuf = mirror_runner_binary_for_exec_in_dir(&mirrored, &exec_dir);
+    assert_eq!(idempotent, mirrored);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&persistent_dir);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&exec_dir);
+}
+
+#[test]
+fn copy_dir_non_destructive_preserves_existing_files_and_skips_tmp_artifacts() {
+    let src: PathBuf = make_temp_dir("nondestructive-src");
+    let dst: PathBuf = make_temp_dir("nondestructive-dst");
+    fs::create_dir_all(src.join("nested")).unwrap();
+    fs::write(src.join("config.json"), b"{\"from\":\"sandbox\"}").unwrap();
+    fs::write(src.join("only_in_src.json"), b"{\"migrated\":true}").unwrap();
+    fs::write(src.join("partial.part"), b"skip-me").unwrap();
+    fs::write(src.join("atomic.tmp"), b"skip-me-too").unwrap();
+    fs::write(src.join("nested").join("weights.onnx"), b"model-bytes").unwrap();
+    fs::write(dst.join("config.json"), b"{\"from\":\"existing-shared\"}").unwrap();
+    let copied: usize = copy_dir_non_destructive(&src, &dst).unwrap();
+    assert_eq!(copied, 2);
+    assert_eq!(
+        fs::read_to_string(dst.join("config.json")).unwrap(),
+        "{\"from\":\"existing-shared\"}"
+    );
+    assert_eq!(
+        fs::read_to_string(dst.join("only_in_src.json")).unwrap(),
+        "{\"migrated\":true}"
+    );
+    assert_eq!(
+        fs::read(dst.join("nested").join("weights.onnx")).unwrap(),
+        b"model-bytes"
+    );
+    assert!(!dst.join("partial.part").exists());
+    assert!(!dst.join("atomic.tmp").exists());
+    let _: Result<(), io::Error> = fs::remove_dir_all(&src);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&dst);
+}

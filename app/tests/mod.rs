@@ -5,6 +5,7 @@ mod dynamic_ui_render;
 mod e2e_workflows;
 mod perf;
 mod plugins_e2e;
+mod storage_persistence;
 mod theme_parity;
 mod tool_approval;
 mod ui_anomaly;

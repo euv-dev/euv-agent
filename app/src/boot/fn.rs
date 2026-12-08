@@ -127,16 +127,7 @@ pub fn create_agent_app_with_viewport(
     let user_home: Option<PathBuf> = if headless {
         None
     } else {
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            env::var_os(ENV_HOME)
-                .or_else(|| env::var_os(ENV_USERPROFILE))
-                .map(PathBuf::from)
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            None
-        }
+        resolve_persistent_home_dir()
     };
     let state: AgentClientState =
         AgentClientState::initialize(workspace_root, user_home, dev_platform, permission_mode);
@@ -170,7 +161,7 @@ pub fn create_agent_app_for_platform(
 /// # Returns
 ///
 /// - `Result<(App, AgentClientState), PlatformError>` - Mounted platform-emulated app and state.
-fn create_agent_app_for_platform_with_home(
+pub fn create_agent_app_for_platform_with_home(
     spec: AgentBootSpec,
     user_home: Option<PathBuf>,
 ) -> Result<(App, AgentClientState), PlatformError> {
@@ -221,7 +212,7 @@ fn create_agent_app_for_platform_with_home(
 ///
 /// # Returns
 ///
-/// - `PathBuf` - Resolved workspace directory path from `EUV_AGENT_WORKSPACE`, `HOME`, `USERPROFILE`, or `"."`.
+/// - `PathBuf` - Resolved workspace directory path from `EUV_AGENT_WORKSPACE`, `EUV_AGENT_HOME`, `HOME`, `USERPROFILE`, or `"."`.
 #[must_use]
 fn resolve_mobile_workspace_root() -> PathBuf {
     #[cfg(not(target_arch = "wasm32"))]
@@ -231,10 +222,8 @@ fn resolve_mobile_workspace_root() -> PathBuf {
         {
             return PathBuf::from(raw_ws);
         }
-        if let Some(raw_home) = env::var_os(ENV_HOME).or_else(|| env::var_os(ENV_USERPROFILE))
-            && !raw_home.is_empty()
-        {
-            return PathBuf::from(raw_home);
+        if let Some(home) = resolve_persistent_home_dir() {
+            return home;
         }
         PathBuf::from(FALLBACK_WORKSPACE_DIR)
     }
@@ -261,9 +250,9 @@ pub fn create_agent_app_for_mobile_host(
     install_panic_forensics_hook();
     let workspace_root: PathBuf = resolve_mobile_workspace_root();
     let mobile_home: Option<PathBuf> = if cfg!(any(target_os = "android", target_os = "ios")) {
-        Some(workspace_root.clone())
+        resolve_persistent_home_dir().or_else(|| Some(workspace_root.clone()))
     } else {
-        None
+        resolve_persistent_home_dir()
     };
     let spec: AgentBootSpec = AgentBootSpec::new(
         platform,
@@ -281,6 +270,9 @@ pub fn create_agent_app_for_mobile_host(
         });
         state.register_android_qr_scanner_callback(|| {
             let _: bool = dispatch_native_action(NATIVE_ACTION_SCAN_QR, "", "");
+        });
+        state.register_android_grant_persistent_storage_callback(|| {
+            let _: bool = dispatch_native_action(NATIVE_ACTION_GRANT_PERSISTENT_STORAGE, "", "");
         });
     }
     Ok((app, state))
@@ -352,6 +344,25 @@ pub fn on_mobile_workspace_directory_picked(state: &AgentClientState, path: &str
 #[must_use]
 pub fn on_mobile_qr_code_scanned(state: &AgentClientState, raw: &str) -> bool {
     state.on_qr_code_scanned(raw)
+}
+
+/// Relocates and hot-reloads `state` when the mobile host grants uninstall-proof shared storage access (`Documents/EuvAgent`).
+///
+/// # Arguments
+///
+/// - `&AgentClientState` - Shared reactive client state.
+/// - `&str` - Newly granted persistent home root path (e.g. `/storage/emulated/0/Documents/EuvAgent`).
+///
+/// # Returns
+///
+/// - `bool` - `true` when persistent storage was relocated and hot-reloaded cleanly.
+#[must_use]
+pub fn on_mobile_persistent_storage_ready(state: &AgentClientState, path: &str) -> bool {
+    let trimmed: &str = path.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    state.relocate_persistent_home(Path::new(trimmed)).is_ok()
 }
 
 /// Runs a deterministic single-frame headless render smoke check of the agent client.

@@ -7,6 +7,15 @@ pub const MODEL_CONFIG_FILE_NAME: &str = "models.json";
 /// Temporary filename extension used for atomic model config writes.
 pub const CONFIG_TMP_EXT: &str = "json.tmp";
 
+/// Explicit persistent home directory environment variable (takes precedence over `HOME` and `USERPROFILE`).
+pub const ENV_VAR_EUV_AGENT_HOME: &str = "EUV_AGENT_HOME";
+
+/// Executable mirror directory environment variable used on `noexec` mobile filesystems (e.g. Android `getFilesDir()/exec-bin`).
+pub const ENV_VAR_EUV_AGENT_EXEC_DIR: &str = "EUV_AGENT_EXEC_DIR";
+
+/// App-private sandbox files directory environment variable provided by mobile hosts (e.g. Android `getFilesDir()`).
+pub const ENV_VAR_EUV_AGENT_APP_FILES_DIR: &str = "EUV_AGENT_APP_FILES_DIR";
+
 /// POSIX environment variable holding the user home directory.
 pub const ENV_VAR_HOME: &str = "HOME";
 

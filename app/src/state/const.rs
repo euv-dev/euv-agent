@@ -813,12 +813,6 @@ pub const CHAT_ATTACH_A11Y_BTN: &str = "Attach image or file to prompt";
 /// Accessibility label for a removable staged attachment chip in the chat composer toolbar.
 pub const CHAT_ATTACH_A11Y_REMOVE: &str = "Remove staged attachment";
 
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) const ENV_KEY_HOME: &str = "HOME";
-
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) const ENV_KEY_USERPROFILE: &str = "USERPROFILE";
-
 /// JSON field key `version` inside `threads.json`.
 pub(crate) const TKEY_VERSION: &str = "version";
 
@@ -1138,3 +1132,43 @@ pub(crate) const DEFAULT_PAIRED_PC_ID_PREFIX: &str = "pc-";
 
 /// Default display name for a paired PC when both claim and payload omit a name.
 pub(crate) const DEFAULT_PAIRED_PC_NAME: &str = "Paired PC";
+
+/// Hidden `.agents` directory name inside user home storing global skills.
+pub(crate) const DOT_AGENTS_DIR_NAME: &str = ".agents";
+
+/// Android app-private sandbox path prefixes wiped on uninstall.
+pub(crate) const ANDROID_SANDBOX_PATH_PREFIXES: [&str; 2] = ["/data/user/", "/data/data/"];
+
+/// Android external app-private path marker wiped on uninstall.
+pub(crate) const ANDROID_SANDBOX_PATH_MARKER: &str = "/Android/data/";
+
+/// Status note displayed when persistent storage survives app uninstall and reinstall.
+pub(crate) const PERSISTENT_STORAGE_NOTE_SURVIVES: &str = "Configs, secrets, threads, skills, plugins, and downloaded voice models survive app uninstall and reinstall.";
+
+/// Status note displayed when Android is still running inside the app-private sandbox.
+pub(crate) const PERSISTENT_STORAGE_NOTE_SANDBOX: &str = "Data is currently inside the app sandbox and will be wiped on uninstall. Grant All Files Access to persist across reinstalls.";
+
+/// Status banner shown while opening Android All Files Access storage settings.
+pub(crate) const MSG_PERSISTENT_STORAGE_SETTINGS_OPEN: &str =
+    "Opening Android storage access settings…";
+
+/// Status notice when persistent storage relocation succeeds.
+pub(crate) const MSG_PERSISTENT_STORAGE_RELOCATED_PREFIX: &str = "Persistent storage active at ";
+
+/// Diagnostic returned when attempting to relocate persistent storage to an empty path.
+pub(crate) const ERR_PERSISTENT_HOME_EMPTY: &str = "persistent home path must not be empty";
+
+/// Diagnostic displayed when host storage access settings are unavailable on non-Android platforms.
+pub(crate) const ERR_PERSISTENT_STORAGE_ACTION_UNAVAILABLE: &str =
+    "Storage access grant is only required on Android; desktop configs already survive reinstall.";
+
+/// Status notice shown when external agent config import cannot find a user home directory.
+pub(crate) const ERR_IMPORT_HOME_UNAVAILABLE: &str =
+    "Unable to locate user home directory for config import.";
+
+/// Status notice shown when no external agent providers are discovered during import.
+pub(crate) const MSG_IMPORT_NO_PROVIDERS: &str =
+    "No custom providers found in ~/.codex, ~/.config/opencode, or ~/.cline.";
+
+/// Log source tag for persistent storage lifecycle events.
+pub(crate) const LOG_SRC_STORAGE: &str = "storage";

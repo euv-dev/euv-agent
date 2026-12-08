@@ -8,17 +8,7 @@ use super::*;
 #[cfg(not(target_arch = "wasm32"))]
 #[must_use]
 pub fn default_skill_user_home() -> Option<PathBuf> {
-    if let Ok(home) = env::var(ENV_VAR_HOME)
-        && !home.trim().is_empty()
-    {
-        return Some(PathBuf::from(home));
-    }
-    if let Ok(profile) = env::var(ENV_VAR_USERPROFILE)
-        && !profile.trim().is_empty()
-    {
-        return Some(PathBuf::from(profile));
-    }
-    None
+    resolve_persistent_home_dir()
 }
 
 /// Returns `None` for the user home directory on WebAssembly targets.

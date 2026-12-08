@@ -222,17 +222,7 @@ pub fn open_source_runtime_download_url() -> &'static str {
 #[cfg(not(target_arch = "wasm32"))]
 #[must_use]
 fn resolve_voice_home_dir() -> Option<PathBuf> {
-    if let Ok(home) = env::var(ENV_VAR_HOME)
-        && !home.trim().is_empty()
-    {
-        return Some(PathBuf::from(home));
-    }
-    if let Ok(profile) = env::var(ENV_VAR_USERPROFILE)
-        && !profile.trim().is_empty()
-    {
-        return Some(PathBuf::from(profile));
-    }
-    None
+    resolve_persistent_home_dir()
 }
 
 /// Returns the default persistent path (`~/.euv-agent/voice.json`) for storing voice configuration.
@@ -943,23 +933,25 @@ fn clear_macos_quarantine(target: &Path, recursive: bool) {
         .status();
 }
 
-/// Prepares a downloaded runner executable and its sibling `lib/` dynamic libraries right before spawning (`chmod 0o755` on Unix and best-effort quarantine removal on macOS).
+/// Prepares a downloaded runner executable and its sibling `lib/` dynamic libraries right before spawning (`chmod 0o755` on Unix, best-effort quarantine removal on macOS, and mirroring into `EUV_AGENT_EXEC_DIR` when configured).
 ///
 /// # Arguments
 ///
 /// - `&Path` - Resolved runner executable path about to be spawned.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn prepare_runner_binary_for_exec(runner_bin: &Path) {
+    let effective_bin: PathBuf = mirror_runner_binary_for_exec(runner_bin);
+    let target_bin: &Path = effective_bin.as_path();
     #[cfg(unix)]
     {
-        if let Ok(meta) = fs::metadata(runner_bin)
+        if let Ok(meta) = fs::metadata(target_bin)
             && meta.is_file()
             && (meta.permissions().mode() & 0o111) != 0o111
         {
             let _: Result<(), io::Error> =
-                fs::set_permissions(runner_bin, Permissions::from_mode(0o755));
+                fs::set_permissions(target_bin, Permissions::from_mode(VOICE_EXEC_UNIX_MODE));
         }
-        if let Some(bin_parent) = runner_bin.parent()
+        if let Some(bin_parent) = target_bin.parent()
             && let Some(root_dir) = bin_parent.parent()
         {
             let sibling_lib: PathBuf = root_dir.join(VOICE_SUBDIR_LIB);
@@ -970,8 +962,8 @@ pub fn prepare_runner_binary_for_exec(runner_bin: &Path) {
     }
     #[cfg(target_os = "macos")]
     {
-        clear_macos_quarantine(runner_bin, false);
-        if let Some(bin_parent) = runner_bin.parent()
+        clear_macos_quarantine(target_bin, false);
+        if let Some(bin_parent) = target_bin.parent()
             && let Some(root_dir) = bin_parent.parent()
         {
             let sibling_lib: PathBuf = root_dir.join(VOICE_SUBDIR_LIB);
@@ -982,7 +974,7 @@ pub fn prepare_runner_binary_for_exec(runner_bin: &Path) {
     }
     #[cfg(not(unix))]
     {
-        let _: &Path = runner_bin;
+        let _: &Path = target_bin;
     }
 }
 
@@ -1347,6 +1339,234 @@ pub fn resolve_voice_runner_binary_in_dir(bin_dir: &Path, names: &[&str]) -> Opt
         push_unique_search_dir(PathBuf::from(*std_dir), &mut seen, &mut search_dirs);
     }
     resolve_binary_in_search_dirs(&search_dirs, names)
+        .map(|bin_path: PathBuf| mirror_runner_binary_for_exec(&bin_path))
+}
+
+/// Returns whether a filename represents a dynamic shared library (`.so`, `.so.*`, `.dylib`, or `.dll`).
+///
+/// # Arguments
+///
+/// - `&str` - Lowercased or raw file basename to classify.
+///
+/// # Returns
+///
+/// - `bool` - `true` when the filename matches a dynamic shared library pattern.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+fn is_voice_shared_library_name(name: &str) -> bool {
+    let lower: String = name.to_ascii_lowercase();
+    lower.ends_with(VOICE_SHARED_LIB_EXT_SO)
+        || lower.contains(VOICE_SHARED_LIB_MARKER_SO)
+        || lower.ends_with(VOICE_SHARED_LIB_EXT_DYLIB)
+        || lower.ends_with(VOICE_SHARED_LIB_EXT_DLL)
+}
+
+/// Copies a single file from `src` to `dst` when `dst` is missing or differs in size or modification time, then marks `dst` executable (`0o755`) on Unix.
+///
+/// # Arguments
+///
+/// - `&Path` - Source binary or shared library path.
+/// - `&Path` - Destination mirror path inside an executable filesystem directory.
+/// - `bool` - Whether to apply executable permissions (`0o755`) on Unix targets.
+///
+/// # Returns
+///
+/// - `bool` - `true` when `dst` exists and is ready after syncing.
+#[cfg(not(target_arch = "wasm32"))]
+fn sync_exec_mirror_file(src: &Path, dst: &Path, make_exec: bool) -> bool {
+    let Ok(src_meta) = fs::metadata(src) else {
+        return false;
+    };
+    let mut needs_copy: bool = true;
+    if let Ok(dst_meta) = fs::metadata(dst)
+        && dst_meta.len() == src_meta.len()
+    {
+        let src_mtime: Option<SystemTime> = src_meta.modified().ok();
+        let dst_mtime: Option<SystemTime> = dst_meta.modified().ok();
+        if let (Some(st), Some(dt)) = (src_mtime, dst_mtime)
+            && dt >= st
+        {
+            needs_copy = false;
+        }
+    }
+    if needs_copy {
+        if let Some(parent) = dst.parent()
+            && fs::create_dir_all(parent).is_err()
+        {
+            return false;
+        }
+        if fs::copy(src, dst).is_err() {
+            return false;
+        }
+    }
+    #[cfg(unix)]
+    if make_exec {
+        let perms: Permissions = Permissions::from_mode(VOICE_EXEC_UNIX_MODE);
+        let _: Result<(), io::Error> = fs::set_permissions(dst, perms);
+    }
+    #[cfg(not(unix))]
+    {
+        let _: bool = make_exec;
+    }
+    dst.is_file()
+}
+
+/// Recursively mirrors a directory of runner binaries or shared libraries into `dst_dir` with `0o755` permissions on Unix.
+///
+/// # Arguments
+///
+/// - `&Path` - Source directory inside persistent storage.
+/// - `&Path` - Destination directory inside the executable mirror root.
+/// - `bool` - Whether all files inside this directory should receive `0o755` permissions.
+#[cfg(not(target_arch = "wasm32"))]
+fn mirror_exec_dir_contents(src_dir: &Path, dst_dir: &Path, mark_all_exec: bool) {
+    let Ok(entries) = fs::read_dir(src_dir) else {
+        return;
+    };
+    for entry_res in entries {
+        let Ok(entry) = entry_res else {
+            continue;
+        };
+        let src_path: PathBuf = entry.path();
+        let file_name: OsString = entry.file_name();
+        let dst_path: PathBuf = dst_dir.join(&file_name);
+        if src_path.is_dir() {
+            mirror_exec_dir_contents(&src_path, &dst_path, mark_all_exec);
+        } else if src_path.is_file() {
+            let name_str: String = file_name.to_string_lossy().into_owned();
+            let should_exec: bool = mark_all_exec || is_voice_shared_library_name(&name_str);
+            let _: bool = sync_exec_mirror_file(&src_path, &dst_path, should_exec);
+        }
+    }
+}
+
+/// Mirrors a portable voice runner executable and its sibling shared libraries into `exec_root` with `0o755` permissions so binaries persisted on `noexec` storage (such as Android `/storage/emulated/0`) remain executable.
+///
+/// # Arguments
+///
+/// - `&Path` - Candidate runner executable path (possibly located on `noexec` shared storage).
+/// - `&Path` - Executable mirror root directory (such as Android `getFilesDir()/exec-bin`).
+///
+/// # Returns
+///
+/// - `PathBuf` - Mirrored executable path inside `exec_root`, or `runner_bin` unchanged when already executable/system-managed.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+pub fn mirror_runner_binary_for_exec_in_dir(runner_bin: &Path, exec_root: &Path) -> PathBuf {
+    if !runner_bin.is_file() || exec_root.as_os_str().is_empty() {
+        return runner_bin.to_path_buf();
+    }
+    if runner_bin.starts_with(exec_root) {
+        return runner_bin.to_path_buf();
+    }
+    let raw_str: String = runner_bin.to_string_lossy().into_owned();
+    for sys_prefix in VOICE_EXEC_MIRROR_SYSTEM_PREFIXES.iter() {
+        if raw_str.starts_with(sys_prefix) {
+            return runner_bin.to_path_buf();
+        }
+    }
+    let Some(file_name) = runner_bin.file_name() else {
+        return runner_bin.to_path_buf();
+    };
+    let Some(parent_dir) = runner_bin.parent() else {
+        return runner_bin.to_path_buf();
+    };
+    let parent_name: &str = parent_dir
+        .file_name()
+        .and_then(OsStr::to_str)
+        .unwrap_or(VOICE_EXEC_FALLBACK_PKG);
+    if parent_name == VOICE_SUBDIR_BIN
+        && let Some(pkg_root) = parent_dir.parent()
+    {
+        let pkg_name: &str = pkg_root
+            .file_name()
+            .and_then(OsStr::to_str)
+            .unwrap_or(VOICE_EXEC_FALLBACK_PKG);
+        let dst_pkg: PathBuf = exec_root.join(pkg_name);
+        let dst_bin_dir: PathBuf = dst_pkg.join(VOICE_SUBDIR_BIN);
+        let dst_bin: PathBuf = dst_bin_dir.join(file_name);
+        let src_lib_dir: PathBuf = pkg_root.join(VOICE_SUBDIR_LIB);
+        if src_lib_dir.is_dir() {
+            let dst_lib_dir: PathBuf = dst_pkg.join(VOICE_SUBDIR_LIB);
+            mirror_exec_dir_contents(&src_lib_dir, &dst_lib_dir, true);
+        }
+        if let Ok(entries) = fs::read_dir(parent_dir) {
+            for entry_res in entries {
+                let Ok(entry) = entry_res else {
+                    continue;
+                };
+                let p: PathBuf = entry.path();
+                if p.is_file() {
+                    let ename: String = entry.file_name().to_string_lossy().into_owned();
+                    if is_voice_shared_library_name(&ename) {
+                        let _: bool =
+                            sync_exec_mirror_file(&p, &dst_bin_dir.join(entry.file_name()), true);
+                    }
+                }
+            }
+        }
+        if sync_exec_mirror_file(runner_bin, &dst_bin, true) {
+            return dst_bin;
+        }
+        return runner_bin.to_path_buf();
+    }
+    let dst_dir: PathBuf = exec_root.join(parent_name);
+    let dst_bin: PathBuf = dst_dir.join(file_name);
+    if let Ok(entries) = fs::read_dir(parent_dir) {
+        for entry_res in entries {
+            let Ok(entry) = entry_res else {
+                continue;
+            };
+            let p: PathBuf = entry.path();
+            if p.is_file() {
+                let ename: String = entry.file_name().to_string_lossy().into_owned();
+                if is_voice_shared_library_name(&ename) {
+                    let _: bool = sync_exec_mirror_file(&p, &dst_dir.join(entry.file_name()), true);
+                }
+            }
+        }
+    }
+    if sync_exec_mirror_file(runner_bin, &dst_bin, true) {
+        return dst_bin;
+    }
+    runner_bin.to_path_buf()
+}
+
+/// Transparently mirrors `runner_bin` into `EUV_AGENT_EXEC_DIR` (when set in the environment) with `0o755` permissions for `noexec` mobile storage compatibility.
+///
+/// # Arguments
+///
+/// - `&Path` - Candidate runner executable path.
+///
+/// # Returns
+///
+/// - `PathBuf` - Executable path inside `EUV_AGENT_EXEC_DIR`, or `runner_bin` unchanged when `EUV_AGENT_EXEC_DIR` is unset.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+pub fn mirror_runner_binary_for_exec(runner_bin: &Path) -> PathBuf {
+    let Ok(raw_exec_dir) = env::var(ENV_VAR_EUV_AGENT_EXEC_DIR) else {
+        return runner_bin.to_path_buf();
+    };
+    let trimmed: &str = raw_exec_dir.trim();
+    if trimmed.is_empty() {
+        return runner_bin.to_path_buf();
+    }
+    mirror_runner_binary_for_exec_in_dir(runner_bin, Path::new(trimmed))
+}
+
+/// WebAssembly pass-through stub for runner executable mirroring.
+///
+/// # Arguments
+///
+/// - `&Path` - Input runner path.
+///
+/// # Returns
+///
+/// - `PathBuf` - Unchanged path on WebAssembly.
+#[cfg(target_arch = "wasm32")]
+#[must_use]
+pub fn mirror_runner_binary_for_exec(runner_bin: &Path) -> PathBuf {
+    runner_bin.to_path_buf()
 }
 
 /// Resolves the best available WAV playback binary inside `search_dirs`, prioritizing built-in OS WAV players (`afplay` on macOS, `paplay`/`aplay` on Linux, `powershell` on Windows) so TTS WAV playback never requires `ffmpeg` or `ffplay`.
@@ -1429,7 +1649,7 @@ fn apply_runner_library_env(cmd: &mut Command, runner_bin: &Path) {
         }
         let _: &mut Command = cmd.env(VOICE_ENV_DYLD_LIBRARY_PATH, parts.join(":"));
     }
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "android"))]
     {
         let existing: String = env::var(VOICE_ENV_LD_LIBRARY_PATH).unwrap_or_default();
         let mut parts: Vec<String> = lib_candidates
@@ -1453,7 +1673,12 @@ fn apply_runner_library_env(cmd: &mut Command, runner_bin: &Path) {
         }
         let _: &mut Command = cmd.env(VOICE_ENV_PATH, parts.join(";"));
     }
-    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+    #[cfg(not(any(
+        target_os = "macos",
+        target_os = "linux",
+        target_os = "android",
+        target_os = "windows"
+    )))]
     {
         let _: (&mut Command, Vec<PathBuf>) = (cmd, lib_candidates);
     }

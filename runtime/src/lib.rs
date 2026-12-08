@@ -40,7 +40,10 @@ pub use {
 #[cfg(not(target_arch = "wasm32"))]
 use std::{
     any::Any,
+    env,
+    ffi::OsString,
     fmt::{self, Debug, Formatter},
+    fs::ReadDir,
     io::{BufRead, BufReader, Write},
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream, UdpSocket},
     num::NonZeroUsize,
@@ -53,7 +56,6 @@ use std::{
 };
 use std::{
     collections::{BTreeMap, HashMap, HashSet, VecDeque},
-    env,
     f32::consts::PI,
     ffi::OsStr,
     fs::{self, DirEntry, File, Metadata},

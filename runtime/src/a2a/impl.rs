@@ -147,7 +147,7 @@ impl A2aPeerRegistry {
     pub fn open(path: PathBuf) -> Self {
         let loaded: A2aPeerStore = load_a2a_peer_store(&path);
         Self {
-            path,
+            path: Arc::new(RwLock::new(path)),
             store: Arc::new(RwLock::new(loaded)),
         }
     }
@@ -214,11 +214,61 @@ impl A2aPeerRegistry {
     ///
     /// # Returns
     ///
-    /// - `&Path` - Backing JSON file path.
+    /// - `PathBuf` - Backing JSON file path.
     #[must_use]
-    pub fn path(&self) -> &Path {
+    pub fn path(&self) -> PathBuf {
         let Self { path, .. } = self;
-        path.as_path()
+        if let Ok(guard) = path.try_read() {
+            return guard.clone();
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if Handle::try_current().is_ok() {
+                block_in_place(|| path.blocking_read().clone())
+            } else {
+                path.blocking_read().clone()
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            path.try_read()
+                .map(|guard: RwLockReadGuard<'_, PathBuf>| guard.clone())
+                .unwrap_or_default()
+        }
+    }
+
+    /// Rebinds this registry to `new_path` across all cloned handles and reloads persisted peers and server settings from disk.
+    ///
+    /// # Arguments
+    ///
+    /// - `PathBuf` - Relocated `a2a_peers.json` file path.
+    ///
+    /// # Returns
+    ///
+    /// - `A2aPeerStore` - Reloaded A2A peer and server configuration store.
+    pub fn rebind_and_reload(&self, new_path: PathBuf) -> A2aPeerStore {
+        let loaded: A2aPeerStore = load_a2a_peer_store(&new_path);
+        {
+            let Self { path, .. } = self;
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let mut pguard: RwLockWriteGuard<'_, PathBuf> = if Handle::try_current().is_ok() {
+                    block_in_place(|| path.blocking_write())
+                } else {
+                    path.blocking_write()
+                };
+                *pguard = new_path;
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                if let Ok(mut pguard) = path.try_write() {
+                    *pguard = new_path;
+                }
+            }
+        }
+        let mut guard: RwLockWriteGuard<'_, A2aPeerStore> = self.write_store();
+        *guard = loaded.clone();
+        loaded
     }
 
     /// Returns a cloned snapshot of all registered remote A2A peers.
@@ -305,7 +355,8 @@ impl A2aPeerRegistry {
             }
             guard.clone()
         };
-        save_a2a_peer_store(self.path(), &snapshot)?;
+        let target: PathBuf = self.path();
+        save_a2a_peer_store(&target, &snapshot)?;
         Ok(profile)
     }
 
@@ -336,7 +387,8 @@ impl A2aPeerRegistry {
             (changed, guard.clone())
         };
         if removed {
-            save_a2a_peer_store(self.path(), &snapshot)?;
+            let target: PathBuf = self.path();
+            save_a2a_peer_store(&target, &snapshot)?;
         }
         Ok(removed)
     }
@@ -367,7 +419,8 @@ impl A2aPeerRegistry {
             let _: &mut A2aPeerStore = guard.set_server(config);
             guard.clone()
         };
-        save_a2a_peer_store(self.path(), &snapshot)
+        let target: PathBuf = self.path();
+        save_a2a_peer_store(&target, &snapshot)
     }
 }
 

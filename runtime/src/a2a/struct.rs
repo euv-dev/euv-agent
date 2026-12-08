@@ -10,8 +10,8 @@ pub struct A2aTaskStore {
 /// Thread-safe persistent registry of remote A2A peers and local server config (`~/.euv-agent/a2a_peers.json`).
 #[derive(Clone, Debug)]
 pub struct A2aPeerRegistry {
-    /// Backing filesystem path for atomic JSON persistence.
-    pub(crate) path: PathBuf,
+    /// Shared backing filesystem path for atomic JSON persistence.
+    pub(crate) path: Arc<RwLock<PathBuf>>,
     /// Synchronized persistent peer and server store (zero `std::sync::Mutex`).
     pub(crate) store: Arc<RwLock<A2aPeerStore>>,
 }

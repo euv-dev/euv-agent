@@ -147,6 +147,26 @@ ADAPTIVE_LAUNCHER_XML = """<?xml version="1.0" encoding="utf-8"?>
 </adaptive-icon>
 """
 
+BACKUP_RULES_XML = """<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <include domain="file" path="." />
+    <exclude domain="file" path="exec-bin/" />
+</full-backup-content>
+"""
+
+DATA_EXTRACTION_RULES_XML = """<?xml version="1.0" encoding="utf-8"?>
+<data-extraction-rules>
+    <cloud-backup>
+        <include domain="file" path="." />
+        <exclude domain="file" path="exec-bin/" />
+    </cloud-backup>
+    <device-transfer>
+        <include domain="file" path="." />
+        <exclude domain="file" path="exec-bin/" />
+    </device-transfer>
+</data-extraction-rules>
+"""
+
 
 def run_checked(cmd: list[str], cwd: Path | None = None, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
     merged_env = os.environ.copy()
@@ -269,8 +289,16 @@ def render_manifest_xml(version: str, version_code: int, api_level: str) -> str:
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.NEARBY_WIFI_DEVICES" />
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
     <application
         android:label="{APP_LABEL}"
+        android:allowBackup="true"
+        android:hasFragileUserData="true"
+        android:requestLegacyExternalStorage="true"
+        android:fullBackupContent="@xml/backup_rules"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:usesCleartextTraffic="true"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
@@ -336,6 +364,10 @@ def write_resources(res_dir: Path, euv_root: Path) -> None:
     anydpi.mkdir(parents=True, exist_ok=True)
     (anydpi / "ic_launcher.xml").write_text(ADAPTIVE_LAUNCHER_XML, encoding="utf-8")
     (anydpi / "ic_launcher_round.xml").write_text(ADAPTIVE_LAUNCHER_XML, encoding="utf-8")
+    xml_dir = res_dir / "xml"
+    xml_dir.mkdir(parents=True, exist_ok=True)
+    (xml_dir / "backup_rules.xml").write_text(BACKUP_RULES_XML, encoding="utf-8")
+    (xml_dir / "data_extraction_rules.xml").write_text(DATA_EXTRACTION_RULES_XML, encoding="utf-8")
 
     if copy_canonical_euv_icons(euv_root, res_dir):
         return
@@ -538,7 +570,7 @@ def generate_host_project(
     host_lib_rs = replace_exact(
         host_lib_rs,
         "use euv_example::{ShowcaseState, create_showcase_app_for_platform};",
-        "use euv_agent_app::{AgentClientState, create_agent_app_for_mobile_host, has_mobile_background_work, on_mobile_foreground_resume, on_mobile_qr_code_scanned, on_mobile_workspace_directory_picked};",
+        "use euv_agent_app::{AgentClientState, create_agent_app_for_mobile_host, has_mobile_background_work, on_mobile_foreground_resume, on_mobile_persistent_storage_ready, on_mobile_qr_code_scanned, on_mobile_workspace_directory_picked};",
         "host_lib import",
     )
     host_lib_rs = replace_exact(
@@ -690,6 +722,26 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnQrCodeSca
         0
     }
 }
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnPersistentStorageReady(
+    env: JniEnv,
+    _cls: JObject,
+    ptr: i64,
+    utf8_bytes: JByteArray,
+) -> i32 {
+    if ptr == 0 {
+        return 0;
+    }
+    let _jni_guard: JniEnvGuard = JniEnvGuard::enter(env);
+    let h: &mut EuvAndroidHandle = unsafe { &mut *(ptr as *mut EuvAndroidHandle) };
+    let persistent_home: String = read_jni_utf8(env, utf8_bytes).unwrap_or_default();
+    if on_mobile_persistent_storage_ready(&h.state, &persistent_home) {
+        1
+    } else {
+        0
+    }
+}
 """
     host_lib_rs = host_lib_rs.replace("Java_dev_euv_showcase_EuvNativeBridge_", "Java_dev_euv_agent_EuvNativeBridge_")
 
@@ -752,6 +804,13 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnQrCodeSca
             "                        }\n"
             "                        break;\n"
             "                    }\n"
+            '                    case "euv.agent.grant_persistent_storage":\n'
+            '                    case "grant_persistent_storage": {\n'
+            "                        if (act instanceof EuvActivity) {\n"
+            "                            ((EuvActivity) act).requestPersistentStorageAccess();\n"
+            "                        }\n"
+            "                        break;\n"
+            "                    }\n"
             '                    case "permission": {'
         ),
         "bridge record_audio and pick_directory actions",
@@ -766,6 +825,7 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnQrCodeSca
             "    public static native int nativePollBackgroundWork(long handle);\n"
             "    public static native int nativeOnWorkspaceDirectoryPicked(long handle, byte[] utf8Bytes);\n"
             "    public static native int nativeOnQrCodeScanned(long handle, byte[] utf8Bytes);\n"
+            "    public static native int nativeOnPersistentStorageReady(long handle, byte[] utf8Bytes);\n"
             "}"
         ),
         "bridge background/resume/picker native declarations",
@@ -781,11 +841,15 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnQrCodeSca
             "import android.app.AlertDialog;\n"
             "import android.content.pm.PackageManager;\n"
             "import android.net.Uri;\n"
+            "import android.os.Environment;\n"
             "import android.provider.DocumentsContract;\n"
-            "import android.text.InputType;\n"
+            "import android.provider.Settings;\n"
             "import android.view.WindowInsets;\n"
             "import android.view.WindowInsetsAnimation;\n"
-            "import android.widget.EditText;"
+            "import android.widget.EditText;\n"
+            "import java.io.File;\n"
+            "import java.io.FileInputStream;\n"
+            "import java.io.FileOutputStream;"
         ),
         "activity window insets animation, picker and permission imports",
     )
@@ -798,8 +862,148 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnQrCodeSca
             "    private static final int REQ_PICK_WORKSPACE_DIR = 204;\n"
             "    private static final int REQ_CAMERA_FOR_QR_SCAN = 205;\n"
             "    private static final int REQ_SCAN_QR_CODE = 206;\n"
+            "    private static final int REQ_LEGACY_STORAGE_PERMISSION = 207;\n"
             "    private static final long FOREGROUND_RESUME_FOLLOWUP_MS = 80L;\n"
-            "    private static final long BACKGROUND_WORK_POLL_MS = 500L;\n\n"
+            "    private static final long BACKGROUND_WORK_POLL_MS = 500L;\n"
+            "    private volatile boolean persistentStorageActive = false;\n\n"
+            "    @SuppressWarnings(\"deprecation\")\n"
+            "    private File canonicalPersistentRoot() {\n"
+            "        File docsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS);\n"
+            '        return new File(docsDir, "EuvAgent");\n'
+            "    }\n\n"
+            "    public boolean hasPersistentStorageAccess() {\n"
+            "        try {\n"
+            "            if (Build.VERSION.SDK_INT >= 30) {\n"
+            "                return Environment.isExternalStorageManager();\n"
+            "            }\n"
+            "            return checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED;\n"
+            "        } catch (Throwable ignored) {\n"
+            "            return false;\n"
+            "        }\n"
+            "    }\n\n"
+            "    private void migrateDirectoryNonDestructive(File src, File dst) {\n"
+            "        if (src == null || dst == null || !src.exists() || !src.isDirectory()) {\n"
+            "            return;\n"
+            "        }\n"
+            "        if (src.getAbsolutePath().equals(dst.getAbsolutePath())) {\n"
+            "            return;\n"
+            "        }\n"
+            "        if (!dst.exists() && !dst.mkdirs()) {\n"
+            "            return;\n"
+            "        }\n"
+            "        File[] children = src.listFiles();\n"
+            "        if (children == null) {\n"
+            "            return;\n"
+            "        }\n"
+            "        byte[] buf = new byte[16384];\n"
+            "        for (File child : children) {\n"
+            "            if (child == null) {\n"
+            "                continue;\n"
+            "            }\n"
+            "            String name = child.getName();\n"
+            "            File target = new File(dst, name);\n"
+            "            if (child.isDirectory()) {\n"
+            "                migrateDirectoryNonDestructive(child, target);\n"
+            "            } else if (child.isFile()) {\n"
+            '                if (name.endsWith(".tmp") || name.endsWith(".part") || target.exists()) {\n'
+            "                    continue;\n"
+            "                }\n"
+            "                try (FileInputStream in = new FileInputStream(child);\n"
+            "                     FileOutputStream out = new FileOutputStream(target)) {\n"
+            "                    int read;\n"
+            "                    while ((read = in.read(buf)) > 0) {\n"
+            "                        out.write(buf, 0, read);\n"
+            "                    }\n"
+            "                    out.flush();\n"
+            "                } catch (Throwable t) {\n"
+            '                    Log.w("euv-storage", "Migration copy skipped for " + name + ": " + t.getMessage());\n'
+            "                }\n"
+            "            }\n"
+            "        }\n"
+            "    }\n\n"
+            "    private String preparePersistentStorageEnvironment() {\n"
+            "        File appFiles = getFilesDir();\n"
+            "        String appFilesDir = appFiles.getAbsolutePath();\n"
+            '        File execBinDir = new File(appFiles, "exec-bin");\n'
+            "        if (!execBinDir.exists()) {\n"
+            "            execBinDir.mkdirs();\n"
+            "        }\n"
+            "        try {\n"
+            '            android.system.Os.setenv("EUV_AGENT_APP_FILES_DIR", appFilesDir, true);\n'
+            '            android.system.Os.setenv("EUV_AGENT_EXEC_DIR", execBinDir.getAbsolutePath(), true);\n'
+            "        } catch (Throwable ignored) {}\n"
+            "        if (hasPersistentStorageAccess()) {\n"
+            "            try {\n"
+            "                File persistentRoot = canonicalPersistentRoot();\n"
+            '                File dataDir = new File(persistentRoot, ".euv-agent");\n'
+            '                File workspaceDir = new File(persistentRoot, "workspace");\n'
+            '                File agentsDir = new File(persistentRoot, ".agents");\n'
+            "                boolean dataReady = dataDir.isDirectory() || dataDir.mkdirs();\n"
+            "                boolean wsReady = workspaceDir.isDirectory() || workspaceDir.mkdirs();\n"
+            "                if (dataReady && wsReady && dataDir.canWrite()) {\n"
+            '                    migrateDirectoryNonDestructive(new File(appFiles, ".euv-agent"), dataDir);\n'
+            '                    migrateDirectoryNonDestructive(new File(appFiles, ".agents"), agentsDir);\n'
+            "                    String rootPath = persistentRoot.getAbsolutePath();\n"
+            '                    android.system.Os.setenv("EUV_AGENT_HOME", rootPath, true);\n'
+            '                    android.system.Os.setenv("HOME", rootPath, true);\n'
+            '                    android.system.Os.setenv("EUV_AGENT_WORKSPACE", workspaceDir.getAbsolutePath(), true);\n'
+            "                    persistentStorageActive = true;\n"
+            "                    return rootPath;\n"
+            "                }\n"
+            "            } catch (Throwable t) {\n"
+            '                Log.w("euv-storage", "Persistent shared storage init fell back to app sandbox: " + t.getMessage());\n'
+            "            }\n"
+            "        }\n"
+            "        try {\n"
+            '            android.system.Os.setenv("EUV_AGENT_HOME", appFilesDir, true);\n'
+            '            android.system.Os.setenv("HOME", appFilesDir, true);\n'
+            '            android.system.Os.setenv("EUV_AGENT_WORKSPACE", appFilesDir, true);\n'
+            "        } catch (Throwable ignored) {}\n"
+            "        persistentStorageActive = false;\n"
+            "        return null;\n"
+            "    }\n\n"
+            "    public void requestPersistentStorageAccess() {\n"
+            "        if (activityDestroyed || isDestroyed()) {\n"
+            "            return;\n"
+            "        }\n"
+            "        if (hasPersistentStorageAccess()) {\n"
+            "            String persistentHome = preparePersistentStorageEnvironment();\n"
+            "            if (persistentHome != null && canvasView != null) {\n"
+            "                canvasView.dispatchPersistentStorageReady(persistentHome);\n"
+            "            }\n"
+            "            return;\n"
+            "        }\n"
+            "        if (Build.VERSION.SDK_INT >= 30) {\n"
+            "            try {\n"
+            "                Intent appIntent = new Intent(\n"
+            "                    Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,\n"
+            '                    Uri.parse("package:" + getPackageName())\n'
+            "                );\n"
+            "                startActivity(appIntent);\n"
+            "                return;\n"
+            "            } catch (Throwable t) {\n"
+            '                Log.w("euv-storage", "Per-app All Files Access settings intent failed, trying general settings: " + t.getMessage());\n'
+            "            }\n"
+            "            try {\n"
+            "                Intent allIntent = new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION);\n"
+            "                startActivity(allIntent);\n"
+            "            } catch (Throwable t) {\n"
+            '                Log.w("euv-storage", "All Files Access settings intent unavailable: " + t.getMessage());\n'
+            "            }\n"
+            "        } else {\n"
+            "            try {\n"
+            "                requestPermissions(\n"
+            "                    new String[] {\n"
+            "                        Manifest.permission.WRITE_EXTERNAL_STORAGE,\n"
+            "                        Manifest.permission.READ_EXTERNAL_STORAGE\n"
+            "                    },\n"
+            "                    REQ_LEGACY_STORAGE_PERMISSION\n"
+            "                );\n"
+            "            } catch (Throwable t) {\n"
+            '                Log.w("euv-storage", "Legacy storage permission request failed: " + t.getMessage());\n'
+            "            }\n"
+            "        }\n"
+            "    }\n\n"
             "    public boolean hasRecordAudioPermission() {\n"
             "        try {\n"
             "            return checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;\n"
@@ -967,6 +1171,13 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnQrCodeSca
             "            } else {\n"
             "                showManualPairUriDialog();\n"
             "            }\n"
+            "        } else if (requestCode == REQ_LEGACY_STORAGE_PERMISSION) {\n"
+            "            if (!persistentStorageActive && hasPersistentStorageAccess()) {\n"
+            "                String persistentHome = preparePersistentStorageEnvironment();\n"
+            "                if (persistentHome != null && canvasView != null) {\n"
+            "                    canvasView.dispatchPersistentStorageReady(persistentHome);\n"
+            "                }\n"
+            "            }\n"
             "        }\n"
             "    }\n\n"
             "    @Override\n"
@@ -1022,11 +1233,7 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnQrCodeSca
         "        super.onCreate(savedInstanceState);",
         (
             "        super.onCreate(savedInstanceState);\n"
-            "        try {\n"
-            "            String appFilesDir = getFilesDir().getAbsolutePath();\n"
-            '            android.system.Os.setenv("HOME", appFilesDir, true);\n'
-            '            android.system.Os.setenv("EUV_AGENT_WORKSPACE", appFilesDir, true);\n'
-            "        } catch (Throwable ignored) {}"
+            "        preparePersistentStorageEnvironment();"
         ),
         "activity workspace env init",
     )
@@ -1068,6 +1275,12 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnQrCodeSca
             "    protected void onResume() {\n"
             "        super.onResume();\n"
             "        EuvBackgroundWorkService.stopIfRunning(this);\n"
+            "        if (!persistentStorageActive && hasPersistentStorageAccess()) {\n"
+            "            String persistentHome = preparePersistentStorageEnvironment();\n"
+            "            if (persistentHome != null && canvasView != null) {\n"
+            "                canvasView.dispatchPersistentStorageReady(persistentHome);\n"
+            "            }\n"
+            "        }\n"
             "        EuvNativeBridge.activateHostActivity(this, sessionGen);"
         ),
         "activity onResume stop bg service",
@@ -1157,6 +1370,17 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnQrCodeSca
             "            renderHandler.post(() -> {\n"
             "                if (destroyed || handle == 0) return;\n"
             "                EuvNativeBridge.nativeOnQrCodeScanned(handle, utf8);\n"
+            "                if (surfaceReady) {\n"
+            "                    scheduleNextFrameOnRenderThread(true);\n"
+            "                }\n"
+            "            });\n"
+            "        }\n\n"
+            "        void dispatchPersistentStorageReady(String persistentHome) {\n"
+            "            if (destroyed || persistentHome == null || persistentHome.isEmpty()) return;\n"
+            "            byte[] utf8 = persistentHome.getBytes(StandardCharsets.UTF_8);\n"
+            "            renderHandler.post(() -> {\n"
+            "                if (destroyed || handle == 0) return;\n"
+            "                EuvNativeBridge.nativeOnPersistentStorageReady(handle, utf8);\n"
             "                if (surfaceReady) {\n"
             "                    scheduleNextFrameOnRenderThread(true);\n"
             "                }\n"

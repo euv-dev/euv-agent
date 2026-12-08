@@ -210,6 +210,33 @@ pub struct CodeTreeVisibleRow {
     pub(crate) file_size: u64,
 }
 
+/// Mutable persistent storage path registry shared across all [`AgentClientState`] clones so hot home relocation immediately rebinds every UI callback.
+#[derive(Clone, Debug)]
+pub struct PersistentStoragePaths {
+    /// Active persistent user home root (`None` in isolated headless tests).
+    pub(crate) user_home: Option<PathBuf>,
+    /// Active host device platform classification (`Desktop` vs `Mobile`).
+    pub(crate) platform: DevicePlatform,
+    /// Single portable unified client configuration file path (`~/.euv-agent/config.json`).
+    pub(crate) client_config_path: PathBuf,
+    /// Separate local secrets vault file path referenced by `config.json` (`~/.euv-agent/secrets.json`).
+    pub(crate) secrets_vault_path: PathBuf,
+    /// Persistent local JSON path for saving custom model profiles (`~/.euv-agent/models.json`).
+    pub(crate) model_config_path: PathBuf,
+    /// Persistent JSON file path storing conversation threads (`~/.euv-agent/threads.json`).
+    pub(crate) threads_store_path: PathBuf,
+    /// Persistent local JSON path for saving paired PC profiles (`~/.euv-agent/paired_pcs.json`).
+    pub(crate) paired_pcs_path: PathBuf,
+    /// Persistent local JSON path for saving scheduled agent tasks (`~/.euv-agent/schedules.json`).
+    pub(crate) schedule_config_path: PathBuf,
+    /// Persistent JSON path for saving deep customization preferences (`~/.euv-agent/preferences.json`).
+    pub(crate) preferences_path: PathBuf,
+    /// Persistent local JSON path for saving built-in voice settings (`~/.euv-agent/voice.json`).
+    pub(crate) voice_config_path: PathBuf,
+    /// When `true`, skips persisting `threads.json` and `paired_pcs.json` in isolated headless tests.
+    pub(crate) headless_isolated: bool,
+}
+
 /// Shared reactive application state unifying the single-page Codex PC & Mobile workspace, multi-thread history, code tree/preview, progressive rules, permissions/YOLO, peer interop, and Antigravity Swarm.
 #[derive(Clone, CustomDebug, Data)]
 pub struct AgentClientState {
@@ -221,8 +248,10 @@ pub struct AgentClientState {
     /// Custom Model & Provider Configuration modal open signal.
     #[get(type(copy))]
     pub(crate) models_modal_open: Signal<bool>,
-    /// Persistent local JSON path for saving custom model profiles (`~/.euv-agent/models.json`).
-    pub(crate) model_config_path: PathBuf,
+    /// Shared mutable persistent storage paths synchronized across all clones during hot relocation.
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) persistent_paths: SharedPersistentStoragePaths,
     /// Reactive store of user-configured custom model providers and active selection.
     #[get(type(copy))]
     pub(crate) model_store: Signal<ModelConfigStore>,
@@ -317,11 +346,6 @@ pub struct AgentClientState {
     /// Ordered conversation history threads shown in the left Codex sidebar.
     #[get(type(copy))]
     pub(crate) threads: Signal<Vec<AgentConversationThread>>,
-    /// Persistent JSON file path storing conversation threads (`~/.euv-agent/threads.json`).
-    pub(crate) threads_store_path: PathBuf,
-    /// When `true`, skips persisting `threads.json` so headless isolated tests never pollute user home directories.
-    #[get(type(copy))]
-    pub(crate) headless_isolated: bool,
     /// Currently active conversation thread identifier.
     #[get(type(copy))]
     pub(crate) active_thread_id: Signal<String>,
@@ -357,8 +381,6 @@ pub struct AgentClientState {
     /// Last polled remote peer sync sequence number.
     #[get(type(copy))]
     pub(crate) last_peer_event_seq: Signal<u64>,
-    /// Persistent local JSON path for saving paired PC profiles (`~/.euv-agent/paired_pcs.json`).
-    pub(crate) paired_pcs_path: PathBuf,
     /// Reactive list of paired remote PCs available for QR-paired mobile control and remote chats.
     #[get(type(copy))]
     pub(crate) paired_pcs: Signal<Vec<PairedPcProfile>>,
@@ -566,8 +588,6 @@ pub struct AgentClientState {
     pub(crate) swarm_ws_mode_idx: Signal<usize>,
     /// Monotonic message identifier counter.
     pub(crate) next_msg_seq: Rc<Cell<u64>>,
-    /// Persistent local JSON path for saving scheduled agent tasks (`~/.euv-agent/schedules.json`).
-    pub(crate) schedule_config_path: PathBuf,
     /// Reactive list of recurring scheduled agent tasks.
     #[get(type(copy))]
     pub(crate) scheduled_tasks: Signal<Vec<ScheduledAgentTask>>,
@@ -592,8 +612,6 @@ pub struct AgentClientState {
     /// Active primary plugin view identifier rendered in the Center Stage (default `"core.chat"`).
     #[get(type(copy))]
     pub(crate) active_plugin_view_id: Signal<String>,
-    /// Persistent JSON path for saving deep customization preferences (`~/.euv-agent/preferences.json`).
-    pub(crate) preferences_path: PathBuf,
     /// Reactive deep customization preferences (17 schemes, density, corner radius, font scale, persona, telemetry).
     #[get(type(copy))]
     pub(crate) user_preferences: Signal<UserPreferences>,
@@ -621,8 +639,6 @@ pub struct AgentClientState {
     /// Latest live dynamic UI blocks emitted per plugin view (`view.memory`, `view.deepsearch`, `view.replay`, and imported views).
     #[get(type(copy))]
     pub(crate) plugin_view_outputs: Signal<BTreeMap<String, Vec<DynamicUiBlock>>>,
-    /// Persistent local JSON path for saving built-in voice settings (`~/.euv-agent/voice.json`).
-    pub(crate) voice_config_path: PathBuf,
     /// Thread-safe built-in TTS and STT voice runtime handle.
     #[debug(skip)]
     #[get(skip)]
@@ -659,10 +675,6 @@ pub struct AgentClientState {
     #[debug(skip)]
     #[get(skip)]
     pub(crate) pending_voice_rxs: PendingVoiceEventSlot,
-    /// Single portable unified client configuration file path (`~/.euv-agent/config.json`).
-    pub(crate) client_config_path: PathBuf,
-    /// Separate local secrets vault file path referenced by `config.json` (`~/.euv-agent/secrets.json`).
-    pub(crate) secrets_vault_path: PathBuf,
     /// Shared asynchronous sub-agent scheduler backed by `tokio::sync::RwLock` and unified `config.json`.
     #[debug(skip)]
     #[get(skip)]
@@ -745,4 +757,23 @@ pub struct AgentClientState {
     /// Latest live A2A discovery, server, or task execution status notice.
     #[get(type(copy))]
     pub(crate) a2a_status_notice: Signal<String>,
+    /// Live reactive display path of the active persistent `.euv-agent` data directory.
+    #[get(type(copy))]
+    pub(crate) persistent_home_path: Signal<String>,
+    /// Live reactive display path of the active unified `config.json` file.
+    #[get(type(copy))]
+    pub(crate) client_config_display_path: Signal<String>,
+    /// Live reactive display path of the active `secrets.json` vault file.
+    #[get(type(copy))]
+    pub(crate) secrets_vault_display_path: Signal<String>,
+    /// Reactive boolean indicating whether the active persistent storage root survives app uninstall and reinstall.
+    #[get(type(copy))]
+    pub(crate) persistent_storage_survives_uninstall: Signal<bool>,
+    /// Reactive human-readable status note explaining uninstall survival posture.
+    #[get(type(copy))]
+    pub(crate) persistent_storage_status_note: Signal<String>,
+    /// Optional host-registered native persistent storage permission launcher callback (used on Android for All Files Access).
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) android_grant_storage_cb: AndroidGrantStorageSlot,
 }

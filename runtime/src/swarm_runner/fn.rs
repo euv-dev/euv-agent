@@ -141,21 +141,7 @@ pub(crate) fn partition_wait_targets(
 #[cfg(not(target_arch = "wasm32"))]
 #[must_use]
 pub fn default_subagents_config_path() -> PathBuf {
-    if let Ok(home) = env::var(ENV_VAR_HOME)
-        && !home.trim().is_empty()
-    {
-        return PathBuf::from(home)
-            .join(AGENT_CONFIG_DIR_NAME)
-            .join(SUBAGENTS_CONFIG_FILE_NAME);
-    }
-    if let Ok(profile) = env::var(ENV_VAR_USERPROFILE)
-        && !profile.trim().is_empty()
-    {
-        return PathBuf::from(profile)
-            .join(AGENT_CONFIG_DIR_NAME)
-            .join(SUBAGENTS_CONFIG_FILE_NAME);
-    }
-    PathBuf::from(AGENT_CONFIG_DIR_NAME).join(SUBAGENTS_CONFIG_FILE_NAME)
+    default_persistent_data_dir().join(SUBAGENTS_CONFIG_FILE_NAME)
 }
 
 /// Returns the relative fallback sub-agent configuration path on WebAssembly targets.

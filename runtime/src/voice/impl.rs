@@ -1186,6 +1186,23 @@ impl VoiceEngineHandle {
         guard.models_dir.clone()
     }
 
+    /// Rebinds this voice engine handle to a relocated `models_dir` and reloads `config`, invalidating cached runner probes so installed weights and runners in the new persistent home appear immediately.
+    ///
+    /// # Arguments
+    ///
+    /// - `PathBuf` - New persistent voice model weights directory.
+    /// - `VoiceConfig` - Reloaded voice configuration from the relocated home.
+    pub fn relocate_storage(&self, models_dir: PathBuf, config: VoiceConfig) {
+        let mut guard: RwLockWriteGuard<'_, VoiceEngineInner> = self.write_inner();
+        guard.models_dir = models_dir;
+        guard.config = config.sanitized();
+        guard.cached_runners.clear();
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            guard.runners_loaded = false;
+        }
+    }
+
     /// Returns `true` when asynchronous TTS playback is currently active.
     ///
     /// # Returns
