@@ -9001,31 +9001,11 @@ impl AgentClientState {
             .set(MSG_VOICE_WASM_UNAVAILABLE.to_string());
     }
 
-    /// Toggles live microphone dictation: starts 16 kHz capture when idle, or stops and transcribes asynchronously into `composer_draft`.
+    /// Starts live 16 kHz microphone dictation idempotently when currently idle (used by Push-to-Talk pointer press).
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn toggle_voice_recording(&self) {
+    pub fn start_voice_recording(&self) {
         let engine: VoiceEngineHandle = self.voice_engine();
         if engine.is_recording() || self.get_voice_is_recording().get_untracked() {
-            let (tx, rx): (Sender<VoiceAsyncEvent>, Receiver<VoiceAsyncEvent>) = channel();
-            {
-                let Self {
-                    pending_voice_rxs, ..
-                } = self;
-                pending_voice_rxs.borrow_mut().push(rx);
-            }
-            let _: bool = self.get_voice_is_recording().set_if_changed(false);
-            let _: bool = self.get_voice_busy().set_if_changed(true);
-            let _: bool = self
-                .get_voice_notice()
-                .set(MSG_VOICE_TRANSCRIBING.to_string());
-            let _: JoinHandle<()> = spawn(move || {
-                let outcome: Result<VoiceTranscriptionResult, String> =
-                    engine.stop_mic_recording_and_transcribe();
-                let _: Result<(), _> = tx.send(VoiceAsyncEvent::TranscriptionFinished {
-                    outcome,
-                    apply_to_composer: true,
-                });
-            });
             return;
         }
         match engine.start_mic_recording() {
@@ -9046,12 +9026,63 @@ impl AgentClientState {
         }
     }
 
-    /// WebAssembly stub for `toggle_voice_recording`.
+    /// WebAssembly stub for `start_voice_recording`.
     #[cfg(target_arch = "wasm32")]
-    pub fn toggle_voice_recording(&self) {
+    pub fn start_voice_recording(&self) {
         let _: bool = self
             .get_voice_notice()
             .set(MSG_VOICE_WASM_UNAVAILABLE.to_string());
+    }
+
+    /// Stops active microphone dictation idempotently and launches asynchronous STT transcription into `composer_draft` (used by Push-to-Talk pointer release or cancel).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn stop_voice_recording(&self) {
+        let engine: VoiceEngineHandle = self.voice_engine();
+        if !engine.is_recording() && !self.get_voice_is_recording().get_untracked() {
+            return;
+        }
+        let (tx, rx): (Sender<VoiceAsyncEvent>, Receiver<VoiceAsyncEvent>) = channel();
+        {
+            let Self {
+                pending_voice_rxs, ..
+            } = self;
+            pending_voice_rxs.borrow_mut().push(rx);
+        }
+        let _: bool = self.get_voice_is_recording().set_if_changed(false);
+        let _: bool = self.get_voice_busy().set_if_changed(true);
+        let _: bool = self
+            .get_voice_notice()
+            .set(MSG_VOICE_TRANSCRIBING.to_string());
+        let _: JoinHandle<()> = spawn(move || {
+            let outcome: Result<VoiceTranscriptionResult, String> =
+                engine.stop_mic_recording_and_transcribe();
+            let _: Result<(), SendError<VoiceAsyncEvent>> =
+                tx.send(VoiceAsyncEvent::TranscriptionFinished {
+                    outcome,
+                    apply_to_composer: true,
+                });
+        });
+    }
+
+    /// WebAssembly stub for `stop_voice_recording`.
+    #[cfg(target_arch = "wasm32")]
+    pub fn stop_voice_recording(&self) {}
+
+    /// Toggles live microphone dictation: starts 16 kHz capture when idle, or stops and transcribes asynchronously into `composer_draft`.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn toggle_voice_recording(&self) {
+        let engine: VoiceEngineHandle = self.voice_engine();
+        if engine.is_recording() || self.get_voice_is_recording().get_untracked() {
+            self.stop_voice_recording();
+        } else {
+            self.start_voice_recording();
+        }
+    }
+
+    /// WebAssembly stub for `toggle_voice_recording`.
+    #[cfg(target_arch = "wasm32")]
+    pub fn toggle_voice_recording(&self) {
+        self.start_voice_recording();
     }
 
     /// Transcribes a local audio file asynchronously on a background worker thread and places the transcript into `composer_draft`.

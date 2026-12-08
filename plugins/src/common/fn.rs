@@ -348,10 +348,30 @@ pub(crate) fn current_epoch_ms() -> u64 {
 pub fn pick_native_directory_dialog(initial_dir: &Path) -> Result<Option<String>, String> {
     #[cfg(target_os = "macos")]
     {
-        let _: &Path = initial_dir;
+        let start_str: String = initial_dir.to_string_lossy().into_owned();
+        let jxa_res: Result<Output, io::Error> = Command::new(PICKER_CMD_OSASCRIPT)
+            .arg(PICKER_ARG_LANG_FLAG)
+            .arg(PICKER_ARG_JAVASCRIPT)
+            .arg(PICKER_ARG_EXPR_FLAG)
+            .arg(PICKER_SCRIPT_MACOS_JXA)
+            .arg(PICKER_ARG_END_OPTS)
+            .arg(&start_str)
+            .output();
+        if let Ok(output) = jxa_res
+            && output.status.success()
+        {
+            let picked: String = String::from_utf8_lossy(&output.stdout).trim().to_string();
+            return Ok(if picked.is_empty() {
+                None
+            } else {
+                Some(picked)
+            });
+        }
         let output: Output = Command::new(PICKER_CMD_OSASCRIPT)
-            .arg("-e")
+            .arg(PICKER_ARG_EXPR_FLAG)
             .arg(PICKER_SCRIPT_MACOS)
+            .arg(PICKER_ARG_END_OPTS)
+            .arg(&start_str)
             .output()
             .map_err(|err: io::Error| format!("launch macOS folder picker failed: {err}"))?;
         if !output.status.success() {
@@ -367,11 +387,16 @@ pub fn pick_native_directory_dialog(initial_dir: &Path) -> Result<Option<String>
     #[cfg(target_os = "linux")]
     {
         let start_str: String = initial_dir.to_string_lossy().into_owned();
-        let zenity_res: Result<Output, io::Error> = Command::new(PICKER_CMD_ZENITY)
+        let mut zenity_cmd: Command = Command::new(PICKER_CMD_ZENITY);
+        let _: &mut Command = zenity_cmd
             .arg(PICKER_ARG_FILE_SELECTION)
             .arg(PICKER_ARG_DIRECTORY)
-            .arg(PICKER_TITLE_LINUX)
-            .output();
+            .arg(PICKER_TITLE_LINUX);
+        if !start_str.trim().is_empty() {
+            let trimmed_dir: &str = start_str.trim().trim_end_matches('/');
+            let _: &mut Command = zenity_cmd.arg(format!("--filename={trimmed_dir}/"));
+        }
+        let zenity_res: Result<Output, io::Error> = zenity_cmd.output();
         if let Ok(output) = zenity_res {
             if !output.status.success() {
                 return Ok(None);
@@ -402,12 +427,17 @@ pub fn pick_native_directory_dialog(initial_dir: &Path) -> Result<Option<String>
     }
     #[cfg(target_os = "windows")]
     {
-        let _: &Path = initial_dir;
-        let output: Output = Command::new(PICKER_CMD_POWERSHELL)
+        let start_str: String = initial_dir.to_string_lossy().into_owned();
+        let mut ps_cmd: Command = Command::new(PICKER_CMD_POWERSHELL);
+        let _: &mut Command = ps_cmd
             .arg(PICKER_ARG_NO_PROFILE)
             .arg(PICKER_ARG_STA)
             .arg(PICKER_ARG_COMMAND)
-            .arg(PICKER_SCRIPT_WINDOWS)
+            .arg(PICKER_SCRIPT_WINDOWS);
+        if !start_str.trim().is_empty() {
+            let _: &mut Command = ps_cmd.env(PICKER_ENV_WINDOWS_INIT_DIR, start_str);
+        }
+        let output: Output = ps_cmd
             .output()
             .map_err(|err: io::Error| format!("launch Windows folder picker failed: {err}"))?;
         if !output.status.success() {

@@ -236,7 +236,7 @@ pub const CHAT_DYNAMIC_EMPTY_DESC: &str = "Run /status, /help, /permissions, /di
 pub const CHAT_VOICE_BTN_DICTATE: &str = "Dictate";
 
 /// Active recording status notice in the chat composer toolbar.
-pub const CHAT_VOICE_BTN_RECORDING: &str = "Recording…";
+pub const CHAT_VOICE_BTN_RECORDING: &str = "Listening… Release to stop";
 
 /// Busy transcribing status notice in the chat composer toolbar.
 pub const CHAT_VOICE_BTN_TRANSCRIBING: &str = "Transcribing…";

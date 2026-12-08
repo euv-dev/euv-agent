@@ -112,8 +112,22 @@ pub(crate) const PERM_LABEL_YOLO: &str = "yolo";
 pub(crate) const PICKER_CMD_OSASCRIPT: &str = "osascript";
 
 #[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
-pub(crate) const PICKER_SCRIPT_MACOS: &str =
-    "POSIX path of (choose folder with prompt \"Select Workspace Directory\")";
+pub(crate) const PICKER_ARG_LANG_FLAG: &str = "-l";
+
+#[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
+pub(crate) const PICKER_ARG_JAVASCRIPT: &str = "JavaScript";
+
+#[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
+pub(crate) const PICKER_ARG_EXPR_FLAG: &str = "-e";
+
+#[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
+pub(crate) const PICKER_ARG_END_OPTS: &str = "--";
+
+#[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
+pub(crate) const PICKER_SCRIPT_MACOS_JXA: &str = "ObjC.import('AppKit'); function run(argv) { var app = $.NSApplication.sharedApplication; app.activateIgnoringOtherApps(true); var panel = $.NSOpenPanel.openPanel; panel.canChooseFiles = false; panel.canChooseDirectories = true; panel.allowsMultipleSelection = false; panel.canCreateDirectories = true; panel.prompt = $('Select'); panel.message = $('Select Workspace Directory'); if (argv.length > 0 && argv[0].length > 0) { panel.directoryURL = $.NSURL.fileURLWithPath($(argv[0])); } if (panel.runModal == $.NSModalResponseOK) { return panel.URL.path.js; } return ''; }";
+
+#[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
+pub(crate) const PICKER_SCRIPT_MACOS: &str = "on run argv\ntry\nif (count of argv) > 0 and (item 1 of argv) is not \"\" then\nreturn POSIX path of (choose folder with prompt \"Select Workspace Directory\" default location (POSIX file (item 1 of argv)))\nelse\nreturn POSIX path of (choose folder with prompt \"Select Workspace Directory\")\nend if\non error number -128\nreturn \"\"\nend try\nend run";
 
 #[cfg(all(not(target_arch = "wasm32"), target_os = "linux"))]
 pub(crate) const PICKER_CMD_ZENITY: &str = "zenity";
@@ -146,7 +160,10 @@ pub(crate) const PICKER_ARG_STA: &str = "-STA";
 pub(crate) const PICKER_ARG_COMMAND: &str = "-Command";
 
 #[cfg(all(not(target_arch = "wasm32"), target_os = "windows"))]
-pub(crate) const PICKER_SCRIPT_WINDOWS: &str = "Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.FolderBrowserDialog; $d.Description = 'Select Workspace Directory'; if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $d.SelectedPath }";
+pub(crate) const PICKER_ENV_WINDOWS_INIT_DIR: &str = "EUV_PICKER_INIT_DIR";
+
+#[cfg(all(not(target_arch = "wasm32"), target_os = "windows"))]
+pub(crate) const PICKER_SCRIPT_WINDOWS: &str = "Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.FolderBrowserDialog; $d.Description = 'Select Workspace Directory'; if ($env:EUV_PICKER_INIT_DIR) { $d.SelectedPath = $env:EUV_PICKER_INIT_DIR }; if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $d.SelectedPath }";
 
 #[cfg(all(
     not(target_arch = "wasm32"),

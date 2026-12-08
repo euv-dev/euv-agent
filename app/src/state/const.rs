@@ -371,8 +371,7 @@ pub const VOICE_POLL_INTERVAL_MS: u64 = 120;
 pub const LOG_SRC_VOICE: &str = "voice";
 
 /// Status notice displayed when live microphone recording begins.
-pub const MSG_VOICE_RECORDING_STARTED: &str =
-    "Recording microphone audio… click again to stop and transcribe.";
+pub const MSG_VOICE_RECORDING_STARTED: &str = "Listening… Release to stop";
 
 /// Status notice displayed while background STT transcription is executing.
 pub const MSG_VOICE_TRANSCRIBING: &str = "Transcribing recorded speech…";
@@ -1022,6 +1021,46 @@ pub(crate) const DEFAULT_INLINE_SWARM_TITLE: &str = "Chat Swarm";
 
 /// Maximum UTF-8 characters kept when auto-deriving a Swarm banner title from a task string.
 pub(crate) const INLINE_SWARM_TITLE_MAX_CHARS: usize = 44;
+
+/// macOS `osascript` language selector flag.
+#[cfg(target_os = "macos")]
+pub(crate) const OS_ARG_LANG_FLAG: &str = "-l";
+
+/// macOS `osascript` JXA language identifier.
+#[cfg(target_os = "macos")]
+pub(crate) const OS_ARG_JAVASCRIPT: &str = "JavaScript";
+
+/// macOS `osascript` script expression flag.
+#[cfg(target_os = "macos")]
+pub(crate) const OS_ARG_EXPR_FLAG: &str = "-e";
+
+/// POSIX end-of-options separator forwarding initial directory safely into `osascript` `argv`.
+#[cfg(target_os = "macos")]
+pub(crate) const OS_ARG_END_OPTS: &str = "--";
+
+/// macOS JXA `NSOpenPanel` script allowing selection of either files or directories for chat attachments.
+#[cfg(target_os = "macos")]
+pub(crate) const OS_SCRIPT_MACOS_JXA_ATTACH: &str = "ObjC.import('AppKit'); function run(argv) { var app = $.NSApplication.sharedApplication; app.activateIgnoringOtherApps(true); var panel = $.NSOpenPanel.openPanel; panel.canChooseFiles = true; panel.canChooseDirectories = true; panel.allowsMultipleSelection = false; panel.prompt = $('Attach'); if (argv.length > 0 && argv[0].length > 0) { panel.directoryURL = $.NSURL.fileURLWithPath($(argv[0])); } if (panel.runModal == $.NSModalResponseOK) { return panel.URL.path.js; } return ''; }";
+
+/// macOS AppleScript fallback when JXA `NSOpenPanel` is unavailable.
+#[cfg(target_os = "macos")]
+pub(crate) const OS_SCRIPT_MACOS_APPLESCRIPT_ATTACH: &str = "on run argv\ntry\nif (count of argv) > 0 and (item 1 of argv) is not \"\" then\nreturn POSIX path of (choose file default location (POSIX file (item 1 of argv)))\nelse\nreturn POSIX path of (choose file)\nend if\non error number -128\nreturn \"\"\nend try\nend run";
+
+/// Maximum traversal depth when summarizing a selected directory into a chat text attachment.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const ATTACHMENT_DIR_MAX_DEPTH: usize = 3;
+
+/// Maximum directory entries listed when summarizing a selected directory into a chat text attachment.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const ATTACHMENT_DIR_MAX_ENTRIES: usize = 200;
+
+/// Directory names skipped when summarizing a folder attachment tree.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const ATTACHMENT_DIR_SKIP_NAMES: [&str; 3] = [".git", "node_modules", "target"];
+
+/// Fallback basename used when an attached directory path has no UTF-8 final component.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const DEFAULT_ATTACHMENT_DIR_NAME: &str = "directory";
 
 /// macOS `osascript` binary name for native file selection dialog.
 #[cfg(target_os = "macos")]

@@ -795,6 +795,267 @@ where
     btn_node
 }
 
+/// Mounts a Push-to-Talk microphone button on a permanent `NodeId` whose active/busy/idle colors update via a fine-grained reactive `Effect` so pointer press and release events never drop mid-gesture.
+///
+/// # Arguments
+///
+/// - `&AgentClientState` - Shared reactive client state handling `start_voice_recording` and `stop_voice_recording`.
+/// - `ThemeTokens` - Active live design tokens.
+/// - `Signal<bool>` - Reactive recording-active signal.
+/// - `Signal<bool>` - Reactive background-transcription busy signal.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted permanent Push-to-Talk microphone button node handle.
+#[must_use]
+fn mount_push_to_talk_mic_btn(
+    state: &AgentClientState,
+    tokens: ThemeTokens,
+    voice_recording_sig: Signal<bool>,
+    voice_busy_sig: Signal<bool>,
+) -> NodeId {
+    let init_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let init_pal: ThemePalette = init_tok.get_palette();
+    let init_geo: ThemeGeometry = init_tok.get_geometry();
+    let init_tone: ComposerChipTone = if voice_recording_sig.get_untracked() {
+        ComposerChipTone::PrimaryActive
+    } else if voice_busy_sig.get_untracked() {
+        ComposerChipTone::WarningActive
+    } else {
+        ComposerChipTone::Neutral
+    };
+    let (bg_color, _, border_color, hover_bg): (Color, Color, Color, Color) =
+        resolve_composer_chip_colors(init_tone, init_pal);
+    let icon_style: Style = style! {
+        Width(Length::Px(CHAT_TOOLBAR_ICON_ONLY_PX))
+        Height(Length::Px(CHAT_TOOLBAR_ICON_ONLY_PX))
+        FlexShrink(0.0)
+        PointerEvents::None
+    };
+    let paint_icon = move |bounds: Rect, dl: &mut DisplayList| {
+        let cur_pal: ThemePalette = live_tokens_untracked(tokens).get_palette();
+        let cur_tone: ComposerChipTone = if voice_recording_sig.get_untracked() {
+            ComposerChipTone::PrimaryActive
+        } else if voice_busy_sig.get_untracked() {
+            ComposerChipTone::WarningActive
+        } else {
+            ComposerChipTone::Neutral
+        };
+        let (_, fg, _, _): (Color, Color, Color, Color) =
+            resolve_composer_chip_colors(cur_tone, cur_pal);
+        draw_exquisite_icon_by_key(ICON_KEY_VOICE, bounds, dl, fg);
+    };
+    let btn_style: Style = style! {
+        Width(Length::Px(CHAT_TOOLBAR_CHIP_HEIGHT_PX))
+        Height(Length::Px(CHAT_TOOLBAR_CHIP_HEIGHT_PX))
+        FlexDirection::Row
+        AlignItems::Center
+        JustifyContent::Center
+        Background(bg_color)
+        Border::new(init_geo.get_border_width(), border_color)
+        Radius(RADIUS_PILL)
+        FlexShrink(0.0)
+        CursorIcon::Pointer
+    };
+    let mut icon_node: NodeId = NodeId::default();
+    let btn_node: NodeId = view! {
+        row {
+            style: btn_style
+            role: A11yRole::Button
+            a11y_label: CHAT_VOICE_A11Y_MIC.to_string()
+            canvas {
+                node_ref: icon_node
+                style: icon_style
+                painter: paint_icon
+            }
+        }
+    };
+    let init_hover: PaintStyle = style! {
+        Background(hover_bg)
+        Border::new(init_geo.get_border_width(), border_color)
+        Radius(RADIUS_PILL)
+    }
+    .get_paint();
+    attach_chat_hover_paint(btn_node, init_hover);
+    let mut ctx: Context = current_context();
+    let st_down: AgentClientState = state.clone();
+    ctx.on_pointer_down(btn_node, move |_: &UiEvent| {
+        st_down.start_voice_recording();
+    });
+    ctx.on_pointer_move(btn_node, |_: &UiEvent| {});
+    let st_up: AgentClientState = state.clone();
+    ctx.on_pointer_up(btn_node, move |_: &UiEvent| {
+        st_up.stop_voice_recording();
+    });
+    let st_cancel: AgentClientState = state.clone();
+    ctx.on_pointer_cancel(btn_node, move |_: &UiEvent| {
+        st_cancel.stop_voice_recording();
+    });
+    let h_scene: SceneHandle = ctx.get_scene().clone();
+    let (mic_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        Effect::new(move || {
+            let live_tok: ThemeTokens = use_live_tokens(tokens);
+            let is_rec: bool = voice_recording_sig.get();
+            let is_busy: bool = voice_busy_sig.get();
+            let next_tone: ComposerChipTone = if is_rec {
+                ComposerChipTone::PrimaryActive
+            } else if is_busy {
+                ComposerChipTone::WarningActive
+            } else {
+                ComposerChipTone::Neutral
+            };
+            let lp: ThemePalette = live_tok.get_palette();
+            let lg: ThemeGeometry = live_tok.get_geometry();
+            let (next_bg, _, next_border, next_hover_bg): (Color, Color, Color, Color) =
+                resolve_composer_chip_colors(next_tone, lp);
+            let next_hover: PaintStyle = style! {
+                Background(next_hover_bg)
+                Border::new(lg.get_border_width(), next_border)
+                Radius(RADIUS_PILL)
+            }
+            .get_paint();
+            h_scene.with_write(
+                |tree: &mut SceneTree| {
+                    if let Some(node) = tree.get_node_mut(btn_node) {
+                        let paint: &mut PaintStyle = node.get_mut_style().get_mut_paint();
+                        let _: &mut PaintStyle = paint
+                            .set_background(Some(next_bg))
+                            .set_border(Border::new(lg.get_border_width(), next_border));
+                        let _: &mut SceneNode = node.set_hover_style(Some(next_hover));
+                        tree.mark_dirty(btn_node, DIRTY_PAINT);
+                    }
+                    tree.mark_dirty(icon_node, DIRTY_PAINT);
+                },
+                (),
+            );
+        })
+    });
+    ctx.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.attach_scope(btn_node, mic_scope);
+        },
+        (),
+    );
+    btn_node
+}
+
+/// Resolves the concise composer toolbar voice status text from live recording, transcription busy, and notice signals.
+///
+/// # Arguments
+///
+/// - `bool` - `true` while microphone dictation is actively recording.
+/// - `bool` - `true` while background STT transcription or voice work is busy.
+/// - `&str` - Raw transient notice string.
+///
+/// # Returns
+///
+/// - `String` - Single-line toolbar notice caption (empty when hidden).
+#[must_use]
+fn resolve_composer_voice_notice_text(is_rec: bool, is_busy: bool, raw: &str) -> String {
+    if is_rec {
+        CHAT_VOICE_BTN_RECORDING.to_string()
+    } else if is_busy {
+        CHAT_VOICE_BTN_TRANSCRIBING.to_string()
+    } else {
+        raw.replace(['\r', '\n'], CHAT_VOICE_NOTICE_LINE_SEP)
+            .trim()
+            .to_string()
+    }
+}
+
+/// Mounts a permanent reactive voice status notice label inside the composer toolbar updated via fine-grained `Effect` so recording state changes never rebuild sibling toolbar buttons.
+///
+/// # Arguments
+///
+/// - `ThemeTokens` - Active live design tokens.
+/// - `bool` - `true` on compact mobile viewports.
+/// - `Signal<bool>` - Reactive recording-active signal.
+/// - `Signal<bool>` - Reactive background-transcription busy signal.
+/// - `Signal<String>` - Reactive transient voice notice message signal.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted reactive voice notice text node handle.
+#[must_use]
+fn mount_composer_voice_notice(
+    tokens: ThemeTokens,
+    is_compact: bool,
+    voice_recording_sig: Signal<bool>,
+    voice_busy_sig: Signal<bool>,
+    voice_notice_sig: Signal<String>,
+) -> NodeId {
+    let init_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let init_lp: ThemePalette = init_tok.get_palette();
+    let notice_max_w: f32 = if is_compact {
+        CHAT_VOICE_NOTICE_MAX_WIDTH_COMPACT_PX
+    } else {
+        CHAT_VOICE_NOTICE_MAX_WIDTH_PX
+    };
+    let init_text: String = resolve_composer_voice_notice_text(
+        voice_recording_sig.get_untracked(),
+        voice_busy_sig.get_untracked(),
+        voice_notice_sig.get_untracked().as_str(),
+    );
+    let notice_style: Style = style! {
+        if init_text.is_empty() { Display::None } else { Display::Flex }
+        FontSize(11.5)
+        TextColor(init_lp.get_muted_foreground())
+        Overflow::Hidden
+        TextOverflow::Ellipsis
+        FlexGrow(1.0)
+        FlexShrink(1.0)
+        MinWidth(Length::Px(0.0))
+        MaxWidth(Length::Px(notice_max_w))
+    };
+    let notice_node: NodeId = view! {
+        text {
+            style: notice_style
+            { init_text }
+        }
+    };
+    let ctx: Context = current_context();
+    let h_scene: SceneHandle = ctx.get_scene().clone();
+    let (notice_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        Effect::new(move || {
+            let live_tok: ThemeTokens = use_live_tokens(tokens);
+            let is_rec: bool = voice_recording_sig.get();
+            let is_busy: bool = voice_busy_sig.get();
+            let raw: String = voice_notice_sig.get();
+            let next_text: String =
+                resolve_composer_voice_notice_text(is_rec, is_busy, raw.as_str());
+            let next_display: Display = if next_text.is_empty() {
+                Display::None
+            } else {
+                Display::Flex
+            };
+            let next_fg: Color = live_tok.get_palette().get_muted_foreground();
+            h_scene.with_write(
+                |tree: &mut SceneTree| {
+                    if let Some(node) = tree.get_node_mut(notice_node) {
+                        let _: &mut LayoutStyle = node
+                            .get_mut_style()
+                            .get_mut_layout()
+                            .set_display(next_display);
+                        let _: &mut TextStyle =
+                            node.get_mut_style().get_mut_text().set_color(next_fg);
+                        let _: &mut SceneNode = node.set_kind(NodeKind::Text(next_text));
+                        let dirty_flags: u16 = DIRTY_TEXT | DIRTY_LAYOUT;
+                        tree.mark_dirty(notice_node, dirty_flags | DIRTY_PAINT);
+                    }
+                },
+                (),
+            );
+        })
+    });
+    ctx.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.attach_scope(notice_node, notice_scope);
+        },
+        (),
+    );
+    notice_node
+}
+
 /// Paints a GPU vector annular circular context-window progress gauge with concentric outer and inner circle borders and clockwise progress fill between them.
 ///
 /// # Arguments
@@ -3980,7 +4241,6 @@ pub fn mount_chat_panel(
     let st_toolbar: AgentClientState = state.clone();
     let build_composer_toolbar = move || -> Vec<NodeId> {
         let live_tok: ThemeTokens = use_live_tokens(tokens);
-        let lp: ThemePalette = live_tok.get_palette();
         let snaps: Vec<PluginStatusSnapshot> = snaps_sig.get();
         let voice_enabled: bool = snaps.iter().any(|snap: &PluginStatusSnapshot| {
             snap.get_manifest().get_id() == PLUGIN_ID_BUILTIN_VOICE && snap.get_enabled()
@@ -3995,7 +4255,7 @@ pub fn mount_chat_panel(
         let _tele_now: String = raw_telemetry_sig.get();
         let _store_now: ModelConfigStore = store_sig.get();
         let is_interrupt: bool = mode == SendDispatchMode::Interrupt;
-        let mut chips: Vec<NodeId> = Vec::with_capacity(8 + staged_attachments.len());
+        let mut chips: Vec<NodeId> = Vec::with_capacity(9 + staged_attachments.len());
         let attach_tone: ComposerChipTone = if staged_attachments.is_empty() {
             ComposerChipTone::Neutral
         } else {
@@ -4012,39 +4272,13 @@ pub fn mount_chat_panel(
             },
         );
         chips.push(attach_btn);
-        let mut notice_opt: Option<String> = None;
         if voice_enabled {
-            let is_recording: bool = voice_recording_sig.get();
-            let is_busy: bool = voice_busy_sig.get();
             let is_speaking: bool = voice_speaking_sig.get();
-            let raw_notice: String = voice_notice_sig.get();
-            let clean_notice: String = raw_notice
-                .replace(['\r', '\n'], CHAT_VOICE_NOTICE_LINE_SEP)
-                .trim()
-                .to_string();
-            if is_recording {
-                notice_opt = Some(CHAT_VOICE_BTN_RECORDING.to_string());
-            } else if is_busy {
-                notice_opt = Some(CHAT_VOICE_BTN_TRANSCRIBING.to_string());
-            } else if !clean_notice.is_empty() {
-                notice_opt = Some(clean_notice);
-            }
-            let mic_tone: ComposerChipTone = if is_recording {
-                ComposerChipTone::PrimaryActive
-            } else if is_busy {
-                ComposerChipTone::WarningActive
-            } else {
-                ComposerChipTone::Neutral
-            };
-            let st_mic: AgentClientState = st_toolbar.clone();
-            let mic_btn: NodeId = mount_composer_icon_btn(
-                ICON_KEY_VOICE,
-                CHAT_VOICE_A11Y_MIC,
-                mic_tone,
-                live_tok,
-                move |_: &UiEvent| {
-                    st_mic.toggle_voice_recording();
-                },
+            let mic_btn: NodeId = mount_push_to_talk_mic_btn(
+                &st_toolbar,
+                tokens,
+                voice_recording_sig,
+                voice_busy_sig,
             );
             chips.push(mic_btn);
             let speak_tone: ComposerChipTone = if is_speaking {
@@ -4152,28 +4386,14 @@ pub fn mount_chat_panel(
             );
             chips.push(att_chip);
         }
-        if let Some(notice_text) = notice_opt {
-            let notice_max_w: f32 = if is_compact {
-                CHAT_VOICE_NOTICE_MAX_WIDTH_COMPACT_PX
-            } else {
-                CHAT_VOICE_NOTICE_MAX_WIDTH_PX
-            };
-            let notice_style: Style = style! {
-                FontSize(11.5)
-                TextColor(lp.get_muted_foreground())
-                Overflow::Hidden
-                TextOverflow::Ellipsis
-                FlexGrow(1.0)
-                FlexShrink(1.0)
-                MinWidth(Length::Px(0.0))
-                MaxWidth(Length::Px(notice_max_w))
-            };
-            let notice_node: NodeId = view! {
-                text {
-                    style: notice_style
-                    { notice_text }
-                }
-            };
+        if voice_enabled {
+            let notice_node: NodeId = mount_composer_voice_notice(
+                tokens,
+                is_compact,
+                voice_recording_sig,
+                voice_busy_sig,
+                voice_notice_sig,
+            );
             chips.push(notice_node);
         }
         let tb_gap: f32 = if is_compact {
@@ -4398,7 +4618,19 @@ pub fn mount_chat_panel(
             }
         }
     };
-    let ctx: Context = current_context();
+    let mut ctx: Context = current_context();
+    let st_ptt_up: AgentClientState = state.clone();
+    ctx.on_pointer_up(root, move |_: &UiEvent| {
+        if st_ptt_up.get_voice_is_recording().get_untracked() {
+            st_ptt_up.stop_voice_recording();
+        }
+    });
+    let st_ptt_cancel: AgentClientState = state.clone();
+    ctx.on_pointer_cancel(root, move |_: &UiEvent| {
+        if st_ptt_cancel.get_voice_is_recording().get_untracked() {
+            st_ptt_cancel.stop_voice_recording();
+        }
+    });
     let handle_theme: SceneHandle = ctx.get_scene().clone();
     let handle_prefs: SceneHandle = ctx.get_scene().clone();
     let handle_scroll: SceneHandle = ctx.get_scene().clone();

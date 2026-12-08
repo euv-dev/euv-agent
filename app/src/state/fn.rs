@@ -1501,11 +1501,107 @@ pub(crate) fn detect_attachment_mime_and_is_image(path: &Path) -> (&'static str,
     }
 }
 
-/// Reads a local image or UTF-8 text file into a bounded [`LlmMediaAttachment`] suitable for multimodal LLM wire APIs.
+/// Recursively appends bounded sorted directory entries into `lines` when attaching a selected folder to chat.
 ///
 /// # Arguments
 ///
-/// - `&Path` - Local file path to read.
+/// - `&Path` - Current directory being enumerated.
+/// - `usize` - Current zero-based nesting depth.
+/// - `&mut usize` - Remaining entry budget across the traversal.
+/// - `&mut Vec<String>` - Output summary lines accumulator.
+#[cfg(not(target_arch = "wasm32"))]
+fn collect_attachment_dir_lines(
+    dir: &Path,
+    depth: usize,
+    remaining: &mut usize,
+    lines: &mut Vec<String>,
+) {
+    if depth > ATTACHMENT_DIR_MAX_DEPTH || *remaining == 0 {
+        return;
+    }
+    let Ok(read_dir) = fs::read_dir(dir) else {
+        return;
+    };
+    let mut entries: Vec<(String, PathBuf, bool, u64)> = Vec::new();
+    for entry_res in read_dir {
+        let Ok(entry): Result<DirEntry, io::Error> = entry_res else {
+            continue;
+        };
+        let name: String = entry.file_name().to_string_lossy().into_owned();
+        if ATTACHMENT_DIR_SKIP_NAMES.contains(&name.as_str()) {
+            continue;
+        }
+        let path: PathBuf = entry.path();
+        let is_dir: bool = path.is_dir();
+        let size_bytes: u64 = if is_dir {
+            0
+        } else {
+            entry.metadata().map(|m: fs::Metadata| m.len()).unwrap_or(0)
+        };
+        entries.push((name, path, is_dir, size_bytes));
+    }
+    entries.sort_by(
+        |a: &(String, PathBuf, bool, u64), b: &(String, PathBuf, bool, u64)| {
+            b.2.cmp(&a.2).then_with(|| a.0.cmp(&b.0))
+        },
+    );
+    let indent: String = "  ".repeat(depth);
+    for (name, path, is_dir, size_bytes) in entries.into_iter() {
+        if *remaining == 0 {
+            lines.push(format!("{indent}- … (truncated)"));
+            break;
+        }
+        *remaining = remaining.saturating_sub(1);
+        if is_dir {
+            lines.push(format!("{indent}- {name}/"));
+            collect_attachment_dir_lines(&path, depth + 1, remaining, lines);
+        } else {
+            lines.push(format!("{indent}- {name} ({size_bytes} B)"));
+        }
+    }
+}
+
+/// Summarizes a local directory into a bounded plain-text [`LlmMediaAttachment`] listing its tree structure.
+///
+/// # Arguments
+///
+/// - `&Path` - Local directory path to summarize.
+///
+/// # Returns
+///
+/// - `Result<LlmMediaAttachment, String>` - Encoded directory listing text attachment or I/O diagnostic error.
+#[cfg(not(target_arch = "wasm32"))]
+fn read_directory_attachment(path: &Path) -> Result<LlmMediaAttachment, String> {
+    let dir_name: String = path
+        .file_name()
+        .and_then(OsStr::to_str)
+        .filter(|s: &&str| !s.trim().is_empty())
+        .unwrap_or(DEFAULT_ATTACHMENT_DIR_NAME)
+        .to_string();
+    let mut lines: Vec<String> = vec![format!("Directory: {}", path.display()), String::new()];
+    let mut remaining: usize = ATTACHMENT_DIR_MAX_ENTRIES;
+    collect_attachment_dir_lines(path, 0, &mut remaining, &mut lines);
+    let mut summary: String = lines.join("\n");
+    if summary.len() > MAX_ATTACHMENT_TEXT_BYTES {
+        let mut cut: usize = MAX_ATTACHMENT_TEXT_BYTES;
+        while cut > 0 && !summary.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        summary.truncate(cut);
+    }
+    Ok(LlmMediaAttachment::new(
+        MIME_TEXT_PLAIN.to_string(),
+        format!("{dir_name}/"),
+        String::new(),
+        summary,
+    ))
+}
+
+/// Reads a local image, UTF-8 text file, or directory listing into a bounded [`LlmMediaAttachment`] suitable for multimodal LLM wire APIs.
+///
+/// # Arguments
+///
+/// - `&Path` - Local file or directory path to read.
 ///
 /// # Returns
 ///
@@ -1513,6 +1609,9 @@ pub(crate) fn detect_attachment_mime_and_is_image(path: &Path) -> (&'static str,
 pub fn read_attachment_from_path(path: &Path) -> Result<LlmMediaAttachment, String> {
     #[cfg(not(target_arch = "wasm32"))]
     {
+        if path.is_dir() {
+            return read_directory_attachment(path);
+        }
         let raw_bytes: Vec<u8> = fs::read(path)
             .map_err(|err: io::Error| format!("{ERR_ATTACHMENT_NOT_FOUND}: {err}"))?;
         let filename: String = path
@@ -1559,11 +1658,11 @@ pub fn read_attachment_from_path(path: &Path) -> Result<LlmMediaAttachment, Stri
     }
 }
 
-/// Launches a blocking OS native file-selection dialog intended to execute strictly on a background worker thread.
+/// Launches a blocking OS native file-or-directory selection dialog intended to execute strictly on a background worker thread.
 ///
 /// # Arguments
 ///
-/// - `&Path` - Suggested starting directory for the OS file dialog.
+/// - `&Path` - Suggested starting directory for the OS picker dialog.
 ///
 /// # Returns
 ///
@@ -1574,16 +1673,30 @@ pub(crate) fn pick_native_attachment_file_dialog(
 ) -> Result<Option<String>, String> {
     #[cfg(target_os = "macos")]
     {
-        let escaped_dir: String = initial_dir
-            .to_string_lossy()
-            .replace('\\', "\\\\")
-            .replace('"', "\\\"");
-        let script: String = format!(
-            "try\nPOSIX path of (choose file default location (POSIX file \"{escaped_dir}\"))\non error number -128\nreturn \"\"\nend try"
-        );
-        let output: std::process::Output = std::process::Command::new(OS_TOOL_OSASCRIPT)
-            .arg("-e")
-            .arg(&script)
+        let start_str: String = initial_dir.to_string_lossy().into_owned();
+        let jxa_res: Result<Output, io::Error> = Command::new(OS_TOOL_OSASCRIPT)
+            .arg(OS_ARG_LANG_FLAG)
+            .arg(OS_ARG_JAVASCRIPT)
+            .arg(OS_ARG_EXPR_FLAG)
+            .arg(OS_SCRIPT_MACOS_JXA_ATTACH)
+            .arg(OS_ARG_END_OPTS)
+            .arg(&start_str)
+            .output();
+        if let Ok(output) = jxa_res
+            && output.status.success()
+        {
+            let chosen: String = String::from_utf8_lossy(&output.stdout).trim().to_string();
+            return Ok(if chosen.is_empty() {
+                None
+            } else {
+                Some(chosen)
+            });
+        }
+        let output: Output = Command::new(OS_TOOL_OSASCRIPT)
+            .arg(OS_ARG_EXPR_FLAG)
+            .arg(OS_SCRIPT_MACOS_APPLESCRIPT_ATTACH)
+            .arg(OS_ARG_END_OPTS)
+            .arg(&start_str)
             .output()
             .map_err(|err: io::Error| format!("{ERR_NATIVE_FILE_PICKER_UNAVAILABLE}: {err}"))?;
         if !output.status.success() {
@@ -1604,7 +1717,7 @@ pub(crate) fn pick_native_attachment_file_dialog(
     ))]
     {
         let start_arg: String = format!("--filename={}/", initial_dir.to_string_lossy());
-        let output: std::process::Output = std::process::Command::new(OS_TOOL_ZENITY)
+        let output: Output = Command::new(OS_TOOL_ZENITY)
             .arg(OS_ARG_ZENITY_FILE)
             .arg(&start_arg)
             .output()
@@ -1622,7 +1735,7 @@ pub(crate) fn pick_native_attachment_file_dialog(
     #[cfg(target_os = "windows")]
     {
         let _: &Path = initial_dir;
-        let output: std::process::Output = std::process::Command::new(OS_TOOL_POWERSHELL)
+        let output: Output = Command::new(OS_TOOL_POWERSHELL)
             .args([
                 OS_ARG_PS_NOPROFILE,
                 OS_ARG_PS_COMMAND,

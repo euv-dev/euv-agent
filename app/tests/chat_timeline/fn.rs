@@ -600,3 +600,157 @@ fn legacy_threads_json_without_message_timelines_deserializes_cleanly() {
         Some("Legacy thought")
     );
 }
+
+fn find_a11y_button_node_and_center(
+    tree: &SceneTree,
+    exact_label: &str,
+) -> Option<(NodeId, f32, f32)> {
+    for (idx, node) in tree.get_nodes().iter().enumerate() {
+        if !node.get_alive() {
+            continue;
+        }
+        let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+        if is_node_hidden(tree, nid) {
+            continue;
+        }
+        if node.a11y_props_ref().is_some_and(|a: &A11yProps| {
+            a.get_role() == A11yRole::Button && a.get_label() == exact_label
+        }) && let Some(b) = tree.node_screen_bounds(nid)
+        {
+            return Some((
+                nid,
+                b.get_x() + b.get_width() * 0.5,
+                b.get_y() + b.get_height() * 0.5,
+            ));
+        }
+    }
+    None
+}
+
+#[test]
+fn push_to_talk_mic_preserves_node_id_and_stops_on_release_or_drag_off() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("ptt-voice-input");
+    seed_sample_workspace(&ws);
+    let (mut app, state): (App, AgentClientState) = create_agent_app_with_viewport(
+        true,
+        RenderMode::Software,
+        1280,
+        900,
+        1.0,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    )
+    .unwrap();
+    let _: FrameStats = settle_app_animations(&mut app);
+    let (mic_id_initial, mic_x, mic_y): (NodeId, f32, f32) = app
+        .get_scene()
+        .with_read(
+            |tree: &SceneTree| -> Option<(NodeId, f32, f32)> {
+                find_a11y_button_node_and_center(tree, CHAT_VOICE_A11Y_MIC)
+            },
+            None,
+        )
+        .expect("Push-to-Talk microphone button must be mounted");
+    let wid: WindowId = app.get_window_state().get_id();
+    let mic_ev: PointerEvent = PointerEvent::mouse(mic_x, mic_y);
+    app.dispatch_window_event(WindowEvent::PointerMove(wid, mic_ev));
+    app.dispatch_window_event(WindowEvent::PointerDown(wid, mic_ev));
+    let _: FrameStats = settle_app_animations(&mut app);
+    let (mic_id_after_down, _, _): (NodeId, f32, f32) = app
+        .get_scene()
+        .with_read(
+            |tree: &SceneTree| -> Option<(NodeId, f32, f32)> {
+                find_a11y_button_node_and_center(tree, CHAT_VOICE_A11Y_MIC)
+            },
+            None,
+        )
+        .expect("mic button must remain mounted after pointer down");
+    assert_eq!(mic_id_after_down, mic_id_initial);
+    let _: bool = state.get_voice_busy().set(false);
+    let _: bool = state.get_voice_is_recording().set(true);
+    let _: bool = state
+        .get_voice_notice()
+        .set(MSG_VOICE_RECORDING_STARTED.to_string());
+    let _: FrameStats = settle_app_animations(&mut app);
+    let (mic_id_while_rec, notice_visible): (Option<NodeId>, bool) = app.get_scene().with_read(
+        |tree: &SceneTree| -> (Option<NodeId>, bool) {
+            (
+                find_a11y_button_node_and_center(tree, CHAT_VOICE_A11Y_MIC)
+                    .map(|v: (NodeId, f32, f32)| v.0),
+                find_visible_text_y(tree, CHAT_VOICE_BTN_RECORDING).is_some(),
+            )
+        },
+        (None, false),
+    );
+    assert_eq!(mic_id_while_rec, Some(mic_id_initial));
+    assert!(notice_visible);
+    app.dispatch_window_event(WindowEvent::PointerUp(wid, mic_ev));
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(!state.get_voice_is_recording().get_untracked());
+    assert!(state.get_voice_busy().get_untracked());
+    let mic_id_after_up: Option<NodeId> = app.get_scene().with_read(
+        |tree: &SceneTree| -> Option<NodeId> {
+            find_a11y_button_node_and_center(tree, CHAT_VOICE_A11Y_MIC)
+                .map(|v: (NodeId, f32, f32)| v.0)
+        },
+        None,
+    );
+    assert_eq!(mic_id_after_up, Some(mic_id_initial));
+    let _: bool = state.get_voice_busy().set(false);
+    let _: bool = state.get_voice_is_recording().set(false);
+    app.dispatch_window_event(WindowEvent::PointerMove(wid, mic_ev));
+    app.dispatch_window_event(WindowEvent::PointerDown(wid, mic_ev));
+    let _: FrameStats = settle_app_animations(&mut app);
+    let _: bool = state.get_voice_busy().set(false);
+    let _: bool = state.get_voice_is_recording().set(true);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let away_ev: PointerEvent = PointerEvent::mouse(640.0, 220.0);
+    app.dispatch_window_event(WindowEvent::PointerMove(wid, away_ev));
+    app.dispatch_window_event(WindowEvent::PointerUp(wid, away_ev));
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(!state.get_voice_is_recording().get_untracked());
+    assert!(state.get_voice_busy().get_untracked());
+    let _: bool = state.get_voice_busy().set(false);
+    let _: bool = state.get_voice_is_recording().set(false);
+    app.dispatch_window_event(WindowEvent::PointerMove(wid, mic_ev));
+    app.dispatch_window_event(WindowEvent::PointerDown(wid, mic_ev));
+    let _: FrameStats = settle_app_animations(&mut app);
+    let _: bool = state.get_voice_busy().set(false);
+    let _: bool = state.get_voice_is_recording().set(true);
+    let _: FrameStats = settle_app_animations(&mut app);
+    app.dispatch_window_event(WindowEvent::PointerCancel(wid, 0));
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(!state.get_voice_is_recording().get_untracked());
+    assert!(state.get_voice_busy().get_untracked());
+    let _: bool = state.get_voice_busy().set(false);
+    state.stop_voice_recording();
+    assert!(!state.get_voice_is_recording().get_untracked());
+    assert!(!state.get_voice_busy().get_untracked());
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn attach_file_from_path_summarizes_selected_directory_as_text_attachment() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("attach-dir-summary");
+    seed_sample_workspace(&ws);
+    fs::create_dir_all(ws.join(".git")).unwrap();
+    fs::write(ws.join(".git/HEAD"), "ref: refs/heads/master\n").unwrap();
+    let state: AgentClientState = AgentClientState::initialize(
+        ws.clone(),
+        None,
+        DevicePlatform::MacOs,
+        PermissionMode::AutoSafe,
+    );
+    let ws_str: String = ws.to_string_lossy().into_owned();
+    let att: LlmMediaAttachment = state.attach_file_from_path(&ws_str).unwrap();
+    assert_eq!(att.get_mime_type(), MIME_TEXT_PLAIN);
+    assert!(att.get_filename().ends_with('/'));
+    assert!(att.get_text_extract().contains("src/"));
+    assert!(att.get_text_extract().contains("lib.rs"));
+    assert!(att.get_text_extract().contains("AGENTS.md"));
+    assert!(!att.get_text_extract().contains(".git"));
+    assert_eq!(state.get_pending_attachments().get_untracked().len(), 1);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}

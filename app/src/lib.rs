@@ -38,9 +38,9 @@ use std::{
 use std::{
     env,
     ffi::OsString,
-    fs::File,
+    fs::{DirEntry, File},
     io::{self, BufReader, Write},
-    process::{self, Child, ChildStdout, ExitStatus},
+    process::{self, Child, ChildStdout, Command, ExitStatus, Output},
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc::{Receiver, RecvTimeoutError, SendError, Sender, TryRecvError, channel},
