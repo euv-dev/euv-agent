@@ -1,0 +1,40 @@
+use super::*;
+
+thread_local! {
+    /// Idempotent mount guard preventing duplicate WebAssembly canvas and listener attachment.
+    pub(crate) static WEB_AGENT_MOUNTED: Cell<bool> = const { Cell::new(false) };
+    /// Persistent live WebAssembly `(App, AgentClientState)` receiving browser DOM canvas events.
+    pub(crate) static WEB_AGENT_RUNTIME: RefCell<Option<(App, AgentClientState)>> = const { RefCell::new(None) };
+    /// Coalesced dirty flag set by DOM events and reactive wakeups and drained once per `requestAnimationFrame`.
+    pub(crate) static WEB_AGENT_NEEDS_FRAME: Cell<bool> = const { Cell::new(true) };
+    /// Hidden DOM `<input>` element bridging browser soft keyboards and CJK/IME composition.
+    pub(crate) static WEB_AGENT_IME_ELEMENT: RefCell<Option<HtmlElement>> = const { RefCell::new(None) };
+    /// Tracks whether a browser IME composition session is currently in progress.
+    pub(crate) static WEB_AGENT_IME_COMPOSING: Cell<bool> = const { Cell::new(false) };
+    /// Tracks whether the hidden browser IME proxy `<input>` is currently focused.
+    pub(crate) static WEB_AGENT_IME_ACTIVE: Cell<bool> = const { Cell::new(false) };
+    /// Retained browser `requestAnimationFrame` callback cancelled on background and restarted on foreground.
+    pub(crate) static WEB_AGENT_RAF_CALLBACK: RefCell<Option<Closure<dyn FnMut(f64)>>> = const { RefCell::new(None) };
+    /// Active browser `requestAnimationFrame` handle (`None` while idle or background-frozen so 0 frames fire).
+    pub(crate) static WEB_AGENT_RAF_ID: Cell<Option<i32>> = const { Cell::new(None) };
+    /// Last browser rAF timestamp in milliseconds (`0.0` on boot or resume to prevent `dt` spikes).
+    pub(crate) static WEB_AGENT_RAF_LAST_TS: Cell<f64> = const { Cell::new(0.0) };
+    /// Cached canvas geometry `(left, top, css_w, css_h, dpr)` maintained by resize and DPR listeners.
+    pub(crate) static WEB_AGENT_CACHED_VIEWPORT: Cell<(f64, f64, f64, f64, f32)> = const { Cell::new((0.0, 0.0, 1280.0, 800.0, 1.0)) };
+    /// Exact integer physical canvas dimensions `(phys_w, phys_h)` reported by `ResizeObserver`.
+    pub(crate) static WEB_AGENT_OBSERVED_PHYS_SIZE: Cell<(u32, u32)> = const { Cell::new((0, 0)) };
+    /// Dirty flag raised when `WEB_AGENT_CACHED_VIEWPORT` must be applied to the `<canvas>` and `App`.
+    pub(crate) static WEB_AGENT_VIEWPORT_DIRTY: Cell<bool> = const { Cell::new(false) };
+    /// Coalesced flag set by resize/visualViewport/ResizeObserver/DPR events and drained once per rAF.
+    pub(crate) static WEB_AGENT_PENDING_RESIZE: Cell<bool> = const { Cell::new(false) };
+    /// Set once `ResizeObserver` supplies exact CSS dimensions so resize ticks avoid synchronous reflows.
+    pub(crate) static WEB_AGENT_OBSERVER_HAS_RECT: Cell<bool> = const { Cell::new(false) };
+    /// Single rAF-drained pending pointer-move slot coalescing high-frequency pointer streams.
+    pub(crate) static WEB_AGENT_PENDING_POINTER_MOVE: Cell<Option<PointerEvent>> = const { Cell::new(None) };
+    /// Single rAF-drained accumulated wheel scroll slot `(pos_x, pos_y, sum_dx, sum_dy)`.
+    pub(crate) static WEB_AGENT_PENDING_SCROLL: Cell<Option<(f32, f32, f32, f32)>> = const { Cell::new(None) };
+    /// Lock-free mirror of `App::should_pump_frames()` readable without borrowing `WEB_AGENT_RUNTIME`.
+    pub(crate) static WEB_AGENT_SHOULD_PUMP: Cell<bool> = const { Cell::new(true) };
+    /// DOM timestamp in milliseconds of the latest touch contact used to suppress synthetic mouse hovers.
+    pub(crate) static WEB_AGENT_LAST_TOUCH_TS_MS: Cell<f64> = const { Cell::new(-10_000.0) };
+}

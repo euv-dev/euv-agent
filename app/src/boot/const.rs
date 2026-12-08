@@ -75,3 +75,396 @@ pub const NATIVE_ACTION_CAPTURE_CAMERA: &str = "capture_camera";
 
 /// Native action bridge command name requesting a live Android `MediaProjection` screen capture frame.
 pub const NATIVE_ACTION_CAPTURE_SCREEN: &str = "capture_screen";
+
+/// Minimum browser device pixel ratio enforced on WebAssembly canvases.
+pub(crate) const WEB_AGENT_DPR_MIN: f32 = 1.0;
+
+/// Maximum browser device pixel ratio enforced on WebAssembly canvases.
+pub(crate) const WEB_AGENT_DPR_MAX: f32 = 4.0;
+
+/// Minimum valid browser CSS viewport extent in logical pixels before falling back to defaults.
+pub(crate) const WEB_AGENT_MIN_CSS_DIM: f64 = 64.0;
+
+/// Browser `KeyboardEvent.key` sentinel indicating an active IME composition keystroke.
+pub(crate) const WEB_KEY_PROCESS: &str = "Process";
+
+/// Browser `KeyboardEvent.keyCode` sentinel (`229`) indicating an active IME composition keystroke.
+pub(crate) const WEB_KEY_CODE_IME_PROCESS: u32 = 229;
+
+/// DOM KeyboardEvent key name for Enter.
+pub(crate) const WEB_KEY_ENTER: &str = "Enter";
+
+/// DOM KeyboardEvent key name for Backspace.
+pub(crate) const WEB_KEY_BACKSPACE: &str = "Backspace";
+
+/// DOM KeyboardEvent key name for Delete.
+pub(crate) const WEB_KEY_DELETE: &str = "Delete";
+
+/// DOM KeyboardEvent key name for Escape.
+pub(crate) const WEB_KEY_ESCAPE: &str = "Escape";
+
+/// DOM KeyboardEvent key name for Tab.
+pub(crate) const WEB_KEY_TAB: &str = "Tab";
+
+/// DOM KeyboardEvent key name for Spacebar.
+pub(crate) const WEB_KEY_SPACE: &str = " ";
+
+/// DOM KeyboardEvent key name for ArrowLeft.
+pub(crate) const WEB_KEY_ARROW_LEFT: &str = "ArrowLeft";
+
+/// DOM KeyboardEvent key name for ArrowRight.
+pub(crate) const WEB_KEY_ARROW_RIGHT: &str = "ArrowRight";
+
+/// DOM KeyboardEvent key name for ArrowUp.
+pub(crate) const WEB_KEY_ARROW_UP: &str = "ArrowUp";
+
+/// DOM KeyboardEvent key name for ArrowDown.
+pub(crate) const WEB_KEY_ARROW_DOWN: &str = "ArrowDown";
+
+/// DOM KeyboardEvent key name for Home.
+pub(crate) const WEB_KEY_HOME: &str = "Home";
+
+/// DOM KeyboardEvent key name for End.
+pub(crate) const WEB_KEY_END: &str = "End";
+
+/// DOM KeyboardEvent key name for PageUp.
+pub(crate) const WEB_KEY_PAGE_UP: &str = "PageUp";
+
+/// DOM KeyboardEvent key name for PageDown.
+pub(crate) const WEB_KEY_PAGE_DOWN: &str = "PageDown";
+
+/// DOM physical KeyboardEvent code for `A`.
+pub(crate) const WEB_CODE_KEY_A: &str = "KeyA";
+
+/// DOM physical KeyboardEvent code for `C`.
+pub(crate) const WEB_CODE_KEY_C: &str = "KeyC";
+
+/// DOM physical KeyboardEvent code for `K`.
+pub(crate) const WEB_CODE_KEY_K: &str = "KeyK";
+
+/// DOM physical KeyboardEvent code for `V`.
+pub(crate) const WEB_CODE_KEY_V: &str = "KeyV";
+
+/// DOM physical KeyboardEvent code for `X`.
+pub(crate) const WEB_CODE_KEY_X: &str = "KeyX";
+
+/// DOM physical KeyboardEvent code for `Y`.
+pub(crate) const WEB_CODE_KEY_Y: &str = "KeyY";
+
+/// DOM physical KeyboardEvent code for `Z`.
+pub(crate) const WEB_CODE_KEY_Z: &str = "KeyZ";
+
+/// DOM physical KeyboardEvent code for Space.
+pub(crate) const WEB_CODE_SPACE: &str = "Space";
+
+/// DOM physical KeyboardEvent code for left Shift modifier.
+pub(crate) const WEB_CODE_SHIFT_LEFT: &str = "ShiftLeft";
+
+/// DOM physical KeyboardEvent code for right Shift modifier.
+pub(crate) const WEB_CODE_SHIFT_RIGHT: &str = "ShiftRight";
+
+/// DOM physical KeyboardEvent code for left Alt modifier.
+pub(crate) const WEB_CODE_ALT_LEFT: &str = "AltLeft";
+
+/// DOM physical KeyboardEvent code for right Alt modifier.
+pub(crate) const WEB_CODE_ALT_RIGHT: &str = "AltRight";
+
+/// DOM physical KeyboardEvent code for left Control modifier.
+pub(crate) const WEB_CODE_CONTROL_LEFT: &str = "ControlLeft";
+
+/// DOM physical KeyboardEvent code for right Control modifier.
+pub(crate) const WEB_CODE_CONTROL_RIGHT: &str = "ControlRight";
+
+/// DOM physical KeyboardEvent code for left Meta modifier.
+pub(crate) const WEB_CODE_META_LEFT: &str = "MetaLeft";
+
+/// DOM physical KeyboardEvent code for right Meta modifier.
+pub(crate) const WEB_CODE_META_RIGHT: &str = "MetaRight";
+
+/// DOM physical KeyboardEvent code for CapsLock modifier.
+pub(crate) const WEB_CODE_CAPS_LOCK: &str = "CapsLock";
+
+/// DOM element ID for the initial HTML WebAssembly loading overlay removed after Frame 1 paints.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_LOADER_ELEMENT_ID: &str = "euv-wasm-loader";
+
+/// CSS selector targeting the active `euv` `<canvas>` element on WebAssembly.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_SELECTOR_CANVAS: &str = "canvas";
+
+/// DOM event name for pointer movement.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_EVENT_POINTER_MOVE: &str = "pointermove";
+
+/// DOM event name for pointer press.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_EVENT_POINTER_DOWN: &str = "pointerdown";
+
+/// DOM event name for pointer release.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_EVENT_POINTER_UP: &str = "pointerup";
+
+/// DOM event name for pointer cancel.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_EVENT_POINTER_CANCEL: &str = "pointercancel";
+
+/// DOM event name for lost pointer capture.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_EVENT_LOST_POINTER_CAPTURE: &str = "lostpointercapture";
+
+/// DOM event name for touch cancellation.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_EVENT_TOUCH_CANCEL: &str = "touchcancel";
+
+/// DOM event name for window or input blur.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_EVENT_BLUR: &str = "blur";
+
+/// DOM event name for window or input focus.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_EVENT_FOCUS: &str = "focus";
+
+/// DOM event name for mouse/trackpad wheel scrolling.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_EVENT_WHEEL: &str = "wheel";
+
+/// DOM event name for key down.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_EVENT_KEY_DOWN: &str = "keydown";
+
+/// DOM event name for key up.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_EVENT_KEY_UP: &str = "keyup";
+
+/// DOM event name for clipboard paste.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_EVENT_PASTE: &str = "paste";
+
+/// DOM event name for window or visualViewport resize.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_EVENT_RESIZE: &str = "resize";
+
+/// DOM event name for document visibility changes.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_EVENT_VISIBILITY_CHANGE: &str = "visibilitychange";
+
+/// DOM event name for page restoration from back-forward cache.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_EVENT_PAGE_SHOW: &str = "pageshow";
+
+/// DOM event name for page suspension or background transition.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_EVENT_PAGE_HIDE: &str = "pagehide";
+
+/// DOM event name for browser tab unload.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_EVENT_BEFORE_UNLOAD: &str = "beforeunload";
+
+/// DOM event name for browser network online transition.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_EVENT_ONLINE: &str = "online";
+
+/// DOM event name for browser network offline transition.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_EVENT_OFFLINE: &str = "offline";
+
+/// DOM event name for hidden IME input commits.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_EVENT_INPUT: &str = "input";
+
+/// DOM event name for IME composition start.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_EVENT_COMPOSITION_START: &str = "compositionstart";
+
+/// DOM event name for IME composition update.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_EVENT_COMPOSITION_UPDATE: &str = "compositionupdate";
+
+/// DOM event name for IME composition end.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_EVENT_COMPOSITION_END: &str = "compositionend";
+
+/// DOM event name for `MediaQueryList` changes.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_EVENT_CHANGE: &str = "change";
+
+/// DOM `PointerEvent.pointerType` value for touch contacts.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_PTR_TYPE_TOUCH: &str = "touch";
+
+/// DOM `PointerEvent.pointerType` value for pen/stylus contacts.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_PTR_TYPE_PEN: &str = "pen";
+
+/// JavaScript property name for `window.visualViewport`.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_PROP_VISUAL_VIEWPORT: &str = "visualViewport";
+
+/// JavaScript property name for `visualViewport.scale`.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_PROP_SCALE: &str = "scale";
+
+/// JavaScript property name for `visualViewport.width`.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_PROP_WIDTH: &str = "width";
+
+/// JavaScript property name for `visualViewport.height`.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_PROP_HEIGHT: &str = "height";
+
+/// JavaScript property name for `ClipboardEvent.clipboardData`.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_PROP_CLIPBOARD_DATA: &str = "clipboardData";
+
+/// JavaScript method name for `DataTransfer.getData`.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_PROP_GET_DATA: &str = "getData";
+
+/// JavaScript property name for `HTMLInputElement.value`.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_PROP_VALUE: &str = "value";
+
+/// JavaScript property name for `InputEvent.isComposing`.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_PROP_IS_COMPOSING: &str = "isComposing";
+
+/// JavaScript property name for `CompositionEvent.data`.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_PROP_DATA: &str = "data";
+
+/// JavaScript option key disabling passive listeners for wheel scrolling.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_OPT_PASSIVE: &str = "passive";
+
+/// JavaScript method name for `EventTarget.addEventListener`.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_METHOD_ADD_EVENT_LISTENER: &str = "addEventListener";
+
+/// Plain text MIME type used for clipboard paste extraction.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_MIME_TEXT_PLAIN: &str = "text/plain";
+
+/// CSS media query detecting dark appearance preference on WebAssembly.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_DARK_MEDIA_QUERY: &str = "(prefers-color-scheme: dark)";
+
+/// Pinch-zoom scale ceiling below which `visualViewport` dimensions are treated as layout viewport.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_PINCH_ZOOM_THRESHOLD: f64 = 1.05;
+
+/// Minimum vertical viewport shrink in CSS pixels considered an open browser soft keyboard.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_KEYBOARD_MIN_DELTA_PX: f32 = 120.0;
+
+/// Minimum `requestAnimationFrame` delta time in seconds.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_RAF_MIN_DT_SECS: f32 = 1.0 / 240.0;
+
+/// Maximum `requestAnimationFrame` delta time in seconds preventing post-sleep animation jumps.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_RAF_MAX_STEP_SECS: f32 = 0.05;
+
+/// Hidden browser IME proxy element tag name.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_IME_INPUT_TAG: &str = "input";
+
+/// Hidden browser IME proxy element DOM ID.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_IME_INPUT_ID: &str = "euv-agent-ime-input";
+
+/// HTML attribute name for element ID.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_IME_ATTR_ID: &str = "id";
+
+/// HTML attribute name for input type.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_IME_ATTR_TYPE: &str = "type";
+
+/// HTML attribute value for text inputs.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_IME_ATTR_TEXT: &str = "text";
+
+/// HTML attribute name for browser autocomplete control.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_IME_ATTR_AUTOCOMPLETE: &str = "autocomplete";
+
+/// HTML attribute name for mobile autocorrect control.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_IME_ATTR_AUTOCORRECT: &str = "autocorrect";
+
+/// HTML attribute name for mobile autocapitalize control.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_IME_ATTR_AUTOCAPITALIZE: &str = "autocapitalize";
+
+/// HTML attribute name for spellcheck control.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_IME_ATTR_SPELLCHECK: &str = "spellcheck";
+
+/// HTML attribute name for accessible label.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_IME_ATTR_ARIA_LABEL: &str = "aria-label";
+
+/// HTML attribute name for inline CSS style.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_IME_ATTR_STYLE: &str = "style";
+
+/// HTML attribute value disabling browser input helpers.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_IME_ATTR_OFF: &str = "off";
+
+/// HTML attribute value disabling spellcheck.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_IME_ATTR_FALSE: &str = "false";
+
+/// Accessible label for the hidden IME proxy input.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_IME_ARIA_LABEL: &str = "Euv Agent Text Input";
+
+/// Offscreen inline CSS style keeping the hidden IME proxy input focusable without visual artifacts.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_IME_STYLE: &str = "position:fixed;left:0;top:0;width:1px;height:1px;opacity:0;border:0;padding:0;margin:0;pointer-events:none;font-size:16px;z-index:-1;";
+
+/// Native action subcommand activating browser fullscreen mode.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_FS_ACTION_ON: &str = "on";
+
+/// Native action subcommand exiting browser fullscreen mode.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_FS_ACTION_OFF: &str = "off";
+
+/// Native action subcommand focusing the hidden IME proxy input.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_IME_ACTION_SHOW: &str = "show";
+
+/// Native action subcommand blurring and clearing the hidden IME proxy input.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_IME_ACTION_HIDE: &str = "hide";
+
+/// Browser `window.open` target opening external links in a new tab.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_OPEN_TARGET_BLANK: &str = "_blank";
+
+/// Browser `window.open` security feature flags preventing reverse tabnabbing.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_OPEN_FEATURES_SAFE: &str = "noopener,noreferrer";
+
+/// JavaScript argument list for attaching a `ResizeObserver` to the canvas.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_JS_ATTACH_RESIZE_ARGS: &str = "canvas,cb";
+
+/// JavaScript snippet observing canvas physical and CSS pixel box resizes.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_JS_ATTACH_RESIZE_OBSERVER: &str = "if(typeof ResizeObserver==='undefined')return;const ro=new ResizeObserver((entries)=>{const e=entries&&entries[0];if(!e)return;let pw=0,ph=0;const dp=e.devicePixelContentBoxSize;if(dp&&dp[0]){pw=dp[0].inlineSize||0;ph=dp[0].blockSize||0;}const cr=e.contentRect;cb(pw,ph,cr?cr.width:0,cr?cr.height:0);});try{ro.observe(canvas,{box:'device-pixel-content-box'});}catch(_){try{ro.observe(canvas);}catch(__){}}";
+
+/// JavaScript argument list for registering a single-callback browser observer.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_JS_WATCH_CALLBACK_ARG: &str = "cb";
+
+/// JavaScript snippet watching `devicePixelRatio` media-query transitions across displays and browser zoom.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_JS_WATCH_DPR_BODY: &str = "if(typeof matchMedia!=='function')return;let mq=null;const arm=()=>{if(mq&&mq.removeEventListener)mq.removeEventListener('change',onCh);mq=matchMedia('(resolution:'+window.devicePixelRatio+'dppx)');if(mq&&mq.addEventListener)mq.addEventListener('change',onCh,{once:true});};const onCh=()=>{cb();arm();};arm();";
+
+/// JavaScript snippet triggering a relayout once web fonts finish loading.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_JS_WATCH_FONTS_READY_BODY: &str =
+    "if(document.fonts&&document.fonts.ready){document.fonts.ready.then(()=>{cb();});}";

@@ -19,6 +19,7 @@ mod vscode_icons;
 mod wave10;
 mod wave11;
 mod wave9;
+mod web_boot;
 
 use std::{
     any::Any,

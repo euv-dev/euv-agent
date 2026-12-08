@@ -27,7 +27,7 @@ pub use {euv_agent_kernel::*, euv_agent_plugins::*};
 #[cfg(target_arch = "wasm32")]
 use euv_automation::install_wasm_ai_protocol_bridge;
 #[cfg(target_arch = "wasm32")]
-use js_sys::Reflect;
+use js_sys::{Function, Object, Reflect};
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 use std::process::{Command, Output};
 use std::{
@@ -60,9 +60,12 @@ use std::{
     time::{Duration, Instant},
 };
 #[cfg(target_arch = "wasm32")]
-use wasm_bindgen::{JsValue, prelude::wasm_bindgen};
+use wasm_bindgen::{JsCast, JsValue, closure::Closure, prelude::wasm_bindgen};
 #[cfg(target_arch = "wasm32")]
-use web_sys::{Window, window};
+use web_sys::{
+    Document, DomRect, Element, Event, EventTarget, HtmlCanvasElement, HtmlElement, KeyboardEvent,
+    MediaQueryList, WheelEvent, Window, window,
+};
 use {
     chrono::Local,
     euv::*,
