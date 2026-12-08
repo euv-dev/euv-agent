@@ -81,6 +81,8 @@ pub enum AgentCallStatus {
     Failed,
     /// Call paused awaiting interactive user permission approval.
     AwaitingApproval,
+    /// Call was cancelled by the user before completion.
+    Cancelled,
 }
 
 /// Incremental streaming event emitted by an asynchronous LLM agent turn.

@@ -214,6 +214,9 @@ pub const CALL_STATUS_BADGE_ERR: &str = "Err";
 /// Compact status badge label for a call awaiting permission approval.
 pub const CALL_STATUS_BADGE_APPROVAL: &str = "Approval";
 
+/// Compact status badge label for a call cancelled by the user before completion.
+pub const CALL_STATUS_BADGE_CANCELLED: &str = "Cancelled";
+
 /// Canonical source label for built-in runtime workspace tools.
 pub const CALL_SOURCE_BUILTIN: &str = "builtin";
 

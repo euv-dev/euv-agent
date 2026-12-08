@@ -1629,6 +1629,12 @@ fn call_status_colors(status: AgentCallStatus, pal: ThemePalette) -> (Color, Col
             let fg: Color = pal.readable_foreground_with(pal.get_foreground(), bg);
             (dot, bg, fg)
         }
+        AgentCallStatus::Cancelled => {
+            let dot: Color = pal.get_muted_foreground();
+            let bg: Color = blend_over(dot.with_alpha(26), card_bg);
+            let fg: Color = pal.readable_foreground_with(pal.get_foreground(), bg);
+            (dot, bg, fg)
+        }
     }
 }
 

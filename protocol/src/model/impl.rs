@@ -301,7 +301,7 @@ impl AgentCallStatus {
     ///
     /// # Returns
     ///
-    /// - `&'static str` - Concise status badge text (`"Running"`, `"OK"`, `"Err"`, or `"Approval"`).
+    /// - `&'static str` - Concise status badge text (`"Running"`, `"OK"`, `"Err"`, `"Approval"`, or `"Cancelled"`).
     #[must_use]
     pub fn badge_label(&self) -> &'static str {
         match self {
@@ -309,6 +309,7 @@ impl AgentCallStatus {
             Self::Succeeded => CALL_STATUS_BADGE_OK,
             Self::Failed => CALL_STATUS_BADGE_ERR,
             Self::AwaitingApproval => CALL_STATUS_BADGE_APPROVAL,
+            Self::Cancelled => CALL_STATUS_BADGE_CANCELLED,
         }
     }
 
@@ -316,7 +317,7 @@ impl AgentCallStatus {
     ///
     /// # Returns
     ///
-    /// - `bool` - `true` for `Succeeded`, `Failed`, or `AwaitingApproval`.
+    /// - `bool` - `true` for `Succeeded`, `Failed`, `AwaitingApproval`, or `Cancelled`.
     #[must_use]
     pub fn is_terminal(&self) -> bool {
         !matches!(self, Self::Running)

@@ -355,6 +355,12 @@ pub const MSG_PALETTE_DISABLED: &str = "Command Palette plugin is currently disa
 /// Status banner shown while cooperatively cancelling an active LLM stream.
 pub const MSG_LLM_STOPPING_STREAM: &str = "Stopping active stream…";
 
+/// Status banner shown immediately after stopping an active LLM turn.
+pub const MSG_LLM_STREAM_STOPPED: &str = "Stopped";
+
+/// Default call record output summary applied when an in-flight call is cancelled by the user.
+pub const MSG_CALL_CANCELLED_BY_USER: &str = "Cancelled by user.";
+
 /// Fallback diagnostic emitted if the LLM worker channel disconnects before delivering completion.
 pub const MSG_LLM_WORKER_DISCONNECTED: &str = "LLM worker thread disconnected unexpectedly.";
 

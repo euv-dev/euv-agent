@@ -754,3 +754,177 @@ fn attach_file_from_path_summarizes_selected_directory_as_text_attachment() {
     assert_eq!(state.get_pending_attachments().get_untracked().len(), 1);
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
 }
+
+#[test]
+fn stop_button_cancels_blocked_llm_turn_immediately_and_preserves_partial_output() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("stop-button-immediate");
+    seed_sample_workspace(&ws);
+    let (mut app, state): (App, AgentClientState) = create_agent_app_with_viewport(
+        true,
+        RenderMode::Software,
+        1280,
+        900,
+        1.0,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    )
+    .unwrap();
+    let _: FrameStats = settle_app_animations(&mut app);
+    let active_id: String = state.get_active_thread_id().get_untracked();
+    let (tx, rx): (Sender<LlmStreamEvent>, Receiver<LlmStreamEvent>) = channel();
+    let (unblock_tx, unblock_rx): (Sender<()>, Receiver<()>) = channel();
+    let cancel_flag: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+    *state.llm_cancel_flag.borrow_mut() = Some(Arc::clone(&cancel_flag));
+    let cur_gen: u64 = state.get_active_llm_generation().get();
+    *state.pending_llm_rx.borrow_mut() = Some((cur_gen, rx));
+    let _: bool = state
+        .get_streaming_msg_author()
+        .set("blocked-model".to_string());
+    let _: bool = state.get_composer_streaming().set(true);
+    let _: bool = state
+        .get_queued_user_prompts()
+        .set(vec!["queued follow-up".to_string()]);
+    let _: bool = state
+        .get_chat_execution_mode()
+        .set(ChatExecutionMode::Goal {
+            objective: "Finish verification".to_string(),
+            iteration: 1,
+            max_iterations: 4,
+            verified: false,
+        });
+    let running_call: AgentCallRecord = AgentCallRecord::new(
+        "call-stop-1".to_string(),
+        AgentCallCategory::ToolCall,
+        "builtin".to_string(),
+        "run_command".to_string(),
+        "{\"command\":\"sleep 60\"}".to_string(),
+        AgentCallStatus::Running,
+    );
+    let _: Result<(), SendError<LlmStreamEvent>> = tx.send(LlmStreamEvent::ReasoningDelta(
+        "STOP_TEST_REASONING_PARTIAL".to_string(),
+    ));
+    let _: Result<(), SendError<LlmStreamEvent>> =
+        tx.send(LlmStreamEvent::Delta("STOP_TEST_PARTIAL_REPLY".to_string()));
+    let _: Result<(), SendError<LlmStreamEvent>> =
+        tx.send(LlmStreamEvent::CallStarted(running_call));
+    let blocked_worker: JoinHandle<()> = spawn(move || {
+        let _: Result<(), RecvTimeoutError> = unblock_rx.recv_timeout(Duration::from_secs(5));
+        let _: Result<(), SendError<LlmStreamEvent>> =
+            tx.send(LlmStreamEvent::Delta("LATE_STRAY_DELTA".to_string()));
+        let _: Result<(), SendError<LlmStreamEvent>> =
+            tx.send(LlmStreamEvent::Completed(Ok(LlmAgentTurnResult::default())));
+    });
+    assert!(state.poll_pending_llm_turn());
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(state.get_composer_streaming().get_untracked());
+    let (_, stop_x, stop_y): (NodeId, f32, f32) = app
+        .get_scene()
+        .with_read(
+            |tree: &SceneTree| -> Option<(NodeId, f32, f32)> {
+                find_a11y_button_node_and_center(tree, "Stop")
+            },
+            None,
+        )
+        .expect("Stop button must be mounted while streaming");
+    let wid: WindowId = app.get_window_state().get_id();
+    let stop_ev: PointerEvent = PointerEvent::mouse(stop_x, stop_y);
+    let stop_started: Instant = Instant::now();
+    app.dispatch_window_event(WindowEvent::PointerMove(wid, stop_ev));
+    app.dispatch_window_event(WindowEvent::PointerDown(wid, stop_ev));
+    app.dispatch_window_event(WindowEvent::PointerUp(wid, stop_ev));
+    let stop_elapsed: Duration = stop_started.elapsed();
+    assert!(
+        stop_elapsed < Duration::from_millis(50),
+        "Stop click must complete immediately in <50ms, took {stop_elapsed:?}"
+    );
+    assert!(!state.get_composer_streaming().get_untracked());
+    assert!(cancel_flag.load(Ordering::Acquire));
+    assert_eq!(
+        state.get_status_banner().get_untracked(),
+        MSG_LLM_STREAM_STOPPED
+    );
+    assert!(state.get_streaming_msg_content().get_untracked().is_empty());
+    assert!(
+        state
+            .get_streaming_reasoning_content()
+            .get_untracked()
+            .is_empty()
+    );
+    assert!(state.get_streaming_timeline().get_untracked().is_empty());
+    assert!(
+        state
+            .get_streaming_call_records()
+            .get_untracked()
+            .is_empty()
+    );
+    assert!(state.get_queued_user_prompts().get_untracked().is_empty());
+    assert_eq!(
+        state.get_chat_execution_mode().get_untracked(),
+        ChatExecutionMode::Standard
+    );
+    let status_after_stop: ThreadRunStatus = state
+        .get_thread_run_states()
+        .get_untracked()
+        .get(&active_id)
+        .map(|rt: &ThreadSidebarRuntime| rt.get_status())
+        .unwrap_or(ThreadRunStatus::Idle);
+    assert_eq!(status_after_stop, ThreadRunStatus::Idle);
+    let msgs: Vec<ChatMessageData> = state.get_chat_messages().get_untracked();
+    let partial_msg: &ChatMessageData = msgs
+        .iter()
+        .rev()
+        .find(|m: &&ChatMessageData| m.get_content().contains("STOP_TEST_PARTIAL_REPLY"))
+        .expect("partial streamed reply must be preserved on Stop");
+    let preserved_reasoning: String = state
+        .get_message_reasonings()
+        .get_untracked()
+        .get(partial_msg.get_id())
+        .cloned()
+        .unwrap_or_default();
+    assert!(preserved_reasoning.contains("STOP_TEST_REASONING_PARTIAL"));
+    let call_records: Vec<AgentCallRecord> = state.get_thread_call_records().get_untracked();
+    let cancelled_call: &AgentCallRecord = call_records
+        .iter()
+        .find(|rec: &&AgentCallRecord| rec.get_id() == "call-stop-1")
+        .expect("in-flight call record must be preserved on Stop");
+    assert_eq!(cancelled_call.get_status(), AgentCallStatus::Cancelled);
+    assert_eq!(cancelled_call.get_message_id(), partial_msg.get_id());
+    assert!(!cancelled_call.get_output_text().trim().is_empty());
+    let _: Result<(), SendError<()>> = unblock_tx.send(());
+    let _: bool = blocked_worker.join().is_ok();
+    let _: bool = state.poll_pending_llm_turn();
+    assert!(!state.get_composer_streaming().get_untracked());
+    assert!(
+        !state
+            .get_chat_messages()
+            .get_untracked()
+            .iter()
+            .any(|m: &ChatMessageData| m.get_content().contains("LATE_STRAY_DELTA"))
+    );
+    let _: bool = state.get_composer_streaming().set(true);
+    let _: bool = state
+        .get_streaming_msg_content()
+        .set("DESYNC_FALLBACK_PARTIAL".to_string());
+    state.cancel_active_llm_turn();
+    assert!(!state.get_composer_streaming().get_untracked());
+    assert_eq!(
+        state.get_status_banner().get_untracked(),
+        MSG_LLM_STREAM_STOPPED
+    );
+    let status_after_fallback: ThreadRunStatus = state
+        .get_thread_run_states()
+        .get_untracked()
+        .get(&active_id)
+        .map(|rt: &ThreadSidebarRuntime| rt.get_status())
+        .unwrap_or(ThreadRunStatus::Idle);
+    assert_eq!(status_after_fallback, ThreadRunStatus::Idle);
+    assert!(
+        state
+            .get_chat_messages()
+            .get_untracked()
+            .iter()
+            .any(|m: &ChatMessageData| m.get_content().contains("DESYNC_FALLBACK_PARTIAL"))
+    );
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
