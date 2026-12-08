@@ -77,6 +77,22 @@ impl DotAgentsSkillStore {
         save_skill_source_registry(self.get_sources_registry_path(), registry)
     }
 
+    /// Returns `true` when workspace `.agents/skills/` and global `~/.agents/skills/` resolve to the same physical directory.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when both scopes alias the identical canonical directory.
+    #[must_use]
+    pub fn scopes_share_physical_root(&self) -> bool {
+        let Ok(ws_dir) = self.scope_skills_dir(SkillInstallScope::WorkspaceDotAgents) else {
+            return false;
+        };
+        let Ok(gl_dir) = self.scope_skills_dir(SkillInstallScope::GlobalDotAgents) else {
+            return false;
+        };
+        paths_resolve_to_same_target(&ws_dir, &gl_dir)
+    }
+
     /// Lists all unified local and URL-managed skills across workspace `.agents/skills/` and `~/.agents/skills/`, flagging cross-scope duplicate names.
     ///
     /// # Returns
@@ -85,15 +101,50 @@ impl DotAgentsSkillStore {
     #[must_use]
     pub fn list_skills(&self) -> Vec<ManagedSkillItem> {
         let registry: SkillSourceRegistry = self.load_registry();
+        let ws_root_dir: Option<PathBuf> = self
+            .scope_skills_dir(SkillInstallScope::WorkspaceDotAgents)
+            .ok();
+        let gl_root_dir: Option<PathBuf> = self
+            .scope_skills_dir(SkillInstallScope::GlobalDotAgents)
+            .ok();
+        let scopes_share_root: bool = match (ws_root_dir.as_deref(), gl_root_dir.as_deref()) {
+            (Some(ws_dir), Some(gl_dir)) => paths_resolve_to_same_target(ws_dir, gl_dir),
+            _ => false,
+        };
+        let scan_plan: Vec<(SkillInstallScope, PathBuf)> = if scopes_share_root {
+            match gl_root_dir {
+                Some(gl_dir) => vec![(SkillInstallScope::GlobalDotAgents, gl_dir)],
+                None => Vec::new(),
+            }
+        } else {
+            let mut plan: Vec<(SkillInstallScope, PathBuf)> = Vec::new();
+            if let Some(ws_dir) = ws_root_dir {
+                plan.push((SkillInstallScope::WorkspaceDotAgents, ws_dir));
+            }
+            if let Some(gl_dir) = gl_root_dir {
+                plan.push((SkillInstallScope::GlobalDotAgents, gl_dir));
+            }
+            plan
+        };
+        let mut seen_canon_skill_dirs: HashSet<PathBuf> = HashSet::new();
         let mut items: Vec<ManagedSkillItem> = Vec::new();
-        for scope in [
-            SkillInstallScope::WorkspaceDotAgents,
-            SkillInstallScope::GlobalDotAgents,
-        ] {
-            let Ok(root_dir) = self.scope_skills_dir(scope) else {
-                continue;
-            };
-            items.extend(scan_dot_agents_scope_dir(&root_dir, scope, &registry));
+        for (scope, root_dir) in scan_plan.into_iter() {
+            let scanned: Vec<ManagedSkillItem> =
+                scan_dot_agents_scope_dir(&root_dir, scope, &registry);
+            for mut item in scanned.into_iter() {
+                if scopes_share_root
+                    && item.try_get_source_url().is_none()
+                    && let Some(alt_rec) = registry.find_record(item.get_name(), scope.opposite())
+                {
+                    let _: &mut ManagedSkillItem = item
+                        .set_source_url(Some(alt_rec.get_source_url().clone()))
+                        .set_fetched_at(Some(alt_rec.get_fetched_at().clone()));
+                }
+                let canon_dir: PathBuf = canonical_or_lexical_path(Path::new(item.get_dir_path()));
+                if seen_canon_skill_dirs.insert(canon_dir) {
+                    items.push(item);
+                }
+            }
         }
         let mut name_scopes: HashMap<String, HashSet<SkillInstallScope>> = HashMap::new();
         for item in items.iter() {
@@ -292,7 +343,17 @@ impl DotAgentsSkillStore {
     ) -> Result<ManagedSkillItem, String> {
         let clean_name: &str = validate_existing_skill_name(skill_name)?;
         let registry: SkillSourceRegistry = self.load_registry();
-        let Some(record) = registry.find_record(clean_name, scope).cloned() else {
+        let record_opt: Option<SkillSourceRecord> = registry
+            .find_record(clean_name, scope)
+            .cloned()
+            .or_else(|| {
+                if self.scopes_share_physical_root() {
+                    registry.find_record(clean_name, scope.opposite()).cloned()
+                } else {
+                    None
+                }
+            });
+        let Some(record) = record_opt else {
             return Err(ERR_SKILL_NO_SOURCE_URL.to_string());
         };
         let normalized: NormalizedSkillUrl = normalize_skill_url(record.get_source_url())?;
@@ -335,13 +396,24 @@ impl DotAgentsSkillStore {
         if target_dir.parent() != Some(scope_dir.as_path()) {
             return Err(ERR_SKILL_INVALID_NAME.to_string());
         }
-        if !target_dir.is_dir() {
+        let target_is_symlink: bool = is_symlink_path(&target_dir);
+        if !target_is_symlink && !target_dir.is_dir() {
             return Err(ERR_SKILL_NOT_FOUND.to_string());
         }
-        fs::remove_dir_all(&target_dir)
-            .map_err(|err: io::Error| format!("delete managed skill directory failed: {err}"))?;
+        if target_is_symlink {
+            remove_symlink_only(&target_dir)?;
+        } else {
+            fs::remove_dir_all(&target_dir).map_err(|err: io::Error| {
+                format!("delete managed skill directory failed: {err}")
+            })?;
+        }
         let mut registry: SkillSourceRegistry = self.load_registry();
-        if registry.remove_record(clean_name, scope) {
+        let mut changed: bool = registry.remove_record(clean_name, scope);
+        if self.scopes_share_physical_root() && registry.remove_record(clean_name, scope.opposite())
+        {
+            changed = true;
+        }
+        if changed {
             self.save_registry(&registry)?;
         }
         Ok(())
@@ -368,10 +440,31 @@ impl DotAgentsSkillStore {
         let other_scope: SkillInstallScope = keep_scope.opposite();
         let keep_dir: PathBuf = self.scope_skills_dir(keep_scope)?;
         let other_dir: PathBuf = self.scope_skills_dir(other_scope)?;
+        let keep_skill_dir: PathBuf = keep_dir.join(clean_name);
+        let keep_skill_md: PathBuf = keep_skill_dir.join(SKILL_ENTRY_FILE_NAME);
+        if !keep_skill_md.is_file() {
+            return Err(ERR_SKILL_KEEP_COPY_MISSING.to_string());
+        }
+        if paths_resolve_to_same_target(&keep_dir, &other_dir) {
+            return Ok(());
+        }
         let other_skill_dir: PathBuf = other_dir.join(clean_name);
         let other_skill_md: PathBuf = other_skill_dir.join(SKILL_ENTRY_FILE_NAME);
         if !other_skill_md.is_file() {
             return Err(ERR_SKILL_NOT_FOUND.to_string());
+        }
+        if paths_resolve_to_same_target(&keep_skill_dir, &other_skill_dir) {
+            if !auto_rename_other
+                && is_symlink_path(&other_skill_dir)
+                && !same_lexical_path(&keep_skill_dir, &other_skill_dir)
+            {
+                remove_symlink_only(&other_skill_dir)?;
+                let mut registry: SkillSourceRegistry = self.load_registry();
+                if registry.remove_record(clean_name, other_scope) {
+                    self.save_registry(&registry)?;
+                }
+            }
+            return Ok(());
         }
         if !auto_rename_other {
             return self.delete_skill(clean_name, other_scope);
@@ -515,15 +608,17 @@ impl DotAgentsSkillStore {
             source_rec.map(|rec: &SkillSourceRecord| rec.get_source_url().clone());
         let fetched_at: Option<String> =
             source_rec.map(|rec: &SkillSourceRecord| rec.get_fetched_at().clone());
-        let has_dup: bool =
+        let has_dup: bool = if self.scopes_share_physical_root() {
+            false
+        } else {
             self.scope_skills_dir(scope.opposite())
                 .ok()
                 .is_some_and(|other_root: PathBuf| {
-                    other_root
-                        .join(skill_name)
-                        .join(SKILL_ENTRY_FILE_NAME)
-                        .is_file()
-                });
+                    let other_dir: PathBuf = other_root.join(skill_name);
+                    let other_md: PathBuf = other_dir.join(SKILL_ENTRY_FILE_NAME);
+                    other_md.is_file() && !paths_resolve_to_same_target(&skill_dir, &other_dir)
+                })
+        };
         let mut item: ManagedSkillItem = ManagedSkillItem::new(
             skill_name.to_string(),
             desc,

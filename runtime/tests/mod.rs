@@ -21,6 +21,8 @@ mod swarm_runner;
 mod voice;
 mod workspace;
 
+#[cfg(unix)]
+use std::os::unix::fs::symlink;
 use std::{env, process, sync::atomic::AtomicU64};
 
 use super::*;

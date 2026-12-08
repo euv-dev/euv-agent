@@ -511,15 +511,12 @@ fn mount_skill_conflict_card(
     let conflict_keep: SkillNameConflict = conflict.clone();
     let st_keep: AgentClientState = state.clone();
     let on_keep = move |_: &UiEvent| {
-        let ws_root: PathBuf = st_keep.get_engine().workspace_root();
-        match resolve_skill_conflict(
-            &ws_root,
-            &conflict_keep,
-            SkillCollisionResolution::KeepExisting,
-        ) {
+        let store: DotAgentsSkillStore = skill_store_for_state(&st_keep);
+        match store.resolve_conflict(&conflict_keep, SkillCollisionResolution::KeepExisting) {
             Ok(_) => {
                 let _: bool = conflict_sig.set(None);
                 let _: bool = notice_sig.set((false, SKILLS_MSG_KEPT_EXISTING.to_string()));
+                refresh_managed_skills_inventory(&st_keep, refresh_rev);
             }
             Err(err) => {
                 let _: bool = notice_sig.set((true, err));
@@ -537,12 +534,8 @@ fn mount_skill_conflict_card(
     let conflict_over: SkillNameConflict = conflict.clone();
     let st_over: AgentClientState = state.clone();
     let on_overwrite = move |_: &UiEvent| {
-        let ws_root: PathBuf = st_over.get_engine().workspace_root();
-        match resolve_skill_conflict(
-            &ws_root,
-            &conflict_over,
-            SkillCollisionResolution::OverwriteIncoming,
-        ) {
+        let store: DotAgentsSkillStore = skill_store_for_state(&st_over);
+        match store.resolve_conflict(&conflict_over, SkillCollisionResolution::OverwriteIncoming) {
             Ok(Some(item)) => {
                 let _: bool = conflict_sig.set(None);
                 let _: bool = notice_sig.set((
@@ -574,12 +567,8 @@ fn mount_skill_conflict_card(
     let conflict_ren: SkillNameConflict = conflict.clone();
     let st_ren: AgentClientState = state.clone();
     let on_rename = move |_: &UiEvent| {
-        let ws_root: PathBuf = st_ren.get_engine().workspace_root();
-        match resolve_skill_conflict(
-            &ws_root,
-            &conflict_ren,
-            SkillCollisionResolution::AutoRename,
-        ) {
+        let store: DotAgentsSkillStore = skill_store_for_state(&st_ren);
+        match store.resolve_conflict(&conflict_ren, SkillCollisionResolution::AutoRename) {
             Ok(Some(item)) => {
                 let _: bool = conflict_sig.set(None);
                 let _: bool = notice_sig.set((
@@ -716,9 +705,8 @@ fn mount_cross_scope_duplicate_card(
     let name_ws: String = skill_name.to_string();
     let st_ws: AgentClientState = state.clone();
     let on_keep_ws = move |_: &UiEvent| {
-        let ws_root: PathBuf = st_ws.get_engine().workspace_root();
-        match resolve_cross_scope_duplicate(
-            &ws_root,
+        let store: DotAgentsSkillStore = skill_store_for_state(&st_ws);
+        match store.resolve_cross_scope_duplicate(
             &name_ws,
             SkillInstallScope::WorkspaceDotAgents,
             false,
@@ -746,9 +734,8 @@ fn mount_cross_scope_duplicate_card(
     let name_gl: String = skill_name.to_string();
     let st_gl: AgentClientState = state.clone();
     let on_keep_gl = move |_: &UiEvent| {
-        let ws_root: PathBuf = st_gl.get_engine().workspace_root();
-        match resolve_cross_scope_duplicate(
-            &ws_root,
+        let store: DotAgentsSkillStore = skill_store_for_state(&st_gl);
+        match store.resolve_cross_scope_duplicate(
             &name_gl,
             SkillInstallScope::GlobalDotAgents,
             false,
@@ -776,9 +763,8 @@ fn mount_cross_scope_duplicate_card(
     let name_ren: String = skill_name.to_string();
     let st_ren: AgentClientState = state.clone();
     let on_rename_gl = move |_: &UiEvent| {
-        let ws_root: PathBuf = st_ren.get_engine().workspace_root();
-        match resolve_cross_scope_duplicate(
-            &ws_root,
+        let store: DotAgentsSkillStore = skill_store_for_state(&st_ren);
+        match store.resolve_cross_scope_duplicate(
             &name_ren,
             SkillInstallScope::WorkspaceDotAgents,
             true,
@@ -1078,14 +1064,14 @@ fn mount_managed_skill_card(
             }
             #[cfg(not(target_arch = "wasm32"))]
             {
-                let ws_root: PathBuf = st_refetch.get_engine().workspace_root();
+                let store: DotAgentsSkillStore = skill_store_for_state(&st_refetch);
                 let target_name: String = refetch_name.clone();
                 let _: bool = busy_sig.set(SKILLS_MSG_REFETCHING_REMOTE.to_string());
                 let _: bool = notice_sig.set((false, format!("Re-fetching `{target_name}`…")));
                 let (tx, rx): SkillRefetchChannel = channel();
                 let _: JoinHandle<()> = spawn(move || {
                     let res: Result<ManagedSkillItem, String> =
-                        refetch_and_overwrite_skill(&ws_root, &target_name, refetch_scope);
+                        store.refetch_and_overwrite(&target_name, refetch_scope);
                     let _: Result<(), SendError<Result<ManagedSkillItem, String>>> = tx.send(res);
                 });
                 schedule_refetch_poll(rx, st_refetch.clone(), refresh_rev, busy_sig, notice_sig);

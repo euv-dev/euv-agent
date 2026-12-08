@@ -601,6 +601,144 @@ pub(crate) fn extract_skill_metadata_from_markdown(
     (skill_name, description, preview)
 }
 
+/// Resolves `path` to its canonical physical path when possible, falling back to canonicalizing the deepest existing ancestor plus lexical normalization.
+///
+/// # Arguments
+///
+/// - `&Path` - Candidate filesystem path (existing or not yet created).
+///
+/// # Returns
+///
+/// - `PathBuf` - Canonical physical path or lexically normalized fallback path.
+#[must_use]
+pub(crate) fn canonical_or_lexical_path(path: &Path) -> PathBuf {
+    if let Ok(canon) = fs::canonicalize(path) {
+        return canon;
+    }
+    let lex: PathBuf = lexical_normalize_path(path);
+    let mut suffix: Vec<&OsStr> = Vec::new();
+    let mut cursor: &Path = lex.as_path();
+    while let Some(parent) = cursor.parent() {
+        if let Some(name) = cursor.file_name() {
+            suffix.push(name);
+        }
+        if let Ok(canon_parent) = fs::canonicalize(parent) {
+            let mut rebuilt: PathBuf = canon_parent;
+            for part in suffix.into_iter().rev() {
+                rebuilt.push(part);
+            }
+            return rebuilt;
+        }
+        if parent == cursor {
+            break;
+        }
+        cursor = parent;
+    }
+    lex
+}
+
+/// Lexically normalizes `.` and `..` path components without querying the filesystem.
+///
+/// # Arguments
+///
+/// - `&Path` - Raw filesystem path.
+///
+/// # Returns
+///
+/// - `PathBuf` - Lexically normalized path.
+#[must_use]
+pub(crate) fn lexical_normalize_path(path: &Path) -> PathBuf {
+    let mut normalized: PathBuf = PathBuf::new();
+    for comp in path.components() {
+        match comp {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                let _: bool = normalized.pop();
+            }
+            other => normalized.push(other.as_os_str()),
+        }
+    }
+    normalized
+}
+
+/// Returns `true` when `first` and `second` resolve to the same canonical physical filesystem target.
+///
+/// # Arguments
+///
+/// - `&Path` - First path to compare.
+/// - `&Path` - Second path to compare.
+///
+/// # Returns
+///
+/// - `bool` - `true` if both paths refer to the same canonical target.
+#[must_use]
+pub(crate) fn paths_resolve_to_same_target(first: &Path, second: &Path) -> bool {
+    canonical_or_lexical_path(first) == canonical_or_lexical_path(second)
+}
+
+/// Returns `true` when `first` and `second` represent the identical lexical path entry.
+///
+/// # Arguments
+///
+/// - `&Path` - First path to compare.
+/// - `&Path` - Second path to compare.
+///
+/// # Returns
+///
+/// - `bool` - `true` when both paths normalize to the exact same directory entry path.
+#[must_use]
+pub(crate) fn same_lexical_path(first: &Path, second: &Path) -> bool {
+    let first_lex: PathBuf = lexical_normalize_path(first);
+    let second_lex: PathBuf = lexical_normalize_path(second);
+    if first_lex == second_lex {
+        return true;
+    }
+    match (
+        first_lex.parent(),
+        first_lex.file_name(),
+        second_lex.parent(),
+        second_lex.file_name(),
+    ) {
+        (Some(p1), Some(n1), Some(p2), Some(n2)) => {
+            n1 == n2 && paths_resolve_to_same_target(p1, p2)
+        }
+        _ => false,
+    }
+}
+
+/// Returns `true` when `path` itself is a symbolic link rather than a regular directory or file.
+///
+/// # Arguments
+///
+/// - `&Path` - Filesystem entry path to inspect via `symlink_metadata`.
+///
+/// # Returns
+///
+/// - `bool` - `true` if `path` is a symlink.
+#[must_use]
+pub(crate) fn is_symlink_path(path: &Path) -> bool {
+    fs::symlink_metadata(path)
+        .map(|meta: Metadata| meta.file_type().is_symlink())
+        .unwrap_or(false)
+}
+
+/// Removes only the symbolic link entry at `path` without touching the target directory it references.
+///
+/// # Arguments
+///
+/// - `&Path` - Symbolic link path to unlink.
+///
+/// # Returns
+///
+/// - `Result<(), String>` - `Ok(())` on unlink success or filesystem error.
+pub(crate) fn remove_symlink_only(path: &Path) -> Result<(), String> {
+    #[cfg(windows)]
+    let res: io::Result<()> = fs::remove_dir(path).or_else(|_: io::Error| fs::remove_file(path));
+    #[cfg(not(windows))]
+    let res: io::Result<()> = fs::remove_file(path);
+    res.map_err(|err: io::Error| format!("remove managed skill symlink failed: {err}"))
+}
+
 /// Scans a single `.agents/skills` root directory and merges URL provenance records from `registry`.
 ///
 /// # Arguments

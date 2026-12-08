@@ -51,38 +51,59 @@ pub fn scan_tier0_metadata(
             RuleActivationKind::AlwaysOn,
         );
     }
+    let mut seen_rule_dirs: HashSet<PathBuf> = HashSet::new();
+    let mut seen_skill_dirs: HashSet<PathBuf> = HashSet::new();
+    let mut seen_skill_entries: HashSet<PathBuf> = HashSet::new();
     for (rel_dir, vendor_tag) in WORKSPACE_RULE_DIRS.iter() {
-        scan_rule_dir(
-            &mut state,
-            &workspace_root.join(rel_dir),
-            vendor_from_tag(vendor_tag),
-            RuleScope::WorkspaceRoot,
-        );
+        let candidate_dir: PathBuf = workspace_root.join(rel_dir);
+        let canon_dir: PathBuf = canonical_or_lexical_path(&candidate_dir);
+        if seen_rule_dirs.insert(canon_dir) {
+            scan_rule_dir(
+                &mut state,
+                &candidate_dir,
+                vendor_from_tag(vendor_tag),
+                RuleScope::WorkspaceRoot,
+            );
+        }
     }
     for (rel_dir, vendor_tag) in WORKSPACE_SKILL_DIRS.iter() {
-        scan_skill_dir(
-            &mut state,
-            &workspace_root.join(rel_dir),
-            vendor_from_tag(vendor_tag),
-            RuleScope::WorkspaceRoot,
-        );
+        let candidate_dir: PathBuf = workspace_root.join(rel_dir);
+        let canon_dir: PathBuf = canonical_or_lexical_path(&candidate_dir);
+        if seen_skill_dirs.insert(canon_dir) {
+            scan_skill_dir(
+                &mut state,
+                &candidate_dir,
+                vendor_from_tag(vendor_tag),
+                RuleScope::WorkspaceRoot,
+                &mut seen_skill_entries,
+            );
+        }
     }
     if let Some(home_dir) = user_home {
         for (rel_dir, vendor_tag) in USER_RULE_DIRS.iter() {
-            scan_rule_dir(
-                &mut state,
-                &home_dir.join(rel_dir),
-                vendor_from_tag(vendor_tag),
-                RuleScope::GlobalUser,
-            );
+            let candidate_dir: PathBuf = home_dir.join(rel_dir);
+            let canon_dir: PathBuf = canonical_or_lexical_path(&candidate_dir);
+            if seen_rule_dirs.insert(canon_dir) {
+                scan_rule_dir(
+                    &mut state,
+                    &candidate_dir,
+                    vendor_from_tag(vendor_tag),
+                    RuleScope::GlobalUser,
+                );
+            }
         }
         for (rel_dir, vendor_tag) in USER_SKILL_DIRS.iter() {
-            scan_skill_dir(
-                &mut state,
-                &home_dir.join(rel_dir),
-                vendor_from_tag(vendor_tag),
-                RuleScope::GlobalUser,
-            );
+            let candidate_dir: PathBuf = home_dir.join(rel_dir);
+            let canon_dir: PathBuf = canonical_or_lexical_path(&candidate_dir);
+            if seen_skill_dirs.insert(canon_dir) {
+                scan_skill_dir(
+                    &mut state,
+                    &candidate_dir,
+                    vendor_from_tag(vendor_tag),
+                    RuleScope::GlobalUser,
+                    &mut seen_skill_entries,
+                );
+            }
         }
     }
     scan_local_mcp_configs(&mut state, workspace_root, user_home);
@@ -397,11 +418,13 @@ fn scan_rule_dir(
 /// - `&Path` - Parent skills directory.
 /// - `AgentRuleVendor` - Owning mainstream agent vendor.
 /// - `RuleScope` - Scope precedence level.
+/// - `&mut HashSet<PathBuf>` - Canonical physical skill directory set used to avoid duplicate scans across symlinked or aliased scopes.
 fn scan_skill_dir(
     state: &mut ProgressiveContextState,
     dir: &Path,
     vendor: AgentRuleVendor,
     scope: RuleScope,
+    seen_skill_entries: &mut HashSet<PathBuf>,
 ) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
@@ -413,6 +436,10 @@ fn scan_skill_dir(
         .collect();
     dirs.sort();
     for skill_root in dirs.into_iter() {
+        let canon_skill: PathBuf = canonical_or_lexical_path(&skill_root);
+        if !seen_skill_entries.insert(canon_skill) {
+            continue;
+        }
         let entry_file: PathBuf = skill_root.join(SKILL_ENTRY_FILE_NAME);
         if !entry_file.is_file() {
             continue;
@@ -554,16 +581,17 @@ fn scan_local_mcp_configs(
     workspace_root: &Path,
     user_home: Option<&Path>,
 ) {
+    let mut seen_files: HashSet<PathBuf> = HashSet::new();
     for rel_file in WORKSPACE_MCP_CONFIG_FILES.iter() {
         let full: PathBuf = workspace_root.join(rel_file);
-        if full.is_file() {
+        if full.is_file() && seen_files.insert(canonical_or_lexical_path(&full)) {
             scan_single_mcp_config(state, &full, RuleScope::WorkspaceRoot);
         }
     }
     if let Some(home_dir) = user_home {
         for rel_file in USER_MCP_CONFIG_FILES.iter() {
             let full: PathBuf = home_dir.join(rel_file);
-            if full.is_file() {
+            if full.is_file() && seen_files.insert(canonical_or_lexical_path(&full)) {
                 scan_single_mcp_config(state, &full, RuleScope::GlobalUser);
             }
         }

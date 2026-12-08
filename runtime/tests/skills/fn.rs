@@ -352,3 +352,241 @@ fn http_fetch_follows_redirects_and_refetch_overwrites_renamed_skill() {
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
     let _: Result<(), io::Error> = fs::remove_dir_all(&home);
 }
+
+#[test]
+fn same_workspace_and_home_has_no_false_duplicate_and_never_deletes_skill() {
+    let shared_root: PathBuf = make_temp_dir("skills-same-root");
+    let reg_path: PathBuf = shared_root.join(".euv-agent/skill_sources.json");
+    let store: DotAgentsSkillStore =
+        DotAgentsSkillStore::new(shared_root.clone(), Some(shared_root.clone()), reg_path);
+    assert!(store.scopes_share_physical_root());
+    let skill_dir: PathBuf = shared_root.join(".agents/skills/solo-skill");
+    let skill_md: PathBuf = skill_dir.join("SKILL.md");
+    fs::create_dir_all(&skill_dir).unwrap();
+    fs::write(
+        &skill_md,
+        "---\nname: solo-skill\ndescription: Single physical skill\n---\n# Solo Skill\nKeep intact.\n",
+    )
+    .unwrap();
+    let listed: Vec<ManagedSkillItem> = store.list_skills();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].get_name(), "solo-skill");
+    assert!(!listed[0].get_has_duplicate_across_scopes());
+    store
+        .resolve_cross_scope_duplicate("solo-skill", SkillInstallScope::WorkspaceDotAgents, false)
+        .unwrap();
+    assert!(skill_md.is_file());
+    assert!(
+        fs::read_to_string(&skill_md)
+            .unwrap()
+            .contains("Keep intact.")
+    );
+    store
+        .resolve_cross_scope_duplicate("solo-skill", SkillInstallScope::GlobalDotAgents, false)
+        .unwrap();
+    assert!(skill_md.is_file());
+    assert!(
+        fs::read_to_string(&skill_md)
+            .unwrap()
+            .contains("Keep intact.")
+    );
+    store
+        .resolve_cross_scope_duplicate("solo-skill", SkillInstallScope::WorkspaceDotAgents, true)
+        .unwrap();
+    assert!(skill_md.is_file());
+    let installed: SkillFetchOutcome = store
+        .install_fetched_markdown(
+            "https://example.com/solo-second/SKILL.md",
+            "solo-second",
+            "---\nname: solo-second\ndescription: Installed on shared root\n---\n# Second\n",
+            SkillInstallScope::WorkspaceDotAgents,
+            None,
+        )
+        .unwrap();
+    let installed_item: &ManagedSkillItem = installed.managed_item().unwrap();
+    assert!(!installed_item.get_has_duplicate_across_scopes());
+    let listed_after: Vec<ManagedSkillItem> = store.list_skills();
+    assert_eq!(listed_after.len(), 2);
+    assert!(
+        listed_after
+            .iter()
+            .all(|item: &ManagedSkillItem| !item.get_has_duplicate_across_scopes())
+    );
+    let _: Result<(), io::Error> = fs::remove_dir_all(&shared_root);
+}
+
+#[test]
+fn resolve_cross_scope_duplicate_guards_missing_keep_and_distinct_scopes() {
+    let ws: PathBuf = make_temp_dir("skills-missing-keep-ws");
+    let home: PathBuf = make_temp_dir("skills-missing-keep-home");
+    let reg_path: PathBuf = home.join(".euv-agent/skill_sources.json");
+    let store: DotAgentsSkillStore =
+        DotAgentsSkillStore::new(ws.clone(), Some(home.clone()), reg_path);
+    let only_ws_dir: PathBuf = ws.join(".agents/skills/only-ws");
+    fs::create_dir_all(&only_ws_dir).unwrap();
+    fs::write(
+        only_ws_dir.join("SKILL.md"),
+        "---\nname: only-ws\ndescription: Workspace only\n---\n# Only WS\n",
+    )
+    .unwrap();
+    let err_missing_gl: String = store
+        .resolve_cross_scope_duplicate("only-ws", SkillInstallScope::GlobalDotAgents, false)
+        .unwrap_err();
+    assert_eq!(err_missing_gl, ERR_SKILL_KEEP_COPY_MISSING);
+    assert!(only_ws_dir.join("SKILL.md").is_file());
+    let only_gl_dir: PathBuf = home.join(".agents/skills/only-gl");
+    fs::create_dir_all(&only_gl_dir).unwrap();
+    fs::write(
+        only_gl_dir.join("SKILL.md"),
+        "---\nname: only-gl\ndescription: Global only\n---\n# Only GL\n",
+    )
+    .unwrap();
+    let err_missing_ws: String = store
+        .resolve_cross_scope_duplicate("only-gl", SkillInstallScope::WorkspaceDotAgents, false)
+        .unwrap_err();
+    assert_eq!(err_missing_ws, ERR_SKILL_KEEP_COPY_MISSING);
+    assert!(only_gl_dir.join("SKILL.md").is_file());
+    let keep_ws_ws: PathBuf = ws.join(".agents/skills/keep-ws-skill");
+    let keep_ws_gl: PathBuf = home.join(".agents/skills/keep-ws-skill");
+    fs::create_dir_all(&keep_ws_ws).unwrap();
+    fs::create_dir_all(&keep_ws_gl).unwrap();
+    fs::write(
+        keep_ws_ws.join("SKILL.md"),
+        "---\nname: keep-ws-skill\ndescription: WS copy\n---\n# WS Body\n",
+    )
+    .unwrap();
+    fs::write(
+        keep_ws_gl.join("SKILL.md"),
+        "---\nname: keep-ws-skill\ndescription: GL copy\n---\n# GL Body\n",
+    )
+    .unwrap();
+    store
+        .resolve_cross_scope_duplicate(
+            "keep-ws-skill",
+            SkillInstallScope::WorkspaceDotAgents,
+            false,
+        )
+        .unwrap();
+    assert!(keep_ws_ws.join("SKILL.md").is_file());
+    assert!(
+        fs::read_to_string(keep_ws_ws.join("SKILL.md"))
+            .unwrap()
+            .contains("# WS Body")
+    );
+    assert!(!keep_ws_gl.exists());
+    let keep_gl_ws: PathBuf = ws.join(".agents/skills/keep-gl-skill");
+    let keep_gl_gl: PathBuf = home.join(".agents/skills/keep-gl-skill");
+    fs::create_dir_all(&keep_gl_ws).unwrap();
+    fs::create_dir_all(&keep_gl_gl).unwrap();
+    fs::write(
+        keep_gl_ws.join("SKILL.md"),
+        "---\nname: keep-gl-skill\ndescription: WS copy\n---\n# WS Body\n",
+    )
+    .unwrap();
+    fs::write(
+        keep_gl_gl.join("SKILL.md"),
+        "---\nname: keep-gl-skill\ndescription: GL copy\n---\n# GL Body\n",
+    )
+    .unwrap();
+    store
+        .resolve_cross_scope_duplicate("keep-gl-skill", SkillInstallScope::GlobalDotAgents, false)
+        .unwrap();
+    assert!(!keep_gl_ws.exists());
+    assert!(keep_gl_gl.join("SKILL.md").is_file());
+    assert!(
+        fs::read_to_string(keep_gl_gl.join("SKILL.md"))
+            .unwrap()
+            .contains("# GL Body")
+    );
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&home);
+}
+
+#[cfg(unix)]
+#[test]
+fn symlinked_scope_and_skill_dirs_do_not_flag_false_duplicate_or_destroy_real_target() {
+    let ws_root_link: PathBuf = make_temp_dir("skills-symlink-root-ws");
+    let home_root_real: PathBuf = make_temp_dir("skills-symlink-root-home");
+    let real_gl_skills: PathBuf = home_root_real.join(".agents/skills");
+    let real_skill_dir: PathBuf = real_gl_skills.join("linked-root-skill");
+    fs::create_dir_all(&real_skill_dir).unwrap();
+    fs::write(
+        real_skill_dir.join("SKILL.md"),
+        "---\nname: linked-root-skill\ndescription: Shared via symlinked root\n---\n# Shared Root\n",
+    )
+    .unwrap();
+    fs::create_dir_all(ws_root_link.join(".agents")).unwrap();
+    symlink(&real_gl_skills, ws_root_link.join(".agents/skills")).unwrap();
+    let root_store: DotAgentsSkillStore = DotAgentsSkillStore::new(
+        ws_root_link.clone(),
+        Some(home_root_real.clone()),
+        home_root_real.join(".euv-agent/skill_sources.json"),
+    );
+    assert!(root_store.scopes_share_physical_root());
+    let root_items: Vec<ManagedSkillItem> = root_store.list_skills();
+    assert_eq!(root_items.len(), 1);
+    assert!(!root_items[0].get_has_duplicate_across_scopes());
+    root_store
+        .resolve_cross_scope_duplicate(
+            "linked-root-skill",
+            SkillInstallScope::WorkspaceDotAgents,
+            false,
+        )
+        .unwrap();
+    assert!(real_skill_dir.join("SKILL.md").is_file());
+    root_store
+        .resolve_cross_scope_duplicate(
+            "linked-root-skill",
+            SkillInstallScope::GlobalDotAgents,
+            false,
+        )
+        .unwrap();
+    assert!(real_skill_dir.join("SKILL.md").is_file());
+    let ws_distinct: PathBuf = make_temp_dir("skills-symlink-entry-ws");
+    let home_distinct: PathBuf = make_temp_dir("skills-symlink-entry-home");
+    let gl_target_dir: PathBuf = home_distinct.join(".agents/skills/aliased-skill");
+    fs::create_dir_all(&gl_target_dir).unwrap();
+    fs::write(
+        gl_target_dir.join("SKILL.md"),
+        "---\nname: aliased-skill\ndescription: Real global target\n---\n# Real Target\n",
+    )
+    .unwrap();
+    let ws_skills_dir: PathBuf = ws_distinct.join(".agents/skills");
+    fs::create_dir_all(&ws_skills_dir).unwrap();
+    let ws_alias_link: PathBuf = ws_skills_dir.join("aliased-skill");
+    symlink(&gl_target_dir, &ws_alias_link).unwrap();
+    let entry_store: DotAgentsSkillStore = DotAgentsSkillStore::new(
+        ws_distinct.clone(),
+        Some(home_distinct.clone()),
+        home_distinct.join(".euv-agent/skill_sources.json"),
+    );
+    assert!(!entry_store.scopes_share_physical_root());
+    let entry_items: Vec<ManagedSkillItem> = entry_store.list_skills();
+    assert_eq!(entry_items.len(), 1);
+    assert!(!entry_items[0].get_has_duplicate_across_scopes());
+    entry_store
+        .resolve_cross_scope_duplicate(
+            "aliased-skill",
+            SkillInstallScope::WorkspaceDotAgents,
+            false,
+        )
+        .unwrap();
+    assert!(gl_target_dir.join("SKILL.md").is_file());
+    assert!(ws_alias_link.exists());
+    entry_store
+        .resolve_cross_scope_duplicate("aliased-skill", SkillInstallScope::GlobalDotAgents, false)
+        .unwrap();
+    assert!(!ws_alias_link.exists());
+    assert!(gl_target_dir.join("SKILL.md").is_file());
+    let ws_del_link: PathBuf = ws_skills_dir.join("aliased-delete");
+    symlink(&gl_target_dir, &ws_del_link).unwrap();
+    entry_store
+        .delete_skill("aliased-delete", SkillInstallScope::WorkspaceDotAgents)
+        .unwrap();
+    assert!(!ws_del_link.exists());
+    assert!(gl_target_dir.join("SKILL.md").is_file());
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws_root_link);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&home_root_real);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws_distinct);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&home_distinct);
+}

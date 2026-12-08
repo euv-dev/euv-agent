@@ -183,3 +183,60 @@ fn plugin_skill_packs_register_tier0_and_load_tier1_tier2_without_builtins() {
     );
     let _: Result<(), io::Error> = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn scan_tier0_metadata_deduplicates_when_workspace_equals_user_home() {
+    let shared_root: PathBuf = make_temp_dir("progressive-same-root");
+    let skill_dir: PathBuf = shared_root.join(".agents/skills/shared-check");
+    fs::create_dir_all(&skill_dir).unwrap();
+    fs::write(
+        skill_dir.join("SKILL.md"),
+        "---\nname: shared-check\ndescription: Single physical skill\n---\n# Shared Check\n",
+    )
+    .unwrap();
+    fs::create_dir_all(shared_root.join(".cursor")).unwrap();
+    fs::write(
+        shared_root.join(".cursor/mcp.json"),
+        r#"{"mcpServers":{"demo":{"command":"node","args":["srv.js"]}}}"#,
+    )
+    .unwrap();
+    let state: ProgressiveContextState = scan_tier0_metadata(&shared_root, Some(&shared_root));
+    let matching_skills: usize = state
+        .get_discovered()
+        .iter()
+        .filter(|item: &&SkillMetadata| item.get_id() == "shared-check")
+        .count();
+    assert_eq!(matching_skills, 1);
+    let matching_mcps: usize = state
+        .get_mcp_servers()
+        .iter()
+        .filter(|srv: &&DiscoveredMcpServer| srv.get_name() == "demo")
+        .count();
+    assert_eq!(matching_mcps, 1);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&shared_root);
+}
+
+#[cfg(unix)]
+#[test]
+fn scan_tier0_metadata_deduplicates_symlinked_vendor_skill_dirs() {
+    let ws: PathBuf = make_temp_dir("progressive-symlink-ws");
+    let home: PathBuf = make_temp_dir("progressive-symlink-home");
+    let real_skill: PathBuf = home.join(".agents/skills/canonical-skill");
+    fs::create_dir_all(&real_skill).unwrap();
+    fs::write(
+        real_skill.join("SKILL.md"),
+        "---\nname: canonical-skill\ndescription: Real global skill\n---\n# Canonical Skill\n",
+    )
+    .unwrap();
+    fs::create_dir_all(ws.join(".agents")).unwrap();
+    symlink(home.join(".agents/skills"), ws.join(".agents/skills")).unwrap();
+    let state: ProgressiveContextState = scan_tier0_metadata(&ws, Some(&home));
+    let matching: usize = state
+        .get_discovered()
+        .iter()
+        .filter(|item: &&SkillMetadata| item.get_id() == "canonical-skill")
+        .count();
+    assert_eq!(matching, 1);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&home);
+}

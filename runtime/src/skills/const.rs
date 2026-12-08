@@ -61,6 +61,10 @@ pub const ERR_SKILL_NO_SOURCE_URL: &str = "skill has no configured source URL fo
 /// Error returned when deleting or resolving a skill directory that does not exist on disk.
 pub const ERR_SKILL_NOT_FOUND: &str = "managed skill not found in target .agents/skills scope";
 
+/// Error returned when resolving a cross-scope duplicate while the requested kept scope does not contain `SKILL.md`.
+pub const ERR_SKILL_KEEP_COPY_MISSING: &str =
+    "cannot resolve duplicate because the kept .agents/skills scope does not contain SKILL.md";
+
 /// Error returned when the user home directory cannot be resolved for global `~/.agents/skills/` operations.
 pub const ERR_SKILL_HOME_UNAVAILABLE: &str =
     "user home directory is unavailable for global ~/.agents/skills scope";
