@@ -1231,7 +1231,7 @@ pub(crate) const MCP_SOURCE_FALLBACK_LABEL: &str = "mcp";
 pub(crate) const CALL_TRACE_TIME_FORMAT: &str = "%H:%M:%S";
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) const MAX_CALL_RECORD_OUTPUT_CHARS: usize = 8192;
+pub(crate) const MAX_CALL_RECORD_OUTPUT_CHARS: usize = 32_768;
 
 pub(crate) const PREMATURE_NARRATION_MAX_CHARS: usize = 480;
 

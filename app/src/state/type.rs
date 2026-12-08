@@ -15,7 +15,7 @@ pub type LlmCancelFlagSlot = Rc<RefCell<Option<Arc<AtomicBool>>>>;
 #[cfg(not(target_arch = "wasm32"))]
 pub type ActiveThreadRunMap = Rc<RefCell<BTreeMap<String, ActiveThreadRun>>>;
 
-/// Cloned live UI hydration snapshot for an active running thread (`author`, `text`, `reasoning`, `calls`, `queued_prompts`, `dynamic_blocks`).
+/// Cloned live UI hydration snapshot for an active running thread (`author`, `text`, `reasoning`, `calls`, `queued_prompts`, `dynamic_blocks`, `live_timeline`).
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) type ActiveThreadLiveSnapshot = (
     String,
@@ -24,6 +24,7 @@ pub(crate) type ActiveThreadLiveSnapshot = (
     Vec<AgentCallRecord>,
     Vec<String>,
     Vec<DynamicUiBlock>,
+    Vec<ChatTimelineSegment>,
 );
 
 /// Result payload returned by a background `LiveEuvApp` HTTP GET fetch.
@@ -108,6 +109,7 @@ pub(crate) type RestoredActiveThreadFields = (
     Vec<DynamicUiBlock>,
     BTreeMap<String, Vec<DynamicUiBlock>>,
     BTreeMap<String, String>,
+    BTreeMap<String, Vec<ChatTimelineSegment>>,
     Vec<AgentCallRecord>,
     TaskCharter,
     CoordinationMetrics,
@@ -126,6 +128,7 @@ pub(crate) type RestoredThreadsBootState = (
     Vec<DynamicUiBlock>,
     BTreeMap<String, Vec<DynamicUiBlock>>,
     BTreeMap<String, String>,
+    BTreeMap<String, Vec<ChatTimelineSegment>>,
     Vec<AgentCallRecord>,
     TaskCharter,
     CoordinationMetrics,

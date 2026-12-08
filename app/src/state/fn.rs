@@ -1154,6 +1154,7 @@ fn thread_to_json_value(thread: &AgentConversationThread) -> Value {
         TKEY_DYNAMIC_BLOCKS: thread.get_dynamic_blocks(),
         TKEY_MESSAGE_BLOCKS: thread.get_message_blocks(),
         TKEY_MESSAGE_REASONINGS: thread.get_message_reasonings(),
+        TKEY_MESSAGE_TIMELINES: thread.get_message_timelines(),
         TKEY_CALL_RECORDS: thread.get_call_records(),
         TKEY_TASK_CHARTER: thread.get_task_charter(),
         TKEY_COORDINATION_METRICS: thread.get_coordination_metrics(),
@@ -1219,6 +1220,12 @@ fn thread_from_json_value(val: &Value) -> Option<AgentConversationThread> {
         .get(TKEY_MESSAGE_REASONINGS)
         .and_then(|v: &Value| from_str::<BTreeMap<String, String>>(&v.to_string()).ok())
         .unwrap_or_default();
+    let message_timelines: BTreeMap<String, Vec<ChatTimelineSegment>> = obj
+        .get(TKEY_MESSAGE_TIMELINES)
+        .and_then(|v: &Value| {
+            from_str::<BTreeMap<String, Vec<ChatTimelineSegment>>>(&v.to_string()).ok()
+        })
+        .unwrap_or_default();
     let call_records: Vec<AgentCallRecord> = obj
         .get(TKEY_CALL_RECORDS)
         .and_then(|v: &Value| from_str::<Vec<AgentCallRecord>>(&v.to_string()).ok())
@@ -1253,6 +1260,7 @@ fn thread_from_json_value(val: &Value) -> Option<AgentConversationThread> {
         .set_created_at(created_at)
         .set_message_blocks(message_blocks)
         .set_message_reasonings(message_reasonings)
+        .set_message_timelines(message_timelines)
         .set_call_records(call_records)
         .set_task_charter(task_charter)
         .set_coordination_metrics(coordination_metrics)
@@ -1688,4 +1696,336 @@ pub fn format_thread_export_json(
         TKEY_MESSAGES: msg_vals,
     });
     to_string_pretty(&payload).map_err(|err: serde_json::Error| err.to_string())
+}
+
+/// Appends a streaming model reasoning delta onto `timeline` at its exact chronological arrival position.
+///
+/// # Arguments
+///
+/// - `&mut Vec<ChatTimelineSegment>` - Mutable chronological timeline segments.
+/// - `&str` - Newly arrived reasoning delta chunk.
+pub fn push_timeline_reasoning_delta(timeline: &mut Vec<ChatTimelineSegment>, chunk: &str) {
+    if chunk.is_empty() {
+        return;
+    }
+    if let Some(ChatTimelineSegment::Reasoning { text }) = timeline.last_mut() {
+        text.push_str(chunk);
+        return;
+    }
+    if chunk.trim().is_empty() {
+        return;
+    }
+    let cleaned: &str = if timeline.is_empty() {
+        chunk
+    } else {
+        chunk.trim_start_matches(['\r', '\n'])
+    };
+    if !cleaned.is_empty() {
+        timeline.push(ChatTimelineSegment::Reasoning {
+            text: cleaned.to_string(),
+        });
+    }
+}
+
+/// Appends a streaming assistant Markdown delta onto `timeline` at its exact chronological arrival position.
+///
+/// # Arguments
+///
+/// - `&mut Vec<ChatTimelineSegment>` - Mutable chronological timeline segments.
+/// - `&str` - Newly arrived assistant text delta chunk.
+pub fn push_timeline_text_delta(timeline: &mut Vec<ChatTimelineSegment>, chunk: &str) {
+    if chunk.is_empty() {
+        return;
+    }
+    if let Some(ChatTimelineSegment::Text { markdown }) = timeline.last_mut() {
+        markdown.push_str(chunk);
+        return;
+    }
+    if chunk.trim().is_empty() {
+        return;
+    }
+    let cleaned: &str = if timeline.is_empty() {
+        chunk
+    } else {
+        chunk.trim_start_matches(['\r', '\n'])
+    };
+    if !cleaned.is_empty() {
+        timeline.push(ChatTimelineSegment::Text {
+            markdown: cleaned.to_string(),
+        });
+    }
+}
+
+/// Appends a [`ChatTimelineSegment::Call`] reference onto `timeline` at its first arrival position without moving an existing call entry.
+///
+/// # Arguments
+///
+/// - `&mut Vec<ChatTimelineSegment>` - Mutable chronological timeline segments.
+/// - `&str` - Stable [`AgentCallRecord`] correlation identifier.
+pub fn push_timeline_call(timeline: &mut Vec<ChatTimelineSegment>, call_id: &str) {
+    if call_id.trim().is_empty() {
+        return;
+    }
+    let already_present: bool = timeline.iter().any(|seg: &ChatTimelineSegment| match seg {
+        ChatTimelineSegment::Call { call_id: existing } => existing.as_str() == call_id,
+        _ => false,
+    });
+    if !already_present {
+        timeline.push(ChatTimelineSegment::Call {
+            call_id: call_id.to_string(),
+        });
+    }
+}
+
+/// Appends a [`ChatTimelineSegment::DynamicBlock`] reference onto `timeline` at its first arrival position without duplicating indices.
+///
+/// # Arguments
+///
+/// - `&mut Vec<ChatTimelineSegment>` - Mutable chronological timeline segments.
+/// - `usize` - Zero-based dynamic block index in the turn's block list.
+pub fn push_timeline_dynamic_block(timeline: &mut Vec<ChatTimelineSegment>, block_index: usize) {
+    let already_present: bool = timeline.iter().any(|seg: &ChatTimelineSegment| match seg {
+        ChatTimelineSegment::DynamicBlock { block_index: idx } => *idx == block_index,
+        _ => false,
+    });
+    if !already_present {
+        timeline.push(ChatTimelineSegment::DynamicBlock { block_index });
+    }
+}
+
+/// Reconciles a completed turn's live chronological timeline against its persisted dynamic blocks, call records, reasoning, and final reply text so zero content is ever lost or duplicated.
+///
+/// # Arguments
+///
+/// - `Vec<ChatTimelineSegment>` - Chronological segments captured during live streaming.
+/// - `(&str, &str)` - Tuple of `(final_body_markdown, final_reasoning_text)`.
+/// - `&[AgentCallRecord]` - Completed call records bound to this message.
+/// - `&[DynamicUiBlock]` - Live dynamically mounted UI blocks in original live index order.
+/// - `&[DynamicUiBlock]` - Final persisted inline UI blocks stored in `message_blocks[msg_id]`.
+///
+/// # Returns
+///
+/// - `Vec<ChatTimelineSegment>` - Final chronological timeline ready for persistence and rendering.
+#[must_use]
+pub fn reconcile_final_timeline(
+    live_timeline: Vec<ChatTimelineSegment>,
+    body_and_reasoning: (&str, &str),
+    final_call_records: &[AgentCallRecord],
+    mounted_dynamic_blocks: &[DynamicUiBlock],
+    persisted_blocks: &[DynamicUiBlock],
+) -> Vec<ChatTimelineSegment> {
+    let (body, final_reasoning): (&str, &str) = body_and_reasoning;
+    let mut mapped_live_blocks: Vec<Option<usize>> =
+        Vec::with_capacity(mounted_dynamic_blocks.len());
+    let mut used_persisted_indices: BTreeSet<usize> = BTreeSet::new();
+    for live_blk in mounted_dynamic_blocks.iter() {
+        let found: Option<usize> = persisted_blocks
+            .iter()
+            .enumerate()
+            .find(|(idx, cand): &(usize, &DynamicUiBlock)| {
+                !used_persisted_indices.contains(idx) && *cand == live_blk
+            })
+            .map(|(idx, _): (usize, &DynamicUiBlock)| idx);
+        if let Some(idx) = found {
+            let _: bool = used_persisted_indices.insert(idx);
+        }
+        mapped_live_blocks.push(found);
+    }
+    let mut out: Vec<ChatTimelineSegment> = Vec::with_capacity(live_timeline.len() + 4);
+    let mut referenced_blocks: BTreeSet<usize> = BTreeSet::new();
+    for seg in live_timeline.into_iter() {
+        match seg {
+            ChatTimelineSegment::DynamicBlock { block_index } => {
+                if let Some(Some(mapped_idx)) = mapped_live_blocks.get(block_index)
+                    && referenced_blocks.insert(*mapped_idx)
+                {
+                    out.push(ChatTimelineSegment::DynamicBlock {
+                        block_index: *mapped_idx,
+                    });
+                }
+            }
+            ChatTimelineSegment::Reasoning { text } => {
+                if !text.trim().is_empty() {
+                    out.push(ChatTimelineSegment::Reasoning { text });
+                }
+            }
+            ChatTimelineSegment::Text { markdown } => {
+                if !markdown.trim().is_empty() {
+                    out.push(ChatTimelineSegment::Text { markdown });
+                }
+            }
+            ChatTimelineSegment::Call { call_id } => {
+                push_timeline_call(&mut out, &call_id);
+            }
+        }
+    }
+    let has_reasoning_seg: bool = out
+        .iter()
+        .any(|seg: &ChatTimelineSegment| matches!(seg, ChatTimelineSegment::Reasoning { .. }));
+    if !has_reasoning_seg && !final_reasoning.trim().is_empty() {
+        out.insert(
+            0,
+            ChatTimelineSegment::Reasoning {
+                text: final_reasoning.to_string(),
+            },
+        );
+    }
+    let has_text_seg: bool = out
+        .iter()
+        .any(|seg: &ChatTimelineSegment| matches!(seg, ChatTimelineSegment::Text { .. }));
+    if !has_text_seg && !body.trim().is_empty() {
+        out.push(ChatTimelineSegment::Text {
+            markdown: body.to_string(),
+        });
+    }
+    for rec in final_call_records.iter() {
+        push_timeline_call(&mut out, rec.get_id());
+    }
+    for idx in 0..persisted_blocks.len() {
+        if referenced_blocks.insert(idx) {
+            out.push(ChatTimelineSegment::DynamicBlock { block_index: idx });
+        }
+    }
+    out
+}
+
+/// Removes resolved `ApprovalGate` blocks matching `approval_id` from `blocks_map` and remaps surviving `DynamicBlock` indices in `timelines_map`.
+///
+/// # Arguments
+///
+/// - `&str` - Resolved approval identifier to prune.
+/// - `&mut BTreeMap<String, Vec<DynamicUiBlock>>` - Per-message dynamic block map to update in place.
+/// - `&mut BTreeMap<String, Vec<ChatTimelineSegment>>` - Per-message chronological timeline map to keep index-consistent.
+pub(crate) fn prune_approval_gates_from_blocks_and_timelines(
+    approval_id: &str,
+    blocks_map: &mut BTreeMap<String, Vec<DynamicUiBlock>>,
+    timelines_map: &mut BTreeMap<String, Vec<ChatTimelineSegment>>,
+) {
+    let msg_ids: Vec<String> = blocks_map.keys().cloned().collect();
+    for msg_id in msg_ids.into_iter() {
+        if let Some(list) = blocks_map.get_mut(&msg_id) {
+            let mut remap: Vec<Option<usize>> = Vec::with_capacity(list.len());
+            let mut kept: Vec<DynamicUiBlock> = Vec::with_capacity(list.len());
+            for blk in list.drain(..) {
+                let is_target_gate: bool = matches!(
+                    &blk,
+                    DynamicUiBlock::ApprovalGate {
+                        approval_id: bid, ..
+                    } if bid.as_str() == approval_id
+                );
+                if is_target_gate {
+                    remap.push(None);
+                } else {
+                    let next_idx: usize = kept.len();
+                    remap.push(Some(next_idx));
+                    kept.push(blk);
+                }
+            }
+            *list = kept;
+            if let Some(tl) = timelines_map.get_mut(&msg_id) {
+                let mut updated_tl: Vec<ChatTimelineSegment> = Vec::with_capacity(tl.len());
+                for seg in tl.drain(..) {
+                    match seg {
+                        ChatTimelineSegment::DynamicBlock { block_index } => {
+                            if let Some(Some(new_idx)) = remap.get(block_index) {
+                                updated_tl.push(ChatTimelineSegment::DynamicBlock {
+                                    block_index: *new_idx,
+                                });
+                            }
+                        }
+                        other => updated_tl.push(other),
+                    }
+                }
+                *tl = updated_tl;
+            }
+        }
+    }
+    blocks_map.retain(|_: &String, list: &mut Vec<DynamicUiBlock>| !list.is_empty());
+}
+
+/// Serializes shell command text and working directory into a compact JSON argument payload for [`AgentCallRecord`] cards.
+///
+/// # Arguments
+///
+/// - `&str` - Executed shell command string.
+/// - `&str` - Execution working directory path.
+///
+/// # Returns
+///
+/// - `String` - Compact JSON string encoding `command` and optional `cwd`.
+#[must_use]
+pub(crate) fn format_command_call_input_json(command: &str, cwd: &str) -> String {
+    let mut obj: Map<String, Value> = Map::new();
+    let _: Option<Value> = obj.insert(JKEY_COMMAND.to_string(), Value::String(command.to_string()));
+    if !cwd.trim().is_empty() {
+        let _: Option<Value> = obj.insert(JKEY_CWD.to_string(), Value::String(cwd.to_string()));
+    }
+    Value::Object(obj).to_string()
+}
+
+/// Formats a [`CommandExecutionOutcome`] into readable multi-line output text preserving exit code, duration, cwd, stdout, and stderr up to [`COMMAND_CALL_RECORD_OUTPUT_MAX_CHARS`].
+///
+/// # Arguments
+///
+/// - `&CommandExecutionOutcome` - Completed shell command outcome.
+///
+/// # Returns
+///
+/// - `String` - Human-readable multi-line output summary for collapsible [`AgentCallRecord`] cards.
+#[must_use]
+pub(crate) fn format_command_call_output_text(outcome: &CommandExecutionOutcome) -> String {
+    let mut sections: Vec<String> = Vec::with_capacity(3);
+    let header: String = if outcome.get_cwd().trim().is_empty() {
+        format!(
+            "exit code: {} ({}ms)",
+            outcome.get_exit_code(),
+            outcome.get_duration_ms()
+        )
+    } else {
+        format!(
+            "exit code: {} ({}ms) · cwd: {}",
+            outcome.get_exit_code(),
+            outcome.get_duration_ms(),
+            outcome.get_cwd()
+        )
+    };
+    sections.push(header);
+    let stdout_raw: &str = outcome.get_stdout().as_str();
+    let stderr_raw: &str = outcome.get_stderr().as_str();
+    let has_stdout: bool = !stdout_raw.trim().is_empty();
+    let has_stderr: bool = !stderr_raw.trim().is_empty();
+    if has_stdout && has_stderr {
+        sections.push(format!("[stdout]\n{stdout_raw}"));
+        sections.push(format!("[stderr]\n{stderr_raw}"));
+    } else if has_stdout {
+        sections.push(stdout_raw.to_string());
+    } else if has_stderr {
+        sections.push(format!("[stderr]\n{stderr_raw}"));
+    } else {
+        sections.push(CMD_CALL_NO_OUTPUT.to_string());
+    }
+    let combined: String = sections.join("\n\n");
+    budget_tool_output(&combined, COMMAND_CALL_RECORD_OUTPUT_MAX_CHARS)
+}
+
+/// Derives the source tag (`"git"` vs `"shell"`) and compact header target label (`git clone ...` vs `$ <cmd>`) for a direct command [`AgentCallRecord`].
+///
+/// # Arguments
+///
+/// - `&str` - Executed command string.
+///
+/// # Returns
+///
+/// - `(&'static str, String)` - Tuple of `(source_label, display_target_name)`.
+#[must_use]
+pub(crate) fn format_command_call_target_label(command: &str) -> (&'static str, String) {
+    let trimmed: &str = command.trim();
+    if trimmed
+        .to_ascii_lowercase()
+        .starts_with(CMD_GIT_CLONE_PREFIX)
+    {
+        (CALL_SOURCE_GIT, trimmed.to_string())
+    } else {
+        (CALL_SOURCE_SHELL, format!("$ {trimmed}"))
+    }
 }

@@ -1,4 +1,5 @@
 mod a2a;
+mod chat_timeline;
 mod common;
 mod config_bundle;
 mod dynamic_ui_render;

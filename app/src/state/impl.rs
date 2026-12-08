@@ -305,6 +305,7 @@ impl AgentClientState {
             initial_dynamic_blocks,
             initial_message_blocks,
             initial_message_reasonings,
+            initial_message_timelines,
             initial_call_records,
             initial_task_charter,
             initial_coord_metrics,
@@ -357,6 +358,7 @@ impl AgentClientState {
                 dyn_blocks,
                 msg_blocks,
                 msg_reasonings,
+                msg_timelines,
                 call_recs,
                 charter,
                 metrics,
@@ -368,6 +370,7 @@ impl AgentClientState {
                     entry.get_dynamic_blocks().clone(),
                     entry.get_message_blocks().clone(),
                     entry.get_message_reasonings().clone(),
+                    entry.get_message_timelines().clone(),
                     entry.get_call_records().clone(),
                     entry.get_task_charter().clone(),
                     entry.get_coordination_metrics().clone(),
@@ -378,6 +381,7 @@ impl AgentClientState {
                 (
                     Vec::new(),
                     Vec::new(),
+                    BTreeMap::new(),
                     BTreeMap::new(),
                     BTreeMap::new(),
                     Vec::new(),
@@ -397,6 +401,7 @@ impl AgentClientState {
                 dyn_blocks,
                 msg_blocks,
                 msg_reasonings,
+                msg_timelines,
                 call_recs,
                 charter,
                 metrics,
@@ -425,6 +430,7 @@ impl AgentClientState {
                 1,
                 Vec::new(),
                 Vec::new(),
+                BTreeMap::new(),
                 BTreeMap::new(),
                 BTreeMap::new(),
                 Vec::new(),
@@ -534,6 +540,7 @@ impl AgentClientState {
             dynamic_blocks: Signal::new(initial_dynamic_blocks),
             message_blocks: Signal::new(initial_message_blocks),
             message_reasonings: Signal::new(initial_message_reasonings),
+            message_timelines: Signal::new(initial_message_timelines),
             thread_call_records: Signal::new(initial_call_records),
             task_charter: Signal::new(initial_task_charter),
             coordination_metrics: Signal::new(initial_coord_metrics),
@@ -547,6 +554,7 @@ impl AgentClientState {
             streaming_reasoning_content: Signal::new(String::new()),
             streaming_call_records: Signal::new(Vec::new()),
             streaming_dynamic_blocks: Signal::new(Vec::new()),
+            streaming_timeline: Signal::new(Vec::new()),
             dynamic_webview_open: Signal::new(false),
             dynamic_webview_url: Signal::new(String::new()),
             dynamic_webview_title: Signal::new(DEFAULT_SHELL_WEBVIEW_TITLE.to_string()),
@@ -707,6 +715,8 @@ impl AgentClientState {
             self.get_message_blocks().get_untracked();
         let msg_reasonings: BTreeMap<String, String> =
             self.get_message_reasonings().get_untracked();
+        let msg_timelines: BTreeMap<String, Vec<ChatTimelineSegment>> =
+            self.get_message_timelines().get_untracked();
         let call_records: Vec<AgentCallRecord> = self.get_thread_call_records().get_untracked();
         let charter: TaskCharter = self.get_task_charter().get_untracked();
         let coord_metrics: CoordinationMetrics = self.get_coordination_metrics().get_untracked();
@@ -747,6 +757,7 @@ impl AgentClientState {
             entry.set_dynamic_blocks(blocks);
             entry.set_message_blocks(msg_blocks);
             entry.set_message_reasonings(msg_reasonings);
+            entry.set_message_timelines(msg_timelines);
             entry.set_call_records(call_records);
             entry.set_task_charter(charter);
             entry.set_coordination_metrics(coord_metrics);
@@ -813,6 +824,7 @@ impl AgentClientState {
         let _: bool = self.get_dynamic_blocks().set(Vec::new());
         let _: bool = self.get_message_blocks().set(BTreeMap::new());
         let _: bool = self.get_message_reasonings().set(BTreeMap::new());
+        let _: bool = self.get_message_timelines().set(BTreeMap::new());
         let _: bool = self.get_thread_call_records().set(Vec::new());
         let _: bool = self.get_expanded_call_ids().set(BTreeSet::new());
         let _: bool = self.get_task_charter().set(TaskCharter::default());
@@ -835,6 +847,7 @@ impl AgentClientState {
             .set_if_changed(String::new());
         let _: bool = self.get_streaming_call_records().set(Vec::new());
         let _: bool = self.get_streaming_dynamic_blocks().set(Vec::new());
+        let _: bool = self.get_streaming_timeline().set(Vec::new());
         let _: bool = self.get_queued_user_prompts().set(Vec::new());
         self.get_last_context_tokens().set(0);
         self.refresh_composer_telemetry();
@@ -1069,6 +1082,9 @@ impl AgentClientState {
             let _: bool = self
                 .get_message_reasonings()
                 .set(target.get_message_reasonings().clone());
+            let _: bool = self
+                .get_message_timelines()
+                .set(target.get_message_timelines().clone());
             let _: bool = self
                 .get_thread_call_records()
                 .set(target.get_call_records().clone());
@@ -1854,6 +1870,24 @@ impl AgentClientState {
             .unwrap_or_default()
     }
 
+    /// Returns the persisted chronological [`ChatTimelineSegment`] sequence associated with `message_id` in the active thread.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Stable assistant chat message identifier.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<ChatTimelineSegment>` - Chronological timeline segments or empty list when absent.
+    #[must_use]
+    pub fn message_timeline_for(&self, message_id: &str) -> Vec<ChatTimelineSegment> {
+        self.get_message_timelines()
+            .get_untracked()
+            .get(message_id)
+            .cloned()
+            .unwrap_or_default()
+    }
+
     /// Updates a single thread's [`ThreadSidebarRuntime`] entry in `thread_run_states` and mirrors terminal metadata onto `threads`.
     ///
     /// # Arguments
@@ -1972,6 +2006,8 @@ impl AgentClientState {
                 self.get_streaming_call_records().get_untracked();
             let live_dyn_blocks: Vec<DynamicUiBlock> =
                 self.get_streaming_dynamic_blocks().get_untracked();
+            let live_timeline: Vec<ChatTimelineSegment> =
+                self.get_streaming_timeline().get_untracked();
             let queued: Vec<String> = self.get_queued_user_prompts().get_untracked();
             let active_model: String = self.get_active_model().get_untracked();
             let run: ActiveThreadRun = ActiveThreadRun {
@@ -1984,6 +2020,7 @@ impl AgentClientState {
                 streaming_reasoning: reasoning,
                 live_call_records: live_calls,
                 streaming_dynamic_blocks: live_dyn_blocks,
+                live_timeline,
                 client_control_rx: None,
                 queued_prompts: queued,
                 active_tool_hint: THREAD_RUN_HINT_STARTING.to_string(),
@@ -2038,10 +2075,13 @@ impl AgentClientState {
                             run.get_live_call_records().clone(),
                             run.get_queued_prompts().clone(),
                             run.get_streaming_dynamic_blocks().clone(),
+                            run.get_live_timeline().clone(),
                         )
                     })
             };
-            if let Some((author, text, reasoning, live_calls, queued, live_blocks)) = live_snap {
+            if let Some((author, text, reasoning, live_calls, queued, live_blocks, live_timeline)) =
+                live_snap
+            {
                 let _: bool = self.get_composer_streaming().set_if_changed(true);
                 let _: bool = self.get_streaming_msg_author().set_if_changed(author);
                 let _: bool = self.get_streaming_msg_content().set_if_changed(text);
@@ -2050,6 +2090,7 @@ impl AgentClientState {
                     .set_if_changed(reasoning);
                 let _: bool = self.get_streaming_call_records().set(live_calls);
                 let _: bool = self.get_streaming_dynamic_blocks().set(live_blocks);
+                let _: bool = self.get_streaming_timeline().set(live_timeline);
                 let _: bool = self.get_queued_user_prompts().set(queued);
                 return;
             }
@@ -2070,6 +2111,7 @@ impl AgentClientState {
             .set_if_changed(String::new());
         let _: bool = self.get_streaming_call_records().set(Vec::new());
         let _: bool = self.get_streaming_dynamic_blocks().set(Vec::new());
+        let _: bool = self.get_streaming_timeline().set(Vec::new());
         let _: bool = self.get_queued_user_prompts().set(Vec::new());
     }
 
@@ -2217,6 +2259,7 @@ impl AgentClientState {
             .set_if_changed(String::new());
         let _: bool = self.get_streaming_call_records().set(Vec::new());
         let _: bool = self.get_streaming_dynamic_blocks().set(Vec::new());
+        let _: bool = self.get_streaming_timeline().set(Vec::new());
         let _: bool = self.get_composer_streaming().set_if_changed(false);
         let removed_ids: Vec<String> = messages[keep_len..]
             .iter()
@@ -2227,9 +2270,12 @@ impl AgentClientState {
             self.get_message_blocks().get_untracked();
         let mut reasonings_map: BTreeMap<String, String> =
             self.get_message_reasonings().get_untracked();
+        let mut timelines_map: BTreeMap<String, Vec<ChatTimelineSegment>> =
+            self.get_message_timelines().get_untracked();
         for removed_id in removed_ids.iter() {
             let _: Option<Vec<DynamicUiBlock>> = blocks_map.remove(removed_id);
             let _: Option<String> = reasonings_map.remove(removed_id);
+            let _: Option<Vec<ChatTimelineSegment>> = timelines_map.remove(removed_id);
         }
         let mut rebuilt_dyn: Vec<DynamicUiBlock> = Vec::new();
         for msg in messages.iter() {
@@ -2240,6 +2286,7 @@ impl AgentClientState {
         let _: bool = self.get_chat_messages().set(messages);
         let _: bool = self.get_message_blocks().set(blocks_map);
         let _: bool = self.get_message_reasonings().set(reasonings_map);
+        let _: bool = self.get_message_timelines().set(timelines_map);
         let _: bool = self.get_dynamic_blocks().set(rebuilt_dyn);
         self.sync_active_thread_snapshot();
         let _: bool = self
@@ -2359,6 +2406,7 @@ impl AgentClientState {
                                 Ok(LlmStreamEvent::Delta(chunk)) => {
                                     delta_chunk.push_str(&chunk);
                                     run.get_mut_streaming_text().push_str(&chunk);
+                                    push_timeline_text_delta(run.get_mut_live_timeline(), &chunk);
                                     let _: &mut ActiveThreadRun = run.set_active_tool_hint(
                                         THREAD_RUN_HINT_STREAMING.to_string(),
                                     );
@@ -2366,6 +2414,10 @@ impl AgentClientState {
                                 Ok(LlmStreamEvent::ReasoningDelta(chunk)) => {
                                     reasoning_chunk.push_str(&chunk);
                                     run.get_mut_streaming_reasoning().push_str(&chunk);
+                                    push_timeline_reasoning_delta(
+                                        run.get_mut_live_timeline(),
+                                        &chunk,
+                                    );
                                     if run.get_streaming_text().is_empty() {
                                         let _: &mut ActiveThreadRun = run.set_active_tool_hint(
                                             THREAD_RUN_HINT_THINKING.to_string(),
@@ -2382,6 +2434,10 @@ impl AgentClientState {
                                     let _: &mut ActiveThreadRun =
                                         run.set_active_tool_hint(target_label.clone());
                                     tool_notice = Some(target_label);
+                                    push_timeline_call(
+                                        run.get_mut_live_timeline(),
+                                        record.get_id(),
+                                    );
                                     upsert_call_record_in_vec(
                                         run.get_mut_live_call_records(),
                                         record.clone(),
@@ -2389,6 +2445,10 @@ impl AgentClientState {
                                     call_events.push((false, record));
                                 }
                                 Ok(LlmStreamEvent::CallFinished(record)) => {
+                                    push_timeline_call(
+                                        run.get_mut_live_timeline(),
+                                        record.get_id(),
+                                    );
                                     upsert_call_record_in_vec(
                                         run.get_mut_live_call_records(),
                                         record.clone(),
@@ -2402,7 +2462,12 @@ impl AgentClientState {
                                     live_metrics_update = Some(updated_metrics);
                                 }
                                 Ok(LlmStreamEvent::DynamicUiMounted(block)) => {
+                                    let block_idx: usize = run.get_streaming_dynamic_blocks().len();
                                     run.get_mut_streaming_dynamic_blocks().push(block.clone());
+                                    push_timeline_dynamic_block(
+                                        run.get_mut_live_timeline(),
+                                        block_idx,
+                                    );
                                     newly_mounted_blocks.push(block);
                                 }
                                 Ok(LlmStreamEvent::Completed(outcome)) => {
@@ -2433,6 +2498,7 @@ impl AgentClientState {
                                 streaming_dynamic_blocks_snap: run
                                     .get_streaming_dynamic_blocks()
                                     .clone(),
+                                live_timeline_snap: run.get_live_timeline().clone(),
                                 active_tool_hint: run.get_active_tool_hint().clone(),
                                 elapsed_secs: run.get_started_at().elapsed().as_secs(),
                                 voice_call_bound: run.get_voice_call_bound(),
@@ -2458,6 +2524,7 @@ impl AgentClientState {
                                 live_metrics_update,
                                 mounted_dynamic_blocks: run.get_streaming_dynamic_blocks().clone(),
                                 newly_mounted_blocks,
+                                live_timeline: run.get_live_timeline().clone(),
                                 voice_call_bound: run.get_voice_call_bound(),
                             });
                         }
@@ -2483,6 +2550,7 @@ impl AgentClientState {
                     streaming_reasoning_snap,
                     live_calls_snap,
                     streaming_dynamic_blocks_snap,
+                    live_timeline_snap,
                     active_tool_hint,
                     elapsed_secs,
                     voice_call_bound,
@@ -2548,6 +2616,10 @@ impl AgentClientState {
                             .get_status_banner()
                             .set_if_changed(format!("Running `{tool_name}`…"));
                     }
+                    let timeline_changed: bool = !delta_chunk.is_empty()
+                        || !reasoning_chunk.is_empty()
+                        || has_call_events
+                        || has_new_dynamic_blocks;
                     if !delta_chunk.is_empty() {
                         let _: bool = self.get_streaming_msg_content().set(streaming_text_snap);
                     }
@@ -2568,6 +2640,9 @@ impl AgentClientState {
                                 let _: bool = self.open_dynamic_webview(&url, &title);
                             }
                         }
+                    }
+                    if timeline_changed {
+                        let _: bool = self.get_streaming_timeline().set(live_timeline_snap);
                     }
                     if had_events {
                         self.refresh_composer_telemetry();
@@ -2652,6 +2727,7 @@ impl AgentClientState {
             live_metrics_update,
             mounted_dynamic_blocks,
             newly_mounted_blocks,
+            live_timeline,
             voice_call_bound,
         } = finished;
         let active_id: String = self.get_active_thread_id().get_untracked();
@@ -2688,6 +2764,7 @@ impl AgentClientState {
                 .set_if_changed(String::new());
             let _: bool = self.get_streaming_call_records().set(Vec::new());
             let _: bool = self.get_streaming_dynamic_blocks().set(Vec::new());
+            let _: bool = self.get_streaming_timeline().set(Vec::new());
             let _: bool = self.get_composer_streaming().set_if_changed(false);
             for blk in newly_mounted_blocks.iter() {
                 if let Some((url, title)) = find_auto_open_webview(blk) {
@@ -2898,7 +2975,7 @@ impl AgentClientState {
                     &thread_id,
                     ChatRole::Assistant,
                     &author,
-                    (body, final_reasoning),
+                    (body.clone(), final_reasoning.clone()),
                     extra_blocks,
                     Some(usage_label),
                 );
@@ -2907,6 +2984,18 @@ impl AgentClientState {
                     &turn_msg_id,
                     turn.get_call_records(),
                 );
+                let persisted_blocks: Vec<DynamicUiBlock> =
+                    self.message_blocks_for_thread(&thread_id, &turn_msg_id);
+                let final_timeline: Vec<ChatTimelineSegment> = reconcile_final_timeline(
+                    live_timeline,
+                    (&body, &final_reasoning),
+                    turn.get_call_records(),
+                    &mounted_dynamic_blocks,
+                    &persisted_blocks,
+                );
+                if !final_timeline.is_empty() {
+                    self.set_message_timeline_for_thread(&thread_id, &turn_msg_id, final_timeline);
+                }
                 let had_skill_load: bool = turn
                     .get_call_records()
                     .iter()
@@ -2981,20 +3070,40 @@ impl AgentClientState {
                     self.voice_call_controller().set_error(&err_msg);
                     self.sync_voice_call_snapshot();
                 }
-                if !partial_stream.trim().is_empty() || !partial_reasoning.trim().is_empty() {
+                if !partial_stream.trim().is_empty()
+                    || !partial_reasoning.trim().is_empty()
+                    || !live_timeline.is_empty()
+                {
                     let author_label: &str = if streaming_author.trim().is_empty() {
                         CHAT_AUTHOR_CLIENT
                     } else {
                         streaming_author.as_str()
                     };
-                    let _: String = self.append_message_to_thread_returning_id(
+                    let partial_msg_id: String = self.append_message_to_thread_returning_id(
                         &thread_id,
                         ChatRole::Assistant,
                         author_label,
-                        (partial_stream, partial_reasoning),
-                        Vec::new(),
+                        (partial_stream.clone(), partial_reasoning.clone()),
+                        mounted_dynamic_blocks.clone(),
                         None,
                     );
+                    self.bind_turn_call_records_to_thread_message(&thread_id, &partial_msg_id, &[]);
+                    let persisted_partial_blocks: Vec<DynamicUiBlock> =
+                        self.message_blocks_for_thread(&thread_id, &partial_msg_id);
+                    let partial_timeline: Vec<ChatTimelineSegment> = reconcile_final_timeline(
+                        live_timeline,
+                        (&partial_stream, &partial_reasoning),
+                        &[],
+                        &mounted_dynamic_blocks,
+                        &persisted_partial_blocks,
+                    );
+                    if !partial_timeline.is_empty() {
+                        self.set_message_timeline_for_thread(
+                            &thread_id,
+                            &partial_msg_id,
+                            partial_timeline,
+                        );
+                    }
                 }
                 let err_block: DynamicUiBlock = DynamicUiBlock::Callout {
                     title: MSG_LLM_ERROR_TITLE.to_string(),
@@ -3592,6 +3701,12 @@ impl AgentClientState {
         per_reason
             .retain(|id: &String, _: &mut String| kept_ids.iter().any(|kept: &String| kept == id));
         let _: bool = self.get_message_reasonings().set(per_reason);
+        let mut per_timeline: BTreeMap<String, Vec<ChatTimelineSegment>> =
+            self.get_message_timelines().get_untracked();
+        per_timeline.retain(|id: &String, _: &mut Vec<ChatTimelineSegment>| {
+            kept_ids.iter().any(|kept: &String| kept == id)
+        });
+        let _: bool = self.get_message_timelines().set(per_timeline);
         let compacted_tokens: u64 = compacted
             .iter()
             .map(|m: &ChatMessageData| Self::estimate_text_tokens(m.get_content().as_str()))
@@ -3914,6 +4029,361 @@ impl AgentClientState {
         let _: bool = self.get_threads().set(threads);
         self.persist_threads_store();
         msg_id
+    }
+
+    /// Returns the persisted inline dynamic UI blocks bound to `message_id` inside `thread_id`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Conversation thread identifier.
+    /// - `&str` - Stable chat message identifier.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<DynamicUiBlock>` - Ordered dynamic UI blocks associated with `message_id`.
+    #[must_use]
+    fn message_blocks_for_thread(&self, thread_id: &str, message_id: &str) -> Vec<DynamicUiBlock> {
+        let active_id: String = self.get_active_thread_id().get_untracked();
+        if thread_id == active_id.as_str() {
+            return self
+                .get_message_blocks()
+                .get_untracked()
+                .get(message_id)
+                .cloned()
+                .unwrap_or_default();
+        }
+        self.get_threads()
+            .get_untracked()
+            .iter()
+            .find(|item: &&AgentConversationThread| item.get_id().as_str() == thread_id)
+            .and_then(|item: &AgentConversationThread| item.get_message_blocks().get(message_id))
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// Persists an exact chronological [`ChatTimelineSegment`] sequence for `message_id` on `thread_id` (foreground or background).
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Target conversation thread identifier.
+    /// - `&str` - Stable chat message identifier owning this timeline.
+    /// - `Vec<ChatTimelineSegment>` - Chronological segments to store.
+    pub fn set_message_timeline_for_thread(
+        &self,
+        thread_id: &str,
+        message_id: &str,
+        timeline: Vec<ChatTimelineSegment>,
+    ) {
+        let active_id: String = self.get_active_thread_id().get_untracked();
+        if thread_id == active_id.as_str() {
+            let mut map: BTreeMap<String, Vec<ChatTimelineSegment>> =
+                self.get_message_timelines().get_untracked();
+            let _: Option<Vec<ChatTimelineSegment>> = map.insert(message_id.to_string(), timeline);
+            let _: bool = self.get_message_timelines().set(map);
+            self.sync_active_thread_snapshot();
+            return;
+        }
+        let mut threads: Vec<AgentConversationThread> = self.get_threads().get_untracked();
+        if let Some(entry) = threads
+            .iter_mut()
+            .find(|item: &&mut AgentConversationThread| item.get_id().as_str() == thread_id)
+        {
+            let _: Option<Vec<ChatTimelineSegment>> = entry
+                .get_mut_message_timelines()
+                .insert(message_id.to_string(), timeline);
+        }
+        let _: bool = self.get_threads().set(threads);
+        self.persist_threads_store();
+    }
+
+    /// Finds the pending LLM approval metadata matching `approval_id` on `thread_id`, if this approval belongs to a suspended LLM tool call.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Owning conversation thread identifier.
+    /// - `&str` - Pending approval identifier (`apr-...`).
+    ///
+    /// # Returns
+    ///
+    /// - `Option<LlmPendingApproval>` - Cloned suspended LLM approval metadata when present.
+    #[must_use]
+    fn find_pending_llm_approval(
+        &self,
+        thread_id: &str,
+        approval_id: &str,
+    ) -> Option<LlmPendingApproval> {
+        let Self {
+            pending_tool_resumes,
+            ..
+        } = self;
+        pending_tool_resumes
+            .borrow()
+            .get(thread_id)
+            .and_then(|st: &PendingToolResumeState| {
+                st.get_pending()
+                    .iter()
+                    .find(|item: &&LlmPendingApproval| {
+                        item.get_approval_id().as_str() == approval_id
+                    })
+                    .cloned()
+            })
+    }
+
+    /// Removes resolved `ApprovalGate` blocks matching `approval_id` across foreground signals and `owner_thread_id`, keeping timeline block indices consistent.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Owning conversation thread identifier.
+    /// - `&str` - Resolved approval identifier to prune.
+    fn prune_approval_gate_for_thread(&self, owner_thread_id: &str, approval_id: &str) {
+        let active_id: String = self.get_active_thread_id().get_untracked();
+        let mut remaining_blocks: Vec<DynamicUiBlock> = self.get_dynamic_blocks().get_untracked();
+        remaining_blocks.retain(|b: &DynamicUiBlock| match b {
+            DynamicUiBlock::ApprovalGate {
+                approval_id: bid, ..
+            } => bid.as_str() != approval_id,
+            _ => true,
+        });
+        let _: bool = self.get_dynamic_blocks().set(remaining_blocks);
+        let mut per_msg: BTreeMap<String, Vec<DynamicUiBlock>> =
+            self.get_message_blocks().get_untracked();
+        let mut per_timelines: BTreeMap<String, Vec<ChatTimelineSegment>> =
+            self.get_message_timelines().get_untracked();
+        prune_approval_gates_from_blocks_and_timelines(
+            approval_id,
+            &mut per_msg,
+            &mut per_timelines,
+        );
+        let _: bool = self.get_message_blocks().set(per_msg);
+        let _: bool = self.get_message_timelines().set(per_timelines);
+        if owner_thread_id != active_id.as_str() {
+            let mut threads: Vec<AgentConversationThread> = self.get_threads().get_untracked();
+            if let Some(entry) = threads
+                .iter_mut()
+                .find(|t: &&mut AgentConversationThread| t.get_id().as_str() == owner_thread_id)
+            {
+                entry
+                    .get_mut_dynamic_blocks()
+                    .retain(|b: &DynamicUiBlock| match b {
+                        DynamicUiBlock::ApprovalGate {
+                            approval_id: bid, ..
+                        } => bid.as_str() != approval_id,
+                        _ => true,
+                    });
+                let mut bg_blocks: BTreeMap<String, Vec<DynamicUiBlock>> =
+                    entry.get_message_blocks().clone();
+                let mut bg_timelines: BTreeMap<String, Vec<ChatTimelineSegment>> =
+                    entry.get_message_timelines().clone();
+                prune_approval_gates_from_blocks_and_timelines(
+                    approval_id,
+                    &mut bg_blocks,
+                    &mut bg_timelines,
+                );
+                let _: &mut AgentConversationThread = entry
+                    .set_message_blocks(bg_blocks)
+                    .set_message_timelines(bg_timelines);
+            }
+            let _: bool = self.get_threads().set(threads);
+        }
+    }
+
+    /// Updates the suspended LLM tool call's existing [`AgentCallRecord`] in-place (or attaches one to the pre-approval assistant turn) without emitting standalone prose or code-wall bubbles.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Owning conversation thread identifier.
+    /// - `&LlmPendingApproval` - Suspended LLM tool approval metadata.
+    /// - `(AgentCallStatus, u64)` - Terminal `(status, duration_ms)` tuple.
+    /// - `(Option<String>, String)` - Tuple of `(optional_updated_arguments_json, output_text)`.
+    fn update_approved_llm_call_record(
+        &self,
+        owner_thread_id: &str,
+        pending: &LlmPendingApproval,
+        status_and_dur: (AgentCallStatus, u64),
+        args_and_output: (Option<String>, String),
+    ) {
+        let (status, duration_ms): (AgentCallStatus, u64) = status_and_dur;
+        let (updated_args, output_text): (Option<String>, String) = args_and_output;
+        let active_id: String = self.get_active_thread_id().get_untracked();
+        let target_call_id: &str = pending.get_tool_call_id().as_str();
+        let approval_id: &str = pending.get_approval_id().as_str();
+        if owner_thread_id == active_id.as_str() {
+            let mut records: Vec<AgentCallRecord> = self.get_thread_call_records().get_untracked();
+            let found_idx: Option<usize> = records.iter().position(|rec: &AgentCallRecord| {
+                (!target_call_id.is_empty() && rec.get_id().as_str() == target_call_id)
+                    || (rec.get_status() == AgentCallStatus::AwaitingApproval
+                        && rec.get_output_text().contains(approval_id))
+            });
+            if let Some(idx) = found_idx {
+                let rec: &mut AgentCallRecord = &mut records[idx];
+                let _: &mut AgentCallRecord = rec
+                    .set_status(status)
+                    .set_duration_ms(duration_ms)
+                    .set_output_text(output_text);
+                if let Some(args_json) = updated_args {
+                    let _: &mut AgentCallRecord = rec.set_arguments_json(args_json);
+                }
+                let _: bool = self.get_thread_call_records().set(records);
+                self.sync_active_thread_snapshot();
+                return;
+            }
+            let owner_msg_id: String = self
+                .get_chat_messages()
+                .get_untracked()
+                .iter()
+                .rev()
+                .find(|m: &&ChatMessageData| m.get_role() == ChatRole::Assistant)
+                .map(|m: &ChatMessageData| m.get_id().clone())
+                .unwrap_or_default();
+            let call_id: String = if !target_call_id.is_empty() {
+                target_call_id.to_string()
+            } else {
+                approval_id.to_string()
+            };
+            let args_json: String = updated_args.unwrap_or_else(|| {
+                format_command_call_input_json(pending.get_command_or_path(), "")
+            });
+            let mut record: AgentCallRecord = AgentCallRecord::new(
+                call_id.clone(),
+                AgentCallCategory::ToolCall,
+                CALL_SOURCE_SHELL.to_string(),
+                pending.get_tool_name().clone(),
+                args_json,
+                status,
+            );
+            let _: &mut AgentCallRecord = record
+                .set_message_id(owner_msg_id.clone())
+                .set_duration_ms(duration_ms)
+                .set_output_text(output_text)
+                .set_timestamp(current_runtime_timestamp());
+            upsert_call_record_in_vec(&mut records, record);
+            let _: bool = self.get_thread_call_records().set(records);
+            if !owner_msg_id.is_empty() {
+                let mut timelines: BTreeMap<String, Vec<ChatTimelineSegment>> =
+                    self.get_message_timelines().get_untracked();
+                let entry_tl: &mut Vec<ChatTimelineSegment> =
+                    timelines.entry(owner_msg_id).or_default();
+                push_timeline_call(entry_tl, &call_id);
+                let _: bool = self.get_message_timelines().set(timelines);
+            }
+            self.sync_active_thread_snapshot();
+            return;
+        }
+        let mut threads: Vec<AgentConversationThread> = self.get_threads().get_untracked();
+        if let Some(entry) = threads
+            .iter_mut()
+            .find(|item: &&mut AgentConversationThread| item.get_id().as_str() == owner_thread_id)
+        {
+            let records: &mut Vec<AgentCallRecord> = entry.get_mut_call_records();
+            let found_idx: Option<usize> = records.iter().position(|rec: &AgentCallRecord| {
+                (!target_call_id.is_empty() && rec.get_id().as_str() == target_call_id)
+                    || (rec.get_status() == AgentCallStatus::AwaitingApproval
+                        && rec.get_output_text().contains(approval_id))
+            });
+            if let Some(idx) = found_idx {
+                let rec: &mut AgentCallRecord = &mut records[idx];
+                let _: &mut AgentCallRecord = rec
+                    .set_status(status)
+                    .set_duration_ms(duration_ms)
+                    .set_output_text(output_text);
+                if let Some(args_json) = updated_args {
+                    let _: &mut AgentCallRecord = rec.set_arguments_json(args_json);
+                }
+            } else {
+                let owner_msg_id: String = entry
+                    .get_messages()
+                    .iter()
+                    .rev()
+                    .find(|m: &&ChatMessageData| m.get_role() == ChatRole::Assistant)
+                    .map(|m: &ChatMessageData| m.get_id().clone())
+                    .unwrap_or_default();
+                let call_id: String = if !target_call_id.is_empty() {
+                    target_call_id.to_string()
+                } else {
+                    approval_id.to_string()
+                };
+                let args_json: String = updated_args.unwrap_or_else(|| {
+                    format_command_call_input_json(pending.get_command_or_path(), "")
+                });
+                let mut record: AgentCallRecord = AgentCallRecord::new(
+                    call_id.clone(),
+                    AgentCallCategory::ToolCall,
+                    CALL_SOURCE_SHELL.to_string(),
+                    pending.get_tool_name().clone(),
+                    args_json,
+                    status,
+                );
+                let _: &mut AgentCallRecord = record
+                    .set_message_id(owner_msg_id.clone())
+                    .set_duration_ms(duration_ms)
+                    .set_output_text(output_text)
+                    .set_timestamp(current_runtime_timestamp());
+                upsert_call_record_in_vec(entry.get_mut_call_records(), record);
+                if !owner_msg_id.is_empty() {
+                    let entry_tl: &mut Vec<ChatTimelineSegment> = entry
+                        .get_mut_message_timelines()
+                        .entry(owner_msg_id)
+                        .or_default();
+                    push_timeline_call(entry_tl, &call_id);
+                }
+            }
+        }
+        let _: bool = self.get_threads().set(threads);
+        self.persist_threads_store();
+    }
+
+    /// Emits a compact collapsible [`AgentCallRecord`] Tool Call card turn on `thread_id` with empty prose so direct `/run`, `git clone`, and manual approvals render uniformly without flooding chat.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Target conversation thread identifier.
+    /// - `AgentCallRecord` - Completed execution call record to mount.
+    fn emit_direct_call_record_turn(&self, thread_id: &str, mut record: AgentCallRecord) {
+        let call_id: String = record.get_id().clone();
+        let msg_id: String = self.append_message_to_thread_returning_id(
+            thread_id,
+            ChatRole::Assistant,
+            CHAT_AUTHOR_CLIENT,
+            (String::new(), String::new()),
+            Vec::new(),
+            Some(String::new()),
+        );
+        let _: &mut AgentCallRecord = record.set_message_id(msg_id.clone());
+        self.upsert_call_record_for_thread(thread_id, record);
+        self.set_message_timeline_for_thread(
+            thread_id,
+            &msg_id,
+            vec![ChatTimelineSegment::Call { call_id }],
+        );
+    }
+
+    /// Logs a [`CommandExecutionOutcome`] summary and bounded stdout/stderr lines into `EuvLogViewer`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&CommandExecutionOutcome` - Completed shell command outcome.
+    fn log_command_outcome_to_viewer(&self, outcome: &CommandExecutionOutcome) {
+        let level: LogLevel = if outcome.get_exit_code() == 0 {
+            LogLevel::Info
+        } else {
+            LogLevel::Error
+        };
+        self.push_log(
+            level,
+            LOG_SRC_EXEC,
+            format!(
+                "$ {} -> exit {} ({}ms)",
+                outcome.get_command(),
+                outcome.get_exit_code(),
+                outcome.get_duration_ms()
+            ),
+        );
+        for line in outcome.get_stdout().lines().take(40) {
+            self.push_log(LogLevel::Info, LOG_SRC_EXEC, line.to_string());
+        }
+        for line in outcome.get_stderr().lines().take(20) {
+            self.push_log(LogLevel::Warn, LOG_SRC_EXEC, line.to_string());
+        }
     }
 
     /// Returns real discovered and actively loaded progressive skills ordered with active skills first.
@@ -4366,54 +4836,9 @@ impl AgentClientState {
     /// - `bool` - When `true`, also switches the active target into YOLO mode.
     pub fn resolve_approval(&self, approval_id: &str, approve: bool, switch_to_yolo: bool) {
         let owner_thread_id: String = self.find_approval_owner_thread(approval_id);
-        let active_id: String = self.get_active_thread_id().get_untracked();
-        let mut remaining_blocks: Vec<DynamicUiBlock> = self.get_dynamic_blocks().get_untracked();
-        remaining_blocks.retain(|b: &DynamicUiBlock| match b {
-            DynamicUiBlock::ApprovalGate {
-                approval_id: bid, ..
-            } => bid.as_str() != approval_id,
-            _ => true,
-        });
-        let _: bool = self.get_dynamic_blocks().set(remaining_blocks);
-        let mut per_msg: BTreeMap<String, Vec<DynamicUiBlock>> =
-            self.get_message_blocks().get_untracked();
-        for list in per_msg.values_mut() {
-            list.retain(|b: &DynamicUiBlock| match b {
-                DynamicUiBlock::ApprovalGate {
-                    approval_id: bid, ..
-                } => bid.as_str() != approval_id,
-                _ => true,
-            });
-        }
-        per_msg.retain(|_: &String, list: &mut Vec<DynamicUiBlock>| !list.is_empty());
-        let _: bool = self.get_message_blocks().set(per_msg);
-        if owner_thread_id.as_str() != active_id.as_str() {
-            let mut threads: Vec<AgentConversationThread> = self.get_threads().get_untracked();
-            if let Some(entry) = threads.iter_mut().find(|t: &&mut AgentConversationThread| {
-                t.get_id().as_str() == owner_thread_id.as_str()
-            }) {
-                entry
-                    .get_mut_dynamic_blocks()
-                    .retain(|b: &DynamicUiBlock| match b {
-                        DynamicUiBlock::ApprovalGate {
-                            approval_id: bid, ..
-                        } => bid.as_str() != approval_id,
-                        _ => true,
-                    });
-                let msg_blks: &mut BTreeMap<String, Vec<DynamicUiBlock>> =
-                    entry.get_mut_message_blocks();
-                for list in msg_blks.values_mut() {
-                    list.retain(|b: &DynamicUiBlock| match b {
-                        DynamicUiBlock::ApprovalGate {
-                            approval_id: bid, ..
-                        } => bid.as_str() != approval_id,
-                        _ => true,
-                    });
-                }
-                msg_blks.retain(|_: &String, list: &mut Vec<DynamicUiBlock>| !list.is_empty());
-            }
-            let _: bool = self.get_threads().set(threads);
-        }
+        let pending_llm_match: Option<LlmPendingApproval> =
+            self.find_pending_llm_approval(&owner_thread_id, approval_id);
+        self.prune_approval_gate_for_thread(&owner_thread_id, approval_id);
         let resp: AgentRpcResponse = self.dispatch_rpc_for_thread(
             &owner_thread_id,
             AgentRpcRequest::ResolveApproval {
@@ -4424,7 +4849,32 @@ impl AgentClientState {
         );
         let tool_result_json: String = match resp {
             AgentRpcResponse::CommandResult(outcome) => {
-                self.record_command_outcome(&outcome);
+                if let Some(ref pending_info) = pending_llm_match {
+                    self.log_command_outcome_to_viewer(&outcome);
+                    let call_status: AgentCallStatus = if approve
+                        && outcome.get_verdict() == PermissionVerdict::Allow
+                        && outcome.get_exit_code() == 0
+                    {
+                        AgentCallStatus::Succeeded
+                    } else {
+                        AgentCallStatus::Failed
+                    };
+                    let args_json: String =
+                        format_command_call_input_json(outcome.get_command(), outcome.get_cwd());
+                    let output_text: String = if approve {
+                        format_command_call_output_text(&outcome)
+                    } else {
+                        MSG_TOOL_APPROVAL_DENIED.to_string()
+                    };
+                    self.update_approved_llm_call_record(
+                        &owner_thread_id,
+                        pending_info,
+                        (call_status, outcome.get_duration_ms()),
+                        (Some(args_json), output_text),
+                    );
+                } else {
+                    self.record_command_outcome_for_thread(&owner_thread_id, &outcome);
+                }
                 if approve {
                     format_command_outcome_tool_json(&outcome)
                 } else {
@@ -4442,47 +4892,115 @@ impl AgentClientState {
                         outcome.get_bytes_written()
                     ),
                 );
-                let _: String = self.append_message_to_thread_returning_id(
-                    &owner_thread_id,
-                    ChatRole::Assistant,
-                    CHAT_AUTHOR_CLIENT,
-                    (
-                        format!(
-                            "Approved write to `{}` ({} bytes).",
-                            outcome.get_rel_path(),
-                            outcome.get_bytes_written()
-                        ),
-                        String::new(),
-                    ),
-                    Vec::new(),
-                    None,
-                );
+                let write_json: String = format_file_write_outcome_tool_json(&outcome);
+                if let Some(ref pending_info) = pending_llm_match {
+                    let call_status: AgentCallStatus =
+                        if approve && outcome.get_verdict() == PermissionVerdict::Allow {
+                            AgentCallStatus::Succeeded
+                        } else {
+                            AgentCallStatus::Failed
+                        };
+                    let out_text: String = if approve {
+                        write_json.clone()
+                    } else {
+                        MSG_TOOL_APPROVAL_DENIED.to_string()
+                    };
+                    self.update_approved_llm_call_record(
+                        &owner_thread_id,
+                        pending_info,
+                        (call_status, 0),
+                        (None, out_text),
+                    );
+                } else {
+                    let seq: u64 = self.get_next_call_seq().get();
+                    self.get_next_call_seq().set(seq.saturating_add(1));
+                    let call_id: String = format!("{CALL_ID_PREFIX_WRITE}{seq}");
+                    let mut args_map: Map<String, Value> = Map::new();
+                    let _: Option<Value> = args_map.insert(
+                        JKEY_REL_PATH.to_string(),
+                        Value::String(outcome.get_rel_path().clone()),
+                    );
+                    let mut record: AgentCallRecord = AgentCallRecord::new(
+                        call_id,
+                        AgentCallCategory::ToolCall,
+                        CALL_SOURCE_FILE.to_string(),
+                        format!("{TOOL_WRITE_FILE} {}", outcome.get_rel_path()),
+                        Value::Object(args_map).to_string(),
+                        if approve && outcome.get_verdict() == PermissionVerdict::Allow {
+                            AgentCallStatus::Succeeded
+                        } else {
+                            AgentCallStatus::Failed
+                        },
+                    );
+                    let _: &mut AgentCallRecord = record
+                        .set_output_text(if approve {
+                            write_json.clone()
+                        } else {
+                            MSG_TOOL_APPROVAL_DENIED.to_string()
+                        })
+                        .set_timestamp(current_runtime_timestamp());
+                    self.emit_direct_call_record_turn(&owner_thread_id, record);
+                }
                 if approve {
-                    format_file_write_outcome_tool_json(&outcome)
+                    write_json
                 } else {
                     format_approval_denied_tool_json()
                 }
             }
             AgentRpcResponse::Error { code, message } => {
                 self.push_log(LogLevel::Warn, LOG_SRC_POLICY, message.clone());
-                if !approve {
-                    let _: String = self.append_message_to_thread_returning_id(
+                if let Some(ref pending_info) = pending_llm_match {
+                    let out_text: String = if !approve {
+                        MSG_TOOL_APPROVAL_DENIED.to_string()
+                    } else {
+                        message.clone()
+                    };
+                    self.update_approved_llm_call_record(
                         &owner_thread_id,
-                        ChatRole::Assistant,
-                        CHAT_AUTHOR_CLIENT,
-                        (
-                            format!("Denied pending action `{approval_id}`."),
-                            String::new(),
-                        ),
-                        Vec::new(),
-                        None,
+                        pending_info,
+                        (AgentCallStatus::Failed, 0),
+                        (None, out_text),
                     );
+                    if !approve {
+                        format_approval_denied_tool_json()
+                    } else {
+                        format_tool_error_json(&code, &message)
+                    }
+                } else if !approve {
+                    let seq: u64 = self.get_next_call_seq().get();
+                    self.get_next_call_seq().set(seq.saturating_add(1));
+                    let call_id: String = format!("{CALL_ID_PREFIX_CMD}{seq}");
+                    let mut record: AgentCallRecord = AgentCallRecord::new(
+                        call_id,
+                        AgentCallCategory::ToolCall,
+                        CALL_SOURCE_SHELL.to_string(),
+                        approval_id.to_string(),
+                        EMPTY_JSON_OBJ.to_string(),
+                        AgentCallStatus::Failed,
+                    );
+                    let _: &mut AgentCallRecord = record
+                        .set_output_text(MSG_TOOL_APPROVAL_DENIED.to_string())
+                        .set_timestamp(current_runtime_timestamp());
+                    self.emit_direct_call_record_turn(&owner_thread_id, record);
                     format_approval_denied_tool_json()
                 } else {
                     format_tool_error_json(&code, &message)
                 }
             }
             _ => {
+                if let Some(ref pending_info) = pending_llm_match {
+                    let out_text: String = if approve {
+                        MSG_TOOL_CANCELLED_BEFORE_EXEC.to_string()
+                    } else {
+                        MSG_TOOL_APPROVAL_DENIED.to_string()
+                    };
+                    self.update_approved_llm_call_record(
+                        &owner_thread_id,
+                        pending_info,
+                        (AgentCallStatus::Failed, 0),
+                        (None, out_text),
+                    );
+                }
                 if approve {
                     format_tool_error_json(RPC_ERR_EXECUTION_FAILED, MSG_TOOL_CANCELLED_BEFORE_EXEC)
                 } else {
@@ -5775,6 +6293,10 @@ impl AgentClientState {
                     let partial_reasoning: String =
                         self.get_streaming_reasoning_content().get_untracked();
                     let partial_author: String = self.get_streaming_msg_author().get_untracked();
+                    let partial_blocks: Vec<DynamicUiBlock> =
+                        self.get_streaming_dynamic_blocks().get_untracked();
+                    let mut partial_timeline: Vec<ChatTimelineSegment> =
+                        self.get_streaming_timeline().get_untracked();
                     let _: u64 = self.bump_llm_generation_and_cancel_thread(&active_id);
                     self.clear_pending_tool_resume_for_thread(&active_id);
                     let _: bool = self
@@ -5785,24 +6307,51 @@ impl AgentClientState {
                         .set_if_changed(String::new());
                     let _: bool = self.get_streaming_call_records().set(Vec::new());
                     let _: bool = self.get_streaming_dynamic_blocks().set(Vec::new());
+                    let _: bool = self.get_streaming_timeline().set(Vec::new());
                     let _: bool = self.get_composer_streaming().set_if_changed(false);
-                    if !partial_stream.trim().is_empty() {
+                    if !partial_stream.trim().is_empty() || !partial_timeline.is_empty() {
                         let author_label: &str = if partial_author.trim().is_empty() {
                             CHAT_AUTHOR_CLIENT
                         } else {
                             partial_author.as_str()
                         };
-                        let _: String = self.append_message_to_thread_returning_id(
+                        let interrupted_body: String = if partial_stream.trim().is_empty() {
+                            String::new()
+                        } else {
+                            format!("{partial_stream}{MSG_INTERRUPTED_SUFFIX}")
+                        };
+                        if !interrupted_body.is_empty() {
+                            push_timeline_text_delta(&mut partial_timeline, MSG_INTERRUPTED_SUFFIX);
+                        }
+                        let partial_msg_id: String = self.append_message_to_thread_returning_id(
                             &active_id,
                             ChatRole::Assistant,
                             author_label,
-                            (
-                                format!("{partial_stream}{MSG_INTERRUPTED_SUFFIX}"),
-                                partial_reasoning,
-                            ),
-                            Vec::new(),
+                            (interrupted_body.clone(), partial_reasoning.clone()),
+                            partial_blocks.clone(),
                             None,
                         );
+                        self.bind_turn_call_records_to_thread_message(
+                            &active_id,
+                            &partial_msg_id,
+                            &[],
+                        );
+                        let persisted_blks: Vec<DynamicUiBlock> =
+                            self.message_blocks_for_thread(&active_id, &partial_msg_id);
+                        let final_tl: Vec<ChatTimelineSegment> = reconcile_final_timeline(
+                            partial_timeline,
+                            (&interrupted_body, &partial_reasoning),
+                            &[],
+                            &partial_blocks,
+                            &persisted_blks,
+                        );
+                        if !final_tl.is_empty() {
+                            self.set_message_timeline_for_thread(
+                                &active_id,
+                                &partial_msg_id,
+                                final_tl,
+                            );
+                        }
                     }
                     self.dispatch_user_prompt_now(trimmed);
                     return;
@@ -6196,6 +6745,7 @@ impl AgentClientState {
                 let _: bool = self.get_dynamic_blocks().set(Vec::new());
                 let _: bool = self.get_message_blocks().set(BTreeMap::new());
                 let _: bool = self.get_message_reasonings().set(BTreeMap::new());
+                let _: bool = self.get_message_timelines().set(BTreeMap::new());
                 let _: bool = self.get_thread_call_records().set(Vec::new());
                 let _: bool = self.get_expanded_call_ids().set(BTreeSet::new());
                 let _: bool = self.get_task_charter().set(TaskCharter::default());
@@ -6213,6 +6763,8 @@ impl AgentClientState {
                     .get_streaming_reasoning_content()
                     .set_if_changed(String::new());
                 let _: bool = self.get_streaming_call_records().set(Vec::new());
+                let _: bool = self.get_streaming_dynamic_blocks().set(Vec::new());
+                let _: bool = self.get_streaming_timeline().set(Vec::new());
                 self.sync_active_thread_snapshot();
             }
             AgentCommand::Status => {
@@ -6723,6 +7275,7 @@ impl AgentClientState {
                 streaming_reasoning: String::new(),
                 live_call_records: Vec::new(),
                 streaming_dynamic_blocks: Vec::new(),
+                live_timeline: Vec::new(),
                 client_control_rx: Some(cc_rx),
                 queued_prompts: carry_queued_prompts.clone(),
                 active_tool_hint: THREAD_RUN_HINT_STARTING.to_string(),
@@ -6759,6 +7312,7 @@ impl AgentClientState {
                     .set_if_changed(String::new());
                 let _: bool = self.get_streaming_call_records().set(Vec::new());
                 let _: bool = self.get_streaming_dynamic_blocks().set(Vec::new());
+                let _: bool = self.get_streaming_timeline().set(Vec::new());
                 let _: bool = self.get_queued_user_prompts().set(carry_queued_prompts);
                 let _: bool = self.get_composer_streaming().set_if_changed(true);
                 self.refresh_composer_telemetry();
@@ -6928,6 +7482,7 @@ impl AgentClientState {
                 streaming_reasoning: String::new(),
                 live_call_records: Vec::new(),
                 streaming_dynamic_blocks: Vec::new(),
+                live_timeline: Vec::new(),
                 client_control_rx: None,
                 queued_prompts: carry_queued_prompts.clone(),
                 active_tool_hint: THREAD_RUN_HINT_STARTING.to_string(),
@@ -6964,6 +7519,7 @@ impl AgentClientState {
                     .set_if_changed(String::new());
                 let _: bool = self.get_streaming_call_records().set(Vec::new());
                 let _: bool = self.get_streaming_dynamic_blocks().set(Vec::new());
+                let _: bool = self.get_streaming_timeline().set(Vec::new());
                 let _: bool = self.get_queued_user_prompts().set(carry_queued_prompts);
                 let _: bool = self.get_composer_streaming().set_if_changed(true);
                 self.refresh_composer_telemetry();
@@ -7043,12 +7599,27 @@ impl AgentClientState {
         }
     }
 
-    /// Records a [`CommandExecutionOutcome`] into the log viewer, chat thread, and interactive ApprovalGate if gated.
+    /// Records a [`CommandExecutionOutcome`] into the log viewer and active chat thread as a collapsible Tool Call card (or interactive ApprovalGate if gated).
     ///
     /// # Arguments
     ///
     /// - `&CommandExecutionOutcome` - Command outcome returned by local or remote execution.
     fn record_command_outcome(&self, outcome: &CommandExecutionOutcome) {
+        let active_id: String = self.get_active_thread_id().get_untracked();
+        self.record_command_outcome_for_thread(&active_id, outcome);
+    }
+
+    /// Records a [`CommandExecutionOutcome`] into `thread_id` as a compact collapsible [`AgentCallRecord`] Tool Call card (never emitting standalone code-wall blocks or redundant prose bubbles).
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Target conversation thread identifier.
+    /// - `&CommandExecutionOutcome` - Command outcome returned by local or remote execution.
+    fn record_command_outcome_for_thread(
+        &self,
+        thread_id: &str,
+        outcome: &CommandExecutionOutcome,
+    ) {
         if outcome.get_verdict() == PermissionVerdict::RequireApproval {
             if let Some(apr_id) = outcome.pending_approval_id() {
                 self.emit_approval_gate_block(apr_id, outcome.get_command(), outcome.get_stderr());
@@ -7072,56 +7643,33 @@ impl AgentClientState {
             );
             return;
         }
-        let level: LogLevel = if outcome.get_exit_code() == 0 {
-            LogLevel::Info
+        self.log_command_outcome_to_viewer(outcome);
+        let seq: u64 = self.get_next_call_seq().get();
+        self.get_next_call_seq().set(seq.saturating_add(1));
+        let call_id: String = format!("{CALL_ID_PREFIX_CMD}{seq}");
+        let (source_label, target_name): (&'static str, String) =
+            format_command_call_target_label(outcome.get_command());
+        let args_json: String =
+            format_command_call_input_json(outcome.get_command(), outcome.get_cwd());
+        let output_text: String = format_command_call_output_text(outcome);
+        let status: AgentCallStatus = if outcome.get_exit_code() == 0 {
+            AgentCallStatus::Succeeded
         } else {
-            LogLevel::Error
+            AgentCallStatus::Failed
         };
-        self.push_log(
-            level,
-            LOG_SRC_EXEC,
-            format!(
-                "$ {} -> exit {} ({}ms)",
-                outcome.get_command(),
-                outcome.get_exit_code(),
-                outcome.get_duration_ms()
-            ),
+        let mut record: AgentCallRecord = AgentCallRecord::new(
+            call_id,
+            AgentCallCategory::ToolCall,
+            source_label.to_string(),
+            target_name,
+            args_json,
+            status,
         );
-        for line in outcome.get_stdout().lines().take(40) {
-            self.push_log(LogLevel::Info, LOG_SRC_EXEC, line.to_string());
-        }
-        for line in outcome.get_stderr().lines().take(20) {
-            self.push_log(LogLevel::Warn, LOG_SRC_EXEC, line.to_string());
-        }
-        let preview_text: String = if !outcome.get_stdout().trim().is_empty() {
-            outcome.get_stdout().clone()
-        } else {
-            outcome.get_stderr().clone()
-        };
-        if !preview_text.trim().is_empty() {
-            let block: DynamicUiBlock = DynamicUiBlock::CodePreview {
-                title: format!(
-                    "$ {} (exit {})",
-                    outcome.get_command(),
-                    outcome.get_exit_code()
-                ),
-                filename: outcome.get_cwd().clone(),
-                language: LANG_BASH.to_string(),
-                code: preview_text,
-                highlight_lines: Vec::new(),
-            };
-            self.push_chat_turn(
-                ChatRole::Assistant,
-                CHAT_AUTHOR_CLIENT,
-                format!(
-                    "Command `{}` exited with `{}` in {}ms.",
-                    outcome.get_command(),
-                    outcome.get_exit_code(),
-                    outcome.get_duration_ms()
-                ),
-                vec![block],
-            );
-        }
+        let _: &mut AgentCallRecord = record
+            .set_duration_ms(outcome.get_duration_ms())
+            .set_output_text(output_text)
+            .set_timestamp(current_runtime_timestamp());
+        self.emit_direct_call_record_turn(thread_id, record);
     }
 
     /// Emits a native interactive `DynamicUiBlock::ApprovalGate` into the chat stream so PC or Mobile users can approve or promote to YOLO in one click.
@@ -9495,6 +10043,9 @@ impl AgentClientState {
                     let _: bool = self
                         .get_message_reasonings()
                         .set(entry.get_message_reasonings().clone());
+                    let _: bool = self
+                        .get_message_timelines()
+                        .set(entry.get_message_timelines().clone());
                     let _: bool = self
                         .get_thread_call_records()
                         .set(entry.get_call_records().clone());

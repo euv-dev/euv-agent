@@ -22,6 +22,9 @@ pub struct AgentConversationThread {
     /// Persisted model thinking or reasoning traces keyed by originating assistant chat message ID.
     #[new(skip)]
     pub(crate) message_reasonings: BTreeMap<String, String>,
+    /// Persisted chronological segment timelines (`Reasoning`, `Text`, `Call`, `DynamicBlock`) keyed by originating chat message ID.
+    #[new(skip)]
+    pub(crate) message_timelines: BTreeMap<String, Vec<ChatTimelineSegment>>,
     /// Persisted execution trace records (MCP calls, tool calls, client-control actions, and skill loads) for this thread.
     #[new(skip)]
     pub(crate) call_records: Vec<AgentCallRecord>,
@@ -85,6 +88,8 @@ pub struct ActiveThreadRun {
     pub(crate) live_call_records: Vec<AgentCallRecord>,
     /// Live dynamically mounted [`DynamicUiBlock`] instances emitted mid-turn via `render_euv_ui`.
     pub(crate) streaming_dynamic_blocks: Vec<DynamicUiBlock>,
+    /// Chronological live timeline preserving exact arrival order of reasoning, text, calls, and dynamic blocks during this turn.
+    pub(crate) live_timeline: Vec<ChatTimelineSegment>,
     /// Optional per-thread non-blocking receiver draining live `ClientControlAction` requests from this worker.
     #[debug(skip)]
     #[get(skip)]
@@ -130,6 +135,8 @@ pub(crate) struct LiveThreadTick {
     pub(crate) live_calls_snap: Vec<AgentCallRecord>,
     /// Full accumulated live dynamically mounted UI blocks snapshot for this thread.
     pub(crate) streaming_dynamic_blocks_snap: Vec<DynamicUiBlock>,
+    /// Full accumulated chronological timeline snapshot for this thread.
+    pub(crate) live_timeline_snap: Vec<ChatTimelineSegment>,
     /// Concise live stage or active tool hint for the sidebar badge.
     pub(crate) active_tool_hint: String,
     /// Live elapsed wall-clock seconds since this thread turn began.
@@ -172,6 +179,8 @@ pub(crate) struct FinishedThreadTurn {
     pub(crate) mounted_dynamic_blocks: Vec<DynamicUiBlock>,
     /// Newly mounted dynamic UI blocks drained in the exact same poll cycle as completion.
     pub(crate) newly_mounted_blocks: Vec<DynamicUiBlock>,
+    /// Complete chronological live timeline collected across all steps before completion.
+    pub(crate) live_timeline: Vec<ChatTimelineSegment>,
     /// Whether this thread's turn is bound to an active Voice Call overlay.
     pub(crate) voice_call_bound: bool,
 }
@@ -425,6 +434,9 @@ pub struct AgentClientState {
     /// Reactive map from assistant chat message ID to persisted model thinking/reasoning text for the active thread.
     #[get(type(copy))]
     pub(crate) message_reasonings: Signal<BTreeMap<String, String>>,
+    /// Reactive map from chat message ID to exact chronological [`ChatTimelineSegment`] order for the active thread.
+    #[get(type(copy))]
+    pub(crate) message_timelines: Signal<BTreeMap<String, Vec<ChatTimelineSegment>>>,
     /// Reactive execution trace records for the active thread (updated live while streaming and persisted per thread).
     #[get(type(copy))]
     pub(crate) thread_call_records: Signal<Vec<AgentCallRecord>>,
@@ -464,6 +476,9 @@ pub struct AgentClientState {
     /// Live dynamically mounted [`DynamicUiBlock`] widgets emitted mid-turn via `render_euv_ui` for the active thread.
     #[get(type(copy))]
     pub(crate) streaming_dynamic_blocks: Signal<Vec<DynamicUiBlock>>,
+    /// Live chronological timeline of reasoning, text, tool calls, and dynamic UI blocks for the active thread's currently streaming turn.
+    #[get(type(copy))]
+    pub(crate) streaming_timeline: Signal<Vec<ChatTimelineSegment>>,
     /// Reactive visibility signal for the shared native `EuvWebViewSheet` overlay mounted in the shell.
     #[get(type(copy))]
     pub(crate) dynamic_webview_open: Signal<bool>,

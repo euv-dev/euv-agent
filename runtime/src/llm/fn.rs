@@ -5101,6 +5101,14 @@ where
             },
         )?;
         if !step_resp.get_reasoning_text().is_empty() {
+            if !step_reasoning_emitted {
+                if !full_reasoning.is_empty() {
+                    on_event(LlmStreamEvent::ReasoningDelta("\n\n".to_string()));
+                }
+                on_event(LlmStreamEvent::ReasoningDelta(
+                    step_resp.get_reasoning_text().clone(),
+                ));
+            }
             if !full_reasoning.is_empty() {
                 full_reasoning.push_str("\n\n");
             }
@@ -5140,6 +5148,12 @@ where
                 text = cleaned_text;
                 calls = inline_calls;
             }
+        }
+        if !step_emitted && !text.is_empty() && !cancel_flag.load(Ordering::Acquire) {
+            if step_idx > 0 && !final_text.is_empty() {
+                on_event(LlmStreamEvent::Delta("\n\n".to_string()));
+            }
+            on_event(LlmStreamEvent::Delta(text.clone()));
         }
         if calls.is_empty() || cancel_flag.load(Ordering::Acquire) {
             if !cancel_flag.load(Ordering::Acquire)
@@ -5737,6 +5751,14 @@ where
             }
         };
         if !step_resp.get_reasoning_text().is_empty() {
+            if !step_reasoning_emitted {
+                if !full_reasoning.is_empty() {
+                    on_event(LlmStreamEvent::ReasoningDelta("\n\n".to_string()));
+                }
+                on_event(LlmStreamEvent::ReasoningDelta(
+                    step_resp.get_reasoning_text().clone(),
+                ));
+            }
             if !full_reasoning.is_empty() {
                 full_reasoning.push_str("\n\n");
             }
@@ -5777,6 +5799,12 @@ where
                 text = cleaned_text;
                 calls = inline_calls;
             }
+        }
+        if !step_emitted && !text.is_empty() && !cancel_flag.load(Ordering::Acquire) {
+            if step_idx > 0 && !final_text.is_empty() {
+                on_event(LlmStreamEvent::Delta("\n\n".to_string()));
+            }
+            on_event(LlmStreamEvent::Delta(text.clone()));
         }
         if calls.is_empty() || cancel_flag.load(Ordering::Acquire) {
             if !cancel_flag.load(Ordering::Acquire)

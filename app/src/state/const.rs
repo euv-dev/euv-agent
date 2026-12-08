@@ -843,6 +843,9 @@ pub(crate) const TKEY_MESSAGE_BLOCKS: &str = "message_blocks";
 /// JSON field key `message_reasonings` inside `threads.json`.
 pub(crate) const TKEY_MESSAGE_REASONINGS: &str = "message_reasonings";
 
+/// JSON field key `message_timelines` inside `threads.json`.
+pub(crate) const TKEY_MESSAGE_TIMELINES: &str = "message_timelines";
+
 /// JSON field key `call_records` inside `threads.json`.
 pub(crate) const TKEY_CALL_RECORDS: &str = "call_records";
 
@@ -1172,3 +1175,27 @@ pub(crate) const MSG_IMPORT_NO_PROVIDERS: &str =
 
 /// Log source tag for persistent storage lifecycle events.
 pub(crate) const LOG_SRC_STORAGE: &str = "storage";
+
+/// Maximum character budget preserved inside command execution [`AgentCallRecord`] outputs (32 KiB).
+pub(crate) const COMMAND_CALL_RECORD_OUTPUT_MAX_CHARS: usize = 32_768;
+
+/// Source label assigned to shell command execution [`AgentCallRecord`] cards.
+pub(crate) const CALL_SOURCE_SHELL: &str = "shell";
+
+/// Source label assigned to Git repository clone [`AgentCallRecord`] cards.
+pub(crate) const CALL_SOURCE_GIT: &str = "git";
+
+/// Source label assigned to direct workspace file write [`AgentCallRecord`] cards.
+pub(crate) const CALL_SOURCE_FILE: &str = "file";
+
+/// Identifier prefix assigned to locally recorded shell command [`AgentCallRecord`] entries.
+pub(crate) const CALL_ID_PREFIX_CMD: &str = "cmd-exec-";
+
+/// Identifier prefix assigned to locally recorded file write [`AgentCallRecord`] entries.
+pub(crate) const CALL_ID_PREFIX_WRITE: &str = "file-write-";
+
+/// Placeholder caption stored when a shell command exits with empty stdout and stderr.
+pub(crate) const CMD_CALL_NO_OUTPUT: &str = "(no output)";
+
+/// Lowercase command prefix identifying Git clone invocations for clean card labeling.
+pub(crate) const CMD_GIT_CLONE_PREFIX: &str = "git clone ";

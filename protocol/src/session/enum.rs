@@ -92,3 +92,29 @@ pub enum ScheduleEngineEvent {
         reason: String,
     },
 }
+
+/// Single chronological segment rendered in exact arrival order inside an assistant chat turn.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ChatTimelineSegment {
+    /// Model thinking or reasoning prose block emitted at this chronological point.
+    Reasoning {
+        /// Accumulated reasoning text for this contiguous thinking segment.
+        text: String,
+    },
+    /// Assistant Markdown prose segment emitted at this chronological point.
+    Text {
+        /// Accumulated Markdown content for this contiguous prose segment.
+        markdown: String,
+    },
+    /// Collapsible tool, shell command, MCP, client-control, or skill call record card referenced by `call_id`.
+    Call {
+        /// Stable [`AgentCallRecord`] correlation identifier.
+        call_id: String,
+    },
+    /// Dynamically mounted native [`DynamicUiBlock`] referenced by its zero-based index in the message's block list.
+    DynamicBlock {
+        /// Zero-based index into the turn's ordered dynamic UI block list.
+        block_index: usize,
+    },
+}

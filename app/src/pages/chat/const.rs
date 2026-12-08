@@ -522,3 +522,6 @@ pub(crate) const CHAT_REMOTE_PC_PILL_BG_ALPHA: u8 = 32;
 
 /// Slightly elevated primary tint alpha used on hover for the `Remote PC: <pc_name>` strip pill.
 pub(crate) const CHAT_REMOTE_PC_PILL_HOVER_ALPHA: u8 = 48;
+
+/// Prefix key identifying per-segment live streaming reasoning collapse toggles.
+pub(crate) const CHAT_TIMELINE_LIVE_REASONING_PREFIX: &str = "live:r:";
