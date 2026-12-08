@@ -570,7 +570,7 @@ def generate_host_project(
     host_lib_rs = replace_exact(
         host_lib_rs,
         "use euv_example::{ShowcaseState, create_showcase_app_for_platform};",
-        "use euv_agent_app::{AgentClientState, create_agent_app_for_mobile_host, has_mobile_background_work, on_mobile_foreground_resume, on_mobile_persistent_storage_ready, on_mobile_qr_code_scanned, on_mobile_workspace_directory_picked};",
+        "use euv_agent_app::{AgentClientState, create_agent_app_for_mobile_host, has_mobile_background_work, on_mobile_foreground_resume, on_mobile_persistent_storage_ready, on_mobile_qr_code_scanned, on_mobile_vision_frame_captured, on_mobile_workspace_directory_picked};",
         "host_lib import",
     )
     host_lib_rs = replace_exact(
@@ -742,6 +742,30 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnPersisten
         0
     }
 }
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnVisionFrameCaptured(
+    env: JniEnv,
+    _cls: JObject,
+    ptr: i64,
+    source_bytes: JByteArray,
+    facing_bytes: JByteArray,
+    base64_jpeg_bytes: JByteArray,
+) -> i32 {
+    if ptr == 0 {
+        return 0;
+    }
+    let _jni_guard: JniEnvGuard = JniEnvGuard::enter(env);
+    let h: &mut EuvAndroidHandle = unsafe { &mut *(ptr as *mut EuvAndroidHandle) };
+    let source: String = read_jni_utf8(env, source_bytes).unwrap_or_default();
+    let facing: String = read_jni_utf8(env, facing_bytes).unwrap_or_default();
+    let base64_jpeg: String = read_jni_utf8(env, base64_jpeg_bytes).unwrap_or_default();
+    if on_mobile_vision_frame_captured(&h.state, &source, &facing, &base64_jpeg) {
+        1
+    } else {
+        0
+    }
+}
 """
     host_lib_rs = host_lib_rs.replace("Java_dev_euv_showcase_EuvNativeBridge_", "Java_dev_euv_agent_EuvNativeBridge_")
 
@@ -811,6 +835,18 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnPersisten
             "                        }\n"
             "                        break;\n"
             "                    }\n"
+            '                    case "capture_camera": {\n'
+            "                        if (act instanceof EuvActivity) {\n"
+            "                            ((EuvActivity) act).captureCameraFrame(arg1);\n"
+            "                        }\n"
+            "                        break;\n"
+            "                    }\n"
+            '                    case "capture_screen": {\n'
+            "                        if (act instanceof EuvActivity) {\n"
+            "                            ((EuvActivity) act).captureScreenFrame();\n"
+            "                        }\n"
+            "                        break;\n"
+            "                    }\n"
             '                    case "permission": {'
         ),
         "bridge record_audio and pick_directory actions",
@@ -826,6 +862,7 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnPersisten
             "    public static native int nativeOnWorkspaceDirectoryPicked(long handle, byte[] utf8Bytes);\n"
             "    public static native int nativeOnQrCodeScanned(long handle, byte[] utf8Bytes);\n"
             "    public static native int nativeOnPersistentStorageReady(long handle, byte[] utf8Bytes);\n"
+            "    public static native int nativeOnVisionFrameCaptured(long handle, byte[] sourceUtf8, byte[] facingUtf8, byte[] base64JpegUtf8);\n"
             "}"
         ),
         "bridge background/resume/picker native declarations",
@@ -840,16 +877,33 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnPersisten
             "import android.Manifest;\n"
             "import android.app.AlertDialog;\n"
             "import android.content.pm.PackageManager;\n"
+            "import android.graphics.Bitmap;\n"
+            "import android.graphics.ImageFormat;\n"
+            "import android.hardware.camera2.CameraCaptureSession;\n"
+            "import android.hardware.camera2.CameraCharacteristics;\n"
+            "import android.hardware.camera2.CameraDevice;\n"
+            "import android.hardware.camera2.CameraManager;\n"
+            "import android.hardware.camera2.CaptureRequest;\n"
+            "import android.media.Image;\n"
+            "import android.media.ImageReader;\n"
             "import android.net.Uri;\n"
             "import android.os.Environment;\n"
+            "import android.os.Handler;\n"
+            "import android.os.HandlerThread;\n"
             "import android.provider.DocumentsContract;\n"
             "import android.provider.Settings;\n"
+            "import android.util.Base64;\n"
+            "import android.view.PixelCopy;\n"
             "import android.view.WindowInsets;\n"
             "import android.view.WindowInsetsAnimation;\n"
             "import android.widget.EditText;\n"
+            "import java.io.ByteArrayOutputStream;\n"
             "import java.io.File;\n"
             "import java.io.FileInputStream;\n"
-            "import java.io.FileOutputStream;"
+            "import java.io.FileOutputStream;\n"
+            "import java.nio.ByteBuffer;\n"
+            "import java.util.Collections;\n"
+            "import java.util.concurrent.atomic.AtomicBoolean;"
         ),
         "activity window insets animation, picker and permission imports",
     )
@@ -863,6 +917,9 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnPersisten
             "    private static final int REQ_CAMERA_FOR_QR_SCAN = 205;\n"
             "    private static final int REQ_SCAN_QR_CODE = 206;\n"
             "    private static final int REQ_LEGACY_STORAGE_PERMISSION = 207;\n"
+            "    private static final int REQ_CAMERA_FOR_VISION = 208;\n"
+            '    private volatile String pendingVisionCameraFacing = "front";\n'
+            "    private final AtomicBoolean visionCameraBusy = new AtomicBoolean(false);\n"
             "    private static final long FOREGROUND_RESUME_FOLLOWUP_MS = 80L;\n"
             "    private static final long BACKGROUND_WORK_POLL_MS = 500L;\n"
             "    private volatile boolean persistentStorageActive = false;\n\n"
@@ -931,6 +988,7 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnPersisten
             "        try {\n"
             '            android.system.Os.setenv("EUV_AGENT_APP_FILES_DIR", appFilesDir, true);\n'
             '            android.system.Os.setenv("EUV_AGENT_EXEC_DIR", execBinDir.getAbsolutePath(), true);\n'
+            '            android.system.Os.setenv("EUV_AGENT_LOCALE", java.util.Locale.getDefault().toLanguageTag(), true);\n'
             "        } catch (Throwable ignored) {}\n"
             "        if (hasPersistentStorageAccess()) {\n"
             "            try {\n"
@@ -1034,6 +1092,11 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnPersisten
             "                | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION\n"
             "                | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION\n"
             "            );\n"
+            '            intent.putExtra("android.content.extra.SHOW_ADVANCED", true);\n'
+            "            if (Build.VERSION.SDK_INT >= 26) {\n"
+            '                Uri initialUri = DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:");\n'
+            "                intent.putExtra(DocumentsContract.EXTRA_INITIAL_URI, initialUri);\n"
+            "            }\n"
             "            startActivityForResult(intent, REQ_PICK_WORKSPACE_DIR);\n"
             "        } catch (Throwable t) {\n"
             '            Log.w("euv-picker", "Directory picker launch failed: " + t.getMessage());\n'
@@ -1178,6 +1241,188 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnPersisten
             "                    canvasView.dispatchPersistentStorageReady(persistentHome);\n"
             "                }\n"
             "            }\n"
+            "        } else if (requestCode == REQ_CAMERA_FOR_VISION) {\n"
+            "            boolean granted = grantResults != null\n"
+            "                && grantResults.length > 0\n"
+            "                && grantResults[0] == PackageManager.PERMISSION_GRANTED;\n"
+            "            if (granted) {\n"
+            "                captureCameraFrame(pendingVisionCameraFacing);\n"
+            "            }\n"
+            "        }\n"
+            "    }\n\n"
+            "    public void captureCameraFrame(String requestedFacing) {\n"
+            "        if (activityDestroyed || isDestroyed()) {\n"
+            "            return;\n"
+            "        }\n"
+            '        final String normalizedFacing = "back".equalsIgnoreCase(requestedFacing) ? "back" : "front";\n'
+            "        if (!hasCameraPermission()) {\n"
+            "            pendingVisionCameraFacing = normalizedFacing;\n"
+            "            try {\n"
+            "                requestPermissions(new String[] { Manifest.permission.CAMERA }, REQ_CAMERA_FOR_VISION);\n"
+            "            } catch (Throwable t) {\n"
+            '                Log.w("euv-vision", "CAMERA permission request failed: " + t.getMessage());\n'
+            "            }\n"
+            "            return;\n"
+            "        }\n"
+            "        if (!visionCameraBusy.compareAndSet(false, true)) {\n"
+            "            return;\n"
+            "        }\n"
+            "        try {\n"
+            "            CameraManager manager = (CameraManager) getSystemService(Context.CAMERA_SERVICE);\n"
+            "            if (manager == null) {\n"
+            "                visionCameraBusy.set(false);\n"
+            "                return;\n"
+            "            }\n"
+            "            int wantLens = \"back\".equals(normalizedFacing)\n"
+            "                ? CameraCharacteristics.LENS_FACING_BACK\n"
+            "                : CameraCharacteristics.LENS_FACING_FRONT;\n"
+            "            String chosenId = null;\n"
+            "            String resolvedFacing = normalizedFacing;\n"
+            "            String[] ids = manager.getCameraIdList();\n"
+            "            for (String cid : ids) {\n"
+            "                CameraCharacteristics chars = manager.getCameraCharacteristics(cid);\n"
+            "                Integer lens = chars.get(CameraCharacteristics.LENS_FACING);\n"
+            "                if (lens != null && lens == wantLens) {\n"
+            "                    chosenId = cid;\n"
+            "                    break;\n"
+            "                }\n"
+            "            }\n"
+            "            if (chosenId == null && ids.length > 0) {\n"
+            "                chosenId = ids[0];\n"
+            "                CameraCharacteristics chars = manager.getCameraCharacteristics(chosenId);\n"
+            "                Integer lens = chars.get(CameraCharacteristics.LENS_FACING);\n"
+            '                resolvedFacing = (lens != null && lens == CameraCharacteristics.LENS_FACING_BACK) ? "back" : "front";\n'
+            "            }\n"
+            "            if (chosenId == null) {\n"
+            "                visionCameraBusy.set(false);\n"
+            "                return;\n"
+            "            }\n"
+            "            final String finalFacing = resolvedFacing;\n"
+            '            HandlerThread camThread = new HandlerThread("euv-vision-camera");\n'
+            "            camThread.start();\n"
+            "            Handler camHandler = new Handler(camThread.getLooper());\n"
+            "            ImageReader reader = ImageReader.newInstance(640, 480, ImageFormat.JPEG, 2);\n"
+            "            final AtomicBoolean finished = new AtomicBoolean(false);\n"
+            "            final CameraDevice[] openDevice = new CameraDevice[1];\n"
+            "            Runnable cleanup = () -> {\n"
+            "                if (!finished.compareAndSet(false, true)) {\n"
+            "                    return;\n"
+            "                }\n"
+            "                try { if (openDevice[0] != null) openDevice[0].close(); } catch (Throwable ignored) {}\n"
+            "                try { reader.close(); } catch (Throwable ignored) {}\n"
+            "                try { camThread.quitSafely(); } catch (Throwable ignored) {}\n"
+            "                visionCameraBusy.set(false);\n"
+            "            };\n"
+            "            camHandler.postDelayed(cleanup, 6000L);\n"
+            "            reader.setOnImageAvailableListener(r -> {\n"
+            "                Image img = null;\n"
+            "                try {\n"
+            "                    img = r.acquireLatestImage();\n"
+            "                    if (img != null && img.getPlanes().length > 0) {\n"
+            "                        ByteBuffer buf = img.getPlanes()[0].getBuffer();\n"
+            "                        byte[] jpeg = new byte[buf.remaining()];\n"
+            "                        buf.get(jpeg);\n"
+            "                        String b64 = Base64.encodeToString(jpeg, Base64.NO_WRAP);\n"
+            "                        if (canvasView != null && !b64.isEmpty()) {\n"
+            '                            canvasView.dispatchVisionFrameCaptured("camera", finalFacing, b64);\n'
+            "                        }\n"
+            "                    }\n"
+            "                } catch (Throwable t) {\n"
+            '                    Log.w("euv-vision", "Camera frame decode failed: " + t.getMessage());\n'
+            "                } finally {\n"
+            "                    if (img != null) {\n"
+            "                        try { img.close(); } catch (Throwable ignored) {}\n"
+            "                    }\n"
+            "                    cleanup.run();\n"
+            "                }\n"
+            "            }, camHandler);\n"
+            "            manager.openCamera(chosenId, new CameraDevice.StateCallback() {\n"
+            "                @Override\n"
+            "                public void onOpened(CameraDevice camera) {\n"
+            "                    openDevice[0] = camera;\n"
+            "                    try {\n"
+            "                        camera.createCaptureSession(\n"
+            "                            Collections.singletonList(reader.getSurface()),\n"
+            "                            new CameraCaptureSession.StateCallback() {\n"
+            "                                @Override\n"
+            "                                public void onConfigured(CameraCaptureSession session) {\n"
+            "                                    try {\n"
+            "                                        CaptureRequest.Builder req = camera.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE);\n"
+            "                                        req.addTarget(reader.getSurface());\n"
+            "                                        req.set(CaptureRequest.JPEG_QUALITY, (byte) 80);\n"
+            "                                        session.capture(req.build(), null, camHandler);\n"
+            "                                    } catch (Throwable t) {\n"
+            '                                        Log.w("euv-vision", "Camera capture request failed: " + t.getMessage());\n'
+            "                                        cleanup.run();\n"
+            "                                    }\n"
+            "                                }\n"
+            "                                @Override\n"
+            "                                public void onConfigureFailed(CameraCaptureSession session) {\n"
+            "                                    cleanup.run();\n"
+            "                                }\n"
+            "                            },\n"
+            "                            camHandler\n"
+            "                        );\n"
+            "                    } catch (Throwable t) {\n"
+            '                        Log.w("euv-vision", "Camera session setup failed: " + t.getMessage());\n'
+            "                        cleanup.run();\n"
+            "                    }\n"
+            "                }\n"
+            "                @Override\n"
+            "                public void onDisconnected(CameraDevice camera) {\n"
+            "                    cleanup.run();\n"
+            "                }\n"
+            "                @Override\n"
+            "                public void onError(CameraDevice camera, int error) {\n"
+            "                    cleanup.run();\n"
+            "                }\n"
+            "            }, camHandler);\n"
+            "        } catch (Throwable t) {\n"
+            '            Log.w("euv-vision", "Camera capture failed: " + t.getMessage());\n'
+            "            visionCameraBusy.set(false);\n"
+            "        }\n"
+            "    }\n\n"
+            "    public void captureScreenFrame() {\n"
+            "        if (activityDestroyed || isDestroyed() || getWindow() == null || canvasView == null) {\n"
+            "            return;\n"
+            "        }\n"
+            "        try {\n"
+            "            int w = Math.max(1, canvasView.getWidth());\n"
+            "            int h = Math.max(1, canvasView.getHeight());\n"
+            "            Bitmap raw = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);\n"
+            '            HandlerThread copyThread = new HandlerThread("euv-vision-screen");\n'
+            "            copyThread.start();\n"
+            "            Handler copyHandler = new Handler(copyThread.getLooper());\n"
+            "            PixelCopy.request(getWindow(), raw, copyResult -> {\n"
+            "                try {\n"
+            "                    if (copyResult == PixelCopy.SUCCESS) {\n"
+            "                        Bitmap scaled = raw;\n"
+            "                        int maxDim = 960;\n"
+            "                        if (w > maxDim || h > maxDim) {\n"
+            "                            float ratio = Math.min((float) maxDim / (float) w, (float) maxDim / (float) h);\n"
+            "                            int sw = Math.max(1, Math.round(w * ratio));\n"
+            "                            int sh = Math.max(1, Math.round(h * ratio));\n"
+            "                            scaled = Bitmap.createScaledBitmap(raw, sw, sh, true);\n"
+            "                        }\n"
+            "                        ByteArrayOutputStream out = new ByteArrayOutputStream();\n"
+            "                        scaled.compress(Bitmap.CompressFormat.JPEG, 78, out);\n"
+            "                        if (scaled != raw) {\n"
+            "                            scaled.recycle();\n"
+            "                        }\n"
+            "                        String b64 = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP);\n"
+            "                        if (canvasView != null && !b64.isEmpty()) {\n"
+            '                            canvasView.dispatchVisionFrameCaptured("screen", "", b64);\n'
+            "                        }\n"
+            "                    }\n"
+            "                } catch (Throwable t) {\n"
+            '                    Log.w("euv-vision", "Screen frame encode failed: " + t.getMessage());\n'
+            "                } finally {\n"
+            "                    raw.recycle();\n"
+            "                    try { copyThread.quitSafely(); } catch (Throwable ignored) {}\n"
+            "                }\n"
+            "            }, copyHandler);\n"
+            "        } catch (Throwable t) {\n"
+            '            Log.w("euv-vision", "Screen capture failed: " + t.getMessage());\n'
             "        }\n"
             "    }\n\n"
             "    @Override\n"
@@ -1381,6 +1626,19 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnPersisten
             "            renderHandler.post(() -> {\n"
             "                if (destroyed || handle == 0) return;\n"
             "                EuvNativeBridge.nativeOnPersistentStorageReady(handle, utf8);\n"
+            "                if (surfaceReady) {\n"
+            "                    scheduleNextFrameOnRenderThread(true);\n"
+            "                }\n"
+            "            });\n"
+            "        }\n\n"
+            "        void dispatchVisionFrameCaptured(String source, String facing, String base64Jpeg) {\n"
+            "            if (destroyed || base64Jpeg == null || base64Jpeg.isEmpty()) return;\n"
+            '            byte[] srcBytes = (source != null ? source : "camera").getBytes(StandardCharsets.UTF_8);\n'
+            '            byte[] facingBytes = (facing != null ? facing : "").getBytes(StandardCharsets.UTF_8);\n'
+            "            byte[] b64Bytes = base64Jpeg.getBytes(StandardCharsets.UTF_8);\n"
+            "            renderHandler.post(() -> {\n"
+            "                if (destroyed || handle == 0) return;\n"
+            "                EuvNativeBridge.nativeOnVisionFrameCaptured(handle, srcBytes, facingBytes, b64Bytes);\n"
             "                if (surfaceReady) {\n"
             "                    scheduleNextFrameOnRenderThread(true);\n"
             "                }\n"
@@ -1633,7 +1891,8 @@ def main() -> int:
     parser.add_argument("--abi", action="append", choices=tuple(ABI_SPECS.keys()), help="Target Android ABI(s).")
     parser.add_argument("--api-level", default=os.environ.get("ANDROID_API_LEVEL", DEFAULT_API_LEVEL))
     parser.add_argument("--build-tools", default=os.environ.get("ANDROID_BUILD_TOOLS", DEFAULT_BUILD_TOOLS))
-    parser.add_argument("--out", type=Path, help="Output APK path.")
+    parser.add_argument("--version", help="Explicit semantic version override.")
+    parser.add_argument("--out", "--out-file", dest="out", type=Path, help="Output APK path.")
     parser.add_argument("--install", action="store_true", help="Install APK via adb onto connected device(s).")
     parser.add_argument("--serial", help="Specific adb device serial to install/launch onto.")
     parser.add_argument("--no-launch", action="store_true", help="Do not launch Activity after installing.")
@@ -1647,7 +1906,11 @@ def main() -> int:
     if not (euv_root / "cli" / "src" / "builder" / "android" / "host_lib.rs.tmpl").is_file():
         raise FileNotFoundError(f"Sibling euv checkout not found at {euv_root}")
 
-    version = read_workspace_version(repo_root / "Cargo.toml")
+    version = (
+        args.version.strip()
+        if args.version and args.version.strip()
+        else read_workspace_version(repo_root / "Cargo.toml")
+    )
     version_code = compute_version_code(version)
 
     sdk_root = detect_android_sdk()

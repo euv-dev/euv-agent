@@ -20,8 +20,8 @@ defaults:
     working-directory: euv-agent
 
 jobs:
-  android-native:
-    name: build-android-arm64
+  android-native-apk:
+    name: build-android-apk
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
@@ -36,6 +36,11 @@ jobs:
           euv-ref: ${{ vars.EUV_REF || 'master' }}
           hyperlane-ref: ${{ vars.HYPERLANE_REF || 'master' }}
           token: ${{ secrets.SIBLING_REPO_TOKEN }}
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
 
       - name: Setup Java 17
         uses: actions/setup-java@v5
@@ -52,19 +57,18 @@ jobs:
       - name: Configure Android SDK and NDK toolchain
         uses: ./euv-agent/.github/actions/setup-android-ndk
 
-      - name: Verify Android NDK target compilation and build release native library
+      - name: Verify Android NDK target compilation and build signed release APK
         run: |
           set -euo pipefail
           RUSTFLAGS="-D warnings" cargo check --workspace --lib --target aarch64-linux-android
-          cargo build --release --target aarch64-linux-android --lib -p euv-agent-app
-          mkdir -p dist/android/jniLibs/arm64-v8a
-          cp target/aarch64-linux-android/release/libeuv_agent_app.so dist/android/jniLibs/arm64-v8a/libeuv_agent_app.so
-          tar -czf dist/android/euv-agent-android-arm64.tar.gz -C dist/android jniLibs
-          ls -lh dist/android/jniLibs/arm64-v8a/libeuv_agent_app.so dist/android/euv-agent-android-arm64.tar.gz
+          python3 scripts/build-android-apk.py \
+            --release \
+            --out-file dist/android/EuvAgent.apk
+          ls -lh dist/android/EuvAgent.apk
 
-      - name: Upload Android native artifact
+      - name: Upload Android APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: euv-agent-android-arm64
-          path: euv-agent/dist/android/euv-agent-android-arm64.tar.gz
+          name: euv-agent-android-apk
+          path: euv-agent/dist/android/EuvAgent.apk
           if-no-files-found: error

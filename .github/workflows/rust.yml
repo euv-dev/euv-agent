@@ -118,6 +118,81 @@ jobs:
           cargo test --profile fast --workspace --lib -- --test-threads=1
           cargo run --profile fast -p euv-agent-app -- --headless --software --workspace .
 
+  coverage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout euv-agent
+        uses: actions/checkout@v4
+        with:
+          path: euv-agent
+          fetch-depth: 0
+
+      - name: Checkout sibling workspace dependencies
+        uses: ./euv-agent/.github/actions/checkout-siblings
+        with:
+          euv-ref: ${{ vars.EUV_REF || 'master' }}
+          hyperlane-ref: ${{ vars.HYPERLANE_REF || 'master' }}
+          token: ${{ secrets.SIBLING_REPO_TOKEN }}
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable
+
+      - name: Setup nightly Rust with llvm-tools-preview
+        uses: dtolnay/rust-toolchain@nightly
+        with:
+          toolchain: nightly
+          components: llvm-tools-preview
+
+      - name: Install cargo-llvm-cov
+        uses: taiki-e/install-action@cargo-llvm-cov
+
+      - name: Install crate-cli
+        run: |
+          set -euo pipefail
+          installed=false
+          for i in 1 2 3 4 5 6 7 8; do
+            if cargo install --force crate-cli; then
+              installed=true
+              break
+            fi
+            echo "Retrying..."
+          done
+          [ "$installed" = "true" ]
+
+      - name: Enforce full and incremental line and branch coverage gate
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            BASE_REF="origin/${{ github.base_ref }}"
+            git rev-parse --verify "$BASE_REF" >/dev/null 2>&1 || git fetch --no-tags --depth=0 origin "${{ github.base_ref }}:refs/remotes/origin/${{ github.base_ref }}"
+          elif git rev-parse --verify HEAD~1 >/dev/null 2>&1; then
+            BASE_REF="HEAD~1"
+          else
+            BASE_REF="HEAD"
+          fi
+          mkdir -p dist/coverage
+          crate coverage \
+            --profile coverage \
+            --line-threshold 78 \
+            --branch-threshold 58 \
+            --inc-line-threshold 90 \
+            --inc-branch-threshold 70 \
+            --base-ref "$BASE_REF" \
+            --json-out dist/coverage/coverage-report.json \
+            --show-missed \
+            -- --test-threads=1
+
+      - name: Upload coverage report artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: euv-agent-coverage-report
+          path: euv-agent/dist/coverage/coverage-report.json
+          if-no-files-found: ignore
+
   clippy:
     runs-on: ubuntu-latest
     timeout-minutes: 35
@@ -190,6 +265,11 @@ jobs:
           hyperlane-ref: ${{ vars.HYPERLANE_REF || 'master' }}
           token: ${{ secrets.SIBLING_REPO_TOKEN }}
 
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
       - name: Setup Java 17
         uses: actions/setup-java@v5
         with:
@@ -205,25 +285,25 @@ jobs:
       - name: Configure Android SDK and NDK toolchain
         uses: ./euv-agent/.github/actions/setup-android-ndk
 
-      - name: Build and package release Android native library
+      - name: Build signed release Android APK
         run: |
           set -euo pipefail
           VERSION="${{ needs.setup.outputs.version }}"
-          cargo build --release --target aarch64-linux-android --lib -p euv-agent-app
-          mkdir -p dist/android/jniLibs/arm64-v8a dist/release-assets
-          cp target/aarch64-linux-android/release/libeuv_agent_app.so dist/android/jniLibs/arm64-v8a/libeuv_agent_app.so
-          tar -czf "dist/release-assets/euv-agent-${VERSION}-android-arm64.tar.gz" -C dist/android jniLibs
+          python3 scripts/build-android-apk.py \
+            --release \
+            --version "${VERSION}" \
+            --out-file "dist/release-assets/EuvAgent-${VERSION}-android-arm64.apk"
           ls -lh dist/release-assets
 
       - name: Upload Android release asset
         uses: actions/upload-artifact@v4
         with:
           name: release-asset-android
-          path: euv-agent/dist/release-assets/euv-agent-${{ needs.setup.outputs.version }}-android-arm64.tar.gz
+          path: euv-agent/dist/release-assets/EuvAgent-${{ needs.setup.outputs.version }}-android-arm64.apk
           if-no-files-found: error
 
   package-native:
-    name: package-${{ matrix.platform }}-${{ matrix.arch }}
+    name: package-${{ matrix.platform }}
     needs: setup
     if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref_name == 'master' && needs.setup.result == 'success'
     runs-on: ${{ matrix.os }}
@@ -238,24 +318,18 @@ jobs:
             target: x86_64-unknown-linux-gnu
             ext: ''
             archive_ext: tar.gz
-            cross_linux_arm64: false
-            run_smoke: true
-          - platform: linux
+          - platform: macos
             arch: arm64
-            os: ubuntu-latest
-            target: aarch64-unknown-linux-gnu
+            os: macos-latest
+            target: aarch64-apple-darwin
             ext: ''
             archive_ext: tar.gz
-            cross_linux_arm64: true
-            run_smoke: false
           - platform: windows
             arch: x86_64
             os: windows-latest
             target: x86_64-pc-windows-msvc
             ext: '.exe'
             archive_ext: zip
-            cross_linux_arm64: false
-            run_smoke: true
     steps:
       - name: Checkout euv-agent
         uses: actions/checkout@v4
@@ -276,32 +350,17 @@ jobs:
           toolchain: stable
           targets: ${{ matrix.target }}
 
-      - name: Install Linux ARM64 cross-compiler
-        if: matrix.cross_linux_arm64
-        shell: bash
-        run: |
-          set -euo pipefail
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends gcc-aarch64-linux-gnu libc6-dev-arm64-cross
-          {
-            echo "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc"
-            echo "CC_aarch64_unknown_linux_gnu=aarch64-linux-gnu-gcc"
-            echo "AR_aarch64_unknown_linux_gnu=aarch64-linux-gnu-ar"
-          } >> "$GITHUB_ENV"
-
       - name: Build and archive release binaries
         shell: bash
         run: |
           set -euo pipefail
           VERSION="${{ needs.setup.outputs.version }}"
           ASSET_NAME="euv-agent-${VERSION}-${{ matrix.platform }}-${{ matrix.arch }}.${{ matrix.archive_ext }}"
-          STAGE_DIR="dist/client-${{ matrix.platform }}-${{ matrix.arch }}"
+          STAGE_DIR="dist/client-${{ matrix.platform }}"
           cargo build --release --target "${{ matrix.target }}" -p euv-agent-app --bin euv-agent
           BIN_PATH="target/${{ matrix.target }}/release/euv-agent${{ matrix.ext }}"
           test -f "${BIN_PATH}"
-          if [ "${{ matrix.run_smoke }}" = "true" ]; then
-            "${BIN_PATH}" --headless --software --workspace .
-          fi
+          "${BIN_PATH}" --headless --software --workspace .
           mkdir -p "${STAGE_DIR}" dist/release-assets
           cp "${BIN_PATH}" "${STAGE_DIR}/euv-agent${{ matrix.ext }}"
           cp README.md "${STAGE_DIR}/README.md"
@@ -312,10 +371,10 @@ jobs:
           fi
           ls -lh "dist/release-assets/${ASSET_NAME}"
 
-      - name: Upload ${{ matrix.platform }}-${{ matrix.arch }} release asset
+      - name: Upload ${{ matrix.platform }} release asset
         uses: actions/upload-artifact@v4
         with:
-          name: release-asset-${{ matrix.platform }}-${{ matrix.arch }}
+          name: release-asset-${{ matrix.platform }}
           path: euv-agent/dist/release-assets/euv-agent-${{ needs.setup.outputs.version }}-${{ matrix.platform }}-${{ matrix.arch }}.${{ matrix.archive_ext }}
           if-no-files-found: error
 
@@ -355,7 +414,7 @@ jobs:
           out-dir: dist/web
           version: ${{ needs.setup.outputs.version }}
 
-      - name: Archive release Web WASM bundle
+      - name: Archive release Web WASM package
         run: |
           set -euo pipefail
           VERSION="${{ needs.setup.outputs.version }}"
@@ -370,11 +429,11 @@ jobs:
           path: euv-agent/dist/release-assets/euv-agent-${{ needs.setup.outputs.version }}-web-wasm.tar.gz
           if-no-files-found: error
 
-  package-apple:
+  package-ios-sim:
     needs: setup
     if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref_name == 'master' && needs.setup.result == 'success'
     runs-on: macos-latest
-    timeout-minutes: 55
+    timeout-minutes: 45
     steps:
       - name: Checkout euv-agent
         uses: actions/checkout@v4
@@ -389,59 +448,34 @@ jobs:
           hyperlane-ref: ${{ vars.HYPERLANE_REF || 'master' }}
           token: ${{ secrets.SIBLING_REPO_TOKEN }}
 
-      - name: Install Rust Apple targets
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Install Rust iOS Simulator target
         uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: stable
-          targets: aarch64-apple-darwin,x86_64-apple-darwin,aarch64-apple-ios,aarch64-apple-ios-sim
+          targets: aarch64-apple-ios-sim
 
-      - name: Build and archive release macOS and iOS Simulator packages
+      - name: Build and archive signed iOS Simulator bundle
         run: |
           set -euo pipefail
           VERSION="${{ needs.setup.outputs.version }}"
-          mkdir -p dist/release-assets
-
-          cargo build --release --target aarch64-apple-darwin -p euv-agent-app --bin euv-agent
-          test -f target/aarch64-apple-darwin/release/euv-agent
-          target/aarch64-apple-darwin/release/euv-agent --headless --software --workspace .
-          mkdir -p dist/client-macos-arm64
-          cp target/aarch64-apple-darwin/release/euv-agent dist/client-macos-arm64/euv-agent
-          cp README.md dist/client-macos-arm64/README.md
-          tar -czf "dist/release-assets/euv-agent-${VERSION}-macos-arm64.tar.gz" -C dist/client-macos-arm64 .
-
-          cargo build --release --target x86_64-apple-darwin -p euv-agent-app --bin euv-agent
-          test -f target/x86_64-apple-darwin/release/euv-agent
-          mkdir -p dist/client-macos-x86_64
-          cp target/x86_64-apple-darwin/release/euv-agent dist/client-macos-x86_64/euv-agent
-          cp README.md dist/client-macos-x86_64/README.md
-          tar -czf "dist/release-assets/euv-agent-${VERSION}-macos-x86_64.tar.gz" -C dist/client-macos-x86_64 .
-
-          RUSTFLAGS="-D warnings" cargo check --workspace --lib --target aarch64-apple-ios
-          cargo rustc --release --target aarch64-apple-ios-sim --lib -p euv-agent-app --crate-type staticlib
-          mkdir -p dist/ios/lib
-          cp target/aarch64-apple-ios-sim/release/libeuv_agent_app.a dist/ios/lib/libeuv_agent_app.a
-          tar -czf "dist/release-assets/euv-agent-${VERSION}-ios-sim-arm64.tar.gz" -C dist/ios lib
-          ls -lh dist/release-assets
-
-      - name: Upload macOS arm64 release asset
-        uses: actions/upload-artifact@v4
-        with:
-          name: release-asset-macos-arm64
-          path: euv-agent/dist/release-assets/euv-agent-${{ needs.setup.outputs.version }}-macos-arm64.tar.gz
-          if-no-files-found: error
-
-      - name: Upload macOS x86_64 release asset
-        uses: actions/upload-artifact@v4
-        with:
-          name: release-asset-macos-x86_64
-          path: euv-agent/dist/release-assets/euv-agent-${{ needs.setup.outputs.version }}-macos-x86_64.tar.gz
-          if-no-files-found: error
+          python3 scripts/build-ios-sim-app.py \
+            --render hardware \
+            --release \
+            --no-launch \
+            --version "${VERSION}" \
+            --archive "dist/release-assets/EuvAgent-${VERSION}-ios-sim.tar.gz"
+          ls -lh "dist/release-assets/EuvAgent-${VERSION}-ios-sim.tar.gz"
 
       - name: Upload iOS Simulator release asset
         uses: actions/upload-artifact@v4
         with:
           name: release-asset-ios-sim
-          path: euv-agent/dist/release-assets/euv-agent-${{ needs.setup.outputs.version }}-ios-sim-arm64.tar.gz
+          path: euv-agent/dist/release-assets/EuvAgent-${{ needs.setup.outputs.version }}-ios-sim.tar.gz
           if-no-files-found: error
 
   release:
@@ -450,16 +484,17 @@ jobs:
         setup,
         check,
         tests,
+        coverage,
         clippy,
         wasm-check,
         package-android,
         package-native,
         package-web-wasm,
-        package-apple,
+        package-ios-sim,
       ]
     permissions:
       contents: write
-    if: always() && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref_name == 'master' && needs.setup.outputs.tag != '' && needs.check.result == 'success' && needs.tests.result == 'success' && needs.clippy.result == 'success' && needs.wasm-check.result == 'success' && needs.package-android.result == 'success' && needs.package-native.result == 'success' && needs.package-web-wasm.result == 'success' && needs.package-apple.result == 'success'
+    if: always() && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref_name == 'master' && needs.setup.outputs.tag != '' && needs.check.result == 'success' && needs.tests.result == 'success' && needs.coverage.result == 'success' && needs.clippy.result == 'success' && needs.wasm-check.result == 'success' && needs.package-android.result == 'success' && needs.package-native.result == 'success' && needs.package-web-wasm.result == 'success' && needs.package-ios-sim.result == 'success'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout euv-agent
@@ -469,7 +504,7 @@ jobs:
           path: euv-agent
           fetch-depth: 0
 
-      - name: Download all multi-platform release assets
+      - name: Download all multi-platform installer assets
         uses: actions/download-artifact@v4
         with:
           pattern: release-asset-*
@@ -477,6 +512,7 @@ jobs:
           merge-multiple: true
 
       - name: Build source archive
+        id: build_archive
         run: |
           set -euo pipefail
           VERSION="${{ needs.setup.outputs.version }}"
@@ -484,7 +520,7 @@ jobs:
           git archive --format=tar.gz --prefix="${REPO_NAME}-${VERSION}/" HEAD > "release-assets/${REPO_NAME}-${VERSION}.tar.gz"
           ls -lh release-assets/
 
-      - name: Create or update release with multi-platform packages
+      - name: Create or update release with multi-platform installers
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -493,35 +529,60 @@ jobs:
           TAG="${{ needs.setup.outputs.tag }}"
           REPO="${{ github.repository }}"
           BASE_URL="https://github.com/${REPO}/releases/download/${TAG}"
-          MACOS_ARM64="euv-agent-${VERSION}-macos-arm64.tar.gz"
-          MACOS_X64="euv-agent-${VERSION}-macos-x86_64.tar.gz"
-          LINUX_X64="euv-agent-${VERSION}-linux-x86_64.tar.gz"
-          LINUX_ARM64="euv-agent-${VERSION}-linux-arm64.tar.gz"
-          WIN_X64="euv-agent-${VERSION}-windows-x86_64.zip"
-          ANDROID_ARM64="euv-agent-${VERSION}-android-arm64.tar.gz"
-          IOS_SIM="euv-agent-${VERSION}-ios-sim-arm64.tar.gz"
+          APK_ASSET="EuvAgent-${VERSION}-android-arm64.apk"
+          IOS_ASSET="EuvAgent-${VERSION}-ios-sim.tar.gz"
+          MACOS_ASSET="euv-agent-${VERSION}-macos-arm64.tar.gz"
+          WINDOWS_ASSET="euv-agent-${VERSION}-windows-x86_64.zip"
+          LINUX_ASSET="euv-agent-${VERSION}-linux-x86_64.tar.gz"
           WASM_ASSET="euv-agent-${VERSION}-web-wasm.tar.gz"
           SRC_ASSET="${{ github.event.repository.name }}-${VERSION}.tar.gz"
+          EXPECTED_ASSETS=(
+            "$APK_ASSET"
+            "$IOS_ASSET"
+            "$MACOS_ASSET"
+            "$WINDOWS_ASSET"
+            "$LINUX_ASSET"
+            "$WASM_ASSET"
+            "$SRC_ASSET"
+          )
+          UPLOAD_PATHS=()
+          for asset in "${EXPECTED_ASSETS[@]}"; do
+            test -f "release-assets/${asset}"
+            UPLOAD_PATHS+=("release-assets/${asset}")
+          done
           NOTES_FILE="$(mktemp)"
           {
             printf '## Release %s\n\n' "$TAG"
-            printf '### Multi-Platform Client Packages\n\n'
+            printf '### Multi-Platform Installers & Client Packages\n\n'
             printf '| Platform | Package | Download |\n'
             printf '| --- | --- | --- |\n'
-            printf '| macOS (`arm64`) | `%s` | [Download macOS arm64](%s/%s) |\n' "$MACOS_ARM64" "$BASE_URL" "$MACOS_ARM64"
-            printf '| macOS (`x86_64`) | `%s` | [Download macOS x86_64](%s/%s) |\n' "$MACOS_X64" "$BASE_URL" "$MACOS_X64"
-            printf '| Linux (`x86_64`) | `%s` | [Download Linux x86_64](%s/%s) |\n' "$LINUX_X64" "$BASE_URL" "$LINUX_X64"
-            printf '| Linux (`arm64`) | `%s` | [Download Linux arm64](%s/%s) |\n' "$LINUX_ARM64" "$BASE_URL" "$LINUX_ARM64"
-            printf '| Windows (`x86_64`) | `%s` | [Download Windows x86_64](%s/%s) |\n' "$WIN_X64" "$BASE_URL" "$WIN_X64"
-            printf '| Android (`arm64-v8a` JNI) | `%s` | [Download Android arm64](%s/%s) |\n' "$ANDROID_ARM64" "$BASE_URL" "$ANDROID_ARM64"
-            printf '| iOS Simulator (`arm64` staticlib) | `%s` | [Download iOS Sim](%s/%s) |\n' "$IOS_SIM" "$BASE_URL" "$IOS_SIM"
+            printf '| Android (`arm64-v8a`) | `%s` | [Download APK](%s/%s) |\n' "$APK_ASSET" "$BASE_URL" "$APK_ASSET"
+            printf '| iOS / iPadOS Simulator (`arm64`) | `%s` | [Download .app Bundle](%s/%s) |\n' "$IOS_ASSET" "$BASE_URL" "$IOS_ASSET"
+            printf '| macOS (`arm64`) | `%s` | [Download macOS](%s/%s) |\n' "$MACOS_ASSET" "$BASE_URL" "$MACOS_ASSET"
+            printf '| Windows (`x86_64`) | `%s` | [Download Windows](%s/%s) |\n' "$WINDOWS_ASSET" "$BASE_URL" "$WINDOWS_ASSET"
+            printf '| Linux (`x86_64`) | `%s` | [Download Linux](%s/%s) |\n' "$LINUX_ASSET" "$BASE_URL" "$LINUX_ASSET"
             printf '| WebAssembly (`wasm32`) | `%s` | [Download Web WASM](%s/%s) |\n' "$WASM_ASSET" "$BASE_URL" "$WASM_ASSET"
             printf '| Source Archive | `%s` | [Download Source](%s/%s) |\n' "$SRC_ASSET" "$BASE_URL" "$SRC_ASSET"
           } > "$NOTES_FILE"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" release-assets/* --clobber
+            EXISTING_ASSETS="$(gh release view "$TAG" --json assets --jq '.assets[].name')"
+            while IFS= read -r existing; do
+              [ -n "$existing" ] || continue
+              keep=false
+              for expected in "${EXPECTED_ASSETS[@]}"; do
+                if [ "$existing" = "$expected" ]; then
+                  keep=true
+                  break
+                fi
+              done
+              if [ "$keep" = "false" ]; then
+                echo "Pruning stale release asset: ${existing}"
+                gh release delete-asset "$TAG" "$existing" --yes
+              fi
+            done <<< "$EXISTING_ASSETS"
+            gh release upload "$TAG" "${UPLOAD_PATHS[@]}" --clobber
             gh release edit "$TAG" --notes-file "$NOTES_FILE"
           else
-            gh release create "$TAG" --title "$TAG" --notes-file "$NOTES_FILE" --latest release-assets/*
+            gh release create "$TAG" --title "$TAG" --notes-file "$NOTES_FILE" --latest "${UPLOAD_PATHS[@]}"
           fi
           rm -f "$NOTES_FILE"

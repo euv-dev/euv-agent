@@ -21,7 +21,7 @@ defaults:
 
 jobs:
   build-native:
-    name: build-${{ matrix.platform }}-${{ matrix.arch }}
+    name: build-${{ matrix.platform }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     strategy:
@@ -29,26 +29,17 @@ jobs:
       matrix:
         include:
           - platform: linux
-            arch: x86_64
             os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
             ext: ''
-            cross_linux_arm64: false
-            run_smoke: true
-          - platform: linux
-            arch: arm64
-            os: ubuntu-latest
-            target: aarch64-unknown-linux-gnu
+          - platform: macos
+            os: macos-latest
+            target: aarch64-apple-darwin
             ext: ''
-            cross_linux_arm64: true
-            run_smoke: false
           - platform: windows
-            arch: x86_64
             os: windows-latest
             target: x86_64-pc-windows-msvc
             ext: '.exe'
-            cross_linux_arm64: false
-            run_smoke: true
     steps:
       - name: Checkout euv-agent
         uses: actions/checkout@v4
@@ -68,19 +59,6 @@ jobs:
           toolchain: stable
           targets: ${{ matrix.target }}
 
-      - name: Install Linux ARM64 cross-compiler
-        if: matrix.cross_linux_arm64
-        shell: bash
-        run: |
-          set -euo pipefail
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends gcc-aarch64-linux-gnu libc6-dev-arm64-cross
-          {
-            echo "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc"
-            echo "CC_aarch64_unknown_linux_gnu=aarch64-linux-gnu-gcc"
-            echo "AR_aarch64_unknown_linux_gnu=aarch64-linux-gnu-ar"
-          } >> "$GITHUB_ENV"
-
       - name: Build release native client
         shell: bash
         run: |
@@ -88,20 +66,18 @@ jobs:
           cargo build --release --target "${{ matrix.target }}" -p euv-agent-app --bin euv-agent
           BIN_PATH="target/${{ matrix.target }}/release/euv-agent${{ matrix.ext }}"
           test -f "${BIN_PATH}"
-          if [ "${{ matrix.run_smoke }}" = "true" ]; then
-            "${BIN_PATH}" --headless --software --workspace .
-          fi
-          OUT_DIR="dist/client-${{ matrix.platform }}-${{ matrix.arch }}"
+          "${BIN_PATH}" --headless --software --workspace .
+          OUT_DIR="dist/client-${{ matrix.platform }}"
           mkdir -p "${OUT_DIR}"
           cp "${BIN_PATH}" "${OUT_DIR}/euv-agent${{ matrix.ext }}"
           cp README.md "${OUT_DIR}/README.md"
           ls -lh "${OUT_DIR}"
 
-      - name: Upload ${{ matrix.platform }}-${{ matrix.arch }} client artifact
+      - name: Upload ${{ matrix.platform }} client artifact
         uses: actions/upload-artifact@v4
         with:
-          name: euv-agent-client-${{ matrix.platform }}-${{ matrix.arch }}
-          path: euv-agent/dist/client-${{ matrix.platform }}-${{ matrix.arch }}
+          name: euv-agent-client-${{ matrix.platform }}
+          path: euv-agent/dist/client-${{ matrix.platform }}
           if-no-files-found: error
 
   build-web-wasm:
@@ -143,9 +119,9 @@ jobs:
           path: euv-agent/dist/web
           if-no-files-found: error
 
-  build-apple:
+  build-ios-sim:
     runs-on: macos-latest
-    timeout-minutes: 55
+    timeout-minutes: 45
     steps:
       - name: Checkout euv-agent
         uses: actions/checkout@v4
@@ -159,53 +135,30 @@ jobs:
           hyperlane-ref: ${{ vars.HYPERLANE_REF || 'master' }}
           token: ${{ secrets.SIBLING_REPO_TOKEN }}
 
-      - name: Install Rust Apple targets
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Install Rust iOS Simulator target
         uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: stable
-          targets: aarch64-apple-darwin,x86_64-apple-darwin,aarch64-apple-ios,aarch64-apple-ios-sim
+          targets: aarch64-apple-ios-sim
 
-      - name: Build release macOS arm64, macOS x86_64, and iOS Simulator clients
+      - name: Build signed release EuvAgent.app bundle
         run: |
           set -euo pipefail
-
-          cargo build --release --target aarch64-apple-darwin -p euv-agent-app --bin euv-agent
-          test -f target/aarch64-apple-darwin/release/euv-agent
-          target/aarch64-apple-darwin/release/euv-agent --headless --software --workspace .
-          mkdir -p dist/client-macos-arm64
-          cp target/aarch64-apple-darwin/release/euv-agent dist/client-macos-arm64/euv-agent
-          cp README.md dist/client-macos-arm64/README.md
-
-          cargo build --release --target x86_64-apple-darwin -p euv-agent-app --bin euv-agent
-          test -f target/x86_64-apple-darwin/release/euv-agent
-          mkdir -p dist/client-macos-x86_64
-          cp target/x86_64-apple-darwin/release/euv-agent dist/client-macos-x86_64/euv-agent
-          cp README.md dist/client-macos-x86_64/README.md
-
-          RUSTFLAGS="-D warnings" cargo check --workspace --lib --target aarch64-apple-ios
-          cargo rustc --release --target aarch64-apple-ios-sim --lib -p euv-agent-app --crate-type staticlib
-          mkdir -p dist/ios/lib
-          cp target/aarch64-apple-ios-sim/release/libeuv_agent_app.a dist/ios/lib/libeuv_agent_app.a
-          tar -czf dist/ios/euv-agent-ios-sim.tar.gz -C dist/ios lib
-          ls -lh dist/client-macos-arm64 dist/client-macos-x86_64 dist/ios/euv-agent-ios-sim.tar.gz
-
-      - name: Upload macOS arm64 client artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: euv-agent-client-macos-arm64
-          path: euv-agent/dist/client-macos-arm64
-          if-no-files-found: error
-
-      - name: Upload macOS x86_64 client artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: euv-agent-client-macos-x86_64
-          path: euv-agent/dist/client-macos-x86_64
-          if-no-files-found: error
+          python3 scripts/build-ios-sim-app.py \
+            --render hardware \
+            --release \
+            --no-launch \
+            --archive dist/ios/EuvAgent-ios-sim.tar.gz
+          ls -lh dist/ios/EuvAgent-ios-sim.tar.gz
 
       - name: Upload iOS Simulator client artifact
         uses: actions/upload-artifact@v4
         with:
           name: euv-agent-client-ios-sim
-          path: euv-agent/dist/ios/euv-agent-ios-sim.tar.gz
+          path: euv-agent/dist/ios/EuvAgent-ios-sim.tar.gz
           if-no-files-found: error
