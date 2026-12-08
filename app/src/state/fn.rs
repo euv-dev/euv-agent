@@ -1551,7 +1551,12 @@ pub(crate) fn pick_native_attachment_file_dialog(
             Ok(Some(chosen))
         }
     }
-    #[cfg(all(unix, not(target_os = "macos"), not(target_os = "android")))]
+    #[cfg(all(
+        unix,
+        not(target_os = "macos"),
+        not(target_os = "android"),
+        not(target_os = "ios")
+    ))]
     {
         let start_arg: String = format!("--filename={}/", initial_dir.to_string_lossy());
         let output: std::process::Output = std::process::Command::new(OS_TOOL_ZENITY)
@@ -1590,7 +1595,7 @@ pub(crate) fn pick_native_attachment_file_dialog(
             Ok(Some(chosen))
         }
     }
-    #[cfg(target_os = "android")]
+    #[cfg(any(target_os = "android", target_os = "ios"))]
     {
         let _: &Path = initial_dir;
         Err(ERR_NATIVE_FILE_PICKER_UNAVAILABLE.to_string())

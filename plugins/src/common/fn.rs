@@ -362,12 +362,12 @@ pub fn pick_native_directory_dialog(initial_dir: &Path) -> Result<Option<String>
     #[cfg(target_os = "linux")]
     {
         let start_str: String = initial_dir.to_string_lossy().into_owned();
-        if let Ok(output) = Command::new(PICKER_CMD_ZENITY)
+        let zenity_res: Result<Output, io::Error> = Command::new(PICKER_CMD_ZENITY)
             .arg(PICKER_ARG_FILE_SELECTION)
             .arg(PICKER_ARG_DIRECTORY)
             .arg(PICKER_TITLE_LINUX)
-            .output()
-        {
+            .output();
+        if let Ok(output) = zenity_res {
             if !output.status.success() {
                 return Ok(None);
             }
@@ -378,11 +378,11 @@ pub fn pick_native_directory_dialog(initial_dir: &Path) -> Result<Option<String>
                 Some(picked)
             });
         }
-        if let Ok(output) = Command::new(PICKER_CMD_KDIALOG)
+        let kdialog_res: Result<Output, io::Error> = Command::new(PICKER_CMD_KDIALOG)
             .arg(PICKER_ARG_GETEXISTINGDIR)
             .arg(&start_str)
-            .output()
-        {
+            .output();
+        if let Ok(output) = kdialog_res {
             if !output.status.success() {
                 return Ok(None);
             }

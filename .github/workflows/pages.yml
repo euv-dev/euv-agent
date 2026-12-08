@@ -57,6 +57,8 @@ jobs:
 
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5
+        with:
+          enablement: true
 
       - name: Upload GitHub Pages artifact
         uses: actions/upload-pages-artifact@v4
@@ -82,7 +84,7 @@ jobs:
           import time
           import urllib.request
 
-          repo = os.environ.get('GITHUB_REPOSITORY', 'vshengbro/euv-agent')
+          repo = os.environ.get('GITHUB_REPOSITORY', 'euv-dev/euv-agent')
           owner, name = repo.split('/', 1)
           fallback_url = f'https://{owner}.github.io/{name}/'
           base = (os.environ.get('PAGE_URL') or fallback_url).rstrip('/')

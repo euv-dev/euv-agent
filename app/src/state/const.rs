@@ -1031,7 +1031,12 @@ pub(crate) const INLINE_SWARM_TITLE_MAX_CHARS: usize = 44;
 pub(crate) const OS_TOOL_OSASCRIPT: &str = "osascript";
 
 /// Linux `zenity` binary name for native file selection dialog.
-#[cfg(all(unix, not(target_os = "macos"), not(target_os = "android")))]
+#[cfg(all(
+    unix,
+    not(target_os = "macos"),
+    not(target_os = "android"),
+    not(target_os = "ios")
+))]
 pub(crate) const OS_TOOL_ZENITY: &str = "zenity";
 
 /// Windows `powershell` binary name for native file selection dialog.
@@ -1048,7 +1053,12 @@ pub(crate) const ERR_NATIVE_FILE_PICKER_UNAVAILABLE: &str =
 pub(crate) const DEFAULT_ATTACHMENT_FILENAME: &str = "attachment";
 
 /// Linux `zenity` flag enabling single file selection mode.
-#[cfg(all(unix, not(target_os = "macos"), not(target_os = "android")))]
+#[cfg(all(
+    unix,
+    not(target_os = "macos"),
+    not(target_os = "android"),
+    not(target_os = "ios")
+))]
 pub(crate) const OS_ARG_ZENITY_FILE: &str = "--file-selection";
 
 /// Windows PowerShell flag skipping profile initialization.
