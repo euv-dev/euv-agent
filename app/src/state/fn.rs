@@ -720,6 +720,99 @@ pub fn resolve_threads_store_path(client_config_path: &Path) -> PathBuf {
         .unwrap_or_else(|| PathBuf::from(THREADS_FILE_NAME))
 }
 
+/// Resolves the persistent JSON file path for paired remote PCs (`~/.euv-agent/paired_pcs.json` or isolated session folder).
+///
+/// # Arguments
+///
+/// - `&Path` - Active client configuration file path (`config.json`).
+///
+/// # Returns
+///
+/// - `PathBuf` - Sibling `paired_pcs.json` store path.
+#[must_use]
+pub fn resolve_paired_pcs_store_path(client_config_path: &Path) -> PathBuf {
+    client_config_path
+        .parent()
+        .filter(|p: &&Path| !p.as_os_str().is_empty())
+        .map(|parent: &Path| parent.join(PAIRED_PCS_STORE_FILE_NAME))
+        .unwrap_or_else(|| PathBuf::from(PAIRED_PCS_STORE_FILE_NAME))
+}
+
+/// Normalizes a configured bridge bind address so PC QR pairing listens on a LAN-reachable wildcard interface when `127.0.0.1` or empty is supplied.
+///
+/// # Arguments
+///
+/// - `&str` - Raw bind address input string.
+///
+/// # Returns
+///
+/// - `String` - Normalized TCP bind address suitable for LAN mobile pairing.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+pub(crate) fn normalize_lan_bridge_bind_addr(raw: &str) -> String {
+    let trimmed: &str = raw.trim();
+    if trimmed.is_empty() {
+        return PC_BRIDGE_DEFAULT_LAN_BIND.to_string();
+    }
+    if let Some(port_part) = trimmed.strip_prefix(PC_BRIDGE_LOOPBACK_PREFIX) {
+        return format!("{PC_BRIDGE_WILDCARD_PREFIX}{port_part}");
+    }
+    if let Some(port_part) = trimmed.strip_prefix(PC_BRIDGE_LOCALHOST_PREFIX) {
+        return format!("{PC_BRIDGE_WILDCARD_PREFIX}{port_part}");
+    }
+    trimmed.to_string()
+}
+
+/// Builds a verified [`PairedPcProfile`] combining a scanned [`PeerPairingPayload`] with the PC's live [`RemotePairClaimResponse`].
+///
+/// # Arguments
+///
+/// - `&PeerPairingPayload` - Decoded pairing payload from QR scan or pasted URI.
+/// - `&RemotePairClaimResponse` - Verified identity returned by `POST /api/v1/pair/claim`.
+///
+/// # Returns
+///
+/// - `PairedPcProfile` - Ready-to-persist paired PC profile marked online.
+#[must_use]
+pub(crate) fn build_paired_pc_profile_from_claim(
+    payload: &PeerPairingPayload,
+    claim: &RemotePairClaimResponse,
+) -> PairedPcProfile {
+    let now_secs: u64 = current_pairing_epoch_secs();
+    let resolved_id: String = if !claim.get_device_id().trim().is_empty() {
+        claim.get_device_id().trim().to_string()
+    } else if !payload.get_device_id().trim().is_empty() {
+        payload.get_device_id().trim().to_string()
+    } else {
+        format!("{DEFAULT_PAIRED_PC_ID_PREFIX}{now_secs}")
+    };
+    let resolved_name: String = if !claim.get_device_name().trim().is_empty() {
+        claim.get_device_name().trim().to_string()
+    } else if !payload.get_device_name().trim().is_empty() {
+        payload.get_device_name().trim().to_string()
+    } else {
+        DEFAULT_PAIRED_PC_NAME.to_string()
+    };
+    let resolved_ws: String = if !claim.get_workspace_name().trim().is_empty() {
+        claim.get_workspace_name().trim().to_string()
+    } else {
+        payload.get_workspace_name().trim().to_string()
+    };
+    let mut profile: PairedPcProfile = PairedPcProfile::new(
+        resolved_id,
+        resolved_name,
+        payload.get_endpoint_url().trim().to_string(),
+        payload.get_token().trim().to_string(),
+        resolved_ws,
+        claim.get_active_model_label().trim().to_string(),
+    );
+    let _: &mut PairedPcProfile = profile
+        .set_paired_at_epoch_secs(now_secs)
+        .set_last_seen_epoch_secs(now_secs)
+        .set_online(true);
+    profile
+}
+
 /// Resolves the default persistent JSON file path for conversation threads (`~/.euv-agent/threads.json`).
 ///
 /// # Returns
@@ -1030,6 +1123,7 @@ fn thread_to_json_value(thread: &AgentConversationThread) -> Value {
         TKEY_LAST_RUN_STATUS: thread.get_last_run_status(),
         TKEY_LAST_RUN_DURATION_SECS: thread.get_last_run_duration_secs(),
         TKEY_QUEUED_PROMPTS: thread.get_queued_prompts(),
+        TKEY_EXECUTION_TARGET: thread.get_execution_target(),
     })
 }
 
@@ -1112,6 +1206,10 @@ fn thread_from_json_value(val: &Value) -> Option<AgentConversationThread> {
         .get(TKEY_QUEUED_PROMPTS)
         .and_then(|v: &Value| from_str::<Vec<String>>(&v.to_string()).ok())
         .unwrap_or_default();
+    let execution_target: ThreadExecutionTarget = obj
+        .get(TKEY_EXECUTION_TARGET)
+        .and_then(|v: &Value| from_str::<ThreadExecutionTarget>(&v.to_string()).ok())
+        .unwrap_or_default();
     let mut thread: AgentConversationThread =
         AgentConversationThread::new(id, title, updated_at, messages, dynamic_blocks);
     let _: &mut AgentConversationThread = thread
@@ -1123,7 +1221,8 @@ fn thread_from_json_value(val: &Value) -> Option<AgentConversationThread> {
         .set_coordination_metrics(coordination_metrics)
         .set_last_run_status(last_run_status)
         .set_last_run_duration_secs(last_run_duration_secs)
-        .set_queued_prompts(queued_prompts);
+        .set_queued_prompts(queued_prompts)
+        .set_execution_target(execution_target);
     Some(thread)
 }
 

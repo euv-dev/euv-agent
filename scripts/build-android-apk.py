@@ -538,7 +538,7 @@ def generate_host_project(
     host_lib_rs = replace_exact(
         host_lib_rs,
         "use euv_example::{ShowcaseState, create_showcase_app_for_platform};",
-        "use euv_agent_app::{AgentClientState, create_agent_app_for_mobile_host, has_mobile_background_work, on_mobile_foreground_resume, on_mobile_workspace_directory_picked};",
+        "use euv_agent_app::{AgentClientState, create_agent_app_for_mobile_host, has_mobile_background_work, on_mobile_foreground_resume, on_mobile_qr_code_scanned, on_mobile_workspace_directory_picked};",
         "host_lib import",
     )
     host_lib_rs = replace_exact(
@@ -670,6 +670,26 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnWorkspace
         0
     }
 }
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnQrCodeScanned(
+    env: JniEnv,
+    _cls: JObject,
+    ptr: i64,
+    utf8_bytes: JByteArray,
+) -> i32 {
+    if ptr == 0 {
+        return 0;
+    }
+    let _jni_guard: JniEnvGuard = JniEnvGuard::enter(env);
+    let h: &mut EuvAndroidHandle = unsafe { &mut *(ptr as *mut EuvAndroidHandle) };
+    let payload: String = read_jni_utf8(env, utf8_bytes).unwrap_or_default();
+    if on_mobile_qr_code_scanned(&h.state, &payload) {
+        1
+    } else {
+        0
+    }
+}
 """
     host_lib_rs = host_lib_rs.replace("Java_dev_euv_showcase_EuvNativeBridge_", "Java_dev_euv_agent_EuvNativeBridge_")
 
@@ -726,6 +746,12 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnWorkspace
             "                        }\n"
             "                        break;\n"
             "                    }\n"
+            '                    case "scan_qr": {\n'
+            "                        if (act instanceof EuvActivity) {\n"
+            "                            ((EuvActivity) act).launchQrCodeScanner();\n"
+            "                        }\n"
+            "                        break;\n"
+            "                    }\n"
             '                    case "permission": {'
         ),
         "bridge record_audio and pick_directory actions",
@@ -739,6 +765,7 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnWorkspace
             "    public static native int nativeOnForegroundResume(long handle);\n"
             "    public static native int nativePollBackgroundWork(long handle);\n"
             "    public static native int nativeOnWorkspaceDirectoryPicked(long handle, byte[] utf8Bytes);\n"
+            "    public static native int nativeOnQrCodeScanned(long handle, byte[] utf8Bytes);\n"
             "}"
         ),
         "bridge background/resume/picker native declarations",
@@ -751,11 +778,14 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnWorkspace
         "import android.view.WindowInsets;",
         (
             "import android.Manifest;\n"
+            "import android.app.AlertDialog;\n"
             "import android.content.pm.PackageManager;\n"
             "import android.net.Uri;\n"
             "import android.provider.DocumentsContract;\n"
+            "import android.text.InputType;\n"
             "import android.view.WindowInsets;\n"
-            "import android.view.WindowInsetsAnimation;"
+            "import android.view.WindowInsetsAnimation;\n"
+            "import android.widget.EditText;"
         ),
         "activity window insets animation, picker and permission imports",
     )
@@ -766,6 +796,8 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnWorkspace
             "    private static final long LAUNCH_HOLD_TIMEOUT_MS = 1200L;\n"
             "    private static final int REQ_RECORD_AUDIO_PERMISSION = 203;\n"
             "    private static final int REQ_PICK_WORKSPACE_DIR = 204;\n"
+            "    private static final int REQ_CAMERA_FOR_QR_SCAN = 205;\n"
+            "    private static final int REQ_SCAN_QR_CODE = 206;\n"
             "    private static final long FOREGROUND_RESUME_FOLLOWUP_MS = 80L;\n"
             "    private static final long BACKGROUND_WORK_POLL_MS = 500L;\n\n"
             "    public boolean hasRecordAudioPermission() {\n"
@@ -839,11 +871,130 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnWorkspace
             '            return "";\n'
             "        }\n"
             "    }\n\n"
+            "    public boolean hasCameraPermission() {\n"
+            "        try {\n"
+            "            return checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED;\n"
+            "        } catch (Throwable ignored) {\n"
+            "            return false;\n"
+            "        }\n"
+            "    }\n\n"
+            "    public void launchQrCodeScanner() {\n"
+            "        if (activityDestroyed || isDestroyed()) {\n"
+            "            return;\n"
+            "        }\n"
+            "        if (!hasCameraPermission()) {\n"
+            "            try {\n"
+            "                requestPermissions(new String[] { Manifest.permission.CAMERA }, REQ_CAMERA_FOR_QR_SCAN);\n"
+            "                return;\n"
+            "            } catch (Throwable t) {\n"
+            '                Log.w("euv-qr", "CAMERA permission request failed, opening manual dialog: " + t.getMessage());\n'
+            "                showManualPairUriDialog();\n"
+            "                return;\n"
+            "            }\n"
+            "        }\n"
+            "        startQrScannerIntentOrFallback();\n"
+            "    }\n\n"
+            "    @SuppressWarnings(\"deprecation\")\n"
+            "    private void startQrScannerIntentOrFallback() {\n"
+            "        if (activityDestroyed || isDestroyed()) {\n"
+            "            return;\n"
+            "        }\n"
+            "        try {\n"
+            "            PackageManager pm = getPackageManager();\n"
+            '            Intent zxing = new Intent("com.google.zxing.client.android.SCAN");\n'
+            '            zxing.putExtra("SCAN_MODE", "QR_CODE_MODE");\n'
+            "            if (pm != null && zxing.resolveActivity(pm) != null) {\n"
+            "                startActivityForResult(zxing, REQ_SCAN_QR_CODE);\n"
+            "                return;\n"
+            "            }\n"
+            '            Intent qrDroid = new Intent("la.droid.qr.scan");\n'
+            '            qrDroid.putExtra("la.droid.qr.complete", true);\n'
+            "            if (pm != null && qrDroid.resolveActivity(pm) != null) {\n"
+            "                startActivityForResult(qrDroid, REQ_SCAN_QR_CODE);\n"
+            "                return;\n"
+            "            }\n"
+            "        } catch (Throwable t) {\n"
+            '            Log.w("euv-qr", "External QR scanner intent unavailable: " + t.getMessage());\n'
+            "        }\n"
+            "        showManualPairUriDialog();\n"
+            "    }\n\n"
+            "    private void showManualPairUriDialog() {\n"
+            "        if (activityDestroyed || isDestroyed()) {\n"
+            "            return;\n"
+            "        }\n"
+            "        try {\n"
+            "            EditText input = new EditText(this);\n"
+            "            input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);\n"
+            '            input.setHint("euv-pair://v1?...");\n'
+            "            new AlertDialog.Builder(this)\n"
+            '                .setTitle("Pair With PC")\n'
+            '                .setMessage("Paste the euv-pair:// URI from your PC Settings > Peer tab.")\n'
+            "                .setView(input)\n"
+            '                .setPositiveButton("Pair", (dialog, which) -> {\n'
+            "                    CharSequence text = input.getText();\n"
+            '                    String raw = text != null ? text.toString().trim() : "";\n'
+            "                    if (canvasView != null) {\n"
+            "                        canvasView.dispatchQrCodeScanned(raw);\n"
+            "                    }\n"
+            "                })\n"
+            '                .setNegativeButton("Cancel", (dialog, which) -> {\n'
+            "                    if (canvasView != null) {\n"
+            '                        canvasView.dispatchQrCodeScanned("");\n'
+            "                    }\n"
+            "                })\n"
+            "                .setOnCancelListener(dialog -> {\n"
+            "                    if (canvasView != null) {\n"
+            '                        canvasView.dispatchQrCodeScanned("");\n'
+            "                    }\n"
+            "                })\n"
+            "                .show();\n"
+            "        } catch (Throwable t) {\n"
+            '            Log.w("euv-qr", "Manual pair URI dialog failed: " + t.getMessage());\n'
+            "            if (canvasView != null) {\n"
+            '                canvasView.dispatchQrCodeScanned("");\n'
+            "            }\n"
+            "        }\n"
+            "    }\n\n"
+            "    @Override\n"
+            "    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {\n"
+            "        super.onRequestPermissionsResult(requestCode, permissions, grantResults);\n"
+            "        if (requestCode == REQ_CAMERA_FOR_QR_SCAN) {\n"
+            "            boolean granted = grantResults != null\n"
+            "                && grantResults.length > 0\n"
+            "                && grantResults[0] == PackageManager.PERMISSION_GRANTED;\n"
+            "            if (granted) {\n"
+            "                startQrScannerIntentOrFallback();\n"
+            "            } else {\n"
+            "                showManualPairUriDialog();\n"
+            "            }\n"
+            "        }\n"
+            "    }\n\n"
             "    @Override\n"
             "    @SuppressWarnings(\"deprecation\")\n"
             "    protected void onActivityResult(int requestCode, int resultCode, Intent data) {\n"
             "        super.onActivityResult(requestCode, resultCode, data);\n"
-            "        if (requestCode != REQ_PICK_WORKSPACE_DIR || canvasView == null) {\n"
+            "        if (canvasView == null) {\n"
+            "            return;\n"
+            "        }\n"
+            "        if (requestCode == REQ_SCAN_QR_CODE) {\n"
+            "            if (resultCode != Activity.RESULT_OK || data == null) {\n"
+            '                canvasView.dispatchQrCodeScanned("");\n'
+            "                return;\n"
+            "            }\n"
+            '            String scanned = data.getStringExtra("SCAN_RESULT");\n'
+            "            if (scanned == null || scanned.trim().isEmpty()) {\n"
+            '                scanned = data.getStringExtra("la.droid.qr.result");\n'
+            "            }\n"
+            "            if (scanned == null || scanned.trim().isEmpty()) {\n"
+            '                scanned = data.getStringExtra("SCAN_RESULT_TEXT");\n'
+            "            }\n"
+            "            if (scanned == null || scanned.trim().isEmpty()) {\n"
+            "                scanned = data.getDataString();\n"
+            "            }\n"
+            '            canvasView.dispatchQrCodeScanned(scanned != null ? scanned.trim() : "");\n'
+            "            return;\n"
+            "        }\n"
+            "        if (requestCode != REQ_PICK_WORKSPACE_DIR) {\n"
             "            return;\n"
             "        }\n"
             "        if (resultCode != Activity.RESULT_OK || data == null || data.getData() == null) {\n"
@@ -995,6 +1146,17 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnWorkspace
             "            renderHandler.post(() -> {\n"
             "                if (destroyed || handle == 0) return;\n"
             "                EuvNativeBridge.nativeOnWorkspaceDirectoryPicked(handle, utf8);\n"
+            "                if (surfaceReady) {\n"
+            "                    scheduleNextFrameOnRenderThread(true);\n"
+            "                }\n"
+            "            });\n"
+            "        }\n\n"
+            "        void dispatchQrCodeScanned(String rawPayload) {\n"
+            "            if (destroyed) return;\n"
+            '            byte[] utf8 = (rawPayload != null ? rawPayload : "").getBytes(StandardCharsets.UTF_8);\n'
+            "            renderHandler.post(() -> {\n"
+            "                if (destroyed || handle == 0) return;\n"
+            "                EuvNativeBridge.nativeOnQrCodeScanned(handle, utf8);\n"
             "                if (surfaceReady) {\n"
             "                    scheduleNextFrameOnRenderThread(true);\n"
             "                }\n"

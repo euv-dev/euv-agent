@@ -42,6 +42,9 @@ pub struct AgentConversationThread {
     /// Persisted FIFO queue of pending follow-up prompts for this thread.
     #[new(skip)]
     pub(crate) queued_prompts: Vec<String>,
+    /// Execution target binding this conversation thread to the local device or a paired remote PC.
+    #[new(skip)]
+    pub(crate) execution_target: ThreadExecutionTarget,
 }
 
 /// Versioned atomic persistence bundle storing all conversation threads and active thread selection in `~/.euv-agent/threads.json`.
@@ -351,6 +354,31 @@ pub struct AgentClientState {
     /// Last polled remote peer sync sequence number.
     #[get(type(copy))]
     pub(crate) last_peer_event_seq: Signal<u64>,
+    /// Persistent local JSON path for saving paired PC profiles (`~/.euv-agent/paired_pcs.json`).
+    pub(crate) paired_pcs_path: PathBuf,
+    /// Reactive list of paired remote PCs available for QR-paired mobile control and remote chats.
+    #[get(type(copy))]
+    pub(crate) paired_pcs: Signal<Vec<PairedPcProfile>>,
+    /// Reactive execution target (`Local` vs `RemotePc { pc_id, pc_name }`) of the currently active conversation thread.
+    #[get(type(copy))]
+    pub(crate) active_thread_target: Signal<ThreadExecutionTarget>,
+    /// Live `euv-pair://v1?...` pairing URI advertised while this PC's QR pairing bridge is running.
+    #[get(type(copy))]
+    pub(crate) local_pair_qr_uri: Signal<String>,
+    /// Live ISO/IEC 18004 QR code module matrix rendered on PC for mobile camera scanning.
+    #[get(type(copy))]
+    pub(crate) local_pair_qr_matrix: Signal<Option<QrCodeMatrix>>,
+    /// Visibility signal for the `+` New Chat Target Picker popover (`Local` vs paired PCs).
+    #[get(type(copy))]
+    pub(crate) new_chat_target_picker_open: Signal<bool>,
+    /// Optional host-registered native QR scanner callback (used on Android to launch camera QR scanning).
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) android_qr_scanner_cb: AndroidQrScannerSlot,
+    /// Thread-safe active model provider profile snapshot read by the local PC bridge chat executor.
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) pc_bridge_model_profile: SharedPcModelProfile,
     /// Active permission policy snapshot (supporting YOLO and pending approval queue).
     #[get(type(copy))]
     pub(crate) permission_policy: Signal<PermissionPolicy>,

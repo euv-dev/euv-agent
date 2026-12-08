@@ -54,3 +54,6 @@ pub const LLM_STREAM_POLL_INTERVAL_MS: u32 = 30;
 
 /// Native action bridge command name requesting the host OS directory picker on Android.
 pub const NATIVE_ACTION_PICK_DIRECTORY: &str = "pick_directory";
+
+/// Native action bridge command name requesting the host camera QR scanner on Android.
+pub const NATIVE_ACTION_SCAN_QR: &str = "scan_qr";

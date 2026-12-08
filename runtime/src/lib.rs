@@ -16,6 +16,7 @@ mod engine;
 mod llm;
 mod mcp_client;
 mod omni_tools;
+mod pairing;
 mod plugin_exec;
 mod preferences_store;
 mod progressive_loader;
@@ -31,7 +32,7 @@ mod tests;
 
 pub use {
     a2a::*, analytics::*, bridge::*, chat_modes::*, command_exec::*, config_store::*,
-    coordination::*, engine::*, llm::*, mcp_client::*, omni_tools::*, plugin_exec::*,
+    coordination::*, engine::*, llm::*, mcp_client::*, omni_tools::*, pairing::*, plugin_exec::*,
     preferences_store::*, progressive_loader::*, scheduler::*, skills::*, swarm_runner::*,
     voice::*, workspace::*,
 };
@@ -39,8 +40,9 @@ pub use {
 #[cfg(not(target_arch = "wasm32"))]
 use std::{
     any::Any,
+    fmt::{self, Debug, Formatter},
     io::{BufRead, BufReader, Write},
-    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream},
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream, UdpSocket},
     num::NonZeroUsize,
     panic::{AssertUnwindSafe, catch_unwind},
     process::{Child, ChildStdin, ChildStdout, Command, ExitStatus, Output, Stdio},

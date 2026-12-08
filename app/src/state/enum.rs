@@ -157,4 +157,6 @@ pub enum VoiceAsyncEvent {
         /// Resulting `(A2aTask, streamed_events_count)` or error diagnostic.
         outcome: Result<(A2aTask, usize), String>,
     },
+    /// Background remote PC QR/URI pairing claim completed.
+    PairPcClaimed(Result<PairedPcProfile, String>),
 }

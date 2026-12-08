@@ -499,6 +499,12 @@ pub const CHAT_VOICE_NOTICE_MAX_WIDTH_PX: f32 = 320.0;
 /// Single-space separator replacing embedded line breaks in compact single-line voice notices.
 pub const CHAT_VOICE_NOTICE_LINE_SEP: &str = " ";
 
+/// Compact badge prefix shown in the Chat inspector strip when the active thread runs remotely on a paired PC.
+pub const CHAT_REMOTE_PC_BADGE_PREFIX: &str = "Remote PC: ";
+
+/// Accessibility label prefix for the Remote PC execution target badge pill in the Chat inspector strip.
+pub const CHAT_REMOTE_PC_A11Y_PREFIX: &str = "Remote PC execution target: ";
+
 /// Angular tessellation segment count for smooth annular ring progress arc sweeps.
 pub(crate) const CHAT_CONTEXT_RING_SEGMENTS: usize = 36;
 
@@ -507,3 +513,12 @@ pub(crate) const CHAT_CONTEXT_RING_WARN_PCT: u8 = 70;
 
 /// Context occupancy percentage threshold transitioning the ring fill to destructive color.
 pub(crate) const CHAT_CONTEXT_RING_CRIT_PCT: u8 = 88;
+
+/// Maximum logical width in pixels for the `Remote PC: <pc_name>` pill in the Chat inspector strip.
+pub(crate) const CHAT_REMOTE_PC_PILL_MAX_W_PX: f32 = 220.0;
+
+/// Subtle primary tint alpha used as resting fill for the `Remote PC: <pc_name>` strip pill.
+pub(crate) const CHAT_REMOTE_PC_PILL_BG_ALPHA: u8 = 32;
+
+/// Slightly elevated primary tint alpha used on hover for the `Remote PC: <pc_name>` strip pill.
+pub(crate) const CHAT_REMOTE_PC_PILL_HOVER_ALPHA: u8 = 48;

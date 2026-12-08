@@ -273,6 +273,12 @@ impl AgentClientState {
             .unwrap_or_default();
         let headless_isolated: bool = !has_user_home;
         let threads_store_path: PathBuf = resolve_threads_store_path(&client_config_path);
+        let paired_pcs_path: PathBuf = resolve_paired_pcs_store_path(&client_config_path);
+        let initial_paired_pcs: Vec<PairedPcProfile> = if headless_isolated {
+            Vec::new()
+        } else {
+            load_paired_pcs(&paired_pcs_path).get_peers().clone()
+        };
         let restored_bundle: Option<PersistedThreadsBundle> = if headless_isolated {
             None
         } else {
@@ -292,6 +298,7 @@ impl AgentClientState {
             initial_task_charter,
             initial_coord_metrics,
             initial_queued_prompts,
+            initial_active_thread_target,
         ): RestoredThreadsBootState = if let Some(bundle) = restored_bundle {
             let threads_list: Vec<AgentConversationThread> = bundle.get_threads().clone();
             let active_id: String = if threads_list
@@ -343,6 +350,7 @@ impl AgentClientState {
                 charter,
                 metrics,
                 queued,
+                active_target,
             ): RestoredActiveThreadFields = if let Some(entry) = active_entry {
                 (
                     entry.get_messages().clone(),
@@ -353,6 +361,7 @@ impl AgentClientState {
                     entry.get_task_charter().clone(),
                     entry.get_coordination_metrics().clone(),
                     entry.get_queued_prompts().clone(),
+                    entry.get_execution_target().clone(),
                 )
             } else {
                 (
@@ -364,6 +373,7 @@ impl AgentClientState {
                     TaskCharter::default(),
                     CoordinationMetrics::default(),
                     Vec::new(),
+                    ThreadExecutionTarget::Local,
                 )
             };
             (
@@ -380,6 +390,7 @@ impl AgentClientState {
                 charter,
                 metrics,
                 queued,
+                active_target,
             )
         } else {
             let now_ts: String = current_runtime_timestamp();
@@ -409,6 +420,7 @@ impl AgentClientState {
                 TaskCharter::default(),
                 CoordinationMetrics::default(),
                 Vec::new(),
+                ThreadExecutionTarget::Local,
             )
         };
         let initial_schedules: Vec<ScheduledAgentTask> = initial_bundle.get_schedules().clone();
@@ -468,6 +480,14 @@ impl AgentClientState {
             peer_endpoint_input: Signal::new(initial_peer_endpoint),
             peer_connection: Signal::new(initial_peer),
             last_peer_event_seq: Signal::new(0),
+            paired_pcs_path,
+            paired_pcs: Signal::new(initial_paired_pcs),
+            active_thread_target: Signal::new(initial_active_thread_target),
+            local_pair_qr_uri: Signal::new(String::new()),
+            local_pair_qr_matrix: Signal::new(None),
+            new_chat_target_picker_open: Signal::new(false),
+            android_qr_scanner_cb: Rc::new(RefCell::new(None)),
+            pc_bridge_model_profile: Arc::new(RwLock::new(None)),
             permission_policy: Signal::new(initial_policy),
             active_harness: Signal::new(AgentHarnessKind::Native),
             active_model: Signal::new(initial_active_model_label),
@@ -592,6 +612,7 @@ impl AgentClientState {
             a2a_send_msg_input: Signal::new(String::new()),
             a2a_status_notice: Signal::new(String::new()),
         };
+        client.sync_pc_bridge_active_model();
         client.refresh_composer_telemetry();
         client.push_log(LogLevel::Info, LOG_SRC_POLICY, STATUS_READY.to_string());
         client
@@ -698,14 +719,29 @@ impl AgentClientState {
         self.persist_threads_store();
     }
 
-    /// Creates a clean new conversation thread (strictly 0 built-in skills/prompts) and activates it without cancelling or pausing any running background threads.
+    /// Creates a clean new local conversation thread (strictly 0 built-in skills/prompts) and activates it without cancelling or pausing any running background threads.
     ///
     /// # Returns
     ///
     /// - `String` - Newly allocated thread identifier.
     pub fn create_new_thread(&self) -> String {
+        self.create_new_thread_with_target(ThreadExecutionTarget::Local)
+    }
+
+    /// Creates a clean new conversation thread bound to `target` (`Local` or `RemotePc`), activates it without interrupting running threads, and refreshes Explorer from that target.
+    ///
+    /// # Arguments
+    ///
+    /// - `ThreadExecutionTarget` - Target execution host for this conversation thread.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Newly allocated thread identifier.
+    pub fn create_new_thread_with_target(&self, target: ThreadExecutionTarget) -> String {
+        let _: bool = self.get_new_chat_target_picker_open().set_if_changed(false);
         self.adopt_legacy_test_llm_slot();
         self.sync_active_thread_snapshot();
+        let prev_target: ThreadExecutionTarget = self.get_active_thread_target().get_untracked();
         let seq: u64 = self.get_next_thread_seq().get();
         self.get_next_thread_seq().set(seq.saturating_add(1));
         let next_id: String = format!("{DEFAULT_THREAD_ID_PREFIX}{seq}");
@@ -717,7 +753,9 @@ impl AgentClientState {
             Vec::new(),
             Vec::new(),
         );
-        let _: &mut AgentConversationThread = new_thread.set_created_at(now_ts);
+        let _: &mut AgentConversationThread = new_thread
+            .set_created_at(now_ts)
+            .set_execution_target(target.clone());
         let mut threads: Vec<AgentConversationThread> = self.get_threads().get_untracked();
         threads.insert(0, new_thread);
         let _: bool = self.get_threads().set(threads);
@@ -727,6 +765,9 @@ impl AgentClientState {
             run_states.insert(next_id.clone(), ThreadSidebarRuntime::default());
         let _: bool = self.get_thread_run_states().set_if_changed(run_states);
         let _: bool = self.get_active_thread_id().set_if_changed(next_id.clone());
+        let _: bool = self
+            .get_active_thread_target()
+            .set_if_changed(target.clone());
         let _: bool = self.get_chat_messages().set(Vec::new());
         let _: bool = self.get_dynamic_blocks().set(Vec::new());
         let _: bool = self.get_message_blocks().set(BTreeMap::new());
@@ -769,8 +810,24 @@ impl AgentClientState {
             .get_mobile_nav_key()
             .set_if_changed(MOBILE_TAB_CHAT.to_string());
         self.close_overlay(OverlayLayer::TabletHistoryDrawer);
+        if target.is_remote() || prev_target != target {
+            self.refresh_workspace_tree();
+        }
         self.persist_threads_store();
         next_id
+    }
+
+    /// Handles clicking the `+` New Chat button: creates a Local thread immediately when no paired PCs exist, or toggles the target picker popover when paired PCs are available.
+    pub fn request_new_chat_from_plus_button(&self) {
+        if self.get_paired_pcs().get_untracked().is_empty() {
+            let _: bool = self.get_new_chat_target_picker_open().set_if_changed(false);
+            let _: String = self.create_new_thread_with_target(ThreadExecutionTarget::Local);
+        } else {
+            let next_open: bool = !self.get_new_chat_target_picker_open().get_untracked();
+            let _: bool = self
+                .get_new_chat_target_picker_open()
+                .set_if_changed(next_open);
+        }
     }
 
     /// Returns the open visibility signal bound to `layer`.
@@ -951,9 +1008,16 @@ impl AgentClientState {
             .find(|item: &&AgentConversationThread| item.get_id().as_str() == thread_id)
         {
             let target_id: String = target.get_id().clone();
+            let prev_target: ThreadExecutionTarget =
+                self.get_active_thread_target().get_untracked();
+            let next_target: ThreadExecutionTarget = target.get_execution_target().clone();
+            let _: bool = self.get_new_chat_target_picker_open().set_if_changed(false);
             let _: bool = self
                 .get_active_thread_id()
                 .set_if_changed(target_id.clone());
+            let _: bool = self
+                .get_active_thread_target()
+                .set_if_changed(next_target.clone());
             let _: bool = self.get_chat_messages().set(target.get_messages().clone());
             let _: bool = self
                 .get_dynamic_blocks()
@@ -994,6 +1058,9 @@ impl AgentClientState {
                 .get_mobile_nav_key()
                 .set_if_changed(MOBILE_TAB_CHAT.to_string());
             self.close_overlay(OverlayLayer::TabletHistoryDrawer);
+            if prev_target != next_target {
+                self.refresh_workspace_tree();
+            }
             self.persist_threads_store();
         }
     }
@@ -1318,6 +1385,7 @@ impl AgentClientState {
                 .get_model_form_api_key()
                 .set_if_changed(active.get_api_key().clone());
         }
+        self.sync_pc_bridge_active_model();
     }
 
     /// Validates, saves, and activates the custom model profile currently entered in the editor form.
@@ -1970,6 +2038,7 @@ impl AgentClientState {
             };
             if let Some(run) = removed {
                 run.get_cancel_flag().store(true, Ordering::Release);
+                self.dispatch_remote_chat_cancel_async(thread_id);
             }
         }
         #[cfg(target_arch = "wasm32")]
@@ -2119,7 +2188,8 @@ impl AgentClientState {
             .get_status_banner()
             .set_if_changed(MSG_REGENERATING_TURN.to_string());
         let store: ModelConfigStore = self.get_model_store().get_untracked();
-        if store.active_profile().is_none() {
+        if !self.thread_execution_target(&active_id).is_remote() && store.active_profile().is_none()
+        {
             let action: DynamicUiBlock = DynamicUiBlock::ActionPanel {
                 title: MSG_NO_MODEL_TITLE.to_string(),
                 subtitle: MSG_NO_MODEL_DESC.to_string(),
@@ -2159,6 +2229,7 @@ impl AgentClientState {
                 }
             };
             if cancelled {
+                self.dispatch_remote_chat_cancel_async(&active_id);
                 let _: bool = self
                     .get_status_banner()
                     .set_if_changed(MSG_LLM_STOPPING_STREAM.to_string());
@@ -2928,6 +2999,44 @@ impl AgentClientState {
     ///
     /// - `AgentRpcResponse` - Response from the local engine or remote peer bridge.
     pub fn dispatch_target_rpc(&self, request: AgentRpcRequest) -> AgentRpcResponse {
+        let active_id: String = self.get_active_thread_id().get_untracked();
+        self.dispatch_rpc_for_thread(&active_id, request)
+    }
+
+    /// Dispatches an [`AgentRpcRequest`] scoped to `thread_id`'s execution target (`RemotePc` paired PC, legacy `RemotePeer`, or `Local` engine).
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Conversation thread identifier owning the operation.
+    /// - `AgentRpcRequest` - Typed RPC request to execute.
+    ///
+    /// # Returns
+    ///
+    /// - `AgentRpcResponse` - Response returned by the target PC or local engine.
+    pub fn dispatch_rpc_for_thread(
+        &self,
+        thread_id: &str,
+        request: AgentRpcRequest,
+    ) -> AgentRpcResponse {
+        if let ThreadExecutionTarget::RemotePc { pc_id, .. } =
+            self.thread_execution_target(thread_id)
+        {
+            let Some(peer) = self.find_paired_pc(&pc_id) else {
+                return AgentRpcResponse::Error {
+                    code: RPC_ERR_EXECUTION_FAILED.to_string(),
+                    message: ERR_PAIRED_PC_NOT_FOUND.to_string(),
+                };
+            };
+            let client: PeerBridgeClient =
+                PeerBridgeClient::new(peer.get_endpoint_url().clone(), peer.get_token().clone());
+            return match client.call(&request) {
+                Ok(resp) => resp,
+                Err(message) => AgentRpcResponse::Error {
+                    code: RPC_ERR_EXECUTION_FAILED.to_string(),
+                    message,
+                },
+            };
+        }
         let target: ExecutionTarget = self.get_execution_target().get_untracked();
         if target == ExecutionTarget::RemotePeer {
             let conn: PeerConnectionConfig = self.get_peer_connection().get_untracked();
@@ -4259,11 +4368,14 @@ impl AgentClientState {
             }
             let _: bool = self.get_threads().set(threads);
         }
-        let resp: AgentRpcResponse = self.dispatch_target_rpc(AgentRpcRequest::ResolveApproval {
-            approval_id: approval_id.to_string(),
-            approve,
-            switch_to_yolo,
-        });
+        let resp: AgentRpcResponse = self.dispatch_rpc_for_thread(
+            &owner_thread_id,
+            AgentRpcRequest::ResolveApproval {
+                approval_id: approval_id.to_string(),
+                approve,
+                switch_to_yolo,
+            },
+        );
         let tool_result_json: String = match resp {
             AgentRpcResponse::CommandResult(outcome) => {
                 self.record_command_outcome(&outcome);
@@ -4333,11 +4445,21 @@ impl AgentClientState {
             }
         };
         if approve && switch_to_yolo {
-            self.set_permission_mode(PermissionMode::Yolo);
-        } else {
+            let yolo_resp: AgentRpcResponse = self.dispatch_rpc_for_thread(
+                &owner_thread_id,
+                AgentRpcRequest::SetPermissionMode {
+                    mode: PermissionMode::Yolo,
+                },
+            );
+            if let AgentRpcResponse::PermissionState(policy) = yolo_resp {
+                let _: bool = self.get_permission_policy().set(policy);
+            }
+        } else if !self.thread_execution_target(&owner_thread_id).is_remote() {
             let cur_mode: PermissionMode = self.get_permission_policy().get_untracked().get_mode();
-            let _: AgentRpcResponse =
-                self.dispatch_target_rpc(AgentRpcRequest::SetPermissionMode { mode: cur_mode });
+            let _: AgentRpcResponse = self.dispatch_rpc_for_thread(
+                &owner_thread_id,
+                AgentRpcRequest::SetPermissionMode { mode: cur_mode },
+            );
         }
         self.refresh_workspace_tree();
         self.sync_active_thread_snapshot();
@@ -4932,11 +5054,472 @@ impl AgentClientState {
         let _: bool = self
             .get_host_bridge_url()
             .set_if_changed(STATUS_BRIDGE_STOPPED.to_string());
+        let _: bool = self.get_local_pair_qr_uri().set_if_changed(String::new());
+        let _: bool = self.get_local_pair_qr_matrix().set(None);
         self.push_log(
             LogLevel::Info,
             LOG_SRC_PEER,
             STATUS_BRIDGE_STOPPED.to_string(),
         );
+    }
+
+    /// Returns the persisted [`ThreadExecutionTarget`] (`Local` or `RemotePc`) bound to `thread_id`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Target conversation thread identifier.
+    ///
+    /// # Returns
+    ///
+    /// - `ThreadExecutionTarget` - Execution target for `thread_id`, defaulting to `Local`.
+    #[must_use]
+    pub fn thread_execution_target(&self, thread_id: &str) -> ThreadExecutionTarget {
+        let threads: Vec<AgentConversationThread> = self.get_threads().get_untracked();
+        threads
+            .iter()
+            .find(|item: &&AgentConversationThread| item.get_id().as_str() == thread_id)
+            .map(|item: &AgentConversationThread| item.get_execution_target().clone())
+            .unwrap_or_default()
+    }
+
+    /// Finds a paired remote PC profile by its stable `pc_id`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Paired PC device identifier.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<PairedPcProfile>` - Cloned paired PC profile when found.
+    #[must_use]
+    pub fn find_paired_pc(&self, pc_id: &str) -> Option<PairedPcProfile> {
+        let peers: Vec<PairedPcProfile> = self.get_paired_pcs().get_untracked();
+        peers
+            .into_iter()
+            .find(|peer: &PairedPcProfile| peer.get_id().as_str() == pc_id)
+    }
+
+    /// Atomically persists the paired PCs store to `~/.euv-agent/paired_pcs.json` (skipped during headless isolated test sessions).
+    pub fn persist_paired_pcs_store(&self) {
+        if self.get_headless_isolated() {
+            return;
+        }
+        let store: PairedPcStore = PairedPcStore::new(
+            PAIRED_PC_STORE_VERSION,
+            self.get_paired_pcs().get_untracked(),
+        );
+        if let Err(err) = save_paired_pcs(self.get_paired_pcs_path(), &store) {
+            self.push_log(
+                LogLevel::Warn,
+                LOG_SRC_PEER,
+                format!("Failed to persist paired PCs store: {err}"),
+            );
+        }
+    }
+
+    /// Synchronizes the resolved active [`ModelProviderProfile`] into the shared PC bridge slot and updates any live bridge's advertised model label.
+    fn sync_pc_bridge_active_model(&self) {
+        let store: ModelConfigStore = self.get_model_store().get_untracked();
+        let resolved_profile: Option<ModelProviderProfile> =
+            store
+                .active_profile()
+                .cloned()
+                .map(|mut prof: ModelProviderProfile| {
+                    let resolved_key: String = self.resolve_runtime_secret(prof.get_api_key());
+                    let _: &mut ModelProviderProfile = prof.set_api_key(resolved_key);
+                    let effective_win: u64 = self.active_context_window_tokens();
+                    if effective_win > 0 {
+                        let _: &mut ModelProviderProfile =
+                            prof.set_context_window(effective_win.min(u64::from(u32::MAX)) as u32);
+                    }
+                    prof
+                });
+        let active_label: String = self.get_active_model().get_untracked();
+        let Self {
+            pc_bridge_model_profile,
+            bridge_host,
+            ..
+        } = self;
+        if let Ok(mut guard) = pc_bridge_model_profile.try_write() {
+            *guard = resolved_profile;
+        }
+        if let Some(server) = bridge_host.borrow().as_ref() {
+            server.set_active_model_label(active_label);
+        }
+    }
+
+    /// Constructs the PC-side [`RemoteChatExecutor`] wired to this PC's active model, runtime engine, plugins, and coordinated streaming turn runner.
+    ///
+    /// # Returns
+    ///
+    /// - `RemoteChatExecutor` - Thread-safe remote chat executor callback for [`PeerBridgeServer`].
+    #[cfg(not(target_arch = "wasm32"))]
+    #[must_use]
+    fn build_pc_remote_chat_executor(&self) -> RemoteChatExecutor {
+        let bg_engine: AgentRuntimeEngine = self.get_engine().clone();
+        let Self {
+            plugin_registry,
+            pc_bridge_model_profile,
+            ..
+        } = self;
+        let bg_registry: SharedPluginRegistry = Arc::clone(plugin_registry);
+        let bg_model_slot: SharedPcModelProfile = Arc::clone(pc_bridge_model_profile);
+        let bg_blackboard: CoordinationBlackboard = self.coordination_blackboard();
+        Arc::new(
+            move |req: &RemoteChatStreamRequest,
+                  cancel_flag: &AtomicBool,
+                  on_event: &mut dyn FnMut(LlmStreamEvent)|
+                  -> Result<LlmAgentTurnResult, String> {
+                let Some(profile) = bg_model_slot.blocking_read().clone() else {
+                    return Err(ERR_PC_NO_ACTIVE_MODEL.to_string());
+                };
+                let active_plugin_tools: Vec<PluginToolSpec> = bg_registry
+                    .blocking_read()
+                    .active_tools()
+                    .into_iter()
+                    .map(|(_, spec): (String, PluginToolSpec)| spec)
+                    .collect();
+                let effective_perm: PermissionMode = bg_engine.device_info().get_permission_mode();
+                let role: AgentCoordinationRole = AgentCoordinationRole::from_role_and_permission(
+                    DEFAULT_MAIN_AGENT_ROLE,
+                    effective_perm,
+                );
+                let mut charter: TaskCharter = req.get_charter().clone();
+                let tool_registry: SharedPluginRegistry = Arc::clone(&bg_registry);
+                let persona_opt: Option<&str> = req.try_get_custom_system_persona().as_deref();
+                run_agent_turn_streaming_coordinated(
+                    &bg_engine,
+                    &profile,
+                    req.get_messages(),
+                    (&active_plugin_tools, persona_opt, None),
+                    (
+                        &mut charter,
+                        &bg_blackboard,
+                        role,
+                        req.get_occupancy_pct(),
+                        req.get_compact_threshold_pct(),
+                    ),
+                    (
+                        cancel_flag,
+                        move |ev: LlmStreamEvent| {
+                            on_event(ev);
+                        },
+                        move |tool_req: &PluginToolCallRequest| -> Option<PluginToolCallResult> {
+                            let mut guard: RwLockWriteGuard<'_, PluginRegistry> =
+                                tool_registry.blocking_write();
+                            guard.dispatch_tool_call(tool_req)
+                        },
+                    ),
+                )
+            },
+        )
+    }
+
+    /// Starts the local PC [`PeerBridgeServer`] on a LAN-reachable `0.0.0.0:<port>` socket wired to this PC's live chat executor, generates a scannable ISO/IEC 18004 QR matrix, and updates `local_pair_qr_uri` and `local_pair_qr_matrix`.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<String, String>` - Generated `euv-pair://v1?...` pairing URI on success or diagnostic error string.
+    pub fn start_local_pc_bridge_with_qr(&self) -> Result<String, String> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            let msg: String = ERR_WASM_REMOTE_PAIR_UNSUPPORTED.to_string();
+            let _: bool = self.get_status_banner().set_if_changed(msg.clone());
+            Err(msg)
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.stop_local_peer_host();
+            self.sync_pc_bridge_active_model();
+            let raw_bind: String = self.get_host_bind_input().get_untracked();
+            let bind_addr: String = normalize_lan_bridge_bind_addr(&raw_bind);
+            let raw_token: String = self.get_peer_token_input().get_untracked();
+            let token_source: String = if raw_token.trim().is_empty() {
+                DEFAULT_PAIRING_TOKEN.to_string()
+            } else {
+                raw_token
+            };
+            let resolved_token: String = self.resolve_runtime_secret(&token_source);
+            let active_model_label: String = self.get_active_model().get_untracked();
+            let executor: RemoteChatExecutor = self.build_pc_remote_chat_executor();
+            let server: PeerBridgeServer = PeerBridgeServer::start_with_chat_executor(
+                &bind_addr,
+                resolved_token.clone(),
+                self.get_engine().clone(),
+                active_model_label,
+                executor,
+            )?;
+            let bound_port: u16 = server.bound_port();
+            let (device_id, device_name): (String, String) = match self
+                .get_engine()
+                .dispatch_rpc(AgentRpcRequest::GetDeviceInfo)
+            {
+                AgentRpcResponse::DeviceInfo(info) => (
+                    if info.get_device_id().trim().is_empty() {
+                        DEFAULT_LOCAL_PC_DEVICE_ID.to_string()
+                    } else {
+                        info.get_device_id().clone()
+                    },
+                    if info.get_display_name().trim().is_empty() {
+                        detect_local_device_name()
+                    } else {
+                        info.get_display_name().clone()
+                    },
+                ),
+                _ => (
+                    DEFAULT_LOCAL_PC_DEVICE_ID.to_string(),
+                    detect_local_device_name(),
+                ),
+            };
+            let workspace_name: String = self.workspace_folder_name();
+            let payload: PeerPairingPayload = build_local_pairing_payload(
+                &device_id,
+                &device_name,
+                bound_port,
+                &resolved_token,
+                &workspace_name,
+            );
+            let pair_uri: String = payload.to_pairing_uri();
+            let qr_matrix: Option<QrCodeMatrix> = encode_qr_matrix(&pair_uri).ok();
+            let advertised_url: String = payload.get_endpoint_url().clone();
+            {
+                let Self { bridge_host, .. } = self;
+                *bridge_host.borrow_mut() = Some(server);
+            }
+            let _: bool = self.get_host_bind_input().set_if_changed(bind_addr);
+            let _: bool = self.get_peer_token_input().set_if_changed(token_source);
+            let _: bool = self
+                .get_host_bridge_url()
+                .set_if_changed(advertised_url.clone());
+            let _: bool = self
+                .get_local_pair_qr_uri()
+                .set_if_changed(pair_uri.clone());
+            let _: bool = self.get_local_pair_qr_matrix().set(qr_matrix);
+            let status_msg: String = format!("PC pair bridge listening at {advertised_url}");
+            let _: bool = self.get_status_banner().set_if_changed(status_msg.clone());
+            self.persist_unified_client_config();
+            self.push_log(LogLevel::Info, LOG_SRC_PEER, status_msg);
+            Ok(pair_uri)
+        }
+    }
+
+    /// Stops the local PC QR pairing bridge and clears the advertised QR URI and matrix signals.
+    pub fn stop_local_pc_bridge(&self) {
+        self.stop_local_peer_host();
+        let _: bool = self
+            .get_status_banner()
+            .set_if_changed(PAIR_STATUS_BRIDGE_STOPPED.to_string());
+    }
+
+    /// Upserts a verified [`PairedPcProfile`] into `paired_pcs`, persists `paired_pcs.json`, and updates the status banner.
+    ///
+    /// # Arguments
+    ///
+    /// - `PairedPcProfile` - Verified paired PC profile.
+    ///
+    /// # Returns
+    ///
+    /// - `PairedPcProfile` - Saved paired PC profile.
+    fn apply_paired_pc_profile(&self, profile: PairedPcProfile) -> PairedPcProfile {
+        let mut store: PairedPcStore = PairedPcStore::new(
+            PAIRED_PC_STORE_VERSION,
+            self.get_paired_pcs().get_untracked(),
+        );
+        store.upsert_peer(profile.clone());
+        let _: bool = self.get_paired_pcs().set(store.get_peers().clone());
+        self.persist_paired_pcs_store();
+        let msg: String = format!(
+            "Paired PC `{}` ({})",
+            profile.get_name(),
+            profile.get_endpoint_url()
+        );
+        let _: bool = self.get_status_banner().set_if_changed(msg.clone());
+        self.push_log(LogLevel::Info, LOG_SRC_PEER, msg);
+        profile
+    }
+
+    /// Parses a scanned or pasted `euv-pair://v1?...` URI (or raw JSON payload), verifies reachability via `PeerBridgeClient::claim_pairing`, persists the PC in `paired_pcs.json`, and returns the verified [`PairedPcProfile`].
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Raw `euv-pair://v1?...` URI or JSON [`PeerPairingPayload`] string.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<PairedPcProfile, String>` - Verified paired PC profile or diagnostic error string.
+    pub fn pair_pc_from_uri(&self, raw_uri: &str) -> Result<PairedPcProfile, String> {
+        let payload: PeerPairingPayload = PeerPairingPayload::from_pairing_uri(raw_uri)?;
+        let client: PeerBridgeClient = PeerBridgeClient::new(
+            payload.get_endpoint_url().clone(),
+            payload.get_token().clone(),
+        );
+        let claim: RemotePairClaimResponse = client.claim_pairing()?;
+        let profile: PairedPcProfile = build_paired_pc_profile_from_claim(&payload, &claim);
+        Ok(self.apply_paired_pc_profile(profile))
+    }
+
+    /// Non-blocking background version of [`Self::pair_pc_from_uri`] that verifies and claims the PC off the UI thread and updates `paired_pcs` on completion.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Raw `euv-pair://v1?...` URI or JSON [`PeerPairingPayload`] string.
+    pub fn pair_pc_from_uri_async(&self, raw_uri: &str) {
+        let payload: PeerPairingPayload = match PeerPairingPayload::from_pairing_uri(raw_uri) {
+            Ok(parsed) => parsed,
+            Err(err_msg) => {
+                let notice: String = format!("Invalid pair URI: {err_msg}");
+                let _: bool = self.get_status_banner().set_if_changed(notice.clone());
+                self.push_log(LogLevel::Error, LOG_SRC_PEER, notice);
+                return;
+            }
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let (tx, rx): (Sender<VoiceAsyncEvent>, Receiver<VoiceAsyncEvent>) = channel();
+            {
+                let Self {
+                    pending_voice_rxs, ..
+                } = self;
+                pending_voice_rxs.borrow_mut().push(rx);
+            }
+            let _: bool = self.get_voice_busy().set_if_changed(true);
+            let _: bool = self
+                .get_status_banner()
+                .set_if_changed(MSG_PAIRING_IN_PROGRESS.to_string());
+            let _: JoinHandle<()> = spawn(move || {
+                let client: PeerBridgeClient = PeerBridgeClient::new(
+                    payload.get_endpoint_url().clone(),
+                    payload.get_token().clone(),
+                );
+                let outcome: Result<PairedPcProfile, String> =
+                    client
+                        .claim_pairing()
+                        .map(|claim: RemotePairClaimResponse| {
+                            build_paired_pc_profile_from_claim(&payload, &claim)
+                        });
+                let _: Result<(), SendError<VoiceAsyncEvent>> =
+                    tx.send(VoiceAsyncEvent::PairPcClaimed(outcome));
+            });
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _: PeerPairingPayload = payload;
+            let _: bool = self
+                .get_status_banner()
+                .set_if_changed(ERR_WASM_REMOTE_PAIR_UNSUPPORTED.to_string());
+        }
+    }
+
+    /// Removes a paired remote PC by `pc_id` from `paired_pcs` and persists the updated `paired_pcs.json` store.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Paired PC identifier to remove.
+    pub fn remove_paired_pc(&self, pc_id: &str) {
+        let mut store: PairedPcStore = PairedPcStore::new(
+            PAIRED_PC_STORE_VERSION,
+            self.get_paired_pcs().get_untracked(),
+        );
+        if store.remove_peer(pc_id) {
+            let remaining: Vec<PairedPcProfile> = store.get_peers().clone();
+            let empty_now: bool = remaining.is_empty();
+            let _: bool = self.get_paired_pcs().set(remaining);
+            if empty_now {
+                let _: bool = self.get_new_chat_target_picker_open().set_if_changed(false);
+            }
+            self.persist_paired_pcs_store();
+            let msg: String = format!("Removed paired PC `{pc_id}`.");
+            let _: bool = self.get_status_banner().set_if_changed(msg.clone());
+            self.push_log(LogLevel::Info, LOG_SRC_PEER, msg);
+        }
+    }
+
+    /// Registers an optional host-provided native QR scanner launcher callback (such as Android camera QR intent via JNI).
+    ///
+    /// # Arguments
+    ///
+    /// - `ScanFn` - Zero-argument callback that launches the platform's native QR scanner UI.
+    pub fn register_android_qr_scanner_callback<ScanFn>(&self, callback: ScanFn)
+    where
+        ScanFn: Fn() + Send + Sync + 'static,
+    {
+        let Self {
+            android_qr_scanner_cb,
+            ..
+        } = self;
+        *android_qr_scanner_cb.borrow_mut() = Some(Arc::new(callback));
+    }
+
+    /// Launches the native mobile QR code scanner (when registered or running on Android) to scan a PC's pairing QR code.
+    pub fn scan_qr_to_pair_pc(&self) {
+        let registered_cb: Option<AndroidQrScannerCallback> = {
+            let Self {
+                android_qr_scanner_cb,
+                ..
+            } = self;
+            android_qr_scanner_cb.borrow().clone()
+        };
+        if let Some(cb) = registered_cb {
+            let _: bool = self
+                .get_status_banner()
+                .set_if_changed(MSG_QR_SCANNER_OPEN.to_string());
+            cb();
+            return;
+        }
+        #[cfg(target_os = "android")]
+        {
+            if dispatch_native_action(NATIVE_ACTION_SCAN_QR, "", "") {
+                let _: bool = self
+                    .get_status_banner()
+                    .set_if_changed(MSG_QR_SCANNER_OPEN.to_string());
+                return;
+            }
+        }
+        let msg: String = ERR_QR_SCANNER_UNAVAILABLE.to_string();
+        let _: bool = self.get_status_banner().set_if_changed(msg.clone());
+        self.push_log(LogLevel::Info, LOG_SRC_PEER, msg);
+    }
+
+    /// Handles a raw QR code string delivered by the native mobile scanner (or JNI bridge), initiating non-blocking PC pairing when non-empty.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Scanned QR code payload (`euv-pair://v1?...` or JSON), or empty when cancelled.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when a non-empty scanned payload was accepted for pairing.
+    pub fn on_qr_code_scanned(&self, raw: &str) -> bool {
+        let trimmed: &str = raw.trim();
+        if trimmed.is_empty() {
+            let _: bool = self
+                .get_status_banner()
+                .set_if_changed(MSG_PAIRING_CANCELLED.to_string());
+            return false;
+        }
+        self.pair_pc_from_uri_async(trimmed);
+        true
+    }
+
+    /// Fires a non-blocking remote turn cancellation request to the paired PC owning `thread_id` when `thread_id` is a `RemotePc` thread.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Conversation thread identifier being cancelled.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn dispatch_remote_chat_cancel_async(&self, thread_id: &str) {
+        if let ThreadExecutionTarget::RemotePc { pc_id, .. } =
+            self.thread_execution_target(thread_id)
+            && let Some(peer) = self.find_paired_pc(&pc_id)
+        {
+            let tid: String = thread_id.to_string();
+            let endpoint: String = peer.get_endpoint_url().clone();
+            let token: String = peer.get_token().clone();
+            let _: JoinHandle<()> = spawn(move || {
+                let client: PeerBridgeClient = PeerBridgeClient::new(endpoint, token);
+                let _: Result<(), String> = client.cancel_remote_chat(&tid);
+            });
+        }
     }
 
     /// Connects to a remote PC or Mobile peer bridge endpoint, verifying token handshake and pulling remote device info.
@@ -5309,7 +5892,8 @@ impl AgentClientState {
             None,
         );
         let store: ModelConfigStore = self.get_model_store().get_untracked();
-        if store.active_profile().is_none() {
+        if !self.thread_execution_target(thread_id).is_remote() && store.active_profile().is_none()
+        {
             let action: DynamicUiBlock = DynamicUiBlock::ActionPanel {
                 title: MSG_NO_MODEL_TITLE.to_string(),
                 subtitle: MSG_NO_MODEL_DESC.to_string(),
@@ -5951,8 +6535,11 @@ impl AgentClientState {
                     let _: bool = self.get_task_charter().set(charter);
                     self.sync_active_thread_snapshot();
                 }
+                let active_id: String = self.get_active_thread_id().get_untracked();
                 let store: ModelConfigStore = self.get_model_store().get_untracked();
-                if store.active_profile().is_none() {
+                if !self.thread_execution_target(&active_id).is_remote()
+                    && store.active_profile().is_none()
+                {
                     let action: DynamicUiBlock = DynamicUiBlock::ActionPanel {
                         title: MSG_NO_MODEL_TITLE.to_string(),
                         subtitle: MSG_NO_MODEL_DESC.to_string(),
@@ -5970,7 +6557,6 @@ impl AgentClientState {
                     );
                     return;
                 }
-                let active_id: String = self.get_active_thread_id().get_untracked();
                 self.clear_pending_tool_resume_for_thread(&active_id);
                 self.spawn_llm_turn_for_thread(&active_id, &prompt_text, Vec::new());
             }
@@ -6035,6 +6621,18 @@ impl AgentClientState {
         llm_history: Vec<LlmChatMessage>,
         carry_queued_prompts: Vec<String>,
     ) {
+        if let ThreadExecutionTarget::RemotePc { pc_id, pc_name } =
+            self.thread_execution_target(thread_id)
+        {
+            self.spawn_remote_pc_llm_turn(
+                thread_id,
+                &pc_id,
+                &pc_name,
+                llm_history,
+                carry_queued_prompts,
+            );
+            return;
+        }
         let store: ModelConfigStore = self.get_model_store().get_untracked();
         let Some(mut profile) = store.active_profile().cloned() else {
             return;
@@ -6225,6 +6823,182 @@ impl AgentClientState {
                 ChatRole::Assistant,
                 CHAT_AUTHOR_CLIENT,
                 (ERR_WASM_LLM_UNSUPPORTED.to_string(), String::new()),
+                Vec::new(),
+                None,
+            );
+        }
+    }
+
+    /// Proxies an asynchronous streaming LLM agent turn for `thread_id` to the paired remote PC over `POST /api/v1/chat/stream`, feeding every live [`LlmStreamEvent`] into `active_thread_runs`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Target conversation thread identifier.
+    /// - `&str` - Target paired PC identifier.
+    /// - `&str` - Human-readable paired PC display name.
+    /// - `Vec<LlmChatMessage>` - Exact protocol-level conversation messages to execute on the PC.
+    /// - `Vec<String>` - Remaining FIFO queued follow-up prompts owned by `thread_id`.
+    fn spawn_remote_pc_llm_turn(
+        &self,
+        thread_id: &str,
+        pc_id: &str,
+        pc_name: &str,
+        llm_history: Vec<LlmChatMessage>,
+        carry_queued_prompts: Vec<String>,
+    ) {
+        let Some(peer) = self.find_paired_pc(pc_id) else {
+            let err_msg: String = ERR_PAIRED_PC_NOT_FOUND.to_string();
+            let _: bool = self.get_status_banner().set_if_changed(err_msg.clone());
+            let _: String = self.append_message_to_thread_returning_id(
+                thread_id,
+                ChatRole::Assistant,
+                CHAT_AUTHOR_CLIENT,
+                (err_msg, String::new()),
+                Vec::new(),
+                None,
+            );
+            return;
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let next_gen: u64 = self.bump_llm_generation_and_cancel_thread(thread_id);
+            let (tx, rx): (Sender<LlmStreamEvent>, Receiver<LlmStreamEvent>) = channel();
+            let cancel_flag: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+            let active_id: String = self.get_active_thread_id().get_untracked();
+            let is_foreground: bool = thread_id == active_id.as_str();
+            let display_pc_name: String = if peer.get_name().trim().is_empty() {
+                pc_name.to_string()
+            } else {
+                peer.get_name().clone()
+            };
+            let model_label: String = if peer.get_model_label().trim().is_empty() {
+                format!("{PAIR_REMOTE_AUTHOR_PREFIX} · {display_pc_name}")
+            } else {
+                format!(
+                    "{PAIR_REMOTE_AUTHOR_PREFIX} · {display_pc_name} ({})",
+                    peer.get_model_label()
+                )
+            };
+            let voice_call_live: bool = is_foreground && self.get_voice_call_open().get_untracked();
+            let new_run: ActiveThreadRun = ActiveThreadRun {
+                generation: next_gen,
+                rx,
+                cancel_flag: Arc::clone(&cancel_flag),
+                started_at: Instant::now(),
+                streaming_author: model_label.clone(),
+                streaming_text: String::new(),
+                streaming_reasoning: String::new(),
+                live_call_records: Vec::new(),
+                streaming_dynamic_blocks: Vec::new(),
+                client_control_rx: None,
+                queued_prompts: carry_queued_prompts.clone(),
+                active_tool_hint: THREAD_RUN_HINT_STARTING.to_string(),
+                provider_name: display_pc_name.clone(),
+                model_id: model_label.clone(),
+                voice_call_bound: voice_call_live,
+            };
+            {
+                let Self {
+                    active_thread_runs, ..
+                } = self;
+                let _: Option<ActiveThreadRun> = active_thread_runs
+                    .borrow_mut()
+                    .insert(thread_id.to_string(), new_run);
+            }
+            self.set_thread_run_state(
+                thread_id,
+                ThreadSidebarRuntime::new(
+                    ThreadRunStatus::Running,
+                    0,
+                    0,
+                    THREAD_RUN_HINT_STARTING.to_string(),
+                ),
+            );
+            if is_foreground {
+                let _: bool = self
+                    .get_streaming_msg_author()
+                    .set_if_changed(model_label.clone());
+                let _: bool = self
+                    .get_streaming_msg_content()
+                    .set_if_changed(String::new());
+                let _: bool = self
+                    .get_streaming_reasoning_content()
+                    .set_if_changed(String::new());
+                let _: bool = self.get_streaming_call_records().set(Vec::new());
+                let _: bool = self.get_streaming_dynamic_blocks().set(Vec::new());
+                let _: bool = self.get_queued_user_prompts().set(carry_queued_prompts);
+                let _: bool = self.get_composer_streaming().set_if_changed(true);
+                self.refresh_composer_telemetry();
+            }
+            let prefs_snap: UserPreferences = self.get_user_preferences().get_untracked();
+            let persona_trimmed: String = prefs_snap.get_custom_system_persona().trim().to_string();
+            if voice_call_live {
+                self.voice_call_controller().mark_llm_request_sent();
+            }
+            let custom_persona: Option<String> = match (persona_trimmed.is_empty(), voice_call_live)
+            {
+                (true, false) => None,
+                (true, true) => Some(VOICE_CALL_FAST_SYSTEM_DIRECTIVE.to_string()),
+                (false, false) => Some(persona_trimmed),
+                (false, true) => Some(format!(
+                    "{persona_trimmed}\n\n{VOICE_CALL_FAST_SYSTEM_DIRECTIVE}"
+                )),
+            };
+            let bg_charter: TaskCharter = if is_foreground {
+                self.get_task_charter().get_untracked()
+            } else {
+                self.get_threads()
+                    .get_untracked()
+                    .iter()
+                    .find(|t: &&AgentConversationThread| t.get_id().as_str() == thread_id)
+                    .map(|t: &AgentConversationThread| t.get_task_charter().clone())
+                    .unwrap_or_default()
+            };
+            let active_perm_mode: PermissionMode =
+                self.get_permission_policy().get_untracked().get_mode();
+            let bg_occupancy: u8 = self.context_occupancy_pct();
+            let bg_threshold: u8 = prefs_snap.sanitized().get_auto_compact_threshold_pct();
+            let stream_req: RemoteChatStreamRequest = RemoteChatStreamRequest::new(
+                thread_id.to_string(),
+                llm_history,
+                active_perm_mode,
+                custom_persona,
+                bg_charter,
+                bg_occupancy,
+                bg_threshold,
+            );
+            let endpoint_url: String = peer.get_endpoint_url().clone();
+            let auth_token: String = peer.get_token().clone();
+            self.push_log(
+                LogLevel::Info,
+                LOG_SRC_PEER,
+                format!("[{thread_id}] Proxying streaming turn to PC `{display_pc_name}` ({endpoint_url})"),
+            );
+            let _: JoinHandle<()> = spawn(move || {
+                let client: PeerBridgeClient = PeerBridgeClient::new(endpoint_url, auth_token);
+                let tx_stream: Sender<LlmStreamEvent> = tx.clone();
+                let res: LlmTurnOutcome = run_guarded_llm_worker(move || {
+                    client.stream_remote_chat(
+                        &stream_req,
+                        &cancel_flag,
+                        move |ev: LlmStreamEvent| {
+                            let _: Result<(), SendError<LlmStreamEvent>> = tx_stream.send(ev);
+                        },
+                    )
+                });
+                let _: Result<(), SendError<LlmStreamEvent>> =
+                    tx.send(LlmStreamEvent::Completed(res));
+            });
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _: (&PairedPcProfile, &str, Vec<LlmChatMessage>, Vec<String>) =
+                (&peer, pc_name, llm_history, carry_queued_prompts);
+            let _: String = self.append_message_to_thread_returning_id(
+                thread_id,
+                ChatRole::Assistant,
+                CHAT_AUTHOR_CLIENT,
+                (ERR_WASM_REMOTE_PAIR_UNSUPPORTED.to_string(), String::new()),
                 Vec::new(),
                 None,
             );
@@ -8212,6 +8986,16 @@ impl AgentClientState {
                             notice,
                             Vec::new(),
                         );
+                    }
+                },
+                VoiceAsyncEvent::PairPcClaimed(outcome) => match outcome {
+                    Ok(profile) => {
+                        let _: PairedPcProfile = self.apply_paired_pc_profile(profile);
+                    }
+                    Err(err_msg) => {
+                        let notice: String = format!("PC pairing failed: {err_msg}");
+                        let _: bool = self.get_status_banner().set_if_changed(notice.clone());
+                        self.push_log(LogLevel::Error, LOG_SRC_PEER, notice);
                     }
                 },
             }

@@ -1058,3 +1058,69 @@ pub(crate) const OS_ARG_PS_COMMAND: &str = "-Command";
 /// Windows PowerShell script opening a native `OpenFileDialog`.
 #[cfg(target_os = "windows")]
 pub(crate) const OS_SCRIPT_PS_PICK_FILE: &str = "Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.OpenFileDialog; if ($d.ShowDialog() -eq 'OK') { Write-Output $d.FileName }";
+
+/// JSON field key `execution_target` inside `threads.json`.
+pub(crate) const TKEY_EXECUTION_TARGET: &str = "execution_target";
+
+/// Filename for persistent paired PC profiles stored alongside `config.json`.
+pub(crate) const PAIRED_PCS_STORE_FILE_NAME: &str = "paired_pcs.json";
+
+/// Default LAN bind address when starting the PC QR pairing bridge.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const PC_BRIDGE_DEFAULT_LAN_BIND: &str = "0.0.0.0:8787";
+
+/// Loopback IPv4 prefix replaced with wildcard bind when hosting a LAN-reachable PC QR bridge.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const PC_BRIDGE_LOOPBACK_PREFIX: &str = "127.0.0.1:";
+
+/// Localhost prefix replaced with wildcard bind when hosting a LAN-reachable PC QR bridge.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const PC_BRIDGE_LOCALHOST_PREFIX: &str = "localhost:";
+
+/// Wildcard IPv4 host prefix enabling mobile phones on the same Wi-Fi LAN to connect.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const PC_BRIDGE_WILDCARD_PREFIX: &str = "0.0.0.0:";
+
+/// Status banner notice displayed when opening the native Android QR scanner.
+pub(crate) const MSG_QR_SCANNER_OPEN: &str = "Opening QR scanner…";
+
+/// Status banner notice displayed while verifying a scanned or pasted PC pairing URI.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const MSG_PAIRING_IN_PROGRESS: &str = "Pairing with PC…";
+
+/// Status banner notice displayed when a QR scan is cancelled without payload.
+pub(crate) const MSG_PAIRING_CANCELLED: &str = "QR scan cancelled.";
+
+/// Status banner notice displayed when a desktop or unsupported host clicks Scan QR.
+pub(crate) const ERR_QR_SCANNER_UNAVAILABLE: &str =
+    "Camera QR scanner unavailable on this platform — paste the euv-pair:// URI to pair.";
+
+/// Diagnostic shown when a Remote PC thread references a paired PC profile that was removed.
+pub(crate) const ERR_PAIRED_PC_NOT_FOUND: &str =
+    "Paired PC not found — please re-pair this PC in Settings > Peer.";
+
+/// Diagnostic returned by the PC bridge executor when no active LLM model is configured on the PC.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const ERR_PC_NO_ACTIVE_MODEL: &str = "Remote PC has no active LLM model configured.";
+
+/// Diagnostic returned on WebAssembly where native TCP pairing bridges are unavailable.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const ERR_WASM_REMOTE_PAIR_UNSUPPORTED: &str =
+    "Remote PC pairing requires a native desktop or mobile build.";
+
+/// Status notice emitted when the local PC pair bridge stops.
+pub(crate) const PAIR_STATUS_BRIDGE_STOPPED: &str = "PC pair bridge stopped.";
+
+/// Fallback author prefix for streaming replies proxied from a paired PC.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const PAIR_REMOTE_AUTHOR_PREFIX: &str = "PC";
+
+/// Default device identifier fallback when local device info returns an empty ID.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const DEFAULT_LOCAL_PC_DEVICE_ID: &str = "euv-pc-local";
+
+/// Prefix for synthetic paired PC identifiers when a claim response returns an empty device ID.
+pub(crate) const DEFAULT_PAIRED_PC_ID_PREFIX: &str = "pc-";
+
+/// Default display name for a paired PC when both claim and payload omit a name.
+pub(crate) const DEFAULT_PAIRED_PC_NAME: &str = "Paired PC";

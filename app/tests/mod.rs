@@ -9,6 +9,7 @@ mod theme_parity;
 mod tool_approval;
 mod ui_anomaly;
 mod wave10;
+mod wave11;
 mod wave9;
 
 use std::{

@@ -279,6 +279,9 @@ pub fn create_agent_app_for_mobile_host(
         state.register_android_folder_picker_callback(|| {
             let _: bool = dispatch_native_action(NATIVE_ACTION_PICK_DIRECTORY, "", "");
         });
+        state.register_android_qr_scanner_callback(|| {
+            let _: bool = dispatch_native_action(NATIVE_ACTION_SCAN_QR, "", "");
+        });
     }
     Ok((app, state))
 }
@@ -334,6 +337,21 @@ pub fn on_mobile_workspace_directory_picked(state: &AgentClientState, path: &str
         .ok()
         .flatten()
         .is_some()
+}
+
+/// Delivers a scanned QR code payload from the native mobile camera scanner onto `state`, initiating non-blocking PC pairing.
+///
+/// # Arguments
+///
+/// - `&AgentClientState` - Shared reactive client state.
+/// - `&str` - Raw scanned `euv-pair://v1?...` URI or JSON payload, or empty when cancelled.
+///
+/// # Returns
+///
+/// - `bool` - `true` when a non-empty payload was accepted for pairing.
+#[must_use]
+pub fn on_mobile_qr_code_scanned(state: &AgentClientState, raw: &str) -> bool {
+    state.on_qr_code_scanned(raw)
 }
 
 /// Runs a deterministic single-frame headless render smoke check of the agent client.

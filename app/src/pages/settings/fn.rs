@@ -2100,6 +2100,763 @@ fn mount_a2a_protocol_section(
         .mount()
 }
 
+/// Paints an ISO/IEC 18004 QR code matrix into `dl` inside `bounds` with a crisp white quiet zone and dark modules for 100% camera scan reliability in both Light and Dark themes.
+///
+/// # Arguments
+///
+/// - `&QrCodeMatrix` - Encoded QR code module matrix.
+/// - `Rect` - Target logical bounding rectangle (`180x180`).
+/// - `&mut DisplayList` - Destination vector display list.
+fn draw_qr_matrix_canvas(matrix: &QrCodeMatrix, bounds: Rect, dl: &mut DisplayList) {
+    dl.push(DrawCommand::FillRoundedRect {
+        rect: bounds,
+        color: SET_QR_QUIET_BG,
+        radius: CornerRadius::all(0.0),
+        border: Border::default(),
+    });
+    let n: usize = matrix.size();
+    if n == 0 {
+        return;
+    }
+    let total_modules: f32 = (n + 2 * SET_QR_QUIET_MODULES) as f32;
+    let side: f32 = bounds.get_width().min(bounds.get_height()).max(1.0);
+    let cell: f32 = (side / total_modules).floor().max(1.0);
+    let grid_px: f32 = cell * (n as f32);
+    let ox: f32 = bounds.get_x() + ((bounds.get_width() - grid_px) * 0.5).floor();
+    let oy: f32 = bounds.get_y() + ((bounds.get_height() - grid_px) * 0.5).floor();
+    for row in 0..n {
+        let mut col: usize = 0;
+        while col < n {
+            if !matrix.module(row, col) {
+                col += 1;
+                continue;
+            }
+            let run_start: usize = col;
+            while col < n && matrix.module(row, col) {
+                col += 1;
+            }
+            let run_w: f32 = ((col - run_start) as f32) * cell;
+            dl.push(DrawCommand::FillRoundedRect {
+                rect: Rect::new(
+                    ox + (run_start as f32) * cell,
+                    oy + (row as f32) * cell,
+                    run_w,
+                    cell,
+                ),
+                color: SET_QR_MODULE_DARK,
+                radius: CornerRadius::all(0.0),
+                border: Border::default(),
+            });
+        }
+    }
+}
+
+/// Mounts a compact fit-content `RADIUS_PILL` action button (`28px` uniform height) with matching idle and hover corner radius and live reactivity across all 34 themes.
+///
+/// # Arguments
+///
+/// - `String` - Button display label.
+/// - `String` - Accessible button label.
+/// - `EuvTone` - Semantic button tone (`Primary`, `Destructive`, or `Neutral`).
+/// - `ThemeTokens` - Active design tokens.
+/// - `F` - Click callback closure.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted fit-content pill button handle.
+#[must_use]
+fn mount_pair_fit_pill_btn<F>(
+    label: String,
+    a11y_label: String,
+    tone: EuvTone,
+    tokens: ThemeTokens,
+    on_click: F,
+) -> NodeId
+where
+    F: Fn(&UiEvent) + 'static,
+{
+    let init_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let pal: ThemePalette = init_tok.get_palette();
+    let geo: ThemeGeometry = init_tok.get_geometry();
+    let (idle_bg, hover_bg, fg, border_col): (Color, Color, Color, Color) = match tone {
+        EuvTone::Primary => {
+            let bg: Color = pal.get_primary();
+            let text_col: Color = pal.readable_foreground_with(pal.get_primary_foreground(), bg);
+            let hov: Color = blend_over(pal.get_background().with_alpha(32), bg);
+            (bg, hov, text_col, bg)
+        }
+        EuvTone::Destructive => {
+            let bg: Color = pal.get_destructive();
+            let text_col: Color =
+                pal.readable_foreground_with(pal.get_destructive_foreground(), bg);
+            let hov: Color = blend_over(pal.get_background().with_alpha(32), bg);
+            (bg, hov, text_col, bg)
+        }
+        EuvTone::Neutral | EuvTone::Success | EuvTone::Warning => (
+            pal.get_muted(),
+            pal.get_accent(),
+            pal.get_foreground(),
+            pal.get_border(),
+        ),
+    };
+    let lbl_style: Style = style! {
+        FontSize(SET_A2A_PILL_FONT_PX)
+        FontWeight::Medium
+        TextColor(fg)
+        FlexShrink(0.0)
+        PointerEvents::None
+    };
+    let btn_style: Style = style! {
+        Width(Length::FitContent)
+        Height(Length::Px(SET_ICON_BTN_PX))
+        FlexDirection::Row
+        AlignItems::Center
+        JustifyContent::Center
+        Padding(Edges::new(0.0, SET_PAIR_PILL_PAD_X_PX, 0.0, SET_PAIR_PILL_PAD_X_PX))
+        Background(idle_bg)
+        Border::new(geo.get_border_width(), border_col)
+        Radius(RADIUS_PILL)
+        FlexShrink(0.0)
+        CursorIcon::Pointer
+    };
+    let hover_paint: PaintStyle = style! {
+        Background(hover_bg)
+        Border::new(geo.get_border_width(), border_col)
+        Radius(RADIUS_PILL)
+    }
+    .get_paint();
+    let mut lbl_node: NodeId = NodeId::default();
+    let btn: NodeId = view! {
+        row {
+            style: btn_style
+            role: A11yRole::Button
+            a11y_label: a11y_label
+            on_click: on_click
+            text {
+                node_ref: lbl_node
+                style: lbl_style
+                { label }
+            }
+        }
+    };
+    let ctx: Context = current_context();
+    let handle_theme: SceneHandle = ctx.get_scene().clone();
+    let prev_key: Cell<ThemeKey> = Cell::new(init_tok.key());
+    let (pill_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        Effect::new(move || {
+            let live_tok: ThemeTokens = use_live_tokens(init_tok);
+            if prev_key.replace(live_tok.key()) == live_tok.key() {
+                return;
+            }
+            let lp: ThemePalette = live_tok.get_palette();
+            let lg: ThemeGeometry = live_tok.get_geometry();
+            let (next_idle, next_hov, next_fg, next_border): (Color, Color, Color, Color) =
+                match tone {
+                    EuvTone::Primary => {
+                        let bg: Color = lp.get_primary();
+                        let text_col: Color =
+                            lp.readable_foreground_with(lp.get_primary_foreground(), bg);
+                        let hov: Color = blend_over(lp.get_background().with_alpha(32), bg);
+                        (bg, hov, text_col, bg)
+                    }
+                    EuvTone::Destructive => {
+                        let bg: Color = lp.get_destructive();
+                        let text_col: Color =
+                            lp.readable_foreground_with(lp.get_destructive_foreground(), bg);
+                        let hov: Color = blend_over(lp.get_background().with_alpha(32), bg);
+                        (bg, hov, text_col, bg)
+                    }
+                    EuvTone::Neutral | EuvTone::Success | EuvTone::Warning => (
+                        lp.get_muted(),
+                        lp.get_accent(),
+                        lp.get_foreground(),
+                        lp.get_border(),
+                    ),
+                };
+            let next_hover: PaintStyle = style! {
+                Background(next_hov)
+                Border::new(lg.get_border_width(), next_border)
+                Radius(RADIUS_PILL)
+            }
+            .get_paint();
+            handle_theme.with_write(
+                |tree: &mut SceneTree| {
+                    if let Some(node) = tree.get_node_mut(btn) {
+                        let _: &mut PaintStyle = node
+                            .get_mut_style()
+                            .get_mut_paint()
+                            .set_background(Some(next_idle))
+                            .set_border(Border::new(lg.get_border_width(), next_border));
+                        let _: &mut SceneNode = node.set_hover_style(Some(next_hover));
+                        tree.mark_dirty(btn, DIRTY_PAINT);
+                    }
+                    if let Some(node) = tree.get_node_mut(lbl_node) {
+                        let _: &mut TextStyle =
+                            node.get_mut_style().get_mut_text().set_color(next_fg);
+                        tree.mark_dirty(lbl_node, DIRTY_PAINT);
+                    }
+                },
+                (),
+            );
+        })
+    });
+    ctx.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            if let Some(node) = tree.get_node_mut(btn) {
+                let _: &mut SceneNode = node.set_hover_style(Some(hover_paint));
+            }
+            mark_theme_owned(tree, &[btn, lbl_node]);
+            tree.attach_scope(btn, pill_scope);
+        },
+        (),
+    );
+    btn
+}
+
+/// Mounts the `Host This PC` QR Pairing Bridge section rendering a crisp GPU-drawn scannable `180x180` QR code, LAN endpoint URL, device name, and 1-click `Copy Pair URI` button.
+///
+/// # Arguments
+///
+/// - `&AgentClientState` - Shared reactive client state.
+/// - `ThemeTokens` - Active design tokens.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted `EuvSection` for PC QR pairing hosting.
+#[must_use]
+fn mount_host_pc_qr_section(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
+    let qr_matrix_hdr_sig: Signal<Option<QrCodeMatrix>> = state.get_local_pair_qr_matrix();
+    let st_hdr_action: AgentClientState = state.clone();
+    let build_hdr_action = move || -> Vec<NodeId> {
+        let live_tok: ThemeTokens = use_live_tokens(tokens);
+        let running: bool = qr_matrix_hdr_sig.get().is_some();
+        if running {
+            let st_stop: AgentClientState = st_hdr_action.clone();
+            let stop_btn: NodeId = mount_pair_fit_pill_btn(
+                SET_QR_BTN_STOP.to_string(),
+                SET_QR_BTN_STOP.to_string(),
+                EuvTone::Neutral,
+                live_tok,
+                move |_: &UiEvent| {
+                    st_stop.stop_local_pc_bridge();
+                },
+            );
+            vec![stop_btn]
+        } else {
+            let st_start: AgentClientState = st_hdr_action.clone();
+            let start_btn: NodeId = mount_pair_fit_pill_btn(
+                SET_QR_BTN_START.to_string(),
+                SET_QR_BTN_START.to_string(),
+                EuvTone::Primary,
+                live_tok,
+                move |_: &UiEvent| {
+                    if let Err(err_msg) = st_start.start_local_pc_bridge_with_qr() {
+                        st_start.push_log(LogLevel::Error, LOG_SRC_PEER, err_msg);
+                    }
+                },
+            );
+            vec![start_btn]
+        }
+    };
+    let hdr_action_slot_style: Style = style! {
+        FlexDirection::Row
+        AlignItems::Center
+        FlexShrink(0.0)
+    };
+    let hdr_action_slot: NodeId = view! {
+        row {
+            style: hdr_action_slot_style
+            bind_children: build_hdr_action
+        }
+    };
+    let qr_matrix_sig: Signal<Option<QrCodeMatrix>> = state.get_local_pair_qr_matrix();
+    let qr_uri_sig: Signal<String> = state.get_local_pair_qr_uri();
+    let host_url_sig: Signal<String> = state.get_host_bridge_url();
+    let st_qr_body: AgentClientState = state.clone();
+    let build_qr_body = move || -> Vec<NodeId> {
+        let live_tok: ThemeTokens = use_live_tokens(tokens);
+        let lp: ThemePalette = live_tok.get_palette();
+        let lg: ThemeGeometry = live_tok.get_geometry();
+        let matrix_opt: Option<QrCodeMatrix> = qr_matrix_sig.get();
+        let qr_uri: String = qr_uri_sig.get();
+        let host_url: String = host_url_sig.get();
+        let Some(matrix) = matrix_opt else {
+            let idle_row_style: Style = style! {
+                Width(Length::Percent(100.0))
+                FlexDirection::Column
+                Gap(SPACE_XS)
+                FlexShrink(0.0)
+            };
+            let badge: NodeId = view! {
+                EuvBadge {
+                    label: SET_QR_STATUS_STOPPED.to_string()
+                    tone: EuvTone::Neutral
+                    tokens: live_tok
+                }
+            };
+            let hint_style: Style = style! {
+                FontSize(12.0)
+                TextColor(lp.get_muted_foreground())
+                TextOverflow::Wrap
+            };
+            let idle_col: NodeId = view! {
+                column {
+                    style: idle_row_style
+                    { badge }
+                    text {
+                        style: hint_style
+                        { SET_QR_IDLE_HINT }
+                    }
+                }
+            };
+            return vec![idle_col];
+        };
+        let parsed_opt: Option<PeerPairingPayload> =
+            PeerPairingPayload::from_pairing_uri(&qr_uri).ok();
+        let dev_name: String = parsed_opt
+            .as_ref()
+            .map(|p: &PeerPairingPayload| p.get_device_name().clone())
+            .filter(|s: &String| !s.trim().is_empty())
+            .unwrap_or_else(detect_local_device_name);
+        let lan_url: String = parsed_opt
+            .as_ref()
+            .map(|p: &PeerPairingPayload| p.get_endpoint_url().clone())
+            .filter(|s: &String| !s.trim().is_empty())
+            .unwrap_or(host_url);
+        let ws_name: String = parsed_opt
+            .as_ref()
+            .map(|p: &PeerPairingPayload| p.get_workspace_name().clone())
+            .filter(|s: &String| !s.trim().is_empty())
+            .unwrap_or_else(|| st_qr_body.workspace_folder_name());
+        let canvas_style: Style = style! {
+            Width(Length::Px(SET_QR_CANVAS_PX))
+            Height(Length::Px(SET_QR_CANVAS_PX))
+            FlexShrink(0.0)
+        };
+        let paint_qr = move |bounds: Rect, dl: &mut DisplayList| {
+            draw_qr_matrix_canvas(&matrix, bounds, dl);
+        };
+        let qr_frame_style: Style = style! {
+            Width(Length::FitContent)
+            Height(Length::FitContent)
+            Padding(Edges::all(SET_QR_FRAME_PAD_PX))
+            Background(SET_QR_QUIET_BG)
+            Border::new(lg.get_border_width(), lp.get_border())
+            Radius(lg.get_radius_md())
+            FlexShrink(0.0)
+        };
+        let qr_box: NodeId = view! {
+            column {
+                style: qr_frame_style
+                role: A11yRole::Image
+                a11y_label: SET_QR_CANVAS_A11Y.to_string()
+                canvas {
+                    style: canvas_style
+                    painter: paint_qr
+                }
+            }
+        };
+        let live_badge: NodeId = view! {
+            EuvBadge {
+                label: SET_QR_STATUS_LIVE.to_string()
+                tone: EuvTone::Success
+                tokens: live_tok
+            }
+        };
+        let dev_style: Style = style! {
+            FontSize(13.5)
+            FontWeight::SemiBold
+            TextColor(lp.get_foreground())
+            TextOverflow::Wrap
+        };
+        let url_style: Style = style! {
+            FontFamily::Monospace
+            FontSize(11.5)
+            TextColor(lp.get_muted_foreground())
+            TextOverflow::Wrap
+        };
+        let hint_style: Style = style! {
+            FontSize(12.0)
+            TextColor(lp.get_muted_foreground())
+            TextOverflow::Wrap
+        };
+        let dev_meta: String = format!("{dev_name} · {ws_name}");
+        let uri_to_copy: String = qr_uri;
+        let st_copy: AgentClientState = st_qr_body.clone();
+        let copy_btn: NodeId = mount_pair_fit_pill_btn(
+            SET_QR_BTN_COPY_URI.to_string(),
+            SET_QR_BTN_COPY_URI.to_string(),
+            EuvTone::Neutral,
+            live_tok,
+            move |_: &UiEvent| {
+                let _: bool = current_context().copy_to_clipboard(uri_to_copy.as_str());
+                let _: bool = st_copy
+                    .get_status_banner()
+                    .set_if_changed(SET_QR_LOG_URI_COPIED.to_string());
+                st_copy.push_log(
+                    LogLevel::Info,
+                    SET_LOG_SRC_SETTINGS,
+                    SET_QR_LOG_URI_COPIED.to_string(),
+                );
+            },
+        );
+        let info_col_style: Style = style! {
+            FlexGrow(1.0)
+            FlexShrink(1.0)
+            FlexBasis(Length::Px(SET_QR_INFO_MIN_W_PX))
+            MinWidth(Length::Px(0.0))
+            FlexDirection::Column
+            Gap(SPACE_XS)
+        };
+        let layout_row_style: Style = style! {
+            Width(Length::Percent(100.0))
+            FlexDirection::Row
+            FlexWrap::Wrap
+            AlignItems::Center
+            Gap(SPACE_MD)
+            FlexShrink(0.0)
+        };
+        let content_row: NodeId = view! {
+            row {
+                style: layout_row_style
+                { qr_box }
+                column {
+                    style: info_col_style
+                    { live_badge }
+                    text {
+                        style: dev_style
+                        { dev_meta }
+                    }
+                    text {
+                        style: url_style
+                        { lan_url }
+                    }
+                    text {
+                        style: hint_style
+                        { SET_QR_LIVE_HINT }
+                    }
+                    { copy_btn }
+                }
+            }
+        };
+        vec![content_row]
+    };
+    let qr_body_host_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Column
+        FlexShrink(0.0)
+    };
+    let qr_body_host: NodeId = view! {
+        column {
+            style: qr_body_host_style
+            bind_children: build_qr_body
+        }
+    };
+    EuvSection::new(SET_SEC_QR_HOST_TITLE.to_string(), tokens)
+        .trailing_action(hdr_action_slot)
+        .style(style! { FlexShrink(0.0) })
+        .child(qr_body_host)
+        .mount()
+}
+
+/// Mounts the `Pair With a PC` section providing a single-row Pair URI input + `Pair` + `Scan QR` action bar and a reactive list of paired PCs with inline `28px` `New Chat` and `Remove` controls.
+///
+/// # Arguments
+///
+/// - `&AgentClientState` - Shared reactive client state.
+/// - `ThemeTokens` - Active design tokens.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted `EuvSection` for mobile-to-PC pairing and paired PC management.
+#[must_use]
+fn mount_pair_with_pc_section(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
+    let uri_draft: Signal<String> = Signal::new(String::new());
+    let uri_input: NodeId = view! {
+        EuvInput {
+            value: uri_draft
+            placeholder: SET_PAIR_URI_PLACEHOLDER.to_string()
+            tokens: tokens
+        }
+    };
+    let uri_wrap_style: Style = style! {
+        FlexGrow(1.0)
+        FlexShrink(1.0)
+        MinWidth(Length::Px(0.0))
+        FlexDirection::Column
+    };
+    let st_pair: AgentClientState = state.clone();
+    let on_pair = move |_: &UiEvent| {
+        let raw: String = uri_draft.get_untracked();
+        if raw.trim().is_empty() {
+            return;
+        }
+        st_pair.pair_pc_from_uri_async(&raw);
+        let _: bool = uri_draft.set(String::new());
+    };
+    let pair_btn_style: Style = style! {
+        Width(Length::FitContent)
+        FlexShrink(0.0)
+    };
+    let pair_btn: NodeId = view! {
+        EuvButton {
+            label: SET_PAIR_BTN_PAIR.to_string()
+            tokens: tokens
+            style: pair_btn_style
+            on_click: on_pair
+        }
+    };
+    let st_scan: AgentClientState = state.clone();
+    let on_scan_qr = move |_: &UiEvent| {
+        st_scan.scan_qr_to_pair_pc();
+    };
+    let scan_btn_style: Style = style! {
+        Width(Length::FitContent)
+        FlexShrink(0.0)
+    };
+    let scan_btn: NodeId = view! {
+        EuvButton {
+            label: SET_PAIR_BTN_SCAN_QR.to_string()
+            tokens: tokens
+            outline()
+            style: scan_btn_style
+            on_click: on_scan_qr
+        }
+    };
+    let input_row_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Row
+        AlignItems::Center
+        Gap(SPACE_XS)
+        FlexShrink(0.0)
+    };
+    let input_row: NodeId = view! {
+        row {
+            style: input_row_style
+            role: A11yRole::Group
+            a11y_label: SET_PAIR_URI_A11Y.to_string()
+            column {
+                style: uri_wrap_style
+                { uri_input }
+            }
+            { pair_btn }
+            { scan_btn }
+        }
+    };
+    let paired_pcs_sig: Signal<Vec<PairedPcProfile>> = state.get_paired_pcs();
+    let st_cards: AgentClientState = state.clone();
+    let build_paired_pc_cards = move || -> Vec<NodeId> {
+        let live_tok: ThemeTokens = use_live_tokens(tokens);
+        let lp: ThemePalette = live_tok.get_palette();
+        let lg: ThemeGeometry = live_tok.get_geometry();
+        let pcs: Vec<PairedPcProfile> = paired_pcs_sig.get();
+        if pcs.is_empty() {
+            let empty_style: Style = style! {
+                FontSize(12.0)
+                TextColor(lp.get_muted_foreground())
+                TextOverflow::Wrap
+            };
+            let empty_node: NodeId = view! {
+                text {
+                    style: empty_style
+                    { SET_PAIR_EMPTY_PCS }
+                }
+            };
+            return vec![empty_node];
+        }
+        let mut nodes: Vec<NodeId> = Vec::with_capacity(pcs.len());
+        for pc in pcs.into_iter() {
+            let pc_id: String = pc.get_id().clone();
+            let pc_name: String = pc.get_name().clone();
+            let ws_name: String = pc.get_workspace_name().clone();
+            let endpoint_url: String = pc.get_endpoint_url().clone();
+            let is_online: bool = pc.get_online();
+            let dot_col: Color = if is_online {
+                lp.get_success()
+            } else {
+                lp.get_muted_foreground()
+            };
+            let dot_style: Style = style! {
+                Width(Length::Px(SET_PAIR_DOT_PX))
+                Height(Length::Px(SET_PAIR_DOT_PX))
+                Radius(RADIUS_PILL)
+                Background(dot_col)
+                FlexShrink(0.0)
+            };
+            let name_style: Style = style! {
+                FontSize(13.0)
+                FontWeight::SemiBold
+                TextColor(lp.get_foreground())
+                FlexShrink(1.0)
+                MinWidth(Length::Px(0.0))
+                Overflow::Hidden
+                TextOverflow::Ellipsis
+            };
+            let ws_style: Style = style! {
+                FontSize(11.5)
+                TextColor(lp.get_muted_foreground())
+                FlexShrink(1.0)
+                MinWidth(Length::Px(0.0))
+                Overflow::Hidden
+                TextOverflow::Ellipsis
+            };
+            let url_style: Style = style! {
+                FontFamily::Monospace
+                FontSize(11.0)
+                TextColor(lp.get_muted_foreground())
+                Width(Length::Percent(100.0))
+                Overflow::Hidden
+                TextOverflow::Ellipsis
+            };
+            let header_left_style: Style = style! {
+                FlexDirection::Row
+                AlignItems::Center
+                Gap(SPACE_XS)
+                FlexGrow(1.0)
+                FlexShrink(1.0)
+                MinWidth(Length::Px(0.0))
+            };
+            let st_chat: AgentClientState = st_cards.clone();
+            let chat_pc_id: String = pc_id.clone();
+            let chat_pc_name: String = pc_name.clone();
+            let new_chat_btn: NodeId = mount_pair_fit_pill_btn(
+                SET_PAIR_BTN_NEW_CHAT.to_string(),
+                format!("{SET_PAIR_BTN_NEW_CHAT} {pc_name}"),
+                EuvTone::Primary,
+                live_tok,
+                move |_: &UiEvent| {
+                    let _: String =
+                        st_chat.create_new_thread_with_target(ThreadExecutionTarget::RemotePc {
+                            pc_id: chat_pc_id.clone(),
+                            pc_name: chat_pc_name.clone(),
+                        });
+                    st_chat.select_plugin_view(VIEW_ID_CORE_CHAT);
+                    let _: bool = st_chat
+                        .get_mobile_pane()
+                        .set_if_changed(MobileWorkspacePane::Chat);
+                    st_chat.close_overlay(OverlayLayer::SettingsModal);
+                    st_chat.close_overlay(OverlayLayer::TabletHistoryDrawer);
+                },
+            );
+            let st_rm: AgentClientState = st_cards.clone();
+            let rm_pc_id: String = pc_id;
+            let rm_btn: NodeId = mount_pair_fit_pill_btn(
+                SET_PAIR_BTN_REMOVE.to_string(),
+                format!("{SET_PAIR_BTN_REMOVE} {pc_name}"),
+                EuvTone::Destructive,
+                live_tok,
+                move |_: &UiEvent| {
+                    st_rm.remove_paired_pc(&rm_pc_id);
+                },
+            );
+            let card_actions_style: Style = style! {
+                FlexDirection::Row
+                AlignItems::Center
+                Gap(SPACE_XS)
+                FlexShrink(0.0)
+            };
+            let top_row_style: Style = style! {
+                Width(Length::Percent(100.0))
+                FlexDirection::Row
+                AlignItems::Center
+                JustifyContent::SpaceBetween
+                Gap(SPACE_XS)
+            };
+            let card_style: Style = style! {
+                Width(Length::Percent(100.0))
+                FlexDirection::Column
+                Gap(SPACE_XS)
+                Padding(Edges::all(SPACE_SM))
+                Background(lp.get_card())
+                Border::new(lg.get_border_width(), lp.get_border())
+                Radius(lg.get_radius_md())
+                FlexShrink(0.0)
+            };
+            let title_text: String = pc_name;
+            let card_node: NodeId = if ws_name.trim().is_empty() {
+                view! {
+                    column {
+                        style: card_style
+                        row {
+                            style: top_row_style
+                            row {
+                                style: header_left_style
+                                view {
+                                    style: dot_style
+                                }
+                                text {
+                                    style: name_style
+                                    { title_text }
+                                }
+                            }
+                        }
+                        text {
+                            style: url_style
+                            { endpoint_url }
+                        }
+                        row {
+                            style: card_actions_style
+                            { new_chat_btn }
+                            { rm_btn }
+                        }
+                    }
+                }
+            } else {
+                view! {
+                    column {
+                        style: card_style
+                        row {
+                            style: top_row_style
+                            row {
+                                style: header_left_style
+                                view {
+                                    style: dot_style
+                                }
+                                text {
+                                    style: name_style
+                                    { title_text }
+                                }
+                            }
+                            text {
+                                style: ws_style
+                                { ws_name }
+                            }
+                        }
+                        text {
+                            style: url_style
+                            { endpoint_url }
+                        }
+                        row {
+                            style: card_actions_style
+                            { new_chat_btn }
+                            { rm_btn }
+                        }
+                    }
+                }
+            };
+            nodes.push(card_node);
+        }
+        nodes
+    };
+    let pcs_list_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Column
+        Gap(SPACE_XS)
+        FlexShrink(0.0)
+    };
+    let pcs_list_host: NodeId = view! {
+        column {
+            style: pcs_list_style
+            bind_children: build_paired_pc_cards
+        }
+    };
+    EuvSection::new(SET_SEC_PAIR_PC_TITLE.to_string(), tokens)
+        .style(style! { FlexShrink(0.0) })
+        .child(input_row)
+        .child(pcs_list_host)
+        .mount()
+}
+
 /// Mounts the Peer Interop & Execution Safety tab with a 3-tier Approval Policy (`Ask` / `Auto` / `YOLO`), orthogonal read-only Plan Mode toggle, Local Host Bridge, Remote Peer Connection, and A2A Protocol controls.
 ///
 /// # Arguments
@@ -2420,6 +3177,8 @@ fn mount_peer_interop_tab(
         .mount();
     let a2a_section: NodeId =
         mount_a2a_protocol_section(state, tokens, pair_row_style, pair_cell_style);
+    let qr_host_section: NodeId = mount_host_pc_qr_section(state, tokens);
+    let pair_pc_section: NodeId = mount_pair_with_pc_section(state, tokens);
     let col_style: Style = style! {
         Width(Length::Percent(100.0))
         FlexDirection::Column
@@ -2429,6 +3188,8 @@ fn mount_peer_interop_tab(
     view! {
         column {
             style: col_style
+            { qr_host_section }
+            { pair_pc_section }
             { perm_section }
             { a2a_section }
             { storage_section }

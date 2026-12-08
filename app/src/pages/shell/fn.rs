@@ -1536,6 +1536,644 @@ fn navigate_home_to_chat(state: &AgentClientState) {
     state.close_overlay(OverlayLayer::CodeViewer);
 }
 
+/// Paints a compiled-in pure-Rust GPU vector desktop monitor icon representing a paired remote PC.
+///
+/// # Arguments
+///
+/// - `Rect` - Target logical bounding rectangle.
+/// - `&mut DisplayList` - Destination vector display list.
+/// - `Color` - Active foreground or accent stroke color.
+pub(crate) fn draw_remote_pc_monitor_icon(bounds: Rect, dl: &mut DisplayList, color: Color) {
+    let bx: f32 = bounds.get_x();
+    let by: f32 = bounds.get_y();
+    let bw: f32 = bounds.get_width().max(8.0);
+    let bh: f32 = bounds.get_height().max(8.0);
+    let stroke: f32 = (bw.min(bh) * 0.11).clamp(1.2, 1.8);
+    let screen_w: f32 = (bw - 2.0).max(6.0);
+    let screen_h: f32 = (bh * 0.62).max(5.0);
+    let screen_x: f32 = bx + 1.0;
+    let screen_y: f32 = by + 1.0;
+    dl.push(DrawCommand::FillRoundedRect {
+        rect: Rect::new(screen_x, screen_y, screen_w, screen_h),
+        color: color.with_alpha(30),
+        radius: CornerRadius::all(1.8),
+        border: Border::new(stroke, color),
+    });
+    let cx: f32 = bx + bw * 0.5;
+    let neck_top: f32 = screen_y + screen_h;
+    let base_y: f32 = by + bh - 1.5;
+    dl.push(DrawCommand::Line {
+        from: Point::new(cx, neck_top),
+        to: Point::new(cx, base_y),
+        color,
+        width: stroke,
+    });
+    let base_half: f32 = (bw * 0.28).max(2.6);
+    dl.push(DrawCommand::Line {
+        from: Point::new(cx - base_half, base_y),
+        to: Point::new(cx + base_half, base_y),
+        color,
+        width: stroke,
+    });
+}
+
+/// Paints a compiled-in pure-Rust GPU vector QR viewfinder icon for pairing a new PC.
+///
+/// # Arguments
+///
+/// - `Rect` - Target logical bounding rectangle.
+/// - `&mut DisplayList` - Destination vector display list.
+/// - `Color` - Active foreground color.
+fn draw_qr_scan_glyph(bounds: Rect, dl: &mut DisplayList, color: Color) {
+    let bx: f32 = bounds.get_x();
+    let by: f32 = bounds.get_y();
+    let bw: f32 = bounds.get_width().max(8.0);
+    let bh: f32 = bounds.get_height().max(8.0);
+    let stroke: f32 = (bw.min(bh) * 0.11).clamp(1.2, 1.8);
+    let cell: f32 = (bw.min(bh) * 0.34).max(3.2);
+    let pad: f32 = 1.2;
+    let rx: f32 = bx + bw - pad - cell;
+    let by_bot: f32 = by + bh - pad - cell;
+    for &(qx, qy) in [(bx + pad, by + pad), (rx, by + pad), (bx + pad, by_bot)].iter() {
+        dl.push(DrawCommand::FillRoundedRect {
+            rect: Rect::new(qx, qy, cell, cell),
+            color: color.with_alpha(28),
+            radius: CornerRadius::all(1.0),
+            border: Border::new(stroke, color),
+        });
+    }
+    let dot_s: f32 = (cell * 0.48).max(1.8);
+    dl.push(DrawCommand::FillRoundedRect {
+        rect: Rect::new(rx + cell * 0.12, by_bot + cell * 0.12, dot_s, dot_s),
+        color,
+        radius: CornerRadius::all(0.6),
+        border: Border::default(),
+    });
+    dl.push(DrawCommand::FillRoundedRect {
+        rect: Rect::new(rx + cell * 0.56, by_bot + cell * 0.56, dot_s, dot_s),
+        color,
+        radius: CornerRadius::all(0.6),
+        border: Border::default(),
+    });
+}
+
+/// Mounts the animated `+` New Chat Target Picker overlay allowing mobile and desktop users to start a new chat locally or proxied onto any paired remote PC.
+///
+/// # Arguments
+///
+/// - `&AgentClientState` - Shared reactive client state.
+/// - `ThemeTokens` - Active design tokens.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted reactive portal overlay handle.
+#[must_use]
+fn mount_new_chat_target_picker_overlay(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
+    let mut ctx: Context = current_context();
+    let init_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let pal: ThemePalette = init_tok.get_palette();
+    let open_sig: Signal<bool> = state.get_new_chat_target_picker_open();
+    let paired_sig: Signal<Vec<PairedPcProfile>> = state.get_paired_pcs();
+    let safe_sig: Signal<SafeAreaInsets> = ctx.get_safe_area();
+    let init_safe: SafeAreaInsets = safe_sig.get_untracked();
+    let init_pad: Edges = Edges::new(
+        init_safe.get_top().max(0.0) + SPACE_MD,
+        init_safe.get_right().max(0.0) + SPACE_MD,
+        init_safe.get_bottom().max(0.0) + SPACE_MD,
+        init_safe.get_left().max(0.0) + SPACE_MD,
+    );
+    let st_build: AgentClientState = state.clone();
+    let build_picker_card = move || -> Vec<NodeId> {
+        let is_open: bool = open_sig.get();
+        if !is_open {
+            return Vec::new();
+        }
+        let live_tok: ThemeTokens = use_live_tokens(tokens);
+        let lp: ThemePalette = live_tok.get_palette();
+        let lg: ThemeGeometry = live_tok.get_geometry();
+        let pcs: Vec<PairedPcProfile> = paired_sig.get();
+        let st_close: AgentClientState = st_build.clone();
+        let close_btn: NodeId = mount_icon_action_btn(
+            AppIconGlyph::Close,
+            SHELL_PICKER_CLOSE_A11Y,
+            SHELL_ICON_BTN_SM_PX,
+            live_tok,
+            move |_: &UiEvent| {
+                let _: bool = st_close
+                    .get_new_chat_target_picker_open()
+                    .set_if_changed(false);
+            },
+        );
+        let title_style: Style = style! {
+            FontSize(lg.get_font_body() + 1.0)
+            FontWeight::SemiBold
+            TextColor(lp.get_foreground())
+            FlexShrink(1.0)
+            MinWidth(Length::Px(0.0))
+            Overflow::Hidden
+            TextOverflow::Ellipsis
+        };
+        let hdr_style: Style = style! {
+            Width(Length::Percent(100.0))
+            FlexDirection::Row
+            AlignItems::Center
+            JustifyContent::SpaceBetween
+            Gap(SPACE_SM)
+            Padding(Edges::new(SPACE_SM, SPACE_MD, SPACE_SM, SPACE_MD))
+            Background(lp.get_card())
+            FlexShrink(0.0)
+        };
+        let hdr_row: NodeId = view! {
+            row {
+                style: hdr_style
+                text {
+                    style: title_style
+                    { SHELL_PICKER_TITLE }
+                }
+                { close_btn }
+            }
+        };
+        let top_div: NodeId = EuvDivider::horizontal(live_tok).mount();
+        let opt_radius: f32 = lg.get_radius_md();
+        let opt_border_w: f32 = lg.get_border_width();
+        let opt_border_col: Color = lp.get_border();
+        let icon_box_bg: Color = lp.get_muted();
+        let icon_fg: Color = lp.get_foreground();
+        let pri_fg: Color = lp.get_primary();
+        let mut option_nodes: Vec<NodeId> = Vec::with_capacity(pcs.len() + 1);
+        let local_icon_style: Style = style! {
+            Width(Length::Px(SHELL_PICKER_ICON_PX))
+            Height(Length::Px(SHELL_PICKER_ICON_PX))
+            PointerEvents::None
+        };
+        let local_box_style: Style = style! {
+            Width(Length::Px(SHELL_PICKER_ICON_BOX_PX))
+            Height(Length::Px(SHELL_PICKER_ICON_BOX_PX))
+            FlexDirection::Row
+            AlignItems::Center
+            JustifyContent::Center
+            Background(icon_box_bg)
+            Radius(lg.get_radius_sm())
+            FlexShrink(0.0)
+            PointerEvents::None
+        };
+        let local_title_style: Style = style! {
+            FontSize(13.0)
+            FontWeight::SemiBold
+            TextColor(lp.get_foreground())
+            Overflow::Hidden
+            TextOverflow::Ellipsis
+            PointerEvents::None
+        };
+        let local_sub_style: Style = style! {
+            FontSize(11.0)
+            TextColor(lp.get_muted_foreground())
+            Overflow::Hidden
+            TextOverflow::Ellipsis
+            PointerEvents::None
+        };
+        let text_col_style: Style = style! {
+            FlexGrow(1.0)
+            FlexShrink(1.0)
+            MinWidth(Length::Px(0.0))
+            FlexDirection::Column
+            Gap(2.0)
+            PointerEvents::None
+        };
+        let opt_row_style: Style = style! {
+            Width(Length::Percent(100.0))
+            Height(Length::Px(SHELL_PICKER_ROW_H_PX))
+            FlexDirection::Row
+            AlignItems::Center
+            Gap(SPACE_SM)
+            Padding(Edges::new(0.0, SPACE_SM, 0.0, SPACE_SM))
+            Background(COLOR_TRANSPARENT)
+            Border::new(opt_border_w, opt_border_col)
+            Radius(opt_radius)
+            Overflow::Hidden
+            FlexShrink(0.0)
+            CursorIcon::Pointer
+        };
+        let opt_hover_paint: PaintStyle = style! {
+            Background(lp.get_accent())
+            Border::new(opt_border_w, opt_border_col)
+            Radius(opt_radius)
+        }
+        .get_paint();
+        let st_local: AgentClientState = st_build.clone();
+        let on_local = move |_: &UiEvent| {
+            let _: String = st_local.create_new_thread_with_target(ThreadExecutionTarget::Local);
+            navigate_home_to_chat(&st_local);
+        };
+        let paint_cpu = move |bounds: Rect, dl: &mut DisplayList| {
+            draw_app_icon_glyph(AppIconGlyph::Cpu, bounds, dl, icon_fg);
+        };
+        let local_row: NodeId = view! {
+            row {
+                style: opt_row_style
+                role: A11yRole::Button
+                a11y_label: SHELL_PICKER_LOCAL_TITLE.to_string()
+                on_click: on_local
+                row {
+                    style: local_box_style
+                    canvas {
+                        style: local_icon_style
+                        painter: paint_cpu
+                    }
+                }
+                column {
+                    style: text_col_style
+                    text {
+                        style: local_title_style
+                        { SHELL_PICKER_LOCAL_TITLE }
+                    }
+                    text {
+                        style: local_sub_style
+                        { SHELL_PICKER_LOCAL_SUB }
+                    }
+                }
+            }
+        };
+        let cur_ctx: Context = current_context();
+        cur_ctx.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                if let Some(node) = tree.get_node_mut(local_row) {
+                    let _: &mut SceneNode = node.set_hover_style(Some(opt_hover_paint));
+                }
+            },
+            (),
+        );
+        option_nodes.push(local_row);
+        for pc in pcs.into_iter() {
+            let pc_id: String = pc.get_id().clone();
+            let pc_name: String = pc.get_name().clone();
+            let ws_name: String = pc.get_workspace_name().clone();
+            let subtitle: String = if ws_name.trim().is_empty() {
+                pc.get_endpoint_url().clone()
+            } else {
+                ws_name
+            };
+            let is_online: bool = pc.get_online();
+            let dot_col: Color = if is_online {
+                lp.get_success()
+            } else {
+                lp.get_muted_foreground()
+            };
+            let pc_box_bg: Color = blend_over(pri_fg.with_alpha(28), lp.get_card());
+            let pc_icon_fg: Color = lp.readable_foreground_with(pri_fg, pc_box_bg);
+            let pc_box_style: Style = style! {
+                Width(Length::Px(SHELL_PICKER_ICON_BOX_PX))
+                Height(Length::Px(SHELL_PICKER_ICON_BOX_PX))
+                FlexDirection::Row
+                AlignItems::Center
+                JustifyContent::Center
+                Background(pc_box_bg)
+                Radius(lg.get_radius_sm())
+                FlexShrink(0.0)
+                PointerEvents::None
+            };
+            let pc_dot_style: Style = style! {
+                Width(Length::Px(SHELL_PICKER_DOT_PX))
+                Height(Length::Px(SHELL_PICKER_DOT_PX))
+                Radius(RADIUS_PILL)
+                Background(dot_col)
+                FlexShrink(0.0)
+                PointerEvents::None
+            };
+            let name_line_style: Style = style! {
+                Width(Length::Percent(100.0))
+                FlexDirection::Row
+                AlignItems::Center
+                Gap(SPACE_XS)
+                PointerEvents::None
+            };
+            let st_pc: AgentClientState = st_build.clone();
+            let click_pc_id: String = pc_id;
+            let click_pc_name: String = pc_name.clone();
+            let on_pc = move |_: &UiEvent| {
+                let _: String =
+                    st_pc.create_new_thread_with_target(ThreadExecutionTarget::RemotePc {
+                        pc_id: click_pc_id.clone(),
+                        pc_name: click_pc_name.clone(),
+                    });
+                navigate_home_to_chat(&st_pc);
+            };
+            let paint_pc = move |bounds: Rect, dl: &mut DisplayList| {
+                draw_remote_pc_monitor_icon(bounds, dl, pc_icon_fg);
+            };
+            let pc_a11y: String = format!("{SHELL_BTN_NEW_CHAT} {pc_name}");
+            let pc_row: NodeId = view! {
+                row {
+                    style: opt_row_style
+                    role: A11yRole::Button
+                    a11y_label: pc_a11y
+                    on_click: on_pc
+                    row {
+                        style: pc_box_style
+                        canvas {
+                            style: local_icon_style
+                            painter: paint_pc
+                        }
+                    }
+                    column {
+                        style: text_col_style
+                        row {
+                            style: name_line_style
+                            view {
+                                style: pc_dot_style
+                            }
+                            text {
+                                style: local_title_style
+                                { pc_name }
+                            }
+                        }
+                        text {
+                            style: local_sub_style
+                            { subtitle }
+                        }
+                    }
+                }
+            };
+            cur_ctx.get_scene().with_write(
+                |tree: &mut SceneTree| {
+                    if let Some(node) = tree.get_node_mut(pc_row) {
+                        let _: &mut SceneNode = node.set_hover_style(Some(opt_hover_paint));
+                    }
+                },
+                (),
+            );
+            option_nodes.push(pc_row);
+        }
+        let options_list_style: Style = style! {
+            Width(Length::Percent(100.0))
+            FlexDirection::Column
+            Gap(SPACE_XS)
+            Padding(Edges::all(SPACE_SM))
+            FlexShrink(0.0)
+        };
+        let options_scroll_style: Style = style! {
+            Width(Length::Percent(100.0))
+            FlexShrink(1.0)
+            MinHeight(Length::Px(0.0))
+            FlexDirection::Column
+            Overflow::Scroll
+        };
+        let mut options_col: NodeId = NodeId::default();
+        let options_scroll: NodeId = view! {
+            scroll {
+                style: options_scroll_style
+                column {
+                    node_ref: options_col
+                    style: options_list_style
+                }
+            }
+        };
+        cur_ctx.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                tree.append_children(options_col, &option_nodes);
+            },
+            (),
+        );
+        let bot_div: NodeId = EuvDivider::horizontal(live_tok).mount();
+        let footer_btn_style: Style = style! {
+            Width(Length::Percent(100.0))
+            Height(Length::Px(SHELL_PICKER_FOOTER_H_PX))
+            FlexDirection::Row
+            AlignItems::Center
+            JustifyContent::Center
+            Gap(SPACE_XS)
+            Padding(Edges::new(0.0, SPACE_SM, 0.0, SPACE_SM))
+            Background(lp.get_muted())
+            Border::new(opt_border_w, opt_border_col)
+            Radius(opt_radius)
+            CursorIcon::Pointer
+            FlexShrink(0.0)
+        };
+        let footer_hover_paint: PaintStyle = style! {
+            Background(lp.get_accent())
+            Border::new(opt_border_w, opt_border_col)
+            Radius(opt_radius)
+        }
+        .get_paint();
+        let footer_lbl_style: Style = style! {
+            FontSize(12.5)
+            FontWeight::Medium
+            TextColor(lp.get_foreground())
+            FlexShrink(0.0)
+            PointerEvents::None
+        };
+        let paint_qr_icon = move |bounds: Rect, dl: &mut DisplayList| {
+            draw_qr_scan_glyph(bounds, dl, icon_fg);
+        };
+        let st_pair_new: AgentClientState = st_build.clone();
+        let on_pair_new = move |_: &UiEvent| {
+            let _: bool = st_pair_new
+                .get_new_chat_target_picker_open()
+                .set_if_changed(false);
+            st_pair_new.close_overlay(OverlayLayer::TabletHistoryDrawer);
+            st_pair_new.push_overlay(OverlayLayer::SettingsModal);
+            st_pair_new.scan_qr_to_pair_pc();
+        };
+        let pair_new_btn: NodeId = view! {
+            row {
+                style: footer_btn_style
+                role: A11yRole::Button
+                a11y_label: SHELL_PICKER_PAIR_NEW.to_string()
+                on_click: on_pair_new
+                canvas {
+                    style: local_icon_style
+                    painter: paint_qr_icon
+                }
+                text {
+                    style: footer_lbl_style
+                    { SHELL_PICKER_PAIR_NEW }
+                }
+            }
+        };
+        let footer_wrap_style: Style = style! {
+            Width(Length::Percent(100.0))
+            FlexDirection::Column
+            Padding(Edges::all(SPACE_SM))
+            Background(lp.get_card())
+            FlexShrink(0.0)
+        };
+        let footer_wrap: NodeId = view! {
+            column {
+                style: footer_wrap_style
+                { pair_new_btn }
+            }
+        };
+        let st_esc: AgentClientState = st_build.clone();
+        let on_esc = move |ev: &UiEvent| {
+            if let UiEventKind::KeyDown(KeyCode::Escape, _) = ev.get_kind() {
+                let _: bool = st_esc
+                    .get_new_chat_target_picker_open()
+                    .set_if_changed(false);
+            }
+        };
+        let card_style: Style = style! {
+            Width(Length::Percent(92.0))
+            MaxWidth(Length::Px(SHELL_PICKER_MAX_W_PX))
+            MaxHeight(Length::Percent(76.0))
+            FlexDirection::Column
+            Background(lp.get_card())
+            Border::new(opt_border_w, opt_border_col)
+            Radius(lg.get_radius_xl())
+            Overflow::Hidden
+            lg.get_shadow_lg()
+        };
+        let card_node: NodeId = view! {
+            column {
+                style: card_style
+                role: A11yRole::Dialog
+                a11y_label: SHELL_PICKER_DIALOG_A11Y.to_string()
+                on_key: on_esc
+                { hdr_row }
+                { top_div }
+                { options_scroll }
+                { bot_div }
+                { footer_wrap }
+            }
+        };
+        let reduced: bool = is_app_reduced_motion(&st_build);
+        cur_ctx.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                if let Some(node) = tree.get_node_mut(pair_new_btn) {
+                    let _: &mut SceneNode = node.set_hover_style(Some(footer_hover_paint));
+                }
+                let mut stack: Vec<NodeId> = vec![card_node];
+                while let Some(nid) = stack.pop() {
+                    tree.set_theme_owned(nid, true);
+                    for child in tree.children_iter(nid) {
+                        stack.push(child);
+                    }
+                }
+                animate_reveal_section(tree, card_node, reduced);
+            },
+            (),
+        );
+        vec![card_node]
+    };
+    let dismiss_wrap_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Height(Length::Percent(100.0))
+        FlexDirection::Column
+        JustifyContent::Center
+        AlignItems::Center
+    };
+    let portal_style: Style = style! {
+        Position::Fixed
+        Inset(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        Width(Length::Percent(100.0))
+        Height(Length::Percent(100.0))
+        Padding(init_pad)
+        JustifyContent::Center
+        AlignItems::Center
+        Background(pal.get_overlay())
+        PointerEvents::None
+        StopScrollPropagation(true)
+        ZIndex(Z_INDEX_MODAL + 20)
+        Display::None
+    };
+    let mut dismiss_wrap: NodeId = NodeId::default();
+    let backdrop: NodeId = view! {
+        portal {
+            style: portal_style
+            column {
+                node_ref: dismiss_wrap
+                style: dismiss_wrap_style
+                bind_children: build_picker_card
+            }
+        }
+    };
+    let st_dismiss: AgentClientState = state.clone();
+    ctx.on_click(dismiss_wrap, move |ui_event: &UiEvent| {
+        if ui_event.get_target() == dismiss_wrap {
+            let _: bool = st_dismiss
+                .get_new_chat_target_picker_open()
+                .set_if_changed(false);
+        }
+    });
+    let handle_open: SceneHandle = ctx.get_scene().clone();
+    let handle_theme: SceneHandle = ctx.get_scene().clone();
+    let handle_safe: SceneHandle = ctx.get_scene().clone();
+    let (picker_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        let _: Effect = Effect::new(move || {
+            let is_open: bool = open_sig.get();
+            handle_open.with_write(
+                |tree: &mut SceneTree| {
+                    if let Some(node) = tree.get_node_mut(backdrop) {
+                        let _: &mut LayoutStyle = node
+                            .get_mut_style()
+                            .get_mut_layout()
+                            .set_display(if is_open {
+                                Display::Flex
+                            } else {
+                                Display::None
+                            });
+                        let _: &mut PaintStyle = node
+                            .get_mut_style()
+                            .get_mut_paint()
+                            .set_pointer_events(if is_open {
+                                PointerEvents::Auto
+                            } else {
+                                PointerEvents::None
+                            });
+                        tree.mark_dirty(backdrop, DIRTY_LAYOUT | DIRTY_PAINT);
+                    }
+                    if !is_open {
+                        tree.clear_subtree_hover(backdrop);
+                    }
+                },
+                (),
+            );
+        });
+        let _: Effect = Effect::new(move || {
+            let live_tok: ThemeTokens = use_live_tokens(init_tok);
+            let lp: ThemePalette = live_tok.get_palette();
+            handle_theme.with_write(
+                |tree: &mut SceneTree| {
+                    if let Some(node) = tree.get_node_mut(backdrop) {
+                        let _: &mut PaintStyle = node
+                            .get_mut_style()
+                            .get_mut_paint()
+                            .set_background(Some(lp.get_overlay()));
+                        tree.mark_dirty(backdrop, DIRTY_PAINT);
+                    }
+                },
+                (),
+            );
+        });
+        Effect::new(move || {
+            let safe: SafeAreaInsets = safe_sig.get();
+            let next_pad: Edges = Edges::new(
+                safe.get_top().max(0.0) + SPACE_MD,
+                safe.get_right().max(0.0) + SPACE_MD,
+                safe.get_bottom().max(0.0) + SPACE_MD,
+                safe.get_left().max(0.0) + SPACE_MD,
+            );
+            handle_safe.with_write(
+                |tree: &mut SceneTree| {
+                    if let Some(node) = tree.get_node_mut(backdrop) {
+                        let _: &mut LayoutStyle =
+                            node.get_mut_style().get_mut_layout().set_padding(next_pad);
+                        tree.mark_dirty(backdrop, DIRTY_LAYOUT | DIRTY_PAINT);
+                    }
+                },
+                (),
+            );
+        })
+    });
+    ctx.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            mark_theme_owned(tree, &[backdrop, dismiss_wrap]);
+            tree.attach_scope(backdrop, picker_scope);
+        },
+        (),
+    );
+    backdrop
+}
+
 /// Mounts the unified Codex-style top header bar adapting cleanly to `Desktop`, `Tablet`, and `Mobile` viewports, with the Euv brand mark and clickable title returning to Chat home.
 ///
 /// # Arguments
@@ -1829,6 +2467,7 @@ pub(crate) fn mount_workspace_header(
         Background(pal.get_card())
         FlexShrink(0.0)
     };
+    let mut right_group_node: NodeId = NodeId::default();
     let header_row: NodeId = view! {
         row {
             style: header_style
@@ -1838,6 +2477,7 @@ pub(crate) fn mount_workspace_header(
                 { brand_node }
             }
             row {
+                node_ref: right_group_node
                 style: right_group_style
                 { yolo_slot }
                 { theme_btn }
@@ -1845,6 +2485,29 @@ pub(crate) fn mount_workspace_header(
             }
         }
     };
+    if vp_mode != WorkspaceViewportMode::Desktop {
+        let st_new_top: AgentClientState = state.clone();
+        let on_new_top = move |_: &UiEvent| {
+            st_new_top.request_new_chat_from_plus_button();
+            if !st_new_top.get_new_chat_target_picker_open().get_untracked() {
+                navigate_home_to_chat(&st_new_top);
+            }
+        };
+        let top_plus_btn: NodeId = mount_icon_action_btn(
+            AppIconGlyph::Plus,
+            SHELL_BTN_NEW_CHAT,
+            SHELL_ICON_BTN_SIZE_PX,
+            init_tok,
+            on_new_top,
+        );
+        let ctx_plus: Context = current_context();
+        ctx_plus.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                tree.append_child(right_group_node, top_plus_btn);
+            },
+            (),
+        );
+    }
     let ctx_hdr: Context = current_context();
     let handle_hdr_safe: SceneHandle = ctx_hdr.get_scene().clone();
     let handle_hdr_theme: SceneHandle = ctx_hdr.get_scene().clone();
@@ -2713,6 +3376,7 @@ pub fn mount_agent_root(state: &AgentClientState) -> NodeId {
             sheet_root
         },
     );
+    let new_chat_picker_overlay: NodeId = mount_new_chat_target_picker_overlay(state, tokens);
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
             tree.append_children(
@@ -2727,6 +3391,7 @@ pub fn mount_agent_root(state: &AgentClientState) -> NodeId {
                     palette_slot,
                     voice_call_slot,
                     dynamic_webview_slot,
+                    new_chat_picker_overlay,
                 ],
             );
             tree.attach_scope(root_node, global_scope);

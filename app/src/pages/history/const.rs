@@ -55,6 +55,9 @@ pub const HIST_GLYPH_DONE: &str = "✓";
 /// Failure cross glyph rendered inside a failed thread badge.
 pub const HIST_GLYPH_FAILED: &str = "✕";
 
+/// Compact accent pill prefix rendered on sidebar thread rows executing on a paired remote PC.
+pub const HIST_REMOTE_PC_PREFIX: &str = "PC · ";
+
 /// Subtle amber warning surface fill alpha (`~0.14`) applied to inactive threads awaiting approval.
 pub(crate) const HIST_APPROVAL_BG_ALPHA: u8 = 36;
 
@@ -78,3 +81,6 @@ pub(crate) const HIST_BRAND_ICON_PX: f32 = 15.0;
 
 /// Built-in vector status glyph icon size in logical pixels inside thread status badges.
 pub(crate) const HIST_STATUS_ICON_PX: f32 = 10.0;
+
+/// Maximum logical width in pixels for the compact `PC · <name>` sidebar pill badge.
+pub(crate) const HIST_REMOTE_BADGE_MAX_W_PX: f32 = 126.0;

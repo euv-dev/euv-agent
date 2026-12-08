@@ -4,6 +4,18 @@ pub const MAX_BRIDGE_BODY_BYTES: usize = 4 * 1024 * 1024;
 /// Socket read and write timeout in seconds preventing stalled peer connections.
 pub const BRIDGE_IO_TIMEOUT_SECS: u64 = 5;
 
+/// Socket write timeout in seconds used while streaming long-running remote chat SSE turns.
+pub const BRIDGE_STREAM_WRITE_TIMEOUT_SECS: u64 = 60;
+
+/// HTTP client timeout in seconds for pairing claim and remote cancel control calls.
+pub const BRIDGE_CONTROL_HTTP_TIMEOUT_SECS: u64 = 10;
+
+/// HTTP client timeout in seconds for HTTPS remote chat SSE fallback requests.
+pub const BRIDGE_HTTPS_STREAM_TIMEOUT_SECS: u64 = 300;
+
+/// Polling read timeout in milliseconds used by `stream_remote_chat` to observe `cancel_flag` promptly.
+pub const BRIDGE_SSE_POLL_TIMEOUT_MS: u64 = 200;
+
 /// HTTP scheme prefix stripped when parsing peer endpoint URLs.
 pub const HTTP_SCHEME_PREFIX: &str = "http://";
 
@@ -21,6 +33,39 @@ pub const HTTP_METHOD_OPTIONS: &str = "OPTIONS";
 
 /// Lowercase Content-Length header name.
 pub const HEADER_CONTENT_LENGTH: &str = "content-length";
+
+/// Lowercase Authorization header name checked for `Bearer <token>` credentials.
+pub const HEADER_AUTHORIZATION_LOWER: &str = "authorization";
+
+/// Outgoing Authorization HTTP header name.
+pub const HEADER_BRIDGE_AUTHORIZATION: &str = "Authorization";
+
+/// Outgoing Content-Type HTTP header name.
+pub const HEADER_BRIDGE_CONTENT_TYPE: &str = "Content-Type";
+
+/// Outgoing Accept HTTP header name.
+pub const HEADER_BRIDGE_ACCEPT: &str = "Accept";
+
+/// Lowercase Transfer-Encoding HTTP header name.
+pub const HEADER_TRANSFER_ENCODING_LOWER: &str = "transfer-encoding";
+
+/// Chunked transfer encoding marker token.
+pub const TRANSFER_ENCODING_CHUNKED: &str = "chunked";
+
+/// Bearer token prefix in `Authorization` headers.
+pub const BRIDGE_BEARER_PREFIX: &str = "Bearer ";
+
+/// Lowercase bearer prefix used for case-insensitive header parsing.
+pub const BRIDGE_BEARER_PREFIX_LOWER: &str = "bearer ";
+
+/// JSON MIME content type for peer control and RPC endpoints.
+pub const BRIDGE_MIME_JSON: &str = "application/json";
+
+/// Server-Sent Events MIME content type for remote chat streams.
+pub const BRIDGE_MIME_EVENT_STREAM: &str = "text/event-stream";
+
+/// SSE data line prefix emitted and parsed for remote chat stream frames.
+pub const BRIDGE_SSE_DATA_PREFIX: &str = "data:";
 
 /// HTTP header delimiter separating headers from body.
 pub const HTTP_HEADER_SEP: &str = "\r\n\r\n";
@@ -40,8 +85,17 @@ pub const HTTP_STATUS_UNAUTHORIZED: &str = "401 Unauthorized";
 /// HTTP status line for 404 Not Found responses.
 pub const HTTP_STATUS_NOT_FOUND: &str = "404 Not Found";
 
+/// HTTP status line for 503 Service Unavailable responses when no remote chat executor is registered.
+pub const HTTP_STATUS_SERVICE_UNAVAILABLE: &str = "503 Service Unavailable";
+
 /// Health probe JSON payload returned by `GET /api/v1/health`.
 pub const HEALTH_OK_JSON: &str = "{\"status\":\"ok\"}";
+
+/// Empty JSON object literal sent on `POST /api/v1/pair/claim`.
+pub const EMPTY_JSON_OBJECT: &str = "{}";
+
+/// Fallback workspace display name when a workspace path has no trailing directory name.
+pub const FALLBACK_WORKSPACE_NAME: &str = "workspace";
 
 /// Error returned when a peer endpoint URL cannot be parsed into `host:port`.
 pub const ERR_INVALID_PEER_ENDPOINT: &str = "invalid peer endpoint URL; expected http://host:port";
@@ -57,3 +111,30 @@ pub const ERR_MALFORMED_HTTP_RESPONSE: &str = "malformed HTTP response from peer
 
 /// Error returned on WebAssembly when attempting synchronous TCP peer calls directly.
 pub const ERR_WASM_TCP_UNSUPPORTED: &str = "synchronous TCP bridge requires native host runtime";
+
+/// Error returned when a PC bridge receives `/api/v1/chat/stream` without a configured executor.
+pub const ERR_CHAT_EXECUTOR_UNAVAILABLE: &str =
+    "remote PC chat stream executor is not configured on this bridge";
+
+/// Error returned when a remote chat stream ends without a terminal `Completed` event.
+pub const ERR_REMOTE_STREAM_INCOMPLETE: &str =
+    "remote PC chat stream closed before terminal completion event";
+
+/// Error returned when a remote chat stream is cancelled by the mobile client.
+pub const ERR_REMOTE_CHAT_CANCELLED: &str = "remote PC chat turn cancelled";
+
+/// Error returned when the PC chat executor panics during a remote chat stream.
+pub const ERR_REMOTE_EXECUTOR_PANICKED: &str =
+    "remote PC chat stream executor panicked unexpectedly";
+
+/// Debug struct label for [`PeerBridgeServer`].
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const BRIDGE_SERVER_DEBUG_NAME: &str = "PeerBridgeServer";
+
+/// Debug field label for bound local socket address.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const BRIDGE_DEBUG_FIELD_ADDR: &str = "local_addr";
+
+/// Debug field label indicating whether a chat stream executor is installed.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const BRIDGE_DEBUG_FIELD_HAS_EXECUTOR: &str = "has_chat_executor";

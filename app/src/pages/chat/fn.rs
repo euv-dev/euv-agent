@@ -2812,6 +2812,112 @@ fn mount_chat_inspector_drawer_inner(
     drawer_node
 }
 
+/// Mounts a sleek compact `28px` `RADIUS_PILL` indicator badge in the Chat inspector strip showing that messages and tool executions for the active thread are running remotely on a paired PC.
+///
+/// # Arguments
+///
+/// - `&str` - Display name of the paired remote PC.
+/// - `f32` - Horizontal inner padding matching neighboring inspector chips.
+/// - `ThemeTokens` - Active live design tokens.
+/// - `&AgentClientState` - Shared reactive client state.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted `Remote PC: <pc_name>` badge pill node handle.
+#[must_use]
+fn mount_remote_pc_strip_badge(
+    pc_name: &str,
+    pad_x: f32,
+    tokens: ThemeTokens,
+    state: &AgentClientState,
+) -> NodeId {
+    let lp: ThemePalette = tokens.get_palette();
+    let lg: ThemeGeometry = tokens.get_geometry();
+    let pri_col: Color = lp.get_primary();
+    let pill_bg: Color = blend_over(
+        pri_col.with_alpha(CHAT_REMOTE_PC_PILL_BG_ALPHA),
+        lp.get_background(),
+    );
+    let hover_bg: Color = blend_over(
+        pri_col.with_alpha(CHAT_REMOTE_PC_PILL_HOVER_ALPHA),
+        lp.get_background(),
+    );
+    let pill_fg: Color = lp.readable_foreground_with(pri_col, pill_bg);
+    let border_w: f32 = lg.get_border_width();
+    let icon_style: Style = style! {
+        Width(Length::Px(CHAT_TOOLBAR_CHIP_ICON_PX))
+        Height(Length::Px(CHAT_TOOLBAR_CHIP_ICON_PX))
+        FlexShrink(0.0)
+        PointerEvents::None
+    };
+    let paint_pc = move |bounds: Rect, dl: &mut DisplayList| {
+        draw_remote_pc_monitor_icon(bounds, dl, pill_fg);
+    };
+    let lbl_style: Style = style! {
+        FontSize(CHAT_TOOLBAR_CHIP_FONT_PX)
+        FontWeight::SemiBold
+        TextColor(pill_fg)
+        FlexShrink(1.0)
+        MinWidth(Length::Px(0.0))
+        Overflow::Hidden
+        TextOverflow::Ellipsis
+        PointerEvents::None
+    };
+    let pill_style: Style = style! {
+        Width(Length::FitContent)
+        MaxWidth(Length::Px(CHAT_REMOTE_PC_PILL_MAX_W_PX))
+        Height(Length::Px(CHAT_TOOLBAR_CHIP_HEIGHT_PX))
+        FlexDirection::Row
+        AlignItems::Center
+        Gap(CHAT_TOOLBAR_CHIP_GAP_PX)
+        Padding(Edges::new(0.0, pad_x, 0.0, pad_x))
+        Background(pill_bg)
+        Border::new(border_w, pri_col)
+        Radius(RADIUS_PILL)
+        Overflow::Hidden
+        FlexShrink(0.0)
+        CursorIcon::Pointer
+    };
+    let hover_paint: PaintStyle = style! {
+        Background(hover_bg)
+        Border::new(border_w, pri_col)
+        Radius(RADIUS_PILL)
+    }
+    .get_paint();
+    let badge_text: String = format!("{CHAT_REMOTE_PC_BADGE_PREFIX}{pc_name}");
+    let badge_a11y: String = format!("{CHAT_REMOTE_PC_A11Y_PREFIX}{pc_name}");
+    let st_open: AgentClientState = state.clone();
+    let on_open_settings = move |_: &UiEvent| {
+        st_open.push_overlay(OverlayLayer::SettingsModal);
+    };
+    let pill_node: NodeId = view! {
+        row {
+            style: pill_style
+            role: A11yRole::Button
+            a11y_label: badge_a11y
+            on_click: on_open_settings
+            canvas {
+                style: icon_style
+                painter: paint_pc
+            }
+            text {
+                style: lbl_style
+                { badge_text }
+            }
+        }
+    };
+    let ctx: Context = current_context();
+    ctx.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            if let Some(node) = tree.get_node_mut(pill_node) {
+                let _: &mut SceneNode = node.set_hover_style(Some(hover_paint));
+            }
+        },
+        (),
+    );
+    pill_node
+}
+
 /// Mounts the unified Center Chat stage with Editorial Welcome Stage, Quick-Connect Model Card, live `UserPreferences` lane/density/telemetry wiring, dynamic plugin `/` autocomplete, inline per-message `DynamicUiBlock`s, live SSE streaming Markdown, and wired message copy actions.
 ///
 /// # Arguments
@@ -2850,6 +2956,7 @@ pub fn mount_chat_panel(
     let expanded_reasonings_sig: Signal<BTreeSet<String>> = Signal::new(BTreeSet::new());
     let live_reasoning_collapsed_sig: Signal<bool> = Signal::new(false);
     let prog_sig: Signal<ProgressiveContextState> = state.get_progressive_state();
+    let active_target_sig: Signal<ThreadExecutionTarget> = state.get_active_thread_target();
     let inspector_tab_sig: Signal<Option<ChatInspectorTab>> = state.get_chat_inspector_tab();
     let trace_filter_sig: Signal<ChatTraceFilter> = state.get_chat_trace_filter();
     let streaming_sig: Signal<bool> = state.get_composer_streaming();
@@ -2976,6 +3083,7 @@ pub fn mount_chat_panel(
     let st_inspector: AgentClientState = state.clone();
     let build_agent_inspector = move || -> Vec<NodeId> {
         let live_tok: ThemeTokens = use_live_tokens(tokens);
+        let active_target: ThreadExecutionTarget = active_target_sig.get();
         let _prog: ProgressiveContextState = prog_sig.get();
         let _snaps: Vec<PluginStatusSnapshot> = snaps_sig.get();
         let active_tab: Option<ChatInspectorTab> = inspector_tab_sig.get();
@@ -3130,6 +3238,17 @@ pub fn mount_chat_panel(
                 { charter_chip }
             }
         };
+        if let Some(pc_name) = active_target.pc_name_ref() {
+            let remote_pill: NodeId =
+                mount_remote_pc_strip_badge(pc_name, chip_pad_x, live_tok, &st_inspector);
+            let ctx_rp: Context = current_context();
+            ctx_rp.get_scene().with_write(
+                |tree: &mut SceneTree| {
+                    tree.append_child(strip_row, remote_pill);
+                },
+                (),
+            );
+        }
         let mut out: Vec<NodeId> = Vec::with_capacity(2);
         out.push(strip_row);
         if let Some(tab) = active_tab {

@@ -84,6 +84,15 @@ pub type AndroidFolderPickerCallback = Arc<dyn Fn() + Send + Sync>;
 /// Optional registered host-native folder picker callback slot invoked by `pick_workspace_directory_native`.
 pub type AndroidFolderPickerSlot = Rc<RefCell<Option<AndroidFolderPickerCallback>>>;
 
+/// Thread-safe callback launching a host-provided native QR code scanner (such as Android camera scan intent).
+pub type AndroidQrScannerCallback = Arc<dyn Fn() + Send + Sync>;
+
+/// Optional registered host-native QR scanner callback slot invoked by `scan_qr_to_pair_pc`.
+pub type AndroidQrScannerSlot = Rc<RefCell<Option<AndroidQrScannerCallback>>>;
+
+/// Thread-safe shared active model provider profile read by the PC-side [`PeerBridgeServer`] remote chat executor (`ZERO std::sync::Mutex`).
+pub type SharedPcModelProfile = Arc<RwLock<Option<ModelProviderProfile>>>;
+
 /// Active thread fields extracted while hydrating persisted conversation history on boot.
 pub(crate) type RestoredActiveThreadFields = (
     Vec<ChatMessageData>,
@@ -94,6 +103,7 @@ pub(crate) type RestoredActiveThreadFields = (
     TaskCharter,
     CoordinationMetrics,
     Vec<String>,
+    ThreadExecutionTarget,
 );
 
 /// Full startup thread collection, sequence counters, and active thread fields restored from `threads.json`.
@@ -111,4 +121,5 @@ pub(crate) type RestoredThreadsBootState = (
     TaskCharter,
     CoordinationMetrics,
     Vec<String>,
+    ThreadExecutionTarget,
 );

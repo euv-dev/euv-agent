@@ -46,6 +46,100 @@ pub fn parse_peer_authority(endpoint_url: &str) -> Result<String, String> {
     Ok(authority.to_string())
 }
 
+/// Acquires a shared read guard on a `tokio::sync::RwLock` safely from both Tokio and OS threads.
+///
+/// # Arguments
+///
+/// - `&RwLock<T>` - Asynchronous read-write lock to read synchronously.
+///
+/// # Returns
+///
+/// - `RwLockReadGuard<'_, T>` - Shared read guard.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn read_bridge_lock<T>(lock: &RwLock<T>) -> RwLockReadGuard<'_, T> {
+    if let Ok(guard) = lock.try_read() {
+        return guard;
+    }
+    if Handle::try_current().is_ok() {
+        block_in_place(|| lock.blocking_read())
+    } else {
+        lock.blocking_read()
+    }
+}
+
+/// Acquires an exclusive write guard on a `tokio::sync::RwLock` safely from both Tokio and OS threads.
+///
+/// # Arguments
+///
+/// - `&RwLock<T>` - Asynchronous read-write lock to mutate synchronously.
+///
+/// # Returns
+///
+/// - `RwLockWriteGuard<'_, T>` - Exclusive write guard.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn write_bridge_lock<T>(lock: &RwLock<T>) -> RwLockWriteGuard<'_, T> {
+    if let Ok(guard) = lock.try_write() {
+        return guard;
+    }
+    if Handle::try_current().is_ok() {
+        block_in_place(|| lock.blocking_write())
+    } else {
+        lock.blocking_write()
+    }
+}
+
+/// Builds a configured native `http-request` [`HttpClient`] for peer bridge control calls.
+///
+/// # Arguments
+///
+/// - `u64` - Overall request timeout in seconds.
+///
+/// # Returns
+///
+/// - `HttpClient` - Configured HTTP client instance.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn build_bridge_http_client(timeout_secs: u64) -> HttpClient {
+    let timeout_ms: u64 = timeout_secs.saturating_mul(1000);
+    let connect_ms: u64 = timeout_ms.min(5000);
+    HttpClient::builder()
+        .timeout(timeout_ms)
+        .connect_timeout(connect_ms)
+        .keep_alive(false)
+        .decode(true)
+        .no_redirect()
+        .build()
+}
+
+/// Extracts the pairing token from either `Authorization: Bearer <token>` or `X-Agent-Token`.
+///
+/// # Arguments
+///
+/// - `&BTreeMap<String, String>` - Lowercased HTTP request headers.
+///
+/// # Returns
+///
+/// - `&str` - Extracted token slice (empty when absent).
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+pub(crate) fn extract_bridge_request_token(headers: &BTreeMap<String, String>) -> &str {
+    if let Some(auth_val) = headers.get(HEADER_AUTHORIZATION_LOWER) {
+        let trimmed: &str = auth_val.trim();
+        let prefix_len: usize = BRIDGE_BEARER_PREFIX_LOWER.len();
+        if trimmed.len() >= prefix_len
+            && trimmed
+                .get(..prefix_len)
+                .is_some_and(|prefix: &str| prefix.eq_ignore_ascii_case(BRIDGE_BEARER_PREFIX_LOWER))
+        {
+            return trimmed.get(prefix_len..).unwrap_or("").trim();
+        }
+    }
+    let header_key: String = RPC_TOKEN_HEADER.to_ascii_lowercase();
+    headers
+        .get(&header_key)
+        .map(|val: &String| val.trim())
+        .unwrap_or("")
+}
+
 /// Reads an HTTP/1.1 request head and bounded body from `stream`.
 ///
 /// # Arguments
@@ -121,7 +215,7 @@ pub(crate) fn read_http_request(stream: &mut TcpStream) -> Result<ParsedHttpRequ
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn write_http_response(stream: &mut TcpStream, status: &str, body: &[u8]) {
     let header: String = format!(
-        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Headers: Content-Type, {RPC_TOKEN_HEADER}\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 {status}\r\n{HEADER_BRIDGE_CONTENT_TYPE}: {BRIDGE_MIME_JSON}\r\nContent-Length: {}\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Headers: {HEADER_BRIDGE_CONTENT_TYPE}, {HEADER_BRIDGE_AUTHORIZATION}, {RPC_TOKEN_HEADER}\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nConnection: close\r\n\r\n",
         body.len()
     );
     let _: Result<(), io::Error> = stream.write_all(header.as_bytes());
@@ -131,26 +225,234 @@ pub(crate) fn write_http_response(stream: &mut TcpStream, status: &str, body: &[
     let _: Result<(), io::Error> = stream.flush();
 }
 
-/// Handles a single incoming peer HTTP connection against `engine` and `auth_token`.
+/// Writes an HTTP/1.1 Server-Sent Events (`text/event-stream`) response header onto `stream`.
+///
+/// # Arguments
+///
+/// - `&mut TcpStream` - Connected peer TCP stream.
+///
+/// # Returns
+///
+/// - `bool` - `true` when headers flushed cleanly to the peer socket.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn write_sse_response_headers(stream: &mut TcpStream) -> bool {
+    let header: String = format!(
+        "HTTP/1.1 {HTTP_STATUS_OK}\r\n{HEADER_BRIDGE_CONTENT_TYPE}: {BRIDGE_MIME_EVENT_STREAM}\r\nCache-Control: no-cache\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Headers: {HEADER_BRIDGE_CONTENT_TYPE}, {HEADER_BRIDGE_AUTHORIZATION}, {RPC_TOKEN_HEADER}\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nConnection: close\r\n\r\n"
+    );
+    stream.write_all(header.as_bytes()).is_ok() && stream.flush().is_ok()
+}
+
+/// Serializes and flushes a single [`RemoteStreamEvent`] as an SSE `data: <json>\n\n` frame.
+///
+/// # Arguments
+///
+/// - `&mut TcpStream` - Connected peer TCP stream.
+/// - `&RemoteStreamEvent` - Wire stream event to transmit.
+///
+/// # Returns
+///
+/// - `bool` - `true` when the frame was written and flushed without socket failure.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn write_sse_event_frame(stream: &mut TcpStream, event: &RemoteStreamEvent) -> bool {
+    let Ok(json_line) = to_string(event) else {
+        return false;
+    };
+    let frame: String = format!("{BRIDGE_SSE_DATA_PREFIX} {json_line}\n\n");
+    stream.write_all(frame.as_bytes()).is_ok() && stream.flush().is_ok()
+}
+
+/// Writes an HTTP `401 Unauthorized` JSON error response onto `stream`.
+///
+/// # Arguments
+///
+/// - `&mut TcpStream` - Connected peer TCP stream.
+#[cfg(not(target_arch = "wasm32"))]
+fn write_unauthorized_response(stream: &mut TcpStream) {
+    let err_resp: AgentRpcResponse = AgentRpcResponse::Error {
+        code: RPC_ERR_UNAUTHORIZED.to_string(),
+        message: ERR_INVALID_PAIRING_TOKEN.to_string(),
+    };
+    let payload: Vec<u8> = to_vec(&err_resp).unwrap_or_default();
+    write_http_response(stream, HTTP_STATUS_UNAUTHORIZED, &payload);
+}
+
+/// Handles `POST /api/v1/pair/claim` returning authenticated PC identity and workspace metadata.
+///
+/// # Arguments
+///
+/// - `&mut TcpStream` - Connected peer TCP stream.
+/// - `&BridgeRuntimeContext` - Shared bridge runtime context.
+#[cfg(not(target_arch = "wasm32"))]
+fn handle_pair_claim_request(stream: &mut TcpStream, ctx: &BridgeRuntimeContext) {
+    let device: PeerDeviceInfo = ctx.engine.device_info();
+    let ws_root: PathBuf = ctx.engine.workspace_root();
+    let ws_name: String = ws_root
+        .file_name()
+        .and_then(|name: &OsStr| name.to_str())
+        .map(|name: &str| name.trim().to_string())
+        .filter(|name: &String| !name.is_empty())
+        .unwrap_or_else(|| FALLBACK_WORKSPACE_NAME.to_string());
+    let model_label: String = read_bridge_lock(&ctx.active_model_label).clone();
+    let resp: RemotePairClaimResponse = RemotePairClaimResponse::new(
+        device.get_device_id().clone(),
+        device.get_display_name().clone(),
+        ws_name,
+        ws_root.to_string_lossy().to_string(),
+        model_label,
+        PAIR_PROTOCOL_VERSION_LABEL.to_string(),
+    );
+    let payload: Vec<u8> = to_vec(&resp).unwrap_or_default();
+    write_http_response(stream, HTTP_STATUS_OK, &payload);
+}
+
+/// Handles `POST /api/v1/chat/cancel` signalling cancellation for an active remote thread turn.
+///
+/// # Arguments
+///
+/// - `&mut TcpStream` - Connected peer TCP stream.
+/// - `&[u8]` - Raw JSON request body containing [`RemoteChatCancelRequest`].
+/// - `&BridgeRuntimeContext` - Shared bridge runtime context.
+#[cfg(not(target_arch = "wasm32"))]
+fn handle_chat_cancel_request(stream: &mut TcpStream, body: &[u8], ctx: &BridgeRuntimeContext) {
+    let decoded: Result<RemoteChatCancelRequest, Error> = from_slice(body);
+    let Ok(cancel_req) = decoded else {
+        let err_resp: AgentRpcResponse = AgentRpcResponse::Error {
+            code: RPC_ERR_BAD_REQUEST.to_string(),
+            message: ERR_MALFORMED_HTTP_RESPONSE.to_string(),
+        };
+        let payload: Vec<u8> = to_vec(&err_resp).unwrap_or_default();
+        write_http_response(stream, HTTP_STATUS_BAD_REQUEST, &payload);
+        return;
+    };
+    let thread_id: &str = cancel_req.get_thread_id().as_str();
+    let cancelled: bool = {
+        let guard: RwLockReadGuard<'_, BTreeMap<String, Arc<AtomicBool>>> =
+            read_bridge_lock(&ctx.active_cancels);
+        if let Some(flag) = guard.get(thread_id) {
+            flag.store(true, Ordering::Release);
+            true
+        } else {
+            false
+        }
+    };
+    let json_text: String = format!("{{\"cancelled\":{cancelled}}}");
+    write_http_response(stream, HTTP_STATUS_OK, json_text.as_bytes());
+}
+
+/// Handles `POST /api/v1/chat/stream` executing the PC agent turn and streaming SSE frames live.
+///
+/// # Arguments
+///
+/// - `&mut TcpStream` - Connected peer TCP stream.
+/// - `&[u8]` - Raw JSON request body containing [`RemoteChatStreamRequest`].
+/// - `&BridgeRuntimeContext` - Shared bridge runtime context.
+#[cfg(not(target_arch = "wasm32"))]
+fn handle_chat_stream_request(stream: &mut TcpStream, body: &[u8], ctx: &BridgeRuntimeContext) {
+    let decoded: Result<RemoteChatStreamRequest, Error> = from_slice(body);
+    let req: RemoteChatStreamRequest = match decoded {
+        Ok(parsed) => parsed,
+        Err(err) => {
+            let err_resp: AgentRpcResponse = AgentRpcResponse::Error {
+                code: RPC_ERR_BAD_REQUEST.to_string(),
+                message: format!("invalid remote chat stream JSON: {err}"),
+            };
+            let payload: Vec<u8> = to_vec(&err_resp).unwrap_or_default();
+            write_http_response(stream, HTTP_STATUS_BAD_REQUEST, &payload);
+            return;
+        }
+    };
+    let executor_opt: Option<RemoteChatExecutor> = read_bridge_lock(&ctx.chat_executor).clone();
+    let Some(executor) = executor_opt else {
+        let err_resp: AgentRpcResponse = AgentRpcResponse::Error {
+            code: RPC_ERR_EXECUTION_FAILED.to_string(),
+            message: ERR_CHAT_EXECUTOR_UNAVAILABLE.to_string(),
+        };
+        let payload: Vec<u8> = to_vec(&err_resp).unwrap_or_default();
+        write_http_response(stream, HTTP_STATUS_SERVICE_UNAVAILABLE, &payload);
+        return;
+    };
+    let thread_id: String = req.get_thread_id().clone();
+    let cancel_flag: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+    if !thread_id.is_empty() {
+        let mut guard: RwLockWriteGuard<'_, BTreeMap<String, Arc<AtomicBool>>> =
+            write_bridge_lock(&ctx.active_cancels);
+        if let Some(prev) = guard.insert(thread_id.clone(), cancel_flag.clone()) {
+            prev.store(true, Ordering::Release);
+        }
+    }
+    let _: Result<(), io::Error> = stream.set_read_timeout(None);
+    let _: Result<(), io::Error> =
+        stream.set_write_timeout(Some(Duration::from_secs(BRIDGE_STREAM_WRITE_TIMEOUT_SECS)));
+    if !write_sse_response_headers(stream) {
+        cleanup_active_cancel(&ctx.active_cancels, &thread_id, &cancel_flag);
+        return;
+    }
+    let mut sent_completed: bool = false;
+    let exec_result: Result<Result<LlmAgentTurnResult, String>, Box<dyn Any + Send>> =
+        catch_unwind(AssertUnwindSafe(|| {
+            executor(&req, &cancel_flag, &mut |event: LlmStreamEvent| {
+                if matches!(event, LlmStreamEvent::Completed(_)) {
+                    sent_completed = true;
+                }
+                let wire: RemoteStreamEvent = RemoteStreamEvent::from_llm_event(event);
+                if !write_sse_event_frame(stream, &wire) {
+                    cancel_flag.store(true, Ordering::Release);
+                }
+            })
+        }));
+    cleanup_active_cancel(&ctx.active_cancels, &thread_id, &cancel_flag);
+    if !sent_completed {
+        let terminal: Result<LlmAgentTurnResult, String> = match exec_result {
+            Ok(outcome) => outcome,
+            Err(_) => Err(ERR_REMOTE_EXECUTOR_PANICKED.to_string()),
+        };
+        let wire: RemoteStreamEvent = RemoteStreamEvent::Completed(terminal);
+        let _: bool = write_sse_event_frame(stream, &wire);
+    }
+}
+
+/// Removes `thread_id` from `active_cancels` only if the stored handle still points to `cancel_flag`.
+///
+/// # Arguments
+///
+/// - `&ActiveCancelMap` - Shared active cancellation registry.
+/// - `&str` - Thread identifier to remove.
+/// - `&Arc<AtomicBool>` - Turn-specific cancellation flag handle.
+#[cfg(not(target_arch = "wasm32"))]
+fn cleanup_active_cancel(
+    active_cancels: &ActiveCancelMap,
+    thread_id: &str,
+    cancel_flag: &Arc<AtomicBool>,
+) {
+    if thread_id.is_empty() {
+        return;
+    }
+    let mut guard: RwLockWriteGuard<'_, BTreeMap<String, Arc<AtomicBool>>> =
+        write_bridge_lock(active_cancels);
+    let should_remove: bool = guard
+        .get(thread_id)
+        .is_some_and(|existing: &Arc<AtomicBool>| Arc::ptr_eq(existing, cancel_flag));
+    if should_remove {
+        let _: Option<Arc<AtomicBool>> = guard.remove(thread_id);
+    }
+}
+
+/// Handles a single incoming peer HTTP connection against `ctx`.
 ///
 /// # Arguments
 ///
 /// - `TcpStream` - Accepted client socket.
-/// - `&AgentRuntimeEngine` - Unified runtime engine servicing RPC calls.
-/// - `&str` - Expected pairing token (empty disables token authentication).
+/// - `&BridgeRuntimeContext` - Shared bridge runtime context.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn handle_bridge_connection(
-    mut stream: TcpStream,
-    engine: &AgentRuntimeEngine,
-    auth_token: &str,
-) {
+pub(crate) fn handle_bridge_connection(mut stream: TcpStream, ctx: &BridgeRuntimeContext) {
     let timeout: Duration = Duration::from_secs(BRIDGE_IO_TIMEOUT_SECS);
     let _: Result<(), io::Error> = stream.set_read_timeout(Some(timeout));
     let _: Result<(), io::Error> = stream.set_write_timeout(Some(timeout));
-    let Ok((method, path, headers, body)) = read_http_request(&mut stream) else {
+    let Ok((method, raw_path, headers, body)) = read_http_request(&mut stream) else {
         write_http_response(&mut stream, HTTP_STATUS_BAD_REQUEST, &[]);
         return;
     };
+    let path: &str = raw_path.split('?').next().unwrap_or(raw_path.as_str());
     if method == HTTP_METHOD_OPTIONS {
         write_http_response(&mut stream, HTTP_STATUS_NO_CONTENT, &[]);
         return;
@@ -159,45 +461,88 @@ pub(crate) fn handle_bridge_connection(
         write_http_response(&mut stream, HTTP_STATUS_OK, HEALTH_OK_JSON.as_bytes());
         return;
     }
-    if method != HTTP_METHOD_POST || path != RPC_HTTP_PATH {
+    let is_known_post: bool = method == HTTP_METHOD_POST
+        && matches!(
+            path,
+            RPC_HTTP_PATH
+                | PAIR_CLAIM_HTTP_PATH
+                | PAIR_CHAT_STREAM_HTTP_PATH
+                | PAIR_CHAT_CANCEL_HTTP_PATH
+        );
+    if !is_known_post {
         write_http_response(&mut stream, HTTP_STATUS_NOT_FOUND, &[]);
         return;
     }
-    if !auth_token.is_empty() {
-        let header_key: String = RPC_TOKEN_HEADER.to_ascii_lowercase();
-        let supplied: &str = headers
-            .get(&header_key)
-            .map(|val: &String| val.as_str())
-            .unwrap_or("");
-        if !constant_time_token_eq(auth_token, supplied) {
-            let err_resp: AgentRpcResponse = AgentRpcResponse::Error {
-                code: RPC_ERR_UNAUTHORIZED.to_string(),
-                message: ERR_INVALID_PAIRING_TOKEN.to_string(),
-            };
-            let payload: Vec<u8> = to_vec(&err_resp).unwrap_or_default();
-            write_http_response(&mut stream, HTTP_STATUS_UNAUTHORIZED, &payload);
+    if !ctx.auth_token.is_empty() {
+        let supplied: &str = extract_bridge_request_token(&headers);
+        if !constant_time_token_eq(&ctx.auth_token, supplied) {
+            write_unauthorized_response(&mut stream);
             return;
         }
     }
-    let decoded: Result<AgentRpcRequest, Error> = from_slice(&body);
-    let response: AgentRpcResponse = match decoded {
-        Ok(req) => engine.dispatch_rpc(req),
-        Err(err) => AgentRpcResponse::Error {
-            code: RPC_ERR_BAD_REQUEST.to_string(),
-            message: format!("invalid RPC JSON: {err}"),
-        },
-    };
-    let payload: Vec<u8> = match to_vec(&response) {
-        Ok(bytes) => bytes,
-        Err(err) => {
-            let fallback: AgentRpcResponse = AgentRpcResponse::Error {
-                code: RPC_ERR_EXECUTION_FAILED.to_string(),
-                message: format!("encode response error: {err}"),
+    match path {
+        PAIR_CLAIM_HTTP_PATH => handle_pair_claim_request(&mut stream, ctx),
+        PAIR_CHAT_CANCEL_HTTP_PATH => handle_chat_cancel_request(&mut stream, &body, ctx),
+        PAIR_CHAT_STREAM_HTTP_PATH => handle_chat_stream_request(&mut stream, &body, ctx),
+        _ => {
+            let decoded: Result<AgentRpcRequest, Error> = from_slice(&body);
+            let response: AgentRpcResponse = match decoded {
+                Ok(req) => ctx.engine.dispatch_rpc(req),
+                Err(err) => AgentRpcResponse::Error {
+                    code: RPC_ERR_BAD_REQUEST.to_string(),
+                    message: format!("invalid RPC JSON: {err}"),
+                },
             };
-            to_vec(&fallback).unwrap_or_default()
+            let payload: Vec<u8> = match to_vec(&response) {
+                Ok(bytes) => bytes,
+                Err(err) => {
+                    let fallback: AgentRpcResponse = AgentRpcResponse::Error {
+                        code: RPC_ERR_EXECUTION_FAILED.to_string(),
+                        message: format!("encode response error: {err}"),
+                    };
+                    to_vec(&fallback).unwrap_or_default()
+                }
+            };
+            write_http_response(&mut stream, HTTP_STATUS_OK, &payload);
         }
+    }
+}
+
+/// Parses a single SSE line from `/api/v1/chat/stream`, forwarding incremental events to `on_event` and returning any terminal `Completed` outcome.
+///
+/// # Arguments
+///
+/// - `&str` - Single SSE line read from the remote bridge response.
+/// - `&mut EventFn` - Live event callback for incremental streaming events.
+///
+/// # Returns
+///
+/// - `Result<Option<Result<LlmAgentTurnResult, String>>, String>` - `Some(outcome)` on terminal `Completed`, `None` for incremental or non-data lines, or decode error.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn consume_remote_sse_line<EventFn>(
+    line: &str,
+    on_event: &mut EventFn,
+) -> Result<Option<Result<LlmAgentTurnResult, String>>, String>
+where
+    EventFn: FnMut(LlmStreamEvent),
+{
+    let trimmed: &str = line.trim();
+    let Some(raw_json) = trimmed.strip_prefix(BRIDGE_SSE_DATA_PREFIX) else {
+        return Ok(None);
     };
-    write_http_response(&mut stream, HTTP_STATUS_OK, &payload);
+    let payload: &str = raw_json.trim();
+    if payload.is_empty() {
+        return Ok(None);
+    }
+    let wire: RemoteStreamEvent = from_str::<RemoteStreamEvent>(payload)
+        .map_err(|err: Error| format!("decode remote SSE event failed: {err}"))?;
+    match wire.into_llm_event() {
+        LlmStreamEvent::Completed(outcome) => Ok(Some(outcome)),
+        other => {
+            on_event(other);
+            Ok(None)
+        }
+    }
 }
 
 /// Finds the starting byte offset of `needle` inside `haystack`.

@@ -2,3 +2,17 @@ use super::*;
 
 /// Decoded HTTP/1.1 request tuple `(method, path, lowercased_headers, body_bytes)`.
 pub type ParsedHttpRequest = (String, String, BTreeMap<String, String>, Vec<u8>);
+
+/// Pluggable PC-side chat stream executor callback invoked by `POST /api/v1/chat/stream`.
+pub type RemoteChatExecutor = Arc<
+    dyn Fn(
+            &RemoteChatStreamRequest,
+            &AtomicBool,
+            &mut dyn FnMut(LlmStreamEvent),
+        ) -> Result<LlmAgentTurnResult, String>
+        + Send
+        + Sync,
+>;
+
+/// Concurrent cancellation flag registry keyed by `thread_id` guarded by `tokio::sync::RwLock`.
+pub type ActiveCancelMap = Arc<RwLock<BTreeMap<String, Arc<AtomicBool>>>>;

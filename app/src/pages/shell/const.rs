@@ -174,3 +174,42 @@ pub const SHELL_VCALL_DOWNLOADING_HINT: &str = "Downloading voice models...";
 
 /// Actionable status hint shown inside Voice Call when the user taps Send before speaking or entering a draft.
 pub const SHELL_VCALL_FLUSH_IDLE_HINT: &str = "Speak now or type a message in Chat to send";
+
+/// Accessible label for the Mobile/Compact topbar `+` New Chat button.
+pub const SHELL_BTN_NEW_CHAT: &str = "New Chat";
+
+/// Title displayed in the `+` New Chat Target Picker sheet header.
+pub const SHELL_PICKER_TITLE: &str = "New Chat Target";
+
+/// Option title creating a new conversation thread executing locally on this device.
+pub const SHELL_PICKER_LOCAL_TITLE: &str = "Local Device";
+
+/// Option subtitle explaining local execution inside the New Chat Target Picker.
+pub const SHELL_PICKER_LOCAL_SUB: &str = "Run messages & tools on this device";
+
+/// Footer quick-action label opening Peer settings / triggering mobile QR pairing scan.
+pub const SHELL_PICKER_PAIR_NEW: &str = "Pair New PC (Scan QR)";
+
+/// Accessible label for closing the New Chat Target Picker popover.
+pub const SHELL_PICKER_CLOSE_A11Y: &str = "Close New Chat Target Picker";
+
+/// Accessible label for the New Chat Target Picker dialog surface.
+pub const SHELL_PICKER_DIALOG_A11Y: &str = "Select New Chat Execution Target";
+
+/// Maximum logical width in pixels for the New Chat Target Picker dialog card.
+pub(crate) const SHELL_PICKER_MAX_W_PX: f32 = 340.0;
+
+/// Uniform logical row height in pixels for target options inside the New Chat Target Picker.
+pub(crate) const SHELL_PICKER_ROW_H_PX: f32 = 52.0;
+
+/// Uniform logical height in pixels for the `Pair New PC (Scan QR)` quick-action button.
+pub(crate) const SHELL_PICKER_FOOTER_H_PX: f32 = 36.0;
+
+/// Square logical badge edge size in pixels wrapping each target vector icon in the picker.
+pub(crate) const SHELL_PICKER_ICON_BOX_PX: f32 = 28.0;
+
+/// Logical vector icon edge size in pixels drawn inside each target picker icon badge.
+pub(crate) const SHELL_PICKER_ICON_PX: f32 = 15.0;
+
+/// Logical diameter in pixels of the paired PC online status dot inside the target picker.
+pub(crate) const SHELL_PICKER_DOT_PX: f32 = 6.0;

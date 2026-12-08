@@ -357,6 +357,71 @@ fn build_thread_status_decoration(
     }
 }
 
+/// Builds a crisp compact `PC · <pc_name>` accent pill badge for sidebar thread rows bound to a paired remote PC.
+///
+/// # Arguments
+///
+/// - `&str` - Display name of the paired remote PC.
+/// - `Color` - Effective opaque resting background of the thread row for WCAG-safe contrast.
+/// - `ThemePalette` - Active live theme palette.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted compact accent pill badge node handle.
+#[must_use]
+fn build_remote_pc_thread_badge(pc_name: &str, row_eff_bg: Color, lp: ThemePalette) -> NodeId {
+    let pri_col: Color = lp.get_primary();
+    let badge_bg: Color = blend_over(pri_col.with_alpha(HIST_BADGE_TINT_ALPHA), row_eff_bg);
+    let badge_fg: Color = lp.readable_foreground_with(pri_col, badge_bg);
+    let icon_style: Style = style! {
+        Width(Length::Px(HIST_STATUS_ICON_PX))
+        Height(Length::Px(HIST_STATUS_ICON_PX))
+        FlexShrink(0.0)
+        PointerEvents::None
+    };
+    let paint_pc = move |bounds: Rect, dl: &mut DisplayList| {
+        draw_remote_pc_monitor_icon(bounds, dl, badge_fg);
+    };
+    let txt_style: Style = style! {
+        FontSize(10.0)
+        FontWeight::SemiBold
+        TextColor(badge_fg)
+        FlexShrink(1.0)
+        MinWidth(Length::Px(0.0))
+        Overflow::Hidden
+        TextOverflow::Ellipsis
+        PointerEvents::None
+    };
+    let pill_style: Style = style! {
+        Width(Length::FitContent)
+        MaxWidth(Length::Px(HIST_REMOTE_BADGE_MAX_W_PX))
+        FlexDirection::Row
+        AlignItems::Center
+        Gap(3.0)
+        Background(badge_bg)
+        Border::new(1.0, pri_col.with_alpha(96))
+        Radius(RADIUS_PILL)
+        Padding(Edges::new(1.5, 6.0, 1.5, 5.0))
+        FlexShrink(0.0)
+        Overflow::Hidden
+        PointerEvents::None
+    };
+    let label_text: String = format!("{HIST_REMOTE_PC_PREFIX}{pc_name}");
+    view! {
+        row {
+            style: pill_style
+            canvas {
+                style: icon_style
+                painter: paint_pc
+            }
+            text {
+                style: txt_style
+                { label_text }
+            }
+        }
+    }
+}
+
 /// Mounts the left Codex-style sidebar with `+ New thread`, clean workspace navigation rows, scrollable conversation threads with live status timers and amber approval alerts, and minimal footer.
 ///
 /// # Arguments
@@ -373,7 +438,10 @@ pub fn mount_history_pane(state: &AgentClientState, tokens: ThemeTokens) -> Node
     let pal: ThemePalette = init_tok.get_palette();
     let st_new: AgentClientState = state.clone();
     let on_new = move |_: &UiEvent| {
-        let _: String = st_new.create_new_thread();
+        st_new.request_new_chat_from_plus_button();
+        if !st_new.get_new_chat_target_picker_open().get_untracked() {
+            st_new.close_overlay(OverlayLayer::TabletHistoryDrawer);
+        }
     };
     let new_btn: NodeId = mount_icon_action_btn(
         AppIconGlyph::Plus,
@@ -769,25 +837,74 @@ pub fn mount_history_pane(state: &AgentClientState, tokens: ThemeTokens) -> Node
                 CursorIcon::Pointer
             };
             let title_text: String = entry.get_title().clone();
-            let item_a11y: String = format!("{title_text}{a11y_suffix}");
+            let remote_pc_name_opt: Option<&str> = entry.get_execution_target().pc_name_ref();
+            let remote_a11y: String = remote_pc_name_opt
+                .map(|pc_name: &str| format!(" · {HIST_REMOTE_PC_PREFIX}{pc_name}"))
+                .unwrap_or_default();
+            let item_a11y: String = format!("{title_text}{remote_a11y}{a11y_suffix}");
             let mut title_row_node: NodeId = NodeId::default();
-            let item_node: NodeId = view! {
-                column {
-                    style: item_style
-                    role: A11yRole::Button
-                    a11y_label: item_a11y
-                    on_click: on_select
-                    row {
-                        node_ref: title_row_node
-                        style: title_row_style
-                        text {
-                            style: row_title_style
-                            { title_text }
+            let item_node: NodeId = if let Some(pc_name) = remote_pc_name_opt {
+                let remote_badge: NodeId = build_remote_pc_thread_badge(pc_name, row_eff_bg, lp);
+                let row_meta_flex_style: Style = style! {
+                    FlexGrow(1.0)
+                    FlexShrink(1.0)
+                    MinWidth(Length::Px(0.0))
+                    FontSize(11.0)
+                    TextColor(meta_fg)
+                    Overflow::Hidden
+                    TextOverflow::Ellipsis
+                    PointerEvents::None
+                };
+                let meta_row_style: Style = style! {
+                    Width(Length::Percent(100.0))
+                    FlexDirection::Row
+                    AlignItems::Center
+                    Gap(5.0)
+                    PointerEvents::None
+                };
+                view! {
+                    column {
+                        style: item_style
+                        role: A11yRole::Button
+                        a11y_label: item_a11y
+                        on_click: on_select
+                        row {
+                            node_ref: title_row_node
+                            style: title_row_style
+                            text {
+                                style: row_title_style
+                                { title_text }
+                            }
+                        }
+                        row {
+                            style: meta_row_style
+                            { remote_badge }
+                            text {
+                                style: row_meta_flex_style
+                                { meta_line }
+                            }
                         }
                     }
-                    text {
-                        style: row_meta_style
-                        { meta_line }
+                }
+            } else {
+                view! {
+                    column {
+                        style: item_style
+                        role: A11yRole::Button
+                        a11y_label: item_a11y
+                        on_click: on_select
+                        row {
+                            node_ref: title_row_node
+                            style: title_row_style
+                            text {
+                                style: row_title_style
+                                { title_text }
+                            }
+                        }
+                        text {
+                            style: row_meta_style
+                            { meta_line }
+                        }
                     }
                 }
             };

@@ -8,6 +8,7 @@ mod coordination;
 mod dynamic_ui;
 mod model;
 mod omni;
+mod pairing;
 mod permission;
 mod plugin;
 mod preferences;

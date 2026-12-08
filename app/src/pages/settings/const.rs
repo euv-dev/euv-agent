@@ -1,3 +1,5 @@
+use super::*;
+
 /// Page title for Peer Interop, Permission, and Appearance Settings.
 pub const SET_PAGE_TITLE: &str = "Peer Interop & Settings";
 
@@ -514,6 +516,63 @@ pub const SET_A2A_BTN_REMOVE: &str = "Remove";
 pub const SET_A2A_EMPTY_PEERS: &str =
     "No remote A2A peers registered yet. Enter an Agent URL above and click Discover or Add Peer.";
 
+/// Section title for hosting this PC's QR pairing bridge for mobile control.
+pub const SET_SEC_QR_HOST_TITLE: &str = "Host This PC";
+
+/// Button label starting this PC's LAN QR pairing bridge.
+pub const SET_QR_BTN_START: &str = "Start Pair Bridge";
+
+/// Button label stopping this PC's LAN QR pairing bridge.
+pub const SET_QR_BTN_STOP: &str = "Stop";
+
+/// Button label copying the active `euv-pair://v1?...` pairing URI to clipboard.
+pub const SET_QR_BTN_COPY_URI: &str = "Copy Pair URI";
+
+/// Status badge label shown when this PC's QR pairing bridge is live.
+pub const SET_QR_STATUS_LIVE: &str = "Bridge Live";
+
+/// Status badge label shown when this PC's QR pairing bridge is stopped.
+pub const SET_QR_STATUS_STOPPED: &str = "Bridge Stopped";
+
+/// Guidance text shown when this PC's QR pairing bridge is live and displaying a QR code.
+pub const SET_QR_LIVE_HINT: &str =
+    "Scan this QR code from Euv Agent on your phone to pair and control this PC remotely.";
+
+/// Guidance text shown when this PC's QR pairing bridge is stopped.
+pub const SET_QR_IDLE_HINT: &str =
+    "Start Pair Bridge to generate a scannable QR code so your phone can control this PC.";
+
+/// Log message recorded after copying the active QR pairing URI to the clipboard.
+pub const SET_QR_LOG_URI_COPIED: &str = "Copied PC pairing URI to clipboard";
+
+/// Section title for pairing with a remote PC via QR scan or pasted pair URI.
+pub const SET_SEC_PAIR_PC_TITLE: &str = "Pair With a PC";
+
+/// Placeholder for the PC pairing URI input field.
+pub const SET_PAIR_URI_PLACEHOLDER: &str = "Paste euv-pair://v1?... URI";
+
+/// Primary button label pairing with a PC from the typed or pasted pair URI.
+pub const SET_PAIR_BTN_PAIR: &str = "Pair";
+
+/// Secondary button label opening the native mobile QR scanner to pair with a PC.
+pub const SET_PAIR_BTN_SCAN_QR: &str = "Scan QR";
+
+/// Inline card button label starting a new remote chat thread bound to a paired PC.
+pub const SET_PAIR_BTN_NEW_CHAT: &str = "New Chat";
+
+/// Inline card button label removing a paired PC profile.
+pub const SET_PAIR_BTN_REMOVE: &str = "Remove";
+
+/// Empty state caption displayed when no remote PCs are paired yet.
+pub const SET_PAIR_EMPTY_PCS: &str =
+    "No paired PCs yet. Scan a PC QR code or paste a pair URI above.";
+
+/// Accessible label for the QR code scan box canvas.
+pub const SET_QR_CANVAS_A11Y: &str = "Scannable PC Pairing QR Code";
+
+/// Accessible label for the Pair URI text input field.
+pub const SET_PAIR_URI_A11Y: &str = "PC Pair URI";
+
 /// Accessible label for the Light theme icon toggle button.
 pub(crate) const SET_MODE_LIGHT_A11Y: &str = "Switch to Light mode";
 
@@ -543,3 +602,27 @@ pub(crate) const SET_WS_SWITCH_A11Y: &str = "Switch Workspace Directory";
 
 /// Unified height in logical pixels for full-width evenly distributed A2A form action buttons.
 pub(crate) const SET_A2A_FORM_BTN_H: f32 = 32.0;
+
+/// Logical edge dimension in pixels (`180x180`) for the GPU-drawn scannable QR code canvas.
+pub(crate) const SET_QR_CANVAS_PX: f32 = 180.0;
+
+/// Inner padding in logical pixels around the white QR quiet zone container.
+pub(crate) const SET_QR_FRAME_PAD_PX: f32 = 8.0;
+
+/// ISO/IEC 18004 quiet zone width in modules around all four sides of the QR matrix.
+pub(crate) const SET_QR_QUIET_MODULES: usize = 4;
+
+/// Pure white quiet-zone background color ensuring 100% camera QR decode reliability in Light and Dark themes.
+pub(crate) const SET_QR_QUIET_BG: Color = Color::rgb(255, 255, 255);
+
+/// Crisp dark module foreground color drawn exclusively inside the QR scan box canvas.
+pub(crate) const SET_QR_MODULE_DARK: Color = Color::rgb(12, 12, 14);
+
+/// Minimum logical width in pixels for the QR metadata column beside the QR box before wrapping cleanly.
+pub(crate) const SET_QR_INFO_MIN_W_PX: f32 = 160.0;
+
+/// Status dot diameter in logical pixels indicating paired PC reachability.
+pub(crate) const SET_PAIR_DOT_PX: f32 = 8.0;
+
+/// Horizontal padding in logical pixels for compact `28px` fit-content pairing pill buttons.
+pub(crate) const SET_PAIR_PILL_PAD_X_PX: f32 = 10.0;
