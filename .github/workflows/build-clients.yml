@@ -2,9 +2,9 @@ name: Build Clients
 
 on:
   push:
-    branches: [main, master]
+    branches: [master]
   pull_request:
-    branches: [main, master]
+    branches: [master]
   merge_group:
   workflow_dispatch:
 
@@ -41,20 +41,6 @@ jobs:
             target: aarch64-unknown-linux-gnu
             ext: ''
             cross_linux_arm64: true
-            run_smoke: false
-          - platform: macos
-            arch: arm64
-            os: macos-latest
-            target: aarch64-apple-darwin
-            ext: ''
-            cross_linux_arm64: false
-            run_smoke: true
-          - platform: macos
-            arch: x86_64
-            os: macos-latest
-            target: x86_64-apple-darwin
-            ext: ''
-            cross_linux_arm64: false
             run_smoke: false
           - platform: windows
             arch: x86_64
@@ -157,9 +143,9 @@ jobs:
           path: euv-agent/dist/web
           if-no-files-found: error
 
-  build-ios-sim:
+  build-apple:
     runs-on: macos-latest
-    timeout-minutes: 45
+    timeout-minutes: 55
     steps:
       - name: Checkout euv-agent
         uses: actions/checkout@v4
@@ -173,21 +159,49 @@ jobs:
           hyperlane-ref: ${{ vars.HYPERLANE_REF || 'master' }}
           token: ${{ secrets.SIBLING_REPO_TOKEN }}
 
-      - name: Install Rust iOS targets
+      - name: Install Rust Apple targets
         uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: stable
-          targets: aarch64-apple-ios,aarch64-apple-ios-sim
+          targets: aarch64-apple-darwin,x86_64-apple-darwin,aarch64-apple-ios,aarch64-apple-ios-sim
 
-      - name: Check iOS device target and build release iOS Simulator staticlib
+      - name: Build release macOS arm64, macOS x86_64, and iOS Simulator clients
         run: |
           set -euo pipefail
+
+          cargo build --release --target aarch64-apple-darwin -p euv-agent-app --bin euv-agent
+          test -f target/aarch64-apple-darwin/release/euv-agent
+          target/aarch64-apple-darwin/release/euv-agent --headless --software --workspace .
+          mkdir -p dist/client-macos-arm64
+          cp target/aarch64-apple-darwin/release/euv-agent dist/client-macos-arm64/euv-agent
+          cp README.md dist/client-macos-arm64/README.md
+
+          cargo build --release --target x86_64-apple-darwin -p euv-agent-app --bin euv-agent
+          test -f target/x86_64-apple-darwin/release/euv-agent
+          mkdir -p dist/client-macos-x86_64
+          cp target/x86_64-apple-darwin/release/euv-agent dist/client-macos-x86_64/euv-agent
+          cp README.md dist/client-macos-x86_64/README.md
+
           RUSTFLAGS="-D warnings" cargo check --workspace --lib --target aarch64-apple-ios
           cargo rustc --release --target aarch64-apple-ios-sim --lib -p euv-agent-app --crate-type staticlib
           mkdir -p dist/ios/lib
           cp target/aarch64-apple-ios-sim/release/libeuv_agent_app.a dist/ios/lib/libeuv_agent_app.a
           tar -czf dist/ios/euv-agent-ios-sim.tar.gz -C dist/ios lib
-          ls -lh dist/ios/lib/libeuv_agent_app.a dist/ios/euv-agent-ios-sim.tar.gz
+          ls -lh dist/client-macos-arm64 dist/client-macos-x86_64 dist/ios/euv-agent-ios-sim.tar.gz
+
+      - name: Upload macOS arm64 client artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: euv-agent-client-macos-arm64
+          path: euv-agent/dist/client-macos-arm64
+          if-no-files-found: error
+
+      - name: Upload macOS x86_64 client artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: euv-agent-client-macos-x86_64
+          path: euv-agent/dist/client-macos-x86_64
+          if-no-files-found: error
 
       - name: Upload iOS Simulator client artifact
         uses: actions/upload-artifact@v4

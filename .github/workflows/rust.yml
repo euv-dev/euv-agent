@@ -2,9 +2,9 @@ name: Rust
 
 on:
   push:
-    branches: [main, master]
+    branches: [master]
   pull_request:
-    branches: [main, master]
+    branches: [master]
   workflow_dispatch:
 
 env:
@@ -12,7 +12,7 @@ env:
 
 concurrency:
   group: rust-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/master' }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
 
 permissions:
   contents: read
@@ -57,7 +57,7 @@ jobs:
           version = cargo_toml['workspace']['package']['version']
           package_name = 'euv-agent'
           branch_name = os.environ['BRANCH_NAME']
-          if branch_name in ('main', 'master'):
+          if branch_name == 'master':
               tag = f'v{version}'
           else:
               tag = f'v{version}-{branch_name}'
@@ -115,8 +115,8 @@ jobs:
       - name: Run workspace unit tests and headless render smoke
         run: |
           set -euo pipefail
-          cargo test --workspace --lib -- --test-threads=1
-          cargo run -p euv-agent-app -- --headless --software --workspace .
+          cargo test --profile fast --workspace --lib -- --test-threads=1
+          cargo run --profile fast -p euv-agent-app -- --headless --software --workspace .
 
   clippy:
     runs-on: ubuntu-latest
@@ -173,7 +173,7 @@ jobs:
 
   package-android:
     needs: setup
-    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref_name == 'main' || github.ref_name == 'master') && needs.setup.result == 'success'
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref_name == 'master' && needs.setup.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
@@ -225,7 +225,7 @@ jobs:
   package-native:
     name: package-${{ matrix.platform }}-${{ matrix.arch }}
     needs: setup
-    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref_name == 'main' || github.ref_name == 'master') && needs.setup.result == 'success'
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref_name == 'master' && needs.setup.result == 'success'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     strategy:
@@ -247,22 +247,6 @@ jobs:
             ext: ''
             archive_ext: tar.gz
             cross_linux_arm64: true
-            run_smoke: false
-          - platform: macos
-            arch: arm64
-            os: macos-latest
-            target: aarch64-apple-darwin
-            ext: ''
-            archive_ext: tar.gz
-            cross_linux_arm64: false
-            run_smoke: true
-          - platform: macos
-            arch: x86_64
-            os: macos-latest
-            target: x86_64-apple-darwin
-            ext: ''
-            archive_ext: tar.gz
-            cross_linux_arm64: false
             run_smoke: false
           - platform: windows
             arch: x86_64
@@ -337,7 +321,7 @@ jobs:
 
   package-web-wasm:
     needs: setup
-    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref_name == 'main' || github.ref_name == 'master') && needs.setup.result == 'success'
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref_name == 'master' && needs.setup.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -386,11 +370,11 @@ jobs:
           path: euv-agent/dist/release-assets/euv-agent-${{ needs.setup.outputs.version }}-web-wasm.tar.gz
           if-no-files-found: error
 
-  package-ios-sim:
+  package-apple:
     needs: setup
-    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref_name == 'main' || github.ref_name == 'master') && needs.setup.result == 'success'
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref_name == 'master' && needs.setup.result == 'success'
     runs-on: macos-latest
-    timeout-minutes: 45
+    timeout-minutes: 55
     steps:
       - name: Checkout euv-agent
         uses: actions/checkout@v4
@@ -405,22 +389,53 @@ jobs:
           hyperlane-ref: ${{ vars.HYPERLANE_REF || 'master' }}
           token: ${{ secrets.SIBLING_REPO_TOKEN }}
 
-      - name: Install Rust iOS targets
+      - name: Install Rust Apple targets
         uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: stable
-          targets: aarch64-apple-ios,aarch64-apple-ios-sim
+          targets: aarch64-apple-darwin,x86_64-apple-darwin,aarch64-apple-ios,aarch64-apple-ios-sim
 
-      - name: Build and archive release iOS Simulator staticlib
+      - name: Build and archive release macOS and iOS Simulator packages
         run: |
           set -euo pipefail
           VERSION="${{ needs.setup.outputs.version }}"
+          mkdir -p dist/release-assets
+
+          cargo build --release --target aarch64-apple-darwin -p euv-agent-app --bin euv-agent
+          test -f target/aarch64-apple-darwin/release/euv-agent
+          target/aarch64-apple-darwin/release/euv-agent --headless --software --workspace .
+          mkdir -p dist/client-macos-arm64
+          cp target/aarch64-apple-darwin/release/euv-agent dist/client-macos-arm64/euv-agent
+          cp README.md dist/client-macos-arm64/README.md
+          tar -czf "dist/release-assets/euv-agent-${VERSION}-macos-arm64.tar.gz" -C dist/client-macos-arm64 .
+
+          cargo build --release --target x86_64-apple-darwin -p euv-agent-app --bin euv-agent
+          test -f target/x86_64-apple-darwin/release/euv-agent
+          mkdir -p dist/client-macos-x86_64
+          cp target/x86_64-apple-darwin/release/euv-agent dist/client-macos-x86_64/euv-agent
+          cp README.md dist/client-macos-x86_64/README.md
+          tar -czf "dist/release-assets/euv-agent-${VERSION}-macos-x86_64.tar.gz" -C dist/client-macos-x86_64 .
+
           RUSTFLAGS="-D warnings" cargo check --workspace --lib --target aarch64-apple-ios
           cargo rustc --release --target aarch64-apple-ios-sim --lib -p euv-agent-app --crate-type staticlib
-          mkdir -p dist/ios/lib dist/release-assets
+          mkdir -p dist/ios/lib
           cp target/aarch64-apple-ios-sim/release/libeuv_agent_app.a dist/ios/lib/libeuv_agent_app.a
           tar -czf "dist/release-assets/euv-agent-${VERSION}-ios-sim-arm64.tar.gz" -C dist/ios lib
-          ls -lh "dist/release-assets/euv-agent-${VERSION}-ios-sim-arm64.tar.gz"
+          ls -lh dist/release-assets
+
+      - name: Upload macOS arm64 release asset
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-asset-macos-arm64
+          path: euv-agent/dist/release-assets/euv-agent-${{ needs.setup.outputs.version }}-macos-arm64.tar.gz
+          if-no-files-found: error
+
+      - name: Upload macOS x86_64 release asset
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-asset-macos-x86_64
+          path: euv-agent/dist/release-assets/euv-agent-${{ needs.setup.outputs.version }}-macos-x86_64.tar.gz
+          if-no-files-found: error
 
       - name: Upload iOS Simulator release asset
         uses: actions/upload-artifact@v4
@@ -440,11 +455,11 @@ jobs:
         package-android,
         package-native,
         package-web-wasm,
-        package-ios-sim,
+        package-apple,
       ]
     permissions:
       contents: write
-    if: always() && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref_name == 'main' || github.ref_name == 'master') && needs.setup.outputs.tag != '' && needs.check.result == 'success' && needs.tests.result == 'success' && needs.clippy.result == 'success' && needs.wasm-check.result == 'success' && needs.package-android.result == 'success' && needs.package-native.result == 'success' && needs.package-web-wasm.result == 'success' && needs.package-ios-sim.result == 'success'
+    if: always() && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref_name == 'master' && needs.setup.outputs.tag != '' && needs.check.result == 'success' && needs.tests.result == 'success' && needs.clippy.result == 'success' && needs.wasm-check.result == 'success' && needs.package-android.result == 'success' && needs.package-native.result == 'success' && needs.package-web-wasm.result == 'success' && needs.package-apple.result == 'success'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout euv-agent

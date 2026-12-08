@@ -2,7 +2,7 @@ name: Deploy Pages
 
 on:
   push:
-    branches: [main, master]
+    branches: [master]
   workflow_dispatch:
 
 permissions:
@@ -14,17 +14,12 @@ concurrency:
   group: pages
   cancel-in-progress: false
 
-defaults:
-  run:
-    working-directory: euv-agent
-
 jobs:
-  deploy:
+  build:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+    outputs:
+      workspace_version: ${{ steps.web_bundle.outputs.workspace-version }}
     steps:
       - name: Checkout euv-agent
         uses: actions/checkout@v4
@@ -65,14 +60,36 @@ jobs:
         with:
           path: euv-agent/dist/web
 
+      - name: Upload Pages verification manifest
+        uses: actions/upload-artifact@v4
+        with:
+          name: pages-manifest
+          path: euv-agent/dist/web/euv-release.json
+          retention-days: 1
+          if-no-files-found: error
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
 
+      - name: Download Pages verification manifest
+        uses: actions/download-artifact@v4
+        with:
+          name: pages-manifest
+          path: pages-manifest
+
       - name: Verify live GitHub Pages deployment
         env:
           PAGE_URL: ${{ steps.deployment.outputs.page_url }}
-          EXPECTED_VERSION: ${{ steps.web_bundle.outputs.workspace-version }}
+          EXPECTED_VERSION: ${{ needs.build.outputs.workspace_version }}
           GITHUB_REPOSITORY: ${{ github.repository }}
         run: |
           set -euo pipefail
@@ -89,7 +106,7 @@ jobs:
           fallback_url = f'https://{owner}.github.io/{name}/'
           base = (os.environ.get('PAGE_URL') or fallback_url).rstrip('/')
           expected_version = os.environ['EXPECTED_VERSION']
-          local_manifest = json.loads(Path('dist/web/euv-release.json').read_text(encoding='utf-8'))
+          local_manifest = json.loads(Path('pages-manifest/euv-release.json').read_text(encoding='utf-8'))
           assert local_manifest['version'] == expected_version, (
               f"Local manifest version mismatch: {local_manifest['version']} != {expected_version}"
           )
