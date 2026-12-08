@@ -39,13 +39,15 @@ pub use {
     swarm_runner::*, vision_capture::*, voice::*, workspace::*,
 };
 
+#[cfg(all(not(target_arch = "wasm32"), unix))]
+use std::ffi::c_int;
 #[cfg(all(not(target_arch = "wasm32"), target_os = "windows"))]
 use std::os::windows::ffi::OsStrExt;
 #[cfg(not(target_arch = "wasm32"))]
 use std::{
     any::Any,
     env,
-    ffi::{CString, NulError, OsString, c_char, c_float, c_int, c_void},
+    ffi::{CString, NulError, OsString, c_char, c_float, c_void},
     fmt::{self, Debug, Formatter},
     fs::ReadDir,
     io::{BufRead, BufReader, Write},

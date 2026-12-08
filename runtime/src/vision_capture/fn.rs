@@ -1132,9 +1132,9 @@ pub fn capture_live_screen_frame() -> Result<LiveVisionFrame, String> {
         let jpg_path: PathBuf = allocate_vision_temp_path(VISION_EXT_JPG);
         let bmp_path: PathBuf = allocate_vision_temp_path(VISION_EXT_BMP);
         let ps_out: Result<Output, io::Error> = Command::new(BIN_POWERSHELL)
-            .arg(ARG_PS_NO_PROFILE)
-            .arg(ARG_PS_NON_INTERACTIVE)
-            .arg(ARG_PS_COMMAND)
+            .arg(VISION_ARG_PS_NO_PROFILE)
+            .arg(VISION_ARG_PS_NON_INTERACTIVE)
+            .arg(VISION_ARG_PS_COMMAND)
             .arg(WINDOWS_PS_SCREEN_CAPTURE_SCRIPT)
             .env(ENV_VISION_OUT_JPG, &jpg_path)
             .env(ENV_VISION_OUT_BMP, &bmp_path)

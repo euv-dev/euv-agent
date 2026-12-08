@@ -28,6 +28,8 @@ pub use {euv_agent_kernel::*, euv_agent_plugins::*};
 use euv_automation::install_wasm_ai_protocol_bridge;
 #[cfg(target_arch = "wasm32")]
 use js_sys::Reflect;
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+use std::process::{Command, Output};
 use std::{
     cell::{Cell, Ref, RefCell, RefMut},
     collections::{BTreeMap, BTreeSet, HashMap},
@@ -49,7 +51,7 @@ use std::{
     ffi::OsString,
     fs::{DirEntry, File},
     io::{self, BufReader, Write},
-    process::{self, Child, ChildStdout, Command, ExitStatus, Output},
+    process::{self, Child, ChildStdout, ExitStatus},
     sync::{
         atomic::{AtomicBool, AtomicU64},
         mpsc::{Receiver, RecvTimeoutError, SendError, Sender, TryRecvError, channel},

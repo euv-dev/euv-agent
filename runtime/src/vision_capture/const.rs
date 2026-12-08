@@ -432,17 +432,17 @@ pub(crate) const ARG_FFMPEG_DSHOW: &str = "dshow";
 #[cfg(all(not(target_arch = "wasm32"), target_os = "windows"))]
 pub(crate) const ARG_FFMPEG_DUMMY: &str = "dummy";
 
-/// Windows PowerShell `-NoProfile` flag.
+/// Windows PowerShell `-NoProfile` flag for vision capture.
 #[cfg(all(not(target_arch = "wasm32"), target_os = "windows"))]
-pub(crate) const ARG_PS_NO_PROFILE: &str = "-NoProfile";
+pub(crate) const VISION_ARG_PS_NO_PROFILE: &str = "-NoProfile";
 
-/// Windows PowerShell `-NonInteractive` flag.
+/// Windows PowerShell `-NonInteractive` flag for vision capture.
 #[cfg(all(not(target_arch = "wasm32"), target_os = "windows"))]
-pub(crate) const ARG_PS_NON_INTERACTIVE: &str = "-NonInteractive";
+pub(crate) const VISION_ARG_PS_NON_INTERACTIVE: &str = "-NonInteractive";
 
-/// Windows PowerShell `-Command` flag.
+/// Windows PowerShell `-Command` flag for vision capture.
 #[cfg(all(not(target_arch = "wasm32"), target_os = "windows"))]
-pub(crate) const ARG_PS_COMMAND: &str = "-Command";
+pub(crate) const VISION_ARG_PS_COMMAND: &str = "-Command";
 
 /// Temporary filename prefix for captured vision files.
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
