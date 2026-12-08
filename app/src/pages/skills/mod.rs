@@ -3,8 +3,9 @@ mod r#fn;
 #[cfg(not(target_arch = "wasm32"))]
 mod r#type;
 
+pub use {r#const::*, r#fn::*};
+
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use r#type::*;
-pub use {r#const::*, r#fn::*};
 
 use super::*;

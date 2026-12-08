@@ -27,4 +27,4 @@ lombok-macros = { workspace = true }
 
 [target.'cfg(not(target_arch="wasm32"))'.dependencies]
 http-request = { workspace = true }
-tokio = { workspace = true, features = ["rt-multi-thread", "sync", "time"] }
+tokio = { workspace = true, features = ["sync", "time", "rt-multi-thread"] }

@@ -649,16 +649,3 @@ pub fn animate_reveal_section(tree: &mut SceneTree, node: NodeId, reduced_motion
         .with_offset(Point::new(0.0, MOTION_REVEAL_Y_PX), Point::new(0.0, 0.0));
     tree.start_transition(transition);
 }
-
-/// Cancels any active transitions inside `backdrop` and restores both `backdrop` and `surface` cleanly to settled identity paint state.
-///
-/// # Arguments
-///
-/// - `&mut SceneTree` - Mutable retained scene tree.
-/// - `NodeId` - Portal backdrop mask node.
-/// - `NodeId` - Inner modal dialog or drawer panel surface node.
-pub fn reset_overlay_motion(tree: &mut SceneTree, backdrop: NodeId, surface: NodeId) {
-    tree.cancel_subtree_transitions(backdrop);
-    snap_node_motion_rest(tree, backdrop);
-    snap_node_motion_rest(tree, surface);
-}

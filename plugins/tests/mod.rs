@@ -1,3 +1,4 @@
+mod all_plugins_contracts;
 mod catalog;
 mod core_lock;
 mod optional_toggle;
@@ -16,9 +17,11 @@ use std::{
 
 use {
     euv_agent_kernel::{
-        CommandLookupOutcome, NoopExternalToolExecutor, PluginRegistry, SharedToolExecutor,
+        AgentPlugin, CommandLookupOutcome, NoopExternalToolExecutor, PluginHostContext,
+        PluginRegistry, SharedToolExecutor,
     },
     euv_agent_protocol::*,
+    euv_agent_runtime::AnalyticsStore,
     serde_json::from_str,
 };
 

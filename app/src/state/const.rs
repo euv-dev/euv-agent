@@ -1002,8 +1002,6 @@ pub(crate) const EXPORT_ROLE_ASSISTANT: &str = "assistant";
 pub(crate) const EXPORT_ROLE_SYSTEM: &str = "system";
 
 /// Fallback thread identifier when exporting standalone message slices without a thread ID.
-pub(crate) const EXPORT_DEFAULT_THREAD_ID: &str = "active-thread";
-
 /// Legacy Swarm plugin subcommands forwarded to `SwarmPlugin` and runtime RPC management.
 pub(crate) const LEGACY_SWARM_RPC_SUBCMDS: [&str; 7] =
     ["add", "kill", "post", "template", "models", "model", "wait"];

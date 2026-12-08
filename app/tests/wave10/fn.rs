@@ -143,6 +143,40 @@ fn scene_visible_text_contains(app: &App, needle: &str) -> bool {
     )
 }
 
+fn find_dynamic_webview_sheet_bounds(app: &App) -> Option<Rect> {
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            for (idx, node) in tree.get_nodes().iter().enumerate() {
+                if !node.get_alive() {
+                    continue;
+                }
+                if !node.a11y_props_ref().is_some_and(|a: &A11yProps| {
+                    a.get_role() == A11yRole::Button && a.get_label() == "Close WebView"
+                }) {
+                    continue;
+                }
+                let mut ancestor: NodeId = NodeId::new(idx as u32, node.get_generation());
+                for _ in 0..8_usize {
+                    let Some(ancestor_node) = tree.get_node(ancestor) else {
+                        break;
+                    };
+                    let Some(parent_id) = ancestor_node.parent_id() else {
+                        break;
+                    };
+                    if tree.get_node(parent_id).is_some_and(|parent: &SceneNode| {
+                        matches!(parent.get_kind(), NodeKind::Portal)
+                    }) {
+                        return tree.node_screen_bounds(ancestor);
+                    }
+                    ancestor = parent_id;
+                }
+            }
+            None
+        },
+        None,
+    )
+}
+
 fn click_at(app: &mut App, x: f32, y: f32) {
     let wid: WindowId = app.get_window_state().get_id();
     let ev: PointerEvent = PointerEvent::mouse(x, y);
@@ -521,6 +555,17 @@ fn wave10_live_render_euv_ui_webview_sheet_and_interactive_live_euv_app() {
             1.0,
         ));
         let _: FrameStats = settle_app_animations(&mut app);
+        let sheet_bounds: Rect =
+            find_dynamic_webview_sheet_bounds(&app).expect("dynamic WebView sheet bounds");
+        assert!(
+            (sheet_bounds.get_x()).abs() <= 1.0
+                && (sheet_bounds.get_width() - vw as f32).abs() <= 1.0,
+            "WebView sheet must fill the viewport width at {vw}x{vh}: {sheet_bounds:?}"
+        );
+        assert!(
+            (sheet_bounds.get_y() + sheet_bounds.get_height() - vh as f32).abs() <= 1.0,
+            "WebView sheet must stay bottom-anchored at {vw}x{vh}: {sheet_bounds:?}"
+        );
         let light_v: Vec<String> =
             collect_wave10_ui_violations(&app, &format!("webview-{vw}x{vh}-light"));
         assert!(light_v.is_empty(), "{light_v:?}");

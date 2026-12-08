@@ -6,4 +6,6 @@ mod r#type;
 
 pub use {r#const::*, r#fn::*, r#struct::*};
 
-use {super::*, r#type::*};
+pub(crate) use r#type::*;
+
+use super::*;

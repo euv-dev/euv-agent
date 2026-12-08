@@ -1,3 +1,15 @@
+/// Primary slash command opening the local Session Analytics dashboard.
+pub const CMD_ANALYTICS: &str = "/analytics";
+
+/// Alias slash command displaying quick token and model usage statistics.
+pub const CMD_STATS: &str = "/stats";
+
+/// Canonical sidebar ordering index for the optional Analytics view.
+pub const SIDEBAR_ORDER_ANALYTICS: u16 = 52;
+
+/// Agent tool name returning aggregated local token, model, and session analytics JSON.
+pub const TOOL_ANALYTICS_SUMMARY: &str = "analytics_summary";
+
 pub(crate) const ANALYTICS_PLUGIN_NAME: &str = "Session Analytics";
 
 pub(crate) const ANALYTICS_PLUGIN_DESC: &str = "Local multi-chart token, model, latency, and 7x24 activity heatmap dashboard across Minute, Hour, Day, Month, and Year granularities.";
@@ -5,15 +17,6 @@ pub(crate) const ANALYTICS_PLUGIN_DESC: &str = "Local multi-chart token, model, 
 pub(crate) const ANALYTICS_PLUGIN_ICON: &str = "analytics";
 
 pub(crate) const ANALYTICS_VIEW_TITLE: &str = "Analytics";
-
-/// Canonical sidebar ordering index for the optional Analytics view.
-pub const SIDEBAR_ORDER_ANALYTICS: u16 = 52;
-
-/// Primary slash command opening the local Session Analytics dashboard.
-pub const CMD_ANALYTICS: &str = "/analytics";
-
-/// Alias slash command displaying quick token and model usage statistics.
-pub const CMD_STATS: &str = "/stats";
 
 pub(crate) const CMD_ANALYTICS_USAGE: &str = "/analytics [min|hour|day|month|year] [model]";
 
@@ -24,9 +27,6 @@ pub(crate) const CMD_STATS_USAGE: &str = "/stats [min|hour|day|month|year]";
 
 pub(crate) const CMD_STATS_DESC: &str =
     "Display local token usage, top models, and session statistics.";
-
-/// Agent tool name returning aggregated local token, model, and session analytics JSON.
-pub const TOOL_ANALYTICS_SUMMARY: &str = "analytics_summary";
 
 pub(crate) const TOOL_ANALYTICS_SUMMARY_DESC: &str = "Aggregate local session token consumption, model share, latency, and thread statistics for Minute, Hour, Day, Month, or Year granularity.";
 

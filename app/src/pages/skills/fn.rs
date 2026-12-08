@@ -21,6 +21,47 @@ fn skill_store_for_state(state: &AgentClientState) -> DotAgentsSkillStore {
     DotAgentsSkillStore::new(ws_root, user_home, sources_path)
 }
 
+/// Resolves `(idle_bg, hover_bg, fg, border_col)` for a skills pill button from `pal` and `tone`.
+///
+/// # Arguments
+///
+/// - `ThemePalette` - Resolved live theme color palette.
+/// - `EuvTone` - Semantic visual tone (`Primary`, `Destructive`, `Warning`, or `Neutral`).
+///
+/// # Returns
+///
+/// - `(Color, Color, Color, Color)` - Tuple of `(idle_bg, hover_bg, fg, border_col)`.
+#[must_use]
+fn skills_pill_colors(pal: ThemePalette, tone: EuvTone) -> (Color, Color, Color, Color) {
+    match tone {
+        EuvTone::Primary => {
+            let bg: Color = pal.get_primary();
+            let text_col: Color = pal.readable_foreground_with(pal.get_primary_foreground(), bg);
+            let hov: Color = blend_over(pal.get_background().with_alpha(32), bg);
+            (bg, hov, text_col, bg)
+        }
+        EuvTone::Destructive => {
+            let bg: Color = pal.get_destructive();
+            let text_col: Color =
+                pal.readable_foreground_with(pal.get_destructive_foreground(), bg);
+            let hov: Color = blend_over(pal.get_background().with_alpha(32), bg);
+            (bg, hov, text_col, bg)
+        }
+        EuvTone::Warning => (
+            pal.get_muted(),
+            pal.get_accent(),
+            pal.get_foreground(),
+            pal.get_warning(),
+        ),
+        EuvTone::Neutral | EuvTone::Success => (
+            pal.get_muted(),
+            pal.get_accent(),
+            pal.get_foreground(),
+            pal.get_border(),
+        ),
+    }
+}
+
 /// Mounts a unified `28px` `RADIUS_PILL` action button matching `euv-ui` hover invariance across all 34 themes.
 ///
 /// # Arguments
@@ -50,33 +91,8 @@ where
     let init_tok: ThemeTokens = live_tokens_untracked(tokens);
     let pal: ThemePalette = init_tok.get_palette();
     let geo: ThemeGeometry = init_tok.get_geometry();
-    let (idle_bg, hover_bg, fg, border_col): (Color, Color, Color, Color) = match tone {
-        EuvTone::Primary => {
-            let bg: Color = pal.get_primary();
-            let text_col: Color = pal.readable_foreground_with(pal.get_primary_foreground(), bg);
-            let hov: Color = blend_over(pal.get_background().with_alpha(32), bg);
-            (bg, hov, text_col, bg)
-        }
-        EuvTone::Destructive => {
-            let bg: Color = pal.get_destructive();
-            let text_col: Color =
-                pal.readable_foreground_with(pal.get_destructive_foreground(), bg);
-            let hov: Color = blend_over(pal.get_background().with_alpha(32), bg);
-            (bg, hov, text_col, bg)
-        }
-        EuvTone::Warning => (
-            pal.get_muted(),
-            pal.get_accent(),
-            pal.get_foreground(),
-            pal.get_warning(),
-        ),
-        EuvTone::Neutral | EuvTone::Success => (
-            pal.get_muted(),
-            pal.get_accent(),
-            pal.get_foreground(),
-            pal.get_border(),
-        ),
-    };
+    let (idle_bg, hover_bg, fg, border_col): (Color, Color, Color, Color) =
+        skills_pill_colors(pal, tone);
     let lbl_style: Style = style! {
         FontSize(SKILLS_PILL_FONT_PX)
         FontWeight::Medium
@@ -149,34 +165,7 @@ where
             let lp: ThemePalette = live_tok.get_palette();
             let lg: ThemeGeometry = live_tok.get_geometry();
             let (next_idle, next_hov, next_fg, next_border): (Color, Color, Color, Color) =
-                match tone {
-                    EuvTone::Primary => {
-                        let bg: Color = lp.get_primary();
-                        let text_col: Color =
-                            lp.readable_foreground_with(lp.get_primary_foreground(), bg);
-                        let hov: Color = blend_over(lp.get_background().with_alpha(32), bg);
-                        (bg, hov, text_col, bg)
-                    }
-                    EuvTone::Destructive => {
-                        let bg: Color = lp.get_destructive();
-                        let text_col: Color =
-                            lp.readable_foreground_with(lp.get_destructive_foreground(), bg);
-                        let hov: Color = blend_over(lp.get_background().with_alpha(32), bg);
-                        (bg, hov, text_col, bg)
-                    }
-                    EuvTone::Warning => (
-                        lp.get_muted(),
-                        lp.get_accent(),
-                        lp.get_foreground(),
-                        lp.get_warning(),
-                    ),
-                    EuvTone::Neutral | EuvTone::Success => (
-                        lp.get_muted(),
-                        lp.get_accent(),
-                        lp.get_foreground(),
-                        lp.get_border(),
-                    ),
-                };
+                skills_pill_colors(lp, tone);
             let next_hover: PaintStyle = style! {
                 Background(next_hov)
                 Border::new(lg.get_border_width(), next_border)

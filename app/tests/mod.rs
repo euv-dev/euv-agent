@@ -3,6 +3,7 @@ mod chat_timeline;
 mod chrome_auto_hide;
 mod common;
 mod config_bundle;
+mod coverage_and_layout_audit;
 mod dynamic_ui_render;
 mod e2e_workflows;
 mod i18n;
@@ -39,7 +40,7 @@ use {
         UiAnomalyAuditConfig, UiAnomalyAuditor, UiAnomalyFinding, UiAnomalyReport,
         UiAnomalySeverity,
     },
-    serde_json::{Map, Value, from_str, to_string},
+    serde_json::{Map, Value, from_str, json, to_string},
 };
 
 use super::*;

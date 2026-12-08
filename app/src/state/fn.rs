@@ -213,53 +213,6 @@ pub fn current_epoch_secs() -> u64 {
     Local::now().timestamp().max(0) as u64
 }
 
-/// Resolves the default persistent JSON file path for scheduled agent tasks (`~/.euv-agent/schedules.json`).
-///
-/// # Returns
-///
-/// - `PathBuf` - Absolute or relative path to the scheduled tasks configuration file.
-#[must_use]
-pub fn default_schedule_config_path() -> PathBuf {
-    let mut base: PathBuf = default_model_config_path();
-    base.set_file_name(SCHEDULE_FILE_NAME);
-    base
-}
-
-/// Loads persisted recurring scheduled agent tasks from `path`, returning an empty list when absent or unreadable.
-///
-/// # Arguments
-///
-/// - `&Path` - Source JSON file path.
-///
-/// # Returns
-///
-/// - `Vec<ScheduledAgentTask>` - Loaded scheduled task definitions.
-#[must_use]
-pub fn load_scheduled_tasks(path: &Path) -> Vec<ScheduledAgentTask> {
-    let Ok(raw) = fs::read_to_string(path) else {
-        return Vec::new();
-    };
-    from_str::<Vec<ScheduledAgentTask>>(&raw).unwrap_or_default()
-}
-
-/// Persists `tasks` to `path` as formatted JSON, creating parent directories if necessary.
-///
-/// # Arguments
-///
-/// - `&Path` - Destination JSON file path.
-/// - `&[ScheduledAgentTask]` - Scheduled tasks to serialize.
-///
-/// # Returns
-///
-/// - `Result<(), String>` - Success or diagnostic I/O/serialization error.
-pub fn save_scheduled_tasks(path: &Path, tasks: &[ScheduledAgentTask]) -> Result<(), String> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|err: std::io::Error| err.to_string())?;
-    }
-    let json: String = to_string_pretty(tasks).map_err(|err: serde_json::Error| err.to_string())?;
-    fs::write(path, json).map_err(|err: std::io::Error| err.to_string())
-}
-
 /// Formats a schedule recurrence interval in seconds into a concise human-readable label (e.g. `"Every 5m"`).
 ///
 /// # Arguments
@@ -848,17 +801,6 @@ pub(crate) fn build_paired_pc_profile_from_claim(
         .set_last_seen_epoch_secs(now_secs)
         .set_online(true);
     profile
-}
-
-/// Resolves the default persistent JSON file path for conversation threads (`~/.euv-agent/threads.json`).
-///
-/// # Returns
-///
-/// - `PathBuf` - Default `threads.json` path alongside `config.json`.
-#[must_use]
-pub fn default_threads_store_path() -> PathBuf {
-    let config_path: PathBuf = default_client_config_path();
-    resolve_threads_store_path(&config_path)
 }
 
 /// Maps a [`ChatRole`] enum variant onto its canonical wire string token.
@@ -1826,67 +1768,6 @@ pub fn build_export_messages(
         export_msgs.push(rec);
     }
     export_msgs
-}
-
-/// Formats a conversation thread into privacy-redacted Markdown via the guaranteed [`export_sanitized_transcript`] pipeline.
-///
-/// # Arguments
-///
-/// - `&str` - Thread display title.
-/// - `&[ChatMessageData]` - Ordered chat messages.
-///
-/// # Returns
-///
-/// - `String` - Exported privacy-redacted Markdown document.
-#[must_use]
-pub fn format_thread_export_markdown(title: &str, messages: &[ChatMessageData]) -> String {
-    let empty_timelines: BTreeMap<String, Vec<ChatTimelineSegment>> = BTreeMap::new();
-    let empty_reasonings: BTreeMap<String, String> = BTreeMap::new();
-    let empty_blocks: BTreeMap<String, Vec<DynamicUiBlock>> = BTreeMap::new();
-    let export_msgs: Vec<ExportMessageRecord> =
-        build_export_messages(messages, &empty_timelines, &empty_reasonings, &empty_blocks);
-    let exported_at: String = Local::now().format(EXPORT_TIMESTAMP_FMT).to_string();
-    let input: ConversationExportInput = ConversationExportInput::new(
-        EXPORT_DEFAULT_THREAD_ID.to_string(),
-        title.to_string(),
-        exported_at,
-        String::new(),
-        export_msgs,
-    );
-    export_sanitized_transcript(&input, ExportFormat::Markdown)
-        .map(|payload: SanitizedExportPayload| payload.as_str().to_string())
-        .unwrap_or_default()
-}
-
-/// Formats a conversation thread into privacy-redacted pretty-printed JSON via the guaranteed [`export_sanitized_transcript`] pipeline.
-///
-/// # Arguments
-///
-/// - `&str` - Thread display title.
-/// - `&[ChatMessageData]` - Ordered chat messages.
-///
-/// # Returns
-///
-/// - `Result<String, String>` - Privacy-redacted pretty JSON export string or error.
-pub fn format_thread_export_json(
-    title: &str,
-    messages: &[ChatMessageData],
-) -> Result<String, String> {
-    let empty_timelines: BTreeMap<String, Vec<ChatTimelineSegment>> = BTreeMap::new();
-    let empty_reasonings: BTreeMap<String, String> = BTreeMap::new();
-    let empty_blocks: BTreeMap<String, Vec<DynamicUiBlock>> = BTreeMap::new();
-    let export_msgs: Vec<ExportMessageRecord> =
-        build_export_messages(messages, &empty_timelines, &empty_reasonings, &empty_blocks);
-    let exported_at: String = Local::now().format(EXPORT_TIMESTAMP_FMT).to_string();
-    let input: ConversationExportInput = ConversationExportInput::new(
-        EXPORT_DEFAULT_THREAD_ID.to_string(),
-        title.to_string(),
-        exported_at,
-        String::new(),
-        export_msgs,
-    );
-    let payload: SanitizedExportPayload = export_sanitized_transcript(&input, ExportFormat::Json)?;
-    Ok(payload.as_str().to_string())
 }
 
 /// Appends a streaming model reasoning delta onto `timeline` at its exact chronological arrival position.

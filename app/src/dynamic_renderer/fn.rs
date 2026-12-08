@@ -1939,6 +1939,61 @@ pub fn mount_live_euv_app(
     }
 }
 
+/// Mounts a slice of child [`EuvDynamicNode`] specifications using shared reactive signals and context maps.
+///
+/// # Arguments
+///
+/// - `&[EuvDynamicNode]` - Ordered child declarative specifications.
+/// - `(Signal<BTreeMap<String, Value>>, Signal<String>)` - Reactive `(app_state, toast)` signals.
+/// - `&DynamicNodeCtxMaps` - Shared `(handlers, initial_state, repeat_locals)` maps.
+/// - `&AgentClientState` - Shared client state.
+/// - `ThemeTokens` - Live resolved design tokens.
+///
+/// # Returns
+///
+/// - `Vec<NodeId>` - Mounted child scene node handles.
+#[must_use]
+fn mount_euv_dynamic_children(
+    children: &[EuvDynamicNode],
+    signals: (Signal<BTreeMap<String, Value>>, Signal<String>),
+    ctx_maps: &DynamicNodeCtxMaps,
+    state: &AgentClientState,
+    tokens: ThemeTokens,
+) -> Vec<NodeId> {
+    children
+        .iter()
+        .map(|child: &EuvDynamicNode| {
+            mount_euv_dynamic_node(
+                child,
+                signals,
+                (
+                    Rc::clone(&ctx_maps.0),
+                    Rc::clone(&ctx_maps.1),
+                    Rc::clone(&ctx_maps.2),
+                ),
+                state,
+                tokens,
+            )
+        })
+        .collect()
+}
+
+/// Appends mounted `children` onto `parent` inside the current scene tree.
+///
+/// # Arguments
+///
+/// - `NodeId` - Destination parent scene node handle.
+/// - `&[NodeId]` - Ordered mounted child handles to append.
+fn append_dynamic_children(parent: NodeId, children: &[NodeId]) {
+    let ctx: Context = current_context();
+    ctx.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.append_children(parent, children);
+        },
+        (),
+    );
+}
+
 /// Recursively mounts one declarative [`EuvDynamicNode`] into native `euv-ui` scene nodes wired to `app_state_sig` and `handlers`.
 ///
 /// # Arguments
@@ -1965,6 +2020,11 @@ fn mount_euv_dynamic_node(
     let live_tok: ThemeTokens = live_tokens_untracked(tokens);
     let pal: ThemePalette = live_tok.get_palette();
     let geo: ThemeGeometry = live_tok.get_geometry();
+    let shared_maps: DynamicNodeCtxMaps = (
+        Rc::clone(&handlers),
+        Rc::clone(&initial_state),
+        Rc::clone(&repeat_locals),
+    );
     match node {
         EuvDynamicNode::Column { gap, children } => {
             let col_gap: f32 = gap.clamp(0.0, 32.0);
@@ -1974,34 +2034,19 @@ fn mount_euv_dynamic_node(
                 Gap(col_gap)
                 FlexShrink(0.0)
             };
-            let mounted: Vec<NodeId> = children
-                .iter()
-                .map(|child: &EuvDynamicNode| {
-                    mount_euv_dynamic_node(
-                        child,
-                        (app_state_sig, toast_sig),
-                        (
-                            Rc::clone(&handlers),
-                            Rc::clone(&initial_state),
-                            Rc::clone(&repeat_locals),
-                        ),
-                        state,
-                        live_tok,
-                    )
-                })
-                .collect();
+            let mounted: Vec<NodeId> = mount_euv_dynamic_children(
+                children,
+                (app_state_sig, toast_sig),
+                &shared_maps,
+                state,
+                live_tok,
+            );
             let col_node: NodeId = view! {
                 column {
                     style: col_style
                 }
             };
-            let ctx: Context = current_context();
-            ctx.get_scene().with_write(
-                |tree: &mut SceneTree| {
-                    tree.append_children(col_node, &mounted);
-                },
-                (),
-            );
+            append_dynamic_children(col_node, &mounted);
             col_node
         }
         EuvDynamicNode::Row {
@@ -2023,34 +2068,19 @@ fn mount_euv_dynamic_node(
                 Gap(row_gap)
                 FlexShrink(0.0)
             };
-            let mounted: Vec<NodeId> = children
-                .iter()
-                .map(|child: &EuvDynamicNode| {
-                    mount_euv_dynamic_node(
-                        child,
-                        (app_state_sig, toast_sig),
-                        (
-                            Rc::clone(&handlers),
-                            Rc::clone(&initial_state),
-                            Rc::clone(&repeat_locals),
-                        ),
-                        state,
-                        live_tok,
-                    )
-                })
-                .collect();
+            let mounted: Vec<NodeId> = mount_euv_dynamic_children(
+                children,
+                (app_state_sig, toast_sig),
+                &shared_maps,
+                state,
+                live_tok,
+            );
             let row_node: NodeId = view! {
                 row {
                     style: row_style
                 }
             };
-            let ctx: Context = current_context();
-            ctx.get_scene().with_write(
-                |tree: &mut SceneTree| {
-                    tree.append_children(row_node, &mounted);
-                },
-                (),
-            );
+            append_dynamic_children(row_node, &mounted);
             row_node
         }
         EuvDynamicNode::Card {
@@ -2061,8 +2091,8 @@ fn mount_euv_dynamic_node(
             let card_style: Style = style! {
                 Width(Length::Percent(100.0))
                 FlexDirection::Column
-                Gap(SPACE_XS)
-                Padding(Edges::all(SPACE_SM))
+                Gap(SPACE_SM)
+                Padding(Edges::all(SPACE_MD))
                 Background(pal.get_background())
                 Border::new(geo.get_border_width(), pal.get_border())
                 Radius(geo.get_radius_md())
@@ -2095,22 +2125,13 @@ fn mount_euv_dynamic_node(
                     merged_dynamic_state(&app_state_sig.get(), &sub_locals);
                 interpolate_dynamic_template(&sub_tpl, &merged)
             };
-            let mounted: Vec<NodeId> = children
-                .iter()
-                .map(|child: &EuvDynamicNode| {
-                    mount_euv_dynamic_node(
-                        child,
-                        (app_state_sig, toast_sig),
-                        (
-                            Rc::clone(&handlers),
-                            Rc::clone(&initial_state),
-                            Rc::clone(&repeat_locals),
-                        ),
-                        state,
-                        live_tok,
-                    )
-                })
-                .collect();
+            let mounted: Vec<NodeId> = mount_euv_dynamic_children(
+                children,
+                (app_state_sig, toast_sig),
+                &shared_maps,
+                state,
+                live_tok,
+            );
             let card_node: NodeId = view! {
                 column {
                     style: card_style
@@ -2128,13 +2149,7 @@ fn mount_euv_dynamic_node(
                     }
                 }
             };
-            let ctx: Context = current_context();
-            ctx.get_scene().with_write(
-                |tree: &mut SceneTree| {
-                    tree.append_children(card_node, &mounted);
-                },
-                (),
-            );
+            append_dynamic_children(card_node, &mounted);
             card_node
         }
         EuvDynamicNode::Grid {
@@ -2153,45 +2168,37 @@ fn mount_euv_dynamic_node(
                 Gap(grid_gap)
                 FlexShrink(0.0)
             };
-            let mut cells: Vec<NodeId> = Vec::with_capacity(children.len());
-            for child in children.iter() {
-                let inner_node: NodeId = mount_euv_dynamic_node(
-                    child,
-                    (app_state_sig, toast_sig),
-                    (
-                        Rc::clone(&handlers),
-                        Rc::clone(&initial_state),
-                        Rc::clone(&repeat_locals),
-                    ),
-                    state,
-                    live_tok,
-                );
-                let cell_style: Style = style! {
-                    FlexGrow(1.0)
-                    FlexShrink(1.0)
-                    FlexBasis(Length::Percent(basis_pct))
-                    MinWidth(Length::Px(120.0))
-                    FlexDirection::Column
-                };
-                cells.push(view! {
-                    column {
-                        style: cell_style
-                        { inner_node }
+            let mounted: Vec<NodeId> = mount_euv_dynamic_children(
+                children,
+                (app_state_sig, toast_sig),
+                &shared_maps,
+                state,
+                live_tok,
+            );
+            let cells: Vec<NodeId> = mounted
+                .into_iter()
+                .map(|inner_node: NodeId| {
+                    let cell_style: Style = style! {
+                        FlexGrow(1.0)
+                        FlexShrink(1.0)
+                        FlexBasis(Length::Percent(basis_pct))
+                        MinWidth(Length::Px(110.0))
+                        FlexDirection::Column
+                    };
+                    view! {
+                        column {
+                            style: cell_style
+                            { inner_node }
+                        }
                     }
-                });
-            }
+                })
+                .collect();
             let grid_node: NodeId = view! {
                 row {
                     style: grid_style
                 }
             };
-            let ctx: Context = current_context();
-            ctx.get_scene().with_write(
-                |tree: &mut SceneTree| {
-                    tree.append_children(grid_node, &cells);
-                },
-                (),
-            );
+            append_dynamic_children(grid_node, &cells);
             grid_node
         }
         EuvDynamicNode::Tabs { state_key, tabs } => {
@@ -2305,34 +2312,19 @@ fn mount_euv_dynamic_node(
                 Overflow::Scroll
                 FlexShrink(0.0)
             };
-            let mounted: Vec<NodeId> = children
-                .iter()
-                .map(|child: &EuvDynamicNode| {
-                    mount_euv_dynamic_node(
-                        child,
-                        (app_state_sig, toast_sig),
-                        (
-                            Rc::clone(&handlers),
-                            Rc::clone(&initial_state),
-                            Rc::clone(&repeat_locals),
-                        ),
-                        state,
-                        live_tok,
-                    )
-                })
-                .collect();
+            let mounted: Vec<NodeId> = mount_euv_dynamic_children(
+                children,
+                (app_state_sig, toast_sig),
+                &shared_maps,
+                state,
+                live_tok,
+            );
             let scroll_node: NodeId = view! {
                 scroll {
                     style: scroll_style
                 }
             };
-            let ctx: Context = current_context();
-            ctx.get_scene().with_write(
-                |tree: &mut SceneTree| {
-                    tree.append_children(scroll_node, &mounted);
-                },
-                (),
-            );
+            append_dynamic_children(scroll_node, &mounted);
             scroll_node
         }
         EuvDynamicNode::Text {
@@ -3337,34 +3329,19 @@ fn mount_euv_dynamic_node(
                 Gap(SPACE_XS)
                 FlexShrink(0.0)
             };
-            let mounted: Vec<NodeId> = children
-                .iter()
-                .map(|child: &EuvDynamicNode| {
-                    mount_euv_dynamic_node(
-                        child,
-                        (app_state_sig, toast_sig),
-                        (
-                            Rc::clone(&handlers),
-                            Rc::clone(&initial_state),
-                            Rc::clone(&repeat_locals),
-                        ),
-                        state,
-                        live_tok,
-                    )
-                })
-                .collect();
+            let mounted: Vec<NodeId> = mount_euv_dynamic_children(
+                children,
+                (app_state_sig, toast_sig),
+                &shared_maps,
+                state,
+                live_tok,
+            );
             let body_col: NodeId = view! {
                 column {
                     style: body_style
                 }
             };
-            let ctx: Context = current_context();
-            ctx.get_scene().with_write(
-                |tree: &mut SceneTree| {
-                    tree.append_children(body_col, &mounted);
-                },
-                (),
-            );
+            append_dynamic_children(body_col, &mounted);
             view! {
                 EuvCollapsible {
                     open: open_sig

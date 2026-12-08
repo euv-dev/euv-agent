@@ -3486,10 +3486,13 @@ pub fn mount_agent_root(state: &AgentClientState) -> NodeId {
             .mount();
             let ctx_wv: Context = current_context();
             let safe_wv_sig: Signal<SafeAreaInsets> = ctx_wv.get_safe_area();
+            let vp_wv_sig: Signal<Size> = ctx_wv.get_viewport_size();
             let scene_wv: SceneHandle = ctx_wv.get_scene().clone();
             let (wv_safe_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
                 Effect::new(move || {
                     let top_inset: f32 = safe_wv_sig.get().get_top().max(0.0);
+                    let vp_h: f32 = vp_wv_sig.get().get_height().max(0.0);
+                    let portal_h: Length = Length::Px((vp_h - top_inset).max(0.0));
                     scene_wv.with_write(
                         |tree: &mut SceneTree| {
                             if let Some(node) = tree.get_node_mut(sheet_root) {
@@ -3498,7 +3501,7 @@ pub fn mount_agent_root(state: &AgentClientState) -> NodeId {
                                 let _: &mut LayoutStyle = layout
                                     .set_top(Some(top_inset))
                                     .set_bottom(Some(0.0))
-                                    .set_height(Length::Auto);
+                                    .set_height(portal_h);
                                 tree.mark_dirty(sheet_root, DIRTY_LAYOUT | DIRTY_PAINT);
                             }
                         },

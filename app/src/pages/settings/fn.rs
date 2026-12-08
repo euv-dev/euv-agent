@@ -3905,18 +3905,3 @@ pub fn mount_settings_modal_body(state: &AgentClientState, tokens: ThemeTokens) 
     );
     body_node
 }
-
-/// Alias mounting the Deep Customization Studio panel for inline or modal settings surfaces.
-///
-/// # Arguments
-///
-/// - `&AgentClientState` - Shared reactive client state.
-/// - `ThemeTokens` - Active design tokens.
-///
-/// # Returns
-///
-/// - `NodeId` - Mounted tabbed settings studio handle.
-#[must_use]
-pub fn mount_settings_panel(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
-    mount_settings_modal_body(state, tokens)
-}
