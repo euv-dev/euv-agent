@@ -16,7 +16,6 @@
   "locale.native.pt": "Português",
   "locale.native.ru": "Русский",
   "locale.native.ar": "العربية",
-
   "nav.chat": "المحادثة",
   "nav.schedules": "المهام المجدولة",
   "nav.terminal": "الطرفية",
@@ -29,7 +28,6 @@
   "nav.models": "النماذج",
   "nav.settings": "الإعدادات",
   "nav.voice": "الصوت",
-
   "sidebar.new_thread": "+ محادثة جديدة",
   "sidebar.workspace": "مساحة العمل",
   "sidebar.threads": "المحادثات",
@@ -39,7 +37,6 @@
   "sidebar.status_running": "قيد التشغيل",
   "sidebar.status_failed": "فشل",
   "sidebar.status_done": "تم",
-
   "shell.btn_history": "المحادثات",
   "shell.btn_files": "الملفات",
   "shell.btn_models": "النماذج",
@@ -55,7 +52,6 @@
   "shell.picker_local_title": "الجهاز المحلي",
   "shell.picker_local_sub": "تشغيل الرسائل والأدوات على هذا الجهاز",
   "shell.picker_pair_new": "ربط حاسوب جديد (مسح QR)",
-
   "chat.page_title": "مساحة عمل الوكيل",
   "chat.welcome_headline": "ماذا سنبني اليوم؟",
   "chat.empty_title": "لا توجد مطالبات أو مهارات مدمجة",
@@ -80,7 +76,6 @@
   "chat.btn_stop": "إيقاف",
   "chat.btn_attach": "إرفاق",
   "chat.btn_export": "تصدير",
-
   "composer.placeholder": "رسالة أو /أمر (/yolo, /mode, /model set, /plugins, /memory, /deepsearch, /help)...",
   "composer.dictate": "إملاء",
   "composer.recording": "جارٍ الاستماع... اترك للإيقاف",
@@ -90,7 +85,6 @@
   "composer.voice_call": "مكالمة صوتية",
   "composer.queue": "قائمة انتظار",
   "composer.interrupt": "مقاطعة",
-
   "approval.title": "موافقة مطلوبة",
   "approval.allow_once": "سماح لمرة واحدة",
   "approval.allow_always": "سماح دائماً",
@@ -103,7 +97,6 @@
   "approval.hint_auto": "الموافقة التلقائية على الإجراءات الآمنة (موصى به)",
   "approval.hint_yolo": "تنفيذ مستقل بالكامل دون مطالبات موافقة",
   "approval.hint_plan": "التخطيط للقراءة فقط نشط — تم حظر الكتابة والأوامر",
-
   "inspector.title_skills": "المهارات المحمّلة",
   "inspector.title_mcp": "خوادم وأدوات MCP",
   "inspector.title_calls": "سجل التنفيذ",
@@ -121,13 +114,11 @@
   "inspector.btn_load": "تحميل",
   "inspector.btn_unload": "إلغاء التحميل",
   "inspector.btn_preview": "عرض",
-
   "export.btn_label": "تصدير",
   "export.btn_markdown": "تصدير Markdown",
   "export.btn_json": "تصدير JSON",
   "export.redacted_badge": "الخصوصية محمية",
   "export.success_title": "تم تصدير المحادثة",
-
   "explorer.title": "المستكشف",
   "explorer.filter_placeholder": "تصفية الملفات...",
   "explorer.no_matches": "لا توجد ملفات مطابقة",
@@ -145,7 +136,6 @@
   "explorer.btn_open": "فتح",
   "explorer.btn_browse": "استعراض",
   "explorer.recent": "الأخيرة",
-
   "models.modal_title": "النماذج",
   "models.sec_saved": "الملفات الشخصية",
   "models.empty_title": "لم يتم إعداد نموذج",
@@ -174,7 +164,6 @@
   "models.sec_discovered": "المكتشفة",
   "models.sec_discovered_sub": "اختر معرف نموذج",
   "models.status_title": "الحالة",
-
   "skills.page_title": "المهارات المحلية و MCP",
   "skills.tab_skills": "المهارات",
   "skills.tab_mcp": "MCP",
@@ -197,7 +186,6 @@
   "skills.keep_workspace": "الاحتفاظ بمساحة العمل",
   "skills.keep_global": "الاحتفاظ بالعام",
   "skills.rename_global": "إعادة تسمية العام تلقائياً",
-
   "plugins.page_title": "الإضافات",
   "plugins.page_subtitle": "إدارة وحدات النواة، تبديل الإضافات الاختيارية، أو استيراد حزم plugin.json.",
   "plugins.badge_core": "أساسي · مطلوب",
@@ -216,7 +204,6 @@
   "plugins.btn_open_view": "فتح العرض",
   "plugins.btn_refresh": "تحديث",
   "plugins.empty_title": "لا توجد إضافات مطابقة",
-
   "schedules.page_title": "المهام المجدولة",
   "schedules.page_subtitle": "مجدول خلفي مدمج مع حماية من التداخل وإعادة المحاولة ونقاط الحفظ",
   "schedules.btn_new": "+ مهمة جديدة",
@@ -234,7 +221,6 @@
   "schedules.field_interval": "الفاصل الزمني",
   "schedules.empty_title": "لا توجد مهام مجدولة",
   "schedules.history_label": "سجل التنفيذ",
-
   "pair.sec_host": "الجسر المحلي",
   "pair.sec_host_sub": "مشاركة مساحة العمل المحلية عبر X-Agent-Token",
   "pair.field_bind": "عنوان الاستماع",
@@ -261,7 +247,6 @@
   "pair.sec_a2a": "بروتوكول A2A (بين الوكلاء)",
   "pair.btn_discover": "اكتشاف",
   "pair.btn_add_peer": "إضافة نظير",
-
   "voice.title": "Euv Agent",
   "voice.studio_title": "استوديو الصوت",
   "voice.btn_download": "تنزيل النماذج الصوتية",
@@ -269,7 +254,6 @@
   "voice.empty_caption": "تحدث بشكل طبيعي...",
   "voice.muted_caption": "الميكروفون مكتوم",
   "voice.flush_idle_hint": "تحدث الآن أو اكتب رسالة في المحادثة",
-
   "settings.page_title": "ربط الأجهزة والإعدادات",
   "settings.tab_appearance": "المظهر",
   "settings.tab_layout": "التخطيط",
@@ -343,7 +327,6 @@
   "settings.field_approval": "سياسة الموافقة",
   "settings.row_plan": "وضع التخطيط (للقراءة فقط)",
   "settings.row_plan_desc": "حظر كتابة الملفات وأوامر الطرفية أثناء التخطيط",
-
   "logs.page_title": "وحدة الأوامر والصلاحيات",
   "logs.sec_policy": "وجهة التنفيذ وسياسة الصلاحيات",
   "logs.row_target": "وجهة التنفيذ",
@@ -359,7 +342,6 @@
   "logs.search_placeholder": "تصفية السجلات...",
   "logs.btn_collapse_all": "طي الكل",
   "logs.empty": "لا توجد سجلات تنفيذ بعد. شغّل أمراً أعلاه وانقر لعرض المخرجات الكاملة.",
-
   "analytics.page_title": "التحليلات",
   "analytics.filter_all": "جميع النماذج",
   "analytics.kpi_tokens": "إجمالي الرموز",
@@ -381,7 +363,6 @@
   "analytics.hdr_model": "النموذج",
   "analytics.hdr_share": "النسبة",
   "analytics.hdr_metrics": "الجولات · الكمون · النجاح",
-
   "palette.title": "لوحة الأوامر",
   "palette.placeholder": "ابحث في العروض والأوامر والإضافات والنماذج...",
   "palette.empty": "لا توجد عناصر مطابقة.",
@@ -394,7 +375,6 @@
   "palette.act_toggle_theme": "تبديل المظهر الفاتح/الداكن",
   "palette.act_open_models": "فتح النماذج",
   "palette.act_open_settings": "فتح الإعدادات",
-
   "swarm.page_title": "سرب Antigravity",
   "swarm.tab_profiles": "الملفات الشخصية",
   "swarm.tab_roster": "الفريق وكانبان",
@@ -402,12 +382,20 @@
   "swarm.btn_spawn": "إنشاء وكيل",
   "swarm.btn_post": "نشر",
   "swarm.empty_board": "لا توجد منشورات بعد",
-
   "status.ready": "جاهز",
   "status.loading": "جارٍ التحميل...",
   "status.saved": "تم الحفظ",
   "status.error": "خطأ",
   "status.connected": "متصل",
   "status.disconnected": "غير متصل",
-  "status.locale_updated": "تم تحديث اللغة"
+  "status.locale_updated": "تم تحديث اللغة",
+  "vision.camera": "الكاميرا",
+  "vision.screen_share": "مشاركة الشاشة",
+  "vision.front": "أمامية",
+  "vision.back": "خلفية",
+  "vision.flip": "قلب",
+  "vision.snap": "التقاط",
+  "vision.stop": "إيقاف",
+  "vision.capturing": "جارٍ الالتقاط...",
+  "vision.live_attached_hint": "البث المرئي نشط"
 }

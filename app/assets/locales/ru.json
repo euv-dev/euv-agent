@@ -16,7 +16,6 @@
   "locale.native.pt": "Português",
   "locale.native.ru": "Русский",
   "locale.native.ar": "العربية",
-
   "nav.chat": "Чат",
   "nav.schedules": "Расписание",
   "nav.terminal": "Терминал",
@@ -29,7 +28,6 @@
   "nav.models": "Модели",
   "nav.settings": "Настройки",
   "nav.voice": "Голос",
-
   "sidebar.new_thread": "+ Новый диалог",
   "sidebar.workspace": "РАБОЧАЯ ОБЛАСТЬ",
   "sidebar.threads": "ДИАЛОГИ",
@@ -39,7 +37,6 @@
   "sidebar.status_running": "Выполняется",
   "sidebar.status_failed": "Ошибка",
   "sidebar.status_done": "Готово",
-
   "shell.btn_history": "Диалоги",
   "shell.btn_files": "Файлы",
   "shell.btn_models": "Модели",
@@ -55,7 +52,6 @@
   "shell.picker_local_title": "Это устройство",
   "shell.picker_local_sub": "Запускать сообщения и инструменты локально",
   "shell.picker_pair_new": "Привязать ПК (Сканировать QR)",
-
   "chat.page_title": "Рабочая область агента",
   "chat.welcome_headline": "Что создадим сегодня?",
   "chat.empty_title": "Встроенные промпты и навыки не загружены",
@@ -80,7 +76,6 @@
   "chat.btn_stop": "Стоп",
   "chat.btn_attach": "Файл",
   "chat.btn_export": "Экспорт",
-
   "composer.placeholder": "Сообщение или /команда (/yolo, /mode, /model set, /plugins, /memory, /deepsearch, /help)...",
   "composer.dictate": "Диктовка",
   "composer.recording": "Слушаю... Отпустите для остановки",
@@ -90,7 +85,6 @@
   "composer.voice_call": "Голосовой звонок",
   "composer.queue": "Очередь",
   "composer.interrupt": "Прервать",
-
   "approval.title": "Требуется подтверждение",
   "approval.allow_once": "Разрешить раз",
   "approval.allow_always": "Разрешать всегда",
@@ -103,7 +97,6 @@
   "approval.hint_auto": "Автоматически одобрять безопасные действия (Рекомендуется)",
   "approval.hint_yolo": "Полностью автономное выполнение без запросов",
   "approval.hint_plan": "Режим планирования — запись файлов и команды заблокированы",
-
   "inspector.title_skills": "Загруженные навыки",
   "inspector.title_mcp": "Серверы и инструменты MCP",
   "inspector.title_calls": "Трассировка вызовов",
@@ -121,13 +114,11 @@
   "inspector.btn_load": "Загрузить",
   "inspector.btn_unload": "Выгрузить",
   "inspector.btn_preview": "Открыть",
-
   "export.btn_label": "Экспорт",
   "export.btn_markdown": "Экспорт в Markdown",
   "export.btn_json": "Экспорт в JSON",
   "export.redacted_badge": "Секреты скрыты",
   "export.success_title": "Диалог экспортирован",
-
   "explorer.title": "ПРОВОДНИК",
   "explorer.filter_placeholder": "Фильтр файлов...",
   "explorer.no_matches": "Файлы не найдены",
@@ -145,7 +136,6 @@
   "explorer.btn_open": "Открыть",
   "explorer.btn_browse": "Обзор",
   "explorer.recent": "Недавние",
-
   "models.modal_title": "Модели",
   "models.sec_saved": "Профили",
   "models.empty_title": "Модель не настроена",
@@ -174,7 +164,6 @@
   "models.sec_discovered": "Найденные модели",
   "models.sec_discovered_sub": "Выберите ID модели",
   "models.status_title": "Статус",
-
   "skills.page_title": "Локальные навыки и MCP",
   "skills.tab_skills": "Навыки",
   "skills.tab_mcp": "MCP",
@@ -197,7 +186,6 @@
   "skills.keep_workspace": "Оставить проект",
   "skills.keep_global": "Оставить глобальный",
   "skills.rename_global": "Переименовать глобальный",
-
   "plugins.page_title": "Плагины",
   "plugins.page_subtitle": "Управляйте модулями ядра, включайте плагины или импортируйте plugin.json.",
   "plugins.badge_core": "Ядро · Обязательный",
@@ -216,7 +204,6 @@
   "plugins.btn_open_view": "Открыть",
   "plugins.btn_refresh": "Обновить",
   "plugins.empty_title": "Подходящих плагинов нет",
-
   "schedules.page_title": "Запланированные задачи",
   "schedules.page_subtitle": "Встроенный фоновый планировщик с повторами и контрольными точками",
   "schedules.btn_new": "+ Новая задача",
@@ -234,7 +221,6 @@
   "schedules.field_interval": "Интервал",
   "schedules.empty_title": "Запланированных задач нет",
   "schedules.history_label": "История запусков",
-
   "pair.sec_host": "Локальный мост",
   "pair.sec_host_sub": "Доступ к рабочей области через X-Agent-Token",
   "pair.field_bind": "Адрес",
@@ -261,7 +247,6 @@
   "pair.sec_a2a": "Протокол A2A (Agent2Agent)",
   "pair.btn_discover": "Найти",
   "pair.btn_add_peer": "Добавить узел",
-
   "voice.title": "Euv Agent",
   "voice.studio_title": "Голосовая студия",
   "voice.btn_download": "Скачать голосовые модели",
@@ -269,7 +254,6 @@
   "voice.empty_caption": "Говорите естественно...",
   "voice.muted_caption": "Микрофон выключен",
   "voice.flush_idle_hint": "Начните говорить или введите сообщение в чате",
-
   "settings.page_title": "Устройства и настройки",
   "settings.tab_appearance": "Тема",
   "settings.tab_layout": "Макет",
@@ -343,7 +327,6 @@
   "settings.field_approval": "Политика одобрения",
   "settings.row_plan": "Режим плана (Только чтение)",
   "settings.row_plan_desc": "Блокирует запись файлов и команды при планировании",
-
   "logs.page_title": "Консоль команд и прав",
   "logs.sec_policy": "Цель выполнения и политика прав",
   "logs.row_target": "Цель выполнения",
@@ -359,7 +342,6 @@
   "logs.search_placeholder": "Фильтр логов...",
   "logs.btn_collapse_all": "Свернуть все",
   "logs.empty": "Логов пока нет. Запустите команду выше и нажмите на запись для просмотра вывода.",
-
   "analytics.page_title": "Аналитика",
   "analytics.filter_all": "Все модели",
   "analytics.kpi_tokens": "Всего токенов",
@@ -381,7 +363,6 @@
   "analytics.hdr_model": "Модель",
   "analytics.hdr_share": "Доля",
   "analytics.hdr_metrics": "Шаги · Задержка · ОК",
-
   "palette.title": "Палитра команд",
   "palette.placeholder": "Поиск экранов, /команд, плагинов, моделей или действий...",
   "palette.empty": "Совпадений не найдено.",
@@ -394,7 +375,6 @@
   "palette.act_toggle_theme": "Переключить Светлую/Тёмную тему",
   "palette.act_open_models": "Открыть модели",
   "palette.act_open_settings": "Открыть настройки",
-
   "swarm.page_title": "Antigravity Рой",
   "swarm.tab_profiles": "Профили",
   "swarm.tab_roster": "Состав и Канбан",
@@ -402,12 +382,20 @@
   "swarm.btn_spawn": "Создать агента",
   "swarm.btn_post": "Опубликовать",
   "swarm.empty_board": "На доске пока нет сообщений",
-
   "status.ready": "Готово",
   "status.loading": "Загрузка...",
   "status.saved": "Сохранено",
   "status.error": "Ошибка",
   "status.connected": "Подключено",
   "status.disconnected": "Отключено",
-  "status.locale_updated": "Язык обновлён"
+  "status.locale_updated": "Язык обновлён",
+  "vision.camera": "Камера",
+  "vision.screen_share": "Демонстрация экрана",
+  "vision.front": "Фронт",
+  "vision.back": "Тыл",
+  "vision.flip": "Переключить",
+  "vision.snap": "Снимок",
+  "vision.stop": "Стоп",
+  "vision.capturing": "Захват...",
+  "vision.live_attached_hint": "Видео в реальном времени"
 }

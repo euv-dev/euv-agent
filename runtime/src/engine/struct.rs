@@ -30,6 +30,16 @@ pub(crate) struct RuntimeInner {
     #[new(skip)]
     #[get(type(copy))]
     pub(crate) next_event_seq: u64,
+    /// Strict user-opt-in consent and camera facing state for live multimodal vision tools.
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) vision_permissions: VisionSessionPermissions,
+    /// Most recent live camera frame captured by desktop backend or native mobile host.
+    #[new(skip)]
+    pub(crate) latest_camera_frame: Option<LiveVisionFrame>,
+    /// Most recent live screen share frame captured by desktop backend or native mobile host.
+    #[new(skip)]
+    pub(crate) latest_screen_frame: Option<LiveVisionFrame>,
 }
 
 /// Thread-safe unified execution engine driving both local UI actions and remote PC/Mobile RPC calls.

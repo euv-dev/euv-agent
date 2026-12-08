@@ -24,6 +24,7 @@ mod progressive_loader;
 mod scheduler;
 mod skills;
 mod swarm_runner;
+mod vision_capture;
 mod voice;
 mod workspace;
 
@@ -35,7 +36,7 @@ pub use {
     a2a::*, analytics::*, bridge::*, chat_modes::*, command_exec::*, config_store::*,
     coordination::*, engine::*, llm::*, mcp_client::*, omni_tools::*, pairing::*, plugin_exec::*,
     preferences_store::*, privacy_export::*, progressive_loader::*, scheduler::*, skills::*,
-    swarm_runner::*, voice::*, workspace::*,
+    swarm_runner::*, vision_capture::*, voice::*, workspace::*,
 };
 
 #[cfg(all(not(target_arch = "wasm32"), target_os = "windows"))]

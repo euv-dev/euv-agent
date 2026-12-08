@@ -69,3 +69,9 @@ pub const NATIVE_ACTION_SCAN_QR: &str = "scan_qr";
 
 /// Native action bridge command name requesting Android persistent shared storage permission (`MANAGE_EXTERNAL_STORAGE`).
 pub const NATIVE_ACTION_GRANT_PERSISTENT_STORAGE: &str = "euv.agent.grant_persistent_storage";
+
+/// Native action bridge command name requesting a live Android `Camera2` frame capture (`arg1` carries `"front"` or `"back"`).
+pub const NATIVE_ACTION_CAPTURE_CAMERA: &str = "capture_camera";
+
+/// Native action bridge command name requesting a live Android `MediaProjection` screen capture frame.
+pub const NATIVE_ACTION_CAPTURE_SCREEN: &str = "capture_screen";

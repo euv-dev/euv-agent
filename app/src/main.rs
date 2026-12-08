@@ -16,8 +16,8 @@ use {
         CLI_FLAG_HOST, CLI_FLAG_HYBRID, CLI_FLAG_INTERACTIVE, CLI_FLAG_SOFTWARE, CLI_FLAG_TOKEN,
         CLI_FLAG_WORKSPACE, CLI_FLAG_YOLO, DEFAULT_PAIRING_TOKEN, ENV_AGENT_INSPECTOR_ADDR,
         LLM_STREAM_POLL_INTERVAL_MS, PEER_EVENT_POLL_INTERVAL_MS, SUBAGENT_POLL_INTERVAL_MS,
-        VOICE_CALL_POLL_INTERVAL_MS, VOICE_POLL_INTERVAL_MS, create_agent_app_with_viewport,
-        run_headless_agent_smoke,
+        VISION_POLL_INTERVAL_MS, VOICE_CALL_POLL_INTERVAL_MS, VOICE_POLL_INTERVAL_MS,
+        create_agent_app_with_viewport, run_headless_agent_smoke,
     },
     euv_agent_protocol::PermissionMode,
     euv_automation::{DEV_AI_INSPECTOR_ADDR, DevAutomationBridge},
@@ -68,7 +68,10 @@ fn run_interactive_agent(app: &mut App, state: &AgentClientState) -> FrameStats 
         let _: bool = state.poll_voice_events();
         let _: bool = state.poll_voice_call();
         let _: bool = state.poll_async_subagents();
+        let _: bool = state.poll_live_vision_capture();
         let any_thread_running: bool = state.has_any_running_thread();
+        let vision_active: bool = state.get_camera_active().get_untracked()
+            || state.get_screen_share_active().get_untracked();
         let voice_call_active: bool = state.get_voice_call_open().get_untracked();
         let voice_active: bool = state.get_voice_busy().get_untracked()
             || state.get_voice_is_recording().get_untracked()
@@ -169,6 +172,12 @@ fn run_interactive_agent(app: &mut App, state: &AgentClientState) -> FrameStats 
                 timeout_ms = Some(match timeout_ms {
                     Some(cur) => cur.min(SUBAGENT_POLL_INTERVAL_MS),
                     None => SUBAGENT_POLL_INTERVAL_MS,
+                });
+            }
+            if vision_active {
+                timeout_ms = Some(match timeout_ms {
+                    Some(cur) => cur.min(VISION_POLL_INTERVAL_MS),
+                    None => VISION_POLL_INTERVAL_MS,
                 });
             }
             if has_bg_work {

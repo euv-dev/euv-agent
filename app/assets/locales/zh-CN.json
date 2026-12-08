@@ -16,7 +16,6 @@
   "locale.native.pt": "Português",
   "locale.native.ru": "Русский",
   "locale.native.ar": "العربية",
-
   "nav.chat": "对话",
   "nav.schedules": "定时任务",
   "nav.terminal": "终端",
@@ -29,7 +28,6 @@
   "nav.models": "模型",
   "nav.settings": "设置",
   "nav.voice": "语音",
-
   "sidebar.new_thread": "+ 新建对话",
   "sidebar.workspace": "工作区",
   "sidebar.threads": "对话列表",
@@ -39,7 +37,6 @@
   "sidebar.status_running": "运行中",
   "sidebar.status_failed": "失败",
   "sidebar.status_done": "已完成",
-
   "shell.btn_history": "对话列表",
   "shell.btn_files": "文件",
   "shell.btn_models": "模型",
@@ -55,7 +52,6 @@
   "shell.picker_local_title": "本地设备",
   "shell.picker_local_sub": "在当前设备运行对话与工具",
   "shell.picker_pair_new": "配对新电脑（扫码）",
-
   "chat.page_title": "智能体工作区",
   "chat.welcome_headline": "今天想一起构建什么？",
   "chat.empty_title": "未加载内置提示词或技能",
@@ -80,7 +76,6 @@
   "chat.btn_stop": "停止",
   "chat.btn_attach": "附件",
   "chat.btn_export": "导出",
-
   "composer.placeholder": "输入消息或 /命令（/yolo、/mode、/model set、/plugins、/memory、/deepsearch、/help）...",
   "composer.dictate": "语音输入",
   "composer.recording": "正在聆听…松手停止",
@@ -90,7 +85,6 @@
   "composer.voice_call": "语音通话",
   "composer.queue": "排队",
   "composer.interrupt": "打断",
-
   "approval.title": "需要权限审批",
   "approval.allow_once": "允许一次",
   "approval.allow_always": "始终允许",
@@ -103,7 +97,6 @@
   "approval.hint_auto": "自动放行安全的工作区操作（推荐）",
   "approval.hint_yolo": "完全自主执行，不再弹出审批确认",
   "approval.hint_plan": "只读规划模式已开启 — 已拦截所有文件写入与 Shell 命令",
-
   "inspector.title_skills": "已加载技能",
   "inspector.title_mcp": "MCP 服务与工具",
   "inspector.title_calls": "执行追踪",
@@ -121,13 +114,11 @@
   "inspector.btn_load": "加载",
   "inspector.btn_unload": "卸载",
   "inspector.btn_preview": "查看",
-
   "export.btn_label": "导出",
   "export.btn_markdown": "导出 Markdown",
   "export.btn_json": "导出 JSON",
   "export.redacted_badge": "已脱敏",
   "export.success_title": "对话记录已导出",
-
   "explorer.title": "资源管理器",
   "explorer.filter_placeholder": "筛选文件...",
   "explorer.no_matches": "没有匹配的文件",
@@ -145,7 +136,6 @@
   "explorer.btn_open": "打开",
   "explorer.btn_browse": "浏览",
   "explorer.recent": "最近",
-
   "models.modal_title": "模型",
   "models.sec_saved": "配置列表",
   "models.empty_title": "尚未配置模型",
@@ -174,7 +164,6 @@
   "models.sec_discovered": "已发现模型",
   "models.sec_discovered_sub": "点击快速选择模型 ID",
   "models.status_title": "状态",
-
   "skills.page_title": "本地技能与 MCP",
   "skills.tab_skills": "技能",
   "skills.tab_mcp": "MCP",
@@ -197,7 +186,6 @@
   "skills.keep_workspace": "保留工作区版本",
   "skills.keep_global": "保留全局版本",
   "skills.rename_global": "自动重命名全局版本",
-
   "plugins.page_title": "插件中心",
   "plugins.page_subtitle": "管理核心微内核模块、实时开关可选插件，或热导入外部 plugin.json 插件包。",
   "plugins.badge_core": "核心 · 必选",
@@ -216,7 +204,6 @@
   "plugins.btn_open_view": "打开视图",
   "plugins.btn_refresh": "刷新",
   "plugins.empty_title": "没有匹配的插件",
-
   "schedules.page_title": "定时任务",
   "schedules.page_subtitle": "智能体内置后台调度器，支持防重叠执行、失败重试与检查点记录",
   "schedules.btn_new": "+ 新建任务",
@@ -234,7 +221,6 @@
   "schedules.field_interval": "执行间隔",
   "schedules.empty_title": "暂无定时任务",
   "schedules.history_label": "执行记录",
-
   "pair.sec_host": "本地桥接服务",
   "pair.sec_host_sub": "通过 X-Agent-Token 暴露本地工作区",
   "pair.field_bind": "监听地址",
@@ -261,7 +247,6 @@
   "pair.sec_a2a": "A2A 协议（智能体互联）",
   "pair.btn_discover": "发现",
   "pair.btn_add_peer": "添加节点",
-
   "voice.title": "Euv Agent",
   "voice.studio_title": "语音工作室",
   "voice.btn_download": "下载语音模型",
@@ -269,7 +254,6 @@
   "voice.empty_caption": "请自然说话...",
   "voice.muted_caption": "麦克风已静音",
   "voice.flush_idle_hint": "请直接说话，或在对话中输入消息发送",
-
   "settings.page_title": "设备互联与设置",
   "settings.tab_appearance": "外观",
   "settings.tab_layout": "布局",
@@ -343,7 +327,6 @@
   "settings.field_approval": "审批策略",
   "settings.row_plan": "规划模式（只读）",
   "settings.row_plan_desc": "规划期间拦截所有文件写入与 Shell 命令",
-
   "logs.page_title": "命令与权限控制台",
   "logs.sec_policy": "执行目标与权限策略",
   "logs.row_target": "执行目标",
@@ -359,7 +342,6 @@
   "logs.search_placeholder": "筛选日志...",
   "logs.btn_collapse_all": "全部折叠",
   "logs.empty": "暂无执行日志。在上方运行命令后，点击任意条目即可展开完整输出。",
-
   "analytics.page_title": "数据分析",
   "analytics.filter_all": "全部模型",
   "analytics.kpi_tokens": "总 Token 消耗",
@@ -381,7 +363,6 @@
   "analytics.hdr_model": "模型",
   "analytics.hdr_share": "占比",
   "analytics.hdr_metrics": "轮次 · 延迟 · 成功率",
-
   "palette.title": "命令面板",
   "palette.placeholder": "搜索视图、/命令、插件、模型或快捷操作...",
   "palette.empty": "未找到匹配的命令、视图、插件或模型。",
@@ -394,7 +375,6 @@
   "palette.act_toggle_theme": "切换明暗主题",
   "palette.act_open_models": "打开模型配置",
   "palette.act_open_settings": "打开设置",
-
   "swarm.page_title": "Antigravity 蜂群协作",
   "swarm.tab_profiles": "角色配置",
   "swarm.tab_roster": "成员看板",
@@ -402,12 +382,20 @@
   "swarm.btn_spawn": "创建成员",
   "swarm.btn_post": "发布消息",
   "swarm.empty_board": "留言板暂无消息",
-
   "status.ready": "就绪",
   "status.loading": "加载中...",
   "status.saved": "已保存",
   "status.error": "错误",
   "status.connected": "已连接",
   "status.disconnected": "未连接",
-  "status.locale_updated": "语言已切换"
+  "status.locale_updated": "语言已切换",
+  "vision.camera": "摄像头",
+  "vision.screen_share": "共享屏幕",
+  "vision.front": "前置",
+  "vision.back": "后置",
+  "vision.flip": "翻转",
+  "vision.snap": "抓拍",
+  "vision.stop": "停止",
+  "vision.capturing": "捕获中...",
+  "vision.live_attached_hint": "实时画面已开启"
 }

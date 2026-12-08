@@ -12,6 +12,7 @@ mod storage_persistence;
 mod theme_parity;
 mod tool_approval;
 mod ui_anomaly;
+mod vision_live;
 mod vscode_icons;
 mod wave10;
 mod wave11;
@@ -33,7 +34,10 @@ use std::{
 };
 
 use {
-    euv_automation::{UiAnomalyAuditConfig, UiAnomalyAuditor, UiAnomalyReport, UiAnomalySeverity},
+    euv_automation::{
+        UiAnomalyAuditConfig, UiAnomalyAuditor, UiAnomalyFinding, UiAnomalyReport,
+        UiAnomalySeverity,
+    },
     serde_json::{Map, Value, from_str, to_string},
 };
 

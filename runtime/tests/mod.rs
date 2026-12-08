@@ -19,6 +19,7 @@ mod progressive_loader;
 mod scheduler;
 mod skills;
 mod swarm_runner;
+mod vision_capture;
 mod voice;
 mod workspace;
 

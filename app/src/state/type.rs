@@ -103,6 +103,25 @@ pub type SharedPersistentStoragePaths = Rc<RefCell<PersistentStoragePaths>>;
 /// Thread-safe shared active model provider profile read by the PC-side [`PeerBridgeServer`] remote chat executor (`ZERO std::sync::Mutex`).
 pub type SharedPcModelProfile = Arc<RwLock<Option<ModelProviderProfile>>>;
 
+/// Thread-safe callback requesting a native mobile host (Android `Camera2` or `MediaProjection`) to capture a live vision frame.
+pub type AndroidVisionCaptureCallback =
+    Arc<dyn Fn(VisionCaptureSource, CameraFacing) + Send + Sync>;
+
+/// Optional registered host-native live vision capture callback slot.
+pub type AndroidVisionCaptureSlot = Rc<RefCell<Option<AndroidVisionCaptureCallback>>>;
+
+/// Background live vision capture completion payload carrying `(source, result)`.
+#[cfg(not(target_arch = "wasm32"))]
+pub type VisionCaptureAsyncOutcome = (VisionCaptureSource, Result<LiveVisionFrame, String>);
+
+/// Non-blocking UI-thread queue of in-flight desktop live vision capture channels (`ZERO std::sync::Mutex`).
+#[cfg(not(target_arch = "wasm32"))]
+pub type PendingVisionCaptureSlot = Rc<RefCell<Vec<Receiver<VisionCaptureAsyncOutcome>>>>;
+
+/// Last live-preview refresh timestamp slot used for periodic background preview ticks on native hosts.
+#[cfg(not(target_arch = "wasm32"))]
+pub type LastVisionRefreshSlot = Rc<Cell<Option<Instant>>>;
+
 /// Active thread fields extracted while hydrating persisted conversation history on boot.
 pub(crate) type RestoredActiveThreadFields = (
     Vec<ChatMessageData>,

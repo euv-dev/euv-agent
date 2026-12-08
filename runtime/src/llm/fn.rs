@@ -725,6 +725,7 @@ fn is_builtin_runtime_tool(tool_name: &str) -> bool {
             | TOOL_EXPAND_TOOLSET
     ) || is_a2a_tool_name(tool_name)
         || is_omni_tool_name(tool_name)
+        || is_vision_tool_name(tool_name)
 }
 
 /// Classifies an agent tool invocation into `(category, source_label, display_name)` distinguishing skill loads, MCP calls, client-control actions, built-in tools, and plugin tools.
@@ -1367,6 +1368,7 @@ pub fn build_agent_tool_schemas() -> Vec<Value> {
     ];
     schemas.extend(build_omni_tool_schemas());
     schemas.extend(build_a2a_tool_schemas());
+    schemas.extend(build_vision_tool_schemas());
     schemas.extend(build_client_control_tool_schemas());
     schemas
 }
@@ -2170,6 +2172,11 @@ pub fn execute_agent_tool_call(
             ),
         };
         return (out_json, false, None);
+    }
+    if is_vision_tool_name(call.get_name()) {
+        let outcome: VisionToolExecutionOutcome =
+            engine.execute_vision_tool(call.get_name(), &args);
+        return (outcome.get_json_output().clone(), false, None);
     }
     if is_a2a_tool_name(call.get_name()) {
         let registry: A2aPeerRegistry = a2a_registry_for_engine(engine);
@@ -5219,6 +5226,7 @@ where
         }
         convo.push(assistant_msg);
         let mut step_paused_for_approval: bool = false;
+        let mut step_vision_attachments: Vec<LlmMediaAttachment> = Vec::new();
         for call in calls.iter() {
             if cancel_flag.load(Ordering::Acquire) {
                 break;
@@ -5270,6 +5278,13 @@ where
                         None,
                     ),
                 }
+            } else if is_vision_tool_name(call.get_name()) {
+                let outcome: VisionToolExecutionOutcome =
+                    engine.execute_vision_tool(call.get_name(), &repaired_val);
+                if let Some(att) = outcome.try_get_attachment().clone() {
+                    step_vision_attachments.push(att);
+                }
+                (outcome.get_json_output().clone(), false, None)
             } else {
                 execute_agent_tool_call_with_client_control(
                     engine,
@@ -5346,6 +5361,14 @@ where
         }
         if !cancel_flag.load(Ordering::Acquire) {
             ensure_complete_trailing_tool_results(&mut convo);
+            if !step_vision_attachments.is_empty() {
+                let mut vision_msg: LlmChatMessage = LlmChatMessage::new(
+                    LlmMessageRole::User,
+                    VISION_TOOL_INJECTED_USER_NOTE.to_string(),
+                );
+                let _: &mut LlmChatMessage = vision_msg.set_attachments(step_vision_attachments);
+                convo.push(vision_msg);
+            }
             if step_idx + 1 == MAX_AGENT_TOOL_STEPS {
                 hit_step_limit = true;
             }
@@ -5870,6 +5893,7 @@ where
         }
         convo.push(assistant_msg);
         let mut step_paused_for_approval: bool = false;
+        let mut step_vision_attachments: Vec<LlmMediaAttachment> = Vec::new();
         for call in calls.iter() {
             if cancel_flag.load(Ordering::Acquire) {
                 break;
@@ -5945,6 +5969,13 @@ where
                         None,
                     ),
                 }
+            } else if is_vision_tool_name(call.get_name()) {
+                let outcome: VisionToolExecutionOutcome =
+                    engine.execute_vision_tool(call.get_name(), preflight.get_repaired_args());
+                if let Some(att) = outcome.try_get_attachment().clone() {
+                    step_vision_attachments.push(att);
+                }
+                (outcome.get_json_output().clone(), false, None)
             } else if let Some(val_err) = preflight.try_get_validation_error() {
                 (
                     format_tool_error_with_hint(
@@ -6053,6 +6084,14 @@ where
         }
         if !cancel_flag.load(Ordering::Acquire) {
             ensure_complete_trailing_tool_results(&mut convo);
+            if !step_vision_attachments.is_empty() {
+                let mut vision_msg: LlmChatMessage = LlmChatMessage::new(
+                    LlmMessageRole::User,
+                    VISION_TOOL_INJECTED_USER_NOTE.to_string(),
+                );
+                let _: &mut LlmChatMessage = vision_msg.set_attachments(step_vision_attachments);
+                convo.push(vision_msg);
+            }
             if step_idx + 1 == MAX_AGENT_TOOL_STEPS {
                 hit_step_limit = true;
             }

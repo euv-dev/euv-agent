@@ -800,6 +800,355 @@ where
     btn_node
 }
 
+/// Mounts a compact 24px pill action button inside a live vision preview card (`Flip`, `Snap`, or `Stop`).
+///
+/// # Arguments
+///
+/// - `&'static str` - Crisp 24x24 vector icon key.
+/// - `&str` - Localized visible button label.
+/// - `&str` - Accessibility description.
+/// - `ComposerChipTone` - Theme-driven surface tone.
+/// - `ThemeTokens` - Active live design tokens.
+/// - `ClickFn` - Click event callback.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted compact action button handle.
+#[must_use]
+fn mount_vision_card_action_btn<ClickFn>(
+    icon_key: &'static str,
+    label: &str,
+    a11y_label: &str,
+    tone: ComposerChipTone,
+    tokens: ThemeTokens,
+    on_click_fn: ClickFn,
+) -> NodeId
+where
+    ClickFn: Fn(&UiEvent) + 'static,
+{
+    let pal: ThemePalette = tokens.get_palette();
+    let geo: ThemeGeometry = tokens.get_geometry();
+    let (bg_color, fg_color, border_color, hover_bg): (Color, Color, Color, Color) =
+        resolve_composer_chip_colors(tone, pal);
+    let icon_style: Style = style! {
+        Width(Length::Px(12.0))
+        Height(Length::Px(12.0))
+        FlexShrink(0.0)
+        PointerEvents::None
+    };
+    let paint_icon = move |bounds: Rect, dl: &mut DisplayList| {
+        let cur_pal: ThemePalette = live_tokens_untracked(tokens).get_palette();
+        let (_, fg, _, _): (Color, Color, Color, Color) =
+            resolve_composer_chip_colors(tone, cur_pal);
+        draw_exquisite_icon_by_key(icon_key, bounds, dl, fg);
+    };
+    let text_style: Style = style! {
+        FontSize(11.0)
+        FontWeight::Medium
+        TextColor(fg_color)
+        PointerEvents::None
+    };
+    let btn_style: Style = style! {
+        Width(Length::FitContent)
+        Height(Length::Px(CHAT_VISION_ACTION_H_PX))
+        FlexDirection::Row
+        AlignItems::Center
+        Gap(4.0)
+        Padding(Edges::new(0.0, 8.0, 0.0, 7.0))
+        Background(bg_color)
+        Border::new(geo.get_border_width(), border_color)
+        Radius(RADIUS_PILL)
+        FlexShrink(0.0)
+        CursorIcon::Pointer
+    };
+    let label_owned: String = label.to_string();
+    let a11y_owned: String = a11y_label.to_string();
+    let btn: NodeId = view! {
+        row {
+            style: btn_style
+            role: A11yRole::Button
+            a11y_label: a11y_owned
+            on_click: on_click_fn
+            canvas {
+                style: icon_style
+                painter: paint_icon
+            }
+            text {
+                style: text_style
+                { label_owned }
+            }
+        }
+    };
+    let hover_paint: PaintStyle = style! {
+        Background(hover_bg)
+        Border::new(geo.get_border_width(), border_color)
+        Radius(RADIUS_PILL)
+    }
+    .get_paint();
+    attach_chat_hover_paint(btn, hover_paint);
+    btn
+}
+
+/// Mounts a sleek compact Live Vision Preview card showing a `SharedImage` thumbnail, active source badge, and 1-click Flip/Snap/Stop controls.
+///
+/// # Arguments
+///
+/// - `VisionCaptureSource` - Capture source represented by this card (`Camera` or `Screen`).
+/// - `CameraFacing` - Active camera lens orientation (used for `Camera` cards).
+/// - `Option<LiveVisionFrame>` - Most recent captured frame for thumbnail and dimension rendering.
+/// - `bool` - Whether a capture refresh is currently in flight.
+/// - `bool` - Compact mobile viewport mode flag.
+/// - `&AgentClientState` - Shared reactive client state.
+/// - `ThemeTokens` - Active live design tokens.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted compact live vision preview card handle.
+#[must_use]
+fn mount_live_vision_preview_card(
+    source: VisionCaptureSource,
+    facing: CameraFacing,
+    frame_opt: Option<LiveVisionFrame>,
+    is_busy: bool,
+    is_compact: bool,
+    state: &AgentClientState,
+    tokens: ThemeTokens,
+) -> NodeId {
+    let pal: ThemePalette = tokens.get_palette();
+    let geo: ThemeGeometry = tokens.get_geometry();
+    let loc: AppLocale = state.active_locale_untracked();
+    let thumb_w: f32 = if is_compact {
+        CHAT_VISION_THUMB_W_COMPACT_PX
+    } else {
+        CHAT_VISION_THUMB_W_PX
+    };
+    let thumb_h: f32 = if is_compact {
+        CHAT_VISION_THUMB_H_COMPACT_PX
+    } else {
+        CHAT_VISION_THUMB_H_PX
+    };
+    let preview_pixels: Option<(u32, u32, Arc<Vec<u8>>)> = frame_opt
+        .as_ref()
+        .filter(|f: &&LiveVisionFrame| f.has_rgba_preview())
+        .map(|f: &LiveVisionFrame| {
+            (
+                f.get_preview_width(),
+                f.get_preview_height(),
+                Arc::new(f.get_rgba_preview().clone()),
+            )
+        });
+    let placeholder_icon_key: &'static str = match source {
+        VisionCaptureSource::Camera => ICON_KEY_CAMERA,
+        VisionCaptureSource::Screen => ICON_KEY_SCREEN_SHARE,
+    };
+    let thumb_style: Style = style! {
+        Width(Length::Px(thumb_w))
+        Height(Length::Px(thumb_h))
+        Radius(CHAT_VISION_THUMB_RADIUS_PX)
+        FlexShrink(0.0)
+        PointerEvents::None
+    };
+    let paint_thumb = move |bounds: Rect, dl: &mut DisplayList| {
+        let cur_pal: ThemePalette = live_tokens_untracked(tokens).get_palette();
+        let radius: CornerRadius = CornerRadius::all(CHAT_VISION_THUMB_RADIUS_PX);
+        dl.push(DrawCommand::FillRoundedRect {
+            rect: bounds,
+            color: cur_pal.get_muted(),
+            radius,
+            border: Border::new(1.0, cur_pal.get_border()),
+        });
+        if let Some((pw, ph, ref pixels)) = preview_pixels {
+            dl.push(DrawCommand::SharedImage {
+                rect: bounds,
+                width: pw,
+                height: ph,
+                pixels: Arc::clone(pixels),
+                radius,
+            });
+        } else {
+            let side: f32 = CHAT_VISION_PLACEHOLDER_ICON_PX;
+            let icon_rect: Rect = Rect::new(
+                bounds.get_x() + (bounds.get_width() - side) * 0.5,
+                bounds.get_y() + (bounds.get_height() - side) * 0.5,
+                side,
+                side,
+            );
+            draw_exquisite_icon_by_key(
+                placeholder_icon_key,
+                icon_rect,
+                dl,
+                cur_pal.get_muted_foreground(),
+            );
+        }
+    };
+    let badge_text: String = match source {
+        VisionCaptureSource::Camera => {
+            let facing_lbl: &str = match facing {
+                CameraFacing::Front => t(loc, I18N_KEY_VISION_FRONT),
+                CameraFacing::Back => t(loc, I18N_KEY_VISION_BACK),
+            };
+            format!("{} · {facing_lbl}", t(loc, I18N_KEY_VISION_CAMERA))
+        }
+        VisionCaptureSource::Screen => t(loc, I18N_KEY_VISION_SCREEN_SHARE).to_string(),
+    };
+    let meta_text: String = if let Some(ref f) = frame_opt
+        && f.get_width() > 0
+        && f.get_height() > 0
+    {
+        format!("{}×{}", f.get_width(), f.get_height())
+    } else if is_busy {
+        t(loc, I18N_KEY_VISION_CAPTURING).to_string()
+    } else {
+        t(loc, I18N_KEY_VISION_LIVE_HINT).to_string()
+    };
+    let dot_style: Style = style! {
+        Width(Length::Px(CHAT_VISION_DOT_PX))
+        Height(Length::Px(CHAT_VISION_DOT_PX))
+        FlexShrink(0.0)
+        PointerEvents::None
+    };
+    let paint_dot = move |bounds: Rect, dl: &mut DisplayList| {
+        let cur_pal: ThemePalette = live_tokens_untracked(tokens).get_palette();
+        let cx: f32 = bounds.get_x() + bounds.get_width() * 0.5;
+        let cy: f32 = bounds.get_y() + bounds.get_height() * 0.5;
+        dl.push(DrawCommand::Circle {
+            center: Point::new(cx, cy),
+            radius: 3.0,
+            color: cur_pal.get_primary(),
+        });
+    };
+    let badge_style: Style = style! {
+        FontSize(12.0)
+        FontWeight::SemiBold
+        TextColor(pal.get_foreground())
+        FlexShrink(1.0)
+        MinWidth(Length::Px(0.0))
+        Overflow::Hidden
+        TextOverflow::Ellipsis
+    };
+    let meta_style: Style = style! {
+        FontSize(11.0)
+        TextColor(pal.get_muted_foreground())
+        FlexShrink(0.0)
+    };
+    let header_row_style: Style = style! {
+        FlexDirection::Row
+        AlignItems::Center
+        Gap(6.0)
+        MinWidth(Length::Px(0.0))
+    };
+    let actions_row_style: Style = style! {
+        FlexDirection::Row
+        AlignItems::Center
+        FlexWrap::Wrap
+        Gap(4.0)
+        MinWidth(Length::Px(0.0))
+    };
+    let actions_row: NodeId = view! {
+        row {
+            style: actions_row_style
+        }
+    };
+    let mut action_btns: Vec<NodeId> = Vec::with_capacity(3);
+    if source == VisionCaptureSource::Camera {
+        let st_flip: AgentClientState = state.clone();
+        action_btns.push(mount_vision_card_action_btn(
+            ICON_KEY_FLIP_CAMERA,
+            t(loc, I18N_KEY_VISION_FLIP),
+            CHAT_VISION_A11Y_FLIP,
+            ComposerChipTone::Neutral,
+            tokens,
+            move |_: &UiEvent| {
+                let _: CameraFacing = st_flip.flip_camera();
+            },
+        ));
+    }
+    let st_snap: AgentClientState = state.clone();
+    action_btns.push(mount_vision_card_action_btn(
+        ICON_KEY_PLUS,
+        t(loc, I18N_KEY_VISION_SNAP),
+        CHAT_VISION_A11Y_SNAP,
+        ComposerChipTone::PrimaryActive,
+        tokens,
+        move |_: &UiEvent| {
+            let _: bool = st_snap.snap_live_vision_frame_to_attachments(source);
+        },
+    ));
+    let st_stop: AgentClientState = state.clone();
+    action_btns.push(mount_vision_card_action_btn(
+        ICON_KEY_CLOSE,
+        t(loc, I18N_KEY_VISION_STOP),
+        CHAT_VISION_A11Y_STOP,
+        ComposerChipTone::WarningActive,
+        tokens,
+        move |_: &UiEvent| match source {
+            VisionCaptureSource::Camera => {
+                let _: bool = st_stop.toggle_camera();
+            }
+            VisionCaptureSource::Screen => {
+                let _: bool = st_stop.toggle_screen_share();
+            }
+        },
+    ));
+    let ctx: Context = current_context();
+    ctx.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            for btn in action_btns {
+                tree.append_child(actions_row, btn);
+            }
+        },
+        (),
+    );
+    let info_col_style: Style = style! {
+        FlexDirection::Column
+        JustifyContent::Center
+        Gap(5.0)
+        MinWidth(Length::Px(0.0))
+        FlexShrink(1.0)
+    };
+    let card_style: Style = style! {
+        Width(Length::FitContent)
+        MaxWidth(Length::Percent(100.0))
+        FlexDirection::Row
+        AlignItems::Center
+        Gap(8.0)
+        Padding(Edges::new(6.0, 8.0, 6.0, 6.0))
+        Background(pal.get_card())
+        Border::new(geo.get_border_width(), pal.get_border())
+        Radius(geo.get_radius_md())
+        FlexShrink(1.0)
+        MinWidth(Length::Px(0.0))
+    };
+    view! {
+        row {
+            style: card_style
+            canvas {
+                style: thumb_style
+                painter: paint_thumb
+            }
+            column {
+                style: info_col_style
+                row {
+                    style: header_row_style
+                    canvas {
+                        style: dot_style
+                        painter: paint_dot
+                    }
+                    text {
+                        style: badge_style
+                        { badge_text }
+                    }
+                    text {
+                        style: meta_style
+                        { meta_text }
+                    }
+                }
+                { actions_row }
+            }
+        }
+    }
+}
+
 /// Mounts a Push-to-Talk microphone button on a permanent `NodeId` whose active/busy/idle colors update via a fine-grained reactive `Effect` so pointer press and release events never drop mid-gesture.
 ///
 /// # Arguments
@@ -4249,6 +4598,87 @@ pub fn mount_chat_panel(
     let voice_notice_sig: Signal<String> = state.get_voice_notice();
     let voice_call_open_sig: Signal<bool> = state.get_voice_call_open();
     let queued_prompts_sig: Signal<Vec<String>> = state.get_queued_user_prompts();
+    let camera_active_sig: Signal<bool> = state.get_camera_active();
+    let camera_facing_sig: Signal<CameraFacing> = state.get_camera_facing();
+    let screen_share_active_sig: Signal<bool> = state.get_screen_share_active();
+    let live_camera_frame_sig: Signal<Option<LiveVisionFrame>> = state.get_live_camera_frame();
+    let live_screen_frame_sig: Signal<Option<LiveVisionFrame>> = state.get_live_screen_frame();
+    let vision_busy_sig: Signal<bool> = state.get_vision_capture_busy();
+    let st_vision: AgentClientState = state.clone();
+    let build_vision_preview_strip = move || -> Vec<NodeId> {
+        let live_tok: ThemeTokens = use_live_tokens(tokens);
+        let cam_on: bool = camera_active_sig.get();
+        let scr_on: bool = screen_share_active_sig.get();
+        let facing: CameraFacing = camera_facing_sig.get();
+        let cam_frame: Option<LiveVisionFrame> = live_camera_frame_sig.get();
+        let scr_frame: Option<LiveVisionFrame> = live_screen_frame_sig.get();
+        let busy: bool = vision_busy_sig.get();
+        if !cam_on && !scr_on {
+            return Vec::new();
+        }
+        let mut cards: Vec<NodeId> = Vec::with_capacity(2);
+        if cam_on {
+            cards.push(mount_live_vision_preview_card(
+                VisionCaptureSource::Camera,
+                facing,
+                cam_frame,
+                busy,
+                is_compact,
+                &st_vision,
+                live_tok,
+            ));
+        }
+        if scr_on {
+            cards.push(mount_live_vision_preview_card(
+                VisionCaptureSource::Screen,
+                facing,
+                scr_frame,
+                busy,
+                is_compact,
+                &st_vision,
+                live_tok,
+            ));
+        }
+        let strip_style: Style = style! {
+            Width(Length::Percent(100.0))
+            FlexDirection::Row
+            AlignItems::Center
+            FlexWrap::Wrap
+            Gap(8.0)
+            FlexShrink(0.0)
+            MinWidth(Length::Px(0.0))
+        };
+        let strip: NodeId = view! {
+            row {
+                style: strip_style
+                role: A11yRole::Group
+                a11y_label: CHAT_VISION_STRIP_A11Y.to_string()
+            }
+        };
+        let ctx_v: Context = current_context();
+        ctx_v.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                for card in cards {
+                    tree.append_child(strip, card);
+                }
+            },
+            (),
+        );
+        mark_chat_nodes_theme_owned(&[strip]);
+        vec![strip]
+    };
+    let vision_preview_host_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Column
+        FlexShrink(0.0)
+        MinWidth(Length::Px(0.0))
+    };
+    let vision_preview_host: NodeId = view! {
+        column {
+            style: vision_preview_host_style
+            bind_children: build_vision_preview_strip
+        }
+    };
     let st_toolbar: AgentClientState = state.clone();
     let build_composer_toolbar = move || -> Vec<NodeId> {
         let live_tok: ThemeTokens = use_live_tokens(tokens);
@@ -4262,11 +4692,14 @@ pub fn mount_chat_panel(
         let queued_len: usize = queued_prompts_sig.get().len();
         let staged_attachments: Vec<LlmMediaAttachment> = pending_attachments_sig.get();
         let in_voice_call: bool = voice_call_open_sig.get();
+        let cam_active: bool = camera_active_sig.get();
+        let scr_active: bool = screen_share_active_sig.get();
         let _msg_len: usize = messages_sig.get().len();
         let _tele_now: String = raw_telemetry_sig.get();
         let _store_now: ModelConfigStore = store_sig.get();
         let is_interrupt: bool = mode == SendDispatchMode::Interrupt;
-        let mut chips: Vec<NodeId> = Vec::with_capacity(9 + staged_attachments.len());
+        let tb_loc: AppLocale = st_toolbar.active_locale_untracked();
+        let mut chips: Vec<NodeId> = Vec::with_capacity(11 + staged_attachments.len());
         let attach_tone: ComposerChipTone = if staged_attachments.is_empty() {
             ComposerChipTone::Neutral
         } else {
@@ -4283,6 +4716,38 @@ pub fn mount_chat_panel(
             },
         );
         chips.push(attach_btn);
+        let cam_tone: ComposerChipTone = if cam_active {
+            ComposerChipTone::PrimaryActive
+        } else {
+            ComposerChipTone::Neutral
+        };
+        let st_cam: AgentClientState = st_toolbar.clone();
+        let cam_btn: NodeId = mount_composer_icon_btn(
+            ICON_KEY_CAMERA,
+            t(tb_loc, I18N_KEY_VISION_CAMERA),
+            cam_tone,
+            live_tok,
+            move |_: &UiEvent| {
+                let _: bool = st_cam.toggle_camera();
+            },
+        );
+        chips.push(cam_btn);
+        let scr_tone: ComposerChipTone = if scr_active {
+            ComposerChipTone::PrimaryActive
+        } else {
+            ComposerChipTone::Neutral
+        };
+        let st_scr: AgentClientState = st_toolbar.clone();
+        let scr_btn: NodeId = mount_composer_icon_btn(
+            ICON_KEY_SCREEN_SHARE,
+            t(tb_loc, I18N_KEY_VISION_SCREEN_SHARE),
+            scr_tone,
+            live_tok,
+            move |_: &UiEvent| {
+                let _: bool = st_scr.toggle_screen_share();
+            },
+        );
+        chips.push(scr_btn);
         if voice_enabled {
             let is_speaking: bool = voice_speaking_sig.get();
             let mic_btn: NodeId = mount_push_to_talk_mic_btn(
@@ -4329,7 +4794,6 @@ pub fn mount_chat_panel(
             },
         );
         chips.push(call_btn);
-        let tb_loc: AppLocale = st_toolbar.active_locale_untracked();
         let mode_label: &str = if is_interrupt {
             t(tb_loc, I18N_KEY_COMPOSER_INTERRUPT)
         } else {
@@ -4625,6 +5089,7 @@ pub fn mount_chat_panel(
                     style: dock_style
                     { approval_dock }
                     { slash_host }
+                    { vision_preview_host }
                     { composer_toolbar_host }
                     { composer_host }
                 }

@@ -274,6 +274,17 @@ pub fn create_agent_app_for_mobile_host(
         state.register_android_grant_persistent_storage_callback(|| {
             let _: bool = dispatch_native_action(NATIVE_ACTION_GRANT_PERSISTENT_STORAGE, "", "");
         });
+        state.register_android_vision_capture_callback(
+            |source: VisionCaptureSource, facing: CameraFacing| match source {
+                VisionCaptureSource::Camera => {
+                    let _: bool =
+                        dispatch_native_action(NATIVE_ACTION_CAPTURE_CAMERA, facing.as_str(), "");
+                }
+                VisionCaptureSource::Screen => {
+                    let _: bool = dispatch_native_action(NATIVE_ACTION_CAPTURE_SCREEN, "", "");
+                }
+            },
+        );
     }
     Ok((app, state))
 }
@@ -363,6 +374,28 @@ pub fn on_mobile_persistent_storage_ready(state: &AgentClientState, path: &str) 
         return false;
     }
     state.relocate_persistent_home(Path::new(trimmed)).is_ok()
+}
+
+/// Delivers a captured live camera or screen JPEG/PNG frame from a native mobile host (Android `Camera2` / `MediaProjection`) into `state`.
+///
+/// # Arguments
+///
+/// - `&AgentClientState` - Shared reactive client state.
+/// - `&str` - Capture source identifier (`"camera"` or `"screen"`).
+/// - `&str` - Optional camera facing identifier (`"front"` or `"back"`).
+/// - `&str` - Base64-encoded JPEG/PNG payload or inline `data:image/...;base64,...` URI.
+///
+/// # Returns
+///
+/// - `bool` - `true` when the captured frame decoded cleanly and updated live preview & runtime cache.
+#[must_use]
+pub fn on_mobile_vision_frame_captured(
+    state: &AgentClientState,
+    source: &str,
+    facing: &str,
+    base64_jpeg: &str,
+) -> bool {
+    state.on_mobile_vision_frame_captured(source, facing, base64_jpeg)
 }
 
 /// Runs a deterministic single-frame headless render smoke check of the agent client.

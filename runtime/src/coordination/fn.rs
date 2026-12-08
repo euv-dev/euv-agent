@@ -180,7 +180,13 @@ pub fn build_coordination_tool_schemas() -> Vec<Value> {
 pub fn classify_tool_domain(tool_name: &str, plugin_tools: &[PluginToolSpec]) -> ToolDomain {
     if matches!(
         tool_name,
-        TOOL_UPDATE_TASK_CHARTER | TOOL_EXPAND_TOOLSET | TOOL_LOAD_SKILL | TOOL_RENDER_EUV_UI
+        TOOL_UPDATE_TASK_CHARTER
+            | TOOL_EXPAND_TOOLSET
+            | TOOL_LOAD_SKILL
+            | TOOL_RENDER_EUV_UI
+            | TOOL_CAPTURE_CAMERA_FRAME
+            | TOOL_FLIP_CAMERA
+            | TOOL_CAPTURE_SCREEN_FRAME
     ) {
         return ToolDomain::Core;
     }

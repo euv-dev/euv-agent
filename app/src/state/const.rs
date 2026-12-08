@@ -818,6 +818,15 @@ pub const CHAT_ATTACH_A11Y_BTN: &str = "Attach image or file to prompt";
 /// Accessibility label for a removable staged attachment chip in the chat composer toolbar.
 pub const CHAT_ATTACH_A11Y_REMOVE: &str = "Remove staged attachment";
 
+/// Millisecond poll cadence while live camera or screen capture is active in the desktop event loop.
+pub const VISION_POLL_INTERVAL_MS: u64 = 250;
+
+/// Periodic millisecond refresh interval for updating live camera and screen preview thumbnails while active.
+pub const VISION_PREVIEW_REFRESH_INTERVAL_MS: u64 = 2000;
+
+/// Log source tag for live camera and screen share vision events.
+pub const LOG_SRC_VISION: &str = "vision";
+
 /// JSON field key `version` inside `threads.json`.
 pub(crate) const TKEY_VERSION: &str = "version";
 
@@ -1259,3 +1268,28 @@ pub(crate) const CMD_CALL_NO_OUTPUT: &str = "(no output)";
 
 /// Lowercase command prefix identifying Git clone invocations for clean card labeling.
 pub(crate) const CMD_GIT_CLONE_PREFIX: &str = "git clone ";
+
+/// Status banner emitted when live camera sharing is enabled.
+pub(crate) const MSG_VISION_CAMERA_ENABLED: &str = "Live camera enabled";
+
+/// Status banner emitted when live camera sharing is stopped.
+pub(crate) const MSG_VISION_CAMERA_STOPPED: &str = "Live camera stopped";
+
+/// Status banner emitted when live screen sharing is enabled.
+pub(crate) const MSG_VISION_SCREEN_ENABLED: &str = "Live screen share enabled";
+
+/// Status banner emitted when live screen sharing is stopped.
+pub(crate) const MSG_VISION_SCREEN_STOPPED: &str = "Live screen share stopped";
+
+/// Status banner emitted when camera facing flips to Front.
+pub(crate) const MSG_VISION_FLIPPED_FRONT: &str = "Camera switched to Front lens";
+
+/// Status banner emitted when camera facing flips to Back.
+pub(crate) const MSG_VISION_FLIPPED_BACK: &str = "Camera switched to Back lens";
+
+/// Status banner emitted when a live vision frame is snapped into staged chat attachments.
+pub(crate) const MSG_VISION_FRAME_SNAPPED: &str = "Live vision frame attached to prompt";
+
+/// Status banner emitted when a live capture attempt fails.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const MSG_VISION_CAPTURE_UNAVAILABLE: &str = "Live capture unavailable on this device";

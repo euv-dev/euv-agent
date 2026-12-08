@@ -16,7 +16,6 @@
   "locale.native.pt": "Português",
   "locale.native.ru": "Русский",
   "locale.native.ar": "العربية",
-
   "nav.chat": "Chat",
   "nav.schedules": "Zeitpläne",
   "nav.terminal": "Terminal",
@@ -29,7 +28,6 @@
   "nav.models": "Modelle",
   "nav.settings": "Einstellungen",
   "nav.voice": "Sprache",
-
   "sidebar.new_thread": "+ Neuer Thread",
   "sidebar.workspace": "ARBEITSBEREICH",
   "sidebar.threads": "THREADS",
@@ -39,7 +37,6 @@
   "sidebar.status_running": "Läuft",
   "sidebar.status_failed": "Fehler",
   "sidebar.status_done": "Fertig",
-
   "shell.btn_history": "Threads",
   "shell.btn_files": "Dateien",
   "shell.btn_models": "Modelle",
@@ -55,7 +52,6 @@
   "shell.picker_local_title": "Lokales Gerät",
   "shell.picker_local_sub": "Nachrichten & Werkzeuge auf diesem Gerät ausführen",
   "shell.picker_pair_new": "Neuen PC koppeln (QR scannen)",
-
   "chat.page_title": "Agenten-Arbeitsbereich",
   "chat.welcome_headline": "Was sollen wir bauen?",
   "chat.empty_title": "Keine integrierten Prompts oder Skills geladen",
@@ -80,7 +76,6 @@
   "chat.btn_stop": "Stopp",
   "chat.btn_attach": "Anhängen",
   "chat.btn_export": "Exportieren",
-
   "composer.placeholder": "Nachricht oder /Befehl (/yolo, /mode, /model set, /plugins, /memory, /deepsearch, /help)...",
   "composer.dictate": "Diktieren",
   "composer.recording": "Höre zu... Zum Stoppen loslassen",
@@ -90,7 +85,6 @@
   "composer.voice_call": "Sprachanruf",
   "composer.queue": "Warteschlange",
   "composer.interrupt": "Unterbrechen",
-
   "approval.title": "Freigabe erforderlich",
   "approval.allow_once": "Einmal erlauben",
   "approval.allow_always": "Immer erlauben",
@@ -103,7 +97,6 @@
   "approval.hint_auto": "Sichere Workspace-Aktionen automatisch freigeben (Empfohlen)",
   "approval.hint_yolo": "Vollständig autonome Ausführung ohne Rückfragen",
   "approval.hint_plan": "Nur-Lesen-Planung aktiv — alle Schreibvorgänge und Befehle blockiert",
-
   "inspector.title_skills": "Geladene Skills",
   "inspector.title_mcp": "MCP-Server & Werkzeuge",
   "inspector.title_calls": "Ausführungsprotokoll",
@@ -121,13 +114,11 @@
   "inspector.btn_load": "Laden",
   "inspector.btn_unload": "Entladen",
   "inspector.btn_preview": "Ansehen",
-
   "export.btn_label": "Exportieren",
   "export.btn_markdown": "Markdown exportieren",
   "export.btn_json": "JSON exportieren",
   "export.redacted_badge": "Datenschutz geschwärzt",
   "export.success_title": "Gespräch exportiert",
-
   "explorer.title": "EXPLORER",
   "explorer.filter_placeholder": "Dateien filtern...",
   "explorer.no_matches": "Keine passenden Dateien",
@@ -145,7 +136,6 @@
   "explorer.btn_open": "Öffnen",
   "explorer.btn_browse": "Durchsuchen",
   "explorer.recent": "Zuletzt",
-
   "models.modal_title": "Modelle",
   "models.sec_saved": "Profile",
   "models.empty_title": "Kein Modell konfiguriert",
@@ -174,7 +164,6 @@
   "models.sec_discovered": "Gefunden",
   "models.sec_discovered_sub": "Modell-ID auswählen",
   "models.status_title": "Status",
-
   "skills.page_title": "Lokale Skills & MCP",
   "skills.tab_skills": "Skills",
   "skills.tab_mcp": "MCP",
@@ -197,7 +186,6 @@
   "skills.keep_workspace": "Workspace behalten",
   "skills.keep_global": "Global behalten",
   "skills.rename_global": "Global umbenennen",
-
   "plugins.page_title": "Plugins",
   "plugins.page_subtitle": "Kernmodule verwalten, optionale Plugins umschalten oder externe plugin.json importieren.",
   "plugins.badge_core": "Kern · Erforderlich",
@@ -216,7 +204,6 @@
   "plugins.btn_open_view": "Ansicht öffnen",
   "plugins.btn_refresh": "Aktualisieren",
   "plugins.empty_title": "Keine passenden Plugins",
-
   "schedules.page_title": "Geplante Aufgaben",
   "schedules.page_subtitle": "Interner Hintergrund-Planer mit Überlappungsschutz, Wiederholungen und Checkpoints",
   "schedules.btn_new": "+ Neue Aufgabe",
@@ -234,7 +221,6 @@
   "schedules.field_interval": "Intervall",
   "schedules.empty_title": "Keine geplanten Aufgaben",
   "schedules.history_label": "Ausführungsverlauf",
-
   "pair.sec_host": "Lokale Brücke",
   "pair.sec_host_sub": "Lokalen Arbeitsbereich via X-Agent-Token freigeben",
   "pair.field_bind": "Bind-Adresse",
@@ -261,7 +247,6 @@
   "pair.sec_a2a": "A2A-Protokoll (Agent2Agent)",
   "pair.btn_discover": "Erkennen",
   "pair.btn_add_peer": "Peer hinzufügen",
-
   "voice.title": "Euv Agent",
   "voice.studio_title": "Sprachstudio",
   "voice.btn_download": "Sprachmodelle herunterladen",
@@ -269,7 +254,6 @@
   "voice.empty_caption": "Sprich ganz natürlich...",
   "voice.muted_caption": "Mikrofon stummgeschaltet",
   "voice.flush_idle_hint": "Jetzt sprechen oder Nachricht im Chat eingeben",
-
   "settings.page_title": "Gerätekopplung & Einstellungen",
   "settings.tab_appearance": "Design",
   "settings.tab_layout": "Layout",
@@ -343,7 +327,6 @@
   "settings.field_approval": "Freigaberichtlinie",
   "settings.row_plan": "Plan-Modus (Schreibgeschützt)",
   "settings.row_plan_desc": "Blockiert Dateischreibvorgänge und Shell-Befehle beim Planen",
-
   "logs.page_title": "Befehls- & Berechtigungskonsole",
   "logs.sec_policy": "Ausführungsziel & Richtlinie",
   "logs.row_target": "Ausführungsziel",
@@ -359,7 +342,6 @@
   "logs.search_placeholder": "Logs filtern...",
   "logs.btn_collapse_all": "Alle einklappen",
   "logs.empty": "Noch keine Ausführungslogs. Führe oben einen Befehl aus und klicke für Details.",
-
   "analytics.page_title": "Analytik",
   "analytics.filter_all": "Alle Modelle",
   "analytics.kpi_tokens": "Gesamt-Tokens",
@@ -381,7 +363,6 @@
   "analytics.hdr_model": "Modell",
   "analytics.hdr_share": "Anteil",
   "analytics.hdr_metrics": "Züge · Latenz · OK",
-
   "palette.title": "Befehlspalette",
   "palette.placeholder": "Ansichten, /Befehle, Plugins, Modelle oder Aktionen suchen...",
   "palette.empty": "Keine passenden Einträge gefunden.",
@@ -394,7 +375,6 @@
   "palette.act_toggle_theme": "Hell/Dunkel umschalten",
   "palette.act_open_models": "Modelle öffnen",
   "palette.act_open_settings": "Einstellungen öffnen",
-
   "swarm.page_title": "Antigravity Schwarm",
   "swarm.tab_profiles": "Profile",
   "swarm.tab_roster": "Team & Kanban",
@@ -402,12 +382,20 @@
   "swarm.btn_spawn": "Worker starten",
   "swarm.btn_post": "Posten",
   "swarm.empty_board": "Noch keine Beiträge",
-
   "status.ready": "Bereit",
   "status.loading": "Laden...",
   "status.saved": "Gespeichert",
   "status.error": "Fehler",
   "status.connected": "Verbunden",
   "status.disconnected": "Getrennt",
-  "status.locale_updated": "Sprache aktualisiert"
+  "status.locale_updated": "Sprache aktualisiert",
+  "vision.camera": "Kamera",
+  "vision.screen_share": "Bildschirm teilen",
+  "vision.front": "Front",
+  "vision.back": "Rück",
+  "vision.flip": "Wechseln",
+  "vision.snap": "Aufnahme",
+  "vision.stop": "Stopp",
+  "vision.capturing": "Erfasse...",
+  "vision.live_attached_hint": "Live-Ansicht aktiv"
 }

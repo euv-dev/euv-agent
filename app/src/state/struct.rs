@@ -797,4 +797,36 @@ pub struct AgentClientState {
     #[debug(skip)]
     #[get(skip)]
     pub(crate) android_grant_storage_cb: AndroidGrantStorageSlot,
+    /// Reactive toggle indicating whether the user has explicitly enabled live Camera sharing in Chat.
+    #[get(type(copy))]
+    pub(crate) camera_active: Signal<bool>,
+    /// Reactive camera lens orientation (`Front` or `Back`) synchronized with runtime vision tools.
+    #[get(type(copy))]
+    pub(crate) camera_facing: Signal<CameraFacing>,
+    /// Reactive toggle indicating whether the user has explicitly enabled live Screen Share in Chat.
+    #[get(type(copy))]
+    pub(crate) screen_share_active: Signal<bool>,
+    /// Latest captured live camera frame carrying encoded LLM bytes and RGBA8 thumbnail preview pixels.
+    #[get(type(copy))]
+    pub(crate) live_camera_frame: Signal<Option<LiveVisionFrame>>,
+    /// Latest captured live screen share frame carrying encoded LLM bytes and RGBA8 thumbnail preview pixels.
+    #[get(type(copy))]
+    pub(crate) live_screen_frame: Signal<Option<LiveVisionFrame>>,
+    /// Reactive indicator set while a background camera or screen capture is currently running.
+    #[get(type(copy))]
+    pub(crate) vision_capture_busy: Signal<bool>,
+    /// Optional host-registered native mobile live vision capture callback (Android `Camera2` / `MediaProjection`).
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) android_vision_capture_cb: AndroidVisionCaptureSlot,
+    /// Non-blocking UI-thread channels receiving completed desktop camera/screen capture frames.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) pending_vision_captures: PendingVisionCaptureSlot,
+    /// Timestamp of the last triggered periodic live vision preview refresh.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) last_vision_refresh: LastVisionRefreshSlot,
 }

@@ -67,6 +67,15 @@ pub const ICON_KEY_MIC_OFF: &str = "mic_off";
 /// Icon lookup key for privacy-redacted conversation export actions.
 pub const ICON_KEY_EXPORT: &str = "export";
 
+/// Icon lookup key for live Camera capture toggles.
+pub const ICON_KEY_CAMERA: &str = "camera";
+
+/// Icon lookup key for Front/Back camera lens flip actions.
+pub const ICON_KEY_FLIP_CAMERA: &str = "flip_camera";
+
+/// Icon lookup key for live Screen Share toggles.
+pub const ICON_KEY_SCREEN_SHARE: &str = "screen_share";
+
 /// Optical vector coordinate grid extent (`24x24` standard Lucide and SF Symbols live grid).
 pub(crate) const ICON_GRID_UNITS: f32 = 24.0;
 

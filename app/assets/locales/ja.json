@@ -16,7 +16,6 @@
   "locale.native.pt": "Português",
   "locale.native.ru": "Русский",
   "locale.native.ar": "العربية",
-
   "nav.chat": "チャット",
   "nav.schedules": "スケジュール",
   "nav.terminal": "ターミナル",
@@ -29,7 +28,6 @@
   "nav.models": "モデル",
   "nav.settings": "設定",
   "nav.voice": "音声",
-
   "sidebar.new_thread": "+ 新しいスレッド",
   "sidebar.workspace": "ワークスペース",
   "sidebar.threads": "スレッド",
@@ -39,7 +37,6 @@
   "sidebar.status_running": "実行中",
   "sidebar.status_failed": "失敗",
   "sidebar.status_done": "完了",
-
   "shell.btn_history": "スレッド",
   "shell.btn_files": "ファイル",
   "shell.btn_models": "モデル",
@@ -55,7 +52,6 @@
   "shell.picker_local_title": "ローカルデバイス",
   "shell.picker_local_sub": "このデバイスでメッセージとツールを実行",
   "shell.picker_pair_new": "新しいPCをペアリング (QRスキャン)",
-
   "chat.page_title": "エージェントワークスペース",
   "chat.welcome_headline": "今日は何を作りましょうか？",
   "chat.empty_title": "組み込みプロンプト・スキルは未読み込みです",
@@ -80,7 +76,6 @@
   "chat.btn_stop": "停止",
   "chat.btn_attach": "添付",
   "chat.btn_export": "エクスポート",
-
   "composer.placeholder": "メッセージまたは /コマンド (/yolo, /mode, /model set, /plugins, /memory, /deepsearch, /help)...",
   "composer.dictate": "音声入力",
   "composer.recording": "聞き取り中…離すと停止",
@@ -90,7 +85,6 @@
   "composer.voice_call": "音声通話",
   "composer.queue": "キュー",
   "composer.interrupt": "割り込み",
-
   "approval.title": "実行承認が必要です",
   "approval.allow_once": "今回のみ許可",
   "approval.allow_always": "常に許可",
@@ -103,7 +97,6 @@
   "approval.hint_auto": "安全なワークスペース操作を自動承認します（推奨）",
   "approval.hint_yolo": "承認プロンプトなしで完全自律実行します",
   "approval.hint_plan": "読み取り専用プラン有効中 — すべての書き込みとコマンドをブロック",
-
   "inspector.title_skills": "読み込み済みスキル",
   "inspector.title_mcp": "MCP サーバー & ツール",
   "inspector.title_calls": "実行トレース",
@@ -121,13 +114,11 @@
   "inspector.btn_load": "読込",
   "inspector.btn_unload": "解除",
   "inspector.btn_preview": "表示",
-
   "export.btn_label": "エクスポート",
   "export.btn_markdown": "Markdown をエクスポート",
   "export.btn_json": "JSON をエクスポート",
   "export.redacted_badge": "機密マスク済み",
   "export.success_title": "会話をエクスポートしました",
-
   "explorer.title": "エクスプローラー",
   "explorer.filter_placeholder": "ファイルを絞り込み...",
   "explorer.no_matches": "一致するファイルがありません",
@@ -145,7 +136,6 @@
   "explorer.btn_open": "開く",
   "explorer.btn_browse": "参照",
   "explorer.recent": "最近",
-
   "models.modal_title": "モデル",
   "models.sec_saved": "プロファイル",
   "models.empty_title": "モデルが未設定です",
@@ -174,7 +164,6 @@
   "models.sec_discovered": "検出されたモデル",
   "models.sec_discovered_sub": "モデルIDを選択",
   "models.status_title": "ステータス",
-
   "skills.page_title": "ローカルスキル & MCP",
   "skills.tab_skills": "スキル",
   "skills.tab_mcp": "MCP",
@@ -197,7 +186,6 @@
   "skills.keep_workspace": "ワークスペース版を保持",
   "skills.keep_global": "グローバル版を保持",
   "skills.rename_global": "グローバル版を自動リネーム",
-
   "plugins.page_title": "プラグイン",
   "plugins.page_subtitle": "コアモジュール管理、オプションプラグイン切替、外部 plugin.json のホットインポート。",
   "plugins.badge_core": "コア・必須",
@@ -216,7 +204,6 @@
   "plugins.btn_open_view": "ビューを開く",
   "plugins.btn_refresh": "更新",
   "plugins.empty_title": "一致するプラグインがありません",
-
   "schedules.page_title": "スケジュールタスク",
   "schedules.page_subtitle": "重複防止・リトライ・チェックポイント付き内蔵バックグラウンドスケジューラー",
   "schedules.btn_new": "+ 新規タスク",
@@ -234,7 +221,6 @@
   "schedules.field_interval": "実行間隔",
   "schedules.empty_title": "スケジュールタスクはありません",
   "schedules.history_label": "実行履歴",
-
   "pair.sec_host": "ローカルブリッジ",
   "pair.sec_host_sub": "X-Agent-Token でローカルワークスペースを公開",
   "pair.field_bind": "バインドアドレス",
@@ -261,7 +247,6 @@
   "pair.sec_a2a": "A2A プロトコル (Agent2Agent)",
   "pair.btn_discover": "検出",
   "pair.btn_add_peer": "ピア追加",
-
   "voice.title": "Euv Agent",
   "voice.studio_title": "音声スタジオ",
   "voice.btn_download": "音声モデルをダウンロード",
@@ -269,7 +254,6 @@
   "voice.empty_caption": "自然にお話しください...",
   "voice.muted_caption": "マイクはミュート中です",
   "voice.flush_idle_hint": "話しかけるか、チャットにメッセージを入力してください",
-
   "settings.page_title": "デバイス連携と設定",
   "settings.tab_appearance": "テーマ",
   "settings.tab_layout": "レイアウト",
@@ -343,7 +327,6 @@
   "settings.field_approval": "承認ポリシー",
   "settings.row_plan": "プランモード（読み取り専用）",
   "settings.row_plan_desc": "計画中はすべてのファイル書き込みとコマンドをブロック",
-
   "logs.page_title": "コマンド & 権限コンソール",
   "logs.sec_policy": "実行先と権限ポリシー",
   "logs.row_target": "実行ターゲット",
@@ -359,7 +342,6 @@
   "logs.search_placeholder": "ログを絞り込み...",
   "logs.btn_collapse_all": "すべて折りたたむ",
   "logs.empty": "実行ログはまだありません。上でコマンドを実行し、行をクリックして詳細を確認できます。",
-
   "analytics.page_title": "分析",
   "analytics.filter_all": "すべてのモデル",
   "analytics.kpi_tokens": "合計トークン",
@@ -381,7 +363,6 @@
   "analytics.hdr_model": "モデル",
   "analytics.hdr_share": "割合",
   "analytics.hdr_metrics": "ターン · 遅延 · 成功率",
-
   "palette.title": "コマンドパレット",
   "palette.placeholder": "ビュー、/コマンド、プラグイン、モデル、操作を検索...",
   "palette.empty": "一致する項目がありません。",
@@ -394,7 +375,6 @@
   "palette.act_toggle_theme": "ライト/ダークテーマ切替",
   "palette.act_open_models": "モデル設定を開く",
   "palette.act_open_settings": "設定を開く",
-
   "swarm.page_title": "Antigravity スウォーム",
   "swarm.tab_profiles": "プロファイル",
   "swarm.tab_roster": "メンバー & カンバン",
@@ -402,12 +382,20 @@
   "swarm.btn_spawn": "ワーカー作成",
   "swarm.btn_post": "ボードに投稿",
   "swarm.empty_board": "ボード投稿はまだありません",
-
   "status.ready": "準備完了",
   "status.loading": "読み込み中...",
   "status.saved": "保存済み",
   "status.error": "エラー",
   "status.connected": "接続済み",
   "status.disconnected": "未接続",
-  "status.locale_updated": "言語を更新しました"
+  "status.locale_updated": "言語を更新しました",
+  "vision.camera": "カメラ",
+  "vision.screen_share": "画面共有",
+  "vision.front": "前面",
+  "vision.back": "背面",
+  "vision.flip": "切替",
+  "vision.snap": "撮影",
+  "vision.stop": "停止",
+  "vision.capturing": "取得中...",
+  "vision.live_attached_hint": "ライブ映像有効"
 }

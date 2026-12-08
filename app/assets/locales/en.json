@@ -16,7 +16,6 @@
   "locale.native.pt": "Português",
   "locale.native.ru": "Русский",
   "locale.native.ar": "العربية",
-
   "nav.chat": "Chat",
   "nav.schedules": "Scheduled Tasks",
   "nav.terminal": "Terminal",
@@ -29,7 +28,6 @@
   "nav.models": "Models",
   "nav.settings": "Settings",
   "nav.voice": "Voice",
-
   "sidebar.new_thread": "+ New thread",
   "sidebar.workspace": "WORKSPACE",
   "sidebar.threads": "THREADS",
@@ -39,7 +37,6 @@
   "sidebar.status_running": "Running",
   "sidebar.status_failed": "Failed",
   "sidebar.status_done": "Done",
-
   "shell.btn_history": "Threads",
   "shell.btn_files": "Files",
   "shell.btn_models": "Models",
@@ -55,7 +52,6 @@
   "shell.picker_local_title": "Local Device",
   "shell.picker_local_sub": "Run messages & tools on this device",
   "shell.picker_pair_new": "Pair New PC (Scan QR)",
-
   "chat.page_title": "Agent Workspace",
   "chat.welcome_headline": "What shall we build?",
   "chat.empty_title": "No built-in prompts or skills loaded",
@@ -80,7 +76,6 @@
   "chat.btn_stop": "Stop",
   "chat.btn_attach": "Attach",
   "chat.btn_export": "Export",
-
   "composer.placeholder": "Message or /command (/yolo, /mode, /model set, /plugins, /memory, /deepsearch, /help)...",
   "composer.dictate": "Dictate",
   "composer.recording": "Listening... Release to stop",
@@ -90,7 +85,6 @@
   "composer.voice_call": "Voice Call",
   "composer.queue": "Queue",
   "composer.interrupt": "Interrupt",
-
   "approval.title": "Approval Required",
   "approval.allow_once": "Allow Once",
   "approval.allow_always": "Always Allow",
@@ -103,7 +97,6 @@
   "approval.hint_auto": "Auto-approve safe workspace actions (Recommended)",
   "approval.hint_yolo": "Full autonomous execution without approval prompts",
   "approval.hint_plan": "Read-only planning active — all file writes and shell commands are blocked",
-
   "inspector.title_skills": "Loaded Skills",
   "inspector.title_mcp": "MCP Servers & Tools",
   "inspector.title_calls": "Execution Trace",
@@ -121,13 +114,11 @@
   "inspector.btn_load": "Load",
   "inspector.btn_unload": "Unload",
   "inspector.btn_preview": "View",
-
   "export.btn_label": "Export",
   "export.btn_markdown": "Export Markdown",
   "export.btn_json": "Export JSON",
   "export.redacted_badge": "Privacy Redacted",
   "export.success_title": "Conversation Exported",
-
   "explorer.title": "EXPLORER",
   "explorer.filter_placeholder": "Filter files...",
   "explorer.no_matches": "No matching files",
@@ -145,7 +136,6 @@
   "explorer.btn_open": "Open",
   "explorer.btn_browse": "Browse",
   "explorer.recent": "Recent",
-
   "models.modal_title": "Models",
   "models.sec_saved": "Profiles",
   "models.empty_title": "No model configured",
@@ -174,7 +164,6 @@
   "models.sec_discovered": "Discovered",
   "models.sec_discovered_sub": "Pick a model ID",
   "models.status_title": "Status",
-
   "skills.page_title": "Local Skills & MCP",
   "skills.tab_skills": "Skills",
   "skills.tab_mcp": "MCP",
@@ -197,7 +186,6 @@
   "skills.keep_workspace": "Keep Workspace",
   "skills.keep_global": "Keep Global",
   "skills.rename_global": "Auto-Rename Global",
-
   "plugins.page_title": "Plugins",
   "plugins.page_subtitle": "Manage core microkernel modules, toggle optional plugins live, or hot-import external plugin.json packs.",
   "plugins.badge_core": "Core · Required",
@@ -216,7 +204,6 @@
   "plugins.btn_open_view": "Open View",
   "plugins.btn_refresh": "Refresh",
   "plugins.empty_title": "No matching plugins",
-
   "schedules.page_title": "Scheduled Tasks",
   "schedules.page_subtitle": "Agent-internal background scheduler for long-running tasks with overlap protection, retries, and checkpoints",
   "schedules.btn_new": "+ New Task",
@@ -234,7 +221,6 @@
   "schedules.field_interval": "Run Interval",
   "schedules.empty_title": "No scheduled tasks",
   "schedules.history_label": "Execution History",
-
   "pair.sec_host": "Local Bridge",
   "pair.sec_host_sub": "Expose local workspace via X-Agent-Token",
   "pair.field_bind": "Bind Address",
@@ -261,7 +247,6 @@
   "pair.sec_a2a": "A2A Protocol (Agent2Agent)",
   "pair.btn_discover": "Discover",
   "pair.btn_add_peer": "Add Peer",
-
   "voice.title": "Euv Agent",
   "voice.studio_title": "Voice Studio",
   "voice.btn_download": "Download Voice Models",
@@ -269,7 +254,6 @@
   "voice.empty_caption": "Speak naturally...",
   "voice.muted_caption": "Microphone muted",
   "voice.flush_idle_hint": "Speak now or type a message in Chat to send",
-
   "settings.page_title": "Peer Interop & Settings",
   "settings.tab_appearance": "Theme",
   "settings.tab_layout": "Layout",
@@ -343,7 +327,6 @@
   "settings.field_approval": "Approval Policy",
   "settings.row_plan": "Plan Mode (Read-Only)",
   "settings.row_plan_desc": "Block all file writes and shell commands while planning",
-
   "logs.page_title": "Command & Permission Console",
   "logs.sec_policy": "Execution Target & Permission Policy",
   "logs.row_target": "Execution Target",
@@ -359,7 +342,6 @@
   "logs.search_placeholder": "Filter logs...",
   "logs.btn_collapse_all": "Collapse All",
   "logs.empty": "No execution logs yet. Run a command above — click any entry to expand full output.",
-
   "analytics.page_title": "Analytics",
   "analytics.filter_all": "All Models",
   "analytics.kpi_tokens": "Total Tokens",
@@ -381,7 +363,6 @@
   "analytics.hdr_model": "Model",
   "analytics.hdr_share": "Share",
   "analytics.hdr_metrics": "Turns · Latency · Ok",
-
   "palette.title": "Command Palette",
   "palette.placeholder": "Search views, /commands, plugins, models, or quick actions...",
   "palette.empty": "No matching commands, views, plugins, or models.",
@@ -394,7 +375,6 @@
   "palette.act_toggle_theme": "Toggle Light/Dark Theme",
   "palette.act_open_models": "Open Models",
   "palette.act_open_settings": "Open Settings",
-
   "swarm.page_title": "Antigravity Swarm",
   "swarm.tab_profiles": "Profiles",
   "swarm.tab_roster": "Roster & Kanban",
@@ -402,12 +382,20 @@
   "swarm.btn_spawn": "Spawn Worker",
   "swarm.btn_post": "Post to Board",
   "swarm.empty_board": "No Swarm Board Posts Yet",
-
   "status.ready": "Ready",
   "status.loading": "Loading...",
   "status.saved": "Saved",
   "status.error": "Error",
   "status.connected": "Connected",
   "status.disconnected": "Disconnected",
-  "status.locale_updated": "Language updated"
+  "status.locale_updated": "Language updated",
+  "vision.camera": "Camera",
+  "vision.screen_share": "Screen Share",
+  "vision.front": "Front",
+  "vision.back": "Back",
+  "vision.flip": "Flip",
+  "vision.snap": "Snap",
+  "vision.stop": "Stop",
+  "vision.capturing": "Capturing...",
+  "vision.live_attached_hint": "Live vision active"
 }

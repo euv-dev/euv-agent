@@ -16,7 +16,6 @@
   "locale.native.pt": "Português",
   "locale.native.ru": "Русский",
   "locale.native.ar": "العربية",
-
   "nav.chat": "Chat",
   "nav.schedules": "Tarefas agendadas",
   "nav.terminal": "Terminal",
@@ -29,7 +28,6 @@
   "nav.models": "Modelos",
   "nav.settings": "Configurações",
   "nav.voice": "Voz",
-
   "sidebar.new_thread": "+ Nova conversa",
   "sidebar.workspace": "ESPAÇO DE TRABALHO",
   "sidebar.threads": "CONVERSAS",
@@ -39,7 +37,6 @@
   "sidebar.status_running": "Em execução",
   "sidebar.status_failed": "Falhou",
   "sidebar.status_done": "Concluído",
-
   "shell.btn_history": "Conversas",
   "shell.btn_files": "Arquivos",
   "shell.btn_models": "Modelos",
@@ -55,7 +52,6 @@
   "shell.picker_local_title": "Dispositivo local",
   "shell.picker_local_sub": "Executar mensagens e ferramentas neste dispositivo",
   "shell.picker_pair_new": "Parear novo PC (Ler QR)",
-
   "chat.page_title": "Espaço do Agente",
   "chat.welcome_headline": "O que vamos construir?",
   "chat.empty_title": "Nenhum prompt ou habilidade embutida",
@@ -80,7 +76,6 @@
   "chat.btn_stop": "Parar",
   "chat.btn_attach": "Anexar",
   "chat.btn_export": "Exportar",
-
   "composer.placeholder": "Mensagem ou /comando (/yolo, /mode, /model set, /plugins, /memory, /deepsearch, /help)...",
   "composer.dictate": "Ditar",
   "composer.recording": "Ouvindo... Solte para parar",
@@ -90,7 +85,6 @@
   "composer.voice_call": "Chamada de voz",
   "composer.queue": "Fila",
   "composer.interrupt": "Interromper",
-
   "approval.title": "Aprovação necessária",
   "approval.allow_once": "Permitir uma vez",
   "approval.allow_always": "Sempre permitir",
@@ -103,7 +97,6 @@
   "approval.hint_auto": "Aprovar automaticamente ações seguras (Recomendado)",
   "approval.hint_yolo": "Execução autônoma total sem confirmações",
   "approval.hint_plan": "Planejamento somente leitura ativo — gravações e comandos bloqueados",
-
   "inspector.title_skills": "Habilidades carregadas",
   "inspector.title_mcp": "Servidores e ferramentas MCP",
   "inspector.title_calls": "Rastro de execução",
@@ -121,13 +114,11 @@
   "inspector.btn_load": "Carregar",
   "inspector.btn_unload": "Descarregar",
   "inspector.btn_preview": "Ver",
-
   "export.btn_label": "Exportar",
   "export.btn_markdown": "Exportar Markdown",
   "export.btn_json": "Exportar JSON",
   "export.redacted_badge": "Privacidade ocultada",
   "export.success_title": "Conversa exportada",
-
   "explorer.title": "EXPLORADOR",
   "explorer.filter_placeholder": "Filtrar arquivos...",
   "explorer.no_matches": "Nenhum arquivo correspondente",
@@ -145,7 +136,6 @@
   "explorer.btn_open": "Abrir",
   "explorer.btn_browse": "Procurar",
   "explorer.recent": "Recentes",
-
   "models.modal_title": "Modelos",
   "models.sec_saved": "Perfis",
   "models.empty_title": "Nenhum modelo configurado",
@@ -174,7 +164,6 @@
   "models.sec_discovered": "Descobertos",
   "models.sec_discovered_sub": "Escolha um ID de modelo",
   "models.status_title": "Status",
-
   "skills.page_title": "Habilidades locais e MCP",
   "skills.tab_skills": "Habilidades",
   "skills.tab_mcp": "MCP",
@@ -197,7 +186,6 @@
   "skills.keep_workspace": "Manter espaço",
   "skills.keep_global": "Manter global",
   "skills.rename_global": "Renomear global",
-
   "plugins.page_title": "Plugins",
   "plugins.page_subtitle": "Gerencie módulos centrais, ative plugins opcionais ou importe pacotes plugin.json.",
   "plugins.badge_core": "Núcleo · Obrigatório",
@@ -216,7 +204,6 @@
   "plugins.btn_open_view": "Abrir visão",
   "plugins.btn_refresh": "Atualizar",
   "plugins.empty_title": "Nenhum plugin correspondente",
-
   "schedules.page_title": "Tarefas agendadas",
   "schedules.page_subtitle": "Agendador interno em segundo plano com proteção contra sobreposição e tentativas",
   "schedules.btn_new": "+ Nova tarefa",
@@ -234,7 +221,6 @@
   "schedules.field_interval": "Intervalo",
   "schedules.empty_title": "Nenhuma tarefa agendada",
   "schedules.history_label": "Histórico de execução",
-
   "pair.sec_host": "Ponte local",
   "pair.sec_host_sub": "Expõe o espaço local via X-Agent-Token",
   "pair.field_bind": "Endereço",
@@ -261,7 +247,6 @@
   "pair.sec_a2a": "Protocolo A2A (Agent2Agent)",
   "pair.btn_discover": "Descobrir",
   "pair.btn_add_peer": "Adicionar par",
-
   "voice.title": "Euv Agent",
   "voice.studio_title": "Estúdio de voz",
   "voice.btn_download": "Baixar modelos de voz",
@@ -269,7 +254,6 @@
   "voice.empty_caption": "Fale naturalmente...",
   "voice.muted_caption": "Microfone silenciado",
   "voice.flush_idle_hint": "Fale agora ou digite uma mensagem no chat",
-
   "settings.page_title": "Interoperabilidade e configurações",
   "settings.tab_appearance": "Tema",
   "settings.tab_layout": "Layout",
@@ -343,7 +327,6 @@
   "settings.field_approval": "Política de aprovação",
   "settings.row_plan": "Modo Plano (Somente leitura)",
   "settings.row_plan_desc": "Bloqueia gravações e comandos durante o planejamento",
-
   "logs.page_title": "Console de comandos e permissões",
   "logs.sec_policy": "Destino e política de permissões",
   "logs.row_target": "Destino de execução",
@@ -359,7 +342,6 @@
   "logs.search_placeholder": "Filtrar logs...",
   "logs.btn_collapse_all": "Recolher tudo",
   "logs.empty": "Nenhum log ainda. Execute um comando acima e clique para ver a saída completa.",
-
   "analytics.page_title": "Análises",
   "analytics.filter_all": "Todos os modelos",
   "analytics.kpi_tokens": "Tokens totais",
@@ -381,7 +363,6 @@
   "analytics.hdr_model": "Modelo",
   "analytics.hdr_share": "Participação",
   "analytics.hdr_metrics": "Turnos · Latência · OK",
-
   "palette.title": "Paleta de comandos",
   "palette.placeholder": "Buscar visões, /comandos, plugins, modelos ou ações...",
   "palette.empty": "Nenhum item correspondente.",
@@ -394,7 +375,6 @@
   "palette.act_toggle_theme": "Alternar tema Claro/Escuro",
   "palette.act_open_models": "Abrir Modelos",
   "palette.act_open_settings": "Abrir Configurações",
-
   "swarm.page_title": "Antigravity Enxame",
   "swarm.tab_profiles": "Perfis",
   "swarm.tab_roster": "Equipe e Kanban",
@@ -402,12 +382,20 @@
   "swarm.btn_spawn": "Criar agente",
   "swarm.btn_post": "Publicar",
   "swarm.empty_board": "Nenhuma publicação ainda",
-
   "status.ready": "Pronto",
   "status.loading": "Carregando...",
   "status.saved": "Salvo",
   "status.error": "Erro",
   "status.connected": "Conectado",
   "status.disconnected": "Desconectado",
-  "status.locale_updated": "Idioma atualizado"
+  "status.locale_updated": "Idioma atualizado",
+  "vision.camera": "Câmera",
+  "vision.screen_share": "Compartilhar tela",
+  "vision.front": "Frontal",
+  "vision.back": "Traseira",
+  "vision.flip": "Alternar",
+  "vision.snap": "Capturar",
+  "vision.stop": "Parar",
+  "vision.capturing": "Capturando...",
+  "vision.live_attached_hint": "Visão ao vivo ativa"
 }

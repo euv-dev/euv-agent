@@ -1540,6 +1540,103 @@ fn draw_icon_export(dl: &mut DisplayList, grid: (f32, f32, f32), color: Color, s
     icon_seg(dl, grid, (4.5, 18.8), (19.5, 18.8), paint);
 }
 
+/// Draws the `Camera` vector icon with a rounded body, top viewfinder crown, and central lens ring.
+///
+/// # Arguments
+///
+/// - `&mut DisplayList` - Destination vector display list.
+/// - `(f32, f32, f32)` - Optical grid transform.
+/// - `Color` - Primary foreground color.
+/// - `f32` - Primary stroke width in logical pixels.
+fn draw_icon_camera(dl: &mut DisplayList, grid: (f32, f32, f32), color: Color, sw: f32) {
+    let paint: (Color, f32) = (color, sw);
+    let fill: Color = color.multiply_alpha(ICON_DUOTONE_ALPHA);
+    dl.push(DrawCommand::FillRoundedRect {
+        rect: icon_rect(grid, (2.6, 6.8, 18.8, 12.6)),
+        color: fill,
+        radius: CornerRadius::all((2.6 * grid.2).max(1.0)),
+        border: Border::new(sw, color),
+    });
+    icon_polyline(
+        dl,
+        grid,
+        &[(7.4, 6.8), (9.0, 4.4), (15.0, 4.4), (16.6, 6.8)],
+        false,
+        paint,
+    );
+    icon_ring(dl, grid, (12.0, 13.1), 3.3, COLOR_TRANSPARENT, paint);
+    icon_circle_fill(
+        dl,
+        grid,
+        (12.0, 13.1),
+        1.0,
+        color.multiply_alpha(ICON_DETAIL_ALPHA),
+    );
+}
+
+/// Draws the `FlipCamera` vector icon with opposing curved swap arrows orbiting a central lens dot.
+///
+/// # Arguments
+///
+/// - `&mut DisplayList` - Destination vector display list.
+/// - `(f32, f32, f32)` - Optical grid transform.
+/// - `Color` - Primary foreground color.
+/// - `f32` - Primary stroke width in logical pixels.
+fn draw_icon_flip_camera(dl: &mut DisplayList, grid: (f32, f32, f32), color: Color, sw: f32) {
+    let paint: (Color, f32) = (color, sw);
+    icon_arc(
+        dl,
+        grid,
+        (12.0, 12.0, 7.2, 7.2),
+        (-ICON_PI * 0.85, -ICON_PI * 0.12),
+        14,
+        paint,
+    );
+    icon_seg(dl, grid, (18.7, 9.4), (19.6, 5.9), paint);
+    icon_seg(dl, grid, (18.7, 9.4), (15.2, 8.9), paint);
+    icon_arc(
+        dl,
+        grid,
+        (12.0, 12.0, 7.2, 7.2),
+        (ICON_PI * 0.15, ICON_PI * 0.88),
+        14,
+        paint,
+    );
+    icon_seg(dl, grid, (5.3, 14.6), (4.4, 18.1), paint);
+    icon_seg(dl, grid, (5.3, 14.6), (8.8, 15.1), paint);
+    icon_circle_fill(
+        dl,
+        grid,
+        (12.0, 12.0),
+        1.7,
+        color.multiply_alpha(ICON_DETAIL_ALPHA),
+    );
+}
+
+/// Draws the `ScreenShare` vector icon with a widescreen display frame, stand, and upward broadcast arrow.
+///
+/// # Arguments
+///
+/// - `&mut DisplayList` - Destination vector display list.
+/// - `(f32, f32, f32)` - Optical grid transform.
+/// - `Color` - Primary foreground color.
+/// - `f32` - Primary stroke width in logical pixels.
+fn draw_icon_screen_share(dl: &mut DisplayList, grid: (f32, f32, f32), color: Color, sw: f32) {
+    let paint: (Color, f32) = (color, sw);
+    let fill: Color = color.multiply_alpha(ICON_DUOTONE_ALPHA);
+    dl.push(DrawCommand::FillRoundedRect {
+        rect: icon_rect(grid, (2.6, 3.8, 18.8, 12.6)),
+        color: fill,
+        radius: CornerRadius::all((2.2 * grid.2).max(1.0)),
+        border: Border::new(sw, color),
+    });
+    icon_seg(dl, grid, (8.0, 20.0), (16.0, 20.0), paint);
+    icon_seg(dl, grid, (12.0, 16.4), (12.0, 20.0), paint);
+    icon_seg(dl, grid, (12.0, 13.4), (12.0, 7.0), paint);
+    icon_seg(dl, grid, (9.2, 9.8), (12.0, 7.0), paint);
+    icon_seg(dl, grid, (14.8, 9.8), (12.0, 7.0), paint);
+}
+
 /// Draws an exquisite `24x24` optical-grid vector icon for `glyph` directly into `dl` inside `bounds`.
 ///
 /// # Arguments
@@ -1636,6 +1733,9 @@ pub fn draw_exquisite_icon_by_key(key: &str, bounds: Rect, dl: &mut DisplayList,
         ICON_KEY_MENU => draw_icon_menu(dl, grid, color, sw),
         ICON_KEY_TRASH => draw_icon_trash(dl, grid, color, sw),
         ICON_KEY_EXPORT => draw_icon_export(dl, grid, color, sw),
+        ICON_KEY_CAMERA => draw_icon_camera(dl, grid, color, sw),
+        ICON_KEY_FLIP_CAMERA => draw_icon_flip_camera(dl, grid, color, sw),
+        ICON_KEY_SCREEN_SHARE => draw_icon_screen_share(dl, grid, color, sw),
         _ => draw_icon_sparkles(dl, grid, color, sw),
     }
 }

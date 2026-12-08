@@ -1058,4 +1058,183 @@ impl AgentRuntimeEngine {
             .collect();
         AgentRpcResponse::Events { items: events }
     }
+
+    /// Returns a snapshot of the active live vision consent and camera facing permissions.
+    ///
+    /// # Returns
+    ///
+    /// - `VisionSessionPermissions` - Active live camera and screen share permissions.
+    #[must_use]
+    pub fn vision_permissions(&self) -> VisionSessionPermissions {
+        let guard: RwLockReadGuard<'_, RuntimeInner> = self.read_inner();
+        guard.get_vision_permissions()
+    }
+
+    /// Replaces the active live vision permissions snapshot.
+    ///
+    /// # Arguments
+    ///
+    /// - `VisionSessionPermissions` - Updated session vision permissions.
+    pub fn set_vision_permissions(&self, permissions: VisionSessionPermissions) {
+        let mut guard: RwLockWriteGuard<'_, RuntimeInner> = self.write_inner();
+        let _: &mut RuntimeInner = guard.set_vision_permissions(permissions);
+    }
+
+    /// Updates whether the user has explicitly enabled live camera sharing for this session.
+    ///
+    /// # Arguments
+    ///
+    /// - `bool` - `true` to grant live camera capture consent, `false` to revoke it immediately.
+    pub fn set_camera_enabled(&self, enabled: bool) {
+        let mut guard: RwLockWriteGuard<'_, RuntimeInner> = self.write_inner();
+        let mut perms: VisionSessionPermissions = guard.get_vision_permissions();
+        let _: &mut VisionSessionPermissions = perms.set_camera_enabled(enabled);
+        let _: &mut RuntimeInner = guard.set_vision_permissions(perms);
+        if !enabled {
+            let _: &mut RuntimeInner = guard.set_latest_camera_frame(None);
+        }
+    }
+
+    /// Updates whether the user has explicitly enabled live screen sharing for this session.
+    ///
+    /// # Arguments
+    ///
+    /// - `bool` - `true` to grant live screen capture consent, `false` to revoke it immediately.
+    pub fn set_screen_share_enabled(&self, enabled: bool) {
+        let mut guard: RwLockWriteGuard<'_, RuntimeInner> = self.write_inner();
+        let mut perms: VisionSessionPermissions = guard.get_vision_permissions();
+        let _: &mut VisionSessionPermissions = perms.set_screen_share_enabled(enabled);
+        let _: &mut RuntimeInner = guard.set_vision_permissions(perms);
+        if !enabled {
+            let _: &mut RuntimeInner = guard.set_latest_screen_frame(None);
+        }
+    }
+
+    /// Updates the active camera lens facing orientation and returns it.
+    ///
+    /// # Arguments
+    ///
+    /// - `CameraFacing` - Target front or back lens facing.
+    ///
+    /// # Returns
+    ///
+    /// - `CameraFacing` - Active camera facing after update.
+    pub fn set_camera_facing(&self, facing: CameraFacing) -> CameraFacing {
+        let mut guard: RwLockWriteGuard<'_, RuntimeInner> = self.write_inner();
+        let mut perms: VisionSessionPermissions = guard.get_vision_permissions();
+        let next: CameraFacing = perms.select_facing(facing);
+        let _: &mut RuntimeInner = guard.set_vision_permissions(perms);
+        next
+    }
+
+    /// Flips the active camera lens orientation (`Front` <-> `Back`) and returns the newly active facing.
+    ///
+    /// # Returns
+    ///
+    /// - `CameraFacing` - Newly active camera facing orientation.
+    pub fn flip_camera_facing(&self) -> CameraFacing {
+        let mut guard: RwLockWriteGuard<'_, RuntimeInner> = self.write_inner();
+        let mut perms: VisionSessionPermissions = guard.get_vision_permissions();
+        let next: CameraFacing = perms.flip_camera();
+        let _: &mut RuntimeInner = guard.set_vision_permissions(perms);
+        next
+    }
+
+    /// Stores a newly captured live camera or screen frame inside the runtime engine cache.
+    ///
+    /// # Arguments
+    ///
+    /// - `LiveVisionFrame` - Freshly captured live frame.
+    pub fn store_live_vision_frame(&self, frame: LiveVisionFrame) {
+        let mut guard: RwLockWriteGuard<'_, RuntimeInner> = self.write_inner();
+        match frame.get_source() {
+            VisionCaptureSource::Camera => {
+                let _: &mut RuntimeInner = guard.set_latest_camera_frame(Some(frame));
+            }
+            VisionCaptureSource::Screen => {
+                let _: &mut RuntimeInner = guard.set_latest_screen_frame(Some(frame));
+            }
+        }
+    }
+
+    /// Clears the cached live frame for `source`.
+    ///
+    /// # Arguments
+    ///
+    /// - `VisionCaptureSource` - Capture source to clear.
+    pub fn clear_live_vision_frame(&self, source: VisionCaptureSource) {
+        let mut guard: RwLockWriteGuard<'_, RuntimeInner> = self.write_inner();
+        match source {
+            VisionCaptureSource::Camera => {
+                let _: &mut RuntimeInner = guard.set_latest_camera_frame(None);
+            }
+            VisionCaptureSource::Screen => {
+                let _: &mut RuntimeInner = guard.set_latest_screen_frame(None);
+            }
+        }
+    }
+
+    /// Returns a cloned copy of the latest cached live vision frame for `source`, if any.
+    ///
+    /// # Arguments
+    ///
+    /// - `VisionCaptureSource` - Target vision capture source.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<LiveVisionFrame>` - Most recent cached frame when present.
+    #[must_use]
+    pub fn latest_vision_frame(&self, source: VisionCaptureSource) -> Option<LiveVisionFrame> {
+        let guard: RwLockReadGuard<'_, RuntimeInner> = self.read_inner();
+        match source {
+            VisionCaptureSource::Camera => guard.try_get_latest_camera_frame().clone(),
+            VisionCaptureSource::Screen => guard.try_get_latest_screen_frame().clone(),
+        }
+    }
+
+    /// Executes a live vision AI tool (`capture_camera_frame`, `flip_camera`, or `capture_screen_frame`) synchronized with engine consent and frame cache.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Vision tool identifier.
+    /// - `&Value` - Parsed JSON tool arguments object.
+    ///
+    /// # Returns
+    ///
+    /// - `VisionToolExecutionOutcome` - Structured JSON output, optional multimodal attachment, and optional updated frame/facing.
+    #[must_use]
+    pub fn execute_vision_tool(&self, tool_name: &str, args: &Value) -> VisionToolExecutionOutcome {
+        let (mut perms, cached_cam, cached_scr): (
+            VisionSessionPermissions,
+            Option<LiveVisionFrame>,
+            Option<LiveVisionFrame>,
+        ) = {
+            let guard: RwLockReadGuard<'_, RuntimeInner> = self.read_inner();
+            (
+                guard.get_vision_permissions(),
+                guard.try_get_latest_camera_frame().clone(),
+                guard.try_get_latest_screen_frame().clone(),
+            )
+        };
+        let outcome: VisionToolExecutionOutcome = execute_vision_tool_with_permissions(
+            tool_name,
+            args,
+            &mut perms,
+            cached_cam.as_ref(),
+            cached_scr.as_ref(),
+        );
+        let mut guard: RwLockWriteGuard<'_, RuntimeInner> = self.write_inner();
+        let _: &mut RuntimeInner = guard.set_vision_permissions(perms);
+        if let Some(frame) = outcome.try_get_captured_frame().clone() {
+            match frame.get_source() {
+                VisionCaptureSource::Camera => {
+                    let _: &mut RuntimeInner = guard.set_latest_camera_frame(Some(frame));
+                }
+                VisionCaptureSource::Screen => {
+                    let _: &mut RuntimeInner = guard.set_latest_screen_frame(Some(frame));
+                }
+            }
+        }
+        outcome
+    }
 }

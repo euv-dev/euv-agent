@@ -541,6 +541,33 @@ pub const I18N_KEY_SWARM_TITLE: &str = "swarm.page_title";
 /// Translation key for locale updated status notice.
 pub const I18N_KEY_STATUS_LOCALE_UPDATED: &str = "status.locale_updated";
 
+/// Translation key for live Camera toggle button and badge.
+pub const I18N_KEY_VISION_CAMERA: &str = "vision.camera";
+
+/// Translation key for live Screen Share toggle button and badge.
+pub const I18N_KEY_VISION_SCREEN_SHARE: &str = "vision.screen_share";
+
+/// Translation key for Front camera lens facing badge.
+pub const I18N_KEY_VISION_FRONT: &str = "vision.front";
+
+/// Translation key for Back camera lens facing badge.
+pub const I18N_KEY_VISION_BACK: &str = "vision.back";
+
+/// Translation key for 1-click Flip Camera action button.
+pub const I18N_KEY_VISION_FLIP: &str = "vision.flip";
+
+/// Translation key for 1-click Snap live frame action button.
+pub const I18N_KEY_VISION_SNAP: &str = "vision.snap";
+
+/// Translation key for 1-click Stop live capture action button.
+pub const I18N_KEY_VISION_STOP: &str = "vision.stop";
+
+/// Translation key for in-progress live capture caption.
+pub const I18N_KEY_VISION_CAPTURING: &str = "vision.capturing";
+
+/// Translation key for active live vision attachment hint.
+pub const I18N_KEY_VISION_LIVE_HINT: &str = "vision.live_attached_hint";
+
 pub(crate) const I18N_FALLBACK_EMPTY: &str = "";
 
 pub(crate) const I18N_LANG_EN: &str = "en";

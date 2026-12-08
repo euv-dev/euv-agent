@@ -505,6 +505,18 @@ pub const CHAT_REMOTE_PC_BADGE_PREFIX: &str = "Remote PC: ";
 /// Accessibility label prefix for the Remote PC execution target badge pill in the Chat inspector strip.
 pub const CHAT_REMOTE_PC_A11Y_PREFIX: &str = "Remote PC execution target: ";
 
+/// Accessibility label for the live vision preview strip mounted above the composer when camera or screen sharing is active.
+pub const CHAT_VISION_STRIP_A11Y: &str = "Live camera and screen share preview";
+
+/// Accessibility label for the 1-click Flip Camera action button inside the live camera preview card.
+pub const CHAT_VISION_A11Y_FLIP: &str = "Flip front and back camera";
+
+/// Accessibility label for the 1-click Snap action button inside a live vision preview card.
+pub const CHAT_VISION_A11Y_SNAP: &str = "Snap live vision frame to prompt";
+
+/// Accessibility label for the 1-click Stop action button inside a live vision preview card.
+pub const CHAT_VISION_A11Y_STOP: &str = "Stop live vision sharing";
+
 /// Angular tessellation segment count for smooth annular ring progress arc sweeps.
 pub(crate) const CHAT_CONTEXT_RING_SEGMENTS: usize = 36;
 
@@ -525,3 +537,27 @@ pub(crate) const CHAT_REMOTE_PC_PILL_HOVER_ALPHA: u8 = 48;
 
 /// Prefix key identifying per-segment live streaming reasoning collapse toggles.
 pub(crate) const CHAT_TIMELINE_LIVE_REASONING_PREFIX: &str = "live:r:";
+
+/// Desktop thumbnail width in logical pixels for live vision preview cards.
+pub(crate) const CHAT_VISION_THUMB_W_PX: f32 = 96.0;
+
+/// Desktop thumbnail height in logical pixels for live vision preview cards.
+pub(crate) const CHAT_VISION_THUMB_H_PX: f32 = 60.0;
+
+/// Compact mobile thumbnail width in logical pixels for live vision preview cards.
+pub(crate) const CHAT_VISION_THUMB_W_COMPACT_PX: f32 = 76.0;
+
+/// Compact mobile thumbnail height in logical pixels for live vision preview cards.
+pub(crate) const CHAT_VISION_THUMB_H_COMPACT_PX: f32 = 48.0;
+
+/// Corner radius in logical pixels applied to live vision `SharedImage` thumbnails.
+pub(crate) const CHAT_VISION_THUMB_RADIUS_PX: f32 = 6.0;
+
+/// Compact action chip height in logical pixels inside live vision preview cards.
+pub(crate) const CHAT_VISION_ACTION_H_PX: f32 = 24.0;
+
+/// Live indicator dot diameter in logical pixels inside live vision preview cards.
+pub(crate) const CHAT_VISION_DOT_PX: f32 = 8.0;
+
+/// Placeholder icon size in logical pixels shown inside thumbnail frame before first capture completes.
+pub(crate) const CHAT_VISION_PLACEHOLDER_ICON_PX: f32 = 22.0;
