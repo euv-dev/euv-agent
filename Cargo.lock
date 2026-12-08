@@ -243,6 +243,7 @@ dependencies = [
  "euv-agent-runtime",
  "euv-automation",
  "euv-ui",
+ "flate2",
  "js-sys",
  "lombok-macros",
  "serde_json",

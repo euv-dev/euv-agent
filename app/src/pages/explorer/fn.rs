@@ -1,5 +1,334 @@
 use super::*;
 
+/// Reads a little-endian `u16` from `bytes` at `cursor` and advances `cursor`.
+///
+/// # Arguments
+///
+/// - `&[u8]` - Decompressed embedded bundle payload slice.
+/// - `&mut usize` - Current byte cursor updated on success.
+///
+/// # Returns
+///
+/// - `Option<u16>` - Decoded `u16` value, or `None` on bounds overflow.
+#[must_use]
+fn read_bundle_u16_le(bytes: &[u8], cursor: &mut usize) -> Option<u16> {
+    let end: usize = cursor.checked_add(2)?;
+    let slice: &[u8] = bytes.get(*cursor..end)?;
+    *cursor = end;
+    Some(u16::from_le_bytes([slice[0], slice[1]]))
+}
+
+/// Reads a little-endian `u32` from `bytes` at `cursor` and advances `cursor`.
+///
+/// # Arguments
+///
+/// - `&[u8]` - Decompressed embedded bundle payload slice.
+/// - `&mut usize` - Current byte cursor updated on success.
+///
+/// # Returns
+///
+/// - `Option<u32>` - Decoded `u32` value, or `None` on bounds overflow.
+#[must_use]
+fn read_bundle_u32_le(bytes: &[u8], cursor: &mut usize) -> Option<u32> {
+    let end: usize = cursor.checked_add(4)?;
+    let slice: &[u8] = bytes.get(*cursor..end)?;
+    *cursor = end;
+    Some(u32::from_le_bytes([slice[0], slice[1], slice[2], slice[3]]))
+}
+
+/// Reads a contiguous `len`-byte slice from `bytes` at `cursor` and advances `cursor`.
+///
+/// # Arguments
+///
+/// - `&'a [u8]` - Decompressed embedded bundle payload slice.
+/// - `&mut usize` - Current byte cursor updated on success.
+/// - `usize` - Number of bytes to read.
+///
+/// # Returns
+///
+/// - `Option<&'a [u8]>` - Borrowed subslice, or `None` on bounds overflow.
+#[must_use]
+fn read_bundle_slice<'a>(bytes: &'a [u8], cursor: &mut usize, len: usize) -> Option<&'a [u8]> {
+    let end: usize = cursor.checked_add(len)?;
+    let slice: &'a [u8] = bytes.get(*cursor..end)?;
+    *cursor = end;
+    Some(slice)
+}
+
+/// Resolves a writable native cache directory for lazily materialized embedded `vscode-icons` SVGs.
+///
+/// # Returns
+///
+/// - `PathBuf` - Cache root directory containing `icons/` (preferring `$HOME/.euv-agent/cache/vscode-icons-13.0.0`, falling back to `env::temp_dir()`).
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+fn resolve_vscode_icons_cache_root() -> PathBuf {
+    if let Some(home) = env::var_os(VSCODE_ICONS_ENV_HOME)
+        .or_else(|| env::var_os(VSCODE_ICONS_ENV_USERPROFILE))
+        .filter(|val: &OsString| !val.is_empty())
+    {
+        let candidate: PathBuf = PathBuf::from(home)
+            .join(VSCODE_ICONS_CACHE_ROOT_DIR)
+            .join(VSCODE_ICONS_CACHE_SUBDIR)
+            .join(VSCODE_ICONS_CACHE_THEME_DIR);
+        if fs::create_dir_all(candidate.join(VSCODE_ICONS_SUBDIR_NAME)).is_ok() {
+            return candidate;
+        }
+    }
+    let fallback: PathBuf = env::temp_dir().join(VSCODE_ICONS_TEMP_DIR_NAME);
+    let _: Result<(), io::Error> = fs::create_dir_all(fallback.join(VSCODE_ICONS_SUBDIR_NAME));
+    fallback
+}
+
+/// WebAssembly placeholder cache root path (icons are never written to disk on WebAssembly).
+///
+/// # Returns
+///
+/// - `PathBuf` - Virtual manifest base path.
+#[cfg(target_arch = "wasm32")]
+#[must_use]
+fn resolve_vscode_icons_cache_root() -> PathBuf {
+    PathBuf::from(VSCODE_ICONS_CACHE_THEME_DIR)
+}
+
+/// Decodes the compiled-in `vscode-icons` binary bundle rooted at `cache_root` so every `iconPath` resolves to `<cache_root>/icons/<name>.svg`.
+///
+/// # Arguments
+///
+/// - `&Path` - Root directory where `<cache_root>/dist/src` anchors relative `../../icons/<name>.svg` paths.
+///
+/// # Returns
+///
+/// - `Option<EmbeddedVscodeIconsBundle>` - Decoded theme, manifest JSON, and all 1,664 SVG payloads, or `None` if corrupt.
+#[must_use]
+pub fn decode_embedded_vscode_icons_bundle_into(
+    cache_root: &Path,
+) -> Option<EmbeddedVscodeIconsBundle> {
+    let header: &[u8] = VSCODE_ICONS_BUNDLE_BYTES.get(..VSCODE_ICONS_BUNDLE_HEADER_LEN)?;
+    if header[0..4] != VSCODE_ICONS_BUNDLE_MAGIC {
+        return None;
+    }
+    let version: u32 = u32::from_le_bytes([header[4], header[5], header[6], header[7]]);
+    if version != VSCODE_ICONS_BUNDLE_VERSION {
+        return None;
+    }
+    let compressed: &[u8] = VSCODE_ICONS_BUNDLE_BYTES.get(VSCODE_ICONS_BUNDLE_HEADER_LEN..)?;
+    let mut decoder: ZlibDecoder<&[u8]> = ZlibDecoder::new(compressed);
+    let mut raw: Vec<u8> = Vec::new();
+    let _: usize = decoder.read_to_end(&mut raw).ok()?;
+    let mut cursor: usize = 0;
+    let manifest_len: usize = read_bundle_u32_le(&raw, &mut cursor)? as usize;
+    let manifest_slice: &[u8] = read_bundle_slice(&raw, &mut cursor, manifest_len)?;
+    let manifest_json: String = String::from_utf8(manifest_slice.to_vec()).ok()?;
+    let languages_len: usize = read_bundle_u32_le(&raw, &mut cursor)? as usize;
+    let languages_slice: &[u8] = read_bundle_slice(&raw, &mut cursor, languages_len)?;
+    let languages_json: String = String::from_utf8(languages_slice.to_vec()).ok()?;
+    let svg_count: usize = read_bundle_u32_le(&raw, &mut cursor)? as usize;
+    let mut svg_by_name: HashMap<String, Vec<u8>> = HashMap::with_capacity(svg_count);
+    for _ in 0..svg_count {
+        let name_len: usize = usize::from(read_bundle_u16_le(&raw, &mut cursor)?);
+        let name_slice: &[u8] = read_bundle_slice(&raw, &mut cursor, name_len)?;
+        let name: String = String::from_utf8(name_slice.to_vec()).ok()?;
+        let svg_len: usize = read_bundle_u32_le(&raw, &mut cursor)? as usize;
+        let svg_slice: &[u8] = read_bundle_slice(&raw, &mut cursor, svg_len)?;
+        let _: Option<Vec<u8>> = svg_by_name.insert(name, svg_slice.to_vec());
+    }
+    let manifest_dir: PathBuf = cache_root
+        .join(VSCODE_ICONS_MANIFEST_DIST_DIR)
+        .join(VSCODE_ICONS_MANIFEST_SRC_DIR);
+    let mut theme: VscodeIconTheme =
+        VscodeIconTheme::from_manifest_json(VSCODE_ICONS_THEME_ID, &manifest_dir, &manifest_json);
+    theme.ingest_package_languages_json(&languages_json);
+    Some(EmbeddedVscodeIconsBundle {
+        theme: Arc::new(theme),
+        manifest_json,
+        svg_by_name,
+        icons_dir: cache_root.join(VSCODE_ICONS_SUBDIR_NAME),
+    })
+}
+
+/// Returns the process-wide lazily decoded embedded `vscode-icons` bundle (lock-free after initialization).
+///
+/// # Returns
+///
+/// - `&'static EmbeddedVscodeIconsBundle` - Static reference to the decoded bundle and parsed icon theme.
+#[must_use]
+pub fn embedded_vscode_icons_bundle() -> &'static EmbeddedVscodeIconsBundle {
+    EMBEDDED_VSCODE_ICONS_BUNDLE.get_or_init(|| {
+        let cache_root: PathBuf = resolve_vscode_icons_cache_root();
+        decode_embedded_vscode_icons_bundle_into(&cache_root).unwrap_or_else(|| {
+            EmbeddedVscodeIconsBundle {
+                theme: Arc::new(VscodeIconTheme::with_builtin_languages(
+                    VSCODE_ICONS_THEME_ID,
+                )),
+                manifest_json: String::new(),
+                svg_by_name: HashMap::new(),
+                icons_dir: cache_root.join(VSCODE_ICONS_SUBDIR_NAME),
+            }
+        })
+    })
+}
+
+/// Returns the shared embedded official `vscode-icons` `VscodeIconTheme` requiring zero external VS Code installation.
+///
+/// # Returns
+///
+/// - `Arc<VscodeIconTheme>` - Parsed `vscode-icons` theme with full folder, file, extension, light override, and language mappings.
+#[must_use]
+pub fn embedded_vscode_icon_theme() -> Arc<VscodeIconTheme> {
+    Arc::clone(embedded_vscode_icons_bundle().get_theme())
+}
+
+/// Lazily writes a single resolved SVG icon from `bundle` to `svg_path` on native targets if not already cached on disk.
+///
+/// # Arguments
+///
+/// - `&EmbeddedVscodeIconsBundle` - Decoded embedded `vscode-icons` bundle holding all SVG bytes.
+/// - `&Path` - Resolved destination `.svg` path returned by `VscodeIconTheme`.
+///
+/// # Returns
+///
+/// - `bool` - `true` when `svg_path` exists on disk and is ready for `resvg` rasterization.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+pub fn materialize_vscode_icon_from_bundle(
+    bundle: &EmbeddedVscodeIconsBundle,
+    svg_path: &Path,
+) -> bool {
+    if svg_path.is_file() {
+        return true;
+    }
+    let Some(file_name): Option<&str> = svg_path.file_name().and_then(OsStr::to_str) else {
+        return false;
+    };
+    let Some(svg_bytes): Option<&Vec<u8>> = bundle.get_svg_by_name().get(file_name) else {
+        return false;
+    };
+    if let Some(parent) = svg_path.parent() {
+        let _: Result<(), io::Error> = fs::create_dir_all(parent);
+    }
+    let seq: u64 = VSCODE_ICON_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let pid: u32 = process::id();
+    let tmp_name: String = format!("{file_name}.{pid}.{seq}.{VSCODE_ICONS_TMP_EXT}");
+    let tmp_path: PathBuf = svg_path
+        .parent()
+        .map(|parent: &Path| parent.join(&tmp_name))
+        .unwrap_or_else(|| PathBuf::from(&tmp_name));
+    if fs::write(&tmp_path, svg_bytes).is_ok() {
+        if fs::rename(&tmp_path, svg_path).is_ok() {
+            return true;
+        }
+        let _: Result<(), io::Error> = fs::remove_file(&tmp_path);
+        if svg_path.is_file() {
+            return true;
+        }
+    }
+    fs::write(svg_path, svg_bytes).is_ok() || svg_path.is_file()
+}
+
+/// WebAssembly stub returning `false` because local filesystem icon caching is unavailable in browsers.
+///
+/// # Arguments
+///
+/// - `&EmbeddedVscodeIconsBundle` - Unused embedded bundle reference on WebAssembly.
+/// - `&Path` - Unused SVG path on WebAssembly.
+///
+/// # Returns
+///
+/// - `bool` - Always `false` on WebAssembly.
+#[cfg(target_arch = "wasm32")]
+#[must_use]
+pub fn materialize_vscode_icon_from_bundle(
+    _bundle: &EmbeddedVscodeIconsBundle,
+    _svg_path: &Path,
+) -> bool {
+    false
+}
+
+/// Lazily materializes only the `.svg` files required by the currently visible Explorer `rows` for `mode`.
+///
+/// # Arguments
+///
+/// - `&[EuvVscodeExplorerRow]` - Visible flattened workspace rows about to be mounted.
+/// - `ThemeMode` - Active light or dark theme polarity.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn materialize_embedded_vscode_icons_for_rows(rows: &[EuvVscodeExplorerRow], mode: ThemeMode) {
+    let bundle: &EmbeddedVscodeIconsBundle = embedded_vscode_icons_bundle();
+    let theme: &VscodeIconTheme = bundle.get_theme().as_ref();
+    for row in rows {
+        let svg_path: Option<&PathBuf> = if row.get_is_dir() {
+            theme.resolve_folder_icon_path(
+                row.get_display_name(),
+                row.get_is_expanded(),
+                false,
+                mode,
+            )
+        } else {
+            theme.resolve_file_icon_path(row.get_display_name(), mode)
+        };
+        if let Some(path) = svg_path {
+            let _: bool = materialize_vscode_icon_from_bundle(bundle, path);
+        }
+    }
+}
+
+/// Resolves, materializes, and rasterizes an official `vscode-icons` SVG for a file basename.
+///
+/// # Arguments
+///
+/// - `&str` - File basename (e.g. `"Cargo.toml"`, `"main.rs"`, `"SKILL.md"`).
+/// - `ThemeMode` - Active light or dark theme mode.
+/// - `bool` - `true` to dim opacity for `.gitignore`-d entries.
+///
+/// # Returns
+///
+/// - `Option<VscodeRasterIcon>` - Rasterized straight-RGBA8 icon ready for `DrawCommand::SharedImage`, or `None` on WebAssembly.
+#[must_use]
+pub fn embedded_vscode_file_raster_icon(
+    filename: &str,
+    mode: ThemeMode,
+    dimmed: bool,
+) -> Option<VscodeRasterIcon> {
+    let bundle: &EmbeddedVscodeIconsBundle = embedded_vscode_icons_bundle();
+    let svg_path: &PathBuf = bundle.get_theme().resolve_file_icon_path(filename, mode)?;
+    if !materialize_vscode_icon_from_bundle(bundle, svg_path) {
+        return None;
+    }
+    rasterize_vscode_svg_icon(svg_path, VSCODE_EXPLORER_ICON_RASTER_PX, dimmed)
+}
+
+/// Resolves, materializes, and rasterizes an official `vscode-icons` SVG for a directory basename.
+///
+/// # Arguments
+///
+/// - `&str` - Directory basename (e.g. `"src"`, `".github"`, `"tests"`).
+/// - `bool` - `true` when the folder is currently expanded.
+/// - `bool` - `true` when rendering the workspace root folder header icon.
+/// - `ThemeMode` - Active light or dark theme mode.
+/// - `bool` - `true` to dim opacity for `.gitignore`-d entries.
+///
+/// # Returns
+///
+/// - `Option<VscodeRasterIcon>` - Rasterized straight-RGBA8 icon ready for `DrawCommand::SharedImage`, or `None` on WebAssembly.
+#[must_use]
+pub fn embedded_vscode_folder_raster_icon(
+    folder_name: &str,
+    expanded: bool,
+    is_root: bool,
+    mode: ThemeMode,
+    dimmed: bool,
+) -> Option<VscodeRasterIcon> {
+    let bundle: &EmbeddedVscodeIconsBundle = embedded_vscode_icons_bundle();
+    let svg_path: &PathBuf =
+        bundle
+            .get_theme()
+            .resolve_folder_icon_path(folder_name, expanded, is_root, mode)?;
+    if !materialize_vscode_icon_from_bundle(bundle, svg_path) {
+        return None;
+    }
+    rasterize_vscode_svg_icon(svg_path, VSCODE_EXPLORER_ICON_RASTER_PX, dimmed)
+}
+
 /// Extracts a concise folder display name from a canonical workspace directory path.
 ///
 /// # Arguments
@@ -29,6 +358,7 @@ fn workspace_chip_label(path: &str) -> String {
 /// # Returns
 ///
 /// - `bool` - `true` on exact match.
+#[cfg(target_arch = "wasm32")]
 #[must_use]
 fn matches_ext_slice(ext_lower: &str, candidates: &[&str]) -> bool {
     candidates.contains(&ext_lower)
@@ -121,6 +451,7 @@ fn draw_builtin_folder_icon(
 /// - `&mut DisplayList` - Destination vector display list.
 /// - `ThemePalette` - Live theme palette providing semantic accent colors.
 /// - `VscodeExplorerPalette` - Active Explorer palette for neutral and dimmed tones.
+#[cfg(target_arch = "wasm32")]
 fn draw_builtin_file_icon(
     file_name: &str,
     is_dimmed: bool,
@@ -315,6 +646,7 @@ fn draw_builtin_file_icon(
 /// # Returns
 ///
 /// - `Vec<NodeId>` - Mounted Explorer row handles ready for the scrollable tree column.
+#[cfg(target_arch = "wasm32")]
 #[must_use]
 fn mount_builtin_explorer_rows<OnClick>(
     rows: &[EuvVscodeExplorerRow],
@@ -647,13 +979,25 @@ pub fn mount_code_tree_pane(state: &AgentClientState, tokens: ThemeTokens) -> No
             FlexShrink(0.0)
             PointerEvents::None
         };
+        let sec_folder_raster: Option<VscodeRasterIcon> =
+            embedded_vscode_folder_raster_icon("", true, true, mode, false);
         let paint_sec_folder = move |bounds: Rect, dl: &mut DisplayList| {
-            let cur_tok: ThemeTokens = live_tokens_untracked(live_tok);
-            let cur_mode: ThemeMode = cur_tok.get_mode();
-            let cur_pal: ThemePalette = cur_tok.get_palette();
-            let cur_vsc: VscodeExplorerPalette = VscodeExplorerPalette::eva_defaults(cur_mode)
-                .with_surface_bg(cur_pal.get_background(), cur_mode);
-            draw_builtin_folder_icon(true, false, bounds, dl, cur_pal, cur_vsc);
+            if let Some(icon) = &sec_folder_raster {
+                dl.push(DrawCommand::SharedImage {
+                    rect: bounds,
+                    width: icon.get_width(),
+                    height: icon.get_height(),
+                    pixels: icon.get_pixels().clone(),
+                    radius: CornerRadius::all(0.0),
+                });
+            } else {
+                let cur_tok: ThemeTokens = live_tokens_untracked(live_tok);
+                let cur_mode: ThemeMode = cur_tok.get_mode();
+                let cur_pal: ThemePalette = cur_tok.get_palette();
+                let cur_vsc: VscodeExplorerPalette = VscodeExplorerPalette::eva_defaults(cur_mode)
+                    .with_surface_bg(cur_pal.get_background(), cur_mode);
+                draw_builtin_folder_icon(true, false, bounds, dl, cur_pal, cur_vsc);
+            }
         };
         let build_ws_name = move || -> Vec<NodeId> {
             let cur_path: String = ws_path_sig.get();
@@ -840,19 +1184,41 @@ pub fn mount_code_tree_pane(state: &AgentClientState, tokens: ThemeTokens) -> No
                 })
                 .collect();
             let st_click: AgentClientState = st_rows.clone();
-            mount_builtin_explorer_rows(
-                &vscode_rows,
-                active_sel.as_deref(),
-                lp,
-                vsc,
-                move |path: &str, is_dir: bool| {
-                    if is_dir {
-                        st_click.toggle_tree_dir(path);
-                    } else {
-                        st_click.open_file_preview(path);
-                    }
-                },
-            )
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                materialize_embedded_vscode_icons_for_rows(&vscode_rows, mode);
+                let icon_theme: Arc<VscodeIconTheme> = embedded_vscode_icon_theme();
+                mount_vscode_explorer_rows(
+                    &vscode_rows,
+                    active_sel.as_deref(),
+                    mode,
+                    vsc,
+                    icon_theme.as_ref(),
+                    move |path: &str, is_dir: bool| {
+                        if is_dir {
+                            st_click.toggle_tree_dir(path);
+                        } else {
+                            st_click.open_file_preview(path);
+                        }
+                    },
+                )
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                mount_builtin_explorer_rows(
+                    &vscode_rows,
+                    active_sel.as_deref(),
+                    lp,
+                    vsc,
+                    move |path: &str, is_dir: bool| {
+                        if is_dir {
+                            st_click.toggle_tree_dir(path);
+                        } else {
+                            st_click.open_file_preview(path);
+                        }
+                    },
+                )
+            }
         };
         let tree_col_style: Style = style! {
             Width(Length::Percent(100.0))

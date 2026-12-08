@@ -77,28 +77,53 @@ pub const EXP_WS_RECENT_LABEL: &str = "Recent";
 /// Relative parent directory argument passed to `switch_workspace_root`.
 pub const EXP_WS_PARENT_PATH: &str = "..";
 
+/// Compiled-in zlib-compressed complete official `vscode-icons` 13.0.0 bundle (`vsicons-icon-theme.json`, VS Code language mappings, and all 1,664 `.svg` icons).
+pub const VSCODE_ICONS_BUNDLE_BYTES: &[u8] =
+    include_bytes!("../../../assets/vscode_icons_bundle.bin");
+
+/// Expected 4-byte magic header prefix (`"EVIC"`) of the embedded `vscode-icons` binary bundle.
+pub const VSCODE_ICONS_BUNDLE_MAGIC: [u8; 4] = *b"EVIC";
+
+/// Binary format version of the embedded `vscode-icons` bundle.
+pub const VSCODE_ICONS_BUNDLE_VERSION: u32 = 1;
+
+/// Embedded icon theme identifier passed to `VscodeIconTheme::from_manifest_json`.
+pub const VSCODE_ICONS_THEME_ID: &str = "vscode-icons";
+
+/// Total number of official `.svg` icon files packed into `VSCODE_ICONS_BUNDLE_BYTES`.
+pub const VSCODE_ICONS_EXPECTED_SVG_COUNT: usize = 1664;
+
+#[cfg(target_arch = "wasm32")]
 pub(crate) const EXP_EXT_RUST: [&str; 1] = ["rs"];
 
+#[cfg(target_arch = "wasm32")]
 pub(crate) const EXP_EXT_CONFIG: [&str; 8] =
     ["toml", "json", "yaml", "yml", "lock", "ini", "cfg", "env"];
 
+#[cfg(target_arch = "wasm32")]
 pub(crate) const EXP_EXT_DOCS: [&str; 4] = ["md", "txt", "rst", "adoc"];
 
+#[cfg(target_arch = "wasm32")]
 pub(crate) const EXP_EXT_SCRIPT: [&str; 5] = ["sh", "bash", "zsh", "py", "rb"];
 
+#[cfg(target_arch = "wasm32")]
 pub(crate) const EXP_EXT_WEB: [&str; 8] = ["ts", "tsx", "js", "jsx", "html", "css", "scss", "svg"];
 
+#[cfg(target_arch = "wasm32")]
 pub(crate) const EXP_EXT_CODE: [&str; 11] = [
     "c", "h", "cpp", "cc", "go", "java", "kt", "swift", "zig", "wgsl", "sql",
 ];
 
+#[cfg(target_arch = "wasm32")]
 pub(crate) const EXP_EXT_IMAGE: [&str; 9] = [
     "png", "jpg", "jpeg", "webp", "gif", "ico", "bmp", "wav", "mp3",
 ];
 
+#[cfg(target_arch = "wasm32")]
 pub(crate) const EXP_SPECIAL_CONFIG_NAMES: [&str; 4] =
     ["makefile", "dockerfile", "justfile", ".gitignore"];
 
+#[cfg(target_arch = "wasm32")]
 pub(crate) const EXP_SPECIAL_DOC_NAMES: [&str; 3] = ["readme", "license", "changelog"];
 
 pub(crate) const EXP_TOP_BAR_HEIGHT_PX: f32 = 36.0;
@@ -108,3 +133,31 @@ pub(crate) const EXP_CODE_HDR_DESKTOP_H: f32 = 36.0;
 pub(crate) const EXP_CODE_HDR_MOBILE_H: f32 = 40.0;
 
 pub(crate) const EXP_SWITCH_PILL_H: f32 = 20.0;
+
+pub(crate) const VSCODE_ICONS_BUNDLE_HEADER_LEN: usize = 8;
+
+pub(crate) const VSCODE_ICONS_MANIFEST_DIST_DIR: &str = "dist";
+
+pub(crate) const VSCODE_ICONS_MANIFEST_SRC_DIR: &str = "src";
+
+pub(crate) const VSCODE_ICONS_SUBDIR_NAME: &str = "icons";
+
+pub(crate) const VSCODE_ICONS_CACHE_THEME_DIR: &str = "vscode-icons-13.0.0";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VSCODE_ICONS_CACHE_ROOT_DIR: &str = ".euv-agent";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VSCODE_ICONS_CACHE_SUBDIR: &str = "cache";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VSCODE_ICONS_TEMP_DIR_NAME: &str = "euv-agent-vscode-icons-13.0.0";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VSCODE_ICONS_ENV_HOME: &str = "HOME";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VSCODE_ICONS_ENV_USERPROFILE: &str = "USERPROFILE";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VSCODE_ICONS_TMP_EXT: &str = "tmp";

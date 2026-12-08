@@ -8,6 +8,7 @@ mod plugins_e2e;
 mod theme_parity;
 mod tool_approval;
 mod ui_anomaly;
+mod vscode_icons;
 mod wave10;
 mod wave11;
 mod wave9;
@@ -29,7 +30,7 @@ use std::{
 
 use {
     euv_automation::{UiAnomalyAuditConfig, UiAnomalyAuditor, UiAnomalyReport, UiAnomalySeverity},
-    serde_json::{Value, to_string},
+    serde_json::{Map, Value, from_str, to_string},
 };
 
 use super::*;

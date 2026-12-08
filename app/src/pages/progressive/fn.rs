@@ -165,11 +165,27 @@ fn mount_expanded_skill_files_drawer(
             PointerEvents::None
             FlexShrink(0.0)
         };
+        let sub_basename: &str = Path::new(rel)
+            .file_name()
+            .and_then(OsStr::to_str)
+            .unwrap_or(rel);
+        let sub_raster_icon: Option<VscodeRasterIcon> =
+            embedded_vscode_file_raster_icon(sub_basename, tokens.get_mode(), false);
         let paint_file_icon = move |bounds: Rect, dl: &mut DisplayList| {
-            let fg: Color = live_tokens_untracked(tokens)
-                .get_palette()
-                .get_muted_foreground();
-            draw_app_icon_glyph(AppIconGlyph::Rules, bounds, dl, fg);
+            if let Some(icon) = &sub_raster_icon {
+                dl.push(DrawCommand::SharedImage {
+                    rect: bounds,
+                    width: icon.get_width(),
+                    height: icon.get_height(),
+                    pixels: icon.get_pixels().clone(),
+                    radius: CornerRadius::all(0.0),
+                });
+            } else {
+                let fg: Color = live_tokens_untracked(tokens)
+                    .get_palette()
+                    .get_muted_foreground();
+                draw_app_icon_glyph(AppIconGlyph::Rules, bounds, dl, fg);
+            }
         };
         let sub_txt_style: Style = style! {
             FlexGrow(1.0)

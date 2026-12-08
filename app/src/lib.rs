@@ -27,11 +27,12 @@ use euv_automation::install_wasm_ai_protocol_bridge;
 use std::{
     cell::RefMut,
     env,
+    ffi::OsString,
     fs::File,
     io::{self, BufReader, Write},
-    process::{Child, ChildStdout, ExitStatus},
+    process::{self, Child, ChildStdout, ExitStatus},
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc::{Receiver, RecvTimeoutError, SendError, Sender, TryRecvError, channel},
     },
     thread::{JoinHandle, spawn},
@@ -39,13 +40,14 @@ use std::{
 };
 use std::{
     cell::{Cell, RefCell},
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashMap},
     ffi::OsStr,
     fs,
+    io::Read,
     path::{Path, PathBuf},
     rc::Rc,
     str::SplitWhitespace,
-    sync::Arc,
+    sync::{Arc, OnceLock},
 };
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen::prelude::wasm_bindgen;
@@ -55,6 +57,7 @@ use {
     euv_agent_protocol::*,
     euv_agent_runtime::*,
     euv_ui::*,
+    flate2::read::ZlibDecoder,
     lombok_macros::{CustomDebug, Data, New},
     serde_json::{Map, Value, from_str, json, to_string_pretty},
     tokio::sync::{RwLock, RwLockReadGuard, RwLockWriteGuard},
