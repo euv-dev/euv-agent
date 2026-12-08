@@ -196,16 +196,16 @@ impl VoiceEndpointingMode {
 
 /// Default construction for [`VoiceConfig`].
 impl Default for VoiceConfig {
-    /// Returns the default cross-platform open-source local TTS (`kokoro-v1.0-multi`) and STT (`sensevoice-small-onnx`) configuration.
+    /// Returns the default cross-platform open-source local Taiwanese female TTS (`breeze2-vits-zh-tw`) and STT (`sensevoice-small-onnx`) configuration.
     ///
     /// # Returns
     ///
     /// - `Self` - Default open-source voice configuration.
     fn default() -> Self {
         Self {
-            active_tts_model_id: VOICE_MODEL_ID_KOKORO_V1.to_string(),
+            active_tts_model_id: VOICE_MODEL_ID_BREEZE2_TW.to_string(),
             active_stt_model_id: VOICE_MODEL_ID_SENSEVOICE_SMALL.to_string(),
-            tts_voice_name: String::new(),
+            tts_voice_name: VOICE_DEFAULT_TW_VOICE.to_string(),
             tts_rate: VOICE_TTS_RATE_DEFAULT,
             stt_language: VOICE_DEFAULT_STT_LANGUAGE.to_string(),
             auto_speak_replies: false,
@@ -229,10 +229,10 @@ impl VoiceConfig {
     pub fn sanitized(&self) -> Self {
         let raw_tts: &str = self.get_active_tts_model_id().trim();
         let active_tts: String = match raw_tts {
-            ""
-            | VOICE_MODEL_ID_OS_TTS_ZH
-            | VOICE_MODEL_ID_OS_TTS_EN
-            | VOICE_MODEL_ID_KOKORO_82M => VOICE_MODEL_ID_KOKORO_V1.to_string(),
+            "" | VOICE_MODEL_ID_OS_TTS_ZH | VOICE_MODEL_ID_OS_TTS_EN => {
+                VOICE_MODEL_ID_BREEZE2_TW.to_string()
+            }
+            VOICE_MODEL_ID_KOKORO_82M => VOICE_MODEL_ID_KOKORO_V1.to_string(),
             other => other.to_string(),
         };
         let raw_stt: &str = self.get_active_stt_model_id().trim();
@@ -314,7 +314,7 @@ impl Default for VoiceCallSnapshot {
             elapsed_secs: 0,
             muted: false,
             active_stt_model: VOICE_MODEL_ID_SENSEVOICE_SMALL.to_string(),
-            active_tts_model: VOICE_MODEL_ID_KOKORO_V1.to_string(),
+            active_tts_model: VOICE_MODEL_ID_BREEZE2_TW.to_string(),
             user_transcript: String::new(),
             ai_transcript: String::new(),
             waveform_bars: vec![0.0; VOICE_CALL_WAVEFORM_BARS],

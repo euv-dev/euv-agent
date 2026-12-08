@@ -19,7 +19,10 @@ pub const VOICE_TTS_RATE_MAX: f32 = 2.0;
 /// Default TTS speech rate multiplier (`1.0x`).
 pub const VOICE_TTS_RATE_DEFAULT: f32 = 1.0;
 
-/// Default cross-platform open-source TTS model: Kokoro-82M v1.0 Multi-Lang ONNX (Apache-2.0).
+/// Default cross-platform open-source TTS model: MediaTek Breeze2 Taiwanese female Mandarin ONNX (`zh-TW`, distilled from BreezyVoice).
+pub const VOICE_MODEL_ID_BREEZE2_TW: &str = "breeze2-vits-zh-tw";
+
+/// Open-source bilingual TTS model: Kokoro-82M v1.0 Multi-Lang ONNX (Apache-2.0).
 pub const VOICE_MODEL_ID_KOKORO_V1: &str = "kokoro-v1.0-multi";
 
 /// Open-source lightweight Chinese Piper ONNX TTS model (`zh_CN-huayan-medium`, MIT).
@@ -72,6 +75,9 @@ pub const VOICE_DEFAULT_API_STT_MODEL: &str = "whisper-1";
 
 /// Default OpenAI-compatible audio API base URL.
 pub const VOICE_DEFAULT_API_BASE_URL: &str = "https://api.openai.com/v1";
+
+/// Default Taiwanese female Mandarin voice identifier for Breeze2 (`zh-TW`).
+pub const VOICE_DEFAULT_TW_VOICE: &str = "breeze2-tw-female";
 
 /// Default Chinese speech voice name for legacy/API compatibility.
 pub const VOICE_DEFAULT_ZH_VOICE: &str = "Tingting";

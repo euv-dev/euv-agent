@@ -3,7 +3,14 @@ use super::*;
 #[test]
 fn open_source_voice_catalog_has_zero_os_builtins_and_migrates_legacy_config() {
     let catalog: Vec<BuiltInVoiceModelSpec> = builtin_voice_model_catalog();
-    assert_eq!(catalog.len(), 10);
+    assert_eq!(catalog.len(), 11);
+    assert_eq!(catalog[0].get_id().as_str(), VOICE_MODEL_ID_BREEZE2_TW);
+    assert_eq!(
+        catalog[0].get_name().as_str(),
+        "Breeze2 Taiwan Female ONNX (zh-TW)"
+    );
+    assert_eq!(catalog[0].get_size_label().as_str(), "118 MB");
+    assert_eq!(catalog[0].get_kind(), VoiceModelKind::Tts);
     let mut seen: HashSet<String> = HashSet::new();
     let mut tts_count: usize = 0;
     let mut stt_count: usize = 0;
@@ -21,8 +28,9 @@ fn open_source_voice_catalog_has_zero_os_builtins_and_migrates_legacy_config() {
             VoiceModelKind::Stt => stt_count += 1,
         }
     }
-    assert_eq!(tts_count, 5);
+    assert_eq!(tts_count, 6);
     assert_eq!(stt_count, 5);
+    assert!(find_voice_model_spec(VOICE_MODEL_ID_BREEZE2_TW).is_some());
     assert!(find_voice_model_spec(VOICE_MODEL_ID_KOKORO_V1).is_some());
     assert!(find_voice_model_spec(VOICE_MODEL_ID_PIPER_ZH).is_some());
     assert!(find_voice_model_spec(VOICE_MODEL_ID_PIPER_EN).is_some());
@@ -68,7 +76,7 @@ fn voice_config_persists_atomically_and_migrates_legacy_os_models() {
     let loaded: VoiceConfig = load_voice_config(&cfg_path);
     assert_eq!(
         loaded.get_active_tts_model_id().as_str(),
-        VOICE_MODEL_ID_KOKORO_V1
+        VOICE_MODEL_ID_BREEZE2_TW
     );
     assert_eq!(
         loaded.get_active_stt_model_id().as_str(),
@@ -83,14 +91,14 @@ fn voice_config_persists_atomically_and_migrates_legacy_os_models() {
     assert!(!snap.get_is_recording());
     assert_eq!(
         snap.get_active_tts_model().as_str(),
-        VOICE_MODEL_ID_KOKORO_V1
+        VOICE_MODEL_ID_BREEZE2_TW
     );
     assert_eq!(
         snap.get_active_stt_model().as_str(),
         VOICE_MODEL_ID_SENSEVOICE_SMALL
     );
     let missing_err: String = handle.speak_text("测试本地开源模型").unwrap_err();
-    assert!(missing_err.contains(VOICE_MODEL_ID_KOKORO_V1));
+    assert!(missing_err.contains(VOICE_MODEL_ID_BREEZE2_TW));
     let _: Result<(), io::Error> = fs::remove_dir_all(&dir);
 }
 
@@ -932,7 +940,10 @@ fn live_kokoro_tts_synthesis_produces_playable_wav_when_local_model_is_installed
     }
     let dir: PathBuf = make_temp_dir("voice-live-kokoro");
     let out_wav: PathBuf = dir.join("live_kokoro.wav");
-    let cfg: VoiceConfig = VoiceConfig::default();
+    let mut cfg: VoiceConfig = VoiceConfig::default();
+    let _: &mut VoiceConfig = cfg
+        .set_active_tts_model_id(VOICE_MODEL_ID_KOKORO_V1.to_string())
+        .set_tts_voice_name("zf_xiaoxiao".to_string());
     let result: VoiceSynthesisResult =
         synthesize_to_wav_in_dir("你好，测试成功。", &cfg, &models_dir, &out_wav).unwrap();
     assert_eq!(result.get_model_id().as_str(), VOICE_MODEL_ID_KOKORO_V1);
@@ -1023,4 +1034,209 @@ fn copy_dir_non_destructive_preserves_existing_files_and_skips_tmp_artifacts() {
     assert!(!dst.join("atomic.tmp").exists());
     let _: Result<(), io::Error> = fs::remove_dir_all(&src);
     let _: Result<(), io::Error> = fs::remove_dir_all(&dst);
+}
+
+#[test]
+fn breeze2_tw_punctuation_normalization_and_kokoro_speaker_sid_mapping() {
+    let norm_ascii: String = normalize_breeze2_tw_text("你好, 台灣! 請問 2.5 秒可以嗎? ... -- 好;");
+    assert_eq!(norm_ascii, "你好，台灣！請問 二點五 秒可以嗎？…—好，");
+    let norm_quotes: String = normalize_breeze2_tw_text("「你好」，(世界)... 【測試】");
+    assert_eq!(norm_quotes, "你好，世界…測試");
+    assert_eq!(resolve_kokoro_speaker_id("zf_xiaobei", "你好"), 45);
+    assert_eq!(resolve_kokoro_speaker_id("zf_xiaoni", "你好"), 46);
+    assert_eq!(resolve_kokoro_speaker_id("zf_xiaoxiao", "你好"), 47);
+    assert_eq!(resolve_kokoro_speaker_id("zf_xiaoyi", "你好"), 48);
+    assert_eq!(resolve_kokoro_speaker_id("ZF_XIAOXIAO", "hello"), 47);
+    assert_eq!(resolve_kokoro_speaker_id("", "你好，世界"), 47);
+    assert_eq!(resolve_kokoro_speaker_id("", "Hello world"), 0);
+    assert_eq!(resolve_kokoro_speaker_id("12", "hello"), 12);
+}
+
+#[test]
+fn breeze2_and_kokoro_cli_arg_builders_support_vits_dict_and_speaker_sid() {
+    let dir: PathBuf = make_temp_dir("voice-breeze2-cli");
+    let breeze_outer: PathBuf = dir.join(VOICE_MODEL_ID_BREEZE2_TW);
+    let breeze_dict: PathBuf = breeze_outer.join("dict");
+    fs::create_dir_all(&breeze_dict).unwrap();
+    let breeze_model: PathBuf = breeze_outer.join("breeze2-vits.onnx");
+    fs::write(&breeze_model, b"breeze2-weights").unwrap();
+    fs::write(breeze_outer.join("tokens.txt"), b"_ 0\n").unwrap();
+    fs::write(breeze_outer.join("lexicon.txt"), b"a b\n").unwrap();
+    fs::write(breeze_dict.join("jieba.dict.utf8"), b"dict").unwrap();
+    let out_wav: PathBuf = dir.join("breeze2.wav");
+    let cfg: VoiceConfig = VoiceConfig::default();
+    let args: Vec<String> = build_sherpa_tts_cli_args_for_config(
+        &cfg,
+        &breeze_model,
+        &breeze_outer,
+        4,
+        &out_wav,
+        "你好, 請問有什麼可以幫你?",
+    )
+    .unwrap();
+    assert!(args.iter().any(|a: &String| a.starts_with("--vits-model=")));
+    assert!(
+        args.iter()
+            .any(|a: &String| a.starts_with("--vits-tokens="))
+    );
+    assert!(
+        args.iter()
+            .any(|a: &String| a.starts_with("--vits-lexicon="))
+    );
+    assert!(
+        args.iter()
+            .any(|a: &String| a.starts_with("--vits-dict-dir="))
+    );
+    assert_eq!(
+        args.last().map(String::as_str),
+        Some("你好，請問有什麼可以幫你？")
+    );
+    let kokoro_outer: PathBuf = dir.join(VOICE_MODEL_ID_KOKORO_V1);
+    fs::create_dir_all(&kokoro_outer).unwrap();
+    let kokoro_model: PathBuf = kokoro_outer.join("model.onnx");
+    fs::write(&kokoro_model, b"kokoro").unwrap();
+    fs::write(kokoro_outer.join("voices.bin"), b"voices").unwrap();
+    fs::write(kokoro_outer.join("tokens.txt"), b"tok").unwrap();
+    for (voice_name, expected_sid) in [
+        ("zf_xiaobei", "--sid=45"),
+        ("zf_xiaoni", "--sid=46"),
+        ("zf_xiaoxiao", "--sid=47"),
+        ("zf_xiaoyi", "--sid=48"),
+    ] {
+        let mut kcfg: VoiceConfig = VoiceConfig::default();
+        let _: &mut VoiceConfig = kcfg
+            .set_active_tts_model_id(VOICE_MODEL_ID_KOKORO_V1.to_string())
+            .set_tts_voice_name(voice_name.to_string());
+        let kargs: Vec<String> = build_sherpa_tts_cli_args_for_config(
+            &kcfg,
+            &kokoro_model,
+            &kokoro_outer,
+            4,
+            &out_wav,
+            "你好",
+        )
+        .unwrap();
+        assert!(kargs.iter().any(|a: &String| a == expected_sid));
+    }
+    let _: Result<(), io::Error> = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn float_samples_to_pcm_le_bytes_normalizes_quiet_vits_audio_safely_without_boosting_silence() {
+    let quiet: [f32; 4] = [0.0, 0.05, -0.05, 0.025];
+    let quiet_pcm: Vec<u8> = float_samples_to_pcm_le_bytes(&quiet);
+    assert_eq!(quiet_pcm.len(), 8);
+    let peak_quiet: i16 = i16::from_le_bytes([quiet_pcm[2], quiet_pcm[3]]);
+    assert!(peak_quiet > 18_000);
+    let loud: [f32; 2] = [0.6, -0.6];
+    let loud_pcm: Vec<u8> = float_samples_to_pcm_le_bytes(&loud);
+    let peak_loud: i16 = i16::from_le_bytes([loud_pcm[0], loud_pcm[1]]);
+    assert!((peak_loud - 19_660).abs() <= 4);
+    let silence: [f32; 2] = [0.0001, -0.0001];
+    let silence_pcm: Vec<u8> = float_samples_to_pcm_le_bytes(&silence);
+    let peak_silence: i16 = i16::from_le_bytes([silence_pcm[0], silence_pcm[1]]);
+    assert!(peak_silence.abs() <= 10);
+    let wav: Vec<u8> = encode_pcm_le_to_wav_bytes(22_050, &quiet_pcm);
+    let (sr, parsed_pcm): (u32, Vec<u8>) = parse_wav_pcm_bytes(&wav).unwrap();
+    assert_eq!(sr, 22_050);
+    assert_eq!(parsed_pcm, quiet_pcm);
+}
+
+#[test]
+fn resolve_sherpa_capi_library_in_dir_discovers_sibling_lib_shared_library() {
+    let dir: PathBuf = make_temp_dir("voice-capi-discovery");
+    let pkg_bin: PathBuf = dir.join("sherpa-onnx-test").join("bin");
+    let pkg_lib: PathBuf = dir.join("sherpa-onnx-test").join("lib");
+    fs::create_dir_all(&pkg_bin).unwrap();
+    fs::create_dir_all(&pkg_lib).unwrap();
+    let runner_name: &str = if cfg!(target_os = "windows") {
+        "sherpa-onnx-offline-tts.exe"
+    } else {
+        "sherpa-onnx-offline-tts"
+    };
+    let lib_name: &str = if cfg!(target_os = "macos") {
+        "libsherpa-onnx-c-api.dylib"
+    } else if cfg!(target_os = "windows") {
+        "sherpa-onnx-c-api.dll"
+    } else {
+        "libsherpa-onnx-c-api.so"
+    };
+    fs::write(pkg_bin.join(runner_name), b"bin").unwrap();
+    let expected_lib: PathBuf = pkg_lib.join(lib_name);
+    fs::write(&expected_lib, b"shared-lib").unwrap();
+    let resolved: PathBuf = resolve_sherpa_capi_library_in_dir(&dir).unwrap();
+    assert_eq!(resolved, expected_lib);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn live_breeze2_tw_warm_capi_synthesis_is_fast_and_produces_non_silent_audio_for_tw_and_cn() {
+    let models_dir: PathBuf = default_voice_models_dir();
+    let breeze_spec: BuiltInVoiceModelSpec =
+        find_voice_model_spec(VOICE_MODEL_ID_BREEZE2_TW).unwrap();
+    let weight_path: PathBuf = resolve_voice_model_path(&models_dir, &breeze_spec);
+    if !weight_path.is_file() || resolve_sherpa_capi_library().is_none() {
+        return;
+    }
+    let cfg: VoiceConfig = VoiceConfig::default();
+    warmup_warm_sherpa_tts(&cfg, &models_dir).unwrap();
+    let tw_out: WarmSherpaPcmOutput = synthesize_warm_sherpa_pcm(
+        "你好呀，我是你的台灣語音助手，請問有什麼可以幫你？",
+        &cfg,
+        &models_dir,
+    )
+    .unwrap();
+    assert!(tw_out.get_cache_hit());
+    assert!(tw_out.get_sample_rate_hz() >= 16_000);
+    let tw_samples: usize = tw_out.get_pcm_le_bytes().len() / 2;
+    let tw_dur_s: f64 = (tw_samples as f64) / f64::from(tw_out.get_sample_rate_hz());
+    assert!(tw_dur_s > 0.5);
+    let mut tw_sq_sum: f64 = 0.0;
+    for chunk in tw_out.get_pcm_le_bytes().as_chunks::<2>().0 {
+        let s: f64 = f64::from(i16::from_le_bytes(*chunk)) / 32_768.0;
+        tw_sq_sum += s * s;
+    }
+    let tw_rms: f64 = (tw_sq_sum / (tw_samples.max(1) as f64)).sqrt();
+    assert!(tw_rms > 0.02);
+    let cn_out: WarmSherpaPcmOutput =
+        synthesize_warm_sherpa_pcm("你好，请问有什么可以帮你的吗？", &cfg, &models_dir).unwrap();
+    assert!(cn_out.get_cache_hit());
+    let cn_samples: usize = cn_out.get_pcm_le_bytes().len() / 2;
+    let cn_dur_s: f64 = (cn_samples as f64) / f64::from(cn_out.get_sample_rate_hz());
+    assert!(cn_dur_s > 0.5);
+    let mut cn_sq_sum: f64 = 0.0;
+    for chunk in cn_out.get_pcm_le_bytes().as_chunks::<2>().0 {
+        let s: f64 = f64::from(i16::from_le_bytes(*chunk)) / 32_768.0;
+        cn_sq_sum += s * s;
+    }
+    let cn_rms: f64 = (cn_sq_sum / (cn_samples.max(1) as f64)).sqrt();
+    assert!(cn_rms > 0.02);
+    let short_out: WarmSherpaPcmOutput =
+        synthesize_warm_sherpa_pcm("好的，沒問題！", &cfg, &models_dir).unwrap();
+    assert!(short_out.get_cache_hit());
+    println!(
+        "BENCHMARK breeze2 warm_capi tw_ms={} tw_dur={:.2}s tw_rms={:.4} cn_ms={} cn_dur={:.2}s cn_rms={:.4} short_ms={}",
+        tw_out.get_synth_ms(),
+        tw_dur_s,
+        tw_rms,
+        cn_out.get_synth_ms(),
+        cn_dur_s,
+        cn_rms,
+        short_out.get_synth_ms()
+    );
+    let dir: PathBuf = make_temp_dir("voice-live-breeze2");
+    let out_wav: PathBuf = dir.join("live_breeze2.wav");
+    let wav_res: VoiceSynthesisResult = synthesize_to_wav_in_dir(
+        "你好呀，我是你的台灣語音助手！",
+        &cfg,
+        &models_dir,
+        &out_wav,
+    )
+    .unwrap();
+    assert_eq!(wav_res.get_model_id().as_str(), VOICE_MODEL_ID_BREEZE2_TW);
+    let wav_bytes: Vec<u8> = fs::read(&out_wav).unwrap();
+    let (sr, pcm): (u32, Vec<u8>) = parse_wav_pcm_bytes(&wav_bytes).unwrap();
+    assert!(sr >= 16_000);
+    assert!(!pcm.is_empty());
+    let _: Result<(), io::Error> = fs::remove_dir_all(&dir);
 }

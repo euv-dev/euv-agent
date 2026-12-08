@@ -37,20 +37,28 @@ pub use {
     voice::*, workspace::*,
 };
 
+#[cfg(all(not(target_arch = "wasm32"), target_os = "windows"))]
+use std::os::windows::ffi::OsStrExt;
 #[cfg(not(target_arch = "wasm32"))]
 use std::{
     any::Any,
     env,
-    ffi::OsString,
+    ffi::{CString, NulError, OsString, c_char, c_float, c_int, c_void},
     fmt::{self, Debug, Formatter},
     fs::ReadDir,
     io::{BufRead, BufReader, Write},
+    mem::transmute,
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream, UdpSocket},
     num::NonZeroUsize,
     panic::{AssertUnwindSafe, catch_unwind},
     process::{Child, ChildStdin, ChildStdout, Command, ExitStatus, Output, Stdio},
+    ptr, slice,
     str::Lines,
-    sync::atomic::AtomicU64,
+    sync::{
+        OnceLock,
+        atomic::AtomicU64,
+        mpsc::{Receiver, RecvError, Sender, channel},
+    },
     thread::{JoinHandle, available_parallelism, sleep, spawn},
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
@@ -69,7 +77,10 @@ use std::{
     time::Duration,
 };
 #[cfg(all(not(target_arch = "wasm32"), unix))]
-use std::{fs::Permissions, os::unix::fs::PermissionsExt};
+use std::{
+    fs::Permissions,
+    os::unix::{ffi::OsStrExt, fs::PermissionsExt},
+};
 
 use {
     chrono::Local,
@@ -90,7 +101,10 @@ use {
     serde_json::{from_slice, from_value, to_vec},
     tokio::{
         runtime::{Builder, Handle, Runtime},
-        sync::Semaphore,
+        sync::{
+            Semaphore,
+            mpsc::{UnboundedReceiver, UnboundedSender, error::SendError, unbounded_channel},
+        },
         task::block_in_place,
         time::timeout,
     },

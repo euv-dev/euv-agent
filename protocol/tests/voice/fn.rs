@@ -6,8 +6,9 @@ fn voice_config_defaults_to_open_source_models_migrates_legacy_ids_and_clamps_ra
     let def: VoiceConfig = VoiceConfig::default().sanitized();
     assert_eq!(
         def.get_active_tts_model_id().as_str(),
-        VOICE_MODEL_ID_KOKORO_V1
+        VOICE_MODEL_ID_BREEZE2_TW
     );
+    assert_eq!(def.get_tts_voice_name().as_str(), VOICE_DEFAULT_TW_VOICE);
     assert_eq!(
         def.get_active_stt_model_id().as_str(),
         VOICE_MODEL_ID_SENSEVOICE_SMALL
@@ -27,7 +28,7 @@ fn voice_config_defaults_to_open_source_models_migrates_legacy_ids_and_clamps_ra
     let migrated: VoiceConfig = legacy.sanitized();
     assert_eq!(
         migrated.get_active_tts_model_id().as_str(),
-        VOICE_MODEL_ID_KOKORO_V1
+        VOICE_MODEL_ID_BREEZE2_TW
     );
     assert_eq!(
         migrated.get_active_stt_model_id().as_str(),
@@ -45,11 +46,31 @@ fn voice_config_defaults_to_open_source_models_migrates_legacy_ids_and_clamps_ra
     let migrated_en: VoiceConfig = legacy_en.sanitized();
     assert_eq!(
         migrated_en.get_active_tts_model_id().as_str(),
-        VOICE_MODEL_ID_KOKORO_V1
+        VOICE_MODEL_ID_BREEZE2_TW
     );
     assert_eq!(
         migrated_en.get_active_stt_model_id().as_str(),
         VOICE_MODEL_ID_WHISPER_TINY
+    );
+    let mut legacy_kokoro: VoiceConfig = VoiceConfig::default();
+    let _: &mut VoiceConfig =
+        legacy_kokoro.set_active_tts_model_id(VOICE_MODEL_ID_KOKORO_82M.to_string());
+    assert_eq!(
+        legacy_kokoro.sanitized().get_active_tts_model_id().as_str(),
+        VOICE_MODEL_ID_KOKORO_V1
+    );
+    let mut explicit_kokoro: VoiceConfig = VoiceConfig::default();
+    let _: &mut VoiceConfig = explicit_kokoro
+        .set_active_tts_model_id(VOICE_MODEL_ID_KOKORO_V1.to_string())
+        .set_tts_voice_name("zf_xiaoxiao".to_string());
+    let sanitized_kokoro: VoiceConfig = explicit_kokoro.sanitized();
+    assert_eq!(
+        sanitized_kokoro.get_active_tts_model_id().as_str(),
+        VOICE_MODEL_ID_KOKORO_V1
+    );
+    assert_eq!(
+        sanitized_kokoro.get_tts_voice_name().as_str(),
+        "zf_xiaoxiao"
     );
     let _: &mut VoiceConfig = legacy.set_tts_rate(0.1);
     assert!((legacy.sanitized().get_tts_rate() - VOICE_TTS_RATE_MIN).abs() < f32::EPSILON);

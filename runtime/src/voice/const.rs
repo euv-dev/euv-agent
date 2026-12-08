@@ -66,6 +66,8 @@ pub(crate) const VOICE_MP3_EXT: &str = "mp3";
 
 pub(crate) const VOICE_LANG_ZH_CN: &str = "zh-CN";
 
+pub(crate) const VOICE_LANG_ZH_TW: &str = "zh-TW";
+
 pub(crate) const VOICE_LANG_EN_US: &str = "en-US";
 
 pub(crate) const VOICE_LANG_JA_JP: &str = "ja-JP";
@@ -91,6 +93,8 @@ pub(crate) const VOICE_CODE_ONLY_FALLBACK_EN: &str = "Code snippet displayed on 
 
 pub(crate) const VOICE_SIZE_CLOUD_API: &str = "Cloud API";
 
+pub(crate) const VOICE_SIZE_BREEZE2_TW: &str = "118 MB";
+
 pub(crate) const VOICE_SIZE_KOKORO_V1: &str = "326 MB";
 
 pub(crate) const VOICE_SIZE_PIPER_ZH: &str = "63 MB";
@@ -107,9 +111,39 @@ pub(crate) const VOICE_SIZE_WHISPER_BASE: &str = "142 MB";
 
 pub(crate) const VOICE_SIZE_WHISPER_SMALL: &str = "466 MB";
 
+pub(crate) const VOICE_NAME_BREEZE2_TW: &str = "Breeze2 Taiwan Female ONNX (zh-TW)";
+
+pub(crate) const VOICE_DESC_BREEZE2_TW: &str = "Default authentic Taiwanese female Mandarin (zh-TW) neural VITS TTS distilled from BreezyVoice with Bopomofo phonemes, supporting both Traditional and Simplified Chinese via persistent warm sherpa-onnx.";
+
+pub(crate) const VOICE_URL_BREEZE2_MODEL: &str =
+    "https://huggingface.co/MediaTek-Research/Breeze2-VITS-onnx/resolve/main/breeze2-vits.onnx";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_URL_BREEZE2_LEXICON: &str =
+    "https://huggingface.co/MediaTek-Research/Breeze2-VITS-onnx/resolve/main/lexicon.txt";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_URL_BREEZE2_TOKENS: &str =
+    "https://huggingface.co/MediaTek-Research/Breeze2-VITS-onnx/resolve/main/tokens.txt";
+
+pub(crate) const VOICE_FILE_BREEZE2_MODEL: &str = "breeze2-vits.onnx";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_URL_CPPJIEBA_BASE: &str =
+    "https://raw.githubusercontent.com/yanyiwu/cppjieba/master/dict/";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_CPPJIEBA_DICT_FILES: [&str; 5] = [
+    "jieba.dict.utf8",
+    "hmm_model.utf8",
+    "user.dict.utf8",
+    "idf.utf8",
+    "stop_words.utf8",
+];
+
 pub(crate) const VOICE_NAME_KOKORO_V1: &str = "Kokoro-82M Multi-Lang ONNX";
 
-pub(crate) const VOICE_DESC_KOKORO_V1: &str = "Default open-source Apache-2.0 bilingual Chinese + English studio neural TTS executed locally via sherpa-onnx-offline-tts across macOS, Linux, and Windows.";
+pub(crate) const VOICE_DESC_KOKORO_V1: &str = "Open-source Apache-2.0 bilingual Chinese + English studio neural TTS executed locally via warm sherpa-onnx across macOS, Linux, and Windows.";
 
 pub(crate) const VOICE_URL_KOKORO_V1: &str = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-multi-lang-v1_0.tar.bz2";
 
@@ -814,3 +848,126 @@ pub(crate) const VOICE_STAGE_VOCODER: &str = "Downloading vocoder…";
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const VOICE_STAGE_INSTALLING_RUNNER: &str = "Installing sherpa-onnx runtime…";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_STAGE_BREEZE2_LEXICON: &str = "Downloading Taiwan lexicon…";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_STAGE_BREEZE2_TOKENS: &str = "Downloading Bopomofo tokens…";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_STAGE_BREEZE2_DICT: &str = "Downloading Chinese segmentation dict…";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_SHERPA_ARG_SID: &str = "--sid";
+
+pub(crate) const VOICE_KOKORO_VOICE_XIAOBEI: &str = "zf_xiaobei";
+
+pub(crate) const VOICE_KOKORO_VOICE_XIAONI: &str = "zf_xiaoni";
+
+pub(crate) const VOICE_KOKORO_VOICE_XIAOXIAO: &str = "zf_xiaoxiao";
+
+pub(crate) const VOICE_KOKORO_VOICE_XIAOYI: &str = "zf_xiaoyi";
+
+pub(crate) const VOICE_KOKORO_SID_XIAOBEI: i32 = 45;
+
+pub(crate) const VOICE_KOKORO_SID_XIAONI: i32 = 46;
+
+pub(crate) const VOICE_KOKORO_SID_XIAOXIAO: i32 = 47;
+
+pub(crate) const VOICE_KOKORO_SID_XIAOYI: i32 = 48;
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_BACKEND_WARM_SHERPA_CAPI: &str = "Warm In-Process Sherpa-ONNX C-API";
+
+#[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
+pub(crate) const VOICE_SHERPA_CAPI_LIB_NAMES: [&str; 1] = ["libsherpa-onnx-c-api.dylib"];
+
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    any(target_os = "linux", target_os = "android")
+))]
+pub(crate) const VOICE_SHERPA_CAPI_LIB_NAMES: [&str; 1] = ["libsherpa-onnx-c-api.so"];
+
+#[cfg(all(not(target_arch = "wasm32"), target_os = "windows"))]
+pub(crate) const VOICE_SHERPA_CAPI_LIB_NAMES: [&str; 2] =
+    ["sherpa-onnx-c-api.dll", "libsherpa-onnx-c-api.dll"];
+
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    not(any(
+        target_os = "macos",
+        target_os = "linux",
+        target_os = "android",
+        target_os = "windows"
+    ))
+))]
+pub(crate) const VOICE_SHERPA_CAPI_LIB_NAMES: [&str; 1] = ["libsherpa-onnx-c-api.so"];
+
+#[cfg(all(not(target_arch = "wasm32"), unix))]
+pub(crate) const VOICE_ORT_LIB_PREFIX: &str = "libonnxruntime";
+
+#[cfg(all(not(target_arch = "wasm32"), target_os = "windows"))]
+pub(crate) const VOICE_ORT_LIB_PREFIX: &str = "onnxruntime";
+
+#[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
+pub(crate) const VOICE_UNIX_RTLD_NOW_GLOBAL: i32 = 0x0002 | 0x0008;
+
+#[cfg(all(not(target_arch = "wasm32"), unix, not(target_os = "macos")))]
+pub(crate) const VOICE_UNIX_RTLD_NOW_GLOBAL: i32 = 0x0002 | 0x0100;
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_SYM_CREATE_OFFLINE_TTS: &[u8] = b"SherpaOnnxCreateOfflineTts\0";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_SYM_DESTROY_OFFLINE_TTS: &[u8] = b"SherpaOnnxDestroyOfflineTts\0";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_SYM_GENERATE_OFFLINE_TTS: &[u8] = b"SherpaOnnxOfflineTtsGenerate\0";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_SYM_DESTROY_GENERATED_AUDIO: &[u8] =
+    b"SherpaOnnxDestroyOfflineTtsGeneratedAudio\0";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_SHERPA_PROVIDER_CPU: &[u8] = b"cpu\0";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_SHERPA_VITS_NOISE_SCALE: f32 = 0.667;
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_SHERPA_VITS_NOISE_SCALE_W: f32 = 0.8;
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_SHERPA_SILENCE_SCALE: f32 = 0.2;
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_MIN_REAL_ONNX_BYTES: u64 = 4_096;
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_WARM_SHERPA_MAX_CACHED_MODELS: usize = 2;
+
+pub(crate) const VOICE_PCM_NORM_MIN_PEAK: f32 = 0.002;
+
+pub(crate) const VOICE_PCM_NORM_TRIGGER_PEAK: f32 = 0.45;
+
+pub(crate) const VOICE_PCM_NORM_TARGET_PEAK: f32 = 0.78;
+
+pub(crate) const VOICE_PCM_NORM_MAX_GAIN: f32 = 12.0;
+
+pub(crate) const VOICE_TW_DIGITS: [char; 10] =
+    ['零', '一', '二', '三', '四', '五', '六', '七', '八', '九'];
+
+pub(crate) const VOICE_TW_DECIMAL_CHAR: char = '點';
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const ERR_VOICE_WARM_SHERPA_CHANNEL_CLOSED: &str =
+    "warm sherpa-onnx worker channel closed unexpectedly";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const ERR_VOICE_WARM_SHERPA_UNAVAILABLE: &str =
+    "libsherpa-onnx-c-api shared library not found in ~/.euv-agent/bin/voice/";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const ERR_VOICE_WARM_SHERPA_EMPTY_AUDIO: &str =
+    "warm sherpa-onnx C-API returned empty audio buffer";

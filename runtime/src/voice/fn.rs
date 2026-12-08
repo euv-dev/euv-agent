@@ -4,9 +4,21 @@ use super::*;
 ///
 /// # Returns
 ///
-/// - `Vec<BuiltInVoiceModelSpec>` - Ordered catalog of 5 TTS models and 5 STT models.
+/// - `Vec<BuiltInVoiceModelSpec>` - Ordered catalog of 6 TTS models and 5 STT models.
 #[must_use]
 pub fn builtin_voice_model_catalog() -> Vec<BuiltInVoiceModelSpec> {
+    let mut breeze2: BuiltInVoiceModelSpec = BuiltInVoiceModelSpec::new(
+        VOICE_MODEL_ID_BREEZE2_TW.to_string(),
+        VOICE_NAME_BREEZE2_TW.to_string(),
+        VoiceModelKind::Tts,
+        VoiceBackendKind::Tts(TtsBackendKind::LocalNeuralModel),
+        vec![VOICE_LANG_ZH_TW.to_string(), VOICE_LANG_ZH_CN.to_string()],
+        VOICE_SIZE_BREEZE2_TW.to_string(),
+        VOICE_DESC_BREEZE2_TW.to_string(),
+    );
+    let _: &mut BuiltInVoiceModelSpec = breeze2
+        .set_download_url(VOICE_URL_BREEZE2_MODEL.to_string())
+        .set_filename(VOICE_FILE_BREEZE2_MODEL.to_string());
     let mut kokoro: BuiltInVoiceModelSpec = BuiltInVoiceModelSpec::new(
         VOICE_MODEL_ID_KOKORO_V1.to_string(),
         VOICE_NAME_KOKORO_V1.to_string(),
@@ -151,6 +163,7 @@ pub fn builtin_voice_model_catalog() -> Vec<BuiltInVoiceModelSpec> {
         VOICE_DESC_API_STT.to_string(),
     );
     vec![
+        breeze2,
         kokoro,
         piper_zh,
         piper_en,
@@ -1133,6 +1146,47 @@ where
     } else {
         let dest_path: PathBuf = model_subdir.join(filename);
         let _: u64 = download_url_to_file_with_progress(url, &dest_path, on_progress)?;
+        if spec.get_id().as_str() == VOICE_MODEL_ID_BREEZE2_TW {
+            let lexicon_dest: PathBuf = model_subdir.join(VOICE_ASSET_LEXICON_TXT);
+            let lexicon_ready: bool = fs::metadata(&lexicon_dest)
+                .map(|m: Metadata| m.is_file() && m.len() > 0)
+                .unwrap_or(false);
+            if !lexicon_ready {
+                on_progress(0, None, VOICE_STAGE_BREEZE2_LEXICON);
+                let _: u64 = download_url_to_file_with_progress(
+                    VOICE_URL_BREEZE2_LEXICON,
+                    &lexicon_dest,
+                    on_progress,
+                )?;
+            }
+            let tokens_dest: PathBuf = model_subdir.join(VOICE_SHERPA_ARG_TOKENS_FILE);
+            let tokens_ready: bool = fs::metadata(&tokens_dest)
+                .map(|m: Metadata| m.is_file() && m.len() > 0)
+                .unwrap_or(false);
+            if !tokens_ready {
+                on_progress(0, None, VOICE_STAGE_BREEZE2_TOKENS);
+                let _: u64 = download_url_to_file_with_progress(
+                    VOICE_URL_BREEZE2_TOKENS,
+                    &tokens_dest,
+                    on_progress,
+                )?;
+            }
+            let dict_dir: PathBuf = model_subdir.join(VOICE_ASSET_DICT_DIR);
+            fs::create_dir_all(&dict_dir)
+                .map_err(|err: io::Error| format!("create voice dict dir failed: {err}"))?;
+            for dict_name in VOICE_CPPJIEBA_DICT_FILES.iter() {
+                let dict_file: PathBuf = dict_dir.join(dict_name);
+                let file_ready: bool = fs::metadata(&dict_file)
+                    .map(|m: Metadata| m.is_file() && m.len() > 0)
+                    .unwrap_or(false);
+                if !file_ready {
+                    on_progress(0, None, VOICE_STAGE_BREEZE2_DICT);
+                    let dict_url: String = format!("{VOICE_URL_CPPJIEBA_BASE}{dict_name}");
+                    let _: u64 =
+                        download_url_to_file_with_progress(&dict_url, &dict_file, on_progress)?;
+                }
+            }
+        }
         Ok(dest_path)
     }
 }
@@ -1734,6 +1788,52 @@ fn find_model_asset_dir(base_dir: &Path, outer_dir: &Path, dirname: &str) -> Opt
     None
 }
 
+/// Locates a Chinese `cppjieba` segmentation `dict/` directory inside the target model directory or any sibling installed voice model under `models_dir`.
+///
+/// # Arguments
+///
+/// - `&Path` - Primary model directory containing the `.onnx` weight.
+/// - `&Path` - Outer model root directory (`<models_dir>/<model_id>`).
+/// - `&Path` - Root voice models directory (`~/.euv-agent/models/voice/`).
+///
+/// # Returns
+///
+/// - `Option<PathBuf>` - Resolved `dict/` directory path containing `jieba.dict.utf8`.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+fn find_model_dict_dir(base_dir: &Path, outer_dir: &Path, models_dir: &Path) -> Option<PathBuf> {
+    if let Some(local_dict) = find_model_asset_dir(base_dir, outer_dir, VOICE_ASSET_DICT_DIR) {
+        return Some(local_dict);
+    }
+    let primary_file: &str = VOICE_CPPJIEBA_DICT_FILES[0];
+    let entries: ReadDir = fs::read_dir(models_dir).ok()?;
+    for entry_res in entries {
+        let Ok(entry) = entry_res else {
+            continue;
+        };
+        let sub_path: PathBuf = entry.path();
+        if !sub_path.is_dir() {
+            continue;
+        }
+        let direct_dict: PathBuf = sub_path.join(VOICE_ASSET_DICT_DIR);
+        if direct_dict.join(primary_file).is_file() {
+            return Some(direct_dict);
+        }
+        if let Ok(nested_entries) = fs::read_dir(&sub_path) {
+            for nested_res in nested_entries {
+                let Ok(nested) = nested_res else {
+                    continue;
+                };
+                let nested_dict: PathBuf = nested.path().join(VOICE_ASSET_DICT_DIR);
+                if nested_dict.join(primary_file).is_file() {
+                    return Some(nested_dict);
+                }
+            }
+        }
+    }
+    None
+}
+
 /// Lists all discovered open-source local voice runner binaries present on this machine.
 ///
 /// # Returns
@@ -2083,6 +2183,213 @@ pub fn generate_earcon_pcm_i16(kind: VoiceEarconKind, sample_rate_hz: u32) -> Ve
         out.push(sample_i16);
     }
     out
+}
+
+/// Maps a configured Kokoro speaker name or numeric ID to its 0-based `sherpa-onnx` `--sid` speaker index (`zf_xiaobei=45`, `zf_xiaoni=46`, `zf_xiaoxiao=47`, `zf_xiaoyi=48`, defaulting to `47` for CJK text and `0` for English).
+///
+/// # Arguments
+///
+/// - `&str` - Configured `tts_voice_name` string (may be empty, a named speaker, or an integer ID).
+/// - `&str` - Spoken text used to select Chinese (`47`) vs English (`0`) default when `voice_name` is empty.
+///
+/// # Returns
+///
+/// - `i32` - Resolved non-negative Kokoro speaker ID.
+#[must_use]
+pub fn resolve_kokoro_speaker_id(voice_name: &str, text: &str) -> i32 {
+    let trimmed: &str = voice_name.trim();
+    if trimmed.is_empty() {
+        return if text_contains_cjk(text) {
+            VOICE_KOKORO_SID_XIAOXIAO
+        } else {
+            0
+        };
+    }
+    let lower: String = trimmed.to_ascii_lowercase();
+    if lower == VOICE_KOKORO_VOICE_XIAOBEI {
+        return VOICE_KOKORO_SID_XIAOBEI;
+    }
+    if lower == VOICE_KOKORO_VOICE_XIAONI {
+        return VOICE_KOKORO_SID_XIAONI;
+    }
+    if lower == VOICE_KOKORO_VOICE_XIAOXIAO {
+        return VOICE_KOKORO_SID_XIAOXIAO;
+    }
+    if lower == VOICE_KOKORO_VOICE_XIAOYI {
+        return VOICE_KOKORO_SID_XIAOYI;
+    }
+    if let Ok(parsed) = lower.parse::<i32>()
+        && parsed >= 0
+    {
+        return parsed;
+    }
+    if text_contains_cjk(text) {
+        VOICE_KOKORO_SID_XIAOXIAO
+    } else {
+        0
+    }
+}
+
+/// Normalizes punctuation, digits, and whitespace so Taiwanese Breeze2 VITS (`zh-TW` Bopomofo `tokens.txt`) produces natural pauses without dropping characters.
+///
+/// # Arguments
+///
+/// - `&str` - Spoken UTF-8 text (Traditional Chinese, Simplified Chinese, or mixed punctuation/digits).
+///
+/// # Returns
+///
+/// - `String` - Normalized text using only Breeze2-supported punctuation (`，`, `。`, `！`, `？`, `—`, `…`) and spoken Chinese digits.
+#[must_use]
+pub fn normalize_breeze2_tw_text(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let len: usize = chars.len();
+    let mut out: String = String::with_capacity(text.len().saturating_add(16));
+    let mut idx: usize = 0;
+    let mut last_punct: Option<char> = None;
+    while idx < len {
+        let ch: char = chars[idx];
+        if ch == '.' && idx + 2 < len && chars[idx + 1] == '.' && chars[idx + 2] == '.' {
+            if last_punct != Some('…') {
+                out.push('…');
+                last_punct = Some('…');
+            }
+            idx += 3;
+            continue;
+        }
+        if ch == '…' && idx + 1 < len && chars[idx + 1] == '…' {
+            if last_punct != Some('…') {
+                out.push('…');
+                last_punct = Some('…');
+            }
+            idx += 2;
+            continue;
+        }
+        if (ch == '-' && idx + 1 < len && chars[idx + 1] == '-')
+            || (ch == '—' && idx + 1 < len && chars[idx + 1] == '—')
+        {
+            if last_punct != Some('—') {
+                out.push('—');
+                last_punct = Some('—');
+            }
+            idx += 2;
+            continue;
+        }
+        if ch.is_ascii_digit() {
+            let digit_idx: usize = (ch as u8 - b'0') as usize;
+            out.push(VOICE_TW_DIGITS[digit_idx]);
+            last_punct = None;
+            idx += 1;
+            continue;
+        }
+        if ch == '.'
+            && idx > 0
+            && idx + 1 < len
+            && chars[idx - 1].is_ascii_digit()
+            && chars[idx + 1].is_ascii_digit()
+        {
+            out.push(VOICE_TW_DECIMAL_CHAR);
+            last_punct = None;
+            idx += 1;
+            continue;
+        }
+        let mapped_punct: Option<char> = match ch {
+            ',' | ';' | ':' | '；' | '：' | '、' | '，' | '\n' | '\r' | '\t' => Some('，'),
+            '.' | '。' => Some('。'),
+            '!' | '！' => Some('！'),
+            '?' | '？' => Some('？'),
+            '—' => Some('—'),
+            '…' => Some('…'),
+            _ => None,
+        };
+        if let Some(punct) = mapped_punct {
+            if !out.is_empty() && last_punct.is_none() {
+                out.push(punct);
+                last_punct = Some(punct);
+            }
+            idx += 1;
+            continue;
+        }
+        if matches!(
+            ch,
+            '"' | '\''
+                | '「'
+                | '」'
+                | '『'
+                | '』'
+                | '“'
+                | '”'
+                | '‘'
+                | '’'
+                | '('
+                | ')'
+                | '（'
+                | '）'
+                | '['
+                | ']'
+                | '【'
+                | '】'
+                | '《'
+                | '》'
+                | '〈'
+                | '〉'
+                | '*'
+                | '_'
+                | '#'
+                | '~'
+        ) {
+            idx += 1;
+            continue;
+        }
+        if ch.is_whitespace() {
+            if !out.is_empty() && !out.ends_with(' ') && last_punct.is_none() {
+                out.push(' ');
+            }
+            idx += 1;
+            continue;
+        }
+        out.push(ch);
+        last_punct = None;
+        idx += 1;
+    }
+    out.trim().to_string()
+}
+
+/// Converts normalized floating-point audio samples (`-1.0..=1.0`) to packed little-endian `s16le` PCM bytes with safe peak loudness normalization for quiet VITS models.
+///
+/// # Arguments
+///
+/// - `&[f32]` - Mono floating-point audio samples returned by ONNX TTS inference.
+///
+/// # Returns
+///
+/// - `Vec<u8>` - Packed little-endian signed 16-bit mono PCM bytes (`samples.len() * 2` bytes).
+#[must_use]
+pub fn float_samples_to_pcm_le_bytes(samples: &[f32]) -> Vec<u8> {
+    let mut max_abs: f32 = 0.0;
+    for &sample in samples.iter() {
+        if sample.is_finite() {
+            let abs_val: f32 = sample.abs();
+            if abs_val > max_abs {
+                max_abs = abs_val;
+            }
+        }
+    }
+    let gain: f32 = if max_abs > VOICE_PCM_NORM_MIN_PEAK && max_abs < VOICE_PCM_NORM_TRIGGER_PEAK {
+        (VOICE_PCM_NORM_TARGET_PEAK / max_abs).min(VOICE_PCM_NORM_MAX_GAIN)
+    } else {
+        1.0
+    };
+    let mut bytes: Vec<u8> = Vec::with_capacity(samples.len().saturating_mul(2));
+    for &sample in samples.iter() {
+        let clean: f32 = if sample.is_finite() {
+            (sample * gain).clamp(-1.0, 1.0)
+        } else {
+            0.0
+        };
+        let quant: i16 = (clean * 32_767.0).round().clamp(-32_767.0, 32_767.0) as i16;
+        bytes.extend_from_slice(&quant.to_le_bytes());
+    }
+    bytes
 }
 
 /// Encodes signed 16-bit mono PCM samples into packed little-endian `s16le` bytes.
@@ -2630,7 +2937,7 @@ pub(crate) fn make_voice_temp_path(stem: &str, ext: &str) -> PathBuf {
     ))
 }
 
-/// Builds exact `--flag=value` CLI arguments for `sherpa-onnx-offline-tts` matching Kaldi `ParseOptions` syntax across Kokoro, Piper (VITS), and Matcha models.
+/// Builds exact `--flag=value` CLI arguments for `sherpa-onnx-offline-tts` matching Kaldi `ParseOptions` syntax across Breeze2 (`zh-TW` VITS), Kokoro (with `--sid`), Piper (VITS), and Matcha models.
 ///
 /// # Arguments
 ///
@@ -2644,7 +2951,7 @@ pub(crate) fn make_voice_temp_path(stem: &str, ext: &str) -> PathBuf {
 ///
 /// # Returns
 ///
-/// - `Option<Vec<String>>` - Exact `--flag=value` argument vector, or `None` when a required sidecar file (such as `tokens.txt` for VITS/Piper) is absent.
+/// - `Option<Vec<String>>` - Exact `--flag=value` argument vector, or `None` when a required sidecar file (such as `tokens.txt` for VITS/Piper/Breeze2) is absent.
 #[cfg(not(target_arch = "wasm32"))]
 #[must_use]
 pub fn build_sherpa_tts_cli_args(
@@ -2656,13 +2963,64 @@ pub fn build_sherpa_tts_cli_args(
     output_path: &Path,
     text: &str,
 ) -> Option<Vec<String>> {
-    let safe_rate: f32 = tts_rate.clamp(VOICE_TTS_RATE_MIN, VOICE_TTS_RATE_MAX);
+    let mut cfg: VoiceConfig = VoiceConfig::default();
+    let _: &mut VoiceConfig = cfg
+        .set_active_tts_model_id(model_id.to_string())
+        .set_tts_voice_name(String::new())
+        .set_tts_rate(tts_rate);
+    build_sherpa_tts_cli_args_for_config(
+        &cfg,
+        weight_file,
+        outer_model_dir,
+        num_threads,
+        output_path,
+        text,
+    )
+}
+
+/// Builds exact `--flag=value` CLI arguments for `sherpa-onnx-offline-tts` using `config` for model selection, speaker `--sid` mapping, speech rate, and Breeze2 punctuation normalization.
+///
+/// # Arguments
+///
+/// - `&VoiceConfig` - Active voice configuration specifying model ID, voice/speaker name, and speech rate.
+/// - `&Path` - Resolved `.onnx` acoustic/TTS model weight path.
+/// - `&Path` - Outer model directory (`<models_dir>/<model_id>`).
+/// - `usize` - CPU worker thread count passed via `--num-threads`.
+/// - `&Path` - Destination `.wav` output file path.
+/// - `&str` - Sanitized non-empty text to synthesize.
+///
+/// # Returns
+///
+/// - `Option<Vec<String>>` - Exact `--flag=value` argument vector, or `None` when a required sidecar file is absent.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+pub fn build_sherpa_tts_cli_args_for_config(
+    config: &VoiceConfig,
+    weight_file: &Path,
+    outer_model_dir: &Path,
+    num_threads: usize,
+    output_path: &Path,
+    text: &str,
+) -> Option<Vec<String>> {
+    let model_id: &str = config.get_active_tts_model_id().as_str();
+    let voice_name: &str = config.get_tts_voice_name().as_str();
+    let safe_rate: f32 = config
+        .get_tts_rate()
+        .clamp(VOICE_TTS_RATE_MIN, VOICE_TTS_RATE_MAX);
     let length_scale: String = format!("{:.3}", 1.0 / safe_rate);
     let weight_dir: &Path = weight_file.parent().unwrap_or(outer_model_dir);
-    let is_piper_model: bool =
-        model_id == VOICE_MODEL_ID_PIPER_ZH || model_id == VOICE_MODEL_ID_PIPER_EN;
-    let mut args: Vec<String> = Vec::with_capacity(12);
-    if is_piper_model {
+    let models_root: &Path = outer_model_dir.parent().unwrap_or(outer_model_dir);
+    let is_breeze2_model: bool = model_id == VOICE_MODEL_ID_BREEZE2_TW;
+    let is_vits_model: bool = is_breeze2_model
+        || model_id == VOICE_MODEL_ID_PIPER_ZH
+        || model_id == VOICE_MODEL_ID_PIPER_EN;
+    let effective_text: String = if is_breeze2_model {
+        normalize_breeze2_tw_text(text)
+    } else {
+        text.to_string()
+    };
+    let mut args: Vec<String> = Vec::with_capacity(14);
+    if is_vits_model {
         let tokens_path: PathBuf =
             find_model_asset_file(weight_dir, outer_model_dir, VOICE_SHERPA_ARG_TOKENS_FILE)?;
         args.push(format!(
@@ -2691,14 +3049,16 @@ pub fn build_sherpa_tts_cli_args(
                 "{VOICE_SHERPA_ARG_VITS_LEXICON}={}",
                 lexicon_path.display()
             ));
+        } else if is_breeze2_model {
+            return None;
         }
-        if let Some(dict_dir) =
-            find_model_asset_dir(weight_dir, outer_model_dir, VOICE_ASSET_DICT_DIR)
-        {
+        if let Some(dict_dir) = find_model_dict_dir(weight_dir, outer_model_dir, models_root) {
             args.push(format!(
                 "{VOICE_SHERPA_ARG_VITS_DICT_DIR}={}",
                 dict_dir.display()
             ));
+        } else if is_breeze2_model {
+            return None;
         }
     } else if model_id == VOICE_MODEL_ID_MATCHA_ZH_EN {
         args.push(format!(
@@ -2740,9 +3100,7 @@ pub fn build_sherpa_tts_cli_args(
                 data_dir.display()
             ));
         }
-        if let Some(dict_dir) =
-            find_model_asset_dir(weight_dir, outer_model_dir, VOICE_ASSET_DICT_DIR)
-        {
+        if let Some(dict_dir) = find_model_dict_dir(weight_dir, outer_model_dir, models_root) {
             args.push(format!(
                 "{VOICE_SHERPA_ARG_MATCHA_DICT_DIR}={}",
                 dict_dir.display()
@@ -2792,14 +3150,14 @@ pub fn build_sherpa_tts_cli_args(
                 lexicons.join(",")
             ));
         }
-        if let Some(dict_dir) =
-            find_model_asset_dir(weight_dir, outer_model_dir, VOICE_ASSET_DICT_DIR)
-        {
+        if let Some(dict_dir) = find_model_dict_dir(weight_dir, outer_model_dir, models_root) {
             args.push(format!(
                 "{VOICE_SHERPA_ARG_KOKORO_DICT_DIR}={}",
                 dict_dir.display()
             ));
         }
+        let sid: i32 = resolve_kokoro_speaker_id(voice_name, &effective_text);
+        args.push(format!("{VOICE_SHERPA_ARG_SID}={sid}"));
     }
     let safe_threads: usize = num_threads.max(1);
     args.push(format!("{VOICE_SHERPA_ARG_NUM_THREADS}={safe_threads}"));
@@ -2807,7 +3165,7 @@ pub fn build_sherpa_tts_cli_args(
         "{VOICE_SHERPA_ARG_OUTPUT_FILENAME}={}",
         output_path.display()
     ));
-    args.push(text.to_string());
+    args.push(effective_text);
     Some(args)
 }
 
@@ -2865,7 +3223,883 @@ pub fn build_sherpa_stt_cli_args(
     args
 }
 
-/// Synthesizes `text` using cross-platform open-source local ONNX TTS runners (`sherpa-onnx-offline-tts`, `kokoro-tts`, or `piper`), NEVER falling back to OS speech APIs.
+#[cfg(all(not(target_arch = "wasm32"), unix))]
+unsafe extern "C" {
+    /// Opens a shared library on Unix platforms via the dynamic linker.
+    ///
+    /// # Arguments
+    ///
+    /// - `*const c_char` - NUL-terminated library path.
+    /// - `c_int` - Dynamic loader binding flags (`RTLD_NOW | RTLD_GLOBAL`).
+    ///
+    /// # Returns
+    ///
+    /// - `*mut c_void` - Opaque library handle or null on failure.
+    fn dlopen(filename: *const c_char, flag: c_int) -> *mut c_void;
+    /// Resolves a C symbol pointer from an already-opened Unix shared library handle.
+    ///
+    /// # Arguments
+    ///
+    /// - `*mut c_void` - Non-null library handle returned by `dlopen`.
+    /// - `*const c_char` - NUL-terminated ASCII C symbol name.
+    ///
+    /// # Returns
+    ///
+    /// - `*mut c_void` - Symbol address or null when not found.
+    fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
+}
+
+#[cfg(all(not(target_arch = "wasm32"), target_os = "windows"))]
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    /// Loads a Windows dynamic-link library (DLL) from a UTF-16 NUL-terminated path.
+    ///
+    /// # Arguments
+    ///
+    /// - `*const u16` - UTF-16 NUL-terminated DLL file path.
+    ///
+    /// # Returns
+    ///
+    /// - `*mut c_void` - Opaque module handle or null on failure.
+    fn LoadLibraryW(lp_lib_file_name: *const u16) -> *mut c_void;
+    /// Resolves an exported procedure address from a loaded Windows DLL handle.
+    ///
+    /// # Arguments
+    ///
+    /// - `*mut c_void` - Non-null module handle returned by `LoadLibraryW`.
+    /// - `*const c_char` - NUL-terminated ASCII export symbol name.
+    ///
+    /// # Returns
+    ///
+    /// - `*mut c_void` - Exported function address or null when not found.
+    fn GetProcAddress(h_module: *mut c_void, lp_proc_name: *const c_char) -> *mut c_void;
+}
+
+/// Opens a dynamic shared library (`libsherpa-onnx-c-api` / `libonnxruntime`) via platform-native FFI without external crates.
+///
+/// # Arguments
+///
+/// - `&Path` - Absolute or relative filesystem path to the shared library file.
+///
+/// # Returns
+///
+/// - `Result<*mut c_void, String>` - Non-null OS library handle on success or descriptive error.
+#[cfg(all(not(target_arch = "wasm32"), unix))]
+fn open_dynamic_library(path: &Path) -> Result<*mut c_void, String> {
+    let c_path: CString = CString::new(path.as_os_str().as_bytes())
+        .map_err(|err: NulError| format!("invalid library path {}: {err}", path.display()))?;
+    let handle: *mut c_void =
+        unsafe { dlopen(c_path.as_ptr(), VOICE_UNIX_RTLD_NOW_GLOBAL as c_int) };
+    if handle.is_null() {
+        Err(format!("dlopen failed for {}", path.display()))
+    } else {
+        Ok(handle)
+    }
+}
+
+/// Opens a dynamic shared library (`sherpa-onnx-c-api.dll` / `onnxruntime.dll`) via `LoadLibraryW` on Windows.
+///
+/// # Arguments
+///
+/// - `&Path` - Filesystem path to the DLL file.
+///
+/// # Returns
+///
+/// - `Result<*mut c_void, String>` - Non-null module handle on success or descriptive error.
+#[cfg(all(not(target_arch = "wasm32"), target_os = "windows"))]
+fn open_dynamic_library(path: &Path) -> Result<*mut c_void, String> {
+    let mut wide: Vec<u16> = path.as_os_str().encode_wide().collect();
+    wide.push(0);
+    let handle: *mut c_void = unsafe { LoadLibraryW(wide.as_ptr()) };
+    if handle.is_null() {
+        Err(format!("LoadLibraryW failed for {}", path.display()))
+    } else {
+        Ok(handle)
+    }
+}
+
+/// Fallback dynamic library opener returning unavailable on exotic non-Unix non-Windows native targets.
+///
+/// # Arguments
+///
+/// - `&Path` - Ignored library path.
+///
+/// # Returns
+///
+/// - `Result<*mut c_void, String>` - Unavailable error.
+#[cfg(all(not(target_arch = "wasm32"), not(unix), not(target_os = "windows")))]
+fn open_dynamic_library(path: &Path) -> Result<*mut c_void, String> {
+    let _: &Path = path;
+    Err(ERR_VOICE_WARM_SHERPA_UNAVAILABLE.to_string())
+}
+
+/// Looks up a NUL-terminated C symbol inside an already-opened Unix shared library handle.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - Non-null library handle returned by `open_dynamic_library`.
+/// - `&[u8]` - NUL-terminated ASCII C symbol name bytes.
+///
+/// # Returns
+///
+/// - `Result<*mut c_void, String>` - Non-null symbol address on success or descriptive error.
+#[cfg(all(not(target_arch = "wasm32"), unix))]
+fn load_dynamic_symbol(handle: *mut c_void, sym_nul: &[u8]) -> Result<*mut c_void, String> {
+    let sym_ptr: *mut c_void = unsafe { dlsym(handle, sym_nul.as_ptr() as *const c_char) };
+    if sym_ptr.is_null() {
+        let label: String = String::from_utf8_lossy(sym_nul)
+            .trim_end_matches('\0')
+            .to_string();
+        Err(format!("dlsym missing symbol {label}"))
+    } else {
+        Ok(sym_ptr)
+    }
+}
+
+/// Looks up a NUL-terminated C symbol inside an already-opened Windows DLL handle.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - Non-null module handle returned by `LoadLibraryW`.
+/// - `&[u8]` - NUL-terminated ASCII C symbol name bytes.
+///
+/// # Returns
+///
+/// - `Result<*mut c_void, String>` - Non-null procedure address on success or descriptive error.
+#[cfg(all(not(target_arch = "wasm32"), target_os = "windows"))]
+fn load_dynamic_symbol(handle: *mut c_void, sym_nul: &[u8]) -> Result<*mut c_void, String> {
+    let sym_ptr: *mut c_void = unsafe { GetProcAddress(handle, sym_nul.as_ptr() as *const c_char) };
+    if sym_ptr.is_null() {
+        let label: String = String::from_utf8_lossy(sym_nul)
+            .trim_end_matches('\0')
+            .to_string();
+        Err(format!("GetProcAddress missing symbol {label}"))
+    } else {
+        Ok(sym_ptr)
+    }
+}
+
+/// Fallback symbol resolver on exotic non-Unix non-Windows native targets.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - Ignored library handle.
+/// - `&[u8]` - Ignored symbol name.
+///
+/// # Returns
+///
+/// - `Result<*mut c_void, String>` - Unavailable error.
+#[cfg(all(not(target_arch = "wasm32"), not(unix), not(target_os = "windows")))]
+fn load_dynamic_symbol(handle: *mut c_void, sym_nul: &[u8]) -> Result<*mut c_void, String> {
+    let _: (*mut c_void, &[u8]) = (handle, sym_nul);
+    Err(ERR_VOICE_WARM_SHERPA_UNAVAILABLE.to_string())
+}
+
+/// Recursively locates a file matching any name in `target_names` up to `max_depth` levels under `dir`.
+///
+/// # Arguments
+///
+/// - `&Path` - Root directory to search.
+/// - `&[&str]` - Candidate exact filenames.
+/// - `usize` - Remaining recursion depth.
+///
+/// # Returns
+///
+/// - `Option<PathBuf>` - First matching file path on disk.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+fn find_named_file_recursive(
+    dir: &Path,
+    target_names: &[&str],
+    max_depth: usize,
+) -> Option<PathBuf> {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return None;
+    };
+    let mut subdirs: Vec<PathBuf> = Vec::new();
+    for entry_res in entries {
+        let Ok(entry) = entry_res else {
+            continue;
+        };
+        let path: PathBuf = entry.path();
+        if path.is_dir() {
+            subdirs.push(path);
+            continue;
+        }
+        if !path.is_file() {
+            continue;
+        }
+        let fname: &str = path.file_name().and_then(OsStr::to_str).unwrap_or_default();
+        if target_names
+            .iter()
+            .any(|candidate: &&str| fname.eq_ignore_ascii_case(candidate))
+        {
+            return Some(path);
+        }
+    }
+    if max_depth == 0 {
+        return None;
+    }
+    subdirs.sort();
+    for subdir in subdirs.iter() {
+        if let Some(found) = find_named_file_recursive(subdir, target_names, max_depth - 1) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+/// Resolves the `libsherpa-onnx-c-api` shared library (`dylib` / `so` / `dll`) inside `bin_dir` or alongside the discovered `sherpa-onnx-offline-tts` runner.
+///
+/// # Arguments
+///
+/// - `&Path` - Local voice runner root directory (`~/.euv-agent/bin/voice/`).
+///
+/// # Returns
+///
+/// - `Option<PathBuf>` - Existing path to `libsherpa-onnx-c-api` when installed.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+pub fn resolve_sherpa_capi_library_in_dir(bin_dir: &Path) -> Option<PathBuf> {
+    if let Some(runner_bin) = resolve_voice_runner_binary_in_dir(bin_dir, &[VOICE_CMD_SHERPA_TTS])
+        && let Some(bin_parent) = runner_bin.parent()
+    {
+        if let Some(pkg_root) = bin_parent.parent() {
+            let lib_dir: PathBuf = pkg_root.join(VOICE_SUBDIR_LIB);
+            for lib_name in VOICE_SHERPA_CAPI_LIB_NAMES.iter() {
+                let candidate: PathBuf = lib_dir.join(lib_name);
+                if candidate.is_file() {
+                    return Some(candidate);
+                }
+            }
+        }
+        for lib_name in VOICE_SHERPA_CAPI_LIB_NAMES.iter() {
+            let candidate: PathBuf = bin_parent.join(lib_name);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    if bin_dir.is_dir() {
+        return find_named_file_recursive(
+            bin_dir,
+            &VOICE_SHERPA_CAPI_LIB_NAMES,
+            VOICE_RUNNER_SEARCH_MAX_DEPTH + 1,
+        );
+    }
+    None
+}
+
+/// Resolves the `libsherpa-onnx-c-api` shared library from the default `~/.euv-agent/bin/voice/` installation or alongside `sherpa-onnx-offline-tts`.
+///
+/// # Returns
+///
+/// - `Option<PathBuf>` - Existing path to `libsherpa-onnx-c-api` when available.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+pub fn resolve_sherpa_capi_library() -> Option<PathBuf> {
+    let default_bin: PathBuf = default_voice_bin_dir();
+    if let Some(found) = resolve_sherpa_capi_library_in_dir(&default_bin) {
+        return Some(found);
+    }
+    if let Some(runner_bin) = resolve_voice_runner_binary(&[VOICE_CMD_SHERPA_TTS])
+        && let Some(bin_parent) = runner_bin.parent()
+    {
+        if let Some(pkg_root) = bin_parent.parent() {
+            let lib_dir: PathBuf = pkg_root.join(VOICE_SUBDIR_LIB);
+            for lib_name in VOICE_SHERPA_CAPI_LIB_NAMES.iter() {
+                let candidate: PathBuf = lib_dir.join(lib_name);
+                if candidate.is_file() {
+                    return Some(candidate);
+                }
+            }
+        }
+        for lib_name in VOICE_SHERPA_CAPI_LIB_NAMES.iter() {
+            let candidate: PathBuf = bin_parent.join(lib_name);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    None
+}
+
+/// Pre-loads sibling `libonnxruntime` / `onnxruntime.dll` shared libraries with global symbol visibility before opening `libsherpa-onnx-c-api`.
+///
+/// # Arguments
+///
+/// - `&Path` - Resolved path to `libsherpa-onnx-c-api`.
+///
+/// # Returns
+///
+/// - `Vec<*mut c_void>` - Loaded dependency handles kept alive for the worker thread lifetime.
+#[cfg(not(target_arch = "wasm32"))]
+fn preload_sibling_onnxruntime(capi_lib_path: &Path) -> Vec<*mut c_void> {
+    let mut handles: Vec<*mut c_void> = Vec::new();
+    let Some(lib_dir) = capi_lib_path.parent() else {
+        return handles;
+    };
+    let Ok(entries) = fs::read_dir(lib_dir) else {
+        return handles;
+    };
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    for entry_res in entries {
+        let Ok(entry) = entry_res else {
+            continue;
+        };
+        let path: PathBuf = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let name: &str = path.file_name().and_then(OsStr::to_str).unwrap_or_default();
+        let lower: String = name.to_ascii_lowercase();
+        if lower.starts_with(VOICE_ORT_LIB_PREFIX) && is_voice_shared_library_name(name) {
+            candidates.push(path);
+        }
+    }
+    candidates.sort();
+    for cand in candidates.iter() {
+        if let Ok(handle) = open_dynamic_library(cand) {
+            handles.push(handle);
+            break;
+        }
+    }
+    handles
+}
+
+/// Dynamically loads `libsherpa-onnx-c-api` and resolves all four offline TTS C-ABI function pointers.
+///
+/// # Returns
+///
+/// - `Result<SherpaCapiLibrary, String>` - Loaded C-API function table or descriptive diagnostic.
+#[cfg(not(target_arch = "wasm32"))]
+fn load_sherpa_capi_library() -> Result<SherpaCapiLibrary, String> {
+    let lib_path: PathBuf = resolve_sherpa_capi_library()
+        .ok_or_else(|| ERR_VOICE_WARM_SHERPA_UNAVAILABLE.to_string())?;
+    if let Some(lib_dir) = lib_path.parent() {
+        clear_macos_quarantine(lib_dir, true);
+    }
+    let mut handles: Vec<*mut c_void> = preload_sibling_onnxruntime(&lib_path);
+    let main_handle: *mut c_void = open_dynamic_library(&lib_path)?;
+    handles.push(main_handle);
+    let create_sym: *mut c_void = load_dynamic_symbol(main_handle, VOICE_SYM_CREATE_OFFLINE_TTS)?;
+    let destroy_sym: *mut c_void = load_dynamic_symbol(main_handle, VOICE_SYM_DESTROY_OFFLINE_TTS)?;
+    let generate_sym: *mut c_void =
+        load_dynamic_symbol(main_handle, VOICE_SYM_GENERATE_OFFLINE_TTS)?;
+    let destroy_audio_sym: *mut c_void =
+        load_dynamic_symbol(main_handle, VOICE_SYM_DESTROY_GENERATED_AUDIO)?;
+    let create_tts: SherpaCreateOfflineTtsFn = unsafe { transmute(create_sym) };
+    let destroy_tts: SherpaDestroyOfflineTtsFn = unsafe { transmute(destroy_sym) };
+    let generate_tts: SherpaGenerateOfflineTtsFn = unsafe { transmute(generate_sym) };
+    let destroy_audio: SherpaDestroyGeneratedAudioFn = unsafe { transmute(destroy_audio_sym) };
+    Ok(SherpaCapiLibrary {
+        _handles: handles,
+        create_tts,
+        destroy_tts,
+        generate_tts,
+        destroy_audio,
+    })
+}
+
+/// Converts a filesystem path into a NUL-terminated UTF-8 `CString` for passing across the `sherpa-onnx` C-API boundary.
+///
+/// # Arguments
+///
+/// - `&Path` - Source path to convert.
+///
+/// # Returns
+///
+/// - `Result<CString, String>` - Valid NUL-terminated UTF-8 C string or descriptive error.
+#[cfg(not(target_arch = "wasm32"))]
+fn path_to_c_string(path: &Path) -> Result<CString, String> {
+    CString::new(path.to_string_lossy().as_bytes())
+        .map_err(|err: NulError| format!("path contains interior NUL byte: {err}"))
+}
+
+/// Returns a raw `*const c_char` pointing to `opt`'s NUL-terminated bytes, or null when absent.
+///
+/// # Arguments
+///
+/// - `&Option<CString>` - Optional owned C string kept alive on the caller's stack.
+///
+/// # Returns
+///
+/// - `*const c_char` - Raw C string pointer or `ptr::null()`.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+fn opt_cstr_ptr(opt: &Option<CString>) -> *const c_char {
+    opt.as_ref()
+        .map(|s: &CString| s.as_ptr())
+        .unwrap_or(ptr::null())
+}
+
+/// Creates a live in-process `SherpaOnnxOfflineTts` handle for `spec` supporting Breeze2 (`zh-TW` VITS), Piper VITS, Matcha, and Kokoro models.
+///
+/// # Arguments
+///
+/// - `&SherpaCapiLibrary` - Loaded dynamic `libsherpa-onnx-c-api` function table.
+/// - `&WarmSherpaModelSpec` - Target model paths and thread count.
+///
+/// # Returns
+///
+/// - `Result<*const c_void, String>` - Non-null opaque `SherpaOnnxOfflineTts*` pointer or descriptive error.
+#[cfg(not(target_arch = "wasm32"))]
+fn create_sherpa_tts_instance(
+    lib: &SherpaCapiLibrary,
+    spec: &WarmSherpaModelSpec,
+) -> Result<*const c_void, String> {
+    let weight_dir: &Path = spec
+        .weight_file
+        .parent()
+        .unwrap_or(spec.outer_model_dir.as_path());
+    let model_id: &str = spec.model_id.as_str();
+    let mut vits_model: Option<CString> = None;
+    let mut vits_lexicon: Option<CString> = None;
+    let mut vits_tokens: Option<CString> = None;
+    let mut vits_data_dir: Option<CString> = None;
+    let mut vits_dict_dir: Option<CString> = None;
+    let mut matcha_acoustic: Option<CString> = None;
+    let mut matcha_vocoder: Option<CString> = None;
+    let mut matcha_lexicon: Option<CString> = None;
+    let mut matcha_tokens: Option<CString> = None;
+    let mut matcha_data_dir: Option<CString> = None;
+    let mut matcha_dict_dir: Option<CString> = None;
+    let mut kokoro_model: Option<CString> = None;
+    let mut kokoro_voices: Option<CString> = None;
+    let mut kokoro_tokens: Option<CString> = None;
+    let mut kokoro_data_dir: Option<CString> = None;
+    let mut kokoro_dict_dir: Option<CString> = None;
+    let mut kokoro_lexicon: Option<CString> = None;
+    let is_breeze2: bool = model_id == VOICE_MODEL_ID_BREEZE2_TW;
+    let is_vits: bool =
+        is_breeze2 || model_id == VOICE_MODEL_ID_PIPER_ZH || model_id == VOICE_MODEL_ID_PIPER_EN;
+    if is_vits {
+        let tokens_path: PathBuf = find_model_asset_file(
+            weight_dir,
+            &spec.outer_model_dir,
+            VOICE_SHERPA_ARG_TOKENS_FILE,
+        )
+        .ok_or_else(|| format!("missing tokens.txt for VITS model `{model_id}`"))?;
+        vits_model = Some(path_to_c_string(&spec.weight_file)?);
+        vits_tokens = Some(path_to_c_string(&tokens_path)?);
+        if let Some(lex_path) =
+            find_model_asset_file(weight_dir, &spec.outer_model_dir, VOICE_ASSET_LEXICON_TXT)
+        {
+            vits_lexicon = Some(path_to_c_string(&lex_path)?);
+        } else if is_breeze2 {
+            return Err(format!(
+                "missing lexicon.txt for Breeze2 model `{model_id}`"
+            ));
+        }
+        if let Some(data_dir) =
+            find_model_asset_dir(weight_dir, &spec.outer_model_dir, VOICE_ASSET_ESPEAK_DATA)
+        {
+            vits_data_dir = Some(path_to_c_string(&data_dir)?);
+        }
+        if let Some(dict_dir) =
+            find_model_dict_dir(weight_dir, &spec.outer_model_dir, &spec.models_dir)
+        {
+            vits_dict_dir = Some(path_to_c_string(&dict_dir)?);
+        } else if is_breeze2 {
+            return Err(format!(
+                "missing jieba dict dir for Breeze2 model `{model_id}`"
+            ));
+        }
+    } else if model_id == VOICE_MODEL_ID_MATCHA_ZH_EN {
+        let vocoder_path: PathBuf =
+            find_model_asset_file(weight_dir, &spec.outer_model_dir, VOICE_FILE_MATCHA_VOCODER)
+                .ok_or_else(|| format!("missing vocoder for Matcha model `{model_id}`"))?;
+        let tokens_path: PathBuf = find_model_asset_file(
+            weight_dir,
+            &spec.outer_model_dir,
+            VOICE_SHERPA_ARG_TOKENS_FILE,
+        )
+        .ok_or_else(|| format!("missing tokens.txt for Matcha model `{model_id}`"))?;
+        matcha_acoustic = Some(path_to_c_string(&spec.weight_file)?);
+        matcha_vocoder = Some(path_to_c_string(&vocoder_path)?);
+        matcha_tokens = Some(path_to_c_string(&tokens_path)?);
+        if let Some(lex_path) =
+            find_model_asset_file(weight_dir, &spec.outer_model_dir, VOICE_ASSET_LEXICON_TXT)
+        {
+            matcha_lexicon = Some(path_to_c_string(&lex_path)?);
+        }
+        if let Some(data_dir) =
+            find_model_asset_dir(weight_dir, &spec.outer_model_dir, VOICE_ASSET_ESPEAK_DATA)
+        {
+            matcha_data_dir = Some(path_to_c_string(&data_dir)?);
+        }
+        if let Some(dict_dir) =
+            find_model_dict_dir(weight_dir, &spec.outer_model_dir, &spec.models_dir)
+        {
+            matcha_dict_dir = Some(path_to_c_string(&dict_dir)?);
+        }
+    } else {
+        let voices_path: PathBuf =
+            find_model_asset_file(weight_dir, &spec.outer_model_dir, VOICE_ASSET_VOICES_BIN)
+                .ok_or_else(|| format!("missing voices.bin for Kokoro model `{model_id}`"))?;
+        let tokens_path: PathBuf = find_model_asset_file(
+            weight_dir,
+            &spec.outer_model_dir,
+            VOICE_SHERPA_ARG_TOKENS_FILE,
+        )
+        .ok_or_else(|| format!("missing tokens.txt for Kokoro model `{model_id}`"))?;
+        kokoro_model = Some(path_to_c_string(&spec.weight_file)?);
+        kokoro_voices = Some(path_to_c_string(&voices_path)?);
+        kokoro_tokens = Some(path_to_c_string(&tokens_path)?);
+        if let Some(data_dir) =
+            find_model_asset_dir(weight_dir, &spec.outer_model_dir, VOICE_ASSET_ESPEAK_DATA)
+        {
+            kokoro_data_dir = Some(path_to_c_string(&data_dir)?);
+        }
+        if let Some(dict_dir) =
+            find_model_dict_dir(weight_dir, &spec.outer_model_dir, &spec.models_dir)
+        {
+            kokoro_dict_dir = Some(path_to_c_string(&dict_dir)?);
+        }
+        let mut lexicons: Vec<String> = Vec::new();
+        for lex_name in [VOICE_ASSET_LEXICON_US_EN, VOICE_ASSET_LEXICON_ZH] {
+            if let Some(lex_path) =
+                find_model_asset_file(weight_dir, &spec.outer_model_dir, lex_name)
+            {
+                lexicons.push(lex_path.to_string_lossy().into_owned());
+            }
+        }
+        if !lexicons.is_empty() {
+            let joined: String = lexicons.join(",");
+            kokoro_lexicon = Some(
+                CString::new(joined.as_bytes())
+                    .map_err(|err: NulError| format!("invalid kokoro lexicon list: {err}"))?,
+            );
+        }
+    }
+    let config: SherpaOnnxOfflineTtsConfig = SherpaOnnxOfflineTtsConfig {
+        model: SherpaOnnxOfflineTtsModelConfig {
+            vits: SherpaOnnxOfflineTtsVitsModelConfig {
+                model: opt_cstr_ptr(&vits_model),
+                lexicon: opt_cstr_ptr(&vits_lexicon),
+                tokens: opt_cstr_ptr(&vits_tokens),
+                data_dir: opt_cstr_ptr(&vits_data_dir),
+                noise_scale: VOICE_SHERPA_VITS_NOISE_SCALE,
+                noise_scale_w: VOICE_SHERPA_VITS_NOISE_SCALE_W,
+                length_scale: 1.0,
+                dict_dir: opt_cstr_ptr(&vits_dict_dir),
+            },
+            num_threads: spec.num_threads.max(1) as i32,
+            debug: 0,
+            provider: VOICE_SHERPA_PROVIDER_CPU.as_ptr() as *const c_char,
+            matcha: SherpaOnnxOfflineTtsMatchaModelConfig {
+                acoustic_model: opt_cstr_ptr(&matcha_acoustic),
+                vocoder: opt_cstr_ptr(&matcha_vocoder),
+                lexicon: opt_cstr_ptr(&matcha_lexicon),
+                tokens: opt_cstr_ptr(&matcha_tokens),
+                data_dir: opt_cstr_ptr(&matcha_data_dir),
+                noise_scale: VOICE_SHERPA_VITS_NOISE_SCALE,
+                length_scale: 1.0,
+                dict_dir: opt_cstr_ptr(&matcha_dict_dir),
+            },
+            kokoro: SherpaOnnxOfflineTtsKokoroModelConfig {
+                model: opt_cstr_ptr(&kokoro_model),
+                voices: opt_cstr_ptr(&kokoro_voices),
+                tokens: opt_cstr_ptr(&kokoro_tokens),
+                data_dir: opt_cstr_ptr(&kokoro_data_dir),
+                length_scale: 1.0,
+                dict_dir: opt_cstr_ptr(&kokoro_dict_dir),
+                lexicon: opt_cstr_ptr(&kokoro_lexicon),
+            },
+        },
+        rule_fsts: ptr::null(),
+        max_num_sentences: 1,
+        rule_fars: ptr::null(),
+        silence_scale: VOICE_SHERPA_SILENCE_SCALE,
+    };
+    let tts_ptr: *const c_void = unsafe { (lib.create_tts)(&config) };
+    if tts_ptr.is_null() {
+        Err(format!(
+            "SherpaOnnxCreateOfflineTts returned null for `{model_id}`"
+        ))
+    } else {
+        Ok(tts_ptr)
+    }
+}
+
+/// Ensures the thread-confined `WarmSherpaWorkerState` has the shared library and target ONNX model loaded in its bounded 2-slot LRU cache, returning `(tts_ptr, cache_hit)`.
+///
+/// # Arguments
+///
+/// - `&mut WarmSherpaWorkerState` - Dedicated worker thread state.
+/// - `&WarmSherpaModelSpec` - Desired model weights and thread configuration.
+///
+/// # Returns
+///
+/// - `Result<(*const c_void, bool), String>` - Opaque `SherpaOnnxOfflineTts*` pointer and `true` on warm cache hit or `false` after loading a new model.
+#[cfg(not(target_arch = "wasm32"))]
+fn ensure_warm_sherpa_loaded(
+    state: &mut WarmSherpaWorkerState,
+    spec: &WarmSherpaModelSpec,
+) -> Result<(*const c_void, bool), String> {
+    if state.library.is_none() {
+        state.library = Some(load_sherpa_capi_library()?);
+    }
+    let key: WarmSherpaCacheKey = WarmSherpaCacheKey {
+        model_id: spec.model_id.clone(),
+        weight_file: spec.weight_file.clone(),
+        num_threads: spec.num_threads,
+    };
+    if let Some(pos) = state
+        .cached_models
+        .iter()
+        .position(|(k, ptr): &(WarmSherpaCacheKey, *const c_void)| k == &key && !ptr.is_null())
+    {
+        let entry: (WarmSherpaCacheKey, *const c_void) = state.cached_models.remove(pos);
+        let ptr_val: *const c_void = entry.1;
+        state.cached_models.push(entry);
+        return Ok((ptr_val, true));
+    }
+    let Some(lib) = state.library.as_ref() else {
+        return Err(ERR_VOICE_WARM_SHERPA_UNAVAILABLE.to_string());
+    };
+    while state.cached_models.len() >= VOICE_WARM_SHERPA_MAX_CACHED_MODELS {
+        let (_, old_ptr): (WarmSherpaCacheKey, *const c_void) = state.cached_models.remove(0);
+        if !old_ptr.is_null() {
+            unsafe {
+                (lib.destroy_tts)(old_ptr);
+            }
+        }
+    }
+    let new_ptr: *const c_void = create_sherpa_tts_instance(lib, spec)?;
+    state.cached_models.push((key, new_ptr));
+    Ok((new_ptr, false))
+}
+
+/// Executes a single synthesis request inside the dedicated resident `WarmSherpaTtsWorker` OS thread with zero locks and zero process spawn.
+///
+/// # Arguments
+///
+/// - `&mut WarmSherpaWorkerState` - Thread-confined resident library and model handle.
+/// - `&WarmSherpaSynthRequest` - Target model, UTF-8 text, speaker ID, and speech rate.
+///
+/// # Returns
+///
+/// - `Result<WarmSherpaPcmOutput, String>` - Raw mono `s16le` PCM output and timing telemetry.
+#[cfg(not(target_arch = "wasm32"))]
+fn execute_warm_sherpa_synth(
+    state: &mut WarmSherpaWorkerState,
+    req: &WarmSherpaSynthRequest,
+) -> Result<WarmSherpaPcmOutput, String> {
+    let started: Instant = Instant::now();
+    let (tts_ptr, cache_hit): (*const c_void, bool) = ensure_warm_sherpa_loaded(state, &req.model)?;
+    let Some(lib) = state.library.as_ref() else {
+        return Err(ERR_VOICE_WARM_SHERPA_UNAVAILABLE.to_string());
+    };
+    let text_cstr: CString = CString::new(req.text.as_bytes())
+        .map_err(|err: NulError| format!("speech text contains NUL byte: {err}"))?;
+    let safe_speed: f32 = req.speed.clamp(VOICE_TTS_RATE_MIN, VOICE_TTS_RATE_MAX);
+    let audio_ptr: *const SherpaOnnxGeneratedAudio =
+        unsafe { (lib.generate_tts)(tts_ptr, text_cstr.as_ptr(), req.sid, safe_speed) };
+    if audio_ptr.is_null() {
+        return Err(ERR_VOICE_WARM_SHERPA_EMPTY_AUDIO.to_string());
+    }
+    let result: Result<(u32, Vec<u8>), String> = unsafe {
+        let audio: &SherpaOnnxGeneratedAudio = &*audio_ptr;
+        let out: Result<(u32, Vec<u8>), String> =
+            if audio.samples.is_null() || audio.n <= 0 || audio.sample_rate < 8_000 {
+                Err(ERR_VOICE_WARM_SHERPA_EMPTY_AUDIO.to_string())
+            } else {
+                let sample_slice: &[f32] = slice::from_raw_parts(audio.samples, audio.n as usize);
+                let pcm_le: Vec<u8> = float_samples_to_pcm_le_bytes(sample_slice);
+                Ok((audio.sample_rate as u32, pcm_le))
+            };
+        (lib.destroy_audio)(audio_ptr);
+        out
+    };
+    let (sample_rate_hz, pcm_le_bytes): (u32, Vec<u8>) = result?;
+    Ok(WarmSherpaPcmOutput::new(
+        sample_rate_hz,
+        pcm_le_bytes,
+        started.elapsed().as_millis() as u64,
+        cache_hit,
+    ))
+}
+
+/// Main event loop for the dedicated resident `WarmSherpaTtsWorker` background OS thread (zero `Mutex`).
+///
+/// # Arguments
+///
+/// - `UnboundedReceiver<WarmSherpaTtsCommand>` - Command channel receiving warmup and synthesis requests.
+#[cfg(not(target_arch = "wasm32"))]
+fn warm_sherpa_worker_loop(mut rx: UnboundedReceiver<WarmSherpaTtsCommand>) {
+    let mut state: WarmSherpaWorkerState = WarmSherpaWorkerState {
+        library: None,
+        cached_models: Vec::with_capacity(VOICE_WARM_SHERPA_MAX_CACHED_MODELS),
+    };
+    while let Some(cmd) = rx.blocking_recv() {
+        match cmd {
+            WarmSherpaTtsCommand::Warmup { request, reply } => {
+                let outcome: Result<(), String> = ensure_warm_sherpa_loaded(&mut state, &request)
+                    .map(|_: (*const c_void, bool)| ());
+                let _: Result<(), _> = reply.send(outcome);
+            }
+            WarmSherpaTtsCommand::Synthesize { request, reply } => {
+                let outcome: Result<WarmSherpaPcmOutput, String> =
+                    execute_warm_sherpa_synth(&mut state, &request);
+                let _: Result<(), _> = reply.send(outcome);
+            }
+        }
+    }
+}
+
+/// Returns the process-wide lock-free channel sender connected to the single dedicated resident `WarmSherpaTtsWorker` OS thread.
+///
+/// # Returns
+///
+/// - `&'static UnboundedSender<WarmSherpaTtsCommand>` - Sender for dispatching warmup and synthesis requests.
+#[cfg(not(target_arch = "wasm32"))]
+fn warm_sherpa_worker_tx() -> &'static UnboundedSender<WarmSherpaTtsCommand> {
+    WARM_SHERPA_TTS_TX.get_or_init(|| {
+        let (tx, rx): (
+            UnboundedSender<WarmSherpaTtsCommand>,
+            UnboundedReceiver<WarmSherpaTtsCommand>,
+        ) = unbounded_channel();
+        let _: JoinHandle<()> = spawn(move || {
+            warm_sherpa_worker_loop(rx);
+        });
+        tx
+    })
+}
+
+/// Resolves a `WarmSherpaModelSpec` when `config` selects a supported local Sherpa-ONNX TTS model whose real ONNX weight file (`>= 4 KiB`) is installed on disk.
+///
+/// # Arguments
+///
+/// - `&VoiceConfig` - Active voice configuration.
+/// - `&Path` - Root local voice models directory.
+///
+/// # Returns
+///
+/// - `Option<WarmSherpaModelSpec>` - Model specification ready for in-process warm C-API loading.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+pub(crate) fn build_warm_sherpa_model_spec(
+    config: &VoiceConfig,
+    models_dir: &Path,
+) -> Option<WarmSherpaModelSpec> {
+    let model_id: &str = config.get_active_tts_model_id().as_str();
+    let supported: bool = matches!(
+        model_id,
+        VOICE_MODEL_ID_BREEZE2_TW
+            | VOICE_MODEL_ID_KOKORO_V1
+            | VOICE_MODEL_ID_PIPER_ZH
+            | VOICE_MODEL_ID_PIPER_EN
+            | VOICE_MODEL_ID_MATCHA_ZH_EN
+    );
+    if !supported {
+        return None;
+    }
+    let spec: BuiltInVoiceModelSpec = find_voice_model_spec(model_id)?;
+    let weight_file: PathBuf = resolve_voice_model_path(models_dir, &spec);
+    let file_len: u64 = fs::metadata(&weight_file)
+        .map(|m: Metadata| if m.is_file() { m.len() } else { 0 })
+        .unwrap_or(0);
+    if file_len < VOICE_MIN_REAL_ONNX_BYTES {
+        return None;
+    }
+    Some(WarmSherpaModelSpec {
+        model_id: model_id.to_string(),
+        weight_file,
+        outer_model_dir: models_dir.join(model_id),
+        models_dir: models_dir.to_path_buf(),
+        num_threads: optimal_voice_cpu_threads(),
+    })
+}
+
+/// Pre-loads the active local Sherpa-ONNX TTS model into the persistent in-process `WarmSherpaTtsWorker` so the first spoken clause incurs zero model-load latency.
+///
+/// # Arguments
+///
+/// - `&VoiceConfig` - Active voice configuration.
+/// - `&Path` - Root local voice models directory.
+///
+/// # Returns
+///
+/// - `Result<(), String>` - `Ok(())` once resident weights are warm in RAM, or descriptive diagnostic.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn warmup_warm_sherpa_tts(config: &VoiceConfig, models_dir: &Path) -> Result<(), String> {
+    let clean: VoiceConfig = config.sanitized();
+    let Some(model_spec) = build_warm_sherpa_model_spec(&clean, models_dir) else {
+        return Err(ERR_VOICE_WARM_SHERPA_UNAVAILABLE.to_string());
+    };
+    let (reply_tx, reply_rx): WarmSherpaWarmupChannel = channel();
+    let tx: &UnboundedSender<WarmSherpaTtsCommand> = warm_sherpa_worker_tx();
+    tx.send(WarmSherpaTtsCommand::Warmup {
+        request: model_spec,
+        reply: reply_tx,
+    })
+    .map_err(|_: SendError<WarmSherpaTtsCommand>| {
+        ERR_VOICE_WARM_SHERPA_CHANNEL_CLOSED.to_string()
+    })?;
+    reply_rx
+        .recv()
+        .map_err(|_: RecvError| ERR_VOICE_WARM_SHERPA_CHANNEL_CLOSED.to_string())?
+}
+
+/// Synthesizes `text` directly into in-memory mono `s16le` PCM bytes via the persistent resident `libsherpa-onnx-c-api` engine (zero subprocess spawn and zero ONNX weight reload after warmup).
+///
+/// # Arguments
+///
+/// - `&str` - Spoken UTF-8 text to synthesize.
+/// - `&VoiceConfig` - Active voice configuration selecting model, speaker voice, and speech rate.
+/// - `&Path` - Root local voice models directory.
+///
+/// # Returns
+///
+/// - `Result<WarmSherpaPcmOutput, String>` - In-memory raw PCM output with sample rate, elapsed ms, and warm-cache hit indicator.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn synthesize_warm_sherpa_pcm(
+    text: &str,
+    config: &VoiceConfig,
+    models_dir: &Path,
+) -> Result<WarmSherpaPcmOutput, String> {
+    let clean: VoiceConfig = config.sanitized();
+    let spoken: String = prepare_spoken_response_text(text);
+    if spoken.is_empty() {
+        return Err(ERR_VOICE_EMPTY_TEXT.to_string());
+    }
+    let Some(model_spec) = build_warm_sherpa_model_spec(&clean, models_dir) else {
+        return Err(ERR_VOICE_WARM_SHERPA_UNAVAILABLE.to_string());
+    };
+    let effective_text: String = if model_spec.model_id.as_str() == VOICE_MODEL_ID_BREEZE2_TW {
+        normalize_breeze2_tw_text(&spoken)
+    } else {
+        spoken
+    };
+    if effective_text.is_empty() {
+        return Err(ERR_VOICE_EMPTY_TEXT.to_string());
+    }
+    let sid: i32 = if model_spec.model_id.as_str() == VOICE_MODEL_ID_KOKORO_V1 {
+        resolve_kokoro_speaker_id(clean.get_tts_voice_name().as_str(), &effective_text)
+    } else {
+        0
+    };
+    let (reply_tx, reply_rx): WarmSherpaSynthChannel = channel();
+    let tx: &UnboundedSender<WarmSherpaTtsCommand> = warm_sherpa_worker_tx();
+    tx.send(WarmSherpaTtsCommand::Synthesize {
+        request: WarmSherpaSynthRequest {
+            model: model_spec,
+            text: effective_text,
+            sid,
+            speed: clean.get_tts_rate(),
+        },
+        reply: reply_tx,
+    })
+    .map_err(|_: SendError<WarmSherpaTtsCommand>| {
+        ERR_VOICE_WARM_SHERPA_CHANNEL_CLOSED.to_string()
+    })?;
+    reply_rx
+        .recv()
+        .map_err(|_: RecvError| ERR_VOICE_WARM_SHERPA_CHANNEL_CLOSED.to_string())?
+}
+
+/// Synthesizes `text` using the persistent warm in-process `libsherpa-onnx-c-api` engine first, falling back gracefully to cross-platform open-source local ONNX CLI runners (`sherpa-onnx-offline-tts`, `kokoro-tts`, or `piper`), NEVER falling back to OS speech APIs.
 ///
 /// # Arguments
 ///
@@ -2893,8 +4127,8 @@ fn synthesize_local_neural_to_wav(
         .map(|s: &BuiltInVoiceModelSpec| resolve_voice_model_path(models_dir, s))
         .unwrap_or_else(|| {
             models_dir
-                .join(VOICE_MODEL_ID_KOKORO_V1)
-                .join(VOICE_FILE_KOKORO_V1)
+                .join(VOICE_MODEL_ID_BREEZE2_TW)
+                .join(VOICE_FILE_BREEZE2_MODEL)
         });
     if !weight_file.is_file() {
         #[cfg(target_os = "android")]
@@ -2903,10 +4137,26 @@ fn synthesize_local_neural_to_wav(
         }
         let dl_hint: &str = spec
             .map(|s: &BuiltInVoiceModelSpec| s.get_download_url().as_str())
-            .unwrap_or(VOICE_URL_KOKORO_V1);
+            .unwrap_or(VOICE_URL_BREEZE2_MODEL);
         return Err(format!(
             "open-source TTS model `{model_id}` weights not installed at {}; click Download in Voice Studio (source: {dl_hint})",
             weight_file.display()
+        ));
+    }
+    if let Ok(warm_pcm) = synthesize_warm_sherpa_pcm(text, config, models_dir) {
+        let wav_bytes: Vec<u8> = encode_pcm_le_to_wav_bytes(
+            warm_pcm.get_sample_rate_hz(),
+            warm_pcm.get_pcm_le_bytes().as_slice(),
+        );
+        fs::write(output_path, &wav_bytes)
+            .map_err(|err: io::Error| format!("write synthesized wav failed: {err}"))?;
+        return Ok(VoiceSynthesisResult::new(
+            model_id.to_string(),
+            config.get_tts_voice_name().clone(),
+            output_path.to_string_lossy().into_owned(),
+            started.elapsed().as_millis() as u64,
+            VOICE_BACKEND_WARM_SHERPA_CAPI.to_string(),
+            false,
         ));
     }
     let cpu_threads: usize = optimal_voice_cpu_threads();
@@ -2915,15 +4165,15 @@ fn synthesize_local_neural_to_wav(
         .get_tts_rate()
         .clamp(VOICE_TTS_RATE_MIN, VOICE_TTS_RATE_MAX);
     let length_scale: String = format!("{:.3}", 1.0 / safe_rate);
-    let is_piper_model: bool =
-        model_id == VOICE_MODEL_ID_PIPER_ZH || model_id == VOICE_MODEL_ID_PIPER_EN;
+    let is_piper_model: bool = model_id == VOICE_MODEL_ID_BREEZE2_TW
+        || model_id == VOICE_MODEL_ID_PIPER_ZH
+        || model_id == VOICE_MODEL_ID_PIPER_EN;
     let outer_model_dir: PathBuf = models_dir.join(model_id);
     if let Some(sherpa_bin) = resolve_voice_runner_binary(&[VOICE_CMD_SHERPA_TTS])
-        && let Some(cli_args) = build_sherpa_tts_cli_args(
-            model_id,
+        && let Some(cli_args) = build_sherpa_tts_cli_args_for_config(
+            config,
             &weight_file,
             &outer_model_dir,
-            safe_rate,
             cpu_threads,
             output_path,
             text,
@@ -3799,6 +5049,15 @@ pub(crate) fn synthesize_to_pcm_in_dir(
     config: &VoiceConfig,
     models_dir: &Path,
 ) -> Result<(u32, Vec<u8>, u64), String> {
+    if config.get_active_tts_model_id().as_str() != VOICE_MODEL_ID_API_TTS
+        && let Ok(warm_pcm) = synthesize_warm_sherpa_pcm(text, config, models_dir)
+    {
+        return Ok((
+            warm_pcm.get_sample_rate_hz(),
+            warm_pcm.get_pcm_le_bytes().clone(),
+            warm_pcm.get_synth_ms(),
+        ));
+    }
     let tmp_wav: PathBuf = make_voice_temp_path(VOICE_STEM_NEURAL_TTS, VOICE_WAV_EXT);
     let synth_res: VoiceSynthesisResult =
         synthesize_to_wav_in_dir(text, config, models_dir, &tmp_wav)?;

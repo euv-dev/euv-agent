@@ -1059,6 +1059,12 @@ impl VoiceEngineHandle {
         if cfg.get_active_tts_model_id().as_str() == VOICE_MODEL_ID_API_TTS {
             return VOICE_PIPELINE_LABEL_API;
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        if resolve_sherpa_capi_library().is_some()
+            && build_warm_sherpa_model_spec(&cfg, &models_dir).is_some()
+        {
+            return VOICE_PIPELINE_LABEL_PERSISTENT;
+        }
         if PersistentPiperDaemon::resolve_streamable_model(&cfg, &models_dir).is_some() {
             VOICE_PIPELINE_LABEL_PERSISTENT
         } else {
@@ -1066,7 +1072,22 @@ impl VoiceEngineHandle {
         }
     }
 
-    /// Asynchronously pre-warms the persistent raw-PCM audio sink, persistent Piper streaming daemon (when selected), runner discovery cache, and OS page cache on active local STT/TTS model weight files during call start.
+    /// Asynchronously pre-warms the persistent resident `libsherpa-onnx-c-api` TTS engine in the background so the first utterance synthesizes immediately without cold model loading.
+    pub fn warmup_tts_engine(&self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let engine: Self = self.clone();
+            let _: JoinHandle<()> = spawn(move || {
+                let (cfg, models_dir): (VoiceConfig, PathBuf) = {
+                    let guard: RwLockReadGuard<'_, VoiceEngineInner> = engine.read_inner();
+                    (guard.config.clone(), guard.models_dir.clone())
+                };
+                let _: Result<(), String> = warmup_warm_sherpa_tts(&cfg, &models_dir);
+            });
+        }
+    }
+
+    /// Asynchronously pre-warms the persistent raw-PCM audio sink, persistent warm `libsherpa-onnx-c-api` engine, persistent Piper streaming daemon (when selected), runner discovery cache, and OS page cache on active local STT/TTS model weight files during call start.
     pub fn prewarm_for_voice_call(&self) {
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -1093,6 +1114,7 @@ impl VoiceEngineHandle {
                     guard.runners_loaded = true;
                 }
                 let _: Result<(), String> = sink.ensure_warm(VOICE_DEFAULT_RAW_PCM_RATE);
+                let _: Result<(), String> = warmup_warm_sherpa_tts(&cfg, &models_dir);
                 if let Some(piper_model) =
                     PersistentPiperDaemon::resolve_streamable_model(&cfg, &models_dir)
                 {
@@ -1171,8 +1193,25 @@ impl VoiceEngineHandle {
     ///
     /// - `VoiceConfig` - Updated configuration.
     pub fn update_config(&self, config: VoiceConfig) {
-        let mut guard: RwLockWriteGuard<'_, VoiceEngineInner> = self.write_inner();
-        guard.config = config.sanitized();
+        let sanitized: VoiceConfig = config.sanitized();
+        #[cfg(not(target_arch = "wasm32"))]
+        let should_prewarm: bool = {
+            let mut guard: RwLockWriteGuard<'_, VoiceEngineInner> = self.write_inner();
+            let model_changed: bool =
+                guard.config.get_active_tts_model_id() != sanitized.get_active_tts_model_id();
+            let models_dir: PathBuf = guard.models_dir.clone();
+            guard.config = sanitized.clone();
+            model_changed && build_warm_sherpa_model_spec(&sanitized, &models_dir).is_some()
+        };
+        #[cfg(target_arch = "wasm32")]
+        {
+            let mut guard: RwLockWriteGuard<'_, VoiceEngineInner> = self.write_inner();
+            guard.config = sanitized;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if should_prewarm {
+            self.warmup_tts_engine();
+        }
     }
 
     /// Returns the local directory used for downloaded open-source voice model weights.
