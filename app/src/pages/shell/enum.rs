@@ -51,6 +51,8 @@ pub enum AppIconGlyph {
     Voice,
     /// Built-in TTS speaker and sound-wave glyph.
     Volume,
+    /// Privacy-sanitized conversation export tray and arrow glyph.
+    Export,
 }
 
 /// Anchored viewport edge for canonical `euv-ui` slide-over drawers.

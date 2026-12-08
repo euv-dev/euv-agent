@@ -572,6 +572,7 @@ impl AgentClientState {
             last_context_tokens: Rc::new(Cell::new(0)),
             selected_model_idx: Signal::new(0),
             status_banner: Signal::new(STATUS_READY.to_string()),
+            export_notice: Signal::new(String::new()),
             workspace_tree: Signal::new(initial_tree),
             workspace_path: Signal::new(initial_ws_path_str),
             android_folder_picker_cb: Rc::new(RefCell::new(None)),
@@ -12732,7 +12733,164 @@ impl AgentClientState {
         }
     }
 
-    /// Exports the active conversation thread to a timestamped Markdown (`.md`) or JSON (`.json`) file inside the active workspace root.
+    /// Collects all live runtime secret values across `secrets.json`, model profiles, voice config, peer connection, paired PCs, and A2A peers for guaranteed redaction.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<String>` - All raw runtime secret strings fed into [`PrivacyRedactor`].
+    #[must_use]
+    pub fn collect_live_known_secrets(&self) -> Vec<String> {
+        let mut secrets: Vec<String> = Vec::new();
+        let vault_path: PathBuf = self.active_secrets_vault_path();
+        let vault: SecretVaultStore = load_secret_vault(&vault_path);
+        for val in vault.get_secrets().values() {
+            if !val.trim().is_empty() {
+                secrets.push(val.clone());
+            }
+        }
+        let store: ModelConfigStore = self.get_model_store().get_untracked();
+        for profile in store.get_profiles().iter() {
+            let raw_key: &str = profile.get_api_key().as_str();
+            if !raw_key.trim().is_empty() {
+                secrets.push(raw_key.to_string());
+                let resolved: String = resolve_secret_value(raw_key, &vault);
+                if !resolved.trim().is_empty() {
+                    secrets.push(resolved);
+                }
+            }
+        }
+        let voice_cfg: VoiceConfig = self.get_voice_config().get_untracked();
+        let raw_voice_key: &str = voice_cfg.get_api_key().as_str();
+        if !raw_voice_key.trim().is_empty() {
+            secrets.push(raw_voice_key.to_string());
+            let resolved: String = resolve_secret_value(raw_voice_key, &vault);
+            if !resolved.trim().is_empty() {
+                secrets.push(resolved);
+            }
+        }
+        let peer_cfg: PeerConnectionConfig = self.get_peer_connection().get_untracked();
+        let raw_peer_tok: &str = peer_cfg.get_auth_token().as_str();
+        if !raw_peer_tok.trim().is_empty() {
+            secrets.push(raw_peer_tok.to_string());
+            let resolved: String = resolve_secret_value(raw_peer_tok, &vault);
+            if !resolved.trim().is_empty() {
+                secrets.push(resolved);
+            }
+        }
+        let paired_pcs: Vec<PairedPcProfile> = self.get_paired_pcs().get_untracked();
+        for pc in paired_pcs.iter() {
+            if !pc.get_token().trim().is_empty() {
+                secrets.push(pc.get_token().clone());
+            }
+        }
+        let a2a_peers: Vec<A2aPeerProfile> = self.get_a2a_peers().get_untracked();
+        for peer in a2a_peers.iter() {
+            if !peer.get_bearer_token().trim().is_empty() {
+                secrets.push(peer.get_bearer_token().clone());
+            }
+        }
+        let local_a2a_tok: String = self.get_a2a_token_input().get_untracked();
+        if !local_a2a_tok.trim().is_empty() {
+            secrets.push(local_a2a_tok);
+        }
+        let peer_a2a_tok: String = self.get_a2a_peer_token_input().get_untracked();
+        if !peer_a2a_tok.trim().is_empty() {
+            secrets.push(peer_a2a_tok);
+        }
+        secrets
+    }
+
+    /// Exports the complete active conversation thread (messages, chronological timelines, reasoning traces, tool call records, dynamic blocks, Mission Charter, and coordination metrics) through the two-pass [`SanitizedExportPayload`] guarantee into `<workspace>/exports/`.
+    ///
+    /// # Arguments
+    ///
+    /// - `ExportFormat` - Target serialized format (`Markdown` or `Json`).
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(PathBuf, RedactionStats), String>` - Written artifact path and exact per-category redaction counts, or diagnostic error.
+    pub fn export_active_thread_sanitized(
+        &self,
+        format: ExportFormat,
+    ) -> Result<(PathBuf, RedactionStats), String> {
+        let active_id: String = self.get_active_thread_id().get_untracked();
+        let title: String = self.thread_title_by_id(&active_id);
+        let messages: Vec<ChatMessageData> = self.get_chat_messages().get_untracked();
+        let timelines: BTreeMap<String, Vec<ChatTimelineSegment>> =
+            self.get_message_timelines().get_untracked();
+        let reasonings: BTreeMap<String, String> = self.get_message_reasonings().get_untracked();
+        let blocks: BTreeMap<String, Vec<DynamicUiBlock>> =
+            self.get_message_blocks().get_untracked();
+        let call_records: Vec<AgentCallRecord> = self.get_thread_call_records().get_untracked();
+        let charter: TaskCharter = self.get_task_charter().get_untracked();
+        let metrics: CoordinationMetrics = self.get_coordination_metrics().get_untracked();
+        let known_secrets: Vec<String> = self.collect_live_known_secrets();
+        let ws_root: PathBuf = self.get_engine().workspace_root();
+        let ws_label: String = ws_root.display().to_string();
+        let export_msgs: Vec<ExportMessageRecord> =
+            build_export_messages(&messages, &timelines, &reasonings, &blocks);
+        let exported_at: String = Local::now().format(EXPORT_TIMESTAMP_FMT).to_string();
+        let mut input: ConversationExportInput = ConversationExportInput::new(
+            active_id.clone(),
+            title,
+            exported_at,
+            ws_label,
+            export_msgs,
+        );
+        let _: &mut ConversationExportInput = input
+            .set_call_records(call_records)
+            .set_task_charter(Some(charter))
+            .set_coordination_metrics(Some(metrics))
+            .set_known_secrets(known_secrets);
+        let payload: SanitizedExportPayload = export_sanitized_transcript(&input, format)?;
+        let stamp: u64 = current_epoch_secs();
+        let stem: String = format!("{EXPORT_FILE_PREFIX}{active_id}-{stamp}");
+        let exports_dir: PathBuf = ws_root.join(PRIVACY_EXPORT_DIR_NAME);
+        let dest: PathBuf = write_sanitized_export_to_dir(&exports_dir, &stem, &payload)?;
+        Ok((dest, payload.stats().clone()))
+    }
+
+    /// Exports the active conversation thread with guaranteed privacy redaction and updates the reactive confirmation banner with exact path and redaction count.
+    ///
+    /// # Arguments
+    ///
+    /// - `ExportFormat` - Target serialized format (`Markdown` or `Json`).
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(PathBuf, RedactionStats), String>` - Written artifact path and exact per-category redaction counts, or diagnostic error.
+    pub fn export_active_thread_with_notice(
+        &self,
+        format: ExportFormat,
+    ) -> Result<(PathBuf, RedactionStats), String> {
+        match self.export_active_thread_sanitized(format) {
+            Ok((dest, stats)) => {
+                let summary: String = stats.summary_text();
+                let notice: String = format!(
+                    "Exported sanitized transcript to {} ({summary})",
+                    dest.display()
+                );
+                let _: bool = self.get_export_notice().set(notice.clone());
+                let _: bool = self.get_status_banner().set_if_changed(notice.clone());
+                self.push_log(LogLevel::Info, LOG_SRC_EXPORT, notice);
+                Ok((dest, stats))
+            }
+            Err(err_msg) => {
+                let notice: String = format!("Conversation export failed: {err_msg}");
+                let _: bool = self.get_export_notice().set(notice.clone());
+                let _: bool = self.get_status_banner().set_if_changed(notice.clone());
+                self.push_log(LogLevel::Warn, LOG_SRC_EXPORT, notice);
+                Err(err_msg)
+            }
+        }
+    }
+
+    /// Dismisses the active sanitized transcript export confirmation banner.
+    pub fn dismiss_export_notice(&self) {
+        let _: bool = self.get_export_notice().set_if_changed(String::new());
+    }
+
+    /// Exports the active conversation thread to a privacy-redacted timestamped Markdown (`.md`) or JSON (`.json`) file inside `<workspace>/exports/`.
     ///
     /// # Arguments
     ///
@@ -12740,34 +12898,15 @@ impl AgentClientState {
     ///
     /// # Returns
     ///
-    /// - `Result<PathBuf, String>` - Written artifact path or diagnostic error.
+    /// - `Result<PathBuf, String>` - Written sanitized artifact path or diagnostic error.
     pub fn export_active_thread(&self, as_json: bool) -> Result<PathBuf, String> {
-        let active_id: String = self.get_active_thread_id().get_untracked();
-        let title: String = self.thread_title_by_id(&active_id);
-        let messages: Vec<ChatMessageData> = self.get_chat_messages().get_untracked();
-        let content: String = if as_json {
-            format_thread_export_json(&title, &messages)?
+        let format: ExportFormat = if as_json {
+            ExportFormat::Json
         } else {
-            format_thread_export_markdown(&title, &messages)
+            ExportFormat::Markdown
         };
-        let ext: &str = if as_json {
-            EXPORT_FMT_JSON
-        } else {
-            EXPORT_EXT_MD
-        };
-        let stamp: u64 = current_epoch_secs();
-        let filename: String = format!("{EXPORT_FILE_PREFIX}{active_id}-{stamp}.{ext}");
-        let dest: PathBuf = self.get_engine().workspace_root().join(filename);
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            fs::write(&dest, content.as_bytes()).map_err(|err: io::Error| err.to_string())?;
-            Ok(dest)
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            let _: String = content;
-            Ok(dest)
-        }
+        let (dest, _): (PathBuf, RedactionStats) = self.export_active_thread_sanitized(format)?;
+        Ok(dest)
     }
 
     /// Handles the `/attach <path>` slash command, staging a local image or text file for the next prompt.
@@ -12811,9 +12950,17 @@ impl AgentClientState {
             trimmed.to_string(),
             Vec::new(),
         );
-        let as_json: bool = fmt_arg.trim().eq_ignore_ascii_case(EXPORT_FMT_JSON);
-        let reply: String = match self.export_active_thread(as_json) {
-            Ok(out_path) => format!("Exported conversation to `{}`.", out_path.display()),
+        let format: ExportFormat = if fmt_arg.trim().eq_ignore_ascii_case(EXPORT_FMT_JSON) {
+            ExportFormat::Json
+        } else {
+            ExportFormat::Markdown
+        };
+        let reply: String = match self.export_active_thread_with_notice(format) {
+            Ok((out_path, stats)) => format!(
+                "Exported privacy-redacted conversation to `{}` ({}).",
+                out_path.display(),
+                stats.summary_text()
+            ),
             Err(err_msg) => format!("Conversation export failed: {err_msg}"),
         };
         self.push_chat_turn(ChatRole::Assistant, CHAT_AUTHOR_CLIENT, reply, Vec::new());

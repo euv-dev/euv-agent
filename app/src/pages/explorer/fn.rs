@@ -105,20 +105,21 @@ fn resolve_vscode_icons_cache_root() -> PathBuf {
 ///
 /// # Returns
 ///
-/// - `Option<EmbeddedVscodeIconsBundle>` - Decoded theme, manifest JSON, and all 1,664 SVG payloads, or `None` if corrupt.
+/// - `Option<AgentEmbeddedVscodeIconsBundle>` - Decoded theme, manifest JSON, and all 1,664 SVG payloads, or `None` if corrupt.
 #[must_use]
-pub fn decode_embedded_vscode_icons_bundle_into(
+pub fn agent_decode_embedded_vscode_icons_bundle_into(
     cache_root: &Path,
-) -> Option<EmbeddedVscodeIconsBundle> {
-    let header: &[u8] = VSCODE_ICONS_BUNDLE_BYTES.get(..VSCODE_ICONS_BUNDLE_HEADER_LEN)?;
-    if header[0..4] != VSCODE_ICONS_BUNDLE_MAGIC {
+) -> Option<AgentEmbeddedVscodeIconsBundle> {
+    let header: &[u8] = AGENT_VSCODE_ICONS_BUNDLE_BYTES.get(..VSCODE_ICONS_BUNDLE_HEADER_LEN)?;
+    if header[0..4] != AGENT_VSCODE_ICONS_BUNDLE_MAGIC {
         return None;
     }
     let version: u32 = u32::from_le_bytes([header[4], header[5], header[6], header[7]]);
-    if version != VSCODE_ICONS_BUNDLE_VERSION {
+    if version != AGENT_VSCODE_ICONS_BUNDLE_VERSION {
         return None;
     }
-    let compressed: &[u8] = VSCODE_ICONS_BUNDLE_BYTES.get(VSCODE_ICONS_BUNDLE_HEADER_LEN..)?;
+    let compressed: &[u8] =
+        AGENT_VSCODE_ICONS_BUNDLE_BYTES.get(VSCODE_ICONS_BUNDLE_HEADER_LEN..)?;
     let mut decoder: ZlibDecoder<&[u8]> = ZlibDecoder::new(compressed);
     let mut raw: Vec<u8> = Vec::new();
     let _: usize = decoder.read_to_end(&mut raw).ok()?;
@@ -142,10 +143,13 @@ pub fn decode_embedded_vscode_icons_bundle_into(
     let manifest_dir: PathBuf = cache_root
         .join(VSCODE_ICONS_MANIFEST_DIST_DIR)
         .join(VSCODE_ICONS_MANIFEST_SRC_DIR);
-    let mut theme: VscodeIconTheme =
-        VscodeIconTheme::from_manifest_json(VSCODE_ICONS_THEME_ID, &manifest_dir, &manifest_json);
+    let mut theme: VscodeIconTheme = VscodeIconTheme::from_manifest_json(
+        AGENT_VSCODE_ICONS_THEME_ID,
+        &manifest_dir,
+        &manifest_json,
+    );
     theme.ingest_package_languages_json(&languages_json);
-    Some(EmbeddedVscodeIconsBundle {
+    Some(AgentEmbeddedVscodeIconsBundle {
         theme: Arc::new(theme),
         manifest_json,
         svg_by_name,
@@ -157,15 +161,15 @@ pub fn decode_embedded_vscode_icons_bundle_into(
 ///
 /// # Returns
 ///
-/// - `&'static EmbeddedVscodeIconsBundle` - Static reference to the decoded bundle and parsed icon theme.
+/// - `&'static AgentEmbeddedVscodeIconsBundle` - Static reference to the decoded bundle and parsed icon theme.
 #[must_use]
-pub fn embedded_vscode_icons_bundle() -> &'static EmbeddedVscodeIconsBundle {
+pub fn agent_embedded_vscode_icons_bundle() -> &'static AgentEmbeddedVscodeIconsBundle {
     EMBEDDED_VSCODE_ICONS_BUNDLE.get_or_init(|| {
         let cache_root: PathBuf = resolve_vscode_icons_cache_root();
-        decode_embedded_vscode_icons_bundle_into(&cache_root).unwrap_or_else(|| {
-            EmbeddedVscodeIconsBundle {
+        agent_decode_embedded_vscode_icons_bundle_into(&cache_root).unwrap_or_else(|| {
+            AgentEmbeddedVscodeIconsBundle {
                 theme: Arc::new(VscodeIconTheme::with_builtin_languages(
-                    VSCODE_ICONS_THEME_ID,
+                    AGENT_VSCODE_ICONS_THEME_ID,
                 )),
                 manifest_json: String::new(),
                 svg_by_name: HashMap::new(),
@@ -181,15 +185,15 @@ pub fn embedded_vscode_icons_bundle() -> &'static EmbeddedVscodeIconsBundle {
 ///
 /// - `Arc<VscodeIconTheme>` - Parsed `vscode-icons` theme with full folder, file, extension, light override, and language mappings.
 #[must_use]
-pub fn embedded_vscode_icon_theme() -> Arc<VscodeIconTheme> {
-    Arc::clone(embedded_vscode_icons_bundle().get_theme())
+pub fn agent_embedded_vscode_icon_theme() -> Arc<VscodeIconTheme> {
+    Arc::clone(agent_embedded_vscode_icons_bundle().get_theme())
 }
 
 /// Lazily writes a single resolved SVG icon from `bundle` to `svg_path` on native targets if not already cached on disk.
 ///
 /// # Arguments
 ///
-/// - `&EmbeddedVscodeIconsBundle` - Decoded embedded `vscode-icons` bundle holding all SVG bytes.
+/// - `&AgentEmbeddedVscodeIconsBundle` - Decoded embedded `vscode-icons` bundle holding all SVG bytes.
 /// - `&Path` - Resolved destination `.svg` path returned by `VscodeIconTheme`.
 ///
 /// # Returns
@@ -198,7 +202,7 @@ pub fn embedded_vscode_icon_theme() -> Arc<VscodeIconTheme> {
 #[cfg(not(target_arch = "wasm32"))]
 #[must_use]
 pub fn materialize_vscode_icon_from_bundle(
-    bundle: &EmbeddedVscodeIconsBundle,
+    bundle: &AgentEmbeddedVscodeIconsBundle,
     svg_path: &Path,
 ) -> bool {
     if svg_path.is_file() {
@@ -236,7 +240,7 @@ pub fn materialize_vscode_icon_from_bundle(
 ///
 /// # Arguments
 ///
-/// - `&EmbeddedVscodeIconsBundle` - Unused embedded bundle reference on WebAssembly.
+/// - `&AgentEmbeddedVscodeIconsBundle` - Unused embedded bundle reference on WebAssembly.
 /// - `&Path` - Unused SVG path on WebAssembly.
 ///
 /// # Returns
@@ -245,7 +249,7 @@ pub fn materialize_vscode_icon_from_bundle(
 #[cfg(target_arch = "wasm32")]
 #[must_use]
 pub fn materialize_vscode_icon_from_bundle(
-    _bundle: &EmbeddedVscodeIconsBundle,
+    _bundle: &AgentEmbeddedVscodeIconsBundle,
     _svg_path: &Path,
 ) -> bool {
     false
@@ -258,8 +262,11 @@ pub fn materialize_vscode_icon_from_bundle(
 /// - `&[EuvVscodeExplorerRow]` - Visible flattened workspace rows about to be mounted.
 /// - `ThemeMode` - Active light or dark theme polarity.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn materialize_embedded_vscode_icons_for_rows(rows: &[EuvVscodeExplorerRow], mode: ThemeMode) {
-    let bundle: &EmbeddedVscodeIconsBundle = embedded_vscode_icons_bundle();
+pub fn agent_materialize_embedded_vscode_icons_for_rows(
+    rows: &[EuvVscodeExplorerRow],
+    mode: ThemeMode,
+) {
+    let bundle: &AgentEmbeddedVscodeIconsBundle = agent_embedded_vscode_icons_bundle();
     let theme: &VscodeIconTheme = bundle.get_theme().as_ref();
     for row in rows {
         let svg_path: Option<&PathBuf> = if row.get_is_dir() {
@@ -290,12 +297,12 @@ pub fn materialize_embedded_vscode_icons_for_rows(rows: &[EuvVscodeExplorerRow],
 ///
 /// - `Option<VscodeRasterIcon>` - Rasterized straight-RGBA8 icon ready for `DrawCommand::SharedImage`, or `None` on WebAssembly.
 #[must_use]
-pub fn embedded_vscode_file_raster_icon(
+pub fn agent_embedded_vscode_file_raster_icon(
     filename: &str,
     mode: ThemeMode,
     dimmed: bool,
 ) -> Option<VscodeRasterIcon> {
-    let bundle: &EmbeddedVscodeIconsBundle = embedded_vscode_icons_bundle();
+    let bundle: &AgentEmbeddedVscodeIconsBundle = agent_embedded_vscode_icons_bundle();
     let svg_path: &PathBuf = bundle.get_theme().resolve_file_icon_path(filename, mode)?;
     if !materialize_vscode_icon_from_bundle(bundle, svg_path) {
         return None;
@@ -317,14 +324,14 @@ pub fn embedded_vscode_file_raster_icon(
 ///
 /// - `Option<VscodeRasterIcon>` - Rasterized straight-RGBA8 icon ready for `DrawCommand::SharedImage`, or `None` on WebAssembly.
 #[must_use]
-pub fn embedded_vscode_folder_raster_icon(
+pub fn agent_embedded_vscode_folder_raster_icon(
     folder_name: &str,
     expanded: bool,
     is_root: bool,
     mode: ThemeMode,
     dimmed: bool,
 ) -> Option<VscodeRasterIcon> {
-    let bundle: &EmbeddedVscodeIconsBundle = embedded_vscode_icons_bundle();
+    let bundle: &AgentEmbeddedVscodeIconsBundle = agent_embedded_vscode_icons_bundle();
     let svg_path: &PathBuf =
         bundle
             .get_theme()
@@ -986,7 +993,7 @@ pub fn mount_code_tree_pane(state: &AgentClientState, tokens: ThemeTokens) -> No
             PointerEvents::None
         };
         let sec_folder_raster: Option<VscodeRasterIcon> =
-            embedded_vscode_folder_raster_icon("", true, true, mode, false);
+            agent_embedded_vscode_folder_raster_icon("", true, true, mode, false);
         let paint_sec_folder = move |bounds: Rect, dl: &mut DisplayList| {
             if let Some(icon) = &sec_folder_raster {
                 dl.push(DrawCommand::SharedImage {
@@ -1192,8 +1199,8 @@ pub fn mount_code_tree_pane(state: &AgentClientState, tokens: ThemeTokens) -> No
             let st_click: AgentClientState = st_rows.clone();
             #[cfg(not(target_arch = "wasm32"))]
             {
-                materialize_embedded_vscode_icons_for_rows(&vscode_rows, mode);
-                let icon_theme: Arc<VscodeIconTheme> = embedded_vscode_icon_theme();
+                agent_materialize_embedded_vscode_icons_for_rows(&vscode_rows, mode);
+                let icon_theme: Arc<VscodeIconTheme> = agent_embedded_vscode_icon_theme();
                 mount_vscode_explorer_rows(
                     &vscode_rows,
                     active_sel.as_deref(),

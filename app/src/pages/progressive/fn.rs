@@ -170,7 +170,7 @@ fn mount_expanded_skill_files_drawer(
             .and_then(OsStr::to_str)
             .unwrap_or(rel);
         let sub_raster_icon: Option<VscodeRasterIcon> =
-            embedded_vscode_file_raster_icon(sub_basename, tokens.get_mode(), false);
+            agent_embedded_vscode_file_raster_icon(sub_basename, tokens.get_mode(), false);
         let paint_file_icon = move |bounds: Rect, dl: &mut DisplayList| {
             if let Some(icon) = &sub_raster_icon {
                 dl.push(DrawCommand::SharedImage {

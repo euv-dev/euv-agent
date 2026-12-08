@@ -42,6 +42,7 @@ pub fn app_icon_glyph_for_key(key: &str) -> AppIconGlyph {
         ICON_KEY_LOCK => AppIconGlyph::Lock,
         ICON_KEY_VOICE => AppIconGlyph::Voice,
         ICON_KEY_VOLUME => AppIconGlyph::Volume,
+        ICON_KEY_EXPORT => AppIconGlyph::Export,
         _ => AppIconGlyph::Sparkles,
     }
 }
@@ -2467,6 +2468,18 @@ pub(crate) fn mount_workspace_header(
         Background(pal.get_card())
         FlexShrink(0.0)
     };
+    let st_export: AgentClientState = state.clone();
+    let on_export_click = move |_: &UiEvent| {
+        let _: Result<(PathBuf, RedactionStats), String> =
+            st_export.export_active_thread_with_notice(ExportFormat::Markdown);
+    };
+    let export_btn: NodeId = mount_icon_action_btn(
+        AppIconGlyph::Export,
+        SHELL_BTN_EXPORT,
+        SHELL_ICON_BTN_SIZE_PX,
+        init_tok,
+        on_export_click,
+    );
     let mut right_group_node: NodeId = NodeId::default();
     let header_row: NodeId = view! {
         row {
@@ -2480,6 +2493,7 @@ pub(crate) fn mount_workspace_header(
                 node_ref: right_group_node
                 style: right_group_style
                 { yolo_slot }
+                { export_btn }
                 { theme_btn }
                 { plugin_hdr_slot }
             }
@@ -2632,6 +2646,83 @@ pub(crate) fn mount_center_stage(
         }
         vec![child]
     };
+    let export_notice_sig: Signal<String> = state.get_export_notice();
+    let st_export_notice: AgentClientState = state.clone();
+    let build_export_notice = move || -> Vec<NodeId> {
+        let notice_text: String = export_notice_sig.get();
+        if notice_text.is_empty() {
+            return Vec::new();
+        }
+        let live_tok: ThemeTokens = use_live_tokens(init_tok);
+        let lp: ThemePalette = live_tok.get_palette();
+        let lg: ThemeGeometry = live_tok.get_geometry();
+        let icon_color: Color = lp.get_primary();
+        let paint_check = move |bounds: Rect, dl: &mut DisplayList| {
+            draw_exquisite_icon_by_key(ICON_KEY_CHECK, bounds, dl, icon_color);
+        };
+        let icon_style: Style = style! {
+            Width(Length::Px(SHELL_EXPORT_ICON_PX))
+            Height(Length::Px(SHELL_EXPORT_ICON_PX))
+            FlexShrink(0.0)
+            PointerEvents::None
+        };
+        let txt_style: Style = style! {
+            FontSize(lg.get_font_body() - 1.5)
+            TextColor(lp.get_foreground())
+            FlexGrow(1.0)
+            FlexShrink(1.0)
+            MinWidth(Length::Px(0.0))
+            Overflow::Hidden
+            TextOverflow::Ellipsis
+        };
+        let st_dismiss: AgentClientState = st_export_notice.clone();
+        let on_dismiss = move |_: &UiEvent| {
+            st_dismiss.dismiss_export_notice();
+        };
+        let close_btn: NodeId = mount_icon_action_btn(
+            AppIconGlyph::Close,
+            SHELL_BTN_DISMISS_EXPORT,
+            SHELL_ICON_BTN_SM_PX,
+            live_tok,
+            on_dismiss,
+        );
+        let bar_style: Style = style! {
+            Width(Length::Percent(100.0))
+            FlexDirection::Row
+            AlignItems::Center
+            Gap(SPACE_XS)
+            Padding(Edges::new(4.0, SPACE_MD, 4.0, SPACE_MD))
+            Background(lp.get_card())
+            Border::new(1.0, lp.get_border())
+            FlexShrink(0.0)
+        };
+        let bar: NodeId = view! {
+            row {
+                style: bar_style
+                canvas {
+                    style: icon_style
+                    painter: paint_check
+                }
+                text {
+                    style: txt_style
+                    { notice_text }
+                }
+                { close_btn }
+            }
+        };
+        vec![bar]
+    };
+    let export_banner_host_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Column
+        FlexShrink(0.0)
+    };
+    let export_banner_host: NodeId = view! {
+        column {
+            style: export_banner_host_style
+            bind_children: build_export_notice
+        }
+    };
     let body_host_style: Style = style! {
         Width(Length::Percent(100.0))
         FlexGrow(1.0)
@@ -2655,6 +2746,7 @@ pub(crate) fn mount_center_stage(
     view! {
         column {
             style: stage_style
+            { export_banner_host }
             { body_host }
         }
     }

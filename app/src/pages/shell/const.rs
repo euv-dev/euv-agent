@@ -196,6 +196,9 @@ pub const SHELL_PICKER_CLOSE_A11Y: &str = "Close New Chat Target Picker";
 /// Accessible label for the New Chat Target Picker dialog surface.
 pub const SHELL_PICKER_DIALOG_A11Y: &str = "Select New Chat Execution Target";
 
+/// Accessible label for the 1-click sanitized conversation export header button.
+pub const SHELL_BTN_EXPORT: &str = "Export";
+
 /// Maximum logical width in pixels for the New Chat Target Picker dialog card.
 pub(crate) const SHELL_PICKER_MAX_W_PX: f32 = 340.0;
 
@@ -213,3 +216,9 @@ pub(crate) const SHELL_PICKER_ICON_PX: f32 = 15.0;
 
 /// Logical diameter in pixels of the paired PC online status dot inside the target picker.
 pub(crate) const SHELL_PICKER_DOT_PX: f32 = 6.0;
+
+/// Accessible label for dismissing the sanitized export confirmation banner.
+pub(crate) const SHELL_BTN_DISMISS_EXPORT: &str = "Dismiss Export Notice";
+
+/// Logical square icon size in pixels for the export confirmation check icon.
+pub(crate) const SHELL_EXPORT_ICON_PX: f32 = 14.0;

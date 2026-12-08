@@ -525,6 +525,9 @@ pub struct AgentClientState {
     /// Reactive status banner caption shown across views.
     #[get(type(copy))]
     pub(crate) status_banner: Signal<String>,
+    /// Reactive dismissible confirmation banner caption shown after sanitized transcript exports.
+    #[get(type(copy))]
+    pub(crate) export_notice: Signal<String>,
     /// Current workspace root directory tree rendered in the right Code Explorer.
     #[get(type(copy))]
     pub(crate) workspace_tree: Signal<FileTreeNode>,

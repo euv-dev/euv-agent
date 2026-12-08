@@ -1,0 +1,259 @@
+use super::*;
+
+#[test]
+fn app_export_active_thread_scrubs_all_live_secrets_and_exports_full_chronological_record() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("app-privacy-export-full");
+    seed_sample_workspace(&ws);
+    let (mut app, state): (App, AgentClientState) = create_agent_app_with_viewport(
+        true,
+        RenderMode::Software,
+        1280,
+        800,
+        1.0,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    )
+    .unwrap();
+    let _: FrameStats = settle_app_animations(&mut app);
+    let vault_secret: &str = "vault-live-secret-99887766";
+    let model_secret: &str = "custom-model-live-key-55443322";
+    let voice_secret: &str = "voice-live-api-secret-11223344";
+    let peer_secret: &str = "peer-bridge-live-token-66778899";
+    let paired_pc_secret: &str = "paired-pc-live-token-33445566";
+    let a2a_secret: &str = "a2a-peer-live-bearer-77889900";
+    let mut vault: SecretVaultStore = SecretVaultStore::default();
+    let _: Option<String> = vault
+        .get_mut_secrets()
+        .insert("custom.vault.secret".to_string(), vault_secret.to_string());
+    let vault_path: PathBuf = state.active_secrets_vault_path();
+    save_secret_vault(&vault_path, &vault).unwrap();
+    let mut store: ModelConfigStore = state.get_model_store().get_untracked();
+    let mut profile: ModelProviderProfile = ModelProviderProfile::default();
+    let _: &mut ModelProviderProfile = profile
+        .set_id("test-prov".to_string())
+        .set_name("Test Provider".to_string())
+        .set_api_key(model_secret.to_string());
+    store.get_mut_profiles().push(profile);
+    let _: bool = state.get_model_store().set(store);
+    let mut voice_cfg: VoiceConfig = state.get_voice_config().get_untracked();
+    let _: &mut VoiceConfig = voice_cfg.set_api_key(voice_secret.to_string());
+    let _: bool = state.get_voice_config().set(voice_cfg);
+    let mut peer_cfg: PeerConnectionConfig = state.get_peer_connection().get_untracked();
+    let _: &mut PeerConnectionConfig = peer_cfg.set_auth_token(peer_secret.to_string());
+    let _: bool = state.get_peer_connection().set(peer_cfg);
+    let mut paired_pc: PairedPcProfile = PairedPcProfile::default();
+    let _: &mut PairedPcProfile = paired_pc
+        .set_id("pc-1".to_string())
+        .set_name("Office Mac".to_string())
+        .set_token(paired_pc_secret.to_string());
+    let _: bool = state.get_paired_pcs().set(vec![paired_pc]);
+    let mut a2a_peer: A2aPeerProfile = A2aPeerProfile::default();
+    let _: &mut A2aPeerProfile = a2a_peer
+        .set_name("Remote Agent".to_string())
+        .set_bearer_token(a2a_secret.to_string());
+    let _: bool = state.get_a2a_peers().set(vec![a2a_peer]);
+    let mut user_msg: ChatMessageData = ChatMessageData::new(
+        "m-user-1".to_string(),
+        ChatRole::User,
+        "You".to_string(),
+        format!(
+            "Debug {vault_secret} {model_secret} {voice_secret} on /Users/alice/repo email alice@example.com phone 13812345678 ip 192.168.1.50"
+        ),
+        "14:00:00".to_string(),
+    );
+    let _: &mut ChatMessageData = user_msg.set_attachments(vec![ChatAttachment::new(
+        "/Users/alice/secret.png".to_string(),
+        "image/png".to_string(),
+        "12 KB".to_string(),
+    )]);
+    let mut asst_msg: ChatMessageData = ChatMessageData::new(
+        "m-asst-1".to_string(),
+        ChatRole::Assistant,
+        "Agent".to_string(),
+        format!("Checked {peer_secret} and {paired_pc_secret} on v0.1.0 (127.0.0.1)."),
+        "14:00:05".to_string(),
+    );
+    let _: &mut ChatMessageData = asst_msg.set_citations(vec![CitationSource::new(
+        1,
+        "Private Git".to_string(),
+        "https://alice:topsecret@git.example.com/repo".to_string(),
+        "repo snippet".to_string(),
+    )]);
+    let _: bool = state.get_chat_messages().set(vec![user_msg, asst_msg]);
+    let mut call_rec: AgentCallRecord = AgentCallRecord::new(
+        "call-exp-1".to_string(),
+        AgentCallCategory::ToolCall,
+        "shell".to_string(),
+        "run_command".to_string(),
+        format!("{{\"cmd\":\"echo {a2a_secret}\"}}"),
+        AgentCallStatus::Succeeded,
+    );
+    let _: &mut AgentCallRecord = call_rec
+        .set_message_id("m-asst-1".to_string())
+        .set_output_text("token=sk-proj-1234567890abcdefABCDEF".to_string())
+        .set_duration_ms(42)
+        .set_timestamp("14:00:02".to_string());
+    let _: bool = state.get_thread_call_records().set(vec![call_rec]);
+    let mut reasonings: BTreeMap<String, String> = BTreeMap::new();
+    let _: Option<String> = reasonings.insert(
+        "m-asst-1".to_string(),
+        format!("Thinking about {vault_secret} and 123-45-6789."),
+    );
+    let _: bool = state.get_message_reasonings().set(reasonings);
+    let mut timelines: BTreeMap<String, Vec<ChatTimelineSegment>> = BTreeMap::new();
+    let _: Option<Vec<ChatTimelineSegment>> = timelines.insert(
+        "m-asst-1".to_string(),
+        vec![
+            ChatTimelineSegment::Reasoning {
+                text: format!("Step 1 reasoning with {vault_secret}"),
+            },
+            ChatTimelineSegment::Call {
+                call_id: "call-exp-1".to_string(),
+            },
+            ChatTimelineSegment::Text {
+                markdown: format!(
+                    "Step 3 summary with {peer_secret} and {paired_pc_secret} on v0.1.0 127.0.0.1."
+                ),
+            },
+            ChatTimelineSegment::DynamicBlock { block_index: 0 },
+        ],
+    );
+    let _: bool = state.get_message_timelines().set(timelines);
+    let mut blocks: BTreeMap<String, Vec<DynamicUiBlock>> = BTreeMap::new();
+    let _: Option<Vec<DynamicUiBlock>> = blocks.insert(
+        "m-asst-1".to_string(),
+        vec![DynamicUiBlock::KeyValues {
+            title: "Diagnostics".to_string(),
+            items: vec![DynamicKeyValue::new(
+                "Auth".to_string(),
+                a2a_secret.to_string(),
+            )],
+        }],
+    );
+    let _: bool = state.get_message_blocks().set(blocks);
+    let mut charter: TaskCharter =
+        TaskCharter::new(format!("Protect {model_secret} during export"));
+    let _: &mut TaskCharter = charter.set_current_focus("Audit exports".to_string());
+    let _: bool = state.get_task_charter().set(charter);
+    let mut metrics: CoordinationMetrics = CoordinationMetrics::default();
+    let _: &mut CoordinationMetrics = metrics
+        .set_tool_calls_attempted(1)
+        .set_tool_calls_succeeded(1);
+    let _: bool = state.get_coordination_metrics().set(metrics);
+    let (md_path, md_stats): (PathBuf, RedactionStats) = state
+        .export_active_thread_with_notice(ExportFormat::Markdown)
+        .unwrap();
+    let (json_path, json_stats): (PathBuf, RedactionStats) = state
+        .export_active_thread_with_notice(ExportFormat::Json)
+        .unwrap();
+    assert_eq!(
+        md_path.parent(),
+        Some(ws.join(PRIVACY_EXPORT_DIR_NAME).as_path())
+    );
+    assert_eq!(
+        json_path.parent(),
+        Some(ws.join(PRIVACY_EXPORT_DIR_NAME).as_path())
+    );
+    assert!(md_stats.total() >= 10);
+    assert!(json_stats.total() >= 10);
+    let notice: String = state.get_export_notice().get_untracked();
+    assert!(notice.contains(&json_path.display().to_string()));
+    assert!(notice.contains("redacted"));
+    let _: FrameStats = settle_app_animations(&mut app);
+    state.dismiss_export_notice();
+    assert!(state.get_export_notice().get_untracked().is_empty());
+    let md_raw: String = fs::read_to_string(&md_path).unwrap();
+    let json_raw: String = fs::read_to_string(&json_path).unwrap();
+    let all_live_secrets: [&str; 12] = [
+        vault_secret,
+        model_secret,
+        voice_secret,
+        peer_secret,
+        paired_pc_secret,
+        a2a_secret,
+        "sk-proj-1234567890abcdefABCDEF",
+        "/Users/alice",
+        "alice@example.com",
+        "13812345678",
+        "192.168.1.50",
+        "topsecret",
+    ];
+    for &(kind, text) in &[("markdown", md_raw.as_str()), ("json", json_raw.as_str())] {
+        for secret in all_live_secrets.iter() {
+            assert!(!text.contains(secret), "{kind} export leaked: {secret}");
+        }
+        assert!(text.contains("v0.1.0"));
+        assert!(text.contains("127.0.0.1"));
+        assert!(text.contains(REDACTED_SECRET_MARKER));
+    }
+    let parsed: Value = from_str::<Value>(&json_raw).unwrap();
+    assert!(parsed["redaction_summary"]["total"].as_u64().unwrap() >= 10);
+    assert!(parsed["task_charter"].is_object());
+    assert!(parsed["coordination_metrics"].is_object());
+    assert_eq!(
+        parsed["messages"][1]["timeline"].as_array().unwrap().len(),
+        4
+    );
+    state.submit_user_input("/export json");
+    let _: FrameStats = settle_app_animations(&mut app);
+    let chat_msgs: Vec<ChatMessageData> = state.get_chat_messages().get_untracked();
+    let last_reply: &str = chat_msgs.last().unwrap().get_content().as_str();
+    assert!(last_reply.contains("Exported privacy-redacted conversation"));
+    assert!(last_reply.contains("redacted"));
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn app_header_export_button_triggers_sanitized_export_and_renders_confirmation_banner() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("app-privacy-export-ui");
+    seed_sample_workspace(&ws);
+    let (mut app, state): (App, AgentClientState) = create_agent_app_with_viewport(
+        true,
+        RenderMode::Software,
+        1280,
+        800,
+        1.0,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    )
+    .unwrap();
+    let _: FrameStats = settle_app_animations(&mut app);
+    let export_btn_pos: Option<(f32, f32)> = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            for (idx, node) in tree.get_nodes().iter().enumerate() {
+                if !node.get_alive() {
+                    continue;
+                }
+                let matched: bool = node.a11y_props_ref().is_some_and(|a: &A11yProps| {
+                    a.get_role() == A11yRole::Button && a.get_label() == SHELL_BTN_EXPORT
+                });
+                if matched {
+                    let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                    if let Some(bounds) = tree.node_screen_bounds(nid) {
+                        return Some((
+                            bounds.get_x() + bounds.get_width() * 0.5,
+                            bounds.get_y() + bounds.get_height() * 0.5,
+                        ));
+                    }
+                }
+            }
+            None
+        },
+        None,
+    );
+    let (bx, by): (f32, f32) = export_btn_pos.expect("Export header icon button must be mounted");
+    let wid: WindowId = app.get_window_state().get_id();
+    let ev: PointerEvent = PointerEvent::mouse(bx, by);
+    app.dispatch_window_event(WindowEvent::PointerMove(wid, ev));
+    app.dispatch_window_event(WindowEvent::PointerDown(wid, ev));
+    app.dispatch_window_event(WindowEvent::PointerUp(wid, ev));
+    let _: FrameStats = settle_app_animations(&mut app);
+    let notice: String = state.get_export_notice().get_untracked();
+    assert!(notice.contains("Exported sanitized transcript to"));
+    assert!(notice.contains(PRIVACY_EXPORT_DIR_NAME));
+    let exports_dir: PathBuf = ws.join(PRIVACY_EXPORT_DIR_NAME);
+    assert!(exports_dir.is_dir());
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}

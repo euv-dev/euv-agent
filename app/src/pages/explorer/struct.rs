@@ -2,7 +2,7 @@ use super::*;
 
 /// Decoded embedded official `vscode-icons` bundle holding the parsed theme, raw manifest JSON, and all 1,664 SVG payloads.
 #[derive(Clone, Data, Debug)]
-pub struct EmbeddedVscodeIconsBundle {
+pub struct AgentEmbeddedVscodeIconsBundle {
     /// Parsed `VscodeIconTheme` containing all `iconDefinitions`, `light` overrides, and VS Code language mappings.
     pub(crate) theme: Arc<VscodeIconTheme>,
     /// Raw UTF-8 `vsicons-icon-theme.json` manifest extracted from the compiled-in bundle.

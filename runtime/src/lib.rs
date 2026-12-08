@@ -19,6 +19,7 @@ mod omni_tools;
 mod pairing;
 mod plugin_exec;
 mod preferences_store;
+mod privacy_export;
 mod progressive_loader;
 mod scheduler;
 mod skills;
@@ -33,8 +34,8 @@ mod tests;
 pub use {
     a2a::*, analytics::*, bridge::*, chat_modes::*, command_exec::*, config_store::*,
     coordination::*, engine::*, llm::*, mcp_client::*, omni_tools::*, pairing::*, plugin_exec::*,
-    preferences_store::*, progressive_loader::*, scheduler::*, skills::*, swarm_runner::*,
-    voice::*, workspace::*,
+    preferences_store::*, privacy_export::*, progressive_loader::*, scheduler::*, skills::*,
+    swarm_runner::*, voice::*, workspace::*,
 };
 
 #[cfg(all(not(target_arch = "wasm32"), target_os = "windows"))]
@@ -91,6 +92,7 @@ use {
     },
     euv_agent_protocol::*,
     lombok_macros::{Data, New},
+    serde::{Deserialize, Serialize},
     serde_json::{Error, Map, Value, from_str, to_string, to_string_pretty, to_value},
     tokio::sync::{Notify, RwLock, RwLockReadGuard, RwLockWriteGuard},
 };

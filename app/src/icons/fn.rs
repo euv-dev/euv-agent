@@ -1522,6 +1522,24 @@ fn draw_icon_phone_off(dl: &mut DisplayList, grid: (f32, f32, f32), color: Color
     icon_seg(dl, grid, (3.4, 3.4), (20.6, 20.6), (color, sw * 1.05));
 }
 
+/// Draws the `Export` tray-and-upward-arrow vector icon representing privacy-redacted transcript export.
+///
+/// # Arguments
+///
+/// - `&mut DisplayList` - Destination vector display list.
+/// - `(f32, f32, f32)` - Optical grid transform.
+/// - `Color` - Primary foreground color.
+/// - `f32` - Primary stroke width in logical pixels.
+fn draw_icon_export(dl: &mut DisplayList, grid: (f32, f32, f32), color: Color, sw: f32) {
+    let paint: (Color, f32) = (color, sw);
+    icon_seg(dl, grid, (12.0, 15.0), (12.0, 4.2), paint);
+    icon_seg(dl, grid, (8.2, 8.0), (12.0, 4.2), paint);
+    icon_seg(dl, grid, (15.8, 8.0), (12.0, 4.2), paint);
+    icon_seg(dl, grid, (4.5, 14.0), (4.5, 18.8), paint);
+    icon_seg(dl, grid, (19.5, 14.0), (19.5, 18.8), paint);
+    icon_seg(dl, grid, (4.5, 18.8), (19.5, 18.8), paint);
+}
+
 /// Draws an exquisite `24x24` optical-grid vector icon for `glyph` directly into `dl` inside `bounds`.
 ///
 /// # Arguments
@@ -1565,6 +1583,7 @@ pub fn draw_exquisite_app_icon(
         AppIconGlyph::Close => draw_icon_close(dl, grid, color, sw),
         AppIconGlyph::Menu => draw_icon_menu(dl, grid, color, sw),
         AppIconGlyph::Trash => draw_icon_trash(dl, grid, color, sw),
+        AppIconGlyph::Export => draw_icon_export(dl, grid, color, sw),
     }
 }
 
@@ -1616,6 +1635,7 @@ pub fn draw_exquisite_icon_by_key(key: &str, bounds: Rect, dl: &mut DisplayList,
         ICON_KEY_CLOSE => draw_icon_close(dl, grid, color, sw),
         ICON_KEY_MENU => draw_icon_menu(dl, grid, color, sw),
         ICON_KEY_TRASH => draw_icon_trash(dl, grid, color, sw),
+        ICON_KEY_EXPORT => draw_icon_export(dl, grid, color, sw),
         _ => draw_icon_sparkles(dl, grid, color, sw),
     }
 }

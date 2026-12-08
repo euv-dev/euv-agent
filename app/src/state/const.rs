@@ -974,11 +974,26 @@ pub(crate) const EXT_WEBP: &str = "webp";
 /// Export format selector token for JSON conversation export.
 pub(crate) const EXPORT_FMT_JSON: &str = "json";
 
-/// File extension for Markdown conversation exports.
-pub(crate) const EXPORT_EXT_MD: &str = "md";
-
 /// Filename prefix for exported conversation artifacts.
 pub(crate) const EXPORT_FILE_PREFIX: &str = "euv-agent-export-";
+
+/// Log source tag for sanitized conversation transcript exports.
+pub(crate) const LOG_SRC_EXPORT: &str = "export";
+
+/// ISO-like local timestamp format recorded in exported transcript headers.
+pub(crate) const EXPORT_TIMESTAMP_FMT: &str = "%Y-%m-%d %H:%M:%S";
+
+/// Canonical exported role tag for user turns.
+pub(crate) const EXPORT_ROLE_USER: &str = "user";
+
+/// Canonical exported role tag for assistant turns.
+pub(crate) const EXPORT_ROLE_ASSISTANT: &str = "assistant";
+
+/// Canonical exported role tag for system notices.
+pub(crate) const EXPORT_ROLE_SYSTEM: &str = "system";
+
+/// Fallback thread identifier when exporting standalone message slices without a thread ID.
+pub(crate) const EXPORT_DEFAULT_THREAD_ID: &str = "active-thread";
 
 /// Legacy Swarm plugin subcommands forwarded to `SwarmPlugin` and runtime RPC management.
 pub(crate) const LEGACY_SWARM_RPC_SUBCMDS: [&str; 7] =

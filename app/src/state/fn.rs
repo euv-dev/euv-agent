@@ -1760,36 +1760,75 @@ pub(crate) fn pick_native_attachment_file_dialog(
     }
 }
 
-/// Formats a conversation thread into a clean standalone Markdown transcript suitable for `/export md`.
+/// Converts a [`ChatMessageData`] slice paired with per-message timelines, reasoning traces, and dynamic blocks into [`ExportMessageRecord`] entries.
 ///
 /// # Arguments
 ///
-/// - `&str` - Thread display title.
 /// - `&[ChatMessageData]` - Ordered chat messages.
+/// - `&BTreeMap<String, Vec<ChatTimelineSegment>>` - Chronological segment timelines keyed by message ID.
+/// - `&BTreeMap<String, String>` - Model thinking/reasoning traces keyed by message ID.
+/// - `&BTreeMap<String, Vec<DynamicUiBlock>>` - Mounted dynamic UI blocks keyed by message ID.
 ///
 /// # Returns
 ///
-/// - `String` - Exported Markdown document.
+/// - `Vec<ExportMessageRecord>` - Complete chronological message records ready for [`ConversationExportInput`].
 #[must_use]
-pub fn format_thread_export_markdown(title: &str, messages: &[ChatMessageData]) -> String {
-    let mut lines: Vec<String> = Vec::with_capacity(messages.len() * 4 + 2);
-    lines.push(format!("# {title}"));
-    lines.push(String::new());
+pub fn build_export_messages(
+    messages: &[ChatMessageData],
+    timelines: &BTreeMap<String, Vec<ChatTimelineSegment>>,
+    reasonings: &BTreeMap<String, String>,
+    blocks_by_msg: &BTreeMap<String, Vec<DynamicUiBlock>>,
+) -> Vec<ExportMessageRecord> {
+    let mut export_msgs: Vec<ExportMessageRecord> = Vec::with_capacity(messages.len());
     for msg in messages.iter() {
-        let role_label: &str = match msg.get_role() {
-            ChatRole::User => CHAT_AUTHOR_USER,
-            ChatRole::Assistant => msg.get_author().as_str(),
-            ChatRole::System => CHAT_AUTHOR_CLIENT,
+        let role_str: &str = match msg.get_role() {
+            ChatRole::User => EXPORT_ROLE_USER,
+            ChatRole::Assistant => EXPORT_ROLE_ASSISTANT,
+            ChatRole::System => EXPORT_ROLE_SYSTEM,
         };
-        lines.push(format!("## {role_label} ({})", msg.get_timestamp()));
-        lines.push(String::new());
-        lines.push(msg.get_content().clone());
-        lines.push(String::new());
+        let author_str: String = match msg.get_role() {
+            ChatRole::User => CHAT_AUTHOR_USER.to_string(),
+            ChatRole::Assistant => msg.get_author().clone(),
+            ChatRole::System => CHAT_AUTHOR_CLIENT.to_string(),
+        };
+        let msg_id: &str = msg.get_id().as_str();
+        let timeline: Vec<ChatTimelineSegment> = timelines.get(msg_id).cloned().unwrap_or_default();
+        let reasoning: String = reasonings.get(msg_id).cloned().unwrap_or_default();
+        let dynamic_blocks: Vec<DynamicUiBlock> =
+            blocks_by_msg.get(msg_id).cloned().unwrap_or_default();
+        let attachments: Vec<ExportAttachmentMeta> = msg
+            .get_attachments()
+            .iter()
+            .map(|att: &ChatAttachment| {
+                ExportAttachmentMeta::new(att.get_name().clone(), att.get_mime().clone(), 0)
+            })
+            .collect();
+        let citations: Vec<ExportCitation> = msg
+            .get_citations()
+            .iter()
+            .map(|cit: &CitationSource| {
+                ExportCitation::new(cit.get_title().clone(), cit.get_url().clone())
+            })
+            .collect();
+        let mut rec: ExportMessageRecord = ExportMessageRecord::new(
+            msg.get_id().clone(),
+            role_str.to_string(),
+            author_str,
+            msg.get_timestamp().clone(),
+            msg.get_content().clone(),
+        );
+        let _: &mut ExportMessageRecord = rec
+            .set_reasoning(reasoning)
+            .set_timeline(timeline)
+            .set_dynamic_blocks(dynamic_blocks)
+            .set_attachments(attachments)
+            .set_citations(citations);
+        export_msgs.push(rec);
     }
-    lines.join("\n")
+    export_msgs
 }
 
-/// Formats a conversation thread into pretty-printed JSON suitable for `/export json`.
+/// Formats a conversation thread into privacy-redacted Markdown via the guaranteed [`export_sanitized_transcript`] pipeline.
 ///
 /// # Arguments
 ///
@@ -1798,17 +1837,56 @@ pub fn format_thread_export_markdown(title: &str, messages: &[ChatMessageData]) 
 ///
 /// # Returns
 ///
-/// - `Result<String, String>` - Pretty JSON export string or serialization error.
+/// - `String` - Exported privacy-redacted Markdown document.
+#[must_use]
+pub fn format_thread_export_markdown(title: &str, messages: &[ChatMessageData]) -> String {
+    let empty_timelines: BTreeMap<String, Vec<ChatTimelineSegment>> = BTreeMap::new();
+    let empty_reasonings: BTreeMap<String, String> = BTreeMap::new();
+    let empty_blocks: BTreeMap<String, Vec<DynamicUiBlock>> = BTreeMap::new();
+    let export_msgs: Vec<ExportMessageRecord> =
+        build_export_messages(messages, &empty_timelines, &empty_reasonings, &empty_blocks);
+    let exported_at: String = Local::now().format(EXPORT_TIMESTAMP_FMT).to_string();
+    let input: ConversationExportInput = ConversationExportInput::new(
+        EXPORT_DEFAULT_THREAD_ID.to_string(),
+        title.to_string(),
+        exported_at,
+        String::new(),
+        export_msgs,
+    );
+    export_sanitized_transcript(&input, ExportFormat::Markdown)
+        .map(|payload: SanitizedExportPayload| payload.as_str().to_string())
+        .unwrap_or_default()
+}
+
+/// Formats a conversation thread into privacy-redacted pretty-printed JSON via the guaranteed [`export_sanitized_transcript`] pipeline.
+///
+/// # Arguments
+///
+/// - `&str` - Thread display title.
+/// - `&[ChatMessageData]` - Ordered chat messages.
+///
+/// # Returns
+///
+/// - `Result<String, String>` - Privacy-redacted pretty JSON export string or error.
 pub fn format_thread_export_json(
     title: &str,
     messages: &[ChatMessageData],
 ) -> Result<String, String> {
-    let msg_vals: Vec<Value> = messages.iter().map(chat_message_to_json_value).collect();
-    let payload: Value = json!({
-        TKEY_TITLE: title,
-        TKEY_MESSAGES: msg_vals,
-    });
-    to_string_pretty(&payload).map_err(|err: serde_json::Error| err.to_string())
+    let empty_timelines: BTreeMap<String, Vec<ChatTimelineSegment>> = BTreeMap::new();
+    let empty_reasonings: BTreeMap<String, String> = BTreeMap::new();
+    let empty_blocks: BTreeMap<String, Vec<DynamicUiBlock>> = BTreeMap::new();
+    let export_msgs: Vec<ExportMessageRecord> =
+        build_export_messages(messages, &empty_timelines, &empty_reasonings, &empty_blocks);
+    let exported_at: String = Local::now().format(EXPORT_TIMESTAMP_FMT).to_string();
+    let input: ConversationExportInput = ConversationExportInput::new(
+        EXPORT_DEFAULT_THREAD_ID.to_string(),
+        title.to_string(),
+        exported_at,
+        String::new(),
+        export_msgs,
+    );
+    let payload: SanitizedExportPayload = export_sanitized_transcript(&input, ExportFormat::Json)?;
+    Ok(payload.as_str().to_string())
 }
 
 /// Appends a streaming model reasoning delta onto `timeline` at its exact chronological arrival position.

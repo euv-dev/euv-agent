@@ -64,6 +64,9 @@ pub const ICON_KEY_PHONE_OFF: &str = "phone_off";
 /// Icon lookup key for muted microphone actions.
 pub const ICON_KEY_MIC_OFF: &str = "mic_off";
 
+/// Icon lookup key for privacy-redacted conversation export actions.
+pub const ICON_KEY_EXPORT: &str = "export";
+
 /// Optical vector coordinate grid extent (`24x24` standard Lucide and SF Symbols live grid).
 pub(crate) const ICON_GRID_UNITS: f32 = 24.0;
 

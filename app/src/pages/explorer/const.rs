@@ -78,20 +78,20 @@ pub const EXP_WS_RECENT_LABEL: &str = "Recent";
 pub const EXP_WS_PARENT_PATH: &str = "..";
 
 /// Compiled-in zlib-compressed complete official `vscode-icons` 13.0.0 bundle (`vsicons-icon-theme.json`, VS Code language mappings, and all 1,664 `.svg` icons).
-pub const VSCODE_ICONS_BUNDLE_BYTES: &[u8] =
+pub const AGENT_VSCODE_ICONS_BUNDLE_BYTES: &[u8] =
     include_bytes!("../../../assets/vscode_icons_bundle.bin");
 
 /// Expected 4-byte magic header prefix (`"EVIC"`) of the embedded `vscode-icons` binary bundle.
-pub const VSCODE_ICONS_BUNDLE_MAGIC: [u8; 4] = *b"EVIC";
+pub const AGENT_VSCODE_ICONS_BUNDLE_MAGIC: [u8; 4] = *b"EVIC";
 
 /// Binary format version of the embedded `vscode-icons` bundle.
-pub const VSCODE_ICONS_BUNDLE_VERSION: u32 = 1;
+pub const AGENT_VSCODE_ICONS_BUNDLE_VERSION: u32 = 1;
 
 /// Embedded icon theme identifier passed to `VscodeIconTheme::from_manifest_json`.
-pub const VSCODE_ICONS_THEME_ID: &str = "vscode-icons";
+pub const AGENT_VSCODE_ICONS_THEME_ID: &str = "vscode-icons";
 
-/// Total number of official `.svg` icon files packed into `VSCODE_ICONS_BUNDLE_BYTES`.
-pub const VSCODE_ICONS_EXPECTED_SVG_COUNT: usize = 1664;
+/// Total number of official `.svg` icon files packed into `AGENT_VSCODE_ICONS_BUNDLE_BYTES`.
+pub const AGENT_VSCODE_ICONS_EXPECTED_SVG_COUNT: usize = 1664;
 
 #[cfg(target_arch = "wasm32")]
 pub(crate) const EXP_EXT_RUST: [&str; 1] = ["rs"];

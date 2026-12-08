@@ -12,12 +12,12 @@ fn count_opaque_alpha_pixels(icon: &VscodeRasterIcon) -> usize {
 #[test]
 fn embedded_vscode_icons_bundle_has_complete_1664_svgs_and_zero_missing_manifest_icons() {
     let isolated_root: PathBuf = make_app_temp_dir("vscode-icons-manifest-audit");
-    let bundle: EmbeddedVscodeIconsBundle =
-        decode_embedded_vscode_icons_bundle_into(&isolated_root)
+    let bundle: AgentEmbeddedVscodeIconsBundle =
+        agent_decode_embedded_vscode_icons_bundle_into(&isolated_root)
             .expect("decode embedded vscode-icons bundle");
     assert_eq!(
         bundle.get_svg_by_name().len(),
-        VSCODE_ICONS_EXPECTED_SVG_COUNT
+        AGENT_VSCODE_ICONS_EXPECTED_SVG_COUNT
     );
     let parsed: Value =
         from_str(bundle.get_manifest_json()).expect("parse embedded vsicons-icon-theme.json");
@@ -72,8 +72,9 @@ fn embedded_vscode_icons_rasterize_common_and_specialized_folders_and_files_with
  {
     let fake_home: PathBuf = make_app_temp_dir("vscode-icons-no-host-vscode");
     let cache_root: PathBuf = fake_home.join("isolated-icon-cache");
-    let bundle: EmbeddedVscodeIconsBundle = decode_embedded_vscode_icons_bundle_into(&cache_root)
-        .expect("decode embedded bundle into isolated temp home");
+    let bundle: AgentEmbeddedVscodeIconsBundle =
+        agent_decode_embedded_vscode_icons_bundle_into(&cache_root)
+            .expect("decode embedded bundle into isolated temp home");
     let theme: &VscodeIconTheme = bundle.get_theme().as_ref();
     let folders: [&str; 18] = [
         "src",
@@ -195,11 +196,11 @@ fn embedded_vscode_icons_rasterize_common_and_specialized_folders_and_files_with
         }
     }
     let helper_file_raster: VscodeRasterIcon =
-        embedded_vscode_file_raster_icon("Cargo.toml", ThemeMode::Dark, false)
+        agent_embedded_vscode_file_raster_icon("Cargo.toml", ThemeMode::Dark, false)
             .expect("helper rasterize Cargo.toml");
     assert!(count_opaque_alpha_pixels(&helper_file_raster) > 20);
     let helper_folder_raster: VscodeRasterIcon =
-        embedded_vscode_folder_raster_icon("src", true, false, ThemeMode::Light, false)
+        agent_embedded_vscode_folder_raster_icon("src", true, false, ThemeMode::Light, false)
             .expect("helper rasterize src open folder");
     assert!(count_opaque_alpha_pixels(&helper_folder_raster) > 20);
     let _: Result<(), io::Error> = fs::remove_dir_all(&fake_home);

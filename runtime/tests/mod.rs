@@ -14,6 +14,7 @@ mod omni_tools;
 mod pairing;
 mod plugin_exec;
 mod preferences_store;
+mod privacy_export;
 mod progressive_loader;
 mod scheduler;
 mod skills;
