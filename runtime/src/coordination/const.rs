@@ -11,10 +11,10 @@ pub const TOOL_DESC_UPDATE_TASK_CHARTER: &str = "Pin or update the active TaskCh
 pub const TOOL_DESC_EXPAND_TOOLSET: &str = "Unlock additional authorized tool domains (workspace_write, shell, client_control, schedule, voice, analytics, subagent, mcp, a2a) for the remainder of this turn.";
 
 /// Default number of most recent tool-calling rounds retained at full fidelity during observation folding.
-pub const DEFAULT_OBSERVATION_KEEP_ROUNDS: usize = 2;
+pub const DEFAULT_OBSERVATION_KEEP_ROUNDS: usize = 8;
 
 /// Aggressive number of most recent tool-calling rounds retained when context occupancy is >= 60%.
-pub const AGGRESSIVE_OBSERVATION_KEEP_ROUNDS: usize = 1;
+pub const AGGRESSIVE_OBSERVATION_KEEP_ROUNDS: usize = 3;
 
 /// Context occupancy percentage triggering aggressive observation folding (`60%`).
 pub const BUDGET_AGGRESSIVE_FOLD_PCT: u8 = 60;

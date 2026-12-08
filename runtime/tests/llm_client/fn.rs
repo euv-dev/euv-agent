@@ -1669,3 +1669,453 @@ fn multi_tool_partial_approval_suspended_convo_preserves_every_tool_call_id_clea
     assert_eq!(repaired_ids, vec!["c_read", "c_write", "c_cmd"]);
     let _: Result<(), io::Error> = fs::remove_dir_all(&root);
 }
+
+fn spawn_recording_sse_mock_server(
+    sse_bodies: Vec<&'static str>,
+) -> (String, Arc<RwLock<Vec<String>>>, JoinHandle<()>) {
+    let listener: TcpListener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr: String = format!("http://{}", listener.local_addr().unwrap());
+    let recorded: Arc<RwLock<Vec<String>>> = Arc::new(RwLock::new(Vec::new()));
+    let recorded_bg: Arc<RwLock<Vec<String>>> = Arc::clone(&recorded);
+    let handle: JoinHandle<()> = spawn(move || {
+        for body in sse_bodies.into_iter() {
+            let Ok((mut stream, _)) = listener.accept() else {
+                break;
+            };
+            let mut req_buf: Vec<u8> = Vec::new();
+            let mut tmp: [u8; 4096] = [0_u8; 4096];
+            let mut header_end: Option<usize> = None;
+            let mut content_len: usize = 0;
+            while let Ok(n) = stream.read(&mut tmp) {
+                if n == 0 {
+                    break;
+                }
+                req_buf.extend_from_slice(&tmp[..n]);
+                if header_end.is_none()
+                    && let Some(pos) = req_buf.windows(4).position(|w: &[u8]| w == b"\r\n\r\n")
+                {
+                    let end: usize = pos + 4;
+                    header_end = Some(end);
+                    let hdr_str: String = String::from_utf8_lossy(&req_buf[..end]).to_string();
+                    for line in hdr_str.lines() {
+                        if let Some((k, v)) = line.split_once(':')
+                            && k.trim().eq_ignore_ascii_case("content-length")
+                        {
+                            content_len = v.trim().parse::<usize>().unwrap_or(0);
+                        }
+                    }
+                }
+                if let Some(end) = header_end
+                    && req_buf.len() >= end.saturating_add(content_len)
+                {
+                    break;
+                }
+            }
+            let body_slice: &[u8] = match header_end {
+                Some(end) => &req_buf[end..],
+                None => &req_buf[..],
+            };
+            recorded_bg
+                .blocking_write()
+                .push(String::from_utf8_lossy(body_slice).to_string());
+            let resp: String = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _: Result<(), io::Error> = stream.write_all(resp.as_bytes());
+            let _: Result<(), io::Error> = stream.flush();
+        }
+    });
+    (addr, recorded, handle)
+}
+
+#[test]
+fn anthropic_sse_thinking_signature_cache_tokens_echo_and_consecutive_role_merge() {
+    let cancel: AtomicBool = AtomicBool::new(false);
+    let sse: &str = concat!(
+        "event: message_start\n",
+        "data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":1,\"cache_creation_input_tokens\":400,\"cache_read_input_tokens\":1600}}}\n\n",
+        "event: content_block_start\n",
+        "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"\"}}\n\n",
+        "event: content_block_delta\n",
+        "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"First check \"}}\n\n",
+        "event: content_block_delta\n",
+        "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"Cargo.toml.\"}}\n\n",
+        "event: content_block_delta\n",
+        "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"signature_delta\",\"signature\":\"sig_part1_\"}}\n\n",
+        "event: content_block_delta\n",
+        "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"signature_delta\",\"signature\":\"part2\"}}\n\n",
+        "event: content_block_start\n",
+        "data: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"redacted_thinking\",\"data\":\"enc_blob_99\"}}\n\n",
+        "event: content_block_start\n",
+        "data: {\"type\":\"content_block_start\",\"index\":2,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n",
+        "event: content_block_delta\n",
+        "data: {\"type\":\"content_block_delta\",\"index\":2,\"delta\":{\"type\":\"text_delta\",\"text\":\"Reading file now.\"}}\n\n",
+        "event: content_block_start\n",
+        "data: {\"type\":\"content_block_start\",\"index\":3,\"content_block\":{\"type\":\"tool_use\",\"id\":\"toolu_step5_1\",\"name\":\"read_file\",\"input\":{}}}\n\n",
+        "event: content_block_delta\n",
+        "data: {\"type\":\"content_block_delta\",\"index\":3,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"path\\\":\\\"./Cargo.toml\\\"}\"}}\n\n",
+        "event: message_delta\n",
+        "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\"},\"usage\":{\"output_tokens\":88}}\n\n"
+    );
+    let mut visible_chunks: Vec<String> = Vec::new();
+    let mut reasoning_chunks: Vec<String> = Vec::new();
+    let resp: ProviderStepResponse = read_provider_sse_stream_with_reasoning(
+        ProviderWireApi::AnthropicMessages,
+        io::Cursor::new(sse.as_bytes()),
+        &cancel,
+        &mut |c: &str| visible_chunks.push(c.to_string()),
+        &mut |r: &str| reasoning_chunks.push(r.to_string()),
+    )
+    .unwrap();
+    assert!(resp.get_had_reasoning());
+    assert_eq!(resp.get_prompt_tokens(), 2001);
+    assert_eq!(resp.get_completion_tokens(), 88);
+    assert_eq!(visible_chunks.concat(), "Reading file now.");
+    assert_eq!(reasoning_chunks.concat(), "First check Cargo.toml.");
+    assert_eq!(resp.get_reasoning_text(), "First check Cargo.toml.");
+    assert_eq!(resp.get_thinking_blocks().len(), 2);
+    assert_eq!(
+        resp.get_thinking_blocks()[0].get_kind(),
+        THINKING_BLOCK_KIND_THINKING
+    );
+    assert_eq!(
+        resp.get_thinking_blocks()[0].get_signature(),
+        "sig_part1_part2"
+    );
+    assert_eq!(
+        resp.get_thinking_blocks()[1].get_kind(),
+        THINKING_BLOCK_KIND_REDACTED
+    );
+    assert_eq!(resp.get_thinking_blocks()[1].get_data(), "enc_blob_99");
+    let mut assistant_step: LlmChatMessage =
+        LlmChatMessage::new(LlmMessageRole::Assistant, resp.get_text().clone());
+    assistant_step.set_tool_calls(resp.get_tool_calls().clone());
+    assistant_step.set_thinking_blocks(resp.get_thinking_blocks().clone());
+    let mut tool_res: LlmChatMessage =
+        LlmChatMessage::new(LlmMessageRole::Tool, r#"{"ok":true}"#.to_string());
+    tool_res.set_tool_call_id("toolu_step5_1".to_string());
+    tool_res.set_tool_name("read_file".to_string());
+    let convo: Vec<LlmChatMessage> = vec![
+        LlmChatMessage::new(LlmMessageRole::System, "System rules".to_string()),
+        LlmChatMessage::new(LlmMessageRole::User, "First user part".to_string()),
+        LlmChatMessage::new(
+            LlmMessageRole::User,
+            "Second adjacent user part".to_string(),
+        ),
+        LlmChatMessage::new(LlmMessageRole::Assistant, String::new()),
+        LlmChatMessage::new(LlmMessageRole::Assistant, "Preface".to_string()),
+        assistant_step,
+        tool_res,
+        LlmChatMessage::new(LlmMessageRole::User, "Followup note".to_string()),
+    ];
+    let profile: ModelProviderProfile = ModelProviderProfile::with_defaults(
+        "step5".to_string(),
+        "Step-5".to_string(),
+        ProviderWireApi::AnthropicMessages,
+        "https://api.stepfun.com/anthropic".to_string(),
+        "sk-step".to_string(),
+        "step-5".to_string(),
+    );
+    let (_, body): (String, Value) = build_provider_request_payload(&profile, &convo, &[], true);
+    let msgs: &Vec<Value> = body.get(JKEY_MESSAGES).unwrap().as_array().unwrap();
+    assert_eq!(msgs.len(), 3);
+    assert_eq!(
+        msgs[0].get(JKEY_ROLE).and_then(|v: &Value| v.as_str()),
+        Some("user")
+    );
+    let u0_blocks: &Vec<Value> = msgs[0].get(JKEY_CONTENT).unwrap().as_array().unwrap();
+    assert_eq!(u0_blocks.len(), 2);
+    assert_eq!(
+        msgs[1].get(JKEY_ROLE).and_then(|v: &Value| v.as_str()),
+        Some("assistant")
+    );
+    let a1_blocks: &Vec<Value> = msgs[1].get(JKEY_CONTENT).unwrap().as_array().unwrap();
+    assert_eq!(a1_blocks.len(), 5);
+    assert_eq!(
+        a1_blocks[1].get(JKEY_TYPE).and_then(|v: &Value| v.as_str()),
+        Some("thinking")
+    );
+    assert_eq!(
+        a1_blocks[1]
+            .get(JKEY_SIGNATURE)
+            .and_then(|v: &Value| v.as_str()),
+        Some("sig_part1_part2")
+    );
+    assert_eq!(
+        a1_blocks[2].get(JKEY_TYPE).and_then(|v: &Value| v.as_str()),
+        Some("redacted_thinking")
+    );
+    assert_eq!(
+        a1_blocks[2].get(JKEY_DATA).and_then(|v: &Value| v.as_str()),
+        Some("enc_blob_99")
+    );
+    assert_eq!(
+        a1_blocks[3].get(JKEY_TYPE).and_then(|v: &Value| v.as_str()),
+        Some("text")
+    );
+    assert_eq!(
+        a1_blocks[4].get(JKEY_TYPE).and_then(|v: &Value| v.as_str()),
+        Some("tool_use")
+    );
+    assert_eq!(
+        msgs[2].get(JKEY_ROLE).and_then(|v: &Value| v.as_str()),
+        Some("user")
+    );
+    let u2_blocks: &Vec<Value> = msgs[2].get(JKEY_CONTENT).unwrap().as_array().unwrap();
+    assert_eq!(u2_blocks.len(), 2);
+    assert_eq!(
+        u2_blocks[0].get(JKEY_TYPE).and_then(|v: &Value| v.as_str()),
+        Some("tool_result")
+    );
+    assert_eq!(
+        u2_blocks[1].get(JKEY_TYPE).and_then(|v: &Value| v.as_str()),
+        Some("text")
+    );
+}
+
+#[test]
+fn openai_chat_reasoning_content_and_streaming_think_tag_splitter_arbitrary_boundaries() {
+    let cancel: AtomicBool = AtomicBool::new(false);
+    let sse: &str = concat!(
+        "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"Pre-think. \"}}]}\n\n",
+        "data: {\"choices\":[{\"delta\":{\"content\":\"<t\"}}]}\n\n",
+        "data: {\"choices\":[{\"delta\":{\"content\":\"hink>Plan step 1\\n\"}}]}\n\n",
+        "data: {\"choices\":[{\"delta\":{\"content\":\"Plan step 2</th\"}}]}\n\n",
+        "data: {\"choices\":[{\"delta\":{\"content\":\"ink>\\n\\nFinal \"}}]}\n\n",
+        "data: {\"choices\":[{\"delta\":{\"content\":\"answer < 5\"}}]}\n\n",
+        "data: [DONE]\n\n"
+    );
+    let mut visible: String = String::new();
+    let mut reasoning: String = String::new();
+    let resp: ProviderStepResponse = read_provider_sse_stream_with_reasoning(
+        ProviderWireApi::OpenAiChat,
+        io::Cursor::new(sse.as_bytes()),
+        &cancel,
+        &mut |c: &str| visible.push_str(c),
+        &mut |r: &str| reasoning.push_str(r),
+    )
+    .unwrap();
+    assert!(resp.get_had_reasoning());
+    assert_eq!(visible, "Final answer < 5");
+    assert_eq!(resp.get_text(), "Final answer < 5");
+    assert!(!visible.contains("<think>"));
+    assert!(!visible.contains("</think>"));
+    assert_eq!(reasoning, "Pre-think. Plan step 1\nPlan step 2");
+    assert_eq!(
+        resp.get_reasoning_text(),
+        "Pre-think. Plan step 1\nPlan step 2"
+    );
+    let resp_sse: &str = concat!(
+        "data: {\"type\":\"response.reasoning_summary_text.delta\",\"delta\":\"Summary part 1 \"}\n\n",
+        "data: {\"type\":\"response.reasoning_summary_text.delta\",\"delta\":\"part 2\"}\n\n",
+        "data: {\"type\":\"response.output_text.delta\",\"delta\":\"Delivered reply.\"}\n\n",
+        "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"output\":[],\"usage\":{\"input_tokens\":12,\"output_tokens\":8}}}\n\n"
+    );
+    let mut resp_vis: String = String::new();
+    let mut resp_reason: String = String::new();
+    let resp_out: ProviderStepResponse = read_provider_sse_stream_with_reasoning(
+        ProviderWireApi::OpenAiResponses,
+        io::Cursor::new(resp_sse.as_bytes()),
+        &cancel,
+        &mut |c: &str| resp_vis.push_str(c),
+        &mut |r: &str| resp_reason.push_str(r),
+    )
+    .unwrap();
+    assert!(resp_out.get_had_reasoning());
+    assert_eq!(resp_vis, "Delivered reply.");
+    assert_eq!(resp_reason, "Summary part 1 part 2");
+    assert_eq!(resp_out.get_reasoning_text(), "Summary part 1 part 2");
+}
+
+#[test]
+fn gemini_thought_part_separation_and_thought_signature_roundtrip() {
+    let cancel: AtomicBool = AtomicBool::new(false);
+    let gem_sse: &str = concat!(
+        "data: {\"candidates\":[{\"content\":{\"parts\":[{\"thought\":true,\"text\":\"Checking file layout...\"}]}}]}\n\n",
+        "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"Visible summary\"},{\"functionCall\":{\"name\":\"read_file\",\"args\":{\"path\":\"Cargo.toml\"}},\"thoughtSignature\":\"gem-thought-sig-42\"}]}}]}\n\n"
+    );
+    let mut visible: String = String::new();
+    let mut reasoning: String = String::new();
+    let resp: ProviderStepResponse = read_provider_sse_stream_with_reasoning(
+        ProviderWireApi::GeminiGenerateContent,
+        io::Cursor::new(gem_sse.as_bytes()),
+        &cancel,
+        &mut |c: &str| visible.push_str(c),
+        &mut |r: &str| reasoning.push_str(r),
+    )
+    .unwrap();
+    assert!(resp.get_had_reasoning());
+    assert_eq!(reasoning, "Checking file layout...");
+    assert_eq!(resp.get_reasoning_text(), "Checking file layout...");
+    assert_eq!(visible, "Visible summary");
+    assert_eq!(resp.get_text(), "Visible summary");
+    assert_eq!(resp.get_tool_calls().len(), 1);
+    assert_eq!(
+        resp.get_tool_calls()[0].get_thought_signature(),
+        "gem-thought-sig-42"
+    );
+    let mut model_msg: LlmChatMessage =
+        LlmChatMessage::new(LlmMessageRole::Assistant, resp.get_text().clone());
+    model_msg.set_tool_calls(resp.get_tool_calls().clone());
+    let profile: ModelProviderProfile = ModelProviderProfile::with_defaults(
+        "gem-3".to_string(),
+        "Gemini 3".to_string(),
+        ProviderWireApi::GeminiGenerateContent,
+        "https://generativelanguage.googleapis.com/v1beta".to_string(),
+        "gk".to_string(),
+        "gemini-2.5-pro".to_string(),
+    );
+    let (_, payload): (String, Value) = build_provider_request_payload(
+        &profile,
+        &[
+            LlmChatMessage::new(LlmMessageRole::User, "Read Cargo.toml".to_string()),
+            model_msg,
+        ],
+        &[],
+        true,
+    );
+    let model_parts: &Vec<Value> = payload["contents"][1]["parts"].as_array().unwrap();
+    assert_eq!(
+        model_parts[1]
+            .get(JKEY_THOUGHT_SIGNATURE)
+            .and_then(|v: &Value| v.as_str()),
+        Some("gem-thought-sig-42")
+    );
+}
+
+#[test]
+fn thinking_only_step_auto_continues_and_delivers_final_answer_with_live_reasoning_events() {
+    let root: PathBuf = make_temp_dir("llm-anthropic-thinking-e2e");
+    fs::write(root.join("note.txt"), "STEP5_DELIVERY_OK\n").unwrap();
+    let engine: AgentRuntimeEngine = AgentRuntimeEngine::create(
+        root.clone(),
+        None,
+        DevicePlatform::MacOs,
+        PermissionMode::Yolo,
+    );
+    let step_1_thinking_only: &str = concat!(
+        "event: message_start\n",
+        "data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":10,\"cache_read_input_tokens\":500}}}\n\n",
+        "event: content_block_start\n",
+        "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"\"}}\n\n",
+        "event: content_block_delta\n",
+        "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"Thinking before acting.\"}}\n\n",
+        "event: content_block_delta\n",
+        "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"signature_delta\",\"signature\":\"sig_step1\"}}\n\n",
+        "event: message_delta\n",
+        "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":20}}\n\n"
+    );
+    let step_2_tool_use: &str = concat!(
+        "event: message_start\n",
+        "data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":20,\"cache_read_input_tokens\":600}}}\n\n",
+        "event: content_block_start\n",
+        "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"\"}}\n\n",
+        "event: content_block_delta\n",
+        "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"Read ./note.txt now.\"}}\n\n",
+        "event: content_block_delta\n",
+        "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"signature_delta\",\"signature\":\"sig_step2\"}}\n\n",
+        "event: content_block_start\n",
+        "data: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"tool_use\",\"id\":\"toolu_note\",\"name\":\"read_file\",\"input\":{}}}\n\n",
+        "event: content_block_delta\n",
+        "data: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"path\\\":\\\"./note.txt\\\"}\"}}\n\n",
+        "event: message_delta\n",
+        "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\"},\"usage\":{\"output_tokens\":30}}\n\n"
+    );
+    let step_3_final: &str = concat!(
+        "event: message_start\n",
+        "data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":30,\"cache_read_input_tokens\":700}}}\n\n",
+        "event: content_block_start\n",
+        "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"\"}}\n\n",
+        "event: content_block_delta\n",
+        "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"Verified note.txt content.\"}}\n\n",
+        "event: content_block_delta\n",
+        "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"signature_delta\",\"signature\":\"sig_step3\"}}\n\n",
+        "event: content_block_start\n",
+        "data: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n",
+        "event: content_block_delta\n",
+        "data: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"Completed: note.txt contains STEP5_DELIVERY_OK.\"}}\n\n",
+        "event: message_delta\n",
+        "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":25}}\n\n"
+    );
+    let (mock_url, recorded, srv): (String, Arc<RwLock<Vec<String>>>, JoinHandle<()>) =
+        spawn_recording_sse_mock_server(vec![step_1_thinking_only, step_2_tool_use, step_3_final]);
+    let profile: ModelProviderProfile = ModelProviderProfile::with_defaults(
+        "step5-e2e".to_string(),
+        "Step-5 E2E".to_string(),
+        ProviderWireApi::AnthropicMessages,
+        mock_url,
+        "sk-step5".to_string(),
+        "step-5".to_string(),
+    );
+    let mut charter: TaskCharter = TaskCharter::default();
+    let bb: CoordinationBlackboard = CoordinationBlackboard::default();
+    let cancel: AtomicBool = AtomicBool::new(false);
+    let mut streamed_reasoning: String = String::new();
+    let mut streamed_deltas: String = String::new();
+    let turn: LlmAgentTurnResult = run_agent_turn_streaming_coordinated(
+        &engine,
+        &profile,
+        &[LlmChatMessage::new(
+            LlmMessageRole::User,
+            "Read ./note.txt and report its content.".to_string(),
+        )],
+        (&[], None, None),
+        (&mut charter, &bb, AgentCoordinationRole::Builder, 5, 75),
+        (
+            &cancel,
+            |ev: LlmStreamEvent| match ev {
+                LlmStreamEvent::ReasoningDelta(r) => streamed_reasoning.push_str(&r),
+                LlmStreamEvent::Delta(d) => streamed_deltas.push_str(&d),
+                _ => {}
+            },
+            |_: &PluginToolCallRequest| None,
+        ),
+    )
+    .unwrap();
+    srv.join().unwrap();
+    assert_eq!(MAX_PREMATURE_STOP_RETRIES, 3);
+    let reqs: Vec<String> = recorded.blocking_read().clone();
+    assert_eq!(reqs.len(), 3);
+    assert!(reqs[1].contains(MSG_CONTINUE_THINKING_ONLY_PROMPT));
+    let req3_json: Value = from_str(&reqs[2]).unwrap();
+    let req3_msgs: &Vec<Value> = req3_json.get(JKEY_MESSAGES).unwrap().as_array().unwrap();
+    let req3_assistant_blocks: &Vec<Value> =
+        req3_msgs[1].get(JKEY_CONTENT).unwrap().as_array().unwrap();
+    assert_eq!(
+        req3_assistant_blocks[0]
+            .get(JKEY_TYPE)
+            .and_then(|v: &Value| v.as_str()),
+        Some("thinking")
+    );
+    assert_eq!(
+        req3_assistant_blocks[0]
+            .get(JKEY_SIGNATURE)
+            .and_then(|v: &Value| v.as_str()),
+        Some("sig_step2")
+    );
+    assert_eq!(
+        req3_assistant_blocks[1]
+            .get(JKEY_TYPE)
+            .and_then(|v: &Value| v.as_str()),
+        Some("tool_use")
+    );
+    assert_eq!(turn.get_tool_calls_executed(), 1);
+    assert!(turn.get_prompt_tokens() >= 1860);
+    assert_eq!(
+        turn.get_assistant_markdown(),
+        "Completed: note.txt contains STEP5_DELIVERY_OK."
+    );
+    assert_eq!(
+        streamed_deltas,
+        "Completed: note.txt contains STEP5_DELIVERY_OK."
+    );
+    assert!(streamed_reasoning.contains("Thinking before acting."));
+    assert!(streamed_reasoning.contains("Read ./note.txt now."));
+    assert!(streamed_reasoning.contains("Verified note.txt content."));
+    assert!(
+        turn.get_reasoning_content()
+            .contains("Verified note.txt content.")
+    );
+    let _: Result<(), io::Error> = fs::remove_dir_all(&root);
+}

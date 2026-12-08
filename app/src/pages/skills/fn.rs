@@ -24,8 +24,9 @@ fn mount_skills_pill_btn<F>(
 where
     F: Fn(&UiEvent) + 'static,
 {
-    let pal: ThemePalette = tokens.get_palette();
-    let geo: ThemeGeometry = tokens.get_geometry();
+    let init_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let pal: ThemePalette = init_tok.get_palette();
+    let geo: ThemeGeometry = init_tok.get_geometry();
     let (idle_bg, hover_bg, fg, border_col): (Color, Color, Color, Color) = match tone {
         EuvTone::Primary => {
             let bg: Color = pal.get_primary();
@@ -78,6 +79,7 @@ where
         Radius(RADIUS_PILL)
     }
     .get_paint();
+    let mut lbl_node: NodeId = NodeId::default();
     let btn: NodeId = view! {
         row {
             style: btn_style
@@ -85,17 +87,86 @@ where
             a11y_label: a11y_label
             on_click: on_click
             text {
+                node_ref: lbl_node
                 style: lbl_style
                 { label }
             }
         }
     };
     let ctx: Context = current_context();
+    let handle_theme: SceneHandle = ctx.get_scene().clone();
+    let prev_key: Cell<ThemeKey> = Cell::new(init_tok.key());
+    let (pill_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        Effect::new(move || {
+            let live_tok: ThemeTokens = use_live_tokens(init_tok);
+            if prev_key.replace(live_tok.key()) == live_tok.key() {
+                return;
+            }
+            let lp: ThemePalette = live_tok.get_palette();
+            let lg: ThemeGeometry = live_tok.get_geometry();
+            let (next_idle, next_hov, next_fg, next_border): (Color, Color, Color, Color) =
+                match tone {
+                    EuvTone::Primary => {
+                        let bg: Color = lp.get_primary();
+                        let text_col: Color =
+                            lp.readable_foreground_with(lp.get_primary_foreground(), bg);
+                        let hov: Color = blend_over(lp.get_background().with_alpha(32), bg);
+                        (bg, hov, text_col, bg)
+                    }
+                    EuvTone::Destructive => {
+                        let bg: Color = lp.get_destructive();
+                        let text_col: Color =
+                            lp.readable_foreground_with(lp.get_destructive_foreground(), bg);
+                        let hov: Color = blend_over(lp.get_background().with_alpha(32), bg);
+                        (bg, hov, text_col, bg)
+                    }
+                    EuvTone::Warning => (
+                        lp.get_muted(),
+                        lp.get_accent(),
+                        lp.get_foreground(),
+                        lp.get_warning(),
+                    ),
+                    EuvTone::Neutral | EuvTone::Success => (
+                        lp.get_muted(),
+                        lp.get_accent(),
+                        lp.get_foreground(),
+                        lp.get_border(),
+                    ),
+                };
+            let next_hover: PaintStyle = style! {
+                Background(next_hov)
+                Border::new(lg.get_border_width(), next_border)
+                Radius(RADIUS_PILL)
+            }
+            .get_paint();
+            handle_theme.with_write(
+                |tree: &mut SceneTree| {
+                    if let Some(node) = tree.get_node_mut(btn) {
+                        let _: &mut PaintStyle = node
+                            .get_mut_style()
+                            .get_mut_paint()
+                            .set_background(Some(next_idle))
+                            .set_border(Border::new(lg.get_border_width(), next_border));
+                        let _: &mut SceneNode = node.set_hover_style(Some(next_hover));
+                        tree.mark_dirty(btn, DIRTY_PAINT);
+                    }
+                    if let Some(node) = tree.get_node_mut(lbl_node) {
+                        let _: &mut TextStyle =
+                            node.get_mut_style().get_mut_text().set_color(next_fg);
+                        tree.mark_dirty(lbl_node, DIRTY_PAINT);
+                    }
+                },
+                (),
+            );
+        })
+    });
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
             if let Some(node) = tree.get_node_mut(btn) {
                 let _: &mut SceneNode = node.set_hover_style(Some(hover_paint));
             }
+            mark_theme_owned(tree, &[btn, lbl_node]);
+            tree.attach_scope(btn, pill_scope);
         },
         (),
     );
@@ -1059,6 +1130,7 @@ fn mount_managed_skill_card(
 /// - `NodeId` - Mounted responsive Skills Manager container ready to embed in the Skills panel.
 #[must_use]
 pub fn mount_skills_manager_section(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
+    let tokens: ThemeTokens = live_tokens_untracked(tokens);
     let pal: ThemePalette = tokens.get_palette();
     let geo: ThemeGeometry = tokens.get_geometry();
     let url_input_sig: Signal<String> = Signal::new(String::new());

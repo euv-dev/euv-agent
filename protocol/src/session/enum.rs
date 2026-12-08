@@ -1,5 +1,22 @@
 use super::*;
 
+/// Live execution lifecycle status of a conversation thread displayed in the history sidebar.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, Hash, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ThreadRunStatus {
+    /// Thread has no active run and no unacknowledged terminal outcome.
+    #[default]
+    Idle,
+    /// Thread currently has an active background LLM or tool-execution turn in flight.
+    Running,
+    /// Thread is paused awaiting interactive user permission approval.
+    AwaitingApproval,
+    /// Thread finished its latest agent turn cleanly.
+    Completed,
+    /// Thread terminated its latest agent turn with an error.
+    Failed,
+}
+
 /// Overlap handling strategy applied when a scheduled task's next tick arrives while an earlier run is still executing.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]

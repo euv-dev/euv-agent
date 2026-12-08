@@ -714,6 +714,24 @@ pub const MSG_A2A_SENDING: &str = "Sending A2A task stream…";
 pub const ERR_A2A_UI_WASM_UNSUPPORTED: &str =
     "Native A2A TCP server and background HTTP calls are unavailable on WebAssembly.";
 
+/// Cadence in milliseconds for refreshing live ticking elapsed seconds on running sidebar threads.
+pub const SIDEBAR_TIMER_TICK_MS: u64 = 1000;
+
+/// Concise sidebar stage hint shown immediately after a thread dispatches a new LLM turn.
+#[cfg(not(target_arch = "wasm32"))]
+pub const THREAD_RUN_HINT_STARTING: &str = "Starting…";
+
+/// Concise sidebar stage hint shown while a thread is streaming model thinking/reasoning tokens.
+#[cfg(not(target_arch = "wasm32"))]
+pub const THREAD_RUN_HINT_THINKING: &str = "Thinking…";
+
+/// Concise sidebar stage hint shown while a thread is streaming assistant reply Markdown tokens.
+#[cfg(not(target_arch = "wasm32"))]
+pub const THREAD_RUN_HINT_STREAMING: &str = "Responding…";
+
+/// Concise sidebar stage hint shown while a thread is paused on an interactive permission approval gate.
+pub const THREAD_RUN_HINT_APPROVAL: &str = "Approval required";
+
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const ENV_KEY_HOME: &str = "HOME";
 

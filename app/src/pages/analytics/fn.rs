@@ -56,6 +56,7 @@ pub fn build_token_line_chart_option(
     snap: &AnalyticsDashboardSnapshot,
     tokens: ThemeTokens,
 ) -> EuvChartOption {
+    let tokens: ThemeTokens = live_tokens_untracked(tokens);
     let pal: ThemePalette = tokens.get_palette();
     let series_buckets: &[AnalyticsTimeBucket] = snap.get_series().as_slice();
     let labels: Vec<String> = series_buckets
@@ -128,6 +129,7 @@ fn mount_analytics_kpi_card(
     is_compact: bool,
     tokens: ThemeTokens,
 ) -> NodeId {
+    let tokens: ThemeTokens = live_tokens_untracked(tokens);
     let pal: ThemePalette = tokens.get_palette();
     let geo: ThemeGeometry = tokens.get_geometry();
     let pad: f32 = if is_compact { 10.0 } else { 14.0 };
@@ -289,6 +291,7 @@ fn mount_token_trend_card(
     is_compact: bool,
     tokens: ThemeTokens,
 ) -> NodeId {
+    let tokens: ThemeTokens = live_tokens_untracked(tokens);
     let pal: ThemePalette = tokens.get_palette();
     let geo: ThemeGeometry = tokens.get_geometry();
     let option: EuvChartOption = build_token_line_chart_option(snap, tokens);
@@ -362,6 +365,7 @@ fn mount_activity_heatmap_card(
     is_compact: bool,
     tokens: ThemeTokens,
 ) -> NodeId {
+    let tokens: ThemeTokens = live_tokens_untracked(tokens);
     let pal: ThemePalette = tokens.get_palette();
     let geo: ThemeGeometry = tokens.get_geometry();
     let intensities: Vec<f32> = snap
@@ -555,6 +559,7 @@ fn mount_model_distribution_card(
     is_compact: bool,
     tokens: ThemeTokens,
 ) -> NodeId {
+    let tokens: ThemeTokens = live_tokens_untracked(tokens);
     let pal: ThemePalette = tokens.get_palette();
     let geo: ThemeGeometry = tokens.get_geometry();
     let card_pad: f32 = if is_compact { SPACE_SM } else { SPACE_MD };
@@ -771,6 +776,7 @@ fn mount_sessions_breakdown_card(
     is_compact: bool,
     tokens: ThemeTokens,
 ) -> NodeId {
+    let tokens: ThemeTokens = live_tokens_untracked(tokens);
     let pal: ThemePalette = tokens.get_palette();
     let geo: ThemeGeometry = tokens.get_geometry();
     let card_pad: f32 = if is_compact { SPACE_SM } else { SPACE_MD };
@@ -996,6 +1002,7 @@ fn mount_analytics_filter_pill<ClickFn>(
 where
     ClickFn: Fn(&UiEvent) + 'static,
 {
+    let tokens: ThemeTokens = live_tokens_untracked(tokens);
     let pal: ThemePalette = tokens.get_palette();
     let geo: ThemeGeometry = tokens.get_geometry();
     let bg_color: Color = if is_active {
@@ -1097,6 +1104,7 @@ where
     SelectThreadFn: Fn(&str) + 'static,
     RefreshFn: Fn() + 'static,
 {
+    let tokens: ThemeTokens = live_tokens_untracked(tokens);
     let pal: ThemePalette = tokens.get_palette();
     let (safe_sig, _): (Signal<SafeAreaInsets>, Signal<ThemeMode>) = use_window();
     let vp_sig: Signal<Size> = use_viewport_size();
@@ -1160,7 +1168,7 @@ where
         FlexShrink(0.0)
     };
     let build_model_filters = move || -> Vec<NodeId> {
-        let cur_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let cur_tok: ThemeTokens = use_live_tokens(tokens);
         let active_filter: Option<String> = model_filter_sig.get();
         let models: Vec<String> = available_models_sig.get();
         let mut pills: Vec<NodeId> = Vec::with_capacity(models.len() + 1);
@@ -1199,7 +1207,7 @@ where
     };
     let select_thread_cb: Rc<dyn Fn(&str)> = Rc::new(on_select_thread);
     let build_body = move || -> Vec<NodeId> {
-        let cur_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let cur_tok: ThemeTokens = use_live_tokens(tokens);
         let snap: AnalyticsDashboardSnapshot = snapshot_sig.get();
         let vp_w: f32 = vp_sig.get().get_width();
         let is_compact: bool = vp_w < ANALYTICS_COMPACT_BP_PX;

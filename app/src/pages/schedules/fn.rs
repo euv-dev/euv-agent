@@ -282,12 +282,48 @@ fn mount_run_history_item(
             }
         }
     };
+    let init_tok: ThemeTokens = live_tokens_untracked(tokens);
     let ctx: Context = current_context();
+    let handle_hdr_theme: SceneHandle = ctx.get_scene().clone();
+    let prev_hdr_key: Cell<ThemeKey> = Cell::new(init_tok.key());
+    let (hdr_theme_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        Effect::new(move || {
+            let live_tok: ThemeTokens = use_live_tokens(init_tok);
+            if prev_hdr_key.replace(live_tok.key()) == live_tok.key() {
+                return;
+            }
+            let live_p: ThemePalette = live_tok.get_palette();
+            let live_g: ThemeGeometry = live_tok.get_geometry();
+            let next_radius: f32 = live_g.get_radius_sm();
+            let next_idle_bg: Color = live_p.get_card();
+            let next_hover_bg: Color = blend_over(live_p.get_accent().with_alpha(52), next_idle_bg);
+            let next_hover_paint: PaintStyle = style! {
+                Background(next_hover_bg)
+                Radius(next_radius)
+            }
+            .get_paint();
+            handle_hdr_theme.with_write(
+                |tree: &mut SceneTree| {
+                    if let Some(node) = tree.get_node_mut(header_node) {
+                        let _: &mut PaintStyle = node
+                            .get_mut_style()
+                            .get_mut_paint()
+                            .set_background(Some(next_idle_bg));
+                        let _: &mut SceneNode = node.set_hover_style(Some(next_hover_paint));
+                        tree.mark_dirty(header_node, DIRTY_PAINT);
+                    }
+                },
+                (),
+            );
+        })
+    });
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
             if let Some(node) = tree.get_node_mut(header_node) {
                 let _: &mut SceneNode = node.set_hover_style(Some(header_hover_paint));
             }
+            mark_theme_owned(tree, &[header_node]);
+            tree.attach_scope(header_node, hdr_theme_scope);
         },
         (),
     );

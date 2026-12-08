@@ -16,6 +16,9 @@ pub struct AgentConversationThread {
     /// Stored dynamic AI UI blocks grouped by their originating chat message ID.
     #[new(skip)]
     pub(crate) message_blocks: BTreeMap<String, Vec<DynamicUiBlock>>,
+    /// Persisted model thinking or reasoning traces keyed by originating assistant chat message ID.
+    #[new(skip)]
+    pub(crate) message_reasonings: BTreeMap<String, String>,
     /// Persisted execution trace records (MCP calls, tool calls, client-control actions, and skill loads) for this thread.
     #[new(skip)]
     pub(crate) call_records: Vec<AgentCallRecord>,
@@ -25,6 +28,121 @@ pub struct AgentConversationThread {
     /// Persisted cumulative coordination savings and tool-call reliability metrics for this thread.
     #[new(skip)]
     pub(crate) coordination_metrics: CoordinationMetrics,
+    /// Latest recorded execution lifecycle status for this thread (`Idle`, `Running`, `AwaitingApproval`, `Completed`, `Failed`).
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) last_run_status: ThreadRunStatus,
+    /// Final or latest elapsed turn duration in whole seconds for this thread.
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) last_run_duration_secs: u64,
+}
+
+/// Per-thread in-flight background LLM stream state enabling true concurrent multi-session execution without cancellation on thread switch.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(CustomDebug, Data)]
+pub struct ActiveThreadRun {
+    /// Monotonic generation counter tagging this worker so cancelled or superseded late events are discarded.
+    #[get(type(copy))]
+    pub(crate) generation: u64,
+    /// Non-blocking channel receiver delivering live streaming LLM events for this thread.
+    #[debug(skip)]
+    pub(crate) rx: Receiver<LlmStreamEvent>,
+    /// Cooperative cancellation flag stopping only this thread's background LLM worker.
+    #[debug(skip)]
+    pub(crate) cancel_flag: Arc<AtomicBool>,
+    /// Wall-clock start instant of this thread's running turn for live 1-second sidebar elapsed ticks.
+    #[get(type(copy))]
+    pub(crate) started_at: Instant,
+    /// Display author label for this thread's active streaming assistant turn.
+    pub(crate) streaming_author: String,
+    /// Accumulated live assistant Markdown reply buffer for this thread.
+    pub(crate) streaming_text: String,
+    /// Accumulated live model thinking or reasoning buffer for this thread.
+    pub(crate) streaming_reasoning: String,
+    /// Live in-flight and completed tool/MCP/skill call records emitted during this turn.
+    pub(crate) live_call_records: Vec<AgentCallRecord>,
+    /// Optional per-thread non-blocking receiver draining live `ClientControlAction` requests from this worker.
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) client_control_rx: Option<Receiver<PendingClientControlRequest>>,
+    /// FIFO queue of follow-up user prompts waiting for this specific thread's active turn to complete cleanly.
+    pub(crate) queued_prompts: Vec<String>,
+    /// Concise active tool or stage label shown in the sidebar while this thread is running.
+    pub(crate) active_tool_hint: String,
+    /// Provider display name captured when this turn was dispatched for analytics attribution.
+    pub(crate) provider_name: String,
+    /// Model identifier captured when this turn was dispatched for analytics attribution.
+    pub(crate) model_id: String,
+    /// Whether this turn was initiated during an active real-time Voice Call session.
+    #[get(type(copy))]
+    pub(crate) voice_call_bound: bool,
+}
+
+/// Drained per-tick incremental streaming events for a single still-running thread before reactive UI propagation.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Debug)]
+pub(crate) struct LiveThreadTick {
+    /// Owning conversation thread identifier.
+    pub(crate) thread_id: String,
+    /// Newly arrived reply Markdown delta chunk during this poll cycle.
+    pub(crate) delta_chunk: String,
+    /// Newly arrived model thinking/reasoning delta chunk during this poll cycle.
+    pub(crate) reasoning_chunk: String,
+    /// Latest tool execution status hint emitted during this poll cycle.
+    pub(crate) tool_notice: Option<String>,
+    /// Ordered `(finished, record)` tool/MCP/skill call events emitted during this poll cycle.
+    pub(crate) call_events: Vec<(bool, AgentCallRecord)>,
+    /// Latest updated Mission Charter emitted during this poll cycle, if any.
+    pub(crate) live_charter_update: Option<TaskCharter>,
+    /// Latest live coordination metrics emitted during this poll cycle, if any.
+    pub(crate) live_metrics_update: Option<CoordinationMetrics>,
+    /// Full accumulated reply Markdown snapshot for this thread after applying `delta_chunk`.
+    pub(crate) streaming_text_snap: String,
+    /// Full accumulated thinking/reasoning snapshot for this thread after applying `reasoning_chunk`.
+    pub(crate) streaming_reasoning_snap: String,
+    /// Full accumulated live call records snapshot for this thread.
+    pub(crate) live_calls_snap: Vec<AgentCallRecord>,
+    /// Concise live stage or active tool hint for the sidebar badge.
+    pub(crate) active_tool_hint: String,
+    /// Live elapsed wall-clock seconds since this thread turn began.
+    pub(crate) elapsed_secs: u64,
+    /// Whether this thread's turn is bound to an active Voice Call overlay.
+    pub(crate) voice_call_bound: bool,
+}
+
+/// Completed or disconnected per-thread background LLM run detached from `active_thread_runs` for finalization.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Debug)]
+pub(crate) struct FinishedThreadTurn {
+    /// Owning conversation thread identifier.
+    pub(crate) thread_id: String,
+    /// Terminal turn result (`Ok(LlmAgentTurnResult)` or diagnostic `Err(String)`).
+    pub(crate) outcome: LlmTurnOutcome,
+    /// Final accumulated reply Markdown buffer collected before completion.
+    pub(crate) partial_stream: String,
+    /// Final accumulated thinking/reasoning buffer collected before completion.
+    pub(crate) partial_reasoning: String,
+    /// Newly arrived reply delta chunk in the same poll cycle as completion (forwarded to active Voice Call).
+    pub(crate) final_delta_chunk: String,
+    /// Display author label captured when the turn started.
+    pub(crate) streaming_author: String,
+    /// Provider profile display name captured when the turn started.
+    pub(crate) provider_name: String,
+    /// Model ID captured when the turn started.
+    pub(crate) model_id: String,
+    /// Wall-clock elapsed duration in whole seconds.
+    pub(crate) elapsed_secs: u64,
+    /// Remaining FIFO queued user prompts owned by this thread.
+    pub(crate) queued_prompts: Vec<String>,
+    /// Ordered `(finished, record)` call events drained immediately before completion.
+    pub(crate) call_events: Vec<(bool, AgentCallRecord)>,
+    /// Latest updated Mission Charter drained immediately before completion, if any.
+    pub(crate) live_charter_update: Option<TaskCharter>,
+    /// Latest coordination metrics drained immediately before completion, if any.
+    pub(crate) live_metrics_update: Option<CoordinationMetrics>,
+    /// Whether this thread's turn is bound to an active Voice Call overlay.
+    pub(crate) voice_call_bound: bool,
 }
 
 /// Suspended LLM tool-calling turn awaiting one or more interactive permission approvals before resuming.
@@ -110,25 +228,28 @@ pub struct AgentClientState {
     /// Reactive status notice shown inside the Model Configuration modal.
     #[get(type(copy))]
     pub(crate) model_status_notice: Signal<String>,
-    /// Non-blocking receiver polling the active background streaming LLM agent turn.
+    /// Legacy test-shim ingress slot automatically adopted into `active_thread_runs` for the active thread.
     #[cfg(not(target_arch = "wasm32"))]
     #[debug(skip)]
     #[get(skip)]
     pub(crate) pending_llm_rx: PendingLlmTurnSlot,
-    /// Cooperative cancellation flag stopping an active streaming LLM request.
+    /// Legacy test-shim cancellation flag slot automatically adopted into `active_thread_runs` for the active thread.
     #[cfg(not(target_arch = "wasm32"))]
     #[debug(skip)]
     #[get(skip)]
     pub(crate) llm_cancel_flag: LlmCancelFlagSlot,
-    /// Wall-clock start instant of the currently streaming LLM turn for live elapsed telemetry.
+    /// Concurrent per-thread map of in-flight background LLM streams keyed by thread ID (`ZERO std::sync::Mutex`).
     #[cfg(not(target_arch = "wasm32"))]
     #[debug(skip)]
     #[get(skip)]
-    pub(crate) llm_turn_started_at: LlmTurnStartSlot,
-    /// Suspended LLM tool conversation awaiting interactive user permission approvals.
+    pub(crate) active_thread_runs: ActiveThreadRunMap,
+    /// Concurrent per-thread map of suspended LLM tool turns awaiting interactive user permission approvals.
     #[debug(skip)]
     #[get(skip)]
-    pub(crate) pending_tool_resume: PendingToolResumeSlot,
+    pub(crate) pending_tool_resumes: PendingToolResumeMap,
+    /// Reactive per-thread sidebar runtime map tracking live status (`Running`, `AwaitingApproval`, `Completed`, `Failed`), elapsed seconds, approval counts, and active tool hints.
+    #[get(type(copy))]
+    pub(crate) thread_run_states: Signal<BTreeMap<String, ThreadSidebarRuntime>>,
     /// Desktop left Conversation History pane visibility toggle signal.
     #[get(type(copy))]
     pub(crate) left_pane_open: Signal<bool>,
@@ -215,6 +336,9 @@ pub struct AgentClientState {
     /// Reactive map from chat message ID to inline dynamic native UI blocks rendered inside the message stream.
     #[get(type(copy))]
     pub(crate) message_blocks: Signal<BTreeMap<String, Vec<DynamicUiBlock>>>,
+    /// Reactive map from assistant chat message ID to persisted model thinking/reasoning text for the active thread.
+    #[get(type(copy))]
+    pub(crate) message_reasonings: Signal<BTreeMap<String, String>>,
     /// Reactive execution trace records for the active thread (updated live while streaming and persisted per thread).
     #[get(type(copy))]
     pub(crate) thread_call_records: Signal<Vec<AgentCallRecord>>,
@@ -242,9 +366,15 @@ pub struct AgentClientState {
     pub(crate) expanded_call_ids: Signal<BTreeSet<String>>,
     /// Monotonic counter generating unique identifiers for locally recorded skill load trace entries.
     pub(crate) next_call_seq: Rc<Cell<u64>>,
-    /// Live streaming assistant Markdown buffer incrementally fed by SSE deltas.
+    /// Live streaming assistant Markdown buffer incrementally fed by SSE deltas for the active thread.
     #[get(type(copy))]
     pub(crate) streaming_msg_content: Signal<String>,
+    /// Live streaming model thinking/reasoning buffer incrementally fed by `ReasoningDelta` events for the active thread.
+    #[get(type(copy))]
+    pub(crate) streaming_reasoning_content: Signal<String>,
+    /// Live in-flight and completed tool/MCP/skill call records for the active thread's currently streaming turn.
+    #[get(type(copy))]
+    pub(crate) streaming_call_records: Signal<Vec<AgentCallRecord>>,
     /// Display author label for the active live streaming assistant message.
     #[get(type(copy))]
     pub(crate) streaming_msg_author: Signal<String>,
@@ -456,11 +586,6 @@ pub struct AgentClientState {
     #[debug(skip)]
     #[get(skip)]
     pub(crate) schedule_engine: LongRunningScheduleEngine,
-    /// Non-blocking channel receiver executing live AI `ClientControlAction` requests on the UI thread without locks.
-    #[cfg(not(target_arch = "wasm32"))]
-    #[debug(skip)]
-    #[get(skip)]
-    pub(crate) pending_client_control_rx: PendingClientControlRxSlot,
     /// Real-Time Open-Source Voice Call overlay visibility signal.
     #[get(type(copy))]
     pub(crate) voice_call_open: Signal<bool>,

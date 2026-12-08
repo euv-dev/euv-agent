@@ -2383,3 +2383,636 @@ fn wave7_ime_lift_voice_call_fullscreen_context_ring_workspace_switch_and_home_b
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
     let _: Result<(), io::Error> = fs::remove_dir_all(&alt_ws);
 }
+
+fn node_is_hidden_by_display_none(tree: &SceneTree, start_id: NodeId) -> bool {
+    let mut cur: Option<NodeId> = Some(start_id);
+    while let Some(nid) = cur {
+        let Some(node) = tree.get_node(nid) else {
+            return true;
+        };
+        if node.get_style().get_layout().get_display() == Display::None {
+            return true;
+        }
+        cur = node.parent_id();
+    }
+    false
+}
+
+fn find_visible_text_y(tree: &SceneTree, needle: &str) -> Option<f32> {
+    for (idx, node) in tree.get_nodes().iter().enumerate() {
+        if !node.get_alive() {
+            continue;
+        }
+        let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+        if node_is_hidden_by_display_none(tree, nid) {
+            continue;
+        }
+        let matched: bool = match node.get_kind() {
+            NodeKind::Text(t) => t.contains(needle),
+            _ => false,
+        };
+        if matched && let Some(b) = tree.node_screen_bounds(nid) {
+            return Some(b.get_y());
+        }
+    }
+    None
+}
+
+fn find_button_center_by_text(tree: &SceneTree, exact_text: &str) -> Option<(f32, f32)> {
+    for (idx, node) in tree.get_nodes().iter().enumerate() {
+        if !node.get_alive() {
+            continue;
+        }
+        let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+        if node_is_hidden_by_display_none(tree, nid) {
+            continue;
+        }
+        let matched: bool = match node.get_kind() {
+            NodeKind::Text(t) => t.trim() == exact_text,
+            _ => false,
+        };
+        if matched && let Some(b) = tree.node_screen_bounds(nid) {
+            return Some((
+                b.get_x() + b.get_width() * 0.5,
+                b.get_y() + b.get_height() * 0.5,
+            ));
+        }
+    }
+    None
+}
+
+fn find_a11y_button_y_and_center(tree: &SceneTree, label_needle: &str) -> Option<(f32, f32, f32)> {
+    for (idx, node) in tree.get_nodes().iter().enumerate() {
+        if !node.get_alive() {
+            continue;
+        }
+        let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+        if node_is_hidden_by_display_none(tree, nid) {
+            continue;
+        }
+        if node.a11y_props_ref().is_some_and(|a: &A11yProps| {
+            a.get_role() == A11yRole::Button && a.get_label().contains(label_needle)
+        }) && let Some(b) = tree.node_screen_bounds(nid)
+        {
+            return Some((
+                b.get_y(),
+                b.get_x() + b.get_width() * 0.5,
+                b.get_y() + b.get_height() * 0.5,
+            ));
+        }
+    }
+    None
+}
+
+#[test]
+fn wave8_chat_collapsed_code_empty_bubble_hidden_order_pretty_json_and_thinking() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("wave8-chat-ux");
+    seed_sample_workspace(&ws);
+    let viewports: [(u32, u32, PlatformKind); 3] = [
+        (360, 800, PlatformKind::Android),
+        (768, 1024, PlatformKind::IpadOs),
+        (1280, 800, PlatformKind::MacOs),
+    ];
+    for (vw, vh, platform) in viewports.into_iter() {
+        for dark_mode in [false, true] {
+            reset_reactive_runtime();
+            let mut spec: AgentBootSpec = AgentBootSpec::new(
+                platform,
+                RenderMode::Software,
+                vw,
+                vh,
+                ws.clone(),
+                PermissionMode::AutoSafe,
+            );
+            spec.set_initial_scale(1.0);
+            let (mut app, state): (App, AgentClientState) =
+                create_agent_app_for_platform(spec).unwrap();
+            if dark_mode {
+                state.toggle_theme_mode();
+            }
+            let live_rec: AgentCallRecord = AgentCallRecord::new(
+                "w8-live-call-1".to_string(),
+                AgentCallCategory::ToolCall,
+                "builtin".to_string(),
+                "read_file".to_string(),
+                "{\"path\":\"src/lib.rs\",\"limit\":20}".to_string(),
+                AgentCallStatus::Running,
+            );
+            let _: bool = state
+                .get_streaming_msg_author()
+                .set("Wave8 Live Agent".to_string());
+            let _: bool = state.get_streaming_msg_content().set(String::new());
+            let _: bool = state
+                .get_streaming_reasoning_content()
+                .set("Analyzing repository layout before replying.".to_string());
+            let _: bool = state.get_streaming_call_records().set(vec![live_rec]);
+            let _: bool = state.get_composer_streaming().set(true);
+            let _: usize = settle_motion_frames(&mut app, 20);
+            let (has_empty_bubble, live_y_think, live_y_tool): (bool, Option<f32>, Option<f32>) =
+                app.get_scene().with_read(
+                    |tree: &SceneTree| -> (bool, Option<f32>, Option<f32>) {
+                        let empty_bubble: bool =
+                            find_visible_text_y(tree, "Wave8 Live Agent").is_some();
+                        let y_t: Option<f32> =
+                            find_a11y_button_y_and_center(tree, CHAT_REASONING_LIVE_BADGE)
+                                .map(|v: (f32, f32, f32)| v.0);
+                        let y_c: Option<f32> = find_a11y_button_y_and_center(tree, "read_file")
+                            .map(|v: (f32, f32, f32)| v.0);
+                        (empty_bubble, y_t, y_c)
+                    },
+                    (true, None, None),
+                );
+            assert!(
+                !has_empty_bubble,
+                "empty streaming AI reply bubble must NOT mount on {vw}x{vh} dark={dark_mode}"
+            );
+            assert!(
+                live_y_think.is_some() && live_y_tool.is_some(),
+                "live thinking card and tool card must mount while streaming text is empty"
+            );
+            assert!(
+                live_y_think.unwrap() < live_y_tool.unwrap(),
+                "live thinking card must render strictly above live tool card"
+            );
+            let _: bool = state.get_streaming_msg_content().set(
+                "WAVE8_LIVE_REPLY_MARKER\n\n```rust\nfn wave8_live_code() -> u32 { 7 }\n```"
+                    .to_string(),
+            );
+            let _: usize = settle_motion_frames(&mut app, 20);
+            let (y_think_2, y_tool_2, y_reply_2): (Option<f32>, Option<f32>, Option<f32>) =
+                app.get_scene().with_read(
+                    |tree: &SceneTree| -> (Option<f32>, Option<f32>, Option<f32>) {
+                        let y_t: Option<f32> =
+                            find_a11y_button_y_and_center(tree, CHAT_REASONING_LIVE_BADGE)
+                                .map(|v: (f32, f32, f32)| v.0);
+                        let y_c: Option<f32> = find_a11y_button_y_and_center(tree, "read_file")
+                            .map(|v: (f32, f32, f32)| v.0);
+                        let y_r: Option<f32> = find_visible_text_y(tree, "WAVE8_LIVE_REPLY_MARKER");
+                        (y_t, y_c, y_r)
+                    },
+                    (None, None, None),
+                );
+            assert!(
+                y_think_2.is_some() && y_tool_2.is_some() && y_reply_2.is_some(),
+                "live thinking, tool call, and reply bubble must all render once text arrives"
+            );
+            assert!(
+                y_think_2.unwrap() < y_tool_2.unwrap() && y_tool_2.unwrap() < y_reply_2.unwrap(),
+                "strict top-to-bottom order violated: think={y_think_2:?}, tool={y_tool_2:?}, reply={y_reply_2:?}"
+            );
+            let live_rep: UiAnomalyReport =
+                UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
+            assert_eq!(
+                live_rep.get_error_count(),
+                0,
+                "Live streaming thinking+tool+reply UI errors on {vw}x{vh} dark={dark_mode}: {:?}",
+                live_rep.get_findings()
+            );
+            let _: bool = state.get_composer_streaming().set(false);
+            let _: bool = state.get_streaming_msg_content().set(String::new());
+            let _: bool = state.get_streaming_reasoning_content().set(String::new());
+            let _: bool = state.get_streaming_call_records().set(Vec::new());
+            let persisted_id: String = "w8-msg-persisted-1".to_string();
+            let mut persisted_call: AgentCallRecord = AgentCallRecord::new(
+                "w8-persisted-call-1".to_string(),
+                AgentCallCategory::ToolCall,
+                "builtin".to_string(),
+                "write_file".to_string(),
+                "{\"path\":\"src/wave8_demo.rs\",\"mode\":\"create\"}".to_string(),
+                AgentCallStatus::Succeeded,
+            );
+            let _: &mut AgentCallRecord = persisted_call
+                .set_message_id(persisted_id.clone())
+                .set_output_text("{\"ok\":true,\"written_bytes\":64}".to_string())
+                .set_duration_ms(18);
+            let mut reasonings: BTreeMap<String, String> = BTreeMap::new();
+            let _: Option<String> = reasonings.insert(
+                persisted_id.clone(),
+                "Persisted Wave8 chain-of-thought reasoning trace.".to_string(),
+            );
+            let persisted_msg: ChatMessageData = ChatMessageData::new(
+                persisted_id,
+                ChatRole::Assistant,
+                "Wave8 Assistant".to_string(),
+                "12:00".to_string(),
+                "PERSISTED_REPLY_MARKER\n\n```rust\nfn wave8_collapsed_demo() -> u32 {\n    42\n}\n```"
+                    .to_string(),
+            );
+            let _: bool = state.get_message_reasonings().set(reasonings);
+            let _: bool = state.get_thread_call_records().set(vec![persisted_call]);
+            let _: bool = state.get_chat_messages().set(vec![persisted_msg]);
+            let _: usize = settle_motion_frames(&mut app, 20);
+            let (p_y_think, p_y_tool, p_y_reply): (Option<f32>, Option<f32>, Option<f32>) =
+                app.get_scene().with_read(
+                    |tree: &SceneTree| -> (Option<f32>, Option<f32>, Option<f32>) {
+                        let think_hit: Option<(f32, f32, f32)> =
+                            find_a11y_button_y_and_center(tree, CHAT_REASONING_TITLE);
+                        let tool_hit: Option<(f32, f32, f32)> =
+                            find_a11y_button_y_and_center(tree, "write_file");
+                        let y_r: Option<f32> = find_visible_text_y(tree, "PERSISTED_REPLY_MARKER");
+                        (
+                            think_hit.map(|v: (f32, f32, f32)| v.0),
+                            tool_hit.map(|v: (f32, f32, f32)| v.0),
+                            y_r,
+                        )
+                    },
+                    (None, None, None),
+                );
+            let (code_hidden_default, expand_btn): (bool, Option<(f32, f32)>) =
+                app.get_scene().with_read(
+                    |tree: &SceneTree| -> (bool, Option<(f32, f32)>) {
+                        let code_vis: bool =
+                            find_visible_text_y(tree, "wave8_collapsed_demo").is_some();
+                        let exp_center: Option<(f32, f32)> =
+                            find_button_center_by_text(tree, "Expand");
+                        (!code_vis, exp_center)
+                    },
+                    (false, None),
+                );
+            let (persisted_reasoning_hidden_default, reasoning_btn_center): (
+                bool,
+                Option<(f32, f32)>,
+            ) = app.get_scene().with_read(
+                |tree: &SceneTree| -> (bool, Option<(f32, f32)>) {
+                    let think_hit: Option<(f32, f32, f32)> =
+                        find_a11y_button_y_and_center(tree, CHAT_REASONING_TITLE);
+                    let reasoning_body_vis: bool =
+                        find_visible_text_y(tree, "Persisted Wave8 chain-of-thought").is_some();
+                    (
+                        !reasoning_body_vis,
+                        think_hit.map(|v: (f32, f32, f32)| (v.1, v.2)),
+                    )
+                },
+                (false, None),
+            );
+            assert!(
+                p_y_think.is_some() && p_y_tool.is_some() && p_y_reply.is_some(),
+                "persisted thinking, tool call, and reply bubble must render"
+            );
+            assert!(
+                p_y_think.unwrap() < p_y_tool.unwrap() && p_y_tool.unwrap() < p_y_reply.unwrap(),
+                "persisted strict order violated on {vw}x{vh} dark={dark_mode}"
+            );
+            assert!(
+                code_hidden_default,
+                "Markdown fenced code block in Chat must be collapsed by default (expand_btn={expand_btn:?})"
+            );
+            assert!(
+                persisted_reasoning_hidden_default,
+                "persisted thinking card must start collapsed by default"
+            );
+            let exp_pt: (f32, f32) =
+                expand_btn.expect("collapsed EuvCodeBlock must show Expand button");
+            dispatch_click(&mut app, exp_pt.0, exp_pt.1);
+            let _: usize = settle_motion_frames(&mut app, 15);
+            let code_expanded_vis: bool = app.get_scene().with_read(
+                |tree: &SceneTree| -> bool {
+                    find_visible_text_y(tree, "wave8_collapsed_demo").is_some()
+                },
+                false,
+            );
+            assert!(
+                code_expanded_vis,
+                "clicking Expand on collapsed chat code block must reveal code body"
+            );
+            let think_pt: (f32, f32) =
+                reasoning_btn_center.expect("persisted thinking card header button must exist");
+            dispatch_click(&mut app, think_pt.0, think_pt.1);
+            let _: usize = settle_motion_frames(&mut app, 15);
+            let reasoning_expanded_vis: bool = app.get_scene().with_read(
+                |tree: &SceneTree| -> bool {
+                    find_visible_text_y(tree, "Persisted Wave8 chain-of-thought").is_some()
+                },
+                false,
+            );
+            assert!(
+                reasoning_expanded_vis,
+                "clicking persisted thinking card must expand full reasoning trace"
+            );
+            state.toggle_call_record_expanded("w8-persisted-call-1");
+            let _: usize = settle_motion_frames(&mut app, 15);
+            let (json_headers_count, has_pretty_in_key, has_pretty_out_key): (usize, bool, bool) =
+                app.get_scene().with_read(
+                    |tree: &SceneTree| -> (usize, bool, bool) {
+                        let mut json_hdrs: usize = 0;
+                        let mut has_in: bool = false;
+                        let mut has_out: bool = false;
+                        for (idx, node) in tree.get_nodes().iter().enumerate() {
+                            if !node.get_alive() {
+                                continue;
+                            }
+                            let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                            if node_is_hidden_by_display_none(tree, nid) {
+                                continue;
+                            }
+                            if let NodeKind::Text(t) = node.get_kind() {
+                                let s: &str = t.trim();
+                                if s == "JSON" {
+                                    json_hdrs = json_hdrs.saturating_add(1);
+                                }
+                                if s.contains("src/wave8_demo.rs") {
+                                    has_in = true;
+                                }
+                                if s.contains("written_bytes") {
+                                    has_out = true;
+                                }
+                            }
+                        }
+                        (json_hdrs, has_in, has_out)
+                    },
+                    (0, false, false),
+                );
+            assert!(
+                json_headers_count >= 2,
+                "expanded tool call Input & Output must both render via EuvCodeBlock JSON, found {json_headers_count}"
+            );
+            assert!(
+                has_pretty_in_key && has_pretty_out_key,
+                "expanded tool call EuvCodeBlock must display formatted JSON input and output"
+            );
+            let persisted_rep: UiAnomalyReport =
+                UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
+            assert_eq!(
+                persisted_rep.get_error_count(),
+                0,
+                "Expanded thinking + JSON tool call + expanded code block UI errors on {vw}x{vh} dark={dark_mode}: {:?}",
+                persisted_rep.get_findings()
+            );
+        }
+    }
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
+
+fn color_relative_luminance(c: Color) -> f32 {
+    let r: f32 = (c.get_red() as f32) / 255.0;
+    let g: f32 = (c.get_green() as f32) / 255.0;
+    let b: f32 = (c.get_blue() as f32) / 255.0;
+    0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+
+fn count_stale_dark_structural_surfaces(
+    tree: &SceneTree,
+    dark_pal: ThemePalette,
+    light_pal: ThemePalette,
+) -> Vec<(u32, f32, f32, Color)> {
+    let dark_surfaces: [Color; 5] = [
+        dark_pal.get_background(),
+        dark_pal.get_card(),
+        dark_pal.get_muted(),
+        dark_pal.get_accent(),
+        Color::hex(EVA_DARK_BG),
+    ];
+    let allowed_light_darks: [Color; 2] = [light_pal.get_primary(), light_pal.get_foreground()];
+    let mut offenders: Vec<(u32, f32, f32, Color)> = Vec::new();
+    for (idx, node) in tree.get_nodes().iter().enumerate() {
+        if !node.get_alive() {
+            continue;
+        }
+        let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+        if node_is_hidden_by_display_none(tree, nid) {
+            continue;
+        }
+        let Some(bg) = node.get_style().get_paint().background_color() else {
+            continue;
+        };
+        if bg.get_alpha() < 200 {
+            continue;
+        }
+        let Some(bounds) = tree.node_screen_bounds(nid) else {
+            continue;
+        };
+        if bounds.get_width() < 120.0 || bounds.get_height() < 36.0 {
+            continue;
+        }
+        if allowed_light_darks.contains(&bg) {
+            continue;
+        }
+        let matches_dark_surface: bool = dark_surfaces.contains(&bg);
+        let too_dark: bool = color_relative_luminance(bg) < 0.25;
+        if matches_dark_surface || too_dark {
+            offenders.push((idx as u32, bounds.get_width(), bounds.get_height(), bg));
+        }
+    }
+    offenders
+}
+
+#[test]
+fn wave8_dark_to_light_live_theme_switch_full_tree_audit() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("wave8-dark-to-light-ws");
+    seed_sample_workspace(&ws);
+    let cfg_dir: PathBuf = ws.join(HEADLESS_SESSION_CONFIG_DIR);
+    fs::create_dir_all(&cfg_dir).unwrap();
+    let mut dark_prefs: UserPreferences = UserPreferences::default();
+    let _: &mut UserPreferences = dark_prefs.set_theme_mode("dark".to_string());
+    let mut dark_bundle: ClientConfigBundle = ClientConfigBundle::default();
+    let _: &mut ClientConfigBundle = dark_bundle.set_preferences(dark_prefs);
+    let cfg_path: PathBuf = cfg_dir.join(CLIENT_CONFIG_FILE_NAME);
+    save_client_config_bundle(&cfg_path, &dark_bundle).unwrap();
+    reset_reactive_runtime();
+    let mut spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1280,
+        800,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    spec.set_initial_scale(1.0);
+    let (mut app, state): (App, AgentClientState) = create_agent_app_for_platform(spec).unwrap();
+    assert_eq!(
+        state.get_theme().get_mode().get_untracked(),
+        ThemeMode::Dark,
+        "app must cold-boot in Dark mode from persisted config"
+    );
+    let dark_pal: ThemePalette = state.get_theme().get_tokens().get().get_palette();
+    let mid: String = "w8-d2l-msg".to_string();
+    let mut call_rec: AgentCallRecord = AgentCallRecord::new(
+        "w8-d2l-call".to_string(),
+        AgentCallCategory::ToolCall,
+        "builtin".to_string(),
+        "read_file".to_string(),
+        "{\"path\":\"src/lib.rs\"}".to_string(),
+        AgentCallStatus::Succeeded,
+    );
+    let _: &mut AgentCallRecord = call_rec
+        .set_message_id(mid.clone())
+        .set_output_text("{\"ok\":true}".to_string())
+        .set_duration_ms(12);
+    let mut rmap: BTreeMap<String, String> = BTreeMap::new();
+    let _: Option<String> = rmap.insert(
+        mid.clone(),
+        "Dark-mode reasoning before switch.".to_string(),
+    );
+    let msg: ChatMessageData = ChatMessageData::new(
+        mid,
+        ChatRole::Assistant,
+        "Assistant".to_string(),
+        "12:00".to_string(),
+        "Dark->Light check\n\n```rust\nfn theme_test() -> bool { true }\n```".to_string(),
+    );
+    let _: bool = state.get_message_reasonings().set(rmap);
+    let _: bool = state.get_thread_call_records().set(vec![call_rec]);
+    state.toggle_call_record_expanded("w8-d2l-call");
+    let _: bool = state.get_chat_messages().set(vec![msg]);
+    let _: usize = settle_motion_frames(&mut app, 20);
+    let dark_root_lum: f32 = app.get_scene().with_read(
+        |tree: &SceneTree| -> f32 {
+            tree.children_vec(tree.get_root())
+                .into_iter()
+                .next()
+                .and_then(|rid: NodeId| tree.get_node(rid))
+                .and_then(|n: &SceneNode| n.get_style().get_paint().background_color())
+                .map(color_relative_luminance)
+                .unwrap_or(1.0)
+        },
+        1.0,
+    );
+    assert!(
+        dark_root_lum < 0.20,
+        "initial Dark mode root luminance must be dark (<0.20), got {dark_root_lum}"
+    );
+    state.toggle_theme_mode();
+    assert_eq!(
+        state.get_theme().get_mode().get_untracked(),
+        ThemeMode::Light
+    );
+    let light_pal: ThemePalette = state.get_theme().get_tokens().get().get_palette();
+    let _: usize = settle_motion_frames(&mut app, 25);
+    let (light_root_lum, chat_offenders): (f32, Vec<(u32, f32, f32, Color)>) =
+        app.get_scene().with_read(
+            |tree: &SceneTree| -> (f32, Vec<(u32, f32, f32, Color)>) {
+                let lum: f32 = tree
+                    .children_vec(tree.get_root())
+                    .into_iter()
+                    .next()
+                    .and_then(|rid: NodeId| tree.get_node(rid))
+                    .and_then(|n: &SceneNode| n.get_style().get_paint().background_color())
+                    .map(color_relative_luminance)
+                    .unwrap_or(0.0);
+                let bad: Vec<(u32, f32, f32, Color)> =
+                    count_stale_dark_structural_surfaces(tree, dark_pal, light_pal);
+                (lum, bad)
+            },
+            (0.0, Vec::new()),
+        );
+    assert!(
+        light_root_lum > 0.80,
+        "switched Light mode root luminance must be bright (>0.80), got {light_root_lum}"
+    );
+    assert!(
+        chat_offenders.is_empty(),
+        "Dark -> Light live switch left stale dark structural surfaces on Chat+Sidebar+Explorer: {chat_offenders:?}"
+    );
+    let chat_rep: UiAnomalyReport =
+        UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
+    assert_eq!(
+        chat_rep.get_error_count(),
+        0,
+        "Dark -> Light Chat UI anomaly errors: {:?}",
+        chat_rep.get_findings()
+    );
+    state.toggle_chat_inspector_tab(ChatInspectorTab::Calls);
+    let _: usize = settle_motion_frames(&mut app, 20);
+    let insp_offenders: Vec<(u32, f32, f32, Color)> = app.get_scene().with_read(
+        |tree: &SceneTree| count_stale_dark_structural_surfaces(tree, dark_pal, light_pal),
+        Vec::new(),
+    );
+    assert!(
+        insp_offenders.is_empty(),
+        "Dark -> Light left stale dark surfaces in Chat Inspector drawer: {insp_offenders:?}"
+    );
+    let insp_rep: UiAnomalyReport =
+        UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
+    assert_eq!(
+        insp_rep.get_error_count(),
+        0,
+        "Dark -> Light Inspector errors: {:?}",
+        insp_rep.get_findings()
+    );
+    state.toggle_chat_inspector_tab(ChatInspectorTab::Calls);
+    let plugin_views: [&str; 3] = [
+        VIEW_ID_BUILTIN_SCHEDULES,
+        VIEW_ID_ANALYTICS,
+        VIEW_ID_BUILTIN_SKILLS,
+    ];
+    for vid in plugin_views.iter() {
+        state.select_plugin_view(vid);
+        let _: usize = settle_motion_frames(&mut app, 20);
+        let view_offenders: Vec<(u32, f32, f32, Color)> = app.get_scene().with_read(
+            |tree: &SceneTree| count_stale_dark_structural_surfaces(tree, dark_pal, light_pal),
+            Vec::new(),
+        );
+        assert!(
+            view_offenders.is_empty(),
+            "Dark -> Light left stale dark surfaces on view `{vid}`: {view_offenders:?}"
+        );
+        let view_rep: UiAnomalyReport =
+            UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
+        assert_eq!(
+            view_rep.get_error_count(),
+            0,
+            "Dark -> Light UI errors on view `{vid}`: {:?}",
+            view_rep.get_findings()
+        );
+    }
+    state.select_plugin_view(VIEW_ID_CORE_CHAT);
+    state.open_file_preview("src/lib.rs");
+    let _: usize = settle_motion_frames(&mut app, 20);
+    let code_offenders: Vec<(u32, f32, f32, Color)> = app.get_scene().with_read(
+        |tree: &SceneTree| count_stale_dark_structural_surfaces(tree, dark_pal, light_pal),
+        Vec::new(),
+    );
+    assert!(
+        code_offenders.is_empty(),
+        "Dark -> Light left stale dark surfaces on Explorer Code Viewer modal: {code_offenders:?}"
+    );
+    let code_rep: UiAnomalyReport =
+        UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
+    assert_eq!(
+        code_rep.get_error_count(),
+        0,
+        "Dark -> Light Code Viewer errors: {:?}",
+        code_rep.get_findings()
+    );
+    state.close_overlay(OverlayLayer::CodeViewer);
+    let overlays: [OverlayLayer; 3] = [
+        OverlayLayer::SettingsModal,
+        OverlayLayer::ModelsModal,
+        OverlayLayer::VoiceCallOverlay,
+    ];
+    for layer in overlays.into_iter() {
+        state.push_overlay(layer);
+        let _: usize = settle_motion_frames(&mut app, 20);
+        let ov_offenders: Vec<(u32, f32, f32, Color)> = app.get_scene().with_read(
+            |tree: &SceneTree| count_stale_dark_structural_surfaces(tree, dark_pal, light_pal),
+            Vec::new(),
+        );
+        assert!(
+            ov_offenders.is_empty(),
+            "Dark -> Light left stale dark surfaces on overlay {layer:?}: {ov_offenders:?}"
+        );
+        let ov_rep: UiAnomalyReport =
+            UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
+        assert_eq!(
+            ov_rep.get_error_count(),
+            0,
+            "Dark -> Light UI errors on overlay {layer:?}: {:?}",
+            ov_rep.get_findings()
+        );
+        let _: bool = state.pop_top_overlay();
+        let _: usize = settle_motion_frames(&mut app, 15);
+    }
+    state.select_design_scheme(DesignScheme::all()[1]);
+    let _: usize = settle_motion_frames(&mut app, 20);
+    let claude_rep: UiAnomalyReport =
+        UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
+    assert_eq!(
+        claude_rep.get_error_count(),
+        0,
+        "Light Claude scheme switch errors: {:?}",
+        claude_rep.get_findings()
+    );
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}

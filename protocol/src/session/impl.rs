@@ -1,5 +1,34 @@
 use super::*;
 
+/// Display and lifecycle helpers for [`ThreadRunStatus`].
+impl ThreadRunStatus {
+    /// Returns the concise human-readable label for this thread lifecycle status.
+    ///
+    /// # Returns
+    ///
+    /// - `&'static str` - Compact sidebar status label (`"Idle"`, `"Running"`, `"Approval"`, `"Done"`, or `"Failed"`).
+    #[must_use]
+    pub fn display_label(self) -> &'static str {
+        match self {
+            Self::Idle => THREAD_STATUS_LABEL_IDLE,
+            Self::Running => THREAD_STATUS_LABEL_RUNNING,
+            Self::AwaitingApproval => THREAD_STATUS_LABEL_AWAITING_APPROVAL,
+            Self::Completed => THREAD_STATUS_LABEL_COMPLETED,
+            Self::Failed => THREAD_STATUS_LABEL_FAILED,
+        }
+    }
+
+    /// Reports whether this thread currently requires active polling or user approval attention.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` for `Running` or `AwaitingApproval`.
+    #[must_use]
+    pub fn is_active(self) -> bool {
+        matches!(self, Self::Running | Self::AwaitingApproval)
+    }
+}
+
 /// Display and indexing helpers for [`ScheduleOverlapPolicy`].
 impl ScheduleOverlapPolicy {
     /// Returns the concise UI label representing this overlap policy.

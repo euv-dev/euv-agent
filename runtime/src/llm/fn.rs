@@ -616,9 +616,6 @@ pub fn looks_like_premature_plan_narration(
         return false;
     }
     let has_open_milestones: bool = charter.has_incomplete_milestones();
-    if total_tools > 0 && !has_open_milestones {
-        return false;
-    }
     let lower: String = trimmed.to_lowercase();
     if PREMATURE_BLOCKER_MARKERS
         .iter()
@@ -627,9 +624,12 @@ pub fn looks_like_premature_plan_narration(
         return false;
     }
     if !has_open_milestones
-        && PREMATURE_COMPLETION_MARKERS
+        && (PREMATURE_COMPLETION_MARKERS
             .iter()
             .any(|marker: &&str| lower.contains(*marker))
+            || PREMATURE_POLITE_CLOSING_MARKERS
+                .iter()
+                .any(|marker: &&str| lower.contains(*marker)))
     {
         return false;
     }
@@ -638,10 +638,6 @@ pub fn looks_like_premature_plan_narration(
             .iter()
             .any(|marker: &&str| candidate.contains(*marker))
     };
-    let char_count: usize = trimmed.chars().count();
-    if char_count <= PREMATURE_NARRATION_MAX_CHARS && matches_prospective(&lower) {
-        return true;
-    }
     let last_line: &str = lower
         .lines()
         .rev()
@@ -652,6 +648,19 @@ pub fn looks_like_premature_plan_narration(
         || last_line.ends_with('：')
         || last_line.ends_with("...")
         || last_line.ends_with('…');
+    let char_count: usize = trimmed.chars().count();
+    if total_tools > 0 && !has_open_milestones {
+        let matches_midtask: bool = PREMATURE_MIDTASK_MARKERS
+            .iter()
+            .any(|marker: &&str| lower.contains(*marker));
+        if char_count <= PREMATURE_MIDTASK_MAX_CHARS && matches_midtask {
+            return true;
+        }
+        return ends_pending_punct && matches_prospective(last_line);
+    }
+    if char_count <= PREMATURE_NARRATION_MAX_CHARS && matches_prospective(&lower) {
+        return true;
+    }
     ends_pending_punct && matches_prospective(last_line)
 }
 
@@ -2577,16 +2586,28 @@ fn parse_openai_chat_response_detailed(parsed: &Value) -> ProviderStepResponse {
     let Some(msg) = parsed.pointer(JPTR_CHOICES_0_MESSAGE) else {
         return resp;
     };
-    let had_reasoning: bool = msg
+    let mut reasoning_text: String = msg
         .get(JKEY_REASONING_CONTENT)
         .or_else(|| msg.get(JKEY_REASONING))
         .and_then(|v: &Value| v.as_str())
-        .is_some_and(|s: &str| !s.is_empty());
-    let text: String = msg
-        .get(JKEY_CONTENT)
-        .and_then(|v: &Value| v.as_str())
         .unwrap_or("")
         .to_string();
+    let raw_content: &str = msg
+        .get(JKEY_CONTENT)
+        .and_then(|v: &Value| v.as_str())
+        .unwrap_or("");
+    let mut text: String = String::new();
+    let mut splitter: ThinkTagStreamSplitter = ThinkTagStreamSplitter::default();
+    splitter.push(
+        raw_content,
+        &mut |chunk: &str| text.push_str(chunk),
+        &mut |r_chunk: &str| reasoning_text.push_str(r_chunk),
+    );
+    splitter.finish(
+        &mut |chunk: &str| text.push_str(chunk),
+        &mut |r_chunk: &str| reasoning_text.push_str(r_chunk),
+    );
+    let had_reasoning: bool = !reasoning_text.is_empty();
     let mut calls: Vec<LlmToolCall> = Vec::new();
     if let Some(arr) = msg.get(JKEY_TOOL_CALLS).and_then(|v: &Value| v.as_array()) {
         for (idx, item) in arr.iter().enumerate() {
@@ -2612,7 +2633,8 @@ fn parse_openai_chat_response_detailed(parsed: &Value) -> ProviderStepResponse {
     let _: &mut ProviderStepResponse = resp
         .set_text(text)
         .set_tool_calls(calls)
-        .set_had_reasoning(had_reasoning);
+        .set_had_reasoning(had_reasoning)
+        .set_reasoning_text(reasoning_text);
     resp
 }
 
@@ -2651,6 +2673,7 @@ fn parse_openai_responses_payload_detailed(parsed: &Value) -> ProviderStepRespon
         status.to_string()
     };
     let mut text_parts: Vec<String> = Vec::new();
+    let mut reasoning_parts: Vec<String> = Vec::new();
     let mut calls: Vec<LlmToolCall> = Vec::new();
     if let Some(top_text) = parsed
         .get(JKEY_OUTPUT_TEXT)
@@ -2671,6 +2694,25 @@ fn parse_openai_responses_payload_detailed(parsed: &Value) -> ProviderStepRespon
                 for part in content.iter() {
                     if let Some(txt) = part.get(JKEY_TEXT).and_then(|v: &Value| v.as_str()) {
                         text_parts.push(txt.to_string());
+                    }
+                }
+            } else if kind == JVAL_REASONING {
+                if let Some(summary) = item.get(JKEY_SUMMARY).and_then(|v: &Value| v.as_array()) {
+                    for part in summary.iter() {
+                        if let Some(txt) = part.get(JKEY_TEXT).and_then(|v: &Value| v.as_str())
+                            && !txt.is_empty()
+                        {
+                            reasoning_parts.push(txt.to_string());
+                        }
+                    }
+                }
+                if let Some(content) = item.get(JKEY_CONTENT).and_then(|v: &Value| v.as_array()) {
+                    for part in content.iter() {
+                        if let Some(txt) = part.get(JKEY_TEXT).and_then(|v: &Value| v.as_str())
+                            && !txt.is_empty()
+                        {
+                            reasoning_parts.push(txt.to_string());
+                        }
                     }
                 }
             } else if kind == JVAL_FUNCTION_CALL {
@@ -2695,6 +2737,8 @@ fn parse_openai_responses_payload_detailed(parsed: &Value) -> ProviderStepRespon
             }
         }
     }
+    let reasoning_text: String = reasoning_parts.join("\n");
+    let had_reasoning: bool = !reasoning_text.is_empty();
     let mut resp: ProviderStepResponse = ProviderStepResponse::default();
     let _: &mut ProviderStepResponse = resp
         .set_text(text_parts.join("\n"))
@@ -2702,7 +2746,9 @@ fn parse_openai_responses_payload_detailed(parsed: &Value) -> ProviderStepRespon
         .set_prompt_tokens(prompt_tok)
         .set_completion_tokens(comp_tok)
         .set_was_truncated(was_truncated)
-        .set_finish_reason(finish_reason);
+        .set_finish_reason(finish_reason)
+        .set_had_reasoning(had_reasoning)
+        .set_reasoning_text(reasoning_text);
     resp
 }
 
@@ -2717,10 +2763,21 @@ fn parse_openai_responses_payload_detailed(parsed: &Value) -> ProviderStepRespon
 /// - `ProviderStepResponse` - Assistant text, tool calls, token counts, and truncation flags.
 #[cfg(not(target_arch = "wasm32"))]
 fn parse_anthropic_response_detailed(parsed: &Value) -> ProviderStepResponse {
-    let prompt_tok: u32 = parsed
+    let base_in: u64 = parsed
         .pointer(JPTR_USAGE_INPUT_TOKENS)
         .and_then(|v: &Value| v.as_u64())
-        .unwrap_or(0) as u32;
+        .unwrap_or(0);
+    let cache_create_in: u64 = parsed
+        .pointer(JPTR_USAGE_CACHE_CREATION_INPUT_TOKENS)
+        .and_then(|v: &Value| v.as_u64())
+        .unwrap_or(0);
+    let cache_read_in: u64 = parsed
+        .pointer(JPTR_USAGE_CACHE_READ_INPUT_TOKENS)
+        .and_then(|v: &Value| v.as_u64())
+        .unwrap_or(0);
+    let prompt_tok: u32 = base_in
+        .saturating_add(cache_create_in)
+        .saturating_add(cache_read_in) as u32;
     let comp_tok: u32 = parsed
         .pointer(JPTR_USAGE_OUTPUT_TOKENS)
         .and_then(|v: &Value| v.as_u64())
@@ -2732,6 +2789,9 @@ fn parse_anthropic_response_detailed(parsed: &Value) -> ProviderStepResponse {
         .to_string();
     let was_truncated: bool = is_truncation_finish_reason(&finish_reason);
     let mut text_parts: Vec<String> = Vec::new();
+    let mut reasoning_parts: Vec<String> = Vec::new();
+    let mut thinking_blocks: Vec<LlmThinkingBlock> = Vec::new();
+    let mut had_reasoning: bool = false;
     let mut calls: Vec<LlmToolCall> = Vec::new();
     if let Some(blocks) = parsed.get(JKEY_CONTENT).and_then(|v: &Value| v.as_array()) {
         for (idx, block) in blocks.iter().enumerate() {
@@ -2739,7 +2799,35 @@ fn parse_anthropic_response_detailed(parsed: &Value) -> ProviderStepResponse {
                 .get(JKEY_TYPE)
                 .and_then(|v: &Value| v.as_str())
                 .unwrap_or("");
-            if kind == JVAL_TEXT
+            if kind == JVAL_THINKING {
+                let thinking: String = block
+                    .get(JKEY_THINKING)
+                    .and_then(|v: &Value| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let signature: String = block
+                    .get(JKEY_SIGNATURE)
+                    .and_then(|v: &Value| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                if !thinking.is_empty() {
+                    had_reasoning = true;
+                    reasoning_parts.push(thinking.clone());
+                }
+                if !thinking.is_empty() || !signature.is_empty() {
+                    thinking_blocks.push(LlmThinkingBlock::thinking(thinking, signature));
+                }
+            } else if kind == JVAL_REDACTED_THINKING {
+                let data: String = block
+                    .get(JKEY_DATA)
+                    .and_then(|v: &Value| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                if !data.is_empty() {
+                    had_reasoning = true;
+                    thinking_blocks.push(LlmThinkingBlock::redacted(data));
+                }
+            } else if kind == JVAL_TEXT
                 && let Some(txt) = block.get(JKEY_TEXT).and_then(|v: &Value| v.as_str())
             {
                 text_parts.push(txt.to_string());
@@ -2771,11 +2859,14 @@ fn parse_anthropic_response_detailed(parsed: &Value) -> ProviderStepResponse {
         .set_prompt_tokens(prompt_tok)
         .set_completion_tokens(comp_tok)
         .set_was_truncated(was_truncated)
-        .set_finish_reason(finish_reason);
+        .set_finish_reason(finish_reason)
+        .set_had_reasoning(had_reasoning)
+        .set_reasoning_text(reasoning_parts.join("\n"))
+        .set_thinking_blocks(thinking_blocks);
     resp
 }
 
-/// Parses one Google Gemini `generateContent` JSON response into a [`ProviderStepResponse`] including `MAX_TOKENS` detection.
+/// Parses one Google Gemini `generateContent` JSON response into a [`ProviderStepResponse`] including `MAX_TOKENS` detection, thought separation, and `thoughtSignature` preservation.
 ///
 /// # Arguments
 ///
@@ -2783,7 +2874,7 @@ fn parse_anthropic_response_detailed(parsed: &Value) -> ProviderStepResponse {
 ///
 /// # Returns
 ///
-/// - `ProviderStepResponse` - Assistant text, tool calls, token counts, and truncation flags.
+/// - `ProviderStepResponse` - Assistant text, reasoning text, tool calls with thought signatures, token counts, and truncation flags.
 #[cfg(not(target_arch = "wasm32"))]
 fn parse_gemini_response_detailed(parsed: &Value) -> ProviderStepResponse {
     let prompt_tok: u32 = parsed
@@ -2801,14 +2892,25 @@ fn parse_gemini_response_detailed(parsed: &Value) -> ProviderStepResponse {
         .to_string();
     let was_truncated: bool = is_truncation_finish_reason(&finish_reason);
     let mut text_parts: Vec<String> = Vec::new();
+    let mut reasoning_parts: Vec<String> = Vec::new();
     let mut calls: Vec<LlmToolCall> = Vec::new();
     if let Some(parts) = parsed
         .pointer(JPTR_GEMINI_CANDIDATES_0_PARTS)
         .and_then(|v: &Value| v.as_array())
     {
         for (idx, part) in parts.iter().enumerate() {
+            let is_thought: bool = part
+                .get(JKEY_THOUGHT)
+                .and_then(|v: &Value| v.as_bool())
+                .unwrap_or(false);
             if let Some(txt) = part.get(JKEY_TEXT).and_then(|v: &Value| v.as_str()) {
-                text_parts.push(txt.to_string());
+                if is_thought {
+                    if !txt.is_empty() {
+                        reasoning_parts.push(txt.to_string());
+                    }
+                } else {
+                    text_parts.push(txt.to_string());
+                }
             }
             if let Some(fc) = part.get(JKEY_FUNCTION_CALL) {
                 let name: String = fc
@@ -2820,12 +2922,27 @@ fn parse_gemini_response_detailed(parsed: &Value) -> ProviderStepResponse {
                     .get(JKEY_ARGS)
                     .map(|v: &Value| to_string(v).unwrap_or_else(|_| EMPTY_JSON_OBJ.to_string()))
                     .unwrap_or_else(|| EMPTY_JSON_OBJ.to_string());
+                let thought_sig: String = part
+                    .get(JKEY_THOUGHT_SIGNATURE)
+                    .or_else(|| part.get(JKEY_THOUGHT_SIGNATURE_SNAKE))
+                    .or_else(|| fc.get(JKEY_THOUGHT_SIGNATURE))
+                    .or_else(|| fc.get(JKEY_THOUGHT_SIGNATURE_SNAKE))
+                    .and_then(|v: &Value| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
                 if !name.is_empty() {
-                    calls.push(LlmToolCall::new(format!("gem-call-{idx}"), name, args));
+                    let mut tc: LlmToolCall =
+                        LlmToolCall::new(format!("gem-call-{idx}"), name, args);
+                    if !thought_sig.is_empty() {
+                        tc.set_thought_signature(thought_sig);
+                    }
+                    calls.push(tc);
                 }
             }
         }
     }
+    let reasoning_text: String = reasoning_parts.join("");
+    let had_reasoning: bool = !reasoning_text.is_empty();
     let mut resp: ProviderStepResponse = ProviderStepResponse::default();
     let _: &mut ProviderStepResponse = resp
         .set_text(text_parts.join("\n"))
@@ -2833,34 +2950,37 @@ fn parse_gemini_response_detailed(parsed: &Value) -> ProviderStepResponse {
         .set_prompt_tokens(prompt_tok)
         .set_completion_tokens(comp_tok)
         .set_was_truncated(was_truncated)
-        .set_finish_reason(finish_reason);
+        .set_finish_reason(finish_reason)
+        .set_had_reasoning(had_reasoning)
+        .set_reasoning_text(reasoning_text);
     resp
 }
 
-/// Reads an OpenAI/Anthropic/Gemini Server-Sent Events stream incrementally using lossy UTF-8 byte framing, returning full [`ProviderStepResponse`] telemetry including `was_truncated` and `had_reasoning`.
+/// Reads an OpenAI/Anthropic/Gemini Server-Sent Events stream incrementally using lossy UTF-8 byte framing, invoking `on_chunk(is_reasoning, text)` live.
 ///
 /// # Arguments
 ///
 /// - `ProviderWireApi` - Active provider wire protocol.
 /// - `R` - Buffered stream reader over the HTTP response body.
 /// - `&AtomicBool` - Cancellation flag checked between SSE lines.
-/// - `&mut DeltaFn` - Live delta callback invoked for each incoming Markdown text chunk.
+/// - `&mut ChunkFn` - Unified live callback invoked with `(false, visible_chunk)` or `(true, reasoning_chunk)`.
 ///
 /// # Returns
 ///
-/// - `Result<ProviderStepResponse, String>` - Accumulated assistant text, losslessly reassembled tool calls, token counts, and truncation/reasoning flags.
+/// - `Result<ProviderStepResponse, String>` - Accumulated assistant text, reasoning text, thinking blocks, losslessly reassembled tool calls, token counts, and truncation flags.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn read_provider_sse_stream_detailed<R, DeltaFn>(
+fn read_provider_sse_stream_dispatch<R, ChunkFn>(
     wire_api: ProviderWireApi,
     reader: R,
     cancel_flag: &AtomicBool,
-    on_delta: &mut DeltaFn,
+    on_chunk: &mut ChunkFn,
 ) -> Result<ProviderStepResponse, String>
 where
     R: BufRead,
-    DeltaFn: FnMut(&str),
+    ChunkFn: FnMut(bool, &str),
 {
     let mut full_text: String = String::new();
+    let mut full_reasoning: String = String::new();
     let mut prompt_tokens: u32 = 0;
     let mut completion_tokens: u32 = 0;
     let mut was_truncated: bool = false;
@@ -2868,8 +2988,10 @@ where
     let mut had_reasoning: bool = false;
     let mut openai_calls: BTreeMap<usize, (String, String, String)> = BTreeMap::new();
     let mut anth_calls: BTreeMap<usize, (String, String, String, String)> = BTreeMap::new();
+    let mut anth_thinking: BTreeMap<usize, LlmThinkingBlock> = BTreeMap::new();
     let mut direct_calls: Vec<LlmToolCall> = Vec::new();
     let mut responses_final: Option<ProviderStepResponse> = None;
+    let mut think_splitter: ThinkTagStreamSplitter = ThinkTagStreamSplitter::default();
     let mut buf_reader: R = reader;
     let mut raw_line: Vec<u8> = Vec::new();
     loop {
@@ -2925,19 +3047,31 @@ where
                     .pointer(JPTR_CHOICES_0_DELTA)
                     .or_else(|| val.pointer(JPTR_CHOICES_0_MESSAGE))
                 {
-                    if delta
+                    if let Some(r_chunk) = delta
                         .get(JKEY_REASONING_CONTENT)
                         .or_else(|| delta.get(JKEY_REASONING))
                         .and_then(|v: &Value| v.as_str())
-                        .is_some_and(|s: &str| !s.is_empty())
+                        && !r_chunk.is_empty()
                     {
                         had_reasoning = true;
+                        full_reasoning.push_str(r_chunk);
+                        on_chunk(true, r_chunk);
                     }
                     if let Some(chunk) = delta.get(JKEY_CONTENT).and_then(|v: &Value| v.as_str())
                         && !chunk.is_empty()
                     {
-                        full_text.push_str(chunk);
-                        on_delta(chunk);
+                        think_splitter.push_dispatch(
+                            chunk,
+                            &mut |is_reasoning: bool, slice: &str| {
+                                if is_reasoning {
+                                    had_reasoning = true;
+                                    full_reasoning.push_str(slice);
+                                } else {
+                                    full_text.push_str(slice);
+                                }
+                                on_chunk(is_reasoning, slice);
+                            },
+                        );
                     }
                     if let Some(tc_arr) = delta
                         .get(JKEY_TOOL_CALLS)
@@ -3004,7 +3138,15 @@ where
                     && !chunk.is_empty()
                 {
                     full_text.push_str(chunk);
-                    on_delta(chunk);
+                    on_chunk(false, chunk);
+                } else if (ev_type == SSE_EV_RESPONSE_REASONING_SUMMARY_DELTA
+                    || ev_type == SSE_EV_RESPONSE_REASONING_TEXT_DELTA)
+                    && let Some(chunk) = val.get(JKEY_DELTA).and_then(|v: &Value| v.as_str())
+                    && !chunk.is_empty()
+                {
+                    had_reasoning = true;
+                    full_reasoning.push_str(chunk);
+                    on_chunk(true, chunk);
                 } else if (ev_type == SSE_EV_RESPONSE_COMPLETED
                     || ev_type == SSE_EV_RESPONSE_INCOMPLETE)
                     && let Some(resp_obj) = val.get(JKEY_RESPONSE)
@@ -3023,13 +3165,49 @@ where
                     .and_then(|v: &Value| v.as_str())
                     .unwrap_or("");
                 if ev_type == SSE_EV_MESSAGE_START {
-                    if let Some(p) = val
+                    let base_in: u64 = val
                         .pointer(JPTR_ANTHROPIC_MSG_INPUT_TOKENS)
                         .and_then(|v: &Value| v.as_u64())
+                        .unwrap_or(0);
+                    let cache_create_in: u64 = val
+                        .pointer(JPTR_ANTHROPIC_MSG_CACHE_CREATION_TOKENS)
+                        .and_then(|v: &Value| v.as_u64())
+                        .unwrap_or(0);
+                    let cache_read_in: u64 = val
+                        .pointer(JPTR_ANTHROPIC_MSG_CACHE_READ_TOKENS)
+                        .and_then(|v: &Value| v.as_u64())
+                        .unwrap_or(0);
+                    let total_in: u64 = base_in
+                        .saturating_add(cache_create_in)
+                        .saturating_add(cache_read_in);
+                    if total_in > 0 {
+                        prompt_tokens = total_in as u32;
+                    }
+                    if let Some(out_tok) = val
+                        .pointer(JPTR_ANTHROPIC_MSG_OUTPUT_TOKENS)
+                        .and_then(|v: &Value| v.as_u64())
+                        && out_tok > 0
                     {
-                        prompt_tokens = p as u32;
+                        completion_tokens = completion_tokens.max(out_tok as u32);
                     }
                 } else if ev_type == SSE_EV_MESSAGE_DELTA {
+                    let delta_in: u64 = val
+                        .pointer(JPTR_USAGE_INPUT_TOKENS)
+                        .and_then(|v: &Value| v.as_u64())
+                        .unwrap_or(0);
+                    let delta_cc: u64 = val
+                        .pointer(JPTR_USAGE_CACHE_CREATION_INPUT_TOKENS)
+                        .and_then(|v: &Value| v.as_u64())
+                        .unwrap_or(0);
+                    let delta_cr: u64 = val
+                        .pointer(JPTR_USAGE_CACHE_READ_INPUT_TOKENS)
+                        .and_then(|v: &Value| v.as_u64())
+                        .unwrap_or(0);
+                    let delta_total_in: u64 =
+                        delta_in.saturating_add(delta_cc).saturating_add(delta_cr);
+                    if delta_total_in > 0 {
+                        prompt_tokens = prompt_tokens.max(delta_total_in as u32);
+                    }
                     if let Some(c) = val
                         .pointer(JPTR_USAGE_OUTPUT_TOKENS)
                         .and_then(|v: &Value| v.as_u64())
@@ -3052,30 +3230,62 @@ where
                         .and_then(|v: &Value| v.as_u64())
                         .map(|n: u64| usize::try_from(n).unwrap_or(usize::MAX))
                         .unwrap_or(0);
-                    if let Some(block) = val.get(JKEY_CONTENT_BLOCK)
-                        && block.get(JKEY_TYPE).and_then(|v: &Value| v.as_str())
-                            == Some(JVAL_TOOL_USE)
-                    {
-                        let id: String = block
-                            .get(JKEY_ID)
+                    if let Some(block) = val.get(JKEY_CONTENT_BLOCK) {
+                        let b_type: &str = block
+                            .get(JKEY_TYPE)
                             .and_then(|v: &Value| v.as_str())
-                            .unwrap_or("")
-                            .to_string();
-                        let name: String = block
-                            .get(JKEY_NAME)
-                            .and_then(|v: &Value| v.as_str())
-                            .unwrap_or("")
-                            .to_string();
-                        let initial_json: String = block
-                            .get(JKEY_INPUT)
-                            .filter(|v: &&Value| {
-                                v.as_object()
-                                    .is_some_and(|obj: &Map<String, Value>| !obj.is_empty())
-                            })
-                            .and_then(|v: &Value| to_string(v).ok())
-                            .unwrap_or_default();
-                        let _: Option<(String, String, String, String)> =
-                            anth_calls.insert(idx, (id, name, String::new(), initial_json));
+                            .unwrap_or("");
+                        if b_type == JVAL_TOOL_USE {
+                            let id: String = block
+                                .get(JKEY_ID)
+                                .and_then(|v: &Value| v.as_str())
+                                .unwrap_or("")
+                                .to_string();
+                            let name: String = block
+                                .get(JKEY_NAME)
+                                .and_then(|v: &Value| v.as_str())
+                                .unwrap_or("")
+                                .to_string();
+                            let initial_json: String = block
+                                .get(JKEY_INPUT)
+                                .filter(|v: &&Value| {
+                                    v.as_object()
+                                        .is_some_and(|obj: &Map<String, Value>| !obj.is_empty())
+                                })
+                                .and_then(|v: &Value| to_string(v).ok())
+                                .unwrap_or_default();
+                            let _: Option<(String, String, String, String)> =
+                                anth_calls.insert(idx, (id, name, String::new(), initial_json));
+                        } else if b_type == JVAL_THINKING {
+                            let init_thinking: String = block
+                                .get(JKEY_THINKING)
+                                .and_then(|v: &Value| v.as_str())
+                                .unwrap_or("")
+                                .to_string();
+                            let init_sig: String = block
+                                .get(JKEY_SIGNATURE)
+                                .and_then(|v: &Value| v.as_str())
+                                .unwrap_or("")
+                                .to_string();
+                            if !init_thinking.is_empty() {
+                                had_reasoning = true;
+                                full_reasoning.push_str(&init_thinking);
+                                on_chunk(true, &init_thinking);
+                            }
+                            let _: Option<LlmThinkingBlock> = anth_thinking
+                                .insert(idx, LlmThinkingBlock::thinking(init_thinking, init_sig));
+                        } else if b_type == JVAL_REDACTED_THINKING {
+                            let data: String = block
+                                .get(JKEY_DATA)
+                                .and_then(|v: &Value| v.as_str())
+                                .unwrap_or("")
+                                .to_string();
+                            if !data.is_empty() {
+                                had_reasoning = true;
+                            }
+                            let _: Option<LlmThinkingBlock> =
+                                anth_thinking.insert(idx, LlmThinkingBlock::redacted(data));
+                        }
                     }
                 } else if ev_type == SSE_EV_CONTENT_BLOCK_DELTA {
                     let idx: usize = val
@@ -3094,7 +3304,7 @@ where
                             && !chunk.is_empty()
                         {
                             full_text.push_str(chunk);
-                            on_delta(chunk);
+                            on_chunk(false, chunk);
                         } else if d_type == SSE_DELTA_INPUT_JSON
                             && let Some(part) = delta
                                 .get(JKEY_PARTIAL_JSON)
@@ -3102,15 +3312,43 @@ where
                             && let Some(entry) = anth_calls.get_mut(&idx)
                         {
                             entry.2.push_str(part);
+                        } else if d_type == SSE_DELTA_THINKING
+                            && let Some(chunk) =
+                                delta.get(JKEY_THINKING).and_then(|v: &Value| v.as_str())
+                            && !chunk.is_empty()
+                        {
+                            had_reasoning = true;
+                            full_reasoning.push_str(chunk);
+                            on_chunk(true, chunk);
+                            let entry: &mut LlmThinkingBlock =
+                                anth_thinking.entry(idx).or_insert_with(|| {
+                                    LlmThinkingBlock::thinking(String::new(), String::new())
+                                });
+                            entry.get_mut_thinking().push_str(chunk);
+                        } else if d_type == SSE_DELTA_SIGNATURE
+                            && let Some(sig_part) =
+                                delta.get(JKEY_SIGNATURE).and_then(|v: &Value| v.as_str())
+                            && !sig_part.is_empty()
+                        {
+                            let entry: &mut LlmThinkingBlock =
+                                anth_thinking.entry(idx).or_insert_with(|| {
+                                    LlmThinkingBlock::thinking(String::new(), String::new())
+                                });
+                            entry.get_mut_signature().push_str(sig_part);
                         }
                     }
                 }
             }
             ProviderWireApi::GeminiGenerateContent => {
                 let chunk_resp: ProviderStepResponse = parse_gemini_response_detailed(&val);
+                if !chunk_resp.get_reasoning_text().is_empty() {
+                    had_reasoning = true;
+                    full_reasoning.push_str(chunk_resp.get_reasoning_text());
+                    on_chunk(true, chunk_resp.get_reasoning_text());
+                }
                 if !chunk_resp.get_text().is_empty() {
                     full_text.push_str(chunk_resp.get_text());
-                    on_delta(chunk_resp.get_text());
+                    on_chunk(false, chunk_resp.get_text());
                 }
                 for mut call in chunk_resp.get_tool_calls().iter().cloned() {
                     let next_id: String = format!("gem-call-{}", direct_calls.len());
@@ -3132,9 +3370,27 @@ where
             }
         }
     }
+    if wire_api == ProviderWireApi::OpenAiChat {
+        think_splitter.finish_dispatch(&mut |is_reasoning: bool, slice: &str| {
+            if is_reasoning {
+                had_reasoning = true;
+                full_reasoning.push_str(slice);
+            } else {
+                full_text.push_str(slice);
+            }
+            on_chunk(is_reasoning, slice);
+        });
+    }
     if let Some(mut resp_final) = responses_final {
         if !full_text.is_empty() {
             let _: &mut ProviderStepResponse = resp_final.set_text(full_text);
+        }
+        if !full_reasoning.is_empty() {
+            let _: &mut ProviderStepResponse = resp_final
+                .set_reasoning_text(full_reasoning)
+                .set_had_reasoning(true);
+        } else if !resp_final.get_reasoning_text().is_empty() {
+            on_chunk(true, resp_final.get_reasoning_text().as_str());
         }
         return Ok(resp_final);
     }
@@ -3170,6 +3426,14 @@ where
             direct_calls.push(LlmToolCall::new(call_id, name, args_json));
         }
     }
+    let thinking_blocks: Vec<LlmThinkingBlock> = anth_thinking
+        .into_values()
+        .filter(|tb: &LlmThinkingBlock| {
+            !tb.get_thinking().is_empty()
+                || !tb.get_signature().is_empty()
+                || !tb.get_data().is_empty()
+        })
+        .collect();
     let mut out: ProviderStepResponse = ProviderStepResponse::default();
     let _: &mut ProviderStepResponse = out
         .set_text(full_text)
@@ -3178,8 +3442,82 @@ where
         .set_completion_tokens(completion_tokens)
         .set_was_truncated(was_truncated)
         .set_finish_reason(finish_reason)
-        .set_had_reasoning(had_reasoning);
+        .set_had_reasoning(had_reasoning)
+        .set_reasoning_text(full_reasoning)
+        .set_thinking_blocks(thinking_blocks);
     Ok(out)
+}
+
+/// Reads an OpenAI/Anthropic/Gemini Server-Sent Events stream incrementally using lossy UTF-8 byte framing, streaming both visible Markdown deltas (`on_delta`) and model thinking/reasoning chunks (`on_reasoning`) live.
+///
+/// # Arguments
+///
+/// - `ProviderWireApi` - Active provider wire protocol.
+/// - `R` - Buffered stream reader over the HTTP response body.
+/// - `&AtomicBool` - Cancellation flag checked between SSE lines.
+/// - `&mut DeltaFn` - Live delta callback invoked for each incoming visible Markdown text chunk.
+/// - `&mut ReasoningFn` - Live reasoning callback invoked for each incoming model thinking/reasoning chunk.
+///
+/// # Returns
+///
+/// - `Result<ProviderStepResponse, String>` - Accumulated assistant text, reasoning text, thinking blocks, losslessly reassembled tool calls, token counts, and truncation flags.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn read_provider_sse_stream_with_reasoning<R, DeltaFn, ReasoningFn>(
+    wire_api: ProviderWireApi,
+    reader: R,
+    cancel_flag: &AtomicBool,
+    on_delta: &mut DeltaFn,
+    on_reasoning: &mut ReasoningFn,
+) -> Result<ProviderStepResponse, String>
+where
+    R: BufRead,
+    DeltaFn: FnMut(&str),
+    ReasoningFn: FnMut(&str),
+{
+    read_provider_sse_stream_dispatch(
+        wire_api,
+        reader,
+        cancel_flag,
+        &mut |is_reasoning: bool, slice: &str| {
+            if is_reasoning {
+                on_reasoning(slice);
+            } else {
+                on_delta(slice);
+            }
+        },
+    )
+}
+
+/// Reads an OpenAI/Anthropic/Gemini Server-Sent Events stream incrementally using lossy UTF-8 byte framing, returning full [`ProviderStepResponse`] telemetry including `was_truncated`, `had_reasoning`, `reasoning_text`, and `thinking_blocks`.
+///
+/// # Arguments
+///
+/// - `ProviderWireApi` - Active provider wire protocol.
+/// - `R` - Buffered stream reader over the HTTP response body.
+/// - `&AtomicBool` - Cancellation flag checked between SSE lines.
+/// - `&mut DeltaFn` - Live delta callback invoked for each incoming Markdown text chunk.
+///
+/// # Returns
+///
+/// - `Result<ProviderStepResponse, String>` - Accumulated assistant text, reasoning text, thinking blocks, losslessly reassembled tool calls, token counts, and truncation flags.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn read_provider_sse_stream_detailed<R, DeltaFn>(
+    wire_api: ProviderWireApi,
+    reader: R,
+    cancel_flag: &AtomicBool,
+    on_delta: &mut DeltaFn,
+) -> Result<ProviderStepResponse, String>
+where
+    R: BufRead,
+    DeltaFn: FnMut(&str),
+{
+    read_provider_sse_stream_with_reasoning(
+        wire_api,
+        reader,
+        cancel_flag,
+        on_delta,
+        &mut |_: &str| {},
+    )
 }
 
 /// Reads an OpenAI/Anthropic/Gemini Server-Sent Events stream incrementally using lossy UTF-8 byte framing, forwarding text deltas live via `on_delta`.
@@ -3213,6 +3551,66 @@ where
         resp.get_prompt_tokens(),
         resp.get_completion_tokens(),
     ))
+}
+
+/// Appends one or more Anthropic content blocks under `role`, coalescing adjacent same-role messages (converting plain string content to block arrays when needed) to strictly enforce Anthropic alternating-role validity.
+///
+/// # Arguments
+///
+/// - `&mut Vec<Value>` - Outgoing Anthropic `messages` JSON array.
+/// - `&str` - Anthropic role string (`"user"` or `"assistant"`).
+/// - `Vec<Value>` - Ordered content blocks to append.
+/// - `bool` - When `true` and creating a new message containing a single `"text"` block, emits a plain string `content` for concise payloads.
+fn append_anthropic_role_blocks(
+    wire_msgs: &mut Vec<Value>,
+    role: &str,
+    new_blocks: Vec<Value>,
+    prefer_string_if_single_text: bool,
+) {
+    if new_blocks.is_empty() {
+        return;
+    }
+    if let Some(prev) = wire_msgs.last_mut()
+        && prev.get(JKEY_ROLE).and_then(|v: &Value| v.as_str()) == Some(role)
+        && let Some(prev_content) = prev.get_mut(JKEY_CONTENT)
+    {
+        if let Some(arr) = prev_content.as_array_mut() {
+            arr.extend(new_blocks);
+            return;
+        }
+        if let Some(prev_text) = prev_content.as_str() {
+            let mut merged: Vec<Value> = Vec::with_capacity(new_blocks.len() + 1);
+            if !prev_text.is_empty() {
+                merged.push(json_obj(vec![
+                    (JKEY_TYPE, jstr(JVAL_TEXT)),
+                    (JKEY_TEXT, jstr(prev_text)),
+                ]));
+            }
+            merged.extend(new_blocks);
+            *prev_content = Value::Array(merged);
+            return;
+        }
+    }
+    if prefer_string_if_single_text
+        && new_blocks.len() == 1
+        && new_blocks[0]
+            .get(JKEY_TYPE)
+            .and_then(|v: &Value| v.as_str())
+            == Some(JVAL_TEXT)
+        && let Some(txt) = new_blocks[0]
+            .get(JKEY_TEXT)
+            .and_then(|v: &Value| v.as_str())
+    {
+        wire_msgs.push(json_obj(vec![
+            (JKEY_ROLE, jstr(role)),
+            (JKEY_CONTENT, jstr(txt)),
+        ]));
+        return;
+    }
+    wire_msgs.push(json_obj(vec![
+        (JKEY_ROLE, jstr(role)),
+        (JKEY_CONTENT, Value::Array(new_blocks)),
+    ]));
 }
 
 /// Builds the wire-protocol endpoint URL and JSON request payload for a single LLM completion step across all supported provider APIs.
@@ -3254,12 +3652,14 @@ pub fn build_provider_request_payload(
                         (JKEY_CONTENT, jstr(m.get_content())),
                     ]),
                     LlmMessageRole::Assistant => {
-                        if m.get_tool_calls().is_empty() {
-                            json_obj(vec![
-                                (JKEY_ROLE, jstr(JVAL_ASSISTANT)),
-                                (JKEY_CONTENT, jstr(m.get_content())),
-                            ])
-                        } else {
+                        let mut entries: Vec<(&str, Value)> = vec![
+                            (JKEY_ROLE, jstr(JVAL_ASSISTANT)),
+                            (JKEY_CONTENT, jstr(m.get_content())),
+                        ];
+                        if !m.get_reasoning_content().is_empty() {
+                            entries.push((JKEY_REASONING_CONTENT, jstr(m.get_reasoning_content())));
+                        }
+                        if !m.get_tool_calls().is_empty() {
                             let tc_json: Vec<Value> = m
                                 .get_tool_calls()
                                 .iter()
@@ -3277,12 +3677,9 @@ pub fn build_provider_request_payload(
                                     ])
                                 })
                                 .collect();
-                            json_obj(vec![
-                                (JKEY_ROLE, jstr(JVAL_ASSISTANT)),
-                                (JKEY_CONTENT, jstr(m.get_content())),
-                                (JKEY_TOOL_CALLS, Value::Array(tc_json)),
-                            ])
+                            entries.push((JKEY_TOOL_CALLS, Value::Array(tc_json)));
                         }
+                        json_obj(entries)
                     }
                     LlmMessageRole::Tool => json_obj(vec![
                         (JKEY_ROLE, jstr(JVAL_TOOL)),
@@ -3387,53 +3784,59 @@ pub fn build_provider_request_payload(
                             (JKEY_TYPE, jstr(JVAL_TEXT)),
                             (JKEY_TEXT, jstr(m.get_content())),
                         ]);
-                        let merged: bool = if let Some(prev) = wire_msgs.last_mut()
-                            && prev.get(JKEY_ROLE).and_then(|v: &Value| v.as_str())
-                                == Some(JVAL_USER)
-                            && let Some(arr) = prev
-                                .get_mut(JKEY_CONTENT)
-                                .and_then(|v: &mut Value| v.as_array_mut())
-                        {
-                            arr.push(text_block);
-                            true
-                        } else {
-                            false
-                        };
-                        if !merged {
-                            wire_msgs.push(json_obj(vec![
-                                (JKEY_ROLE, jstr(JVAL_USER)),
-                                (JKEY_CONTENT, jstr(m.get_content())),
-                            ]));
-                        }
+                        append_anthropic_role_blocks(
+                            &mut wire_msgs,
+                            JVAL_USER,
+                            vec![text_block],
+                            true,
+                        );
                     }
                     LlmMessageRole::Assistant => {
-                        if m.get_tool_calls().is_empty() {
-                            wire_msgs.push(json_obj(vec![
-                                (JKEY_ROLE, jstr(JVAL_ASSISTANT)),
-                                (JKEY_CONTENT, jstr(m.get_content())),
-                            ]));
-                        } else {
-                            let mut blocks: Vec<Value> = Vec::new();
-                            if !m.get_content().is_empty() {
-                                blocks.push(json_obj(vec![
-                                    (JKEY_TYPE, jstr(JVAL_TEXT)),
-                                    (JKEY_TEXT, jstr(m.get_content())),
-                                ]));
+                        let mut blocks: Vec<Value> = Vec::new();
+                        for tb in m.get_thinking_blocks().iter() {
+                            if tb.get_kind().as_str() == THINKING_BLOCK_KIND_REDACTED {
+                                if !tb.get_data().is_empty() {
+                                    blocks.push(json_obj(vec![
+                                        (JKEY_TYPE, jstr(JVAL_REDACTED_THINKING)),
+                                        (JKEY_DATA, jstr(tb.get_data())),
+                                    ]));
+                                }
+                            } else if !tb.get_thinking().is_empty()
+                                || !tb.get_signature().is_empty()
+                            {
+                                let mut t_entries: Vec<(&str, Value)> = vec![
+                                    (JKEY_TYPE, jstr(JVAL_THINKING)),
+                                    (JKEY_THINKING, jstr(tb.get_thinking())),
+                                ];
+                                if !tb.get_signature().is_empty() {
+                                    t_entries.push((JKEY_SIGNATURE, jstr(tb.get_signature())));
+                                }
+                                blocks.push(json_obj(t_entries));
                             }
-                            for tc in m.get_tool_calls().iter() {
-                                let inp: Value = from_str::<Value>(tc.get_arguments_json())
-                                    .unwrap_or_else(|_| Value::Object(Map::new()));
-                                blocks.push(json_obj(vec![
-                                    (JKEY_TYPE, jstr(JVAL_TOOL_USE)),
-                                    (JKEY_ID, jstr(tc.get_call_id())),
-                                    (JKEY_NAME, jstr(tc.get_name())),
-                                    (JKEY_INPUT, inp),
-                                ]));
-                            }
-                            wire_msgs.push(json_obj(vec![
-                                (JKEY_ROLE, jstr(JVAL_ASSISTANT)),
-                                (JKEY_CONTENT, Value::Array(blocks)),
+                        }
+                        if !m.get_content().is_empty() {
+                            blocks.push(json_obj(vec![
+                                (JKEY_TYPE, jstr(JVAL_TEXT)),
+                                (JKEY_TEXT, jstr(m.get_content())),
                             ]));
+                        }
+                        for tc in m.get_tool_calls().iter() {
+                            let inp: Value = from_str::<Value>(tc.get_arguments_json())
+                                .unwrap_or_else(|_| Value::Object(Map::new()));
+                            blocks.push(json_obj(vec![
+                                (JKEY_TYPE, jstr(JVAL_TOOL_USE)),
+                                (JKEY_ID, jstr(tc.get_call_id())),
+                                (JKEY_NAME, jstr(tc.get_name())),
+                                (JKEY_INPUT, inp),
+                            ]));
+                        }
+                        if !blocks.is_empty() {
+                            append_anthropic_role_blocks(
+                                &mut wire_msgs,
+                                JVAL_ASSISTANT,
+                                blocks,
+                                true,
+                            );
                         }
                     }
                     LlmMessageRole::Tool => {
@@ -3442,24 +3845,12 @@ pub fn build_provider_request_payload(
                             (JKEY_TOOL_USE_ID, jstr(m.get_tool_call_id())),
                             (JKEY_CONTENT, jstr(m.get_content())),
                         ]);
-                        let merged: bool = if let Some(prev) = wire_msgs.last_mut()
-                            && prev.get(JKEY_ROLE).and_then(|v: &Value| v.as_str())
-                                == Some(JVAL_USER)
-                            && let Some(arr) = prev
-                                .get_mut(JKEY_CONTENT)
-                                .and_then(|v: &mut Value| v.as_array_mut())
-                        {
-                            arr.push(tool_block.clone());
-                            true
-                        } else {
-                            false
-                        };
-                        if !merged {
-                            wire_msgs.push(json_obj(vec![
-                                (JKEY_ROLE, jstr(JVAL_USER)),
-                                (JKEY_CONTENT, Value::Array(vec![tool_block])),
-                            ]));
-                        }
+                        append_anthropic_role_blocks(
+                            &mut wire_msgs,
+                            JVAL_USER,
+                            vec![tool_block],
+                            false,
+                        );
                     }
                 }
             }
@@ -3533,18 +3924,27 @@ pub fn build_provider_request_payload(
                         for tc in m.get_tool_calls().iter() {
                             let args_val: Value = from_str::<Value>(tc.get_arguments_json())
                                 .unwrap_or_else(|_| Value::Object(Map::new()));
-                            parts.push(json_obj(vec![(
+                            let mut part_entries: Vec<(&str, Value)> = vec![(
                                 JKEY_FUNCTION_CALL,
                                 json_obj(vec![
                                     (JKEY_NAME, jstr(tc.get_name())),
                                     (JKEY_ARGS, args_val),
                                 ]),
-                            )]));
+                            )];
+                            if !tc.get_thought_signature().is_empty() {
+                                part_entries.push((
+                                    JKEY_THOUGHT_SIGNATURE,
+                                    jstr(tc.get_thought_signature()),
+                                ));
+                            }
+                            parts.push(json_obj(part_entries));
                         }
-                        contents.push(json_obj(vec![
-                            (JKEY_ROLE, jstr(JVAL_MODEL)),
-                            (JKEY_PARTS, Value::Array(parts)),
-                        ]));
+                        if !parts.is_empty() {
+                            contents.push(json_obj(vec![
+                                (JKEY_ROLE, jstr(JVAL_MODEL)),
+                                (JKEY_PARTS, Value::Array(parts)),
+                            ]));
+                        }
                     }
                     LlmMessageRole::Tool => {
                         let resp_val: Value = match from_str::<Value>(m.get_content()) {
@@ -3700,7 +4100,7 @@ pub fn build_normalized_trace_spans(
     spans
 }
 
-/// Performs one HTTP turn against `profile` using `http-request` with SSE payload parsing and automatic JSON fallback, returning full [`ProviderStepResponse`] telemetry.
+/// Performs one HTTP turn against `profile` using `http-request` with SSE payload parsing and automatic JSON fallback, dispatching `(is_reasoning, chunk)` live.
 ///
 /// # Arguments
 ///
@@ -3710,23 +4110,23 @@ pub fn build_normalized_trace_spans(
 /// - `&[LlmChatMessage]` - Conversation history payload.
 /// - `&[Value]` - Tool schema declarations.
 /// - `(bool, &AtomicBool)` - Tuple of `(request_stream, cancel_flag)`.
-/// - `&mut DeltaFn` - Live delta callback invoked with incoming Markdown text chunks.
+/// - `&mut ChunkFn` - Unified live callback invoked with `(false, visible_chunk)` or `(true, reasoning_chunk)`.
 ///
 /// # Returns
 ///
-/// - `Result<ProviderStepResponse, String>` - Assistant text, requested tool calls, token counts, and truncation/reasoning flags.
+/// - `Result<ProviderStepResponse, String>` - Assistant text, reasoning text, thinking blocks, requested tool calls, token counts, and truncation flags.
 #[cfg(not(target_arch = "wasm32"))]
-fn call_provider_once_streaming_detailed<DeltaFn>(
+fn call_provider_once_streaming_dispatch<ChunkFn>(
     client: &HttpClient,
     profile: &ModelProviderProfile,
     resolved_key: &str,
     messages: &[LlmChatMessage],
     tools: &[Value],
     stream_ctrl: (bool, &AtomicBool),
-    on_delta: &mut DeltaFn,
+    on_chunk: &mut ChunkFn,
 ) -> Result<ProviderStepResponse, String>
 where
-    DeltaFn: FnMut(&str),
+    ChunkFn: FnMut(bool, &str),
 {
     let (request_stream, cancel_flag): (bool, &AtomicBool) = stream_ctrl;
     let (url, payload): (String, Value) =
@@ -3749,22 +4149,22 @@ where
     let raw_bytes: &[u8] = resp.bytes();
     if content_type.contains(MIME_EVENT_STREAM) {
         let cursor: io::Cursor<&[u8]> = io::Cursor::new(raw_bytes);
-        return read_provider_sse_stream_detailed(
+        return read_provider_sse_stream_dispatch(
             profile.get_wire_api(),
             cursor,
             cancel_flag,
-            on_delta,
+            on_chunk,
         );
     }
     let text_body: String = resp.text();
     let trimmed_body: &str = text_body.trim_start();
     if trimmed_body.starts_with(SSE_DATA_PREFIX) || trimmed_body.starts_with(SSE_EVENT_PREFIX) {
         let cursor: io::Cursor<&[u8]> = io::Cursor::new(raw_bytes);
-        return read_provider_sse_stream_detailed(
+        return read_provider_sse_stream_dispatch(
             profile.get_wire_api(),
             cursor,
             cancel_flag,
-            on_delta,
+            on_chunk,
         );
     }
     let parsed: Value = from_str::<Value>(&text_body)
@@ -3775,8 +4175,11 @@ where
         ProviderWireApi::AnthropicMessages => parse_anthropic_response_detailed(&parsed),
         ProviderWireApi::GeminiGenerateContent => parse_gemini_response_detailed(&parsed),
     };
+    if !result.get_reasoning_text().is_empty() {
+        on_chunk(true, result.get_reasoning_text().as_str());
+    }
     if !result.get_text().is_empty() {
-        on_delta(result.get_text().as_str());
+        on_chunk(false, result.get_text().as_str());
     }
     Ok(result)
 }
@@ -3823,7 +4226,121 @@ fn sleep_backoff_with_cancel(total_ms: u64, cancel_flag: &AtomicBool) -> bool {
     cancel_flag.load(Ordering::Acquire)
 }
 
-/// Invokes `call_provider_once_streaming_detailed` with automatic exponential backoff retries for transient 429/5xx/transport errors.
+/// Invokes `call_provider_once_streaming_dispatch` with automatic exponential backoff retries for transient 429/5xx/transport errors.
+///
+/// # Arguments
+///
+/// - `&HttpClient` - Reusable HTTP client handle.
+/// - `&ModelProviderProfile` - Target custom model profile.
+/// - `&str` - Resolved runtime API key string.
+/// - `&[LlmChatMessage]` - Ordered conversation history.
+/// - `&[Value]` - Function tool schema array.
+/// - `(bool, &AtomicBool)` - Tuple of `(request_stream, cancel_flag)`.
+/// - `&mut ChunkFn` - Unified live callback invoked with `(false, visible_chunk)` or `(true, reasoning_chunk)`.
+///
+/// # Returns
+///
+/// - `Result<ProviderStepResponse, String>` - Detailed assistant text, reasoning text, thinking blocks, tool calls, token counts, and truncation flags or final error.
+#[cfg(not(target_arch = "wasm32"))]
+fn call_provider_with_retry_dispatch<ChunkFn>(
+    client: &HttpClient,
+    profile: &ModelProviderProfile,
+    resolved_key: &str,
+    messages: &[LlmChatMessage],
+    tools: &[Value],
+    stream_ctrl: (bool, &AtomicBool),
+    on_chunk: &mut ChunkFn,
+) -> Result<ProviderStepResponse, String>
+where
+    ChunkFn: FnMut(bool, &str),
+{
+    let (_request_stream, cancel_flag): (bool, &AtomicBool) = stream_ctrl;
+    let mut attempt: usize = 0;
+    loop {
+        let mut emitted_any: bool = false;
+        let res: Result<ProviderStepResponse, String> = call_provider_once_streaming_dispatch(
+            client,
+            profile,
+            resolved_key,
+            messages,
+            tools,
+            stream_ctrl,
+            &mut |is_reasoning: bool, slice: &str| {
+                emitted_any = true;
+                on_chunk(is_reasoning, slice);
+            },
+        );
+        match res {
+            Ok(ok_val) => return Ok(ok_val),
+            Err(err_msg) => {
+                if emitted_any
+                    || attempt >= MAX_PROVIDER_TRANSIENT_RETRIES
+                    || cancel_flag.load(Ordering::Acquire)
+                    || !is_retryable_provider_error(&err_msg)
+                {
+                    return Err(err_msg);
+                }
+                let backoff_ms: u64 = PROVIDER_RETRY_BACKOFF_MS
+                    .get(attempt)
+                    .copied()
+                    .unwrap_or(1_000);
+                attempt += 1;
+                if sleep_backoff_with_cancel(backoff_ms, cancel_flag) {
+                    return Err(err_msg);
+                }
+            }
+        }
+    }
+}
+
+/// Invokes `call_provider_with_retry_dispatch` with separate live visible text delta (`on_delta`) and reasoning (`on_reasoning`) callbacks.
+///
+/// # Arguments
+///
+/// - `&HttpClient` - Reusable HTTP client handle.
+/// - `&ModelProviderProfile` - Target custom model profile.
+/// - `&str` - Resolved runtime API key string.
+/// - `&[LlmChatMessage]` - Ordered conversation history.
+/// - `&[Value]` - Function tool schema array.
+/// - `(bool, &AtomicBool)` - Tuple of `(request_stream, cancel_flag)`.
+/// - `(&mut DeltaFn, &mut ReasoningFn)` - Tuple of `(on_delta, on_reasoning)` live stream callbacks.
+///
+/// # Returns
+///
+/// - `Result<ProviderStepResponse, String>` - Detailed assistant text, reasoning text, thinking blocks, tool calls, token counts, and truncation flags or final error.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn call_provider_with_retry_with_reasoning<DeltaFn, ReasoningFn>(
+    client: &HttpClient,
+    profile: &ModelProviderProfile,
+    resolved_key: &str,
+    messages: &[LlmChatMessage],
+    tools: &[Value],
+    stream_ctrl: (bool, &AtomicBool),
+    callbacks: (&mut DeltaFn, &mut ReasoningFn),
+) -> Result<ProviderStepResponse, String>
+where
+    DeltaFn: FnMut(&str),
+    ReasoningFn: FnMut(&str),
+{
+    let (on_delta, on_reasoning): (&mut DeltaFn, &mut ReasoningFn) = callbacks;
+    call_provider_with_retry_dispatch(
+        client,
+        profile,
+        resolved_key,
+        messages,
+        tools,
+        stream_ctrl,
+        &mut |is_reasoning: bool, slice: &str| {
+            if is_reasoning {
+                on_reasoning(slice);
+            } else {
+                on_delta(slice);
+            }
+        },
+    )
+}
+
+/// Invokes `call_provider_with_retry_with_reasoning` with automatic exponential backoff retries for transient 429/5xx/transport errors.
 ///
 /// # Arguments
 ///
@@ -3851,43 +4368,15 @@ pub fn call_provider_with_retry_detailed<DeltaFn>(
 where
     DeltaFn: FnMut(&str),
 {
-    let (_request_stream, cancel_flag): (bool, &AtomicBool) = stream_ctrl;
-    let mut attempt: usize = 0;
-    loop {
-        let mut emitted_any: bool = false;
-        let res: Result<ProviderStepResponse, String> = call_provider_once_streaming_detailed(
-            client,
-            profile,
-            resolved_key,
-            messages,
-            tools,
-            stream_ctrl,
-            &mut |chunk: &str| {
-                emitted_any = true;
-                on_delta(chunk);
-            },
-        );
-        match res {
-            Ok(ok_val) => return Ok(ok_val),
-            Err(err_msg) => {
-                if emitted_any
-                    || attempt >= MAX_PROVIDER_TRANSIENT_RETRIES
-                    || cancel_flag.load(Ordering::Acquire)
-                    || !is_retryable_provider_error(&err_msg)
-                {
-                    return Err(err_msg);
-                }
-                let backoff_ms: u64 = PROVIDER_RETRY_BACKOFF_MS
-                    .get(attempt)
-                    .copied()
-                    .unwrap_or(1_000);
-                attempt += 1;
-                if sleep_backoff_with_cancel(backoff_ms, cancel_flag) {
-                    return Err(err_msg);
-                }
-            }
-        }
-    }
+    call_provider_with_retry_with_reasoning(
+        client,
+        profile,
+        resolved_key,
+        messages,
+        tools,
+        stream_ctrl,
+        (on_delta, &mut |_: &str| {}),
+    )
 }
 
 /// Invokes `call_provider_with_retry_detailed` and returns the legacy 4-tuple `(text, tool_calls, prompt_tokens, completion_tokens)`.
@@ -3962,24 +4451,33 @@ fn normalize_tool_call_ids(calls: &mut [LlmToolCall], step_idx: usize) {
     }
 }
 
-/// Appends an auto-continuation prompt to `convo` while maintaining strict role alternation across OpenAI, Anthropic, and Gemini wire protocols.
+/// Appends an auto-continuation prompt to `convo` while maintaining strict role alternation and preserving any assistant thinking blocks across OpenAI, Anthropic, and Gemini wire protocols.
 ///
 /// # Arguments
 ///
 /// - `&mut Vec<LlmChatMessage>` - Active protocol-level conversation history.
 /// - `&str` - Non-tool assistant text emitted before stopping prematurely (may be empty).
+/// - `&str` - Accumulated reasoning text from the premature step (may be empty).
+/// - `&[LlmThinkingBlock]` - Provider thinking blocks from the premature step (may be empty).
 /// - `&str` - Concise actionable continuation instruction.
 #[cfg(not(target_arch = "wasm32"))]
 fn append_continuation_nudge(
     convo: &mut Vec<LlmChatMessage>,
     assistant_text: &str,
+    reasoning_text: &str,
+    thinking_blocks: &[LlmThinkingBlock],
     nudge_prompt: &str,
 ) {
     if !assistant_text.trim().is_empty() {
-        convo.push(LlmChatMessage::new(
-            LlmMessageRole::Assistant,
-            assistant_text.to_string(),
-        ));
+        let mut assistant_msg: LlmChatMessage =
+            LlmChatMessage::new(LlmMessageRole::Assistant, assistant_text.to_string());
+        if !reasoning_text.is_empty() {
+            assistant_msg.set_reasoning_content(reasoning_text.to_string());
+        }
+        if !thinking_blocks.is_empty() {
+            assistant_msg.set_thinking_blocks(thinking_blocks.to_vec());
+        }
+        convo.push(assistant_msg);
         convo.push(LlmChatMessage::new(
             LlmMessageRole::User,
             nudge_prompt.to_string(),
@@ -4163,6 +4661,7 @@ where
     let mut suspended_convo: Vec<LlmChatMessage> = Vec::new();
     let mut call_records: Vec<AgentCallRecord> = Vec::new();
     let mut final_text: String = String::new();
+    let mut full_reasoning: String = String::new();
     let mut loop_guard: ToolCallLoopGuard = ToolCallLoopGuard::default();
     let empty_charter: TaskCharter = TaskCharter::default();
     let mut continuation_retries: usize = 0;
@@ -4173,21 +4672,36 @@ where
         }
         let step_start: Instant = Instant::now();
         let mut step_emitted: bool = false;
-        let step_resp: ProviderStepResponse = call_provider_with_retry_detailed(
+        let mut step_reasoning_emitted: bool = false;
+        let step_resp: ProviderStepResponse = call_provider_with_retry_dispatch(
             &client,
             profile,
             &resolved_key,
             &convo,
             &tools,
             (true, cancel_flag),
-            &mut |chunk: &str| {
-                if !step_emitted && step_idx > 0 && !final_text.is_empty() {
-                    on_event(LlmStreamEvent::Delta("\n\n".to_string()));
+            &mut |is_reasoning: bool, chunk: &str| {
+                if is_reasoning {
+                    if !step_reasoning_emitted && !full_reasoning.is_empty() {
+                        on_event(LlmStreamEvent::ReasoningDelta("\n\n".to_string()));
+                    }
+                    step_reasoning_emitted = true;
+                    on_event(LlmStreamEvent::ReasoningDelta(chunk.to_string()));
+                } else {
+                    if !step_emitted && step_idx > 0 && !final_text.is_empty() {
+                        on_event(LlmStreamEvent::Delta("\n\n".to_string()));
+                    }
+                    step_emitted = true;
+                    on_event(LlmStreamEvent::Delta(chunk.to_string()));
                 }
-                step_emitted = true;
-                on_event(LlmStreamEvent::Delta(chunk.to_string()));
             },
         )?;
+        if !step_resp.get_reasoning_text().is_empty() {
+            if !full_reasoning.is_empty() {
+                full_reasoning.push_str("\n\n");
+            }
+            full_reasoning.push_str(step_resp.get_reasoning_text());
+        }
         let mut text: String = step_resp.get_text().clone();
         let mut calls: Vec<LlmToolCall> = step_resp.get_tool_calls().clone();
         let p_tok: u32 = step_resp.get_prompt_tokens();
@@ -4215,6 +4729,9 @@ where
                 && step_idx + 1 < MAX_AGENT_TOOL_STEPS
             {
                 let is_empty_reply: bool = text.trim().is_empty();
+                let is_thinking_only: bool = is_empty_reply
+                    && (step_resp.get_had_reasoning()
+                        || !step_resp.get_reasoning_text().is_empty());
                 let is_premature_narration: bool =
                     looks_like_premature_plan_narration(&text, total_tools, &empty_charter);
                 if is_empty_reply || was_truncated || is_premature_narration {
@@ -4227,12 +4744,20 @@ where
                     }
                     let nudge: &str = if was_truncated {
                         MSG_CONTINUE_TRUNCATED_PROMPT
+                    } else if is_thinking_only {
+                        MSG_CONTINUE_THINKING_ONLY_PROMPT
                     } else if is_empty_reply {
                         MSG_CONTINUE_EMPTY_PROMPT
                     } else {
                         MSG_CONTINUE_PREMATURE_PROMPT
                     };
-                    append_continuation_nudge(&mut convo, &text, nudge);
+                    append_continuation_nudge(
+                        &mut convo,
+                        &text,
+                        step_resp.get_reasoning_text(),
+                        step_resp.get_thinking_blocks(),
+                        nudge,
+                    );
                     continue;
                 }
             }
@@ -4254,6 +4779,12 @@ where
         let mut assistant_msg: LlmChatMessage =
             LlmChatMessage::new(LlmMessageRole::Assistant, text.clone());
         assistant_msg.set_tool_calls(calls.clone());
+        if !step_resp.get_reasoning_text().is_empty() {
+            assistant_msg.set_reasoning_content(step_resp.get_reasoning_text().clone());
+        }
+        if !step_resp.get_thinking_blocks().is_empty() {
+            assistant_msg.set_thinking_blocks(step_resp.get_thinking_blocks().clone());
+        }
         convo.push(assistant_msg);
         let mut step_paused_for_approval: bool = false;
         for call in calls.iter() {
@@ -4372,21 +4903,36 @@ where
         let wrapup_msgs: Vec<LlmChatMessage> = prepare_step_limit_wrapup_messages(&convo);
         let wrapup_start: Instant = Instant::now();
         let mut wrapup_emitted: bool = false;
-        if let Ok(wrapup_resp) = call_provider_with_retry_detailed(
+        let mut wrapup_reasoning_emitted: bool = false;
+        if let Ok(wrapup_resp) = call_provider_with_retry_dispatch(
             &client,
             profile,
             &resolved_key,
             &wrapup_msgs,
             &[],
             (true, cancel_flag),
-            &mut |chunk: &str| {
-                if !wrapup_emitted && !final_text.is_empty() {
-                    on_event(LlmStreamEvent::Delta("\n\n".to_string()));
+            &mut |is_reasoning: bool, chunk: &str| {
+                if is_reasoning {
+                    if !wrapup_reasoning_emitted && !full_reasoning.is_empty() {
+                        on_event(LlmStreamEvent::ReasoningDelta("\n\n".to_string()));
+                    }
+                    wrapup_reasoning_emitted = true;
+                    on_event(LlmStreamEvent::ReasoningDelta(chunk.to_string()));
+                } else {
+                    if !wrapup_emitted && !final_text.is_empty() {
+                        on_event(LlmStreamEvent::Delta("\n\n".to_string()));
+                    }
+                    wrapup_emitted = true;
+                    on_event(LlmStreamEvent::Delta(chunk.to_string()));
                 }
-                wrapup_emitted = true;
-                on_event(LlmStreamEvent::Delta(chunk.to_string()));
             },
         ) {
+            if !wrapup_resp.get_reasoning_text().is_empty() {
+                if !full_reasoning.is_empty() {
+                    full_reasoning.push_str("\n\n");
+                }
+                full_reasoning.push_str(wrapup_resp.get_reasoning_text());
+            }
             total_prompt = total_prompt.saturating_add(wrapup_resp.get_prompt_tokens());
             total_comp = total_comp.saturating_add(wrapup_resp.get_completion_tokens());
             let wrapup_ms: f32 = wrapup_start.elapsed().as_secs_f32() * 1000.0;
@@ -4418,6 +4964,7 @@ where
     result.set_workspace_mutated(workspace_mutated);
     result.set_suspended_convo(suspended_convo);
     result.set_call_records(call_records);
+    result.set_reasoning_content(full_reasoning);
     Ok(result)
 }
 
@@ -4556,6 +5103,7 @@ where
     let mut suspended_convo: Vec<LlmChatMessage> = Vec::new();
     let mut call_records: Vec<AgentCallRecord> = Vec::new();
     let mut final_text: String = String::new();
+    let mut full_reasoning: String = String::new();
     let mut advisor: ToolFailureAdvisor = ToolFailureAdvisor::default();
     let mut charter_dirty: bool = false;
     let mut continuation_retries: usize = 0;
@@ -4623,21 +5171,36 @@ where
             inject_recency_mission_anchor(&convo, charter, step_idx);
         let step_start: Instant = Instant::now();
         let mut step_emitted: bool = false;
-        let step_resp: ProviderStepResponse = call_provider_with_retry_detailed(
+        let mut step_reasoning_emitted: bool = false;
+        let step_resp: ProviderStepResponse = call_provider_with_retry_dispatch(
             &client,
             profile,
             &resolved_key,
             &outbound_msgs,
             filter_out.get_tools(),
             (true, cancel_flag),
-            &mut |chunk: &str| {
-                if !step_emitted && step_idx > 0 && !final_text.is_empty() {
-                    on_event(LlmStreamEvent::Delta("\n\n".to_string()));
+            &mut |is_reasoning: bool, chunk: &str| {
+                if is_reasoning {
+                    if !step_reasoning_emitted && !full_reasoning.is_empty() {
+                        on_event(LlmStreamEvent::ReasoningDelta("\n\n".to_string()));
+                    }
+                    step_reasoning_emitted = true;
+                    on_event(LlmStreamEvent::ReasoningDelta(chunk.to_string()));
+                } else {
+                    if !step_emitted && step_idx > 0 && !final_text.is_empty() {
+                        on_event(LlmStreamEvent::Delta("\n\n".to_string()));
+                    }
+                    step_emitted = true;
+                    on_event(LlmStreamEvent::Delta(chunk.to_string()));
                 }
-                step_emitted = true;
-                on_event(LlmStreamEvent::Delta(chunk.to_string()));
             },
         )?;
+        if !step_resp.get_reasoning_text().is_empty() {
+            if !full_reasoning.is_empty() {
+                full_reasoning.push_str("\n\n");
+            }
+            full_reasoning.push_str(step_resp.get_reasoning_text());
+        }
         let mut text: String = step_resp.get_text().clone();
         let mut calls: Vec<LlmToolCall> = step_resp.get_tool_calls().clone();
         let p_tok: u32 = step_resp.get_prompt_tokens();
@@ -4666,6 +5229,9 @@ where
                 && step_idx + 1 < MAX_AGENT_TOOL_STEPS
             {
                 let is_empty_reply: bool = text.trim().is_empty();
+                let is_thinking_only: bool = is_empty_reply
+                    && (step_resp.get_had_reasoning()
+                        || !step_resp.get_reasoning_text().is_empty());
                 let is_premature_narration: bool =
                     looks_like_premature_plan_narration(&text, total_tools, charter);
                 if is_empty_reply || was_truncated || is_premature_narration {
@@ -4678,12 +5244,20 @@ where
                     }
                     let nudge: &str = if was_truncated {
                         MSG_CONTINUE_TRUNCATED_PROMPT
+                    } else if is_thinking_only {
+                        MSG_CONTINUE_THINKING_ONLY_PROMPT
                     } else if is_empty_reply {
                         MSG_CONTINUE_EMPTY_PROMPT
                     } else {
                         MSG_CONTINUE_PREMATURE_PROMPT
                     };
-                    append_continuation_nudge(&mut convo, &text, nudge);
+                    append_continuation_nudge(
+                        &mut convo,
+                        &text,
+                        step_resp.get_reasoning_text(),
+                        step_resp.get_thinking_blocks(),
+                        nudge,
+                    );
                     continue;
                 }
             }
@@ -4705,6 +5279,12 @@ where
         let mut assistant_msg: LlmChatMessage =
             LlmChatMessage::new(LlmMessageRole::Assistant, text.clone());
         assistant_msg.set_tool_calls(calls.clone());
+        if !step_resp.get_reasoning_text().is_empty() {
+            assistant_msg.set_reasoning_content(step_resp.get_reasoning_text().clone());
+        }
+        if !step_resp.get_thinking_blocks().is_empty() {
+            assistant_msg.set_thinking_blocks(step_resp.get_thinking_blocks().clone());
+        }
         convo.push(assistant_msg);
         let mut step_paused_for_approval: bool = false;
         for call in calls.iter() {
@@ -4776,11 +5356,14 @@ where
                     None,
                 )
             } else {
-                let normalized_call: LlmToolCall = LlmToolCall::new(
+                let mut normalized_call: LlmToolCall = LlmToolCall::new(
                     call.get_call_id().clone(),
                     call.get_name().clone(),
                     normalized_args.clone(),
                 );
+                if !call.get_thought_signature().is_empty() {
+                    normalized_call.set_thought_signature(call.get_thought_signature().clone());
+                }
                 execute_agent_tool_call_with_client_control(
                     engine,
                     &normalized_call,
@@ -4878,21 +5461,36 @@ where
         let wrapup_msgs: Vec<LlmChatMessage> = prepare_step_limit_wrapup_messages(&convo);
         let wrapup_start: Instant = Instant::now();
         let mut wrapup_emitted: bool = false;
-        if let Ok(wrapup_resp) = call_provider_with_retry_detailed(
+        let mut wrapup_reasoning_emitted: bool = false;
+        if let Ok(wrapup_resp) = call_provider_with_retry_dispatch(
             &client,
             profile,
             &resolved_key,
             &wrapup_msgs,
             &[],
             (true, cancel_flag),
-            &mut |chunk: &str| {
-                if !wrapup_emitted && !final_text.is_empty() {
-                    on_event(LlmStreamEvent::Delta("\n\n".to_string()));
+            &mut |is_reasoning: bool, chunk: &str| {
+                if is_reasoning {
+                    if !wrapup_reasoning_emitted && !full_reasoning.is_empty() {
+                        on_event(LlmStreamEvent::ReasoningDelta("\n\n".to_string()));
+                    }
+                    wrapup_reasoning_emitted = true;
+                    on_event(LlmStreamEvent::ReasoningDelta(chunk.to_string()));
+                } else {
+                    if !wrapup_emitted && !final_text.is_empty() {
+                        on_event(LlmStreamEvent::Delta("\n\n".to_string()));
+                    }
+                    wrapup_emitted = true;
+                    on_event(LlmStreamEvent::Delta(chunk.to_string()));
                 }
-                wrapup_emitted = true;
-                on_event(LlmStreamEvent::Delta(chunk.to_string()));
             },
         ) {
+            if !wrapup_resp.get_reasoning_text().is_empty() {
+                if !full_reasoning.is_empty() {
+                    full_reasoning.push_str("\n\n");
+                }
+                full_reasoning.push_str(wrapup_resp.get_reasoning_text());
+            }
             total_prompt = total_prompt.saturating_add(wrapup_resp.get_prompt_tokens());
             total_comp = total_comp.saturating_add(wrapup_resp.get_completion_tokens());
             let wrapup_ms: f32 = wrapup_start.elapsed().as_secs_f32() * 1000.0;
@@ -4925,6 +5523,7 @@ where
     result.set_suspended_convo(suspended_convo);
     result.set_call_records(call_records);
     result.set_coordination_metrics(metrics);
+    result.set_reasoning_content(full_reasoning);
     if charter_dirty || charter.has_active_content() {
         result.set_updated_charter(Some(Box::new(charter.clone())));
     }

@@ -3,23 +3,28 @@ use super::*;
 /// Result type returned by a background custom-model agent turn execution.
 pub type LlmTurnOutcome = Result<LlmAgentTurnResult, String>;
 
-/// Non-blocking shared slot holding an active background streaming LLM receiver tagged with its monotonic generation counter.
+/// Non-blocking shared slot holding a legacy test-injected background streaming LLM receiver tagged with its monotonic generation counter.
 #[cfg(not(target_arch = "wasm32"))]
 pub type PendingLlmTurnSlot = Rc<RefCell<Option<(u64, Receiver<LlmStreamEvent>)>>>;
 
-/// Shared cooperative cancellation flag slot for an active background LLM stream.
+/// Shared cooperative cancellation flag slot used by voice-call capture and legacy test shims.
 #[cfg(not(target_arch = "wasm32"))]
 pub type LlmCancelFlagSlot = Rc<RefCell<Option<Arc<AtomicBool>>>>;
 
-/// Shared wall-clock start timestamp slot for the active background LLM stream.
+/// Concurrent per-thread map of in-flight background LLM streams keyed by thread ID (`ZERO std::sync::Mutex`).
 #[cfg(not(target_arch = "wasm32"))]
-pub type LlmTurnStartSlot = Rc<RefCell<Option<Instant>>>;
+pub type ActiveThreadRunMap = Rc<RefCell<BTreeMap<String, ActiveThreadRun>>>;
+
+/// Cloned live UI hydration snapshot for an active running thread (`author`, `text`, `reasoning`, `calls`, `queued_prompts`).
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) type ActiveThreadLiveSnapshot =
+    (String, String, String, Vec<AgentCallRecord>, Vec<String>);
 
 /// Thread-safe shared handle to the microkernel [`PluginRegistry`] used across UI and background LLM turns.
 pub type SharedPluginRegistry = Arc<RwLock<PluginRegistry>>;
 
-/// Shared slot holding a suspended LLM tool conversation awaiting interactive user permission approvals.
-pub type PendingToolResumeSlot = Rc<RefCell<Option<PendingToolResumeState>>>;
+/// Concurrent per-thread map of suspended LLM tool conversations awaiting interactive user permission approvals, keyed by thread ID.
+pub type PendingToolResumeMap = Rc<RefCell<BTreeMap<String, PendingToolResumeState>>>;
 
 /// Non-blocking shared queue of active background voice operation channels.
 #[cfg(not(target_arch = "wasm32"))]
@@ -35,10 +40,6 @@ pub type ClientControlResponseChannel = (
     Sender<Result<Value, String>>,
     Receiver<Result<Value, String>>,
 );
-
-/// Non-blocking UI-thread receiver draining live [`ClientControlAction`] requests emitted by background LLM turns.
-#[cfg(not(target_arch = "wasm32"))]
-pub type PendingClientControlRxSlot = Rc<RefCell<Option<Receiver<PendingClientControlRequest>>>>;
 
 /// Channel pair delivering recognized voice-call STT transcripts from background capture to the UI thread.
 #[cfg(not(target_arch = "wasm32"))]

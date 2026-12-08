@@ -342,6 +342,48 @@ impl AgentCallRecord {
     }
 }
 
+/// Convenience constructors for [`LlmThinkingBlock`].
+impl LlmThinkingBlock {
+    /// Creates a visible `"thinking"` block carrying thinking text and optional provider signature.
+    ///
+    /// # Arguments
+    ///
+    /// - `String` - Human-readable model thinking content.
+    /// - `String` - Provider cryptographic signature for multi-turn echo.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Constructed visible thinking block.
+    #[must_use]
+    pub fn thinking(thinking: String, signature: String) -> Self {
+        Self::new(
+            THINKING_BLOCK_KIND_THINKING.to_string(),
+            thinking,
+            signature,
+            String::new(),
+        )
+    }
+
+    /// Creates an opaque `"redacted_thinking"` block carrying provider data for multi-turn echo.
+    ///
+    /// # Arguments
+    ///
+    /// - `String` - Opaque provider redacted-thinking payload.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Constructed redacted thinking block.
+    #[must_use]
+    pub fn redacted(data: String) -> Self {
+        Self::new(
+            THINKING_BLOCK_KIND_REDACTED.to_string(),
+            String::new(),
+            String::new(),
+            data,
+        )
+    }
+}
+
 /// Optional charter accessor for [`LlmAgentTurnResult`].
 impl LlmAgentTurnResult {
     /// Returns the updated [`TaskCharter`] snapshot when mutated during this agent turn.

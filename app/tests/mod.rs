@@ -10,9 +10,10 @@ mod tool_approval;
 mod ui_anomaly;
 
 use std::{
+    any::Any,
     env, fs,
     io::{self, Read, Write},
-    net::{TcpListener, TcpStream},
+    net::{SocketAddr, TcpListener, TcpStream},
     path::Path,
     process::{self, Command, Output},
     sync::{

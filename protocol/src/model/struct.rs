@@ -73,6 +73,20 @@ pub struct ProviderPresetSpec {
     pub(crate) default_model_id: String,
 }
 
+/// Structured reasoning or redacted thinking block captured from an upstream provider response for display and multi-turn wire echo.
+#[derive(Clone, Data, Debug, Default, Deserialize, Eq, New, PartialEq, Serialize)]
+#[serde(default)]
+pub struct LlmThinkingBlock {
+    /// Block kind (`"thinking"` or `"redacted_thinking"`).
+    pub(crate) kind: String,
+    /// Human-readable thinking text emitted by the model.
+    pub(crate) thinking: String,
+    /// Cryptographic signature echoed back on `thinking` blocks for Anthropic-compatible endpoints.
+    pub(crate) signature: String,
+    /// Opaque payload carried by `redacted_thinking` blocks for lossless multi-turn echo.
+    pub(crate) data: String,
+}
+
 /// Single tool invocation emitted by an LLM during an agentic turn.
 #[derive(Clone, Data, Debug, Default, Deserialize, Eq, New, PartialEq, Serialize)]
 pub struct LlmToolCall {
@@ -82,6 +96,10 @@ pub struct LlmToolCall {
     pub(crate) name: String,
     /// JSON-serialized tool arguments string.
     pub(crate) arguments_json: String,
+    /// Optional cryptographic thought signature emitted by Gemini 2.5+/3/4 models alongside `functionCall` parts.
+    #[new(skip)]
+    #[serde(default)]
+    pub(crate) thought_signature: String,
 }
 
 /// Single message turn exchanged with an upstream LLM API.
@@ -104,6 +122,14 @@ pub struct LlmChatMessage {
     #[new(skip)]
     #[serde(default)]
     pub(crate) tool_name: String,
+    /// Accumulated model thinking or reasoning text emitted during an assistant turn.
+    #[new(skip)]
+    #[serde(default)]
+    pub(crate) reasoning_content: String,
+    /// Ordered provider thinking or redacted-thinking blocks preserved for lossless multi-turn wire echo.
+    #[new(skip)]
+    #[serde(default)]
+    pub(crate) thinking_blocks: Vec<LlmThinkingBlock>,
 }
 
 /// Result of testing connectivity and authentication against a custom model provider.
@@ -223,4 +249,8 @@ pub struct LlmAgentTurnResult {
     #[get(skip)]
     #[serde(default)]
     pub(crate) updated_charter: Option<Box<TaskCharter>>,
+    /// Full accumulated model thinking or reasoning trace emitted across all steps of this agent turn.
+    #[new(skip)]
+    #[serde(default)]
+    pub(crate) reasoning_content: String,
 }

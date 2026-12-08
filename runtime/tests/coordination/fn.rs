@@ -323,8 +323,13 @@ fn progressive_observation_folding_folds_stale_rounds_and_preserves_recent_two_a
         tool_msg.set_tool_name(TOOL_READ_FILE.to_string());
         messages.push(tool_msg);
     }
-    let folded: ObservationFoldOutcome =
+    assert_eq!(DEFAULT_OBSERVATION_KEEP_ROUNDS, 8);
+    assert_eq!(AGGRESSIVE_OBSERVATION_KEEP_ROUNDS, 3);
+    let normal_kept: ObservationFoldOutcome =
         fold_stale_tool_observations(&messages, DEFAULT_OBSERVATION_KEEP_ROUNDS);
+    assert_eq!(normal_kept.get_folded_count(), 0);
+    assert_eq!(normal_kept.get_saved_tokens(), 0);
+    let folded: ObservationFoldOutcome = fold_stale_tool_observations(&messages, 2);
     assert_eq!(folded.get_folded_count(), 2);
     assert!(folded.get_saved_tokens() > 200);
     let tool_msgs: Vec<&LlmChatMessage> = folded
@@ -361,7 +366,7 @@ fn progressive_observation_folding_folds_stale_rounds_and_preserves_recent_two_a
     assert_eq!(evaluate_budget_tier(65, 75), BudgetTier::AggressiveFold);
     assert_eq!(evaluate_budget_tier(75, 75), BudgetTier::CompactRequired);
     let second_pass: ObservationFoldOutcome =
-        fold_stale_tool_observations(folded.get_messages(), DEFAULT_OBSERVATION_KEEP_ROUNDS);
+        fold_stale_tool_observations(folded.get_messages(), 2);
     assert_eq!(second_pass.get_folded_count(), 0);
 }
 

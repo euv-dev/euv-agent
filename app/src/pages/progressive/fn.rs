@@ -51,8 +51,7 @@ where
         FlexShrink(0.0)
     };
     let paint_chev = move |bounds: Rect, dl: &mut DisplayList| {
-        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
-        let fg: Color = remap_theme_color(base_fg, tokens, live_tok);
+        let fg: Color = live_tokens_untracked(tokens).get_palette().get_foreground();
         draw_disclosure_chevron(is_expanded, bounds, dl, fg);
     };
     let lbl_style: Style = style! {
@@ -133,7 +132,6 @@ fn mount_expanded_skill_files_drawer(
     let geo: ThemeGeometry = tokens.get_geometry();
     let well_radius: f32 = concentric_radius(geo.get_radius_md(), 2.0);
     let row_radius: f32 = concentric_radius(well_radius, 2.0);
-    let icon_base_fg: Color = pal.get_muted_foreground();
     let hdr_style: Style = style! {
         FontSize(10.0)
         FontWeight::SemiBold
@@ -168,8 +166,9 @@ fn mount_expanded_skill_files_drawer(
             FlexShrink(0.0)
         };
         let paint_file_icon = move |bounds: Rect, dl: &mut DisplayList| {
-            let live_tok: ThemeTokens = live_tokens_untracked(tokens);
-            let fg: Color = remap_theme_color(icon_base_fg, tokens, live_tok);
+            let fg: Color = live_tokens_untracked(tokens)
+                .get_palette()
+                .get_muted_foreground();
             draw_app_icon_glyph(AppIconGlyph::Rules, bounds, dl, fg);
         };
         let sub_txt_style: Style = style! {
@@ -284,6 +283,7 @@ fn mount_expanded_skill_files_drawer(
 /// - `NodeId` - Mounted read-only Skills & MCP inspector container handle.
 #[must_use]
 pub fn mount_progressive_panel(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
+    let tokens: ThemeTokens = live_tokens_untracked(tokens);
     let pal: ThemePalette = tokens.get_palette();
     let geo: ThemeGeometry = tokens.get_geometry();
     let active_tab: Signal<usize> = Signal::new(0);

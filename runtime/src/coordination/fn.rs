@@ -696,7 +696,7 @@ fn format_folded_tool_receipt(tool_name: &str, raw_content: &str) -> String {
 /// # Arguments
 ///
 /// - `&[LlmChatMessage]` - Conversation message list containing historical tool calls and results.
-/// - `usize` - Number of most recent tool rounds preserved verbatim (default `2`, so age `>= 3` rounds fold).
+/// - `usize` - Number of most recent tool rounds preserved verbatim (default `8`, so age `>= 9` rounds fold).
 ///
 /// # Returns
 ///
@@ -929,6 +929,12 @@ pub fn preflight_validate_tool_call(
             .map(str::to_string)
     };
     let validation_error: Option<String> = match tool_name {
+        TOOL_LIST_DIRECTORY => match get_non_empty(JKEY_PATH) {
+            Some(ref p) if !is_safe_workspace_rel_path(p) => {
+                Some(ERR_PREFLIGHT_UNSAFE_PATH.to_string())
+            }
+            _ => None,
+        },
         TOOL_READ_FILE | TOOL_WRITE_FILE => match get_non_empty(JKEY_PATH) {
             None => Some(ERR_PREFLIGHT_MISSING_PATH.to_string()),
             Some(ref p) if !is_safe_workspace_rel_path(p) => {

@@ -85,3 +85,55 @@ fn agent_call_record_round_trips_serde_and_formats_category_status_and_target() 
     assert!(!legacy_partial.get_status().is_terminal());
     assert_eq!(legacy_partial.display_target(), "read_file");
 }
+
+#[test]
+fn thinking_blocks_reasoning_fields_and_stream_event_roundtrip_backward_compatibly() {
+    let tb: LlmThinkingBlock =
+        LlmThinkingBlock::thinking("Inspect workspace".to_string(), "sig-abc-123".to_string());
+    assert_eq!(tb.get_kind(), THINKING_BLOCK_KIND_THINKING);
+    assert_eq!(tb.get_thinking(), "Inspect workspace");
+    assert_eq!(tb.get_signature(), "sig-abc-123");
+    assert!(tb.get_data().is_empty());
+    let rb: LlmThinkingBlock = LlmThinkingBlock::redacted("opaque-redacted-bytes".to_string());
+    assert_eq!(rb.get_kind(), THINKING_BLOCK_KIND_REDACTED);
+    assert_eq!(rb.get_data(), "opaque-redacted-bytes");
+    let mut call: LlmToolCall = LlmToolCall::new(
+        "call_gem".to_string(),
+        "read_file".to_string(),
+        r#"{"path":"Cargo.toml"}"#.to_string(),
+    );
+    call.set_thought_signature("gem-sig-99".to_string());
+    let mut msg: LlmChatMessage =
+        LlmChatMessage::new(LlmMessageRole::Assistant, "Done".to_string());
+    msg.set_tool_calls(vec![call.clone()]);
+    msg.set_reasoning_content("Inspect workspace".to_string());
+    msg.set_thinking_blocks(vec![tb.clone(), rb.clone()]);
+    let encoded_msg: String = to_string(&msg).unwrap();
+    let decoded_msg: LlmChatMessage = from_str(&encoded_msg).unwrap();
+    assert_eq!(decoded_msg, msg);
+    assert_eq!(
+        decoded_msg.get_tool_calls()[0].get_thought_signature(),
+        "gem-sig-99"
+    );
+    let legacy_msg: LlmChatMessage =
+        from_str(r#"{"role":"assistant","content":"legacy"}"#).unwrap();
+    assert!(legacy_msg.get_reasoning_content().is_empty());
+    assert!(legacy_msg.get_thinking_blocks().is_empty());
+    let legacy_call: LlmToolCall =
+        from_str(r#"{"call_id":"c1","name":"read_file","arguments_json":"{}"}"#).unwrap();
+    assert!(legacy_call.get_thought_signature().is_empty());
+    let mut turn: LlmAgentTurnResult =
+        LlmAgentTurnResult::new("Answer".to_string(), "step-5".to_string(), 1, 50, 100, 20);
+    turn.set_reasoning_content("Step-by-step reasoning".to_string());
+    let turn_json: String = to_string(&turn).unwrap();
+    let decoded_turn: LlmAgentTurnResult = from_str(&turn_json).unwrap();
+    assert_eq!(
+        decoded_turn.get_reasoning_content(),
+        "Step-by-step reasoning"
+    );
+    let ev: LlmStreamEvent = LlmStreamEvent::ReasoningDelta("thinking...".to_string());
+    assert_eq!(
+        ev,
+        LlmStreamEvent::ReasoningDelta("thinking...".to_string())
+    );
+}

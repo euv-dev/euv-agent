@@ -52,7 +52,7 @@ fn run_interactive_agent(app: &mut App, state: &AgentClientState) -> FrameStats 
         let _: bool = state.poll_voice_events();
         let _: bool = state.poll_voice_call();
         let _: bool = state.poll_async_subagents();
-        let llm_busy: bool = state.get_composer_streaming().get_untracked();
+        let any_thread_running: bool = state.has_any_running_thread();
         let voice_call_active: bool = state.get_voice_call_open().get_untracked();
         let voice_active: bool = state.get_voice_busy().get_untracked()
             || state.get_voice_is_recording().get_untracked()
@@ -112,7 +112,7 @@ fn run_interactive_agent(app: &mut App, state: &AgentClientState) -> FrameStats 
                     None => plug_ms,
                 });
             }
-            if llm_busy {
+            if any_thread_running {
                 let llm_ms: u64 = u64::from(LLM_STREAM_POLL_INTERVAL_MS);
                 timeout_ms = Some(match timeout_ms {
                     Some(cur) => cur.min(llm_ms),

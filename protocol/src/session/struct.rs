@@ -17,6 +17,27 @@ pub struct AgentMessageRecord {
     pub(crate) dynamic_blocks: Vec<DynamicUiBlock>,
     /// Originating device identifier (PC or Mobile).
     pub(crate) origin_device: String,
+    /// Optional persisted model thinking or reasoning trace associated with an assistant message.
+    #[new(skip)]
+    #[serde(default)]
+    pub(crate) reasoning_content: String,
+}
+
+/// Reactive per-thread runtime telemetry snapshot driving sidebar status badges, yellow approval highlights, and live ticking elapsed seconds.
+#[derive(Clone, Data, Debug, Default, Deserialize, Eq, New, PartialEq, Serialize)]
+#[serde(default)]
+pub struct ThreadSidebarRuntime {
+    /// Current execution lifecycle status of this conversation thread.
+    #[get(type(copy))]
+    pub(crate) status: ThreadRunStatus,
+    /// Live or final elapsed turn duration in whole seconds.
+    #[get(type(copy))]
+    pub(crate) elapsed_secs: u64,
+    /// Number of unresolved interactive permission approvals pausing this thread.
+    #[get(type(copy))]
+    pub(crate) pending_approval_count: usize,
+    /// Concise active tool or stage label currently executing on this thread.
+    pub(crate) active_tool_hint: String,
 }
 
 /// Serializable full workspace session snapshot synchronizing PC and Mobile views.

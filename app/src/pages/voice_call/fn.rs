@@ -178,21 +178,18 @@ where
     let (destructive, active): (bool, bool) = emphasis;
     let pal: ThemePalette = tokens.get_palette();
     let geo: ThemeGeometry = tokens.get_geometry();
-    let (idle_bg, hover_bg, border_col, fg_col): (Color, Color, Color, Color) = if destructive {
+    let (idle_bg, hover_bg, border_col): (Color, Color, Color) = if destructive {
         let bg: Color = pal.get_destructive();
         let hover: Color = blend_over(pal.get_foreground().with_alpha(26), bg);
-        let fg: Color = pal.readable_foreground_with(pal.get_destructive_foreground(), bg);
-        (bg, hover, bg, fg)
+        (bg, hover, bg)
     } else if active {
         let bg: Color = pal.get_primary();
         let hover: Color = blend_over(pal.get_foreground().with_alpha(24), bg);
-        let fg: Color = pal.readable_foreground_with(pal.get_primary_foreground(), bg);
-        (bg, hover, bg, fg)
+        (bg, hover, bg)
     } else {
         let bg: Color = pal.get_card();
         let hover: Color = pal.get_muted();
-        let fg: Color = pal.readable_foreground_with(pal.get_foreground(), bg);
-        (bg, hover, pal.get_border(), fg)
+        (bg, hover, pal.get_border())
     };
     let icon_style: Style = style! {
         Width(Length::Px(icon_px))
@@ -201,8 +198,14 @@ where
         PointerEvents::None
     };
     let paint_icon = move |bounds: Rect, dl: &mut DisplayList| {
-        let cur_tok: ThemeTokens = live_tokens_untracked(tokens);
-        let mapped: Color = remap_theme_color(fg_col, tokens, cur_tok);
+        let lp: ThemePalette = live_tokens_untracked(tokens).get_palette();
+        let mapped: Color = if destructive {
+            lp.readable_foreground_with(lp.get_destructive_foreground(), lp.get_destructive())
+        } else if active {
+            lp.readable_foreground_with(lp.get_primary_foreground(), lp.get_primary())
+        } else {
+            lp.readable_foreground_with(lp.get_foreground(), lp.get_card())
+        };
         draw_exquisite_icon_by_key(icon_key, bounds, dl, mapped);
     };
     let btn_style: Style = style! {
@@ -360,8 +363,9 @@ where
     let on_download: Rc<FD> = Rc::new(on_download_raw);
     let (safe_sig, _): (Signal<SafeAreaInsets>, Signal<ThemeMode>) = use_window();
     let vp_sig: Signal<Size> = use_viewport_size();
+    let init_tok: ThemeTokens = live_tokens_untracked(tokens);
     let init_safe: SafeAreaInsets = safe_sig.get_untracked();
-    let init_pal: ThemePalette = tokens.get_palette();
+    let init_pal: ThemePalette = init_tok.get_palette();
     let compute_pad = |safe: SafeAreaInsets| -> Edges {
         Edges::new(
             safe.get_top().max(0.0) + SPACE_LG,
@@ -373,7 +377,7 @@ where
     let build_call_zones = move || -> Vec<NodeId> {
         let snap: VoiceCallSnapshot = snapshot_sig.get();
         let vp: Size = vp_sig.get();
-        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let live_tok: ThemeTokens = use_live_tokens(init_tok);
         let pal: ThemePalette = live_tok.get_palette();
         let call_state: VoiceCallState = snap.get_state();
         let is_short_screen: bool = vp.get_height() <= VCALL_COMPACT_HEIGHT_BP_PX;
@@ -603,7 +607,28 @@ where
     };
     let ctx: Context = current_context();
     let handle_safe: SceneHandle = ctx.get_scene().clone();
+    let handle_theme: SceneHandle = ctx.get_scene().clone();
+    let prev_theme_key: Cell<ThemeKey> = Cell::new(init_tok.key());
     let (safe_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        let _: Effect = Effect::new(move || {
+            let live_tok: ThemeTokens = use_live_tokens(init_tok);
+            if prev_theme_key.replace(live_tok.key()) == live_tok.key() {
+                return;
+            }
+            let bg: Color = live_tok.get_palette().get_background();
+            handle_theme.with_write(
+                |tree: &mut SceneTree| {
+                    if let Some(node) = tree.get_node_mut(root) {
+                        let _: &mut PaintStyle = node
+                            .get_mut_style()
+                            .get_mut_paint()
+                            .set_background(Some(bg));
+                        tree.mark_dirty(root, DIRTY_PAINT);
+                    }
+                },
+                (),
+            );
+        });
         Effect::new(move || {
             let safe: SafeAreaInsets = safe_sig.get();
             let next_pad: Edges = compute_pad(safe);
@@ -623,6 +648,7 @@ where
     });
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
+            mark_theme_owned(tree, &[root]);
             tree.attach_scope(root, safe_scope);
         },
         (),

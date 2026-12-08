@@ -155,8 +155,9 @@ pub fn is_horizontal_swipe_trigger(dx: f32, dy: f32, expected_sign: f32) -> bool
 /// - `NodeId` - Mounted non-interactive brand logo badge handle.
 #[must_use]
 pub(crate) fn mount_brand_logo_badge(tokens: ThemeTokens, size_px: f32) -> NodeId {
-    let pal: ThemePalette = tokens.get_palette();
-    let geo: ThemeGeometry = tokens.get_geometry();
+    let init_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let pal: ThemePalette = init_tok.get_palette();
+    let geo: ThemeGeometry = init_tok.get_geometry();
     let logo_buf: ImageBuffer = euv_brand_logo_image();
     let badge_style: Style = style! {
         Width(Length::Px(size_px))
@@ -176,7 +177,7 @@ pub(crate) fn mount_brand_logo_badge(tokens: ThemeTokens, size_px: f32) -> NodeI
         Height(Length::Px(size_px))
         PointerEvents::None
     };
-    view! {
+    let badge_node: NodeId = view! {
         row {
             style: badge_style
             image {
@@ -184,7 +185,41 @@ pub(crate) fn mount_brand_logo_badge(tokens: ThemeTokens, size_px: f32) -> NodeI
                 style: img_style
             }
         }
-    }
+    };
+    let ctx: Context = current_context();
+    let handle_theme: SceneHandle = ctx.get_scene().clone();
+    let prev_key: Cell<ThemeKey> = Cell::new(init_tok.key());
+    let (badge_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        Effect::new(move || {
+            let live_tok: ThemeTokens = use_live_tokens(init_tok);
+            if prev_key.replace(live_tok.key()) == live_tok.key() {
+                return;
+            }
+            let lp: ThemePalette = live_tok.get_palette();
+            let lg: ThemeGeometry = live_tok.get_geometry();
+            handle_theme.with_write(
+                |tree: &mut SceneTree| {
+                    if let Some(node) = tree.get_node_mut(badge_node) {
+                        let _: &mut PaintStyle = node
+                            .get_mut_style()
+                            .get_mut_paint()
+                            .set_background(Some(lp.get_background()))
+                            .set_border(Border::new(lg.get_border_width(), lp.get_border()));
+                        tree.mark_dirty(badge_node, DIRTY_PAINT);
+                    }
+                },
+                (),
+            );
+        })
+    });
+    ctx.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            mark_theme_owned(tree, &[badge_node]);
+            tree.attach_scope(badge_node, badge_scope);
+        },
+        (),
+    );
+    badge_node
 }
 
 /// Mounts a compact square vector-icon action button with radius-consistent hover feedback and accessible label.
@@ -211,9 +246,9 @@ pub(crate) fn mount_icon_action_btn<F>(
 where
     F: Fn(&UiEvent) + 'static,
 {
-    let pal: ThemePalette = tokens.get_palette();
-    let geo: ThemeGeometry = tokens.get_geometry();
-    let base_fg: Color = pal.get_foreground();
+    let init_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let pal: ThemePalette = init_tok.get_palette();
+    let geo: ThemeGeometry = init_tok.get_geometry();
     let icon_side: f32 = (size_px - 10.0).max(12.0);
     let btn_style: Style = style! {
         Width(Length::Px(size_px))
@@ -238,8 +273,9 @@ where
         PointerEvents::None
     };
     let paint_glyph = move |bounds: Rect, dl: &mut DisplayList| {
-        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
-        let fg: Color = remap_theme_color(base_fg, tokens, live_tok);
+        let fg: Color = live_tokens_untracked(init_tok)
+            .get_palette()
+            .get_foreground();
         draw_app_icon_glyph(glyph, bounds, dl, fg);
     };
     let label_str: String = a11y_label.to_string();
@@ -259,6 +295,7 @@ where
         }
         on_click(ev);
     };
+    let mut icon_node: NodeId = NodeId::default();
     let btn_node: NodeId = view! {
         row {
             style: btn_style
@@ -266,6 +303,7 @@ where
             a11y_label: label_str
             on_click: wrapped_click
             canvas {
+                node_ref: icon_node
                 style: icon_style
                 painter: paint_glyph
             }
@@ -273,11 +311,46 @@ where
     };
     btn_slot.set(Some(btn_node));
     let hover_paint: PaintStyle = hover_style.get_paint();
+    let handle_theme: SceneHandle = ctx.get_scene().clone();
+    let prev_key: Cell<ThemeKey> = Cell::new(init_tok.key());
+    let (btn_theme_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        Effect::new(move || {
+            let live_tok: ThemeTokens = use_live_tokens(init_tok);
+            if prev_key.replace(live_tok.key()) == live_tok.key() {
+                return;
+            }
+            let lp: ThemePalette = live_tok.get_palette();
+            let lg: ThemeGeometry = live_tok.get_geometry();
+            let next_hover: PaintStyle = style! {
+                Radius(lg.get_radius_md())
+                Background(lp.get_accent())
+                Border::new(lg.get_border_width(), lp.get_border())
+            }
+            .get_paint();
+            handle_theme.with_write(
+                |tree: &mut SceneTree| {
+                    if let Some(node) = tree.get_node_mut(btn_node) {
+                        let _: &mut PaintStyle = node
+                            .get_mut_style()
+                            .get_mut_paint()
+                            .set_background(Some(COLOR_TRANSPARENT))
+                            .set_border(Border::new(lg.get_border_width(), lp.get_border()));
+                        let _: &mut SceneNode = node.set_hover_style(Some(next_hover));
+                        tree.mark_dirty(btn_node, DIRTY_PAINT);
+                    }
+                    tree.mark_dirty(icon_node, DIRTY_PAINT);
+                },
+                (),
+            );
+        })
+    });
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
             if let Some(node) = tree.get_node_mut(btn_node) {
                 let _: &mut SceneNode = node.set_hover_style(Some(hover_paint));
             }
+            mark_theme_owned(tree, &[btn_node]);
+            tree.attach_scope(btn_node, btn_theme_scope);
         },
         (),
     );
@@ -412,10 +485,12 @@ pub(crate) fn mount_compact_config_modal(
         Background(pal.get_card())
         FlexShrink(0.0)
     };
+    let mut title_node: NodeId = NodeId::default();
     let header_row: NodeId = view! {
         row {
             style: header_style
             text {
+                node_ref: title_node
                 style: title_style
                 { title_text.clone() }
             }
@@ -498,14 +573,66 @@ pub(crate) fn mount_compact_config_modal(
     });
     attach_overlay_escape_handlers(&mut ctx, &[dialog], state, layer);
     let prev_modal_open: Cell<bool> = Cell::new(false);
+    let prev_modal_theme: Cell<ThemeKey> = Cell::new(init_tok.key());
     let handle_open: SceneHandle = ctx.get_scene().clone();
     let handle_safe: SceneHandle = ctx.get_scene().clone();
     let handle_z: SceneHandle = ctx.get_scene().clone();
+    let handle_theme: SceneHandle = ctx.get_scene().clone();
     let st_z: AgentClientState = state.clone();
     let st_vis: AgentClientState = state.clone();
     let overlay_label: String = overlay_name.to_string();
     let (modal_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         let _: Effect = EuvOverlayStack::bind_signal(open, &overlay_label, Z_INDEX_MODAL);
+        let _: Effect = Effect::new(move || {
+            let live_tok: ThemeTokens = use_live_tokens(init_tok);
+            if prev_modal_theme.replace(live_tok.key()) == live_tok.key() {
+                return;
+            }
+            let lp: ThemePalette = live_tok.get_palette();
+            let lg: ThemeGeometry = live_tok.get_geometry();
+            handle_theme.with_write(
+                |tree: &mut SceneTree| {
+                    if let Some(node) = tree.get_node_mut(backdrop) {
+                        let _: &mut PaintStyle = node
+                            .get_mut_style()
+                            .get_mut_paint()
+                            .set_background(Some(lp.get_overlay()));
+                        tree.mark_dirty(backdrop, DIRTY_PAINT);
+                    }
+                    if let Some(node) = tree.get_node_mut(dialog) {
+                        let _: &mut PaintStyle = node
+                            .get_mut_style()
+                            .get_mut_paint()
+                            .set_background(Some(lp.get_card()))
+                            .set_border(Border::new(lg.get_border_width(), lp.get_border()))
+                            .set_shadow(Some(lg.get_shadow_lg()));
+                        tree.mark_dirty(dialog, DIRTY_PAINT);
+                    }
+                    if let Some(node) = tree.get_node_mut(header_row) {
+                        let _: &mut PaintStyle = node
+                            .get_mut_style()
+                            .get_mut_paint()
+                            .set_background(Some(lp.get_card()));
+                        tree.mark_dirty(header_row, DIRTY_PAINT);
+                    }
+                    if let Some(node) = tree.get_node_mut(title_node) {
+                        let _: &mut TextStyle = node
+                            .get_mut_style()
+                            .get_mut_text()
+                            .set_color(lp.get_foreground());
+                        tree.mark_dirty(title_node, DIRTY_PAINT);
+                    }
+                    if let Some(node) = tree.get_node_mut(body_wrap) {
+                        let _: &mut PaintStyle = node
+                            .get_mut_style()
+                            .get_mut_paint()
+                            .set_background(Some(lp.get_card()));
+                        tree.mark_dirty(body_wrap, DIRTY_PAINT);
+                    }
+                },
+                (),
+            );
+        });
         let _: Effect = Effect::new(move || {
             let next_z: i32 = st_z.overlay_z_index(layer);
             handle_z.with_write(
@@ -572,11 +699,11 @@ pub(crate) fn mount_compact_config_modal(
     });
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
+            mark_theme_owned(tree, &[backdrop, dialog, header_row, title_node, body_wrap]);
             tree.attach_scope(backdrop, modal_scope);
         },
         (),
     );
-    attach_live_theme_remap(state, backdrop, init_tok);
     backdrop
 }
 
@@ -667,14 +794,37 @@ pub(crate) fn mount_fullscreen_overlay(
         attach_overlay_escape_handlers(&mut ctx, &[body], state, layer);
     }
     let prev_open: Cell<bool> = Cell::new(false);
+    let prev_fs_theme: Cell<ThemeKey> = Cell::new(init_tok.key());
     let handle_open: SceneHandle = ctx.get_scene().clone();
     let handle_safe: SceneHandle = ctx.get_scene().clone();
     let handle_z: SceneHandle = ctx.get_scene().clone();
+    let handle_theme: SceneHandle = ctx.get_scene().clone();
     let st_z: AgentClientState = state.clone();
     let st_vis: AgentClientState = state.clone();
     let overlay_label: String = overlay_name.to_string();
     let (fs_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         let _: Effect = EuvOverlayStack::bind_signal(open, &overlay_label, Z_INDEX_MODAL);
+        let _: Effect = Effect::new(move || {
+            let live_tok: ThemeTokens = use_live_tokens(init_tok);
+            if prev_fs_theme.replace(live_tok.key()) == live_tok.key() {
+                return;
+            }
+            let bg: Color = live_tok.get_palette().get_background();
+            handle_theme.with_write(
+                |tree: &mut SceneTree| {
+                    for target_id in [backdrop, surface_node].into_iter() {
+                        if let Some(node) = tree.get_node_mut(target_id) {
+                            let _: &mut PaintStyle = node
+                                .get_mut_style()
+                                .get_mut_paint()
+                                .set_background(Some(bg));
+                            tree.mark_dirty(target_id, DIRTY_PAINT);
+                        }
+                    }
+                },
+                (),
+            );
+        });
         let _: Effect = Effect::new(move || {
             let next_z: i32 = st_z.overlay_z_index(layer);
             handle_z.with_write(
@@ -740,9 +890,9 @@ pub(crate) fn mount_fullscreen_overlay(
             );
         })
     });
-    attach_live_theme_remap(state, backdrop, init_tok);
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
+            mark_theme_owned(tree, &[backdrop, surface_node]);
             tree.attach_scope(backdrop, fs_scope);
         },
         (),
@@ -868,6 +1018,7 @@ pub(crate) fn mount_slide_over_drawer(
     } else {
         None
     };
+    let mut title_node: NodeId = NodeId::default();
     let hdr_row: NodeId = view! {
         row {
             style: hdr_style
@@ -877,6 +1028,7 @@ pub(crate) fn mount_slide_over_drawer(
                     { badge }
                 }
                 text {
+                    node_ref: title_node
                     style: title_style
                     { title_owned }
                 }
@@ -946,10 +1098,12 @@ pub(crate) fn mount_slide_over_drawer(
         ZIndex(Z_INDEX_DRAWER)
         Display::None
     };
+    let mut grabber_pill: NodeId = NodeId::default();
     let grabber: NodeId = view! {
         row {
             style: grabber_style
             view {
+                node_ref: grabber_pill
                 style: grabber_pill_style
             }
         }
@@ -1141,15 +1295,69 @@ pub(crate) fn mount_slide_over_drawer(
     );
     attach_overlay_escape_handlers(&mut ctx, &[hdr_row, body], state, layer);
     let prev_drawer_open: Cell<bool> = Cell::new(false);
+    let prev_drawer_theme: Cell<ThemeKey> = Cell::new(init_tok.key());
     let handle_open: SceneHandle = ctx.get_scene().clone();
     let handle_safe: SceneHandle = ctx.get_scene().clone();
     let handle_dim: SceneHandle = ctx.get_scene().clone();
     let handle_z: SceneHandle = ctx.get_scene().clone();
+    let handle_theme: SceneHandle = ctx.get_scene().clone();
     let st_z: AgentClientState = state.clone();
     let st_vis: AgentClientState = state.clone();
     let overlay_label: String = overlay_name.to_string();
     let (drawer_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         let _: Effect = EuvOverlayStack::bind_signal(open, &overlay_label, Z_INDEX_DRAWER);
+        let _: Effect = Effect::new(move || {
+            let live_tok: ThemeTokens = use_live_tokens(init_tok);
+            if prev_drawer_theme.replace(live_tok.key()) == live_tok.key() {
+                return;
+            }
+            let lp: ThemePalette = live_tok.get_palette();
+            let lg: ThemeGeometry = live_tok.get_geometry();
+            handle_theme.with_write(
+                |tree: &mut SceneTree| {
+                    if let Some(node) = tree.get_node_mut(backdrop) {
+                        let _: &mut PaintStyle = node
+                            .get_mut_style()
+                            .get_mut_paint()
+                            .set_background(Some(lp.get_overlay()));
+                        tree.mark_dirty(backdrop, DIRTY_PAINT);
+                    }
+                    if let Some(node) = tree.get_node_mut(panel) {
+                        let _: &mut PaintStyle = node
+                            .get_mut_style()
+                            .get_mut_paint()
+                            .set_background(Some(lp.get_card()))
+                            .set_border(Border::new(lg.get_border_width(), lp.get_border()))
+                            .set_shadow(Some(lg.get_shadow_lg()));
+                        tree.mark_dirty(panel, DIRTY_PAINT);
+                    }
+                    for card_id in [inner_col, hdr_row, grabber].into_iter() {
+                        if let Some(node) = tree.get_node_mut(card_id) {
+                            let _: &mut PaintStyle = node
+                                .get_mut_style()
+                                .get_mut_paint()
+                                .set_background(Some(lp.get_card()));
+                            tree.mark_dirty(card_id, DIRTY_PAINT);
+                        }
+                    }
+                    if let Some(node) = tree.get_node_mut(title_node) {
+                        let _: &mut TextStyle = node
+                            .get_mut_style()
+                            .get_mut_text()
+                            .set_color(lp.get_foreground());
+                        tree.mark_dirty(title_node, DIRTY_PAINT);
+                    }
+                    if let Some(node) = tree.get_node_mut(grabber_pill) {
+                        let _: &mut PaintStyle = node
+                            .get_mut_style()
+                            .get_mut_paint()
+                            .set_background(Some(lp.get_muted_foreground().with_alpha(128)));
+                        tree.mark_dirty(grabber_pill, DIRTY_PAINT);
+                    }
+                },
+                (),
+            );
+        });
         let _: Effect = Effect::new(move || {
             let next_z: i32 = st_z.overlay_z_index(layer);
             handle_z.with_write(
@@ -1230,9 +1438,20 @@ pub(crate) fn mount_slide_over_drawer(
             );
         })
     });
-    attach_live_theme_remap(state, backdrop, init_tok);
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
+            mark_theme_owned(
+                tree,
+                &[
+                    backdrop,
+                    panel,
+                    inner_col,
+                    hdr_row,
+                    title_node,
+                    grabber,
+                    grabber_pill,
+                ],
+            );
             tree.attach_scope(backdrop, drawer_scope);
         },
         (),
@@ -1341,8 +1560,9 @@ pub(crate) fn mount_workspace_header(
     vp_mode: WorkspaceViewportMode,
     safe_top: f32,
 ) -> NodeId {
-    let pal: ThemePalette = tokens.get_palette();
-    let geo: ThemeGeometry = tokens.get_geometry();
+    let init_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let pal: ThemePalette = init_tok.get_palette();
+    let geo: ThemeGeometry = init_tok.get_geometry();
     let st_ctx: AgentClientState = state.clone();
     let active_vid_sig: Signal<String> = state.get_active_plugin_view_id();
     let snaps_title_sig: Signal<Vec<PluginStatusSnapshot>> = state.get_plugin_snapshots();
@@ -1631,7 +1851,38 @@ pub(crate) fn mount_workspace_header(
     };
     let ctx_hdr: Context = current_context();
     let handle_hdr_safe: SceneHandle = ctx_hdr.get_scene().clone();
+    let handle_hdr_theme: SceneHandle = ctx_hdr.get_scene().clone();
+    let prev_hdr_theme: Cell<ThemeKey> = Cell::new(init_tok.key());
     let (hdr_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        let _: Effect = Effect::new(move || {
+            let live_tok: ThemeTokens = use_live_tokens(init_tok);
+            if prev_hdr_theme.replace(live_tok.key()) == live_tok.key() {
+                return;
+            }
+            let lp: ThemePalette = live_tok.get_palette();
+            let lg: ThemeGeometry = live_tok.get_geometry();
+            let next_home_hover: PaintStyle = style! {
+                Radius(lg.get_radius_md())
+                Background(lp.get_accent())
+            }
+            .get_paint();
+            handle_hdr_theme.with_write(
+                |tree: &mut SceneTree| {
+                    if let Some(node) = tree.get_node_mut(header_row) {
+                        let _: &mut PaintStyle = node
+                            .get_mut_style()
+                            .get_mut_paint()
+                            .set_background(Some(lp.get_card()));
+                        tree.mark_dirty(header_row, DIRTY_PAINT);
+                    }
+                    if let Some(node) = tree.get_node_mut(brand_node) {
+                        let _: &mut SceneNode = node.set_hover_style(Some(next_home_hover));
+                        tree.mark_dirty(brand_node, DIRTY_PAINT);
+                    }
+                },
+                (),
+            );
+        });
         Effect::new(move || {
             let next_top: f32 = safe_sig.get().get_top().max(0.0) + 6.0;
             handle_hdr_safe.with_write(
@@ -1648,7 +1899,7 @@ pub(crate) fn mount_workspace_header(
             );
         })
     });
-    let bottom_divider: NodeId = EuvDivider::horizontal(tokens).mount();
+    let bottom_divider: NodeId = EuvDivider::horizontal(init_tok).mount();
     let wrap_style: Style = style! {
         Width(Length::Percent(100.0))
         FlexDirection::Column
@@ -1663,6 +1914,7 @@ pub(crate) fn mount_workspace_header(
     };
     ctx_hdr.get_scene().with_write(
         |tree: &mut SceneTree| {
+            mark_theme_owned(tree, &[header_row, brand_node]);
             tree.attach_scope(header_wrap, hdr_scope);
         },
         (),
@@ -1689,20 +1941,28 @@ pub(crate) fn mount_center_stage(
     vp_mode: WorkspaceViewportMode,
     vp_height: f32,
 ) -> NodeId {
-    let pal: ThemePalette = tokens.get_palette();
+    let init_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let pal: ThemePalette = init_tok.get_palette();
     let active_vid_sig: Signal<String> = state.get_active_plugin_view_id();
     let is_compact: bool = vp_mode == WorkspaceViewportMode::Mobile;
     let st_body: AgentClientState = state.clone();
     let ctx: Context = current_context();
     let stage_scene: SceneHandle = ctx.get_scene().clone();
-    let mounted_initial: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+    let prev_vid: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
     let build_center_body = move || -> Vec<NodeId> {
-        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
         let active_vid: String = active_vid_sig.get();
+        let live_tok: ThemeTokens = if active_vid == VIEW_ID_BUILTIN_TERMINAL {
+            use_live_tokens(init_tok)
+        } else {
+            live_tokens_untracked(init_tok)
+        };
         let child: NodeId =
             mount_plugin_view(&active_vid, &st_body, live_tok, is_compact, vp_height);
-        let had_initial: bool = mounted_initial.replace(true);
-        if had_initial {
+        let prev_opt: Option<String> = prev_vid.borrow_mut().replace(active_vid.clone());
+        let view_switched: bool = prev_opt
+            .as_deref()
+            .is_some_and(|old_vid: &str| old_vid != active_vid.as_str());
+        if view_switched {
             let reduced: bool = is_app_reduced_motion(&st_body);
             stage_scene.with_write(
                 |tree: &mut SceneTree| {
@@ -2017,6 +2277,18 @@ pub fn mount_agent_root(state: &AgentClientState) -> NodeId {
     provide_theme(state.get_theme().clone());
     let tokens: ThemeTokens = untracked(|| state.get_theme().get_tokens().get());
     let pal: ThemePalette = tokens.get_palette();
+    let root_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Height(Length::Percent(100.0))
+        FlexDirection::Column
+        Background(pal.get_background())
+    };
+    let root_node: NodeId = view! {
+        column {
+            style: root_style
+        }
+    };
+    attach_live_theme_remap(state, root_node, tokens);
     let ctx: Context = current_context();
     let vp_sig: Signal<Size> = use_viewport_size();
     let safe_area_sig: Signal<SafeAreaInsets> = ctx.get_safe_area();
@@ -2165,11 +2437,19 @@ pub fn mount_agent_root(state: &AgentClientState) -> NodeId {
                 let st_m: AgentClientState = st_shell.clone();
                 let active_vid_m: Signal<String> = st_shell.get_active_plugin_view_id();
                 let build_mobile_body = move || -> Vec<NodeId> {
-                    let cur_tok: ThemeTokens = live_tokens_untracked(live_tok);
-                    let child: NodeId = match mobile_pane_sig.get() {
-                        MobileWorkspacePane::History => mount_history_pane(&st_m, cur_tok),
+                    let pane: MobileWorkspacePane = mobile_pane_sig.get();
+                    let child: NodeId = match pane {
+                        MobileWorkspacePane::History => {
+                            let cur_tok: ThemeTokens = live_tokens_untracked(live_tok);
+                            mount_history_pane(&st_m, cur_tok)
+                        }
                         MobileWorkspacePane::Chat | MobileWorkspacePane::Tools => {
                             let vid: String = active_vid_m.get();
+                            let cur_tok: ThemeTokens = if vid == VIEW_ID_BUILTIN_TERMINAL {
+                                use_live_tokens(live_tok)
+                            } else {
+                                live_tokens_untracked(live_tok)
+                            };
                             mount_plugin_view(&vid, &st_m, cur_tok, true, vp_h)
                         }
                     };
@@ -2363,28 +2643,21 @@ pub fn mount_agent_root(state: &AgentClientState) -> NodeId {
             )
         },
     );
-    let root_style: Style = style! {
-        Width(Length::Percent(100.0))
-        Height(Length::Percent(100.0))
-        FlexDirection::Column
-        Background(pal.get_background())
-    };
-    let root_node: NodeId = view! {
-        column {
-            style: root_style
-            { workspace_shell }
-            { settings_slot }
-            { tablet_history_slot }
-            { mobile_files_slot }
-            { code_modal_slot }
-            { models_slot }
-            { palette_slot }
-            { voice_call_slot }
-        }
-    };
-    attach_live_theme_remap(state, root_node, tokens);
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
+            tree.append_children(
+                root_node,
+                &[
+                    workspace_shell,
+                    settings_slot,
+                    tablet_history_slot,
+                    mobile_files_slot,
+                    code_modal_slot,
+                    models_slot,
+                    palette_slot,
+                    voice_call_slot,
+                ],
+            );
             tree.attach_scope(root_node, global_scope);
         },
         (),

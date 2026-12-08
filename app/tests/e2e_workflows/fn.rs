@@ -322,3 +322,398 @@ fn live_workspace_switch_a2a_skills_and_multi_viewport_light_dark_zero_anomalies
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws_a);
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws_b);
 }
+
+fn read_e2e_http_req_body(stream: &mut TcpStream) -> String {
+    let mut raw: Vec<u8> = Vec::new();
+    let mut chunk: [u8; 4096] = [0_u8; 4096];
+    let mut header_end: Option<usize> = None;
+    let mut content_len: usize = 0;
+    loop {
+        let n: usize = match stream.read(&mut chunk) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => n,
+        };
+        raw.extend_from_slice(&chunk[..n]);
+        if header_end.is_none()
+            && let Some(pos) = raw.windows(4).position(|w: &[u8]| w == b"\r\n\r\n")
+        {
+            let end_idx: usize = pos + 4;
+            header_end = Some(end_idx);
+            let header_str: String = String::from_utf8_lossy(&raw[..end_idx]).to_string();
+            for line in header_str.lines() {
+                if let Some((k, v)) = line.split_once(':')
+                    && k.trim().eq_ignore_ascii_case("content-length")
+                {
+                    content_len = v.trim().parse::<usize>().unwrap_or(0);
+                }
+            }
+        }
+        if let Some(end_idx) = header_end
+            && raw.len() >= end_idx.saturating_add(content_len)
+        {
+            break;
+        }
+    }
+    if let Some(end_idx) = header_end {
+        String::from_utf8_lossy(&raw[end_idx..]).to_string()
+    } else {
+        String::from_utf8_lossy(&raw).to_string()
+    }
+}
+
+fn wait_flag_with_timeout(flag: &AtomicBool, max_ms: u64) {
+    let deadline: Instant = Instant::now() + Duration::from_millis(max_ms);
+    while !flag.load(Ordering::Acquire) && Instant::now() < deadline {
+        sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn wave8_true_concurrent_multi_session_non_cancellation_and_sidebar_approval_lifecycle() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("wave8-concurrent-sessions");
+    seed_sample_workspace(&ws);
+    reset_reactive_runtime();
+    let listener: TcpListener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let srv_addr: SocketAddr = listener.local_addr().unwrap();
+    let mock_url: String = format!("http://{srv_addr}");
+    let stop_srv: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+    let alpha_in_flight: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+    let beta_in_flight: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+    let release_alpha: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+    let release_beta: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+    let release_approval_step1: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+    let stop_bg: Arc<AtomicBool> = Arc::clone(&stop_srv);
+    let alpha_seen_bg: Arc<AtomicBool> = Arc::clone(&alpha_in_flight);
+    let beta_seen_bg: Arc<AtomicBool> = Arc::clone(&beta_in_flight);
+    let alpha_bg: Arc<AtomicBool> = Arc::clone(&release_alpha);
+    let beta_bg: Arc<AtomicBool> = Arc::clone(&release_beta);
+    let appr_bg: Arc<AtomicBool> = Arc::clone(&release_approval_step1);
+    let srv_handle: JoinHandle<()> = spawn(move || {
+        let mut workers: Vec<JoinHandle<()>> = Vec::new();
+        while !stop_bg.load(Ordering::Acquire) {
+            let Ok((mut stream, _)) = listener.accept() else {
+                break;
+            };
+            if stop_bg.load(Ordering::Acquire) {
+                break;
+            }
+            let a_seen: Arc<AtomicBool> = Arc::clone(&alpha_seen_bg);
+            let b_seen: Arc<AtomicBool> = Arc::clone(&beta_seen_bg);
+            let a_flag: Arc<AtomicBool> = Arc::clone(&alpha_bg);
+            let b_flag: Arc<AtomicBool> = Arc::clone(&beta_bg);
+            let p_flag: Arc<AtomicBool> = Arc::clone(&appr_bg);
+            workers.push(spawn(move || {
+                let req_body: String = read_e2e_http_req_body(&mut stream);
+                let sse_body: &str = if req_body.contains("TASK_APPROVAL_BG") {
+                    if !req_body.contains("verdict") {
+                        wait_flag_with_timeout(&p_flag, 8_000);
+                        "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_w8_appr\",\"type\":\"function\",\"function\":{\"name\":\"write_file\",\"arguments\":\"{\\\"path\\\":\\\"wave8_approved.txt\\\",\\\"content\\\":\\\"approved_bg_content\\\"}\"}}]}}]}\n\ndata: {\"choices\":[{\"delta\":{},\"finish_reason\":\"tool_calls\"}],\"usage\":{\"prompt_tokens\":70,\"completion_tokens\":20}}\n\ndata: [DONE]\n\n"
+                    } else {
+                        "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"Write succeeded cleanly.\",\"content\":\"Background approval completed: wave8_approved.txt written.\"}}]}\n\ndata: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":110,\"completion_tokens\":26}}\n\ndata: [DONE]\n\n"
+                    }
+                } else if req_body.contains("TASK_ALPHA_CONCURRENT") {
+                    if !req_body.contains("\"role\":\"tool\"") {
+                        "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"Alpha deep thinking...\",\"tool_calls\":[{\"index\":0,\"id\":\"call_alpha_read\",\"type\":\"function\",\"function\":{\"name\":\"read_file\",\"arguments\":\"{\\\"path\\\":\\\"src/lib.rs\\\"}\"}}]}}]}\n\ndata: {\"choices\":[{\"delta\":{},\"finish_reason\":\"tool_calls\"}],\"usage\":{\"prompt_tokens\":50,\"completion_tokens\":16}}\n\ndata: [DONE]\n\n"
+                    } else {
+                        a_seen.store(true, Ordering::Release);
+                        wait_flag_with_timeout(&a_flag, 8_000);
+                        "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\" Alpha step 2 reasoning.\",\"content\":\"Alpha partial + Alpha final answer!\"}}]}\n\ndata: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":90,\"completion_tokens\":22}}\n\ndata: [DONE]\n\n"
+                    }
+                } else if req_body.contains("TASK_BETA_CONCURRENT") {
+                    b_seen.store(true, Ordering::Release);
+                    wait_flag_with_timeout(&b_flag, 8_000);
+                    "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"Beta parallel thinking...\",\"content\":\"Beta partial + Beta final answer!\"}}]}\n\ndata: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":64,\"completion_tokens\":24}}\n\ndata: [DONE]\n\n"
+                } else {
+                    "data: {\"choices\":[{\"delta\":{\"content\":\"Fallback ok\"}}]}\n\ndata: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":20,\"completion_tokens\":4}}\n\ndata: [DONE]\n\n"
+                };
+                let resp: String = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{sse_body}",
+                    sse_body.len()
+                );
+                let _: Result<(), io::Error> = stream.write_all(resp.as_bytes());
+                let _: Result<(), io::Error> = stream.flush();
+            }));
+        }
+        for worker in workers.into_iter() {
+            let _: Result<(), Box<dyn Any + Send>> = worker.join();
+        }
+    });
+    let spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1280,
+        800,
+        ws.clone(),
+        PermissionMode::AskAlways,
+    );
+    let (mut app, state): (App, AgentClientState) =
+        create_agent_app_for_platform(spec).expect("boot wave8 app");
+    let mut store: ModelConfigStore = ModelConfigStore::default();
+    let profile: ModelProviderProfile = ModelProviderProfile::with_defaults(
+        "w8-concurrent".to_string(),
+        "Wave8 Concurrent".to_string(),
+        ProviderWireApi::OpenAiChat,
+        format!("{mock_url}/v1"),
+        "sk-w8".to_string(),
+        "step-5".to_string(),
+    );
+    store.upsert_profile(profile, true).unwrap();
+    let _: bool = state.get_model_store().set(store);
+    assert_eq!(AgentClientState::format_elapsed_compact(0), "0s");
+    assert_eq!(AgentClientState::format_elapsed_compact(65), "1m 05s");
+    let t1: String = state.get_active_thread_id().get_untracked();
+    state.submit_user_input("TASK_ALPHA_CONCURRENT");
+    let deadline_a: Instant = Instant::now() + Duration::from_secs(6);
+    while Instant::now() < deadline_a {
+        let _: bool = state.poll_pending_llm_turn();
+        if alpha_in_flight.load(Ordering::Acquire)
+            && state
+                .get_streaming_reasoning_content()
+                .get_untracked()
+                .contains("Alpha deep thinking")
+        {
+            break;
+        }
+        sleep(Duration::from_millis(10));
+    }
+    assert!(
+        alpha_in_flight.load(Ordering::Acquire),
+        "thread-1 must be mid-flight on step 2"
+    );
+    assert!(
+        state.is_thread_running(&t1),
+        "thread-1 must be actively running before switch"
+    );
+    assert_eq!(
+        state.thread_runtime_state(&t1).get_status(),
+        ThreadRunStatus::Running
+    );
+    let t2: String = state.create_new_thread();
+    assert_ne!(t1, t2);
+    assert!(
+        state.is_thread_running(&t1),
+        "switching to thread-2 MUST NOT cancel running thread-1"
+    );
+    state.submit_user_input("TASK_BETA_CONCURRENT");
+    let deadline_b: Instant = Instant::now() + Duration::from_secs(6);
+    while Instant::now() < deadline_b {
+        let _: bool = state.poll_pending_llm_turn();
+        if beta_in_flight.load(Ordering::Acquire) {
+            break;
+        }
+        sleep(Duration::from_millis(10));
+    }
+    assert!(
+        beta_in_flight.load(Ordering::Acquire),
+        "thread-2 must be mid-flight concurrently with thread-1"
+    );
+    assert!(
+        state.is_thread_running(&t1) && state.is_thread_running(&t2),
+        "BOTH thread-1 and thread-2 must run concurrently"
+    );
+    assert!(state.has_any_running_thread());
+    settle_e2e_frames(&mut app, 15);
+    let running_rows_seen: usize = app.get_scene().with_read(
+        |tree: &SceneTree| -> usize {
+            tree.get_nodes()
+                .iter()
+                .filter(|n: &&SceneNode| {
+                    n.get_alive()
+                        && n.a11y_props_ref().is_some_and(|a: &A11yProps| {
+                            a.get_role() == A11yRole::Button
+                                && a.get_label().contains(HIST_STATUS_RUNNING)
+                        })
+                })
+                .count()
+        },
+        0,
+    );
+    assert!(
+        running_rows_seen >= 2,
+        "sidebar must show Running indicator on both concurrent threads, found {running_rows_seen}"
+    );
+    sleep(Duration::from_millis(1_050));
+    let ticked: bool = state.refresh_thread_run_timers();
+    assert!(
+        ticked,
+        "refresh_thread_run_timers must advance elapsed seconds after 1s"
+    );
+    assert!(state.thread_runtime_state(&t1).get_elapsed_secs() >= 1);
+    assert!(state.thread_runtime_state(&t2).get_elapsed_secs() >= 1);
+    settle_e2e_frames(&mut app, 10);
+    let ticked_label_seen: bool = app.get_scene().with_read(
+        |tree: &SceneTree| -> bool {
+            tree.get_nodes().iter().any(|n: &SceneNode| {
+                n.get_alive()
+                    && n.a11y_props_ref().is_some_and(|a: &A11yProps| {
+                        a.get_role() == A11yRole::Button
+                            && a.get_label().contains(HIST_STATUS_RUNNING)
+                            && a.get_label().contains("1s")
+                    })
+            })
+        },
+        false,
+    );
+    assert!(
+        ticked_label_seen,
+        "sidebar running badge must update live to show >= 1s elapsed"
+    );
+    release_alpha.store(true, Ordering::Release);
+    let deadline_a_done: Instant = Instant::now() + Duration::from_secs(6);
+    while state.is_thread_running(&t1) && Instant::now() < deadline_a_done {
+        let _: bool = state.poll_pending_llm_turn();
+        sleep(Duration::from_millis(10));
+    }
+    assert!(!state.is_thread_running(&t1));
+    assert_eq!(
+        state.thread_runtime_state(&t1).get_status(),
+        ThreadRunStatus::Completed
+    );
+    assert!(
+        state.is_thread_running(&t2),
+        "background completion of thread-1 must not stop foreground thread-2"
+    );
+    release_beta.store(true, Ordering::Release);
+    let deadline_b_done: Instant = Instant::now() + Duration::from_secs(6);
+    while state.has_any_running_thread() && Instant::now() < deadline_b_done {
+        let _: bool = state.poll_pending_llm_turn();
+        sleep(Duration::from_millis(10));
+    }
+    assert!(!state.has_any_running_thread());
+    assert_eq!(
+        state.thread_runtime_state(&t2).get_status(),
+        ThreadRunStatus::Completed
+    );
+    let t2_msgs: Vec<ChatMessageData> = state.get_chat_messages().get_untracked();
+    let t2_last: &ChatMessageData = t2_msgs.last().unwrap();
+    assert!(t2_last.get_content().contains("Beta final answer!"));
+    assert!(
+        state
+            .message_reasoning_for(t2_last.get_id())
+            .contains("Beta parallel thinking")
+    );
+    state.select_thread(&t1);
+    let t1_msgs: Vec<ChatMessageData> = state.get_chat_messages().get_untracked();
+    let t1_last: &ChatMessageData = t1_msgs.last().unwrap();
+    assert!(t1_last.get_content().contains("Alpha final answer!"));
+    assert!(
+        state
+            .message_reasoning_for(t1_last.get_id())
+            .contains("Alpha deep thinking")
+    );
+    state.submit_user_input("TASK_APPROVAL_BG");
+    assert!(state.is_thread_running(&t1));
+    state.select_thread(&t2);
+    assert_eq!(state.get_active_thread_id().get_untracked(), t2);
+    assert!(state.is_thread_running(&t1));
+    release_approval_step1.store(true, Ordering::Release);
+    let deadline_appr: Instant = Instant::now() + Duration::from_secs(6);
+    while state.thread_runtime_state(&t1).get_status() != ThreadRunStatus::AwaitingApproval
+        && Instant::now() < deadline_appr
+    {
+        let _: bool = state.poll_pending_llm_turn();
+        sleep(Duration::from_millis(10));
+    }
+    assert_eq!(
+        state.thread_runtime_state(&t1).get_status(),
+        ThreadRunStatus::AwaitingApproval
+    );
+    assert_eq!(
+        state.thread_runtime_state(&t1).get_pending_approval_count(),
+        1
+    );
+    assert_eq!(state.get_active_thread_id().get_untracked(), t2);
+    settle_e2e_frames(&mut app, 15);
+    let expected_warn: Color = state
+        .get_theme()
+        .get_tokens()
+        .get()
+        .get_palette()
+        .get_warning();
+    let (approval_row_warn_highlighted, done_row_found): (bool, bool) = app.get_scene().with_read(
+        |tree: &SceneTree| -> (bool, bool) {
+            let mut warn_ok: bool = false;
+            let mut done_ok: bool = false;
+            for node in tree.get_nodes().iter() {
+                if !node.get_alive() {
+                    continue;
+                }
+                if let Some(a11y) = node.a11y_props_ref() {
+                    if a11y.get_role() == A11yRole::Button
+                        && a11y.get_label().contains(HIST_STATUS_APPROVAL)
+                    {
+                        let border: Border = node.get_style().get_paint().get_border();
+                        let bg: Option<Color> = node.get_style().get_paint().background_color();
+                        if border.get_width() >= 1.0
+                            && border.get_color() == expected_warn
+                            && bg.is_some_and(|c: Color| c.get_alpha() > 0)
+                        {
+                            warn_ok = true;
+                        }
+                    }
+                    if a11y.get_role() == A11yRole::Button
+                        && a11y.get_label().contains(HIST_GLYPH_DONE)
+                    {
+                        done_ok = true;
+                    }
+                }
+            }
+            (warn_ok, done_ok)
+        },
+        (false, false),
+    );
+    assert!(
+        approval_row_warn_highlighted,
+        "sidebar thread awaiting approval must highlight with amber warning border & fill"
+    );
+    assert!(
+        done_row_found,
+        "completed thread in sidebar must render green checkmark badge"
+    );
+    state.select_thread(&t1);
+    let approval_id: String = state
+        .pending_tool_resume_snapshot()
+        .expect("owning thread-1 must have pending approval snapshot")
+        .get_pending()[0]
+        .get_approval_id()
+        .clone();
+    state.select_thread(&t2);
+    state.resolve_approval(&approval_id, true, false);
+    let deadline_resume: Instant = Instant::now() + Duration::from_secs(6);
+    while state.thread_runtime_state(&t1).get_status() != ThreadRunStatus::Completed
+        && Instant::now() < deadline_resume
+    {
+        let _: bool = state.poll_pending_llm_turn();
+        sleep(Duration::from_millis(10));
+    }
+    assert_eq!(
+        state.thread_runtime_state(&t1).get_status(),
+        ThreadRunStatus::Completed
+    );
+    assert_eq!(
+        fs::read_to_string(ws.join("wave8_approved.txt")).unwrap(),
+        "approved_bg_content"
+    );
+    state.select_thread(&t1);
+    assert!(
+        state
+            .get_chat_messages()
+            .get_untracked()
+            .last()
+            .unwrap()
+            .get_content()
+            .contains("Background approval completed")
+    );
+    assert!(
+        !state
+            .get_dynamic_blocks()
+            .get_untracked()
+            .iter()
+            .any(|b: &DynamicUiBlock| matches!(b, DynamicUiBlock::ApprovalGate { .. }))
+    );
+    stop_srv.store(true, Ordering::Release);
+    let _: Result<TcpStream, io::Error> = TcpStream::connect(srv_addr);
+    srv_handle.join().unwrap();
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}

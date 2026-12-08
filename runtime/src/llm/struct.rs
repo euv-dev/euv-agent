@@ -28,4 +28,24 @@ pub struct ProviderStepResponse {
     /// Whether the provider emitted reasoning/thinking chunks (`reasoning_content` / `reasoning`) during this step.
     #[get(type(copy))]
     pub(crate) had_reasoning: bool,
+    /// Full accumulated model thinking or reasoning text captured during this step.
+    pub(crate) reasoning_text: String,
+    /// Ordered provider thinking or redacted-thinking blocks preserved for multi-turn wire echo.
+    pub(crate) thinking_blocks: Vec<LlmThinkingBlock>,
+}
+
+/// Incremental UTF-8 streaming splitter separating inline `<think>...</think>` blocks from visible assistant Markdown text across arbitrary chunk boundaries.
+#[derive(Clone, Data, Debug, Default, Eq, PartialEq)]
+pub struct ThinkTagStreamSplitter {
+    /// Whether the parser is currently inside an open `<think>` block.
+    #[get(type(copy))]
+    pub(crate) in_think: bool,
+    /// Trailing characters held back while matching a potential partial `<think>` or `</think>` boundary.
+    pub(crate) pending: String,
+    /// Whether at least one `</think>` closing tag was observed (used to strip leading blank newlines before the first visible reply text).
+    #[get(type(copy))]
+    pub(crate) saw_close_tag: bool,
+    /// Whether any non-empty visible reply text has been emitted so far.
+    #[get(type(copy))]
+    pub(crate) emitted_visible: bool,
 }

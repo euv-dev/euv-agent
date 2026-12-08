@@ -88,6 +88,8 @@ pub enum AgentCallStatus {
 pub enum LlmStreamEvent {
     /// Incremental assistant Markdown text chunk arrived from the upstream SSE stream.
     Delta(String),
+    /// Incremental model thinking or reasoning text chunk arrived from the upstream SSE stream.
+    ReasoningDelta(String),
     /// Notification that the agent started executing a named workspace tool.
     ToolStarted(String),
     /// Structured live notification emitted when a tool, MCP, client-control, or skill call starts.

@@ -1,5 +1,39 @@
 use super::*;
 
+/// Non-blocking channel drainage helpers for [`ActiveThreadRun`].
+#[cfg(not(target_arch = "wasm32"))]
+impl ActiveThreadRun {
+    /// Non-blockingly drains any pending `ClientControlAction` requests from this thread's worker channel.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut Vec<PendingClientControlRequest>` - Output queue receiving drained client-control requests.
+    pub(crate) fn drain_client_control_requests(
+        &mut self,
+        out: &mut Vec<PendingClientControlRequest>,
+    ) {
+        let Self {
+            client_control_rx, ..
+        } = self;
+        let mut disconnected: bool = false;
+        if let Some(rx) = client_control_rx.as_ref() {
+            loop {
+                match rx.try_recv() {
+                    Ok(req) => out.push(req),
+                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Disconnected) => {
+                        disconnected = true;
+                        break;
+                    }
+                }
+            }
+        }
+        if disconnected {
+            *client_control_rx = None;
+        }
+    }
+}
+
 /// Behavioral methods and runtime orchestration for [`AgentClientState`].
 impl AgentClientState {
     /// Initializes clean reactive client state rooted at `workspace_root` with strictly zero built-in skills or prompts.
@@ -240,6 +274,9 @@ impl AgentClientState {
             Vec::new(),
             Vec::new(),
         );
+        let mut initial_thread_run_states: BTreeMap<String, ThreadSidebarRuntime> = BTreeMap::new();
+        let _: Option<ThreadSidebarRuntime> = initial_thread_run_states
+            .insert(first_thread_id.clone(), ThreadSidebarRuntime::default());
         let initial_schedules: Vec<ScheduledAgentTask> = initial_bundle.get_schedules().clone();
         let init_sched_seq: u64 = (initial_schedules.len() as u64).saturating_add(1);
         let schedule_engine: LongRunningScheduleEngine = LongRunningScheduleEngine::default();
@@ -269,8 +306,9 @@ impl AgentClientState {
             #[cfg(not(target_arch = "wasm32"))]
             llm_cancel_flag: Rc::new(RefCell::new(None)),
             #[cfg(not(target_arch = "wasm32"))]
-            llm_turn_started_at: Rc::new(RefCell::new(None)),
-            pending_tool_resume: Rc::new(RefCell::new(None)),
+            active_thread_runs: Rc::new(RefCell::new(BTreeMap::new())),
+            pending_tool_resumes: Rc::new(RefCell::new(BTreeMap::new())),
+            thread_run_states: Signal::new(initial_thread_run_states),
             left_pane_open: Signal::new(initial_prefs.get_default_left_pane_open()),
             right_pane_open: Signal::new(initial_prefs.get_default_right_pane_open()),
             tablet_history_drawer_open: Signal::new(false),
@@ -300,6 +338,7 @@ impl AgentClientState {
             chat_messages: Signal::new(Vec::new()),
             dynamic_blocks: Signal::new(Vec::new()),
             message_blocks: Signal::new(BTreeMap::new()),
+            message_reasonings: Signal::new(BTreeMap::new()),
             thread_call_records: Signal::new(Vec::new()),
             task_charter: Signal::new(TaskCharter::default()),
             coordination_metrics: Signal::new(CoordinationMetrics::default()),
@@ -310,6 +349,8 @@ impl AgentClientState {
             expanded_call_ids: Signal::new(BTreeSet::new()),
             next_call_seq: Rc::new(Cell::new(1)),
             streaming_msg_content: Signal::new(String::new()),
+            streaming_reasoning_content: Signal::new(String::new()),
+            streaming_call_records: Signal::new(Vec::new()),
             streaming_msg_author: Signal::new(CHAT_AUTHOR_CLIENT.to_string()),
             composer_draft: Signal::new(String::new()),
             composer_streaming: Signal::new(false),
@@ -383,8 +424,6 @@ impl AgentClientState {
             analytics_available_models: Signal::new(initial_analytics_models),
             analytics_snapshot: Signal::new(initial_analytics_snap),
             schedule_engine,
-            #[cfg(not(target_arch = "wasm32"))]
-            pending_client_control_rx: Rc::new(RefCell::new(None)),
             voice_call_open: Signal::new(false),
             voice_call_controller,
             voice_call_snapshot: Signal::new(initial_voice_call_snapshot),
@@ -429,16 +468,23 @@ impl AgentClientState {
         }
     }
 
-    /// Persists the active chat messages and dynamic UI blocks back into the thread history list.
+    /// Persists the active chat messages, reasonings, call traces, and dynamic UI blocks back into the thread history list.
     pub fn sync_active_thread_snapshot(&self) {
         let active_id: String = self.get_active_thread_id().get_untracked();
         let messages: Vec<ChatMessageData> = self.get_chat_messages().get_untracked();
         let blocks: Vec<DynamicUiBlock> = self.get_dynamic_blocks().get_untracked();
         let msg_blocks: BTreeMap<String, Vec<DynamicUiBlock>> =
             self.get_message_blocks().get_untracked();
+        let msg_reasonings: BTreeMap<String, String> =
+            self.get_message_reasonings().get_untracked();
         let call_records: Vec<AgentCallRecord> = self.get_thread_call_records().get_untracked();
         let charter: TaskCharter = self.get_task_charter().get_untracked();
         let coord_metrics: CoordinationMetrics = self.get_coordination_metrics().get_untracked();
+        let run_snap: Option<ThreadSidebarRuntime> = self
+            .get_thread_run_states()
+            .get_untracked()
+            .get(&active_id)
+            .cloned();
         let mut threads: Vec<AgentConversationThread> = self.get_threads().get_untracked();
         if let Some(entry) = threads
             .iter_mut()
@@ -465,23 +511,25 @@ impl AgentClientState {
             entry.set_messages(messages);
             entry.set_dynamic_blocks(blocks);
             entry.set_message_blocks(msg_blocks);
+            entry.set_message_reasonings(msg_reasonings);
             entry.set_call_records(call_records);
             entry.set_task_charter(charter);
             entry.set_coordination_metrics(coord_metrics);
+            if let Some(rt) = run_snap {
+                entry.set_last_run_status(rt.get_status());
+                entry.set_last_run_duration_secs(rt.get_elapsed_secs());
+            }
         }
         let _: bool = self.get_threads().set(threads);
     }
 
-    /// Creates a clean new conversation thread (strictly 0 built-in skills/prompts) and activates it.
+    /// Creates a clean new conversation thread (strictly 0 built-in skills/prompts) and activates it without cancelling or pausing any running background threads.
     ///
     /// # Returns
     ///
     /// - `String` - Newly allocated thread identifier.
     pub fn create_new_thread(&self) -> String {
-        let _: u64 = self.bump_llm_generation_and_cancel();
-        self.clear_queued_user_prompts();
-        self.clear_pending_tool_resume();
-        let _: bool = self.get_composer_streaming().set_if_changed(false);
+        self.adopt_legacy_test_llm_slot();
         self.sync_active_thread_snapshot();
         let seq: u64 = self.get_next_thread_seq().get();
         self.get_next_thread_seq().set(seq.saturating_add(1));
@@ -496,24 +544,45 @@ impl AgentClientState {
         let mut threads: Vec<AgentConversationThread> = self.get_threads().get_untracked();
         threads.insert(0, new_thread);
         let _: bool = self.get_threads().set(threads);
+        let mut run_states: BTreeMap<String, ThreadSidebarRuntime> =
+            self.get_thread_run_states().get_untracked();
+        let _: Option<ThreadSidebarRuntime> =
+            run_states.insert(next_id.clone(), ThreadSidebarRuntime::default());
+        let _: bool = self.get_thread_run_states().set_if_changed(run_states);
         let _: bool = self.get_active_thread_id().set_if_changed(next_id.clone());
         let _: bool = self.get_chat_messages().set(Vec::new());
         let _: bool = self.get_dynamic_blocks().set(Vec::new());
         let _: bool = self.get_message_blocks().set(BTreeMap::new());
+        let _: bool = self.get_message_reasonings().set(BTreeMap::new());
         let _: bool = self.get_thread_call_records().set(Vec::new());
         let _: bool = self.get_expanded_call_ids().set(BTreeSet::new());
         let _: bool = self.get_task_charter().set(TaskCharter::default());
         let _: bool = self
             .get_coordination_metrics()
             .set(CoordinationMetrics::default());
-        self.coordination_blackboard().clear();
-        self.refresh_blackboard_snapshot();
+        if !self.has_any_running_thread() {
+            self.coordination_blackboard().clear();
+            self.refresh_blackboard_snapshot();
+        }
+        let _: bool = self.get_composer_streaming().set_if_changed(false);
+        let _: bool = self
+            .get_streaming_msg_author()
+            .set_if_changed(CHAT_AUTHOR_CLIENT.to_string());
         let _: bool = self
             .get_streaming_msg_content()
             .set_if_changed(String::new());
         let _: bool = self
+            .get_streaming_reasoning_content()
+            .set_if_changed(String::new());
+        let _: bool = self.get_streaming_call_records().set(Vec::new());
+        let _: bool = self.get_queued_user_prompts().set(Vec::new());
+        self.refresh_composer_telemetry();
+        let _: bool = self
             .get_center_view()
             .set_if_changed(WorkspaceCenterView::Chat);
+        let _: bool = self
+            .get_active_plugin_view_id()
+            .set_if_changed(VIEW_ID_CORE_CHAT.to_string());
         let _: bool = self
             .get_mobile_pane()
             .set_if_changed(MobileWorkspacePane::Chat);
@@ -688,31 +757,23 @@ impl AgentClientState {
         false
     }
 
-    /// Switches the workspace to an existing conversation thread from the left history list.
+    /// Switches the workspace to an existing conversation thread from the left history list without cancelling any running threads, immediately hydrating the target thread's persisted messages and live streaming state.
     ///
     /// # Arguments
     ///
     /// - `&str` - Target conversation thread identifier.
     pub fn select_thread(&self, thread_id: &str) {
-        let current_thread_id: String = self.get_active_thread_id().get_untracked();
-        if current_thread_id.as_str() != thread_id {
-            let _: u64 = self.bump_llm_generation_and_cancel();
-            self.clear_queued_user_prompts();
-            self.clear_pending_tool_resume();
-            let _: bool = self.get_composer_streaming().set_if_changed(false);
-            let _: bool = self
-                .get_streaming_msg_content()
-                .set_if_changed(String::new());
-        }
+        self.adopt_legacy_test_llm_slot();
         self.sync_active_thread_snapshot();
         let threads: Vec<AgentConversationThread> = self.get_threads().get_untracked();
         if let Some(target) = threads
             .iter()
             .find(|item: &&AgentConversationThread| item.get_id().as_str() == thread_id)
         {
+            let target_id: String = target.get_id().clone();
             let _: bool = self
                 .get_active_thread_id()
-                .set_if_changed(target.get_id().clone());
+                .set_if_changed(target_id.clone());
             let _: bool = self.get_chat_messages().set(target.get_messages().clone());
             let _: bool = self
                 .get_dynamic_blocks()
@@ -720,6 +781,9 @@ impl AgentClientState {
             let _: bool = self
                 .get_message_blocks()
                 .set(target.get_message_blocks().clone());
+            let _: bool = self
+                .get_message_reasonings()
+                .set(target.get_message_reasonings().clone());
             let _: bool = self
                 .get_thread_call_records()
                 .set(target.get_call_records().clone());
@@ -730,6 +794,8 @@ impl AgentClientState {
                 .get_coordination_metrics()
                 .set(target.get_coordination_metrics().clone());
             let _: bool = self.get_expanded_call_ids().set(BTreeSet::new());
+            self.hydrate_active_thread_live_signals(&target_id);
+            self.refresh_composer_telemetry();
             let _: bool = self
                 .get_center_view()
                 .set_if_changed(WorkspaceCenterView::Chat);
@@ -778,7 +844,7 @@ impl AgentClientState {
         true
     }
 
-    /// Deletes a conversation thread by ID, switching cleanly to another thread (or creating a fresh thread if the last one was deleted).
+    /// Deletes a conversation thread by ID, cancelling ONLY that specific thread's active run and switching cleanly to another thread (or creating a fresh thread if the last one was deleted).
     ///
     /// # Arguments
     ///
@@ -788,6 +854,7 @@ impl AgentClientState {
     ///
     /// - `bool` - `true` when a matching thread was removed.
     pub fn delete_thread(&self, thread_id: &str) -> bool {
+        self.adopt_legacy_test_llm_slot();
         let active_id: String = self.get_active_thread_id().get_untracked();
         let mut threads: Vec<AgentConversationThread> = self.get_threads().get_untracked();
         let before: usize = threads.len();
@@ -795,6 +862,12 @@ impl AgentClientState {
         if threads.len() == before {
             return false;
         }
+        let _: u64 = self.bump_llm_generation_and_cancel_thread(thread_id);
+        self.clear_pending_tool_resume_for_thread(thread_id);
+        let mut run_states: BTreeMap<String, ThreadSidebarRuntime> =
+            self.get_thread_run_states().get_untracked();
+        let _: Option<ThreadSidebarRuntime> = run_states.remove(thread_id);
+        let _: bool = self.get_thread_run_states().set_if_changed(run_states);
         let _: bool = self.get_threads().set(threads.clone());
         if active_id.as_str() == thread_id {
             if let Some(first) = threads.first() {
@@ -1255,30 +1328,345 @@ impl AgentClientState {
             .collect()
     }
 
-    /// Increments the monotonic LLM generation counter, signals cooperative cancellation on any active worker, and detaches its receiver so late stale events are strictly ignored.
+    /// Formats an elapsed duration in whole seconds into a compact sidebar badge string (`0s`, `12s`, `1m 05s`).
+    ///
+    /// # Arguments
+    ///
+    /// - `u64` - Elapsed duration in whole seconds.
     ///
     /// # Returns
     ///
-    /// - `u64` - Newly allocated active LLM generation counter.
-    fn bump_llm_generation_and_cancel(&self) -> u64 {
+    /// - `String` - Compact formatted duration string.
+    #[must_use]
+    pub fn format_elapsed_compact(secs: u64) -> String {
+        format_elapsed_compact(secs)
+    }
+
+    /// Returns `true` when at least one conversation thread currently has an in-flight background LLM stream.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` while any foreground or background thread is actively running.
+    #[must_use]
+    pub fn has_any_running_thread(&self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let Self {
+                active_thread_runs,
+                pending_llm_rx,
+                ..
+            } = self;
+            !active_thread_runs.borrow().is_empty() || pending_llm_rx.borrow().is_some()
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            false
+        }
+    }
+
+    /// Returns `true` when the specific `thread_id` currently has an active in-flight LLM stream.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Conversation thread identifier to check.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` if `thread_id` is actively running.
+    #[must_use]
+    pub fn is_thread_running(&self, thread_id: &str) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.adopt_legacy_test_llm_slot();
+            let Self {
+                active_thread_runs, ..
+            } = self;
+            active_thread_runs.borrow().contains_key(thread_id)
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _: &str = thread_id;
+            false
+        }
+    }
+
+    /// Returns the latest reactive [`ThreadSidebarRuntime`] snapshot for `thread_id` (defaulting to `Idle`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Target conversation thread identifier.
+    ///
+    /// # Returns
+    ///
+    /// - `ThreadSidebarRuntime` - Current sidebar lifecycle state and elapsed timer snapshot.
+    #[must_use]
+    pub fn thread_runtime_state(&self, thread_id: &str) -> ThreadSidebarRuntime {
+        self.get_thread_run_states()
+            .get_untracked()
+            .get(thread_id)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// Returns the persisted model thinking/reasoning text associated with `message_id` in the active thread.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Stable assistant chat message identifier.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Persisted reasoning trace or empty string when absent.
+    #[must_use]
+    pub fn message_reasoning_for(&self, message_id: &str) -> String {
+        self.get_message_reasonings()
+            .get_untracked()
+            .get(message_id)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// Updates a single thread's [`ThreadSidebarRuntime`] entry in `thread_run_states` and mirrors terminal metadata onto `threads`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Conversation thread identifier.
+    /// - `ThreadSidebarRuntime` - Next sidebar runtime status snapshot.
+    fn set_thread_run_state(&self, thread_id: &str, runtime: ThreadSidebarRuntime) {
+        let mut states: BTreeMap<String, ThreadSidebarRuntime> =
+            self.get_thread_run_states().get_untracked();
+        let prev_status: Option<ThreadRunStatus> = states
+            .get(thread_id)
+            .map(|item: &ThreadSidebarRuntime| item.get_status());
+        let next_status: ThreadRunStatus = runtime.get_status();
+        let next_secs: u64 = runtime.get_elapsed_secs();
+        let _: Option<ThreadSidebarRuntime> = states.insert(thread_id.to_string(), runtime);
+        let _: bool = self.get_thread_run_states().set_if_changed(states);
+        if prev_status != Some(next_status) || !next_status.is_active() {
+            let mut threads: Vec<AgentConversationThread> = self.get_threads().get_untracked();
+            let mut changed_thread: bool = false;
+            if let Some(entry) = threads
+                .iter_mut()
+                .find(|item: &&mut AgentConversationThread| item.get_id().as_str() == thread_id)
+                && (entry.get_last_run_status() != next_status
+                    || entry.get_last_run_duration_secs() != next_secs)
+            {
+                let _: &mut AgentConversationThread = entry
+                    .set_last_run_status(next_status)
+                    .set_last_run_duration_secs(next_secs);
+                changed_thread = true;
+            }
+            if changed_thread {
+                let _: bool = self.get_threads().set(threads);
+            }
+        }
+    }
+
+    /// Refreshes live 1-second ticking elapsed timers in `thread_run_states` for all currently running threads without causing idle redraws.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when at least one running thread's elapsed seconds or sidebar runtime changed.
+    pub fn refresh_thread_run_timers(&self) -> bool {
+        #[cfg(target_arch = "wasm32")]
+        {
+            false
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let snapshots: Vec<(String, u64, String)> = {
+                let Self {
+                    active_thread_runs, ..
+                } = self;
+                active_thread_runs
+                    .borrow()
+                    .iter()
+                    .map(|(tid, run): (&String, &ActiveThreadRun)| {
+                        (
+                            tid.clone(),
+                            run.get_started_at().elapsed().as_secs(),
+                            run.get_active_tool_hint().clone(),
+                        )
+                    })
+                    .collect()
+            };
+            if snapshots.is_empty() {
+                return false;
+            }
+            let mut states: BTreeMap<String, ThreadSidebarRuntime> =
+                self.get_thread_run_states().get_untracked();
+            let mut any_changed: bool = false;
+            for (tid, elapsed_secs, hint) in snapshots.into_iter() {
+                let next_rt: ThreadSidebarRuntime =
+                    ThreadSidebarRuntime::new(ThreadRunStatus::Running, elapsed_secs, 0, hint);
+                let differs: bool = states
+                    .get(&tid)
+                    .is_none_or(|cur: &ThreadSidebarRuntime| cur != &next_rt);
+                if differs {
+                    let _: Option<ThreadSidebarRuntime> = states.insert(tid, next_rt);
+                    any_changed = true;
+                }
+            }
+            if any_changed {
+                let _: bool = self.get_thread_run_states().set_if_changed(states);
+                if self.get_composer_streaming().get_untracked() {
+                    self.refresh_composer_telemetry();
+                }
+            }
+            any_changed
+        }
+    }
+
+    /// Adopts any legacy test-injected receiver in `pending_llm_rx` / `llm_cancel_flag` into `active_thread_runs` for the active thread.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn adopt_legacy_test_llm_slot(&self) {
+        let adopted: Option<(u64, Receiver<LlmStreamEvent>, Arc<AtomicBool>)> = {
+            let Self {
+                pending_llm_rx,
+                llm_cancel_flag,
+                ..
+            } = self;
+            let maybe_rx: Option<(u64, Receiver<LlmStreamEvent>)> =
+                pending_llm_rx.borrow_mut().take();
+            let maybe_flag: Option<Arc<AtomicBool>> = llm_cancel_flag.borrow_mut().take();
+            maybe_rx.map(|(gen_id, rx): (u64, Receiver<LlmStreamEvent>)| {
+                let flag: Arc<AtomicBool> =
+                    maybe_flag.unwrap_or_else(|| Arc::new(AtomicBool::new(false)));
+                (gen_id, rx, flag)
+            })
+        };
+        if let Some((gen_id, rx, cancel_flag)) = adopted {
+            let active_id: String = self.get_active_thread_id().get_untracked();
+            let author: String = self.get_streaming_msg_author().get_untracked();
+            let text: String = self.get_streaming_msg_content().get_untracked();
+            let reasoning: String = self.get_streaming_reasoning_content().get_untracked();
+            let live_calls: Vec<AgentCallRecord> =
+                self.get_streaming_call_records().get_untracked();
+            let queued: Vec<String> = self.get_queued_user_prompts().get_untracked();
+            let active_model: String = self.get_active_model().get_untracked();
+            let run: ActiveThreadRun = ActiveThreadRun {
+                generation: gen_id,
+                rx,
+                cancel_flag,
+                started_at: Instant::now(),
+                streaming_author: author,
+                streaming_text: text,
+                streaming_reasoning: reasoning,
+                live_call_records: live_calls,
+                client_control_rx: None,
+                queued_prompts: queued,
+                active_tool_hint: THREAD_RUN_HINT_STARTING.to_string(),
+                provider_name: ANALYTICS_FALLBACK_MODEL_ID.to_string(),
+                model_id: active_model,
+                voice_call_bound: false,
+            };
+            {
+                let Self {
+                    active_thread_runs, ..
+                } = self;
+                let _: Option<ActiveThreadRun> = active_thread_runs
+                    .borrow_mut()
+                    .insert(active_id.clone(), run);
+            }
+            self.set_thread_run_state(
+                &active_id,
+                ThreadSidebarRuntime::new(
+                    ThreadRunStatus::Running,
+                    0,
+                    0,
+                    THREAD_RUN_HINT_STARTING.to_string(),
+                ),
+            );
+        }
+    }
+
+    /// No-op legacy slot adoption stub on WebAssembly targets.
+    #[cfg(target_arch = "wasm32")]
+    fn adopt_legacy_test_llm_slot(&self) {}
+
+    /// Hydrates the active thread's live streaming UI signals (`composer_streaming`, `streaming_msg_*`, `streaming_reasoning_content`, `streaming_call_records`, `queued_user_prompts`) from `active_thread_runs`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Newly selected active conversation thread identifier.
+    fn hydrate_active_thread_live_signals(&self, thread_id: &str) {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let live_snap: Option<ActiveThreadLiveSnapshot> = {
+                let Self {
+                    active_thread_runs, ..
+                } = self;
+                active_thread_runs
+                    .borrow()
+                    .get(thread_id)
+                    .map(|run: &ActiveThreadRun| {
+                        (
+                            run.get_streaming_author().clone(),
+                            run.get_streaming_text().clone(),
+                            run.get_streaming_reasoning().clone(),
+                            run.get_live_call_records().clone(),
+                            run.get_queued_prompts().clone(),
+                        )
+                    })
+            };
+            if let Some((author, text, reasoning, live_calls, queued)) = live_snap {
+                let _: bool = self.get_composer_streaming().set_if_changed(true);
+                let _: bool = self.get_streaming_msg_author().set_if_changed(author);
+                let _: bool = self.get_streaming_msg_content().set_if_changed(text);
+                let _: bool = self
+                    .get_streaming_reasoning_content()
+                    .set_if_changed(reasoning);
+                let _: bool = self.get_streaming_call_records().set(live_calls);
+                let _: bool = self.get_queued_user_prompts().set(queued);
+                return;
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _: &str = thread_id;
+        }
+        let _: bool = self.get_composer_streaming().set_if_changed(false);
+        let _: bool = self
+            .get_streaming_msg_author()
+            .set_if_changed(CHAT_AUTHOR_CLIENT.to_string());
+        let _: bool = self
+            .get_streaming_msg_content()
+            .set_if_changed(String::new());
+        let _: bool = self
+            .get_streaming_reasoning_content()
+            .set_if_changed(String::new());
+        let _: bool = self.get_streaming_call_records().set(Vec::new());
+        let _: bool = self.get_queued_user_prompts().set(Vec::new());
+    }
+
+    /// Increments the monotonic LLM generation counter and cooperatively cancels/detaches ONLY `thread_id`'s active worker without disturbing any other running thread.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Conversation thread identifier whose in-flight worker should be cancelled and detached.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Newly allocated monotonic LLM generation counter.
+    fn bump_llm_generation_and_cancel_thread(&self, thread_id: &str) -> u64 {
+        self.adopt_legacy_test_llm_slot();
         let next_gen: u64 = self.get_active_llm_generation().get().wrapping_add(1);
         self.get_active_llm_generation().set(next_gen);
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let Self {
-                pending_llm_rx,
-                llm_cancel_flag,
-                llm_turn_started_at,
-                pending_client_control_rx,
-                ..
-            } = self;
-            if let Some(flag) = llm_cancel_flag.borrow().as_ref() {
-                flag.store(true, Ordering::Release);
+            let removed: Option<ActiveThreadRun> = {
+                let Self {
+                    active_thread_runs, ..
+                } = self;
+                active_thread_runs.borrow_mut().remove(thread_id)
+            };
+            if let Some(run) = removed {
+                run.get_cancel_flag().store(true, Ordering::Release);
             }
-            *pending_llm_rx.borrow_mut() = None;
-            *llm_cancel_flag.borrow_mut() = None;
-            *llm_turn_started_at.borrow_mut() = None;
-            *pending_client_control_rx.borrow_mut() = None;
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _: &str = thread_id;
         }
         next_gen
     }
@@ -1321,12 +1709,26 @@ impl AgentClientState {
         next
     }
 
-    /// Clears all pending queued user prompts waiting behind an active LLM stream.
+    /// Clears all pending queued user prompts waiting behind the active thread's running LLM stream.
     pub fn clear_queued_user_prompts(&self) {
+        let active_id: String = self.get_active_thread_id().get_untracked();
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let Self {
+                active_thread_runs, ..
+            } = self;
+            if let Some(run) = active_thread_runs.borrow_mut().get_mut(&active_id) {
+                run.get_mut_queued_prompts().clear();
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _: &str = active_id.as_str();
+        }
         let _: bool = self.get_queued_user_prompts().set(Vec::new());
     }
 
-    /// Regenerates an assistant response (or retries from a specific user message), cancelling any active stream, pruning truncated turns and dynamic UI blocks, and re-dispatching from the preceding user prompt.
+    /// Regenerates an assistant response (or retries from a specific user message) on the active thread without disturbing background threads, pruning truncated turns/blocks/reasonings and re-dispatching from the preceding user prompt.
     ///
     /// # Arguments
     ///
@@ -1340,6 +1742,7 @@ impl AgentClientState {
         if target_id.is_empty() {
             return false;
         }
+        let active_id: String = self.get_active_thread_id().get_untracked();
         let mut messages: Vec<ChatMessageData> = self.get_chat_messages().get_untracked();
         let Some(target_idx) = messages
             .iter()
@@ -1369,11 +1772,15 @@ impl AgentClientState {
         if fallback_prompt.trim().is_empty() {
             return false;
         }
-        let _: u64 = self.bump_llm_generation_and_cancel();
-        self.clear_pending_tool_resume();
+        let _: u64 = self.bump_llm_generation_and_cancel_thread(&active_id);
+        self.clear_pending_tool_resume_for_thread(&active_id);
         let _: bool = self
             .get_streaming_msg_content()
             .set_if_changed(String::new());
+        let _: bool = self
+            .get_streaming_reasoning_content()
+            .set_if_changed(String::new());
+        let _: bool = self.get_streaming_call_records().set(Vec::new());
         let _: bool = self.get_composer_streaming().set_if_changed(false);
         let removed_ids: Vec<String> = messages[keep_len..]
             .iter()
@@ -1382,8 +1789,11 @@ impl AgentClientState {
         messages.truncate(keep_len);
         let mut blocks_map: BTreeMap<String, Vec<DynamicUiBlock>> =
             self.get_message_blocks().get_untracked();
+        let mut reasonings_map: BTreeMap<String, String> =
+            self.get_message_reasonings().get_untracked();
         for removed_id in removed_ids.iter() {
             let _: Option<Vec<DynamicUiBlock>> = blocks_map.remove(removed_id);
+            let _: Option<String> = reasonings_map.remove(removed_id);
         }
         let mut rebuilt_dyn: Vec<DynamicUiBlock> = Vec::new();
         for msg in messages.iter() {
@@ -1393,6 +1803,7 @@ impl AgentClientState {
         }
         let _: bool = self.get_chat_messages().set(messages);
         let _: bool = self.get_message_blocks().set(blocks_map);
+        let _: bool = self.get_message_reasonings().set(reasonings_map);
         let _: bool = self.get_dynamic_blocks().set(rebuilt_dyn);
         self.sync_active_thread_snapshot();
         let _: bool = self
@@ -1417,19 +1828,28 @@ impl AgentClientState {
             );
             return true;
         }
-        self.spawn_llm_turn_from_history(&fallback_prompt);
+        self.spawn_llm_turn_for_thread(&active_id, &fallback_prompt, Vec::new());
         true
     }
 
-    /// Signals cooperative cancellation to any active streaming LLM agent turn.
+    /// Signals cooperative cancellation to ONLY the currently active thread's streaming LLM turn without affecting any background threads.
     pub fn cancel_active_llm_turn(&self) {
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let Self {
-                llm_cancel_flag, ..
-            } = self;
-            if let Some(flag) = llm_cancel_flag.borrow().as_ref() {
-                flag.store(true, Ordering::Release);
+            self.adopt_legacy_test_llm_slot();
+            let active_id: String = self.get_active_thread_id().get_untracked();
+            let cancelled: bool = {
+                let Self {
+                    active_thread_runs, ..
+                } = self;
+                if let Some(run) = active_thread_runs.borrow().get(&active_id) {
+                    run.get_cancel_flag().store(true, Ordering::Release);
+                    true
+                } else {
+                    false
+                }
+            };
+            if cancelled {
                 let _: bool = self
                     .get_status_banner()
                     .set_if_changed(MSG_LLM_STOPPING_STREAM.to_string());
@@ -1437,22 +1857,23 @@ impl AgentClientState {
         }
     }
 
-    /// Returns live elapsed milliseconds for the currently streaming LLM turn (`0` when idle or on WebAssembly).
+    /// Returns live elapsed milliseconds for the currently active thread's streaming LLM turn (`0` when idle or on WebAssembly).
     ///
     /// # Returns
     ///
-    /// - `u64` - Active stream elapsed milliseconds.
+    /// - `u64` - Active thread stream elapsed milliseconds.
     #[must_use]
     fn active_stream_elapsed_ms(&self) -> u64 {
         #[cfg(not(target_arch = "wasm32"))]
         {
+            let active_id: String = self.get_active_thread_id().get_untracked();
             let Self {
-                llm_turn_started_at,
-                ..
+                active_thread_runs, ..
             } = self;
-            llm_turn_started_at
+            active_thread_runs
                 .borrow()
-                .map(|started: Instant| started.elapsed().as_millis() as u64)
+                .get(&active_id)
+                .map(|run: &ActiveThreadRun| run.get_started_at().elapsed().as_millis() as u64)
                 .unwrap_or(0)
         }
         #[cfg(target_arch = "wasm32")]
@@ -1461,11 +1882,11 @@ impl AgentClientState {
         }
     }
 
-    /// Polls any in-flight background streaming LLM agent turn, incrementally appending SSE Markdown deltas and finalizing completed turns on the UI thread.
+    /// Polls ALL in-flight background streaming LLM agent turns concurrently, routing foreground deltas/reasoning/calls to active UI signals and persisting background thread completions cleanly without clobbering the active thread.
     ///
     /// # Returns
     ///
-    /// - `bool` - `true` when streaming deltas or turn completion updated UI state.
+    /// - `bool` - `true` when any thread's streaming deltas, reasoning, call records, elapsed timer, or turn completion updated state.
     pub fn poll_pending_llm_turn(&self) -> bool {
         #[cfg(target_arch = "wasm32")]
         {
@@ -1473,41 +1894,66 @@ impl AgentClientState {
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
+            self.adopt_legacy_test_llm_slot();
             let cc_handled: bool = self.poll_client_control_requests();
-            let Self {
-                pending_llm_rx,
-                llm_cancel_flag,
-                llm_turn_started_at,
-                ..
-            } = self;
-            let expected_gen: u64 = self.get_active_llm_generation().get();
-            let mut delta_buf: String = String::new();
-            let mut tool_notice: Option<String> = None;
-            let mut call_events: Vec<(bool, AgentCallRecord)> = Vec::new();
-            let mut live_charter_update: Option<TaskCharter> = None;
-            let mut live_metrics_update: Option<CoordinationMetrics> = None;
-            let mut completed_outcome: Option<LlmTurnOutcome> = None;
+            let mut live_ticks: Vec<LiveThreadTick> = Vec::new();
+            let mut finished_turns: Vec<FinishedThreadTurn> = Vec::new();
             {
-                let mut guard: RefMut<'_, Option<(u64, Receiver<LlmStreamEvent>)>> =
-                    pending_llm_rx.borrow_mut();
-                let mut stale_receiver: bool = false;
-                if let Some((rx_gen, rx)) = guard.as_ref() {
-                    if *rx_gen != expected_gen {
-                        stale_receiver = true;
-                    } else {
+                let Self {
+                    active_thread_runs, ..
+                } = self;
+                let mut runs_map: RefMut<'_, BTreeMap<String, ActiveThreadRun>> =
+                    active_thread_runs.borrow_mut();
+                let thread_ids: Vec<String> = runs_map.keys().cloned().collect();
+                for tid in thread_ids.into_iter() {
+                    let mut delta_chunk: String = String::new();
+                    let mut reasoning_chunk: String = String::new();
+                    let mut tool_notice: Option<String> = None;
+                    let mut call_events: Vec<(bool, AgentCallRecord)> = Vec::new();
+                    let mut live_charter_update: Option<TaskCharter> = None;
+                    let mut live_metrics_update: Option<CoordinationMetrics> = None;
+                    let mut completed_outcome: Option<LlmTurnOutcome> = None;
+                    let mut live_tick_opt: Option<LiveThreadTick> = None;
+                    if let Some(run) = runs_map.get_mut(&tid) {
                         loop {
-                            match rx.try_recv() {
+                            match run.get_rx().try_recv() {
                                 Ok(LlmStreamEvent::Delta(chunk)) => {
-                                    delta_buf.push_str(&chunk);
+                                    delta_chunk.push_str(&chunk);
+                                    run.get_mut_streaming_text().push_str(&chunk);
+                                    let _: &mut ActiveThreadRun = run.set_active_tool_hint(
+                                        THREAD_RUN_HINT_STREAMING.to_string(),
+                                    );
+                                }
+                                Ok(LlmStreamEvent::ReasoningDelta(chunk)) => {
+                                    reasoning_chunk.push_str(&chunk);
+                                    run.get_mut_streaming_reasoning().push_str(&chunk);
+                                    if run.get_streaming_text().is_empty() {
+                                        let _: &mut ActiveThreadRun = run.set_active_tool_hint(
+                                            THREAD_RUN_HINT_THINKING.to_string(),
+                                        );
+                                    }
                                 }
                                 Ok(LlmStreamEvent::ToolStarted(tool_name)) => {
+                                    let _: &mut ActiveThreadRun =
+                                        run.set_active_tool_hint(tool_name.clone());
                                     tool_notice = Some(tool_name);
                                 }
                                 Ok(LlmStreamEvent::CallStarted(record)) => {
-                                    tool_notice = Some(record.display_target());
+                                    let target_label: String = record.display_target();
+                                    let _: &mut ActiveThreadRun =
+                                        run.set_active_tool_hint(target_label.clone());
+                                    tool_notice = Some(target_label);
+                                    upsert_call_record_in_vec(
+                                        run.get_mut_live_call_records(),
+                                        record.clone(),
+                                    );
                                     call_events.push((false, record));
                                 }
                                 Ok(LlmStreamEvent::CallFinished(record)) => {
+                                    upsert_call_record_in_vec(
+                                        run.get_mut_live_call_records(),
+                                        record.clone(),
+                                    );
                                     call_events.push((true, record));
                                 }
                                 Ok(LlmStreamEvent::CharterUpdated(updated_charter)) => {
@@ -1528,18 +1974,224 @@ impl AgentClientState {
                                 }
                             }
                         }
+                        if completed_outcome.is_none() {
+                            live_tick_opt = Some(LiveThreadTick {
+                                thread_id: tid.clone(),
+                                delta_chunk: delta_chunk.clone(),
+                                reasoning_chunk: reasoning_chunk.clone(),
+                                tool_notice,
+                                call_events: call_events.clone(),
+                                live_charter_update: live_charter_update.clone(),
+                                live_metrics_update: live_metrics_update.clone(),
+                                streaming_text_snap: run.get_streaming_text().clone(),
+                                streaming_reasoning_snap: run.get_streaming_reasoning().clone(),
+                                live_calls_snap: run.get_live_call_records().clone(),
+                                active_tool_hint: run.get_active_tool_hint().clone(),
+                                elapsed_secs: run.get_started_at().elapsed().as_secs(),
+                                voice_call_bound: run.get_voice_call_bound(),
+                            });
+                        }
+                    }
+                    if let Some(outcome) = completed_outcome {
+                        if let Some(run) = runs_map.remove(&tid) {
+                            let elapsed_secs: u64 = run.get_started_at().elapsed().as_secs();
+                            finished_turns.push(FinishedThreadTurn {
+                                thread_id: tid,
+                                outcome,
+                                partial_stream: run.get_streaming_text().clone(),
+                                partial_reasoning: run.get_streaming_reasoning().clone(),
+                                final_delta_chunk: delta_chunk,
+                                streaming_author: run.get_streaming_author().clone(),
+                                provider_name: run.get_provider_name().clone(),
+                                model_id: run.get_model_id().clone(),
+                                elapsed_secs,
+                                queued_prompts: run.get_queued_prompts().clone(),
+                                call_events,
+                                live_charter_update,
+                                live_metrics_update,
+                                voice_call_bound: run.get_voice_call_bound(),
+                            });
+                        }
+                    } else if let Some(tick) = live_tick_opt {
+                        live_ticks.push(tick);
                     }
                 }
-                if stale_receiver {
-                    *guard = None;
-                    return cc_handled;
+            }
+            let mut changed: bool = cc_handled;
+            let active_id: String = self.get_active_thread_id().get_untracked();
+            let voice_call_active: bool = self.get_voice_call_open().get_untracked();
+            for tick in live_ticks.into_iter() {
+                let LiveThreadTick {
+                    thread_id,
+                    delta_chunk,
+                    reasoning_chunk,
+                    tool_notice,
+                    call_events,
+                    live_charter_update,
+                    live_metrics_update,
+                    streaming_text_snap,
+                    streaming_reasoning_snap,
+                    live_calls_snap,
+                    active_tool_hint,
+                    elapsed_secs,
+                    voice_call_bound,
+                } = tick;
+                let is_foreground: bool = thread_id.as_str() == active_id.as_str();
+                let had_events: bool = !delta_chunk.is_empty()
+                    || !reasoning_chunk.is_empty()
+                    || !call_events.is_empty()
+                    || live_charter_update.is_some()
+                    || live_metrics_update.is_some()
+                    || tool_notice.is_some();
+                if had_events {
+                    changed = true;
                 }
-                if completed_outcome.is_some() {
-                    *guard = None;
+                if voice_call_bound && voice_call_active && !delta_chunk.is_empty() {
+                    let _: Vec<String> = self.voice_call_controller().push_llm_delta(&delta_chunk);
+                    self.sync_voice_call_snapshot();
+                }
+                self.set_thread_run_state(
+                    &thread_id,
+                    ThreadSidebarRuntime::new(
+                        ThreadRunStatus::Running,
+                        elapsed_secs,
+                        0,
+                        active_tool_hint,
+                    ),
+                );
+                let has_call_events: bool = !call_events.is_empty();
+                let mut refresh_prog_needed: bool = false;
+                for (finished_call, rec) in call_events.into_iter() {
+                    if finished_call && rec.get_category() == AgentCallCategory::SkillLoad {
+                        refresh_prog_needed = true;
+                    }
+                    self.upsert_call_record_for_thread(&thread_id, rec);
+                }
+                if refresh_prog_needed {
+                    self.rescan_progressive_rules();
+                }
+                if is_foreground {
+                    if let Some(updated_charter) = live_charter_update {
+                        let _: bool = self.get_task_charter().set(updated_charter);
+                        self.refresh_blackboard_snapshot();
+                    }
+                    if let Some(live_metrics) = live_metrics_update {
+                        let mut merged: CoordinationMetrics =
+                            self.get_coordination_metrics().get_untracked();
+                        let _: &mut CoordinationMetrics = merged
+                            .set_active_tool_count(live_metrics.get_active_tool_count())
+                            .set_total_tool_count(live_metrics.get_total_tool_count())
+                            .set_budget_tier(live_metrics.get_budget_tier());
+                        let _: bool = self.get_coordination_metrics().set(merged);
+                    }
+                    if let Some(tool_name) = tool_notice {
+                        let _: bool = self
+                            .get_status_banner()
+                            .set_if_changed(format!("Running `{tool_name}`…"));
+                    }
+                    if !delta_chunk.is_empty() {
+                        let _: bool = self.get_streaming_msg_content().set(streaming_text_snap);
+                    }
+                    if !reasoning_chunk.is_empty() {
+                        let _: bool = self
+                            .get_streaming_reasoning_content()
+                            .set(streaming_reasoning_snap);
+                    }
+                    if has_call_events {
+                        let _: bool = self.get_streaming_call_records().set(live_calls_snap);
+                    }
+                    if had_events {
+                        self.refresh_composer_telemetry();
+                    }
+                } else if live_charter_update.is_some() || live_metrics_update.is_some() {
+                    self.apply_background_thread_coord_updates(
+                        &thread_id,
+                        live_charter_update,
+                        live_metrics_update,
+                    );
                 }
             }
-            let had_coord_events: bool =
-                live_charter_update.is_some() || live_metrics_update.is_some();
+            for finished in finished_turns.into_iter() {
+                changed = true;
+                self.finalize_thread_llm_turn(finished);
+            }
+            if self.refresh_thread_run_timers() {
+                changed = true;
+            }
+            changed
+        }
+    }
+
+    /// Applies incremental Mission Charter and coordination metrics updates directly onto a background thread in `threads` without touching foreground UI signals.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Background conversation thread identifier.
+    /// - `Option<TaskCharter>` - Optional updated Mission Charter.
+    /// - `Option<CoordinationMetrics>` - Optional live coordination metrics snapshot.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn apply_background_thread_coord_updates(
+        &self,
+        thread_id: &str,
+        live_charter_update: Option<TaskCharter>,
+        live_metrics_update: Option<CoordinationMetrics>,
+    ) {
+        let mut threads: Vec<AgentConversationThread> = self.get_threads().get_untracked();
+        if let Some(entry) = threads
+            .iter_mut()
+            .find(|item: &&mut AgentConversationThread| item.get_id().as_str() == thread_id)
+        {
+            if let Some(updated_charter) = live_charter_update {
+                let _: &mut AgentConversationThread = entry.set_task_charter(updated_charter);
+            }
+            if let Some(live_metrics) = live_metrics_update {
+                let mut merged: CoordinationMetrics = entry.get_coordination_metrics().clone();
+                let _: &mut CoordinationMetrics = merged
+                    .set_active_tool_count(live_metrics.get_active_tool_count())
+                    .set_total_tool_count(live_metrics.get_total_tool_count())
+                    .set_budget_tier(live_metrics.get_budget_tier());
+                let _: &mut AgentConversationThread = entry.set_coordination_metrics(merged);
+            }
+        }
+        let _: bool = self.get_threads().set(threads);
+    }
+
+    /// Finalizes a completed or failed per-thread LLM turn, persisting messages, reasoning traces, call records, approvals, analytics, sidebar runtime status, and per-thread FIFO queue drain for either foreground or background threads.
+    ///
+    /// # Arguments
+    ///
+    /// - `FinishedThreadTurn` - Detached completed thread run payload.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn finalize_thread_llm_turn(&self, finished: FinishedThreadTurn) {
+        let FinishedThreadTurn {
+            thread_id,
+            outcome,
+            partial_stream,
+            partial_reasoning,
+            final_delta_chunk,
+            streaming_author,
+            provider_name,
+            model_id,
+            elapsed_secs,
+            mut queued_prompts,
+            call_events,
+            live_charter_update,
+            live_metrics_update,
+            voice_call_bound,
+        } = finished;
+        let active_id: String = self.get_active_thread_id().get_untracked();
+        let is_foreground: bool = thread_id.as_str() == active_id.as_str();
+        let voice_call_active: bool = self.get_voice_call_open().get_untracked();
+        if voice_call_bound && voice_call_active && !final_delta_chunk.is_empty() {
+            let _: Vec<String> = self
+                .voice_call_controller()
+                .push_llm_delta(&final_delta_chunk);
+            self.sync_voice_call_snapshot();
+        }
+        for (_, rec) in call_events.into_iter() {
+            self.upsert_call_record_for_thread(&thread_id, rec);
+        }
+        if is_foreground {
             if let Some(updated_charter) = live_charter_update {
                 let _: bool = self.get_task_charter().set(updated_charter);
                 self.refresh_blackboard_snapshot();
@@ -1553,126 +2205,118 @@ impl AgentClientState {
                     .set_budget_tier(live_metrics.get_budget_tier());
                 let _: bool = self.get_coordination_metrics().set(merged);
             }
-            let had_call_events: bool = !call_events.is_empty() || had_coord_events;
-            let mut refresh_prog_needed: bool = false;
-            for (finished, rec) in call_events.into_iter() {
-                if finished && rec.get_category() == AgentCallCategory::SkillLoad {
-                    refresh_prog_needed = true;
-                }
-                self.upsert_call_record(rec);
-            }
-            if refresh_prog_needed {
-                self.rescan_progressive_rules();
-            }
-            if let Some(tool_name) = tool_notice {
-                let _: bool = self
-                    .get_status_banner()
-                    .set_if_changed(format!("Running `{tool_name}`…"));
-            }
-            let voice_call_active: bool = self.get_voice_call_open().get_untracked();
-            if voice_call_active && !delta_buf.is_empty() {
-                let _: Vec<String> = self.voice_call_controller().push_llm_delta(&delta_buf);
-                self.sync_voice_call_snapshot();
-            }
-            let Some(turn_result) = completed_outcome else {
-                if !delta_buf.is_empty() {
-                    let mut current_buf: String = self.get_streaming_msg_content().get_untracked();
-                    current_buf.push_str(&delta_buf);
-                    let _: bool = self.get_streaming_msg_content().set(current_buf);
-                    self.refresh_composer_telemetry();
-                    return true;
-                }
-                if self.get_composer_streaming().get_untracked() {
-                    self.refresh_composer_telemetry();
-                }
-                return cc_handled || had_call_events;
-            };
-            *llm_cancel_flag.borrow_mut() = None;
-            *llm_turn_started_at.borrow_mut() = None;
-            {
-                let Self {
-                    pending_client_control_rx,
-                    ..
-                } = self;
-                *pending_client_control_rx.borrow_mut() = None;
-            }
-            let mut partial_stream: String = self.get_streaming_msg_content().get_untracked();
-            partial_stream.push_str(&delta_buf);
-            let partial_author: String = self.get_streaming_msg_author().get_untracked();
             let _: bool = self
                 .get_streaming_msg_content()
                 .set_if_changed(String::new());
+            let _: bool = self
+                .get_streaming_reasoning_content()
+                .set_if_changed(String::new());
+            let _: bool = self.get_streaming_call_records().set(Vec::new());
             let _: bool = self.get_composer_streaming().set_if_changed(false);
-            match turn_result {
-                Ok(turn) => {
-                    if !turn.get_pending_approvals().is_empty() {
-                        let active_thread_id: String = self.get_active_thread_id().get_untracked();
-                        let resume_state: PendingToolResumeState = PendingToolResumeState::new(
-                            active_thread_id,
-                            turn.get_suspended_convo().clone(),
-                            turn.get_pending_approvals().clone(),
-                        );
-                        let Self {
-                            pending_tool_resume,
-                            ..
-                        } = self;
-                        let _: Option<PendingToolResumeState> =
-                            pending_tool_resume.replace(Some(resume_state));
-                    } else {
-                        self.clear_pending_tool_resume();
-                    }
-                    let mut extra_blocks: Vec<DynamicUiBlock> = Vec::new();
-                    for pending in turn.get_pending_approvals().iter() {
-                        extra_blocks.push(DynamicUiBlock::ApprovalGate {
-                            approval_id: pending.get_approval_id().clone(),
-                            title: GATE_TITLE_APPROVAL.to_string(),
-                            command_or_path: pending.get_command_or_path().clone(),
-                            risk_summary: pending.get_reason().clone(),
-                            allow_yolo_shortcut: true,
-                        });
-                    }
-                    let author: String = turn.get_model_id().clone();
-                    let body: String = if turn.get_assistant_markdown().trim().is_empty() {
-                        if let Some(first_pending) = turn.get_pending_approvals().first() {
-                            if turn.get_pending_approvals().len() == 1 {
-                                format!(
-                                    "Awaiting permission approval to run `{}`.",
-                                    first_pending.get_command_or_path()
-                                )
-                            } else {
-                                format!(
-                                    "Awaiting permission approval for {} pending operation(s).",
-                                    turn.get_pending_approvals().len()
-                                )
-                            }
-                        } else {
-                            format!("Completed {} tool call(s).", turn.get_tool_calls_executed())
-                        }
-                    } else {
-                        turn.get_assistant_markdown().clone()
-                    };
-                    let p_tok: u64 = u64::from(turn.get_prompt_tokens());
-                    let c_tok: u64 = u64::from(turn.get_completion_tokens());
-                    let turn_tokens: u64 = if p_tok + c_tok > 0 {
-                        p_tok.saturating_add(c_tok)
-                    } else {
-                        Self::estimate_text_tokens(body.as_str())
-                    };
-                    let usage_label: String = if p_tok + c_tok > 0 {
-                        format!(
-                            "↑{} ↓{} tok",
-                            Self::format_compact_tokens(p_tok),
-                            Self::format_compact_tokens(c_tok)
-                        )
-                    } else {
-                        format!("~{} tok", Self::format_compact_tokens(turn_tokens))
-                    };
-                    self.get_last_turn_elapsed_ms().set(turn.get_elapsed_ms());
-                    self.get_session_total_tokens().set(
-                        self.get_session_total_tokens()
-                            .get()
-                            .saturating_add(turn_tokens),
+        } else if live_charter_update.is_some() || live_metrics_update.is_some() {
+            self.apply_background_thread_coord_updates(
+                &thread_id,
+                live_charter_update,
+                live_metrics_update,
+            );
+        }
+        match outcome {
+            Ok(turn) => {
+                let pending_count: usize = turn.get_pending_approvals().len();
+                let final_secs: u64 = elapsed_secs.max(turn.get_elapsed_ms() / 1000);
+                if pending_count > 0 {
+                    let resume_state: PendingToolResumeState = PendingToolResumeState::new(
+                        thread_id.clone(),
+                        turn.get_suspended_convo().clone(),
+                        turn.get_pending_approvals().clone(),
                     );
+                    let Self {
+                        pending_tool_resumes,
+                        ..
+                    } = self;
+                    let _: Option<PendingToolResumeState> = pending_tool_resumes
+                        .borrow_mut()
+                        .insert(thread_id.clone(), resume_state);
+                    self.set_thread_run_state(
+                        &thread_id,
+                        ThreadSidebarRuntime::new(
+                            ThreadRunStatus::AwaitingApproval,
+                            final_secs,
+                            pending_count,
+                            THREAD_RUN_HINT_APPROVAL.to_string(),
+                        ),
+                    );
+                } else {
+                    self.clear_pending_tool_resume_for_thread(&thread_id);
+                    self.set_thread_run_state(
+                        &thread_id,
+                        ThreadSidebarRuntime::new(
+                            ThreadRunStatus::Completed,
+                            final_secs,
+                            0,
+                            String::new(),
+                        ),
+                    );
+                }
+                let mut extra_blocks: Vec<DynamicUiBlock> = Vec::new();
+                for pending in turn.get_pending_approvals().iter() {
+                    extra_blocks.push(DynamicUiBlock::ApprovalGate {
+                        approval_id: pending.get_approval_id().clone(),
+                        title: GATE_TITLE_APPROVAL.to_string(),
+                        command_or_path: pending.get_command_or_path().clone(),
+                        risk_summary: pending.get_reason().clone(),
+                        allow_yolo_shortcut: true,
+                    });
+                }
+                let author: String = turn.get_model_id().clone();
+                let body: String = if turn.get_assistant_markdown().trim().is_empty() {
+                    if let Some(first_pending) = turn.get_pending_approvals().first() {
+                        if pending_count == 1 {
+                            format!(
+                                "Awaiting permission approval to run `{}`.",
+                                first_pending.get_command_or_path()
+                            )
+                        } else {
+                            format!(
+                                "Awaiting permission approval for {pending_count} pending operation(s)."
+                            )
+                        }
+                    } else if turn.get_tool_calls_executed() > 0 {
+                        format!("Completed {} tool call(s).", turn.get_tool_calls_executed())
+                    } else {
+                        String::new()
+                    }
+                } else {
+                    turn.get_assistant_markdown().clone()
+                };
+                let final_reasoning: String = if !turn.get_reasoning_content().trim().is_empty() {
+                    turn.get_reasoning_content().clone()
+                } else {
+                    partial_reasoning
+                };
+                let p_tok: u64 = u64::from(turn.get_prompt_tokens());
+                let c_tok: u64 = u64::from(turn.get_completion_tokens());
+                let turn_tokens: u64 = if p_tok + c_tok > 0 {
+                    p_tok.saturating_add(c_tok)
+                } else {
+                    Self::estimate_text_tokens(body.as_str())
+                };
+                let usage_label: String = if p_tok + c_tok > 0 {
+                    format!(
+                        "↑{} ↓{} tok",
+                        Self::format_compact_tokens(p_tok),
+                        Self::format_compact_tokens(c_tok)
+                    )
+                } else {
+                    format!("~{} tok", Self::format_compact_tokens(turn_tokens))
+                };
+                self.get_session_total_tokens().set(
+                    self.get_session_total_tokens()
+                        .get()
+                        .saturating_add(turn_tokens),
+                );
+                if is_foreground {
+                    self.get_last_turn_elapsed_ms().set(turn.get_elapsed_ms());
                     self.get_last_context_tokens().set(turn_tokens);
                     let mut thread_metrics: CoordinationMetrics =
                         self.get_coordination_metrics().get_untracked();
@@ -1682,137 +2326,179 @@ impl AgentClientState {
                         let _: bool = self.get_task_charter().set(updated_charter.clone());
                     }
                     self.refresh_blackboard_snapshot();
-                    let provider_name: String = self
-                        .get_model_store()
-                        .get_untracked()
-                        .active_profile()
-                        .map(|p: &ModelProviderProfile| p.get_name().clone())
-                        .unwrap_or_else(|| ANALYTICS_FALLBACK_MODEL_ID.to_string());
-                    let mut usage_ev: SessionUsageEvent = SessionUsageEvent::default();
-                    let _: &mut SessionUsageEvent = usage_ev
-                        .set_timestamp_epoch_secs(current_epoch_secs())
-                        .set_thread_id(self.get_active_thread_id().get_untracked())
-                        .set_thread_title(self.active_thread_title())
-                        .set_provider_name(provider_name)
-                        .set_model_id(turn.get_model_id().clone())
-                        .set_prompt_tokens(p_tok)
-                        .set_completion_tokens(c_tok)
-                        .set_total_tokens(turn_tokens)
-                        .set_elapsed_ms(turn.get_elapsed_ms())
-                        .set_tool_calls(turn.get_tool_calls_executed())
-                        .set_success(true)
-                        .set_source(UsageEventSource::Chat);
-                    self.record_usage_event(usage_ev);
-                    if voice_call_active {
-                        let _: Option<String> = self.voice_call_controller().finish_llm_stream();
-                        self.sync_voice_call_snapshot();
-                    }
-                    let auto_speak_body: Option<String> = if !voice_call_active
-                        && turn.get_pending_approvals().is_empty()
-                        && self.is_plugin_enabled(PLUGIN_ID_BUILTIN_VOICE)
-                        && self
-                            .get_voice_config()
-                            .get_untracked()
-                            .get_auto_speak_replies()
+                } else {
+                    let mut threads: Vec<AgentConversationThread> =
+                        self.get_threads().get_untracked();
+                    if let Some(entry) =
+                        threads
+                            .iter_mut()
+                            .find(|item: &&mut AgentConversationThread| {
+                                item.get_id().as_str() == thread_id.as_str()
+                            })
                     {
-                        let cleaned_auto: String = prepare_spoken_response_text(&body);
-                        if cleaned_auto.is_empty() {
-                            None
-                        } else {
-                            Some(cleaned_auto)
-                        }
-                    } else {
-                        None
-                    };
-                    let directive_source: String = body.clone();
-                    let turn_msg_id: String = self.push_chat_turn_with_usage_returning_id(
-                        ChatRole::Assistant,
-                        &author,
-                        body,
-                        extra_blocks,
-                        Some(usage_label),
-                    );
-                    self.bind_turn_call_records_to_message(&turn_msg_id, turn.get_call_records());
-                    let had_skill_load: bool =
-                        turn.get_call_records().iter().any(|r: &AgentCallRecord| {
-                            r.get_category() == AgentCallCategory::SkillLoad
-                        });
-                    if had_skill_load && !turn.get_workspace_mutated() {
-                        self.rescan_progressive_rules();
-                    }
-                    if let Some(spoken_text) = auto_speak_body {
-                        self.speak_text_now(&spoken_text);
-                    }
-                    self.push_log(
-                        LogLevel::Info,
-                        LOG_SRC_MODEL,
-                        format!(
-                            "Model {} responded in {}ms ({} tools, {} in / {} out tok)",
-                            turn.get_model_id(),
-                            turn.get_elapsed_ms(),
-                            turn.get_tool_calls_executed(),
-                            turn.get_prompt_tokens(),
-                            turn.get_completion_tokens()
-                        ),
-                    );
-                    if turn.get_workspace_mutated() {
-                        self.refresh_workspace_tree();
-                        self.rescan_progressive_rules();
-                    }
-                    if turn.get_pending_approvals().is_empty() {
-                        let _: usize = self.dispatch_ai_subagent_directives(&directive_source);
-                        let _: bool = self.maybe_auto_compact_context();
-                        let mut queue: Vec<String> = self.get_queued_user_prompts().get_untracked();
-                        if !queue.is_empty() {
-                            let next_prompt: String = queue.remove(0);
-                            let _: bool = self.get_queued_user_prompts().set(queue);
-                            self.dispatch_user_prompt_now(&next_prompt);
+                        let mut bg_metrics: CoordinationMetrics =
+                            entry.get_coordination_metrics().clone();
+                        bg_metrics.merge_turn_delta(turn.get_coordination_metrics());
+                        let _: &mut AgentConversationThread =
+                            entry.set_coordination_metrics(bg_metrics);
+                        if let Some(updated_charter) = turn.try_get_updated_charter() {
+                            let _: &mut AgentConversationThread =
+                                entry.set_task_charter(updated_charter.clone());
                         }
                     }
+                    let _: bool = self.get_threads().set(threads);
                 }
-                Err(err_msg) => {
-                    let mut fail_ev: SessionUsageEvent = SessionUsageEvent::default();
-                    let _: &mut SessionUsageEvent = fail_ev
-                        .set_timestamp_epoch_secs(current_epoch_secs())
-                        .set_thread_id(self.get_active_thread_id().get_untracked())
-                        .set_thread_title(self.active_thread_title())
-                        .set_provider_name(ANALYTICS_FALLBACK_MODEL_ID.to_string())
-                        .set_model_id(self.get_active_model().get_untracked())
-                        .set_success(false)
-                        .set_source(UsageEventSource::Chat);
-                    self.record_usage_event(fail_ev);
-                    if voice_call_active {
-                        self.voice_call_controller().set_error(&err_msg);
-                        self.sync_voice_call_snapshot();
+                let mut usage_ev: SessionUsageEvent = SessionUsageEvent::default();
+                let _: &mut SessionUsageEvent = usage_ev
+                    .set_timestamp_epoch_secs(current_epoch_secs())
+                    .set_thread_id(thread_id.clone())
+                    .set_thread_title(self.thread_title_by_id(&thread_id))
+                    .set_provider_name(provider_name)
+                    .set_model_id(turn.get_model_id().clone())
+                    .set_prompt_tokens(p_tok)
+                    .set_completion_tokens(c_tok)
+                    .set_total_tokens(turn_tokens)
+                    .set_elapsed_ms(turn.get_elapsed_ms())
+                    .set_tool_calls(turn.get_tool_calls_executed())
+                    .set_success(true)
+                    .set_source(UsageEventSource::Chat);
+                self.record_usage_event(usage_ev);
+                if voice_call_bound && voice_call_active {
+                    let _: Option<String> = self.voice_call_controller().finish_llm_stream();
+                    self.sync_voice_call_snapshot();
+                }
+                let auto_speak_body: Option<String> = if is_foreground
+                    && !voice_call_active
+                    && pending_count == 0
+                    && self.is_plugin_enabled(PLUGIN_ID_BUILTIN_VOICE)
+                    && self
+                        .get_voice_config()
+                        .get_untracked()
+                        .get_auto_speak_replies()
+                {
+                    let cleaned_auto: String = prepare_spoken_response_text(&body);
+                    if cleaned_auto.is_empty() {
+                        None
+                    } else {
+                        Some(cleaned_auto)
                     }
-                    if !partial_stream.trim().is_empty() {
-                        let author_label: &str = if partial_author.trim().is_empty() {
-                            CHAT_AUTHOR_CLIENT
-                        } else {
-                            partial_author.as_str()
-                        };
-                        self.push_chat_turn(
-                            ChatRole::Assistant,
-                            author_label,
-                            partial_stream,
-                            Vec::new(),
+                } else {
+                    None
+                };
+                let directive_source: String = body.clone();
+                let turn_msg_id: String = self.append_message_to_thread_returning_id(
+                    &thread_id,
+                    ChatRole::Assistant,
+                    &author,
+                    (body, final_reasoning),
+                    extra_blocks,
+                    Some(usage_label),
+                );
+                self.bind_turn_call_records_to_thread_message(
+                    &thread_id,
+                    &turn_msg_id,
+                    turn.get_call_records(),
+                );
+                let had_skill_load: bool = turn
+                    .get_call_records()
+                    .iter()
+                    .any(|r: &AgentCallRecord| r.get_category() == AgentCallCategory::SkillLoad);
+                if had_skill_load && !turn.get_workspace_mutated() {
+                    self.rescan_progressive_rules();
+                }
+                if let Some(spoken_text) = auto_speak_body {
+                    self.speak_text_now(&spoken_text);
+                }
+                self.push_log(
+                    LogLevel::Info,
+                    LOG_SRC_MODEL,
+                    format!(
+                        "[{}] Model {} responded in {}ms ({} tools, {} in / {} out tok)",
+                        thread_id,
+                        turn.get_model_id(),
+                        turn.get_elapsed_ms(),
+                        turn.get_tool_calls_executed(),
+                        turn.get_prompt_tokens(),
+                        turn.get_completion_tokens()
+                    ),
+                );
+                if turn.get_workspace_mutated() {
+                    self.refresh_workspace_tree();
+                    self.rescan_progressive_rules();
+                }
+                if pending_count == 0 {
+                    let _: usize = self.dispatch_ai_subagent_directives(&directive_source);
+                    if is_foreground {
+                        let _: bool = self.maybe_auto_compact_context();
+                    }
+                    if !queued_prompts.is_empty() {
+                        let next_prompt: String = queued_prompts.remove(0);
+                        if is_foreground {
+                            let _: bool =
+                                self.get_queued_user_prompts().set(queued_prompts.clone());
+                        }
+                        self.dispatch_user_prompt_for_thread(
+                            &thread_id,
+                            &next_prompt,
+                            queued_prompts,
                         );
                     }
-                    let err_block: DynamicUiBlock = DynamicUiBlock::Callout {
-                        title: MSG_LLM_ERROR_TITLE.to_string(),
-                        description: err_msg.clone(),
-                        tone: DynamicTone::Destructive,
-                    };
-                    self.push_chat_turn(
-                        ChatRole::Assistant,
-                        CHAT_AUTHOR_CLIENT,
-                        format!("Model request error: {err_msg}"),
-                        vec![err_block],
-                    );
-                    self.push_log(LogLevel::Error, LOG_SRC_MODEL, err_msg);
                 }
             }
-            true
+            Err(err_msg) => {
+                self.set_thread_run_state(
+                    &thread_id,
+                    ThreadSidebarRuntime::new(
+                        ThreadRunStatus::Failed,
+                        elapsed_secs,
+                        0,
+                        String::new(),
+                    ),
+                );
+                let mut fail_ev: SessionUsageEvent = SessionUsageEvent::default();
+                let _: &mut SessionUsageEvent = fail_ev
+                    .set_timestamp_epoch_secs(current_epoch_secs())
+                    .set_thread_id(thread_id.clone())
+                    .set_thread_title(self.thread_title_by_id(&thread_id))
+                    .set_provider_name(provider_name)
+                    .set_model_id(model_id)
+                    .set_success(false)
+                    .set_source(UsageEventSource::Chat);
+                self.record_usage_event(fail_ev);
+                if voice_call_bound && voice_call_active {
+                    self.voice_call_controller().set_error(&err_msg);
+                    self.sync_voice_call_snapshot();
+                }
+                if !partial_stream.trim().is_empty() || !partial_reasoning.trim().is_empty() {
+                    let author_label: &str = if streaming_author.trim().is_empty() {
+                        CHAT_AUTHOR_CLIENT
+                    } else {
+                        streaming_author.as_str()
+                    };
+                    let _: String = self.append_message_to_thread_returning_id(
+                        &thread_id,
+                        ChatRole::Assistant,
+                        author_label,
+                        (partial_stream, partial_reasoning),
+                        Vec::new(),
+                        None,
+                    );
+                }
+                let err_block: DynamicUiBlock = DynamicUiBlock::Callout {
+                    title: MSG_LLM_ERROR_TITLE.to_string(),
+                    description: err_msg.clone(),
+                    tone: DynamicTone::Destructive,
+                };
+                let _: String = self.append_message_to_thread_returning_id(
+                    &thread_id,
+                    ChatRole::Assistant,
+                    CHAT_AUTHOR_CLIENT,
+                    (format!("Model request error: {err_msg}"), String::new()),
+                    vec![err_block],
+                    None,
+                );
+                self.push_log(LogLevel::Error, LOG_SRC_MODEL, err_msg);
+            }
         }
     }
 
@@ -2418,6 +3104,41 @@ impl AgentClientState {
         extra_blocks: Vec<DynamicUiBlock>,
         token_usage_override: Option<String>,
     ) -> String {
+        let active_id: String = self.get_active_thread_id().get_untracked();
+        self.append_message_to_thread_returning_id(
+            &active_id,
+            role,
+            author,
+            (content, String::new()),
+            extra_blocks,
+            token_usage_override,
+        )
+    }
+
+    /// Appends a chat message with optional persisted reasoning text and dynamic UI blocks to `thread_id`, updating foreground reactive signals when visible or mutating the background thread snapshot directly without clobbering the active view.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Target conversation thread identifier.
+    /// - `ChatRole` - Participant role (`User`, `Assistant`, or `System`).
+    /// - `&str` - Display author label.
+    /// - `(String, String)` - `(markdown_content, reasoning_content)` pair for the message.
+    /// - `Vec<DynamicUiBlock>` - Additional structured dynamic UI blocks emitted programmatically.
+    /// - `Option<String>` - Optional explicit token usage caption (falls back to estimated tokens when `None`).
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Newly assigned stable chat message identifier.
+    pub fn append_message_to_thread_returning_id(
+        &self,
+        thread_id: &str,
+        role: ChatRole,
+        author: &str,
+        body_and_reasoning: (String, String),
+        extra_blocks: Vec<DynamicUiBlock>,
+        token_usage_override: Option<String>,
+    ) -> String {
+        let (content, reasoning_content): (String, String) = body_and_reasoning;
         let seq: u64 = self.get_next_msg_seq().get();
         self.get_next_msg_seq().set(seq.saturating_add(1));
         let msg_id: String = format!("turn-{seq}");
@@ -2432,19 +3153,6 @@ impl AgentClientState {
             if validate_dynamic_ui_block(&block).is_ok() {
                 turn_blocks.push(block);
             }
-        }
-        if !turn_blocks.is_empty() {
-            let mut blocks: Vec<DynamicUiBlock> = self.get_dynamic_blocks().get_untracked();
-            blocks.extend(turn_blocks.iter().cloned());
-            if blocks.len() > 24 {
-                let overflow: usize = blocks.len() - 24;
-                let _: Vec<DynamicUiBlock> = blocks.drain(0..overflow).collect();
-            }
-            let _: bool = self.get_dynamic_blocks().set(blocks);
-            let mut per_msg: BTreeMap<String, Vec<DynamicUiBlock>> =
-                self.get_message_blocks().get_untracked();
-            let _: Option<Vec<DynamicUiBlock>> = per_msg.insert(msg_id.clone(), turn_blocks);
-            let _: bool = self.get_message_blocks().set(per_msg);
         }
         let usage_text: String = token_usage_override.unwrap_or_else(|| {
             let est: u64 = Self::estimate_text_tokens(content.as_str());
@@ -2462,11 +3170,74 @@ impl AgentClientState {
             content,
         );
         let _: &mut ChatMessageData = msg.set_token_usage(usage_text);
-        let mut messages: Vec<ChatMessageData> = self.get_chat_messages().get_untracked();
-        messages.push(msg);
-        let _: bool = self.get_chat_messages().set(messages);
-        self.refresh_composer_telemetry();
-        self.sync_active_thread_snapshot();
+        let has_reasoning: bool = !reasoning_content.trim().is_empty();
+        let active_id: String = self.get_active_thread_id().get_untracked();
+        if thread_id == active_id.as_str() {
+            if !turn_blocks.is_empty() {
+                let mut blocks: Vec<DynamicUiBlock> = self.get_dynamic_blocks().get_untracked();
+                blocks.extend(turn_blocks.iter().cloned());
+                if blocks.len() > 24 {
+                    let overflow: usize = blocks.len() - 24;
+                    let _: Vec<DynamicUiBlock> = blocks.drain(0..overflow).collect();
+                }
+                let _: bool = self.get_dynamic_blocks().set(blocks);
+                let mut per_msg: BTreeMap<String, Vec<DynamicUiBlock>> =
+                    self.get_message_blocks().get_untracked();
+                let _: Option<Vec<DynamicUiBlock>> = per_msg.insert(msg_id.clone(), turn_blocks);
+                let _: bool = self.get_message_blocks().set(per_msg);
+            }
+            if has_reasoning {
+                let mut reasonings: BTreeMap<String, String> =
+                    self.get_message_reasonings().get_untracked();
+                let _: Option<String> = reasonings.insert(msg_id.clone(), reasoning_content);
+                let _: bool = self.get_message_reasonings().set(reasonings);
+            }
+            let mut messages: Vec<ChatMessageData> = self.get_chat_messages().get_untracked();
+            messages.push(msg);
+            let _: bool = self.get_chat_messages().set(messages);
+            self.refresh_composer_telemetry();
+            self.sync_active_thread_snapshot();
+            return msg_id;
+        }
+        let mut threads: Vec<AgentConversationThread> = self.get_threads().get_untracked();
+        if let Some(entry) = threads
+            .iter_mut()
+            .find(|item: &&mut AgentConversationThread| item.get_id().as_str() == thread_id)
+        {
+            if entry.get_title().as_str() == DEFAULT_THREAD_TITLE
+                && msg.get_role() == ChatRole::User
+            {
+                let compact: String = msg
+                    .get_content()
+                    .trim()
+                    .chars()
+                    .take(THREAD_TITLE_MAX_CHARS)
+                    .collect::<String>()
+                    .replace('\n', " ");
+                if !compact.is_empty() {
+                    let _: &mut AgentConversationThread = entry.set_title(compact);
+                }
+            }
+            let _: &mut AgentConversationThread = entry.set_updated_at(current_runtime_timestamp());
+            entry.get_mut_messages().push(msg);
+            if !turn_blocks.is_empty() {
+                let dyn_list: &mut Vec<DynamicUiBlock> = entry.get_mut_dynamic_blocks();
+                dyn_list.extend(turn_blocks.iter().cloned());
+                if dyn_list.len() > 24 {
+                    let overflow: usize = dyn_list.len() - 24;
+                    let _: Vec<DynamicUiBlock> = dyn_list.drain(0..overflow).collect();
+                }
+                let _: Option<Vec<DynamicUiBlock>> = entry
+                    .get_mut_message_blocks()
+                    .insert(msg_id.clone(), turn_blocks);
+            }
+            if has_reasoning {
+                let _: Option<String> = entry
+                    .get_mut_message_reasonings()
+                    .insert(msg_id.clone(), reasoning_content);
+            }
+        }
+        let _: bool = self.get_threads().set(threads);
         msg_id
     }
 
@@ -2549,25 +3320,34 @@ impl AgentClientState {
     /// - `AgentCallRecord` - Live or completed execution trace record.
     pub fn upsert_call_record(&self, record: AgentCallRecord) {
         let mut records: Vec<AgentCallRecord> = self.get_thread_call_records().get_untracked();
-        if let Some(existing) = records
-            .iter_mut()
-            .find(|item: &&mut AgentCallRecord| item.get_id() == record.get_id())
-        {
-            let keep_msg_id: String = if record.get_message_id().is_empty() {
-                existing.get_message_id().clone()
-            } else {
-                record.get_message_id().clone()
-            };
-            *existing = record;
-            existing.set_message_id(keep_msg_id);
-        } else {
-            records.push(record);
-        }
+        upsert_call_record_in_vec(&mut records, record);
         let _: bool = self.get_thread_call_records().set(records);
         self.sync_active_thread_snapshot();
     }
 
-    /// Binds all completed and in-flight call records from an assistant turn to `message_id`.
+    /// Inserts or updates one [`AgentCallRecord`] on `thread_id`, updating foreground reactive signals when visible or mutating the background thread directly.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Target conversation thread identifier.
+    /// - `AgentCallRecord` - Live or completed execution trace record.
+    pub fn upsert_call_record_for_thread(&self, thread_id: &str, record: AgentCallRecord) {
+        let active_id: String = self.get_active_thread_id().get_untracked();
+        if thread_id == active_id.as_str() {
+            self.upsert_call_record(record);
+            return;
+        }
+        let mut threads: Vec<AgentConversationThread> = self.get_threads().get_untracked();
+        if let Some(entry) = threads
+            .iter_mut()
+            .find(|item: &&mut AgentConversationThread| item.get_id().as_str() == thread_id)
+        {
+            upsert_call_record_in_vec(entry.get_mut_call_records(), record);
+        }
+        let _: bool = self.get_threads().set(threads);
+    }
+
+    /// Binds all completed and in-flight call records from an assistant turn to `message_id` on the active thread.
     ///
     /// # Arguments
     ///
@@ -2581,23 +3361,54 @@ impl AgentClientState {
         let mut records: Vec<AgentCallRecord> = self.get_thread_call_records().get_untracked();
         for fin in final_records.iter() {
             let mut bound: AgentCallRecord = fin.clone();
-            bound.set_message_id(message_id.to_string());
-            if let Some(existing) = records
-                .iter_mut()
-                .find(|item: &&mut AgentCallRecord| item.get_id() == bound.get_id())
-            {
-                *existing = bound;
-            } else {
-                records.push(bound);
-            }
+            let _: &mut AgentCallRecord = bound.set_message_id(message_id.to_string());
+            upsert_call_record_in_vec(&mut records, bound);
         }
         for rec in records.iter_mut() {
             if rec.get_message_id().is_empty() {
-                rec.set_message_id(message_id.to_string());
+                let _: &mut AgentCallRecord = rec.set_message_id(message_id.to_string());
             }
         }
         let _: bool = self.get_thread_call_records().set(records);
         self.sync_active_thread_snapshot();
+    }
+
+    /// Binds all completed and in-flight call records from an assistant turn to `message_id` on `thread_id` (foreground or background).
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Target conversation thread identifier.
+    /// - `&str` - Stable assistant chat message identifier owning these calls.
+    /// - `&[AgentCallRecord]` - Finalized call records returned by the completed LLM turn.
+    pub fn bind_turn_call_records_to_thread_message(
+        &self,
+        thread_id: &str,
+        message_id: &str,
+        final_records: &[AgentCallRecord],
+    ) {
+        let active_id: String = self.get_active_thread_id().get_untracked();
+        if thread_id == active_id.as_str() {
+            self.bind_turn_call_records_to_message(message_id, final_records);
+            return;
+        }
+        let mut threads: Vec<AgentConversationThread> = self.get_threads().get_untracked();
+        if let Some(entry) = threads
+            .iter_mut()
+            .find(|item: &&mut AgentConversationThread| item.get_id().as_str() == thread_id)
+        {
+            let records: &mut Vec<AgentCallRecord> = entry.get_mut_call_records();
+            for fin in final_records.iter() {
+                let mut bound: AgentCallRecord = fin.clone();
+                let _: &mut AgentCallRecord = bound.set_message_id(message_id.to_string());
+                upsert_call_record_in_vec(records, bound);
+            }
+            for rec in records.iter_mut() {
+                if rec.get_message_id().is_empty() {
+                    let _: &mut AgentCallRecord = rec.set_message_id(message_id.to_string());
+                }
+            }
+        }
+        let _: bool = self.get_threads().set(threads);
     }
 
     /// Records a local interactive progressive skill load attempt in the active thread execution trace.
@@ -2667,30 +3478,190 @@ impl AgentClientState {
         self.set_permission_mode(next);
     }
 
-    /// Returns a cloned snapshot of any suspended LLM tool turn currently awaiting permission approval.
+    /// Returns a cloned snapshot of any suspended LLM tool turn awaiting permission approval on the currently active thread.
     ///
     /// # Returns
     ///
-    /// - `Option<PendingToolResumeState>` - Active suspended tool turn, if any.
+    /// - `Option<PendingToolResumeState>` - Active thread's suspended tool turn, if any.
     #[must_use]
     pub fn pending_tool_resume_snapshot(&self) -> Option<PendingToolResumeState> {
-        let Self {
-            pending_tool_resume,
-            ..
-        } = self;
-        pending_tool_resume.borrow().clone()
+        let active_id: String = self.get_active_thread_id().get_untracked();
+        self.pending_tool_resume_for_thread(&active_id)
     }
 
-    /// Clears any suspended LLM tool turn waiting on permission approvals.
-    fn clear_pending_tool_resume(&self) {
+    /// Returns a cloned snapshot of any suspended LLM tool turn awaiting permission approval on `thread_id`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Conversation thread identifier to inspect.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<PendingToolResumeState>` - Suspended tool turn owned by `thread_id`, if any.
+    #[must_use]
+    pub fn pending_tool_resume_for_thread(
+        &self,
+        thread_id: &str,
+    ) -> Option<PendingToolResumeState> {
         let Self {
-            pending_tool_resume,
+            pending_tool_resumes,
             ..
         } = self;
-        let _: Option<PendingToolResumeState> = pending_tool_resume.replace(None);
+        pending_tool_resumes.borrow().get(thread_id).cloned()
     }
 
-    /// Appends a resolved approval's structured tool result to the suspended LLM turn and returns the complete resumed history once all pending approvals from that step are resolved.
+    /// Clears any suspended LLM tool turn waiting on permission approvals for `thread_id` without affecting other threads.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Conversation thread identifier whose pending resume entry should be removed.
+    fn clear_pending_tool_resume_for_thread(&self, thread_id: &str) {
+        let Self {
+            pending_tool_resumes,
+            ..
+        } = self;
+        let _: Option<PendingToolResumeState> = pending_tool_resumes.borrow_mut().remove(thread_id);
+    }
+
+    /// Locates the conversation thread identifier that owns `approval_id` across `pending_tool_resumes` and stored `ApprovalGate` blocks.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Pending approval identifier (`apr-...`).
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Owning conversation thread identifier (falling back to the active thread ID).
+    #[must_use]
+    fn find_approval_owner_thread(&self, approval_id: &str) -> String {
+        let found_in_resumes: Option<String> = {
+            let Self {
+                pending_tool_resumes,
+                ..
+            } = self;
+            pending_tool_resumes.borrow().iter().find_map(
+                |(tid, st): (&String, &PendingToolResumeState)| {
+                    if st.get_pending().iter().any(|item: &LlmPendingApproval| {
+                        item.get_approval_id().as_str() == approval_id
+                    }) {
+                        Some(tid.clone())
+                    } else {
+                        None
+                    }
+                },
+            )
+        };
+        if let Some(owner_tid) = found_in_resumes {
+            return owner_tid;
+        }
+        let threads: Vec<AgentConversationThread> = self.get_threads().get_untracked();
+        for thread in threads.iter() {
+            let has_gate: bool = thread
+                .get_dynamic_blocks()
+                .iter()
+                .any(|b: &DynamicUiBlock| {
+                    matches!(
+                        b,
+                        DynamicUiBlock::ApprovalGate {
+                            approval_id: bid, ..
+                        } if bid.as_str() == approval_id
+                    )
+                })
+                || thread
+                    .get_message_blocks()
+                    .values()
+                    .any(|list: &Vec<DynamicUiBlock>| {
+                        list.iter().any(|b: &DynamicUiBlock| {
+                            matches!(
+                                b,
+                                DynamicUiBlock::ApprovalGate {
+                                    approval_id: bid, ..
+                                } if bid.as_str() == approval_id
+                            )
+                        })
+                    });
+            if has_gate {
+                return thread.get_id().clone();
+            }
+        }
+        self.get_active_thread_id().get_untracked()
+    }
+
+    /// Appends a resolved approval's structured tool result to the owning thread's suspended LLM turn and returns `(thread_id, resumed_convo)` once all pending approvals for that thread are resolved.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Resolved approval identifier (`apr-...`).
+    /// - `String` - Structured JSON tool result payload to pair with the suspended `tool_call_id`.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<(String, Vec<LlmChatMessage>)>` - Owning thread ID and complete resumed protocol conversation when ready to resume, or `None` if unrelated or still waiting on sibling approvals.
+    #[must_use]
+    pub fn apply_resolved_approval_to_pending_turn_with_thread(
+        &self,
+        approval_id: &str,
+        tool_result_json: String,
+    ) -> Option<(String, Vec<LlmChatMessage>)> {
+        let mut remaining_for_thread: Option<(String, usize)> = None;
+        let resolved: Option<(String, Vec<LlmChatMessage>)> = {
+            let Self {
+                pending_tool_resumes,
+                ..
+            } = self;
+            let mut map: std::cell::RefMut<'_, BTreeMap<String, PendingToolResumeState>> =
+                pending_tool_resumes.borrow_mut();
+            let owner_tid: String =
+                map.iter()
+                    .find_map(|(tid, st): (&String, &PendingToolResumeState)| {
+                        if st.get_pending().iter().any(|item: &LlmPendingApproval| {
+                            item.get_approval_id().as_str() == approval_id
+                        }) {
+                            Some(tid.clone())
+                        } else {
+                            None
+                        }
+                    })?;
+            let mut state: PendingToolResumeState = map.remove(&owner_tid)?;
+            let pos: usize = state
+                .get_pending()
+                .iter()
+                .position(|item: &LlmPendingApproval| {
+                    item.get_approval_id().as_str() == approval_id
+                })?;
+            let matched: LlmPendingApproval = state.get_mut_pending().remove(pos);
+            let mut tool_msg: LlmChatMessage =
+                LlmChatMessage::new(LlmMessageRole::Tool, tool_result_json);
+            let _: &mut LlmChatMessage = tool_msg
+                .set_tool_call_id(matched.get_tool_call_id().clone())
+                .set_tool_name(matched.get_tool_name().clone());
+            state.get_mut_convo().push(tool_msg);
+            if state.get_pending().is_empty() {
+                align_trailing_tool_results_to_assistant(state.get_mut_convo());
+                Some((owner_tid, state.get_convo().clone()))
+            } else {
+                let rem: usize = state.get_pending().len();
+                remaining_for_thread = Some((owner_tid.clone(), rem));
+                let _: Option<PendingToolResumeState> = map.insert(owner_tid, state);
+                None
+            }
+        };
+        if let Some((tid, rem_count)) = remaining_for_thread {
+            let cur_secs: u64 = self.thread_runtime_state(&tid).get_elapsed_secs();
+            self.set_thread_run_state(
+                &tid,
+                ThreadSidebarRuntime::new(
+                    ThreadRunStatus::AwaitingApproval,
+                    cur_secs,
+                    rem_count,
+                    THREAD_RUN_HINT_APPROVAL.to_string(),
+                ),
+            );
+        }
+        resolved
+    }
+
+    /// Appends a resolved approval's structured tool result to its owning suspended LLM turn and returns the complete resumed history once all pending approvals from that step are resolved.
     ///
     /// # Arguments
     ///
@@ -2706,34 +3677,11 @@ impl AgentClientState {
         approval_id: &str,
         tool_result_json: String,
     ) -> Option<Vec<LlmChatMessage>> {
-        let Self {
-            pending_tool_resume,
-            ..
-        } = self;
-        let mut state: PendingToolResumeState = pending_tool_resume.replace(None)?;
-        let maybe_pos: Option<usize> = state
-            .get_pending()
-            .iter()
-            .position(|item: &LlmPendingApproval| item.get_approval_id().as_str() == approval_id);
-        let Some(pos) = maybe_pos else {
-            let _: Option<PendingToolResumeState> = pending_tool_resume.replace(Some(state));
-            return None;
-        };
-        let matched: LlmPendingApproval = state.get_mut_pending().remove(pos);
-        let mut tool_msg: LlmChatMessage =
-            LlmChatMessage::new(LlmMessageRole::Tool, tool_result_json);
-        tool_msg.set_tool_call_id(matched.get_tool_call_id().clone());
-        tool_msg.set_tool_name(matched.get_tool_name().clone());
-        state.get_mut_convo().push(tool_msg);
-        if state.get_pending().is_empty() {
-            align_trailing_tool_results_to_assistant(state.get_mut_convo());
-            return Some(state.get_convo().clone());
-        }
-        let _: Option<PendingToolResumeState> = pending_tool_resume.replace(Some(state));
-        None
+        self.apply_resolved_approval_to_pending_turn_with_thread(approval_id, tool_result_json)
+            .map(|(_, convo): (String, Vec<LlmChatMessage>)| convo)
     }
 
-    /// Resolves a pending gated approval request and refreshes workspace/policy state.
+    /// Resolves a pending gated approval request on its exact owning conversation thread and resumes ONLY that thread without interrupting any other running thread.
     ///
     /// # Arguments
     ///
@@ -2741,6 +3689,8 @@ impl AgentClientState {
     /// - `bool` - `true` to approve and execute, `false` to deny.
     /// - `bool` - When `true`, also switches the active target into YOLO mode.
     pub fn resolve_approval(&self, approval_id: &str, approve: bool, switch_to_yolo: bool) {
+        let owner_thread_id: String = self.find_approval_owner_thread(approval_id);
+        let active_id: String = self.get_active_thread_id().get_untracked();
         let mut remaining_blocks: Vec<DynamicUiBlock> = self.get_dynamic_blocks().get_untracked();
         remaining_blocks.retain(|b: &DynamicUiBlock| match b {
             DynamicUiBlock::ApprovalGate {
@@ -2761,6 +3711,33 @@ impl AgentClientState {
         }
         per_msg.retain(|_: &String, list: &mut Vec<DynamicUiBlock>| !list.is_empty());
         let _: bool = self.get_message_blocks().set(per_msg);
+        if owner_thread_id.as_str() != active_id.as_str() {
+            let mut threads: Vec<AgentConversationThread> = self.get_threads().get_untracked();
+            if let Some(entry) = threads.iter_mut().find(|t: &&mut AgentConversationThread| {
+                t.get_id().as_str() == owner_thread_id.as_str()
+            }) {
+                entry
+                    .get_mut_dynamic_blocks()
+                    .retain(|b: &DynamicUiBlock| match b {
+                        DynamicUiBlock::ApprovalGate {
+                            approval_id: bid, ..
+                        } => bid.as_str() != approval_id,
+                        _ => true,
+                    });
+                let msg_blks: &mut BTreeMap<String, Vec<DynamicUiBlock>> =
+                    entry.get_mut_message_blocks();
+                for list in msg_blks.values_mut() {
+                    list.retain(|b: &DynamicUiBlock| match b {
+                        DynamicUiBlock::ApprovalGate {
+                            approval_id: bid, ..
+                        } => bid.as_str() != approval_id,
+                        _ => true,
+                    });
+                }
+                msg_blks.retain(|_: &String, list: &mut Vec<DynamicUiBlock>| !list.is_empty());
+            }
+            let _: bool = self.get_threads().set(threads);
+        }
         let resp: AgentRpcResponse = self.dispatch_target_rpc(AgentRpcRequest::ResolveApproval {
             approval_id: approval_id.to_string(),
             approve,
@@ -2786,15 +3763,20 @@ impl AgentClientState {
                         outcome.get_bytes_written()
                     ),
                 );
-                self.push_chat_turn(
+                let _: String = self.append_message_to_thread_returning_id(
+                    &owner_thread_id,
                     ChatRole::Assistant,
                     CHAT_AUTHOR_CLIENT,
-                    format!(
-                        "Approved write to `{}` ({} bytes).",
-                        outcome.get_rel_path(),
-                        outcome.get_bytes_written()
+                    (
+                        format!(
+                            "Approved write to `{}` ({} bytes).",
+                            outcome.get_rel_path(),
+                            outcome.get_bytes_written()
+                        ),
+                        String::new(),
                     ),
                     Vec::new(),
+                    None,
                 );
                 if approve {
                     format_file_write_outcome_tool_json(&outcome)
@@ -2805,11 +3787,16 @@ impl AgentClientState {
             AgentRpcResponse::Error { code, message } => {
                 self.push_log(LogLevel::Warn, LOG_SRC_POLICY, message.clone());
                 if !approve {
-                    self.push_chat_turn(
+                    let _: String = self.append_message_to_thread_returning_id(
+                        &owner_thread_id,
                         ChatRole::Assistant,
                         CHAT_AUTHOR_CLIENT,
-                        format!("Denied pending action `{approval_id}`."),
+                        (
+                            format!("Denied pending action `{approval_id}`."),
+                            String::new(),
+                        ),
                         Vec::new(),
+                        None,
                     );
                     format_approval_denied_tool_json()
                 } else {
@@ -2833,10 +3820,31 @@ impl AgentClientState {
         }
         self.refresh_workspace_tree();
         self.sync_active_thread_snapshot();
-        if let Some(resumed_convo) =
-            self.apply_resolved_approval_to_pending_turn(approval_id, tool_result_json)
+        if let Some((resumed_tid, resumed_convo)) =
+            self.apply_resolved_approval_to_pending_turn_with_thread(approval_id, tool_result_json)
         {
-            self.spawn_llm_turn_with_exact_history(resumed_convo);
+            self.spawn_llm_turn_for_thread_with_exact_history(
+                &resumed_tid,
+                resumed_convo,
+                Vec::new(),
+            );
+        } else if self
+            .pending_tool_resume_for_thread(&owner_thread_id)
+            .is_none()
+            && !self.is_thread_running(&owner_thread_id)
+        {
+            let cur_rt: ThreadSidebarRuntime = self.thread_runtime_state(&owner_thread_id);
+            if cur_rt.get_status() == ThreadRunStatus::AwaitingApproval {
+                self.set_thread_run_state(
+                    &owner_thread_id,
+                    ThreadSidebarRuntime::new(
+                        ThreadRunStatus::Idle,
+                        cur_rt.get_elapsed_secs(),
+                        0,
+                        String::new(),
+                    ),
+                );
+            }
         }
     }
 
@@ -3495,7 +4503,9 @@ impl AgentClientState {
             }
             return;
         }
-        if self.get_composer_streaming().get_untracked() {
+        self.adopt_legacy_test_llm_slot();
+        let active_id: String = self.get_active_thread_id().get_untracked();
+        if self.is_thread_running(&active_id) || self.get_composer_streaming().get_untracked() {
             let mode: SendDispatchMode = self
                 .get_user_preferences()
                 .get_untracked()
@@ -3505,6 +4515,15 @@ impl AgentClientState {
                     let mut queue: Vec<String> = self.get_queued_user_prompts().get_untracked();
                     queue.push(trimmed.to_string());
                     let pending_count: usize = queue.len();
+                    #[cfg(not(target_arch = "wasm32"))]
+                    {
+                        let Self {
+                            active_thread_runs, ..
+                        } = self;
+                        if let Some(run) = active_thread_runs.borrow_mut().get_mut(&active_id) {
+                            let _: &mut ActiveThreadRun = run.set_queued_prompts(queue.clone());
+                        }
+                    }
                     let _: bool = self.get_queued_user_prompts().set(queue);
                     let _: bool = self.get_status_banner().set_if_changed(format!(
                         "Queued prompt ({pending_count} pending) — dispatches after current turn"
@@ -3512,13 +4531,19 @@ impl AgentClientState {
                     return;
                 }
                 SendDispatchMode::Interrupt => {
-                    let _: u64 = self.bump_llm_generation_and_cancel();
-                    self.clear_pending_tool_resume();
                     let partial_stream: String = self.get_streaming_msg_content().get_untracked();
+                    let partial_reasoning: String =
+                        self.get_streaming_reasoning_content().get_untracked();
                     let partial_author: String = self.get_streaming_msg_author().get_untracked();
+                    let _: u64 = self.bump_llm_generation_and_cancel_thread(&active_id);
+                    self.clear_pending_tool_resume_for_thread(&active_id);
                     let _: bool = self
                         .get_streaming_msg_content()
                         .set_if_changed(String::new());
+                    let _: bool = self
+                        .get_streaming_reasoning_content()
+                        .set_if_changed(String::new());
+                    let _: bool = self.get_streaming_call_records().set(Vec::new());
                     let _: bool = self.get_composer_streaming().set_if_changed(false);
                     if !partial_stream.trim().is_empty() {
                         let author_label: &str = if partial_author.trim().is_empty() {
@@ -3526,11 +4551,16 @@ impl AgentClientState {
                         } else {
                             partial_author.as_str()
                         };
-                        self.push_chat_turn(
+                        let _: String = self.append_message_to_thread_returning_id(
+                            &active_id,
                             ChatRole::Assistant,
                             author_label,
-                            format!("{partial_stream}{MSG_INTERRUPTED_SUFFIX}"),
+                            (
+                                format!("{partial_stream}{MSG_INTERRUPTED_SUFFIX}"),
+                                partial_reasoning,
+                            ),
                             Vec::new(),
+                            None,
                         );
                     }
                     self.dispatch_user_prompt_now(trimmed);
@@ -3639,6 +4669,53 @@ impl AgentClientState {
             Vec::new(),
         );
         self.execute_parsed_command(AgentCommand::Prompt(trimmed.to_string()));
+    }
+
+    /// Appends a queued follow-up user prompt to `thread_id` (foreground or background) and dispatches an LLM turn carrying any remaining queued prompts.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Target conversation thread identifier.
+    /// - `&str` - Trimmed user prompt popped from `thread_id`'s FIFO queue.
+    /// - `Vec<String>` - Remaining follow-up prompts to attach to the new thread run.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn dispatch_user_prompt_for_thread(
+        &self,
+        thread_id: &str,
+        trimmed: &str,
+        carry_queued_prompts: Vec<String>,
+    ) {
+        let _: String = self.append_message_to_thread_returning_id(
+            thread_id,
+            ChatRole::User,
+            CHAT_AUTHOR_USER,
+            (trimmed.to_string(), String::new()),
+            Vec::new(),
+            None,
+        );
+        let store: ModelConfigStore = self.get_model_store().get_untracked();
+        if store.active_profile().is_none() {
+            let action: DynamicUiBlock = DynamicUiBlock::ActionPanel {
+                title: MSG_NO_MODEL_TITLE.to_string(),
+                subtitle: MSG_NO_MODEL_DESC.to_string(),
+                actions: vec![DynamicActionItem::new(
+                    BTN_CONFIGURE_MODEL_NOW.to_string(),
+                    CMD_MODELS.to_string(),
+                    DynamicButtonVariant::Primary,
+                )],
+            };
+            let _: String = self.append_message_to_thread_returning_id(
+                thread_id,
+                ChatRole::Assistant,
+                CHAT_AUTHOR_CLIENT,
+                (MSG_NO_MODEL_DESC.to_string(), String::new()),
+                vec![action],
+                None,
+            );
+            return;
+        }
+        self.clear_pending_tool_resume_for_thread(thread_id);
+        self.spawn_llm_turn_for_thread(thread_id, trimmed, carry_queued_prompts);
     }
 
     /// Executes a parsed [`AgentCommand`] and emits native `euv-ui` dynamic UI cards summarizing results.
@@ -3867,24 +4944,33 @@ impl AgentClientState {
                 self.handle_charter_command(maybe_arg.as_deref());
             }
             AgentCommand::Clear => {
-                let _: u64 = self.bump_llm_generation_and_cancel();
+                let active_id: String = self.get_active_thread_id().get_untracked();
+                let _: u64 = self.bump_llm_generation_and_cancel_thread(&active_id);
                 self.clear_queued_user_prompts();
-                self.clear_pending_tool_resume();
+                self.clear_pending_tool_resume_for_thread(&active_id);
+                self.set_thread_run_state(&active_id, ThreadSidebarRuntime::default());
                 let _: bool = self.get_composer_streaming().set_if_changed(false);
                 let _: bool = self.get_chat_messages().set(Vec::new());
                 let _: bool = self.get_dynamic_blocks().set(Vec::new());
                 let _: bool = self.get_message_blocks().set(BTreeMap::new());
+                let _: bool = self.get_message_reasonings().set(BTreeMap::new());
                 let _: bool = self.get_thread_call_records().set(Vec::new());
                 let _: bool = self.get_expanded_call_ids().set(BTreeSet::new());
                 let _: bool = self.get_task_charter().set(TaskCharter::default());
                 let _: bool = self
                     .get_coordination_metrics()
                     .set(CoordinationMetrics::default());
-                self.coordination_blackboard().clear();
-                self.refresh_blackboard_snapshot();
+                if !self.has_any_running_thread() {
+                    self.coordination_blackboard().clear();
+                    self.refresh_blackboard_snapshot();
+                }
                 let _: bool = self
                     .get_streaming_msg_content()
                     .set_if_changed(String::new());
+                let _: bool = self
+                    .get_streaming_reasoning_content()
+                    .set_if_changed(String::new());
+                let _: bool = self.get_streaming_call_records().set(Vec::new());
                 self.sync_active_thread_snapshot();
             }
             AgentCommand::Status => {
@@ -4269,54 +5355,60 @@ impl AgentClientState {
                     );
                     return;
                 }
-                self.clear_pending_tool_resume();
-                self.spawn_llm_turn_from_history(&prompt_text);
+                let active_id: String = self.get_active_thread_id().get_untracked();
+                self.clear_pending_tool_resume_for_thread(&active_id);
+                self.spawn_llm_turn_for_thread(&active_id, &prompt_text, Vec::new());
             }
         }
     }
 
-    /// Dispatches an asynchronous LLM agent turn using the active model profile and current chat history.
+    /// Dispatches an asynchronous LLM agent turn for `thread_id` using its clean alternating chat history.
     ///
     /// # Arguments
     ///
+    /// - `&str` - Target conversation thread identifier.
     /// - `&str` - Fallback user instruction appended when history is empty or ends with an assistant turn.
-    fn spawn_llm_turn_from_history(&self, fallback_prompt: &str) {
-        let _: bool = self.maybe_auto_compact_context();
-        let mut llm_history: Vec<LlmChatMessage> = self
-            .get_chat_messages()
-            .get_untracked()
-            .iter()
-            .filter_map(|msg: &ChatMessageData| match msg.get_role() {
-                ChatRole::User => Some(LlmChatMessage::new(
-                    LlmMessageRole::User,
-                    msg.get_content().clone(),
-                )),
-                ChatRole::Assistant => Some(LlmChatMessage::new(
-                    LlmMessageRole::Assistant,
-                    msg.get_content().clone(),
-                )),
-                ChatRole::System => None,
-            })
-            .collect();
-        if llm_history.is_empty()
-            || llm_history
-                .last()
-                .is_some_and(|m: &LlmChatMessage| m.get_role() != LlmMessageRole::User)
-        {
-            llm_history.push(LlmChatMessage::new(
-                LlmMessageRole::User,
-                fallback_prompt.to_string(),
-            ));
-        }
-        self.spawn_llm_turn_with_exact_history(llm_history);
+    /// - `Vec<String>` - Remaining FIFO follow-up user prompts to attach to the spawned thread run.
+    fn spawn_llm_turn_for_thread(
+        &self,
+        thread_id: &str,
+        fallback_prompt: &str,
+        carry_queued_prompts: Vec<String>,
+    ) {
+        let active_id: String = self.get_active_thread_id().get_untracked();
+        let messages: Vec<ChatMessageData> = if thread_id == active_id.as_str() {
+            let _: bool = self.maybe_auto_compact_context();
+            self.get_chat_messages().get_untracked()
+        } else {
+            self.get_threads()
+                .get_untracked()
+                .iter()
+                .find(|t: &&AgentConversationThread| t.get_id().as_str() == thread_id)
+                .map(|t: &AgentConversationThread| t.get_messages().clone())
+                .unwrap_or_default()
+        };
+        let llm_history: Vec<LlmChatMessage> =
+            build_llm_history_from_messages(&messages, fallback_prompt);
+        self.spawn_llm_turn_for_thread_with_exact_history(
+            thread_id,
+            llm_history,
+            carry_queued_prompts,
+        );
     }
 
-    /// Dispatches an asynchronous LLM agent turn with an exact protocol-level message sequence (preserving `Assistant(tool_calls)` and `Tool` results).
+    /// Dispatches an asynchronous LLM agent turn for `thread_id` with an exact protocol-level message sequence without cancelling any OTHER running threads.
     ///
     /// # Arguments
     ///
+    /// - `&str` - Target conversation thread identifier.
     /// - `Vec<LlmChatMessage>` - Exact protocol-level conversation messages to send to the active model provider.
-    fn spawn_llm_turn_with_exact_history(&self, llm_history: Vec<LlmChatMessage>) {
+    /// - `Vec<String>` - Remaining FIFO queued follow-up prompts owned by `thread_id`.
+    fn spawn_llm_turn_for_thread_with_exact_history(
+        &self,
+        thread_id: &str,
+        llm_history: Vec<LlmChatMessage>,
+        carry_queued_prompts: Vec<String>,
+    ) {
         let store: ModelConfigStore = self.get_model_store().get_untracked();
         let Some(mut profile) = store.active_profile().cloned() else {
             return;
@@ -4325,24 +5417,13 @@ impl AgentClientState {
         profile.set_api_key(resolved_key);
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let next_gen: u64 = self.bump_llm_generation_and_cancel();
+            let next_gen: u64 = self.bump_llm_generation_and_cancel_thread(thread_id);
             let (tx, rx): (Sender<LlmStreamEvent>, Receiver<LlmStreamEvent>) = channel();
             let (cc_tx, cc_rx): (
                 Sender<PendingClientControlRequest>,
                 Receiver<PendingClientControlRequest>,
             ) = channel();
             let cancel_flag: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
-            let Self {
-                pending_llm_rx,
-                llm_cancel_flag,
-                llm_turn_started_at,
-                pending_client_control_rx,
-                ..
-            } = self;
-            *pending_llm_rx.borrow_mut() = Some((next_gen, rx));
-            *llm_cancel_flag.borrow_mut() = Some(Arc::clone(&cancel_flag));
-            *llm_turn_started_at.borrow_mut() = Some(Instant::now());
-            *pending_client_control_rx.borrow_mut() = Some(cc_rx);
             let cc_cancel: Arc<AtomicBool> = Arc::clone(&cancel_flag);
             let cc_handler: ClientControlHandler = Arc::new(
                 move |action: ClientControlAction| -> Result<Value, String> {
@@ -4360,15 +5441,59 @@ impl AgentClientState {
                         .map_err(|_: RecvTimeoutError| ERR_CLIENT_CONTROL_TIMEOUT.to_string())?
                 },
             );
+            let active_id: String = self.get_active_thread_id().get_untracked();
+            let is_foreground: bool = thread_id == active_id.as_str();
             let model_label: String = profile.get_model_id().clone();
-            let _: bool = self
-                .get_streaming_msg_author()
-                .set_if_changed(model_label.clone());
-            let _: bool = self
-                .get_streaming_msg_content()
-                .set_if_changed(String::new());
-            let _: bool = self.get_composer_streaming().set_if_changed(true);
-            self.refresh_composer_telemetry();
+            let provider_name: String = profile.get_name().clone();
+            let voice_call_live: bool = is_foreground && self.get_voice_call_open().get_untracked();
+            let new_run: ActiveThreadRun = ActiveThreadRun {
+                generation: next_gen,
+                rx,
+                cancel_flag: Arc::clone(&cancel_flag),
+                started_at: Instant::now(),
+                streaming_author: model_label.clone(),
+                streaming_text: String::new(),
+                streaming_reasoning: String::new(),
+                live_call_records: Vec::new(),
+                client_control_rx: Some(cc_rx),
+                queued_prompts: carry_queued_prompts.clone(),
+                active_tool_hint: THREAD_RUN_HINT_STARTING.to_string(),
+                provider_name: provider_name.clone(),
+                model_id: model_label.clone(),
+                voice_call_bound: voice_call_live,
+            };
+            {
+                let Self {
+                    active_thread_runs, ..
+                } = self;
+                let _: Option<ActiveThreadRun> = active_thread_runs
+                    .borrow_mut()
+                    .insert(thread_id.to_string(), new_run);
+            }
+            self.set_thread_run_state(
+                thread_id,
+                ThreadSidebarRuntime::new(
+                    ThreadRunStatus::Running,
+                    0,
+                    0,
+                    THREAD_RUN_HINT_STARTING.to_string(),
+                ),
+            );
+            if is_foreground {
+                let _: bool = self
+                    .get_streaming_msg_author()
+                    .set_if_changed(model_label.clone());
+                let _: bool = self
+                    .get_streaming_msg_content()
+                    .set_if_changed(String::new());
+                let _: bool = self
+                    .get_streaming_reasoning_content()
+                    .set_if_changed(String::new());
+                let _: bool = self.get_streaming_call_records().set(Vec::new());
+                let _: bool = self.get_queued_user_prompts().set(carry_queued_prompts);
+                let _: bool = self.get_composer_streaming().set_if_changed(true);
+                self.refresh_composer_telemetry();
+            }
             let bg_engine: AgentRuntimeEngine = self.get_engine().clone();
             let Self {
                 plugin_registry, ..
@@ -4382,7 +5507,6 @@ impl AgentClientState {
                 .collect();
             let prefs_snap: UserPreferences = self.get_user_preferences().get_untracked();
             let persona_trimmed: String = prefs_snap.get_custom_system_persona().trim().to_string();
-            let voice_call_live: bool = self.get_voice_call_open().get_untracked();
             if voice_call_live {
                 self.voice_call_controller().mark_llm_request_sent();
             }
@@ -4399,14 +5523,21 @@ impl AgentClientState {
                 LogLevel::Info,
                 LOG_SRC_MODEL,
                 format!(
-                    "Dispatching streaming agent turn to {} ({} · {})",
-                    profile.get_name(),
-                    model_label,
+                    "[{thread_id}] Dispatching streaming agent turn to {provider_name} ({model_label} · {})",
                     profile.get_wire_api().display_label()
                 ),
             );
             let bg_blackboard: CoordinationBlackboard = self.coordination_blackboard();
-            let mut bg_charter: TaskCharter = self.get_task_charter().get_untracked();
+            let mut bg_charter: TaskCharter = if is_foreground {
+                self.get_task_charter().get_untracked()
+            } else {
+                self.get_threads()
+                    .get_untracked()
+                    .iter()
+                    .find(|t: &&AgentConversationThread| t.get_id().as_str() == thread_id)
+                    .map(|t: &AgentConversationThread| t.get_task_charter().clone())
+                    .unwrap_or_default()
+            };
             let active_perm_mode: PermissionMode =
                 self.get_permission_policy().get_untracked().get_mode();
             let bg_role: AgentCoordinationRole = AgentCoordinationRole::from_role_and_permission(
@@ -4454,13 +5585,15 @@ impl AgentClientState {
         }
         #[cfg(target_arch = "wasm32")]
         {
-            let _: &ModelProviderProfile = &profile;
-            let _: Vec<LlmChatMessage> = llm_history;
-            self.push_chat_turn(
+            let _: (&ModelProviderProfile, Vec<LlmChatMessage>, Vec<String>) =
+                (&profile, llm_history, carry_queued_prompts);
+            let _: String = self.append_message_to_thread_returning_id(
+                thread_id,
                 ChatRole::Assistant,
                 CHAT_AUTHOR_CLIENT,
-                ERR_WASM_LLM_UNSUPPORTED.to_string(),
+                (ERR_WASM_LLM_UNSUPPORTED.to_string(), String::new()),
                 Vec::new(),
+                None,
             );
         }
     }
@@ -4561,6 +5694,17 @@ impl AgentClientState {
             risk_summary: reason.to_string(),
             allow_yolo_shortcut: true,
         };
+        let active_id: String = self.get_active_thread_id().get_untracked();
+        let cur_rt: ThreadSidebarRuntime = self.thread_runtime_state(&active_id);
+        self.set_thread_run_state(
+            &active_id,
+            ThreadSidebarRuntime::new(
+                ThreadRunStatus::AwaitingApproval,
+                cur_rt.get_elapsed_secs(),
+                cur_rt.get_pending_approval_count().saturating_add(1),
+                THREAD_RUN_HINT_APPROVAL.to_string(),
+            ),
+        );
         self.push_chat_turn(
             ChatRole::Assistant,
             CHAT_AUTHOR_CLIENT,
@@ -4675,10 +5819,24 @@ impl AgentClientState {
     #[must_use]
     pub fn active_thread_title(&self) -> String {
         let active_id: String = self.get_active_thread_id().get_untracked();
+        self.thread_title_by_id(&active_id)
+    }
+
+    /// Returns the display title of conversation thread `thread_id`, falling back to [`DEFAULT_THREAD_TITLE`].
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Target conversation thread identifier.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Resolved thread title string.
+    #[must_use]
+    pub fn thread_title_by_id(&self, thread_id: &str) -> String {
         self.get_threads()
             .get_untracked()
             .iter()
-            .find(|t: &&AgentConversationThread| t.get_id().as_str() == active_id.as_str())
+            .find(|t: &&AgentConversationThread| t.get_id().as_str() == thread_id)
             .map(|t: &AgentConversationThread| t.get_title().clone())
             .unwrap_or_else(|| DEFAULT_THREAD_TITLE.to_string())
     }
@@ -7303,7 +8461,7 @@ impl AgentClientState {
         }
     }
 
-    /// Non-blockingly drains pending [`ClientControlAction`] requests emitted by background LLM tool calls and executes them live on the UI thread.
+    /// Non-blockingly drains pending [`ClientControlAction`] requests emitted by ALL running background LLM tool calls and executes them live on the UI thread.
     ///
     /// # Returns
     ///
@@ -7318,26 +8476,12 @@ impl AgentClientState {
             let mut batch: Vec<PendingClientControlRequest> = Vec::new();
             {
                 let Self {
-                    pending_client_control_rx,
-                    ..
+                    active_thread_runs, ..
                 } = self;
-                let mut guard: RefMut<'_, Option<Receiver<PendingClientControlRequest>>> =
-                    pending_client_control_rx.borrow_mut();
-                let mut disconnected: bool = false;
-                if let Some(rx) = guard.as_ref() {
-                    loop {
-                        match rx.try_recv() {
-                            Ok(req) => batch.push(req),
-                            Err(TryRecvError::Empty) => break,
-                            Err(TryRecvError::Disconnected) => {
-                                disconnected = true;
-                                break;
-                            }
-                        }
-                    }
-                }
-                if disconnected {
-                    *guard = None;
+                let mut runs_map: RefMut<'_, BTreeMap<String, ActiveThreadRun>> =
+                    active_thread_runs.borrow_mut();
+                for run in runs_map.values_mut() {
+                    run.drain_client_control_requests(&mut batch);
                 }
             }
             if batch.is_empty() {
@@ -7996,7 +9140,7 @@ impl AgentClientState {
     /// - `bool` - `true` while an LLM turn, voice session, or async subagent task is actively running.
     #[must_use]
     pub fn has_pending_mobile_runtime_work(&self) -> bool {
-        let llm_busy: bool = self.get_composer_streaming().get_untracked();
+        let llm_busy: bool = self.has_any_running_thread();
         let voice_call_active: bool = self.get_voice_call_open().get_untracked();
         let voice_active: bool = self.get_voice_busy().get_untracked()
             || self.get_voice_is_recording().get_untracked()

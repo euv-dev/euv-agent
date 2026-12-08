@@ -169,3 +169,51 @@ fn scheduled_agent_task_record_run_caps_history_at_ten_and_events_roundtrip_json
     let decoded: Vec<ScheduleEngineEvent> = serde_json::from_str(&encoded).unwrap();
     assert_eq!(decoded, events);
 }
+
+#[test]
+fn thread_run_status_sidebar_runtime_and_message_reasoning_roundtrip_backward_compatibly() {
+    assert_eq!(ThreadRunStatus::default(), ThreadRunStatus::Idle);
+    assert!(!ThreadRunStatus::Idle.is_active());
+    assert!(ThreadRunStatus::Running.is_active());
+    assert!(ThreadRunStatus::AwaitingApproval.is_active());
+    assert!(!ThreadRunStatus::Completed.is_active());
+    assert!(!ThreadRunStatus::Failed.is_active());
+    assert_eq!(ThreadRunStatus::Idle.display_label(), "Idle");
+    assert_eq!(ThreadRunStatus::Running.display_label(), "Running");
+    assert_eq!(
+        ThreadRunStatus::AwaitingApproval.display_label(),
+        "Approval"
+    );
+    assert_eq!(ThreadRunStatus::Completed.display_label(), "Done");
+    assert_eq!(ThreadRunStatus::Failed.display_label(), "Failed");
+    let rt: ThreadSidebarRuntime = ThreadSidebarRuntime::new(
+        ThreadRunStatus::AwaitingApproval,
+        42,
+        2,
+        "run_command".to_string(),
+    );
+    let rt_json: String = serde_json::to_string(&rt).unwrap();
+    let rt_decoded: ThreadSidebarRuntime = serde_json::from_str(&rt_json).unwrap();
+    assert_eq!(rt_decoded, rt);
+    let rt_partial: ThreadSidebarRuntime = serde_json::from_str("{}").unwrap();
+    assert_eq!(rt_partial.get_status(), ThreadRunStatus::Idle);
+    assert_eq!(rt_partial.get_elapsed_secs(), 0);
+    let mut rec: AgentMessageRecord = AgentMessageRecord::new(
+        "m-1".to_string(),
+        "assistant".to_string(),
+        "Agent".to_string(),
+        "10:00".to_string(),
+        "Final reply".to_string(),
+        Vec::new(),
+        "mac".to_string(),
+    );
+    rec.set_reasoning_content("Analyzed files".to_string());
+    let rec_json: String = serde_json::to_string(&rec).unwrap();
+    let rec_decoded: AgentMessageRecord = serde_json::from_str(&rec_json).unwrap();
+    assert_eq!(rec_decoded.get_reasoning_content(), "Analyzed files");
+    let legacy_rec: AgentMessageRecord = serde_json::from_str(
+        r#"{"id":"m-0","role":"assistant","author":"Agent","timestamp":"09:00","markdown":"Hi","dynamic_blocks":[],"origin_device":"mac"}"#,
+    )
+    .unwrap();
+    assert!(legacy_rec.get_reasoning_content().is_empty());
+}

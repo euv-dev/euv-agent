@@ -18,7 +18,226 @@ fn attach_history_hover_paint(node_id: NodeId, hover_paint: PaintStyle) {
     );
 }
 
-/// Mounts the left Codex-style sidebar with `+ New thread`, clean workspace navigation rows, scrollable conversation threads, and minimal footer.
+/// Marks `root` and every descendant node inside `tree` as reactively theme-owned so root-level in-place remapping never overwrites freshly themed children.
+///
+/// # Arguments
+///
+/// - `&mut SceneTree` - Active retained scene tree.
+/// - `NodeId` - Subtree root node handle.
+fn mark_history_subtree_theme_owned(tree: &mut SceneTree, root: NodeId) {
+    let mut stack: Vec<NodeId> = vec![root];
+    while let Some(nid) = stack.pop() {
+        tree.set_theme_owned(nid, true);
+        for child in tree.children_iter(nid) {
+            stack.push(child);
+        }
+    }
+}
+
+/// Marks every node subtree in `nodes` as reactively theme-owned inside the current scene tree.
+///
+/// # Arguments
+///
+/// - `&[NodeId]` - Mounted subtree root node handles.
+fn mark_history_nodes_theme_owned(nodes: &[NodeId]) {
+    let ctx: Context = current_context();
+    ctx.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            for &nid in nodes.iter() {
+                mark_history_subtree_theme_owned(tree, nid);
+            }
+        },
+        (),
+    );
+}
+
+/// Builds the status pill badge node and formatted metadata line for one conversation thread row.
+///
+/// # Arguments
+///
+/// - `&AgentConversationThread` - Persisted conversation thread metadata.
+/// - `ThreadRunStatus` - Resolved live or persisted lifecycle status for this thread.
+/// - `u64` - Live ticking or final elapsed turn duration in whole seconds.
+/// - `usize` - Number of unresolved interactive approvals pausing this thread.
+/// - `&str` - Optional active tool or execution stage hint.
+/// - `Color` - Effective opaque resting background of the thread row for WCAG-safe pill contrast.
+/// - `ThemePalette` - Active live theme palette.
+///
+/// # Returns
+///
+/// - `(Option<NodeId>, String, String)` - Tuple of `(optional_badge_node, meta_caption, a11y_status_suffix)`.
+#[must_use]
+fn build_thread_status_decoration(
+    entry: &AgentConversationThread,
+    status: ThreadRunStatus,
+    elapsed_secs: u64,
+    pending_approvals: usize,
+    active_hint: &str,
+    row_eff_bg: Color,
+    lp: ThemePalette,
+) -> (Option<NodeId>, String, String) {
+    let msg_count: usize = entry.get_messages().len();
+    let updated_at: &str = entry.get_updated_at().as_str();
+    let elapsed_text: String = format_elapsed_compact(elapsed_secs);
+    match status {
+        ThreadRunStatus::AwaitingApproval => {
+            let warn_col: Color = lp.get_warning();
+            let badge_bg: Color =
+                blend_over(warn_col.with_alpha(HIST_APPROVAL_BADGE_ALPHA), row_eff_bg);
+            let badge_fg: Color = lp.readable_foreground_with(lp.get_foreground(), badge_bg);
+            let badge_text: String = if pending_approvals > 1 {
+                format!("{HIST_GLYPH_APPROVAL} {HIST_STATUS_APPROVAL} ({pending_approvals})")
+            } else {
+                format!("{HIST_GLYPH_APPROVAL} {HIST_STATUS_APPROVAL}")
+            };
+            let badge_style: Style = style! {
+                Width(Length::FitContent)
+                FontSize(10.0)
+                FontWeight::SemiBold
+                TextColor(badge_fg)
+                Background(badge_bg)
+                Border::new(1.0, warn_col)
+                Radius(RADIUS_PILL)
+                Padding(Edges::new(1.5, 6.0, 1.5, 6.0))
+                FlexShrink(0.0)
+                PointerEvents::None
+            };
+            let badge_node: NodeId = view! {
+                text {
+                    style: badge_style
+                    { badge_text }
+                }
+            };
+            let meta_line: String = if elapsed_secs > 0 {
+                format!("{msg_count} {HIST_MSG_SUFFIX} · {elapsed_text} · {HIST_STATUS_APPROVAL}")
+            } else {
+                format!("{msg_count} {HIST_MSG_SUFFIX} · {HIST_STATUS_APPROVAL} · {updated_at}")
+            };
+            let a11y_suffix: String = format!(" · {HIST_STATUS_APPROVAL}");
+            (Some(badge_node), meta_line, a11y_suffix)
+        }
+        ThreadRunStatus::Running => {
+            let pri_col: Color = lp.get_primary();
+            let badge_bg: Color = blend_over(pri_col.with_alpha(HIST_BADGE_TINT_ALPHA), row_eff_bg);
+            let badge_fg: Color = lp.readable_foreground_with(pri_col, badge_bg);
+            let dot_style: Style = style! {
+                Width(Length::Px(6.0))
+                Height(Length::Px(6.0))
+                Radius(RADIUS_PILL)
+                Background(pri_col)
+                FlexShrink(0.0)
+                PointerEvents::None
+            };
+            let timer_style: Style = style! {
+                FontFamily::Monospace
+                FontSize(10.0)
+                FontWeight::SemiBold
+                TextColor(badge_fg)
+                FlexShrink(0.0)
+                PointerEvents::None
+            };
+            let pill_style: Style = style! {
+                Width(Length::FitContent)
+                FlexDirection::Row
+                AlignItems::Center
+                Gap(4.0)
+                Background(badge_bg)
+                Radius(RADIUS_PILL)
+                Padding(Edges::new(1.5, 6.0, 1.5, 6.0))
+                FlexShrink(0.0)
+                PointerEvents::None
+            };
+            let timer_display: String = elapsed_text.clone();
+            let badge_node: NodeId = view! {
+                row {
+                    style: pill_style
+                    view {
+                        style: dot_style
+                    }
+                    text {
+                        style: timer_style
+                        { timer_display }
+                    }
+                }
+            };
+            let trimmed_hint: &str = active_hint.trim();
+            let meta_line: String = if !trimmed_hint.is_empty() {
+                format!("{HIST_STATUS_RUNNING} · {elapsed_text} · {trimmed_hint}")
+            } else {
+                format!("{HIST_STATUS_RUNNING} · {elapsed_text} · {msg_count} {HIST_MSG_SUFFIX}")
+            };
+            let a11y_suffix: String = format!(" · {HIST_STATUS_RUNNING} {elapsed_text}");
+            (Some(badge_node), meta_line, a11y_suffix)
+        }
+        ThreadRunStatus::Completed => {
+            let ok_col: Color = lp.get_success();
+            let badge_bg: Color = blend_over(ok_col.with_alpha(HIST_BADGE_TINT_ALPHA), row_eff_bg);
+            let badge_fg: Color = lp.readable_foreground_with(ok_col, badge_bg);
+            let badge_label: String = if elapsed_secs > 0 {
+                format!("{HIST_GLYPH_DONE} {elapsed_text}")
+            } else {
+                HIST_GLYPH_DONE.to_string()
+            };
+            let badge_style: Style = style! {
+                Width(Length::FitContent)
+                FontFamily::Monospace
+                FontSize(10.0)
+                FontWeight::SemiBold
+                TextColor(badge_fg)
+                Background(badge_bg)
+                Radius(RADIUS_PILL)
+                Padding(Edges::new(1.5, 6.0, 1.5, 6.0))
+                FlexShrink(0.0)
+                PointerEvents::None
+            };
+            let badge_node: NodeId = view! {
+                text {
+                    style: badge_style
+                    { badge_label }
+                }
+            };
+            let meta_line: String = if elapsed_secs > 0 {
+                format!("{msg_count} {HIST_MSG_SUFFIX} · {elapsed_text} · {updated_at}")
+            } else {
+                format!("{msg_count} {HIST_MSG_SUFFIX} · {updated_at}")
+            };
+            let a11y_suffix: String = format!(" · {HIST_GLYPH_DONE} {elapsed_text}");
+            (Some(badge_node), meta_line, a11y_suffix)
+        }
+        ThreadRunStatus::Failed => {
+            let err_col: Color = lp.get_destructive();
+            let badge_bg: Color = blend_over(err_col.with_alpha(HIST_BADGE_TINT_ALPHA), row_eff_bg);
+            let badge_fg: Color = lp.readable_foreground_with(err_col, badge_bg);
+            let badge_style: Style = style! {
+                Width(Length::FitContent)
+                FontSize(10.0)
+                FontWeight::SemiBold
+                TextColor(badge_fg)
+                Background(badge_bg)
+                Radius(RADIUS_PILL)
+                Padding(Edges::new(1.5, 6.0, 1.5, 6.0))
+                FlexShrink(0.0)
+                PointerEvents::None
+            };
+            let badge_node: NodeId = view! {
+                text {
+                    style: badge_style
+                    { HIST_GLYPH_FAILED }
+                }
+            };
+            let meta_line: String =
+                format!("{msg_count} {HIST_MSG_SUFFIX} · {HIST_STATUS_FAILED} · {updated_at}");
+            let a11y_suffix: String = format!(" · {HIST_STATUS_FAILED}");
+            (Some(badge_node), meta_line, a11y_suffix)
+        }
+        ThreadRunStatus::Idle => {
+            let meta_line: String = format!("{msg_count} {HIST_MSG_SUFFIX} · {updated_at}");
+            (None, meta_line, String::new())
+        }
+    }
+}
+
+/// Mounts the left Codex-style sidebar with `+ New thread`, clean workspace navigation rows, scrollable conversation threads with live status timers and amber approval alerts, and minimal footer.
 ///
 /// # Arguments
 ///
@@ -30,7 +249,8 @@ fn attach_history_hover_paint(node_id: NodeId, hover_paint: PaintStyle) {
 /// - `NodeId` - Mounted left conversation history sidebar column handle.
 #[must_use]
 pub fn mount_history_pane(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
-    let pal: ThemePalette = tokens.get_palette();
+    let init_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let pal: ThemePalette = init_tok.get_palette();
     let st_new: AgentClientState = state.clone();
     let on_new = move |_: &UiEvent| {
         let _: String = st_new.create_new_thread();
@@ -39,14 +259,14 @@ pub fn mount_history_pane(state: &AgentClientState, tokens: ThemeTokens) -> Node
         AppIconGlyph::Plus,
         HIST_BTN_NEW,
         SHELL_ICON_BTN_SIZE_PX,
-        tokens,
+        init_tok,
         on_new,
     );
     let ws_tree_sig: Signal<FileTreeNode> = state.get_workspace_tree();
     let st_brand: AgentClientState = state.clone();
     let build_brand_name = move || -> Vec<NodeId> {
         let _tree: FileTreeNode = ws_tree_sig.get();
-        let cur_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let cur_tok: ThemeTokens = use_live_tokens(tokens);
         let cp: ThemePalette = cur_tok.get_palette();
         let cg: ThemeGeometry = cur_tok.get_geometry();
         let ws_name: String = st_brand.workspace_folder_name();
@@ -66,6 +286,7 @@ pub fn mount_history_pane(state: &AgentClientState, tokens: ThemeTokens) -> Node
                 { ws_name }
             }
         };
+        mark_history_nodes_theme_owned(&[label_node]);
         vec![label_node]
     };
     let brand_host_style: Style = style! {
@@ -100,11 +321,17 @@ pub fn mount_history_pane(state: &AgentClientState, tokens: ThemeTokens) -> Node
         TextColor(pal.get_muted_foreground())
         Padding(Edges::new(SPACE_XS, SPACE_SM, 2.0, SPACE_SM))
     };
+    let sec_label_node: NodeId = view! {
+        text {
+            style: sec_label_style
+            { HIST_SEC_WORKSPACE }
+        }
+    };
     let active_vid_sig: Signal<String> = state.get_active_plugin_view_id();
     let snaps_nav_sig: Signal<Vec<PluginStatusSnapshot>> = state.get_plugin_snapshots();
     let st_nav: AgentClientState = state.clone();
     let build_nav_rows = move || -> Vec<NodeId> {
-        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let live_tok: ThemeTokens = use_live_tokens(tokens);
         let lp: ThemePalette = live_tok.get_palette();
         let lg: ThemeGeometry = live_tok.get_geometry();
         let active_vid: String = active_vid_sig.get();
@@ -165,8 +392,12 @@ pub fn mount_history_pane(state: &AgentClientState, tokens: ThemeTokens) -> Node
                 PointerEvents::None
             };
             let paint_nav_icon = move |bounds: Rect, dl: &mut DisplayList| {
-                let cur_tok: ThemeTokens = live_tokens_untracked(live_tok);
-                let fg: Color = remap_theme_color(base_fg, live_tok, cur_tok);
+                let cur_pal: ThemePalette = live_tokens_untracked(live_tok).get_palette();
+                let fg: Color = if is_active {
+                    cur_pal.get_foreground()
+                } else {
+                    cur_pal.get_muted_foreground()
+                };
                 draw_exquisite_icon_by_key(&icon_key, bounds, dl, fg);
             };
             let txt_style: Style = style! {
@@ -210,6 +441,7 @@ pub fn mount_history_pane(state: &AgentClientState, tokens: ThemeTokens) -> Node
             attach_history_hover_paint(item, nav_hover);
             nodes.push(item);
         }
+        mark_history_nodes_theme_owned(&nodes);
         nodes
     };
     let nav_list_style: Style = style! {
@@ -227,17 +459,14 @@ pub fn mount_history_pane(state: &AgentClientState, tokens: ThemeTokens) -> Node
     let nav_section: NodeId = view! {
         column {
             style: nav_list_style
-            text {
-                style: sec_label_style
-                { HIST_SEC_WORKSPACE }
-            }
+            { sec_label_node }
             column {
                 style: nav_rows_host_style
                 bind_children: build_nav_rows
             }
         }
     };
-    let mid_divider: NodeId = EuvDivider::horizontal(tokens).mount();
+    let mid_divider: NodeId = EuvDivider::horizontal(init_tok).mount();
     let threads_heading_style: Style = style! {
         FontSize(10.0)
         FontWeight::SemiBold
@@ -253,13 +482,16 @@ pub fn mount_history_pane(state: &AgentClientState, tokens: ThemeTokens) -> Node
     };
     let threads_sig: Signal<Vec<AgentConversationThread>> = state.get_threads();
     let active_id_sig: Signal<String> = state.get_active_thread_id();
+    let run_states_sig: Signal<BTreeMap<String, ThreadSidebarRuntime>> =
+        state.get_thread_run_states();
     let st_list: AgentClientState = state.clone();
     let build_thread_rows = move || -> Vec<NodeId> {
-        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let live_tok: ThemeTokens = use_live_tokens(tokens);
         let lp: ThemePalette = live_tok.get_palette();
         let lg: ThemeGeometry = live_tok.get_geometry();
         let threads: Vec<AgentConversationThread> = threads_sig.get();
         let active_id: String = active_id_sig.get();
+        let run_states: BTreeMap<String, ThreadSidebarRuntime> = run_states_sig.get();
         if threads.is_empty() {
             let empty_style: Style = style! {
                 FontSize(12.0)
@@ -272,68 +504,141 @@ pub fn mount_history_pane(state: &AgentClientState, tokens: ThemeTokens) -> Node
                     { HIST_EMPTY_LABEL }
                 }
             };
+            mark_history_nodes_theme_owned(&[empty_node]);
             return vec![empty_node];
         }
         let mut rows: Vec<NodeId> = Vec::with_capacity(threads.len());
+        let row_radius: f32 = lg.get_radius_sm();
         for entry in threads.iter() {
             let is_active: bool = entry.get_id().as_str() == active_id.as_str();
             let thread_id: String = entry.get_id().clone();
+            let runtime_opt: Option<&ThreadSidebarRuntime> = run_states.get(thread_id.as_str());
+            let status: ThreadRunStatus = runtime_opt
+                .map(|rt: &ThreadSidebarRuntime| rt.get_status())
+                .unwrap_or_else(|| entry.get_last_run_status());
+            let elapsed_secs: u64 = runtime_opt
+                .map(|rt: &ThreadSidebarRuntime| rt.get_elapsed_secs())
+                .unwrap_or_else(|| entry.get_last_run_duration_secs());
+            let pending_approvals: usize = runtime_opt
+                .map(|rt: &ThreadSidebarRuntime| rt.get_pending_approval_count())
+                .unwrap_or(0);
+            let active_hint: &str = runtime_opt
+                .map(|rt: &ThreadSidebarRuntime| rt.get_active_tool_hint().as_str())
+                .unwrap_or("");
+            let is_approval: bool = status == ThreadRunStatus::AwaitingApproval;
+            let (row_bg, row_border, hover_bg, row_eff_bg): (Color, Border, Color, Color) =
+                if is_approval {
+                    let warn_col: Color = lp.get_warning();
+                    let bg_alpha: u8 = if is_active {
+                        HIST_APPROVAL_ACTIVE_BG_ALPHA
+                    } else {
+                        HIST_APPROVAL_BG_ALPHA
+                    };
+                    let fill: Color = blend_over(warn_col.with_alpha(bg_alpha), lp.get_card());
+                    let h_fill: Color = blend_over(
+                        warn_col.with_alpha(HIST_APPROVAL_HOVER_ALPHA),
+                        lp.get_card(),
+                    );
+                    let border: Border = Border::new(HIST_APPROVAL_BORDER_PX, warn_col);
+                    (fill, border, h_fill, fill)
+                } else {
+                    let fill: Color = if is_active {
+                        lp.get_accent()
+                    } else {
+                        COLOR_TRANSPARENT
+                    };
+                    let eff: Color = if is_active {
+                        lp.get_accent()
+                    } else {
+                        lp.get_card()
+                    };
+                    (
+                        fill,
+                        Border::new(0.0, COLOR_TRANSPARENT),
+                        lp.get_accent(),
+                        eff,
+                    )
+                };
+            let title_fg: Color = lp.readable_foreground_with(lp.get_foreground(), row_eff_bg);
+            let meta_fg: Color = if is_approval {
+                lp.readable_foreground_with(lp.get_foreground(), row_eff_bg)
+            } else {
+                lp.get_muted_foreground()
+            };
+            let (badge_opt, meta_line, a11y_suffix): (Option<NodeId>, String, String) =
+                build_thread_status_decoration(
+                    entry,
+                    status,
+                    elapsed_secs,
+                    pending_approvals,
+                    active_hint,
+                    row_eff_bg,
+                    lp,
+                );
             let st_sel: AgentClientState = st_list.clone();
             let on_select = move |_: &UiEvent| {
                 st_sel.select_thread(&thread_id);
             };
-            let row_bg: Color = if is_active {
-                lp.get_accent()
-            } else {
-                COLOR_TRANSPARENT
-            };
-            let title_weight: FontWeight = if is_active {
+            let title_weight: FontWeight = if is_active || is_approval {
                 FontWeight::Medium
             } else {
                 FontWeight::Normal
             };
             let row_title_style: Style = style! {
-                Width(Length::Percent(100.0))
+                FlexGrow(1.0)
+                FlexShrink(1.0)
+                MinWidth(Length::Px(0.0))
                 FontSize(13.0)
                 title_weight
-                TextColor(lp.get_foreground())
+                TextColor(title_fg)
                 Overflow::Hidden
                 TextOverflow::Ellipsis
+                PointerEvents::None
+            };
+            let title_row_style: Style = style! {
+                Width(Length::Percent(100.0))
+                FlexDirection::Row
+                AlignItems::Center
+                JustifyContent::SpaceBetween
+                Gap(6.0)
+                PointerEvents::None
             };
             let row_meta_style: Style = style! {
                 Width(Length::Percent(100.0))
                 FontSize(11.0)
-                TextColor(lp.get_muted_foreground())
+                TextColor(meta_fg)
                 Overflow::Hidden
                 TextOverflow::Ellipsis
+                PointerEvents::None
             };
             let item_style: Style = style! {
                 Width(Length::Percent(100.0))
                 FlexDirection::Column
                 Gap(2.0)
                 Padding(Edges::new(6.0, SPACE_SM, 6.0, SPACE_SM))
-                Radius(lg.get_radius_sm())
+                Radius(row_radius)
                 Background(row_bg)
+                Border::new(row_border.get_width(), row_border.get_color())
                 Overflow::Hidden
                 FlexShrink(0.0)
                 CursorIcon::Pointer
             };
-            let meta_line: String = format!(
-                "{} {HIST_MSG_SUFFIX} · {}",
-                entry.get_messages().len(),
-                entry.get_updated_at()
-            );
             let title_text: String = entry.get_title().clone();
-            let item_a11y: String = title_text.clone();
+            let item_a11y: String = format!("{title_text}{a11y_suffix}");
+            let mut title_row_node: NodeId = NodeId::default();
             let item_node: NodeId = view! {
                 column {
                     style: item_style
                     role: A11yRole::Button
                     a11y_label: item_a11y
                     on_click: on_select
-                    text {
-                        style: row_title_style
-                        { title_text }
+                    row {
+                        node_ref: title_row_node
+                        style: title_row_style
+                        text {
+                            style: row_title_style
+                            { title_text }
+                        }
                     }
                     text {
                         style: row_meta_style
@@ -341,20 +646,31 @@ pub fn mount_history_pane(state: &AgentClientState, tokens: ThemeTokens) -> Node
                     }
                 }
             };
+            if let Some(badge_node) = badge_opt {
+                let ctx_b: Context = current_context();
+                ctx_b.get_scene().with_write(
+                    |tree: &mut SceneTree| {
+                        tree.append_child(title_row_node, badge_node);
+                    },
+                    (),
+                );
+            }
             let row_hover: PaintStyle = style! {
-                Background(lp.get_accent())
-                Radius(lg.get_radius_sm())
+                Background(hover_bg)
+                Border::new(row_border.get_width(), row_border.get_color())
+                Radius(row_radius)
             }
             .get_paint();
             attach_history_hover_paint(item_node, row_hover);
             rows.push(item_node);
         }
+        mark_history_nodes_theme_owned(&rows);
         rows
     };
     let list_col_style: Style = style! {
         Width(Length::Percent(100.0))
         FlexDirection::Column
-        Gap(2.0)
+        Gap(3.0)
         Padding(Edges::new(2.0, 6.0, SPACE_SM, 6.0))
         FlexShrink(0.0)
     };
@@ -374,7 +690,7 @@ pub fn mount_history_pane(state: &AgentClientState, tokens: ThemeTokens) -> Node
             }
         }
     };
-    let footer_divider: NodeId = EuvDivider::horizontal(tokens).mount();
+    let footer_divider: NodeId = EuvDivider::horizontal(init_tok).mount();
     let st_models: AgentClientState = state.clone();
     let on_models = move |_: &UiEvent| {
         st_models.close_overlay(OverlayLayer::TabletHistoryDrawer);
@@ -384,7 +700,7 @@ pub fn mount_history_pane(state: &AgentClientState, tokens: ThemeTokens) -> Node
         AppIconGlyph::Cpu,
         HIST_BTN_MODELS,
         SHELL_ICON_BTN_SIZE_PX,
-        tokens,
+        init_tok,
         on_models,
     );
     let st_settings: AgentClientState = state.clone();
@@ -396,7 +712,7 @@ pub fn mount_history_pane(state: &AgentClientState, tokens: ThemeTokens) -> Node
         AppIconGlyph::Gear,
         HIST_BTN_SETTINGS,
         SHELL_ICON_BTN_SIZE_PX,
-        tokens,
+        init_tok,
         on_settings,
     );
     let footer_row_style: Style = style! {
@@ -421,7 +737,7 @@ pub fn mount_history_pane(state: &AgentClientState, tokens: ThemeTokens) -> Node
         FlexDirection::Column
         Background(pal.get_card())
     };
-    view! {
+    let pane_node: NodeId = view! {
         column {
             style: pane_style
             { top_header }
@@ -432,5 +748,60 @@ pub fn mount_history_pane(state: &AgentClientState, tokens: ThemeTokens) -> Node
             { footer_divider }
             { utility_footer }
         }
-    }
+    };
+    let ctx: Context = current_context();
+    let handle_theme: SceneHandle = ctx.get_scene().clone();
+    let (pane_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        Effect::new(move || {
+            let live_tok: ThemeTokens = use_live_tokens(tokens);
+            let lp: ThemePalette = live_tok.get_palette();
+            handle_theme.with_write(
+                |tree: &mut SceneTree| {
+                    mark_theme_owned(
+                        tree,
+                        &[
+                            pane_node,
+                            sec_label_node,
+                            threads_heading,
+                            mid_divider,
+                            footer_divider,
+                        ],
+                    );
+                    if let Some(node) = tree.get_node_mut(pane_node) {
+                        let _: &mut PaintStyle = node
+                            .get_mut_style()
+                            .get_mut_paint()
+                            .set_background(Some(lp.get_card()));
+                        tree.mark_dirty(pane_node, DIRTY_PAINT);
+                    }
+                    for &heading_id in [sec_label_node, threads_heading].iter() {
+                        if let Some(node) = tree.get_node_mut(heading_id) {
+                            let _: &mut TextStyle = node
+                                .get_mut_style()
+                                .get_mut_text()
+                                .set_color(lp.get_muted_foreground());
+                            tree.mark_dirty(heading_id, DIRTY_PAINT);
+                        }
+                    }
+                    for &div_id in [mid_divider, footer_divider].iter() {
+                        if let Some(node) = tree.get_node_mut(div_id) {
+                            let _: &mut PaintStyle = node
+                                .get_mut_style()
+                                .get_mut_paint()
+                                .set_background(Some(lp.get_border()));
+                            tree.mark_dirty(div_id, DIRTY_PAINT);
+                        }
+                    }
+                },
+                (),
+            );
+        })
+    });
+    ctx.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.attach_scope(pane_node, pane_scope);
+        },
+        (),
+    );
+    pane_node
 }

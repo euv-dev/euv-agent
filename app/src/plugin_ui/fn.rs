@@ -272,7 +272,7 @@ fn mount_plugin_output_stream(
         state.get_plugin_view_outputs();
     let st_blocks: AgentClientState = state.clone();
     let build_live_blocks = move || -> Vec<NodeId> {
-        let cur_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let cur_tok: ThemeTokens = use_live_tokens(tokens);
         let cur_pal: ThemePalette = cur_tok.get_palette();
         let map: BTreeMap<String, Vec<DynamicUiBlock>> = outputs_sig.get();
         let active_blocks: Vec<DynamicUiBlock> = map
@@ -850,7 +850,7 @@ fn mount_minimal_voice_view(state: &AgentClientState, tokens: ThemeTokens) -> No
     };
     let st_auto_spk: AgentClientState = state.clone();
     let build_auto_speak_slot = move || -> Vec<NodeId> {
-        let cur_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let cur_tok: ThemeTokens = use_live_tokens(live_tok);
         let is_on: bool = cfg_sig.get().get_auto_speak_replies();
         let st_t: AgentClientState = st_auto_spk.clone();
         let on_t = move |_: &UiEvent| {
@@ -904,7 +904,7 @@ fn mount_minimal_voice_view(state: &AgentClientState, tokens: ThemeTokens) -> No
     };
     let st_auto_sub: AgentClientState = state.clone();
     let build_auto_submit_slot = move || -> Vec<NodeId> {
-        let cur_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let cur_tok: ThemeTokens = use_live_tokens(live_tok);
         let is_on: bool = cfg_sig.get().get_auto_submit_dictation();
         let st_t: AgentClientState = st_auto_sub.clone();
         let on_t = move |_: &UiEvent| {

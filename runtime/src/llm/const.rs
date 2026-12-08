@@ -40,8 +40,8 @@ pub const LLM_PROBE_TIMEOUT_SECS: u64 = 20;
 /// Maximum iterative tool-calling rounds per single agent turn preventing runaway loops.
 pub const MAX_AGENT_TOOL_STEPS: usize = 40;
 
-/// Maximum automatic continuation retries per turn when a model stops prematurely with empty output, `max_tokens` truncation, or plan-only narration.
-pub const MAX_PREMATURE_STOP_RETRIES: usize = 2;
+/// Maximum automatic continuation retries per turn when a model stops prematurely with empty output, thinking-only output, `max_tokens` truncation, or plan-only narration.
+pub const MAX_PREMATURE_STOP_RETRIES: usize = 3;
 
 /// Built-in static autonomous execution system prompt emitted first in every agent turn for KV-cache stability and reliable tool-driven completion.
 pub const BUILTIN_AGENT_EXECUTION_PROMPT: &str = "You are an autonomous task-execution and coding agent inside euv-agent.\n\nExecution Contract:\n1. NEVER stop after stating a plan, greeting, or announcing what you will do next. Immediately invoke the required tools (`list_directory`, `read_file`, `search_files`, `edit_file`, `write_file`, `run_command`, `git_clone`, etc.) and keep iterating until the user's request is 100% completed and verified.\n2. For multi-step or coding tasks: inspect relevant files first, make exact surgical edits (`edit_file` for targeted changes, `write_file` for new files), verify your work via `run_command` (build, test, or check), fix any errors you discover, and ONLY return a final non-tool summary once the task is genuinely complete (or genuinely blocked on user input or permission approval).\n3. If you need client controls, schedules, voice, analytics, sub-agents, or MCP tools not currently listed in your toolset, call `expand_toolset` immediately instead of giving up.\n4. Keep responses concise, factual, and grounded strictly in observed tool outputs.";
@@ -881,6 +881,70 @@ pub const ERR_TOOL_CANCELLED_CODE: &str = "cancelled";
 pub const MSG_TOOL_CANCELLED_BEFORE_EXEC: &str =
     "Tool call was cancelled or skipped before execution completed.";
 
+/// Auto-continuation prompt nudging the model when it emitted only internal thinking with no tool call or final answer.
+pub const MSG_CONTINUE_THINKING_ONLY_PROMPT: &str = "You completed internal reasoning without outputting a tool call or final answer. Immediately invoke the required tools or provide the complete final answer now.";
+
+/// JSON key `thinking` in Anthropic thinking content blocks and deltas.
+pub const JKEY_THINKING: &str = "thinking";
+
+/// JSON key `signature` in Anthropic thinking content blocks and signature deltas.
+pub const JKEY_SIGNATURE: &str = "signature";
+
+/// JSON block type literal `thinking` for Anthropic extended thinking blocks.
+pub const JVAL_THINKING: &str = "thinking";
+
+/// JSON block type literal `redacted_thinking` for Anthropic opaque redacted thinking blocks.
+pub const JVAL_REDACTED_THINKING: &str = "redacted_thinking";
+
+/// Anthropic SSE delta type for incremental thinking text chunks.
+pub const SSE_DELTA_THINKING: &str = "thinking_delta";
+
+/// Anthropic SSE delta type for incremental thinking signature chunks.
+pub const SSE_DELTA_SIGNATURE: &str = "signature_delta";
+
+/// JSON pointer `/usage/cache_creation_input_tokens` for Anthropic prompt cache creation tokens.
+pub const JPTR_USAGE_CACHE_CREATION_INPUT_TOKENS: &str = "/usage/cache_creation_input_tokens";
+
+/// JSON pointer `/usage/cache_read_input_tokens` for Anthropic prompt cache read tokens.
+pub const JPTR_USAGE_CACHE_READ_INPUT_TOKENS: &str = "/usage/cache_read_input_tokens";
+
+/// JSON pointer `/message/usage/cache_creation_input_tokens` for Anthropic `message_start` SSE events.
+pub const JPTR_ANTHROPIC_MSG_CACHE_CREATION_TOKENS: &str =
+    "/message/usage/cache_creation_input_tokens";
+
+/// JSON pointer `/message/usage/cache_read_input_tokens` for Anthropic `message_start` SSE events.
+pub const JPTR_ANTHROPIC_MSG_CACHE_READ_TOKENS: &str = "/message/usage/cache_read_input_tokens";
+
+/// JSON pointer `/message/usage/output_tokens` for Anthropic `message_start` SSE events.
+pub const JPTR_ANTHROPIC_MSG_OUTPUT_TOKENS: &str = "/message/usage/output_tokens";
+
+/// Opening inline reasoning tag emitted by open-weight reasoning models inside `delta.content`.
+pub const THINK_TAG_OPEN: &str = "<think>";
+
+/// Closing inline reasoning tag emitted by open-weight reasoning models inside `delta.content`.
+pub const THINK_TAG_CLOSE: &str = "</think>";
+
+/// OpenAI Responses SSE event type for incremental reasoning summary text chunks.
+pub const SSE_EV_RESPONSE_REASONING_SUMMARY_DELTA: &str = "response.reasoning_summary_text.delta";
+
+/// OpenAI Responses SSE event type for incremental raw reasoning text chunks.
+pub const SSE_EV_RESPONSE_REASONING_TEXT_DELTA: &str = "response.reasoning_text.delta";
+
+/// OpenAI Responses output item type literal `reasoning`.
+pub const JVAL_REASONING: &str = "reasoning";
+
+/// JSON key `summary` in OpenAI Responses reasoning output items.
+pub const JKEY_SUMMARY: &str = "summary";
+
+/// JSON key `thought` flagging internal thinking parts in Gemini responses.
+pub const JKEY_THOUGHT: &str = "thought";
+
+/// JSON key `thoughtSignature` (camelCase) echoed alongside Gemini `functionCall` parts.
+pub const JKEY_THOUGHT_SIGNATURE: &str = "thoughtSignature";
+
+/// JSON key `thought_signature` (snake_case) fallback in Gemini proxies.
+pub const JKEY_THOUGHT_SIGNATURE_SNAKE: &str = "thought_signature";
+
 pub(crate) const PARAM_DESC_THREAD_ID: &str = "Target conversation thread identifier.";
 
 pub(crate) const PARAM_DESC_LAST_N: &str = "Optional maximum number of trailing messages to read.";
@@ -1132,4 +1196,34 @@ pub(crate) const PREMATURE_BLOCKER_MARKERS: [&str; 15] = [
     "need your input",
     "permission denied",
     "blocked by",
+];
+
+pub(crate) const PREMATURE_POLITE_CLOSING_MARKERS: [&str; 5] = [
+    "let me know",
+    "feel free to",
+    "if you need anything",
+    "如有需要",
+    "如需",
+];
+
+pub(crate) const PREMATURE_MIDTASK_MAX_CHARS: usize = 240;
+
+pub(crate) const PREMATURE_MIDTASK_MARKERS: [&str; 17] = [
+    "接下来我将",
+    "接下来我来",
+    "接下来我会",
+    "下面我将",
+    "下面我来",
+    "下面我会",
+    "现在我将",
+    "现在我来",
+    "开始修改",
+    "开始执行",
+    "i will now ",
+    "i'll now ",
+    "next, i will ",
+    "next, i'll ",
+    "now let me ",
+    "i'm going to ",
+    "i am going to ",
 ];

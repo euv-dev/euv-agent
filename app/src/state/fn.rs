@@ -584,3 +584,120 @@ pub(crate) fn save_recent_workspaces(client_config_path: &Path, recent: &[String
         }
     }
 }
+
+/// Formats an elapsed duration in whole seconds into a concise sidebar badge string (`0s`, `12s`, `1m 05s`, `1h 02m`).
+///
+/// # Arguments
+///
+/// - `u64` - Elapsed duration in whole seconds.
+///
+/// # Returns
+///
+/// - `String` - Compact formatted duration string.
+#[must_use]
+pub fn format_elapsed_compact(secs: u64) -> String {
+    if secs < 60 {
+        format!("{secs}s")
+    } else if secs < 3600 {
+        let mins: u64 = secs / 60;
+        let rem_secs: u64 = secs % 60;
+        format!("{mins}m {rem_secs:02}s")
+    } else {
+        let hours: u64 = secs / 3600;
+        let rem_mins: u64 = (secs % 3600) / 60;
+        format!("{hours}h {rem_mins:02}m")
+    }
+}
+
+/// Builds a strictly alternating protocol-level [`LlmChatMessage`] history from UI chat messages, omitting empty assistant turns, slash commands, and local `Agent Client` UI notices so `AnthropicMessages` never sees consecutive assistant roles.
+///
+/// # Arguments
+///
+/// - `&[ChatMessageData]` - Persisted UI chat messages for the target conversation thread.
+/// - `&str` - Fallback user instruction appended when the filtered history is empty or ends on an assistant turn.
+///
+/// # Returns
+///
+/// - `Vec<LlmChatMessage>` - Clean, strictly alternating protocol message list ready for upstream LLM dispatch.
+#[must_use]
+pub fn build_llm_history_from_messages(
+    messages: &[ChatMessageData],
+    fallback_prompt: &str,
+) -> Vec<LlmChatMessage> {
+    let mut llm_history: Vec<LlmChatMessage> = Vec::with_capacity(messages.len().saturating_add(1));
+    for msg in messages.iter() {
+        let trimmed: &str = msg.get_content().trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let next_pair: Option<(LlmMessageRole, String)> = match msg.get_role() {
+            ChatRole::User => {
+                if trimmed.starts_with('/') {
+                    None
+                } else {
+                    Some((LlmMessageRole::User, msg.get_content().clone()))
+                }
+            }
+            ChatRole::Assistant => {
+                let is_client_banner: bool = msg.get_author().as_str() == CHAT_AUTHOR_CLIENT
+                    && !trimmed.contains(COMPACT_HEADER_MARKER);
+                if is_client_banner {
+                    None
+                } else if llm_history.is_empty() {
+                    Some((LlmMessageRole::User, msg.get_content().clone()))
+                } else {
+                    Some((LlmMessageRole::Assistant, msg.get_content().clone()))
+                }
+            }
+            ChatRole::System => None,
+        };
+        if let Some((role, content)) = next_pair {
+            if let Some(last) = llm_history.last_mut()
+                && last.get_role() == role
+            {
+                let merged: String = format!("{}\n\n{content}", last.get_content());
+                let _: &mut LlmChatMessage = last.set_content(merged);
+            } else {
+                llm_history.push(LlmChatMessage::new(role, content));
+            }
+        }
+    }
+    if (llm_history.is_empty()
+        || llm_history
+            .last()
+            .is_some_and(|m: &LlmChatMessage| m.get_role() != LlmMessageRole::User))
+        && !fallback_prompt.trim().is_empty()
+    {
+        llm_history.push(LlmChatMessage::new(
+            LlmMessageRole::User,
+            fallback_prompt.to_string(),
+        ));
+    }
+    llm_history
+}
+
+/// Inserts or updates a single [`AgentCallRecord`] by ID inside `records`, preserving any existing non-empty `message_id`.
+///
+/// # Arguments
+///
+/// - `&mut Vec<AgentCallRecord>` - Target call record list to mutate in place.
+/// - `AgentCallRecord` - Incoming live or completed call record.
+pub(crate) fn upsert_call_record_in_vec(
+    records: &mut Vec<AgentCallRecord>,
+    record: AgentCallRecord,
+) {
+    if let Some(existing) = records
+        .iter_mut()
+        .find(|item: &&mut AgentCallRecord| item.get_id() == record.get_id())
+    {
+        let keep_msg_id: String = if record.get_message_id().is_empty() {
+            existing.get_message_id().clone()
+        } else {
+            record.get_message_id().clone()
+        };
+        *existing = record;
+        let _: &mut AgentCallRecord = existing.set_message_id(keep_msg_id);
+    } else {
+        records.push(record);
+    }
+}

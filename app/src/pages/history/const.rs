@@ -33,3 +33,42 @@ pub const HIST_EMPTY_LABEL: &str = "No threads yet";
 
 /// Suffix label for per-thread message count caption.
 pub const HIST_MSG_SUFFIX: &str = "msgs";
+
+/// Compact amber warning badge label when a thread is paused awaiting user permission approval.
+pub const HIST_STATUS_APPROVAL: &str = "Approval";
+
+/// Compact live status label when a thread has an active agent turn running.
+pub const HIST_STATUS_RUNNING: &str = "Running";
+
+/// Compact status label when a thread's latest agent turn failed.
+pub const HIST_STATUS_FAILED: &str = "Failed";
+
+/// Indicator glyph rendered beside a running thread's live elapsed timer.
+pub const HIST_GLYPH_RUNNING: &str = "●";
+
+/// Warning glyph rendered inside a paused approval-awaiting thread badge.
+pub const HIST_GLYPH_APPROVAL: &str = "!";
+
+/// Success checkmark glyph rendered inside a completed thread badge.
+pub const HIST_GLYPH_DONE: &str = "✓";
+
+/// Failure cross glyph rendered inside a failed thread badge.
+pub const HIST_GLYPH_FAILED: &str = "✕";
+
+/// Subtle amber warning surface fill alpha (`~0.14`) applied to inactive threads awaiting approval.
+pub(crate) const HIST_APPROVAL_BG_ALPHA: u8 = 36;
+
+/// Elevated amber warning surface fill alpha (`~0.21`) applied to the active thread when awaiting approval.
+pub(crate) const HIST_APPROVAL_ACTIVE_BG_ALPHA: u8 = 54;
+
+/// Amber warning hover surface fill alpha (`~0.25`) preserving clear readability on pointer hover.
+pub(crate) const HIST_APPROVAL_HOVER_ALPHA: u8 = 64;
+
+/// Subtle semantic tint alpha used for compact sidebar status badge pills.
+pub(crate) const HIST_BADGE_TINT_ALPHA: u8 = 32;
+
+/// Slightly stronger amber tint alpha used for the approval warning badge pill.
+pub(crate) const HIST_APPROVAL_BADGE_ALPHA: u8 = 52;
+
+/// Border stroke thickness in logical pixels highlighting a paused approval-awaiting thread row.
+pub(crate) const HIST_APPROVAL_BORDER_PX: f32 = 1.0;

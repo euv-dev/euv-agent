@@ -436,6 +436,39 @@ pub const CHAT_CONTEXT_RING_A11Y: &str = "Context window occupancy";
 /// Edge dimension in logical pixels for the GPU annular circular context occupancy ring canvas.
 pub const CHAT_CONTEXT_RING_CANVAS_PX: f32 = 18.0;
 
+/// Syntax language tag passed to `EuvCodeBlock` for formatted JSON tool call payloads.
+pub const CHAT_CODE_LANG_JSON: &str = "json";
+
+/// Syntax language tag passed to `EuvCodeBlock` for plain-text tool call outputs.
+pub const CHAT_CODE_LANG_TEXT: &str = "text";
+
+/// Compact live status badge label rendered inside an active streaming thinking card.
+pub const CHAT_REASONING_LIVE_BADGE: &str = "Thinking";
+
+/// Compact header title rendered inside a persisted collapsible thinking process card.
+pub const CHAT_REASONING_TITLE: &str = "Thinking process";
+
+/// Unit suffix appended to the character count caption on a collapsible thinking card.
+pub const CHAT_REASONING_CHARS_SUFFIX: &str = "chars";
+
+/// Accessibility label for copying a thinking process trace to the clipboard.
+pub const CHAT_REASONING_A11Y_COPY: &str = "Copy thinking process text";
+
+/// Log message recorded when a thinking process trace is copied to the clipboard.
+pub const CHAT_LOG_COPIED_REASONING: &str = "Copied thinking process to clipboard";
+
+/// Subtle compact status caption shown while streaming before any thinking, tool calls, or reply text arrives.
+pub const CHAT_STREAMING_WORKING_LABEL: &str = "Working…";
+
+/// Maximum viewport height in logical pixels for the formatted JSON input `EuvCodeBlock` inside expanded tool call cards.
+pub const CHAT_CALL_INPUT_MAX_HEIGHT_PX: f32 = 220.0;
+
+/// Maximum viewport height in logical pixels for the formatted output `EuvCodeBlock` inside expanded tool call cards.
+pub const CHAT_CALL_OUTPUT_MAX_HEIGHT_PX: f32 = 260.0;
+
+/// Maximum scrollable body height in logical pixels for expanded thinking process cards.
+pub const CHAT_REASONING_MAX_HEIGHT_PX: f32 = 220.0;
+
 /// Angular tessellation segment count for smooth annular ring progress arc sweeps.
 pub(crate) const CHAT_CONTEXT_RING_SEGMENTS: usize = 36;
 

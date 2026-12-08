@@ -447,8 +447,9 @@ fn mount_recent_workspace_chip<F>(
 where
     F: Fn(&UiEvent) + 'static,
 {
-    let pal: ThemePalette = tokens.get_palette();
-    let geo: ThemeGeometry = tokens.get_geometry();
+    let init_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let pal: ThemePalette = init_tok.get_palette();
+    let geo: ThemeGeometry = init_tok.get_geometry();
     let bg: Color = if is_active {
         pal.get_primary()
     } else {
@@ -497,6 +498,7 @@ where
         Radius(RADIUS_PILL)
     }
     .get_paint();
+    let mut lbl_node: NodeId = NodeId::default();
     let chip_node: NodeId = view! {
         row {
             style: chip_style
@@ -504,17 +506,77 @@ where
             a11y_label: path_str
             on_click: on_click
             text {
+                node_ref: lbl_node
                 style: lbl_style
                 { short_label }
             }
         }
     };
     let ctx: Context = current_context();
+    let handle_theme: SceneHandle = ctx.get_scene().clone();
+    let prev_key: Cell<ThemeKey> = Cell::new(init_tok.key());
+    let (chip_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        Effect::new(move || {
+            let live_tok: ThemeTokens = use_live_tokens(init_tok);
+            if prev_key.replace(live_tok.key()) == live_tok.key() {
+                return;
+            }
+            let lp: ThemePalette = live_tok.get_palette();
+            let lg: ThemeGeometry = live_tok.get_geometry();
+            let next_bg: Color = if is_active {
+                lp.get_primary()
+            } else {
+                lp.get_card()
+            };
+            let next_fg: Color = if is_active {
+                lp.readable_foreground_with(lp.get_primary_foreground(), next_bg)
+            } else {
+                lp.get_foreground()
+            };
+            let next_border: Color = if is_active {
+                lp.get_primary()
+            } else {
+                lp.get_border()
+            };
+            let next_hover_bg: Color = if is_active {
+                blend_over(lp.get_foreground().with_alpha(24), next_bg)
+            } else {
+                lp.get_muted()
+            };
+            let next_hover: PaintStyle = style! {
+                Background(next_hover_bg)
+                Border::new(lg.get_border_width(), next_border)
+                Radius(RADIUS_PILL)
+            }
+            .get_paint();
+            handle_theme.with_write(
+                |tree: &mut SceneTree| {
+                    if let Some(node) = tree.get_node_mut(chip_node) {
+                        let _: &mut PaintStyle = node
+                            .get_mut_style()
+                            .get_mut_paint()
+                            .set_background(Some(next_bg))
+                            .set_border(Border::new(lg.get_border_width(), next_border));
+                        let _: &mut SceneNode = node.set_hover_style(Some(next_hover));
+                        tree.mark_dirty(chip_node, DIRTY_PAINT);
+                    }
+                    if let Some(node) = tree.get_node_mut(lbl_node) {
+                        let _: &mut TextStyle =
+                            node.get_mut_style().get_mut_text().set_color(next_fg);
+                        tree.mark_dirty(lbl_node, DIRTY_PAINT);
+                    }
+                },
+                (),
+            );
+        })
+    });
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
             if let Some(node) = tree.get_node_mut(chip_node) {
                 let _: &mut SceneNode = node.set_hover_style(Some(hover_paint));
             }
+            mark_theme_owned(tree, &[chip_node, lbl_node]);
+            tree.attach_scope(chip_node, chip_scope);
         },
         (),
     );
@@ -893,8 +955,9 @@ fn mount_settings_icon_toggle_btn<F>(
 where
     F: Fn(&UiEvent) + 'static,
 {
-    let pal: ThemePalette = tokens.get_palette();
-    let geo: ThemeGeometry = tokens.get_geometry();
+    let init_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let pal: ThemePalette = init_tok.get_palette();
+    let geo: ThemeGeometry = init_tok.get_geometry();
     let idle_bg: Color = if active {
         pal.get_accent()
     } else {
@@ -905,11 +968,6 @@ where
         pal.get_primary()
     } else {
         pal.get_border()
-    };
-    let base_fg: Color = if active {
-        pal.get_foreground()
-    } else {
-        pal.get_muted_foreground()
     };
     let icon_side: f32 = (SET_ICON_BTN_PX - 12.0).max(12.0);
     let btn_style: Style = style! {
@@ -936,11 +994,16 @@ where
         PointerEvents::None
     };
     let paint_glyph = move |bounds: Rect, dl: &mut DisplayList| {
-        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
-        let fg: Color = remap_theme_color(base_fg, tokens, live_tok);
+        let lp: ThemePalette = live_tokens_untracked(init_tok).get_palette();
+        let fg: Color = if active {
+            lp.get_foreground()
+        } else {
+            lp.get_muted_foreground()
+        };
         draw_app_icon_glyph(glyph, bounds, dl, fg);
     };
     let label_str: String = a11y_label.to_string();
+    let mut icon_node: NodeId = NodeId::default();
     let btn: NodeId = view! {
         row {
             style: btn_style
@@ -948,17 +1011,63 @@ where
             a11y_label: label_str
             on_click: on_click
             canvas {
+                node_ref: icon_node
                 style: icon_style
                 painter: paint_glyph
             }
         }
     };
     let ctx: Context = current_context();
+    let handle_theme: SceneHandle = ctx.get_scene().clone();
+    let prev_key: Cell<ThemeKey> = Cell::new(init_tok.key());
+    let (toggle_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        Effect::new(move || {
+            let live_tok: ThemeTokens = use_live_tokens(init_tok);
+            if prev_key.replace(live_tok.key()) == live_tok.key() {
+                return;
+            }
+            let lp: ThemePalette = live_tok.get_palette();
+            let lg: ThemeGeometry = live_tok.get_geometry();
+            let next_idle: Color = if active {
+                lp.get_accent()
+            } else {
+                COLOR_TRANSPARENT
+            };
+            let next_border: Color = if active {
+                lp.get_primary()
+            } else {
+                lp.get_border()
+            };
+            let next_hover: PaintStyle = style! {
+                Background(lp.get_accent())
+                Border::new(lg.get_border_width(), next_border)
+                Radius(lg.get_radius_md())
+            }
+            .get_paint();
+            handle_theme.with_write(
+                |tree: &mut SceneTree| {
+                    if let Some(node) = tree.get_node_mut(btn) {
+                        let _: &mut PaintStyle = node
+                            .get_mut_style()
+                            .get_mut_paint()
+                            .set_background(Some(next_idle))
+                            .set_border(Border::new(lg.get_border_width(), next_border));
+                        let _: &mut SceneNode = node.set_hover_style(Some(next_hover));
+                        tree.mark_dirty(btn, DIRTY_PAINT);
+                    }
+                    tree.mark_dirty(icon_node, DIRTY_PAINT);
+                },
+                (),
+            );
+        })
+    });
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
             if let Some(node) = tree.get_node_mut(btn) {
                 let _: &mut SceneNode = node.set_hover_style(Some(hover_paint));
             }
+            mark_theme_owned(tree, &[btn]);
+            tree.attach_scope(btn, toggle_scope);
         },
         (),
     );
@@ -1601,8 +1710,9 @@ fn mount_a2a_pill_btn<F>(
 where
     F: Fn(&UiEvent) + 'static,
 {
-    let pal: ThemePalette = tokens.get_palette();
-    let geo: ThemeGeometry = tokens.get_geometry();
+    let init_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let pal: ThemePalette = init_tok.get_palette();
+    let geo: ThemeGeometry = init_tok.get_geometry();
     let (idle_bg, hover_bg, fg, border_col): (Color, Color, Color, Color) = match tone {
         EuvTone::Primary => {
             let bg: Color = pal.get_primary();
@@ -1649,6 +1759,7 @@ where
         Radius(RADIUS_PILL)
     }
     .get_paint();
+    let mut lbl_node: NodeId = NodeId::default();
     let btn: NodeId = view! {
         row {
             style: btn_style
@@ -1656,17 +1767,80 @@ where
             a11y_label: a11y_label
             on_click: on_click
             text {
+                node_ref: lbl_node
                 style: lbl_style
                 { label }
             }
         }
     };
     let ctx: Context = current_context();
+    let handle_theme: SceneHandle = ctx.get_scene().clone();
+    let prev_key: Cell<ThemeKey> = Cell::new(init_tok.key());
+    let (pill_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        Effect::new(move || {
+            let live_tok: ThemeTokens = use_live_tokens(init_tok);
+            if prev_key.replace(live_tok.key()) == live_tok.key() {
+                return;
+            }
+            let lp: ThemePalette = live_tok.get_palette();
+            let lg: ThemeGeometry = live_tok.get_geometry();
+            let (next_idle, next_hov, next_fg, next_border): (Color, Color, Color, Color) =
+                match tone {
+                    EuvTone::Primary => {
+                        let bg: Color = lp.get_primary();
+                        let text_col: Color =
+                            lp.readable_foreground_with(lp.get_primary_foreground(), bg);
+                        let hov: Color = blend_over(lp.get_background().with_alpha(32), bg);
+                        (bg, hov, text_col, bg)
+                    }
+                    EuvTone::Destructive => {
+                        let bg: Color = lp.get_destructive();
+                        let text_col: Color =
+                            lp.readable_foreground_with(lp.get_destructive_foreground(), bg);
+                        let hov: Color = blend_over(lp.get_background().with_alpha(32), bg);
+                        (bg, hov, text_col, bg)
+                    }
+                    EuvTone::Neutral | EuvTone::Success | EuvTone::Warning => (
+                        lp.get_muted(),
+                        lp.get_accent(),
+                        lp.get_foreground(),
+                        lp.get_border(),
+                    ),
+                };
+            let next_hover: PaintStyle = style! {
+                Background(next_hov)
+                Border::new(lg.get_border_width(), next_border)
+                Radius(RADIUS_PILL)
+            }
+            .get_paint();
+            handle_theme.with_write(
+                |tree: &mut SceneTree| {
+                    if let Some(node) = tree.get_node_mut(btn) {
+                        let _: &mut PaintStyle = node
+                            .get_mut_style()
+                            .get_mut_paint()
+                            .set_background(Some(next_idle))
+                            .set_border(Border::new(lg.get_border_width(), next_border));
+                        let _: &mut SceneNode = node.set_hover_style(Some(next_hover));
+                        tree.mark_dirty(btn, DIRTY_PAINT);
+                    }
+                    if let Some(node) = tree.get_node_mut(lbl_node) {
+                        let _: &mut TextStyle =
+                            node.get_mut_style().get_mut_text().set_color(next_fg);
+                        tree.mark_dirty(lbl_node, DIRTY_PAINT);
+                    }
+                },
+                (),
+            );
+        })
+    });
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
             if let Some(node) = tree.get_node_mut(btn) {
                 let _: &mut SceneNode = node.set_hover_style(Some(hover_paint));
             }
+            mark_theme_owned(tree, &[btn, lbl_node]);
+            tree.attach_scope(btn, pill_scope);
         },
         (),
     );
@@ -2513,6 +2687,7 @@ fn mount_peer_interop_tab(
 /// - `NodeId` - Mounted tabbed settings studio body handle.
 #[must_use]
 pub fn mount_settings_modal_body(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
+    let tokens: ThemeTokens = live_tokens_untracked(tokens);
     let init_prefs: UserPreferences = state.get_user_preferences().get_untracked();
     let init_tele: TelemetryVisibility = init_prefs.get_telemetry();
     let init_mode: ThemeMode = state.get_theme().get_mode().get_untracked();

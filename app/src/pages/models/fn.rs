@@ -51,6 +51,7 @@ fn mount_model_text_field(
 /// - `NodeId` - Mounted scrollable custom model configuration container handle.
 #[must_use]
 pub fn mount_models_modal_body(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
+    let tokens: ThemeTokens = live_tokens_untracked(tokens);
     let store_sig: Signal<ModelConfigStore> = state.get_model_store();
     let st_saved: AgentClientState = state.clone();
     let build_saved_rows = move || -> Vec<NodeId> {

@@ -219,3 +219,9 @@ pub const CALL_SOURCE_CLIENT: &str = "client";
 
 /// Canonical source label for progressive skill loads.
 pub const CALL_SOURCE_SKILL: &str = "skill";
+
+/// Canonical block kind label for visible model thinking blocks (`"thinking"`).
+pub const THINKING_BLOCK_KIND_THINKING: &str = "thinking";
+
+/// Canonical block kind label for opaque redacted thinking blocks (`"redacted_thinking"`).
+pub const THINKING_BLOCK_KIND_REDACTED: &str = "redacted_thinking";

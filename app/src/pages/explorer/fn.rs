@@ -392,9 +392,13 @@ pub fn mount_code_tree_pane(state: &AgentClientState, tokens: ThemeTokens) -> No
             FlexShrink(0.0)
             PointerEvents::None
         };
-        let sec_chev_col: Color = vsc.get_chevron_fg();
         let paint_sec_chev = move |bounds: Rect, dl: &mut DisplayList| {
-            draw_disclosure_chevron(true, bounds, dl, sec_chev_col);
+            let cur_tok: ThemeTokens = live_tokens_untracked(live_tok);
+            let cur_mode: ThemeMode = cur_tok.get_mode();
+            let cur_bg: Color = cur_tok.get_palette().get_background();
+            let cur_vsc: VscodeExplorerPalette =
+                active_vscode_explorer_palette(cur_mode).with_surface_bg(cur_bg, cur_mode);
+            draw_disclosure_chevron(true, bounds, dl, cur_vsc.get_chevron_fg());
         };
         let build_ws_name = move || -> Vec<NodeId> {
             let cur_path: String = ws_path_sig.get();
@@ -683,7 +687,8 @@ pub fn mount_code_tree_pane(state: &AgentClientState, tokens: ThemeTokens) -> No
         };
         vec![inner_pane]
     };
-    let pal: ThemePalette = tokens.get_palette();
+    let init_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let pal: ThemePalette = init_tok.get_palette();
     let outer_style: Style = style! {
         Width(Length::Percent(100.0))
         Height(Length::Percent(100.0))
@@ -884,7 +889,7 @@ pub fn mount_code_editor_surface(
     };
     let bar_divider: NodeId = EuvDivider::horizontal(init_tok).mount();
     let build_stage_body = move || -> Vec<NodeId> {
-        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let live_tok: ThemeTokens = use_live_tokens(init_tok);
         let active_mode: CodeStageMode = mode_sig.get();
         let Some(preview) = preview_sig.get() else {
             let empty: NodeId = view! {
@@ -1040,14 +1045,37 @@ pub fn mount_code_viewer_modal(state: &AgentClientState, tokens: ThemeTokens) ->
     };
     attach_overlay_escape_handlers(&mut ctx, &[surface], state, OverlayLayer::CodeViewer);
     let prev_code_open: Cell<bool> = Cell::new(false);
+    let prev_code_theme: Cell<ThemeKey> = Cell::new(init_tok.key());
     let handle_open: SceneHandle = ctx.get_scene().clone();
     let handle_safe: SceneHandle = ctx.get_scene().clone();
     let handle_z: SceneHandle = ctx.get_scene().clone();
+    let handle_theme: SceneHandle = ctx.get_scene().clone();
     let st_z: AgentClientState = state.clone();
     let st_vis: AgentClientState = state.clone();
     let (modal_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         let _: Effect =
             EuvOverlayStack::bind_signal(open, EXP_CODE_MODAL_OVERLAY_NAME, Z_INDEX_MODAL);
+        let _: Effect = Effect::new(move || {
+            let live_tok: ThemeTokens = use_live_tokens(init_tok);
+            if prev_code_theme.replace(live_tok.key()) == live_tok.key() {
+                return;
+            }
+            let bg: Color = live_tok.get_palette().get_background();
+            handle_theme.with_write(
+                |tree: &mut SceneTree| {
+                    for target_id in [backdrop, page_node].into_iter() {
+                        if let Some(node) = tree.get_node_mut(target_id) {
+                            let _: &mut PaintStyle = node
+                                .get_mut_style()
+                                .get_mut_paint()
+                                .set_background(Some(bg));
+                            tree.mark_dirty(target_id, DIRTY_PAINT);
+                        }
+                    }
+                },
+                (),
+            );
+        });
         let _: Effect = Effect::new(move || {
             let next_z: i32 = st_z.overlay_z_index(OverlayLayer::CodeViewer);
             handle_z.with_write(
@@ -1112,9 +1140,9 @@ pub fn mount_code_viewer_modal(state: &AgentClientState, tokens: ThemeTokens) ->
             );
         })
     });
-    attach_live_theme_remap(state, backdrop, init_tok);
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
+            mark_theme_owned(tree, &[backdrop, page_node]);
             tree.attach_scope(backdrop, modal_scope);
         },
         (),

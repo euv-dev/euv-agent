@@ -51,3 +51,13 @@ pub(crate) const RUN_STATE_LABEL_CANCELLED: &str = "Cancelled";
 pub(crate) const RUN_STATE_LABEL_SUCCEEDED: &str = "Succeeded";
 
 pub(crate) const RUN_STATE_LABEL_TIMED_OUT: &str = "Timed Out";
+
+pub(crate) const THREAD_STATUS_LABEL_IDLE: &str = "Idle";
+
+pub(crate) const THREAD_STATUS_LABEL_RUNNING: &str = "Running";
+
+pub(crate) const THREAD_STATUS_LABEL_AWAITING_APPROVAL: &str = "Approval";
+
+pub(crate) const THREAD_STATUS_LABEL_COMPLETED: &str = "Done";
+
+pub(crate) const THREAD_STATUS_LABEL_FAILED: &str = "Failed";

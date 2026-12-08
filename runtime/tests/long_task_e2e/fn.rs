@@ -420,7 +420,7 @@ fn live_15_step_long_running_autonomous_agent_task_over_sse_with_compaction_a2a_
                     }),
                 ),
             ],
-            5_800,
+            6_200,
             60,
         ),
         build_sse_tool_calls_response(
@@ -1264,4 +1264,316 @@ fn live_skills_url_redirect_conflict_refetch_delete_and_voice_range_redirect_dow
     let _: Result<(), Box<dyn Any + Send>> = srv_handle.join();
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
     let _: Result<(), io::Error> = fs::remove_dir_all(&home);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn wave8_multistep_delivery_anthropic_openai_and_gemini_live_loopback_sse() {
+    let ws: PathBuf = make_temp_dir("wave8-wire-delivery");
+    fs::create_dir_all(ws.join("src")).unwrap();
+    fs::write(
+        ws.join("src/main.rs"),
+        "fn main() {\n    println!(\"WAVE8_FRESH_READ_TOKEN_991\");\n}\n",
+    )
+    .unwrap();
+    let engine: AgentRuntimeEngine = AgentRuntimeEngine::create(
+        ws.clone(),
+        None,
+        DevicePlatform::MacOs,
+        PermissionMode::Yolo,
+    );
+    let anth_step1: String = [
+        "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_w8_1\",\"usage\":{\"input_tokens\":120,\"cache_creation_input_tokens\":400,\"cache_read_input_tokens\":1800}}}\n\n",
+        "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"\"}}\n\n",
+        "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"Inspecting \"}}\n\n",
+        "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"./src/main.rs first.\"}}\n\n",
+        "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"signature_delta\",\"signature\":\"sig-anth-w8-001\"}}\n\n",
+        "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n",
+        "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"tool_use\",\"id\":\"toolu_w8_1\",\"name\":\"read_file\",\"input\":{}}}\n\n",
+        "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"path\\\":\\\"./src/main.rs\\\"}\"}}\n\n",
+        "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":1}\n\n",
+        "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\"},\"usage\":{\"output_tokens\":48}}\n\n",
+        "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n",
+    ]
+    .concat();
+    let anth_step2: String = [
+        "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_w8_2\",\"usage\":{\"input_tokens\":140,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":2200}}}\n\n",
+        "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"\"}}\n\n",
+        "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"Verified fresh token in main.rs.\"}}\n\n",
+        "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"signature_delta\",\"signature\":\"sig-anth-w8-002\"}}\n\n",
+        "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n",
+        "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n",
+        "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"Anthropic verified: WAVE8_FRESH_READ_TOKEN_991\"}}\n\n",
+        "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":1}\n\n",
+        "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":32}}\n\n",
+        "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n",
+    ]
+    .concat();
+    let (anth_url, anth_reqs, anth_srv): (String, Arc<RwLock<Vec<Value>>>, JoinHandle<()>) =
+        spawn_recording_sse_llm_server(vec![anth_step1, anth_step2]);
+    let anth_profile: ModelProviderProfile = ModelProviderProfile::with_defaults(
+        "w8-anth".to_string(),
+        "Wave8 Anthropic".to_string(),
+        ProviderWireApi::AnthropicMessages,
+        format!("{anth_url}/v1"),
+        "sk-ant-w8".to_string(),
+        "step-5".to_string(),
+    );
+    let mut anth_charter: TaskCharter = TaskCharter::default();
+    let anth_bb: CoordinationBlackboard = CoordinationBlackboard::default();
+    let anth_cancel: AtomicBool = AtomicBool::new(false);
+    let mut anth_reasoning_chunks: Vec<String> = Vec::new();
+    let mut anth_text_chunks: Vec<String> = Vec::new();
+    let anth_turn: LlmAgentTurnResult = run_agent_turn_streaming_coordinated(
+        &engine,
+        &anth_profile,
+        &[LlmChatMessage::new(
+            LlmMessageRole::User,
+            "Read ./src/main.rs and report its token.".to_string(),
+        )],
+        (&[], None, None),
+        (
+            &mut anth_charter,
+            &anth_bb,
+            AgentCoordinationRole::Builder,
+            6,
+            80,
+        ),
+        (
+            &anth_cancel,
+            |ev: LlmStreamEvent| match ev {
+                LlmStreamEvent::ReasoningDelta(chunk) => anth_reasoning_chunks.push(chunk),
+                LlmStreamEvent::Delta(chunk) => anth_text_chunks.push(chunk),
+                _ => {}
+            },
+            |_: &PluginToolCallRequest| None,
+        ),
+    )
+    .expect("Anthropic multi-step SSE turn must succeed");
+    anth_srv.join().unwrap();
+    assert_eq!(
+        anth_turn.get_assistant_markdown(),
+        "Anthropic verified: WAVE8_FRESH_READ_TOKEN_991"
+    );
+    assert!(
+        anth_turn
+            .get_reasoning_content()
+            .contains("Inspecting ./src/main.rs first.")
+    );
+    assert!(
+        anth_turn
+            .get_reasoning_content()
+            .contains("Verified fresh token in main.rs.")
+    );
+    assert!(!anth_reasoning_chunks.is_empty());
+    assert!(
+        anth_text_chunks
+            .concat()
+            .contains("WAVE8_FRESH_READ_TOKEN_991")
+    );
+    assert!(
+        anth_turn.get_prompt_tokens() >= 2_320,
+        "Anthropic prompt tokens must include cache_creation + cache_read tokens, got {}",
+        anth_turn.get_prompt_tokens()
+    );
+    let anth_recorded: Vec<Value> = anth_reqs.blocking_read().clone();
+    assert_eq!(anth_recorded.len(), 2);
+    let anth_step2_msgs: &Vec<Value> = anth_recorded[1]["messages"].as_array().unwrap();
+    let mut prev_anth_role: &str = "";
+    for msg in anth_step2_msgs.iter() {
+        let role: &str = msg
+            .get("role")
+            .and_then(|v: &Value| v.as_str())
+            .unwrap_or("");
+        assert_ne!(
+            role, prev_anth_role,
+            "Anthropic messages must strictly alternate roles"
+        );
+        prev_anth_role = role;
+    }
+    let anth_asst_blocks: &Vec<Value> = anth_step2_msgs
+        .iter()
+        .find(|m: &&Value| m.get("role").and_then(|v: &Value| v.as_str()) == Some("assistant"))
+        .unwrap()["content"]
+        .as_array()
+        .unwrap();
+    assert_eq!(
+        anth_asst_blocks[0]
+            .get("type")
+            .and_then(|v: &Value| v.as_str()),
+        Some("thinking")
+    );
+    assert_eq!(
+        anth_asst_blocks[0]
+            .get("signature")
+            .and_then(|v: &Value| v.as_str()),
+        Some("sig-anth-w8-001")
+    );
+    assert_eq!(
+        anth_asst_blocks[1]
+            .get("type")
+            .and_then(|v: &Value| v.as_str()),
+        Some("tool_use")
+    );
+    let anth_step2_json: String = to_string(&anth_recorded[1]).unwrap();
+    assert!(
+        anth_step2_json.contains("WAVE8_FRESH_READ_TOKEN_991"),
+        "Fresh read_file output must remain intact on step 2"
+    );
+    let oai_step1: String = [
+        "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"Planning OpenAI read.\"}}]}\n\n",
+        "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_oai_w8\",\"type\":\"function\",\"function\":{\"name\":\"read_file\",\"arguments\":\"{\\\"path\\\":\\\"src/main.rs\\\"}\"}}]}}]}\n\n",
+        "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"tool_calls\"}],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":20}}\n\n",
+        "data: [DONE]\n\n",
+    ]
+    .concat();
+    let oai_step2: String = [
+        "data: {\"choices\":[{\"delta\":{\"content\":\"<thi\"}}]}\n\n",
+        "data: {\"choices\":[{\"delta\":{\"content\":\"nk>Checking main.rs output</thi\"}}]}\n\n",
+        "data: {\"choices\":[{\"delta\":{\"content\":\"nk>OpenAI verified: WAVE8_FRESH_READ_TOKEN_991\"}}]}\n\n",
+        "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":180,\"completion_tokens\":25}}\n\n",
+        "data: [DONE]\n\n",
+    ]
+    .concat();
+    let (oai_url, oai_reqs, oai_srv): (String, Arc<RwLock<Vec<Value>>>, JoinHandle<()>) =
+        spawn_recording_sse_llm_server(vec![oai_step1, oai_step2]);
+    let oai_profile: ModelProviderProfile = ModelProviderProfile::with_defaults(
+        "w8-oai".to_string(),
+        "Wave8 OpenAI".to_string(),
+        ProviderWireApi::OpenAiChat,
+        format!("{oai_url}/v1"),
+        "sk-oai-w8".to_string(),
+        "deepseek-reasoner".to_string(),
+    );
+    let mut oai_charter: TaskCharter = TaskCharter::default();
+    let oai_bb: CoordinationBlackboard = CoordinationBlackboard::default();
+    let oai_cancel: AtomicBool = AtomicBool::new(false);
+    let mut oai_reasoning_chunks: Vec<String> = Vec::new();
+    let mut oai_text_chunks: Vec<String> = Vec::new();
+    let oai_turn: LlmAgentTurnResult = run_agent_turn_streaming_coordinated(
+        &engine,
+        &oai_profile,
+        &[LlmChatMessage::new(
+            LlmMessageRole::User,
+            "Read src/main.rs via OpenAI wire.".to_string(),
+        )],
+        (&[], None, None),
+        (
+            &mut oai_charter,
+            &oai_bb,
+            AgentCoordinationRole::Builder,
+            6,
+            80,
+        ),
+        (
+            &oai_cancel,
+            |ev: LlmStreamEvent| match ev {
+                LlmStreamEvent::ReasoningDelta(chunk) => oai_reasoning_chunks.push(chunk),
+                LlmStreamEvent::Delta(chunk) => oai_text_chunks.push(chunk),
+                _ => {}
+            },
+            |_: &PluginToolCallRequest| None,
+        ),
+    )
+    .expect("OpenAI multi-step SSE turn must succeed");
+    oai_srv.join().unwrap();
+    assert_eq!(oai_reqs.blocking_read().len(), 2);
+    assert_eq!(
+        oai_turn.get_assistant_markdown(),
+        "OpenAI verified: WAVE8_FRESH_READ_TOKEN_991"
+    );
+    assert!(!oai_turn.get_assistant_markdown().contains("<think>"));
+    assert!(!oai_text_chunks.concat().contains("<think>"));
+    assert!(
+        oai_turn
+            .get_reasoning_content()
+            .contains("Planning OpenAI read.")
+    );
+    assert!(
+        oai_turn
+            .get_reasoning_content()
+            .contains("Checking main.rs output")
+    );
+    assert!(!oai_reasoning_chunks.is_empty());
+    let gem_step1: String = [
+        "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Gemini planning read.\",\"thought\":true}]}}]}\n\n",
+        "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"functionCall\":{\"name\":\"read_file\",\"args\":{\"path\":\"src/main.rs\"}},\"thoughtSignature\":\"gem-sig-w8-99\"}]}}],\"usageMetadata\":{\"promptTokenCount\":110,\"candidatesTokenCount\":18}}\n\n",
+    ]
+    .concat();
+    let gem_step2: String = [
+        "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Gemini verified token.\",\"thought\":true},{\"text\":\"Gemini verified: WAVE8_FRESH_READ_TOKEN_991\"}]}}],\"usageMetadata\":{\"promptTokenCount\":210,\"candidatesTokenCount\":22}}\n\n",
+    ]
+    .concat();
+    let (gem_url, gem_reqs, gem_srv): (String, Arc<RwLock<Vec<Value>>>, JoinHandle<()>) =
+        spawn_recording_sse_llm_server(vec![gem_step1, gem_step2]);
+    let gem_profile: ModelProviderProfile = ModelProviderProfile::with_defaults(
+        "w8-gem".to_string(),
+        "Wave8 Gemini".to_string(),
+        ProviderWireApi::GeminiGenerateContent,
+        format!("{gem_url}/v1beta"),
+        "sk-gem-w8".to_string(),
+        "gemini-2.5-pro".to_string(),
+    );
+    let mut gem_charter: TaskCharter = TaskCharter::default();
+    let gem_bb: CoordinationBlackboard = CoordinationBlackboard::default();
+    let gem_cancel: AtomicBool = AtomicBool::new(false);
+    let mut gem_reasoning_chunks: Vec<String> = Vec::new();
+    let mut gem_text_chunks: Vec<String> = Vec::new();
+    let gem_turn: LlmAgentTurnResult = run_agent_turn_streaming_coordinated(
+        &engine,
+        &gem_profile,
+        &[LlmChatMessage::new(
+            LlmMessageRole::User,
+            "Read src/main.rs via Gemini wire.".to_string(),
+        )],
+        (&[], None, None),
+        (
+            &mut gem_charter,
+            &gem_bb,
+            AgentCoordinationRole::Builder,
+            6,
+            80,
+        ),
+        (
+            &gem_cancel,
+            |ev: LlmStreamEvent| match ev {
+                LlmStreamEvent::ReasoningDelta(chunk) => gem_reasoning_chunks.push(chunk),
+                LlmStreamEvent::Delta(chunk) => gem_text_chunks.push(chunk),
+                _ => {}
+            },
+            |_: &PluginToolCallRequest| None,
+        ),
+    )
+    .expect("Gemini multi-step SSE turn must succeed");
+    gem_srv.join().unwrap();
+    let gem_recorded: Vec<Value> = gem_reqs.blocking_read().clone();
+    assert_eq!(gem_recorded.len(), 2);
+    let gem_step2_json: String = to_string(&gem_recorded[1]).unwrap();
+    assert!(
+        gem_step2_json.contains("gem-sig-w8-99"),
+        "Gemini step 2 must echo thoughtSignature back on model functionCall part"
+    );
+    assert!(gem_step2_json.contains("WAVE8_FRESH_READ_TOKEN_991"));
+    assert_eq!(
+        gem_turn.get_assistant_markdown(),
+        "Gemini verified: WAVE8_FRESH_READ_TOKEN_991"
+    );
+    assert!(
+        !gem_turn
+            .get_assistant_markdown()
+            .contains("Gemini planning read.")
+    );
+    assert!(!gem_text_chunks.concat().contains("Gemini planning read."));
+    assert!(
+        gem_turn
+            .get_reasoning_content()
+            .contains("Gemini planning read.")
+    );
+    assert!(
+        gem_turn
+            .get_reasoning_content()
+            .contains("Gemini verified token.")
+    );
+    assert!(!gem_reasoning_chunks.is_empty());
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
 }
