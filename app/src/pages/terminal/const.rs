@@ -141,7 +141,7 @@ pub(crate) const TERM_CHEVRON_PX: f32 = 12.0;
 pub(crate) const TERM_LOG_ROW_HEIGHT: f32 = 32.0;
 
 /// Compact pill button height for filter chips and row copy actions.
-pub(crate) const TERM_PILL_HEIGHT: f32 = 26.0;
+pub(crate) const TERM_PILL_HEIGHT: f32 = 28.0;
 
 /// Status dot diameter inside the orthogonal Plan (Read-Only) toggle pill.
 pub(crate) const TERM_PLAN_DOT_PX: f32 = 7.0;

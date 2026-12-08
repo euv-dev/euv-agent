@@ -74,3 +74,14 @@ pub(crate) fn init_test_git_repo(repo_dir: &Path) {
         .output()
         .unwrap();
 }
+
+pub(crate) fn settle_app_animations(app: &mut App) -> FrameStats {
+    let mut stats: FrameStats = app.step_frame().unwrap();
+    for _ in 0..30 {
+        if !app.has_active_animations() {
+            break;
+        }
+        stats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    stats
+}

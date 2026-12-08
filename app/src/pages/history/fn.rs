@@ -51,6 +51,60 @@ fn mark_history_nodes_theme_owned(nodes: &[NodeId]) {
     );
 }
 
+/// Paints a compiled-in pure-Rust GPU vector workspace folder icon into `dl` inside `bounds`.
+///
+/// # Arguments
+///
+/// - `Rect` - Target logical bounding rectangle.
+/// - `&mut DisplayList` - Destination vector display list.
+/// - `Color` - Active theme foreground/accent color.
+fn draw_history_folder_icon(bounds: Rect, dl: &mut DisplayList, color: Color) {
+    let bx: f32 = bounds.get_x();
+    let by: f32 = bounds.get_y();
+    let bw: f32 = bounds.get_width();
+    let bh: f32 = bounds.get_height();
+    let tab_w: f32 = (bw * 0.44).max(4.5);
+    let tab_h: f32 = (bh * 0.20).max(2.4);
+    dl.push(DrawCommand::FillRoundedRect {
+        rect: Rect::new(bx + 1.0, by + 2.0, tab_w, tab_h + 0.8),
+        color: color.with_alpha(200),
+        radius: CornerRadius::all(1.2),
+        border: Border::default(),
+    });
+    let body_y: f32 = by + 2.0 + tab_h * 0.72;
+    let body_h: f32 = (bh - (body_y - by) - 1.8).max(6.0);
+    dl.push(DrawCommand::FillRoundedRect {
+        rect: Rect::new(bx + 1.0, body_y, (bw - 2.0).max(8.0), body_h),
+        color,
+        radius: CornerRadius::all(1.8),
+        border: Border::default(),
+    });
+}
+
+/// Paints a compiled-in pure-Rust GPU vector warning exclamation icon (`!`) inside a compact status pill.
+///
+/// # Arguments
+///
+/// - `Rect` - Target logical bounding rectangle.
+/// - `&mut DisplayList` - Destination vector display list.
+/// - `Color` - Active readable badge foreground color.
+fn draw_history_warning_icon(bounds: Rect, dl: &mut DisplayList, color: Color) {
+    let cx: f32 = bounds.get_x() + bounds.get_width() * 0.5;
+    let by: f32 = bounds.get_y();
+    let bh: f32 = bounds.get_height();
+    dl.push(DrawCommand::Line {
+        from: Point::new(cx, by + bh * 0.16),
+        to: Point::new(cx, by + bh * 0.60),
+        color,
+        width: 1.5,
+    });
+    dl.push(DrawCommand::Circle {
+        center: Point::new(cx, by + bh * 0.80),
+        radius: 0.95,
+        color,
+    });
+}
+
 /// Builds the status pill badge node and formatted metadata line for one conversation thread row.
 ///
 /// # Arguments
@@ -86,26 +140,49 @@ fn build_thread_status_decoration(
                 blend_over(warn_col.with_alpha(HIST_APPROVAL_BADGE_ALPHA), row_eff_bg);
             let badge_fg: Color = lp.readable_foreground_with(lp.get_foreground(), badge_bg);
             let badge_text: String = if pending_approvals > 1 {
-                format!("{HIST_GLYPH_APPROVAL} {HIST_STATUS_APPROVAL} ({pending_approvals})")
+                format!("{HIST_STATUS_APPROVAL} ({pending_approvals})")
             } else {
-                format!("{HIST_GLYPH_APPROVAL} {HIST_STATUS_APPROVAL}")
+                HIST_STATUS_APPROVAL.to_string()
             };
-            let badge_style: Style = style! {
-                Width(Length::FitContent)
+            let icon_style: Style = style! {
+                Width(Length::Px(HIST_STATUS_ICON_PX))
+                Height(Length::Px(HIST_STATUS_ICON_PX))
+                FlexShrink(0.0)
+                PointerEvents::None
+            };
+            let paint_warn = move |bounds: Rect, dl: &mut DisplayList| {
+                draw_history_warning_icon(bounds, dl, badge_fg);
+            };
+            let txt_style: Style = style! {
                 FontSize(10.0)
                 FontWeight::SemiBold
                 TextColor(badge_fg)
+                FlexShrink(0.0)
+                PointerEvents::None
+            };
+            let pill_style: Style = style! {
+                Width(Length::FitContent)
+                FlexDirection::Row
+                AlignItems::Center
+                Gap(3.0)
                 Background(badge_bg)
                 Border::new(1.0, warn_col)
                 Radius(RADIUS_PILL)
-                Padding(Edges::new(1.5, 6.0, 1.5, 6.0))
+                Padding(Edges::new(1.5, 6.0, 1.5, 5.0))
                 FlexShrink(0.0)
                 PointerEvents::None
             };
             let badge_node: NodeId = view! {
-                text {
-                    style: badge_style
-                    { badge_text }
+                row {
+                    style: pill_style
+                    canvas {
+                        style: icon_style
+                        painter: paint_warn
+                    }
+                    text {
+                        style: txt_style
+                        { badge_text }
+                    }
                 }
             };
             let meta_line: String = if elapsed_secs > 0 {
@@ -173,27 +250,58 @@ fn build_thread_status_decoration(
             let ok_col: Color = lp.get_success();
             let badge_bg: Color = blend_over(ok_col.with_alpha(HIST_BADGE_TINT_ALPHA), row_eff_bg);
             let badge_fg: Color = lp.readable_foreground_with(ok_col, badge_bg);
-            let badge_label: String = if elapsed_secs > 0 {
-                format!("{HIST_GLYPH_DONE} {elapsed_text}")
-            } else {
-                HIST_GLYPH_DONE.to_string()
-            };
-            let badge_style: Style = style! {
-                Width(Length::FitContent)
-                FontFamily::Monospace
-                FontSize(10.0)
-                FontWeight::SemiBold
-                TextColor(badge_fg)
-                Background(badge_bg)
-                Radius(RADIUS_PILL)
-                Padding(Edges::new(1.5, 6.0, 1.5, 6.0))
+            let icon_style: Style = style! {
+                Width(Length::Px(HIST_STATUS_ICON_PX))
+                Height(Length::Px(HIST_STATUS_ICON_PX))
                 FlexShrink(0.0)
                 PointerEvents::None
             };
-            let badge_node: NodeId = view! {
-                text {
-                    style: badge_style
-                    { badge_label }
+            let paint_check = move |bounds: Rect, dl: &mut DisplayList| {
+                draw_exquisite_icon_by_key(ICON_KEY_CHECK, bounds, dl, badge_fg);
+            };
+            let pill_style: Style = style! {
+                Width(Length::FitContent)
+                FlexDirection::Row
+                AlignItems::Center
+                Gap(3.0)
+                Background(badge_bg)
+                Radius(RADIUS_PILL)
+                Padding(Edges::new(2.0, 6.0, 2.0, 6.0))
+                FlexShrink(0.0)
+                PointerEvents::None
+            };
+            let badge_node: NodeId = if elapsed_secs > 0 {
+                let timer_style: Style = style! {
+                    FontFamily::Monospace
+                    FontSize(10.0)
+                    FontWeight::SemiBold
+                    TextColor(badge_fg)
+                    FlexShrink(0.0)
+                    PointerEvents::None
+                };
+                let timer_lbl: String = elapsed_text.clone();
+                view! {
+                    row {
+                        style: pill_style
+                        canvas {
+                            style: icon_style
+                            painter: paint_check
+                        }
+                        text {
+                            style: timer_style
+                            { timer_lbl }
+                        }
+                    }
+                }
+            } else {
+                view! {
+                    row {
+                        style: pill_style
+                        canvas {
+                            style: icon_style
+                            painter: paint_check
+                        }
+                    }
                 }
             };
             let meta_line: String = if elapsed_secs > 0 {
@@ -208,21 +316,33 @@ fn build_thread_status_decoration(
             let err_col: Color = lp.get_destructive();
             let badge_bg: Color = blend_over(err_col.with_alpha(HIST_BADGE_TINT_ALPHA), row_eff_bg);
             let badge_fg: Color = lp.readable_foreground_with(err_col, badge_bg);
-            let badge_style: Style = style! {
+            let icon_style: Style = style! {
+                Width(Length::Px(HIST_STATUS_ICON_PX))
+                Height(Length::Px(HIST_STATUS_ICON_PX))
+                FlexShrink(0.0)
+                PointerEvents::None
+            };
+            let paint_fail = move |bounds: Rect, dl: &mut DisplayList| {
+                draw_app_icon_glyph(AppIconGlyph::Close, bounds, dl, badge_fg);
+            };
+            let pill_style: Style = style! {
                 Width(Length::FitContent)
-                FontSize(10.0)
-                FontWeight::SemiBold
-                TextColor(badge_fg)
+                FlexDirection::Row
+                AlignItems::Center
+                JustifyContent::Center
                 Background(badge_bg)
                 Radius(RADIUS_PILL)
-                Padding(Edges::new(1.5, 6.0, 1.5, 6.0))
+                Padding(Edges::new(2.5, 6.0, 2.5, 6.0))
                 FlexShrink(0.0)
                 PointerEvents::None
             };
             let badge_node: NodeId = view! {
-                text {
-                    style: badge_style
-                    { HIST_GLYPH_FAILED }
+                row {
+                    style: pill_style
+                    canvas {
+                        style: icon_style
+                        painter: paint_fail
+                    }
                 }
             };
             let meta_line: String =
@@ -270,6 +390,16 @@ pub fn mount_history_pane(state: &AgentClientState, tokens: ThemeTokens) -> Node
         let cp: ThemePalette = cur_tok.get_palette();
         let cg: ThemeGeometry = cur_tok.get_geometry();
         let ws_name: String = st_brand.workspace_folder_name();
+        let folder_icon_style: Style = style! {
+            Width(Length::Px(HIST_BRAND_ICON_PX))
+            Height(Length::Px(HIST_BRAND_ICON_PX))
+            FlexShrink(0.0)
+            PointerEvents::None
+        };
+        let folder_color: Color = cp.get_primary();
+        let paint_folder = move |bounds: Rect, dl: &mut DisplayList| {
+            draw_history_folder_icon(bounds, dl, folder_color);
+        };
         let brand_style: Style = style! {
             FontSize(cg.get_font_body())
             FontWeight::SemiBold
@@ -280,14 +410,29 @@ pub fn mount_history_pane(state: &AgentClientState, tokens: ThemeTokens) -> Node
             FlexShrink(1.0)
             MinWidth(Length::Px(0.0))
         };
-        let label_node: NodeId = view! {
-            text {
-                style: brand_style
-                { ws_name }
+        let brand_row_style: Style = style! {
+            FlexDirection::Row
+            AlignItems::Center
+            Gap(SPACE_XS)
+            FlexGrow(1.0)
+            FlexShrink(1.0)
+            MinWidth(Length::Px(0.0))
+        };
+        let brand_row: NodeId = view! {
+            row {
+                style: brand_row_style
+                canvas {
+                    style: folder_icon_style
+                    painter: paint_folder
+                }
+                text {
+                    style: brand_style
+                    { ws_name }
+                }
             }
         };
-        mark_history_nodes_theme_owned(&[label_node]);
-        vec![label_node]
+        mark_history_nodes_theme_owned(&[brand_row]);
+        vec![brand_row]
     };
     let brand_host_style: Style = style! {
         FlexDirection::Row

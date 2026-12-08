@@ -55,7 +55,7 @@ where
         draw_disclosure_chevron(is_expanded, bounds, dl, fg);
     };
     let lbl_style: Style = style! {
-        FontSize(11.5)
+        FontSize(12.0)
         FontWeight::Medium
         TextColor(base_fg)
         PointerEvents::None
@@ -372,7 +372,7 @@ pub fn mount_progressive_panel(state: &AgentClientState, tokens: ThemeTokens) ->
     let expanded_skills: Signal<BTreeSet<String>> = Signal::new(BTreeSet::new());
     let st_view: AgentClientState = state.clone();
     let build_tab_body = move || -> Vec<NodeId> {
-        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let live_tok: ThemeTokens = use_live_tokens(tokens);
         let lp: ThemePalette = live_tok.get_palette();
         let lg: ThemeGeometry = live_tok.get_geometry();
         let prog: ProgressiveContextState = prog_sig.get();

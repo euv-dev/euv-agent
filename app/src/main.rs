@@ -6,14 +6,18 @@ use std::{
 };
 
 use {
-    euv::{App, FrameStats, PlatformError, RenderMode, install_panic_forensics_hook},
+    euv::{
+        App, FrameStats, PlatformError, RenderMode, install_panic_forensics_hook,
+        notify_frame_needed,
+    },
     euv_agent_app::{
         AGENT_MIN_FRAME_DT_SECS, APP_DEFAULT_HEIGHT, APP_DEFAULT_WIDTH, AgentClientState,
-        CLI_FLAG_CONNECT, CLI_FLAG_HARDWARE, CLI_FLAG_HEADLESS, CLI_FLAG_HOST, CLI_FLAG_HYBRID,
-        CLI_FLAG_INTERACTIVE, CLI_FLAG_SOFTWARE, CLI_FLAG_TOKEN, CLI_FLAG_WORKSPACE, CLI_FLAG_YOLO,
-        DEFAULT_PAIRING_TOKEN, ENV_AGENT_INSPECTOR_ADDR, LLM_STREAM_POLL_INTERVAL_MS,
-        PEER_EVENT_POLL_INTERVAL_MS, SUBAGENT_POLL_INTERVAL_MS, VOICE_CALL_POLL_INTERVAL_MS,
-        VOICE_POLL_INTERVAL_MS, create_agent_app_with_viewport, run_headless_agent_smoke,
+        BACKGROUND_ACTIVE_POLL_INTERVAL_MS, CLI_FLAG_CONNECT, CLI_FLAG_HARDWARE, CLI_FLAG_HEADLESS,
+        CLI_FLAG_HOST, CLI_FLAG_HYBRID, CLI_FLAG_INTERACTIVE, CLI_FLAG_SOFTWARE, CLI_FLAG_TOKEN,
+        CLI_FLAG_WORKSPACE, CLI_FLAG_YOLO, DEFAULT_PAIRING_TOKEN, ENV_AGENT_INSPECTOR_ADDR,
+        LLM_STREAM_POLL_INTERVAL_MS, PEER_EVENT_POLL_INTERVAL_MS, SUBAGENT_POLL_INTERVAL_MS,
+        VOICE_CALL_POLL_INTERVAL_MS, VOICE_POLL_INTERVAL_MS, create_agent_app_with_viewport,
+        run_headless_agent_smoke,
     },
     euv_agent_protocol::PermissionMode,
     euv_automation::{DEV_AI_INSPECTOR_ADDR, DevAutomationBridge},
@@ -44,7 +48,19 @@ fn run_interactive_agent(app: &mut App, state: &AgentClientState) -> FrameStats 
     let mut last_peer_poll: Instant = prev_tick;
     let peer_poll_interval: Duration = Duration::from_millis(PEER_EVENT_POLL_INTERVAL_MS);
     let mut rendered_initial: bool = false;
+    let mut window_focused: bool = app.should_pump_frames() && app.get_window_state().get_focused();
+    let mut force_resume_frame: bool = false;
     while app.get_running() {
+        let cur_pumping: bool = app.should_pump_frames();
+        let cur_focused: bool = cur_pumping && app.get_window_state().get_focused();
+        if cur_focused && !window_focused {
+            window_focused = true;
+            let _: bool = state.on_foreground_resume();
+            notify_frame_needed();
+            force_resume_frame = true;
+        } else if !cur_focused {
+            window_focused = false;
+        }
         let _: bool = state.poll_client_control_requests();
         let _: bool = state.poll_pending_llm_turn();
         let _: bool = state.poll_scheduled_tasks();
@@ -58,6 +74,7 @@ fn run_interactive_agent(app: &mut App, state: &AgentClientState) -> FrameStats 
             || state.get_voice_is_recording().get_untracked()
             || state.get_voice_is_speaking().get_untracked();
         let subagent_active: bool = state.subagent_scheduler().active_task_count() > 0;
+        let has_bg_work: bool = state.has_active_background_work();
         let sched_delay_ms: Option<u64> = state.next_scheduled_task_delay_ms();
         let plugin_delay_ms: Option<u64> = state.next_plugin_tick_delay_ms();
         let has_remote_peer: bool = state.get_peer_connection().get_untracked().get_connected();
@@ -67,21 +84,38 @@ fn run_interactive_agent(app: &mut App, state: &AgentClientState) -> FrameStats 
         }
         let bridge_requires_poll: bool = DevAutomationBridge::is_enabled() && explicit_bridge_env;
         if !app.should_pump_frames() {
-            match app.wait_background_events() {
-                Ok(stats) => {
-                    last_stats = stats;
-                }
-                Err(err) => {
+            window_focused = false;
+            if has_bg_work {
+                if let Err(err) = app.wait_idle_events_timeout(BACKGROUND_ACTIVE_POLL_INTERVAL_MS) {
                     eprintln!("{err}");
                     break;
                 }
+            } else {
+                match app.wait_background_events() {
+                    Ok(stats) => {
+                        last_stats = stats;
+                    }
+                    Err(err) => {
+                        eprintln!("{err}");
+                        break;
+                    }
+                }
+            }
+            if app.should_pump_frames() {
+                window_focused = app.get_window_state().get_focused();
+                let _: bool = state.on_foreground_resume();
+                notify_frame_needed();
+                force_resume_frame = true;
             }
             let resume_now: Instant = Instant::now();
             prev_tick = resume_now;
             next_deadline = resume_now;
             continue;
         }
-        let idle_sleep: bool = rendered_initial && !app.has_pending_work() && !bridge_requires_poll;
+        let idle_sleep: bool = rendered_initial
+            && !force_resume_frame
+            && !app.has_pending_work()
+            && !bridge_requires_poll;
         if idle_sleep {
             let settle_delay: Option<u64> = app.idle_settle_delay_ms();
             if settle_delay.is_some()
@@ -137,6 +171,13 @@ fn run_interactive_agent(app: &mut App, state: &AgentClientState) -> FrameStats 
                     None => SUBAGENT_POLL_INTERVAL_MS,
                 });
             }
+            if has_bg_work {
+                let bg_ms: u64 = u64::from(BACKGROUND_ACTIVE_POLL_INTERVAL_MS);
+                timeout_ms = Some(match timeout_ms {
+                    Some(cur) => cur.min(bg_ms),
+                    None => bg_ms,
+                });
+            }
             let wait_res: Result<bool, PlatformError> = match timeout_ms {
                 Some(effective_ms) => {
                     app.wait_idle_events_timeout(effective_ms.min(u32::MAX as u64) as u32)
@@ -162,6 +203,7 @@ fn run_interactive_agent(app: &mut App, state: &AgentClientState) -> FrameStats 
             next_deadline = resume_now;
             continue;
         }
+        force_resume_frame = false;
         let frame_start: Instant = Instant::now();
         let dt: f32 = frame_start
             .duration_since(prev_tick)
@@ -195,6 +237,8 @@ fn run_interactive_agent(app: &mut App, state: &AgentClientState) -> FrameStats 
             next_deadline = frame_start;
         }
     }
+    state.sync_active_thread_snapshot();
+    state.persist_threads_store();
     state.stop_local_peer_host();
     state.stop_local_a2a_server();
     last_stats
@@ -298,6 +342,8 @@ fn main() {
                 print_frame_stats(&stats);
             } else if let Ok(stats) = app.run_frames(Some(1)) {
                 print_frame_stats(&stats);
+                state.sync_active_thread_snapshot();
+                state.persist_threads_store();
                 state.stop_local_peer_host();
                 state.stop_local_a2a_server();
             }

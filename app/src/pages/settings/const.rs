@@ -514,9 +514,6 @@ pub const SET_A2A_BTN_REMOVE: &str = "Remove";
 pub const SET_A2A_EMPTY_PEERS: &str =
     "No remote A2A peers registered yet. Enter an Agent URL above and click Discover or Add Peer.";
 
-/// Parent directory navigation argument passed to `switch_workspace_root`.
-pub(crate) const SET_WS_PARENT_ARG: &str = "..";
-
 /// Accessible label for the Light theme icon toggle button.
 pub(crate) const SET_MODE_LIGHT_A11Y: &str = "Switch to Light mode";
 
@@ -537,3 +534,12 @@ pub(crate) const SET_A2A_PILL_PAD_X_PX: f32 = 12.0;
 
 /// Font size for `28px` A2A `RADIUS_PILL` action buttons.
 pub(crate) const SET_A2A_PILL_FONT_PX: f32 = 12.0;
+
+/// Button label directly launching the native OS directory picker from Settings.
+pub(crate) const SET_BTN_WS_SWITCH: &str = "Switch";
+
+/// Accessible label for the native workspace directory picker button in Settings.
+pub(crate) const SET_WS_SWITCH_A11Y: &str = "Switch Workspace Directory";
+
+/// Unified height in logical pixels for full-width evenly distributed A2A form action buttons.
+pub(crate) const SET_A2A_FORM_BTN_H: f32 = 32.0;

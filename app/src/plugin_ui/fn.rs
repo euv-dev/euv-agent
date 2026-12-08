@@ -196,10 +196,11 @@ where
     };
     let pill_style: Style = style! {
         Width(Length::FitContent)
+        Height(Length::Px(geo.get_control_sm()))
         FlexDirection::Row
         AlignItems::Center
         Gap(6.0)
-        Padding(Edges::new(4.0, 9.0, 4.0, 8.0))
+        Padding(Edges::new(0.0, 10.0, 0.0, 8.0))
         Background(idle_bg)
         Border::new(geo.get_border_width(), pal.get_border())
         Radius(RADIUS_PILL)
@@ -432,28 +433,33 @@ fn mount_minimal_plugin_scroll_stage(
     root
 }
 
-/// Mounts a responsive single-row input + trailing action button bar shared across Voice, DeepSearch, and Memory views.
+/// Mounts a responsive single-row input + trailing action button bar shared across Voice, DeepSearch, and Memory views, keeping input and submit button strictly on one horizontal row from `360px` mobile to desktop.
 ///
 /// # Arguments
 ///
 /// - `NodeId` - Mounted input node receiving flexible horizontal width.
-/// - `NodeId` - Mounted trailing action button node.
+/// - `NodeId` - Mounted trailing action button node sized to content with `FlexShrink(0.0)`.
 ///
 /// # Returns
 ///
-/// - `NodeId` - Mounted responsive row container handle.
+/// - `NodeId` - Mounted single-row horizontal container handle.
 #[must_use]
 fn mount_pui_input_action_row(input_node: NodeId, action_btn: NodeId) -> NodeId {
     let input_wrap_style: Style = style! {
         FlexGrow(1.0)
         FlexShrink(1.0)
-        MinWidth(Length::Px(180.0))
+        MinWidth(Length::Px(0.0))
         FlexDirection::Column
+    };
+    let btn_wrap_style: Style = style! {
+        Width(Length::FitContent)
+        FlexShrink(0.0)
+        FlexDirection::Row
+        AlignItems::Center
     };
     let bar_row_style: Style = style! {
         Width(Length::Percent(100.0))
         FlexDirection::Row
-        FlexWrap::Wrap
         AlignItems::Center
         Gap(SPACE_SM)
     };
@@ -464,7 +470,52 @@ fn mount_pui_input_action_row(input_node: NodeId, action_btn: NodeId) -> NodeId 
                 style: input_wrap_style
                 { input_node }
             }
-            { action_btn }
+            row {
+                style: btn_wrap_style
+                { action_btn }
+            }
+        }
+    }
+}
+
+/// Mounts an isolated live progress badge subscribing solely to `dl_prog_sig` so parent Voice Studio catalog cards and `Download`/`Use` buttons retain 100% stable `NodeId`s across download progress ticks.
+///
+/// # Arguments
+///
+/// - `Signal<String>` - Reactive live download percentage or stage text signal.
+/// - `ThemeTokens` - Active design tokens.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted compact progress badge slot handle.
+#[must_use]
+fn mount_live_download_progress_badge(dl_prog_sig: Signal<String>, tokens: ThemeTokens) -> NodeId {
+    let build_badge = move || -> Vec<NodeId> {
+        let cur_tok: ThemeTokens = use_live_tokens(tokens);
+        let prog: String = dl_prog_sig.get();
+        let badge_txt: String = if prog.trim().is_empty() {
+            PUI_VOICE_BADGE_DOWNLOADING.to_string()
+        } else {
+            prog
+        };
+        let badge: NodeId = view! {
+            EuvBadge {
+                label: badge_txt
+                tone: EuvTone::Warning
+                tokens: cur_tok
+            }
+        };
+        vec![badge]
+    };
+    let slot_style: Style = style! {
+        FlexDirection::Row
+        AlignItems::Center
+        FlexShrink(0.0)
+    };
+    view! {
+        row {
+            style: slot_style
+            bind_children: build_badge
         }
     }
 }
@@ -474,9 +525,8 @@ fn mount_pui_input_action_row(input_node: NodeId, action_btn: NodeId) -> NodeId 
 /// # Arguments
 ///
 /// - `&BuiltInVoiceModelSpec` - Catalog model descriptor to display.
-/// - `bool` - Whether this model is currently selected as active.
-/// - `bool` - Whether local neural weights are installed on disk.
-/// - `Option<&str>` - Live progress text when this specific model is actively downloading.
+/// - `(bool, bool, bool)` - Tuple `(is_active, is_installed, is_downloading)` describing the model card status.
+/// - `Signal<String>` - Live progress text signal for isolated badge updates.
 /// - `f32` - Card corner radius in logical pixels.
 /// - `&AgentClientState` - Shared reactive client state.
 /// - `ThemeTokens` - Active design tokens.
@@ -487,9 +537,8 @@ fn mount_pui_input_action_row(input_node: NodeId, action_btn: NodeId) -> NodeId 
 #[must_use]
 fn mount_voice_model_card(
     spec: &BuiltInVoiceModelSpec,
-    is_active: bool,
-    is_installed: bool,
-    downloading_label: Option<&str>,
+    (is_active, is_installed, is_downloading): (bool, bool, bool),
+    dl_prog_sig: Signal<String>,
     card_radius: f32,
     state: &AgentClientState,
     tokens: ThemeTokens,
@@ -503,19 +552,8 @@ fn mount_voice_model_card(
     let mut right_nodes: Vec<NodeId> = Vec::new();
     let needs_download: bool = !spec.get_download_url().is_empty();
     if needs_download {
-        if let Some(progress_txt) = downloading_label {
-            let badge_txt: String = if progress_txt.trim().is_empty() {
-                PUI_VOICE_BADGE_DOWNLOADING.to_string()
-            } else {
-                progress_txt.to_string()
-            };
-            let dl_badge: NodeId = view! {
-                EuvBadge {
-                    label: badge_txt
-                    tone: EuvTone::Warning
-                    tokens: tokens
-                }
-            };
+        if is_downloading {
+            let dl_badge: NodeId = mount_live_download_progress_badge(dl_prog_sig, tokens);
             right_nodes.push(dl_badge);
         } else if is_installed {
             let inst_badge: NodeId = view! {
@@ -613,7 +651,7 @@ fn mount_voice_model_card(
         Gap(6.0)
         FlexGrow(1.0)
         FlexShrink(1.0)
-        MinWidth(Length::Px(160.0))
+        MinWidth(Length::Px(120.0))
     };
     let top_row_style: Style = style! {
         Width(Length::Percent(100.0))
@@ -686,7 +724,7 @@ fn mount_minimal_voice_view(state: &AgentClientState, tokens: ThemeTokens) -> No
     let busy_sig: Signal<bool> = state.get_voice_busy();
     let dl_id_sig: Signal<Option<String>> = state.get_voice_downloading_model_id();
     let dl_prog_sig: Signal<String> = state.get_voice_download_progress();
-    let notice_sig: Signal<String> = state.get_voice_notice();
+    let notice_sig: Signal<String> = state.get_voice_studio_notice();
     let init_cfg: VoiceConfig = cfg_sig.get_untracked();
     let title_style: Style = style! {
         FontSize((geo.get_font_heading() + 1.0) * init_prefs.get_font_scale().factor())
@@ -695,11 +733,12 @@ fn mount_minimal_voice_view(state: &AgentClientState, tokens: ThemeTokens) -> No
     };
     let st_hdr: AgentClientState = state.clone();
     let build_header_actions = move || -> Vec<NodeId> {
-        let cur_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let cur_tok: ThemeTokens = use_live_tokens(tokens);
+        let btn_h: f32 = cur_tok.get_geometry().get_control_sm();
         let is_rec: bool = recording_sig.get();
         let is_spk: bool = speaking_sig.get();
         let is_busy: bool = busy_sig.get();
-        let mut nodes: Vec<NodeId> = Vec::with_capacity(3);
+        let mut nodes: Vec<NodeId> = Vec::with_capacity(4);
         let st_mic: AgentClientState = st_hdr.clone();
         let on_mic = move |_: &UiEvent| {
             st_mic.toggle_voice_recording();
@@ -772,7 +811,7 @@ fn mount_minimal_voice_view(state: &AgentClientState, tokens: ThemeTokens) -> No
         let ref_btn: NodeId = mount_icon_action_btn(
             AppIconGlyph::Refresh,
             PUI_VOICE_BTN_REFRESH,
-            SHELL_ICON_BTN_SIZE_PX,
+            btn_h,
             cur_tok,
             on_ref,
         );
@@ -834,7 +873,6 @@ fn mount_minimal_voice_view(state: &AgentClientState, tokens: ThemeTokens) -> No
         EuvButton {
             label: PUI_VOICE_BTN_SPEAK.to_string()
             tokens: live_tok
-            small()
             on_click: on_speak
         }
     };
@@ -879,7 +917,7 @@ fn mount_minimal_voice_view(state: &AgentClientState, tokens: ThemeTokens) -> No
             st_stt.transcribe_voice_file_async(path_val.trim());
         } else {
             let _: bool = st_stt
-                .get_voice_notice()
+                .get_voice_studio_notice()
                 .set(PUI_VOICE_STT_EMPTY_HINT.to_string());
         }
     };
@@ -888,7 +926,6 @@ fn mount_minimal_voice_view(state: &AgentClientState, tokens: ThemeTokens) -> No
             label: PUI_VOICE_BTN_TRANSCRIBE.to_string()
             tokens: live_tok
             outline()
-            small()
             on_click: on_transcribe
         }
     };
@@ -987,7 +1024,7 @@ fn mount_minimal_voice_view(state: &AgentClientState, tokens: ThemeTokens) -> No
         }
     };
     let build_notice = move || -> Vec<NodeId> {
-        let cur_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let cur_tok: ThemeTokens = use_live_tokens(tokens);
         let msg: String = notice_sig.get();
         if msg.trim().is_empty() {
             return Vec::new();
@@ -1005,7 +1042,39 @@ fn mount_minimal_voice_view(state: &AgentClientState, tokens: ThemeTokens) -> No
                 tokens: cur_tok
             }
         };
-        vec![alert]
+        let on_dismiss = move |_: &UiEvent| {
+            let _: bool = notice_sig.set(String::new());
+        };
+        let dismiss_btn: NodeId = mount_icon_action_btn(
+            AppIconGlyph::Close,
+            PUI_VOICE_BTN_DISMISS,
+            cur_tok.get_geometry().get_control_sm(),
+            cur_tok,
+            on_dismiss,
+        );
+        let alert_wrap_style: Style = style! {
+            FlexGrow(1.0)
+            FlexShrink(1.0)
+            MinWidth(Length::Px(0.0))
+            FlexDirection::Column
+        };
+        let notice_row_style: Style = style! {
+            Width(Length::Percent(100.0))
+            FlexDirection::Row
+            AlignItems::Start
+            Gap(SPACE_XS)
+        };
+        let row_node: NodeId = view! {
+            row {
+                style: notice_row_style
+                column {
+                    style: alert_wrap_style
+                    { alert }
+                }
+                { dismiss_btn }
+            }
+        };
+        vec![row_node]
     };
     let notice_host_style: Style = style! {
         Width(Length::Percent(100.0))
@@ -1020,7 +1089,7 @@ fn mount_minimal_voice_view(state: &AgentClientState, tokens: ThemeTokens) -> No
     let st_catalog: AgentClientState = state.clone();
     let prefs_sig: Signal<UserPreferences> = state.get_user_preferences();
     let build_catalog = move || -> Vec<NodeId> {
-        let cur_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let cur_tok: ThemeTokens = use_live_tokens(tokens);
         let cp: ThemePalette = cur_tok.get_palette();
         let cg: ThemeGeometry = cur_tok.get_geometry();
         let prefs: UserPreferences = prefs_sig.get();
@@ -1028,7 +1097,6 @@ fn mount_minimal_voice_view(state: &AgentClientState, tokens: ThemeTokens) -> No
         let cfg: VoiceConfig = cfg_sig.get();
         let status: VoiceEngineStatus = status_sig.get();
         let active_dl_id: Option<String> = dl_id_sig.get();
-        let active_dl_prog: String = dl_prog_sig.get();
         let installed: &[String] = status.get_installed_model_ids();
         let runners: &[String] = status.get_available_os_voices();
         let has_tts_runner: bool = runners.iter().any(|r: &String| {
@@ -1047,11 +1115,15 @@ fn mount_minimal_voice_view(state: &AgentClientState, tokens: ThemeTokens) -> No
             FontSize(12.5)
             FontWeight::Medium
             TextColor(cp.get_foreground())
+            FlexGrow(1.0)
+            FlexShrink(1.0)
+            MinWidth(Length::Px(0.0))
+            Overflow::Hidden
+            TextOverflow::Ellipsis
         };
         let rt_card_style: Style = style! {
             Width(Length::Percent(100.0))
             FlexDirection::Row
-            FlexWrap::Wrap
             AlignItems::Center
             JustifyContent::SpaceBetween
             Gap(SPACE_SM)
@@ -1061,18 +1133,7 @@ fn mount_minimal_voice_view(state: &AgentClientState, tokens: ThemeTokens) -> No
             Radius(rad)
         };
         let rt_right: NodeId = if active_dl_id.as_deref() == Some(VOICE_RUNTIME_DOWNLOAD_KEY) {
-            let lbl: String = if active_dl_prog.trim().is_empty() {
-                PUI_VOICE_BADGE_DOWNLOADING.to_string()
-            } else {
-                active_dl_prog.clone()
-            };
-            view! {
-                EuvBadge {
-                    label: lbl
-                    tone: EuvTone::Warning
-                    tokens: cur_tok
-                }
-            }
+            mount_live_download_progress_badge(dl_prog_sig, cur_tok)
         } else if has_tts_runner {
             view! {
                 EuvBadge {
@@ -1088,9 +1149,9 @@ fn mount_minimal_voice_view(state: &AgentClientState, tokens: ThemeTokens) -> No
             };
             let rt_right_row_style: Style = style! {
                 FlexDirection::Row
-                FlexWrap::Wrap
                 AlignItems::Center
                 Gap(SPACE_XS)
+                FlexShrink(0.0)
             };
             view! {
                 row {
@@ -1134,17 +1195,11 @@ fn mount_minimal_voice_view(state: &AgentClientState, tokens: ThemeTokens) -> No
         {
             let is_active: bool = spec.get_id().as_str() == cfg.get_active_tts_model_id().as_str();
             let is_inst: bool = installed.iter().any(|id: &String| id == spec.get_id());
-            let dl_label: Option<&str> = if active_dl_id.as_deref() == Some(spec.get_id().as_str())
-            {
-                Some(active_dl_prog.as_str())
-            } else {
-                None
-            };
+            let is_dl: bool = active_dl_id.as_deref() == Some(spec.get_id().as_str());
             nodes.push(mount_voice_model_card(
                 spec,
-                is_active,
-                is_inst,
-                dl_label,
+                (is_active, is_inst, is_dl),
+                dl_prog_sig,
                 rad,
                 &st_catalog,
                 cur_tok,
@@ -1162,17 +1217,11 @@ fn mount_minimal_voice_view(state: &AgentClientState, tokens: ThemeTokens) -> No
         {
             let is_active: bool = spec.get_id().as_str() == cfg.get_active_stt_model_id().as_str();
             let is_inst: bool = installed.iter().any(|id: &String| id == spec.get_id());
-            let dl_label: Option<&str> = if active_dl_id.as_deref() == Some(spec.get_id().as_str())
-            {
-                Some(active_dl_prog.as_str())
-            } else {
-                None
-            };
+            let is_dl: bool = active_dl_id.as_deref() == Some(spec.get_id().as_str());
             nodes.push(mount_voice_model_card(
                 spec,
-                is_active,
-                is_inst,
-                dl_label,
+                (is_active, is_inst, is_dl),
+                dl_prog_sig,
                 rad,
                 &st_catalog,
                 cur_tok,
@@ -1298,7 +1347,6 @@ fn mount_minimal_deepsearch_view(
         EuvButton {
             label: PUI_DS_BTN_RUN.to_string()
             tokens: live_tok
-            small()
             on_click: on_run
         }
     };
@@ -1308,7 +1356,7 @@ fn mount_minimal_deepsearch_view(
     let pid_for_chips: String = plugin_id.clone();
     let st_chips: AgentClientState = state.clone();
     let build_example_chips = move || -> Vec<NodeId> {
-        let cur_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let cur_tok: ThemeTokens = use_live_tokens(tokens);
         let has_output: bool = outputs_sig
             .get()
             .get(&pid_for_chips)
@@ -1400,7 +1448,7 @@ fn mount_minimal_memory_view(
     let refresh_btn: NodeId = mount_icon_action_btn(
         AppIconGlyph::Refresh,
         PUI_MEM_BTN_REFRESH,
-        SHELL_ICON_BTN_SIZE_PX,
+        geo.get_control_sm(),
         live_tok,
         on_refresh,
     );
@@ -1446,7 +1494,6 @@ fn mount_minimal_memory_view(
         EuvButton {
             label: PUI_MEM_BTN_REMEMBER.to_string()
             tokens: live_tok
-            small()
             on_click: on_remember
         }
     };
@@ -1473,7 +1520,6 @@ fn mount_minimal_memory_view(
             label: PUI_MEM_BTN_RECALL.to_string()
             tokens: live_tok
             outline()
-            small()
             on_click: on_recall
         }
     };
@@ -1500,7 +1546,6 @@ fn mount_minimal_memory_view(
             label: PUI_MEM_BTN_FORGET.to_string()
             tokens: live_tok
             destructive()
-            small()
             on_click: on_forget
         }
     };
@@ -1582,7 +1627,7 @@ fn mount_minimal_replay_view(
         }
     };
     let build_record_toggle = move || -> Vec<NodeId> {
-        let cur_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let cur_tok: ThemeTokens = use_live_tokens(tokens);
         let is_open: bool = record_open.get();
         let on_toggle = move |_: &UiEvent| {
             let _: bool = record_open.set_if_changed(!is_open);
@@ -1646,7 +1691,7 @@ fn mount_minimal_replay_view(
         if !record_open.get() {
             return Vec::new();
         }
-        let cur_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let cur_tok: ThemeTokens = use_live_tokens(tokens);
         let cp: ThemePalette = cur_tok.get_palette();
         let cg: ThemeGeometry = cur_tok.get_geometry();
         let suite_input: NodeId = view! {
@@ -1685,25 +1730,29 @@ fn mount_minimal_replay_view(
             EuvButton {
                 label: PUI_RPL_BTN_SAVE_EVAL.to_string()
                 tokens: cur_tok
-                small()
                 on_click: on_save
             }
         };
         let suite_wrap_style: Style = style! {
             FlexGrow(1.0)
             FlexShrink(1.0)
-            MinWidth(Length::Px(180.0))
+            MinWidth(Length::Px(0.0))
             FlexDirection::Column
         };
         let score_wrap_style: Style = style! {
-            Width(Length::Px(104.0))
+            Width(Length::Px(84.0))
             FlexShrink(0.0)
             FlexDirection::Column
+        };
+        let save_wrap_style: Style = style! {
+            Width(Length::FitContent)
+            FlexShrink(0.0)
+            FlexDirection::Row
+            AlignItems::Center
         };
         let drawer_style: Style = style! {
             Width(Length::Percent(100.0))
             FlexDirection::Row
-            FlexWrap::Wrap
             AlignItems::Center
             Gap(SPACE_SM)
             Padding(Edges::all(card_pad))
@@ -1722,7 +1771,10 @@ fn mount_minimal_replay_view(
                     style: score_wrap_style
                     { score_input }
                 }
-                { save_btn }
+                row {
+                    style: save_wrap_style
+                    { save_btn }
+                }
             }
         };
         vec![drawer]
@@ -1866,37 +1918,6 @@ fn mount_external_dynamic_plugin_view(
             { header_right }
         }
     };
-    let mut cmd_row: EuvActionRow = EuvActionRow::new();
-    for (idx, cmd_spec) in manifest.get_commands().iter().enumerate() {
-        let trigger_str: String = cmd_spec.get_trigger().clone();
-        let label_str: String = cmd_spec.get_trigger().clone();
-        let st_cmd: AgentClientState = state.clone();
-        let on_run_cmd = move |_: &UiEvent| {
-            let _: bool = st_cmd.dispatch_plugin_command(&trigger_str);
-        };
-        let btn: NodeId = if idx == 0 {
-            view! {
-                EuvButton {
-                    label: label_str
-                    tokens: live_tok
-                    small()
-                    on_click: on_run_cmd
-                }
-            }
-        } else {
-            view! {
-                EuvButton {
-                    label: label_str
-                    tokens: live_tok
-                    outline()
-                    small()
-                    on_click: on_run_cmd
-                }
-            }
-        };
-        cmd_row = cmd_row.child(btn);
-    }
-    let cmd_bar: NodeId = cmd_row.mount();
     let desc_style: Style = style! {
         Width(Length::Percent(100.0))
         FontSize(12.5)
@@ -1911,14 +1932,57 @@ fn mount_external_dynamic_plugin_view(
         Border::new(geo.get_border_width(), pal.get_border())
         Radius(card_radius)
     };
-    let cmd_card: NodeId = view! {
-        column {
-            style: cmd_card_style
-            text {
-                style: desc_style
-                { manifest.get_description().clone() }
+    let cmd_card: NodeId = if manifest.get_commands().is_empty() {
+        view! {
+            column {
+                style: cmd_card_style
+                text {
+                    style: desc_style
+                    { manifest.get_description().clone() }
+                }
             }
-            { cmd_bar }
+        }
+    } else {
+        let mut cmd_row: EuvActionRow = EuvActionRow::new();
+        for (idx, cmd_spec) in manifest.get_commands().iter().enumerate() {
+            let trigger_str: String = cmd_spec.get_trigger().clone();
+            let label_str: String = cmd_spec.get_trigger().clone();
+            let st_cmd: AgentClientState = state.clone();
+            let on_run_cmd = move |_: &UiEvent| {
+                let _: bool = st_cmd.dispatch_plugin_command(&trigger_str);
+            };
+            let btn: NodeId = if idx == 0 {
+                view! {
+                    EuvButton {
+                        label: label_str
+                        tokens: live_tok
+                        small()
+                        on_click: on_run_cmd
+                    }
+                }
+            } else {
+                view! {
+                    EuvButton {
+                        label: label_str
+                        tokens: live_tok
+                        outline()
+                        small()
+                        on_click: on_run_cmd
+                    }
+                }
+            };
+            cmd_row = cmd_row.child(btn);
+        }
+        let cmd_bar: NodeId = cmd_row.mount();
+        view! {
+            column {
+                style: cmd_card_style
+                text {
+                    style: desc_style
+                    { manifest.get_description().clone() }
+                }
+                { cmd_bar }
+            }
         }
     };
     let output_stream: NodeId = mount_plugin_output_stream(

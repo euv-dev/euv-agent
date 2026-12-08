@@ -94,6 +94,24 @@ pub const MISSION_ANCHOR_MIN_ROUND: usize = 3;
 /// JSON key embedding `<mission_anchor>` cleanly inside a trailing JSON `Tool` observation message without breaking wire role alternation.
 pub const JKEY_MISSION_ANCHOR: &str = "_mission_anchor";
 
+/// Hard context occupancy overflow threshold percentage (`95%`) that triggers immediate compaction even if auto-compact is disabled.
+pub const COMPACT_HARD_OVERFLOW_PCT: u8 = 95;
+
+/// Minimum allowed auto-compaction threshold percentage (`30%`).
+pub const COMPACT_MIN_THRESHOLD_PCT: u8 = 30;
+
+/// Fallback default context window size in tokens when profile metadata omits a window limit.
+pub const COMPACT_DEFAULT_CONTEXT_WINDOW: u64 = 128_000;
+
+/// Number of most recent tool-calling rounds retained during hard overflow recovery compaction.
+pub const COMPACT_OVERFLOW_KEEP_ROUNDS: usize = 1;
+
+/// Maximum automatic provider retries after HTTP 400 context-overflow compaction recovery.
+pub const COMPACT_MAX_OVERFLOW_RETRIES: usize = 2;
+
+/// Character budget applied when trimming an individually oversized message during emergency compaction.
+pub const COMPACT_SINGLE_MSG_MAX_CHARS: usize = 16_000;
+
 /// Tool prefix identifying client schedule tools.
 pub(crate) const PREFIX_CLIENT_SCHEDULE: &str = "client_schedule_";
 
@@ -358,3 +376,31 @@ pub(crate) const DEFAULT_COORD_ACTOR: &str = "main";
 
 /// Compaction marker heading used inside compacted LLM history summaries.
 pub(crate) const COMPACT_LLM_SUMMARY_PREFIX: &str = "[Context Compacted]";
+
+/// Suffix inserted when an individually oversized message body is trimmed during emergency context compaction.
+pub(crate) const COMPACT_TRUNCATED_SUFFIX: &str = "\n… [truncated for context budget]\n";
+
+/// Substring patterns identifying upstream HTTP 400 / provider context-length overflow errors eligible for automatic compaction recovery.
+pub(crate) const OVERFLOW_ERR_PATTERNS: [&str; 9] = [
+    "context_length_exceeded",
+    "maximum context length",
+    "prompt is too long",
+    "too many tokens",
+    "exceeds the context",
+    "token limit",
+    "context window",
+    "input is too long",
+    "reduce the length",
+];
+
+/// Model identifier substring selecting the 1M-token Gemini default context window fallback.
+pub(crate) const COMPACT_MODEL_HINT_GEMINI: &str = "gemini";
+
+/// Model identifier substring selecting the 200k-token Claude default context window fallback.
+pub(crate) const COMPACT_MODEL_HINT_CLAUDE: &str = "claude";
+
+/// Default context window budget for Gemini models when profile `context_window` is `0`.
+pub(crate) const COMPACT_WINDOW_FALLBACK_GEMINI: u64 = 1_000_000;
+
+/// Default context window budget for Claude models when profile `context_window` is `0`.
+pub(crate) const COMPACT_WINDOW_FALLBACK_CLAUDE: u64 = 200_000;

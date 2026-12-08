@@ -406,184 +406,7 @@ fn mount_segmented_field(
     }
 }
 
-/// Extracts a concise folder basename for displaying a recent workspace chip label.
-///
-/// # Arguments
-///
-/// - `&str` - Canonical workspace directory path string.
-///
-/// # Returns
-///
-/// - `String` - Short folder display name falling back to the full path.
-#[must_use]
-fn short_workspace_chip_label(path_str: &str) -> String {
-    Path::new(path_str)
-        .file_name()
-        .and_then(|s: &OsStr| s.to_str())
-        .filter(|s: &&str| !s.is_empty())
-        .map(|s: &str| s.to_string())
-        .unwrap_or_else(|| path_str.to_string())
-}
-
-/// Mounts a clickable `28px` `RADIUS_PILL` recent-workspace chip with hover-invariant border and corner radius.
-///
-/// # Arguments
-///
-/// - `String` - Full canonical workspace path.
-/// - `bool` - `true` when this workspace is currently active.
-/// - `ThemeTokens` - Active design tokens.
-/// - `F` - Click event handler switching to the workspace.
-///
-/// # Returns
-///
-/// - `NodeId` - Mounted recent workspace pill handle.
-#[must_use]
-fn mount_recent_workspace_chip<F>(
-    path_str: String,
-    is_active: bool,
-    tokens: ThemeTokens,
-    on_click: F,
-) -> NodeId
-where
-    F: Fn(&UiEvent) + 'static,
-{
-    let init_tok: ThemeTokens = live_tokens_untracked(tokens);
-    let pal: ThemePalette = init_tok.get_palette();
-    let geo: ThemeGeometry = init_tok.get_geometry();
-    let bg: Color = if is_active {
-        pal.get_primary()
-    } else {
-        pal.get_card()
-    };
-    let fg: Color = if is_active {
-        pal.readable_foreground_with(pal.get_primary_foreground(), bg)
-    } else {
-        pal.get_foreground()
-    };
-    let border_col: Color = if is_active {
-        pal.get_primary()
-    } else {
-        pal.get_border()
-    };
-    let hover_bg: Color = if is_active {
-        blend_over(pal.get_foreground().with_alpha(24), bg)
-    } else {
-        pal.get_muted()
-    };
-    let short_label: String = short_workspace_chip_label(&path_str);
-    let lbl_style: Style = style! {
-        FontSize(11.5)
-        FontWeight::Medium
-        TextColor(fg)
-        Overflow::Hidden
-        TextOverflow::Ellipsis
-        PointerEvents::None
-    };
-    let chip_style: Style = style! {
-        Width(Length::FitContent)
-        MaxWidth(Length::Px(180.0))
-        Height(Length::Px(SET_ICON_BTN_PX))
-        FlexDirection::Row
-        AlignItems::Center
-        Padding(Edges::symmetric(0.0, 10.0))
-        Background(bg)
-        Border::new(geo.get_border_width(), border_col)
-        Radius(RADIUS_PILL)
-        FlexShrink(0.0)
-        CursorIcon::Pointer
-    };
-    let hover_paint: PaintStyle = style! {
-        Background(hover_bg)
-        Border::new(geo.get_border_width(), border_col)
-        Radius(RADIUS_PILL)
-    }
-    .get_paint();
-    let mut lbl_node: NodeId = NodeId::default();
-    let chip_node: NodeId = view! {
-        row {
-            style: chip_style
-            role: A11yRole::Button
-            a11y_label: path_str
-            on_click: on_click
-            text {
-                node_ref: lbl_node
-                style: lbl_style
-                { short_label }
-            }
-        }
-    };
-    let ctx: Context = current_context();
-    let handle_theme: SceneHandle = ctx.get_scene().clone();
-    let prev_key: Cell<ThemeKey> = Cell::new(init_tok.key());
-    let (chip_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
-        Effect::new(move || {
-            let live_tok: ThemeTokens = use_live_tokens(init_tok);
-            if prev_key.replace(live_tok.key()) == live_tok.key() {
-                return;
-            }
-            let lp: ThemePalette = live_tok.get_palette();
-            let lg: ThemeGeometry = live_tok.get_geometry();
-            let next_bg: Color = if is_active {
-                lp.get_primary()
-            } else {
-                lp.get_card()
-            };
-            let next_fg: Color = if is_active {
-                lp.readable_foreground_with(lp.get_primary_foreground(), next_bg)
-            } else {
-                lp.get_foreground()
-            };
-            let next_border: Color = if is_active {
-                lp.get_primary()
-            } else {
-                lp.get_border()
-            };
-            let next_hover_bg: Color = if is_active {
-                blend_over(lp.get_foreground().with_alpha(24), next_bg)
-            } else {
-                lp.get_muted()
-            };
-            let next_hover: PaintStyle = style! {
-                Background(next_hover_bg)
-                Border::new(lg.get_border_width(), next_border)
-                Radius(RADIUS_PILL)
-            }
-            .get_paint();
-            handle_theme.with_write(
-                |tree: &mut SceneTree| {
-                    if let Some(node) = tree.get_node_mut(chip_node) {
-                        let _: &mut PaintStyle = node
-                            .get_mut_style()
-                            .get_mut_paint()
-                            .set_background(Some(next_bg))
-                            .set_border(Border::new(lg.get_border_width(), next_border));
-                        let _: &mut SceneNode = node.set_hover_style(Some(next_hover));
-                        tree.mark_dirty(chip_node, DIRTY_PAINT);
-                    }
-                    if let Some(node) = tree.get_node_mut(lbl_node) {
-                        let _: &mut TextStyle =
-                            node.get_mut_style().get_mut_text().set_color(next_fg);
-                        tree.mark_dirty(lbl_node, DIRTY_PAINT);
-                    }
-                },
-                (),
-            );
-        })
-    });
-    ctx.get_scene().with_write(
-        |tree: &mut SceneTree| {
-            if let Some(node) = tree.get_node_mut(chip_node) {
-                let _: &mut SceneNode = node.set_hover_style(Some(hover_paint));
-            }
-            mark_theme_owned(tree, &[chip_node, lbl_node]);
-            tree.attach_scope(chip_node, chip_scope);
-        },
-        (),
-    );
-    chip_node
-}
-
-/// Mounts the interactive Workspace Directory switcher section with live path input, `Apply`, `Browse`, `Parent`, status feedback, and recent workspace chips.
+/// Mounts the direct native Workspace Directory switcher section showing the active path inline with a single `Switch` button launching the OS directory picker.
 ///
 /// # Arguments
 ///
@@ -596,174 +419,104 @@ where
 #[must_use]
 fn mount_workspace_switcher_section(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
     let ws_path_sig: Signal<String> = state.get_workspace_path();
-    let recent_sig: Signal<Vec<String>> = state.get_recent_workspaces();
-    let draft_path: Signal<String> = Signal::new(ws_path_sig.get_untracked());
-    let ws_feedback: Signal<String> = Signal::new(String::new());
-    let ws_input: NodeId = view! {
-        EuvInput {
-            value: draft_path
-            placeholder: SET_FIELD_WORKSPACE_PLACEHOLDER.to_string()
-            tokens: tokens
-        }
-    };
-    let ws_field: NodeId = view! {
-        EuvField {
-            label: SET_FIELD_WORKSPACE_LABEL.to_string()
-            error: String::new()
-            control: ws_input
-            tokens: tokens
-        }
-    };
-    let st_apply: AgentClientState = state.clone();
-    let on_apply = move |_: &UiEvent| {
-        let target: String = draft_path.get_untracked();
-        match st_apply.switch_workspace_root(&target) {
-            Ok(resolved) => {
-                let _: bool = draft_path.set_if_changed(resolved);
-                let _: bool = ws_feedback.set_if_changed(String::new());
-            }
-            Err(err_msg) => {
-                let _: bool = ws_feedback.set_if_changed(err_msg);
-            }
-        }
-    };
-    let apply_btn: NodeId = view! {
-        EuvButton {
-            label: SET_BTN_WS_APPLY.to_string()
-            tokens: tokens
-            small()
-            on_click: on_apply
-        }
-    };
-    let st_browse: AgentClientState = state.clone();
-    let on_browse = move |_: &UiEvent| {
-        st_browse.pick_workspace_directory_native();
-    };
-    let browse_btn: NodeId = view! {
-        EuvButton {
-            label: SET_BTN_WS_BROWSE.to_string()
-            tokens: tokens
-            outline()
-            small()
-            on_click: on_browse
-        }
-    };
-    let st_parent: AgentClientState = state.clone();
-    let on_parent = move |_: &UiEvent| match st_parent.switch_workspace_root(SET_WS_PARENT_ARG) {
-        Ok(resolved) => {
-            let _: bool = draft_path.set_if_changed(resolved);
-            let _: bool = ws_feedback.set_if_changed(String::new());
-        }
-        Err(err_msg) => {
-            let _: bool = ws_feedback.set_if_changed(err_msg);
-        }
-    };
-    let parent_btn: NodeId = view! {
-        EuvButton {
-            label: SET_BTN_WS_PARENT.to_string()
-            tokens: tokens
-            outline()
-            small()
-            on_click: on_parent
-        }
-    };
-    let ws_actions: NodeId = EuvActionRow::new()
-        .child(apply_btn)
-        .child(browse_btn)
-        .child(parent_btn)
-        .mount();
-    let build_ws_feedback = move || -> Vec<NodeId> {
-        let cur_tok: ThemeTokens = live_tokens_untracked(tokens);
-        let msg: String = ws_feedback.get();
-        if msg.trim().is_empty() {
-            return Vec::new();
-        }
-        let err_style: Style = style! {
+    let build_ws_path = move || -> Vec<NodeId> {
+        let cur_tok: ThemeTokens = use_live_tokens(tokens);
+        let lp: ThemePalette = cur_tok.get_palette();
+        let active_ws: String = ws_path_sig.get();
+        let folder_name: String = Path::new(&active_ws)
+            .file_name()
+            .and_then(|s: &OsStr| s.to_str())
+            .filter(|s: &&str| !s.is_empty())
+            .map(|s: &str| s.to_string())
+            .unwrap_or_else(|| active_ws.clone());
+        let title_style: Style = style! {
             Width(Length::Percent(100.0))
-            FontSize(11.5)
-            TextColor(cur_tok.get_palette().get_destructive())
-            TextOverflow::Wrap
+            FontSize(12.5)
+            FontWeight::SemiBold
+            TextColor(lp.get_foreground())
+            Overflow::Hidden
+            TextOverflow::Ellipsis
+        };
+        let path_style: Style = style! {
+            Width(Length::Percent(100.0))
+            FontFamily::Monospace
+            FontSize(11.0)
+            TextColor(lp.get_muted_foreground())
+            Overflow::Hidden
+            TextOverflow::Ellipsis
+        };
+        let col_style: Style = style! {
+            FlexGrow(1.0)
+            FlexShrink(1.0)
+            MinWidth(Length::Px(0.0))
+            FlexDirection::Column
+            Gap(2.0)
         };
         let node: NodeId = view! {
-            text {
-                style: err_style
-                { msg }
+            column {
+                style: col_style
+                text {
+                    style: title_style
+                    { folder_name }
+                }
+                text {
+                    style: path_style
+                    { active_ws }
+                }
             }
         };
         vec![node]
     };
-    let feedback_host_style: Style = style! {
-        Width(Length::Percent(100.0))
+    let path_host_style: Style = style! {
+        FlexGrow(1.0)
+        FlexShrink(1.0)
+        MinWidth(Length::Px(0.0))
         FlexDirection::Column
+    };
+    let path_host: NodeId = view! {
+        column {
+            style: path_host_style
+            bind_children: build_ws_path
+        }
+    };
+    let st_switch: AgentClientState = state.clone();
+    let on_switch = move |_: &UiEvent| {
+        st_switch.pick_workspace_directory_native();
+    };
+    let switch_btn_style: Style = style! {
+        Width(Length::FitContent)
+        Height(Length::Px(SET_ICON_BTN_PX))
         FlexShrink(0.0)
     };
-    let feedback_host: NodeId = view! {
-        column {
-            style: feedback_host_style
-            bind_children: build_ws_feedback
+    let switch_btn: NodeId = view! {
+        EuvButton {
+            label: SET_BTN_WS_SWITCH.to_string()
+            tokens: tokens
+            small()
+            style: switch_btn_style
+            on_click: on_switch
         }
     };
-    let st_recent: AgentClientState = state.clone();
-    let build_recent_chips = move || -> Vec<NodeId> {
-        let cur_tok: ThemeTokens = live_tokens_untracked(tokens);
-        let active_ws: String = ws_path_sig.get();
-        let recents: Vec<String> = recent_sig.get();
-        let mut chips: Vec<NodeId> = Vec::with_capacity(recents.len());
-        for entry in recents.into_iter().take(6) {
-            let is_active: bool = entry == active_ws;
-            let target_path: String = entry.clone();
-            let st_pick: AgentClientState = st_recent.clone();
-            let chip: NodeId =
-                mount_recent_workspace_chip(entry, is_active, cur_tok, move |_: &UiEvent| {
-                    match st_pick.switch_workspace_root(&target_path) {
-                        Ok(resolved) => {
-                            let _: bool = draft_path.set_if_changed(resolved);
-                            let _: bool = ws_feedback.set_if_changed(String::new());
-                        }
-                        Err(err_msg) => {
-                            let _: bool = ws_feedback.set_if_changed(err_msg);
-                        }
-                    }
-                });
-            chips.push(chip);
-        }
-        chips
-    };
-    let recent_row_style: Style = style! {
+    let row_style: Style = style! {
         Width(Length::Percent(100.0))
         FlexDirection::Row
-        FlexWrap::Wrap
         AlignItems::Center
-        Gap(SPACE_XS)
+        JustifyContent::SpaceBetween
+        Gap(SPACE_SM)
         FlexShrink(0.0)
     };
-    let recent_host: NodeId = view! {
+    let ws_row: NodeId = view! {
         row {
-            style: recent_row_style
-            bind_children: build_recent_chips
+            style: row_style
+            a11y_label: SET_WS_SWITCH_A11Y.to_string()
+            { path_host }
+            { switch_btn }
         }
     };
-    let section_node: NodeId = EuvSection::new(SET_SEC_WORKSPACE_TITLE.to_string(), tokens)
+    EuvSection::new(SET_SEC_WORKSPACE_TITLE.to_string(), tokens)
         .style(style! { FlexShrink(0.0) })
-        .child(ws_field)
-        .child(ws_actions)
-        .child(feedback_host)
-        .child(recent_host)
-        .mount();
-    let (ws_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
-        Effect::new(move || {
-            let live_path: String = ws_path_sig.get();
-            let _: bool = draft_path.set_if_changed(live_path);
-        })
-    });
-    let ctx: Context = current_context();
-    ctx.get_scene().with_write(
-        |tree: &mut SceneTree| {
-            tree.attach_scope(section_node, ws_scope);
-        },
-        (),
-    );
-    section_node
+        .child(ws_row)
+        .mount()
 }
 
 /// Mounts a single live preview swatch card for one of the 17 `euv-ui` design schemes.
@@ -1097,7 +850,7 @@ fn mount_appearance_tab(
         controls;
     let build_mode_icons = move || -> Vec<NodeId> {
         let is_dark: bool = dark_checked.get();
-        let cur_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let cur_tok: ThemeTokens = use_live_tokens(tokens);
         let light_btn: NodeId = mount_settings_icon_toggle_btn(
             AppIconGlyph::Sun,
             SET_MODE_LIGHT_A11Y,
@@ -1147,7 +900,7 @@ fn mount_appearance_tab(
     let build_swatch_grid = move || -> Vec<NodeId> {
         let cur_mode: ThemeMode = mode_sig.get();
         let active_scheme: DesignScheme = scheme_sig.get();
-        let cur_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let cur_tok: ThemeTokens = use_live_tokens(tokens);
         let mut cards: Vec<NodeId> = Vec::with_capacity(17);
         for scheme in DesignScheme::all().into_iter() {
             let is_active: bool = scheme == active_scheme;
@@ -1362,7 +1115,7 @@ fn mount_persona_tab(
     let tele_sig: Signal<String> = state.get_composer_telemetry();
     let st_ctx_badge: AgentClientState = state.clone();
     let build_ctx_status = move || -> Vec<NodeId> {
-        let cur_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let cur_tok: ThemeTokens = use_live_tokens(tokens);
         let prefs: UserPreferences = prefs_sig.get();
         let _msg_len: usize = msgs_sig.get().len();
         let _tele: String = tele_sig.get();
@@ -1447,25 +1200,10 @@ fn mount_persona_tab(
         tokens,
         on_compact_now,
     );
-    let compact_top_row_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FlexDirection::Row
-        FlexWrap::Wrap
-        AlignItems::Center
-        JustifyContent::SpaceBetween
-        Gap(SPACE_XS)
-        FlexShrink(0.0)
-    };
-    let compact_top_row: NodeId = view! {
-        row {
-            style: compact_top_row_style
-            { ctx_status_host }
-            { compact_now_btn }
-        }
-    };
     let compact_section: NodeId = EuvSection::new(SET_SEC_COMPACT_TITLE.to_string(), tokens)
+        .trailing_action(compact_now_btn)
         .style(style! { FlexShrink(0.0) })
-        .child(compact_top_row)
+        .child(ctx_status_host)
         .child(auto_compact_row)
         .child(thresh_field)
         .child(keep_field)
@@ -1491,7 +1229,7 @@ fn mount_persona_tab(
         }
     };
     let build_status = move || -> Vec<NodeId> {
-        let cur_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let cur_tok: ThemeTokens = use_live_tokens(tokens);
         let text: String = persona_draft.get();
         let trimmed_len: usize = text.trim().len();
         let (label, tone): (String, EuvTone) = if trimmed_len == 0 {
@@ -1536,25 +1274,10 @@ fn mount_persona_tab(
         tokens,
         on_clear,
     );
-    let persona_head_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FlexDirection::Row
-        FlexWrap::Wrap
-        AlignItems::Center
-        JustifyContent::SpaceBetween
-        Gap(SPACE_XS)
-        FlexShrink(0.0)
-    };
-    let persona_head: NodeId = view! {
-        row {
-            style: persona_head_style
-            { status_host }
-            { clear_btn }
-        }
-    };
     let persona_section: NodeId = EuvSection::new(SET_SEC_PERSONA_TITLE.to_string(), tokens)
+        .trailing_action(clear_btn)
         .style(style! { FlexShrink(0.0) })
-        .child(persona_head)
+        .child(status_host)
         .child(persona_field)
         .mount();
     let col_style: Style = style! {
@@ -1686,13 +1409,14 @@ fn mount_storage_path_row(
     }
 }
 
-/// Mounts a uniform `28px` `RADIUS_PILL` action button for A2A controls with identical idle/hover geometry and borders across all 34 themes.
+/// Mounts a uniform `RADIUS_PILL` action button for A2A controls with identical idle/hover geometry, even flex-fill distribution, and live theme reactivity across all 34 themes.
 ///
 /// # Arguments
 ///
 /// - `String` - Button display label.
 /// - `String` - Accessible button label.
 /// - `EuvTone` - Semantic button tone (`Primary`, `Destructive`, or `Neutral`).
+/// - `f32` - Button height in logical pixels (`32.0` for form bars, `28.0` for card action bars).
 /// - `ThemeTokens` - Active design tokens.
 /// - `F` - Click callback closure.
 ///
@@ -1704,6 +1428,7 @@ fn mount_a2a_pill_btn<F>(
     label: String,
     a11y_label: String,
     tone: EuvTone,
+    height_px: f32,
     tokens: ThemeTokens,
     on_click: F,
 ) -> NodeId
@@ -1738,11 +1463,16 @@ where
         FontSize(SET_A2A_PILL_FONT_PX)
         FontWeight::Medium
         TextColor(fg)
+        Overflow::Hidden
+        TextOverflow::Ellipsis
         PointerEvents::None
     };
     let btn_style: Style = style! {
-        Width(Length::FitContent)
-        Height(Length::Px(SET_ICON_BTN_PX))
+        FlexGrow(1.0)
+        FlexShrink(1.0)
+        FlexBasis(Length::Px(0.0))
+        MinWidth(Length::Px(0.0))
+        Height(Length::Px(height_px))
         FlexDirection::Row
         AlignItems::Center
         JustifyContent::Center
@@ -1750,8 +1480,8 @@ where
         Background(idle_bg)
         Border::new(geo.get_border_width(), border_col)
         Radius(RADIUS_PILL)
+        Overflow::Hidden
         CursorIcon::Pointer
-        FlexShrink(0.0)
     };
     let hover_paint: PaintStyle = style! {
         Background(hover_bg)
@@ -1869,7 +1599,7 @@ fn mount_a2a_protocol_section(
     let srv_running_sig: Signal<bool> = state.get_a2a_server_running();
     let srv_url_sig: Signal<String> = state.get_a2a_server_url();
     let build_a2a_status = move || -> Vec<NodeId> {
-        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let live_tok: ThemeTokens = use_live_tokens(tokens);
         let lp: ThemePalette = live_tok.get_palette();
         let running: bool = srv_running_sig.get();
         let url_text: String = srv_url_sig.get();
@@ -1982,6 +1712,7 @@ fn mount_a2a_protocol_section(
         SET_A2A_BTN_START.to_string(),
         SET_A2A_BTN_START.to_string(),
         EuvTone::Primary,
+        SET_A2A_FORM_BTN_H,
         tokens,
         on_start_a2a,
     );
@@ -1996,20 +1727,20 @@ fn mount_a2a_protocol_section(
         SET_A2A_BTN_STOP.to_string(),
         SET_A2A_BTN_STOP.to_string(),
         EuvTone::Neutral,
+        SET_A2A_FORM_BTN_H,
         tokens,
         on_stop_a2a,
     );
-    let wrap_actions_style: Style = style! {
+    let equal_actions_style: Style = style! {
         Width(Length::Percent(100.0))
         FlexDirection::Row
-        FlexWrap::Wrap
         AlignItems::Center
-        Gap(SPACE_SM)
+        Gap(SPACE_XS)
         FlexShrink(0.0)
     };
     let srv_actions_row: NodeId = view! {
         row {
-            style: wrap_actions_style
+            style: equal_actions_style
             { start_a2a_btn }
             { stop_a2a_btn }
         }
@@ -2121,6 +1852,7 @@ fn mount_a2a_protocol_section(
         SET_A2A_BTN_DISCOVER.to_string(),
         SET_A2A_BTN_DISCOVER.to_string(),
         EuvTone::Primary,
+        SET_A2A_FORM_BTN_H,
         tokens,
         on_discover,
     );
@@ -2153,19 +1885,20 @@ fn mount_a2a_protocol_section(
         SET_A2A_BTN_ADD.to_string(),
         SET_A2A_BTN_ADD.to_string(),
         EuvTone::Neutral,
+        SET_A2A_FORM_BTN_H,
         tokens,
         on_add_peer,
     );
     let peer_actions_row: NodeId = view! {
         row {
-            style: wrap_actions_style
+            style: equal_actions_style
             { discover_btn }
             { add_peer_btn }
         }
     };
     let notice_sig: Signal<String> = state.get_a2a_status_notice();
     let build_notice = move || -> Vec<NodeId> {
-        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let live_tok: ThemeTokens = use_live_tokens(tokens);
         let lp: ThemePalette = live_tok.get_palette();
         let text_val: String = notice_sig.get();
         if text_val.trim().is_empty() {
@@ -2198,7 +1931,7 @@ fn mount_a2a_protocol_section(
     let peers_sig: Signal<Vec<A2aPeerProfile>> = state.get_a2a_peers();
     let st_cards: AgentClientState = state.clone();
     let build_peer_cards = move || -> Vec<NodeId> {
-        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let live_tok: ThemeTokens = use_live_tokens(tokens);
         let lp: ThemePalette = live_tok.get_palette();
         let geo: ThemeGeometry = live_tok.get_geometry();
         let peers: Vec<A2aPeerProfile> = peers_sig.get();
@@ -2278,6 +2011,7 @@ fn mount_a2a_protocol_section(
                 SET_A2A_BTN_TEST.to_string(),
                 format!("Test A2A peer {peer_name}"),
                 EuvTone::Neutral,
+                SET_ICON_BTN_PX,
                 live_tok,
                 on_test,
             );
@@ -2291,6 +2025,7 @@ fn mount_a2a_protocol_section(
                 SET_A2A_BTN_SEND.to_string(),
                 format!("Send A2A task to {peer_name}"),
                 EuvTone::Primary,
+                SET_ICON_BTN_PX,
                 live_tok,
                 on_send,
             );
@@ -2303,13 +2038,13 @@ fn mount_a2a_protocol_section(
                 SET_A2A_BTN_REMOVE.to_string(),
                 format!("Remove A2A peer {peer_name}"),
                 EuvTone::Destructive,
+                SET_ICON_BTN_PX,
                 live_tok,
                 on_remove,
             );
             let card_actions_style: Style = style! {
                 Width(Length::Percent(100.0))
                 FlexDirection::Row
-                FlexWrap::Wrap
                 AlignItems::Center
                 Gap(SPACE_XS)
             };
@@ -2395,7 +2130,7 @@ fn mount_peer_interop_tab(
         }
     };
     let build_policy_hint = move || -> Vec<NodeId> {
-        let cur_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let cur_tok: ThemeTokens = use_live_tokens(tokens);
         let lp: ThemePalette = cur_tok.get_palette();
         let tier: usize = approval_idx.get();
         let is_plan: bool = plan_mode_checked.get();
@@ -2487,11 +2222,17 @@ fn mount_peer_interop_tab(
             st_start.push_log(LogLevel::Error, LOG_SRC_PEER, err_msg);
         }
     };
+    let start_btn_style: Style = style! {
+        Width(Length::FitContent)
+        Height(Length::Px(SET_ICON_BTN_PX))
+        FlexShrink(0.0)
+    };
     let start_btn: NodeId = view! {
         EuvButton {
             label: SET_BTN_START_HOST.to_string()
             tokens: tokens
             small()
+            style: start_btn_style
             on_click: on_start_host
         }
     };
@@ -2506,10 +2247,9 @@ fn mount_peer_interop_tab(
         tokens,
         on_stop_host,
     );
-    let host_actions: NodeId = EuvActionRow::new().child(start_btn).child(stop_btn).mount();
     let host_url_sig: Signal<String> = state.get_host_bridge_url();
     let build_host_badge = move || -> Vec<NodeId> {
-        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let live_tok: ThemeTokens = use_live_tokens(tokens);
         let url_text: String = host_url_sig.get();
         let tone: EuvTone = if url_text == STATUS_BRIDGE_STOPPED {
             EuvTone::Neutral
@@ -2566,23 +2306,16 @@ fn mount_peer_interop_tab(
         }
     };
     let host_section: NodeId = EuvSection::new(SET_SEC_HOST_TITLE.to_string(), tokens)
+        .trailing_action(start_btn)
+        .trailing_action(stop_btn)
         .style(style! { FlexShrink(0.0) })
         .child(host_badge_host)
         .child(host_fields_row)
-        .child(host_actions)
         .mount();
     let endpoint_input: NodeId = view! {
         EuvInput {
             value: state.get_peer_endpoint_input()
             placeholder: SET_FIELD_ENDPOINT_PLACEHOLDER.to_string()
-            tokens: tokens
-        }
-    };
-    let endpoint_field: NodeId = view! {
-        EuvField {
-            label: SET_FIELD_ENDPOINT_LABEL.to_string()
-            error: String::new()
-            control: endpoint_input
             tokens: tokens
         }
     };
@@ -2594,12 +2327,46 @@ fn mount_peer_interop_tab(
             st_connect.push_log(LogLevel::Error, LOG_SRC_PEER, err_msg);
         }
     };
+    let connect_btn_style: Style = style! {
+        Width(Length::FitContent)
+        FlexShrink(0.0)
+    };
     let connect_btn: NodeId = view! {
         EuvButton {
             label: SET_BTN_CONNECT.to_string()
             tokens: tokens
-            small()
+            style: connect_btn_style
             on_click: on_connect
+        }
+    };
+    let endpoint_input_wrap_style: Style = style! {
+        FlexGrow(1.0)
+        FlexShrink(1.0)
+        MinWidth(Length::Px(0.0))
+        FlexDirection::Column
+    };
+    let endpoint_action_row_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Row
+        AlignItems::Center
+        Gap(SPACE_XS)
+    };
+    let endpoint_control_row: NodeId = view! {
+        row {
+            style: endpoint_action_row_style
+            column {
+                style: endpoint_input_wrap_style
+                { endpoint_input }
+            }
+            { connect_btn }
+        }
+    };
+    let endpoint_field: NodeId = view! {
+        EuvField {
+            label: SET_FIELD_ENDPOINT_LABEL.to_string()
+            error: String::new()
+            control: endpoint_control_row
+            tokens: tokens
         }
     };
     let st_sync: AgentClientState = state.clone();
@@ -2624,15 +2391,11 @@ fn mount_peer_interop_tab(
         tokens,
         on_disconnect,
     );
-    let remote_actions: NodeId = EuvActionRow::new()
-        .child(connect_btn)
-        .child(sync_btn)
-        .child(disc_btn)
-        .mount();
     let remote_section: NodeId = EuvSection::new(SET_SEC_REMOTE_TITLE.to_string(), tokens)
+        .trailing_action(sync_btn)
+        .trailing_action(disc_btn)
         .style(style! { FlexShrink(0.0) })
         .child(endpoint_field)
-        .child(remote_actions)
         .mount();
     let cfg_path_row: NodeId = mount_storage_path_row(
         SET_ROW_CONFIG_PATH_LABEL,
@@ -2966,7 +2729,7 @@ pub fn mount_settings_modal_body(state: &AgentClientState, tokens: ThemeTokens) 
     };
     let st_tabs: AgentClientState = state.clone();
     let build_tab_body = move || -> Vec<NodeId> {
-        let cur_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let cur_tok: ThemeTokens = use_live_tokens(tokens);
         let tab: usize = active_tab.get();
         let content: NodeId = match tab {
             1 => mount_layout_tab(

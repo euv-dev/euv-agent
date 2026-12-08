@@ -864,33 +864,157 @@ where
     }
 }
 
-/// Recursively applies Unix `0o755` executable permissions to all files inside `bin/` subdirectories under `root`.
+/// Returns `true` when `filename` represents a Unix shared library (`.dylib`, `.so`, or versioned `.so.*`).
+///
+/// # Arguments
+///
+/// - `&str` - File basename to inspect.
+///
+/// # Returns
+///
+/// - `bool` - `true` when the filename is a dynamic shared library.
+#[cfg(all(not(target_arch = "wasm32"), unix))]
+#[must_use]
+fn is_shared_library_filename(filename: &str) -> bool {
+    let lower: String = filename.to_ascii_lowercase();
+    lower.ends_with(VOICE_EXT_DYLIB)
+        || lower.ends_with(VOICE_EXT_SO)
+        || lower.contains(VOICE_MARKER_SO_VER)
+}
+
+/// Recursively applies Unix `0o755` executable permissions to all files inside `bin/` subdirectories and `.dylib`/`.so` shared libraries inside `lib/` subdirectories under `root`.
 ///
 /// # Arguments
 ///
 /// - `&Path` - Extracted archive root directory.
 /// - `usize` - Remaining directory recursion depth.
 #[cfg(all(not(target_arch = "wasm32"), unix))]
-fn chmod_extracted_binaries(root: &Path, max_depth: usize) {
+pub fn chmod_extracted_binaries(root: &Path, max_depth: usize) {
     let Ok(entries) = fs::read_dir(root) else {
         return;
     };
-    let in_bin_dir: bool = root
-        .file_name()
-        .and_then(|n: &OsStr| n.to_str())
-        .is_some_and(|name: &str| name == VOICE_SUBDIR_BIN);
+    let dir_name: Option<&str> = root.file_name().and_then(|n: &OsStr| n.to_str());
+    let in_bin_dir: bool = dir_name.is_some_and(|name: &str| name == VOICE_SUBDIR_BIN);
+    let in_lib_dir: bool = dir_name.is_some_and(|name: &str| name == VOICE_SUBDIR_LIB);
     for entry in entries.flatten() {
         let path: PathBuf = entry.path();
-        if path.is_dir() && max_depth > 0 {
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        if file_type.is_dir() && max_depth > 0 {
             chmod_extracted_binaries(&path, max_depth - 1);
-        } else if path.is_file() && in_bin_dir {
-            let _: Result<(), io::Error> =
-                fs::set_permissions(&path, Permissions::from_mode(0o755));
+        } else if file_type.is_file() {
+            let is_lib_file: bool = in_lib_dir
+                && path
+                    .file_name()
+                    .and_then(|n: &OsStr| n.to_str())
+                    .is_some_and(is_shared_library_filename);
+            if in_bin_dir || is_lib_file {
+                let _: Result<(), io::Error> =
+                    fs::set_permissions(&path, Permissions::from_mode(0o755));
+            }
         }
     }
 }
 
-/// Extracts a downloaded `.tar.bz2`, `.tar.gz`, `.tgz`, or `.zip` archive cleanly into `dest_dir` and ensures extracted Unix binaries are executable.
+/// Best-effort clears macOS Gatekeeper `com.apple.quarantine` extended attributes recursively on `dir` so downloaded binaries and dynamic libraries execute without permission blocks.
+///
+/// # Arguments
+///
+/// - `&Path` - Extracted directory or runner file path.
+/// - `bool` - Whether to pass `-dr` recursively (`true`) or `-d` on a single path (`false`).
+#[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
+fn clear_macos_quarantine(target: &Path, recursive: bool) {
+    let target_str: String = target.to_string_lossy().into_owned();
+    if VOICE_MACOS_SYSTEM_BIN_PREFIXES
+        .iter()
+        .any(|prefix: &&str| target_str.starts_with(prefix))
+    {
+        return;
+    }
+    let flag: &str = if recursive { "-dr" } else { "-d" };
+    let _: Result<ExitStatus, io::Error> = Command::new(VOICE_CMD_XATTR)
+        .arg(flag)
+        .arg(VOICE_MACOS_QUARANTINE_ATTR)
+        .arg(target)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
+/// Prepares a downloaded runner executable and its sibling `lib/` dynamic libraries right before spawning (`chmod 0o755` on Unix and best-effort quarantine removal on macOS).
+///
+/// # Arguments
+///
+/// - `&Path` - Resolved runner executable path about to be spawned.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn prepare_runner_binary_for_exec(runner_bin: &Path) {
+    #[cfg(unix)]
+    {
+        if let Ok(meta) = fs::metadata(runner_bin)
+            && meta.is_file()
+            && (meta.permissions().mode() & 0o111) != 0o111
+        {
+            let _: Result<(), io::Error> =
+                fs::set_permissions(runner_bin, Permissions::from_mode(0o755));
+        }
+        if let Some(bin_parent) = runner_bin.parent()
+            && let Some(root_dir) = bin_parent.parent()
+        {
+            let sibling_lib: PathBuf = root_dir.join(VOICE_SUBDIR_LIB);
+            if sibling_lib.is_dir() {
+                chmod_extracted_binaries(&sibling_lib, 2);
+            }
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        clear_macos_quarantine(runner_bin, false);
+        if let Some(bin_parent) = runner_bin.parent()
+            && let Some(root_dir) = bin_parent.parent()
+        {
+            let sibling_lib: PathBuf = root_dir.join(VOICE_SUBDIR_LIB);
+            if sibling_lib.is_dir() {
+                clear_macos_quarantine(&sibling_lib, true);
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _: &Path = runner_bin;
+    }
+}
+
+/// Formats a process spawn failure for `runner_name`, translating Android SELinux W^X and Unix permission errors into clean actionable diagnostics.
+///
+/// # Arguments
+///
+/// - `&str` - Human-readable runner binary name.
+/// - `&io::Error` - Underlying OS process spawn error.
+///
+/// # Returns
+///
+/// - `String` - User-safe actionable error diagnostic.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+fn format_runner_spawn_error(runner_name: &str, err: &io::Error) -> String {
+    #[cfg(target_os = "android")]
+    {
+        if err.kind() == io::ErrorKind::PermissionDenied || err.raw_os_error() == Some(13) {
+            let _: &str = runner_name;
+            return ERR_VOICE_ANDROID_SELINUX_WX.to_string();
+        }
+    }
+    if err.kind() == io::ErrorKind::PermissionDenied {
+        return format!(
+            "{runner_name} cannot be executed due to file permissions or Gatekeeper quarantine; reinstall the voice runtime in Voice Studio"
+        );
+    }
+    format!("launch {runner_name} failed: {err}")
+}
+
+/// Extracts a downloaded `.tar.bz2`, `.tar.gz`, `.tgz`, or `.zip` archive cleanly into `dest_dir` and ensures extracted Unix binaries and shared libraries are executable and unquarantined.
 ///
 /// # Arguments
 ///
@@ -952,7 +1076,9 @@ pub fn extract_archive_into_dir(archive_path: &Path, dest_dir: &Path) -> Result<
         ));
     }
     #[cfg(unix)]
-    chmod_extracted_binaries(dest_dir, 3);
+    chmod_extracted_binaries(dest_dir, 4);
+    #[cfg(target_os = "macos")]
+    clear_macos_quarantine(dest_dir, true);
     Ok(())
 }
 
@@ -1095,18 +1221,45 @@ where
     })
 }
 
-/// Collects candidate executable search directories rooted at `base` (including `base/bin`, `base/*`, and `base/*/bin`).
+/// Appends `dir` into `out` when not already visited in `seen`.
+///
+/// # Arguments
+///
+/// - `PathBuf` - Candidate search directory path.
+/// - `&mut HashSet<PathBuf>` - Visited directory deduplication set.
+/// - `&mut Vec<PathBuf>` - Ordered output search directory list.
+#[cfg(not(target_arch = "wasm32"))]
+fn push_unique_search_dir(dir: PathBuf, seen: &mut HashSet<PathBuf>, out: &mut Vec<PathBuf>) {
+    if seen.insert(dir.clone()) {
+        out.push(dir);
+    }
+}
+
+/// Recursively collects candidate executable search directories rooted at `base` up to `max_depth` levels deep, prioritizing `bin/` subdirectories at every level.
 ///
 /// # Arguments
 ///
 /// - `&Path` - Root directory to inspect.
-/// - `&mut Vec<PathBuf>` - Output search directory list.
+/// - `usize` - Maximum remaining directory recursion depth.
+/// - `&mut HashSet<PathBuf>` - Visited directory deduplication set.
+/// - `&mut Vec<PathBuf>` - Ordered output search directory list.
 #[cfg(not(target_arch = "wasm32"))]
-fn push_runner_search_subdirs(base: &Path, out: &mut Vec<PathBuf>) {
-    out.push(base.to_path_buf());
+fn push_runner_search_subdirs(
+    base: &Path,
+    max_depth: usize,
+    seen: &mut HashSet<PathBuf>,
+    out: &mut Vec<PathBuf>,
+) {
+    if !base.is_dir() {
+        return;
+    }
     let direct_bin: PathBuf = base.join(VOICE_SUBDIR_BIN);
     if direct_bin.is_dir() {
-        out.push(direct_bin);
+        push_unique_search_dir(direct_bin, seen, out);
+    }
+    push_unique_search_dir(base.to_path_buf(), seen, out);
+    if max_depth == 0 {
+        return;
     }
     let Ok(entries) = fs::read_dir(base) else {
         return;
@@ -1118,38 +1271,23 @@ fn push_runner_search_subdirs(base: &Path, out: &mut Vec<PathBuf>) {
         .collect();
     children.sort();
     for child in children.into_iter() {
-        let nested_bin: PathBuf = child.join(VOICE_SUBDIR_BIN);
-        if nested_bin.is_dir() {
-            out.push(nested_bin);
-        }
-        out.push(child);
+        push_runner_search_subdirs(&child, max_depth - 1, seen, out);
     }
 }
 
-/// Resolves a cross-platform open-source voice runner binary inside `bin_dir` (and its extracted subdirectories), `~/.hermes/tools/*`, and `PATH`, appending `.exe` automatically on Windows.
+/// Searches `search_dirs` for the first matching executable stem in `names`, automatically appending `.exe` on Windows.
 ///
 /// # Arguments
 ///
-/// - `&Path` - Explicit portable voice runner root directory.
+/// - `&[PathBuf]` - Ordered list of directories to scan.
 /// - `&[&str]` - Ordered candidate executable stems.
 ///
 /// # Returns
 ///
-/// - `Option<PathBuf>` - First existing executable path on disk.
+/// - `Option<PathBuf>` - First matching executable file path on disk.
 #[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn resolve_voice_runner_binary_in_dir(bin_dir: &Path, names: &[&str]) -> Option<PathBuf> {
-    let mut search_dirs: Vec<PathBuf> = Vec::new();
-    push_runner_search_subdirs(bin_dir, &mut search_dirs);
-    if let Some(home) = resolve_voice_home_dir() {
-        let hermes_tools: PathBuf = home.join(VOICE_HERMES_DIR).join(VOICE_HERMES_TOOLS_DIR);
-        push_runner_search_subdirs(&hermes_tools, &mut search_dirs);
-    }
-    if let Ok(path_var) = env::var(VOICE_ENV_PATH) {
-        for dir in env::split_paths(&path_var) {
-            search_dirs.push(dir);
-        }
-    }
+pub fn resolve_binary_in_search_dirs(search_dirs: &[PathBuf], names: &[&str]) -> Option<PathBuf> {
     for name in names.iter() {
         #[cfg(target_os = "windows")]
         let bin_name: String = if name.ends_with(".exe") {
@@ -1167,6 +1305,81 @@ pub fn resolve_voice_runner_binary_in_dir(bin_dir: &Path, names: &[&str]) -> Opt
         }
     }
     None
+}
+
+/// Resolves a cross-platform open-source voice runner binary inside `bin_dir` (recursively 3 levels deep), `~/.hermes/tools` (recursively 3 levels deep), `PATH`, and standard Unix system bin directories (`/opt/homebrew/bin`, `/usr/local/bin`, `/usr/bin`, `/bin`).
+///
+/// # Arguments
+///
+/// - `&Path` - Explicit portable voice runner root directory.
+/// - `&[&str]` - Ordered candidate executable stems.
+///
+/// # Returns
+///
+/// - `Option<PathBuf>` - First existing executable path on disk.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+pub fn resolve_voice_runner_binary_in_dir(bin_dir: &Path, names: &[&str]) -> Option<PathBuf> {
+    let mut seen: HashSet<PathBuf> = HashSet::new();
+    let mut search_dirs: Vec<PathBuf> = Vec::new();
+    push_runner_search_subdirs(
+        bin_dir,
+        VOICE_RUNNER_SEARCH_MAX_DEPTH,
+        &mut seen,
+        &mut search_dirs,
+    );
+    if let Some(home) = resolve_voice_home_dir() {
+        let hermes_tools: PathBuf = home.join(VOICE_HERMES_DIR).join(VOICE_HERMES_TOOLS_DIR);
+        push_runner_search_subdirs(
+            &hermes_tools,
+            VOICE_RUNNER_SEARCH_MAX_DEPTH,
+            &mut seen,
+            &mut search_dirs,
+        );
+    }
+    if let Ok(path_var) = env::var(VOICE_ENV_PATH) {
+        for dir in env::split_paths(&path_var) {
+            push_unique_search_dir(dir, &mut seen, &mut search_dirs);
+        }
+    }
+    #[cfg(unix)]
+    for std_dir in VOICE_UNIX_STANDARD_BIN_DIRS.iter() {
+        push_unique_search_dir(PathBuf::from(*std_dir), &mut seen, &mut search_dirs);
+    }
+    resolve_binary_in_search_dirs(&search_dirs, names)
+}
+
+/// Resolves the best available WAV playback binary inside `search_dirs`, prioritizing built-in OS WAV players (`afplay` on macOS, `paplay`/`aplay` on Linux, `powershell` on Windows) so TTS WAV playback never requires `ffmpeg` or `ffplay`.
+///
+/// # Arguments
+///
+/// - `&[PathBuf]` - Candidate directories to search for a WAV player binary.
+///
+/// # Returns
+///
+/// - `Option<PathBuf>` - First matching native WAV player or `ffplay` binary path.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+pub fn resolve_wav_player_in_dirs(search_dirs: &[PathBuf]) -> Option<PathBuf> {
+    #[cfg(target_os = "macos")]
+    {
+        resolve_binary_in_search_dirs(search_dirs, &[VOICE_CMD_AFPLAY, VOICE_CMD_FFPLAY])
+    }
+    #[cfg(target_os = "linux")]
+    {
+        resolve_binary_in_search_dirs(
+            search_dirs,
+            &[VOICE_CMD_PAPLAY, VOICE_CMD_APLAY, VOICE_CMD_FFPLAY],
+        )
+    }
+    #[cfg(target_os = "windows")]
+    {
+        resolve_binary_in_search_dirs(search_dirs, &[VOICE_CMD_POWERSHELL, VOICE_CMD_FFPLAY])
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+    {
+        resolve_binary_in_search_dirs(search_dirs, &[VOICE_CMD_FFPLAY])
+    }
 }
 
 /// Resolves a cross-platform open-source voice runner binary across `~/.euv-agent/bin/voice/`, `~/.hermes/tools/`, and `PATH`, appending `.exe` automatically on Windows.
@@ -1755,6 +1968,22 @@ pub fn encode_pcm_le_to_wav_bytes(sample_rate_hz: u32, pcm_le_bytes: &[u8]) -> V
     out
 }
 
+/// Wraps signed 16-bit mono PCM samples into an in-memory RIFF/WAVE container without invoking `ffmpeg`.
+///
+/// # Arguments
+///
+/// - `u32` - Mono PCM sample rate in Hz.
+/// - `&[i16]` - Signed 16-bit mono PCM samples.
+///
+/// # Returns
+///
+/// - `Vec<u8>` - Complete RIFF/WAVE binary payload.
+#[must_use]
+pub fn encode_pcm_i16_to_wav_bytes(sample_rate_hz: u32, samples: &[i16]) -> Vec<u8> {
+    let raw_le: Vec<u8> = pcm_i16_to_le_bytes(samples);
+    encode_pcm_le_to_wav_bytes(sample_rate_hz, &raw_le)
+}
+
 /// Sequentially touches up to `max_bytes` of a local model file to warm the OS filesystem page cache asynchronously.
 ///
 /// # Arguments
@@ -2176,6 +2405,241 @@ pub(crate) fn make_voice_temp_path(stem: &str, ext: &str) -> PathBuf {
     ))
 }
 
+/// Builds exact `--flag=value` CLI arguments for `sherpa-onnx-offline-tts` matching Kaldi `ParseOptions` syntax across Kokoro, Piper (VITS), and Matcha models.
+///
+/// # Arguments
+///
+/// - `&str` - Active catalog TTS model identifier.
+/// - `&Path` - Resolved `.onnx` acoustic/TTS model weight path.
+/// - `&Path` - Outer model directory (`<models_dir>/<model_id>`).
+/// - `f32` - Requested speech playback rate multiplier.
+/// - `usize` - CPU worker thread count passed via `--num-threads`.
+/// - `&Path` - Destination `.wav` output file path.
+/// - `&str` - Sanitized non-empty text to synthesize.
+///
+/// # Returns
+///
+/// - `Option<Vec<String>>` - Exact `--flag=value` argument vector, or `None` when a required sidecar file (such as `tokens.txt` for VITS/Piper) is absent.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+pub fn build_sherpa_tts_cli_args(
+    model_id: &str,
+    weight_file: &Path,
+    outer_model_dir: &Path,
+    tts_rate: f32,
+    num_threads: usize,
+    output_path: &Path,
+    text: &str,
+) -> Option<Vec<String>> {
+    let safe_rate: f32 = tts_rate.clamp(VOICE_TTS_RATE_MIN, VOICE_TTS_RATE_MAX);
+    let length_scale: String = format!("{:.3}", 1.0 / safe_rate);
+    let weight_dir: &Path = weight_file.parent().unwrap_or(outer_model_dir);
+    let is_piper_model: bool =
+        model_id == VOICE_MODEL_ID_PIPER_ZH || model_id == VOICE_MODEL_ID_PIPER_EN;
+    let mut args: Vec<String> = Vec::with_capacity(12);
+    if is_piper_model {
+        let tokens_path: PathBuf =
+            find_model_asset_file(weight_dir, outer_model_dir, VOICE_SHERPA_ARG_TOKENS_FILE)?;
+        args.push(format!(
+            "{VOICE_SHERPA_ARG_VITS_MODEL}={}",
+            weight_file.display()
+        ));
+        args.push(format!(
+            "{VOICE_SHERPA_ARG_VITS_TOKENS}={}",
+            tokens_path.display()
+        ));
+        args.push(format!(
+            "{VOICE_SHERPA_ARG_VITS_LENGTH_SCALE}={length_scale}"
+        ));
+        if let Some(data_dir) =
+            find_model_asset_dir(weight_dir, outer_model_dir, VOICE_ASSET_ESPEAK_DATA)
+        {
+            args.push(format!(
+                "{VOICE_SHERPA_ARG_VITS_DATA_DIR}={}",
+                data_dir.display()
+            ));
+        }
+        if let Some(lexicon_path) =
+            find_model_asset_file(weight_dir, outer_model_dir, VOICE_ASSET_LEXICON_TXT)
+        {
+            args.push(format!(
+                "{VOICE_SHERPA_ARG_VITS_LEXICON}={}",
+                lexicon_path.display()
+            ));
+        }
+        if let Some(dict_dir) =
+            find_model_asset_dir(weight_dir, outer_model_dir, VOICE_ASSET_DICT_DIR)
+        {
+            args.push(format!(
+                "{VOICE_SHERPA_ARG_VITS_DICT_DIR}={}",
+                dict_dir.display()
+            ));
+        }
+    } else if model_id == VOICE_MODEL_ID_MATCHA_ZH_EN {
+        args.push(format!(
+            "{VOICE_SHERPA_ARG_MATCHA_MODEL}={}",
+            weight_file.display()
+        ));
+        args.push(format!(
+            "{VOICE_SHERPA_ARG_MATCHA_LENGTH_SCALE}={length_scale}"
+        ));
+        if let Some(vocoder_path) =
+            find_model_asset_file(weight_dir, outer_model_dir, VOICE_FILE_MATCHA_VOCODER)
+        {
+            args.push(format!(
+                "{VOICE_SHERPA_ARG_MATCHA_VOCODER}={}",
+                vocoder_path.display()
+            ));
+        }
+        if let Some(tokens_path) =
+            find_model_asset_file(weight_dir, outer_model_dir, VOICE_SHERPA_ARG_TOKENS_FILE)
+        {
+            args.push(format!(
+                "{VOICE_SHERPA_ARG_MATCHA_TOKENS}={}",
+                tokens_path.display()
+            ));
+        }
+        if let Some(lexicon_path) =
+            find_model_asset_file(weight_dir, outer_model_dir, VOICE_ASSET_LEXICON_TXT)
+        {
+            args.push(format!(
+                "{VOICE_SHERPA_ARG_MATCHA_LEXICON}={}",
+                lexicon_path.display()
+            ));
+        }
+        if let Some(data_dir) =
+            find_model_asset_dir(weight_dir, outer_model_dir, VOICE_ASSET_ESPEAK_DATA)
+        {
+            args.push(format!(
+                "{VOICE_SHERPA_ARG_MATCHA_DATA_DIR}={}",
+                data_dir.display()
+            ));
+        }
+        if let Some(dict_dir) =
+            find_model_asset_dir(weight_dir, outer_model_dir, VOICE_ASSET_DICT_DIR)
+        {
+            args.push(format!(
+                "{VOICE_SHERPA_ARG_MATCHA_DICT_DIR}={}",
+                dict_dir.display()
+            ));
+        }
+    } else {
+        args.push(format!(
+            "{VOICE_SHERPA_ARG_KOKORO_MODEL}={}",
+            weight_file.display()
+        ));
+        args.push(format!(
+            "{VOICE_SHERPA_ARG_KOKORO_LENGTH_SCALE}={length_scale}"
+        ));
+        if let Some(voices_path) =
+            find_model_asset_file(weight_dir, outer_model_dir, VOICE_ASSET_VOICES_BIN)
+        {
+            args.push(format!(
+                "{VOICE_SHERPA_ARG_KOKORO_VOICES}={}",
+                voices_path.display()
+            ));
+        }
+        if let Some(tokens_path) =
+            find_model_asset_file(weight_dir, outer_model_dir, VOICE_SHERPA_ARG_TOKENS_FILE)
+        {
+            args.push(format!(
+                "{VOICE_SHERPA_ARG_KOKORO_TOKENS}={}",
+                tokens_path.display()
+            ));
+        }
+        if let Some(data_dir) =
+            find_model_asset_dir(weight_dir, outer_model_dir, VOICE_ASSET_ESPEAK_DATA)
+        {
+            args.push(format!(
+                "{VOICE_SHERPA_ARG_KOKORO_DATA_DIR}={}",
+                data_dir.display()
+            ));
+        }
+        let mut lexicons: Vec<String> = Vec::new();
+        for lex_name in [VOICE_ASSET_LEXICON_US_EN, VOICE_ASSET_LEXICON_ZH] {
+            if let Some(lex_path) = find_model_asset_file(weight_dir, outer_model_dir, lex_name) {
+                lexicons.push(lex_path.to_string_lossy().into_owned());
+            }
+        }
+        if !lexicons.is_empty() {
+            args.push(format!(
+                "{VOICE_SHERPA_ARG_KOKORO_LEXICON}={}",
+                lexicons.join(",")
+            ));
+        }
+        if let Some(dict_dir) =
+            find_model_asset_dir(weight_dir, outer_model_dir, VOICE_ASSET_DICT_DIR)
+        {
+            args.push(format!(
+                "{VOICE_SHERPA_ARG_KOKORO_DICT_DIR}={}",
+                dict_dir.display()
+            ));
+        }
+    }
+    let safe_threads: usize = num_threads.max(1);
+    args.push(format!("{VOICE_SHERPA_ARG_NUM_THREADS}={safe_threads}"));
+    args.push(format!(
+        "{VOICE_SHERPA_ARG_OUTPUT_FILENAME}={}",
+        output_path.display()
+    ));
+    args.push(text.to_string());
+    Some(args)
+}
+
+/// Builds exact `--flag=value` CLI arguments for `sherpa-onnx-offline` (and `sherpa-onnx-microphone-offline`) SenseVoice STT execution.
+///
+/// # Arguments
+///
+/// - `&Path` - Resolved SenseVoice `.onnx` weight path.
+/// - `&Path` - Outer model directory (`<models_dir>/<model_id>`).
+/// - `&str` - Configured STT BCP-47 language tag or `"auto"`.
+/// - `usize` - CPU worker thread count passed via `--num-threads`.
+/// - `Option<&Path>` - Optional trailing `.wav` input file path (`None` for live microphone mode).
+///
+/// # Returns
+///
+/// - `Vec<String>` - Exact `--flag=value` argument vector ready for `sherpa-onnx`.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+pub fn build_sherpa_stt_cli_args(
+    model_path: &Path,
+    outer_model_dir: &Path,
+    stt_language: &str,
+    num_threads: usize,
+    audio_path: Option<&Path>,
+) -> Vec<String> {
+    let model_dir: &Path = model_path.parent().unwrap_or(outer_model_dir);
+    let safe_threads: usize = num_threads.max(1);
+    let mut args: Vec<String> = vec![
+        format!(
+            "{VOICE_SHERPA_ARG_SENSEVOICE_MODEL}={}",
+            model_path.display()
+        ),
+        VOICE_SHERPA_ARG_SENSEVOICE_ITN.to_string(),
+        format!("{VOICE_SHERPA_ARG_NUM_THREADS}={safe_threads}"),
+    ];
+    let lang_trimmed: &str = stt_language.trim();
+    if !lang_trimmed.is_empty() && !lang_trimmed.eq_ignore_ascii_case(VOICE_LANG_AUTO) {
+        let iso_lang: &str = lang_trimmed
+            .split(['-', '_'])
+            .next()
+            .unwrap_or(lang_trimmed);
+        args.push(format!("{VOICE_SHERPA_ARG_SENSEVOICE_LANG}={iso_lang}"));
+    }
+    if let Some(tokens_path) =
+        find_model_asset_file(model_dir, outer_model_dir, VOICE_SHERPA_ARG_TOKENS_FILE)
+    {
+        args.push(format!(
+            "{VOICE_SHERPA_ARG_TOKENS}={}",
+            tokens_path.display()
+        ));
+    }
+    if let Some(wav) = audio_path {
+        args.push(wav.to_string_lossy().into_owned());
+    }
+    args
+}
+
 /// Synthesizes `text` using cross-platform open-source local ONNX TTS runners (`sherpa-onnx-offline-tts`, `kokoro-tts`, or `piper`), NEVER falling back to OS speech APIs.
 ///
 /// # Arguments
@@ -2208,6 +2672,10 @@ fn synthesize_local_neural_to_wav(
                 .join(VOICE_FILE_KOKORO_V1)
         });
     if !weight_file.is_file() {
+        #[cfg(target_os = "android")]
+        if !resolve_voice_api_key(config).is_empty() {
+            return synthesize_openai_to_file(text, config, output_path, true, started);
+        }
         let dl_hint: &str = spec
             .map(|s: &BuiltInVoiceModelSpec| s.get_download_url().as_str())
             .unwrap_or(VOICE_URL_KOKORO_V1);
@@ -2216,156 +2684,71 @@ fn synthesize_local_neural_to_wav(
             weight_file.display()
         ));
     }
-    let threads_str: String = optimal_voice_cpu_threads().to_string();
+    let cpu_threads: usize = optimal_voice_cpu_threads();
+    let threads_str: String = cpu_threads.to_string();
     let safe_rate: f32 = config
         .get_tts_rate()
         .clamp(VOICE_TTS_RATE_MIN, VOICE_TTS_RATE_MAX);
     let length_scale: String = format!("{:.3}", 1.0 / safe_rate);
     let is_piper_model: bool =
         model_id == VOICE_MODEL_ID_PIPER_ZH || model_id == VOICE_MODEL_ID_PIPER_EN;
-    let weight_dir: &Path = weight_file.parent().unwrap_or(models_dir);
     let outer_model_dir: PathBuf = models_dir.join(model_id);
-    if let Some(sherpa_bin) = resolve_voice_runner_binary(&[VOICE_CMD_SHERPA_TTS]) {
+    if let Some(sherpa_bin) = resolve_voice_runner_binary(&[VOICE_CMD_SHERPA_TTS])
+        && let Some(cli_args) = build_sherpa_tts_cli_args(
+            model_id,
+            &weight_file,
+            &outer_model_dir,
+            safe_rate,
+            cpu_threads,
+            output_path,
+            text,
+        )
+    {
+        prepare_runner_binary_for_exec(&sherpa_bin);
         let mut cmd: Command = Command::new(&sherpa_bin);
         apply_runner_library_env(&mut cmd, &sherpa_bin);
-        let can_run_sherpa: bool = if is_piper_model {
-            if let Some(tokens_path) =
-                find_model_asset_file(weight_dir, &outer_model_dir, VOICE_SHERPA_ARG_TOKENS_FILE)
-            {
-                let _: &mut Command = cmd
-                    .arg(VOICE_SHERPA_ARG_VITS_MODEL)
-                    .arg(&weight_file)
-                    .arg(VOICE_SHERPA_ARG_VITS_TOKENS)
-                    .arg(&tokens_path)
-                    .arg(VOICE_SHERPA_ARG_VITS_LENGTH_SCALE)
-                    .arg(&length_scale);
-                if let Some(data_dir) =
-                    find_model_asset_dir(weight_dir, &outer_model_dir, VOICE_ASSET_ESPEAK_DATA)
+        let _: &mut Command = cmd.args(&cli_args);
+        let output: Output = match cmd.output() {
+            Ok(out) => out,
+            Err(err) => {
+                #[cfg(target_os = "android")]
+                if (err.kind() == io::ErrorKind::PermissionDenied || err.raw_os_error() == Some(13))
+                    && !resolve_voice_api_key(config).is_empty()
                 {
-                    let _: &mut Command = cmd.arg(VOICE_SHERPA_ARG_VITS_DATA_DIR).arg(&data_dir);
+                    return synthesize_openai_to_file(text, config, output_path, true, started);
                 }
-                if let Some(lexicon_path) =
-                    find_model_asset_file(weight_dir, &outer_model_dir, VOICE_ASSET_LEXICON_TXT)
-                {
-                    let _: &mut Command = cmd.arg(VOICE_SHERPA_ARG_VITS_LEXICON).arg(&lexicon_path);
-                }
-                true
-            } else {
-                false
+                return Err(format_runner_spawn_error(VOICE_CMD_SHERPA_TTS, &err));
             }
-        } else if model_id == VOICE_MODEL_ID_MATCHA_ZH_EN {
-            let _: &mut Command = cmd
-                .arg(VOICE_SHERPA_ARG_MATCHA_MODEL)
-                .arg(&weight_file)
-                .arg(VOICE_SHERPA_ARG_MATCHA_LENGTH_SCALE)
-                .arg(&length_scale);
-            if let Some(vocoder_path) =
-                find_model_asset_file(weight_dir, &outer_model_dir, VOICE_FILE_MATCHA_VOCODER)
-            {
-                let _: &mut Command = cmd.arg(VOICE_SHERPA_ARG_MATCHA_VOCODER).arg(&vocoder_path);
-            }
-            if let Some(tokens_path) =
-                find_model_asset_file(weight_dir, &outer_model_dir, VOICE_SHERPA_ARG_TOKENS_FILE)
-            {
-                let _: &mut Command = cmd.arg(VOICE_SHERPA_ARG_MATCHA_TOKENS).arg(&tokens_path);
-            }
-            if let Some(lexicon_path) =
-                find_model_asset_file(weight_dir, &outer_model_dir, VOICE_ASSET_LEXICON_TXT)
-            {
-                let _: &mut Command = cmd.arg(VOICE_SHERPA_ARG_MATCHA_LEXICON).arg(&lexicon_path);
-            }
-            if let Some(data_dir) =
-                find_model_asset_dir(weight_dir, &outer_model_dir, VOICE_ASSET_ESPEAK_DATA)
-            {
-                let _: &mut Command = cmd.arg(VOICE_SHERPA_ARG_MATCHA_DATA_DIR).arg(&data_dir);
-            }
-            if let Some(dict_dir) =
-                find_model_asset_dir(weight_dir, &outer_model_dir, VOICE_ASSET_DICT_DIR)
-            {
-                let _: &mut Command = cmd.arg(VOICE_SHERPA_ARG_MATCHA_DICT_DIR).arg(&dict_dir);
-            }
-            true
-        } else {
-            let _: &mut Command = cmd
-                .arg(VOICE_SHERPA_ARG_KOKORO_MODEL)
-                .arg(&weight_file)
-                .arg(VOICE_SHERPA_ARG_KOKORO_LENGTH_SCALE)
-                .arg(&length_scale);
-            if let Some(voices_path) =
-                find_model_asset_file(weight_dir, &outer_model_dir, VOICE_ASSET_VOICES_BIN)
-            {
-                let _: &mut Command = cmd.arg(VOICE_SHERPA_ARG_KOKORO_VOICES).arg(&voices_path);
-            }
-            if let Some(tokens_path) =
-                find_model_asset_file(weight_dir, &outer_model_dir, VOICE_SHERPA_ARG_TOKENS_FILE)
-            {
-                let _: &mut Command = cmd.arg(VOICE_SHERPA_ARG_KOKORO_TOKENS).arg(&tokens_path);
-            }
-            if let Some(data_dir) =
-                find_model_asset_dir(weight_dir, &outer_model_dir, VOICE_ASSET_ESPEAK_DATA)
-            {
-                let _: &mut Command = cmd.arg(VOICE_SHERPA_ARG_KOKORO_DATA_DIR).arg(&data_dir);
-            }
-            let mut lexicons: Vec<String> = Vec::new();
-            for lex_name in [VOICE_ASSET_LEXICON_US_EN, VOICE_ASSET_LEXICON_ZH] {
-                if let Some(lex_path) =
-                    find_model_asset_file(weight_dir, &outer_model_dir, lex_name)
-                {
-                    lexicons.push(lex_path.to_string_lossy().into_owned());
-                }
-            }
-            if !lexicons.is_empty() {
-                let _: &mut Command = cmd
-                    .arg(VOICE_SHERPA_ARG_KOKORO_LEXICON)
-                    .arg(lexicons.join(","));
-            }
-            if let Some(dict_dir) =
-                find_model_asset_dir(weight_dir, &outer_model_dir, VOICE_ASSET_DICT_DIR)
-            {
-                let _: &mut Command = cmd.arg(VOICE_SHERPA_ARG_KOKORO_DICT_DIR).arg(&dict_dir);
-            }
-            true
         };
-        if can_run_sherpa {
-            let output: Output = cmd
-                .arg(VOICE_SHERPA_ARG_NUM_THREADS)
-                .arg(&threads_str)
-                .arg(VOICE_SHERPA_ARG_OUTPUT_FILENAME)
-                .arg(output_path)
-                .arg(text)
-                .output()
-                .map_err(|err: io::Error| {
-                    format!("launch sherpa-onnx-offline-tts failed: {err}")
-                })?;
-            if !output.status.success() {
-                let stderr: String = String::from_utf8_lossy(&output.stderr).trim().to_string();
-                return Err(format!("sherpa-onnx-offline-tts failed: {stderr}"));
-            }
-            if !output_path.is_file()
-                || fs::metadata(output_path)
-                    .map(|m: Metadata| m.len())
-                    .unwrap_or(0)
-                    == 0
-            {
-                return Err(format!(
-                    "sherpa-onnx-offline-tts completed without writing WAV output at {}",
-                    output_path.display()
-                ));
-            }
-            return Ok(VoiceSynthesisResult::new(
-                model_id.to_string(),
-                config.get_tts_voice_name().clone(),
-                output_path.to_string_lossy().into_owned(),
-                started.elapsed().as_millis() as u64,
-                VOICE_BACKEND_LOCAL_NEURAL_TTS.to_string(),
-                false,
+        if !output.status.success() {
+            let stderr: String = String::from_utf8_lossy(&output.stderr).trim().to_string();
+            return Err(format!("sherpa-onnx-offline-tts failed: {stderr}"));
+        }
+        if !output_path.is_file()
+            || fs::metadata(output_path)
+                .map(|m: Metadata| m.len())
+                .unwrap_or(0)
+                == 0
+        {
+            return Err(format!(
+                "sherpa-onnx-offline-tts completed without writing WAV output at {}",
+                output_path.display()
             ));
         }
+        return Ok(VoiceSynthesisResult::new(
+            model_id.to_string(),
+            config.get_tts_voice_name().clone(),
+            output_path.to_string_lossy().into_owned(),
+            started.elapsed().as_millis() as u64,
+            VOICE_BACKEND_LOCAL_NEURAL_TTS.to_string(),
+            false,
+        ));
     }
     if !is_piper_model
         && let Some(kokoro_bin) = resolve_voice_runner_binary(&[VOICE_CMD_KOKORO_TTS])
     {
-        let output: Output = Command::new(&kokoro_bin)
+        prepare_runner_binary_for_exec(&kokoro_bin);
+        let output: Output = match Command::new(&kokoro_bin)
             .arg(VOICE_ARG_MODEL)
             .arg(&weight_file)
             .arg(VOICE_ARG_OUTPUT)
@@ -2374,7 +2757,18 @@ fn synthesize_local_neural_to_wav(
             .env(VOICE_ENV_OMP_NUM_THREADS, &threads_str)
             .env(VOICE_ENV_ORT_NUM_THREADS, &threads_str)
             .output()
-            .map_err(|err: io::Error| format!("launch kokoro-tts failed: {err}"))?;
+        {
+            Ok(out) => out,
+            Err(err) => {
+                #[cfg(target_os = "android")]
+                if (err.kind() == io::ErrorKind::PermissionDenied || err.raw_os_error() == Some(13))
+                    && !resolve_voice_api_key(config).is_empty()
+                {
+                    return synthesize_openai_to_file(text, config, output_path, true, started);
+                }
+                return Err(format_runner_spawn_error(VOICE_CMD_KOKORO_TTS, &err));
+            }
+        };
         if !output.status.success() {
             let stderr: String = String::from_utf8_lossy(&output.stderr).trim().to_string();
             return Err(format!("kokoro-tts synthesis failed: {stderr}"));
@@ -2389,7 +2783,8 @@ fn synthesize_local_neural_to_wav(
         ));
     }
     if let Some(piper_bin) = resolve_voice_runner_binary(&[VOICE_CMD_PIPER]) {
-        let mut child: Child = Command::new(&piper_bin)
+        prepare_runner_binary_for_exec(&piper_bin);
+        let mut child: Child = match Command::new(&piper_bin)
             .arg(VOICE_ARG_MODEL)
             .arg(&weight_file)
             .arg(VOICE_PIPER_ARG_LENGTH_SCALE)
@@ -2402,7 +2797,18 @@ fn synthesize_local_neural_to_wav(
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
             .spawn()
-            .map_err(|err: io::Error| format!("launch piper failed: {err}"))?;
+        {
+            Ok(proc_handle) => proc_handle,
+            Err(err) => {
+                #[cfg(target_os = "android")]
+                if (err.kind() == io::ErrorKind::PermissionDenied || err.raw_os_error() == Some(13))
+                    && !resolve_voice_api_key(config).is_empty()
+                {
+                    return synthesize_openai_to_file(text, config, output_path, true, started);
+                }
+                return Err(format_runner_spawn_error(VOICE_CMD_PIPER, &err));
+            }
+        };
         if let Some(mut stdin_pipe) = child.stdin.take() {
             let _: Result<(), io::Error> = stdin_pipe.write_all(text.as_bytes());
         }
@@ -2422,10 +2828,21 @@ fn synthesize_local_neural_to_wav(
             false,
         ));
     }
-    let runtime_url: &str = open_source_runtime_download_url();
-    Err(format!(
-        "open-source TTS weights `{model_id}` found, but local runner (`sherpa-onnx-offline-tts` / `piper` / `kokoro-tts`) is missing from ~/.euv-agent/bin/voice/ and PATH (portable runtime: {runtime_url})"
-    ))
+    #[cfg(target_os = "android")]
+    if !resolve_voice_api_key(config).is_empty() {
+        return synthesize_openai_to_file(text, config, output_path, true, started);
+    }
+    #[cfg(target_os = "android")]
+    {
+        return Err(ERR_VOICE_ANDROID_SELINUX_WX.to_string());
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let runtime_url: &str = open_source_runtime_download_url();
+        Err(format!(
+            "open-source TTS weights `{model_id}` found, but local runner (`sherpa-onnx-offline-tts` / `piper` / `kokoro-tts`) is missing from ~/.euv-agent/bin/voice/ and PATH (portable runtime: {runtime_url})"
+        ))
+    }
 }
 
 /// Calls an OpenAI-compatible `POST /v1/audio/speech` endpoint via `http-request` and writes returned audio bytes to `output_path`.
@@ -2527,6 +2944,10 @@ fn transcribe_local_onnx(
                 .join(VOICE_FILE_SENSEVOICE_SMALL)
         });
     if !model_path.is_file() {
+        #[cfg(target_os = "android")]
+        if !resolve_voice_api_key(config).is_empty() {
+            return transcribe_openai_audio(audio_path, config, started);
+        }
         let dl_hint: &str = spec
             .map(|s: &BuiltInVoiceModelSpec| s.get_download_url().as_str())
             .unwrap_or(VOICE_URL_SENSEVOICE_SMALL);
@@ -2536,39 +2957,46 @@ fn transcribe_local_onnx(
         ));
     }
     let Some(sherpa_bin) = resolve_voice_runner_binary(&[VOICE_CMD_SHERPA_STT]) else {
-        let runtime_url: &str = open_source_runtime_download_url();
-        return Err(format!(
-            "open-source STT weights `{model_id}` found, but `sherpa-onnx-offline` runner is missing from ~/.euv-agent/bin/voice/ and PATH (portable runtime: {runtime_url})"
-        ));
+        #[cfg(target_os = "android")]
+        if !resolve_voice_api_key(config).is_empty() {
+            return transcribe_openai_audio(audio_path, config, started);
+        }
+        #[cfg(target_os = "android")]
+        {
+            return Err(ERR_VOICE_ANDROID_SELINUX_WX.to_string());
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            let runtime_url: &str = open_source_runtime_download_url();
+            return Err(format!(
+                "open-source STT weights `{model_id}` found, but `sherpa-onnx-offline` runner is missing from ~/.euv-agent/bin/voice/ and PATH (portable runtime: {runtime_url})"
+            ));
+        }
     };
+    prepare_runner_binary_for_exec(&sherpa_bin);
     let outer_model_dir: PathBuf = models_dir.join(model_id);
-    let model_dir: &Path = model_path.parent().unwrap_or(models_dir);
-    let tokens_opt: Option<PathBuf> =
-        find_model_asset_file(model_dir, &outer_model_dir, VOICE_SHERPA_ARG_TOKENS_FILE);
-    let threads_str: String = optimal_voice_cpu_threads().to_string();
+    let cli_args: Vec<String> = build_sherpa_stt_cli_args(
+        &model_path,
+        &outer_model_dir,
+        config.get_stt_language().as_str(),
+        optimal_voice_cpu_threads(),
+        Some(audio_path),
+    );
     let mut cmd: Command = Command::new(&sherpa_bin);
     apply_runner_library_env(&mut cmd, &sherpa_bin);
-    let _: &mut Command = cmd
-        .arg(VOICE_SHERPA_ARG_SENSEVOICE_MODEL)
-        .arg(&model_path)
-        .arg(VOICE_SHERPA_ARG_SENSEVOICE_ITN)
-        .arg(VOICE_SHERPA_ARG_NUM_THREADS)
-        .arg(&threads_str);
-    let lang_trimmed: &str = config.get_stt_language().trim();
-    if !lang_trimmed.is_empty() && !lang_trimmed.eq_ignore_ascii_case(VOICE_LANG_AUTO) {
-        let iso_lang: &str = lang_trimmed
-            .split(['-', '_'])
-            .next()
-            .unwrap_or(lang_trimmed);
-        let _: &mut Command = cmd.arg(VOICE_SHERPA_ARG_SENSEVOICE_LANG).arg(iso_lang);
-    }
-    if let Some(tokens_path) = tokens_opt {
-        let _: &mut Command = cmd.arg(VOICE_SHERPA_ARG_TOKENS).arg(&tokens_path);
-    }
-    let output: Output = cmd
-        .arg(audio_path)
-        .output()
-        .map_err(|err: io::Error| format!("launch sherpa-onnx-offline failed: {err}"))?;
+    let _: &mut Command = cmd.args(&cli_args);
+    let output: Output = match cmd.output() {
+        Ok(out) => out,
+        Err(err) => {
+            #[cfg(target_os = "android")]
+            if (err.kind() == io::ErrorKind::PermissionDenied || err.raw_os_error() == Some(13))
+                && !resolve_voice_api_key(config).is_empty()
+            {
+                return transcribe_openai_audio(audio_path, config, started);
+            }
+            return Err(format_runner_spawn_error(VOICE_CMD_SHERPA_STT, &err));
+        }
+    };
     if !output.status.success() {
         let stderr: String = String::from_utf8_lossy(&output.stderr).trim().to_string();
         return Err(format!(
@@ -2617,6 +3045,10 @@ fn transcribe_local_whisper(
                 .join(VOICE_FILE_WHISPER_TINY)
         });
     if !model_path.is_file() {
+        #[cfg(target_os = "android")]
+        if !resolve_voice_api_key(config).is_empty() {
+            return transcribe_openai_audio(audio_path, config, started);
+        }
         let dl_hint: &str = spec
             .map(|s: &BuiltInVoiceModelSpec| s.get_download_url().as_str())
             .unwrap_or(VOICE_URL_WHISPER_TINY);
@@ -2628,14 +3060,26 @@ fn transcribe_local_whisper(
     let Some(cli_bin) =
         resolve_voice_runner_binary(&[VOICE_CMD_WHISPER_CLI, VOICE_CMD_WHISPER_CPP])
     else {
-        return Err(format!(
-            "open-source Whisper weights `{model_id}` found, but neither `whisper-cli` nor `whisper-cpp` was found in ~/.euv-agent/bin/voice/ or PATH"
-        ));
+        #[cfg(target_os = "android")]
+        if !resolve_voice_api_key(config).is_empty() {
+            return transcribe_openai_audio(audio_path, config, started);
+        }
+        #[cfg(target_os = "android")]
+        {
+            return Err(ERR_VOICE_ANDROID_SELINUX_WX.to_string());
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            return Err(format!(
+                "open-source Whisper weights `{model_id}` found, but neither `whisper-cli` nor `whisper-cpp` was found in ~/.euv-agent/bin/voice/ or PATH"
+            ));
+        }
     };
+    prepare_runner_binary_for_exec(&cli_bin);
     let lang: String = config.get_stt_language().clone();
     let iso_lang: &str = lang.split(['-', '_']).next().unwrap_or(VOICE_LANG_AUTO);
     let threads_str: String = optimal_voice_cpu_threads().to_string();
-    let output: Output = Command::new(&cli_bin)
+    let output: Output = match Command::new(&cli_bin)
         .arg("-m")
         .arg(&model_path)
         .arg("-f")
@@ -2650,7 +3094,18 @@ fn transcribe_local_whisper(
         .arg("1")
         .arg(VOICE_WHISPER_ARG_NO_TIMESTAMPS)
         .output()
-        .map_err(|err: io::Error| format!("launch {} failed: {err}", cli_bin.display()))?;
+    {
+        Ok(out) => out,
+        Err(err) => {
+            #[cfg(target_os = "android")]
+            if (err.kind() == io::ErrorKind::PermissionDenied || err.raw_os_error() == Some(13))
+                && !resolve_voice_api_key(config).is_empty()
+            {
+                return transcribe_openai_audio(audio_path, config, started);
+            }
+            return Err(format_runner_spawn_error(VOICE_CMD_WHISPER_CLI, &err));
+        }
+    };
     if !output.status.success() {
         let stderr: String = String::from_utf8_lossy(&output.stderr).trim().to_string();
         return Err(format!(
@@ -2743,103 +3198,320 @@ fn transcribe_openai_audio(
     ))
 }
 
-/// Spawns cross-platform open-source `ffmpeg` 16 kHz mono PCM WAV microphone capture across macOS, Linux, and Windows.
+/// Sends a graceful `SIGINT` on Unix (or kills on non-Unix) so `rec`/`sox`/`arecord`/`sherpa-onnx-microphone-offline` flush audio headers or transcript buffers before exiting.
 ///
 /// # Arguments
 ///
-/// - `&Path` - Destination `.wav` file path written by `ffmpeg`.
-///
-/// # Returns
-///
-/// - `Result<Child, String>` - Tracked `ffmpeg` capture child process or actionable error diagnostic.
+/// - `&mut Child` - Running microphone capture child process.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn spawn_ffmpeg_mic_recorder(out_wav: &Path) -> Result<Child, String> {
-    let Some(ffmpeg_bin) = resolve_voice_runner_binary(&[VOICE_CMD_FFMPEG]) else {
-        return Err(ERR_VOICE_FFMPEG_MISSING.to_string());
-    };
-    #[cfg(target_os = "macos")]
-    let (fmt, input): (&str, &str) = (VOICE_FFMPEG_FMT_MACOS, VOICE_FFMPEG_INPUT_MACOS);
-    #[cfg(target_os = "linux")]
-    let (fmt, input): (&str, &str) = (VOICE_FFMPEG_FMT_LINUX, VOICE_FFMPEG_INPUT_LINUX);
-    #[cfg(target_os = "windows")]
-    let (fmt, input): (&str, &str) = (VOICE_FFMPEG_FMT_WIN, VOICE_FFMPEG_INPUT_WIN);
-    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
-    let (fmt, input): (&str, &str) = ("pulse", "default");
-    Command::new(&ffmpeg_bin)
-        .arg("-y")
-        .arg(VOICE_FFMPEG_ARG_LOGLEVEL)
-        .arg(VOICE_FFMPEG_ARG_QUIET)
-        .arg(VOICE_FFMPEG_ARG_FFLAGS)
-        .arg(VOICE_FFMPEG_VAL_NOBUFFER)
-        .arg(VOICE_FFMPEG_ARG_FLAGS)
-        .arg(VOICE_FFMPEG_VAL_LOW_DELAY)
-        .arg(VOICE_FFMPEG_ARG_PROBESIZE)
-        .arg(VOICE_FFMPEG_VAL_PROBESIZE)
-        .arg(VOICE_FFMPEG_ARG_ANALYZEDURATION)
-        .arg(VOICE_FFMPEG_VAL_ZERO)
-        .arg("-f")
-        .arg(fmt)
-        .arg("-i")
-        .arg(input)
-        .arg("-ac")
-        .arg("1")
-        .arg("-ar")
-        .arg(VOICE_FFMPEG_RATE_16K)
-        .arg("-acodec")
-        .arg(VOICE_FFMPEG_CODEC_PCM16)
-        .arg(out_wav)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|err: io::Error| format!("spawn cross-platform ffmpeg recorder failed: {err}"))
+pub(crate) fn signal_recorder_interrupt(child: &mut Child) {
+    #[cfg(unix)]
+    {
+        let pid_str: String = child.id().to_string();
+        let sent_ok: bool = Command::new(VOICE_CMD_KILL)
+            .arg(VOICE_ARG_SIGINT)
+            .arg(&pid_str)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s: ExitStatus| s.success());
+        if !sent_ok {
+            let _: Result<(), io::Error> = child.kill();
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _: Result<(), io::Error> = child.kill();
+    }
 }
 
-/// Spawns a zero-buffering cross-platform open-source `ffmpeg` live 16 kHz mono `s16le` PCM capture stream to `stdout` (`pipe:1`), eliminating 200–500ms default input buffering.
+/// Spawns cross-platform open-source 16 kHz mono PCM WAV microphone capture via `ffmpeg`, automatically falling back to `rec`/`sox`, Linux `arecord`, or `sherpa-onnx-microphone-offline` when `ffmpeg` is absent.
+///
+/// # Arguments
+///
+/// - `&Path` - Destination `.wav` file path written by file-based recorders.
+/// - `&VoiceConfig` - Active voice configuration used when falling back to direct `sherpa-onnx-microphone-offline`.
+/// - `&Path` - Root voice models directory used when falling back to direct `sherpa-onnx-microphone-offline`.
 ///
 /// # Returns
 ///
-/// - `Result<Child, String>` - Live `ffmpeg` capture child process with `stdout` piped.
+/// - `Result<(Child, u8), String>` - Tracked capture child process and its `VOICE_RECORDER_KIND_*` tag.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn spawn_mic_recorder(
+    out_wav: &Path,
+    config: &VoiceConfig,
+    models_dir: &Path,
+) -> Result<(Child, u8), String> {
+    if let Some(ffmpeg_bin) = resolve_voice_runner_binary(&[VOICE_CMD_FFMPEG]) {
+        prepare_runner_binary_for_exec(&ffmpeg_bin);
+        #[cfg(target_os = "macos")]
+        let (fmt, input): (&str, &str) = (VOICE_FFMPEG_FMT_MACOS, VOICE_FFMPEG_INPUT_MACOS);
+        #[cfg(target_os = "linux")]
+        let (fmt, input): (&str, &str) = (VOICE_FFMPEG_FMT_LINUX, VOICE_FFMPEG_INPUT_LINUX);
+        #[cfg(target_os = "windows")]
+        let (fmt, input): (&str, &str) = (VOICE_FFMPEG_FMT_WIN, VOICE_FFMPEG_INPUT_WIN);
+        #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+        let (fmt, input): (&str, &str) = (VOICE_FFMPEG_FMT_FALLBACK, VOICE_FFMPEG_INPUT_FALLBACK);
+        let child: Child = Command::new(&ffmpeg_bin)
+            .arg("-y")
+            .arg(VOICE_FFMPEG_ARG_LOGLEVEL)
+            .arg(VOICE_FFMPEG_ARG_QUIET)
+            .arg(VOICE_FFMPEG_ARG_FFLAGS)
+            .arg(VOICE_FFMPEG_VAL_NOBUFFER)
+            .arg(VOICE_FFMPEG_ARG_FLAGS)
+            .arg(VOICE_FFMPEG_VAL_LOW_DELAY)
+            .arg(VOICE_FFMPEG_ARG_PROBESIZE)
+            .arg(VOICE_FFMPEG_VAL_PROBESIZE)
+            .arg(VOICE_FFMPEG_ARG_ANALYZEDURATION)
+            .arg(VOICE_FFMPEG_VAL_ZERO)
+            .arg("-f")
+            .arg(fmt)
+            .arg("-i")
+            .arg(input)
+            .arg("-ac")
+            .arg("1")
+            .arg("-ar")
+            .arg(VOICE_FFMPEG_RATE_16K)
+            .arg("-acodec")
+            .arg(VOICE_FFMPEG_CODEC_PCM16)
+            .arg(out_wav)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|err: io::Error| format_runner_spawn_error(VOICE_CMD_FFMPEG, &err))?;
+        return Ok((child, VOICE_RECORDER_KIND_FFMPEG));
+    }
+    if let Some(rec_bin) = resolve_voice_runner_binary(&[VOICE_CMD_REC]) {
+        prepare_runner_binary_for_exec(&rec_bin);
+        let child: Child = Command::new(&rec_bin)
+            .arg("-q")
+            .arg("-r")
+            .arg(VOICE_FFMPEG_RATE_16K)
+            .arg("-c")
+            .arg("1")
+            .arg("-b")
+            .arg("16")
+            .arg("-e")
+            .arg(VOICE_SOX_ARG_ENCODING)
+            .arg(out_wav)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|err: io::Error| format_runner_spawn_error(VOICE_CMD_REC, &err))?;
+        return Ok((child, VOICE_RECORDER_KIND_SIGINT_WAV));
+    }
+    if let Some(sox_bin) = resolve_voice_runner_binary(&[VOICE_CMD_SOX]) {
+        prepare_runner_binary_for_exec(&sox_bin);
+        let child: Child = Command::new(&sox_bin)
+            .arg("-q")
+            .arg("-d")
+            .arg("-r")
+            .arg(VOICE_FFMPEG_RATE_16K)
+            .arg("-c")
+            .arg("1")
+            .arg("-b")
+            .arg("16")
+            .arg("-e")
+            .arg(VOICE_SOX_ARG_ENCODING)
+            .arg(out_wav)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|err: io::Error| format_runner_spawn_error(VOICE_CMD_SOX, &err))?;
+        return Ok((child, VOICE_RECORDER_KIND_SIGINT_WAV));
+    }
+    #[cfg(target_os = "linux")]
+    if let Some(arecord_bin) = resolve_voice_runner_binary(&[VOICE_CMD_ARECORD]) {
+        let child: Child = Command::new(&arecord_bin)
+            .arg("-q")
+            .arg("-f")
+            .arg(VOICE_LINUX_RAW_FORMAT)
+            .arg("-r")
+            .arg(VOICE_FFMPEG_RATE_16K)
+            .arg("-c")
+            .arg("1")
+            .arg("-t")
+            .arg(VOICE_WAV_EXT)
+            .arg(out_wav)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|err: io::Error| format_runner_spawn_error(VOICE_CMD_ARECORD, &err))?;
+        return Ok((child, VOICE_RECORDER_KIND_SIGINT_WAV));
+    }
+    if let Some(sherpa_mic_bin) = resolve_voice_runner_binary(&[VOICE_CMD_SHERPA_MIC_OFFLINE]) {
+        let stt_id: &str = config.get_active_stt_model_id().as_str();
+        let spec: Option<BuiltInVoiceModelSpec> = find_voice_model_spec(stt_id);
+        let model_path: PathBuf = spec
+            .as_ref()
+            .map(|s: &BuiltInVoiceModelSpec| resolve_voice_model_path(models_dir, s))
+            .unwrap_or_else(|| {
+                models_dir
+                    .join(VOICE_MODEL_ID_SENSEVOICE_SMALL)
+                    .join(VOICE_FILE_SENSEVOICE_SMALL)
+            });
+        if model_path.is_file() {
+            prepare_runner_binary_for_exec(&sherpa_mic_bin);
+            let outer_dir: PathBuf = models_dir.join(stt_id);
+            let cli_args: Vec<String> = build_sherpa_stt_cli_args(
+                &model_path,
+                &outer_dir,
+                config.get_stt_language().as_str(),
+                optimal_voice_cpu_threads(),
+                None,
+            );
+            let mut cmd: Command = Command::new(&sherpa_mic_bin);
+            apply_runner_library_env(&mut cmd, &sherpa_mic_bin);
+            let child: Child = cmd
+                .args(&cli_args)
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .map_err(|err: io::Error| {
+                    format_runner_spawn_error(VOICE_CMD_SHERPA_MIC_OFFLINE, &err)
+                })?;
+            return Ok((child, VOICE_RECORDER_KIND_SHERPA_MIC));
+        }
+    }
+    #[cfg(target_os = "android")]
+    {
+        return Err(ERR_VOICE_ANDROID_MIC_UNAVAILABLE.to_string());
+    }
+    #[cfg(not(target_os = "android"))]
+    Err(ERR_VOICE_FFMPEG_MISSING.to_string())
+}
+
+/// Spawns a zero-buffering cross-platform open-source live 16 kHz mono `s16le` PCM capture stream to `stdout` (`pipe:1`), preferring `ffmpeg` and falling back cleanly to `rec`/`sox` or Linux `parecord`/`arecord`.
+///
+/// # Returns
+///
+/// - `Result<Child, String>` - Live PCM capture child process with `stdout` piped.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn spawn_low_latency_ffmpeg_pcm_stream() -> Result<Child, String> {
-    let Some(ffmpeg_bin) = resolve_voice_runner_binary(&[VOICE_CMD_FFMPEG]) else {
-        return Err(ERR_VOICE_FFMPEG_MISSING.to_string());
-    };
-    #[cfg(target_os = "macos")]
-    let (fmt, input): (&str, &str) = (VOICE_FFMPEG_FMT_MACOS, VOICE_FFMPEG_INPUT_MACOS);
+    if let Some(ffmpeg_bin) = resolve_voice_runner_binary(&[VOICE_CMD_FFMPEG]) {
+        prepare_runner_binary_for_exec(&ffmpeg_bin);
+        #[cfg(target_os = "macos")]
+        let (fmt, input): (&str, &str) = (VOICE_FFMPEG_FMT_MACOS, VOICE_FFMPEG_INPUT_MACOS);
+        #[cfg(target_os = "linux")]
+        let (fmt, input): (&str, &str) = (VOICE_FFMPEG_FMT_LINUX, VOICE_FFMPEG_INPUT_LINUX);
+        #[cfg(target_os = "windows")]
+        let (fmt, input): (&str, &str) = (VOICE_FFMPEG_FMT_WIN, VOICE_FFMPEG_INPUT_WIN);
+        #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+        let (fmt, input): (&str, &str) = (VOICE_FFMPEG_FMT_FALLBACK, VOICE_FFMPEG_INPUT_FALLBACK);
+        return Command::new(&ffmpeg_bin)
+            .arg(VOICE_FFMPEG_ARG_LOGLEVEL)
+            .arg(VOICE_FFMPEG_ARG_QUIET)
+            .arg(VOICE_FFMPEG_ARG_FFLAGS)
+            .arg(VOICE_FFMPEG_VAL_NOBUFFER)
+            .arg(VOICE_FFMPEG_ARG_FLAGS)
+            .arg(VOICE_FFMPEG_VAL_LOW_DELAY)
+            .arg(VOICE_FFMPEG_ARG_PROBESIZE)
+            .arg(VOICE_FFMPEG_VAL_PROBESIZE)
+            .arg(VOICE_FFMPEG_ARG_ANALYZEDURATION)
+            .arg(VOICE_FFMPEG_VAL_ZERO)
+            .arg("-f")
+            .arg(fmt)
+            .arg("-i")
+            .arg(input)
+            .arg("-ac")
+            .arg("1")
+            .arg("-ar")
+            .arg(VOICE_FFMPEG_RATE_16K)
+            .arg("-f")
+            .arg(VOICE_FFMPEG_VAL_S16LE)
+            .arg(VOICE_FFMPEG_VAL_PIPE1)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|err: io::Error| format_runner_spawn_error(VOICE_CMD_FFMPEG, &err));
+    }
+    if let Some(rec_bin) = resolve_voice_runner_binary(&[VOICE_CMD_REC]) {
+        prepare_runner_binary_for_exec(&rec_bin);
+        return Command::new(&rec_bin)
+            .arg("-q")
+            .arg("-t")
+            .arg("raw")
+            .arg("-r")
+            .arg(VOICE_FFMPEG_RATE_16K)
+            .arg("-c")
+            .arg("1")
+            .arg("-b")
+            .arg("16")
+            .arg("-e")
+            .arg(VOICE_SOX_ARG_ENCODING)
+            .arg("-")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|err: io::Error| format_runner_spawn_error(VOICE_CMD_REC, &err));
+    }
+    if let Some(sox_bin) = resolve_voice_runner_binary(&[VOICE_CMD_SOX]) {
+        prepare_runner_binary_for_exec(&sox_bin);
+        return Command::new(&sox_bin)
+            .arg("-q")
+            .arg("-d")
+            .arg("-t")
+            .arg("raw")
+            .arg("-r")
+            .arg(VOICE_FFMPEG_RATE_16K)
+            .arg("-c")
+            .arg("1")
+            .arg("-b")
+            .arg("16")
+            .arg("-e")
+            .arg(VOICE_SOX_ARG_ENCODING)
+            .arg("-")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|err: io::Error| format_runner_spawn_error(VOICE_CMD_SOX, &err));
+    }
     #[cfg(target_os = "linux")]
-    let (fmt, input): (&str, &str) = (VOICE_FFMPEG_FMT_LINUX, VOICE_FFMPEG_INPUT_LINUX);
-    #[cfg(target_os = "windows")]
-    let (fmt, input): (&str, &str) = (VOICE_FFMPEG_FMT_WIN, VOICE_FFMPEG_INPUT_WIN);
-    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
-    let (fmt, input): (&str, &str) = ("pulse", "default");
-    Command::new(&ffmpeg_bin)
-        .arg(VOICE_FFMPEG_ARG_LOGLEVEL)
-        .arg(VOICE_FFMPEG_ARG_QUIET)
-        .arg(VOICE_FFMPEG_ARG_FFLAGS)
-        .arg(VOICE_FFMPEG_VAL_NOBUFFER)
-        .arg(VOICE_FFMPEG_ARG_FLAGS)
-        .arg(VOICE_FFMPEG_VAL_LOW_DELAY)
-        .arg(VOICE_FFMPEG_ARG_PROBESIZE)
-        .arg(VOICE_FFMPEG_VAL_PROBESIZE)
-        .arg(VOICE_FFMPEG_ARG_ANALYZEDURATION)
-        .arg(VOICE_FFMPEG_VAL_ZERO)
-        .arg("-f")
-        .arg(fmt)
-        .arg("-i")
-        .arg(input)
-        .arg("-ac")
-        .arg("1")
-        .arg("-ar")
-        .arg(VOICE_FFMPEG_RATE_16K)
-        .arg("-f")
-        .arg(VOICE_FFMPEG_VAL_S16LE)
-        .arg(VOICE_FFMPEG_VAL_PIPE1)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|err: io::Error| format!("spawn low-latency ffmpeg pcm stream failed: {err}"))
+    if let Some(parecord_bin) = resolve_voice_runner_binary(&[VOICE_CMD_PARECORD]) {
+        return Command::new(&parecord_bin)
+            .arg(VOICE_PARECORD_ARG_RAW)
+            .arg(VOICE_PARECORD_ARG_RATE)
+            .arg(VOICE_PARECORD_ARG_CHANNELS)
+            .arg(VOICE_PARECORD_ARG_FORMAT)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|err: io::Error| format_runner_spawn_error(VOICE_CMD_PARECORD, &err));
+    }
+    #[cfg(target_os = "linux")]
+    if let Some(arecord_bin) = resolve_voice_runner_binary(&[VOICE_CMD_ARECORD]) {
+        return Command::new(&arecord_bin)
+            .arg("-q")
+            .arg("-f")
+            .arg(VOICE_LINUX_RAW_FORMAT)
+            .arg("-r")
+            .arg(VOICE_FFMPEG_RATE_16K)
+            .arg("-c")
+            .arg("1")
+            .arg("-t")
+            .arg("raw")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|err: io::Error| format_runner_spawn_error(VOICE_CMD_ARECORD, &err));
+    }
+    #[cfg(target_os = "android")]
+    {
+        return Err(ERR_VOICE_ANDROID_MIC_UNAVAILABLE.to_string());
+    }
+    #[cfg(not(target_os = "android"))]
+    Err(ERR_VOICE_FFMPEG_MISSING.to_string())
 }
 
 /// Spawns a persistent low-latency `ffplay` raw `s16le` PCM sink accepting continuous audio chunks on `stdin` with 0ms inter-chunk silence.
@@ -2856,6 +3528,7 @@ pub(crate) fn spawn_persistent_ffplay_raw_pcm_sink(sample_rate_hz: u32) -> Resul
     let Some(ffplay_bin) = resolve_voice_runner_binary(&[VOICE_CMD_FFPLAY]) else {
         return Err(ERR_VOICE_NO_PLAYER.to_string());
     };
+    prepare_runner_binary_for_exec(&ffplay_bin);
     let rate_str: String = sample_rate_hz.max(8_000).to_string();
     Command::new(&ffplay_bin)
         .arg("-f")
@@ -2881,7 +3554,7 @@ pub(crate) fn spawn_persistent_ffplay_raw_pcm_sink(sample_rate_hz: u32) -> Resul
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
-        .map_err(|err: io::Error| format!("spawn persistent ffplay raw pcm sink failed: {err}"))
+        .map_err(|err: io::Error| format_runner_spawn_error(VOICE_CMD_FFPLAY, &err))
 }
 
 /// Synthesizes `text` into an in-memory `(sample_rate_hz, raw_s16le_pcm_bytes, duration_ms)` tuple using local open-source neural runners or OpenAI-compatible WAV endpoints, immediately removing any transient file.
@@ -2951,7 +3624,21 @@ pub fn read_pcm_frame_from_stdout(
     Ok(out)
 }
 
-/// Spawns cross-platform non-blocking audio playback of `audio_path`, preferring open-source `ffplay` across all platforms with native WAV player fallback.
+/// Plays a synthesized `.wav` (or `.mp3`) audio file non-blockingly using native OS WAV players first (`afplay` on macOS, `paplay`/`aplay` on Linux, PowerShell `SoundPlayer` on Windows) so TTS playback NEVER requires `ffmpeg` or `ffplay`.
+///
+/// # Arguments
+///
+/// - `&Path` - Local audio file path to play.
+///
+/// # Returns
+///
+/// - `Result<Child, String>` - Tracked playback child process handle.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn play_wav_file(audio_path: &Path) -> Result<Child, String> {
+    spawn_audio_file_playback(audio_path)
+}
+
+/// Spawns cross-platform non-blocking audio playback of `audio_path`, prioritizing native zero-dependency WAV players (`afplay` on macOS, `paplay`/`aplay` on Linux, PowerShell `SoundPlayer` on Windows) with `ffplay` as optional fallback.
 ///
 /// # Arguments
 ///
@@ -2962,7 +3649,60 @@ pub fn read_pcm_frame_from_stdout(
 /// - `Result<Child, String>` - Tracked playback child process handle.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn spawn_audio_file_playback(audio_path: &Path) -> Result<Child, String> {
+    #[cfg(target_os = "macos")]
+    {
+        if let Some(afplay_bin) = resolve_voice_runner_binary(&[VOICE_CMD_AFPLAY]) {
+            return Command::new(&afplay_bin)
+                .arg(audio_path)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .map_err(|err: io::Error| format_runner_spawn_error(VOICE_CMD_AFPLAY, &err));
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let is_wav: bool = audio_path
+            .extension()
+            .and_then(|e: &OsStr| e.to_str())
+            .is_some_and(|ext: &str| ext.eq_ignore_ascii_case(VOICE_WAV_EXT));
+        if is_wav
+            && let Some(player_bin) =
+                resolve_voice_runner_binary(&[VOICE_CMD_PAPLAY, VOICE_CMD_APLAY])
+        {
+            return Command::new(&player_bin)
+                .arg(audio_path)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .map_err(|err: io::Error| format_runner_spawn_error(VOICE_CMD_PAPLAY, &err));
+        }
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let is_wav: bool = audio_path
+            .extension()
+            .and_then(|e: &OsStr| e.to_str())
+            .is_some_and(|ext: &str| ext.eq_ignore_ascii_case(VOICE_WAV_EXT));
+        if is_wav && let Some(ps_bin) = resolve_voice_runner_binary(&[VOICE_CMD_POWERSHELL]) {
+            let escaped: String = audio_path.to_string_lossy().replace('\'', "''");
+            let script: String = format!("(New-Object Media.SoundPlayer '{escaped}').PlaySync()");
+            return Command::new(&ps_bin)
+                .arg("-NoProfile")
+                .arg("-Command")
+                .arg(script)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .map_err(|err: io::Error| format_runner_spawn_error(VOICE_CMD_POWERSHELL, &err));
+        }
+    }
+    #[cfg(not(target_os = "android"))]
     if let Some(ffplay_bin) = resolve_voice_runner_binary(&[VOICE_CMD_FFPLAY]) {
+        prepare_runner_binary_for_exec(&ffplay_bin);
         return Command::new(&ffplay_bin)
             .arg(VOICE_FFMPEG_ARG_NODISP)
             .arg(VOICE_FFMPEG_ARG_AUTOEXIT)
@@ -2973,19 +3713,7 @@ pub(crate) fn spawn_audio_file_playback(audio_path: &Path) -> Result<Child, Stri
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
-            .map_err(|err: io::Error| format!("spawn ffplay audio playback failed: {err}"));
-    }
-    #[cfg(target_os = "macos")]
-    {
-        if let Some(afplay_bin) = resolve_voice_runner_binary(&[VOICE_CMD_AFPLAY]) {
-            return Command::new(&afplay_bin)
-                .arg(audio_path)
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn()
-                .map_err(|err: io::Error| format!("spawn afplay playback failed: {err}"));
-        }
+            .map_err(|err: io::Error| format_runner_spawn_error(VOICE_CMD_FFPLAY, &err));
     }
     #[cfg(target_os = "linux")]
     {
@@ -2997,23 +3725,7 @@ pub(crate) fn spawn_audio_file_playback(audio_path: &Path) -> Result<Child, Stri
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
                 .spawn()
-                .map_err(|err: io::Error| format!("spawn Linux audio playback failed: {err}"));
-        }
-    }
-    #[cfg(target_os = "windows")]
-    {
-        if let Some(ps_bin) = resolve_voice_runner_binary(&[VOICE_CMD_POWERSHELL]) {
-            let escaped: String = audio_path.to_string_lossy().replace('\'', "''");
-            let script: String = format!("(New-Object Media.SoundPlayer '{escaped}').PlaySync()");
-            return Command::new(&ps_bin)
-                .arg("-NoProfile")
-                .arg("-Command")
-                .arg(script)
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn()
-                .map_err(|err: io::Error| format!("spawn Windows audio playback failed: {err}"));
+                .map_err(|err: io::Error| format_runner_spawn_error(VOICE_CMD_PAPLAY, &err));
         }
     }
     #[cfg(target_os = "android")]

@@ -5004,6 +5004,97 @@ where
     Err(ERR_WASM_LLM_UNSUPPORTED.to_string())
 }
 
+/// Computes live context occupancy percentage (`0..=100`) using `max(last_prompt_tokens, estimate_messages_tokens(convo))` against `effective_window`.
+///
+/// # Arguments
+///
+/// - `&[LlmChatMessage]` - Current protocol conversation messages.
+/// - `u32` - Most recently reported upstream prompt token count (`0` when unknown or freshly compacted).
+/// - `u64` - Effective context window size in tokens.
+///
+/// # Returns
+///
+/// - `u8` - Live occupancy percentage clamped to `0..=100`.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+fn compute_live_occupancy_pct(
+    convo: &[LlmChatMessage],
+    last_prompt_tokens: u32,
+    effective_window: u64,
+) -> u8 {
+    let est_tokens: u64 = estimate_messages_tokens(convo);
+    let live_tokens: u64 = u64::from(last_prompt_tokens).max(est_tokens);
+    live_tokens
+        .saturating_mul(100)
+        .checked_div(effective_window.max(1))
+        .unwrap_or(0)
+        .min(100) as u8
+}
+
+/// Progressively folds stale tool observations and compacts `convo` with shrinking `keep_recent` (`6 -> 4 -> 2`) until occupancy drops below threshold.
+///
+/// # Arguments
+///
+/// - `&mut Vec<LlmChatMessage>` - Mutable protocol conversation history to compact in place.
+/// - `&mut TaskCharter` - Active mission charter preserved verbatim across compaction.
+/// - `&mut CoordinationMetrics` - Live coordination metrics updated with folded and compacted token savings.
+/// - `u64` - Effective context window size in tokens.
+/// - `u8` - Target compaction threshold percentage.
+/// - `bool` - When `true`, forces aggressive 1-round observation folding and emergency trimming.
+///
+/// # Returns
+///
+/// - `bool` - `true` when `convo` was shrunk or trimmed.
+#[cfg(not(target_arch = "wasm32"))]
+fn compact_convo_to_budget(
+    convo: &mut Vec<LlmChatMessage>,
+    charter: &mut TaskCharter,
+    metrics: &mut CoordinationMetrics,
+    effective_window: u64,
+    compact_threshold_pct: u8,
+    force_overflow: bool,
+) -> bool {
+    let mut compacted_any: bool = false;
+    let fold_rounds: usize = if force_overflow {
+        COMPACT_OVERFLOW_KEEP_ROUNDS
+    } else {
+        AGGRESSIVE_OBSERVATION_KEEP_ROUNDS
+    };
+    let fold_out: ObservationFoldOutcome = fold_stale_tool_observations(convo, fold_rounds);
+    if fold_out.get_folded_count() > 0 {
+        *convo = fold_out.get_messages().clone();
+        let next_fold_saved: u64 = metrics
+            .get_folded_tokens_saved()
+            .saturating_add(fold_out.get_saved_tokens());
+        let _: &mut CoordinationMetrics = metrics.set_folded_tokens_saved(next_fold_saved);
+        compacted_any = true;
+    }
+    let keep_steps: [usize; 3] = if force_overflow { [2, 2, 2] } else { [6, 4, 2] };
+    let target_threshold: u8 =
+        compact_threshold_pct.clamp(COMPACT_MIN_THRESHOLD_PCT, COMPACT_HARD_OVERFLOW_PCT);
+    for keep_recent in keep_steps.into_iter() {
+        let prev_len: usize = convo.len();
+        let (compacted_convo, saved_compact): (Vec<LlmChatMessage>, u64) =
+            compact_llm_messages_with_charter(convo, charter, keep_recent);
+        if saved_compact > 0 || compacted_convo.len() < prev_len {
+            *convo = compacted_convo;
+            let next_saved: u64 = metrics
+                .get_compaction_tokens_saved()
+                .saturating_add(saved_compact);
+            let _: &mut CoordinationMetrics = metrics.set_compaction_tokens_saved(next_saved);
+            compacted_any = true;
+        }
+        let post_occ: u8 = compute_live_occupancy_pct(convo, 0, effective_window);
+        if !force_overflow && post_occ < target_threshold && post_occ < COMPACT_HARD_OVERFLOW_PCT {
+            break;
+        }
+        if force_overflow {
+            break;
+        }
+    }
+    compacted_any
+}
+
 /// Runs a complete societal-rule coordinated multi-turn LLM execution with dual-anchor attention lock, dynamic role/intent tool filtering, progressive observation folding, pre-flight tool validation, and circuit-breaking failure coaching.
 ///
 /// # Arguments
@@ -5073,25 +5164,11 @@ where
         compose_system_context_messages(engine, custom_system_persona);
     convo.extend(sys_msgs);
     convo.extend(history.iter().cloned());
+    let effective_window: u64 = effective_context_window(profile, 0).max(1);
     let mut budget_tier: BudgetTier = evaluate_budget_tier(occupancy_pct, compact_threshold_pct);
     let mut metrics: CoordinationMetrics = CoordinationMetrics::default();
     let _: &mut CoordinationMetrics = metrics.set_budget_tier(budget_tier);
     let mut last_compacted_step: Option<usize> = None;
-    if budget_tier == BudgetTier::CompactRequired {
-        let (compacted_convo, saved_compact): (Vec<LlmChatMessage>, u64) =
-            compact_llm_messages_with_charter(&convo, charter, 6);
-        if saved_compact > 0 {
-            convo = compacted_convo;
-            last_compacted_step = Some(0);
-            let _: &mut CoordinationMetrics = metrics.set_compaction_tokens_saved(saved_compact);
-            on_event(LlmStreamEvent::CharterUpdated(charter.clone()));
-        }
-    }
-    let mut keep_rounds: usize = if budget_tier == BudgetTier::Normal {
-        DEFAULT_OBSERVATION_KEEP_ROUNDS
-    } else {
-        AGGRESSIVE_OBSERVATION_KEEP_ROUNDS
-    };
     let turn_start: Instant = Instant::now();
     let mut total_prompt: u32 = 0;
     let mut total_comp: u32 = 0;
@@ -5112,37 +5189,40 @@ where
         if cancel_flag.load(Ordering::Acquire) {
             break;
         }
-        if step_idx > 0 && profile.get_context_window() > 0 && last_prompt_tokens > 0 {
-            let live_occ_pct: u8 = ((u64::from(last_prompt_tokens).saturating_mul(100))
-                / u64::from(profile.get_context_window()).max(1))
-            .min(100) as u8;
-            let effective_occ_pct: u8 = if last_compacted_step.is_some() {
-                live_occ_pct
-            } else {
-                live_occ_pct.max(occupancy_pct)
-            };
-            budget_tier = evaluate_budget_tier(effective_occ_pct, compact_threshold_pct);
-            let _: &mut CoordinationMetrics = metrics.set_budget_tier(budget_tier);
-            keep_rounds = if budget_tier == BudgetTier::Normal {
-                DEFAULT_OBSERVATION_KEEP_ROUNDS
-            } else {
-                AGGRESSIVE_OBSERVATION_KEEP_ROUNDS
-            };
-            if budget_tier == BudgetTier::CompactRequired
-                && convo.len() > 8
-                && last_compacted_step.is_none_or(|prev: usize| step_idx >= prev.saturating_add(4))
-            {
-                let (compacted_convo, saved_compact): (Vec<LlmChatMessage>, u64) =
-                    compact_llm_messages_with_charter(&convo, charter, 6);
-                if saved_compact > 0 {
-                    convo = compacted_convo;
-                    last_compacted_step = Some(step_idx);
-                    let prev_saved: u64 = metrics.get_compaction_tokens_saved();
-                    let _: &mut CoordinationMetrics = metrics
-                        .set_compaction_tokens_saved(prev_saved.saturating_add(saved_compact));
-                    on_event(LlmStreamEvent::CharterUpdated(charter.clone()));
-                }
-            }
+        let live_occ_pct: u8 =
+            compute_live_occupancy_pct(&convo, last_prompt_tokens, effective_window);
+        let effective_occ_pct: u8 = if last_compacted_step.is_some() {
+            live_occ_pct
+        } else {
+            live_occ_pct.max(occupancy_pct)
+        };
+        budget_tier = evaluate_budget_tier(effective_occ_pct, compact_threshold_pct);
+        let _: &mut CoordinationMetrics = metrics.set_budget_tier(budget_tier);
+        let is_hard_overflow: bool = effective_occ_pct >= COMPACT_HARD_OVERFLOW_PCT;
+        let keep_rounds: usize = if budget_tier == BudgetTier::Normal {
+            DEFAULT_OBSERVATION_KEEP_ROUNDS
+        } else if is_hard_overflow {
+            COMPACT_OVERFLOW_KEEP_ROUNDS
+        } else {
+            AGGRESSIVE_OBSERVATION_KEEP_ROUNDS
+        };
+        let cooldown_steps: usize = if is_hard_overflow { 1 } else { 2 };
+        let cooldown_ok: bool = last_compacted_step
+            .is_none_or(|prev: usize| step_idx >= prev.saturating_add(cooldown_steps));
+        if (budget_tier == BudgetTier::CompactRequired || is_hard_overflow)
+            && convo.len() > 3
+            && cooldown_ok
+            && compact_convo_to_budget(
+                &mut convo,
+                charter,
+                &mut metrics,
+                effective_window,
+                compact_threshold_pct,
+                is_hard_overflow,
+            )
+        {
+            last_compacted_step = Some(step_idx);
+            on_event(LlmStreamEvent::CharterUpdated(charter.clone()));
         }
         let filter_out: ToolFilterOutcome = filter_tools_for_turn(
             &all_tools,
@@ -5167,34 +5247,60 @@ where
             let _: &mut CoordinationMetrics = metrics.set_folded_tokens_saved(fold_saved_next);
         }
         on_event(LlmStreamEvent::MetricsUpdated(metrics.clone()));
-        let outbound_msgs: Vec<LlmChatMessage> =
-            inject_recency_mission_anchor(&convo, charter, step_idx);
         let step_start: Instant = Instant::now();
         let mut step_emitted: bool = false;
         let mut step_reasoning_emitted: bool = false;
-        let step_resp: ProviderStepResponse = call_provider_with_retry_dispatch(
-            &client,
-            profile,
-            &resolved_key,
-            &outbound_msgs,
-            filter_out.get_tools(),
-            (true, cancel_flag),
-            &mut |is_reasoning: bool, chunk: &str| {
-                if is_reasoning {
-                    if !step_reasoning_emitted && !full_reasoning.is_empty() {
-                        on_event(LlmStreamEvent::ReasoningDelta("\n\n".to_string()));
+        let mut overflow_retries: usize = 0;
+        let step_resp: ProviderStepResponse = loop {
+            let outbound_msgs: Vec<LlmChatMessage> =
+                inject_recency_mission_anchor(&convo, charter, step_idx);
+            match call_provider_with_retry_dispatch(
+                &client,
+                profile,
+                &resolved_key,
+                &outbound_msgs,
+                filter_out.get_tools(),
+                (true, cancel_flag),
+                &mut |is_reasoning: bool, chunk: &str| {
+                    if is_reasoning {
+                        if !step_reasoning_emitted && !full_reasoning.is_empty() {
+                            on_event(LlmStreamEvent::ReasoningDelta("\n\n".to_string()));
+                        }
+                        step_reasoning_emitted = true;
+                        on_event(LlmStreamEvent::ReasoningDelta(chunk.to_string()));
+                    } else {
+                        if !step_emitted && step_idx > 0 && !final_text.is_empty() {
+                            on_event(LlmStreamEvent::Delta("\n\n".to_string()));
+                        }
+                        step_emitted = true;
+                        on_event(LlmStreamEvent::Delta(chunk.to_string()));
                     }
-                    step_reasoning_emitted = true;
-                    on_event(LlmStreamEvent::ReasoningDelta(chunk.to_string()));
-                } else {
-                    if !step_emitted && step_idx > 0 && !final_text.is_empty() {
-                        on_event(LlmStreamEvent::Delta("\n\n".to_string()));
-                    }
-                    step_emitted = true;
-                    on_event(LlmStreamEvent::Delta(chunk.to_string()));
+                },
+            ) {
+                Ok(resp) => break resp,
+                Err(err_msg)
+                    if overflow_retries < COMPACT_MAX_OVERFLOW_RETRIES
+                        && !cancel_flag.load(Ordering::Acquire)
+                        && is_context_overflow_error(&err_msg) =>
+                {
+                    overflow_retries = overflow_retries.saturating_add(1);
+                    let _: bool = compact_convo_to_budget(
+                        &mut convo,
+                        charter,
+                        &mut metrics,
+                        effective_window,
+                        compact_threshold_pct,
+                        true,
+                    );
+                    last_compacted_step = Some(step_idx);
+                    budget_tier = BudgetTier::CompactRequired;
+                    let _: &mut CoordinationMetrics = metrics.set_budget_tier(budget_tier);
+                    on_event(LlmStreamEvent::CharterUpdated(charter.clone()));
+                    on_event(LlmStreamEvent::MetricsUpdated(metrics.clone()));
                 }
-            },
-        )?;
+                Err(err_msg) => return Err(err_msg),
+            }
+        };
         if !step_resp.get_reasoning_text().is_empty() {
             if !full_reasoning.is_empty() {
                 full_reasoning.push_str("\n\n");

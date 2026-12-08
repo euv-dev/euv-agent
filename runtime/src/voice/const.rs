@@ -40,6 +40,18 @@ pub const VOICE_MAX_CPU_THREADS: usize = 8;
 /// Maximum bytes sequentially prefetched into OS page cache per model file during call-start pre-warming (`8 MB`).
 pub const VOICE_PREWARM_MAX_BYTES: usize = 8 * 1024 * 1024;
 
+/// Maximum recursion depth when discovering portable voice runner binaries inside `~/.euv-agent/bin/voice/` and `~/.hermes/tools/`.
+pub const VOICE_RUNNER_SEARCH_MAX_DEPTH: usize = 3;
+
+/// Recorder backend tag for cross-platform `ffmpeg` microphone capture.
+pub const VOICE_RECORDER_KIND_FFMPEG: u8 = 0;
+
+/// Recorder backend tag for `rec`/`sox`/`arecord` microphone capture requiring `SIGINT` shutdown.
+pub const VOICE_RECORDER_KIND_SIGINT_WAV: u8 = 1;
+
+/// Recorder backend tag for `sherpa-onnx-microphone-offline` direct microphone transcription.
+pub const VOICE_RECORDER_KIND_SHERPA_MIC: u8 = 2;
+
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const VOICE_TMP_EXT: &str = "tmp";
 
@@ -354,6 +366,18 @@ pub(crate) const VOICE_FFMPEG_FMT_WIN: &str = "dshow";
 #[cfg(all(not(target_arch = "wasm32"), target_os = "windows"))]
 pub(crate) const VOICE_FFMPEG_INPUT_WIN: &str = "audio=default";
 
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    not(any(target_os = "macos", target_os = "linux", target_os = "windows"))
+))]
+pub(crate) const VOICE_FFMPEG_FMT_FALLBACK: &str = "pulse";
+
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    not(any(target_os = "macos", target_os = "linux", target_os = "windows"))
+))]
+pub(crate) const VOICE_FFMPEG_INPUT_FALLBACK: &str = "default";
+
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const VOICE_FFMPEG_RATE_16K: &str = "16000";
 
@@ -361,14 +385,81 @@ pub(crate) const VOICE_FFMPEG_RATE_16K: &str = "16000";
 pub(crate) const VOICE_FFMPEG_CODEC_PCM16: &str = "pcm_s16le";
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) const VOICE_ALL_OPEN_RUNNERS: [&str; 7] = [
+pub(crate) const VOICE_CMD_SHERPA_MIC_OFFLINE: &str = "sherpa-onnx-microphone-offline";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_CMD_SHERPA_VAD_MIC_ASR: &str = "sherpa-onnx-vad-microphone-offline-asr";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_CMD_SOX: &str = "sox";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_CMD_REC: &str = "rec";
+
+#[cfg(all(not(target_arch = "wasm32"), target_os = "linux"))]
+pub(crate) const VOICE_CMD_ARECORD: &str = "arecord";
+
+#[cfg(all(not(target_arch = "wasm32"), target_os = "linux"))]
+pub(crate) const VOICE_CMD_PARECORD: &str = "parecord";
+
+#[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
+pub(crate) const VOICE_CMD_XATTR: &str = "xattr";
+
+#[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
+pub(crate) const VOICE_MACOS_QUARANTINE_ATTR: &str = "com.apple.quarantine";
+
+#[cfg(all(not(target_arch = "wasm32"), unix))]
+pub(crate) const VOICE_CMD_KILL: &str = "kill";
+
+#[cfg(all(not(target_arch = "wasm32"), unix))]
+pub(crate) const VOICE_ARG_SIGINT: &str = "-INT";
+
+#[cfg(all(not(target_arch = "wasm32"), unix))]
+pub(crate) const VOICE_UNIX_STANDARD_BIN_DIRS: [&str; 4] =
+    ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"];
+
+#[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
+pub(crate) const VOICE_MACOS_SYSTEM_BIN_PREFIXES: [&str; 3] = ["/usr/bin/", "/bin/", "/System/"];
+
+#[cfg(all(not(target_arch = "wasm32"), unix))]
+pub(crate) const VOICE_EXT_DYLIB: &str = ".dylib";
+
+#[cfg(all(not(target_arch = "wasm32"), unix))]
+pub(crate) const VOICE_EXT_SO: &str = ".so";
+
+#[cfg(all(not(target_arch = "wasm32"), unix))]
+pub(crate) const VOICE_MARKER_SO_VER: &str = ".so.";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_SOX_ARG_ENCODING: &str = "signed-integer";
+
+#[cfg(all(not(target_arch = "wasm32"), target_os = "linux"))]
+pub(crate) const VOICE_LINUX_RAW_FORMAT: &str = "S16_LE";
+
+#[cfg(all(not(target_arch = "wasm32"), target_os = "linux"))]
+pub(crate) const VOICE_PARECORD_ARG_RAW: &str = "--raw";
+
+#[cfg(all(not(target_arch = "wasm32"), target_os = "linux"))]
+pub(crate) const VOICE_PARECORD_ARG_RATE: &str = "--rate=16000";
+
+#[cfg(all(not(target_arch = "wasm32"), target_os = "linux"))]
+pub(crate) const VOICE_PARECORD_ARG_CHANNELS: &str = "--channels=1";
+
+#[cfg(all(not(target_arch = "wasm32"), target_os = "linux"))]
+pub(crate) const VOICE_PARECORD_ARG_FORMAT: &str = "--format=s16le";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_ALL_OPEN_RUNNERS: [&str; 10] = [
     VOICE_CMD_SHERPA_TTS,
     VOICE_CMD_SHERPA_STT,
+    VOICE_CMD_SHERPA_MIC_OFFLINE,
+    VOICE_CMD_SHERPA_VAD_MIC_ASR,
     VOICE_CMD_WHISPER_CLI,
     VOICE_CMD_WHISPER_CPP,
     VOICE_CMD_PIPER,
     VOICE_CMD_KOKORO_TTS,
     VOICE_CMD_FFMPEG,
+    VOICE_CMD_SOX,
 ];
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -397,12 +488,17 @@ pub(crate) const ERR_VOICE_NOT_RECORDING: &str = "no active microphone recording
 pub(crate) const ERR_VOICE_API_KEY_MISSING: &str =
     "OpenAI-compatible voice backend requires a non-empty api_key";
 
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) const ERR_VOICE_FFMPEG_MISSING: &str = "cross-platform microphone capture requires open-source `ffmpeg` in ~/.euv-agent/bin/voice/, ~/.hermes/tools/, or PATH";
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+pub(crate) const ERR_VOICE_FFMPEG_MISSING: &str = "microphone capture requires `ffmpeg`, `sox`/`rec`, or `sherpa-onnx-microphone-offline` in ~/.euv-agent/bin/voice/, ~/.hermes/tools/, /opt/homebrew/bin, or PATH";
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) const ERR_VOICE_NO_PLAYER: &str =
-    "no cross-platform audio player found (install `ffplay` / `ffmpeg` on PATH)";
+pub(crate) const ERR_VOICE_NO_PLAYER: &str = "no audio player found (checked native WAV player `afplay`/`paplay`/`aplay`/PowerShell and `ffplay`)";
+
+#[cfg(all(not(target_arch = "wasm32"), target_os = "android"))]
+pub(crate) const ERR_VOICE_ANDROID_SELINUX_WX: &str = "local CLI voice runners are blocked by Android SELinux W^X policy; configure an OpenAI-compatible STT/TTS API key in Voice Studio or Settings for seamless Android voice";
+
+#[cfg(all(not(target_arch = "wasm32"), target_os = "android"))]
+pub(crate) const ERR_VOICE_ANDROID_MIC_UNAVAILABLE: &str = "Android microphone capture requires RECORD_AUDIO permission and native JNI audio bridge or an OpenAI-compatible transcription endpoint";
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const ERR_VOICE_INVALID_WAV_HEADER: &str =
@@ -607,6 +703,9 @@ pub(crate) const VOICE_SHERPA_ARG_VITS_DATA_DIR: &str = "--vits-data-dir";
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const VOICE_SHERPA_ARG_VITS_LEXICON: &str = "--vits-lexicon";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_SHERPA_ARG_VITS_DICT_DIR: &str = "--vits-dict-dir";
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const VOICE_SHERPA_ARG_VITS_LENGTH_SCALE: &str = "--vits-length-scale";

@@ -701,3 +701,595 @@ pub(crate) fn upsert_call_record_in_vec(
         records.push(record);
     }
 }
+
+/// Resolves the sibling `threads.json` persistence path adjacent to `client_config_path`.
+///
+/// # Arguments
+///
+/// - `&Path` - Active client `config.json` path.
+///
+/// # Returns
+///
+/// - `PathBuf` - Sibling `threads.json` path.
+#[must_use]
+pub fn resolve_threads_store_path(client_config_path: &Path) -> PathBuf {
+    client_config_path
+        .parent()
+        .filter(|p: &&Path| !p.as_os_str().is_empty())
+        .map(|parent: &Path| parent.join(THREADS_FILE_NAME))
+        .unwrap_or_else(|| PathBuf::from(THREADS_FILE_NAME))
+}
+
+/// Resolves the default persistent JSON file path for conversation threads (`~/.euv-agent/threads.json`).
+///
+/// # Returns
+///
+/// - `PathBuf` - Default `threads.json` path alongside `config.json`.
+#[must_use]
+pub fn default_threads_store_path() -> PathBuf {
+    let config_path: PathBuf = default_client_config_path();
+    resolve_threads_store_path(&config_path)
+}
+
+/// Maps a [`ChatRole`] enum variant onto its canonical wire string token.
+///
+/// # Arguments
+///
+/// - `ChatRole` - Chat participant role.
+///
+/// # Returns
+///
+/// - `&'static str` - Canonical lowercase role string (`"user"`, `"assistant"`, or `"system"`).
+#[must_use]
+fn chat_role_to_str(role: ChatRole) -> &'static str {
+    match role {
+        ChatRole::User => MSG_ROLE_USER,
+        ChatRole::Assistant => MSG_ROLE_ASSISTANT,
+        ChatRole::System => MSG_ROLE_SYSTEM,
+    }
+}
+
+/// Parses a persisted chat role string back into [`ChatRole`], defaulting safely to [`ChatRole::Assistant`].
+///
+/// # Arguments
+///
+/// - `&str` - Serialized role string.
+///
+/// # Returns
+///
+/// - `ChatRole` - Parsed participant role.
+#[must_use]
+fn chat_role_from_str(raw: &str) -> ChatRole {
+    if raw.eq_ignore_ascii_case(MSG_ROLE_USER) {
+        ChatRole::User
+    } else if raw.eq_ignore_ascii_case(MSG_ROLE_SYSTEM) {
+        ChatRole::System
+    } else {
+        ChatRole::Assistant
+    }
+}
+
+/// Maps a [`ChatToolStatus`] enum variant onto its canonical wire string token.
+///
+/// # Arguments
+///
+/// - `ChatToolStatus` - Chat tool pill execution status.
+///
+/// # Returns
+///
+/// - `&'static str` - Canonical lowercase status string.
+#[must_use]
+fn chat_tool_status_to_str(status: ChatToolStatus) -> &'static str {
+    match status {
+        ChatToolStatus::Pending => TVAL_TOOL_PENDING,
+        ChatToolStatus::Running => TVAL_TOOL_RUNNING,
+        ChatToolStatus::Succeeded => TVAL_TOOL_SUCCEEDED,
+        ChatToolStatus::Failed => TVAL_TOOL_FAILED,
+    }
+}
+
+/// Parses a persisted chat tool status string back into [`ChatToolStatus`].
+///
+/// # Arguments
+///
+/// - `&str` - Serialized status string.
+///
+/// # Returns
+///
+/// - `ChatToolStatus` - Parsed tool pill status.
+#[must_use]
+fn chat_tool_status_from_str(raw: &str) -> ChatToolStatus {
+    if raw.eq_ignore_ascii_case(TVAL_TOOL_RUNNING) {
+        ChatToolStatus::Running
+    } else if raw.eq_ignore_ascii_case(TVAL_TOOL_SUCCEEDED) {
+        ChatToolStatus::Succeeded
+    } else if raw.eq_ignore_ascii_case(TVAL_TOOL_FAILED) {
+        ChatToolStatus::Failed
+    } else {
+        ChatToolStatus::Pending
+    }
+}
+
+/// Serializes a single [`ChatMessageData`] record into a forward-compatible JSON [`Value`].
+///
+/// # Arguments
+///
+/// - `&ChatMessageData` - Chat message to encode.
+///
+/// # Returns
+///
+/// - `Value` - Structured JSON object preserving all message fields.
+#[must_use]
+fn chat_message_to_json_value(msg: &ChatMessageData) -> Value {
+    let citations: Vec<Value> = msg
+        .get_citations()
+        .iter()
+        .map(|cit: &CitationSource| {
+            json!({
+                TKEY_INDEX: cit.get_index(),
+                TKEY_TITLE: cit.get_title(),
+                JKEY_URL: cit.get_url(),
+                TKEY_SNIPPET: cit.get_snippet(),
+            })
+        })
+        .collect();
+    let attachments: Vec<Value> = msg
+        .get_attachments()
+        .iter()
+        .map(|att: &ChatAttachment| {
+            json!({
+                JKEY_NAME: att.get_name(),
+                TKEY_MIME: att.get_mime(),
+                TKEY_SIZE_LABEL: att.get_size_label(),
+            })
+        })
+        .collect();
+    let tool_calls: Vec<Value> = msg
+        .get_tool_calls()
+        .iter()
+        .map(|tc: &ChatToolCall| {
+            json!({
+                JKEY_ID: tc.get_id(),
+                JKEY_NAME: tc.get_name(),
+                TKEY_SUMMARY: tc.get_summary(),
+                TKEY_STATUS: chat_tool_status_to_str(tc.get_status()),
+            })
+        })
+        .collect();
+    json!({
+        JKEY_ID: msg.get_id(),
+        JKEY_ROLE: chat_role_to_str(msg.get_role()),
+        TKEY_AUTHOR: msg.get_author(),
+        TKEY_TIMESTAMP: msg.get_timestamp(),
+        TKEY_CONTENT: msg.get_content(),
+        TKEY_TOKEN_USAGE: msg.get_token_usage(),
+        TKEY_CITATIONS: citations,
+        TKEY_ATTACHMENTS: attachments,
+        TKEY_TOOL_CALLS: tool_calls,
+    })
+}
+
+/// Deserializes a single [`ChatMessageData`] record from a JSON [`Value`], applying safe defaults for missing optional fields.
+///
+/// # Arguments
+///
+/// - `&Value` - JSON object representing a persisted chat message.
+///
+/// # Returns
+///
+/// - `Option<ChatMessageData>` - Reconstructed chat message with `is_streaming == false`, or `None` if `val` is not an object.
+#[must_use]
+fn chat_message_from_json_value(val: &Value) -> Option<ChatMessageData> {
+    let obj: &Map<String, Value> = val.as_object()?;
+    let id: String = obj
+        .get(JKEY_ID)
+        .and_then(|v: &Value| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let role: ChatRole = obj
+        .get(JKEY_ROLE)
+        .and_then(|v: &Value| v.as_str())
+        .map(chat_role_from_str)
+        .unwrap_or(ChatRole::Assistant);
+    let author: String = obj
+        .get(TKEY_AUTHOR)
+        .and_then(|v: &Value| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let timestamp: String = obj
+        .get(TKEY_TIMESTAMP)
+        .and_then(|v: &Value| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let content: String = obj
+        .get(TKEY_CONTENT)
+        .and_then(|v: &Value| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let token_usage: String = obj
+        .get(TKEY_TOKEN_USAGE)
+        .and_then(|v: &Value| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let mut citations: Vec<CitationSource> = Vec::new();
+    if let Some(arr) = obj.get(TKEY_CITATIONS).and_then(|v: &Value| v.as_array()) {
+        for item in arr.iter() {
+            if let Some(c_obj) = item.as_object() {
+                let idx: usize = c_obj
+                    .get(TKEY_INDEX)
+                    .and_then(|v: &Value| v.as_u64())
+                    .unwrap_or(0) as usize;
+                let title: String = c_obj
+                    .get(TKEY_TITLE)
+                    .and_then(|v: &Value| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let url: String = c_obj
+                    .get(JKEY_URL)
+                    .and_then(|v: &Value| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let snippet: String = c_obj
+                    .get(TKEY_SNIPPET)
+                    .and_then(|v: &Value| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                citations.push(CitationSource::new(idx, title, url, snippet));
+            }
+        }
+    }
+    let mut attachments: Vec<ChatAttachment> = Vec::new();
+    if let Some(arr) = obj.get(TKEY_ATTACHMENTS).and_then(|v: &Value| v.as_array()) {
+        for item in arr.iter() {
+            if let Some(a_obj) = item.as_object() {
+                let name: String = a_obj
+                    .get(JKEY_NAME)
+                    .and_then(|v: &Value| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let mime: String = a_obj
+                    .get(TKEY_MIME)
+                    .and_then(|v: &Value| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let size_label: String = a_obj
+                    .get(TKEY_SIZE_LABEL)
+                    .and_then(|v: &Value| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                attachments.push(ChatAttachment::new(name, mime, size_label));
+            }
+        }
+    }
+    let mut tool_calls: Vec<ChatToolCall> = Vec::new();
+    if let Some(arr) = obj.get(TKEY_TOOL_CALLS).and_then(|v: &Value| v.as_array()) {
+        for item in arr.iter() {
+            if let Some(t_obj) = item.as_object() {
+                let tc_id: String = t_obj
+                    .get(JKEY_ID)
+                    .and_then(|v: &Value| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let tc_name: String = t_obj
+                    .get(JKEY_NAME)
+                    .and_then(|v: &Value| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let tc_summary: String = t_obj
+                    .get(TKEY_SUMMARY)
+                    .and_then(|v: &Value| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let tc_status: ChatToolStatus = t_obj
+                    .get(TKEY_STATUS)
+                    .and_then(|v: &Value| v.as_str())
+                    .map(chat_tool_status_from_str)
+                    .unwrap_or(ChatToolStatus::Pending);
+                tool_calls.push(ChatToolCall::new(tc_id, tc_name, tc_summary, tc_status));
+            }
+        }
+    }
+    let mut msg: ChatMessageData = ChatMessageData::new(id, role, author, timestamp, content);
+    let _: &mut ChatMessageData = msg
+        .set_is_streaming(false)
+        .set_token_usage(token_usage)
+        .set_citations(citations)
+        .set_attachments(attachments)
+        .set_tool_calls(tool_calls);
+    Some(msg)
+}
+
+/// Serializes an [`AgentConversationThread`] and all associated thread data into a JSON [`Value`].
+///
+/// # Arguments
+///
+/// - `&AgentConversationThread` - Conversation thread to encode.
+///
+/// # Returns
+///
+/// - `Value` - Structured JSON representation of the complete thread.
+#[must_use]
+fn thread_to_json_value(thread: &AgentConversationThread) -> Value {
+    let messages: Vec<Value> = thread
+        .get_messages()
+        .iter()
+        .map(chat_message_to_json_value)
+        .collect();
+    json!({
+        JKEY_ID: thread.get_id(),
+        TKEY_TITLE: thread.get_title(),
+        TKEY_CREATED_AT: thread.get_created_at(),
+        TKEY_UPDATED_AT: thread.get_updated_at(),
+        TKEY_MESSAGES: messages,
+        TKEY_DYNAMIC_BLOCKS: thread.get_dynamic_blocks(),
+        TKEY_MESSAGE_BLOCKS: thread.get_message_blocks(),
+        TKEY_MESSAGE_REASONINGS: thread.get_message_reasonings(),
+        TKEY_CALL_RECORDS: thread.get_call_records(),
+        TKEY_TASK_CHARTER: thread.get_task_charter(),
+        TKEY_COORDINATION_METRICS: thread.get_coordination_metrics(),
+        TKEY_LAST_RUN_STATUS: thread.get_last_run_status(),
+        TKEY_LAST_RUN_DURATION_SECS: thread.get_last_run_duration_secs(),
+        TKEY_QUEUED_PROMPTS: thread.get_queued_prompts(),
+    })
+}
+
+/// Deserializes a single [`AgentConversationThread`] from a JSON [`Value`] with safe forward/backward-compatible defaults.
+///
+/// # Arguments
+///
+/// - `&Value` - JSON object representing a persisted conversation thread.
+///
+/// # Returns
+///
+/// - `Option<AgentConversationThread>` - Reconstructed thread or `None` when `val` is not an object.
+#[must_use]
+fn thread_from_json_value(val: &Value) -> Option<AgentConversationThread> {
+    let obj: &Map<String, Value> = val.as_object()?;
+    let id: String = obj
+        .get(JKEY_ID)
+        .and_then(|v: &Value| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let title: String = obj
+        .get(TKEY_TITLE)
+        .and_then(|v: &Value| v.as_str())
+        .unwrap_or(DEFAULT_THREAD_TITLE)
+        .to_string();
+    let updated_at: String = obj
+        .get(TKEY_UPDATED_AT)
+        .and_then(|v: &Value| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let created_at: String = obj
+        .get(TKEY_CREATED_AT)
+        .and_then(|v: &Value| v.as_str())
+        .filter(|s: &&str| !s.is_empty())
+        .unwrap_or(updated_at.as_str())
+        .to_string();
+    let mut messages: Vec<ChatMessageData> = Vec::new();
+    if let Some(arr) = obj.get(TKEY_MESSAGES).and_then(|v: &Value| v.as_array()) {
+        for item in arr.iter() {
+            if let Some(parsed) = chat_message_from_json_value(item) {
+                messages.push(parsed);
+            }
+        }
+    }
+    let dynamic_blocks: Vec<DynamicUiBlock> = obj
+        .get(TKEY_DYNAMIC_BLOCKS)
+        .and_then(|v: &Value| from_str::<Vec<DynamicUiBlock>>(&v.to_string()).ok())
+        .unwrap_or_default();
+    let message_blocks: BTreeMap<String, Vec<DynamicUiBlock>> = obj
+        .get(TKEY_MESSAGE_BLOCKS)
+        .and_then(|v: &Value| {
+            from_str::<BTreeMap<String, Vec<DynamicUiBlock>>>(&v.to_string()).ok()
+        })
+        .unwrap_or_default();
+    let message_reasonings: BTreeMap<String, String> = obj
+        .get(TKEY_MESSAGE_REASONINGS)
+        .and_then(|v: &Value| from_str::<BTreeMap<String, String>>(&v.to_string()).ok())
+        .unwrap_or_default();
+    let call_records: Vec<AgentCallRecord> = obj
+        .get(TKEY_CALL_RECORDS)
+        .and_then(|v: &Value| from_str::<Vec<AgentCallRecord>>(&v.to_string()).ok())
+        .unwrap_or_default();
+    let task_charter: TaskCharter = obj
+        .get(TKEY_TASK_CHARTER)
+        .and_then(|v: &Value| from_str::<TaskCharter>(&v.to_string()).ok())
+        .unwrap_or_default();
+    let coordination_metrics: CoordinationMetrics = obj
+        .get(TKEY_COORDINATION_METRICS)
+        .and_then(|v: &Value| from_str::<CoordinationMetrics>(&v.to_string()).ok())
+        .unwrap_or_default();
+    let last_run_status: ThreadRunStatus = obj
+        .get(TKEY_LAST_RUN_STATUS)
+        .and_then(|v: &Value| from_str::<ThreadRunStatus>(&v.to_string()).ok())
+        .unwrap_or_default();
+    let last_run_duration_secs: u64 = obj
+        .get(TKEY_LAST_RUN_DURATION_SECS)
+        .and_then(|v: &Value| v.as_u64())
+        .unwrap_or(0);
+    let queued_prompts: Vec<String> = obj
+        .get(TKEY_QUEUED_PROMPTS)
+        .and_then(|v: &Value| from_str::<Vec<String>>(&v.to_string()).ok())
+        .unwrap_or_default();
+    let mut thread: AgentConversationThread =
+        AgentConversationThread::new(id, title, updated_at, messages, dynamic_blocks);
+    let _: &mut AgentConversationThread = thread
+        .set_created_at(created_at)
+        .set_message_blocks(message_blocks)
+        .set_message_reasonings(message_reasonings)
+        .set_call_records(call_records)
+        .set_task_charter(task_charter)
+        .set_coordination_metrics(coordination_metrics)
+        .set_last_run_status(last_run_status)
+        .set_last_run_duration_secs(last_run_duration_secs)
+        .set_queued_prompts(queued_prompts);
+    Some(thread)
+}
+
+/// Normalizes a restored [`AgentConversationThread`] loaded from disk so stale `Running` / `AwaitingApproval` statuses from terminated processes recover cleanly.
+///
+/// # Arguments
+///
+/// - `&mut AgentConversationThread` - Restored thread entry to sanitize in place.
+pub fn normalize_restored_thread(thread: &mut AgentConversationThread) {
+    if thread.get_title().trim().is_empty() {
+        let _: &mut AgentConversationThread = thread.set_title(DEFAULT_THREAD_TITLE.to_string());
+    }
+    let fallback_ts: String = if thread.get_updated_at().trim().is_empty() {
+        current_runtime_timestamp()
+    } else {
+        thread.get_updated_at().clone()
+    };
+    if thread.get_updated_at().trim().is_empty() {
+        let _: &mut AgentConversationThread = thread.set_updated_at(fallback_ts.clone());
+    }
+    if thread.get_created_at().trim().is_empty() {
+        let _: &mut AgentConversationThread = thread.set_created_at(fallback_ts);
+    }
+    for msg in thread.get_mut_messages().iter_mut() {
+        let _: &mut ChatMessageData = msg.set_is_streaming(false);
+    }
+    let last_is_assistant: bool = thread
+        .get_messages()
+        .last()
+        .is_some_and(|m: &ChatMessageData| m.get_role() == ChatRole::Assistant);
+    let normalized_status: ThreadRunStatus = match thread.get_last_run_status() {
+        ThreadRunStatus::Running => {
+            if last_is_assistant {
+                ThreadRunStatus::Completed
+            } else {
+                ThreadRunStatus::Idle
+            }
+        }
+        ThreadRunStatus::AwaitingApproval => ThreadRunStatus::Idle,
+        other => other,
+    };
+    let _: &mut AgentConversationThread = thread.set_last_run_status(normalized_status);
+}
+
+/// Serializes a [`PersistedThreadsBundle`] into formatted JSON text.
+///
+/// # Arguments
+///
+/// - `&PersistedThreadsBundle` - Thread persistence bundle to serialize.
+///
+/// # Returns
+///
+/// - `Result<String, String>` - Formatted JSON string or serialization error.
+pub fn serialize_threads_bundle_json(bundle: &PersistedThreadsBundle) -> Result<String, String> {
+    let encoded_threads: Vec<Value> = bundle
+        .get_threads()
+        .iter()
+        .map(thread_to_json_value)
+        .collect();
+    let payload: Value = json!({
+        TKEY_VERSION: bundle.get_version(),
+        TKEY_ACTIVE_THREAD_ID: bundle.get_active_thread_id(),
+        TKEY_THREADS: encoded_threads,
+    });
+    to_string_pretty(&payload).map_err(|err: serde_json::Error| err.to_string())
+}
+
+/// Deserializes a [`PersistedThreadsBundle`] from raw JSON text with safe defaults for missing fields.
+///
+/// # Arguments
+///
+/// - `&str` - Raw JSON text read from `threads.json`.
+///
+/// # Returns
+///
+/// - `Result<PersistedThreadsBundle, String>` - Parsed thread bundle or diagnostic error.
+pub fn deserialize_threads_bundle_json(raw: &str) -> Result<PersistedThreadsBundle, String> {
+    let root: Value = from_str::<Value>(raw).map_err(|err: serde_json::Error| err.to_string())?;
+    let Some(obj) = root.as_object() else {
+        return Ok(PersistedThreadsBundle::new(
+            THREADS_BUNDLE_VERSION,
+            String::new(),
+            Vec::new(),
+        ));
+    };
+    let version: u32 = obj
+        .get(TKEY_VERSION)
+        .and_then(|v: &Value| v.as_u64())
+        .unwrap_or(u64::from(THREADS_BUNDLE_VERSION)) as u32;
+    let active_thread_id: String = obj
+        .get(TKEY_ACTIVE_THREAD_ID)
+        .and_then(|v: &Value| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let mut threads: Vec<AgentConversationThread> = Vec::new();
+    if let Some(arr) = obj.get(TKEY_THREADS).and_then(|v: &Value| v.as_array()) {
+        for item in arr.iter() {
+            if let Some(mut parsed) = thread_from_json_value(item)
+                && !parsed.get_id().trim().is_empty()
+            {
+                normalize_restored_thread(&mut parsed);
+                threads.push(parsed);
+            }
+        }
+    }
+    Ok(PersistedThreadsBundle::new(
+        version,
+        active_thread_id,
+        threads,
+    ))
+}
+
+/// Atomically persists `bundle` to `path` via write-to-`.tmp` followed by rename so partial writes never corrupt conversation history.
+///
+/// # Arguments
+///
+/// - `&Path` - Destination `threads.json` path.
+/// - `&PersistedThreadsBundle` - Versioned thread bundle to persist.
+///
+/// # Returns
+///
+/// - `Result<(), String>` - `Ok(())` on atomic save or diagnostic I/O/serialization error.
+pub fn save_threads_bundle(path: &Path, bundle: &PersistedThreadsBundle) -> Result<(), String> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            fs::create_dir_all(parent).map_err(|err: io::Error| err.to_string())?;
+        }
+        let json_text: String = serialize_threads_bundle_json(bundle)?;
+        let tmp_path: PathBuf = path.with_extension(THREADS_TMP_EXT);
+        fs::write(&tmp_path, json_text.as_bytes()).map_err(|err: io::Error| err.to_string())?;
+        fs::rename(&tmp_path, path).map_err(|err: io::Error| err.to_string())
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _: (&Path, &PersistedThreadsBundle) = (path, bundle);
+        Ok(())
+    }
+}
+
+/// Loads and normalizes a persisted [`PersistedThreadsBundle`] from `path`, returning `None` cleanly if absent, empty, or unreadable.
+///
+/// # Arguments
+///
+/// - `&Path` - Source `threads.json` path.
+///
+/// # Returns
+///
+/// - `Option<PersistedThreadsBundle>` - Restored bundle containing at least one valid thread, or `None`.
+#[must_use]
+pub fn load_threads_bundle(path: &Path) -> Option<PersistedThreadsBundle> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let raw: String = fs::read_to_string(path).ok()?;
+        let bundle: PersistedThreadsBundle = deserialize_threads_bundle_json(&raw).ok()?;
+        if bundle.get_threads().is_empty() {
+            None
+        } else {
+            Some(bundle)
+        }
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _: &Path = path;
+        None
+    }
+}

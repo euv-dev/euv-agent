@@ -55,7 +55,7 @@ pub fn mount_models_modal_body(state: &AgentClientState, tokens: ThemeTokens) ->
     let store_sig: Signal<ModelConfigStore> = state.get_model_store();
     let st_saved: AgentClientState = state.clone();
     let build_saved_rows = move || -> Vec<NodeId> {
-        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let live_tok: ThemeTokens = use_live_tokens(tokens);
         let store: ModelConfigStore = store_sig.get();
         if store.get_profiles().is_empty() {
             let empty_style: Style = style! {
@@ -99,11 +99,17 @@ pub fn mount_models_modal_body(state: &AgentClientState, tokens: ThemeTokens) ->
                     }
                 }
             } else {
+                let use_btn_style: Style = style! {
+                    Width(Length::FitContent)
+                    Height(Length::Px(MOD_ICON_BTN_PX))
+                    FlexShrink(0.0)
+                };
                 view! {
                     EuvButton {
                         label: MOD_BTN_USE.to_string()
                         tokens: live_tok
                         small()
+                        style: use_btn_style
                         on_click: on_use
                     }
                 }
@@ -124,7 +130,6 @@ pub fn mount_models_modal_body(state: &AgentClientState, tokens: ThemeTokens) ->
             );
             let ctrl_row_style: Style = style! {
                 FlexDirection::Row
-                FlexWrap::Wrap
                 AlignItems::Center
                 Gap(SPACE_XS)
                 FlexShrink(0.0)
@@ -302,11 +307,17 @@ pub fn mount_models_modal_body(state: &AgentClientState, tokens: ThemeTokens) ->
     let on_save = move |_: &UiEvent| {
         let _: Result<(), String> = st_save.save_model_form_and_activate();
     };
+    let save_btn_style: Style = style! {
+        Width(Length::FitContent)
+        Height(Length::Px(MOD_ICON_BTN_PX))
+        FlexShrink(0.0)
+    };
     let save_btn: NodeId = view! {
         EuvButton {
             label: MOD_BTN_SAVE.to_string()
             tokens: tokens
             small()
+            style: save_btn_style
             on_click: on_save
         }
     };
@@ -332,14 +343,9 @@ pub fn mount_models_modal_body(state: &AgentClientState, tokens: ThemeTokens) ->
         tokens,
         on_test,
     );
-    let form_actions: NodeId = EuvActionRow::new()
-        .child(save_btn)
-        .child(fetch_btn)
-        .child(test_btn)
-        .mount();
     let notice_sig: Signal<String> = state.get_model_status_notice();
     let build_notice = move || -> Vec<NodeId> {
-        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let live_tok: ThemeTokens = use_live_tokens(tokens);
         let text: String = notice_sig.get();
         if text.trim().is_empty() {
             return Vec::new();
@@ -376,12 +382,17 @@ pub fn mount_models_modal_body(state: &AgentClientState, tokens: ThemeTokens) ->
     let discovered_sig: Signal<Vec<String>> = state.get_model_discovered_list();
     let model_id_sig: Signal<String> = state.get_model_form_model_id();
     let build_discovered = move || -> Vec<NodeId> {
-        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let live_tok: ThemeTokens = use_live_tokens(tokens);
         let list: Vec<String> = discovered_sig.get();
         if list.is_empty() {
             return Vec::new();
         }
-        let mut chip_row: EuvActionRow = EuvActionRow::new();
+        let chip_btn_style: Style = style! {
+            Width(Length::FitContent)
+            Height(Length::Px(MOD_ICON_BTN_PX))
+            FlexShrink(0.0)
+        };
+        let mut chip_nodes: Vec<NodeId> = Vec::with_capacity(list.len().min(24));
         for model_name in list.into_iter().take(24) {
             let pick: String = model_name.clone();
             let target_sig: Signal<String> = model_id_sig;
@@ -394,14 +405,36 @@ pub fn mount_models_modal_body(state: &AgentClientState, tokens: ThemeTokens) ->
                     tokens: live_tok
                     outline()
                     small()
+                    style: chip_btn_style
                     on_click: on_pick
                 }
             };
-            chip_row = chip_row.child(btn);
+            chip_nodes.push(btn);
         }
+        let chip_row_style: Style = style! {
+            Width(Length::Percent(100.0))
+            FlexDirection::Row
+            FlexWrap::Wrap
+            AlignItems::Center
+            Gap(SPACE_XS)
+        };
+        let chip_row: NodeId = view! {
+            row {
+                style: chip_row_style
+            }
+        };
+        let ctx: Context = current_context();
+        ctx.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                for chip in chip_nodes.into_iter() {
+                    tree.append_child(chip_row, chip);
+                }
+            },
+            (),
+        );
         let sec: NodeId = EuvSection::new(MOD_SEC_DISCOVERED_TITLE.to_string(), live_tok)
             .style(style! { FlexShrink(0.0) })
-            .child(chip_row.mount())
+            .child(chip_row)
             .mount();
         vec![sec]
     };
@@ -417,6 +450,9 @@ pub fn mount_models_modal_body(state: &AgentClientState, tokens: ThemeTokens) ->
         }
     };
     let editor_section: NodeId = EuvSection::new(MOD_SEC_EDITOR_TITLE.to_string(), tokens)
+        .trailing_action(fetch_btn)
+        .trailing_action(test_btn)
+        .trailing_action(save_btn)
         .style(style! { FlexShrink(0.0) })
         .child(id_name_row)
         .child(wire_row)
@@ -425,7 +461,6 @@ pub fn mount_models_modal_body(state: &AgentClientState, tokens: ThemeTokens) ->
         .child(model_field)
         .child(numeric_pair_row)
         .child(effort_row)
-        .child(form_actions)
         .child(notice_host)
         .mount();
     let body_style: Style = style! {

@@ -273,7 +273,67 @@ pub fn create_agent_app_for_mobile_host(
         workspace_root,
         PermissionMode::AutoSafe,
     );
-    create_agent_app_for_platform_with_home(spec, mobile_home)
+    let (app, state): (App, AgentClientState) =
+        create_agent_app_for_platform_with_home(spec, mobile_home)?;
+    if platform == PlatformKind::Android {
+        state.register_android_folder_picker_callback(|| {
+            let _: bool = dispatch_native_action(NATIVE_ACTION_PICK_DIRECTORY, "", "");
+        });
+    }
+    Ok((app, state))
+}
+
+/// Drains all pending asynchronous runtime events and refreshes reactive UI state when a mobile host returns to the foreground.
+///
+/// # Arguments
+///
+/// - `&AgentClientState` - Shared reactive client state.
+///
+/// # Returns
+///
+/// - `bool` - `true` when foreground resume produced reactive UI updates requiring an immediate redraw.
+#[must_use]
+pub fn on_mobile_foreground_resume(state: &AgentClientState) -> bool {
+    state.on_foreground_resume()
+}
+
+/// Returns whether any asynchronous mobile background work (LLM streaming, voice downloads or sessions, schedules, or subagents) is currently active.
+///
+/// # Arguments
+///
+/// - `&AgentClientState` - Shared reactive client state.
+///
+/// # Returns
+///
+/// - `bool` - `true` while background tasks must remain alive across background transitions.
+#[must_use]
+pub fn has_mobile_background_work(state: &AgentClientState) -> bool {
+    state.has_active_background_work()
+}
+
+/// Applies a native mobile directory-picker selection onto `state`, switching the active workspace root and refreshing the Explorer tree.
+///
+/// # Arguments
+///
+/// - `&AgentClientState` - Shared reactive client state.
+/// - `&str` - Resolved filesystem directory path returned by the native mobile folder chooser, or empty when cancelled.
+///
+/// # Returns
+///
+/// - `bool` - `true` when the workspace root switched cleanly.
+#[must_use]
+pub fn on_mobile_workspace_directory_picked(state: &AgentClientState, path: &str) -> bool {
+    let trimmed: &str = path.trim();
+    let picked_opt: Option<&str> = if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed)
+    };
+    state
+        .on_android_folder_picked(picked_opt)
+        .ok()
+        .flatten()
+        .is_some()
 }
 
 /// Runs a deterministic single-frame headless render smoke check of the agent client.

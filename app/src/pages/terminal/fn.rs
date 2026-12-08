@@ -216,7 +216,7 @@ where
     };
     let border_color: Color = pal.get_border();
     let lbl_style: Style = style! {
-        FontSize(11.5)
+        FontSize(12.0)
         FontWeight::Medium
         TextColor(base_fg)
         PointerEvents::None
@@ -330,14 +330,14 @@ where
         });
     };
     let lbl_style: Style = style! {
-        FontSize(11.5)
+        FontSize(12.0)
         FontWeight::Medium
         TextColor(fg_color)
         PointerEvents::None
     };
     let btn_style: Style = style! {
         Width(Length::FitContent)
-        Height(Length::Px(28.0))
+        Height(Length::Px(TERM_PILL_HEIGHT))
         FlexDirection::Row
         AlignItems::Center
         Gap(6.0)
@@ -785,7 +785,7 @@ pub fn mount_terminal_panel(state: &AgentClientState, tokens: ThemeTokens) -> No
     let st_plan: AgentClientState = state.clone();
     let build_plan_pill = move || -> Vec<NodeId> {
         let is_plan: bool = plan_active.get();
-        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let live_tok: ThemeTokens = use_live_tokens(tokens);
         let st_toggle: AgentClientState = st_plan.clone();
         let pill: NodeId = mount_plan_readonly_pill(is_plan, live_tok, move |_: &UiEvent| {
             let currently_plan: bool = st_toggle.get_permission_policy().get_untracked().get_mode()
@@ -856,7 +856,7 @@ pub fn mount_terminal_panel(state: &AgentClientState, tokens: ThemeTokens) -> No
     let cmd_input_wrap_style: Style = style! {
         FlexGrow(1.0)
         FlexShrink(1.0)
-        MinWidth(Length::Px(200.0))
+        MinWidth(Length::Px(0.0))
         FlexDirection::Column
     };
     let cmd_input_wrap: NodeId = view! {
@@ -870,11 +870,15 @@ pub fn mount_terminal_panel(state: &AgentClientState, tokens: ThemeTokens) -> No
         let cmd: String = st_run.get_terminal_cmd_input().get_untracked();
         st_run.run_command(&cmd);
     };
+    let run_btn_style: Style = style! {
+        Width(Length::FitContent)
+        FlexShrink(0.0)
+    };
     let run_btn: NodeId = view! {
         EuvButton {
             label: TERM_BTN_RUN.to_string()
             tokens: tokens
-            small()
+            style: run_btn_style
             on_click: on_run
         }
     };
@@ -887,7 +891,7 @@ pub fn mount_terminal_panel(state: &AgentClientState, tokens: ThemeTokens) -> No
             label: TERM_BTN_GIT_STATUS.to_string()
             tokens: tokens
             outline()
-            small()
+            style: run_btn_style
             on_click: on_git
         }
     };
@@ -895,9 +899,8 @@ pub fn mount_terminal_panel(state: &AgentClientState, tokens: ThemeTokens) -> No
         Width(Length::Percent(100.0))
         FlexShrink(0.0)
         FlexDirection::Row
-        FlexWrap::Wrap
         AlignItems::Center
-        Gap(8.0)
+        Gap(6.0)
     };
     let run_bar: NodeId = view! {
         row {
@@ -914,7 +917,7 @@ pub fn mount_terminal_panel(state: &AgentClientState, tokens: ThemeTokens) -> No
     let logs_sig: Signal<Vec<LogEntry>> = state.get_log_entries();
     let build_filter_pills = move || -> Vec<NodeId> {
         let active_filter: usize = level_filter.get();
-        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let live_tok: ThemeTokens = use_live_tokens(tokens);
         let labels: [&str; 4] = [
             TERM_FILTER_ALL,
             TERM_FILTER_INFO,
@@ -959,7 +962,7 @@ pub fn mount_terminal_panel(state: &AgentClientState, tokens: ThemeTokens) -> No
     let search_wrap_style: Style = style! {
         FlexGrow(1.0)
         FlexShrink(1.0)
-        MinWidth(Length::Px(130.0))
+        MinWidth(Length::Px(110.0))
         FlexDirection::Column
     };
     let search_wrap: NodeId = view! {
@@ -973,7 +976,7 @@ pub fn mount_terminal_panel(state: &AgentClientState, tokens: ThemeTokens) -> No
         let active_filter: usize = level_filter.get();
         let query_raw: String = search_query.get();
         let expanded: BTreeSet<u64> = expanded_log_ids.get();
-        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let live_tok: ThemeTokens = use_live_tokens(tokens);
         let live_pal: ThemePalette = live_tok.get_palette();
         let needle_lower: String = query_raw.trim().to_lowercase();
         let mut shown_count: usize = 0;
@@ -1088,7 +1091,7 @@ pub fn mount_terminal_panel(state: &AgentClientState, tokens: ThemeTokens) -> No
         let query_raw: String = search_query.get();
         let expanded: BTreeSet<u64> = expanded_log_ids.get();
         let copied: Option<u64> = copied_log_id.get();
-        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let live_tok: ThemeTokens = use_live_tokens(tokens);
         let live_pal: ThemePalette = live_tok.get_palette();
         let needle_lower: String = query_raw.trim().to_lowercase();
         let mut matched_indices: Vec<usize> = Vec::with_capacity(entries.len().min(256));

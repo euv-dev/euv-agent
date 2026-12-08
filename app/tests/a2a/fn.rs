@@ -119,10 +119,10 @@ fn settings_peer_tab_a2a_section_renders_with_zero_ui_anomalies_on_mobile_and_de
             .add_or_update_a2a_peer("demo-agent", "http://127.0.0.1:9420", "")
             .expect("add peer");
         state.push_overlay(OverlayLayer::SettingsModal);
-        let _: FrameStats = app.run_frames(Some(2)).expect("render settings modal");
+        let _: FrameStats = settle_app_animations(&mut app);
         if let Some((px, py)) = find_text_center_in_app(&app, SET_TAB_PEER) {
             click_point_in_app(&mut app, px, py);
-            let _: FrameStats = app.run_frames(Some(2)).expect("render peer tab");
+            let _: FrameStats = settle_app_animations(&mut app);
         }
         assert!(
             find_text_center_in_app(&app, SET_SEC_A2A_TITLE).is_some(),

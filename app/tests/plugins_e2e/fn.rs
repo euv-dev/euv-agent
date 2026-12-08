@@ -54,7 +54,7 @@ fn scene_contains_a11y_label(app: &App, needle: &str) -> bool {
 }
 
 fn assert_zero_anomalies(app: &mut App, label: &str) {
-    let stats: FrameStats = app.step_frame().unwrap();
+    let stats: FrameStats = settle_app_animations(app);
     assert_ne!(stats.get_frame_hash(), 0, "{label}: zero frame hash");
     let report: UiAnomalyReport =
         UiAnomalyAuditor::audit_app(app, &UiAnomalyAuditConfig::default());

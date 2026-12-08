@@ -228,15 +228,18 @@ fn mount_run_history_item(
         Overflow::Hidden
         TextOverflow::Ellipsis
     };
-    let chevron: String = if is_expanded {
-        "▾".to_string()
-    } else {
-        "▸".to_string()
-    };
     let chevron_style: Style = style! {
-        FontSize(11.0)
-        TextColor(lp.get_muted_foreground())
+        Width(Length::Px(SCHED_CHEVRON_PX))
+        Height(Length::Px(SCHED_CHEVRON_PX))
         FlexShrink(0.0)
+        PointerEvents::None
+    };
+    let init_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let paint_chevron = move |bounds: Rect, dl: &mut DisplayList| {
+        let fg: Color = live_tokens_untracked(init_tok)
+            .get_palette()
+            .get_muted_foreground();
+        draw_disclosure_chevron(is_expanded, bounds, dl, fg);
     };
     let rid_toggle: String = record.get_run_id().clone();
     let on_toggle_run = move |_: &UiEvent| {
@@ -253,7 +256,6 @@ fn mount_run_history_item(
     let header_style: Style = style! {
         Width(Length::Percent(100.0))
         FlexDirection::Row
-        FlexWrap::Wrap
         AlignItems::Center
         Gap(6.0)
         Padding(Edges::new(6.0, 8.0, 6.0, 8.0))
@@ -271,9 +273,9 @@ fn mount_run_history_item(
             style: header_style
             role: A11yRole::Button
             on_click: on_toggle_run
-            text {
+            canvas {
                 style: chevron_style
-                { chevron }
+                painter: paint_chevron
             }
             { rec_badge }
             text {
@@ -282,7 +284,6 @@ fn mount_run_history_item(
             }
         }
     };
-    let init_tok: ThemeTokens = live_tokens_untracked(tokens);
     let ctx: Context = current_context();
     let handle_hdr_theme: SceneHandle = ctx.get_scene().clone();
     let prev_hdr_key: Cell<ThemeKey> = Cell::new(init_tok.key());
@@ -347,6 +348,11 @@ fn mount_run_history_item(
         let _: bool = current_context().copy_to_clipboard(copy_payload.as_str());
         let _: bool = copied_run_id.set(Some(rid_copy.clone()));
     };
+    let copy_btn_style: Style = style! {
+        Width(Length::FitContent)
+        Height(Length::Px(SHELL_ICON_BTN_SIZE_PX))
+        FlexShrink(0.0)
+    };
     let copy_btn: NodeId = view! {
         EuvButton {
             label: if is_copied {
@@ -357,6 +363,7 @@ fn mount_run_history_item(
             tokens: tokens
             outline()
             small()
+            style: copy_btn_style
             on_click: on_copy
         }
     };
@@ -384,7 +391,6 @@ fn mount_run_history_item(
     let detail_hdr_style: Style = style! {
         Width(Length::Percent(100.0))
         FlexDirection::Row
-        FlexWrap::Wrap
         AlignItems::Center
         JustifyContent::SpaceBetween
         Gap(6.0)
@@ -709,12 +715,22 @@ pub fn mount_schedules_panel(state: &AgentClientState, tokens: ThemeTokens) -> N
         FontSize(geo.get_font_heading() + 1.0)
         FontWeight::SemiBold
         TextColor(pal.get_foreground())
+        FlexGrow(1.0)
+        FlexShrink(1.0)
+        MinWidth(Length::Px(0.0))
+        Overflow::Hidden
+        TextOverflow::Ellipsis
     };
     let build_new_toggle = move || -> Vec<NodeId> {
-        let cur_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let cur_tok: ThemeTokens = use_live_tokens(tokens);
         let is_open: bool = creator_open.get();
         let on_toggle = move |_: &UiEvent| {
             let _: bool = creator_open.set_if_changed(!is_open);
+        };
+        let toggle_btn_style: Style = style! {
+            Width(Length::FitContent)
+            Height(Length::Px(SHELL_ICON_BTN_SIZE_PX))
+            FlexShrink(0.0)
         };
         let btn: NodeId = if is_open {
             view! {
@@ -723,6 +739,7 @@ pub fn mount_schedules_panel(state: &AgentClientState, tokens: ThemeTokens) -> N
                     tokens: cur_tok
                     outline()
                     small()
+                    style: toggle_btn_style
                     on_click: on_toggle
                 }
             }
@@ -732,6 +749,7 @@ pub fn mount_schedules_panel(state: &AgentClientState, tokens: ThemeTokens) -> N
                     label: SCHED_BTN_NEW_TASK.to_string()
                     tokens: cur_tok
                     small()
+                    style: toggle_btn_style
                     on_click: on_toggle
                 }
             }
@@ -746,7 +764,6 @@ pub fn mount_schedules_panel(state: &AgentClientState, tokens: ThemeTokens) -> N
     let hdr_row_style: Style = style! {
         Width(Length::Percent(100.0))
         FlexDirection::Row
-        FlexWrap::Wrap
         AlignItems::Center
         JustifyContent::SpaceBetween
         Gap(SPACE_SM)
@@ -770,7 +787,7 @@ pub fn mount_schedules_panel(state: &AgentClientState, tokens: ThemeTokens) -> N
         if !creator_open.get() {
             return Vec::new();
         }
-        let cur_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let cur_tok: ThemeTokens = use_live_tokens(tokens);
         let cp: ThemePalette = cur_tok.get_palette();
         let cg: ThemeGeometry = cur_tok.get_geometry();
         let name_input: NodeId = view! {
@@ -901,11 +918,17 @@ pub fn mount_schedules_panel(state: &AgentClientState, tokens: ThemeTokens) -> N
                 let _: bool = notice_add.set(err_msg);
             }
         };
+        let add_btn_style: Style = style! {
+            Width(Length::FitContent)
+            Height(Length::Px(SCHED_SUBMIT_BTN_H))
+            FlexShrink(0.0)
+        };
         let add_btn: NodeId = view! {
             EuvButton {
                 label: SCHED_BTN_ADD.to_string()
                 tokens: cur_tok
                 small()
+                style: add_btn_style
                 on_click: on_add
             }
         };
@@ -952,7 +975,6 @@ pub fn mount_schedules_panel(state: &AgentClientState, tokens: ThemeTokens) -> N
         let footer_row_style: Style = style! {
             Width(Length::Percent(100.0))
             FlexDirection::Row
-            FlexWrap::Wrap
             AlignItems::Center
             JustifyContent::SpaceBetween
             Gap(SPACE_SM)
@@ -960,6 +982,7 @@ pub fn mount_schedules_panel(state: &AgentClientState, tokens: ThemeTokens) -> N
         let hint_style: Style = style! {
             FontSize(11.5)
             TextColor(cp.get_muted_foreground())
+            FlexGrow(1.0)
             FlexShrink(1.0)
             MinWidth(Length::Px(0.0))
             TextOverflow::Wrap
@@ -1016,7 +1039,7 @@ pub fn mount_schedules_panel(state: &AgentClientState, tokens: ThemeTokens) -> N
         FlexShrink(0.0)
     };
     let build_notice = move || -> Vec<NodeId> {
-        let cur_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let cur_tok: ThemeTokens = use_live_tokens(tokens);
         let msg: String = form_notice.get();
         if msg.trim().is_empty() {
             return Vec::new();
@@ -1043,7 +1066,7 @@ pub fn mount_schedules_panel(state: &AgentClientState, tokens: ThemeTokens) -> N
     let tasks_sig: Signal<Vec<ScheduledAgentTask>> = state.get_scheduled_tasks();
     let st_list: AgentClientState = state.clone();
     let build_task_cards = move || -> Vec<NodeId> {
-        let cur_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let cur_tok: ThemeTokens = use_live_tokens(tokens);
         let lp: ThemePalette = cur_tok.get_palette();
         let lg: ThemeGeometry = cur_tok.get_geometry();
         let tasks: Vec<ScheduledAgentTask> = tasks_sig.get();
@@ -1112,11 +1135,17 @@ pub fn mount_schedules_panel(state: &AgentClientState, tokens: ThemeTokens) -> N
             let on_run = move |_: &UiEvent| {
                 let _: bool = st_run.run_scheduled_task_now(&tid_run);
             };
+            let card_btn_style: Style = style! {
+                Width(Length::FitContent)
+                Height(Length::Px(SHELL_ICON_BTN_SIZE_PX))
+                FlexShrink(0.0)
+            };
             let run_btn: NodeId = view! {
                 EuvButton {
                     label: SCHED_BTN_RUN_NOW.to_string()
                     tokens: cur_tok
                     small()
+                    style: card_btn_style
                     on_click: on_run
                 }
             };
@@ -1135,6 +1164,7 @@ pub fn mount_schedules_panel(state: &AgentClientState, tokens: ThemeTokens) -> N
                     tokens: cur_tok
                     outline()
                     small()
+                    style: card_btn_style
                     on_click: on_toggle
                 }
             };
@@ -1163,6 +1193,7 @@ pub fn mount_schedules_panel(state: &AgentClientState, tokens: ThemeTokens) -> N
                     tokens: cur_tok
                     outline()
                     small()
+                    style: card_btn_style
                     on_click: on_toggle_details
                 }
             };
@@ -1241,7 +1272,6 @@ pub fn mount_schedules_panel(state: &AgentClientState, tokens: ThemeTokens) -> N
             };
             let right_actions_style: Style = style! {
                 FlexDirection::Row
-                FlexWrap::Wrap
                 AlignItems::Center
                 Gap(SPACE_XS)
                 FlexShrink(0.0)

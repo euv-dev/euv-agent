@@ -1026,7 +1026,7 @@ where
         pal.get_muted()
     };
     let lbl_style: Style = style! {
-        FontSize(11.5)
+        FontSize(12.0)
         FontWeight::Medium
         TextColor(fg_color)
         FlexShrink(0.0)

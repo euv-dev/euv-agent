@@ -2119,3 +2119,147 @@ fn thinking_only_step_auto_continues_and_delivers_final_answer_with_live_reasoni
     );
     let _: Result<(), io::Error> = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn wave9_mid_turn_compaction_at_five_messages_and_http_400_overflow_auto_recovery() {
+    let root: PathBuf = make_temp_dir("wave9-compact-400");
+    let engine: AgentRuntimeEngine = AgentRuntimeEngine::create(
+        root.clone(),
+        None,
+        DevicePlatform::MacOs,
+        PermissionMode::Yolo,
+    );
+    let big_chunk: String = "context payload diagnostics alpha beta gamma delta ".repeat(110);
+    let history_five: Vec<LlmChatMessage> = vec![
+        LlmChatMessage::new(LlmMessageRole::User, format!("Turn 1: {big_chunk}")),
+        LlmChatMessage::new(LlmMessageRole::Assistant, format!("Reply 1: {big_chunk}")),
+        LlmChatMessage::new(LlmMessageRole::User, format!("Turn 2: {big_chunk}")),
+        LlmChatMessage::new(LlmMessageRole::Assistant, format!("Reply 2: {big_chunk}")),
+        LlmChatMessage::new(LlmMessageRole::User, "Summarize our progress.".to_string()),
+    ];
+    assert_eq!(history_five.len(), 5);
+    assert!(estimate_messages_tokens(&history_five) > 2500);
+    let step_ok: &str = r#"{"choices":[{"message":{"role":"assistant","content":"Compacted five-message turn succeeded."},"finish_reason":"stop"}],"usage":{"prompt_tokens":420,"completion_tokens":14}}"#;
+    let (mid_url, mid_rec, mid_srv): (String, Arc<RwLock<Vec<String>>>, JoinHandle<()>) =
+        spawn_recording_mock_llm_server(vec![step_ok]);
+    let mut mid_profile: ModelProviderProfile = ModelProviderProfile::with_defaults(
+        "wave9-mid5".to_string(),
+        "Wave9 Mid5".to_string(),
+        ProviderWireApi::OpenAiChat,
+        format!("{mid_url}/v1"),
+        "sk-wave9-mid5".to_string(),
+        "mock-compact".to_string(),
+    );
+    let _: &mut ModelProviderProfile = mid_profile.set_context_window(4096);
+    let mut charter_mid: TaskCharter = TaskCharter::default();
+    let bb_mid: CoordinationBlackboard = CoordinationBlackboard::default();
+    let cancel_mid: AtomicBool = AtomicBool::new(false);
+    let mid_turn: LlmAgentTurnResult = run_agent_turn_streaming_coordinated(
+        &engine,
+        &mid_profile,
+        &history_five,
+        (&[], None, None),
+        (
+            &mut charter_mid,
+            &bb_mid,
+            AgentCoordinationRole::Builder,
+            5,
+            50,
+        ),
+        (
+            &cancel_mid,
+            |_: LlmStreamEvent| {},
+            |_: &PluginToolCallRequest| None,
+        ),
+    )
+    .unwrap();
+    mid_srv.join().unwrap();
+    assert_eq!(mid_rec.blocking_read().len(), 1);
+    assert!(charter_mid.get_compaction_count() >= 1);
+    assert!(
+        mid_turn
+            .get_coordination_metrics()
+            .get_compaction_tokens_saved()
+            > 0
+    );
+    assert!(
+        mid_turn
+            .get_assistant_markdown()
+            .contains("Compacted five-message turn succeeded.")
+    );
+    let listener: TcpListener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr: SocketAddr = listener.local_addr().unwrap();
+    let rec_400: Arc<RwLock<Vec<String>>> = Arc::new(RwLock::new(Vec::new()));
+    let rec_400_srv: Arc<RwLock<Vec<String>>> = Arc::clone(&rec_400);
+    let srv_400: JoinHandle<()> = spawn(move || {
+        let scripted: [(&str, &str); 2] = [
+            (
+                "400 Bad Request",
+                r#"{"error":{"message":"This model's maximum context length exceeded (prompt is too long).","type":"invalid_request_error"}}"#,
+            ),
+            (
+                "200 OK",
+                r#"{"choices":[{"message":{"role":"assistant","content":"Recovered cleanly after HTTP 400 compaction."},"finish_reason":"stop"}],"usage":{"prompt_tokens":310,"completion_tokens":16}}"#,
+            ),
+        ];
+        for (status_line, body) in scripted.into_iter() {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let body_str: String = read_http_request_body(&mut stream);
+                rec_400_srv.blocking_write().push(body_str);
+                let resp: String = format!(
+                    "HTTP/1.1 {status_line}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _: io::Result<()> = stream.write_all(resp.as_bytes());
+                let _: io::Result<()> = stream.flush();
+            }
+        }
+    });
+    let mut profile_400: ModelProviderProfile = ModelProviderProfile::with_defaults(
+        "wave9-400".to_string(),
+        "Wave9 400".to_string(),
+        ProviderWireApi::OpenAiChat,
+        format!("http://{addr}/v1"),
+        "sk-wave9-400".to_string(),
+        "mock-400".to_string(),
+    );
+    let _: &mut ModelProviderProfile = profile_400.set_context_window(128_000);
+    let mut charter_400: TaskCharter = TaskCharter::default();
+    let bb_400: CoordinationBlackboard = CoordinationBlackboard::default();
+    let cancel_400: AtomicBool = AtomicBool::new(false);
+    let turn_400: LlmAgentTurnResult = run_agent_turn_streaming_coordinated(
+        &engine,
+        &profile_400,
+        &history_five,
+        (&[], None, None),
+        (
+            &mut charter_400,
+            &bb_400,
+            AgentCoordinationRole::Builder,
+            5,
+            85,
+        ),
+        (
+            &cancel_400,
+            |_: LlmStreamEvent| {},
+            |_: &PluginToolCallRequest| None,
+        ),
+    )
+    .unwrap();
+    srv_400.join().unwrap();
+    let recorded_400: Vec<String> = rec_400.blocking_read().clone();
+    assert_eq!(recorded_400.len(), 2);
+    assert!(recorded_400[1].len() < recorded_400[0].len());
+    assert!(charter_400.get_compaction_count() >= 1);
+    assert!(
+        turn_400
+            .get_coordination_metrics()
+            .get_compaction_tokens_saved()
+            > 0
+    );
+    assert_eq!(
+        turn_400.get_assistant_markdown(),
+        "Recovered cleanly after HTTP 400 compaction."
+    );
+    let _: Result<(), io::Error> = fs::remove_dir_all(&root);
+}

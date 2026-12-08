@@ -51,3 +51,38 @@ pub type VoiceCallUtteranceChannel = (
 /// Non-blocking UI-thread receiver delivering completed real-time voice-call STT transcripts from background capture.
 #[cfg(not(target_arch = "wasm32"))]
 pub type VoiceCallUtteranceRxSlot = Rc<RefCell<Option<Receiver<Result<String, String>>>>>;
+
+/// Thread-safe callback launching a host-provided native folder picker (such as Android `ACTION_OPEN_DOCUMENT_TREE`).
+pub type AndroidFolderPickerCallback = Arc<dyn Fn() + Send + Sync>;
+
+/// Optional registered host-native folder picker callback slot invoked by `pick_workspace_directory_native`.
+pub type AndroidFolderPickerSlot = Rc<RefCell<Option<AndroidFolderPickerCallback>>>;
+
+/// Active thread fields extracted while hydrating persisted conversation history on boot.
+pub(crate) type RestoredActiveThreadFields = (
+    Vec<ChatMessageData>,
+    Vec<DynamicUiBlock>,
+    BTreeMap<String, Vec<DynamicUiBlock>>,
+    BTreeMap<String, String>,
+    Vec<AgentCallRecord>,
+    TaskCharter,
+    CoordinationMetrics,
+    Vec<String>,
+);
+
+/// Full startup thread collection, sequence counters, and active thread fields restored from `threads.json`.
+pub(crate) type RestoredThreadsBootState = (
+    Vec<AgentConversationThread>,
+    String,
+    BTreeMap<String, ThreadSidebarRuntime>,
+    u64,
+    u64,
+    Vec<ChatMessageData>,
+    Vec<DynamicUiBlock>,
+    BTreeMap<String, Vec<DynamicUiBlock>>,
+    BTreeMap<String, String>,
+    Vec<AgentCallRecord>,
+    TaskCharter,
+    CoordinationMetrics,
+    Vec<String>,
+);

@@ -628,6 +628,89 @@ pub fn inject_recency_mission_anchor(
     out
 }
 
+/// Estimates total prompt tokens across a slice of protocol [`LlmChatMessage`] records (including content, reasoning, tool calls, and per-message framing overhead).
+///
+/// # Arguments
+///
+/// - `&[LlmChatMessage]` - Protocol conversation messages to measure.
+///
+/// # Returns
+///
+/// - `u64` - Estimated total token footprint across `messages`.
+#[must_use]
+pub fn estimate_messages_tokens(messages: &[LlmChatMessage]) -> u64 {
+    messages
+        .iter()
+        .map(|m: &LlmChatMessage| {
+            let tc_chars: usize = m
+                .get_tool_calls()
+                .iter()
+                .map(|tc: &LlmToolCall| {
+                    tc.get_name().chars().count() + tc.get_arguments_json().chars().count()
+                })
+                .sum();
+            let tc_tokens: u64 = if tc_chars == 0 {
+                0
+            } else {
+                tc_chars.div_ceil(COORD_CHARS_PER_TOKEN) as u64
+            };
+            let reasoning_tokens: u64 = estimate_coordination_tokens(m.get_reasoning_content());
+            estimate_coordination_tokens(m.get_content())
+                .saturating_add(reasoning_tokens)
+                .saturating_add(tc_tokens)
+                .saturating_add(12)
+        })
+        .sum()
+}
+
+/// Resolves the effective context window token budget for `profile` and optional `window_override_tokens`.
+///
+/// # Arguments
+///
+/// - `&ModelProviderProfile` - Active model provider profile.
+/// - `u64` - Optional user preference context window override (`0` means auto-detect).
+///
+/// # Returns
+///
+/// - `u64` - Effective context window size in tokens (`>= 1`).
+#[must_use]
+pub fn effective_context_window(
+    profile: &ModelProviderProfile,
+    window_override_tokens: u64,
+) -> u64 {
+    if window_override_tokens > 0 {
+        return window_override_tokens;
+    }
+    if profile.get_context_window() > 0 {
+        return u64::from(profile.get_context_window());
+    }
+    let model_lower: String = profile.get_model_id().to_ascii_lowercase();
+    if model_lower.contains(COMPACT_MODEL_HINT_GEMINI) {
+        COMPACT_WINDOW_FALLBACK_GEMINI
+    } else if model_lower.contains(COMPACT_MODEL_HINT_CLAUDE) {
+        COMPACT_WINDOW_FALLBACK_CLAUDE
+    } else {
+        COMPACT_DEFAULT_CONTEXT_WINDOW
+    }
+}
+
+/// Returns `true` when an upstream provider error diagnostic indicates a context-length or token-limit overflow eligible for automatic compaction recovery.
+///
+/// # Arguments
+///
+/// - `&str` - Error string returned by the model provider call.
+///
+/// # Returns
+///
+/// - `bool` - `true` if `err_msg` matches a known context-length overflow signature.
+#[must_use]
+pub fn is_context_overflow_error(err_msg: &str) -> bool {
+    let lower: String = err_msg.to_ascii_lowercase();
+    OVERFLOW_ERR_PATTERNS
+        .iter()
+        .any(|pat: &&str| lower.contains(*pat))
+}
+
 /// Evaluates the three-tier fiscal budget governor from current context occupancy and configured compaction threshold.
 ///
 /// # Arguments
@@ -640,8 +723,9 @@ pub fn inject_recency_mission_anchor(
 /// - `BudgetTier` - Active budget tier (`Normal`, `AggressiveFold`, or `CompactRequired`).
 #[must_use]
 pub fn evaluate_budget_tier(occupancy_pct: u8, compact_threshold_pct: u8) -> BudgetTier {
-    let threshold: u8 = compact_threshold_pct.max(BUDGET_AGGRESSIVE_FOLD_PCT);
-    if occupancy_pct >= threshold {
+    let threshold: u8 =
+        compact_threshold_pct.clamp(COMPACT_MIN_THRESHOLD_PCT, COMPACT_HARD_OVERFLOW_PCT);
+    if occupancy_pct >= threshold || occupancy_pct >= COMPACT_HARD_OVERFLOW_PCT {
         BudgetTier::CompactRequired
     } else if occupancy_pct >= BUDGET_AGGRESSIVE_FOLD_PCT {
         BudgetTier::AggressiveFold
@@ -754,6 +838,31 @@ pub fn fold_stale_tool_observations(
     ObservationFoldOutcome::new(out, folded_count, saved_tokens)
 }
 
+/// Trims an oversized message body to `max_chars`, preserving head and tail context around a truncation notice.
+///
+/// # Arguments
+///
+/// - `&str` - Original message body text.
+/// - `usize` - Maximum UTF-8 characters to retain.
+///
+/// # Returns
+///
+/// - `Option<String>` - Compacted text when `raw` exceeded `max_chars`, or `None` when already within budget.
+fn trim_oversized_llm_body(raw: &str, max_chars: usize) -> Option<String> {
+    let char_count: usize = raw.chars().count();
+    if char_count <= max_chars || max_chars < 256 {
+        return None;
+    }
+    let head_len: usize = (max_chars * 2) / 3;
+    let tail_len: usize = max_chars.saturating_sub(head_len);
+    let head: String = raw.chars().take(head_len).collect();
+    let tail: String = raw
+        .chars()
+        .skip(char_count.saturating_sub(tail_len))
+        .collect();
+    Some(format!("{head}{COMPACT_TRUNCATED_SUFFIX}{tail}"))
+}
+
 /// Compacts older non-system LLM conversation messages while preserving leading static `System` messages and embedding the verbatim [`TaskCharter`] preservation section.
 ///
 /// # Arguments
@@ -778,37 +887,54 @@ pub fn compact_llm_messages_with_charter(
     let body: &[LlmChatMessage] = &messages[sys_end..];
     let keep: usize = keep_recent.max(2);
     if body.len() <= keep {
-        return (messages.to_vec(), 0);
+        let mut trimmed_out: Vec<LlmChatMessage> = messages.to_vec();
+        let mut saved: u64 = 0;
+        for msg in trimmed_out.iter_mut().skip(sys_end) {
+            if let Some(shorter) =
+                trim_oversized_llm_body(msg.get_content(), COMPACT_SINGLE_MSG_MAX_CHARS)
+            {
+                let before_tok: u64 = estimate_coordination_tokens(msg.get_content());
+                let after_tok: u64 = estimate_coordination_tokens(&shorter);
+                saved = saved.saturating_add(before_tok.saturating_sub(after_tok));
+                let _: &mut LlmChatMessage = msg.set_content(shorter);
+            }
+        }
+        if saved > 0 {
+            charter.record_compaction();
+        }
+        return (trimmed_out, saved);
     }
     let mut split_idx: usize = body.len().saturating_sub(keep);
     while split_idx < body.len() && body[split_idx].get_role() == LlmMessageRole::Tool {
         split_idx += 1;
     }
+    if split_idx >= body.len() {
+        split_idx = body.len().saturating_sub(keep);
+        while split_idx > 1 && body[split_idx].get_role() == LlmMessageRole::Tool {
+            split_idx -= 1;
+        }
+    }
     if split_idx == 0 || split_idx >= body.len() {
-        return (messages.to_vec(), 0);
+        let mut trimmed_out: Vec<LlmChatMessage> = messages.to_vec();
+        let mut saved: u64 = 0;
+        for msg in trimmed_out.iter_mut().skip(sys_end) {
+            if let Some(shorter) =
+                trim_oversized_llm_body(msg.get_content(), COMPACT_SINGLE_MSG_MAX_CHARS)
+            {
+                let before_tok: u64 = estimate_coordination_tokens(msg.get_content());
+                let after_tok: u64 = estimate_coordination_tokens(&shorter);
+                saved = saved.saturating_add(before_tok.saturating_sub(after_tok));
+                let _: &mut LlmChatMessage = msg.set_content(shorter);
+            }
+        }
+        if saved > 0 {
+            charter.record_compaction();
+        }
+        return (trimmed_out, saved);
     }
     let older: &[LlmChatMessage] = &body[..split_idx];
     let recent: &[LlmChatMessage] = &body[split_idx..];
-    let before_tokens: u64 = older
-        .iter()
-        .map(|m: &LlmChatMessage| {
-            let tc_chars: usize = m
-                .get_tool_calls()
-                .iter()
-                .map(|tc: &LlmToolCall| {
-                    tc.get_name().chars().count() + tc.get_arguments_json().chars().count()
-                })
-                .sum();
-            let tc_tokens: u64 = if tc_chars == 0 {
-                0
-            } else {
-                tc_chars.div_ceil(COORD_CHARS_PER_TOKEN) as u64
-            };
-            estimate_coordination_tokens(m.get_content())
-                .saturating_add(tc_tokens)
-                .saturating_add(12)
-        })
-        .sum();
+    let before_tokens: u64 = estimate_messages_tokens(older);
     charter.record_compaction();
     let mut summary_parts: Vec<String> = vec![format!(
         "{COMPACT_LLM_SUMMARY_PREFIX} Summarized {} earlier message(s); kept {} recent message(s).",

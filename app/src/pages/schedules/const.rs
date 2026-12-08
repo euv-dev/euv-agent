@@ -128,3 +128,7 @@ pub(crate) const SCHED_DEFAULT_RETRY_PRESET_IDX: usize = 2;
 pub(crate) const SCHED_DEFAULT_OVERLAP_PRESET_IDX: usize = 0;
 
 pub(crate) const SCHED_DEFAULT_TIMEOUT_PRESET_IDX: usize = 1;
+
+pub(crate) const SCHED_CHEVRON_PX: f32 = 12.0;
+
+pub(crate) const SCHED_SUBMIT_BTN_H: f32 = 32.0;

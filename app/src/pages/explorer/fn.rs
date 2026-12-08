@@ -19,299 +19,556 @@ fn workspace_chip_label(path: &str) -> String {
         .unwrap_or_else(|| path.to_string())
 }
 
-/// Mounts the collapsible inline Workspace Directory Switcher bar (path input, `Open`, `..`, desktop `Browse`, and clickable `Recent` chips) inside the Explorer pane.
+/// Returns `true` when `ext_lower` matches any item inside `candidates`.
 ///
 /// # Arguments
 ///
-/// - `&AgentClientState` - Shared reactive client state.
-/// - `Signal<bool>` - Reactive open/collapsed flag for the switcher bar.
-/// - `ThemeTokens` - Active design tokens.
-/// - `VscodeExplorerPalette` - Active VS Code Explorer palette for seamless surface matching.
+/// - `&str` - Lowercase file extension or filename token.
+/// - `&[&str]` - Static candidate extension slice.
 ///
 /// # Returns
 ///
-/// - `NodeId` - Mounted collapsible workspace switcher host node.
+/// - `bool` - `true` on exact match.
 #[must_use]
-fn mount_workspace_switcher_bar(
-    state: &AgentClientState,
-    switcher_open: Signal<bool>,
-    tokens: ThemeTokens,
+fn matches_ext_slice(ext_lower: &str, candidates: &[&str]) -> bool {
+    candidates.contains(&ext_lower)
+}
+
+/// Paints a compiled-in pure-Rust GPU vector folder icon (closed or open) with zero disk I/O and 100% theme tokens.
+///
+/// # Arguments
+///
+/// - `bool` - `true` when the folder is expanded.
+/// - `bool` - `true` when the entry is git-ignored or dimmed.
+/// - `Rect` - Target logical icon bounds.
+/// - `&mut DisplayList` - Destination vector display list.
+/// - `ThemePalette` - Live theme palette providing semantic accent colors.
+/// - `VscodeExplorerPalette` - Active Explorer palette for dimmed/neutral tones.
+fn draw_builtin_folder_icon(
+    is_expanded: bool,
+    is_dimmed: bool,
+    bounds: Rect,
+    dl: &mut DisplayList,
+    pal: ThemePalette,
     vsc: VscodeExplorerPalette,
-) -> NodeId {
-    let ws_path_sig: Signal<String> = state.get_workspace_path();
-    let recent_sig: Signal<Vec<String>> = state.get_recent_workspaces();
-    let init_ws: String = ws_path_sig.get_untracked();
-    let draft_sig: Signal<String> = Signal::new(init_ws.clone());
-    let last_synced_ws: Rc<RefCell<String>> = Rc::new(RefCell::new(init_ws));
-    let err_sig: Signal<String> = Signal::new(String::new());
-    let st_bar: AgentClientState = state.clone();
-    let build_switcher = move || -> Vec<NodeId> {
-        if !switcher_open.get() {
-            return Vec::new();
-        }
-        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
-        let lp: ThemePalette = live_tok.get_palette();
-        let lg: ThemeGeometry = live_tok.get_geometry();
-        let active_path: String = ws_path_sig.get();
-        if *last_synced_ws.borrow() != active_path {
-            *last_synced_ws.borrow_mut() = active_path.clone();
-            let _: bool = draft_sig.set_if_changed(active_path.clone());
-        }
-        let path_input: NodeId = view! {
-            EuvInput {
-                value: draft_sig
-                placeholder: EXP_WS_INPUT_PLACEHOLDER.to_string()
-                tokens: live_tok
-            }
-        };
-        let st_open: AgentClientState = st_bar.clone();
-        let on_open = move |_: &UiEvent| {
-            let raw: String = draft_sig.get_untracked();
-            match st_open.switch_workspace_root(&raw) {
-                Ok(canonical) => {
-                    let _: bool = draft_sig.set_if_changed(canonical);
-                    let _: bool = err_sig.set_if_changed(String::new());
-                    let _: bool = switcher_open.set_if_changed(false);
-                }
-                Err(msg) => {
-                    let _: bool = err_sig.set_if_changed(msg);
-                }
-            }
-        };
-        let open_btn: NodeId = view! {
-            EuvButton {
-                label: EXP_WS_BTN_OPEN.to_string()
-                tokens: live_tok
-                small()
-                on_click: on_open
-            }
-        };
-        let st_parent: AgentClientState = st_bar.clone();
-        let on_parent = move |_: &UiEvent| match st_parent.switch_workspace_root(EXP_WS_PARENT_PATH)
-        {
-            Ok(canonical) => {
-                let _: bool = draft_sig.set_if_changed(canonical);
-                let _: bool = err_sig.set_if_changed(String::new());
-            }
-            Err(msg) => {
-                let _: bool = err_sig.set_if_changed(msg);
-            }
-        };
-        let parent_btn: NodeId = view! {
-            EuvButton {
-                label: EXP_WS_BTN_PARENT.to_string()
-                tokens: live_tok
-                outline()
-                small()
-                on_click: on_parent
-            }
-        };
-        let show_browse: bool = cfg!(not(any(
-            target_arch = "wasm32",
-            target_os = "android",
-            target_os = "ios"
-        )));
-        let browse_btn: Option<NodeId> = if show_browse {
-            let st_browse: AgentClientState = st_bar.clone();
-            let on_browse = move |_: &UiEvent| {
-                let _: bool = err_sig.set_if_changed(String::new());
-                st_browse.pick_workspace_directory_native();
-            };
-            let btn: NodeId = view! {
-                EuvButton {
-                    label: EXP_WS_BTN_BROWSE.to_string()
-                    tokens: live_tok
-                    outline()
-                    small()
-                    on_click: on_browse
-                }
-            };
-            Some(btn)
-        } else {
-            None
-        };
-        let action_row_style: Style = style! {
-            Width(Length::Percent(100.0))
-            FlexDirection::Row
-            FlexWrap::Wrap
-            AlignItems::Center
-            Gap(4.0)
-        };
-        let action_row: NodeId = view! {
-            row {
-                style: action_row_style
-                { open_btn }
-                { parent_btn }
-                if let Some(btn) = browse_btn {
-                    { btn }
-                }
-            }
-        };
-        let recent_paths: Vec<String> = recent_sig.get();
-        let recent_section: Option<NodeId> = if recent_paths.is_empty() {
-            None
-        } else {
-            let recent_lbl_style: Style = style! {
-                FontSize(10.5)
-                FontWeight::Medium
-                TextColor(vsc.get_muted_fg())
-            };
-            let chips_row_style: Style = style! {
-                Width(Length::Percent(100.0))
-                FlexDirection::Row
-                FlexWrap::Wrap
-                AlignItems::Center
-                Gap(4.0)
-            };
-            let chips_row: NodeId = view! {
-                row {
-                    style: chips_row_style
-                }
-            };
-            let ctx: Context = current_context();
-            for recent_entry in recent_paths.into_iter() {
-                let is_active: bool = recent_entry == active_path;
-                let chip_label: String = workspace_chip_label(&recent_entry);
-                let chip_bg: Color = if is_active {
-                    lp.get_accent()
-                } else {
-                    COLOR_TRANSPARENT
-                };
-                let chip_fg: Color = if is_active {
-                    lp.get_foreground()
-                } else {
-                    vsc.get_muted_fg()
-                };
-                let chip_style: Style = style! {
-                    Height(Length::Px(24.0))
-                    FlexDirection::Row
-                    AlignItems::Center
-                    Padding(Edges::new(0.0, 8.0, 0.0, 8.0))
-                    Radius(RADIUS_PILL)
-                    Background(chip_bg)
-                    Border::new(lg.get_border_width(), lp.get_border())
-                    CursorIcon::Pointer
-                    FlexShrink(0.0)
-                };
-                let chip_hover: Style = style! {
-                    Radius(RADIUS_PILL)
-                    Background(lp.get_accent())
-                    Border::new(lg.get_border_width(), lp.get_border())
-                };
-                let chip_txt_style: Style = style! {
-                    FontSize(11.0)
-                    FontWeight::Medium
-                    TextColor(chip_fg)
-                    PointerEvents::None
-                };
-                let target_path: String = recent_entry.clone();
-                let st_chip: AgentClientState = st_bar.clone();
-                let on_chip = move |_: &UiEvent| match st_chip.switch_workspace_root(&target_path) {
-                    Ok(canonical) => {
-                        let _: bool = draft_sig.set_if_changed(canonical);
-                        let _: bool = err_sig.set_if_changed(String::new());
-                        let _: bool = switcher_open.set_if_changed(false);
-                    }
-                    Err(msg) => {
-                        let _: bool = err_sig.set_if_changed(msg);
-                    }
-                };
-                let chip_node: NodeId = view! {
-                    row {
-                        style: chip_style
-                        role: A11yRole::Button
-                        a11y_label: recent_entry
-                        on_click: on_chip
-                        text {
-                            style: chip_txt_style
-                            { chip_label }
-                        }
-                    }
-                };
-                let hover_paint: PaintStyle = chip_hover.get_paint();
-                ctx.get_scene().with_write(
-                    |tree: &mut SceneTree| {
-                        if let Some(node) = tree.get_node_mut(chip_node) {
-                            let _: &mut SceneNode = node.set_hover_style(Some(hover_paint));
-                        }
-                        tree.append_child(chips_row, chip_node);
-                    },
-                    (),
-                );
-            }
-            let recent_col_style: Style = style! {
-                Width(Length::Percent(100.0))
-                FlexDirection::Column
-                Gap(4.0)
-            };
-            let sec: NodeId = view! {
-                column {
-                    style: recent_col_style
-                    text {
-                        style: recent_lbl_style
-                        { EXP_WS_RECENT_LABEL }
-                    }
-                    { chips_row }
-                }
-            };
-            Some(sec)
-        };
-        let err_text: String = err_sig.get();
-        let err_node: Option<NodeId> = if err_text.is_empty() {
-            None
-        } else {
-            let err_style: Style = style! {
-                Width(Length::Percent(100.0))
-                FontSize(11.0)
-                TextColor(lp.get_destructive())
-            };
-            let node: NodeId = view! {
-                text {
-                    style: err_style
-                    { err_text }
-                }
-            };
-            Some(node)
-        };
-        let bar_style: Style = style! {
-            Width(Length::Percent(100.0))
-            FlexDirection::Column
-            Gap(6.0)
-            Padding(Edges::new(6.0, 8.0, 8.0, 8.0))
-            Background(vsc.get_section_bg())
-            Border::new(1.0, vsc.get_border())
-            FlexShrink(0.0)
-        };
-        let bar_node: NodeId = view! {
-            column {
-                style: bar_style
-                { path_input }
-                { action_row }
-                if let Some(recent_sec) = recent_section {
-                    { recent_sec }
-                }
-                if let Some(err_n) = err_node {
-                    { err_n }
-                }
-            }
-        };
-        vec![bar_node]
+) {
+    let bx: f32 = bounds.get_x();
+    let by: f32 = bounds.get_y();
+    let bw: f32 = bounds.get_width();
+    let bh: f32 = bounds.get_height();
+    let base_col: Color = if is_dimmed {
+        vsc.get_git_ignored()
+    } else if is_expanded {
+        pal.get_primary()
+    } else {
+        pal.get_warning()
     };
-    let host_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FlexDirection::Column
-        FlexShrink(0.0)
-    };
-    view! {
-        column {
-            style: host_style
-            bind_children: build_switcher
-        }
+    let back_col: Color = base_col.with_alpha(if is_dimmed { 140 } else { 205 });
+    let front_col: Color = base_col.with_alpha(if is_dimmed { 165 } else { 242 });
+    let tab_w: f32 = (bw * 0.44).max(4.5);
+    let tab_h: f32 = (bh * 0.18).max(2.4);
+    dl.push(DrawCommand::FillRoundedRect {
+        rect: Rect::new(bx + 1.5, by + 2.2, tab_w, tab_h + 1.0),
+        color: back_col,
+        radius: CornerRadius::all(1.2),
+        border: Border::default(),
+    });
+    let body_y: f32 = by + 2.2 + tab_h * 0.72;
+    let body_h: f32 = (bh - (body_y - by) - 2.0).max(6.0);
+    dl.push(DrawCommand::FillRoundedRect {
+        rect: Rect::new(bx + 1.5, body_y, (bw - 3.0).max(8.0), body_h),
+        color: back_col,
+        radius: CornerRadius::all(1.6),
+        border: Border::default(),
+    });
+    if is_expanded {
+        let flap_y: f32 = body_y + body_h * 0.30;
+        let flap_h: f32 = (body_h * 0.70).max(4.5);
+        dl.push(DrawCommand::FillRoundedRect {
+            rect: Rect::new(bx + 2.4, flap_y, (bw - 4.0).max(7.0), flap_h),
+            color: front_col,
+            radius: CornerRadius::all(1.4),
+            border: Border::default(),
+        });
+        dl.push(DrawCommand::Line {
+            from: Point::new(bx + 3.2, flap_y + 1.2),
+            to: Point::new(bx + bw - 3.2, flap_y + 1.2),
+            color: pal.get_background().with_alpha(120),
+            width: 1.0,
+        });
+    } else {
+        dl.push(DrawCommand::FillRoundedRect {
+            rect: Rect::new(
+                bx + 1.5,
+                body_y + 1.6,
+                (bw - 3.0).max(8.0),
+                (body_h - 1.6).max(5.0),
+            ),
+            color: front_col,
+            radius: CornerRadius::all(1.6),
+            border: Border::default(),
+        });
     }
 }
 
-/// Mounts the 1:1 VS Code Explorer directory tree pane backed directly by `euv-ui`'s `vscode_explorer`
-/// component (dynamic `vscode-icons` SVG icons, Eva Light/Dark Bold theme palette, inline workspace switcher, and live Git decorations).
+/// Paints a compiled-in pure-Rust GPU vector file-type icon classified by filename/extension with zero disk I/O.
+///
+/// # Arguments
+///
+/// - `&str` - Display filename of the workspace entry.
+/// - `bool` - `true` when the entry is git-ignored or dimmed.
+/// - `Rect` - Target logical icon bounds.
+/// - `&mut DisplayList` - Destination vector display list.
+/// - `ThemePalette` - Live theme palette providing semantic accent colors.
+/// - `VscodeExplorerPalette` - Active Explorer palette for neutral and dimmed tones.
+fn draw_builtin_file_icon(
+    file_name: &str,
+    is_dimmed: bool,
+    bounds: Rect,
+    dl: &mut DisplayList,
+    pal: ThemePalette,
+    vsc: VscodeExplorerPalette,
+) {
+    let bx: f32 = bounds.get_x();
+    let by: f32 = bounds.get_y();
+    let bw: f32 = bounds.get_width();
+    let bh: f32 = bounds.get_height();
+    let lower_name: String = file_name.to_ascii_lowercase();
+    let ext_lower: String = Path::new(&lower_name)
+        .extension()
+        .and_then(OsStr::to_str)
+        .unwrap_or("")
+        .to_string();
+    let is_rust: bool = matches_ext_slice(&ext_lower, &EXP_EXT_RUST);
+    let is_config: bool = matches_ext_slice(&ext_lower, &EXP_EXT_CONFIG)
+        || matches_ext_slice(&lower_name, &EXP_SPECIAL_CONFIG_NAMES);
+    let is_doc: bool = matches_ext_slice(&ext_lower, &EXP_EXT_DOCS)
+        || matches_ext_slice(&lower_name, &EXP_SPECIAL_DOC_NAMES);
+    let is_script: bool = matches_ext_slice(&ext_lower, &EXP_EXT_SCRIPT);
+    let is_web: bool = matches_ext_slice(&ext_lower, &EXP_EXT_WEB);
+    let is_code: bool = matches_ext_slice(&ext_lower, &EXP_EXT_CODE);
+    let is_image: bool = matches_ext_slice(&ext_lower, &EXP_EXT_IMAGE);
+    let accent: Color = if is_dimmed {
+        vsc.get_git_ignored()
+    } else if is_rust {
+        pal.get_warning()
+    } else if is_config {
+        pal.get_primary()
+    } else if is_script {
+        pal.get_success()
+    } else if is_web || is_code {
+        pal.get_primary()
+    } else if is_image {
+        pal.get_warning()
+    } else if is_doc {
+        pal.get_foreground()
+    } else {
+        vsc.get_muted_fg()
+    };
+    let sheet_x: f32 = bx + 2.5;
+    let sheet_y: f32 = by + 1.5;
+    let sheet_w: f32 = (bw - 5.0).max(7.0);
+    let sheet_h: f32 = (bh - 3.0).max(9.0);
+    let sheet_bg: Color = accent.with_alpha(if is_dimmed { 28 } else { 42 });
+    let sheet_border: Color = accent.with_alpha(if is_dimmed { 145 } else { 225 });
+    dl.push(DrawCommand::FillRoundedRect {
+        rect: Rect::new(sheet_x, sheet_y, sheet_w, sheet_h),
+        color: sheet_bg,
+        radius: CornerRadius::all(2.0),
+        border: Border::new(1.1, sheet_border),
+    });
+    let cx: f32 = sheet_x + sheet_w * 0.5;
+    let cy: f32 = sheet_y + sheet_h * 0.52;
+    if is_rust {
+        dl.push(DrawCommand::Circle {
+            center: Point::new(cx, cy),
+            radius: (sheet_w * 0.28).max(2.6),
+            color: sheet_border,
+        });
+        dl.push(DrawCommand::Circle {
+            center: Point::new(cx, cy),
+            radius: (sheet_w * 0.13).max(1.2),
+            color: vsc.get_sidebar_bg(),
+        });
+    } else if is_config {
+        let y1: f32 = sheet_y + sheet_h * 0.36;
+        let y2: f32 = sheet_y + sheet_h * 0.66;
+        dl.push(DrawCommand::Line {
+            from: Point::new(sheet_x + 2.2, y1),
+            to: Point::new(sheet_x + sheet_w - 2.2, y1),
+            color: sheet_border,
+            width: 1.1,
+        });
+        dl.push(DrawCommand::Circle {
+            center: Point::new(sheet_x + sheet_w * 0.36, y1),
+            radius: 1.5,
+            color: sheet_border,
+        });
+        dl.push(DrawCommand::Line {
+            from: Point::new(sheet_x + 2.2, y2),
+            to: Point::new(sheet_x + sheet_w - 2.2, y2),
+            color: sheet_border,
+            width: 1.1,
+        });
+        dl.push(DrawCommand::Circle {
+            center: Point::new(sheet_x + sheet_w * 0.66, y2),
+            radius: 1.5,
+            color: sheet_border,
+        });
+    } else if is_script {
+        dl.push(DrawCommand::Line {
+            from: Point::new(sheet_x + 2.4, cy - 2.2),
+            to: Point::new(cx - 0.2, cy),
+            color: sheet_border,
+            width: 1.2,
+        });
+        dl.push(DrawCommand::Line {
+            from: Point::new(cx - 0.2, cy),
+            to: Point::new(sheet_x + 2.4, cy + 2.2),
+            color: sheet_border,
+            width: 1.2,
+        });
+        dl.push(DrawCommand::Line {
+            from: Point::new(cx + 0.8, cy + 2.0),
+            to: Point::new(sheet_x + sheet_w - 2.2, cy + 2.0),
+            color: sheet_border,
+            width: 1.2,
+        });
+    } else if is_web || is_code {
+        dl.push(DrawCommand::Line {
+            from: Point::new(cx - 1.2, cy - 2.3),
+            to: Point::new(sheet_x + 2.2, cy),
+            color: sheet_border,
+            width: 1.1,
+        });
+        dl.push(DrawCommand::Line {
+            from: Point::new(sheet_x + 2.2, cy),
+            to: Point::new(cx - 1.2, cy + 2.3),
+            color: sheet_border,
+            width: 1.1,
+        });
+        dl.push(DrawCommand::Line {
+            from: Point::new(cx + 1.2, cy - 2.3),
+            to: Point::new(sheet_x + sheet_w - 2.2, cy),
+            color: sheet_border,
+            width: 1.1,
+        });
+        dl.push(DrawCommand::Line {
+            from: Point::new(sheet_x + sheet_w - 2.2, cy),
+            to: Point::new(cx + 1.2, cy + 2.3),
+            color: sheet_border,
+            width: 1.1,
+        });
+    } else if is_image {
+        dl.push(DrawCommand::Circle {
+            center: Point::new(sheet_x + sheet_w * 0.34, sheet_y + sheet_h * 0.34),
+            radius: 1.4,
+            color: sheet_border,
+        });
+        dl.push(DrawCommand::Line {
+            from: Point::new(sheet_x + 2.0, sheet_y + sheet_h - 2.4),
+            to: Point::new(cx, cy + 0.2),
+            color: sheet_border,
+            width: 1.1,
+        });
+        dl.push(DrawCommand::Line {
+            from: Point::new(cx, cy + 0.2),
+            to: Point::new(sheet_x + sheet_w - 2.0, sheet_y + sheet_h - 2.4),
+            color: sheet_border,
+            width: 1.1,
+        });
+    } else {
+        let l1_y: f32 = sheet_y + sheet_h * 0.34;
+        let l2_y: f32 = sheet_y + sheet_h * 0.54;
+        let l3_y: f32 = sheet_y + sheet_h * 0.74;
+        dl.push(DrawCommand::Line {
+            from: Point::new(sheet_x + 2.4, l1_y),
+            to: Point::new(sheet_x + sheet_w - 2.4, l1_y),
+            color: sheet_border,
+            width: 1.0,
+        });
+        dl.push(DrawCommand::Line {
+            from: Point::new(sheet_x + 2.4, l2_y),
+            to: Point::new(sheet_x + sheet_w - 2.4, l2_y),
+            color: sheet_border,
+            width: 1.0,
+        });
+        dl.push(DrawCommand::Line {
+            from: Point::new(sheet_x + 2.4, l3_y),
+            to: Point::new(sheet_x + sheet_w * 0.66, l3_y),
+            color: sheet_border,
+            width: 1.0,
+        });
+    }
+}
+
+/// Mounts compiled-in pure-Rust GPU vector Explorer tree rows with zero external disk icon dependencies, vertical indent guides, vector chevrons, file-type icons, and Git status badges.
+///
+/// # Arguments
+///
+/// - `&[EuvVscodeExplorerRow]` - Flattened visible Explorer rows in display order.
+/// - `Option<&str>` - Workspace-relative path of the currently selected file or folder.
+/// - `ThemePalette` - Live theme palette for semantic vector icon colors.
+/// - `VscodeExplorerPalette` - Resolved Eva Explorer palette.
+/// - `OnClick` - Callback invoked with `(rel_path, is_dir)` when the user clicks a row.
+///
+/// # Returns
+///
+/// - `Vec<NodeId>` - Mounted Explorer row handles ready for the scrollable tree column.
+#[must_use]
+fn mount_builtin_explorer_rows<OnClick>(
+    rows: &[EuvVscodeExplorerRow],
+    selected_path: Option<&str>,
+    pal: ThemePalette,
+    palette: VscodeExplorerPalette,
+    on_row_click: OnClick,
+) -> Vec<NodeId>
+where
+    OnClick: Fn(&str, bool) + Clone + 'static,
+{
+    let scene_handle: SceneHandle = current_context().get_scene().clone();
+    let mut out: Vec<NodeId> = Vec::with_capacity(rows.len());
+    for row_data in rows {
+        let rel_path: String = row_data.get_rel_path().clone();
+        let display_name: String = row_data.get_display_name().clone();
+        let parent_dir: String = row_data.get_parent_dir().clone();
+        let depth: usize = row_data.get_depth();
+        let is_dir: bool = row_data.get_is_dir();
+        let is_expanded: bool = row_data.get_is_expanded();
+        let git_status: VscodeGitStatus = row_data.get_git_status();
+        let is_selected: bool = selected_path == Some(rel_path.as_str());
+        let clamped_depth: usize = depth.min(VSCODE_EXPLORER_MAX_INDENT_DEPTH);
+        let indent_w: f32 =
+            VSCODE_EXPLORER_BASE_PAD_LEFT + (clamped_depth as f32) * VSCODE_EXPLORER_INDENT_STEP;
+        let row_bg: Color = if is_selected {
+            palette.get_inactive_sel_bg()
+        } else {
+            COLOR_TRANSPARENT
+        };
+        let effective_row_bg: Color = if is_selected {
+            palette.get_inactive_sel_bg()
+        } else {
+            palette.get_sidebar_bg()
+        };
+        let label_fg: Color = if git_status != VscodeGitStatus::Clean {
+            palette.color_for_git_status(git_status)
+        } else if is_selected {
+            palette.get_active_fg()
+        } else {
+            palette.get_row_fg()
+        };
+        let row_style: Style = style! {
+            Width(Length::Percent(100.0))
+            Height(Length::Px(VSCODE_EXPLORER_ROW_HEIGHT))
+            FlexDirection::Row
+            AlignItems::Center
+            JustifyContent::Start
+            Padding(Edges::new(0.0, 6.0, 0.0, 0.0))
+            Radius(VSCODE_EXPLORER_ROW_RADIUS)
+            Background(row_bg)
+            Overflow::Hidden
+            CursorIcon::Pointer
+            TextSelectMode::None
+            FlexShrink(0.0)
+        };
+        let indent_style: Style = style! {
+            Width(Length::Px(indent_w))
+            Height(Length::Px(VSCODE_EXPLORER_ROW_HEIGHT))
+            FlexShrink(0.0)
+            PointerEvents::None
+        };
+        let guide_color: Color = palette.get_indent_guide();
+        let paint_guides = move |bounds: Rect, dl: &mut DisplayList| {
+            draw_vscode_indent_guides(depth, bounds, dl, guide_color);
+        };
+        let chevron_style: Style = style! {
+            Width(Length::Px(VSCODE_EXPLORER_ICON_SIZE))
+            Height(Length::Px(VSCODE_EXPLORER_ICON_SIZE))
+            Margin(Edges::new(0.0, VSCODE_EXPLORER_CHEVRON_GAP, 0.0, 0.0))
+            FlexShrink(0.0)
+            AlignSelf::Center
+            PointerEvents::None
+        };
+        let chevron_color: Color = if git_status.is_dimmed() {
+            palette.get_git_ignored()
+        } else {
+            palette.get_chevron_fg()
+        };
+        let chevron_node: NodeId = if is_dir {
+            let paint_chevron = move |bounds: Rect, dl: &mut DisplayList| {
+                draw_disclosure_chevron(is_expanded, bounds, dl, chevron_color);
+            };
+            view! {
+                canvas {
+                    style: chevron_style
+                    painter: paint_chevron
+                }
+            }
+        } else {
+            view! {
+                view {
+                    style: chevron_style
+                }
+            }
+        };
+        let icon_style: Style = style! {
+            Width(Length::Px(VSCODE_EXPLORER_ICON_SIZE))
+            Height(Length::Px(VSCODE_EXPLORER_ICON_SIZE))
+            Margin(Edges::new(0.0, VSCODE_EXPLORER_ICON_GAP, 0.0, 0.0))
+            FlexShrink(0.0)
+            AlignSelf::Center
+            PointerEvents::None
+        };
+        let icon_name: String = display_name.clone();
+        let is_dimmed: bool = git_status.is_dimmed();
+        let paint_icon = move |bounds: Rect, dl: &mut DisplayList| {
+            if is_dir {
+                draw_builtin_folder_icon(is_expanded, is_dimmed, bounds, dl, pal, palette);
+            } else {
+                draw_builtin_file_icon(&icon_name, is_dimmed, bounds, dl, pal, palette);
+            }
+        };
+        let label_style: Style = style! {
+            FlexGrow(1.0)
+            FlexShrink(1.0)
+            MinWidth(Length::Px(0.0))
+            FontSize(VSCODE_EXPLORER_FONT_SIZE)
+            FontWeight::Normal
+            Overflow::Hidden
+            TextOverflow::Ellipsis
+            TextSelectMode::None
+            TextColor(label_fg)
+            PointerEvents::None
+        };
+        let label_node: NodeId = view! {
+            text {
+                style: label_style
+                { display_name }
+            }
+        };
+        let parent_node_opt: Option<NodeId> = if parent_dir.is_empty() {
+            None
+        } else {
+            let parent_style: Style = style! {
+                FontSize(VSCODE_EXPLORER_HEADER_FONT_SIZE)
+                FontWeight::Normal
+                Overflow::Hidden
+                TextOverflow::Ellipsis
+                TextSelectMode::None
+                FlexShrink(1.0)
+                MinWidth(Length::Px(0.0))
+                Margin(Edges::new(0.0, 4.0, 0.0, 6.0))
+                TextColor(palette.get_muted_fg())
+                PointerEvents::None
+            };
+            Some(view! {
+                text {
+                    style: parent_style
+                    { parent_dir }
+                }
+            })
+        };
+        let git_trailing_opt: Option<NodeId> = if is_dir && git_status.has_folder_dot() {
+            let raw_git_col: Color = palette.color_for_git_status(git_status);
+            let dot_col: Color = blend_over(
+                Color::rgba(
+                    raw_git_col.get_red(),
+                    raw_git_col.get_green(),
+                    raw_git_col.get_blue(),
+                    VSCODE_EXPLORER_DOT_ALPHA,
+                ),
+                effective_row_bg,
+            );
+            let dot_style: Style = style! {
+                Width(Length::Px(VSCODE_EXPLORER_BADGE_SLOT_W))
+                Height(Length::Px(VSCODE_EXPLORER_ROW_HEIGHT))
+                FlexShrink(0.0)
+                PointerEvents::None
+            };
+            let paint_dot = move |bounds: Rect, dl: &mut DisplayList| {
+                dl.push(DrawCommand::Circle {
+                    center: Point::new(
+                        bounds.get_x() + bounds.get_width() - 5.0,
+                        bounds.get_y() + bounds.get_height() * 0.5,
+                    ),
+                    radius: VSCODE_EXPLORER_DOT_SIZE * 0.5,
+                    color: dot_col,
+                });
+            };
+            Some(view! {
+                canvas {
+                    style: dot_style
+                    painter: paint_dot
+                }
+            })
+        } else if !is_dir {
+            git_status.badge_label().map(|badge_str: &'static str| {
+                let badge_col: Color = palette.color_for_git_status(git_status);
+                let badge_style: Style = style! {
+                    MinWidth(Length::Px(VSCODE_EXPLORER_BADGE_SLOT_W))
+                    FontSize(VSCODE_EXPLORER_BADGE_FONT_SIZE)
+                    FontWeight::SemiBold
+                    TextAlign::Right
+                    TextSelectMode::None
+                    FlexShrink(0.0)
+                    TextColor(badge_col)
+                    PointerEvents::None
+                };
+                view! {
+                    text {
+                        style: badge_style
+                        { badge_str }
+                    }
+                }
+            })
+        } else {
+            None
+        };
+        let click_cb: OnClick = on_row_click.clone();
+        let click_path: String = rel_path.clone();
+        let on_click = move |_event: &UiEvent| {
+            click_cb(&click_path, is_dir);
+        };
+        let row_id: NodeId = view! {
+            row {
+                style: row_style
+                role: A11yRole::Button
+                a11y_label: rel_path
+                on_click: on_click
+                canvas {
+                    style: indent_style
+                    painter: paint_guides
+                }
+                { chevron_node }
+                canvas {
+                    style: icon_style
+                    painter: paint_icon
+                }
+                { label_node }
+            }
+        };
+        let mut hov_paint: PaintStyle = row_style.get_paint();
+        let _: &mut PaintStyle = hov_paint.set_background(Some(palette.get_hover_bg()));
+        scene_handle.with_write(
+            |tree: &mut SceneTree| {
+                if let Some(parent_node) = parent_node_opt {
+                    tree.append_child(row_id, parent_node);
+                }
+                if let Some(git_node) = git_trailing_opt {
+                    tree.append_child(row_id, git_node);
+                }
+                if let Some(scene_node) = tree.get_node_mut(row_id) {
+                    let _: &mut SceneNode = scene_node.set_hover_style(Some(hov_paint));
+                }
+            },
+            (),
+        );
+        out.push(row_id);
+    }
+    out
+}
+
+/// Mounts the VS Code-style Explorer directory tree pane backed by 100% compiled-in pure-Rust GPU vector file/folder icons, direct OS native directory switching on `Switch`, and live Git decorations.
 ///
 /// # Arguments
 ///
@@ -320,7 +577,7 @@ fn mount_workspace_switcher_bar(
 ///
 /// # Returns
 ///
-/// - `NodeId` - Mounted VS Code Explorer tree pane handle.
+/// - `NodeId` - Mounted Explorer tree pane handle.
 #[must_use]
 pub fn mount_code_tree_pane(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
     let theme_sig: Memo<ThemeTokens> = state.get_theme().get_tokens();
@@ -330,7 +587,6 @@ pub fn mount_code_tree_pane(state: &AgentClientState, tokens: ThemeTokens) -> No
     let filter_sig: Signal<String> = state.get_tree_filter_query();
     let selected_path_sig: Signal<Option<String>> = state.get_selected_file_path();
     let ws_path_sig: Signal<String> = state.get_workspace_path();
-    let switcher_open: Signal<bool> = Signal::new(false);
     let st_pane: AgentClientState = state.clone();
     let build_explorer_content = move || -> Vec<NodeId> {
         let live_tok: ThemeTokens = theme_sig.get();
@@ -339,8 +595,7 @@ pub fn mount_code_tree_pane(state: &AgentClientState, tokens: ThemeTokens) -> No
         let lg: ThemeGeometry = live_tok.get_geometry();
         let surface_bg: Color = lp.get_background();
         let vsc: VscodeExplorerPalette =
-            active_vscode_explorer_palette(mode).with_surface_bg(surface_bg, mode);
-        let icon_theme: Arc<VscodeIconTheme> = active_vscode_icon_theme();
+            VscodeExplorerPalette::eva_defaults(mode).with_surface_bg(surface_bg, mode);
         let st_refresh: AgentClientState = st_pane.clone();
         let on_refresh = move |_: &UiEvent| {
             st_refresh.refresh_workspace_tree();
@@ -348,13 +603,13 @@ pub fn mount_code_tree_pane(state: &AgentClientState, tokens: ThemeTokens) -> No
         let refresh_btn: NodeId = mount_icon_action_btn(
             AppIconGlyph::Refresh,
             EXP_BTN_REFRESH,
-            SHELL_ICON_BTN_SM_PX,
+            SHELL_ICON_BTN_SIZE_PX,
             live_tok,
             on_refresh,
         );
         let top_title_style: Style = style! {
             FontSize(VSCODE_EXPLORER_HEADER_FONT_SIZE)
-            FontWeight::Normal
+            FontWeight::SemiBold
             TextColor(vsc.get_section_fg())
         };
         let actions_style: Style = style! {
@@ -365,7 +620,7 @@ pub fn mount_code_tree_pane(state: &AgentClientState, tokens: ThemeTokens) -> No
         };
         let top_bar_style: Style = style! {
             Width(Length::Percent(100.0))
-            Height(Length::Px(32.0))
+            Height(Length::Px(EXP_TOP_BAR_HEIGHT_PX))
             FlexDirection::Row
             AlignItems::Center
             JustifyContent::SpaceBetween
@@ -386,19 +641,19 @@ pub fn mount_code_tree_pane(state: &AgentClientState, tokens: ThemeTokens) -> No
                 }
             }
         };
-        let section_chev_style: Style = style! {
-            Width(Length::Px(14.0))
-            Height(Length::Px(14.0))
+        let section_icon_style: Style = style! {
+            Width(Length::Px(VSCODE_EXPLORER_ICON_SIZE))
+            Height(Length::Px(VSCODE_EXPLORER_ICON_SIZE))
             FlexShrink(0.0)
             PointerEvents::None
         };
-        let paint_sec_chev = move |bounds: Rect, dl: &mut DisplayList| {
+        let paint_sec_folder = move |bounds: Rect, dl: &mut DisplayList| {
             let cur_tok: ThemeTokens = live_tokens_untracked(live_tok);
             let cur_mode: ThemeMode = cur_tok.get_mode();
-            let cur_bg: Color = cur_tok.get_palette().get_background();
-            let cur_vsc: VscodeExplorerPalette =
-                active_vscode_explorer_palette(cur_mode).with_surface_bg(cur_bg, cur_mode);
-            draw_disclosure_chevron(true, bounds, dl, cur_vsc.get_chevron_fg());
+            let cur_pal: ThemePalette = cur_tok.get_palette();
+            let cur_vsc: VscodeExplorerPalette = VscodeExplorerPalette::eva_defaults(cur_mode)
+                .with_surface_bg(cur_pal.get_background(), cur_mode);
+            draw_builtin_folder_icon(true, false, bounds, dl, cur_pal, cur_vsc);
         };
         let build_ws_name = move || -> Vec<NodeId> {
             let cur_path: String = ws_path_sig.get();
@@ -437,10 +692,11 @@ pub fn mount_code_tree_pane(state: &AgentClientState, tokens: ThemeTokens) -> No
             }
         };
         let switch_pill_style: Style = style! {
-            Height(Length::Px(18.0))
+            Width(Length::FitContent)
+            Height(Length::Px(EXP_SWITCH_PILL_H))
             FlexDirection::Row
             AlignItems::Center
-            Padding(Edges::new(0.0, 6.0, 0.0, 6.0))
+            Padding(Edges::new(0.0, 8.0, 0.0, 8.0))
             Radius(RADIUS_PILL)
             Background(COLOR_TRANSPARENT)
             Border::new(lg.get_border_width(), lp.get_border())
@@ -448,23 +704,23 @@ pub fn mount_code_tree_pane(state: &AgentClientState, tokens: ThemeTokens) -> No
             PointerEvents::None
         };
         let switch_pill_txt_style: Style = style! {
-            FontSize(10.0)
+            FontSize(10.5)
             FontWeight::Medium
             TextColor(vsc.get_muted_fg())
             PointerEvents::None
         };
-        let on_toggle_switcher = move |_: &UiEvent| {
-            let cur: bool = switcher_open.get_untracked();
-            let _: bool = switcher_open.set_if_changed(!cur);
+        let st_switch: AgentClientState = st_pane.clone();
+        let on_switch_workspace = move |_: &UiEvent| {
+            st_switch.pick_workspace_directory_native();
         };
         let section_hdr_style: Style = style! {
             Width(Length::Percent(100.0))
-            Height(Length::Px(VSCODE_EXPLORER_ROW_HEIGHT + 4.0))
+            Height(Length::Px(VSCODE_EXPLORER_ROW_HEIGHT + 8.0))
             FlexDirection::Row
             AlignItems::Center
             JustifyContent::SpaceBetween
-            Gap(4.0)
-            Padding(Edges::new(0.0, 8.0, 0.0, 6.0))
+            Gap(6.0)
+            Padding(Edges::new(0.0, 8.0, 0.0, 8.0))
             Background(vsc.get_section_bg())
             Border::new(1.0, vsc.get_border())
             CursorIcon::Pointer
@@ -479,10 +735,10 @@ pub fn mount_code_tree_pane(state: &AgentClientState, tokens: ThemeTokens) -> No
                 style: section_hdr_style
                 role: A11yRole::Button
                 a11y_label: EXP_WS_A11Y_SWITCH.to_string()
-                on_click: on_toggle_switcher
+                on_click: on_switch_workspace
                 canvas {
-                    style: section_chev_style
-                    painter: paint_sec_chev
+                    style: section_icon_style
+                    painter: paint_sec_folder
                 }
                 { ws_name_host }
                 row {
@@ -503,8 +759,6 @@ pub fn mount_code_tree_pane(state: &AgentClientState, tokens: ThemeTokens) -> No
             },
             (),
         );
-        let switcher_bar: NodeId =
-            mount_workspace_switcher_bar(&st_pane, switcher_open, live_tok, vsc);
         let filter_input: NodeId = view! {
             EuvInput {
                 value: st_pane.get_tree_filter_query()
@@ -586,12 +840,11 @@ pub fn mount_code_tree_pane(state: &AgentClientState, tokens: ThemeTokens) -> No
                 })
                 .collect();
             let st_click: AgentClientState = st_rows.clone();
-            mount_vscode_explorer_rows(
+            mount_builtin_explorer_rows(
                 &vscode_rows,
                 active_sel.as_deref(),
-                mode,
+                lp,
                 vsc,
-                &icon_theme,
                 move |path: &str, is_dir: bool| {
                     if is_dir {
                         st_click.toggle_tree_dir(path);
@@ -677,7 +930,6 @@ pub fn mount_code_tree_pane(state: &AgentClientState, tokens: ThemeTokens) -> No
                 style: inner_pane_style
                 { top_bar }
                 { section_header }
-                { switcher_bar }
                 { filter_bar }
                 { top_hairline }
                 { tree_scroll }
@@ -727,7 +979,7 @@ pub fn mount_code_editor_surface(
     let diff_sig: Signal<Option<FileDiffPayload>> = state.get_latest_diff();
     let st_mode_btns: AgentClientState = state.clone();
     let build_mode_buttons = move || -> Vec<NodeId> {
-        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let live_tok: ThemeTokens = use_live_tokens(tokens);
         let has_changes: bool = diff_sig
             .get()
             .as_ref()
@@ -736,6 +988,11 @@ pub fn mount_code_editor_surface(
             return Vec::new();
         }
         let active_mode: CodeStageMode = mode_sig.get();
+        let mode_btn_style: Style = style! {
+            Width(Length::FitContent)
+            Height(Length::Px(SHELL_ICON_BTN_SIZE_PX))
+            FlexShrink(0.0)
+        };
         let st_preview: AgentClientState = st_mode_btns.clone();
         let on_preview = move |_: &UiEvent| {
             let _: bool = st_preview
@@ -748,6 +1005,7 @@ pub fn mount_code_editor_surface(
                     label: EXP_MODE_PREVIEW.to_string()
                     tokens: live_tok
                     small()
+                    style: mode_btn_style
                     on_click: on_preview
                 }
             }
@@ -758,6 +1016,7 @@ pub fn mount_code_editor_surface(
                     tokens: live_tok
                     outline()
                     small()
+                    style: mode_btn_style
                     on_click: on_preview
                 }
             }
@@ -775,6 +1034,7 @@ pub fn mount_code_editor_surface(
                     label: EXP_MODE_DIFF.to_string()
                     tokens: live_tok
                     small()
+                    style: mode_btn_style
                     on_click: on_diff
                 }
             }
@@ -785,6 +1045,7 @@ pub fn mount_code_editor_surface(
                     tokens: live_tok
                     outline()
                     small()
+                    style: mode_btn_style
                     on_click: on_diff
                 }
             }
@@ -807,21 +1068,16 @@ pub fn mount_code_editor_surface(
     let on_close = move |_: &UiEvent| {
         st_close.close_overlay(OverlayLayer::CodeViewer);
     };
-    let close_size: f32 = if is_mobile {
-        SHELL_ICON_BTN_SIZE_PX
-    } else {
-        SHELL_ICON_BTN_SM_PX
-    };
     let close_btn: NodeId = mount_icon_action_btn(
         AppIconGlyph::Close,
         EXP_BTN_CLOSE_MODAL,
-        close_size,
+        SHELL_ICON_BTN_SIZE_PX,
         init_tok,
         on_close,
     );
     let preview_sig: Signal<Option<FilePreviewPayload>> = state.get_file_preview();
     let build_file_breadcrumb = move || -> Vec<NodeId> {
-        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let live_tok: ThemeTokens = use_live_tokens(tokens);
         let lp: ThemePalette = live_tok.get_palette();
         let label: String = match preview_sig.get() {
             Some(preview) => {
@@ -866,7 +1122,7 @@ pub fn mount_code_editor_surface(
     };
     let header_bar_style: Style = style! {
         Width(Length::Percent(100.0))
-        Height(Length::Px(if is_mobile { 40.0 } else { 32.0 }))
+        Height(Length::Px(if is_mobile { EXP_CODE_HDR_MOBILE_H } else { EXP_CODE_HDR_DESKTOP_H }))
         FlexDirection::Row
         AlignItems::Center
         JustifyContent::SpaceBetween
@@ -1150,7 +1406,7 @@ pub fn mount_code_viewer_modal(state: &AgentClientState, tokens: ThemeTokens) ->
     backdrop
 }
 
-/// Mounts the canonical right-anchored Files Explorer slide-over drawer for Mobile and Tablet viewports containing the 1:1 VS Code directory tree with internal safe-area padding, smooth directional slide animation, and swipe-right dismissal.
+/// Mounts the canonical right-anchored Files Explorer slide-over drawer for Mobile and Tablet viewports containing the compiled-in vector directory tree with internal safe-area padding, smooth directional slide animation, and swipe-right dismissal (zero drawer close buttons).
 ///
 /// # Arguments
 ///

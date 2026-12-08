@@ -587,6 +587,7 @@ impl PersistentPiperDaemon {
         let Some(piper_bin) = resolve_voice_runner_binary(&[VOICE_CMD_PIPER]) else {
             return Err(ERR_VOICE_PIPER_UNAVAILABLE.to_string());
         };
+        prepare_runner_binary_for_exec(&piper_bin);
         let bucket: u16 = tts_rate_to_speed_bucket(tts_rate);
         let mut guard: RwLockWriteGuard<'_, PersistentPiperDaemonInner> = self.write_inner();
         let already_hot: bool = guard.rate_bucket == bucket
@@ -987,6 +988,8 @@ impl VoiceEngineHandle {
             record_audio_path: None,
             #[cfg(not(target_arch = "wasm32"))]
             record_started_at: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            record_kind: VOICE_RECORDER_KIND_FFMPEG,
             phrase_cache: VoicePhraseAudioCache::default(),
             pcm_player: PersistentRawPcmPlayer::new(),
             piper_daemon: PersistentPiperDaemon::new(),
@@ -1295,15 +1298,21 @@ impl VoiceEngineHandle {
         let outcome: Result<(VoiceSynthesisResult, Child, Option<PathBuf>), String> = match backend
         {
             TtsBackendKind::OpenAiCompatible => {
-                let tmp_mp3: PathBuf = make_voice_temp_path(VOICE_STEM_API_TTS, VOICE_MP3_EXT);
-                match synthesize_openai_to_file(&spoken, &config, &tmp_mp3, false, started) {
-                    Ok(mut res) => match spawn_audio_file_playback(&tmp_mp3) {
+                let prefer_wav: bool = resolve_voice_runner_binary(&[VOICE_CMD_FFPLAY]).is_none();
+                let ext: &str = if prefer_wav {
+                    VOICE_WAV_EXT
+                } else {
+                    VOICE_MP3_EXT
+                };
+                let tmp_audio: PathBuf = make_voice_temp_path(VOICE_STEM_API_TTS, ext);
+                match synthesize_openai_to_file(&spoken, &config, &tmp_audio, prefer_wav, started) {
+                    Ok(mut res) => match play_wav_file(&tmp_audio) {
                         Ok(child) => {
                             let _: &mut VoiceSynthesisResult = res.set_playing(true);
-                            Ok((res, child, Some(tmp_mp3)))
+                            Ok((res, child, Some(tmp_audio)))
                         }
                         Err(err) => {
-                            let _: Result<(), io::Error> = fs::remove_file(&tmp_mp3);
+                            let _: Result<(), io::Error> = fs::remove_file(&tmp_audio);
                             Err(err)
                         }
                     },
@@ -1313,7 +1322,7 @@ impl VoiceEngineHandle {
             TtsBackendKind::LocalNeuralModel | TtsBackendKind::BuiltInOs => {
                 let tmp_wav: PathBuf = make_voice_temp_path(VOICE_STEM_NEURAL_TTS, VOICE_WAV_EXT);
                 match synthesize_to_wav_in_dir(&spoken, &config, &models_dir, &tmp_wav) {
-                    Ok(mut res) => match spawn_audio_file_playback(&tmp_wav) {
+                    Ok(mut res) => match play_wav_file(&tmp_wav) {
                         Ok(child) => {
                             let _: &mut VoiceSynthesisResult = res.set_playing(true);
                             Ok((res, child, Some(tmp_wav)))
@@ -1370,16 +1379,20 @@ impl VoiceEngineHandle {
         }
         guard.stop_playback_locked();
         let out_wav: PathBuf = make_voice_temp_path(VOICE_STEM_MIC, VOICE_WAV_EXT);
-        let child: Child = match spawn_ffmpeg_mic_recorder(&out_wav) {
-            Ok(proc_handle) => proc_handle,
-            Err(err) => {
-                guard.last_error = Some(err.clone());
-                return Err(err);
-            }
-        };
+        let cfg_clone: VoiceConfig = guard.config.clone();
+        let models_dir_clone: PathBuf = guard.models_dir.clone();
+        let (child, rec_kind): (Child, u8) =
+            match spawn_mic_recorder(&out_wav, &cfg_clone, &models_dir_clone) {
+                Ok(proc_pair) => proc_pair,
+                Err(err) => {
+                    guard.last_error = Some(err.clone());
+                    return Err(err);
+                }
+            };
         guard.record_child = Some(child);
         guard.record_audio_path = Some(out_wav.clone());
         guard.record_started_at = Some(Instant::now());
+        guard.record_kind = rec_kind;
         guard.last_error = None;
         Ok(out_wav)
     }
@@ -1401,7 +1414,14 @@ impl VoiceEngineHandle {
     /// - `Result<VoiceTranscriptionResult, String>` - Transcribed speech result or error diagnostic.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn stop_mic_recording_and_transcribe(&self) -> Result<VoiceTranscriptionResult, String> {
-        let (mut child, audio_path, config, models_dir): (Child, PathBuf, VoiceConfig, PathBuf) = {
+        let (mut child, audio_path, config, models_dir, rec_kind, started_at): (
+            Child,
+            PathBuf,
+            VoiceConfig,
+            PathBuf,
+            u8,
+            Instant,
+        ) = {
             let mut guard: RwLockWriteGuard<'_, VoiceEngineInner> = self.write_inner();
             let Some(rec_child) = guard.record_child.take() else {
                 return Err(ERR_VOICE_NOT_RECORDING.to_string());
@@ -1409,21 +1429,42 @@ impl VoiceEngineHandle {
             let Some(wav_path) = guard.record_audio_path.take() else {
                 return Err(ERR_VOICE_AUDIO_MISSING.to_string());
             };
-            guard.record_started_at = None;
+            let started: Instant = guard.record_started_at.take().unwrap_or_else(Instant::now);
+            let kind: u8 = guard.record_kind;
+            guard.record_kind = VOICE_RECORDER_KIND_FFMPEG;
             (
                 rec_child,
                 wav_path,
                 guard.config.clone(),
                 guard.models_dir.clone(),
+                kind,
+                started,
             )
         };
-        if let Some(mut stdin_pipe) = child.stdin.take() {
-            let _: Result<(), io::Error> = stdin_pipe.write_all(b"q\n");
-            let _: Result<(), io::Error> = stdin_pipe.flush();
+        if rec_kind == VOICE_RECORDER_KIND_FFMPEG {
+            if let Some(mut stdin_pipe) = child.stdin.take() {
+                let _: Result<(), io::Error> = stdin_pipe.write_all(b"q\n");
+                let _: Result<(), io::Error> = stdin_pipe.flush();
+            }
+        } else {
+            signal_recorder_interrupt(&mut child);
         }
         let output: Output = child
             .wait_with_output()
             .map_err(|err: io::Error| format!("wait microphone recorder stop failed: {err}"))?;
+        if rec_kind == VOICE_RECORDER_KIND_SHERPA_MIC {
+            let stdout_str: String = String::from_utf8_lossy(&output.stdout).into_owned();
+            let stderr_str: String = String::from_utf8_lossy(&output.stderr).into_owned();
+            let transcript: String = parse_sherpa_stt_output(&stdout_str, &stderr_str);
+            self.set_last_error(None);
+            return Ok(VoiceTranscriptionResult::new(
+                config.get_active_stt_model_id().clone(),
+                config.get_stt_language().clone(),
+                transcript,
+                started_at.elapsed().as_millis() as u64,
+                VOICE_BACKEND_LOCAL_ONNX_STT.to_string(),
+            ));
+        }
         if !audio_path.is_file() {
             let stderr: String = String::from_utf8_lossy(&output.stderr).trim().to_string();
             let msg: String = format!("microphone recorder produced no audio: {stderr}");
@@ -1538,10 +1579,12 @@ impl VoiceEngineHandle {
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let has_sherpa: bool = resolve_voice_runner_binary(&[VOICE_CMD_SHERPA_TTS]).is_some();
-            let has_piper: bool = resolve_voice_runner_binary(&[VOICE_CMD_PIPER]).is_some();
-            let has_kokoro: bool = resolve_voice_runner_binary(&[VOICE_CMD_KOKORO_TTS]).is_some();
-            has_sherpa || has_piper || has_kokoro
+            resolve_voice_runner_binary(&[
+                VOICE_CMD_SHERPA_TTS,
+                VOICE_CMD_PIPER,
+                VOICE_CMD_KOKORO_TTS,
+            ])
+            .is_some()
         }
         #[cfg(target_arch = "wasm32")]
         {
@@ -3129,7 +3172,8 @@ impl VoiceCallController {
     /// - `u64` - Synthesis duration in milliseconds (`0` on RAM cache hit).
     #[cfg(not(target_arch = "wasm32"))]
     async fn record_first_audio_reached(&self, gen_id: u64, synth_ms: u64) {
-        let mut guard: RwLockWriteGuard<'_, VoiceCallInner> = self.inner.write().await;
+        let Self { inner, .. } = self;
+        let mut guard: RwLockWriteGuard<'_, VoiceCallInner> = inner.write().await;
         if guard.generation_id != gen_id || guard.tts_first_audio_recorded {
             return;
         }
@@ -3315,7 +3359,7 @@ impl VoiceCallController {
                                 let tmp_wav: PathBuf =
                                     make_voice_temp_path(VOICE_STEM_NEURAL_TTS, VOICE_WAV_EXT);
                                 if fs::write(&tmp_wav, &wav_bytes).is_ok() {
-                                    if let Ok(mut child) = spawn_audio_file_playback(&tmp_wav) {
+                                    if let Ok(mut child) = play_wav_file(&tmp_wav) {
                                         loop {
                                             let keep_playing: bool = {
                                                 let guard: RwLockReadGuard<'_, VoiceCallInner> =

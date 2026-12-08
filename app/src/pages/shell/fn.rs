@@ -668,10 +668,11 @@ pub(crate) fn mount_compact_config_modal(
         });
         Effect::new(move || {
             let is_open: bool = st_vis.is_layer_visible(layer);
-            let stack_non_empty: bool = !st_vis.get_overlay_stack().get().is_empty();
+            let stack: Vec<OverlayLayer> = st_vis.get_overlay_stack().get();
+            let is_buried: bool = !is_open && stack.contains(&layer);
             let was_open: bool = prev_modal_open.replace(is_open);
             let reduced: bool = is_app_reduced_motion(&st_vis);
-            if !is_open && stack_non_empty {
+            if is_buried {
                 handle_open.with_write(
                     |tree: &mut SceneTree| {
                         tree.set_scroll_offset(body_wrap, Point::default());
@@ -761,7 +762,7 @@ pub(crate) fn mount_fullscreen_overlay(
         Width(Length::Percent(100.0))
         Height(Length::Percent(100.0))
         FlexDirection::Column
-        Background(pal.get_background())
+        Background(pal.get_overlay())
         Overflow::Hidden
         PointerEvents::None
         StopScrollPropagation(true)
@@ -809,17 +810,22 @@ pub(crate) fn mount_fullscreen_overlay(
             if prev_fs_theme.replace(live_tok.key()) == live_tok.key() {
                 return;
             }
-            let bg: Color = live_tok.get_palette().get_background();
+            let lp: ThemePalette = live_tok.get_palette();
             handle_theme.with_write(
                 |tree: &mut SceneTree| {
-                    for target_id in [backdrop, surface_node].into_iter() {
-                        if let Some(node) = tree.get_node_mut(target_id) {
-                            let _: &mut PaintStyle = node
-                                .get_mut_style()
-                                .get_mut_paint()
-                                .set_background(Some(bg));
-                            tree.mark_dirty(target_id, DIRTY_PAINT);
-                        }
+                    if let Some(node) = tree.get_node_mut(backdrop) {
+                        let _: &mut PaintStyle = node
+                            .get_mut_style()
+                            .get_mut_paint()
+                            .set_background(Some(lp.get_overlay()));
+                        tree.mark_dirty(backdrop, DIRTY_PAINT);
+                    }
+                    if let Some(node) = tree.get_node_mut(surface_node) {
+                        let _: &mut PaintStyle = node
+                            .get_mut_style()
+                            .get_mut_paint()
+                            .set_background(Some(lp.get_background()));
+                        tree.mark_dirty(surface_node, DIRTY_PAINT);
                     }
                 },
                 (),
@@ -863,10 +869,11 @@ pub(crate) fn mount_fullscreen_overlay(
         });
         Effect::new(move || {
             let is_open: bool = st_vis.is_layer_visible(layer);
-            let stack_non_empty: bool = !st_vis.get_overlay_stack().get().is_empty();
+            let stack: Vec<OverlayLayer> = st_vis.get_overlay_stack().get();
+            let is_buried: bool = !is_open && stack.contains(&layer);
             let was_open: bool = prev_open.replace(is_open);
             let reduced: bool = is_app_reduced_motion(&st_vis);
-            if !is_open && stack_non_empty {
+            if is_buried {
                 handle_open.with_write(
                     |tree: &mut SceneTree| {
                         animate_fullscreen_sheet_exit(tree, backdrop, surface_node, true);
@@ -974,17 +981,6 @@ pub(crate) fn mount_slide_over_drawer(
         kb_vis_sig.get_untracked(),
         kb_h_sig.get_untracked(),
     );
-    let st_close: AgentClientState = state.clone();
-    let on_close = move |_: &UiEvent| {
-        st_close.close_overlay(layer);
-    };
-    let close_btn: NodeId = mount_icon_action_btn(
-        AppIconGlyph::Close,
-        EXP_BTN_CLOSE_MODAL,
-        SHELL_ICON_BTN_SM_PX,
-        init_tok,
-        on_close,
-    );
     let title_style: Style = style! {
         FontSize(geo.get_font_body())
         FontWeight::SemiBold
@@ -1006,9 +1002,8 @@ pub(crate) fn mount_slide_over_drawer(
         Width(Length::Percent(100.0))
         FlexDirection::Row
         AlignItems::Center
-        JustifyContent::SpaceBetween
         Gap(SPACE_SM)
-        Padding(Edges::new(SPACE_SM, SPACE_SM, SPACE_SM, SPACE_MD))
+        Padding(Edges::new(SPACE_SM, SPACE_MD, SPACE_SM, SPACE_MD))
         Background(pal.get_card())
         FlexShrink(0.0)
     };
@@ -1033,7 +1028,6 @@ pub(crate) fn mount_slide_over_drawer(
                     { title_owned }
                 }
             }
-            { close_btn }
         }
     };
     let hdr_div: NodeId = EuvDivider::horizontal(init_tok).mount();
@@ -1409,12 +1403,13 @@ pub(crate) fn mount_slide_over_drawer(
         });
         Effect::new(move || {
             let is_open: bool = st_vis.is_layer_visible(layer);
-            let stack_non_empty: bool = !st_vis.get_overlay_stack().get().is_empty();
+            let stack: Vec<OverlayLayer> = st_vis.get_overlay_stack().get();
+            let is_buried: bool = !is_open && stack.contains(&layer);
             let was_open: bool = prev_drawer_open.replace(is_open);
             let reduced: bool = is_app_reduced_motion(&st_vis);
             let cur_w: f32 = compute_drawer_width(vp_sig.get_untracked().get_width(), side);
             let offscreen_x: f32 = drawer_offscreen_offset(cur_w, side);
-            if !is_open && stack_non_empty {
+            if is_buried {
                 handle_open.with_write(
                     |tree: &mut SceneTree| {
                         animate_drawer_exit(tree, backdrop, panel, offscreen_x, true);
@@ -1628,10 +1623,11 @@ pub(crate) fn mount_workspace_header(
         }
     };
     let home_btn_style: Style = style! {
+        Height(Length::Px(SHELL_ICON_BTN_SIZE_PX))
         FlexDirection::Row
         AlignItems::Center
         Gap(SPACE_SM)
-        Padding(Edges::new(2.0, SPACE_SM, 2.0, 4.0))
+        Padding(Edges::new(0.0, SPACE_SM, 0.0, 4.0))
         Radius(geo.get_radius_md())
         Background(COLOR_TRANSPARENT)
         FlexShrink(1.0)
@@ -2617,12 +2613,37 @@ pub fn mount_agent_root(state: &AgentClientState) -> NodeId {
                 st.get_voice_call_snapshot(),
                 (
                     move |_: &UiEvent| st_mute.toggle_voice_call_mute(),
-                    move |_: &UiEvent| st_flush.flush_voice_call_utterance(),
+                    move |_: &UiEvent| {
+                        let has_draft: bool = !st_flush
+                            .get_composer_draft()
+                            .get_untracked()
+                            .trim()
+                            .is_empty();
+                        st_flush.flush_voice_call_utterance();
+                        if !has_draft {
+                            let mut snap: VoiceCallSnapshot =
+                                st_flush.get_voice_call_snapshot().get_untracked();
+                            if snap.get_user_transcript().trim().is_empty()
+                                && snap.get_status_hint().trim().is_empty()
+                            {
+                                let _: &mut VoiceCallSnapshot =
+                                    snap.set_status_hint(SHELL_VCALL_FLUSH_IDLE_HINT.to_string());
+                                let _: bool = st_flush.get_voice_call_snapshot().set(snap);
+                            }
+                        }
+                    },
                     move |_: &UiEvent| st_int.interrupt_voice_call_speech(),
                 ),
                 (
                     move |_: &UiEvent| st_end.end_voice_call(),
-                    move |_: &UiEvent| st_dl.download_default_voice_call_models(),
+                    move |_: &UiEvent| {
+                        let mut snap: VoiceCallSnapshot =
+                            st_dl.get_voice_call_snapshot().get_untracked();
+                        let _: &mut VoiceCallSnapshot =
+                            snap.set_status_hint(SHELL_VCALL_DOWNLOADING_HINT.to_string());
+                        let _: bool = st_dl.get_voice_call_snapshot().set(snap);
+                        st_dl.download_default_voice_call_models();
+                    },
                 ),
                 (
                     move |mode: VoiceEndpointingMode| st_ep.set_voice_call_endpointing_mode(mode),

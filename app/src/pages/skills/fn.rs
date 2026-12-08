@@ -7,6 +7,7 @@ use super::*;
 /// - `String` - Concise button label text.
 /// - `String` - Accessible screen-reader / automation label.
 /// - `EuvTone` - Semantic visual tone (`Primary`, `Destructive`, `Warning`, or `Neutral`).
+/// - `bool` - When `true`, stretches evenly (`FlexGrow(1.0)`) to fill equal shares of a full-width action bar.
 /// - `ThemeTokens` - Active design tokens.
 /// - `F` - Click handler closure.
 ///
@@ -18,6 +19,7 @@ fn mount_skills_pill_btn<F>(
     label: String,
     a11y_label: String,
     tone: EuvTone,
+    fill_width: bool,
     tokens: ThemeTokens,
     on_click: F,
 ) -> NodeId
@@ -58,20 +60,41 @@ where
         FontSize(SKILLS_PILL_FONT_PX)
         FontWeight::Medium
         TextColor(fg)
+        Overflow::Hidden
+        TextOverflow::Ellipsis
         PointerEvents::None
     };
-    let btn_style: Style = style! {
-        Width(Length::FitContent)
-        Height(Length::Px(SKILLS_PILL_HEIGHT_PX))
-        FlexDirection::Row
-        AlignItems::Center
-        JustifyContent::Center
-        Padding(Edges::new(0.0, SKILLS_PILL_PAD_X_PX, 0.0, SKILLS_PILL_PAD_X_PX))
-        Background(idle_bg)
-        Border::new(geo.get_border_width(), border_col)
-        Radius(RADIUS_PILL)
-        CursorIcon::Pointer
-        FlexShrink(0.0)
+    let btn_style: Style = if fill_width {
+        style! {
+            FlexGrow(1.0)
+            FlexShrink(1.0)
+            FlexBasis(Length::Px(0.0))
+            MinWidth(Length::Px(0.0))
+            Height(Length::Px(SKILLS_PILL_HEIGHT_PX))
+            FlexDirection::Row
+            AlignItems::Center
+            JustifyContent::Center
+            Padding(Edges::new(0.0, SKILLS_PILL_PAD_X_PX, 0.0, SKILLS_PILL_PAD_X_PX))
+            Background(idle_bg)
+            Border::new(geo.get_border_width(), border_col)
+            Radius(RADIUS_PILL)
+            Overflow::Hidden
+            CursorIcon::Pointer
+        }
+    } else {
+        style! {
+            Width(Length::FitContent)
+            Height(Length::Px(SKILLS_PILL_HEIGHT_PX))
+            FlexDirection::Row
+            AlignItems::Center
+            JustifyContent::Center
+            Padding(Edges::new(0.0, SKILLS_PILL_PAD_X_PX, 0.0, SKILLS_PILL_PAD_X_PX))
+            Background(idle_bg)
+            Border::new(geo.get_border_width(), border_col)
+            Radius(RADIUS_PILL)
+            CursorIcon::Pointer
+            FlexShrink(0.0)
+        }
     };
     let hover_paint: PaintStyle = style! {
         Background(hover_bg)
@@ -486,6 +509,7 @@ fn mount_skill_conflict_card(
         SKILL_RESOLUTION_LABEL_KEEP.to_string(),
         SKILLS_A11Y_KEEP_EXISTING.to_string(),
         EuvTone::Neutral,
+        true,
         tokens,
         on_keep,
     );
@@ -522,6 +546,7 @@ fn mount_skill_conflict_card(
         SKILL_RESOLUTION_LABEL_OVERWRITE.to_string(),
         SKILLS_A11Y_OVERWRITE.to_string(),
         EuvTone::Destructive,
+        true,
         tokens,
         on_overwrite,
     );
@@ -562,6 +587,7 @@ fn mount_skill_conflict_card(
         rename_label,
         SKILLS_A11Y_AUTORENAME.to_string(),
         EuvTone::Primary,
+        true,
         tokens,
         on_rename,
     );
@@ -602,7 +628,6 @@ fn mount_skill_conflict_card(
     let actions_row_style: Style = style! {
         Width(Length::Percent(100.0))
         FlexDirection::Row
-        FlexWrap::Wrap
         AlignItems::Center
         Gap(6.0)
     };
@@ -693,6 +718,7 @@ fn mount_cross_scope_duplicate_card(
         SKILLS_DUP_BTN_KEEP_WS.to_string(),
         format!("{SKILLS_DUP_BTN_KEEP_WS} {skill_name}"),
         EuvTone::Neutral,
+        true,
         tokens,
         on_keep_ws,
     );
@@ -722,6 +748,7 @@ fn mount_cross_scope_duplicate_card(
         SKILLS_DUP_BTN_KEEP_GLOBAL.to_string(),
         format!("{SKILLS_DUP_BTN_KEEP_GLOBAL} {skill_name}"),
         EuvTone::Neutral,
+        true,
         tokens,
         on_keep_gl,
     );
@@ -751,6 +778,7 @@ fn mount_cross_scope_duplicate_card(
         SKILLS_DUP_BTN_RENAME_GLOBAL.to_string(),
         format!("{SKILLS_DUP_BTN_RENAME_GLOBAL} {skill_name}"),
         EuvTone::Primary,
+        true,
         tokens,
         on_rename_gl,
     );
@@ -779,7 +807,6 @@ fn mount_cross_scope_duplicate_card(
     let row_style: Style = style! {
         Width(Length::Percent(100.0))
         FlexDirection::Row
-        FlexWrap::Wrap
         AlignItems::Center
         Gap(6.0)
     };
@@ -984,7 +1011,6 @@ fn mount_managed_skill_card(
     let actions_row_style: Style = style! {
         Width(Length::Percent(100.0))
         FlexDirection::Row
-        FlexWrap::Wrap
         AlignItems::Center
         Gap(6.0)
     };
@@ -1003,6 +1029,7 @@ fn mount_managed_skill_card(
             SKILLS_BTN_UNLOAD.to_string(),
             format!("{SKILLS_A11Y_UNLOAD} {}", item.get_name()),
             EuvTone::Neutral,
+            true,
             tokens,
             on_unload,
         )
@@ -1014,6 +1041,7 @@ fn mount_managed_skill_card(
             SKILLS_BTN_LOAD.to_string(),
             format!("{SKILLS_A11Y_LOAD} {}", item.get_name()),
             EuvTone::Primary,
+            true,
             tokens,
             on_load,
         )
@@ -1052,6 +1080,7 @@ fn mount_managed_skill_card(
             SKILLS_BTN_REFETCH.to_string(),
             format!("{SKILLS_A11Y_REFETCH} {}", item.get_name()),
             EuvTone::Neutral,
+            true,
             tokens,
             on_refetch,
         );
@@ -1080,6 +1109,7 @@ fn mount_managed_skill_card(
         SKILLS_BTN_DELETE.to_string(),
         format!("{SKILLS_A11Y_DELETE} {}", item.get_name()),
         EuvTone::Destructive,
+        true,
         tokens,
         on_delete,
     );
@@ -1151,7 +1181,7 @@ pub fn mount_skills_manager_section(state: &AgentClientState, tokens: ThemeToken
     let input_wrap_style: Style = style! {
         FlexGrow(1.0)
         FlexShrink(1.0)
-        MinWidth(Length::Px(180.0))
+        MinWidth(Length::Px(0.0))
         FlexDirection::Column
     };
     let input_wrap: NodeId = view! {
@@ -1160,12 +1190,10 @@ pub fn mount_skills_manager_section(state: &AgentClientState, tokens: ThemeToken
             { url_field_input }
         }
     };
-    let st_controls: AgentClientState = state.clone();
-    let build_controls = move || -> Vec<NodeId> {
-        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let st_hdr: AgentClientState = state.clone();
+    let build_header_controls = move || -> Vec<NodeId> {
+        let live_tok: ThemeTokens = use_live_tokens(tokens);
         let scope_idx: usize = scope_idx_sig.get();
-        let busy_text: String = busy_sig.get();
-        let is_busy: bool = !busy_text.is_empty();
         let scope_label: &str = if scope_idx == 1 {
             SKILLS_SCOPE_BTN_GLOBAL
         } else {
@@ -1183,10 +1211,42 @@ pub fn mount_skills_manager_section(state: &AgentClientState, tokens: ThemeToken
             scope_label.to_string(),
             SKILLS_A11Y_TOGGLE_SCOPE.to_string(),
             EuvTone::Neutral,
+            false,
             live_tok,
             on_toggle_scope,
         );
-        let st_fetch: AgentClientState = st_controls.clone();
+        let st_ref: AgentClientState = st_hdr.clone();
+        let on_refresh = move |_: &UiEvent| {
+            refresh_managed_skills_inventory(&st_ref, refresh_rev);
+        };
+        let refresh_btn: NodeId = mount_skills_pill_btn(
+            SKILLS_BTN_REFRESH.to_string(),
+            SKILLS_A11Y_REFRESH.to_string(),
+            EuvTone::Neutral,
+            false,
+            live_tok,
+            on_refresh,
+        );
+        vec![scope_btn, refresh_btn]
+    };
+    let hdr_controls_style: Style = style! {
+        FlexDirection::Row
+        AlignItems::Center
+        Gap(6.0)
+        FlexShrink(0.0)
+    };
+    let hdr_controls_row: NodeId = view! {
+        row {
+            style: hdr_controls_style
+            bind_children: build_header_controls
+        }
+    };
+    let st_fetch_slot: AgentClientState = state.clone();
+    let build_fetch_btn = move || -> Vec<NodeId> {
+        let live_tok: ThemeTokens = use_live_tokens(tokens);
+        let busy_text: String = busy_sig.get();
+        let is_busy: bool = !busy_text.is_empty();
+        let st_fetch: AgentClientState = st_fetch_slot.clone();
         let on_fetch = move |_: &UiEvent| {
             if !busy_sig.get_untracked().is_empty() {
                 return;
@@ -1230,48 +1290,39 @@ pub fn mount_skills_manager_section(state: &AgentClientState, tokens: ThemeToken
         } else {
             SKILLS_BTN_FETCH
         };
-        let fetch_btn: NodeId = mount_skills_pill_btn(
-            fetch_lbl.to_string(),
-            SKILLS_A11Y_FETCH_URL.to_string(),
-            EuvTone::Primary,
-            live_tok,
-            on_fetch,
-        );
-        let st_ref: AgentClientState = st_controls.clone();
-        let on_refresh = move |_: &UiEvent| {
-            refresh_managed_skills_inventory(&st_ref, refresh_rev);
+        let fetch_btn_style: Style = style! {
+            Width(Length::FitContent)
+            FlexShrink(0.0)
         };
-        let refresh_btn: NodeId = mount_skills_pill_btn(
-            SKILLS_BTN_REFRESH.to_string(),
-            SKILLS_A11Y_REFRESH.to_string(),
-            EuvTone::Neutral,
-            live_tok,
-            on_refresh,
-        );
-        vec![scope_btn, fetch_btn, refresh_btn]
+        let fetch_btn: NodeId = view! {
+            EuvButton {
+                label: fetch_lbl.to_string()
+                tokens: live_tok
+                style: fetch_btn_style
+                on_click: on_fetch
+            }
+        };
+        vec![fetch_btn]
     };
-    let controls_row_style: Style = style! {
+    let fetch_slot_style: Style = style! {
         FlexDirection::Row
-        FlexWrap::Wrap
         AlignItems::Center
-        Gap(6.0)
         FlexShrink(0.0)
     };
-    let controls_row: NodeId = view! {
+    let fetch_slot: NodeId = view! {
         row {
-            style: controls_row_style
-            bind_children: build_controls
+            style: fetch_slot_style
+            bind_children: build_fetch_btn
         }
     };
     let add_bar_row_style: Style = style! {
         Width(Length::Percent(100.0))
         FlexDirection::Row
-        FlexWrap::Wrap
         AlignItems::Center
-        Gap(SPACE_SM)
+        Gap(SPACE_XS)
     };
     let build_notice = move || -> Vec<NodeId> {
-        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let live_tok: ThemeTokens = use_live_tokens(tokens);
         let (is_err, msg): (bool, String) = notice_sig.get();
         if msg.trim().is_empty() {
             return Vec::new();
@@ -1303,7 +1354,7 @@ pub fn mount_skills_manager_section(state: &AgentClientState, tokens: ThemeToken
     };
     let st_conflict: AgentClientState = state.clone();
     let build_conflict_host = move || -> Vec<NodeId> {
-        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let live_tok: ThemeTokens = use_live_tokens(tokens);
         let _: u64 = refresh_rev.get();
         let _: usize = prog_sig.get().get_discovered().len();
         let mut nodes: Vec<NodeId> = Vec::new();
@@ -1348,7 +1399,7 @@ pub fn mount_skills_manager_section(state: &AgentClientState, tokens: ThemeToken
     };
     let st_list: AgentClientState = state.clone();
     let build_skill_list = move || -> Vec<NodeId> {
-        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let live_tok: ThemeTokens = use_live_tokens(tokens);
         let _: u64 = refresh_rev.get();
         let prog: ProgressiveContextState = prog_sig.get();
         let ws_root: PathBuf = st_list.get_engine().workspace_root();
@@ -1393,6 +1444,19 @@ pub fn mount_skills_manager_section(state: &AgentClientState, tokens: ThemeToken
         FontSize(geo.get_font_body())
         FontWeight::SemiBold
         TextColor(pal.get_foreground())
+        FlexGrow(1.0)
+        FlexShrink(1.0)
+        MinWidth(Length::Px(0.0))
+        Overflow::Hidden
+        TextOverflow::Ellipsis
+    };
+    let card_hdr_row_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Row
+        FlexWrap::Wrap
+        AlignItems::Center
+        JustifyContent::SpaceBetween
+        Gap(SPACE_XS)
     };
     let subtitle_style: Style = style! {
         Width(Length::Percent(100.0))
@@ -1418,9 +1482,13 @@ pub fn mount_skills_manager_section(state: &AgentClientState, tokens: ThemeToken
             style: root_style
             column {
                 style: add_card_style
-                text {
-                    style: title_style
-                    { SKILLS_MGR_TITLE }
+                row {
+                    style: card_hdr_row_style
+                    text {
+                        style: title_style
+                        { SKILLS_MGR_TITLE }
+                    }
+                    { hdr_controls_row }
                 }
                 text {
                     style: subtitle_style
@@ -1429,7 +1497,7 @@ pub fn mount_skills_manager_section(state: &AgentClientState, tokens: ThemeToken
                 row {
                     style: add_bar_row_style
                     { input_wrap }
-                    { controls_row }
+                    { fetch_slot }
                 }
                 { notice_host }
             }

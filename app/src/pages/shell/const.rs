@@ -168,3 +168,9 @@ pub const SHELL_BRAND_BADGE_SIZE_PX: f32 = 24.0;
 
 /// Minimum horizontal-to-vertical dominance ratio (`|dx| > |dy| * 1.3`) guarding against diagonal scroll hijacking.
 pub const SHELL_SWIPE_DIR_RATIO: f32 = 1.3;
+
+/// Immediate status hint shown inside Voice Call when the user taps Download Voice Models.
+pub const SHELL_VCALL_DOWNLOADING_HINT: &str = "Downloading voice models...";
+
+/// Actionable status hint shown inside Voice Call when the user taps Send before speaking or entering a draft.
+pub const SHELL_VCALL_FLUSH_IDLE_HINT: &str = "Speak now or type a message in Chat to send";

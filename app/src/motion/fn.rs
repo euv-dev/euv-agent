@@ -52,7 +52,7 @@ pub fn attach_micro_transition(tree: &mut SceneTree, node: NodeId, reduced_motio
     tree.start_transition(transition);
 }
 
-/// Plays a unified `150ms EaseOutCubic` fade and `4px` upward settle transition when switching center stage views.
+/// Plays a unified `180ms EaseOutCubic` fade and `14px` upward glide transition when switching center stage views.
 ///
 /// # Arguments
 ///
@@ -65,10 +65,18 @@ pub fn animate_center_view_enter(tree: &mut SceneTree, container: NodeId, reduce
         return;
     }
     tree.cancel_node_transitions(container);
+    if let Some(node) = tree.get_node_mut(container) {
+        let _: &mut PaintStyle = node
+            .get_mut_style()
+            .get_mut_paint()
+            .set_opacity(MOTION_OVERLAY_FROM_OPACITY)
+            .set_transform(Transform2D::new(0.0, MOTION_VIEW_ENTER_Y_PX, 1.0, 1.0, 0.0));
+        tree.mark_dirty(container, DIRTY_PAINT);
+    }
     let transition: NodeTransition = NodeTransition::for_node(container)
         .with_duration(MOTION_VIEW_SECS)
         .with_easing(MOTION_EASE_DEFAULT)
-        .with_opacity(MOTION_SURFACE_FROM_OPACITY, 1.0)
+        .with_opacity(MOTION_OVERLAY_FROM_OPACITY, 1.0)
         .with_offset(
             Point::new(0.0, MOTION_VIEW_ENTER_Y_PX),
             Point::new(0.0, 0.0),
@@ -156,12 +164,18 @@ fn hide_overlay_immediately(tree: &mut SceneTree, backdrop: NodeId, surface: Nod
             .set_opacity(1.0)
             .set_transform(Transform2D::default());
     }
+    if let Some(node) = tree.get_node_mut(surface) {
+        let _: &mut LayoutStyle = node
+            .get_mut_style()
+            .get_mut_layout()
+            .set_display(Display::Flex);
+    }
     snap_node_motion_rest(tree, surface);
     let dirty_all: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT | DIRTY_PAINT;
     tree.mark_dirty(backdrop, dirty_all);
 }
 
-/// Plays a unified `180ms EaseOutCubic` backdrop fade and `0.96 -> 1.0` dialog scale + upward settle when opening a modal or Command Palette.
+/// Plays a unified `220ms EaseOutCubic` backdrop scrim fade (`0.0 -> 1.0`) and `0.94 -> 1.0` dialog scale + `18px` upward settle when opening a modal or Command Palette.
 ///
 /// # Arguments
 ///
@@ -175,12 +189,11 @@ pub fn animate_modal_enter(
     dialog: NodeId,
     reduced_motion: bool,
 ) {
-    let was_visible: bool = is_node_displayed(tree, backdrop);
+    let was_visible: bool = is_node_displayed(tree, backdrop) && is_node_displayed(tree, dialog);
     let start_bg_op: f32 = if was_visible {
-        read_node_opacity(tree, backdrop, MOTION_SURFACE_FROM_OPACITY)
-            .max(MOTION_SURFACE_FROM_OPACITY)
+        read_node_opacity(tree, backdrop, MOTION_OVERLAY_FROM_OPACITY)
     } else {
-        MOTION_SURFACE_FROM_OPACITY
+        MOTION_OVERLAY_FROM_OPACITY
     };
     let (dlg_tx, dlg_ty, dlg_sc): (f32, f32, f32) = if was_visible {
         read_node_transform_metrics(tree, dialog)
@@ -188,10 +201,9 @@ pub fn animate_modal_enter(
         (0.0, MOTION_MODAL_ENTER_Y_PX, MOTION_MODAL_FROM_SCALE)
     };
     let start_dlg_op: f32 = if was_visible {
-        read_node_opacity(tree, dialog, MOTION_SURFACE_FROM_OPACITY)
-            .max(MOTION_SURFACE_FROM_OPACITY)
+        read_node_opacity(tree, dialog, MOTION_OVERLAY_FROM_OPACITY)
     } else {
-        MOTION_SURFACE_FROM_OPACITY
+        MOTION_OVERLAY_FROM_OPACITY
     };
     tree.cancel_subtree_transitions(backdrop);
     if let Some(node) = tree.get_node_mut(backdrop) {
@@ -203,10 +215,17 @@ pub fn animate_modal_enter(
             .set_opacity(if reduced_motion { 1.0 } else { start_bg_op })
             .set_transform(Transform2D::default());
     }
+    if let Some(node) = tree.get_node_mut(dialog) {
+        let _: &mut LayoutStyle = node
+            .get_mut_style()
+            .get_mut_layout()
+            .set_display(Display::Flex);
+    }
     let dirty_all: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT | DIRTY_PAINT;
     tree.mark_dirty(backdrop, dirty_all);
     if reduced_motion {
         snap_node_motion_rest(tree, dialog);
+        tree.mark_dirty(dialog, dirty_all);
         return;
     }
     if let Some(node) = tree.get_node_mut(dialog) {
@@ -215,7 +234,7 @@ pub fn animate_modal_enter(
             .get_mut_paint()
             .set_opacity(start_dlg_op)
             .set_transform(Transform2D::new(dlg_tx, dlg_ty, dlg_sc, dlg_sc, 0.0));
-        tree.mark_dirty(dialog, DIRTY_PAINT);
+        tree.mark_dirty(dialog, dirty_all);
     }
     let bg_fade: NodeTransition =
         NodeTransition::fade(backdrop, start_bg_op, 1.0, MOTION_MODAL_SECS, false)
@@ -230,7 +249,7 @@ pub fn animate_modal_enter(
     tree.start_transition(dialog_enter);
 }
 
-/// Plays a smooth `140ms EaseOutCubic` modal dismiss transition, hiding the backdrop upon completion and immediately releasing pointer capture.
+/// Plays a smooth `180ms EaseOutCubic` modal dismiss transition, hiding both backdrop and dialog only upon completion and immediately releasing pointer capture.
 ///
 /// # Arguments
 ///
@@ -272,7 +291,8 @@ pub fn animate_modal_exit(
             Point::new(cur_tx, cur_ty),
             Point::new(0.0, MOTION_MODAL_ENTER_Y_PX),
         )
-        .with_scale(cur_sc, MOTION_MODAL_FROM_SCALE);
+        .with_scale(cur_sc, MOTION_MODAL_FROM_SCALE)
+        .with_hide_on_complete(true);
     tree.start_transition(dialog_out);
 }
 
@@ -294,10 +314,9 @@ pub fn animate_drawer_enter(
 ) {
     let was_visible: bool = is_node_displayed(tree, backdrop);
     let start_bg_op: f32 = if was_visible {
-        read_node_opacity(tree, backdrop, MOTION_SURFACE_FROM_OPACITY)
-            .max(MOTION_SURFACE_FROM_OPACITY)
+        read_node_opacity(tree, backdrop, MOTION_OVERLAY_FROM_OPACITY)
     } else {
-        MOTION_SURFACE_FROM_OPACITY
+        MOTION_OVERLAY_FROM_OPACITY
     };
     let start_tx: f32 = if was_visible {
         let (cur_tx, _, _): (f32, f32, f32) = read_node_transform_metrics(tree, panel);
@@ -442,7 +461,43 @@ pub fn animate_drawer_snap_back(
     tree.start_transition(panel_back);
 }
 
-/// Plays a smooth `220ms EaseOutCubic` vertical slide-up and fade-in entrance for edge-to-edge full-screen overlays such as Voice Call and Mobile Code Viewer.
+/// Computes a responsive vertical slide distance in logical pixels from the live viewport height in `tree`.
+///
+/// # Arguments
+///
+/// - `&SceneTree` - Retained scene tree reference.
+/// - `NodeId` - Full-screen portal backdrop node handle.
+/// - `NodeId` - Full-screen overlay surface node handle.
+///
+/// # Returns
+///
+/// - `f32` - Clamped positive vertical slide distance in logical pixels (`[140px, 320px]`, fallback `220px`).
+#[must_use]
+fn compute_fullscreen_slide_distance(tree: &SceneTree, backdrop: NodeId, surface: NodeId) -> f32 {
+    let root_h: f32 = tree
+        .get_node(tree.get_root())
+        .map(|node: &SceneNode| node.get_layout_box().get_bounds().get_height())
+        .unwrap_or(0.0);
+    let backdrop_h: f32 = tree
+        .get_node(backdrop)
+        .map(|node: &SceneNode| node.get_layout_box().get_bounds().get_height())
+        .unwrap_or(0.0);
+    let surface_h: f32 = tree
+        .get_node(surface)
+        .map(|node: &SceneNode| node.get_layout_box().get_bounds().get_height())
+        .unwrap_or(0.0);
+    let live_h: f32 = root_h.max(backdrop_h).max(surface_h);
+    if live_h.is_finite() && live_h > 1.0 {
+        (live_h * MOTION_FULLSCREEN_SLIDE_RATIO).clamp(
+            MOTION_FULLSCREEN_SLIDE_MIN_PX,
+            MOTION_FULLSCREEN_SLIDE_MAX_PX,
+        )
+    } else {
+        MOTION_FULLSCREEN_ENTER_Y_PX
+    }
+}
+
+/// Plays a smooth `260ms EaseOutCubic` vertical slide-up, subtle `0.97 -> 1.0` scale, and fade-in entrance for edge-to-edge full-screen overlays such as Voice Call and Mobile Code Viewer.
 ///
 /// # Arguments
 ///
@@ -456,18 +511,26 @@ pub fn animate_fullscreen_sheet_enter(
     surface: NodeId,
     reduced_motion: bool,
 ) {
-    let was_visible: bool = is_node_displayed(tree, backdrop);
-    let start_op: f32 = if was_visible {
-        read_node_opacity(tree, backdrop, MOTION_SURFACE_FROM_OPACITY)
-            .max(MOTION_SURFACE_FROM_OPACITY)
+    let slide_y: f32 = compute_fullscreen_slide_distance(tree, backdrop, surface);
+    let was_visible: bool = is_node_displayed(tree, backdrop) && is_node_displayed(tree, surface);
+    let start_bg_op: f32 = if was_visible {
+        read_node_opacity(tree, backdrop, MOTION_FULLSCREEN_FROM_OPACITY)
     } else {
-        MOTION_SURFACE_FROM_OPACITY
+        MOTION_FULLSCREEN_FROM_OPACITY
     };
-    let start_ty: f32 = if was_visible {
-        let (_, cur_ty, _): (f32, f32, f32) = read_node_transform_metrics(tree, surface);
-        cur_ty.clamp(0.0, MOTION_FULLSCREEN_ENTER_Y_PX)
+    let start_surface_op: f32 = if was_visible {
+        read_node_opacity(tree, surface, MOTION_FULLSCREEN_FROM_OPACITY)
     } else {
-        MOTION_FULLSCREEN_ENTER_Y_PX
+        MOTION_FULLSCREEN_FROM_OPACITY
+    };
+    let (start_ty, start_sc): (f32, f32) = if was_visible {
+        let (_, cur_ty, cur_sc): (f32, f32, f32) = read_node_transform_metrics(tree, surface);
+        (
+            cur_ty.clamp(0.0, slide_y),
+            cur_sc.clamp(MOTION_FULLSCREEN_FROM_SCALE, 1.0),
+        )
+    } else {
+        (slide_y, MOTION_FULLSCREEN_FROM_SCALE)
     };
     tree.cancel_subtree_transitions(backdrop);
     if let Some(node) = tree.get_node_mut(backdrop) {
@@ -476,41 +539,44 @@ pub fn animate_fullscreen_sheet_enter(
         let _: &mut PaintStyle = style_mut
             .get_mut_paint()
             .set_pointer_events(PointerEvents::Auto)
-            .set_opacity(if reduced_motion { 1.0 } else { start_op })
+            .set_opacity(if reduced_motion { 1.0 } else { start_bg_op })
             .set_transform(Transform2D::default());
+    }
+    if let Some(node) = tree.get_node_mut(surface) {
+        let _: &mut LayoutStyle = node
+            .get_mut_style()
+            .get_mut_layout()
+            .set_display(Display::Flex);
     }
     let dirty_all: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT | DIRTY_PAINT;
     tree.mark_dirty(backdrop, dirty_all);
     if reduced_motion {
         snap_node_motion_rest(tree, surface);
+        tree.mark_dirty(surface, dirty_all);
         return;
     }
     if let Some(node) = tree.get_node_mut(surface) {
         let _: &mut PaintStyle = node
             .get_mut_style()
             .get_mut_paint()
-            .set_opacity(1.0)
-            .set_transform(Transform2D::new(0.0, start_ty, 1.0, 1.0, 0.0));
-        tree.mark_dirty(surface, DIRTY_PAINT);
+            .set_opacity(start_surface_op)
+            .set_transform(Transform2D::new(0.0, start_ty, start_sc, start_sc, 0.0));
+        tree.mark_dirty(surface, dirty_all);
     }
     let bg_fade: NodeTransition =
-        NodeTransition::fade(backdrop, start_op, 1.0, MOTION_FULLSCREEN_SECS, false)
+        NodeTransition::fade(backdrop, start_bg_op, 1.0, MOTION_FULLSCREEN_SECS, false)
             .with_easing(MOTION_EASE_DEFAULT);
     tree.start_transition(bg_fade);
-    let sheet_slide: NodeTransition = NodeTransition::slide_fade(
-        surface,
-        Point::new(0.0, start_ty),
-        Point::new(0.0, 0.0),
-        1.0,
-        1.0,
-        MOTION_FULLSCREEN_SECS,
-        false,
-    )
-    .with_easing(MOTION_EASE_DEFAULT);
-    tree.start_transition(sheet_slide);
+    let sheet_enter: NodeTransition = NodeTransition::for_node(surface)
+        .with_duration(MOTION_FULLSCREEN_SECS)
+        .with_easing(MOTION_EASE_DEFAULT)
+        .with_opacity(start_surface_op, 1.0)
+        .with_offset(Point::new(0.0, start_ty), Point::new(0.0, 0.0))
+        .with_scale(start_sc, 1.0);
+    tree.start_transition(sheet_enter);
 }
 
-/// Plays a smooth `180ms EaseOutCubic` vertical slide-down and fade-out dismiss transition for edge-to-edge full-screen overlays.
+/// Plays a smooth `220ms EaseOutCubic` vertical slide-down, subtle `1.0 -> 0.97` scale, and fade-out dismiss transition for edge-to-edge full-screen overlays, hiding both backdrop and surface only upon completion.
 ///
 /// # Arguments
 ///
@@ -528,8 +594,10 @@ pub fn animate_fullscreen_sheet_exit(
         hide_overlay_immediately(tree, backdrop, surface);
         return;
     }
-    let cur_op: f32 = read_node_opacity(tree, backdrop, 1.0);
-    let (_, cur_ty, _): (f32, f32, f32) = read_node_transform_metrics(tree, surface);
+    let slide_y: f32 = compute_fullscreen_slide_distance(tree, backdrop, surface);
+    let cur_bg_op: f32 = read_node_opacity(tree, backdrop, 1.0);
+    let cur_surface_op: f32 = read_node_opacity(tree, surface, 1.0);
+    let (_, cur_ty, cur_sc): (f32, f32, f32) = read_node_transform_metrics(tree, surface);
     tree.clear_subtree_hover(backdrop);
     tree.cancel_subtree_transitions(backdrop);
     if let Some(node) = tree.get_node_mut(backdrop) {
@@ -540,23 +608,20 @@ pub fn animate_fullscreen_sheet_exit(
         tree.mark_dirty(backdrop, DIRTY_PAINT);
     }
     let bg_out: NodeTransition =
-        NodeTransition::fade(backdrop, cur_op, 0.0, MOTION_FULLSCREEN_EXIT_SECS, true)
+        NodeTransition::fade(backdrop, cur_bg_op, 0.0, MOTION_FULLSCREEN_EXIT_SECS, true)
             .with_easing(MOTION_EASE_DEFAULT);
     tree.start_transition(bg_out);
-    let sheet_out: NodeTransition = NodeTransition::slide_fade(
-        surface,
-        Point::new(0.0, cur_ty),
-        Point::new(0.0, MOTION_FULLSCREEN_ENTER_Y_PX),
-        1.0,
-        1.0,
-        MOTION_FULLSCREEN_EXIT_SECS,
-        false,
-    )
-    .with_easing(MOTION_EASE_DEFAULT);
+    let sheet_out: NodeTransition = NodeTransition::for_node(surface)
+        .with_duration(MOTION_FULLSCREEN_EXIT_SECS)
+        .with_easing(MOTION_EASE_DEFAULT)
+        .with_opacity(cur_surface_op, 0.0)
+        .with_offset(Point::new(0.0, cur_ty), Point::new(0.0, slide_y))
+        .with_scale(cur_sc, MOTION_FULLSCREEN_FROM_SCALE)
+        .with_hide_on_complete(true);
     tree.start_transition(sheet_out);
 }
 
-/// Plays a unified `150ms EaseOutCubic` fade and `4px` upward settle for expandable panels, drawers, and revealed cards.
+/// Plays a unified `180ms EaseOutCubic` fade and `10px` upward settle for expandable panels, drawers, and revealed cards.
 ///
 /// # Arguments
 ///
@@ -569,10 +634,18 @@ pub fn animate_reveal_section(tree: &mut SceneTree, node: NodeId, reduced_motion
         return;
     }
     tree.cancel_node_transitions(node);
+    if let Some(scene_node) = tree.get_node_mut(node) {
+        let _: &mut PaintStyle = scene_node
+            .get_mut_style()
+            .get_mut_paint()
+            .set_opacity(MOTION_OVERLAY_FROM_OPACITY)
+            .set_transform(Transform2D::new(0.0, MOTION_REVEAL_Y_PX, 1.0, 1.0, 0.0));
+        tree.mark_dirty(node, DIRTY_PAINT);
+    }
     let transition: NodeTransition = NodeTransition::for_node(node)
         .with_duration(MOTION_REVEAL_SECS)
         .with_easing(MOTION_EASE_DEFAULT)
-        .with_opacity(MOTION_SURFACE_FROM_OPACITY, 1.0)
+        .with_opacity(MOTION_OVERLAY_FROM_OPACITY, 1.0)
         .with_offset(Point::new(0.0, MOTION_REVEAL_Y_PX), Point::new(0.0, 0.0));
     tree.start_transition(transition);
 }

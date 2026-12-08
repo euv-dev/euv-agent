@@ -713,3 +713,232 @@ fn voice_helpers_parse_range_headers_sherpa_stt_and_check_tts_readiness() {
     handle.refresh_runners();
     let _: Result<(), io::Error> = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn voice_runner_search_walks_three_levels_deep_and_fixes_bin_and_lib_permissions() {
+    let dir: PathBuf = make_temp_dir("voice-deep-perm");
+    let deep_bin_dir: PathBuf = dir.join("lvl1").join("lvl2").join("bin");
+    let sibling_lib_dir: PathBuf = dir.join("lvl1").join("lvl2").join("lib");
+    fs::create_dir_all(&deep_bin_dir).unwrap();
+    fs::create_dir_all(&sibling_lib_dir).unwrap();
+    let runner_path: PathBuf = deep_bin_dir.join("euv-test-voice-runner-xyz");
+    let dylib_path: PathBuf = sibling_lib_dir.join("libonnxruntime.1.17.1.dylib");
+    let so_path: PathBuf = sibling_lib_dir.join("libsherpa-onnx-c-api.so");
+    fs::write(&runner_path, b"#!/bin/sh\nexit 0\n").unwrap();
+    fs::write(&dylib_path, b"fake-dylib").unwrap();
+    fs::write(&so_path, b"fake-so").unwrap();
+    #[cfg(unix)]
+    {
+        fs::set_permissions(&runner_path, Permissions::from_mode(0o644)).unwrap();
+        fs::set_permissions(&dylib_path, Permissions::from_mode(0o644)).unwrap();
+        fs::set_permissions(&so_path, Permissions::from_mode(0o644)).unwrap();
+    }
+    let found: PathBuf =
+        resolve_voice_runner_binary_in_dir(&dir, &["euv-test-voice-runner-xyz"]).unwrap();
+    assert_eq!(found, runner_path);
+    prepare_runner_binary_for_exec(&found);
+    #[cfg(unix)]
+    {
+        let bin_mode: u32 = fs::metadata(&runner_path).unwrap().permissions().mode();
+        let dylib_mode: u32 = fs::metadata(&dylib_path).unwrap().permissions().mode();
+        let so_mode: u32 = fs::metadata(&so_path).unwrap().permissions().mode();
+        assert_eq!(bin_mode & 0o755, 0o755);
+        assert_eq!(dylib_mode & 0o755, 0o755);
+        assert_eq!(so_mode & 0o755, 0o755);
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let afplay_found: Option<PathBuf> = resolve_voice_runner_binary_in_dir(&dir, &["afplay"]);
+        assert!(afplay_found.is_some());
+    }
+    let _: Result<(), io::Error> = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn voice_wav_playback_resolver_requires_zero_ffmpeg_or_ffplay_when_native_player_exists() {
+    let dir: PathBuf = make_temp_dir("voice-wav-player");
+    let native_dir: PathBuf = dir.join("native-bin");
+    fs::create_dir_all(&native_dir).unwrap();
+    #[cfg(target_os = "macos")]
+    let native_player_name: &str = "afplay";
+    #[cfg(target_os = "linux")]
+    let native_player_name: &str = "paplay";
+    #[cfg(target_os = "windows")]
+    let native_player_name: &str = "powershell.exe";
+    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+    let native_player_name: &str = "ffplay";
+    let native_path: PathBuf = native_dir.join(native_player_name);
+    fs::write(&native_path, b"#!/bin/sh\nexit 0\n").unwrap();
+    let search_dirs: Vec<PathBuf> = vec![native_dir];
+    let resolved: PathBuf = resolve_wav_player_in_dirs(&search_dirs).unwrap();
+    assert_eq!(resolved, native_path);
+    assert!(
+        resolve_binary_in_search_dirs(&search_dirs, &["ffmpeg", "ffplay"]).is_none()
+            || native_player_name == "ffplay"
+    );
+    let samples: Vec<i16> = vec![0, 1200, -1200, 2400, -2400, 0];
+    let wav_bytes: Vec<u8> = encode_pcm_i16_to_wav_bytes(24_000, &samples);
+    let (parsed_sr, parsed_pcm): (u32, Vec<u8>) = parse_wav_pcm_bytes(&wav_bytes).unwrap();
+    assert_eq!(parsed_sr, 24_000);
+    assert_eq!(parsed_pcm.len(), samples.len() * 2);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn sherpa_tts_and_stt_cli_arg_builders_emit_exact_equals_flag_syntax_for_kokoro_piper_and_sensevoice()
+ {
+    let dir: PathBuf = make_temp_dir("voice-cli-args");
+    let kokoro_outer: PathBuf = dir.join(VOICE_MODEL_ID_KOKORO_V1);
+    let kokoro_inner: PathBuf = kokoro_outer.join("kokoro-multi-lang-v1_0");
+    fs::create_dir_all(kokoro_inner.join("espeak-ng-data")).unwrap();
+    fs::create_dir_all(kokoro_inner.join("dict")).unwrap();
+    let kokoro_model: PathBuf = kokoro_inner.join("model.onnx");
+    fs::write(&kokoro_model, b"kokoro").unwrap();
+    fs::write(kokoro_inner.join("voices.bin"), b"voices").unwrap();
+    fs::write(kokoro_inner.join("tokens.txt"), b"tok").unwrap();
+    fs::write(kokoro_inner.join("lexicon-us-en.txt"), b"en").unwrap();
+    fs::write(kokoro_inner.join("lexicon-zh.txt"), b"zh").unwrap();
+    let out_wav: PathBuf = dir.join("out.wav");
+    let kokoro_args: Vec<String> = build_sherpa_tts_cli_args(
+        VOICE_MODEL_ID_KOKORO_V1,
+        &kokoro_model,
+        &kokoro_outer,
+        1.0,
+        4,
+        &out_wav,
+        "Hello 你好",
+    )
+    .unwrap();
+    assert!(
+        kokoro_args
+            .iter()
+            .any(|a: &String| a.starts_with("--kokoro-model="))
+    );
+    assert!(
+        kokoro_args
+            .iter()
+            .any(|a: &String| a == "--kokoro-length-scale=1.000")
+    );
+    assert!(
+        kokoro_args
+            .iter()
+            .any(|a: &String| a.starts_with("--kokoro-voices="))
+    );
+    assert!(
+        kokoro_args
+            .iter()
+            .any(|a: &String| a.starts_with("--kokoro-tokens="))
+    );
+    assert!(
+        kokoro_args
+            .iter()
+            .any(|a: &String| a.starts_with("--kokoro-data-dir="))
+    );
+    assert!(
+        kokoro_args
+            .iter()
+            .any(|a: &String| a.starts_with("--kokoro-dict-dir="))
+    );
+    assert!(
+        kokoro_args
+            .iter()
+            .any(|a: &String| a.starts_with("--kokoro-lexicon=")
+                && a.contains("lexicon-us-en.txt")
+                && a.contains("lexicon-zh.txt"))
+    );
+    assert!(kokoro_args.iter().any(|a: &String| a == "--num-threads=4"));
+    assert!(
+        kokoro_args
+            .iter()
+            .any(|a: &String| a == &format!("--output-filename={}", out_wav.display()))
+    );
+    assert_eq!(kokoro_args.last().map(String::as_str), Some("Hello 你好"));
+    let piper_outer: PathBuf = dir.join(VOICE_MODEL_ID_PIPER_ZH);
+    fs::create_dir_all(piper_outer.join("espeak-ng-data")).unwrap();
+    let piper_model: PathBuf = piper_outer.join("zh_CN-huayan-medium.onnx");
+    fs::write(&piper_model, b"piper").unwrap();
+    fs::write(piper_outer.join("tokens.txt"), b"tok").unwrap();
+    let piper_args: Vec<String> = build_sherpa_tts_cli_args(
+        VOICE_MODEL_ID_PIPER_ZH,
+        &piper_model,
+        &piper_outer,
+        1.25,
+        2,
+        &out_wav,
+        "测试语音",
+    )
+    .unwrap();
+    assert!(
+        piper_args
+            .iter()
+            .any(|a: &String| a.starts_with("--vits-model="))
+    );
+    assert!(
+        piper_args
+            .iter()
+            .any(|a: &String| a.starts_with("--vits-tokens="))
+    );
+    assert!(
+        piper_args
+            .iter()
+            .any(|a: &String| a == "--vits-length-scale=0.800")
+    );
+    assert!(
+        piper_args
+            .iter()
+            .any(|a: &String| a.starts_with("--vits-data-dir="))
+    );
+    assert!(piper_args.iter().any(|a: &String| a == "--num-threads=2"));
+    let sv_outer: PathBuf = dir.join(VOICE_MODEL_ID_SENSEVOICE_SMALL);
+    fs::create_dir_all(&sv_outer).unwrap();
+    let sv_model: PathBuf = sv_outer.join("model.int8.onnx");
+    fs::write(&sv_model, b"sv").unwrap();
+    fs::write(sv_outer.join("tokens.txt"), b"tok").unwrap();
+    let stt_args: Vec<String> =
+        build_sherpa_stt_cli_args(&sv_model, &sv_outer, "zh-CN", 4, Some(&out_wav));
+    assert!(
+        stt_args
+            .iter()
+            .any(|a: &String| a.starts_with("--sense-voice-model="))
+    );
+    assert!(
+        stt_args
+            .iter()
+            .any(|a: &String| a == "--sense-voice-use-itn=1")
+    );
+    assert!(
+        stt_args
+            .iter()
+            .any(|a: &String| a == "--sense-voice-language=zh")
+    );
+    assert!(stt_args.iter().any(|a: &String| a.starts_with("--tokens=")));
+    assert!(stt_args.iter().any(|a: &String| a == "--num-threads=4"));
+    assert_eq!(
+        stt_args.last().map(String::as_str),
+        Some(out_wav.to_string_lossy().as_ref())
+    );
+    let _: Result<(), io::Error> = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn live_kokoro_tts_synthesis_produces_playable_wav_when_local_model_is_installed() {
+    let models_dir: PathBuf = default_voice_models_dir();
+    let kokoro_spec: BuiltInVoiceModelSpec =
+        find_voice_model_spec(VOICE_MODEL_ID_KOKORO_V1).unwrap();
+    let weight_path: PathBuf = resolve_voice_model_path(&models_dir, &kokoro_spec);
+    let runner_opt: Option<PathBuf> = resolve_voice_runner_binary(&["sherpa-onnx-offline-tts"]);
+    if !weight_path.is_file() || runner_opt.is_none() {
+        return;
+    }
+    let dir: PathBuf = make_temp_dir("voice-live-kokoro");
+    let out_wav: PathBuf = dir.join("live_kokoro.wav");
+    let cfg: VoiceConfig = VoiceConfig::default();
+    let result: VoiceSynthesisResult =
+        synthesize_to_wav_in_dir("你好，测试成功。", &cfg, &models_dir, &out_wav).unwrap();
+    assert_eq!(result.get_model_id().as_str(), VOICE_MODEL_ID_KOKORO_V1);
+    let wav_bytes: Vec<u8> = fs::read(&out_wav).unwrap();
+    let (sr, pcm): (u32, Vec<u8>) = parse_wav_pcm_bytes(&wav_bytes).unwrap();
+    assert!(sr >= 16_000);
+    assert!(!pcm.is_empty());
+    let _: Result<(), io::Error> = fs::remove_dir_all(&dir);
+}

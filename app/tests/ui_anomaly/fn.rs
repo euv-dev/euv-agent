@@ -74,7 +74,7 @@ fn desktop_tablet_and_mobile_single_page_codex_workspace_pass_ui_anomaly_auditor
             state.get_center_view().get_untracked(),
             WorkspaceCenterView::Chat
         );
-        let modal_stats: FrameStats = app.step_frame().unwrap();
+        let modal_stats: FrameStats = settle_app_animations(&mut app);
         assert_ne!(modal_stats.get_frame_hash(), 0);
         let modal_report: UiAnomalyReport =
             UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
@@ -90,7 +90,7 @@ fn desktop_tablet_and_mobile_single_page_codex_workspace_pass_ui_anomaly_auditor
         state.close_overlay(OverlayLayer::CodeViewer);
         if expected_mode == WorkspaceViewportMode::Mobile {
             state.push_overlay(OverlayLayer::MobileFilesDrawer);
-            let drawer_stats: FrameStats = app.step_frame().unwrap();
+            let drawer_stats: FrameStats = settle_app_animations(&mut app);
             assert_ne!(drawer_stats.get_frame_hash(), 0);
             let drawer_report: UiAnomalyReport =
                 UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
@@ -103,7 +103,7 @@ fn desktop_tablet_and_mobile_single_page_codex_workspace_pass_ui_anomaly_auditor
             state.open_file_preview("src/lib.rs");
             assert!(state.get_mobile_files_drawer_open().get_untracked());
             assert!(state.get_code_modal_open().get_untracked());
-            let fs_stats: FrameStats = app.step_frame().unwrap();
+            let fs_stats: FrameStats = settle_app_animations(&mut app);
             assert_ne!(fs_stats.get_frame_hash(), 0);
             let fs_report: UiAnomalyReport =
                 UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
@@ -227,7 +227,7 @@ fn custom_models_modal_saves_profiles_and_passes_ui_anomaly_auditor() {
     state.push_overlay(OverlayLayer::SettingsModal);
     assert!(state.get_models_modal_open().get_untracked());
     assert!(state.get_settings_modal_open().get_untracked());
-    let settings_stats: FrameStats = app.step_frame().unwrap();
+    let settings_stats: FrameStats = settle_app_animations(&mut app);
     assert_ne!(settings_stats.get_frame_hash(), 0);
     let settings_report: UiAnomalyReport =
         UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
@@ -952,7 +952,7 @@ fn scheduled_tasks_sidebar_view_and_automatic_periodic_agent_wakeup() {
         .add_scheduled_task("Auto Status Probe", "/status", 60)
         .expect("add_scheduled_task must succeed");
     let task_id: String = created.get_id().clone();
-    let _: FrameStats = app.step_frame().unwrap();
+    let _: FrameStats = settle_app_animations(&mut app);
     let sched_report: UiAnomalyReport =
         UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
     assert_eq!(
@@ -1727,7 +1727,7 @@ fn chat_agent_context_inspector_strip_and_inline_call_cards_render_cleanly() {
         let _: FrameStats = app.step_frame().unwrap();
     }
     state.toggle_theme_mode();
-    let _: FrameStats = app.step_frame().unwrap();
+    let _: FrameStats = settle_app_animations(&mut app);
     let dark_rep: UiAnomalyReport =
         UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
     assert_eq!(
@@ -1900,7 +1900,7 @@ fn charter_inspector_chip_slash_commands_and_compaction_render_zero_anomalies() 
     let expected_radius: CornerRadius = CornerRadius::all(RADIUS_PILL);
     assert_eq!(charter_radii, Some((expected_radius, expected_radius)));
     state.toggle_theme_mode();
-    let _: FrameStats = app.step_frame().unwrap();
+    let _: FrameStats = settle_app_animations(&mut app);
     let dark_rep: UiAnomalyReport =
         UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
     assert_eq!(

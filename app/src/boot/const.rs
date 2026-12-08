@@ -51,3 +51,6 @@ pub const PEER_EVENT_POLL_INTERVAL_MS: u64 = 500;
 
 /// Millisecond wait cap while an upstream LLM agent turn is streaming on a background worker thread.
 pub const LLM_STREAM_POLL_INTERVAL_MS: u32 = 30;
+
+/// Native action bridge command name requesting the host OS directory picker on Android.
+pub const NATIVE_ACTION_PICK_DIRECTORY: &str = "pick_directory";

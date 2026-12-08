@@ -94,8 +94,6 @@ pub(crate) const SKILLS_POLL_INTERVAL_MS: u64 = 40;
 
 pub(crate) const SKILLS_A11Y_TOGGLE_SCOPE: &str = "Toggle target .agents install scope";
 
-pub(crate) const SKILLS_A11Y_FETCH_URL: &str = "Fetch skill from URL";
-
 pub(crate) const SKILLS_A11Y_REFRESH: &str = "Refresh managed .agents skills";
 
 pub(crate) const SKILLS_A11Y_OPEN_SKILL: &str = "Open managed skill markdown";

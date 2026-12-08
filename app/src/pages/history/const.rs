@@ -72,3 +72,9 @@ pub(crate) const HIST_APPROVAL_BADGE_ALPHA: u8 = 52;
 
 /// Border stroke thickness in logical pixels highlighting a paused approval-awaiting thread row.
 pub(crate) const HIST_APPROVAL_BORDER_PX: f32 = 1.0;
+
+/// Built-in vector workspace folder icon size in logical pixels beside the sidebar brand title.
+pub(crate) const HIST_BRAND_ICON_PX: f32 = 15.0;
+
+/// Built-in vector status glyph icon size in logical pixels inside thread status badges.
+pub(crate) const HIST_STATUS_ICON_PX: f32 = 10.0;

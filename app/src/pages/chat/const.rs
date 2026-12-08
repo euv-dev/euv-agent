@@ -469,6 +469,15 @@ pub const CHAT_CALL_OUTPUT_MAX_HEIGHT_PX: f32 = 260.0;
 /// Maximum scrollable body height in logical pixels for expanded thinking process cards.
 pub const CHAT_REASONING_MAX_HEIGHT_PX: f32 = 220.0;
 
+/// Maximum logical width in pixels for transient Chat-scoped voice notices on compact (`<= 360px`) viewports.
+pub const CHAT_VOICE_NOTICE_MAX_WIDTH_COMPACT_PX: f32 = 220.0;
+
+/// Maximum logical width in pixels for transient Chat-scoped voice notices on desktop and tablet viewports.
+pub const CHAT_VOICE_NOTICE_MAX_WIDTH_PX: f32 = 320.0;
+
+/// Single-space separator replacing embedded line breaks in compact single-line voice notices.
+pub const CHAT_VOICE_NOTICE_LINE_SEP: &str = " ";
+
 /// Angular tessellation segment count for smooth annular ring progress arc sweeps.
 pub(crate) const CHAT_CONTEXT_RING_SEGMENTS: usize = 36;
 

@@ -7,6 +7,9 @@ pub struct AgentConversationThread {
     pub(crate) id: String,
     /// Human-readable thread title derived from the first user turn or default label.
     pub(crate) title: String,
+    /// Thread creation timestamp string.
+    #[new(skip)]
+    pub(crate) created_at: String,
     /// Last updated timestamp string.
     pub(crate) updated_at: String,
     /// Stored chat message history for this thread.
@@ -36,6 +39,21 @@ pub struct AgentConversationThread {
     #[new(skip)]
     #[get(type(copy))]
     pub(crate) last_run_duration_secs: u64,
+    /// Persisted FIFO queue of pending follow-up prompts for this thread.
+    #[new(skip)]
+    pub(crate) queued_prompts: Vec<String>,
+}
+
+/// Versioned atomic persistence bundle storing all conversation threads and active thread selection in `~/.euv-agent/threads.json`.
+#[derive(Clone, Data, Debug, Default, New, PartialEq)]
+pub struct PersistedThreadsBundle {
+    /// Persistence schema version number for forward and backward compatibility.
+    #[get(type(copy))]
+    pub(crate) version: u32,
+    /// Identifier of the active conversation thread at save time.
+    pub(crate) active_thread_id: String,
+    /// Ordered collection of persisted conversation threads and all thread data.
+    pub(crate) threads: Vec<AgentConversationThread>,
 }
 
 /// Per-thread in-flight background LLM stream state enabling true concurrent multi-session execution without cancellation on thread switch.
@@ -283,6 +301,11 @@ pub struct AgentClientState {
     /// Ordered conversation history threads shown in the left Codex sidebar.
     #[get(type(copy))]
     pub(crate) threads: Signal<Vec<AgentConversationThread>>,
+    /// Persistent JSON file path storing conversation threads (`~/.euv-agent/threads.json`).
+    pub(crate) threads_store_path: PathBuf,
+    /// When `true`, skips persisting `threads.json` so headless isolated tests never pollute user home directories.
+    #[get(type(copy))]
+    pub(crate) headless_isolated: bool,
     /// Currently active conversation thread identifier.
     #[get(type(copy))]
     pub(crate) active_thread_id: Signal<String>,
@@ -410,6 +433,10 @@ pub struct AgentClientState {
     /// Live reactive canonical string path of the active workspace root directory.
     #[get(type(copy))]
     pub(crate) workspace_path: Signal<String>,
+    /// Optional host-registered native folder picker callback (used on Android to launch `ACTION_OPEN_DOCUMENT_TREE`).
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) android_folder_picker_cb: AndroidFolderPickerSlot,
     /// Ordered list of up to 8 recently opened canonical workspace directory paths.
     #[get(type(copy))]
     pub(crate) recent_workspaces: Signal<Vec<String>>,
@@ -550,9 +577,12 @@ pub struct AgentClientState {
     /// Live percentage/stage caption for the active background voice model or runtime download.
     #[get(type(copy))]
     pub(crate) voice_download_progress: Signal<String>,
-    /// Latest human-readable status or error notice displayed in Voice Studio and chat voice controls.
+    /// Latest human-readable status or error notice scoped strictly to Chat toolbar Dictate and Speak controls.
     #[get(type(copy))]
     pub(crate) voice_notice: Signal<String>,
+    /// Latest human-readable model download, runtime install, or model selection notice scoped strictly to Voice Studio.
+    #[get(type(copy))]
+    pub(crate) voice_studio_notice: Signal<String>,
     /// Non-blocking channel queue polling background voice transcription, synthesis, and model download tasks.
     #[cfg(not(target_arch = "wasm32"))]
     #[debug(skip)]

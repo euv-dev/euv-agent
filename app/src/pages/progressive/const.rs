@@ -46,7 +46,7 @@ pub(crate) const PROG_OPEN_SKILL_A11Y: &str = "Open skill definition";
 
 pub(crate) const PROG_FILES_WELL_HEADER: &str = "SKILL RESOURCES";
 
-pub(crate) const PROG_FILES_TOGGLE_HEIGHT_PX: f32 = 24.0;
+pub(crate) const PROG_FILES_TOGGLE_HEIGHT_PX: f32 = 28.0;
 
 pub(crate) const PROG_FILES_CHEVRON_PX: f32 = 12.0;
 

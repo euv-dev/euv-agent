@@ -56,6 +56,6 @@ use {
     euv_agent_runtime::*,
     euv_ui::*,
     lombok_macros::{CustomDebug, Data, New},
-    serde_json::{Value, from_str, json, to_string_pretty},
+    serde_json::{Map, Value, from_str, json, to_string_pretty},
     tokio::sync::{RwLock, RwLockReadGuard, RwLockWriteGuard},
 };

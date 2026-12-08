@@ -266,6 +266,8 @@ def render_manifest_xml(version: str, version_code: int, api_level: str) -> str:
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.NEARBY_WIFI_DEVICES" />
     <application
         android:label="{APP_LABEL}"
@@ -291,6 +293,10 @@ def render_manifest_xml(version: str, version_code: int, api_level: str) -> str:
                 <data android:scheme="euv-agent" />
             </intent-filter>
         </activity>
+        <service
+            android:name=".EuvBackgroundWorkService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
     </application>
 </manifest>
 """
@@ -390,6 +396,130 @@ def write_resources(res_dir: Path, euv_root: Path) -> None:
             shutil.copyfile(icon_src, out_dir / "ic_launcher_foreground.png")
 
 
+def render_background_work_service_java() -> str:
+    return f"""package {PACKAGE_ID};
+
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.Service;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.ServiceInfo;
+import android.os.Build;
+import android.os.IBinder;
+import android.util.Log;
+
+public final class EuvBackgroundWorkService extends Service {{
+    private static final String TAG = "euv-bg-service";
+    private static final String CHANNEL_ID = "euv_agent_bg_work";
+    private static final int NOTIFICATION_ID = 4101;
+    private static volatile boolean running = false;
+
+    public static void startIfNeeded(Context ctx) {{
+        if (ctx == null || running) {{
+            return;
+        }}
+        try {{
+            Context appCtx = ctx.getApplicationContext();
+            Intent intent = new Intent(appCtx, EuvBackgroundWorkService.class);
+            if (Build.VERSION.SDK_INT >= 26) {{
+                appCtx.startForegroundService(intent);
+            }} else {{
+                appCtx.startService(intent);
+            }}
+        }} catch (Throwable t) {{
+            Log.w(TAG, "Foreground service start degraded gracefully: " + t.getMessage());
+        }}
+    }}
+
+    public static void stopIfRunning(Context ctx) {{
+        if (ctx == null) {{
+            return;
+        }}
+        running = false;
+        try {{
+            Context appCtx = ctx.getApplicationContext();
+            Intent intent = new Intent(appCtx, EuvBackgroundWorkService.class);
+            appCtx.stopService(intent);
+        }} catch (Throwable t) {{
+            Log.w(TAG, "Foreground service stop skipped: " + t.getMessage());
+        }}
+    }}
+
+    @Override
+    public void onCreate() {{
+        super.onCreate();
+        promoteToForeground();
+    }}
+
+    @Override
+    public int onStartCommand(Intent intent, int flags, int startId) {{
+        running = true;
+        promoteToForeground();
+        return START_NOT_STICKY;
+    }}
+
+    @Override
+    public void onDestroy() {{
+        running = false;
+        try {{
+            stopForeground(STOP_FOREGROUND_REMOVE);
+        }} catch (Throwable ignored) {{
+        }}
+        super.onDestroy();
+    }}
+
+    @Override
+    public IBinder onBind(Intent intent) {{
+        return null;
+    }}
+
+    private void promoteToForeground() {{
+        try {{
+            NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm != null) {{
+                NotificationChannel channel = new NotificationChannel(
+                    CHANNEL_ID,
+                    "Background Tasks",
+                    NotificationManager.IMPORTANCE_LOW
+                );
+                channel.setDescription("Keeps active downloads and agent tasks running in background");
+                channel.setShowBadge(false);
+                nm.createNotificationChannel(channel);
+            }}
+            Intent launchIntent = new Intent(this, EuvActivity.class);
+            launchIntent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            int piFlags = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
+            PendingIntent pendingIntent = PendingIntent.getActivity(this, 0, launchIntent, piFlags);
+            Notification notification = new Notification.Builder(this, CHANNEL_ID)
+                .setSmallIcon(android.R.drawable.stat_sys_download)
+                .setContentTitle("{APP_LABEL}")
+                .setContentText("Background task in progress")
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setContentIntent(pendingIntent)
+                .build();
+            startForeground(
+                NOTIFICATION_ID,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+            );
+            running = true;
+        }} catch (Throwable t) {{
+            Log.w(TAG, "promoteToForeground degraded gracefully: " + t.getMessage());
+            running = false;
+            try {{
+                stopSelf();
+            }} catch (Throwable ignored) {{
+            }}
+        }}
+    }}
+}}
+"""
+
+
 def generate_host_project(
     repo_root: Path,
     euv_root: Path,
@@ -408,7 +538,7 @@ def generate_host_project(
     host_lib_rs = replace_exact(
         host_lib_rs,
         "use euv_example::{ShowcaseState, create_showcase_app_for_platform};",
-        "use euv_agent_app::{AgentClientState, create_agent_app_for_mobile_host};",
+        "use euv_agent_app::{AgentClientState, create_agent_app_for_mobile_host, has_mobile_background_work, on_mobile_foreground_resume, on_mobile_workspace_directory_picked};",
         "host_lib import",
     )
     host_lib_rs = replace_exact(
@@ -438,7 +568,7 @@ def generate_host_project(
     host_lib_rs = replace_exact(
         host_lib_rs,
         "        || h.app.has_pending_work()\n        || is_frame_needed()",
-        "        || h.app.has_pending_work()\n        || h.state.has_pending_mobile_runtime_work()\n        || is_frame_needed()",
+        "        || h.app.has_pending_work()\n        || has_mobile_background_work(&h.state)\n        || h.state.has_pending_mobile_runtime_work()\n        || is_frame_needed()",
         "host_lib needs_frame poll",
     )
     host_lib_rs = replace_exact(
@@ -453,6 +583,94 @@ def generate_host_project(
         "        let _jni_guard: JniEnvGuard = JniEnvGuard::enter(env);\n        let _: bool = h.state.poll_mobile_runtime();\n        h.app.step_game_frame(dt.clamp(1.0e-5, 0.05))",
         "host_lib direct/int step poll",
     )
+    host_lib_rs = replace_exact(
+        host_lib_rs,
+        "    let h: &mut EuvAndroidHandle = unsafe { &mut *(ptr as *mut EuvAndroidHandle) };\n    h.app.dispatch_system_event(ev);",
+        (
+            "    let h: &mut EuvAndroidHandle = unsafe { &mut *(ptr as *mut EuvAndroidHandle) };\n"
+            "    if tag == 3 {\n"
+            "        let _: bool = on_mobile_foreground_resume(&h.state);\n"
+            "    }\n"
+            "    h.app.dispatch_system_event(ev);"
+        ),
+        "host_lib foreground lifecycle flush",
+    )
+    host_lib_rs = host_lib_rs + """
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeHasActiveBackgroundWork(
+    _env: JniEnv,
+    _cls: JObject,
+    ptr: i64,
+) -> i32 {
+    if ptr == 0 {
+        return 0;
+    }
+    let h: &EuvAndroidHandle = unsafe { &*(ptr as *const EuvAndroidHandle) };
+    if has_mobile_background_work(&h.state) {
+        1
+    } else {
+        0
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnForegroundResume(
+    env: JniEnv,
+    _cls: JObject,
+    ptr: i64,
+) -> i32 {
+    if ptr == 0 {
+        return 0;
+    }
+    let _jni_guard: JniEnvGuard = JniEnvGuard::enter(env);
+    let h: &mut EuvAndroidHandle = unsafe { &mut *(ptr as *mut EuvAndroidHandle) };
+    if on_mobile_foreground_resume(&h.state) {
+        1
+    } else {
+        0
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativePollBackgroundWork(
+    env: JniEnv,
+    _cls: JObject,
+    ptr: i64,
+) -> i32 {
+    if ptr == 0 {
+        return 0;
+    }
+    let _jni_guard: JniEnvGuard = JniEnvGuard::enter(env);
+    let h: &mut EuvAndroidHandle = unsafe { &mut *(ptr as *mut EuvAndroidHandle) };
+    let _: bool = h.state.poll_mobile_runtime();
+    if has_mobile_background_work(&h.state) {
+        1
+    } else {
+        0
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnWorkspaceDirectoryPicked(
+    env: JniEnv,
+    _cls: JObject,
+    ptr: i64,
+    utf8_bytes: JByteArray,
+) -> i32 {
+    if ptr == 0 {
+        return 0;
+    }
+    let _jni_guard: JniEnvGuard = JniEnvGuard::enter(env);
+    let h: &mut EuvAndroidHandle = unsafe { &mut *(ptr as *mut EuvAndroidHandle) };
+    let picked: String = read_jni_utf8(env, utf8_bytes).unwrap_or_default();
+    if on_mobile_workspace_directory_picked(&h.state, &picked) {
+        1
+    } else {
+        0
+    }
+}
+"""
     host_lib_rs = host_lib_rs.replace("Java_dev_euv_showcase_EuvNativeBridge_", "Java_dev_euv_agent_EuvNativeBridge_")
 
     for forbidden in ("euv_example", "ShowcaseState", "create_showcase_app_for_platform", "Java_dev_euv_showcase_"):
@@ -468,14 +686,185 @@ def generate_host_project(
         "bridge loadLibrary",
     )
     bridge_java = bridge_java.replace('"Euv Studio"', f'"{APP_LABEL}"')
+    bridge_java = replace_exact(
+        bridge_java,
+        "    public static boolean requestFrameWakeup() {",
+        (
+            "    public static boolean hasRecordAudioPermission() {\n"
+            "        Activity act = currentHostActivity();\n"
+            "        if (act instanceof EuvActivity && !act.isFinishing() && !act.isDestroyed()) {\n"
+            "            return ((EuvActivity) act).hasRecordAudioPermission();\n"
+            "        }\n"
+            "        return false;\n"
+            "    }\n\n"
+            "    public static boolean requestRecordAudioPermission() {\n"
+            "        Activity act = currentHostActivity();\n"
+            "        if (act instanceof EuvActivity && !act.isFinishing() && !act.isDestroyed()) {\n"
+            "            EuvActivity host = (EuvActivity) act;\n"
+            "            host.runOnUiThread(host::ensureRecordAudioPermission);\n"
+            "            return true;\n"
+            "        }\n"
+            "        return false;\n"
+            "    }\n\n"
+            "    public static boolean requestFrameWakeup() {"
+        ),
+        "bridge audio permission helpers",
+    )
+    bridge_java = replace_exact(
+        bridge_java,
+        '                    case "permission": {',
+        (
+            '                    case "record_audio": {\n'
+            "                        if (act instanceof EuvActivity) {\n"
+            "                            ((EuvActivity) act).ensureRecordAudioPermission();\n"
+            "                        }\n"
+            "                        break;\n"
+            "                    }\n"
+            '                    case "pick_directory": {\n'
+            "                        if (act instanceof EuvActivity) {\n"
+            "                            ((EuvActivity) act).launchWorkspaceDirectoryPicker();\n"
+            "                        }\n"
+            "                        break;\n"
+            "                    }\n"
+            '                    case "permission": {'
+        ),
+        "bridge record_audio and pick_directory actions",
+    )
+    bridge_java = replace_exact(
+        bridge_java,
+        "    public static native int nativeGetHeight(long handle);\n}",
+        (
+            "    public static native int nativeGetHeight(long handle);\n"
+            "    public static native int nativeHasActiveBackgroundWork(long handle);\n"
+            "    public static native int nativeOnForegroundResume(long handle);\n"
+            "    public static native int nativePollBackgroundWork(long handle);\n"
+            "    public static native int nativeOnWorkspaceDirectoryPicked(long handle, byte[] utf8Bytes);\n"
+            "}"
+        ),
+        "bridge background/resume/picker native declarations",
+    )
 
     activity_java = activity_java_tmpl
     activity_java = replace_exact(activity_java, "package dev.euv.showcase;", f"package {PACKAGE_ID};", "activity package")
     activity_java = replace_exact(
         activity_java,
         "import android.view.WindowInsets;",
-        "import android.view.WindowInsets;\nimport android.view.WindowInsetsAnimation;",
-        "activity window insets animation import",
+        (
+            "import android.Manifest;\n"
+            "import android.content.pm.PackageManager;\n"
+            "import android.net.Uri;\n"
+            "import android.provider.DocumentsContract;\n"
+            "import android.view.WindowInsets;\n"
+            "import android.view.WindowInsetsAnimation;"
+        ),
+        "activity window insets animation, picker and permission imports",
+    )
+    activity_java = replace_exact(
+        activity_java,
+        "    private static final long LAUNCH_HOLD_TIMEOUT_MS = 1200L;",
+        (
+            "    private static final long LAUNCH_HOLD_TIMEOUT_MS = 1200L;\n"
+            "    private static final int REQ_RECORD_AUDIO_PERMISSION = 203;\n"
+            "    private static final int REQ_PICK_WORKSPACE_DIR = 204;\n"
+            "    private static final long FOREGROUND_RESUME_FOLLOWUP_MS = 80L;\n"
+            "    private static final long BACKGROUND_WORK_POLL_MS = 500L;\n\n"
+            "    public boolean hasRecordAudioPermission() {\n"
+            "        try {\n"
+            "            return checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;\n"
+            "        } catch (Throwable ignored) {\n"
+            "            return false;\n"
+            "        }\n"
+            "    }\n\n"
+            "    public void ensureRecordAudioPermission() {\n"
+            "        if (activityDestroyed || isDestroyed() || hasRecordAudioPermission()) {\n"
+            "            return;\n"
+            "        }\n"
+            "        try {\n"
+            "            requestPermissions(new String[] { Manifest.permission.RECORD_AUDIO }, REQ_RECORD_AUDIO_PERMISSION);\n"
+            "        } catch (Throwable t) {\n"
+            '            Log.w("euv-audio", "RECORD_AUDIO permission request skipped: " + t.getMessage());\n'
+            "        }\n"
+            "    }\n\n"
+            "    @SuppressWarnings(\"deprecation\")\n"
+            "    public void launchWorkspaceDirectoryPicker() {\n"
+            "        if (activityDestroyed || isDestroyed()) {\n"
+            "            return;\n"
+            "        }\n"
+            "        try {\n"
+            "            Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);\n"
+            "            intent.addFlags(\n"
+            "                Intent.FLAG_GRANT_READ_URI_PERMISSION\n"
+            "                | Intent.FLAG_GRANT_WRITE_URI_PERMISSION\n"
+            "                | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION\n"
+            "                | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION\n"
+            "            );\n"
+            "            startActivityForResult(intent, REQ_PICK_WORKSPACE_DIR);\n"
+            "        } catch (Throwable t) {\n"
+            '            Log.w("euv-picker", "Directory picker launch failed: " + t.getMessage());\n'
+            "            if (canvasView != null) {\n"
+            '                canvasView.dispatchWorkspaceDirectoryPicked("");\n'
+            "            }\n"
+            "        }\n"
+            "    }\n\n"
+            "    private String resolveDocumentTreePath(Uri treeUri) {\n"
+            "        if (treeUri == null) {\n"
+            '            return "";\n'
+            "        }\n"
+            "        try {\n"
+            "            String docId = DocumentsContract.getTreeDocumentId(treeUri);\n"
+            "            if (docId == null || docId.isEmpty()) {\n"
+            '                return "";\n'
+            "            }\n"
+            '            if (docId.startsWith("raw:")) {\n'
+            "                return docId.substring(4);\n"
+            "            }\n"
+            "            int colonIdx = docId.indexOf(':');\n"
+            "            if (colonIdx < 0) {\n"
+            "                return docId;\n"
+            "            }\n"
+            "            String volume = docId.substring(0, colonIdx);\n"
+            "            String rel = docId.substring(colonIdx + 1);\n"
+            '            while (rel.startsWith("/")) {\n'
+            "                rel = rel.substring(1);\n"
+            "            }\n"
+            '            if ("primary".equalsIgnoreCase(volume)) {\n'
+            '                return rel.isEmpty() ? "/storage/emulated/0" : "/storage/emulated/0/" + rel;\n'
+            "            }\n"
+            '            if ("home".equalsIgnoreCase(volume)) {\n'
+            '                return rel.isEmpty() ? "/storage/emulated/0/Documents" : "/storage/emulated/0/Documents/" + rel;\n'
+            "            }\n"
+            '            return rel.isEmpty() ? ("/storage/" + volume) : ("/storage/" + volume + "/" + rel);\n'
+            "        } catch (Throwable t) {\n"
+            '            Log.w("euv-picker", "Failed to resolve picked tree URI: " + t.getMessage());\n'
+            '            return "";\n'
+            "        }\n"
+            "    }\n\n"
+            "    @Override\n"
+            "    @SuppressWarnings(\"deprecation\")\n"
+            "    protected void onActivityResult(int requestCode, int resultCode, Intent data) {\n"
+            "        super.onActivityResult(requestCode, resultCode, data);\n"
+            "        if (requestCode != REQ_PICK_WORKSPACE_DIR || canvasView == null) {\n"
+            "            return;\n"
+            "        }\n"
+            "        if (resultCode != Activity.RESULT_OK || data == null || data.getData() == null) {\n"
+            '            canvasView.dispatchWorkspaceDirectoryPicked("");\n'
+            "            return;\n"
+            "        }\n"
+            "        Uri treeUri = data.getData();\n"
+            "        try {\n"
+            "            int takeFlags = data.getFlags()\n"
+            "                & (Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);\n"
+            "            if (takeFlags == 0) {\n"
+            "                takeFlags = Intent.FLAG_GRANT_READ_URI_PERMISSION;\n"
+            "            }\n"
+            "            getContentResolver().takePersistableUriPermission(treeUri, takeFlags);\n"
+            "        } catch (Throwable ignored) {\n"
+            "        }\n"
+            "        String resolvedPath = resolveDocumentTreePath(treeUri);\n"
+            "        canvasView.dispatchWorkspaceDirectoryPicked(resolvedPath);\n"
+            "    }"
+        ),
+        "activity audio permission and workspace picker helpers",
     )
     activity_java = replace_exact(
         activity_java,
@@ -489,6 +878,219 @@ def generate_host_project(
             "        } catch (Throwable ignored) {}"
         ),
         "activity workspace env init",
+    )
+    activity_java = replace_exact(
+        activity_java,
+        (
+            "    @Override\n"
+            "    protected void onStop() {\n"
+            "        if (canvasView != null) {\n"
+            "            canvasView.cancelAllTouches();\n"
+            "            canvasView.dispatchSystemLifecycle(5);\n"
+            "        }\n"
+            "        super.onStop();\n"
+            "    }"
+        ),
+        (
+            "    @Override\n"
+            "    protected void onStop() {\n"
+            "        if (canvasView != null) {\n"
+            "            canvasView.cancelAllTouches();\n"
+            "            canvasView.dispatchSystemLifecycle(5);\n"
+            "            canvasView.onActivityStopped(this);\n"
+            "        }\n"
+            "        super.onStop();\n"
+            "    }"
+        ),
+        "activity onStop background continuity",
+    )
+    activity_java = replace_exact(
+        activity_java,
+        (
+            "    @Override\n"
+            "    protected void onResume() {\n"
+            "        super.onResume();\n"
+            "        EuvNativeBridge.activateHostActivity(this, sessionGen);"
+        ),
+        (
+            "    @Override\n"
+            "    protected void onResume() {\n"
+            "        super.onResume();\n"
+            "        EuvBackgroundWorkService.stopIfRunning(this);\n"
+            "        EuvNativeBridge.activateHostActivity(this, sessionGen);"
+        ),
+        "activity onResume stop bg service",
+    )
+    activity_java = replace_exact(
+        activity_java,
+        (
+            "            } else {\n"
+            "                selectHighestRefreshMode(getWindow());\n"
+            "                canvasView.requestSafeAreaRefresh();\n"
+            "                canvasView.requestFocus();\n"
+            "            }"
+        ),
+        (
+            "            } else {\n"
+            "                EuvBackgroundWorkService.stopIfRunning(this);\n"
+            "                selectHighestRefreshMode(getWindow());\n"
+            "                canvasView.requestSafeAreaRefresh();\n"
+            "                canvasView.requestFocus();\n"
+            "                canvasView.requestForegroundResumeSync();\n"
+            "            }"
+        ),
+        "activity onWindowFocusChanged foreground sync",
+    )
+    activity_java = replace_exact(
+        activity_java,
+        (
+            "        EuvNativeBridge.clearHostActivity(this, sessionGen);\n"
+            "        if (canvasView != null) {\n"
+            "            canvasView.shutdown();\n"
+            "            canvasView = null;\n"
+            "        }"
+        ),
+        (
+            "        EuvBackgroundWorkService.stopIfRunning(this);\n"
+            "        EuvNativeBridge.clearHostActivity(this, sessionGen);\n"
+            "        if (canvasView != null) {\n"
+            "            canvasView.shutdown();\n"
+            "            canvasView = null;\n"
+            "        }"
+        ),
+        "activity onDestroy stop bg service",
+    )
+    activity_java = replace_exact(
+        activity_java,
+        "        private final Runnable idleSettleRunnable = this::runIdleSettleOnRenderThread;",
+        (
+            "        private final Runnable idleSettleRunnable = this::runIdleSettleOnRenderThread;\n"
+            "        private Context bgServiceAppContext = null;\n"
+            "        private final Runnable foregroundResumeFollowupRunnable = () -> {\n"
+            "            if (destroyed || !activityResumed || handle == 0) {\n"
+            "                return;\n"
+            "            }\n"
+            "            int changed = EuvNativeBridge.nativeOnForegroundResume(handle);\n"
+            "            if (surfaceReady && (changed != 0 || EuvNativeBridge.nativeNeedsFrame(handle) != 0)) {\n"
+            "                scheduleNextFrameOnRenderThread(true);\n"
+            "            }\n"
+            "        };\n"
+            "        private final Runnable backgroundWorkPollRunnable = new Runnable() {\n"
+            "            @Override\n"
+            "            public void run() {\n"
+            "                if (destroyed || activityResumed || handle == 0) {\n"
+            "                    return;\n"
+            "                }\n"
+            "                int active = EuvNativeBridge.nativePollBackgroundWork(handle);\n"
+            "                if (active != 0) {\n"
+            "                    renderHandler.postDelayed(this, BACKGROUND_WORK_POLL_MS);\n"
+            "                } else if (bgServiceAppContext != null) {\n"
+            "                    EuvBackgroundWorkService.stopIfRunning(bgServiceAppContext);\n"
+            "                }\n"
+            "            }\n"
+            "        };\n\n"
+            "        void dispatchWorkspaceDirectoryPicked(String resolvedPath) {\n"
+            "            if (destroyed) return;\n"
+            '            byte[] utf8 = (resolvedPath != null ? resolvedPath : "").getBytes(StandardCharsets.UTF_8);\n'
+            "            renderHandler.post(() -> {\n"
+            "                if (destroyed || handle == 0) return;\n"
+            "                EuvNativeBridge.nativeOnWorkspaceDirectoryPicked(handle, utf8);\n"
+            "                if (surfaceReady) {\n"
+            "                    scheduleNextFrameOnRenderThread(true);\n"
+            "                }\n"
+            "            });\n"
+            "        }\n\n"
+            "        void requestForegroundResumeSync() {\n"
+            "            if (destroyed) return;\n"
+            "            renderHandler.post(() -> {\n"
+            "                if (destroyed || handle == 0) return;\n"
+            "                renderHandler.removeCallbacks(backgroundWorkPollRunnable);\n"
+            "                renderHandler.removeCallbacks(foregroundResumeFollowupRunnable);\n"
+            "                EuvNativeBridge.nativeOnForegroundResume(handle);\n"
+            "                if (surfaceReady) {\n"
+            "                    scheduleNextFrameOnRenderThread(true);\n"
+            "                }\n"
+            "                renderHandler.postDelayed(foregroundResumeFollowupRunnable, FOREGROUND_RESUME_FOLLOWUP_MS);\n"
+            "            });\n"
+            "        }\n\n"
+            "        void onActivityStopped(Context hostCtx) {\n"
+            "            if (destroyed || hostCtx == null) return;\n"
+            "            Context appCtx = hostCtx.getApplicationContext();\n"
+            "            renderHandler.post(() -> {\n"
+            "                if (destroyed || activityResumed || handle == 0) return;\n"
+            "                bgServiceAppContext = appCtx;\n"
+            "                renderHandler.removeCallbacks(backgroundWorkPollRunnable);\n"
+            "                if (EuvNativeBridge.nativeHasActiveBackgroundWork(handle) != 0) {\n"
+            "                    EuvBackgroundWorkService.startIfNeeded(appCtx);\n"
+            "                    renderHandler.postDelayed(backgroundWorkPollRunnable, BACKGROUND_WORK_POLL_MS);\n"
+            "                } else {\n"
+            "                    EuvBackgroundWorkService.stopIfRunning(appCtx);\n"
+            "                }\n"
+            "            });\n"
+            "        }"
+        ),
+        "activity canvas background poll and foreground sync runnables",
+    )
+    activity_java = replace_exact(
+        activity_java,
+        (
+            "                EuvNativeBridge.nativeSetSurface(handle, surface, width, height, scale);\n"
+            "                surfaceReady = true;\n"
+            "                float initDt = 1.0f / Math.max(60.0f, targetFps);\n"
+            "                stepAndPresentOnRenderThread(initDt, true);"
+        ),
+        (
+            "                EuvNativeBridge.nativeSetSurface(handle, surface, width, height, scale);\n"
+            "                surfaceReady = true;\n"
+            "                EuvNativeBridge.nativeOnForegroundResume(handle);\n"
+            "                renderHandler.removeCallbacks(foregroundResumeFollowupRunnable);\n"
+            "                renderHandler.postDelayed(foregroundResumeFollowupRunnable, FOREGROUND_RESUME_FOLLOWUP_MS);\n"
+            "                float initDt = 1.0f / Math.max(60.0f, targetFps);\n"
+            "                stepAndPresentOnRenderThread(initDt, true);"
+        ),
+        "activity surfaceCreated foreground flush",
+    )
+    activity_java = replace_exact(
+        activity_java,
+        (
+            "                if (handle != 0) {\n"
+            "                    EuvNativeBridge.nativeSystemLifecycle(handle, 3);\n"
+            "                }\n"
+            "                startLoopOnRenderThread();\n"
+            "                if (handle != 0 && surfaceReady) {\n"
+            "                    scheduleNextFrameOnRenderThread(true);\n"
+            "                }"
+        ),
+        (
+            "                renderHandler.removeCallbacks(backgroundWorkPollRunnable);\n"
+            "                renderHandler.removeCallbacks(foregroundResumeFollowupRunnable);\n"
+            "                if (handle != 0) {\n"
+            "                    EuvNativeBridge.nativeOnForegroundResume(handle);\n"
+            "                    EuvNativeBridge.nativeSystemLifecycle(handle, 3);\n"
+            "                }\n"
+            "                startLoopOnRenderThread();\n"
+            "                if (handle != 0 && surfaceReady) {\n"
+            "                    scheduleNextFrameOnRenderThread(true);\n"
+            "                }\n"
+            "                if (handle != 0) {\n"
+            "                    renderHandler.postDelayed(foregroundResumeFollowupRunnable, FOREGROUND_RESUME_FOLLOWUP_MS);\n"
+            "                }"
+        ),
+        "activity onActivityResumed immediate flush and followup",
+    )
+    activity_java = replace_exact(
+        activity_java,
+        (
+            "            boolean posted = renderHandler.post(() -> {\n"
+            "                stopLoopOnRenderThread();"
+        ),
+        (
+            "            boolean posted = renderHandler.post(() -> {\n"
+            "                renderHandler.removeCallbacks(backgroundWorkPollRunnable);\n"
+            "                renderHandler.removeCallbacks(foregroundResumeFollowupRunnable);\n"
+            "                stopLoopOnRenderThread();"
+        ),
+        "activity shutdown cleanup background runnables",
     )
     activity_java = replace_exact(
         activity_java,
@@ -577,6 +1179,7 @@ def generate_host_project(
     (rust_src / "host_config.rs").write_text(host_config_rs, encoding="utf-8")
     (rust_src / "lib.rs").write_text(host_lib_rs, encoding="utf-8")
     (java_pkg_dir / "EuvNativeBridge.java").write_text(bridge_java, encoding="utf-8")
+    (java_pkg_dir / "EuvBackgroundWorkService.java").write_text(render_background_work_service_java(), encoding="utf-8")
     (java_pkg_dir / "EuvActivity.java").write_text(activity_java, encoding="utf-8")
     (build_dir / "AndroidManifest.xml").write_text(render_manifest_xml(version, version_code, api_level), encoding="utf-8")
     write_resources(res_dir, euv_root)
@@ -730,6 +1333,7 @@ def main() -> int:
             "-d",
             str(classes_dir),
             str(java_pkg_dir / "EuvNativeBridge.java"),
+            str(java_pkg_dir / "EuvBackgroundWorkService.java"),
             str(java_pkg_dir / "EuvActivity.java"),
         ]
     )

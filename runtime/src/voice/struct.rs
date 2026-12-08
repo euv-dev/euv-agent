@@ -131,6 +131,8 @@ pub(crate) struct VoiceEngineInner {
     pub(crate) record_audio_path: Option<PathBuf>,
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) record_started_at: Option<Instant>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) record_kind: u8,
     pub(crate) phrase_cache: VoicePhraseAudioCache,
     pub(crate) pcm_player: PersistentRawPcmPlayer,
     pub(crate) piper_daemon: PersistentPiperDaemon,

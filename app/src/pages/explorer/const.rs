@@ -76,3 +76,35 @@ pub const EXP_WS_RECENT_LABEL: &str = "Recent";
 
 /// Relative parent directory argument passed to `switch_workspace_root`.
 pub const EXP_WS_PARENT_PATH: &str = "..";
+
+pub(crate) const EXP_EXT_RUST: [&str; 1] = ["rs"];
+
+pub(crate) const EXP_EXT_CONFIG: [&str; 8] =
+    ["toml", "json", "yaml", "yml", "lock", "ini", "cfg", "env"];
+
+pub(crate) const EXP_EXT_DOCS: [&str; 4] = ["md", "txt", "rst", "adoc"];
+
+pub(crate) const EXP_EXT_SCRIPT: [&str; 5] = ["sh", "bash", "zsh", "py", "rb"];
+
+pub(crate) const EXP_EXT_WEB: [&str; 8] = ["ts", "tsx", "js", "jsx", "html", "css", "scss", "svg"];
+
+pub(crate) const EXP_EXT_CODE: [&str; 11] = [
+    "c", "h", "cpp", "cc", "go", "java", "kt", "swift", "zig", "wgsl", "sql",
+];
+
+pub(crate) const EXP_EXT_IMAGE: [&str; 9] = [
+    "png", "jpg", "jpeg", "webp", "gif", "ico", "bmp", "wav", "mp3",
+];
+
+pub(crate) const EXP_SPECIAL_CONFIG_NAMES: [&str; 4] =
+    ["makefile", "dockerfile", "justfile", ".gitignore"];
+
+pub(crate) const EXP_SPECIAL_DOC_NAMES: [&str; 3] = ["readme", "license", "changelog"];
+
+pub(crate) const EXP_TOP_BAR_HEIGHT_PX: f32 = 36.0;
+
+pub(crate) const EXP_CODE_HDR_DESKTOP_H: f32 = 36.0;
+
+pub(crate) const EXP_CODE_HDR_MOBILE_H: f32 = 40.0;
+
+pub(crate) const EXP_SWITCH_PILL_H: f32 = 20.0;

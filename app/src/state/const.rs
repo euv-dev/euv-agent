@@ -732,8 +732,154 @@ pub const THREAD_RUN_HINT_STREAMING: &str = "Responding…";
 /// Concise sidebar stage hint shown while a thread is paused on an interactive permission approval gate.
 pub const THREAD_RUN_HINT_APPROVAL: &str = "Approval required";
 
+/// Local JSON filename storing persisted conversation threads and message history under `~/.euv-agent/`.
+pub const THREADS_FILE_NAME: &str = "threads.json";
+
+/// Schema version number persisted inside `~/.euv-agent/threads.json`.
+pub const THREADS_BUNDLE_VERSION: u32 = 1;
+
+/// Lightweight polling cadence in milliseconds while unfocused/backgrounded with active LLM turns, downloads, or scheduled work.
+pub const BACKGROUND_ACTIVE_POLL_INTERVAL_MS: u32 = 120;
+
+/// Trigger label recorded when emergency overflow compaction executes at or above 95% occupancy.
+pub const COMPACT_TRIGGER_OVERFLOW: &str = "overflow-protection";
+
+/// Hard context occupancy overflow threshold percentage (`95%`) forcing automatic compaction even when auto-compact is disabled.
+pub const COMPACT_OVERFLOW_PROTECT_PCT: u8 = 95;
+
+/// Minimum preserved recent turns during forced overflow compaction.
+pub const COMPACT_MIN_KEEP_TURNS: usize = 2;
+
+/// Status notice shown in Voice Studio while downloading the portable `sherpa-onnx` voice runtime.
+#[cfg(not(target_arch = "wasm32"))]
+pub const MSG_VOICE_DOWNLOADING_RUNTIME: &str = "Downloading portable sherpa-onnx voice runtime…";
+
+/// Suffix appended when an individually oversized chat message is trimmed during emergency context compaction.
+pub const COMPACT_BODY_TRUNCATED_NOTE: &str = "\n… [trimmed for context budget]\n";
+
+/// Status hint shown in Voice Call when Send is tapped before local voice models are installed and no draft exists.
+pub const MSG_VOICE_CALL_FLUSH_NO_MODELS: &str =
+    "Download voice models or enter text in composer to send.";
+
+/// Status hint shown in Voice Call when Send is tapped while the microphone is muted and no draft exists.
+pub const MSG_VOICE_CALL_FLUSH_MUTED: &str =
+    "Microphone is muted — unmute to speak or enter text in composer.";
+
+/// Status hint shown in Voice Call when Send is tapped before any speech buffer or draft text is ready.
+pub const MSG_VOICE_CALL_FLUSH_EMPTY: &str =
+    "Listening… speak clearly or enter text in composer, then tap Send.";
+
+/// Immediate Voice Call status hint shown when the user clicks Download Voice Models.
+pub const MSG_VOICE_CALL_DOWNLOADING_MODELS: &str = "Downloading voice models…";
+
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const ENV_KEY_HOME: &str = "HOME";
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const ENV_KEY_USERPROFILE: &str = "USERPROFILE";
+
+/// JSON field key `version` inside `threads.json`.
+pub(crate) const TKEY_VERSION: &str = "version";
+
+/// JSON field key `active_thread_id` inside `threads.json`.
+pub(crate) const TKEY_ACTIVE_THREAD_ID: &str = "active_thread_id";
+
+/// JSON field key `threads` inside `threads.json`.
+pub(crate) const TKEY_THREADS: &str = "threads";
+
+/// JSON field key `created_at` inside `threads.json`.
+pub(crate) const TKEY_CREATED_AT: &str = "created_at";
+
+/// JSON field key `updated_at` inside `threads.json`.
+pub(crate) const TKEY_UPDATED_AT: &str = "updated_at";
+
+/// JSON field key `title` inside `threads.json`.
+pub(crate) const TKEY_TITLE: &str = "title";
+
+/// JSON field key `messages` inside `threads.json`.
+pub(crate) const TKEY_MESSAGES: &str = "messages";
+
+/// JSON field key `dynamic_blocks` inside `threads.json`.
+pub(crate) const TKEY_DYNAMIC_BLOCKS: &str = "dynamic_blocks";
+
+/// JSON field key `message_blocks` inside `threads.json`.
+pub(crate) const TKEY_MESSAGE_BLOCKS: &str = "message_blocks";
+
+/// JSON field key `message_reasonings` inside `threads.json`.
+pub(crate) const TKEY_MESSAGE_REASONINGS: &str = "message_reasonings";
+
+/// JSON field key `call_records` inside `threads.json`.
+pub(crate) const TKEY_CALL_RECORDS: &str = "call_records";
+
+/// JSON field key `task_charter` inside `threads.json`.
+pub(crate) const TKEY_TASK_CHARTER: &str = "task_charter";
+
+/// JSON field key `coordination_metrics` inside `threads.json`.
+pub(crate) const TKEY_COORDINATION_METRICS: &str = "coordination_metrics";
+
+/// JSON field key `last_run_status` inside `threads.json`.
+pub(crate) const TKEY_LAST_RUN_STATUS: &str = "last_run_status";
+
+/// JSON field key `last_run_duration_secs` inside `threads.json`.
+pub(crate) const TKEY_LAST_RUN_DURATION_SECS: &str = "last_run_duration_secs";
+
+/// JSON field key `queued_prompts` inside `threads.json`.
+pub(crate) const TKEY_QUEUED_PROMPTS: &str = "queued_prompts";
+
+/// JSON field key `author` inside persisted chat messages.
+pub(crate) const TKEY_AUTHOR: &str = "author";
+
+/// JSON field key `timestamp` inside persisted chat messages.
+pub(crate) const TKEY_TIMESTAMP: &str = "timestamp";
+
+/// JSON field key `content` inside persisted chat messages.
+pub(crate) const TKEY_CONTENT: &str = "content";
+
+/// JSON field key `token_usage` inside persisted chat messages.
+pub(crate) const TKEY_TOKEN_USAGE: &str = "token_usage";
+
+/// JSON field key `citations` inside persisted chat messages.
+pub(crate) const TKEY_CITATIONS: &str = "citations";
+
+/// JSON field key `attachments` inside persisted chat messages.
+pub(crate) const TKEY_ATTACHMENTS: &str = "attachments";
+
+/// JSON field key `tool_calls` inside persisted chat messages.
+pub(crate) const TKEY_TOOL_CALLS: &str = "tool_calls";
+
+/// JSON field key `index` inside persisted citation sources.
+pub(crate) const TKEY_INDEX: &str = "index";
+
+/// JSON field key `snippet` inside persisted citation sources.
+pub(crate) const TKEY_SNIPPET: &str = "snippet";
+
+/// JSON field key `mime` inside persisted chat attachments.
+pub(crate) const TKEY_MIME: &str = "mime";
+
+/// JSON field key `size_label` inside persisted chat attachments.
+pub(crate) const TKEY_SIZE_LABEL: &str = "size_label";
+
+/// JSON field key `summary` inside persisted chat tool calls.
+pub(crate) const TKEY_SUMMARY: &str = "summary";
+
+/// JSON field key `status` inside persisted chat tool calls.
+pub(crate) const TKEY_STATUS: &str = "status";
+
+/// Serialized status token for [`ChatToolStatus::Pending`].
+pub(crate) const TVAL_TOOL_PENDING: &str = "pending";
+
+/// Serialized status token for [`ChatToolStatus::Running`].
+pub(crate) const TVAL_TOOL_RUNNING: &str = "running";
+
+/// Serialized status token for [`ChatToolStatus::Succeeded`].
+pub(crate) const TVAL_TOOL_SUCCEEDED: &str = "succeeded";
+
+/// Serialized status token for [`ChatToolStatus::Failed`].
+pub(crate) const TVAL_TOOL_FAILED: &str = "failed";
+
+/// Message identifier prefix stripped when recovering monotonic `next_msg_seq` on startup.
+pub(crate) const TURN_MSG_ID_PREFIX: &str = "turn-";
+
+/// Temporary file extension used for atomic rename writes of `threads.json`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const THREADS_TMP_EXT: &str = "tmp";

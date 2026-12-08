@@ -587,6 +587,13 @@ fn mount_dynamic_import_studio(
 ) -> NodeId {
     let pal: ThemePalette = tokens.get_palette();
     let geo: ThemeGeometry = tokens.get_geometry();
+    let equal_sample_btn_style: Style = style! {
+        FlexGrow(1.0)
+        FlexShrink(1.0)
+        FlexBasis(Length::Px(0.0))
+        MinWidth(Length::Px(0.0))
+        Height(Length::Px(SHELL_ICON_BTN_SIZE_PX))
+    };
     let st_cmd: AgentClientState = state.clone();
     let on_sample_cmd = move |_: &UiEvent| {
         let _: Result<DynamicImportOutcome, PluginActionError> =
@@ -597,6 +604,7 @@ fn mount_dynamic_import_studio(
             label: PLG_BTN_SAMPLE_CMD.to_string()
             tokens: tokens
             small()
+            style: equal_sample_btn_style
             on_click: on_sample_cmd
         }
     };
@@ -611,6 +619,7 @@ fn mount_dynamic_import_studio(
             tokens: tokens
             outline()
             small()
+            style: equal_sample_btn_style
             on_click: on_sample_cli
         }
     };
@@ -625,14 +634,24 @@ fn mount_dynamic_import_studio(
             tokens: tokens
             outline()
             small()
+            style: equal_sample_btn_style
             on_click: on_sample_skill
         }
     };
-    let samples_row: NodeId = EuvActionRow::new()
-        .child(sample_cmd_btn)
-        .child(sample_cli_btn)
-        .child(sample_skill_btn)
-        .mount();
+    let samples_row_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Row
+        AlignItems::Center
+        Gap(SPACE_XS)
+    };
+    let samples_row: NodeId = view! {
+        row {
+            style: samples_row_style
+            { sample_cmd_btn }
+            { sample_cli_btn }
+            { sample_skill_btn }
+        }
+    };
     let path_input: NodeId = view! {
         EuvInput {
             value: state.get_plugin_import_path_input()
@@ -653,26 +672,29 @@ fn mount_dynamic_import_studio(
         let _: Result<DynamicImportOutcome, PluginActionError> =
             st_dir.import_plugin_from_directory(Path::new(trimmed));
     };
+    let import_dir_btn_style: Style = style! {
+        Width(Length::FitContent)
+        FlexShrink(0.0)
+    };
     let import_dir_btn: NodeId = view! {
         EuvButton {
             label: PLG_BTN_IMPORT_FOLDER.to_string()
             tokens: tokens
             outline()
-            small()
+            style: import_dir_btn_style
             on_click: on_import_dir
         }
     };
     let path_row_style: Style = style! {
         Width(Length::Percent(100.0))
         FlexDirection::Row
-        FlexWrap::Wrap
         AlignItems::Center
-        Gap(SPACE_SM)
+        Gap(SPACE_XS)
     };
     let path_input_wrap_style: Style = style! {
         FlexGrow(1.0)
         FlexShrink(1.0)
-        MinWidth(Length::Px(200.0))
+        MinWidth(Length::Px(0.0))
         FlexDirection::Column
     };
     let path_control_row: NodeId = view! {
@@ -704,13 +726,10 @@ fn mount_dynamic_import_studio(
     )
     .style(json_area_style)
     .mount();
-    let json_field: NodeId = view! {
-        EuvField {
-            label: PLG_FIELD_JSON_LABEL.to_string()
-            error: String::new()
-            control: json_input
-            tokens: tokens
-        }
+    let compact_btn_style: Style = style! {
+        Width(Length::FitContent)
+        Height(Length::Px(SHELL_ICON_BTN_SIZE_PX))
+        FlexShrink(0.0)
     };
     let st_json: AgentClientState = state.clone();
     let on_import_json = move |_: &UiEvent| {
@@ -729,6 +748,7 @@ fn mount_dynamic_import_studio(
             label: PLG_BTN_IMPORT_JSON.to_string()
             tokens: tokens
             small()
+            style: compact_btn_style
             on_click: on_import_json
         }
     };
@@ -744,16 +764,59 @@ fn mount_dynamic_import_studio(
             tokens: tokens
             outline()
             small()
+            style: compact_btn_style
             on_click: on_clear_json
         }
     };
-    let json_actions: NodeId = EuvActionRow::new()
-        .child(import_json_btn)
-        .child(clear_json_btn)
-        .mount();
+    let json_lbl_style: Style = style! {
+        FontSize(12.5)
+        FontWeight::Medium
+        TextColor(pal.get_foreground())
+        FlexGrow(1.0)
+        FlexShrink(1.0)
+        MinWidth(Length::Px(0.0))
+        Overflow::Hidden
+        TextOverflow::Ellipsis
+    };
+    let json_hdr_btns_style: Style = style! {
+        FlexDirection::Row
+        AlignItems::Center
+        Gap(SPACE_XS)
+        FlexShrink(0.0)
+    };
+    let json_hdr_row_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Row
+        AlignItems::Center
+        JustifyContent::SpaceBetween
+        Gap(SPACE_XS)
+    };
+    let json_block_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Column
+        Gap(6.0)
+    };
+    let json_block: NodeId = view! {
+        column {
+            style: json_block_style
+            row {
+                style: json_hdr_row_style
+                text {
+                    style: json_lbl_style
+                    { PLG_FIELD_JSON_LABEL }
+                }
+                row {
+                    style: json_hdr_btns_style
+                    { import_json_btn }
+                    { clear_json_btn }
+                }
+            }
+            { json_input }
+        }
+    };
     let notice_sig: Signal<String> = state.get_plugin_status_notice();
     let build_notice = move || -> Vec<NodeId> {
-        let cur_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let cur_tok: ThemeTokens = use_live_tokens(tokens);
         let msg: String = notice_sig.get();
         if msg.trim().is_empty() {
             return Vec::new();
@@ -859,8 +922,7 @@ fn mount_dynamic_import_studio(
             }
             { divider }
             { path_field }
-            { json_field }
-            { json_actions }
+            { json_block }
             column {
                 style: notice_host_style
                 bind_children: build_notice
@@ -1032,7 +1094,9 @@ fn mount_plugin_card(
         ));
     }
     let chips_row_style: Style = style! {
-        Width(Length::Percent(100.0))
+        FlexGrow(1.0)
+        FlexShrink(1.0)
+        MinWidth(Length::Px(120.0))
         FlexDirection::Row
         FlexWrap::Wrap
         AlignItems::Center
@@ -1052,8 +1116,12 @@ fn mount_plugin_card(
         },
         (),
     );
-    let mut footer_actions: EuvActionRow = EuvActionRow::new();
-    let mut has_footer_actions: bool = false;
+    let card_btn_style: Style = style! {
+        Width(Length::FitContent)
+        Height(Length::Px(SHELL_ICON_BTN_SIZE_PX))
+        FlexShrink(0.0)
+    };
+    let mut action_btns: Vec<NodeId> = Vec::new();
     let first_nav_view: Option<String> = manifest
         .get_views()
         .iter()
@@ -1072,11 +1140,11 @@ fn mount_plugin_card(
                 tokens: tokens
                 outline()
                 small()
+                style: card_btn_style
                 on_click: on_open
             }
         };
-        footer_actions = footer_actions.child(open_btn);
-        has_footer_actions = true;
+        action_btns.push(open_btn);
     }
     if snap.get_can_reload() {
         let st_rel: AgentClientState = state.clone();
@@ -1090,11 +1158,11 @@ fn mount_plugin_card(
                 tokens: tokens
                 outline()
                 small()
+                style: card_btn_style
                 on_click: on_rel
             }
         };
-        footer_actions = footer_actions.child(rel_btn);
-        has_footer_actions = true;
+        action_btns.push(rel_btn);
     }
     if snap.get_can_uninstall() {
         let st_rm: AgentClientState = state.clone();
@@ -1108,11 +1176,11 @@ fn mount_plugin_card(
                 tokens: tokens
                 destructive()
                 small()
+                style: card_btn_style
                 on_click: on_rm
             }
         };
-        footer_actions = footer_actions.child(rm_btn);
-        has_footer_actions = true;
+        action_btns.push(rm_btn);
     }
     let card_opacity: f32 = if !is_enabled && !is_locked { 0.80 } else { 1.0 };
     let card_style: Style = style! {
@@ -1124,6 +1192,44 @@ fn mount_plugin_card(
         Border::new(geo.get_border_width(), pal.get_border())
         Radius(card_radius)
         Opacity(card_opacity)
+    };
+    let footer_row_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Row
+        FlexWrap::Wrap
+        AlignItems::Center
+        JustifyContent::SpaceBetween
+        Gap(SPACE_SM)
+    };
+    let bottom_row: NodeId = if action_btns.is_empty() {
+        chips_row
+    } else {
+        let actions_cluster_style: Style = style! {
+            FlexDirection::Row
+            AlignItems::Center
+            Gap(SPACE_XS)
+            FlexShrink(0.0)
+        };
+        let actions_cluster: NodeId = view! {
+            row {
+                style: actions_cluster_style
+            }
+        };
+        ctx.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                for btn in action_btns.into_iter() {
+                    tree.append_child(actions_cluster, btn);
+                }
+            },
+            (),
+        );
+        view! {
+            row {
+                style: footer_row_style
+                { chips_row }
+                { actions_cluster }
+            }
+        }
     };
     let card: NodeId = view! {
         column {
@@ -1157,7 +1263,7 @@ fn mount_plugin_card(
                 style: desc_style
                 { manifest.get_description().clone() }
             }
-            { chips_row }
+            { bottom_row }
         }
     };
     if let Some(err_text) = snap.last_error_ref() {
@@ -1172,17 +1278,6 @@ fn mount_plugin_card(
         ctx.get_scene().with_write(
             |tree: &mut SceneTree| {
                 tree.append_child(card, err_alert);
-            },
-            (),
-        );
-    }
-    if has_footer_actions {
-        let footer_div: NodeId = EuvDivider::horizontal(tokens).mount();
-        let actions_node: NodeId = footer_actions.mount();
-        ctx.get_scene().with_write(
-            |tree: &mut SceneTree| {
-                tree.append_child(card, footer_div);
-                tree.append_child(card, actions_node);
             },
             (),
         );
@@ -1222,12 +1317,18 @@ pub fn mount_plugins_panel(state: &AgentClientState, tokens: ThemeTokens) -> Nod
     let on_refresh = move |_: &UiEvent| {
         st_refresh.refresh_plugin_snapshots();
     };
+    let refresh_btn_style: Style = style! {
+        Width(Length::FitContent)
+        Height(Length::Px(SHELL_ICON_BTN_SIZE_PX))
+        FlexShrink(0.0)
+    };
     let refresh_btn: NodeId = view! {
         EuvButton {
             label: PLG_BTN_REFRESH.to_string()
             tokens: live_tok
             outline()
             small()
+            style: refresh_btn_style
             on_click: on_refresh
         }
     };
@@ -1256,7 +1357,6 @@ pub fn mount_plugins_panel(state: &AgentClientState, tokens: ThemeTokens) -> Nod
     let hdr_row_style: Style = style! {
         Width(Length::Percent(100.0))
         FlexDirection::Row
-        FlexWrap::Wrap
         AlignItems::Center
         JustifyContent::SpaceBetween
         Gap(SPACE_SM)
@@ -1284,7 +1384,7 @@ pub fn mount_plugins_panel(state: &AgentClientState, tokens: ThemeTokens) -> Nod
     };
     let snaps_sig: Signal<Vec<PluginStatusSnapshot>> = state.get_plugin_snapshots();
     let build_kpi = move || -> Vec<NodeId> {
-        let cur_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let cur_tok: ThemeTokens = use_live_tokens(tokens);
         let list: Vec<PluginStatusSnapshot> = snaps_sig.get();
         vec![mount_plugin_kpi_strip(&list, cur_tok)]
     };
@@ -1316,13 +1416,15 @@ pub fn mount_plugins_panel(state: &AgentClientState, tokens: ThemeTokens) -> Nod
     let tabs_wrap_style: Style = style! {
         FlexGrow(1.0)
         FlexShrink(1.0)
-        MinWidth(Length::Px(280.0))
+        FlexBasis(Length::Px(240.0))
+        MinWidth(Length::Px(0.0))
         FlexDirection::Column
     };
     let search_wrap_style: Style = style! {
         FlexGrow(1.0)
         FlexShrink(1.0)
-        MinWidth(Length::Px(200.0))
+        FlexBasis(Length::Px(180.0))
+        MinWidth(Length::Px(0.0))
         MaxWidth(Length::Px(340.0))
         FlexDirection::Column
     };
@@ -1352,7 +1454,7 @@ pub fn mount_plugins_panel(state: &AgentClientState, tokens: ThemeTokens) -> Nod
     let prefs_sig: Signal<UserPreferences> = state.get_user_preferences();
     let st_cards: AgentClientState = state.clone();
     let build_cards = move || -> Vec<NodeId> {
-        let cur_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let cur_tok: ThemeTokens = use_live_tokens(tokens);
         let cur_geo: ThemeGeometry = cur_tok.get_geometry();
         let prefs: UserPreferences = prefs_sig.get();
         let (_, card_pad, _): (f32, f32, f32) = resolve_plugin_density_metrics(prefs.get_density());

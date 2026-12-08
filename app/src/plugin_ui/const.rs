@@ -146,6 +146,9 @@ pub const PUI_VOICE_RUNTIME_TITLE: &str = "Portable Runtime (sherpa-onnx)";
 /// Voice Studio badge shown when the local open-source TTS/STT runtime binary is ready.
 pub const PUI_VOICE_RUNTIME_READY: &str = "Runtime Ready";
 
+/// Voice Studio accessible label for dismissing a notice or error alert.
+pub const PUI_VOICE_BTN_DISMISS: &str = "Dismiss voice notice";
+
 /// Voice Studio badge shown when the portable runtime binary is not yet installed.
 pub const PUI_VOICE_RUNTIME_MISSING: &str = "Auto-installs on Download";
 

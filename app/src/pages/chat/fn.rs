@@ -1,5 +1,40 @@
 use super::*;
 
+/// Expands assistant chat bubble width and trims side padding on ultra-narrow (`< 360px`) mobile viewports so embedded collapsed code-block headers never clip.
+///
+/// # Arguments
+///
+/// - `NodeId` - Root node returned by `EuvChatMessage::mount`.
+fn adapt_ultra_narrow_chat_bubble(msg_root: NodeId) {
+    let ctx: Context = current_context();
+    ctx.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            let root_w: f32 = tree
+                .get_node(tree.get_root())
+                .map(|node: &SceneNode| node.get_layout_box().get_bounds().get_width())
+                .unwrap_or(0.0);
+            if root_w <= 0.0 || root_w >= 360.0 {
+                return;
+            }
+            let children: Vec<NodeId> = tree.children_vec(msg_root);
+            for child_id in children.into_iter() {
+                if let Some(node) = tree.get_node_mut(child_id) {
+                    let max_w: Length = node.style_ref().get_layout().get_max_width();
+                    if matches!(max_w, Length::Percent(pct) if (pct - 92.0).abs() <= 0.5) {
+                        let _: &mut LayoutStyle = node
+                            .get_mut_style()
+                            .get_mut_layout()
+                            .set_max_width(Length::Percent(100.0))
+                            .set_padding(Edges::new(10.0, 6.0, 10.0, 6.0));
+                        tree.mark_dirty(child_id, DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT);
+                    }
+                }
+            }
+        },
+        (),
+    );
+}
+
 /// Computes logical spacing tuples `(lane_pad, msg_gap, card_pad)` from [`UiDensity`] and viewport compactness.
 ///
 /// # Arguments
@@ -313,7 +348,19 @@ fn mount_quick_connect_card(
         (PRESET_ID_OPENROUTER, CHAT_PRESET_LBL_OPENROUTER),
         (PRESET_ID_OLLAMA, CHAT_PRESET_LBL_OLLAMA),
     ];
-    let mut pill_row: EuvActionRow = EuvActionRow::new();
+    let st_cfg: AgentClientState = state.clone();
+    let on_cfg = move |_: &UiEvent| {
+        st_cfg.push_overlay(OverlayLayer::ModelsModal);
+    };
+    let configure_btn: NodeId = view! {
+        EuvButton {
+            label: CHAT_BTN_CONFIGURE_MODEL.to_string()
+            tokens: tokens
+            small()
+            on_click: on_cfg
+        }
+    };
+    let mut pill_row: EuvActionRow = EuvActionRow::new().child(configure_btn);
     for (preset_id, short_label) in wanted_presets.into_iter() {
         if let Some(found) = all_presets
             .iter()
@@ -337,20 +384,7 @@ fn mount_quick_connect_card(
             pill_row = pill_row.child(btn);
         }
     }
-    let st_cfg: AgentClientState = state.clone();
-    let on_cfg = move |_: &UiEvent| {
-        st_cfg.push_overlay(OverlayLayer::ModelsModal);
-    };
-    let configure_btn: NodeId = view! {
-        EuvButton {
-            label: CHAT_BTN_CONFIGURE_MODEL.to_string()
-            tokens: tokens
-            small()
-            on_click: on_cfg
-        }
-    };
     let presets_node: NodeId = pill_row.mount();
-    let actions_node: NodeId = EuvActionRow::new().child(configure_btn).mount();
     let cpu_icon_style: Style = style! {
         Width(Length::Px(16.0))
         Height(Length::Px(16.0))
@@ -428,7 +462,6 @@ fn mount_quick_connect_card(
                 { CHAT_QC_SUB }
             }
             { presets_node }
-            { actions_node }
         }
     }
 }
@@ -1780,15 +1813,17 @@ where
         format!("{CHAT_REASONING_TITLE} {summary_text}")
     };
     let header_style: Style = style! {
-        Width(Length::Percent(100.0))
+        FlexGrow(1.0)
+        FlexShrink(1.0)
+        MinWidth(Length::Px(0.0))
+        Height(Length::Px(CHAT_INSPECTOR_MINI_CHIP_HEIGHT_PX))
         FlexDirection::Row
         AlignItems::Center
         Gap(6.0)
-        Padding(Edges::new(6.0, 10.0, 6.0, 10.0))
+        Padding(Edges::new(0.0, 8.0, 0.0, 8.0))
         Background(COLOR_TRANSPARENT)
         Radius(card_radius)
         CursorIcon::Pointer
-        FlexShrink(0.0)
     };
     let header_row: NodeId = view! {
         row {
@@ -1816,6 +1851,20 @@ where
         Radius(card_radius)
     }
     .get_paint();
+    let header_bar_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Row
+        AlignItems::Center
+        Gap(SPACE_XS)
+        Padding(Edges::new(4.0, if is_expanded { 8.0 } else { 4.0 }, 4.0, 4.0))
+        FlexShrink(0.0)
+    };
+    let header_bar: NodeId = view! {
+        row {
+            style: header_bar_style
+            { header_row }
+        }
+    };
     let card_style: Style = style! {
         Width(Length::Percent(100.0))
         FlexDirection::Column
@@ -1828,10 +1877,10 @@ where
     let card_node: NodeId = view! {
         column {
             style: card_style
-            { header_row }
+            { header_bar }
         }
     };
-    let body_opt: Option<NodeId> = if is_expanded {
+    let (copy_btn_opt, body_opt): (Option<NodeId>, Option<NodeId>) = if is_expanded {
         let well_bg: Color = blend_over(pal.get_muted().with_alpha(150), pal.get_card());
         let well_fg: Color = pal.readable_foreground_with(pal.get_foreground(), well_bg);
         let body_copy: String = reasoning_text.trim().to_string();
@@ -1852,13 +1901,6 @@ where
                 );
             },
         );
-        let tools_row_style: Style = style! {
-            Width(Length::Percent(100.0))
-            FlexDirection::Row
-            AlignItems::Center
-            JustifyContent::End
-            FlexShrink(0.0)
-        };
         let reasoning_text_style: Style = style! {
             Width(Length::Percent(100.0))
             MaxWidth(Length::Percent(100.0))
@@ -1887,17 +1929,12 @@ where
         let body_wrap_style: Style = style! {
             Width(Length::Percent(100.0))
             FlexDirection::Column
-            Gap(6.0)
             Padding(Edges::new(2.0, 10.0, 10.0, 10.0))
             FlexShrink(0.0)
         };
         let body_node: NodeId = view! {
             column {
                 style: body_wrap_style
-                row {
-                    style: tools_row_style
-                    { copy_btn }
-                }
                 scroll {
                     style: scroll_well_style
                     column {
@@ -1910,15 +1947,18 @@ where
                 }
             }
         };
-        Some(body_node)
+        (Some(copy_btn), Some(body_node))
     } else {
-        None
+        (None, None)
     };
     let ctx: Context = current_context();
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
             if let Some(node) = tree.get_node_mut(header_row) {
                 let _: &mut SceneNode = node.set_hover_style(Some(header_hover));
+            }
+            if let Some(copy_btn) = copy_btn_opt {
+                tree.append_child(header_bar, copy_btn);
             }
             if let Some(body) = body_opt {
                 tree.append_child(card_node, body);
@@ -2899,7 +2939,9 @@ pub fn mount_chat_panel(
                 if !msg.get_citations().is_empty() {
                     msg_widget = msg_widget.citations(Signal::new(msg.get_citations().clone()));
                 }
-                nodes.push(msg_widget.mount());
+                let mounted_msg: NodeId = msg_widget.mount();
+                adapt_ultra_narrow_chat_bubble(mounted_msg);
+                nodes.push(mounted_msg);
             }
             if let Some(inline_blocks) = blocks_map.get(msg.get_id()) {
                 for block in inline_blocks.iter() {
@@ -3188,6 +3230,7 @@ pub fn mount_chat_panel(
                 );
             })
             .mount();
+            adapt_ultra_narrow_chat_bubble(live_msg);
             nodes.push(live_msg);
         } else if !has_reasoning && live_calls.is_empty() {
             nodes.push(mount_streaming_working_indicator(live_tok));
@@ -3414,13 +3457,17 @@ pub fn mount_chat_panel(
             let is_recording: bool = voice_recording_sig.get();
             let is_busy: bool = voice_busy_sig.get();
             let is_speaking: bool = voice_speaking_sig.get();
-            let notice: String = voice_notice_sig.get();
+            let raw_notice: String = voice_notice_sig.get();
+            let clean_notice: String = raw_notice
+                .replace(['\r', '\n'], CHAT_VOICE_NOTICE_LINE_SEP)
+                .trim()
+                .to_string();
             if is_recording {
                 notice_opt = Some(CHAT_VOICE_BTN_RECORDING.to_string());
             } else if is_busy {
                 notice_opt = Some(CHAT_VOICE_BTN_TRANSCRIBING.to_string());
-            } else if !notice.trim().is_empty() {
-                notice_opt = Some(notice);
+            } else if !clean_notice.is_empty() {
+                notice_opt = Some(clean_notice);
             }
             let mic_tone: ComposerChipTone = if is_recording {
                 ComposerChipTone::PrimaryActive
@@ -3530,6 +3577,11 @@ pub fn mount_chat_panel(
             chips.push(queue_chip);
         }
         if let Some(notice_text) = notice_opt {
+            let notice_max_w: f32 = if is_compact {
+                CHAT_VOICE_NOTICE_MAX_WIDTH_COMPACT_PX
+            } else {
+                CHAT_VOICE_NOTICE_MAX_WIDTH_PX
+            };
             let notice_style: Style = style! {
                 FontSize(11.5)
                 TextColor(lp.get_muted_foreground())
@@ -3538,6 +3590,7 @@ pub fn mount_chat_panel(
                 FlexGrow(1.0)
                 FlexShrink(1.0)
                 MinWidth(Length::Px(0.0))
+                MaxWidth(Length::Px(notice_max_w))
             };
             let notice_node: NodeId = view! {
                 text {

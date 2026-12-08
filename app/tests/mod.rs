@@ -8,6 +8,7 @@ mod plugins_e2e;
 mod theme_parity;
 mod tool_approval;
 mod ui_anomaly;
+mod wave9;
 
 use std::{
     any::Any,
@@ -25,9 +26,12 @@ use std::{
 };
 
 use {
-    euv_automation::{UiAnomalyAuditConfig, UiAnomalyAuditor, UiAnomalyReport},
+    euv_automation::{UiAnomalyAuditConfig, UiAnomalyAuditor, UiAnomalyReport, UiAnomalySeverity},
     serde_json::Value,
 };
 
 use super::*;
-use common::r#fn::{init_test_git_repo, lock_ui_runtime, make_app_temp_dir, seed_sample_workspace};
+use common::r#fn::{
+    init_test_git_repo, lock_ui_runtime, make_app_temp_dir, seed_sample_workspace,
+    settle_app_animations,
+};
