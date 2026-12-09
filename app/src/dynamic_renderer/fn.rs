@@ -192,7 +192,7 @@ pub fn mount_dynamic_ui_block(
             highlight_lines,
         } => {
             let mut block_widget: EuvCodeBlock = EuvCodeBlock::new(code.clone(), live_tok);
-            block_widget.set_language(language.clone());
+            block_widget.set_language(EuvCodeLanguage::from(language.as_str()));
             block_widget.set_filename(Some(filename.clone()));
             block_widget.set_show_line_numbers(true);
             block_widget.set_highlight_lines(highlight_lines.clone());
@@ -874,16 +874,22 @@ pub fn mount_pending_approval_dock(state: &AgentClientState, tokens: ThemeTokens
         }
         nodes
     };
+    let ctx: Context = current_context();
+    let vp_sig: Signal<Size> = ctx.get_viewport_size();
+    let init_max_h: f32 = (vp_sig.get_untracked().get_height() * 0.42).clamp(160.0, 300.0);
     let dock_style: Style = style! {
         Width(Length::Percent(100.0))
+        MaxHeight(Length::Px(init_max_h))
+        MinHeight(Length::Px(0.0))
         if has_initial { Display::Flex } else { Display::None }
         FlexDirection::Column
         Gap(SPACE_XS)
+        Overflow::Scroll
         FlexShrink(0.0)
     };
     let mut dock_node: NodeId = NodeId::default();
     let root: NodeId = view! {
-        column {
+        scroll {
             node_ref: dock_node
             style: dock_style
             role: A11yRole::Group
@@ -891,9 +897,24 @@ pub fn mount_pending_approval_dock(state: &AgentClientState, tokens: ThemeTokens
             bind_children: build_pending_cards
         }
     };
-    let ctx: Context = current_context();
     let handle_vis: SceneHandle = ctx.get_scene().clone();
+    let handle_vp: SceneHandle = ctx.get_scene().clone();
     let (vis_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        let _: Effect = Effect::new(move || {
+            let next_max_h: f32 = (vp_sig.get().get_height() * 0.42).clamp(160.0, 300.0);
+            handle_vp.with_write(
+                |tree: &mut SceneTree| {
+                    if let Some(node) = tree.get_node_mut(dock_node) {
+                        let _: &mut LayoutStyle = node
+                            .get_mut_style()
+                            .get_mut_layout()
+                            .set_max_height(Length::Px(next_max_h));
+                        tree.mark_dirty(dock_node, DIRTY_LAYOUT | DIRTY_PAINT);
+                    }
+                },
+                (),
+            );
+        });
         Effect::new(move || {
             let has_pending: bool = blocks_sig
                 .get()
@@ -2509,7 +2530,7 @@ fn mount_euv_dynamic_node(
             let init_code: String =
                 interpolate_dynamic_template(code, &app_state_sig.get_untracked());
             let mut widget: EuvCodeBlock = EuvCodeBlock::new(init_code, live_tok);
-            widget.set_language(language.clone());
+            widget.set_language(EuvCodeLanguage::from(language.as_str()));
             if !filename.trim().is_empty() {
                 widget.set_filename(Some(filename.clone()));
             }

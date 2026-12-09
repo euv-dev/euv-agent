@@ -281,11 +281,11 @@ pub fn animate_modal_exit(
     }
     let bg_out: NodeTransition =
         NodeTransition::fade(backdrop, cur_bg_op, 0.0, MOTION_MODAL_EXIT_SECS, true)
-            .with_easing(MOTION_EASE_DEFAULT);
+            .with_easing(MOTION_EASE_EXIT);
     tree.start_transition(bg_out);
     let dialog_out: NodeTransition = NodeTransition::for_node(dialog)
         .with_duration(MOTION_MODAL_EXIT_SECS)
-        .with_easing(MOTION_EASE_DEFAULT)
+        .with_easing(MOTION_EASE_EXIT)
         .with_opacity(cur_dlg_op, 0.0)
         .with_offset(
             Point::new(cur_tx, cur_ty),
@@ -402,7 +402,7 @@ pub fn animate_drawer_exit(
     }
     let bg_out: NodeTransition =
         NodeTransition::fade(backdrop, cur_bg_op, 0.0, MOTION_DRAWER_EXIT_SECS, true)
-            .with_easing(MOTION_EASE_DEFAULT);
+            .with_easing(MOTION_EASE_EXIT);
     tree.start_transition(bg_out);
     let panel_out: NodeTransition = NodeTransition::slide_fade(
         panel,
@@ -413,7 +413,7 @@ pub fn animate_drawer_exit(
         MOTION_DRAWER_EXIT_SECS,
         false,
     )
-    .with_easing(MOTION_EASE_DEFAULT);
+    .with_easing(MOTION_EASE_EXIT);
     tree.start_transition(panel_out);
 }
 
@@ -609,11 +609,11 @@ pub fn animate_fullscreen_sheet_exit(
     }
     let bg_out: NodeTransition =
         NodeTransition::fade(backdrop, cur_bg_op, 0.0, MOTION_FULLSCREEN_EXIT_SECS, true)
-            .with_easing(MOTION_EASE_DEFAULT);
+            .with_easing(MOTION_EASE_EXIT);
     tree.start_transition(bg_out);
     let sheet_out: NodeTransition = NodeTransition::for_node(surface)
         .with_duration(MOTION_FULLSCREEN_EXIT_SECS)
-        .with_easing(MOTION_EASE_DEFAULT)
+        .with_easing(MOTION_EASE_EXIT)
         .with_opacity(cur_surface_op, 0.0)
         .with_offset(Point::new(0.0, cur_ty), Point::new(0.0, slide_y))
         .with_scale(cur_sc, MOTION_FULLSCREEN_FROM_SCALE)

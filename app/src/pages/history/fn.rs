@@ -1,18 +1,82 @@
 use super::*;
 
-/// Attaches a hover [`PaintStyle`] to `node_id` in the active scene tree.
+/// Attaches reactive hover + pressed surface feedback and keyboard focusability onto a sidebar row node.
 ///
 /// # Arguments
 ///
 /// - `NodeId` - Target mounted scene node handle.
-/// - `PaintStyle` - Hover paint preserving exact idle corner radius.
-fn attach_history_hover_paint(node_id: NodeId, hover_paint: PaintStyle) {
-    let ctx: Context = current_context();
+/// - `Color` - Resting background color.
+/// - `Color` - Hover background color.
+/// - `Color` - Pressed background color.
+/// - `Border` - Hover-invariant border preserved across all interaction states.
+/// - `f32` - Corner radius in logical pixels.
+fn attach_history_interactive_paint(
+    node_id: NodeId,
+    idle_bg: Color,
+    hover_bg: Color,
+    press_bg: Color,
+    border: Border,
+    radius: f32,
+) {
+    let mut ctx: Context = current_context();
+    let hov_sig: Signal<bool> = Signal::new(false);
+    let press_sig: Signal<bool> = Signal::new(false);
+    let h_scene: SceneHandle = ctx.get_scene().clone();
+    ctx.on_pointer_enter(node_id, move |_: &UiEvent| {
+        let _: bool = hov_sig.set_if_changed(true);
+    });
+    ctx.on_pointer_leave(node_id, move |_: &UiEvent| {
+        let _: bool = hov_sig.set_if_changed(false);
+        let _: bool = press_sig.set_if_changed(false);
+    });
+    ctx.on_pointer_down(node_id, move |_: &UiEvent| {
+        let _: bool = press_sig.set_if_changed(true);
+    });
+    ctx.on_pointer_up(node_id, move |_: &UiEvent| {
+        let _: bool = press_sig.set_if_changed(false);
+    });
+    ctx.on_pointer_cancel(node_id, move |_: &UiEvent| {
+        let _: bool = press_sig.set_if_changed(false);
+    });
+    let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        Effect::new(move || {
+            let is_hov: bool = hov_sig.get();
+            let is_press: bool = press_sig.get();
+            let next_bg: Color = if is_press {
+                press_bg
+            } else if is_hov {
+                hover_bg
+            } else {
+                idle_bg
+            };
+            h_scene.with_write(
+                |tree: &mut SceneTree| {
+                    if let Some(node) = tree.get_node_mut(node_id) {
+                        let _: &mut PaintStyle = node
+                            .get_mut_style()
+                            .get_mut_paint()
+                            .set_background(Some(next_bg))
+                            .set_border(border);
+                        tree.mark_dirty(node_id, DIRTY_PAINT);
+                    }
+                },
+                (),
+            );
+        })
+    });
+    let hover_paint: PaintStyle = style! {
+        Background(hover_bg)
+        Border::new(border.get_width(), border.get_color())
+        Radius(radius)
+    }
+    .get_paint();
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
             if let Some(node) = tree.get_node_mut(node_id) {
                 let _: &mut SceneNode = node.set_hover_style(Some(hover_paint));
+                let _: &mut InteractionState = node.get_mut_interaction().set_focusable(true);
             }
+            tree.attach_scope(node_id, scope);
         },
         (),
     );
@@ -49,60 +113,6 @@ fn mark_history_nodes_theme_owned(nodes: &[NodeId]) {
         },
         (),
     );
-}
-
-/// Paints a compiled-in pure-Rust GPU vector workspace folder icon into `dl` inside `bounds`.
-///
-/// # Arguments
-///
-/// - `Rect` - Target logical bounding rectangle.
-/// - `&mut DisplayList` - Destination vector display list.
-/// - `Color` - Active theme foreground/accent color.
-fn draw_history_folder_icon(bounds: Rect, dl: &mut DisplayList, color: Color) {
-    let bx: f32 = bounds.get_x();
-    let by: f32 = bounds.get_y();
-    let bw: f32 = bounds.get_width();
-    let bh: f32 = bounds.get_height();
-    let tab_w: f32 = (bw * 0.44).max(4.5);
-    let tab_h: f32 = (bh * 0.20).max(2.4);
-    dl.push(DrawCommand::FillRoundedRect {
-        rect: Rect::new(bx + 1.0, by + 2.0, tab_w, tab_h + 0.8),
-        color: color.with_alpha(200),
-        radius: CornerRadius::all(1.2),
-        border: Border::default(),
-    });
-    let body_y: f32 = by + 2.0 + tab_h * 0.72;
-    let body_h: f32 = (bh - (body_y - by) - 1.8).max(6.0);
-    dl.push(DrawCommand::FillRoundedRect {
-        rect: Rect::new(bx + 1.0, body_y, (bw - 2.0).max(8.0), body_h),
-        color,
-        radius: CornerRadius::all(1.8),
-        border: Border::default(),
-    });
-}
-
-/// Paints a compiled-in pure-Rust GPU vector warning exclamation icon (`!`) inside a compact status pill.
-///
-/// # Arguments
-///
-/// - `Rect` - Target logical bounding rectangle.
-/// - `&mut DisplayList` - Destination vector display list.
-/// - `Color` - Active readable badge foreground color.
-fn draw_history_warning_icon(bounds: Rect, dl: &mut DisplayList, color: Color) {
-    let cx: f32 = bounds.get_x() + bounds.get_width() * 0.5;
-    let by: f32 = bounds.get_y();
-    let bh: f32 = bounds.get_height();
-    dl.push(DrawCommand::Line {
-        from: Point::new(cx, by + bh * 0.16),
-        to: Point::new(cx, by + bh * 0.60),
-        color,
-        width: 1.5,
-    });
-    dl.push(DrawCommand::Circle {
-        center: Point::new(cx, by + bh * 0.80),
-        radius: 0.95,
-        color,
-    });
 }
 
 /// Builds the status pill badge node and formatted metadata line for one conversation thread row.
@@ -156,7 +166,7 @@ fn build_thread_status_decoration(
                 PointerEvents::None
             };
             let paint_warn = move |bounds: Rect, dl: &mut DisplayList| {
-                draw_history_warning_icon(bounds, dl, badge_fg);
+                draw_exquisite_icon_by_key(ICON_KEY_WARNING, bounds, dl, badge_fg);
             };
             let txt_style: Style = style! {
                 FontSize(10.0)
@@ -470,7 +480,7 @@ pub fn mount_history_pane(state: &AgentClientState, tokens: ThemeTokens) -> Node
         };
         let folder_color: Color = cp.get_primary();
         let paint_folder = move |bounds: Rect, dl: &mut DisplayList| {
-            draw_history_folder_icon(bounds, dl, folder_color);
+            draw_exquisite_icon_by_key(ICON_KEY_FILES, bounds, dl, folder_color);
         };
         let brand_style: Style = style! {
             FontSize(cg.get_font_body())
@@ -533,10 +543,10 @@ pub fn mount_history_pane(state: &AgentClientState, tokens: ThemeTokens) -> Node
         }
     };
     let sec_label_style: Style = style! {
-        FontSize(10.0)
+        FontSize(11.0)
         FontWeight::SemiBold
         TextColor(pal.get_muted_foreground())
-        Padding(Edges::new(SPACE_XS, SPACE_SM, 2.0, SPACE_SM))
+        Padding(Edges::new(SPACE_XS, SPACE_SM, 4.0, SPACE_SM))
     };
     let hist_loc: AppLocale = state.active_locale_untracked();
     let sec_ws_title: &str = t(hist_loc, I18N_KEY_SIDEBAR_WORKSPACE);
@@ -580,50 +590,61 @@ pub fn mount_history_pane(state: &AgentClientState, tokens: ThemeTokens) -> Node
             let label_text: String =
                 localized_plugin_view_title(nav_loc, &target_vid, view_spec.get_title());
             let is_active: bool = active_vid == target_vid;
-            let row_bg: Color = if is_active {
-                lp.get_accent()
-            } else {
-                COLOR_TRANSPARENT
-            };
+            let idle_surf: SurfaceColors =
+                lp.interaction_colors(InteractionRole::NavItem, is_active, false, false);
+            let hov_surf: SurfaceColors =
+                lp.interaction_colors(InteractionRole::NavItem, is_active, true, false);
+            let press_surf: SurfaceColors =
+                lp.interaction_colors(InteractionRole::NavItem, is_active, true, true);
+            let row_bg: Color = idle_surf.get_bg();
             let txt_weight: FontWeight = if is_active {
-                FontWeight::Medium
+                FontWeight::SemiBold
             } else {
                 FontWeight::Normal
             };
-            let base_fg: Color = if is_active {
-                lp.get_foreground()
+            let base_fg: Color = idle_surf.get_fg();
+            let row_h: f32 = lg.get_control_sm().max(34.0);
+            let row_r: f32 = lg.get_radius_md();
+            let pill_bg: Color = if is_active {
+                idle_surf.get_border()
             } else {
-                lp.get_muted_foreground()
+                COLOR_TRANSPARENT
+            };
+            let pill_style: Style = style! {
+                Width(Length::Px(3.5))
+                Height(Length::Px(18.0))
+                Radius(RADIUS_PILL)
+                Background(pill_bg)
+                FlexShrink(0.0)
+                PointerEvents::None
             };
             let row_style: Style = style! {
                 Width(Length::Percent(100.0))
-                Height(Length::Px(32.0))
+                Height(Length::Px(row_h))
                 FlexDirection::Row
                 AlignItems::Center
                 Gap(SPACE_SM)
-                Padding(Edges::new(0.0, SPACE_SM, 0.0, SPACE_SM))
-                Radius(lg.get_radius_sm())
+                Padding(Edges::new(0.0, SPACE_SM, 0.0, 4.0))
+                Radius(row_r)
                 Background(row_bg)
                 FlexShrink(0.0)
                 CursorIcon::Pointer
             };
             let icon_style: Style = style! {
-                Width(Length::Px(15.0))
-                Height(Length::Px(15.0))
+                Width(Length::Px(16.0))
+                Height(Length::Px(16.0))
                 FlexShrink(0.0)
                 PointerEvents::None
             };
             let paint_nav_icon = move |bounds: Rect, dl: &mut DisplayList| {
                 let cur_pal: ThemePalette = live_tokens_untracked(live_tok).get_palette();
-                let fg: Color = if is_active {
-                    cur_pal.get_foreground()
-                } else {
-                    cur_pal.get_muted_foreground()
-                };
+                let fg: Color = cur_pal
+                    .interaction_colors(InteractionRole::NavItem, is_active, false, false)
+                    .get_fg();
                 draw_exquisite_icon_by_key(&icon_key, bounds, dl, fg);
             };
             let txt_style: Style = style! {
-                FontSize(13.0)
+                FontSize(13.5)
                 txt_weight
                 TextColor(base_fg)
                 FlexGrow(1.0)
@@ -645,6 +666,9 @@ pub fn mount_history_pane(state: &AgentClientState, tokens: ThemeTokens) -> Node
                     role: A11yRole::Button
                     a11y_label: nav_a11y
                     on_click: on_click
+                    view {
+                        style: pill_style
+                    }
                     canvas {
                         style: icon_style
                         painter: paint_nav_icon
@@ -655,12 +679,14 @@ pub fn mount_history_pane(state: &AgentClientState, tokens: ThemeTokens) -> Node
                     }
                 }
             };
-            let nav_hover: PaintStyle = style! {
-                Background(lp.get_accent())
-                Radius(lg.get_radius_sm())
-            }
-            .get_paint();
-            attach_history_hover_paint(item, nav_hover);
+            attach_history_interactive_paint(
+                item,
+                row_bg,
+                hov_surf.get_bg(),
+                press_surf.get_bg(),
+                Border::new(0.0, COLOR_TRANSPARENT),
+                row_r,
+            );
             nodes.push(item);
         }
         mark_history_nodes_theme_owned(&nodes);
@@ -690,10 +716,10 @@ pub fn mount_history_pane(state: &AgentClientState, tokens: ThemeTokens) -> Node
     };
     let mid_divider: NodeId = EuvDivider::horizontal(init_tok).mount();
     let threads_heading_style: Style = style! {
-        FontSize(10.0)
+        FontSize(11.0)
         FontWeight::SemiBold
         TextColor(pal.get_muted_foreground())
-        Padding(Edges::new(SPACE_XS, SPACE_SM, 2.0, SPACE_SM))
+        Padding(Edges::new(SPACE_XS, SPACE_SM, 4.0, SPACE_SM))
         FlexShrink(0.0)
     };
     let sec_threads_title: &str = t(hist_loc, I18N_KEY_SIDEBAR_THREADS);
@@ -734,7 +760,7 @@ pub fn mount_history_pane(state: &AgentClientState, tokens: ThemeTokens) -> Node
             return vec![empty_node];
         }
         let mut rows: Vec<NodeId> = Vec::with_capacity(threads.len());
-        let row_radius: f32 = lg.get_radius_sm();
+        let row_radius: f32 = lg.get_radius_md();
         for entry in threads.iter() {
             let is_active: bool = entry.get_id().as_str() == active_id.as_str();
             let thread_id: String = entry.get_id().clone();
@@ -930,13 +956,12 @@ pub fn mount_history_pane(state: &AgentClientState, tokens: ThemeTokens) -> Node
                     (),
                 );
             }
-            let row_hover: PaintStyle = style! {
-                Background(hover_bg)
-                Border::new(row_border.get_width(), row_border.get_color())
-                Radius(row_radius)
-            }
-            .get_paint();
-            attach_history_hover_paint(item_node, row_hover);
+            let press_bg: Color = lp
+                .interaction_colors(InteractionRole::NavItem, is_active, true, true)
+                .get_bg();
+            attach_history_interactive_paint(
+                item_node, row_bg, hover_bg, press_bg, row_border, row_radius,
+            );
             rows.push(item_node);
         }
         mark_history_nodes_theme_owned(&rows);

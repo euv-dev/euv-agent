@@ -630,7 +630,7 @@ def generate_host_project(
     host_lib_rs = replace_exact(
         host_lib_rs,
         "use euv_example::{ShowcaseState, create_showcase_app_for_platform};",
-        "use euv_agent_app::{AgentClientState, create_agent_app_for_mobile_host, has_mobile_background_work, on_mobile_foreground_resume, on_mobile_persistent_storage_ready, on_mobile_qr_code_scanned, on_mobile_vision_frame_captured, on_mobile_workspace_directory_picked};",
+        "use euv_agent_app::{AgentClientState, create_agent_app_for_mobile_host, has_mobile_background_work, on_mobile_attachment_picked, on_mobile_foreground_resume, on_mobile_persistent_storage_ready, on_mobile_qr_code_scanned, on_mobile_vision_frame_captured, on_mobile_workspace_directory_picked};",
         "host_lib import",
     )
     host_lib_rs = replace_exact(
@@ -826,6 +826,26 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnVisionFra
         0
     }
 }
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnAttachmentPicked(
+    env: JniEnv,
+    _cls: JObject,
+    ptr: i64,
+    path_bytes: JByteArray,
+) -> i32 {
+    if ptr == 0 {
+        return 0;
+    }
+    let _jni_guard: JniEnvGuard = JniEnvGuard::enter(env);
+    let h: &mut EuvAndroidHandle = unsafe { &mut *(ptr as *mut EuvAndroidHandle) };
+    let path: String = read_jni_utf8(env, path_bytes).unwrap_or_default();
+    if on_mobile_attachment_picked(&h.state, &path) {
+        1
+    } else {
+        0
+    }
+}
 """
     host_lib_rs = host_lib_rs.replace("Java_dev_euv_showcase_EuvNativeBridge_", "Java_dev_euv_agent_EuvNativeBridge_")
 
@@ -986,6 +1006,7 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnVisionFra
             "    public static native int nativeOnQrCodeScanned(long handle, byte[] utf8Bytes);\n"
             "    public static native int nativeOnPersistentStorageReady(long handle, byte[] utf8Bytes);\n"
             "    public static native int nativeOnVisionFrameCaptured(long handle, byte[] sourceUtf8, byte[] facingUtf8, byte[] base64JpegUtf8);\n"
+            "    public static native int nativeOnAttachmentPicked(long handle, byte[] pathUtf8);\n"
             "}"
         ),
         "bridge background/resume/picker native declarations",
@@ -2068,6 +2089,9 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnVisionFra
             "                    String copied = copyPickedDocumentUriToAttachments(docUri);\n"
             "                    if (copied != null && !copied.isEmpty()) {\n"
             "                        pendingPickedAttachmentPath.set(copied);\n"
+            "                        if (canvasView != null) {\n"
+            "                            canvasView.dispatchAttachmentPicked(copied);\n"
+            "                        }\n"
             "                        EuvNativeBridge.requestFrameWakeup();\n"
             "                    }\n"
             '                }, "euv-attach-copy").start();\n'
@@ -2265,6 +2289,17 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnVisionFra
             "            renderHandler.post(() -> {\n"
             "                if (destroyed || handle == 0) return;\n"
             "                EuvNativeBridge.nativeOnVisionFrameCaptured(handle, srcBytes, facingBytes, b64Bytes);\n"
+            "                if (surfaceReady) {\n"
+            "                    scheduleNextFrameOnRenderThread(true);\n"
+            "                }\n"
+            "            });\n"
+            "        }\n\n"
+            "        void dispatchAttachmentPicked(String localPath) {\n"
+            "            if (destroyed || localPath == null || localPath.isEmpty()) return;\n"
+            "            byte[] utf8 = localPath.getBytes(StandardCharsets.UTF_8);\n"
+            "            renderHandler.post(() -> {\n"
+            "                if (destroyed || handle == 0) return;\n"
+            "                EuvNativeBridge.nativeOnAttachmentPicked(handle, utf8);\n"
             "                if (surfaceReady) {\n"
             "                    scheduleNextFrameOnRenderThread(true);\n"
             "                }\n"

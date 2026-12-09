@@ -15,12 +15,16 @@ mod theme_parity;
 mod tool_approval;
 mod ui_anomaly;
 mod ux_duo_voice_call;
+mod ux_parity;
 mod vision_live;
 mod vscode_icons;
 mod wave10;
 mod wave11;
 mod wave9;
 mod web_boot;
+
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
 
 use std::{
     any::Any,

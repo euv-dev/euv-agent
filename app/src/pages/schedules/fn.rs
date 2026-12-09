@@ -350,7 +350,6 @@ fn mount_run_history_item(
     };
     let copy_btn_style: Style = style! {
         Width(Length::FitContent)
-        Height(Length::Px(SHELL_ICON_BTN_SIZE_PX))
         FlexShrink(0.0)
     };
     let copy_btn: NodeId = view! {
@@ -732,7 +731,6 @@ pub fn mount_schedules_panel(state: &AgentClientState, tokens: ThemeTokens) -> N
         };
         let toggle_btn_style: Style = style! {
             Width(Length::FitContent)
-            Height(Length::Px(SHELL_ICON_BTN_SIZE_PX))
             FlexShrink(0.0)
         };
         let btn: NodeId = if is_open {
@@ -1141,7 +1139,6 @@ pub fn mount_schedules_panel(state: &AgentClientState, tokens: ThemeTokens) -> N
             };
             let card_btn_style: Style = style! {
                 Width(Length::FitContent)
-                Height(Length::Px(SHELL_ICON_BTN_SIZE_PX))
                 FlexShrink(0.0)
             };
             let run_btn: NodeId = view! {
@@ -1209,7 +1206,7 @@ pub fn mount_schedules_panel(state: &AgentClientState, tokens: ThemeTokens) -> N
             let del_btn: NodeId = mount_icon_action_btn(
                 AppIconGlyph::Trash,
                 SCHED_BTN_DELETE,
-                SHELL_ICON_BTN_SIZE_PX,
+                SHELL_ICON_BTN_SM_PX,
                 cur_tok,
                 on_del,
             );

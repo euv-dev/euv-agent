@@ -574,11 +574,8 @@ pub(crate) const SET_MODE_LIGHT_A11Y: &str = "Switch to Light mode";
 /// Accessible label for the Dark theme icon toggle button.
 pub(crate) const SET_MODE_DARK_A11Y: &str = "Switch to Dark mode";
 
-/// Compact row label paired with the Reset Defaults icon button.
-pub(crate) const SET_ROW_RESET_LABEL: &str = "Reset Defaults";
-
-/// Square icon action button size inside Settings modal controls matching the unified 28px toolbar rhythm.
-pub(crate) const SET_ICON_BTN_PX: f32 = 28.0;
+/// Square icon action button size inside Settings modal controls matching the canonical 30px `control_sm` rhythm.
+pub(crate) const SET_ICON_BTN_PX: f32 = 30.0;
 
 /// Minimum width in logical pixels for paired peer fields before stacking cleanly on mobile.
 pub(crate) const SET_PAIR_FIELD_MIN_PX: f32 = 156.0;
@@ -622,8 +619,8 @@ pub(crate) const SET_PAIR_DOT_PX: f32 = 8.0;
 /// Horizontal padding in logical pixels for compact `28px` fit-content pairing pill buttons.
 pub(crate) const SET_PAIR_PILL_PAD_X_PX: f32 = 10.0;
 
-/// Logical height in pixels for language picker pills matching the unified 28px toolbar rhythm.
-pub(crate) const SET_LOCALE_PILL_H_PX: f32 = 28.0;
+/// Logical height in pixels for language picker pills matching the canonical 30px `control_sm` rhythm.
+pub(crate) const SET_LOCALE_PILL_H_PX: f32 = 30.0;
 
 /// Horizontal padding in logical pixels inside each language picker pill.
 pub(crate) const SET_LOCALE_PILL_PAD_X_PX: f32 = 10.0;

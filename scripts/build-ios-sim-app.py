@@ -240,8 +240,11 @@ def generate_ios_host_project(
         (
             "use euv_agent_app::{\n"
             "    AgentClientState, create_agent_app_for_mobile_host, has_mobile_background_work,\n"
-            "    on_mobile_foreground_resume,\n"
-            "};"
+            "    on_mobile_attachment_picked, on_mobile_foreground_resume,\n"
+            "};\n"
+            "unsafe extern \"C\" {\n"
+            "    fn euv_agent_ios_take_picked_attachment_path(out_buf: *mut u8, out_cap: usize) -> i32;\n"
+            "}"
         ),
         "ios host_lib import",
     )
@@ -297,6 +300,13 @@ def generate_ios_host_project(
         host_lib_rs,
         "    let Ok(stats) = h.app.step_game_frame(normalize_ios_dt(dt)) else {",
         (
+            "    let mut att_buf: [u8; 4096] = [0u8; 4096];\n"
+            "    let att_len: i32 = unsafe { euv_agent_ios_take_picked_attachment_path(att_buf.as_mut_ptr(), att_buf.len()) };\n"
+            "    if att_len > 0 {\n"
+            "        if let Ok(path_str) = std::str::from_utf8(&att_buf[..(att_len as usize).min(att_buf.len())]) {\n"
+            "            let _: bool = on_mobile_attachment_picked(&h.state, path_str);\n"
+            "        }\n"
+            "    }\n"
             "    let _: bool = h.state.poll_mobile_runtime();\n"
             "    let Ok(stats) = h.app.step_game_frame(normalize_ios_dt(dt)) else {"
         ),

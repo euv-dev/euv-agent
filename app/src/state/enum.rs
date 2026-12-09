@@ -67,6 +67,10 @@ pub enum OverlayLayer {
     CommandPalette,
     /// Full-featured custom-drawn GPU Real-Time Open-Source Voice Call overlay.
     VoiceCallOverlay,
+    /// Responsive privacy-redacted Conversation Export sheet/modal.
+    ExportModal,
+    /// Cross-platform Attach File picker sheet/modal with workspace file listing and native OS picker trigger.
+    AttachModal,
 }
 
 /// Active expandable drawer tab inside the slim Chat Agent Context & Trace Strip.

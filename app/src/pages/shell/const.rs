@@ -22,11 +22,17 @@ pub const SHELL_OVERLAY_SETTINGS: &str = "SettingsModal";
 /// Overlay stack registration name for the Models configuration modal.
 pub const SHELL_OVERLAY_MODELS: &str = "ModelsModal";
 
-/// Standard square icon button edge dimension in logical pixels (`28px`).
-pub const SHELL_ICON_BTN_SIZE_PX: f32 = 28.0;
+/// Overlay stack registration name for the Export Conversation sheet/modal.
+pub const SHELL_OVERLAY_EXPORT: &str = "ExportModal";
 
-/// Compact square icon button edge dimension inside pane headers (`24px`).
-pub const SHELL_ICON_BTN_SM_PX: f32 = 24.0;
+/// Overlay stack registration name for the Attach File picker sheet/modal.
+pub const SHELL_OVERLAY_ATTACH: &str = "AttachModal";
+
+/// Standard square icon button edge dimension in logical pixels (`32px`, aligned with `euv` `SHELL_TOPBAR_CONTROL_HEIGHT`).
+pub const SHELL_ICON_BTN_SIZE_PX: f32 = 32.0;
+
+/// Compact square icon button edge dimension inside pane and modal headers (`30px`, aligned with `euv` `control_sm`).
+pub const SHELL_ICON_BTN_SM_PX: f32 = 30.0;
 
 /// Maximum logical width of compact configuration modals (`640px`).
 pub const SHELL_CONFIG_MODAL_MAX_WIDTH_PX: f32 = 640.0;
@@ -124,14 +130,23 @@ pub const SHELL_DRAWER_RIGHT_MAX_PX: f32 = 420.0;
 /// Minimum logical width in pixels for responsive slide-over drawers (`240px`).
 pub const SHELL_DRAWER_MIN_WIDTH_PX: f32 = 240.0;
 
-/// Width in logical pixels of the interactive edge drag-grabber strip inside slide-over drawers.
-pub const SHELL_DRAWER_GRABBER_WIDTH_PX: f32 = 16.0;
+/// Width in logical pixels of the interactive edge drag-grabber strip inside slide-over drawers (`20px`).
+pub const SHELL_DRAWER_GRABBER_WIDTH_PX: f32 = 20.0;
 
 /// Visual pill width in logical pixels for the drawer edge drag indicator.
 pub const SHELL_DRAWER_GRABBER_PILL_W_PX: f32 = 4.0;
 
-/// Visual pill height in logical pixels for the drawer edge drag indicator.
-pub const SHELL_DRAWER_GRABBER_PILL_H_PX: f32 = 44.0;
+/// Visual pill height in logical pixels for the drawer edge drag indicator (`46px`).
+pub const SHELL_DRAWER_GRABBER_PILL_H_PX: f32 = 46.0;
+
+/// Outward horizontal drag distance in logical pixels that expands a slide-over drawer (`40px`, aligned with `euv`).
+pub const SHELL_DRAWER_EXPAND_THRESHOLD_PX: f32 = 40.0;
+
+/// Inward horizontal drag distance in logical pixels that collapses or closes a slide-over drawer (`52px`, aligned with `euv`).
+pub const SHELL_DRAWER_COLLAPSE_THRESHOLD_PX: f32 = 52.0;
+
+/// Maximum viewport width ratio when a slide-over drawer is dragged outward into expanded width (`88%`).
+pub const SHELL_DRAWER_MAX_EXPAND_RATIO: f32 = 0.88;
 
 /// Minimum balanced Desktop left sidebar width in logical pixels (`248px`).
 pub const SHELL_DESKTOP_SIDEBAR_MIN_PX: f32 = 248.0;
@@ -163,8 +178,14 @@ pub const SHELL_SWIPE_VERTICAL_LOCK_PX: f32 = 16.0;
 /// Accessible label for the interactive top-bar brand and title home button returning to Chat.
 pub const SHELL_BTN_HOME_CHAT: &str = "Back to Chat";
 
-/// Square logical dimension in pixels for the top-bar and drawer Euv brand logo badge (`24px`).
-pub const SHELL_BRAND_BADGE_SIZE_PX: f32 = 24.0;
+/// Square logical dimension in pixels for the top-bar and drawer Euv brand logo badge (`28px` inside the `32px` topbar home button).
+pub const SHELL_BRAND_BADGE_SIZE_PX: f32 = 28.0;
+
+/// Compact square logical dimension in pixels for the mobile top-bar Euv brand logo badge (`26px`).
+pub const SHELL_BRAND_BADGE_COMPACT_PX: f32 = 26.0;
+
+/// Target height in logical pixels for the top-bar interactive brand home button (`32px`, matching `SHELL_ICON_BTN_SIZE_PX`).
+pub const SHELL_BRAND_TARGET_H_PX: f32 = 32.0;
 
 /// Minimum horizontal-to-vertical dominance ratio (`|dx| > |dy| * 1.3`) guarding against diagonal scroll hijacking.
 pub const SHELL_SWIPE_DIR_RATIO: f32 = 1.3;
@@ -199,6 +220,12 @@ pub const SHELL_PICKER_DIALOG_A11Y: &str = "Select New Chat Execution Target";
 /// Accessible label for the 1-click sanitized conversation export header button.
 pub const SHELL_BTN_EXPORT: &str = "Export";
 
+/// Modal window title for the Export Conversation sheet.
+pub const SHELL_MODAL_EXPORT_TITLE: &str = "Export Conversation";
+
+/// Modal window title for the Attach File picker sheet.
+pub const SHELL_MODAL_ATTACH_TITLE: &str = "Attach File";
+
 /// Maximum logical width in pixels for the New Chat Target Picker dialog card.
 pub(crate) const SHELL_PICKER_MAX_W_PX: f32 = 340.0;
 
@@ -222,3 +249,12 @@ pub(crate) const SHELL_BTN_DISMISS_EXPORT: &str = "Dismiss Export Notice";
 
 /// Logical square icon size in pixels for the export confirmation check icon.
 pub(crate) const SHELL_EXPORT_ICON_PX: f32 = 14.0;
+
+/// Logical icon size inside `32px` topbar action buttons (`17px`, aligned 1-to-1 with `euv-example`).
+pub(crate) const SHELL_TOPBAR_ICON_PX: f32 = 17.0;
+
+/// Logical icon size inside compact `24-30px` icon action buttons (`14px`, aligned with `euv-ui`).
+pub(crate) const SHELL_COMPACT_ICON_PX: f32 = 14.0;
+
+/// Z-index layer hosting the root double-back exit confirmation toast pill above workspace chrome.
+pub(crate) const SHELL_EXIT_TOAST_Z_INDEX: i32 = 980;

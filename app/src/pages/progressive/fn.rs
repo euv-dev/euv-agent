@@ -448,7 +448,8 @@ pub fn mount_progressive_panel(state: &AgentClientState, tokens: ThemeTokens) ->
                     Padding(Edges::new(SPACE_SM, SPACE_MD, SPACE_SM, SPACE_MD))
                     Background(lp.get_card())
                     Border::new(lg.get_border_width(), lp.get_border())
-                    Radius(lg.get_radius_md())
+                    Radius(lg.get_radius_lg())
+                    lg.get_shadow_sm()
                     CursorIcon::Pointer
                 };
                 let top_row_style: Style = style! {
@@ -534,6 +535,8 @@ pub fn mount_progressive_panel(state: &AgentClientState, tokens: ThemeTokens) ->
                 let item: NodeId = view! {
                     column {
                         style: card_style
+                        role: A11yRole::Button
+                        a11y_label: srv.get_name().clone()
                         on_click: on_open_cfg
                         { top_row }
                         text {
@@ -546,6 +549,23 @@ pub fn mount_progressive_panel(state: &AgentClientState, tokens: ThemeTokens) ->
                         }
                     }
                 };
+                let mcp_hov_paint: PaintStyle = style! {
+                    Background(lp.get_accent())
+                    Border::new(lg.get_border_width(), lp.get_border())
+                    Radius(lg.get_radius_lg())
+                }
+                .get_paint();
+                let ctx_mcp: Context = current_context();
+                ctx_mcp.get_scene().with_write(
+                    |tree: &mut SceneTree| {
+                        if let Some(node) = tree.get_node_mut(item) {
+                            let _: &mut SceneNode = node.set_hover_style(Some(mcp_hov_paint));
+                            let _: &mut InteractionState =
+                                node.get_mut_interaction().set_focusable(true);
+                        }
+                    },
+                    (),
+                );
                 nodes.push(item);
             }
             return nodes;
@@ -590,7 +610,8 @@ pub fn mount_progressive_panel(state: &AgentClientState, tokens: ThemeTokens) ->
                 Padding(Edges::new(SPACE_SM, SPACE_MD, SPACE_SM, SPACE_MD))
                 Background(lp.get_card())
                 Border::new(lg.get_border_width(), lp.get_border())
-                Radius(lg.get_radius_md())
+                Radius(lg.get_radius_lg())
+                lg.get_shadow_sm()
             };
             let top_row_style: Style = style! {
                 Width(Length::Percent(100.0))
@@ -729,12 +750,15 @@ pub fn mount_progressive_panel(state: &AgentClientState, tokens: ThemeTokens) ->
                 Width(Length::Percent(100.0))
                 FlexDirection::Column
                 Gap(2.0)
-                Padding(Edges::new(0.0, 6.0, 0.0, 6.0))
+                Padding(Edges::new(4.0, 6.0, 4.0, 6.0))
+                Radius(lg.get_radius_md())
                 CursorIcon::Pointer
             };
             let meta_body: NodeId = view! {
                 column {
                     style: body_click_style
+                    role: A11yRole::Button
+                    a11y_label: meta.get_name().clone()
                     on_click: on_open_body
                     text {
                         style: desc_style
@@ -746,6 +770,21 @@ pub fn mount_progressive_panel(state: &AgentClientState, tokens: ThemeTokens) ->
                     }
                 }
             };
+            let body_hov_paint: PaintStyle = style! {
+                Background(lp.get_accent())
+                Radius(lg.get_radius_md())
+            }
+            .get_paint();
+            row_ctx.get_scene().with_write(
+                |tree: &mut SceneTree| {
+                    if let Some(node) = tree.get_node_mut(meta_body) {
+                        let _: &mut SceneNode = node.set_hover_style(Some(body_hov_paint));
+                        let _: &mut InteractionState =
+                            node.get_mut_interaction().set_focusable(true);
+                    }
+                },
+                (),
+            );
             let mut card_children: Vec<NodeId> = vec![top_row, meta_body];
             if is_expanded && !sub_files.is_empty() {
                 let drawer: NodeId = mount_expanded_skill_files_drawer(

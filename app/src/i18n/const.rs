@@ -301,13 +301,10 @@ pub const I18N_KEY_EXPLORER_CLOSE: &str = "explorer.btn_close";
 /// Translation key for settings Theme tab.
 pub const I18N_KEY_SET_TAB_THEME: &str = "settings.tab_appearance";
 
-/// Translation key for settings Layout tab.
-pub const I18N_KEY_SET_TAB_LAYOUT: &str = "settings.tab_layout";
-
-/// Translation key for settings Context tab.
+/// Translation key for settings Agent & Context tab.
 pub const I18N_KEY_SET_TAB_CONTEXT: &str = "settings.tab_persona";
 
-/// Translation key for settings Peer tab.
+/// Translation key for settings System & Pairing tab.
 pub const I18N_KEY_SET_TAB_PEER: &str = "settings.tab_peer";
 
 /// Translation key for settings Theme section title.
@@ -322,47 +319,11 @@ pub const I18N_KEY_SET_SEC_SCHEMES: &str = "settings.sec_schemes";
 /// Translation key for settings Schemes section subtitle.
 pub const I18N_KEY_SET_SEC_SCHEMES_SUB: &str = "settings.sec_schemes_sub";
 
-/// Translation key for settings Geometry section title.
-pub const I18N_KEY_SET_SEC_GEOMETRY: &str = "settings.sec_geometry";
-
 /// Translation key for settings Color Mode row.
 pub const I18N_KEY_SET_ROW_DARK: &str = "settings.row_dark";
 
 /// Translation key for settings Color Mode description.
 pub const I18N_KEY_SET_ROW_DARK_DESC: &str = "settings.row_dark_desc";
-
-/// Translation key for settings Reduced Motion row.
-pub const I18N_KEY_SET_ROW_MOTION: &str = "settings.row_motion";
-
-/// Translation key for settings Reduced Motion description.
-pub const I18N_KEY_SET_ROW_MOTION_DESC: &str = "settings.row_motion_desc";
-
-/// Translation key for settings UI Density field label.
-pub const I18N_KEY_SET_FIELD_DENSITY: &str = "settings.field_density";
-
-/// Translation key for settings Corner Radius field label.
-pub const I18N_KEY_SET_FIELD_RADIUS: &str = "settings.field_radius";
-
-/// Translation key for settings Font Scale field label.
-pub const I18N_KEY_SET_FIELD_FONT: &str = "settings.field_font";
-
-/// Translation key for compact UI density option.
-pub const I18N_KEY_SET_OPT_COMPACT: &str = "settings.opt_compact";
-
-/// Translation key for comfortable UI density option.
-pub const I18N_KEY_SET_OPT_COMFORTABLE: &str = "settings.opt_comfortable";
-
-/// Translation key for spacious UI density option.
-pub const I18N_KEY_SET_OPT_SPACIOUS: &str = "settings.opt_spacious";
-
-/// Translation key for sharp corner radius option.
-pub const I18N_KEY_SET_OPT_SHARP: &str = "settings.opt_sharp";
-
-/// Translation key for balanced corner radius option.
-pub const I18N_KEY_SET_OPT_BALANCED: &str = "settings.opt_balanced";
-
-/// Translation key for rounded corner radius option.
-pub const I18N_KEY_SET_OPT_ROUNDED: &str = "settings.opt_rounded";
 
 /// Translation key for settings Reset Defaults button.
 pub const I18N_KEY_SET_BTN_RESET: &str = "settings.btn_reset";
@@ -586,8 +547,89 @@ pub const I18N_KEY_VISION_CAPTURING: &str = "vision.capturing";
 /// Translation key for active live vision attachment hint.
 pub const I18N_KEY_VISION_LIVE_HINT: &str = "vision.live_attached_hint";
 
-/// Translation key for Settings Appearance toggle controlling scroll-to-hide navigation bar and composer dock.
-pub const I18N_KEY_SET_ROW_AUTO_HIDE_CHROME: &str = "settings.row_auto_hide_chrome";
+/// Translation key for Settings Output Display Level section heading.
+pub const I18N_KEY_SET_SEC_OUTPUT_LEVEL: &str = "settings.sec_output_level";
+
+/// Translation key for `ChatOutputLevel::AiOnly` short option label.
+pub const I18N_KEY_SET_OUTPUT_AI_ONLY: &str = "settings.output_level_ai_only";
+
+/// Translation key for `ChatOutputLevel::ToolCalls` short option label.
+pub const I18N_KEY_SET_OUTPUT_TOOL_CALLS: &str = "settings.output_level_tool_calls";
+
+/// Translation key for `ChatOutputLevel::FullProcess` short option label.
+pub const I18N_KEY_SET_OUTPUT_FULL_PROCESS: &str = "settings.output_level_full_process";
+
+/// Translation key for `ChatOutputLevel::AiOnly` full explanation description.
+pub const I18N_KEY_SET_OUTPUT_AI_ONLY_DESC: &str = "settings.output_level_ai_only_desc";
+
+/// Translation key for `ChatOutputLevel::ToolCalls` full explanation description.
+pub const I18N_KEY_SET_OUTPUT_TOOL_CALLS_DESC: &str = "settings.output_level_tool_calls_desc";
+
+/// Translation key for `ChatOutputLevel::FullProcess` full explanation description.
+pub const I18N_KEY_SET_OUTPUT_FULL_PROCESS_DESC: &str = "settings.output_level_full_process_desc";
+
+/// Translation key for Chat inspector quick-cycle Output Display Level accessible label.
+pub const I18N_KEY_CHAT_OUTPUT_LEVEL_A11Y: &str = "chat.chip_output_level_a11y";
+
+/// Translation key for root double-back exit confirmation toast message.
+pub const I18N_KEY_SHELL_DOUBLE_BACK_EXIT: &str = "shell.double_back_exit_prompt";
+
+/// Translation key for Export Conversation sheet modal title.
+pub const I18N_KEY_EXPORT_MODAL_TITLE: &str = "export.modal_title";
+
+/// Translation key for Export sheet format selector label.
+pub const I18N_KEY_EXPORT_FORMAT_LABEL: &str = "export.format_label";
+
+/// Translation key for Markdown export format option.
+pub const I18N_KEY_EXPORT_FORMAT_MD: &str = "export.format_markdown";
+
+/// Translation key for JSON export format option.
+pub const I18N_KEY_EXPORT_FORMAT_JSON: &str = "export.format_json";
+
+/// Translation key for Export sheet privacy redaction guarantee title.
+pub const I18N_KEY_EXPORT_REDACTION_GUARANTEE: &str = "export.redaction_guarantee";
+
+/// Translation key for Export sheet redacted preview heading.
+pub const I18N_KEY_EXPORT_PREVIEW_LABEL: &str = "export.preview_label";
+
+/// Translation key for Export sheet Copy button.
+pub const I18N_KEY_EXPORT_BTN_COPY: &str = "export.btn_copy";
+
+/// Translation key for Export sheet Copied confirmation label.
+pub const I18N_KEY_EXPORT_BTN_COPIED: &str = "export.btn_copied";
+
+/// Translation key for Export sheet Save to File button.
+pub const I18N_KEY_EXPORT_BTN_SAVE: &str = "export.btn_save";
+
+/// Translation key for Export sheet native Share button.
+pub const I18N_KEY_EXPORT_BTN_SHARE: &str = "export.btn_share";
+
+/// Translation key for Export copied status notice.
+pub const I18N_KEY_EXPORT_COPIED_NOTICE: &str = "export.copied_notice";
+
+/// Translation key for Export shared status notice.
+pub const I18N_KEY_EXPORT_SHARED_NOTICE: &str = "export.shared_notice";
+
+/// Translation key for Attach File sheet modal title.
+pub const I18N_KEY_ATTACH_MODAL_TITLE: &str = "attach.modal_title";
+
+/// Translation key for Attach File sheet native OS picker button.
+pub const I18N_KEY_ATTACH_BTN_SYSTEM: &str = "attach.btn_system_picker";
+
+/// Translation key for Attach File sheet workspace files heading.
+pub const I18N_KEY_ATTACH_WORKSPACE_FILES: &str = "attach.workspace_files";
+
+/// Translation key for Attach File sheet empty workspace message.
+pub const I18N_KEY_ATTACH_EMPTY_WORKSPACE: &str = "attach.empty_workspace";
+
+/// Translation key for Hold-to-Talk short-tap hint instructing the user to press and hold.
+pub const I18N_KEY_VOICE_HOLD_TO_SPEAK: &str = "voice.hold_to_speak_hint";
+
+/// Translation key for Hold-to-Talk active recording status hint.
+pub const I18N_KEY_VOICE_RECORDING_HOLD: &str = "voice.recording_hold_hint";
+
+/// Translation key for automatic Voice Call greeting prompt dispatched on call connect.
+pub const I18N_KEY_VOICE_CALL_AUTO_GREETING: &str = "voice.call_auto_greeting";
 
 pub(crate) const I18N_FALLBACK_EMPTY: &str = "";
 

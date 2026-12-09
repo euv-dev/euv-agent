@@ -827,6 +827,30 @@ pub const VISION_PREVIEW_REFRESH_INTERVAL_MS: u64 = 2000;
 /// Log source tag for live camera and screen share vision events.
 pub const LOG_SRC_VISION: &str = "vision";
 
+/// Log source tag for file attachment picker and staging events.
+pub const LOG_SRC_ATTACH: &str = "attach";
+
+/// Minimum pointer hold duration in milliseconds before Push-to-Talk microphone recording engages (`180ms`).
+pub const PTT_HOLD_ARM_THRESHOLD_MS: u64 = 180;
+
+/// Maximum millisecond window between two root system Back presses to trigger app exit (`2000ms`, aligned with `euv`).
+pub const APP_DOUBLE_BACK_EXIT_WINDOW_MS: u64 = 2000;
+
+/// Hold duration in seconds for the in-app root double-back exit toast pill before fading out (`1.72s`, aligned with `euv`).
+pub const APP_DOUBLE_BACK_TOAST_HOLD_SECS: f32 = 1.72;
+
+/// Native action bridge command name requesting the OS attachment file picker (`ACTION_OPEN_DOCUMENT` / `UIDocumentPicker`).
+pub const NATIVE_ACTION_PICK_ATTACHMENT: &str = "pick_attachment";
+
+/// Native action bridge command name sharing sanitized transcript text via OS share sheet (`ACTION_SEND` / `UIActivityViewController`).
+pub const NATIVE_ACTION_SHARE_TEXT: &str = "share_text";
+
+/// Native action bridge command name starting Android `AudioRecord` 16 kHz mono PCM WAV capture (`arg1` carries output WAV path).
+pub const NATIVE_ACTION_MIC_RECORD_START: &str = "mic_record_start";
+
+/// Native action bridge command name stopping active Android `AudioRecord` capture and finalizing the WAV header.
+pub const NATIVE_ACTION_MIC_RECORD_STOP: &str = "mic_record_stop";
+
 /// JSON field key `version` inside `threads.json`.
 pub(crate) const TKEY_VERSION: &str = "version";
 
@@ -1298,11 +1322,11 @@ pub(crate) const CHROME_AUTO_HIDE_TOP_REVEAL_Y: f32 = 16.0;
 /// Minimum vertical scroll offset (px) required before downward scrolling hides topbar and composer chrome.
 pub(crate) const CHROME_AUTO_HIDE_MIN_SCROLL_Y: f32 = 48.0;
 
-/// Accumulated downward scroll delta (px) required to hide topbar and composer chrome.
-pub(crate) const CHROME_AUTO_HIDE_DOWN_THRESHOLD: f32 = 28.0;
+/// Accumulated downward scroll delta (px) required to hide topbar and composer chrome (aligned with `euv`).
+pub(crate) const CHROME_AUTO_HIDE_DOWN_THRESHOLD: f32 = 16.0;
 
-/// Accumulated upward scroll delta (px) required to reveal hidden topbar and composer chrome.
-pub(crate) const CHROME_AUTO_HIDE_UP_THRESHOLD: f32 = 18.0;
+/// Accumulated upward scroll delta (px) required to reveal hidden topbar and composer chrome (aligned with `euv`).
+pub(crate) const CHROME_AUTO_HIDE_UP_THRESHOLD: f32 = 12.0;
 
 /// Number of residual downward scroll momentum samples suppressed immediately after programmatic chrome reveal.
 pub(crate) const CHROME_AUTO_HIDE_SUPPRESS_TICKS: u8 = 2;

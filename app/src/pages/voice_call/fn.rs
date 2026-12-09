@@ -1667,6 +1667,20 @@ pub fn mount_voice_call_mini_pill(state: &AgentClientState, tokens: ThemeTokens)
             { timer_node }
         }
     };
+    let restore_hov_paint: PaintStyle = style! {
+        Background(pal.get_accent())
+        Radius(RADIUS_PILL)
+    }
+    .get_paint();
+    ctx.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            if let Some(node) = tree.get_node_mut(restore_btn) {
+                let _: &mut SceneNode = node.set_hover_style(Some(restore_hov_paint));
+                let _: &mut InteractionState = node.get_mut_interaction().set_focusable(true);
+            }
+        },
+        (),
+    );
     let init_muted: bool = snap_sig.get_untracked().get_muted();
     let st_mute: AgentClientState = state.clone();
     let (mini_mute_btn, mini_mute_canvas): (NodeId, NodeId) = mount_stable_circle_btn(

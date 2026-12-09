@@ -110,6 +110,7 @@ impl ChromeScrollAutoHideTracker {
 
 /// Non-blocking channel drainage helpers for [`ActiveThreadRun`].
 #[cfg(not(target_arch = "wasm32"))]
+/// Inherent implementation of [`ActiveThreadRun`].
 impl ActiveThreadRun {
     /// Non-blockingly drains any pending `ClientControlAction` requests from this thread's worker channel.
     ///
@@ -722,6 +723,10 @@ impl AgentClientState {
             }),
             user_preferences: Signal::new(initial_prefs),
             command_palette_open: Signal::new(false),
+            export_modal_open: Signal::new(false),
+            attach_modal_open: Signal::new(false),
+            #[cfg(target_os = "android")]
+            android_mic_wav_path: Rc::new(RefCell::new(None)),
             command_palette_query: Signal::new(String::new()),
             plugin_filter_tab: Signal::new(0),
             plugin_search_query: Signal::new(String::new()),
@@ -1034,6 +1039,8 @@ impl AgentClientState {
             OverlayLayer::CodeViewer => self.get_code_modal_open(),
             OverlayLayer::CommandPalette => self.get_command_palette_open(),
             OverlayLayer::VoiceCallOverlay => self.get_voice_call_open(),
+            OverlayLayer::ExportModal => self.get_export_modal_open(),
+            OverlayLayer::AttachModal => self.get_attach_modal_open(),
         }
     }
 
@@ -1161,6 +1168,8 @@ impl AgentClientState {
         }
         for fallback in [
             OverlayLayer::VoiceCallOverlay,
+            OverlayLayer::ExportModal,
+            OverlayLayer::AttachModal,
             OverlayLayer::CommandPalette,
             OverlayLayer::CodeViewer,
             OverlayLayer::ModelsModal,
@@ -1181,6 +1190,49 @@ impl AgentClientState {
                 }
                 return true;
             }
+        }
+        false
+    }
+
+    /// Executes tiers 1-3 of the unified System Back hierarchy (`EuvOverlayStack` / app overlays / sheets / inspector -> non-Chat view or mobile pane back to Chat).
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when Back was consumed by dismissing an overlay or navigating back; `false` at Chat root (eligible for double-back exit).
+    pub fn handle_system_back_step(&self) -> bool {
+        if EuvOverlayStack::has_fullscreen() {
+            let _: usize = EuvOverlayStack::dismiss_fullscreen();
+            return true;
+        }
+        if self.pop_top_overlay() {
+            return true;
+        }
+        if self.get_new_chat_target_picker_open().get_untracked() {
+            let _: bool = self.get_new_chat_target_picker_open().set_if_changed(false);
+            return true;
+        }
+        if self.get_dynamic_webview_open().get_untracked() {
+            let _: bool = self.get_dynamic_webview_open().set_if_changed(false);
+            return true;
+        }
+        if self.get_chat_inspector_tab().get_untracked().is_some() {
+            let _: bool = self.get_chat_inspector_tab().set_if_changed(None);
+            return true;
+        }
+        if EuvOverlayStack::dismiss_top() {
+            return true;
+        }
+        if self.get_active_plugin_view_id().get_untracked().as_str() != VIEW_ID_CORE_CHAT {
+            self.select_plugin_view(VIEW_ID_CORE_CHAT);
+            self.reveal_chrome();
+            return true;
+        }
+        if self.get_mobile_pane().get_untracked() != MobileWorkspacePane::Chat {
+            let _: bool = self
+                .get_mobile_pane()
+                .set_if_changed(MobileWorkspacePane::Chat);
+            self.reveal_chrome();
+            return true;
         }
         false
     }
@@ -9115,6 +9167,36 @@ impl AgentClientState {
         );
     }
 
+    /// Updates the persisted Chat timeline [`ChatOutputLevel`] and immediately refreshes reactive Chat views.
+    ///
+    /// # Arguments
+    ///
+    /// - `ChatOutputLevel` - Target output display verbosity level.
+    pub fn set_chat_output_level(&self, level: ChatOutputLevel) {
+        let mut next: UserPreferences = self.get_user_preferences().get_untracked();
+        if next.get_output_level() == level {
+            return;
+        }
+        let _: &mut UserPreferences = next.set_output_level(level);
+        self.update_preferences(next);
+    }
+
+    /// Cycles the persisted Chat timeline [`ChatOutputLevel`] (`FullProcess -> ToolCalls -> AiOnly -> FullProcess`) and returns the newly active level.
+    ///
+    /// # Returns
+    ///
+    /// - `ChatOutputLevel` - Newly active output display verbosity level.
+    #[must_use]
+    pub fn cycle_chat_output_level(&self) -> ChatOutputLevel {
+        let current: ChatOutputLevel = self
+            .get_user_preferences()
+            .get_untracked()
+            .get_output_level();
+        let next_level: ChatOutputLevel = current.next();
+        self.set_chat_output_level(next_level);
+        next_level
+    }
+
     /// Polls ONLY enabled background-tick plugins inside [`PluginRegistry`], returning `true` if any plugin updated state.
     ///
     /// # Returns
@@ -9493,9 +9575,36 @@ impl AgentClientState {
             .set(MSG_VOICE_WASM_UNAVAILABLE.to_string());
     }
 
-    /// Starts live 16 kHz microphone dictation idempotently when currently idle (used by Push-to-Talk pointer press).
+    /// Starts live 16 kHz microphone dictation idempotently when currently idle (used by Push-to-Talk pointer hold).
     #[cfg(not(target_arch = "wasm32"))]
     pub fn start_voice_recording(&self) {
+        #[cfg(target_os = "android")]
+        {
+            if self.get_voice_is_recording().get_untracked() {
+                return;
+            }
+            let stamp: u64 = current_epoch_ms();
+            let wav_dir: PathBuf = self
+                .active_persistent_home_dir()
+                .unwrap_or_else(|| self.get_engine().workspace_root())
+                .join("voice-tmp");
+            let _: Result<(), io::Error> = fs::create_dir_all(&wav_dir);
+            let wav_path: PathBuf = wav_dir.join(format!("ptt-{stamp}.wav"));
+            let wav_str: String = wav_path.display().to_string();
+            if dispatch_native_action(NATIVE_ACTION_MIC_RECORD_START, &wav_str, "") {
+                let Self {
+                    android_mic_wav_path,
+                    ..
+                } = self;
+                *android_mic_wav_path.borrow_mut() = Some(wav_path);
+                let _: bool = self.get_voice_is_recording().set_if_changed(true);
+                let loc: AppLocale = self.active_locale_untracked();
+                let _: bool = self
+                    .get_voice_notice()
+                    .set(t(loc, I18N_KEY_VOICE_RECORDING_HOLD).to_string());
+                return;
+            }
+        }
         let engine: VoiceEngineHandle = self.voice_engine();
         if engine.is_recording() || self.get_voice_is_recording().get_untracked() {
             return;
@@ -9503,9 +9612,10 @@ impl AgentClientState {
         match engine.start_mic_recording() {
             Ok(_) => {
                 let _: bool = self.get_voice_is_recording().set_if_changed(true);
+                let loc: AppLocale = self.active_locale_untracked();
                 let _: bool = self
                     .get_voice_notice()
-                    .set(MSG_VOICE_RECORDING_STARTED.to_string());
+                    .set(t(loc, I18N_KEY_VOICE_RECORDING_HOLD).to_string());
                 self.refresh_voice_status();
             }
             Err(err) => {
@@ -9529,6 +9639,43 @@ impl AgentClientState {
     /// Stops active microphone dictation idempotently and launches asynchronous STT transcription into `composer_draft` (used by Push-to-Talk pointer release or cancel).
     #[cfg(not(target_arch = "wasm32"))]
     pub fn stop_voice_recording(&self) {
+        #[cfg(target_os = "android")]
+        {
+            let android_wav_opt: Option<PathBuf> = {
+                let Self {
+                    android_mic_wav_path,
+                    ..
+                } = self;
+                android_mic_wav_path.borrow_mut().take()
+            };
+            if let Some(wav_path) = android_wav_opt {
+                let _: bool = dispatch_native_action(NATIVE_ACTION_MIC_RECORD_STOP, "", "");
+                let engine: VoiceEngineHandle = self.voice_engine();
+                let (tx, rx): (Sender<VoiceAsyncEvent>, Receiver<VoiceAsyncEvent>) = channel();
+                {
+                    let Self {
+                        pending_voice_rxs, ..
+                    } = self;
+                    pending_voice_rxs.borrow_mut().push(rx);
+                }
+                let _: bool = self.get_voice_is_recording().set_if_changed(false);
+                let _: bool = self.get_voice_busy().set_if_changed(true);
+                let _: bool = self
+                    .get_voice_notice()
+                    .set(MSG_VOICE_TRANSCRIBING.to_string());
+                let _: JoinHandle<()> = spawn(move || {
+                    let outcome: Result<VoiceTranscriptionResult, String> =
+                        engine.transcribe_audio_file(&wav_path);
+                    let _: Result<(), io::Error> = fs::remove_file(&wav_path);
+                    let _: Result<(), SendError<VoiceAsyncEvent>> =
+                        tx.send(VoiceAsyncEvent::TranscriptionFinished {
+                            outcome,
+                            apply_to_composer: true,
+                        });
+                });
+                return;
+            }
+        }
         let engine: VoiceEngineHandle = self.voice_engine();
         if !engine.is_recording() && !self.get_voice_is_recording().get_untracked() {
             return;
@@ -9995,6 +10142,7 @@ impl AgentClientState {
                     Err(err_msg) => {
                         let _: bool = self.get_status_banner().set_if_changed(err_msg.clone());
                         self.push_log(LogLevel::Warn, LOG_SRC_DYNAMIC_UI, err_msg);
+                        self.open_attach_file_sheet();
                     }
                 },
                 VoiceAsyncEvent::A2aDiscovered {
@@ -12082,8 +12230,12 @@ impl AgentClientState {
         let _: bool = self.get_voice_call_snapshot().set_if_changed(snap);
     }
 
-    /// Opens the custom-drawn GPU Voice Call overlay, starts the real-time open-source STT/TTS call controller, and launches cross-platform `ffmpeg` PCM capture when available.
+    /// Opens the custom-drawn GPU Voice Call overlay idempotently, starts the real-time STT/TTS call controller, launches PCM capture when available, and dispatches an automatic localized greeting prompt on fresh call connect so the AI replies and speaks immediately.
     pub fn start_voice_call(&self) {
+        if self.get_voice_call_open().get_untracked() {
+            self.restore_voice_call();
+            return;
+        }
         let _: bool = self.get_voice_call_minimized().set_if_changed(false);
         let _: bool = self.get_voice_call_speaker_enabled().set_if_changed(true);
         let _: bool = self.get_voice_call_elapsed_secs().set_if_changed(0);
@@ -12093,6 +12245,24 @@ impl AgentClientState {
         self.push_overlay(OverlayLayer::VoiceCallOverlay);
         #[cfg(not(target_arch = "wasm32"))]
         self.start_voice_call_capture_thread();
+        let has_model_or_remote: bool = self
+            .get_model_store()
+            .get_untracked()
+            .active_profile()
+            .is_some()
+            || matches!(
+                self.get_active_thread_target().get_untracked(),
+                ThreadExecutionTarget::RemotePc { .. }
+            );
+        if has_model_or_remote && !self.get_composer_streaming().get_untracked() {
+            let loc: AppLocale = self.active_locale_untracked();
+            let greeting: String = t(loc, I18N_KEY_VOICE_CALL_AUTO_GREETING).to_string();
+            if !greeting.trim().is_empty() {
+                self.voice_call_controller().set_thinking(&greeting);
+                self.sync_voice_call_snapshot();
+                self.submit_user_input(&greeting);
+            }
+        }
     }
 
     /// Minimizes the full-screen Voice Call overlay into the floating mini-pill without interrupting live VAD, LLM, or TTS playback.
@@ -13136,9 +13306,28 @@ impl AgentClientState {
         current
     }
 
-    /// Launches a non-blocking native OS file picker dialog and stages the chosen image or text file onto `pending_attachments`.
+    /// Opens the interactive cross-platform Attach File sheet listing workspace files and offering direct native OS file picking.
+    pub fn open_attach_file_sheet(&self) {
+        self.push_overlay(OverlayLayer::AttachModal);
+    }
+
+    /// Launches a non-blocking native OS file picker dialog (Android `ACTION_OPEN_DOCUMENT`, iOS `UIDocumentPicker`, or Desktop file dialog) and falls back cleanly to the in-app workspace file picker sheet when unavailable.
     pub fn pick_attachment_file_native(&self) {
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        {
+            if dispatch_native_action(NATIVE_ACTION_PICK_ATTACHMENT, "", "") {
+                let _: bool = self
+                    .get_status_banner()
+                    .set_if_changed(MSG_ATTACHMENT_PICKER_OPEN.to_string());
+                return;
+            }
+            self.open_attach_file_sheet();
+        }
+        #[cfg(all(
+            not(target_arch = "wasm32"),
+            not(target_os = "android"),
+            not(target_os = "ios")
+        ))]
         {
             let initial_dir: PathBuf = self.get_engine().workspace_root();
             let (tx, rx): (Sender<VoiceAsyncEvent>, Receiver<VoiceAsyncEvent>) = channel();
@@ -13160,10 +13349,162 @@ impl AgentClientState {
         }
         #[cfg(target_arch = "wasm32")]
         {
-            let _: bool = self
-                .get_status_banner()
-                .set_if_changed(ERR_ATTACHMENT_WASM_UNSUPPORTED.to_string());
+            self.open_attach_file_sheet();
         }
+    }
+
+    /// Applies a native mobile attachment picker path result onto `pending_attachments`, closing any open attach modal.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Absolute file path returned by Android `ACTION_OPEN_DOCUMENT` or iOS `UIDocumentPicker`.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the file was staged cleanly onto `pending_attachments`.
+    #[must_use]
+    pub fn on_mobile_attachment_picked(&self, raw_path: &str) -> bool {
+        let trimmed: &str = raw_path.trim();
+        if trimmed.is_empty() {
+            return false;
+        }
+        match self.attach_file_from_path(trimmed) {
+            Ok(_) => {
+                self.close_overlay(OverlayLayer::AttachModal);
+                true
+            }
+            Err(err_msg) => {
+                let notice: String = format!("Failed to attach file: {err_msg}");
+                let _: bool = self.get_status_banner().set_if_changed(notice.clone());
+                self.push_log(LogLevel::Warn, LOG_SRC_ATTACH, notice);
+                false
+            }
+        }
+    }
+
+    /// Collects up to 120 attachable files from the active workspace root for the universal in-app Attach File Picker sheet.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<(String, PathBuf)>` - Sorted `(workspace_relative_display_path, absolute_path)` entries.
+    #[must_use]
+    pub fn list_workspace_attachable_files(&self) -> Vec<(String, PathBuf)> {
+        let ws_root: PathBuf = self.get_engine().workspace_root();
+        let mut results: Vec<(String, PathBuf)> = Vec::new();
+        let mut stack: Vec<(PathBuf, usize)> = vec![(ws_root.clone(), 0)];
+        while let Some((dir, depth)) = stack.pop() {
+            if depth > 4 || results.len() >= 120 {
+                continue;
+            }
+            let Ok(entries) = fs::read_dir(&dir) else {
+                continue;
+            };
+            for entry_res in entries {
+                if results.len() >= 120 {
+                    break;
+                }
+                let Ok(entry) = entry_res else {
+                    continue;
+                };
+                let path: PathBuf = entry.path();
+                let name_str: String = entry.file_name().to_string_lossy().into_owned();
+                if name_str.starts_with('.')
+                    || name_str == "target"
+                    || name_str == "node_modules"
+                    || name_str == "dist"
+                {
+                    continue;
+                }
+                if path.is_dir() {
+                    stack.push((path, depth + 1));
+                } else if path.is_file() {
+                    let rel: String = path
+                        .strip_prefix(&ws_root)
+                        .map(|p: &Path| p.display().to_string())
+                        .unwrap_or_else(|_| name_str);
+                    results.push((rel, path));
+                }
+            }
+        }
+        results.sort_by(|a: &(String, PathBuf), b: &(String, PathBuf)| a.0.cmp(&b.0));
+        results
+    }
+
+    /// Builds a two-pass privacy-redacted [`SanitizedExportPayload`] snapshot of the active conversation thread without writing to disk.
+    ///
+    /// # Arguments
+    ///
+    /// - `ExportFormat` - Target serialized format (`Markdown` or `Json`).
+    ///
+    /// # Returns
+    ///
+    /// - `Result<SanitizedExportPayload, String>` - Verified privacy-redacted export payload or diagnostic error.
+    pub fn build_sanitized_export_payload(
+        &self,
+        format: ExportFormat,
+    ) -> Result<SanitizedExportPayload, String> {
+        let active_id: String = self.get_active_thread_id().get_untracked();
+        let title: String = self.thread_title_by_id(&active_id);
+        let messages: Vec<ChatMessageData> = self.get_chat_messages().get_untracked();
+        let timelines: BTreeMap<String, Vec<ChatTimelineSegment>> =
+            self.get_message_timelines().get_untracked();
+        let reasonings: BTreeMap<String, String> = self.get_message_reasonings().get_untracked();
+        let blocks: BTreeMap<String, Vec<DynamicUiBlock>> =
+            self.get_message_blocks().get_untracked();
+        let call_records: Vec<AgentCallRecord> = self.get_thread_call_records().get_untracked();
+        let charter: TaskCharter = self.get_task_charter().get_untracked();
+        let metrics: CoordinationMetrics = self.get_coordination_metrics().get_untracked();
+        let known_secrets: Vec<String> = self.collect_live_known_secrets();
+        let ws_root: PathBuf = self.get_engine().workspace_root();
+        let ws_label: String = ws_root.display().to_string();
+        let export_msgs: Vec<ExportMessageRecord> =
+            build_export_messages(&messages, &timelines, &reasonings, &blocks);
+        let exported_at: String = Local::now().format(EXPORT_TIMESTAMP_FMT).to_string();
+        let mut input: ConversationExportInput =
+            ConversationExportInput::new(active_id, title, exported_at, ws_label, export_msgs);
+        let _: &mut ConversationExportInput = input
+            .set_call_records(call_records)
+            .set_task_charter(Some(charter))
+            .set_coordination_metrics(Some(metrics))
+            .set_known_secrets(known_secrets);
+        export_sanitized_transcript(&input, format)
+    }
+
+    /// Shares the sanitized conversation transcript via native OS share sheet (`ACTION_SEND` / `UIActivityViewController`) when supported, or copies it to clipboard as fallback.
+    ///
+    /// # Arguments
+    ///
+    /// - `ExportFormat` - Target serialized format (`Markdown` or `Json`).
+    ///
+    /// # Returns
+    ///
+    /// - `Result<bool, String>` - `Ok(true)` when dispatched to native OS share sheet, `Ok(false)` when copied to clipboard fallback, or diagnostic error.
+    pub fn share_active_thread_sanitized(&self, format: ExportFormat) -> Result<bool, String> {
+        let payload: SanitizedExportPayload = self.build_sanitized_export_payload(format)?;
+        let active_id: String = self.get_active_thread_id().get_untracked();
+        let title: String = self.thread_title_by_id(&active_id);
+        let loc: AppLocale = self.active_locale_untracked();
+        if dispatch_native_action(NATIVE_ACTION_SHARE_TEXT, &title, payload.as_str()) {
+            let notice: String = format!(
+                "{} ({})",
+                t(loc, I18N_KEY_EXPORT_SHARED_NOTICE),
+                payload.stats().summary_text()
+            );
+            let _: bool = self.get_export_notice().set(notice.clone());
+            let _: bool = self.get_status_banner().set_if_changed(notice.clone());
+            self.push_log(LogLevel::Info, LOG_SRC_EXPORT, notice);
+            return Ok(true);
+        }
+        let _: bool = current_context().copy_to_clipboard(payload.as_str());
+        let notice: String = format!(
+            "{} ({})",
+            t(loc, I18N_KEY_EXPORT_COPIED_NOTICE),
+            payload.stats().summary_text()
+        );
+        let _: bool = self.get_export_notice().set(notice.clone());
+        let _: bool = self.get_status_banner().set_if_changed(notice.clone());
+        self.push_log(LogLevel::Info, LOG_SRC_EXPORT, notice);
+        Ok(false)
     }
 
     /// Collects all live runtime secret values across `secrets.json`, model profiles, voice config, peer connection, paired PCs, and A2A peers for guaranteed redaction.
@@ -13247,39 +13588,23 @@ impl AgentClientState {
         format: ExportFormat,
     ) -> Result<(PathBuf, RedactionStats), String> {
         let active_id: String = self.get_active_thread_id().get_untracked();
-        let title: String = self.thread_title_by_id(&active_id);
-        let messages: Vec<ChatMessageData> = self.get_chat_messages().get_untracked();
-        let timelines: BTreeMap<String, Vec<ChatTimelineSegment>> =
-            self.get_message_timelines().get_untracked();
-        let reasonings: BTreeMap<String, String> = self.get_message_reasonings().get_untracked();
-        let blocks: BTreeMap<String, Vec<DynamicUiBlock>> =
-            self.get_message_blocks().get_untracked();
-        let call_records: Vec<AgentCallRecord> = self.get_thread_call_records().get_untracked();
-        let charter: TaskCharter = self.get_task_charter().get_untracked();
-        let metrics: CoordinationMetrics = self.get_coordination_metrics().get_untracked();
-        let known_secrets: Vec<String> = self.collect_live_known_secrets();
+        let payload: SanitizedExportPayload = self.build_sanitized_export_payload(format)?;
         let ws_root: PathBuf = self.get_engine().workspace_root();
-        let ws_label: String = ws_root.display().to_string();
-        let export_msgs: Vec<ExportMessageRecord> =
-            build_export_messages(&messages, &timelines, &reasonings, &blocks);
-        let exported_at: String = Local::now().format(EXPORT_TIMESTAMP_FMT).to_string();
-        let mut input: ConversationExportInput = ConversationExportInput::new(
-            active_id.clone(),
-            title,
-            exported_at,
-            ws_label,
-            export_msgs,
-        );
-        let _: &mut ConversationExportInput = input
-            .set_call_records(call_records)
-            .set_task_charter(Some(charter))
-            .set_coordination_metrics(Some(metrics))
-            .set_known_secrets(known_secrets);
-        let payload: SanitizedExportPayload = export_sanitized_transcript(&input, format)?;
         let stamp: u64 = current_epoch_secs();
         let stem: String = format!("{EXPORT_FILE_PREFIX}{active_id}-{stamp}");
         let exports_dir: PathBuf = ws_root.join(PRIVACY_EXPORT_DIR_NAME);
-        let dest: PathBuf = write_sanitized_export_to_dir(&exports_dir, &stem, &payload)?;
+        let dest: PathBuf = match write_sanitized_export_to_dir(&exports_dir, &stem, &payload) {
+            Ok(written) => written,
+            Err(primary_err) => {
+                if let Some(home_dir) = self.active_persistent_home_dir() {
+                    let fallback_dir: PathBuf = home_dir.join(PRIVACY_EXPORT_DIR_NAME);
+                    write_sanitized_export_to_dir(&fallback_dir, &stem, &payload)
+                        .map_err(|fb_err: String| format!("{primary_err}; fallback: {fb_err}"))?
+                } else {
+                    return Err(primary_err);
+                }
+            }
+        };
         Ok((dest, payload.stats().clone()))
     }
 

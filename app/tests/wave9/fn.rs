@@ -1071,7 +1071,6 @@ fn wave9_all_viewports_all_screens_light_dark_ui_consistency_audit() {
             let set_loc: AppLocale = state.active_locale_untracked();
             for tab_lbl in [
                 t(set_loc, I18N_KEY_SET_TAB_THEME),
-                t(set_loc, I18N_KEY_SET_TAB_LAYOUT),
                 t(set_loc, I18N_KEY_SET_TAB_CONTEXT),
                 t(set_loc, I18N_KEY_SET_TAB_PEER),
             ] {

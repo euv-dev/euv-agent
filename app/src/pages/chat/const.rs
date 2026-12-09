@@ -289,11 +289,11 @@ pub const CHAT_TOOLBAR_CHIP_PAD_X_PX: f32 = 9.0;
 /// Compact horizontal padding in logical pixels for chips on narrow mobile viewports.
 pub const CHAT_TOOLBAR_CHIP_PAD_X_COMPACT_PX: f32 = 7.5;
 
-/// Unified vector icon edge size in logical pixels for text+icon chips in the chat composer toolbar.
-pub const CHAT_TOOLBAR_CHIP_ICON_PX: f32 = 13.0;
+/// Unified vector icon edge size in logical pixels for text+icon chips in the chat composer toolbar (`14px`, aligned with `euv`).
+pub const CHAT_TOOLBAR_CHIP_ICON_PX: f32 = 14.0;
 
-/// Unified vector icon edge size in logical pixels for 28x28 circular icon-only composer toolbar buttons.
-pub const CHAT_TOOLBAR_ICON_ONLY_PX: f32 = 13.5;
+/// Unified vector icon edge size in logical pixels for 28x28 circular icon-only composer toolbar buttons (`14px`, aligned with `euv`).
+pub const CHAT_TOOLBAR_ICON_ONLY_PX: f32 = 14.0;
 
 /// Unified icon-to-label gap in logical pixels inside every chip in the chat composer toolbar.
 pub const CHAT_TOOLBAR_CHIP_GAP_PX: f32 = 5.0;

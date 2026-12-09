@@ -167,6 +167,7 @@ fn mount_analytics_kpi_card(
         Background(pal.get_card())
         Border::new(geo.get_border_width(), pal.get_border())
         Radius(geo.get_radius_md())
+        geo.get_shadow_sm()
         Overflow::Hidden
     };
     let label_owned: String = label.to_string();
@@ -330,7 +331,8 @@ fn mount_token_trend_card(
         Padding(Edges::all(card_pad))
         Background(pal.get_card())
         Border::new(geo.get_border_width(), pal.get_border())
-        Radius(geo.get_radius_md())
+        Radius(geo.get_radius_lg())
+        geo.get_shadow_sm()
         FlexShrink(0.0)
     };
     view! {
@@ -519,7 +521,8 @@ fn mount_activity_heatmap_card(
         Padding(Edges::all(card_pad))
         Background(pal.get_card())
         Border::new(geo.get_border_width(), pal.get_border())
-        Radius(geo.get_radius_md())
+        Radius(geo.get_radius_lg())
+        geo.get_shadow_sm()
         FlexShrink(0.0)
     };
     view! {
@@ -585,7 +588,8 @@ fn mount_model_distribution_card(
         Padding(Edges::all(card_pad))
         Background(pal.get_card())
         Border::new(geo.get_border_width(), pal.get_border())
-        Radius(geo.get_radius_md())
+        Radius(geo.get_radius_lg())
+        geo.get_shadow_sm()
         FlexShrink(0.0)
     };
     let models: &[AnalyticsModelBreakdown] = snap.get_models().as_slice();
@@ -797,7 +801,8 @@ fn mount_sessions_breakdown_card(
         Padding(Edges::all(card_pad))
         Background(pal.get_card())
         Border::new(geo.get_border_width(), pal.get_border())
-        Radius(geo.get_radius_md())
+        Radius(geo.get_radius_lg())
+        geo.get_shadow_sm()
         FlexShrink(0.0)
     };
     let threads: &[AnalyticsThreadBreakdown] = snap.get_threads().as_slice();
@@ -955,6 +960,7 @@ fn mount_sessions_breakdown_card(
             |tree: &mut SceneTree| {
                 if let Some(node) = tree.get_node_mut(row_node) {
                     let _: &mut SceneNode = node.set_hover_style(Some(hover_paint));
+                    let _: &mut InteractionState = node.get_mut_interaction().set_focusable(true);
                 }
             },
             (),

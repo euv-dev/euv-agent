@@ -656,6 +656,17 @@ pub struct AgentClientState {
     /// Unified `Cmd+K` Command Palette modal open visibility signal.
     #[get(type(copy))]
     pub(crate) command_palette_open: Signal<bool>,
+    /// Interactive privacy-redacted Conversation Export modal open visibility signal.
+    #[get(type(copy))]
+    pub(crate) export_modal_open: Signal<bool>,
+    /// Cross-platform Attach File sheet/modal open visibility signal.
+    #[get(type(copy))]
+    pub(crate) attach_modal_open: Signal<bool>,
+    /// Active Android native WAV capture path while Hold-to-Talk is recording via `AudioRecord`.
+    #[cfg(target_os = "android")]
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) android_mic_wav_path: Rc<RefCell<Option<PathBuf>>>,
     /// Live search query input inside the `Cmd+K` Command Palette.
     #[get(type(copy))]
     pub(crate) command_palette_query: Signal<String>,

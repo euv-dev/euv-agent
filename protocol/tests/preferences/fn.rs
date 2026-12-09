@@ -110,3 +110,43 @@ fn app_locale_defaults_to_auto_and_roundtrips_json() {
     let roundtripped: UserPreferences = from_str::<UserPreferences>(&raw).unwrap();
     assert_eq!(roundtripped.get_ui_locale(), AppLocale::ZhCn);
 }
+
+#[test]
+fn chat_output_level_defaults_filters_cycles_and_roundtrips_backward_compat() {
+    let defaults: UserPreferences = UserPreferences::default();
+    assert_eq!(defaults.get_output_level(), ChatOutputLevel::FullProcess);
+    assert!(ChatOutputLevel::FullProcess.shows_reasoning());
+    assert!(ChatOutputLevel::FullProcess.shows_tool_calls());
+    assert!(ChatOutputLevel::FullProcess.shows_message_tokens());
+    assert!(!ChatOutputLevel::ToolCalls.shows_reasoning());
+    assert!(ChatOutputLevel::ToolCalls.shows_tool_calls());
+    assert!(!ChatOutputLevel::ToolCalls.shows_message_tokens());
+    assert!(!ChatOutputLevel::AiOnly.shows_reasoning());
+    assert!(!ChatOutputLevel::AiOnly.shows_tool_calls());
+    assert!(!ChatOutputLevel::AiOnly.shows_message_tokens());
+    assert_eq!(ChatOutputLevel::AiOnly.to_index(), 0);
+    assert_eq!(ChatOutputLevel::ToolCalls.to_index(), 1);
+    assert_eq!(ChatOutputLevel::FullProcess.to_index(), 2);
+    assert_eq!(ChatOutputLevel::from_index(0), ChatOutputLevel::AiOnly);
+    assert_eq!(ChatOutputLevel::from_index(1), ChatOutputLevel::ToolCalls);
+    assert_eq!(ChatOutputLevel::from_index(2), ChatOutputLevel::FullProcess);
+    assert_eq!(
+        ChatOutputLevel::from_index(99),
+        ChatOutputLevel::FullProcess
+    );
+    assert_eq!(
+        ChatOutputLevel::FullProcess.next(),
+        ChatOutputLevel::ToolCalls
+    );
+    assert_eq!(ChatOutputLevel::ToolCalls.next(), ChatOutputLevel::AiOnly);
+    assert_eq!(ChatOutputLevel::AiOnly.next(), ChatOutputLevel::FullProcess);
+    let legacy: UserPreferences =
+        from_str::<UserPreferences>(r#"{"design_scheme":"shadcn","theme_mode":"dark"}"#).unwrap();
+    assert_eq!(legacy.get_output_level(), ChatOutputLevel::FullProcess);
+    let mut customized: UserPreferences = UserPreferences::default();
+    let _: &mut UserPreferences = customized.set_output_level(ChatOutputLevel::AiOnly);
+    let raw: String = to_string(&customized).unwrap();
+    assert!(raw.contains("\"output_level\":\"ai_only\""));
+    let roundtripped: UserPreferences = from_str::<UserPreferences>(&raw).unwrap();
+    assert_eq!(roundtripped.get_output_level(), ChatOutputLevel::AiOnly);
+}

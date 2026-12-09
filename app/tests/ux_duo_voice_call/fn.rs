@@ -775,98 +775,7 @@ fn chat_scroll_preserves_history_position_on_incoming_messages_and_streaming() {
 }
 
 #[test]
-fn settings_font_scale_live_rescales_scene_tree_without_double_scaling() {
-    let _guard: MutexGuard<'_, ()> = lock_ui_runtime();
-    let ws: PathBuf = make_app_temp_dir("req7-font-scale-live");
-    seed_sample_workspace(&ws);
-    let home: PathBuf = ws.join("isolated-home");
-    fs::create_dir_all(&home).unwrap();
-    let spec: AgentBootSpec = AgentBootSpec::new(
-        PlatformKind::MacOs,
-        RenderMode::Software,
-        1280,
-        820,
-        ws.clone(),
-        PermissionMode::AutoSafe,
-    );
-    let (mut app, state): (App, AgentClientState) =
-        create_agent_app_for_platform_with_home(spec, Some(home)).unwrap();
-    state.push_chat_turn(
-        ChatRole::User,
-        CHAT_AUTHOR_USER,
-        "FontScaleProbeExistingMessage".to_string(),
-        Vec::new(),
-    );
-    state.push_overlay(OverlayLayer::SettingsModal);
-    let _: FrameStats = settle_app_animations(&mut app);
-    let base_chat_fs: f32 = find_text_font_size_containing(&app, "FontScaleProbeExistingMessage")
-        .expect("probe chat message must be visible");
-    let wid_set: WindowId = app.get_window_state().get_id();
-    app.dispatch_window_event(WindowEvent::PointerMove(
-        wid_set,
-        PointerEvent::mouse(640.0, 410.0),
-    ));
-    app.dispatch_window_event(WindowEvent::Scroll(wid_set, Point::new(0.0, 450.0)));
-    let _: FrameStats = settle_app_animations(&mut app);
-    let (_, btn_110_rect): (NodeId, Rect) = find_button_bounds_by_label(&app, "110%")
-        .or_else(|| find_node_bounds_by_a11y(&app, "110%"))
-        .expect("110% font scale segmented button after scrolling into view");
-    click_center(&mut app, btn_110_rect);
-    let _: FrameStats = settle_app_animations(&mut app);
-    assert_eq!(
-        state
-            .get_user_preferences()
-            .get_untracked()
-            .get_font_scale(),
-        FontScalePreset::Scale110,
-        "clicking 110% segmented option in Settings must update UserPreferences.font_scale (rect={btn_110_rect:?}, modal_open={})",
-        state.get_settings_modal_open().get_untracked()
-    );
-    let scaled_110_fs: f32 = find_text_font_size_containing(&app, "FontScaleProbeExistingMessage")
-        .expect("probe chat message at 110%");
-    assert!(
-        (scaled_110_fs - base_chat_fs * 1.1).abs() <= 0.25,
-        "110% font scale must rescale chat text live (base={base_chat_fs}, actual={scaled_110_fs})"
-    );
-    state.push_chat_turn(
-        ChatRole::User,
-        CHAT_AUTHOR_USER,
-        "FontScaleProbeFreshMessage".to_string(),
-        Vec::new(),
-    );
-    let _: FrameStats = settle_app_animations(&mut app);
-    let existing_again_fs: f32 =
-        find_text_font_size_containing(&app, "FontScaleProbeExistingMessage")
-            .expect("existing probe after new msg");
-    let fresh_110_fs: f32 = find_text_font_size_containing(&app, "FontScaleProbeFreshMessage")
-        .expect("fresh probe at 110%");
-    assert!(
-        (existing_again_fs - scaled_110_fs).abs() <= 0.1,
-        "existing nodes must NEVER double-scale (prev={scaled_110_fs}, after={existing_again_fs})"
-    );
-    assert!(
-        (fresh_110_fs - base_chat_fs * 1.1).abs() <= 0.25,
-        "newly mounted chat messages must also inherit active 110% font scale (actual={fresh_110_fs})"
-    );
-    let mut prefs: UserPreferences = state.get_user_preferences().get_untracked();
-    let _: &mut UserPreferences = prefs.set_font_scale(FontScalePreset::Scale90);
-    state.update_preferences(prefs.clone());
-    let _: FrameStats = settle_app_animations(&mut app);
-    let scaled_90_fs: f32 = find_text_font_size_containing(&app, "FontScaleProbeExistingMessage")
-        .expect("probe at 90%");
-    assert!(
-        (scaled_90_fs - base_chat_fs * 0.9).abs() <= 0.25,
-        "90% font scale must rescale live (base={base_chat_fs}, actual={scaled_90_fs})"
-    );
-    let _: &mut UserPreferences = prefs.set_font_scale(FontScalePreset::Scale100);
-    state.update_preferences(prefs);
-    let _: FrameStats = settle_app_animations(&mut app);
-    let restored_fs: f32 = find_text_font_size_containing(&app, "FontScaleProbeExistingMessage")
-        .expect("probe restored to 100%");
-    assert!(
-        (restored_fs - base_chat_fs).abs() <= 0.1,
-        "100% font scale must restore exact baseline size (base={base_chat_fs}, actual={restored_fs})"
-    );
+fn chat_auto_scroll_stickiness_tracks_viewport_and_scroll_delta() {
     assert!(update_chat_auto_scroll_stickiness(false, 0.0, 0.0, -10.0));
     assert!(!update_chat_auto_scroll_stickiness(
         true, 100.0, 500.0, -10.0
@@ -875,12 +784,6 @@ fn settings_font_scale_live_rescales_scene_tree_without_double_scaling() {
         false, 480.0, 500.0, 12.0
     ));
     assert!(update_chat_auto_scroll_stickiness(true, 460.0, 500.0, 0.0));
-    let mut nan_tracked: HashMap<NodeId, (f32, f32)> = HashMap::new();
-    let _: usize = app.get_scene().with_write(
-        |tree: &mut SceneTree| apply_live_font_scale_to_tree(tree, &mut nan_tracked, f32::NAN),
-        0,
-    );
-    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
 }
 
 #[test]

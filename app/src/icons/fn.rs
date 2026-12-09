@@ -1697,6 +1697,27 @@ fn draw_icon_minimize_call(dl: &mut DisplayList, grid: (f32, f32, f32), color: C
     icon_seg(dl, grid, (10.0, 14.0), (10.0, 18.5), paint);
 }
 
+/// Draws a crisp `24x24` optical-grid warning triangle with exclamation stem and dot.
+///
+/// # Arguments
+///
+/// - `&mut DisplayList` - Destination display list.
+/// - `(f32, f32, f32)` - Normalized `(origin_x, origin_y, unit_scale)` grid transform.
+/// - `Color` - Foreground stroke color.
+/// - `f32` - Normalized primary stroke width in logical pixels.
+fn draw_icon_warning(dl: &mut DisplayList, grid: (f32, f32, f32), color: Color, sw: f32) {
+    let paint: (Color, f32) = (color, sw);
+    icon_seg(dl, grid, (12.0, 3.6), (20.8, 19.6), paint);
+    icon_seg(dl, grid, (20.8, 19.6), (3.2, 19.6), paint);
+    icon_seg(dl, grid, (3.2, 19.6), (12.0, 3.6), paint);
+    icon_seg(dl, grid, (12.0, 9.2), (12.0, 13.8), paint);
+    dl.push(DrawCommand::Circle {
+        center: icon_pt(grid, 12.0, 16.7),
+        radius: (sw * 0.62).max(0.9),
+        color,
+    });
+}
+
 /// Draws an exquisite `24x24` optical-grid vector icon for `glyph` directly into `dl` inside `bounds`.
 ///
 /// # Arguments
@@ -1798,6 +1819,7 @@ pub fn draw_exquisite_icon_by_key(key: &str, bounds: Rect, dl: &mut DisplayList,
         ICON_KEY_CAMERA => draw_icon_camera(dl, grid, color, sw),
         ICON_KEY_FLIP_CAMERA => draw_icon_flip_camera(dl, grid, color, sw),
         ICON_KEY_SCREEN_SHARE => draw_icon_screen_share(dl, grid, color, sw),
+        ICON_KEY_WARNING => draw_icon_warning(dl, grid, color, sw),
         _ => draw_icon_sparkles(dl, grid, color, sw),
     }
 }

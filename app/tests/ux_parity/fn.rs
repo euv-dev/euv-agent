@@ -1,0 +1,1016 @@
+use super::*;
+
+fn find_node_id_and_bounds_by_a11y(app: &App, label: &str) -> Option<(NodeId, Rect)> {
+    app.get_scene().with_read(
+        |tree: &SceneTree| -> Option<(NodeId, Rect)> {
+            for (idx, node) in tree.get_nodes().iter().enumerate() {
+                if !node.get_alive() {
+                    continue;
+                }
+                let matched: bool = node
+                    .a11y_props_ref()
+                    .is_some_and(|a: &A11yProps| a.get_label() == label);
+                if matched {
+                    let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                    if let Some(bounds) = tree.node_screen_bounds(nid) {
+                        return Some((nid, bounds));
+                    }
+                }
+            }
+            None
+        },
+        None,
+    )
+}
+
+fn find_visible_text_bounds(app: &App, needle: &str) -> Option<(NodeId, Rect)> {
+    app.get_scene().with_read(
+        |tree: &SceneTree| -> Option<(NodeId, Rect)> {
+            for (idx, node) in tree.get_nodes().iter().enumerate() {
+                if !node.get_alive() {
+                    continue;
+                }
+                if let NodeKind::Text(txt) = node.get_kind()
+                    && txt.contains(needle)
+                {
+                    let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                    if let Some(bounds) = tree.node_screen_bounds(nid)
+                        && bounds.get_width() > 0.0
+                        && bounds.get_height() > 0.0
+                    {
+                        return Some((nid, bounds));
+                    }
+                }
+            }
+            None
+        },
+        None,
+    )
+}
+
+fn click_rect_center(app: &mut App, rect: Rect) {
+    let wid: WindowId = app.get_window_state().get_id();
+    let cx: f32 = rect.get_x() + rect.get_width() * 0.5;
+    let cy: f32 = rect.get_y() + rect.get_height() * 0.5;
+    let ev: PointerEvent = PointerEvent::mouse(cx, cy);
+    app.dispatch_window_event(WindowEvent::PointerMove(wid, ev));
+    app.dispatch_window_event(WindowEvent::PointerDown(wid, ev));
+    app.dispatch_window_event(WindowEvent::PointerUp(wid, ev));
+}
+
+fn fire_system_back(app: &mut App) {
+    let next_seq: u64 = app
+        .get_context()
+        .get_system_back()
+        .get_untracked()
+        .saturating_add(1);
+    let _: bool = app.get_context().get_system_back().set(next_seq);
+    let _: FrameStats = settle_app_animations(app);
+}
+
+#[test]
+fn settings_decluttered_three_tabs_and_output_level_persisted() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("ux-parity-settings-3tabs");
+    seed_sample_workspace(&ws);
+    let home: PathBuf = ws.join("isolated-home");
+    fs::create_dir_all(&home).unwrap();
+    let spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1280,
+        820,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (mut app, state): (App, AgentClientState) =
+        create_agent_app_for_platform_with_home(spec, Some(home)).unwrap();
+    let _: FrameStats = settle_app_animations(&mut app);
+    state.push_overlay(OverlayLayer::SettingsModal);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let loc: AppLocale = state.active_locale_untracked();
+    assert!(find_visible_text_bounds(&app, t(loc, I18N_KEY_SET_TAB_THEME)).is_some());
+    assert!(find_visible_text_bounds(&app, t(loc, I18N_KEY_SET_TAB_CONTEXT)).is_some());
+    assert!(find_visible_text_bounds(&app, t(loc, I18N_KEY_SET_TAB_PEER)).is_some());
+    assert!(find_visible_text_bounds(&app, "Layout").is_none());
+    assert!(find_visible_text_bounds(&app, "110%").is_none());
+    assert!(find_visible_text_bounds(&app, "Reduced Motion").is_none());
+    assert!(find_visible_text_bounds(&app, "Auto-Hide").is_none());
+    let (_, ctx_tab_rect): (NodeId, Rect) =
+        find_visible_text_bounds(&app, t(loc, I18N_KEY_SET_TAB_CONTEXT))
+            .expect("Agent & Context tab must be mounted");
+    click_rect_center(&mut app, ctx_tab_rect);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(
+        find_visible_text_bounds(&app, t(loc, I18N_KEY_SET_SEC_OUTPUT_LEVEL)).is_some(),
+        "Output Display Level section must be visible in Agent & Context tab"
+    );
+    assert!(find_visible_text_bounds(&app, t(loc, I18N_KEY_SET_OUTPUT_AI_ONLY_DESC)).is_some());
+    assert!(find_visible_text_bounds(&app, t(loc, I18N_KEY_SET_OUTPUT_TOOL_CALLS_DESC)).is_some());
+    assert!(
+        find_visible_text_bounds(&app, t(loc, I18N_KEY_SET_OUTPUT_FULL_PROCESS_DESC)).is_some()
+    );
+    let (_, ai_only_rect): (NodeId, Rect) =
+        find_visible_text_bounds(&app, t(loc, I18N_KEY_SET_OUTPUT_AI_ONLY))
+            .expect("AI Only segmented option must be clickable");
+    click_rect_center(&mut app, ai_only_rect);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert_eq!(
+        state
+            .get_user_preferences()
+            .get_untracked()
+            .get_output_level(),
+        ChatOutputLevel::AiOnly
+    );
+    assert_eq!(
+        state.cycle_chat_output_level(),
+        ChatOutputLevel::FullProcess
+    );
+    assert_eq!(
+        state
+            .get_user_preferences()
+            .get_untracked()
+            .get_output_level(),
+        ChatOutputLevel::FullProcess
+    );
+    assert_eq!(state.cycle_chat_output_level(), ChatOutputLevel::ToolCalls);
+    assert_eq!(
+        state
+            .get_user_preferences()
+            .get_untracked()
+            .get_output_level(),
+        ChatOutputLevel::ToolCalls
+    );
+    let report: UiAnomalyReport =
+        UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
+    assert_eq!(report.get_error_count(), 0);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn chat_output_level_filters_timeline_and_streaming_while_preserving_approval_gate() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("ux-parity-output-level-filter");
+    seed_sample_workspace(&ws);
+    let home: PathBuf = ws.join("isolated-home");
+    fs::create_dir_all(&home).unwrap();
+    let spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1280,
+        820,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (mut app, state): (App, AgentClientState) =
+        create_agent_app_for_platform_with_home(spec, Some(home)).unwrap();
+    let _: FrameStats = settle_app_animations(&mut app);
+    state.push_chat_turn(
+        ChatRole::Assistant,
+        CHAT_AUTHOR_CLIENT,
+        "FinalReplyMarkerAlpha".to_string(),
+        Vec::new(),
+    );
+    let msg_id: String = state
+        .get_chat_messages()
+        .get_untracked()
+        .last()
+        .expect("pushed assistant message")
+        .get_id()
+        .clone();
+    let mut call_rec: AgentCallRecord = AgentCallRecord::new(
+        "tc-filter-1".to_string(),
+        AgentCallCategory::ToolCall,
+        "builtin".to_string(),
+        TOOL_RUN_COMMAND.to_string(),
+        "{\"command\":\"echo ToolProbeGamma\"}".to_string(),
+        AgentCallStatus::Succeeded,
+    );
+    let _: &mut AgentCallRecord = call_rec
+        .set_message_id(msg_id.clone())
+        .set_duration_ms(14)
+        .set_output_text("ToolProbeGamma".to_string());
+    let _: bool = state.get_thread_call_records().set(vec![call_rec]);
+    let mut timelines: BTreeMap<String, Vec<ChatTimelineSegment>> =
+        state.get_message_timelines().get_untracked();
+    let _: Option<Vec<ChatTimelineSegment>> = timelines.insert(
+        msg_id,
+        vec![
+            ChatTimelineSegment::Reasoning {
+                text: "HiddenReasoningTraceBeta".to_string(),
+            },
+            ChatTimelineSegment::Call {
+                call_id: "tc-filter-1".to_string(),
+            },
+            ChatTimelineSegment::Text {
+                markdown: "FinalReplyMarkerAlpha".to_string(),
+            },
+        ],
+    );
+    let _: bool = state.get_message_timelines().set(timelines);
+    let _: bool = state
+        .get_dynamic_blocks()
+        .set(vec![DynamicUiBlock::ApprovalGate {
+            approval_id: "gate-filter-1".to_string(),
+            title: "ApproveCriticalGateDelta".to_string(),
+            command_or_path: "rm -rf /tmp/demo-safe".to_string(),
+            risk_summary: "Gate must stay visible in AI Only mode".to_string(),
+            allow_yolo_shortcut: false,
+        }]);
+    let _: bool = state.get_composer_streaming().set(true);
+    let _: bool = state
+        .get_streaming_reasoning_content()
+        .set("LiveThinkingProbeEpsilon".to_string());
+    let _: bool = state
+        .get_streaming_msg_content()
+        .set("LiveStreamReplyZeta".to_string());
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(find_visible_text_bounds(&app, "FinalReplyMarkerAlpha").is_some());
+    assert!(find_visible_text_bounds(&app, "ApproveCriticalGateDelta").is_some());
+    assert!(find_visible_text_bounds(&app, "LiveStreamReplyZeta").is_some());
+    assert!(find_visible_text_bounds(&app, TOOL_RUN_COMMAND).is_some());
+    state.set_chat_output_level(ChatOutputLevel::ToolCalls);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(find_visible_text_bounds(&app, "LiveThinkingProbeEpsilon").is_none());
+    assert!(find_visible_text_bounds(&app, TOOL_RUN_COMMAND).is_some());
+    assert!(find_visible_text_bounds(&app, "FinalReplyMarkerAlpha").is_some());
+    assert!(find_visible_text_bounds(&app, "ApproveCriticalGateDelta").is_some());
+    state.set_chat_output_level(ChatOutputLevel::AiOnly);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(find_visible_text_bounds(&app, "LiveThinkingProbeEpsilon").is_none());
+    assert!(find_visible_text_bounds(&app, TOOL_RUN_COMMAND).is_none());
+    assert!(find_visible_text_bounds(&app, "FinalReplyMarkerAlpha").is_some());
+    assert!(find_visible_text_bounds(&app, "LiveStreamReplyZeta").is_some());
+    assert!(find_visible_text_bounds(&app, "ApproveCriticalGateDelta").is_some());
+    let loc: AppLocale = state.active_locale_untracked();
+    let (_, chip_rect): (NodeId, Rect) =
+        find_node_id_and_bounds_by_a11y(&app, t(loc, I18N_KEY_CHAT_OUTPUT_LEVEL_A11Y))
+            .expect("Output Display Level quick-cycle chip must be mounted in inspector strip");
+    click_rect_center(&mut app, chip_rect);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert_eq!(
+        state
+            .get_user_preferences()
+            .get_untracked()
+            .get_output_level(),
+        ChatOutputLevel::FullProcess
+    );
+    let _: bool = state.get_composer_streaming().set(false);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn system_back_three_tier_hierarchy_and_double_back_exit_window() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("ux-parity-system-back");
+    seed_sample_workspace(&ws);
+    let home: PathBuf = ws.join("isolated-home");
+    fs::create_dir_all(&home).unwrap();
+    let spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::Ios,
+        RenderMode::Software,
+        390,
+        844,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (mut app, state): (App, AgentClientState) =
+        create_agent_app_for_platform_with_home(spec, Some(home)).unwrap();
+    let _: FrameStats = settle_app_animations(&mut app);
+    state.push_overlay(OverlayLayer::SettingsModal);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(state.get_settings_modal_open().get_untracked());
+    fire_system_back(&mut app);
+    assert!(!state.get_settings_modal_open().get_untracked());
+    assert!(!app.get_context().get_exit_requested().get_untracked());
+    state.push_overlay(OverlayLayer::ExportModal);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(state.get_export_modal_open().get_untracked());
+    fire_system_back(&mut app);
+    assert!(!state.get_export_modal_open().get_untracked());
+    state.open_attach_file_sheet();
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(state.get_attach_modal_open().get_untracked());
+    fire_system_back(&mut app);
+    assert!(!state.get_attach_modal_open().get_untracked());
+    state.select_plugin_view(VIEW_ID_MEMORY);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert_eq!(
+        state.get_active_plugin_view_id().get_untracked(),
+        VIEW_ID_MEMORY
+    );
+    fire_system_back(&mut app);
+    assert_eq!(
+        state.get_active_plugin_view_id().get_untracked(),
+        VIEW_ID_CORE_CHAT
+    );
+    assert!(!app.get_context().get_exit_requested().get_untracked());
+    fire_system_back(&mut app);
+    assert!(
+        !app.get_context().get_exit_requested().get_untracked(),
+        "first root back press must arm double-back exit without immediately exiting"
+    );
+    let loc: AppLocale = state.active_locale_untracked();
+    assert!(
+        find_visible_text_bounds(&app, t(loc, I18N_KEY_SHELL_DOUBLE_BACK_EXIT)).is_some(),
+        "first root back press must display the localized double-back exit toast pill"
+    );
+    state.push_overlay(OverlayLayer::SettingsModal);
+    let _: FrameStats = settle_app_animations(&mut app);
+    fire_system_back(&mut app);
+    assert!(!state.get_settings_modal_open().get_untracked());
+    assert!(
+        !app.get_context().get_exit_requested().get_untracked(),
+        "consumed overlay back press must disarm prior root exit arming"
+    );
+    fire_system_back(&mut app);
+    assert!(!app.get_context().get_exit_requested().get_untracked());
+    fire_system_back(&mut app);
+    assert!(
+        app.get_context().get_exit_requested().get_untracked(),
+        "second root back press within 2000ms must trigger ctx.request_exit()"
+    );
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn export_modal_format_switch_copy_save_fallback_and_share() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("ux-parity-export-modal");
+    seed_sample_workspace(&ws);
+    let home: PathBuf = ws.join("isolated-home");
+    fs::create_dir_all(&home).unwrap();
+    let spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1280,
+        820,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (mut app, state): (App, AgentClientState) =
+        create_agent_app_for_platform_with_home(spec, Some(home.clone())).unwrap();
+    let _: FrameStats = settle_app_animations(&mut app);
+    let secret_tok: &str = "sk-ant-api03-secretTokenNeverExported99999999";
+    state.push_chat_turn(
+        ChatRole::User,
+        CHAT_AUTHOR_USER,
+        format!("Please redact key {secret_tok} safely"),
+        Vec::new(),
+    );
+    let _: FrameStats = settle_app_animations(&mut app);
+    let (_, exp_btn_rect): (NodeId, Rect) = find_node_id_and_bounds_by_a11y(&app, SHELL_BTN_EXPORT)
+        .expect("topbar Export button must be mounted");
+    click_rect_center(&mut app, exp_btn_rect);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(state.get_export_modal_open().get_untracked());
+    let md_payload: SanitizedExportPayload = state
+        .build_sanitized_export_payload(ExportFormat::Markdown)
+        .unwrap();
+    assert!(!md_payload.as_str().contains(secret_tok));
+    let loc: AppLocale = state.active_locale_untracked();
+    let (_, json_opt_rect): (NodeId, Rect) =
+        find_visible_text_bounds(&app, t(loc, I18N_KEY_EXPORT_FORMAT_JSON))
+            .expect("JSON format option must be visible in Export modal");
+    click_rect_center(&mut app, json_opt_rect);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let json_payload: SanitizedExportPayload = state
+        .build_sanitized_export_payload(ExportFormat::Json)
+        .unwrap();
+    assert!(!json_payload.as_str().contains(secret_tok));
+    let (_, copy_rect): (NodeId, Rect) =
+        find_visible_text_bounds(&app, t(loc, I18N_KEY_EXPORT_BTN_COPY))
+            .expect("Copy button must be visible in Export modal");
+    click_rect_center(&mut app, copy_rect);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(!state.get_export_notice().get_untracked().is_empty());
+    let share_res: Result<bool, String> =
+        state.share_active_thread_sanitized(ExportFormat::Markdown);
+    assert!(share_res.is_ok());
+    #[cfg(unix)]
+    {
+        let _: Result<(), io::Error> = fs::set_permissions(&ws, fs::Permissions::from_mode(0o555));
+        let fallback_res: Result<(PathBuf, RedactionStats), String> =
+            state.export_active_thread_sanitized(ExportFormat::Markdown);
+        let _: Result<(), io::Error> = fs::set_permissions(&ws, fs::Permissions::from_mode(0o755));
+        let (saved_path, _): (PathBuf, RedactionStats) =
+            fallback_res.expect("read-only workspace must fallback to home exports");
+        assert!(saved_path.is_file());
+        assert!(saved_path.starts_with(&home));
+    }
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn composer_permanent_nodes_attach_sheet_and_ptt_hold_threshold() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("ux-parity-ptt-attach");
+    seed_sample_workspace(&ws);
+    let home: PathBuf = ws.join("isolated-home");
+    fs::create_dir_all(&home).unwrap();
+    let spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1280,
+        820,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (mut app, state): (App, AgentClientState) =
+        create_agent_app_for_platform_with_home(spec, Some(home)).unwrap();
+    let _: FrameStats = settle_app_animations(&mut app);
+    let (attach_id_0, _): (NodeId, Rect) =
+        find_node_id_and_bounds_by_a11y(&app, CHAT_ATTACH_A11Y_BTN)
+            .expect("permanent attach button must be mounted");
+    let (mic_id_0, mic_rect): (NodeId, Rect) =
+        find_node_id_and_bounds_by_a11y(&app, CHAT_VOICE_A11Y_MIC)
+            .expect("permanent mic button must be mounted");
+    let (speak_id_0, _): (NodeId, Rect) =
+        find_node_id_and_bounds_by_a11y(&app, CHAT_VOICE_A11Y_SPEAK)
+            .expect("permanent speak button must be mounted");
+    let (call_id_0, _): (NodeId, Rect) =
+        find_node_id_and_bounds_by_a11y(&app, CHAT_VOICE_CALL_A11Y_BTN)
+            .expect("permanent call button must be mounted");
+    let (mode_id_0, _): (NodeId, Rect) =
+        find_node_id_and_bounds_by_a11y(&app, CHAT_DISPATCH_A11Y_TOGGLE)
+            .expect("permanent send mode chip must be mounted");
+    let _: bool = state
+        .get_queued_user_prompts()
+        .set(vec!["queued stability check".to_string()]);
+    state.toggle_send_dispatch_mode();
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert_eq!(
+        find_node_id_and_bounds_by_a11y(&app, CHAT_ATTACH_A11Y_BTN).map(|v: (NodeId, Rect)| v.0),
+        Some(attach_id_0)
+    );
+    assert_eq!(
+        find_node_id_and_bounds_by_a11y(&app, CHAT_VOICE_A11Y_MIC).map(|v: (NodeId, Rect)| v.0),
+        Some(mic_id_0)
+    );
+    assert_eq!(
+        find_node_id_and_bounds_by_a11y(&app, CHAT_VOICE_A11Y_SPEAK).map(|v: (NodeId, Rect)| v.0),
+        Some(speak_id_0)
+    );
+    assert_eq!(
+        find_node_id_and_bounds_by_a11y(&app, CHAT_VOICE_CALL_A11Y_BTN)
+            .map(|v: (NodeId, Rect)| v.0),
+        Some(call_id_0)
+    );
+    assert_eq!(
+        find_node_id_and_bounds_by_a11y(&app, CHAT_DISPATCH_A11Y_TOGGLE)
+            .map(|v: (NodeId, Rect)| v.0),
+        Some(mode_id_0)
+    );
+    let wid: WindowId = app.get_window_state().get_id();
+    let mic_ev: PointerEvent = PointerEvent::mouse(
+        mic_rect.get_x() + mic_rect.get_width() * 0.5,
+        mic_rect.get_y() + mic_rect.get_height() * 0.5,
+    );
+    app.dispatch_window_event(WindowEvent::PointerMove(wid, mic_ev));
+    app.dispatch_window_event(WindowEvent::PointerDown(wid, mic_ev));
+    app.dispatch_window_event(WindowEvent::PointerUp(wid, mic_ev));
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!(
+        !state.get_voice_is_recording().get_untracked(),
+        "quick tap under 180ms must cancel without starting voice recording"
+    );
+    let loc: AppLocale = state.active_locale_untracked();
+    assert_eq!(
+        state.get_voice_notice().get_untracked(),
+        t(loc, I18N_KEY_VOICE_HOLD_TO_SPEAK)
+    );
+    assert_eq!(
+        find_node_id_and_bounds_by_a11y(&app, CHAT_VOICE_A11Y_MIC).map(|v: (NodeId, Rect)| v.0),
+        Some(mic_id_0)
+    );
+    app.dispatch_window_event(WindowEvent::PointerDown(wid, mic_ev));
+    let _: FrameStats = app.step_frame().unwrap();
+    sleep(Duration::from_millis(PTT_HOLD_ARM_THRESHOLD_MS + 40));
+    let _: FrameStats = app.step_frame().unwrap();
+    app.dispatch_window_event(WindowEvent::PointerUp(wid, mic_ev));
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!(!state.get_voice_is_recording().get_untracked());
+    assert_eq!(
+        find_node_id_and_bounds_by_a11y(&app, CHAT_VOICE_A11Y_MIC).map(|v: (NodeId, Rect)| v.0),
+        Some(mic_id_0)
+    );
+    state.open_attach_file_sheet();
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(state.get_attach_modal_open().get_untracked());
+    let workspace_files: Vec<(String, PathBuf)> = state.list_workspace_attachable_files();
+    assert!(!workspace_files.is_empty());
+    let first_rel: &str = workspace_files[0].0.as_str();
+    let (_, file_row_rect): (NodeId, Rect) = find_visible_text_bounds(&app, first_rel)
+        .expect("workspace file row must appear in Attach modal");
+    click_rect_center(&mut app, file_row_rect);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(!state.get_attach_modal_open().get_untracked());
+    assert!(!state.get_pending_attachments().get_untracked().is_empty());
+    assert!(!on_mobile_attachment_picked(&state, "   "));
+    let second_file: PathBuf = ws.join("Cargo.toml");
+    fs::write(&second_file, "[package]\nname = \"demo\"\n").unwrap();
+    assert!(on_mobile_attachment_picked(
+        &state,
+        second_file.to_string_lossy().as_ref()
+    ));
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn voice_call_auto_greeting_dispatches_once_and_is_idempotent() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("ux-parity-voice-greeting");
+    seed_sample_workspace(&ws);
+    let home: PathBuf = ws.join("isolated-home");
+    fs::create_dir_all(&home).unwrap();
+    let spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1280,
+        820,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (mut app, state): (App, AgentClientState) =
+        create_agent_app_for_platform_with_home(spec, Some(home)).unwrap();
+    let mut store: ModelConfigStore = ModelConfigStore::default();
+    let profile: ModelProviderProfile = ModelProviderProfile::with_defaults(
+        "voice-greet-mock".to_string(),
+        "Voice Greet Mock".to_string(),
+        ProviderWireApi::OpenAiChat,
+        "http://127.0.0.1:9/v1".to_string(),
+        "sk-mock-voice".to_string(),
+        "mock-voice-model".to_string(),
+    );
+    store.upsert_profile(profile, true).unwrap();
+    let _: bool = state.get_model_store().set(store);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let loc: AppLocale = state.active_locale_untracked();
+    let expected_greeting: &str = t(loc, I18N_KEY_VOICE_CALL_AUTO_GREETING);
+    state.start_voice_call();
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(state.get_voice_call_open().get_untracked());
+    let greeting_count_after_first: usize = state
+        .get_chat_messages()
+        .get_untracked()
+        .iter()
+        .filter(|m: &&ChatMessageData| {
+            m.get_role() == ChatRole::User && m.get_content().contains(expected_greeting)
+        })
+        .count();
+    assert_eq!(
+        greeting_count_after_first, 1,
+        "fresh voice call with configured model must auto-dispatch localized greeting once"
+    );
+    state.minimize_voice_call();
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(state.get_voice_call_minimized().get_untracked());
+    state.start_voice_call();
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(!state.get_voice_call_minimized().get_untracked());
+    let greeting_count_after_second: usize = state
+        .get_chat_messages()
+        .get_untracked()
+        .iter()
+        .filter(|m: &&ChatMessageData| {
+            m.get_role() == ChatRole::User && m.get_content().contains(expected_greeting)
+        })
+        .count();
+    assert_eq!(
+        greeting_count_after_second, 1,
+        "calling start_voice_call while active must restore idempotently without re-greeting"
+    );
+    state.end_voice_call();
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn topbar_icon_buttons_and_theme_toggle_zero_remount_parity() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("ux-parity-topbar-theme");
+    seed_sample_workspace(&ws);
+    let home: PathBuf = ws.join("isolated-home");
+    fs::create_dir_all(&home).unwrap();
+    let spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1280,
+        820,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (mut app, state): (App, AgentClientState) =
+        create_agent_app_for_platform_with_home(spec, Some(home)).unwrap();
+    let _: FrameStats = settle_app_animations(&mut app);
+    let (theme_id_0, theme_rect): (NodeId, Rect) =
+        find_node_id_and_bounds_by_a11y(&app, SHELL_BTN_THEME)
+            .expect("topbar Theme toggle button must be mounted");
+    assert!((theme_rect.get_width() - SHELL_ICON_BTN_SIZE_PX).abs() <= 0.5);
+    assert!((theme_rect.get_height() - SHELL_ICON_BTN_SIZE_PX).abs() <= 0.5);
+    let is_focusable: bool = app.get_scene().with_read(
+        |tree: &SceneTree| -> bool {
+            tree.get_node(theme_id_0)
+                .is_some_and(|n: &SceneNode| n.get_interaction().get_focusable())
+        },
+        false,
+    );
+    assert!(is_focusable);
+    let dark_before: bool = state.get_user_preferences().get_untracked().is_dark_mode();
+    click_rect_center(&mut app, theme_rect);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert_ne!(
+        state.get_user_preferences().get_untracked().is_dark_mode(),
+        dark_before
+    );
+    let (theme_id_1, _): (NodeId, Rect) = find_node_id_and_bounds_by_a11y(&app, SHELL_BTN_THEME)
+        .expect("topbar Theme toggle button must remain mounted after toggle");
+    assert_eq!(
+        theme_id_1, theme_id_0,
+        "Theme toggle button must dynamically repaint in place with zero remounting"
+    );
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn approval_gate_card_and_dock_are_bounded_and_scrollable() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("ux-parity-approval-scroll");
+    seed_sample_workspace(&ws);
+    let home: PathBuf = ws.join("isolated-home");
+    fs::create_dir_all(&home).unwrap();
+    let spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::Ios,
+        RenderMode::Software,
+        390,
+        844,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (mut app, state): (App, AgentClientState) =
+        create_agent_app_for_platform_with_home(spec, Some(home)).unwrap();
+    let _: FrameStats = settle_app_animations(&mut app);
+    let long_cmd: String = (0..40)
+        .map(|i: usize| format!("echo approval_payload_line_{i}_long_command_segment"))
+        .collect::<Vec<String>>()
+        .join("\n");
+    let mut blocks: Vec<DynamicUiBlock> = Vec::new();
+    for idx in 0..3 {
+        blocks.push(DynamicUiBlock::ApprovalGate {
+            approval_id: format!("approval-scroll-{idx}"),
+            title: format!("Approve Command #{idx}"),
+            command_or_path: long_cmd.clone(),
+            risk_summary: "Review bounded scrollable payload".to_string(),
+            allow_yolo_shortcut: false,
+        });
+    }
+    let _: bool = state.get_dynamic_blocks().set(blocks);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let dock_scroll_opt: Option<(NodeId, Rect)> = app.get_scene().with_read(
+        |tree: &SceneTree| -> Option<(NodeId, Rect)> {
+            for (idx, node) in tree.get_nodes().iter().enumerate() {
+                if !node.get_alive() {
+                    continue;
+                }
+                if node.layout_ref().get_overflow() == Overflow::Scroll {
+                    let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                    if let Some(bounds) = tree.node_screen_bounds(nid)
+                        && let Length::Px(max_h) = node.layout_ref().get_max_height()
+                        && (160.0..=305.0).contains(&max_h)
+                        && bounds.get_height() <= 305.0
+                    {
+                        return Some((nid, bounds));
+                    }
+                }
+            }
+            None
+        },
+        None,
+    );
+    let (dock_id, dock_rect): (NodeId, Rect) = dock_scroll_opt
+        .expect("Pending approval dock must be a bounded Overflow::Scroll container <= 300px");
+    let wid: WindowId = app.get_window_state().get_id();
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(
+            dock_rect.get_x() + dock_rect.get_width() * 0.5,
+            dock_rect.get_y() + dock_rect.get_height() * 0.5,
+        ),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 120.0)));
+    let _: FrameStats = app.step_frame().unwrap();
+    let scroll_y_after: f32 = app.get_scene().with_read(
+        |tree: &SceneTree| -> f32 {
+            tree.get_node(dock_id)
+                .map(|n: &SceneNode| n.get_layout_box().get_scroll_offset().get_y())
+                .unwrap_or(0.0)
+        },
+        0.0,
+    );
+    assert!(
+        scroll_y_after > 0.0,
+        "Scrolling the bounded pending approval dock must advance scroll_y to reveal long commands and buttons"
+    );
+    let report: UiAnomalyReport =
+        UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
+    assert_eq!(
+        report.get_error_count(),
+        0,
+        "approval dock audit findings: {:?}",
+        report.get_findings()
+    );
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn drawer_drag_expand_collapse_and_cancel_gestures() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("ux-parity-drawer-gestures");
+    seed_sample_workspace(&ws);
+    let home: PathBuf = ws.join("isolated-home");
+    fs::create_dir_all(&home).unwrap();
+    let spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::Ios,
+        RenderMode::Software,
+        768,
+        1024,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (mut app, state): (App, AgentClientState) =
+        create_agent_app_for_platform_with_home(spec, Some(home)).unwrap();
+    let _: FrameStats = settle_app_animations(&mut app);
+    state.push_overlay(OverlayLayer::TabletHistoryDrawer);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(state.get_tablet_history_drawer_open().get_untracked());
+    let wid: WindowId = app.get_window_state().get_id();
+    let def_w: f32 = compute_drawer_width(768.0, DrawerSide::Left);
+    let max_w: f32 = (768.0 * SHELL_DRAWER_MAX_EXPAND_RATIO).clamp(def_w, 744.0);
+    let grab_x: f32 = def_w - 8.0;
+    let exp_grab_x: f32 = max_w - 8.0;
+    let grab_y: f32 = 512.0;
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(grab_x, grab_y),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::mouse(grab_x, grab_y),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(grab_x + 90.0, grab_y),
+    ));
+    let _: FrameStats = app.step_frame().unwrap();
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::mouse(grab_x + 90.0, grab_y),
+    ));
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(state.get_tablet_history_drawer_open().get_untracked());
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(exp_grab_x, grab_y),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::mouse(exp_grab_x, grab_y),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(exp_grab_x - 18.0, grab_y),
+    ));
+    let _: FrameStats = app.step_frame().unwrap();
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::mouse(exp_grab_x - 18.0, grab_y),
+    ));
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(state.get_tablet_history_drawer_open().get_untracked());
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(exp_grab_x, grab_y),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::mouse(exp_grab_x, grab_y),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(exp_grab_x - 90.0, grab_y),
+    ));
+    let _: FrameStats = app.step_frame().unwrap();
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::mouse(exp_grab_x - 90.0, grab_y),
+    ));
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(state.get_tablet_history_drawer_open().get_untracked());
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(grab_x, grab_y),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::mouse(grab_x, grab_y),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(grab_x + 30.0, grab_y),
+    ));
+    let _: FrameStats = app.step_frame().unwrap();
+    app.dispatch_window_event(WindowEvent::PointerCancel(wid, 0));
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(state.get_tablet_history_drawer_open().get_untracked());
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(grab_x, grab_y),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::mouse(grab_x, grab_y),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(grab_x - 100.0, grab_y),
+    ));
+    let _: FrameStats = app.step_frame().unwrap();
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::mouse(grab_x - 100.0, grab_y),
+    ));
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(!state.get_tablet_history_drawer_open().get_untracked());
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn system_back_covers_all_overlay_sheet_inspector_and_mobile_pane_tiers() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("ux-parity-back-all-tiers");
+    seed_sample_workspace(&ws);
+    let home: PathBuf = ws.join("isolated-home");
+    fs::create_dir_all(&home).unwrap();
+    let spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::Ios,
+        RenderMode::Software,
+        390,
+        844,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (mut app, state): (App, AgentClientState) =
+        create_agent_app_for_platform_with_home(spec, Some(home)).unwrap();
+    let _: FrameStats = settle_app_animations(&mut app);
+    let _: bool = state.get_new_chat_target_picker_open().set(true);
+    assert!(state.handle_system_back_step());
+    assert!(!state.get_new_chat_target_picker_open().get_untracked());
+    let _: bool = state.get_dynamic_webview_open().set(true);
+    assert!(state.handle_system_back_step());
+    assert!(!state.get_dynamic_webview_open().get_untracked());
+    let _: bool = state
+        .get_chat_inspector_tab()
+        .set(Some(ChatInspectorTab::Charter));
+    assert!(state.handle_system_back_step());
+    assert!(state.get_chat_inspector_tab().get_untracked().is_none());
+    let _: bool = state.get_mobile_pane().set(MobileWorkspacePane::Tools);
+    assert!(state.handle_system_back_step());
+    assert_eq!(
+        state.get_mobile_pane().get_untracked(),
+        MobileWorkspacePane::Chat
+    );
+    let dismissed_top: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+    let dt_cb: Rc<Cell<bool>> = Rc::clone(&dismissed_top);
+    let _top_id: u64 = EuvOverlayStack::push("test-top-overlay", 900, move || {
+        dt_cb.set(true);
+    });
+    assert!(state.handle_system_back_step());
+    assert!(dismissed_top.get());
+    assert!(!state.handle_system_back_step());
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn composer_toolbar_hover_press_cancel_export_share_and_settings_reset() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("ux-parity-hover-reset-mcp");
+    seed_sample_workspace(&ws);
+    let home: PathBuf = ws.join("isolated-home");
+    fs::create_dir_all(&home).unwrap();
+    let spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1280,
+        820,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (mut app, state): (App, AgentClientState) =
+        create_agent_app_for_platform_with_home(spec, Some(home)).unwrap();
+    let _: FrameStats = settle_app_animations(&mut app);
+    let wid: WindowId = app.get_window_state().get_id();
+    for a11y_lbl in [
+        CHAT_ATTACH_A11Y_BTN,
+        CHAT_VOICE_A11Y_SPEAK,
+        CHAT_VOICE_CALL_A11Y_BTN,
+        CHAT_DISPATCH_A11Y_TOGGLE,
+    ] {
+        if let Some((_, rect)) = find_node_id_and_bounds_by_a11y(&app, a11y_lbl) {
+            let ev: PointerEvent = PointerEvent::mouse(
+                rect.get_x() + rect.get_width() * 0.5,
+                rect.get_y() + rect.get_height() * 0.5,
+            );
+            app.dispatch_window_event(WindowEvent::PointerMove(wid, ev));
+            let _: FrameStats = app.step_frame().unwrap();
+            app.dispatch_window_event(WindowEvent::PointerDown(wid, ev));
+            let _: FrameStats = app.step_frame().unwrap();
+            app.dispatch_window_event(WindowEvent::PointerCancel(wid, 0));
+            let _: FrameStats = app.step_frame().unwrap();
+            app.dispatch_window_event(WindowEvent::PointerMove(wid, PointerEvent::mouse(4.0, 4.0)));
+            let _: FrameStats = app.step_frame().unwrap();
+        }
+    }
+    if let Some((_, mic_rect)) = find_node_id_and_bounds_by_a11y(&app, CHAT_VOICE_A11Y_MIC) {
+        let ev: PointerEvent = PointerEvent::mouse(
+            mic_rect.get_x() + mic_rect.get_width() * 0.5,
+            mic_rect.get_y() + mic_rect.get_height() * 0.5,
+        );
+        app.dispatch_window_event(WindowEvent::PointerMove(wid, ev));
+        app.dispatch_window_event(WindowEvent::PointerDown(wid, ev));
+        let _: FrameStats = app.step_frame().unwrap();
+        app.dispatch_window_event(WindowEvent::PointerCancel(wid, 0));
+        let _: FrameStats = app.step_frame().unwrap();
+    }
+    state.push_overlay(OverlayLayer::SettingsModal);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let loc: AppLocale = state.active_locale_untracked();
+    if let Some((_, reset_rect)) = find_visible_text_bounds(&app, t(loc, I18N_KEY_SET_BTN_RESET)) {
+        click_rect_center(&mut app, reset_rect);
+        let _: FrameStats = settle_app_animations(&mut app);
+    }
+    if let Some((_, ctx_tab_rect)) =
+        find_visible_text_bounds(&app, t(loc, I18N_KEY_SET_TAB_CONTEXT))
+    {
+        click_rect_center(&mut app, ctx_tab_rect);
+        let _: FrameStats = settle_app_animations(&mut app);
+        for level_key in [
+            I18N_KEY_SET_OUTPUT_TOOL_CALLS,
+            I18N_KEY_SET_OUTPUT_FULL_PROCESS,
+            I18N_KEY_SET_OUTPUT_AI_ONLY,
+        ] {
+            if let Some((_, opt_rect)) = find_visible_text_bounds(&app, t(loc, level_key)) {
+                click_rect_center(&mut app, opt_rect);
+                let _: FrameStats = settle_app_animations(&mut app);
+            }
+        }
+    }
+    let _: bool = state.pop_top_overlay();
+    let _: FrameStats = settle_app_animations(&mut app);
+    state.push_overlay(OverlayLayer::ExportModal);
+    let _: FrameStats = settle_app_animations(&mut app);
+    if let Some((_, share_rect)) = find_visible_text_bounds(&app, t(loc, I18N_KEY_EXPORT_BTN_SHARE))
+    {
+        click_rect_center(&mut app, share_rect);
+        let _: FrameStats = settle_app_animations(&mut app);
+    }
+    let _: bool = state.pop_top_overlay();
+    let _: FrameStats = settle_app_animations(&mut app);
+    state.select_plugin_view(VIEW_ID_BUILTIN_SKILLS);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let mut mcp_srv: DiscoveredMcpServer = DiscoveredMcpServer::default();
+    let _: &mut DiscoveredMcpServer = mcp_srv
+        .set_name("demo-mcp".to_string())
+        .set_command_or_url("echo".to_string())
+        .set_source_path("mcp.json".to_string());
+    let mut prog: ProgressiveContextState = state.get_progressive_state().get_untracked();
+    let _: &mut ProgressiveContextState = prog.set_mcp_servers(vec![mcp_srv]);
+    let _: bool = state.get_progressive_state().set(prog);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let mcp_tab_opt: Option<Rect> = app.get_scene().with_read(
+        |tree: &SceneTree| -> Option<Rect> {
+            for (idx, node) in tree.get_nodes().iter().enumerate() {
+                if !node.get_alive() {
+                    continue;
+                }
+                if let NodeKind::Text(txt) = node.get_kind()
+                    && txt == PROG_TAB_MCP
+                {
+                    let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                    if let Some(bounds) = tree.node_screen_bounds(nid)
+                        && bounds.get_width() > 0.0
+                        && bounds.get_height() > 0.0
+                    {
+                        return Some(bounds);
+                    }
+                }
+            }
+            None
+        },
+        None,
+    );
+    if let Some(mcp_tab_rect) = mcp_tab_opt {
+        click_rect_center(&mut app, mcp_tab_rect);
+        let _: FrameStats = settle_app_animations(&mut app);
+    }
+    assert!(find_visible_text_bounds(&app, "demo-mcp").is_some());
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}

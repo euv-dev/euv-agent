@@ -398,6 +398,21 @@ pub fn on_mobile_vision_frame_captured(
     state.on_mobile_vision_frame_captured(source, facing, base64_jpeg)
 }
 
+/// Applies a picked attachment file path returned by a native mobile host (Android `ACTION_OPEN_DOCUMENT` / iOS `UIDocumentPicker`) onto `state`.
+///
+/// # Arguments
+///
+/// - `&AgentClientState` - Shared reactive client state.
+/// - `&str` - Copied local filesystem path to stage as an attachment.
+///
+/// # Returns
+///
+/// - `bool` - `true` when the attachment was staged cleanly onto `pending_attachments`.
+#[must_use]
+pub fn on_mobile_attachment_picked(state: &AgentClientState, path: &str) -> bool {
+    state.on_mobile_attachment_picked(path)
+}
+
 /// Runs a deterministic single-frame headless render smoke check of the agent client.
 ///
 /// # Arguments

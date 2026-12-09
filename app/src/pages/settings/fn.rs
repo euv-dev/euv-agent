@@ -31,166 +31,6 @@ fn settings_scheme_label(scheme: DesignScheme) -> &'static str {
     }
 }
 
-/// Maps a [`UiDensity`] preset to its segmented index (`0..=2`).
-///
-/// # Arguments
-///
-/// - `UiDensity` - Active density preset.
-///
-/// # Returns
-///
-/// - `usize` - Segmented control index.
-fn density_to_index(density: UiDensity) -> usize {
-    match density {
-        UiDensity::Compact => 0,
-        UiDensity::Comfortable => 1,
-        UiDensity::Spacious => 2,
-    }
-}
-
-/// Maps a segmented index (`0..=2`) back to [`UiDensity`].
-///
-/// # Arguments
-///
-/// - `usize` - Segmented control index.
-///
-/// # Returns
-///
-/// - `UiDensity` - Resolved density preset.
-fn index_to_density(idx: usize) -> UiDensity {
-    match idx {
-        0 => UiDensity::Compact,
-        2 => UiDensity::Spacious,
-        _ => UiDensity::Comfortable,
-    }
-}
-
-/// Maps a [`CornerRadiusPreset`] to its segmented index (`0..=2`).
-///
-/// # Arguments
-///
-/// - `CornerRadiusPreset` - Active corner radius preset.
-///
-/// # Returns
-///
-/// - `usize` - Segmented control index.
-fn radius_to_index(preset: CornerRadiusPreset) -> usize {
-    match preset {
-        CornerRadiusPreset::Sharp => 0,
-        CornerRadiusPreset::Balanced => 1,
-        CornerRadiusPreset::Rounded => 2,
-    }
-}
-
-/// Maps a segmented index (`0..=2`) back to [`CornerRadiusPreset`].
-///
-/// # Arguments
-///
-/// - `usize` - Segmented control index.
-///
-/// # Returns
-///
-/// - `CornerRadiusPreset` - Resolved corner radius preset.
-fn index_to_radius(idx: usize) -> CornerRadiusPreset {
-    match idx {
-        0 => CornerRadiusPreset::Sharp,
-        2 => CornerRadiusPreset::Rounded,
-        _ => CornerRadiusPreset::Balanced,
-    }
-}
-
-/// Maps a [`FontScalePreset`] to its segmented index (`0..=2`).
-///
-/// # Arguments
-///
-/// - `FontScalePreset` - Active font scale preset.
-///
-/// # Returns
-///
-/// - `usize` - Segmented control index.
-fn font_scale_to_index(scale: FontScalePreset) -> usize {
-    match scale {
-        FontScalePreset::Scale90 => 0,
-        FontScalePreset::Scale100 => 1,
-        FontScalePreset::Scale110 => 2,
-    }
-}
-
-/// Maps a segmented index (`0..=2`) back to [`FontScalePreset`].
-///
-/// # Arguments
-///
-/// - `usize` - Segmented control index.
-///
-/// # Returns
-///
-/// - `FontScalePreset` - Resolved font scale preset.
-fn index_to_font_scale(idx: usize) -> FontScalePreset {
-    match idx {
-        0 => FontScalePreset::Scale90,
-        2 => FontScalePreset::Scale110,
-        _ => FontScalePreset::Scale100,
-    }
-}
-
-/// Maps a [`ReadingLaneWidth`] to its segmented index (`0..=3`).
-///
-/// # Arguments
-///
-/// - `ReadingLaneWidth` - Active reading lane width preset.
-///
-/// # Returns
-///
-/// - `usize` - Segmented control index.
-fn lane_width_to_index(width: ReadingLaneWidth) -> usize {
-    match width {
-        ReadingLaneWidth::Narrow => 0,
-        ReadingLaneWidth::Standard => 1,
-        ReadingLaneWidth::Wide => 2,
-        ReadingLaneWidth::Full => 3,
-    }
-}
-
-/// Maps a segmented index (`0..=3`) back to [`ReadingLaneWidth`].
-///
-/// # Arguments
-///
-/// - `usize` - Segmented control index.
-///
-/// # Returns
-///
-/// - `ReadingLaneWidth` - Resolved reading lane width preset.
-fn index_to_lane_width(idx: usize) -> ReadingLaneWidth {
-    match idx {
-        0 => ReadingLaneWidth::Narrow,
-        2 => ReadingLaneWidth::Wide,
-        3 => ReadingLaneWidth::Full,
-        _ => ReadingLaneWidth::Standard,
-    }
-}
-
-/// Finds the closest sidebar width preset index (`0..=3`) for `width_px`.
-///
-/// # Arguments
-///
-/// - `f32` - Persisted desktop sidebar width in logical pixels.
-///
-/// # Returns
-///
-/// - `usize` - Index into [`SET_SIDEBAR_WIDTH_PRESETS`].
-fn sidebar_width_to_index(width_px: f32) -> usize {
-    let mut best_idx: usize = 1;
-    let mut best_dist: f32 = f32::MAX;
-    for (idx, preset_w) in SET_SIDEBAR_WIDTH_PRESETS.iter().enumerate() {
-        let dist: f32 = (width_px - *preset_w).abs();
-        if dist < best_dist {
-            best_dist = dist;
-            best_idx = idx;
-        }
-    }
-    best_idx
-}
-
 /// Finds the closest auto-compact threshold preset index (`0..=4`) for `pct`.
 ///
 /// # Arguments
@@ -460,7 +300,6 @@ fn mount_workspace_switcher_section(state: &AgentClientState, tokens: ThemeToken
     };
     let switch_btn_style: Style = style! {
         Width(Length::FitContent)
-        Height(Length::Px(SET_ICON_BTN_PX))
         FlexShrink(0.0)
     };
     let switch_btn: NodeId = view! {
@@ -963,14 +802,13 @@ fn mount_language_section(state: &AgentClientState, tokens: ThemeTokens) -> Node
     .mount()
 }
 
-/// Mounts the Appearance customization tab with Interface Language selector, Light/Dark mode, 17-Scheme live preview grid, density, corner radius, and font scale controls.
+/// Mounts the Appearance customization tab with Interface Language selector, Light/Dark mode, Reset Defaults, and 17-Scheme live preview grid.
 ///
 /// # Arguments
 ///
 /// - `&AgentClientState` - Shared reactive client state.
 /// - `ThemeTokens` - Active design tokens.
-/// - `(Signal<bool>, Signal<bool>, Signal<bool>)` - Tuple of `(dark_checked, motion_checked, auto_hide_checked)` switches.
-/// - `(Signal<usize>, Signal<usize>, Signal<usize>)` - Tuple of `(density_idx, radius_idx, font_idx)` selectors.
+/// - `Signal<bool>` - Reactive Light/Dark mode switch signal.
 ///
 /// # Returns
 ///
@@ -978,18 +816,10 @@ fn mount_language_section(state: &AgentClientState, tokens: ThemeTokens) -> Node
 fn mount_appearance_tab(
     state: &AgentClientState,
     tokens: ThemeTokens,
-    toggles: (Signal<bool>, Signal<bool>, Signal<bool>),
-    controls: (Signal<usize>, Signal<usize>, Signal<usize>),
+    dark_checked: Signal<bool>,
 ) -> NodeId {
     let loc: AppLocale = state.active_locale_untracked();
     let language_section: NodeId = mount_language_section(state, tokens);
-    let (dark_checked, motion_checked, auto_hide_checked): (
-        Signal<bool>,
-        Signal<bool>,
-        Signal<bool>,
-    ) = toggles;
-    let (density_idx, radius_idx, font_idx): (Signal<usize>, Signal<usize>, Signal<usize>) =
-        controls;
     let build_mode_icons = move || -> Vec<NodeId> {
         let is_dark: bool = dark_checked.get();
         let cur_tok: ThemeTokens = use_live_tokens(tokens);
@@ -1032,23 +862,29 @@ fn mount_appearance_tab(
     )
     .style(style! { FlexShrink(0.0) })
     .mount();
-    let motion_row: NodeId = mount_setting_switch_row(
-        t(loc, I18N_KEY_SET_ROW_MOTION),
-        motion_checked,
-        false,
+    let st_reset: AgentClientState = state.clone();
+    let on_reset = move |_: &UiEvent| {
+        st_reset.reset_preferences();
+    };
+    let reset_icon_btn: NodeId = mount_icon_action_btn(
+        AppIconGlyph::Refresh,
+        SET_BTN_RESET_DEFAULTS,
+        SET_ICON_BTN_PX,
         tokens,
+        on_reset,
     );
-    let auto_hide_row: NodeId = mount_setting_switch_row(
-        t(loc, I18N_KEY_SET_ROW_AUTO_HIDE_CHROME),
-        auto_hide_checked,
-        false,
+    let reset_row: NodeId = EuvSettingRow::new(
+        t(loc, I18N_KEY_SET_BTN_RESET).to_string(),
+        reset_icon_btn,
         tokens,
-    );
+    )
+    .divider(false)
+    .style(style! { FlexShrink(0.0) })
+    .mount();
     let mode_section: NodeId = EuvSection::new(t(loc, I18N_KEY_SET_SEC_THEME).to_string(), tokens)
         .style(style! { FlexShrink(0.0) })
         .child(dark_row)
-        .child(motion_row)
-        .child(auto_hide_row)
+        .child(reset_row)
         .mount();
     let mode_sig: Signal<ThemeMode> = state.get_theme().get_mode();
     let scheme_sig: Signal<DesignScheme> = state.get_theme().get_scheme();
@@ -1084,39 +920,6 @@ fn mount_appearance_tab(
             .style(style! { FlexShrink(0.0) })
             .child(swatch_grid)
             .mount();
-    let density_field: NodeId = mount_segmented_field(
-        t(loc, I18N_KEY_SET_FIELD_DENSITY),
-        &[
-            t(loc, I18N_KEY_SET_OPT_COMPACT),
-            t(loc, I18N_KEY_SET_OPT_COMFORTABLE),
-            t(loc, I18N_KEY_SET_OPT_SPACIOUS),
-        ],
-        density_idx,
-        tokens,
-    );
-    let radius_field: NodeId = mount_segmented_field(
-        t(loc, I18N_KEY_SET_FIELD_RADIUS),
-        &[
-            t(loc, I18N_KEY_SET_OPT_SHARP),
-            t(loc, I18N_KEY_SET_OPT_BALANCED),
-            t(loc, I18N_KEY_SET_OPT_ROUNDED),
-        ],
-        radius_idx,
-        tokens,
-    );
-    let font_field: NodeId = mount_segmented_field(
-        t(loc, I18N_KEY_SET_FIELD_FONT),
-        &[SET_OPT_FONT_90, SET_OPT_FONT_100, SET_OPT_FONT_110],
-        font_idx,
-        tokens,
-    );
-    let geometry_section: NodeId =
-        EuvSection::new(t(loc, I18N_KEY_SET_SEC_GEOMETRY).to_string(), tokens)
-            .style(style! { FlexShrink(0.0) })
-            .child(density_field)
-            .child(radius_field)
-            .child(font_field)
-            .mount();
     let col_style: Style = style! {
         Width(Length::Percent(100.0))
         FlexDirection::Column
@@ -1129,141 +932,173 @@ fn mount_appearance_tab(
             { language_section }
             { mode_section }
             { schemes_section }
-            { geometry_section }
         }
     }
 }
 
-/// Mounts the Layout & Telemetry customization tab with reading lane width, sidebar presets, startup panes, telemetry switches, and Reset Defaults.
+/// Mounts the Output Display Level selector and complete 3-tier explanation card highlighting the active Chat verbosity level.
 ///
 /// # Arguments
 ///
 /// - `&AgentClientState` - Shared reactive client state.
 /// - `ThemeTokens` - Active design tokens.
-/// - `(Signal<usize>, Signal<usize>)` - Tuple of `(lane_idx, sidebar_idx)` selectors.
-/// - `(Signal<bool>, Signal<bool>)` - Tuple of `(left_open_checked, right_open_checked)` switches.
-/// - `(Signal<bool>, Signal<bool>, Signal<bool>, Signal<bool>)` - Tuple of `(tele_elapsed, tele_composer, tele_msg_tokens, tele_skills_badge)` switches.
+/// - `Signal<usize>` - Bound segmented index signal (`0=AiOnly`, `1=ToolCalls`, `2=FullProcess`).
 ///
 /// # Returns
 ///
-/// - `NodeId` - Mounted Layout tab content column handle.
-fn mount_layout_tab(
+/// - `NodeId` - Mounted Output Display Level section handle.
+#[must_use]
+fn mount_output_level_section(
     state: &AgentClientState,
     tokens: ThemeTokens,
-    dims: (Signal<usize>, Signal<usize>),
-    panes: (Signal<bool>, Signal<bool>),
-    telemetry: (Signal<bool>, Signal<bool>, Signal<bool>, Signal<bool>),
+    output_level_idx: Signal<usize>,
 ) -> NodeId {
-    let (lane_idx, sidebar_idx): (Signal<usize>, Signal<usize>) = dims;
-    let (left_open_checked, right_open_checked): (Signal<bool>, Signal<bool>) = panes;
-    let (tele_elapsed, tele_composer, tele_msg_tokens, tele_skills_badge): (
-        Signal<bool>,
-        Signal<bool>,
-        Signal<bool>,
-        Signal<bool>,
-    ) = telemetry;
-    let workspace_section: NodeId = mount_workspace_switcher_section(state, tokens);
-    let lane_field: NodeId = mount_segmented_field(
-        SET_FIELD_LANE_LABEL,
-        &[
-            SET_OPT_LANE_COMPACT,
-            SET_OPT_LANE_STANDARD,
-            SET_OPT_LANE_WIDE,
-            SET_OPT_LANE_FULL,
-        ],
-        lane_idx,
-        tokens,
-    );
-    let sidebar_field: NodeId = mount_segmented_field(
-        SET_FIELD_SIDEBAR_LABEL,
-        &[
-            SET_OPT_SIDEBAR_220,
-            SET_OPT_SIDEBAR_252,
-            SET_OPT_SIDEBAR_292,
-            SET_OPT_SIDEBAR_332,
-        ],
-        sidebar_idx,
-        tokens,
-    );
-    let left_row: NodeId =
-        mount_setting_switch_row(SET_ROW_LEFT_PANE_LABEL, left_open_checked, true, tokens);
-    let right_row: NodeId =
-        mount_setting_switch_row(SET_ROW_RIGHT_PANE_LABEL, right_open_checked, false, tokens);
-    let layout_section: NodeId = EuvSection::new(SET_SEC_LAYOUT_TITLE.to_string(), tokens)
-        .style(style! { FlexShrink(0.0) })
-        .child(lane_field)
-        .child(sidebar_field)
-        .child(left_row)
-        .child(right_row)
-        .mount();
-    let elapsed_row: NodeId =
-        mount_setting_switch_row(SET_ROW_TELE_ELAPSED_LABEL, tele_elapsed, true, tokens);
-    let comp_row: NodeId =
-        mount_setting_switch_row(SET_ROW_TELE_COMPOSER_LABEL, tele_composer, true, tokens);
-    let msg_row: NodeId =
-        mount_setting_switch_row(SET_ROW_TELE_MSG_LABEL, tele_msg_tokens, true, tokens);
-    let skills_row: NodeId =
-        mount_setting_switch_row(SET_ROW_TELE_SKILLS_LABEL, tele_skills_badge, true, tokens);
-    let st_reset: AgentClientState = state.clone();
-    let on_reset = move |_: &UiEvent| {
-        st_reset.reset_preferences();
+    let loc: AppLocale = state.active_locale_untracked();
+    let seg_node: NodeId = view! {
+        EuvSegmented {
+            options: vec![
+                t(loc, I18N_KEY_SET_OUTPUT_AI_ONLY).to_string(),
+                t(loc, I18N_KEY_SET_OUTPUT_TOOL_CALLS).to_string(),
+                t(loc, I18N_KEY_SET_OUTPUT_FULL_PROCESS).to_string(),
+            ]
+            selected: output_level_idx
+            tokens: tokens
+        }
     };
-    let reset_icon_btn: NodeId = mount_icon_action_btn(
-        AppIconGlyph::Refresh,
-        SET_BTN_RESET_DEFAULTS,
-        SET_ICON_BTN_PX,
-        tokens,
-        on_reset,
-    );
-    let reset_row: NodeId =
-        EuvSettingRow::new(SET_ROW_RESET_LABEL.to_string(), reset_icon_btn, tokens)
-            .divider(false)
-            .style(style! { FlexShrink(0.0) })
-            .mount();
-    let tele_section: NodeId = EuvSection::new(SET_SEC_TELEMETRY_TITLE.to_string(), tokens)
-        .style(style! { FlexShrink(0.0) })
-        .child(elapsed_row)
-        .child(comp_row)
-        .child(msg_row)
-        .child(skills_row)
-        .child(reset_row)
-        .mount();
-    let col_style: Style = style! {
+    let locale_sig: Signal<AppLocale> = state.get_active_locale();
+    let build_level_guide = move || -> Vec<NodeId> {
+        let live_tok: ThemeTokens = use_live_tokens(tokens);
+        let lp: ThemePalette = live_tok.get_palette();
+        let lg: ThemeGeometry = live_tok.get_geometry();
+        let cur_loc: AppLocale = locale_sig.get();
+        let active_idx: usize = output_level_idx.get();
+        let levels: [(usize, &str, &str); 3] = [
+            (
+                0,
+                t(cur_loc, I18N_KEY_SET_OUTPUT_AI_ONLY),
+                t(cur_loc, I18N_KEY_SET_OUTPUT_AI_ONLY_DESC),
+            ),
+            (
+                1,
+                t(cur_loc, I18N_KEY_SET_OUTPUT_TOOL_CALLS),
+                t(cur_loc, I18N_KEY_SET_OUTPUT_TOOL_CALLS_DESC),
+            ),
+            (
+                2,
+                t(cur_loc, I18N_KEY_SET_OUTPUT_FULL_PROCESS),
+                t(cur_loc, I18N_KEY_SET_OUTPUT_FULL_PROCESS_DESC),
+            ),
+        ];
+        let mut cards: Vec<NodeId> = Vec::with_capacity(3);
+        for (idx, title_str, desc_str) in levels.into_iter() {
+            let is_active: bool = idx == active_idx;
+            let row_bg: Color = if is_active {
+                lp.get_accent()
+            } else {
+                lp.get_background()
+            };
+            let row_border: Color = if is_active {
+                lp.get_primary()
+            } else {
+                lp.get_border()
+            };
+            let title_col: Color = if is_active {
+                lp.get_primary()
+            } else {
+                lp.get_foreground()
+            };
+            let card_style: Style = style! {
+                Width(Length::Percent(100.0))
+                FlexDirection::Column
+                Gap(3.0)
+                Padding(Edges::new(8.0, 10.0, 8.0, 10.0))
+                Background(row_bg)
+                Border::new(lg.get_border_width(), row_border)
+                Radius(lg.get_radius_md())
+                FlexShrink(0.0)
+                CursorIcon::Pointer
+            };
+            let title_style: Style = style! {
+                FontSize(12.5)
+                FontWeight::SemiBold
+                TextColor(title_col)
+                PointerEvents::None
+            };
+            let desc_style: Style = style! {
+                Width(Length::Percent(100.0))
+                FontSize(11.5)
+                TextColor(lp.get_muted_foreground())
+                LineHeight(1.4)
+                PointerEvents::None
+            };
+            let title_owned: String = title_str.to_string();
+            let desc_owned: String = desc_str.to_string();
+            let on_select = move |_: &UiEvent| {
+                let _: bool = output_level_idx.set_if_changed(idx);
+            };
+            let item: NodeId = view! {
+                column {
+                    style: card_style
+                    role: A11yRole::Button
+                    a11y_label: title_owned.clone()
+                    on_click: on_select
+                    text {
+                        style: title_style
+                        { title_owned }
+                    }
+                    text {
+                        style: desc_style
+                        { desc_owned }
+                    }
+                }
+            };
+            cards.push(item);
+        }
+        cards
+    };
+    let guide_host_style: Style = style! {
         Width(Length::Percent(100.0))
         FlexDirection::Column
-        Gap(SPACE_SM)
+        Gap(SPACE_XS)
         FlexShrink(0.0)
     };
-    view! {
+    let guide_host: NodeId = view! {
         column {
-            style: col_style
-            { workspace_section }
-            { layout_section }
-            { tele_section }
+            style: guide_host_style
+            bind_children: build_level_guide
         }
-    }
+    };
+    EuvSection::new(t(loc, I18N_KEY_SET_SEC_OUTPUT_LEVEL).to_string(), tokens)
+        .style(style! { FlexShrink(0.0) })
+        .child(seg_node)
+        .child(guide_host)
+        .mount()
 }
 
-/// Mounts the Context & Persona tab combining Automatic Context Compression thresholds with the optional `custom_system_persona` editor (strictly empty by default).
+/// Mounts the Agent & Context tab combining Output Display Level, Workspace Directory switcher, Automatic Context Compression thresholds, and the optional `custom_system_persona` editor.
 ///
 /// # Arguments
 ///
 /// - `&AgentClientState` - Shared reactive client state.
 /// - `ThemeTokens` - Active design tokens.
+/// - `Signal<usize>` - Reactive Output Display Level segmented index signal.
 /// - `Signal<String>` - Reactive persona editor text signal.
 /// - `Signal<bool>` - Reactive auto-compact enabled switch signal.
 /// - `(Signal<usize>, Signal<usize>)` - `(compact_threshold_idx, compact_keep_idx)` preset selector signals.
 ///
 /// # Returns
 ///
-/// - `NodeId` - Mounted Context & Persona tab content column handle.
+/// - `NodeId` - Mounted Agent & Context tab content column handle.
 fn mount_persona_tab(
     state: &AgentClientState,
     tokens: ThemeTokens,
+    output_level_idx: Signal<usize>,
     persona_draft: Signal<String>,
     auto_compact_checked: Signal<bool>,
     compact_presets: (Signal<usize>, Signal<usize>),
 ) -> NodeId {
+    let output_level_section: NodeId = mount_output_level_section(state, tokens, output_level_idx);
+    let workspace_section: NodeId = mount_workspace_switcher_section(state, tokens);
     let (compact_threshold_idx, compact_keep_idx): (Signal<usize>, Signal<usize>) = compact_presets;
     let prefs_sig: Signal<UserPreferences> = state.get_user_preferences();
     let msgs_sig: Signal<Vec<ChatMessageData>> = state.get_chat_messages();
@@ -1433,6 +1268,8 @@ fn mount_persona_tab(
     view! {
         column {
             style: col_style
+            { output_level_section }
+            { workspace_section }
             { compact_section }
             { persona_section }
         }
@@ -3330,7 +3167,6 @@ fn mount_peer_interop_tab(
     };
     let start_btn_style: Style = style! {
         Width(Length::FitContent)
-        Height(Length::Px(SET_ICON_BTN_PX))
         FlexShrink(0.0)
     };
     let start_btn: NodeId = view! {
@@ -3565,26 +3401,11 @@ fn mount_peer_interop_tab(
 pub fn mount_settings_modal_body(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
     let tokens: ThemeTokens = live_tokens_untracked(tokens);
     let init_prefs: UserPreferences = state.get_user_preferences().get_untracked();
-    let init_tele: TelemetryVisibility = init_prefs.get_telemetry();
     let init_mode: ThemeMode = state.get_theme().get_mode().get_untracked();
     let init_perm: PermissionMode = state.get_permission_policy().get_untracked().get_mode();
     let active_tab: Signal<usize> = Signal::new(0);
     let dark_checked: Signal<bool> = Signal::new(init_mode == ThemeMode::Dark);
-    let motion_checked: Signal<bool> = Signal::new(init_prefs.get_reduced_motion());
-    let auto_hide_checked: Signal<bool> = Signal::new(init_prefs.get_auto_hide_chrome_on_scroll());
-    let density_idx: Signal<usize> = Signal::new(density_to_index(init_prefs.get_density()));
-    let radius_idx: Signal<usize> = Signal::new(radius_to_index(init_prefs.get_corner_radius()));
-    let font_idx: Signal<usize> = Signal::new(font_scale_to_index(init_prefs.get_font_scale()));
-    let lane_idx: Signal<usize> =
-        Signal::new(lane_width_to_index(init_prefs.get_reading_lane_width()));
-    let sidebar_idx: Signal<usize> =
-        Signal::new(sidebar_width_to_index(init_prefs.get_sidebar_width_px()));
-    let left_open_checked: Signal<bool> = Signal::new(init_prefs.get_default_left_pane_open());
-    let right_open_checked: Signal<bool> = Signal::new(init_prefs.get_default_right_pane_open());
-    let tele_elapsed: Signal<bool> = Signal::new(init_tele.get_show_elapsed_time());
-    let tele_composer: Signal<bool> = Signal::new(init_tele.get_show_composer_telemetry());
-    let tele_msg_tokens: Signal<bool> = Signal::new(init_tele.get_show_message_tokens());
-    let tele_skills_badge: Signal<bool> = Signal::new(init_tele.get_show_active_skills_badge());
+    let output_level_idx: Signal<usize> = Signal::new(init_prefs.get_output_level().to_index());
     let persona_draft: Signal<String> = Signal::new(init_prefs.get_custom_system_persona().clone());
     let auto_compact_checked: Signal<bool> = Signal::new(init_prefs.get_auto_compact_enabled());
     let init_thresh_idx: usize =
@@ -3605,15 +3426,7 @@ pub fn mount_settings_modal_body(state: &AgentClientState, tokens: ThemeTokens) 
     let theme_mode_sig: Signal<ThemeMode> = state.get_theme().get_mode();
     let perm_policy_sig: Signal<PermissionPolicy> = state.get_permission_policy();
     let st_dark: AgentClientState = state.clone();
-    let st_motion: AgentClientState = state.clone();
-    let st_auto_hide: AgentClientState = state.clone();
-    let st_density: AgentClientState = state.clone();
-    let st_radius: AgentClientState = state.clone();
-    let st_font: AgentClientState = state.clone();
-    let st_lane: AgentClientState = state.clone();
-    let st_sidebar: AgentClientState = state.clone();
-    let st_panes: AgentClientState = state.clone();
-    let st_tele: AgentClientState = state.clone();
+    let st_output_level: AgentClientState = state.clone();
     let st_persona: AgentClientState = state.clone();
     let st_compact_en: AgentClientState = state.clone();
     let st_compact_th: AgentClientState = state.clone();
@@ -3623,22 +3436,7 @@ pub fn mount_settings_modal_body(state: &AgentClientState, tokens: ThemeTokens) 
     let (settings_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         let _: Effect = Effect::new(move || {
             let prefs: UserPreferences = prefs_sig.get();
-            let tele: TelemetryVisibility = prefs.get_telemetry();
-            let _: bool = motion_checked.set_if_changed(prefs.get_reduced_motion());
-            let _: bool = auto_hide_checked.set_if_changed(prefs.get_auto_hide_chrome_on_scroll());
-            let _: bool = density_idx.set_if_changed(density_to_index(prefs.get_density()));
-            let _: bool = radius_idx.set_if_changed(radius_to_index(prefs.get_corner_radius()));
-            let _: bool = font_idx.set_if_changed(font_scale_to_index(prefs.get_font_scale()));
-            let _: bool =
-                lane_idx.set_if_changed(lane_width_to_index(prefs.get_reading_lane_width()));
-            let _: bool =
-                sidebar_idx.set_if_changed(sidebar_width_to_index(prefs.get_sidebar_width_px()));
-            let _: bool = left_open_checked.set_if_changed(prefs.get_default_left_pane_open());
-            let _: bool = right_open_checked.set_if_changed(prefs.get_default_right_pane_open());
-            let _: bool = tele_elapsed.set_if_changed(tele.get_show_elapsed_time());
-            let _: bool = tele_composer.set_if_changed(tele.get_show_composer_telemetry());
-            let _: bool = tele_msg_tokens.set_if_changed(tele.get_show_message_tokens());
-            let _: bool = tele_skills_badge.set_if_changed(tele.get_show_active_skills_badge());
+            let _: bool = output_level_idx.set_if_changed(prefs.get_output_level().to_index());
             let _: bool = persona_draft.set_if_changed(prefs.get_custom_system_persona().clone());
             let _: bool = auto_compact_checked.set_if_changed(prefs.get_auto_compact_enabled());
             let next_th: usize = compact_threshold_to_index(prefs.get_auto_compact_threshold_pct());
@@ -3669,85 +3467,11 @@ pub fn mount_settings_modal_body(state: &AgentClientState, tokens: ThemeTokens) 
             }
         });
         let _: Effect = Effect::new(move || {
-            let want_motion: bool = motion_checked.get();
-            let mut next: UserPreferences = st_motion.get_user_preferences().get_untracked();
-            if next.get_reduced_motion() != want_motion {
-                let _: &mut UserPreferences = next.set_reduced_motion(want_motion);
-                st_motion.update_preferences(next);
-            }
-        });
-        let _: Effect = Effect::new(move || {
-            let want_auto_hide: bool = auto_hide_checked.get();
-            let mut next: UserPreferences = st_auto_hide.get_user_preferences().get_untracked();
-            if next.get_auto_hide_chrome_on_scroll() != want_auto_hide {
-                let _: &mut UserPreferences = next.set_auto_hide_chrome_on_scroll(want_auto_hide);
-                st_auto_hide.update_preferences(next);
-            }
-        });
-        let _: Effect = Effect::new(move || {
-            let desired: UiDensity = index_to_density(density_idx.get());
-            let mut next: UserPreferences = st_density.get_user_preferences().get_untracked();
-            if next.get_density() != desired {
-                let _: &mut UserPreferences = next.set_density(desired);
-                st_density.update_preferences(next);
-            }
-        });
-        let _: Effect = Effect::new(move || {
-            let desired: CornerRadiusPreset = index_to_radius(radius_idx.get());
-            let mut next: UserPreferences = st_radius.get_user_preferences().get_untracked();
-            if next.get_corner_radius() != desired {
-                let _: &mut UserPreferences = next.set_corner_radius(desired);
-                st_radius.update_preferences(next);
-            }
-        });
-        let _: Effect = Effect::new(move || {
-            let desired: FontScalePreset = index_to_font_scale(font_idx.get());
-            let mut next: UserPreferences = st_font.get_user_preferences().get_untracked();
-            if next.get_font_scale() != desired {
-                let _: &mut UserPreferences = next.set_font_scale(desired);
-                st_font.update_preferences(next);
-            }
-        });
-        let _: Effect = Effect::new(move || {
-            let desired: ReadingLaneWidth = index_to_lane_width(lane_idx.get());
-            let mut next: UserPreferences = st_lane.get_user_preferences().get_untracked();
-            if next.get_reading_lane_width() != desired {
-                let _: &mut UserPreferences = next.set_reading_lane_width(desired);
-                st_lane.update_preferences(next);
-            }
-        });
-        let _: Effect = Effect::new(move || {
-            let idx: usize = sidebar_idx.get().min(SET_SIDEBAR_WIDTH_PRESETS.len() - 1);
-            let desired_w: f32 = SET_SIDEBAR_WIDTH_PRESETS[idx];
-            let mut next: UserPreferences = st_sidebar.get_user_preferences().get_untracked();
-            if (next.get_sidebar_width_px() - desired_w).abs() > 0.5 {
-                let _: &mut UserPreferences = next.set_sidebar_width_px(desired_w);
-                st_sidebar.update_preferences(next);
-            }
-        });
-        let _: Effect = Effect::new(move || {
-            let want_left: bool = left_open_checked.get();
-            let want_right: bool = right_open_checked.get();
-            let mut next: UserPreferences = st_panes.get_user_preferences().get_untracked();
-            if next.get_default_left_pane_open() != want_left
-                || next.get_default_right_pane_open() != want_right
-            {
-                let _: &mut UserPreferences = next.set_default_left_pane_open(want_left);
-                let _: &mut UserPreferences = next.set_default_right_pane_open(want_right);
-                st_panes.update_preferences(next);
-            }
-        });
-        let _: Effect = Effect::new(move || {
-            let desired_tele: TelemetryVisibility = TelemetryVisibility::new(
-                tele_composer.get(),
-                tele_msg_tokens.get(),
-                tele_elapsed.get(),
-                tele_skills_badge.get(),
-            );
-            let mut next: UserPreferences = st_tele.get_user_preferences().get_untracked();
-            if next.get_telemetry() != desired_tele {
-                let _: &mut UserPreferences = next.set_telemetry(desired_tele);
-                st_tele.update_preferences(next);
+            let desired: ChatOutputLevel = ChatOutputLevel::from_index(output_level_idx.get());
+            let mut next: UserPreferences = st_output_level.get_user_preferences().get_untracked();
+            if next.get_output_level() != desired {
+                let _: &mut UserPreferences = next.set_output_level(desired);
+                st_output_level.update_preferences(next);
             }
         });
         let _: Effect = Effect::new(move || {
@@ -3824,7 +3548,6 @@ pub fn mount_settings_modal_body(state: &AgentClientState, tokens: ThemeTokens) 
         EuvSegmented {
             options: vec![
                 t(loc, I18N_KEY_SET_TAB_THEME).to_string(),
-                t(loc, I18N_KEY_SET_TAB_LAYOUT).to_string(),
                 t(loc, I18N_KEY_SET_TAB_CONTEXT).to_string(),
                 t(loc, I18N_KEY_SET_TAB_PEER).to_string(),
             ]
@@ -3837,32 +3560,16 @@ pub fn mount_settings_modal_body(state: &AgentClientState, tokens: ThemeTokens) 
         let cur_tok: ThemeTokens = use_live_tokens(tokens);
         let tab: usize = active_tab.get();
         let content: NodeId = match tab {
-            1 => mount_layout_tab(
+            1 => mount_persona_tab(
                 &st_tabs,
                 cur_tok,
-                (lane_idx, sidebar_idx),
-                (left_open_checked, right_open_checked),
-                (
-                    tele_elapsed,
-                    tele_composer,
-                    tele_msg_tokens,
-                    tele_skills_badge,
-                ),
-            ),
-            2 => mount_persona_tab(
-                &st_tabs,
-                cur_tok,
+                output_level_idx,
                 persona_draft,
                 auto_compact_checked,
                 (compact_threshold_idx, compact_keep_idx),
             ),
-            3 => mount_peer_interop_tab(&st_tabs, cur_tok, approval_idx, plan_mode_checked),
-            _ => mount_appearance_tab(
-                &st_tabs,
-                cur_tok,
-                (dark_checked, motion_checked, auto_hide_checked),
-                (density_idx, radius_idx, font_idx),
-            ),
+            2 => mount_peer_interop_tab(&st_tabs, cur_tok, approval_idx, plan_mode_checked),
+            _ => mount_appearance_tab(&st_tabs, cur_tok, dark_checked),
         };
         vec![content]
     };

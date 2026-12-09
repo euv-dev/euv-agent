@@ -592,7 +592,6 @@ fn mount_dynamic_import_studio(
         FlexShrink(1.0)
         FlexBasis(Length::Px(0.0))
         MinWidth(Length::Px(0.0))
-        Height(Length::Px(SHELL_ICON_BTN_SIZE_PX))
     };
     let st_cmd: AgentClientState = state.clone();
     let on_sample_cmd = move |_: &UiEvent| {
@@ -728,7 +727,6 @@ fn mount_dynamic_import_studio(
     .mount();
     let compact_btn_style: Style = style! {
         Width(Length::FitContent)
-        Height(Length::Px(SHELL_ICON_BTN_SIZE_PX))
         FlexShrink(0.0)
     };
     let st_json: AgentClientState = state.clone();
@@ -1118,7 +1116,6 @@ fn mount_plugin_card(
     );
     let card_btn_style: Style = style! {
         Width(Length::FitContent)
-        Height(Length::Px(SHELL_ICON_BTN_SIZE_PX))
         FlexShrink(0.0)
     };
     let mut action_btns: Vec<NodeId> = Vec::new();
@@ -1319,7 +1316,6 @@ pub fn mount_plugins_panel(state: &AgentClientState, tokens: ThemeTokens) -> Nod
     };
     let refresh_btn_style: Style = style! {
         Width(Length::FitContent)
-        Height(Length::Px(SHELL_ICON_BTN_SIZE_PX))
         FlexShrink(0.0)
     };
     let refresh_btn: NodeId = view! {

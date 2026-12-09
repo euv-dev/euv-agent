@@ -1372,7 +1372,6 @@ pub fn mount_code_editor_surface(
         let active_mode: CodeStageMode = mode_sig.get();
         let mode_btn_style: Style = style! {
             Width(Length::FitContent)
-            Height(Length::Px(SHELL_ICON_BTN_SIZE_PX))
             FlexShrink(0.0)
         };
         let st_preview: AgentClientState = st_mode_btns.clone();
