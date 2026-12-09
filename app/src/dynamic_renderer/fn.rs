@@ -809,8 +809,11 @@ pub fn mount_pending_approval_dock(state: &AgentClientState, tokens: ThemeTokens
         let pal: ThemePalette = live_tok.get_palette();
         let blocks: Vec<DynamicUiBlock> = blocks_sig.get();
         let mut pending_gates: Vec<&DynamicUiBlock> = Vec::new();
+        let mut seen_ids: BTreeSet<&str> = BTreeSet::new();
         for blk in blocks.iter() {
-            if matches!(blk, DynamicUiBlock::ApprovalGate { .. }) {
+            if let DynamicUiBlock::ApprovalGate { approval_id, .. } = blk
+                && seen_ids.insert(approval_id.as_str())
+            {
                 pending_gates.push(blk);
             }
         }

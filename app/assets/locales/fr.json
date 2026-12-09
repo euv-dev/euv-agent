@@ -399,5 +399,10 @@
   "vision.capturing": "Capture...",
   "vision.live_attached_hint": "Vision en direct active",
   "settings.row_auto_hide_chrome": "Masquer navigation et saisie au défilement",
-  "chat.reveal_chrome": "Afficher navigation et saisie"
+  "voice.btn_speaker": "Haut-parleur",
+  "voice.btn_end": "Terminer",
+  "voice.btn_mute": "Muet",
+  "voice.btn_unmute": "Réactiver",
+  "voice.btn_minimize": "Réduire l'appel",
+  "voice.return_to_call": "Revenir à l'appel"
 }

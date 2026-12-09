@@ -64,6 +64,12 @@ pub const ICON_KEY_PHONE_OFF: &str = "phone_off";
 /// Icon lookup key for muted microphone actions.
 pub const ICON_KEY_MIC_OFF: &str = "mic_off";
 
+/// Icon lookup key for muted speaker audio output actions.
+pub const ICON_KEY_VOLUME_OFF: &str = "volume_off";
+
+/// Icon lookup key for minimizing full-screen Voice Call into a floating mini-pill.
+pub const ICON_KEY_MINIMIZE_CALL: &str = "minimize_call";
+
 /// Icon lookup key for privacy-redacted conversation export actions.
 pub const ICON_KEY_EXPORT: &str = "export";
 

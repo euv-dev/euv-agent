@@ -727,7 +727,7 @@ fn mount_minimal_voice_view(state: &AgentClientState, tokens: ThemeTokens) -> No
     let notice_sig: Signal<String> = state.get_voice_studio_notice();
     let init_cfg: VoiceConfig = cfg_sig.get_untracked();
     let title_style: Style = style! {
-        FontSize((geo.get_font_heading() + 1.0) * init_prefs.get_font_scale().factor())
+        FontSize(geo.get_font_heading() + 1.0)
         FontWeight::SemiBold
         TextColor(pal.get_foreground())
     };
@@ -1313,7 +1313,7 @@ fn mount_minimal_deepsearch_view(
     let init_prefs: UserPreferences = state.get_user_preferences().get_untracked();
     let (_, _, gap_px): (f32, f32, f32) = resolve_pui_density_metrics(init_prefs.get_density());
     let title_style: Style = style! {
-        FontSize((geo.get_font_heading() + 1.0) * init_prefs.get_font_scale().factor())
+        FontSize(geo.get_font_heading() + 1.0)
         FontWeight::SemiBold
         TextColor(pal.get_foreground())
     };
@@ -1437,7 +1437,7 @@ fn mount_minimal_memory_view(
     let init_prefs: UserPreferences = state.get_user_preferences().get_untracked();
     let (_, _, gap_px): (f32, f32, f32) = resolve_pui_density_metrics(init_prefs.get_density());
     let title_style: Style = style! {
-        FontSize((geo.get_font_heading() + 1.0) * init_prefs.get_font_scale().factor())
+        FontSize(geo.get_font_heading() + 1.0)
         FontWeight::SemiBold
         TextColor(pal.get_foreground())
     };
@@ -1597,7 +1597,7 @@ fn mount_minimal_replay_view(
     let suite_sig: Signal<String> = Signal::new(String::new());
     let score_sig: Signal<String> = Signal::new(PUI_RPL_DEFAULT_SCORE.to_string());
     let title_style: Style = style! {
-        FontSize((geo.get_font_heading() + 1.0) * init_prefs.get_font_scale().factor())
+        FontSize(geo.get_font_heading() + 1.0)
         FontWeight::SemiBold
         TextColor(pal.get_foreground())
     };
@@ -1855,7 +1855,7 @@ fn mount_external_dynamic_plugin_view(
         }
     };
     let title_style: Style = style! {
-        FontSize((geo.get_font_heading() + 1.0) * init_prefs.get_font_scale().factor())
+        FontSize(geo.get_font_heading() + 1.0)
         FontWeight::SemiBold
         TextColor(pal.get_foreground())
     };

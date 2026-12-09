@@ -749,6 +749,9 @@ impl AgentClientState {
             analytics_snapshot: Signal::new(initial_analytics_snap),
             schedule_engine,
             voice_call_open: Signal::new(false),
+            voice_call_minimized: Signal::new(false),
+            voice_call_speaker_enabled: Signal::new(true),
+            voice_call_elapsed_secs: Signal::new(0),
             voice_call_controller,
             voice_call_snapshot: Signal::new(initial_voice_call_snapshot),
             #[cfg(not(target_arch = "wasm32"))]
@@ -1106,6 +1109,9 @@ impl AgentClientState {
         if !is_open {
             return false;
         }
+        if layer == OverlayLayer::VoiceCallOverlay && self.get_voice_call_minimized().get() {
+            return false;
+        }
         let stack: Vec<OverlayLayer> = self.get_overlay_stack().get();
         if stack.is_empty() {
             return true;
@@ -1165,6 +1171,9 @@ impl AgentClientState {
         {
             if self.overlay_signal(fallback).get_untracked() {
                 if fallback == OverlayLayer::VoiceCallOverlay {
+                    if self.get_voice_call_minimized().get_untracked() {
+                        continue;
+                    }
                     self.end_voice_call();
                 } else {
                     let _: bool = self.overlay_signal(fallback).set_if_changed(false);
@@ -3189,13 +3198,22 @@ impl AgentClientState {
                     }
                 }
                 for pending in turn.get_pending_approvals().iter() {
-                    extra_blocks.push(DynamicUiBlock::ApprovalGate {
-                        approval_id: pending.get_approval_id().clone(),
-                        title: GATE_TITLE_APPROVAL.to_string(),
-                        command_or_path: pending.get_command_or_path().clone(),
-                        risk_summary: pending.get_reason().clone(),
-                        allow_yolo_shortcut: true,
+                    let already_present: bool = extra_blocks.iter().any(|blk: &DynamicUiBlock| {
+                        matches!(
+                            blk,
+                            DynamicUiBlock::ApprovalGate { approval_id, .. }
+                                if approval_id.as_str() == pending.get_approval_id().as_str()
+                        )
                     });
+                    if !already_present {
+                        extra_blocks.push(DynamicUiBlock::ApprovalGate {
+                            approval_id: pending.get_approval_id().clone(),
+                            title: GATE_TITLE_APPROVAL.to_string(),
+                            command_or_path: pending.get_command_or_path().clone(),
+                            risk_summary: pending.get_reason().clone(),
+                            allow_yolo_shortcut: true,
+                        });
+                    }
                 }
                 let author: String = turn.get_model_id().clone();
                 let body: String = if turn.get_assistant_markdown().trim().is_empty() {
@@ -4293,8 +4311,16 @@ impl AgentClientState {
                 turn_blocks.push(block.clone());
             }
         }
+        let mut seen_approval_ids: BTreeSet<String> = BTreeSet::new();
         for block in extra_blocks.into_iter() {
             if validate_dynamic_ui_block(&block).is_ok() {
+                if let DynamicUiBlock::ApprovalGate {
+                    ref approval_id, ..
+                } = block
+                    && !seen_approval_ids.insert(approval_id.clone())
+                {
+                    continue;
+                }
                 turn_blocks.push(block);
             }
         }
@@ -4319,7 +4345,22 @@ impl AgentClientState {
         if thread_id == active_id.as_str() {
             if !turn_blocks.is_empty() {
                 let mut blocks: Vec<DynamicUiBlock> = self.get_dynamic_blocks().get_untracked();
-                blocks.extend(turn_blocks.iter().cloned());
+                for blk in turn_blocks.iter() {
+                    if let DynamicUiBlock::ApprovalGate { approval_id, .. } = blk
+                        && blocks.iter().any(|existing: &DynamicUiBlock| {
+                            matches!(
+                                existing,
+                                DynamicUiBlock::ApprovalGate {
+                                    approval_id: existing_id,
+                                    ..
+                                } if existing_id.as_str() == approval_id.as_str()
+                            )
+                        })
+                    {
+                        continue;
+                    }
+                    blocks.push(blk.clone());
+                }
                 if blocks.len() > 24 {
                     let overflow: usize = blocks.len() - 24;
                     let _: Vec<DynamicUiBlock> = blocks.drain(0..overflow).collect();
@@ -8038,6 +8079,22 @@ impl AgentClientState {
     /// - `&str` - Command string or target file path.
     /// - `&str` - Policy rationale caption.
     fn emit_approval_gate_block(&self, approval_id: &str, target: &str, reason: &str) {
+        let already_pending: bool =
+            self.get_dynamic_blocks()
+                .get_untracked()
+                .iter()
+                .any(|blk: &DynamicUiBlock| {
+                    matches!(
+                        blk,
+                        DynamicUiBlock::ApprovalGate {
+                            approval_id: existing_id,
+                            ..
+                        } if existing_id.as_str() == approval_id
+                    )
+                });
+        if already_pending {
+            return;
+        }
         let gate: DynamicUiBlock = DynamicUiBlock::ApprovalGate {
             approval_id: approval_id.to_string(),
             title: GATE_TITLE_APPROVAL.to_string(),
@@ -11902,11 +11959,17 @@ impl AgentClientState {
         if !prefs_enabled {
             return true;
         }
+        let has_pending_approval: bool = self
+            .get_dynamic_blocks()
+            .get_untracked()
+            .iter()
+            .any(|blk: &DynamicUiBlock| matches!(blk, DynamicUiBlock::ApprovalGate { .. }));
         self.get_composer_streaming().get_untracked()
             || self.get_voice_is_recording().get_untracked()
             || self.get_vision_capture_busy().get_untracked()
             || self.get_camera_active().get_untracked()
             || self.get_screen_share_active().get_untracked()
+            || has_pending_approval
             || self.get_active_plugin_view_id().get_untracked().as_str() != VIEW_ID_CORE_CHAT
     }
 
@@ -11984,16 +12047,52 @@ impl AgentClientState {
         if active_dl.is_some() && !dl_progress.trim().is_empty() {
             let _: &mut VoiceCallSnapshot = snap.set_status_hint(dl_progress);
         }
+        let elapsed: u64 = snap.get_elapsed_secs();
+        let _: bool = self.get_voice_call_elapsed_secs().set_if_changed(elapsed);
         let _: bool = self.get_voice_call_snapshot().set_if_changed(snap);
     }
 
     /// Opens the custom-drawn GPU Voice Call overlay, starts the real-time open-source STT/TTS call controller, and launches cross-platform `ffmpeg` PCM capture when available.
     pub fn start_voice_call(&self) {
+        let _: bool = self.get_voice_call_minimized().set_if_changed(false);
+        let _: bool = self.get_voice_call_speaker_enabled().set_if_changed(true);
+        let _: bool = self.get_voice_call_elapsed_secs().set_if_changed(0);
+        let _: bool = self.voice_call_controller().set_speaker_enabled(true);
         let snap: VoiceCallSnapshot = self.voice_call_controller().start_call();
         let _: bool = self.get_voice_call_snapshot().set(snap);
         self.push_overlay(OverlayLayer::VoiceCallOverlay);
         #[cfg(not(target_arch = "wasm32"))]
         self.start_voice_call_capture_thread();
+    }
+
+    /// Minimizes the full-screen Voice Call overlay into the floating mini-pill without interrupting live VAD, LLM, or TTS playback.
+    pub fn minimize_voice_call(&self) {
+        if !self.get_voice_call_open().get_untracked() {
+            return;
+        }
+        let _: bool = self.get_voice_call_minimized().set_if_changed(true);
+        let mut stack: Vec<OverlayLayer> = self.get_overlay_stack().get_untracked();
+        let before: usize = stack.len();
+        stack.retain(|entry: &OverlayLayer| *entry != OverlayLayer::VoiceCallOverlay);
+        if stack.len() != before {
+            let _: bool = self.get_overlay_stack().set(stack);
+        }
+    }
+
+    /// Restores a minimized active Voice Call back to its full-screen overlay.
+    pub fn restore_voice_call(&self) {
+        if !self.get_voice_call_open().get_untracked() {
+            return;
+        }
+        let _: bool = self.get_voice_call_minimized().set_if_changed(false);
+        self.push_overlay(OverlayLayer::VoiceCallOverlay);
+    }
+
+    /// Toggles live speaker audio output routing during an active Voice Call.
+    pub fn toggle_voice_call_speaker(&self) {
+        let next: bool = !self.get_voice_call_speaker_enabled().get_untracked();
+        let _: bool = self.get_voice_call_speaker_enabled().set_if_changed(next);
+        let _: bool = self.voice_call_controller().set_speaker_enabled(next);
     }
 
     /// Terminates any active voice call, stops background audio capture and TTS playback, and dismisses the overlay.
@@ -12011,6 +12110,8 @@ impl AgentClientState {
             *voice_call_capture_stop.borrow_mut() = None;
             *voice_call_utterance_rx.borrow_mut() = None;
         }
+        let _: bool = self.get_voice_call_minimized().set_if_changed(false);
+        let _: bool = self.get_voice_call_elapsed_secs().set_if_changed(0);
         let snap: VoiceCallSnapshot = self.voice_call_controller().end_call();
         let _: bool = self.get_voice_call_snapshot().set(snap);
         self.close_overlay(OverlayLayer::VoiceCallOverlay);
@@ -12163,6 +12264,13 @@ impl AgentClientState {
             }
         }
         let next_snap: VoiceCallSnapshot = self.voice_call_controller().snapshot();
+        let next_elapsed: u64 = next_snap.get_elapsed_secs();
+        if self
+            .get_voice_call_elapsed_secs()
+            .set_if_changed(next_elapsed)
+        {
+            changed = true;
+        }
         if self.get_voice_call_snapshot().set_if_changed(next_snap) {
             changed = true;
         }

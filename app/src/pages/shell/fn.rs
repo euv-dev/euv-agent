@@ -144,7 +144,243 @@ pub fn is_horizontal_swipe_trigger(dx: f32, dy: f32, expected_sign: f32) -> bool
     signed_dx >= SHELL_SWIPE_TRIGGER_PX && dx.abs() > dy.abs() * SHELL_SWIPE_DIR_RATIO
 }
 
-/// Mounts the canonical `euv-ui` rounded brand logo badge using `euv_brand_logo_image()` aligned 1:1 with `EuvAppShell`.
+/// Resolves canonical `euv-ui` chrome layout geometry for the active viewport and hardware safe-area insets.
+///
+/// # Arguments
+///
+/// - `Size` - Active logical viewport size in dp.
+/// - `SafeAreaInsets` - Hardware safe-area insets reported by the host OS.
+/// - `bool` - Whether scroll-driven chrome auto-hide is currently active.
+///
+/// # Returns
+///
+/// - `ResolvedChromeLayout` - Complete deterministic chrome and route-stage geometry plan.
+#[must_use]
+pub fn resolve_workspace_chrome_layout(
+    vp: Size,
+    safe: SafeAreaInsets,
+    chrome_hidden: bool,
+) -> ResolvedChromeLayout {
+    let vp_w: f32 = vp.get_width().max(240.0);
+    let vp_h: f32 = vp.get_height().max(240.0);
+    let is_compact: bool = vp_w < VIEWPORT_TABLET_MIN_PX;
+    let metrics: ShellViewportMetrics =
+        ShellViewportMetrics::new(vp_w, vp_h, safe, false, false, chrome_hidden, is_compact);
+    EuvChromeLayoutPolicy::resolve(&metrics)
+}
+
+/// Computes responsive workspace header height, inner padding, and horizontal divider insets aligned 1:1 with `EuvAppShell`.
+///
+/// # Arguments
+///
+/// - `Size` - Active logical viewport size in dp.
+/// - `SafeAreaInsets` - Hardware safe-area insets reported by the host OS.
+/// - `WorkspaceViewportMode` - Active responsive workspace breakpoint tier.
+/// - `bool` - Whether scroll-driven chrome auto-hide is currently active.
+///
+/// # Returns
+///
+/// - `(f32, Edges, f32, f32)` - Tuple of `(header_height, header_padding, divider_left_inset, divider_right_inset)`.
+#[must_use]
+pub fn compute_workspace_header_geometry(
+    vp: Size,
+    safe: SafeAreaInsets,
+    vp_mode: WorkspaceViewportMode,
+    chrome_hidden: bool,
+) -> (f32, Edges, f32, f32) {
+    let chrome: ResolvedChromeLayout = resolve_workspace_chrome_layout(vp, safe, chrome_hidden);
+    let top_inset: f32 = safe.get_top().max(0.0);
+    let left_inset: f32 = safe.get_left().max(0.0);
+    let right_inset: f32 = safe.get_right().max(0.0);
+    let mobile_bar_h: f32 = chrome.get_mobile_header_height();
+    let mobile_bar_pad: Edges = chrome.get_mobile_header_padding();
+    let div_l: f32 = chrome.get_top_divider_left_inset();
+    let div_r: f32 = chrome.get_top_divider_right_inset();
+    if vp_mode != WorkspaceViewportMode::Desktop || chrome.get_top_bar_in_safe_area() {
+        return (mobile_bar_h, mobile_bar_pad, div_l, div_r);
+    }
+    let desktop_corner_top: f32 = if top_inset <= 0.0 && mobile_bar_pad.get_top() > 0.0 {
+        mobile_bar_pad.get_top()
+    } else {
+        0.0
+    };
+    let eff_top: f32 = if top_inset > 0.0 {
+        top_inset
+    } else {
+        desktop_corner_top
+    };
+    let bar_h: f32 = eff_top + SHELL_DESKTOP_HEADER_HEIGHT;
+    let bar_pad: Edges = Edges::new(
+        eff_top,
+        (SPACE_MD + right_inset).max(mobile_bar_pad.get_right()),
+        0.0,
+        (SPACE_MD + left_inset).max(mobile_bar_pad.get_left()),
+    );
+    (bar_h, bar_pad, div_l, div_r)
+}
+
+/// Computes horizontal and vertical route-stage exclusion insets keeping center workspace views clear of side safe-area rails.
+///
+/// # Arguments
+///
+/// - `Size` - Active logical viewport size in dp.
+/// - `SafeAreaInsets` - Hardware safe-area insets reported by the host OS.
+/// - `bool` - Whether scroll-driven chrome auto-hide is currently active.
+///
+/// # Returns
+///
+/// - `Edges` - Stage exclusion insets applied around the center workspace body.
+#[must_use]
+pub fn compute_workspace_stage_insets(
+    vp: Size,
+    safe: SafeAreaInsets,
+    chrome_hidden: bool,
+) -> Edges {
+    let chrome: ResolvedChromeLayout = resolve_workspace_chrome_layout(vp, safe, chrome_hidden);
+    let stage: Edges = chrome.get_route_stage_insets();
+    Edges::new(
+        stage.get_top(),
+        stage.get_right().max(safe.get_right().max(0.0)),
+        stage.get_bottom(),
+        stage.get_left().max(safe.get_left().max(0.0)),
+    )
+}
+
+/// Attaches a reactive safe-area stage inset scope onto `stage_node` so portrait/landscape rotations keep content clear of side rails.
+///
+/// # Arguments
+///
+/// - `NodeId` - Workspace body container node receiving stage insets.
+/// - `Signal<Size>` - Reactive viewport size signal.
+/// - `Signal<SafeAreaInsets>` - Reactive hardware safe-area insets signal.
+fn attach_stage_safe_insets(
+    stage_node: NodeId,
+    vp_sig: Signal<Size>,
+    safe_sig: Signal<SafeAreaInsets>,
+) {
+    let ctx: Context = current_context();
+    let handle_stage: SceneHandle = ctx.get_scene().clone();
+    let (stage_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        Effect::new(move || {
+            let next_pad: Edges =
+                compute_workspace_stage_insets(vp_sig.get(), safe_sig.get(), false);
+            handle_stage.with_write(
+                |tree: &mut SceneTree| {
+                    if let Some(node) = tree.get_node_mut(stage_node) {
+                        let layout: &mut LayoutStyle = node.get_mut_style().get_mut_layout();
+                        if layout.get_padding() != next_pad {
+                            let _: &mut LayoutStyle = layout.set_padding(next_pad);
+                            tree.mark_dirty(stage_node, DIRTY_LAYOUT | DIRTY_PAINT);
+                        }
+                    }
+                },
+                (),
+            );
+        })
+    });
+    ctx.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.attach_scope(stage_node, stage_scope);
+        },
+        (),
+    );
+}
+
+/// Applies live user font scaling (`0.9x` / `1.0x` / `1.1x`) uniformly across every alive text-bearing node in `tree` without double-scaling.
+///
+/// # Arguments
+///
+/// - `&mut SceneTree` - Mutable retained UI scene tree covering workspace, modals, drawers, and portals.
+/// - `&mut HashMap<NodeId, (f32, f32)>` - Per-node `(base_font_size, last_applied_font_size)` tracker preventing cumulative drift.
+/// - `f32` - Desired font scale multiplier (`0.9`, `1.0`, or `1.1`).
+///
+/// # Returns
+///
+/// - `usize` - Number of scene nodes whose resolved font size changed.
+pub fn apply_live_font_scale_to_tree(
+    tree: &mut SceneTree,
+    tracked: &mut HashMap<NodeId, (f32, f32)>,
+    scale: f32,
+) -> usize {
+    let safe_scale: f32 = if scale.is_finite() {
+        scale.clamp(0.75, 1.5)
+    } else {
+        1.0
+    };
+    let is_identity: bool = (safe_scale - 1.0).abs() <= 0.001;
+    if is_identity && tracked.is_empty() {
+        return 0;
+    }
+    tracked.retain(|nid: &NodeId, _| tree.get_node(*nid).is_some());
+    let node_count: usize = tree.get_nodes().len();
+    let mut changed: usize = 0;
+    for idx in 0..node_count {
+        let Some((nid, cur_size)) = tree.get_nodes().get(idx).and_then(|node: &SceneNode| {
+            if !node.get_alive() {
+                return None;
+            }
+            let fs: f32 = node.style_ref().get_text().get_font_size();
+            if fs > 0.0 && fs.is_finite() {
+                Some((NodeId::new(idx as u32, node.get_generation()), fs))
+            } else {
+                None
+            }
+        }) else {
+            continue;
+        };
+        let base_size: f32 = match tracked.get(&nid).copied() {
+            Some((base, last_applied)) if (cur_size - last_applied).abs() <= 0.05 => base,
+            _ => cur_size,
+        };
+        let target: f32 = (base_size * safe_scale).clamp(8.0, 72.0);
+        if (target - cur_size).abs() > 0.05
+            && let Some(node) = tree.get_node_mut(nid)
+        {
+            let _: &mut TextStyle = node.get_mut_style().get_mut_text().set_font_size(target);
+            let dirty_lay: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+            let dirty_vis: u16 = DIRTY_PAINT | DIRTY_TEXT;
+            tree.mark_dirty(nid, dirty_lay | dirty_vis);
+            changed += 1;
+        }
+        let _: Option<(f32, f32)> = tracked.insert(nid, (base_size, target));
+    }
+    if is_identity {
+        tracked.clear();
+    }
+    changed
+}
+
+/// Computes the monotonic non-flashing bottom padding applied to `workspace_shell` above the OS soft keyboard while `composer_dock` keeps its bottom safe-area inset constant.
+///
+/// # Arguments
+///
+/// - `bool` - Whether the soft keyboard is currently visible.
+/// - `f32` - Reported soft keyboard height in logical pixels.
+/// - `f32` - Hardware bottom safe-area inset in logical pixels.
+///
+/// # Returns
+///
+/// - `f32` - Excess keyboard clearance `(kb_h - safe_bottom).max(0.0)` guaranteeing monotonic `max(kb_h, safe_bottom)` total bottom clearance with zero upward flash on dismiss.
+#[must_use]
+pub fn compute_workspace_keyboard_bottom_padding(
+    kb_vis: bool,
+    kb_height: f32,
+    safe_bottom: f32,
+) -> f32 {
+    let safe_b: f32 = if safe_bottom.is_finite() {
+        safe_bottom.max(0.0)
+    } else {
+        0.0
+    };
+    let kb_b: f32 = if kb_vis && kb_height.is_finite() {
+        kb_height.max(0.0)
+    } else {
+        0.0
+    };
+    (kb_b - safe_b).max(0.0)
+}
+
+/// Mounts the canonical `euv-ui` rounded brand logo badge using `euv_brand_logo_image_for_scale()` with optical inset aligned 1:1 with `EuvAppShell`.
 ///
 /// # Arguments
 ///
@@ -159,13 +395,20 @@ pub(crate) fn mount_brand_logo_badge(tokens: ThemeTokens, size_px: f32) -> NodeI
     let init_tok: ThemeTokens = live_tokens_untracked(tokens);
     let pal: ThemePalette = init_tok.get_palette();
     let geo: ThemeGeometry = init_tok.get_geometry();
-    let logo_buf: ImageBuffer = euv_brand_logo_image();
+    let optical_inset: f32 = (size_px * 0.10).round().max(1.0);
+    let inner_px: f32 = (size_px - optical_inset * 2.0).max(8.0);
+    let logo_buf: ImageBuffer = euv_brand_logo_image_for_scale(inner_px, 3.0);
+    let badge_radius: f32 = if size_px >= 48.0 {
+        (size_px * 0.25).round()
+    } else {
+        geo.get_radius_md()
+    };
     let badge_style: Style = style! {
         Width(Length::Px(size_px))
         Height(Length::Px(size_px))
         FlexDirection::Row
         FlexShrink(0.0)
-        Radius(geo.get_radius_md())
+        Radius(badge_radius)
         Background(pal.get_background())
         Border::new(geo.get_border_width(), pal.get_border())
         JustifyContent::Center
@@ -174,8 +417,8 @@ pub(crate) fn mount_brand_logo_badge(tokens: ThemeTokens, size_px: f32) -> NodeI
         PointerEvents::None
     };
     let img_style: Style = style! {
-        Width(Length::Px(size_px))
-        Height(Length::Px(size_px))
+        Width(Length::Px(inner_px))
+        Height(Length::Px(inner_px))
         PointerEvents::None
     };
     let badge_node: NodeId = view! {
@@ -945,7 +1188,14 @@ fn drawer_internal_safe_padding(
     } else {
         0.0
     };
-    Edges::new(safe.get_top().max(0.0), right, bottom, left)
+    let top_raw: f32 = safe.get_top().max(0.0);
+    let has_side_safe: bool = safe.get_left().max(safe.get_right()) > 0.5;
+    let eff_top: f32 = if top_raw <= 0.5 && has_side_safe {
+        SPACE_SM
+    } else {
+        top_raw
+    };
+    Edges::new(eff_top, right, bottom, left)
 }
 
 /// Mounts a canonical `euv-ui` full-height flush-edge slide-over drawer aligned 1:1 with `EuvAppShell` & `EuvDrawer`, complete with smooth directional slide animations, internal safe-area padding, backdrop tint invariance, and interactive drag/swipe-to-close gestures.
@@ -2187,14 +2437,15 @@ fn mount_new_chat_target_picker_overlay(state: &AgentClientState, tokens: ThemeT
     backdrop
 }
 
-/// Mounts the unified Codex-style top header bar adapting cleanly to `Desktop`, `Tablet`, and `Mobile` viewports, with the Euv brand mark and clickable title returning to Chat home.
+/// Mounts the unified Codex-style top header bar adapting cleanly to `Desktop`, `Tablet`, `Mobile`, and iPhone Duo postures via `EuvChromeLayoutPolicy`, with the Euv brand mark and clickable title returning to Chat home.
 ///
 /// # Arguments
 ///
 /// - `&AgentClientState` - Shared reactive client state.
 /// - `ThemeTokens` - Active design tokens.
 /// - `WorkspaceViewportMode` - Active responsive breakpoint tier.
-/// - `f32` - Top OS safe-area inset in logical pixels.
+/// - `Size` - Active logical viewport size in dp.
+/// - `SafeAreaInsets` - Active hardware safe-area insets.
 ///
 /// # Returns
 ///
@@ -2204,7 +2455,8 @@ pub(crate) fn mount_workspace_header(
     state: &AgentClientState,
     tokens: ThemeTokens,
     vp_mode: WorkspaceViewportMode,
-    safe_top: f32,
+    init_vp: Size,
+    init_safe: SafeAreaInsets,
 ) -> NodeId {
     let init_tok: ThemeTokens = live_tokens_untracked(tokens);
     let pal: ThemePalette = init_tok.get_palette();
@@ -2469,14 +2721,17 @@ pub(crate) fn mount_workspace_header(
         FlexShrink(0.0)
     };
     let (safe_sig, _): (Signal<SafeAreaInsets>, Signal<ThemeMode>) = use_window();
-    let top_pad: f32 = safe_top.max(0.0) + 6.0;
+    let vp_hdr_sig: Signal<Size> = use_viewport_size();
+    let (init_hdr_h, init_hdr_pad, init_div_l, init_div_r): (f32, Edges, f32, f32) =
+        compute_workspace_header_geometry(init_vp, init_safe, vp_mode, false);
     let header_style: Style = style! {
         Width(Length::Percent(100.0))
+        Height(Length::Px(init_hdr_h))
         FlexDirection::Row
         AlignItems::Center
         JustifyContent::SpaceBetween
         Gap(SPACE_SM)
-        Padding(Edges::new(top_pad, SPACE_MD, 6.0, SPACE_SM))
+        Padding(init_hdr_pad)
         Background(pal.get_card())
         FlexShrink(0.0)
     };
@@ -2549,6 +2804,18 @@ pub(crate) fn mount_workspace_header(
         && hdr_view_sig.get_untracked().as_str() == VIEW_ID_CORE_CHAT
         && !hdr_kb_sig.get_untracked();
     let bottom_divider: NodeId = EuvDivider::horizontal(init_tok).mount();
+    let div_wrap_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Padding(Edges::new(0.0, init_div_r, 0.0, init_div_l))
+        FlexDirection::Column
+        FlexShrink(0.0)
+    };
+    let div_wrap: NodeId = view! {
+        column {
+            style: div_wrap_style
+            { bottom_divider }
+        }
+    };
     let wrap_style: Style = style! {
         if init_hdr_hidden { Display::None } else { Display::Flex }
         Width(Length::Percent(100.0))
@@ -2559,7 +2826,7 @@ pub(crate) fn mount_workspace_header(
         column {
             style: wrap_style
             { header_row }
-            { bottom_divider }
+            { div_wrap }
         }
     };
     let prev_hdr_theme: Cell<ThemeKey> = Cell::new(init_tok.key());
@@ -2594,15 +2861,25 @@ pub(crate) fn mount_workspace_header(
             );
         });
         let _: Effect = Effect::new(move || {
-            let next_top: f32 = safe_sig.get().get_top().max(0.0) + 6.0;
+            let live_safe: SafeAreaInsets = safe_sig.get();
+            let live_vp: Size = vp_hdr_sig.get();
+            let (next_h, next_pad, next_div_l, next_div_r): (f32, Edges, f32, f32) =
+                compute_workspace_header_geometry(live_vp, live_safe, vp_mode, false);
+            let next_div_pad: Edges = Edges::new(0.0, next_div_r, 0.0, next_div_l);
             handle_hdr_safe.with_write(
                 |tree: &mut SceneTree| {
                     if let Some(node) = tree.get_node_mut(header_row) {
+                        let layout: &mut LayoutStyle = node.get_mut_style().get_mut_layout();
+                        let _: &mut LayoutStyle =
+                            layout.set_height(Length::Px(next_h)).set_padding(next_pad);
+                        tree.mark_dirty(header_row, DIRTY_LAYOUT | DIRTY_PAINT);
+                    }
+                    if let Some(node) = tree.get_node_mut(div_wrap) {
                         let _: &mut LayoutStyle = node
                             .get_mut_style()
                             .get_mut_layout()
-                            .set_padding(Edges::new(next_top, SPACE_MD, 6.0, SPACE_SM));
-                        tree.mark_dirty(header_row, DIRTY_LAYOUT | DIRTY_PAINT);
+                            .set_padding(next_div_pad);
+                        tree.mark_dirty(div_wrap, DIRTY_LAYOUT | DIRTY_PAINT);
                     }
                 },
                 (),
@@ -2620,11 +2897,22 @@ pub(crate) fn mount_workspace_header(
             };
             handle_hdr_vis.with_write(
                 |tree: &mut SceneTree| {
+                    let mut parent_opt: Option<NodeId> = None;
+                    let mut header_toggled: bool = false;
                     if let Some(node) = tree.get_node_mut(header_wrap) {
                         let layout: &mut LayoutStyle = node.get_mut_style().get_mut_layout();
                         if layout.get_display() != desired_display {
                             let _: &mut LayoutStyle = layout.set_display(desired_display);
-                            tree.mark_dirty(header_wrap, DIRTY_LAYOUT | DIRTY_PAINT);
+                            parent_opt = node.parent_id();
+                            header_toggled = true;
+                        }
+                    }
+                    if header_toggled {
+                        let dirty_sub: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                        let dirty_all: u16 = dirty_sub | DIRTY_PAINT;
+                        tree.mark_dirty(header_wrap, dirty_all);
+                        if let Some(parent_id) = parent_opt {
+                            tree.mark_dirty(parent_id, dirty_all);
                         }
                     }
                 },
@@ -2994,16 +3282,18 @@ fn attach_edge_swipe_open_gestures(
 /// # Arguments
 ///
 /// - `&AgentClientState` - Shared reactive client state.
+/// - `Edges` - Initial safe-area exclusion padding applied around the body row.
 ///
 /// # Returns
 ///
 /// - `NodeId` - Mounted flex row container handle.
 #[must_use]
-fn mount_pane_body_row(state: &AgentClientState) -> NodeId {
+fn mount_pane_body_row(state: &AgentClientState, initial_padding: Edges) -> NodeId {
     let body_row_style: Style = style! {
         Width(Length::Percent(100.0))
         FlexGrow(1.0)
         MinHeight(Length::Px(0.0))
+        Padding(initial_padding)
         FlexDirection::Row
     };
     let st_key: AgentClientState = state.clone();
@@ -3119,7 +3409,8 @@ pub fn mount_agent_root(state: &AgentClientState) -> NodeId {
         let vp_mode: WorkspaceViewportMode = vp_mode_sig.get();
         let vp: Size = vp_sig.get_untracked();
         let safe: SafeAreaInsets = safe_area_sig.get_untracked();
-        let header: NodeId = mount_workspace_header(&st_shell, live_tok, vp_mode, safe.get_top());
+        let header: NodeId = mount_workspace_header(&st_shell, live_tok, vp_mode, vp, safe);
+        let init_stage_pad: Edges = compute_workspace_stage_insets(vp, safe, false);
         match vp_mode {
             WorkspaceViewportMode::Desktop => {
                 let show_left: bool = left_open_sig.get();
@@ -3128,7 +3419,8 @@ pub fn mount_agent_root(state: &AgentClientState) -> NodeId {
                     !show_code || vp.get_width() >= SHELL_DESKTOP_HIDE_TREE_WHEN_CODE_BELOW_PX;
                 let show_right: bool =
                     right_open_sig.get() && explorer_enabled_sig.get() && allow_tree_with_code;
-                let body_row: NodeId = mount_pane_body_row(&st_shell);
+                let body_row: NodeId = mount_pane_body_row(&st_shell, init_stage_pad);
+                attach_stage_safe_insets(body_row, vp_sig, safe_area_sig);
                 let left_w: f32 = if show_code {
                     SHELL_DESKTOP_SIDEBAR_MIN_PX
                 } else {
@@ -3208,7 +3500,8 @@ pub fn mount_agent_root(state: &AgentClientState) -> NodeId {
             }
             WorkspaceViewportMode::Tablet => {
                 let show_code: bool = code_open_sig.get() && explorer_enabled_sig.get();
-                let body_row: NodeId = mount_pane_body_row(&st_shell);
+                let body_row: NodeId = mount_pane_body_row(&st_shell, init_stage_pad);
+                attach_stage_safe_insets(body_row, vp_sig, safe_area_sig);
                 let center_node: NodeId =
                     mount_center_stage(&st_shell, live_tok, vp_mode, vp.get_height());
                 let code_nodes: Option<(NodeId, NodeId)> = if show_code {
@@ -3257,6 +3550,7 @@ pub fn mount_agent_root(state: &AgentClientState) -> NodeId {
                     Width(Length::Percent(100.0))
                     FlexGrow(1.0)
                     MinHeight(Length::Px(0.0))
+                    Padding(init_stage_pad)
                     FlexDirection::Column
                 };
                 let mobile_body: NodeId = view! {
@@ -3265,17 +3559,18 @@ pub fn mount_agent_root(state: &AgentClientState) -> NodeId {
                         bind_children: build_mobile_body
                     }
                 };
+                attach_stage_safe_insets(mobile_body, vp_sig, safe_area_sig);
                 let mut cur_ctx: Context = current_context();
                 attach_edge_swipe_open_gestures(&mut cur_ctx, mobile_body, &st_shell, vp_sig);
                 vec![header, mobile_body]
             }
         }
     };
-    let init_kb_bottom: f32 = if kb_vis_sig.get_untracked() {
-        kb_h_sig.get_untracked().max(0.0)
-    } else {
-        0.0
-    };
+    let init_kb_bottom: f32 = compute_workspace_keyboard_bottom_padding(
+        kb_vis_sig.get_untracked(),
+        kb_h_sig.get_untracked(),
+        safe_area_sig.get_untracked().get_bottom(),
+    );
     let workspace_col_style: Style = style! {
         Width(Length::Percent(100.0))
         Height(Length::Percent(100.0))
@@ -3302,11 +3597,9 @@ pub fn mount_agent_root(state: &AgentClientState) -> NodeId {
         let _: Effect = Effect::new(move || {
             let kb_vis: bool = kb_vis_sig.get();
             let raw_kb_h: f32 = kb_h_sig.get();
-            let next_bottom: f32 = if kb_vis && raw_kb_h.is_finite() {
-                raw_kb_h.max(0.0)
-            } else {
-                0.0
-            };
+            let safe_b: f32 = safe_area_sig.get().get_bottom();
+            let next_bottom: f32 =
+                compute_workspace_keyboard_bottom_padding(kb_vis, raw_kb_h, safe_b);
             handle_kb.with_write(
                 |tree: &mut SceneTree| {
                     if let Some(node) = tree.get_node_mut(workspace_shell) {
@@ -3402,42 +3695,29 @@ pub fn mount_agent_root(state: &AgentClientState) -> NodeId {
         state,
         state.get_voice_call_open(),
         |st: &AgentClientState, tok: ThemeTokens| {
-            let st_mute: AgentClientState = st.clone();
-            let st_flush: AgentClientState = st.clone();
-            let st_int: AgentClientState = st.clone();
+            let st_min: AgentClientState = st.clone();
+            let st_spk: AgentClientState = st.clone();
             let st_end: AgentClientState = st.clone();
+            let st_mute: AgentClientState = st.clone();
             let st_dl: AgentClientState = st.clone();
-            let st_ep: AgentClientState = st.clone();
-            let st_barge: AgentClientState = st.clone();
-            let st_earcon: AgentClientState = st.clone();
             let reduced: bool = is_app_reduced_motion(st);
+            let caller_title: String = st
+                .get_model_store()
+                .get_untracked()
+                .active_profile()
+                .map(|p: &ModelProviderProfile| p.get_name().clone())
+                .filter(|name: &String| !name.trim().is_empty())
+                .unwrap_or_else(|| VCALL_TITLE.to_string());
             let body: NodeId = mount_voice_call_overlay(
                 st.get_voice_call_snapshot(),
+                st.get_voice_call_speaker_enabled(),
+                st.get_voice_call_elapsed_secs(),
+                caller_title,
                 (
-                    move |_: &UiEvent| st_mute.toggle_voice_call_mute(),
-                    move |_: &UiEvent| {
-                        let has_draft: bool = !st_flush
-                            .get_composer_draft()
-                            .get_untracked()
-                            .trim()
-                            .is_empty();
-                        st_flush.flush_voice_call_utterance();
-                        if !has_draft {
-                            let mut snap: VoiceCallSnapshot =
-                                st_flush.get_voice_call_snapshot().get_untracked();
-                            if snap.get_user_transcript().trim().is_empty()
-                                && snap.get_status_hint().trim().is_empty()
-                            {
-                                let _: &mut VoiceCallSnapshot =
-                                    snap.set_status_hint(SHELL_VCALL_FLUSH_IDLE_HINT.to_string());
-                                let _: bool = st_flush.get_voice_call_snapshot().set(snap);
-                            }
-                        }
-                    },
-                    move |_: &UiEvent| st_int.interrupt_voice_call_speech(),
-                ),
-                (
+                    move |_: &UiEvent| st_min.minimize_voice_call(),
+                    move |_: &UiEvent| st_spk.toggle_voice_call_speaker(),
                     move |_: &UiEvent| st_end.end_voice_call(),
+                    move |_: &UiEvent| st_mute.toggle_voice_call_mute(),
                     move |_: &UiEvent| {
                         let mut snap: VoiceCallSnapshot =
                             st_dl.get_voice_call_snapshot().get_untracked();
@@ -3446,11 +3726,6 @@ pub fn mount_agent_root(state: &AgentClientState) -> NodeId {
                         let _: bool = st_dl.get_voice_call_snapshot().set(snap);
                         st_dl.download_default_voice_call_models();
                     },
-                ),
-                (
-                    move |mode: VoiceEndpointingMode| st_ep.set_voice_call_endpointing_mode(mode),
-                    move |_: &UiEvent| st_barge.toggle_voice_call_auto_barge_in(),
-                    move |_: &UiEvent| st_earcon.toggle_voice_call_earcon(),
                 ),
                 tok,
                 reduced,
@@ -3466,6 +3741,7 @@ pub fn mount_agent_root(state: &AgentClientState) -> NodeId {
             )
         },
     );
+    let voice_call_mini_pill: NodeId = mount_voice_call_mini_pill(state, tokens);
     let dynamic_webview_slot: NodeId = mount_lazy_overlay_slot(
         state,
         state.get_dynamic_webview_open(),
@@ -3519,6 +3795,59 @@ pub fn mount_agent_root(state: &AgentClientState) -> NodeId {
         },
     );
     let new_chat_picker_overlay: NodeId = mount_new_chat_target_picker_overlay(state, tokens);
+    let font_scene: SceneHandle = ctx.get_scene().clone();
+    let font_tracked: Rc<RefCell<HashMap<NodeId, (f32, f32)>>> =
+        Rc::new(RefCell::new(HashMap::new()));
+    let font_pass_sig: Signal<u64> = Signal::new(0);
+    let font_theme_sig: Memo<ThemeTokens> = state.get_theme().get_tokens();
+    let font_view_sig: Signal<String> = state.get_active_plugin_view_id();
+    let font_msgs_sig: Signal<Vec<ChatMessageData>> = state.get_chat_messages();
+    let font_stream_sig: Signal<String> = state.get_streaming_msg_content();
+    let font_dyn_sig: Signal<Vec<DynamicUiBlock>> = state.get_dynamic_blocks();
+    let font_threads_sig: Signal<Vec<AgentConversationThread>> = state.get_threads();
+    let font_active_tid_sig: Signal<String> = state.get_active_thread_id();
+    let font_settings_sig: Signal<bool> = state.get_settings_modal_open();
+    let font_models_sig: Signal<bool> = state.get_models_modal_open();
+    let font_palette_sig: Signal<bool> = state.get_command_palette_open();
+    let font_hist_drawer_sig: Signal<bool> = state.get_tablet_history_drawer_open();
+    let font_files_drawer_sig: Signal<bool> = state.get_mobile_files_drawer_open();
+    let font_vcall_sig: Signal<bool> = state.get_voice_call_open();
+    let font_code_sig: Signal<bool> = state.get_code_modal_open();
+    let (font_scale_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        let _: Effect = Effect::new(move || {
+            let _: FontScalePreset = prefs_watch_sig.get().get_font_scale();
+            let _: ThemeTokens = font_theme_sig.get();
+            let _: AppLocale = locale_sig.get();
+            let _: WorkspaceViewportMode = vp_mode_sig.get();
+            let _: String = font_view_sig.get();
+            let _: usize = font_msgs_sig.get().len();
+            let _: usize = font_stream_sig.get().len();
+            let _: usize = font_dyn_sig.get().len();
+            let _: usize = font_threads_sig.get().len();
+            let _: String = font_active_tid_sig.get();
+            let _: bool = font_settings_sig.get();
+            let _: bool = font_models_sig.get();
+            let _: bool = font_palette_sig.get();
+            let _: bool = font_hist_drawer_sig.get();
+            let _: bool = font_files_drawer_sig.get();
+            let _: bool = font_vcall_sig.get();
+            let _: bool = font_code_sig.get();
+            let next_pass: u64 = font_pass_sig.get_untracked().wrapping_add(1);
+            let _: bool = font_pass_sig.set(next_pass);
+        });
+        Effect::new(move || {
+            let _: u64 = font_pass_sig.get();
+            let scale: f32 = prefs_watch_sig.get_untracked().get_font_scale().factor();
+            let mut tracked_guard: RefMut<'_, HashMap<NodeId, (f32, f32)>> =
+                font_tracked.borrow_mut();
+            let _: usize = font_scene.with_write(
+                |tree: &mut SceneTree| {
+                    apply_live_font_scale_to_tree(tree, &mut tracked_guard, scale)
+                },
+                0,
+            );
+        })
+    });
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
             tree.append_children(
@@ -3532,11 +3861,13 @@ pub fn mount_agent_root(state: &AgentClientState) -> NodeId {
                     models_slot,
                     palette_slot,
                     voice_call_slot,
+                    voice_call_mini_pill,
                     dynamic_webview_slot,
                     new_chat_picker_overlay,
                 ],
             );
             tree.attach_scope(root_node, global_scope);
+            tree.attach_scope(root_node, font_scale_scope);
         },
         (),
     );

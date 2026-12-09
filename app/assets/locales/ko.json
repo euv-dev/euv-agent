@@ -399,5 +399,10 @@
   "vision.capturing": "캡처 중...",
   "vision.live_attached_hint": "실시간 화면 활성",
   "settings.row_auto_hide_chrome": "스크롤 시 내비게이션 및 입력창 자동 숨김",
-  "chat.reveal_chrome": "내비게이션 및 입력창 표시"
+  "voice.btn_speaker": "스피커",
+  "voice.btn_end": "종료",
+  "voice.btn_mute": "음소거",
+  "voice.btn_unmute": "음소거 해제",
+  "voice.btn_minimize": "통화 최소화",
+  "voice.return_to_call": "통화로 돌아가기"
 }

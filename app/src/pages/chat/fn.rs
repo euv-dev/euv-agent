@@ -158,6 +158,95 @@ fn mark_chat_subtree_theme_owned(tree: &mut SceneTree, root: NodeId) {
     }
 }
 
+/// Computes whether the chat timeline should stay auto-scrolled to the bottom after a scroll event.
+///
+/// # Arguments
+///
+/// - `bool` - Previous sticky-bottom follow state.
+/// - `f32` - Current vertical scroll offset in logical pixels.
+/// - `f32` - Maximum vertical scroll offset `(content_height - viewport_height).max(0.0)`.
+/// - `f32` - Signed vertical scroll delta (negative = scrolling upward toward history).
+///
+/// # Returns
+///
+/// - `bool` - `true` when incoming messages should continue snapping to bottom; `false` when the user is reading history.
+#[must_use]
+pub fn update_chat_auto_scroll_stickiness(
+    was_sticky: bool,
+    scroll_y: f32,
+    max_scroll_y: f32,
+    event_dy: f32,
+) -> bool {
+    if max_scroll_y <= 1.0 {
+        return true;
+    }
+    let distance_from_bottom: f32 = (max_scroll_y - scroll_y).max(0.0);
+    if event_dy < -0.5 || distance_from_bottom > 48.0 {
+        return false;
+    }
+    if distance_from_bottom <= 32.0 && event_dy >= 0.0 {
+        return true;
+    }
+    was_sticky
+}
+
+/// Computes top and bottom safe-area padding for the chat panel root when scroll auto-hide hides the header and bottom composer.
+///
+/// # Arguments
+///
+/// - `SafeAreaInsets` - Active hardware safe-area insets.
+/// - `bool` - Whether chrome auto-hide is currently hiding top and bottom bars.
+///
+/// # Returns
+///
+/// - `Edges` - Top/bottom safe-area reservation when hidden, or zero padding when header and composer own those insets.
+#[must_use]
+fn compute_chat_hidden_safe_pad(safe: SafeAreaInsets, chrome_hidden: bool) -> Edges {
+    if chrome_hidden {
+        Edges::new(
+            safe.get_top().max(0.0),
+            0.0,
+            safe.get_bottom().max(0.0),
+            0.0,
+        )
+    } else {
+        Edges::all(0.0)
+    }
+}
+
+/// Locates the mounted `EuvChatComposer` model selector pill button node matching `expected_label`.
+///
+/// # Arguments
+///
+/// - `&SceneTree` - Active retained scene tree.
+/// - `NodeId` - Mounted composer root node handle.
+/// - `&str` - Initial model pill accessibility label.
+///
+/// # Returns
+///
+/// - `Option<NodeId>` - Mounted model selector pill `NodeId`, if found.
+#[must_use]
+fn find_composer_model_pill(
+    tree: &SceneTree,
+    root: NodeId,
+    expected_label: &str,
+) -> Option<NodeId> {
+    let mut stack: Vec<NodeId> = vec![root];
+    while let Some(nid) = stack.pop() {
+        if let Some(node) = tree.get_node(nid)
+            && node.a11y_props_ref().is_some_and(|a: &A11yProps| {
+                a.get_role() == A11yRole::Button && a.get_label() == expected_label
+            })
+        {
+            return Some(nid);
+        }
+        for child in tree.children_iter(nid) {
+            stack.push(child);
+        }
+    }
+    None
+}
+
 /// Marks every node subtree in `nodes` as reactively theme-owned inside the current scene tree.
 ///
 /// # Arguments
@@ -206,7 +295,7 @@ where
     let geo: ThemeGeometry = tokens.get_geometry();
     let (_, _, card_pad): (f32, f32, f32) = chat_density_metrics(prefs.get_density(), is_compact);
     let card_radius: f32 = chat_card_radius(prefs.get_corner_radius(), geo);
-    let scale: f32 = prefs.get_font_scale().factor();
+    let scale: f32 = 1.0;
     let card_border: Border = Border::new(geo.get_border_width(), pal.get_border());
     let basis_len: Length = if is_compact {
         Length::Percent(100.0)
@@ -338,7 +427,7 @@ fn mount_quick_connect_card(
     let geo: ThemeGeometry = tokens.get_geometry();
     let (_, _, card_pad): (f32, f32, f32) = chat_density_metrics(prefs.get_density(), is_compact);
     let card_radius: f32 = chat_card_radius(prefs.get_corner_radius(), geo);
-    let scale: f32 = prefs.get_font_scale().factor();
+    let scale: f32 = 1.0;
     let all_presets: Vec<ProviderPresetSpec> = default_provider_presets();
     let wanted_presets: [(&str, &str); 6] = [
         (PRESET_ID_OPENAI, CHAT_PRESET_LBL_OPENAI),
@@ -493,7 +582,7 @@ fn mount_editorial_welcome_stage(
 ) -> NodeId {
     let pal: ThemePalette = tokens.get_palette();
     let geo: ThemeGeometry = tokens.get_geometry();
-    let scale: f32 = prefs.get_font_scale().factor();
+    let scale: f32 = 1.0;
     let card_radius: f32 = chat_card_radius(prefs.get_corner_radius(), geo);
     let enabled_count: usize = snaps
         .iter()
@@ -3909,6 +3998,7 @@ pub fn mount_chat_panel(
                             if let Some(list) = inline_blocks_opt
                                 && let Some(block) = list.get(*block_index)
                                 && rendered_block_indices.insert(*block_index)
+                                && !matches!(block, DynamicUiBlock::ApprovalGate { .. })
                             {
                                 nodes.push(mount_dynamic_ui_block(block, &st_stream, live_tok));
                             }
@@ -3925,7 +4015,9 @@ pub fn mount_chat_panel(
                 }
                 if let Some(inline_blocks) = inline_blocks_opt {
                     for (blk_idx, block) in inline_blocks.iter().enumerate() {
-                        if rendered_block_indices.insert(blk_idx) {
+                        if rendered_block_indices.insert(blk_idx)
+                            && !matches!(block, DynamicUiBlock::ApprovalGate { .. })
+                        {
                             nodes.push(mount_dynamic_ui_block(block, &st_stream, live_tok));
                         }
                     }
@@ -3972,7 +4064,9 @@ pub fn mount_chat_panel(
             }
             if let Some(inline_blocks) = blocks_map.get(msg.get_id()) {
                 for block in inline_blocks.iter() {
-                    nodes.push(mount_dynamic_ui_block(block, &st_stream, live_tok));
+                    if !matches!(block, DynamicUiBlock::ApprovalGate { .. }) {
+                        nodes.push(mount_dynamic_ui_block(block, &st_stream, live_tok));
+                    }
                 }
             }
         }
@@ -4322,6 +4416,7 @@ pub fn mount_chat_panel(
                     ChatTimelineSegment::DynamicBlock { block_index } => {
                         if let Some(blk) = streaming_dyn_blocks.get(*block_index)
                             && rendered_block_indices.insert(*block_index)
+                            && !matches!(blk, DynamicUiBlock::ApprovalGate { .. })
                         {
                             nodes.push(mount_dynamic_ui_block(blk, &st_live_copy, live_tok));
                         }
@@ -4335,7 +4430,9 @@ pub fn mount_chat_panel(
                 }
             }
             for (blk_idx, blk) in streaming_dyn_blocks.iter().enumerate() {
-                if rendered_block_indices.insert(blk_idx) {
+                if rendered_block_indices.insert(blk_idx)
+                    && !matches!(blk, DynamicUiBlock::ApprovalGate { .. })
+                {
                     nodes.push(mount_dynamic_ui_block(blk, &st_live_copy, live_tok));
                 }
             }
@@ -4367,7 +4464,9 @@ pub fn mount_chat_panel(
             nodes.push(mount_call_record_card(rec, is_exp, &st_live_copy, live_tok));
         }
         for blk in streaming_dyn_blocks.iter() {
-            nodes.push(mount_dynamic_ui_block(blk, &st_live_copy, live_tok));
+            if !matches!(blk, DynamicUiBlock::ApprovalGate { .. }) {
+                nodes.push(mount_dynamic_ui_block(blk, &st_live_copy, live_tok));
+            }
         }
         if has_stream_text {
             let st_copy: AgentClientState = st_live_copy.clone();
@@ -4915,13 +5014,19 @@ pub fn mount_chat_panel(
             bind_children: build_composer_toolbar
         }
     };
+    let stick_to_bottom: Rc<Cell<bool>> = Rc::new(Cell::new(true));
+    let stick_on_send: Rc<Cell<bool>> = Rc::clone(&stick_to_bottom);
     let st_composer: AgentClientState = state.clone();
     let build_composer_slot = move || -> Vec<NodeId> {
         let live_tok: ThemeTokens = use_live_tokens(tokens);
         let _store: ModelConfigStore = store_sig.get();
         let labels: Vec<String> = st_composer.composer_model_labels();
+        let init_idx: usize =
+            st_composer.get_selected_model_idx().get_untracked() % labels.len().max(1);
+        let expected_pill_label: String = labels[init_idx].clone();
         let st_send: AgentClientState = st_composer.clone();
         let st_stop: AgentClientState = st_composer.clone();
+        let stick_send_cb: Rc<Cell<bool>> = Rc::clone(&stick_on_send);
         let comp_loc: AppLocale = st_composer.active_locale_untracked();
         let composer: NodeId = EuvChatComposer::new(
             st_composer.get_composer_draft(),
@@ -4933,12 +5038,32 @@ pub fn mount_chat_panel(
         .selected_model(st_composer.get_selected_model_idx())
         .status_text(filtered_telemetry_sig)
         .on_send(move |prompt: &str| {
+            stick_send_cb.set(true);
             st_send.submit_user_input(prompt);
         })
         .on_stop(move || {
             st_stop.cancel_active_llm_turn();
         })
         .mount();
+        let mut ctx_comp: Context = current_context();
+        let pill_opt: Option<NodeId> = ctx_comp.get_scene().with_read(
+            |tree: &SceneTree| find_composer_model_pill(tree, composer, &expected_pill_label),
+            None,
+        );
+        if let Some(pill_id) = pill_opt {
+            let st_pill: AgentClientState = st_composer.clone();
+            ctx_comp.on_click(pill_id, move |_: &UiEvent| {
+                let live_store: ModelConfigStore = st_pill.get_model_store().get_untracked();
+                let count: usize = live_store.get_profiles().len();
+                if count <= 1 {
+                    st_pill.push_overlay(OverlayLayer::ModelsModal);
+                } else {
+                    let next_idx: usize =
+                        (st_pill.get_selected_model_idx().get_untracked() + 1) % count;
+                    let _: bool = st_pill.get_selected_model_idx().set_if_changed(next_idx);
+                }
+            });
+        }
         mark_chat_nodes_theme_owned(&[composer]);
         vec![composer]
     };
@@ -4953,33 +5078,23 @@ pub fn mount_chat_panel(
             bind_children: build_composer_slot
         }
     };
-    let compute_dock_pad = move |safe: SafeAreaInsets, density: UiDensity, kb_vis: bool| -> Edges {
+    let compute_dock_pad = move |safe: SafeAreaInsets, density: UiDensity| -> Edges {
         let (lane_pad, _, _): (f32, f32, f32) = chat_density_metrics(density, is_compact);
-        let safe_bottom: f32 = if kb_vis {
-            0.0
-        } else {
-            safe.get_bottom().max(0.0)
-        };
+        let safe_bottom: f32 = safe.get_bottom().max(0.0);
         let bottom_pad: f32 = safe_bottom + if is_compact { SPACE_SM } else { SPACE_MD };
-        Edges::new(
-            SPACE_XS,
-            lane_pad + safe.get_right().max(0.0),
-            bottom_pad,
-            lane_pad + safe.get_left().max(0.0),
-        )
+        Edges::new(SPACE_XS, lane_pad, bottom_pad, lane_pad)
     };
     let dock_style: Style = style! {
         Width(Length::Percent(100.0))
         FlexDirection::Column
         Gap(SPACE_XS)
-        Padding(compute_dock_pad(init_safe, init_prefs.get_density(), init_kb_vis))
+        Padding(compute_dock_pad(init_safe, init_prefs.get_density()))
         FlexShrink(0.0)
     };
     let mut reading_lane_node: NodeId = NodeId::default();
     let mut stream_scroll_node: NodeId = NodeId::default();
     let mut stream_inner_node: NodeId = NodeId::default();
     let mut composer_dock: NodeId = NodeId::default();
-    let mut reveal_chrome_bar: NodeId = NodeId::default();
     let mut stream_anchor: NodeId = NodeId::default();
     let anchor_style: Style = style! {
         Width(Length::Percent(100.0))
@@ -5011,15 +5126,6 @@ pub fn mount_chat_panel(
         AlignSelf::Center
         FlexDirection::Column
         Overflow::Hidden
-    };
-    let panel_style: Style = style! {
-        Width(Length::Percent(100.0))
-        Height(Length::Percent(100.0))
-        MinHeight(Length::Px(0.0))
-        FlexDirection::Column
-        AlignItems::Center
-        Overflow::Hidden
-        Background(pal.get_background())
     };
     let st_approval: AgentClientState = state.clone();
     let build_approval_dock = move || -> Vec<NodeId> {
@@ -5065,34 +5171,29 @@ pub fn mount_chat_panel(
         }
     };
     let chrome_hidden_sig: Signal<bool> = state.get_chrome_hidden();
+    let dyn_blocks_sig: Signal<Vec<DynamicUiBlock>> = state.get_dynamic_blocks();
+    let init_has_approval: bool = dyn_blocks_sig
+        .get_untracked()
+        .iter()
+        .any(|blk: &DynamicUiBlock| matches!(blk, DynamicUiBlock::ApprovalGate { .. }));
     let init_chrome_hidden: bool = chrome_hidden_sig.get_untracked()
         && init_prefs.get_auto_hide_chrome_on_scroll()
-        && !init_kb_vis;
-    let st_reveal_btn: AgentClientState = state.clone();
-    let reveal_loc: AppLocale = state.active_locale_untracked();
-    let reveal_pill_btn: NodeId = EuvButton::new(
-        t(reveal_loc, I18N_KEY_CHAT_REVEAL_CHROME).to_string(),
-        tokens,
-    )
-    .outline()
-    .small()
-    .on_click(move |_: &UiEvent| {
-        st_reveal_btn.reveal_chrome();
-    })
-    .mount();
-    let reveal_bar_style: Style = style! {
-        if init_chrome_hidden { Display::Flex } else { Display::None }
+        && !init_kb_vis
+        && !init_has_approval
+        && inspector_tab_sig.get_untracked().is_none();
+    let panel_style_with_safe: Style = style! {
         Width(Length::Percent(100.0))
-        FlexDirection::Row
-        JustifyContent::Center
+        Height(Length::Percent(100.0))
+        MinHeight(Length::Px(0.0))
+        Padding(compute_chat_hidden_safe_pad(init_safe, init_chrome_hidden))
+        FlexDirection::Column
         AlignItems::Center
-        Padding(Edges::new(4.0, SPACE_SM, 6.0, SPACE_SM))
-        FlexShrink(0.0)
+        Overflow::Hidden
+        Background(pal.get_background())
     };
-    let dyn_blocks_sig: Signal<Vec<DynamicUiBlock>> = state.get_dynamic_blocks();
     let root: NodeId = view! {
         column {
-            style: panel_style
+            style: panel_style_with_safe
             column {
                 node_ref: reading_lane_node
                 style: reading_lane_style
@@ -5112,11 +5213,6 @@ pub fn mount_chat_panel(
                         }
                     }
                 }
-                row {
-                    node_ref: reveal_chrome_bar
-                    style: reveal_bar_style
-                    { reveal_pill_btn }
-                }
                 column {
                     node_ref: composer_dock
                     style: dock_style
@@ -5132,30 +5228,46 @@ pub fn mount_chat_panel(
     let mut ctx: Context = current_context();
     let st_scroll_chat: AgentClientState = state.clone();
     let scroll_scene_handle: SceneHandle = ctx.get_scene().clone();
+    let stick_on_scroll: Rc<Cell<bool>> = Rc::clone(&stick_to_bottom);
     ctx.on_scroll(stream_scroll_node, move |ev: &UiEvent| {
         let event_dy: f32 = match ev.get_kind() {
             UiEventKind::Scroll(delta) => delta.get_y(),
             _ => 0.0,
         };
-        let (scroll_y, focused_input): (f32, bool) = scroll_scene_handle.with_read(
-            |tree: &SceneTree| {
-                let sy: f32 = tree
-                    .get_node(stream_scroll_node)
-                    .map(|n: &SceneNode| n.get_layout_box().get_scroll_offset().get_y())
-                    .unwrap_or(0.0);
-                let mut has_focus: bool = false;
-                let mut cursor: Option<NodeId> = tree.get_focus().focused_node();
-                while let Some(nid) = cursor {
-                    if nid == composer_dock {
-                        has_focus = true;
-                        break;
+        let (scroll_y, max_scroll_y, focused_input): (f32, f32, bool) = scroll_scene_handle
+            .with_read(
+                |tree: &SceneTree| {
+                    let (sy, max_sy): (f32, f32) = tree
+                        .get_node(stream_scroll_node)
+                        .map(|n: &SceneNode| {
+                            let lb: LayoutBox = n.get_layout_box();
+                            let cur_y: f32 = lb.get_scroll_offset().get_y();
+                            let max_y: f32 = (lb.get_content_size().get_height()
+                                - lb.get_bounds().get_height())
+                            .max(0.0);
+                            (cur_y, max_y)
+                        })
+                        .unwrap_or((0.0, 0.0));
+                    let mut has_focus: bool = false;
+                    let mut cursor: Option<NodeId> = tree.get_focus().focused_node();
+                    while let Some(nid) = cursor {
+                        if nid == composer_dock {
+                            has_focus = true;
+                            break;
+                        }
+                        cursor = tree.get_node(nid).and_then(|n: &SceneNode| n.parent_id());
                     }
-                    cursor = tree.get_node(nid).and_then(|n: &SceneNode| n.parent_id());
-                }
-                (sy, has_focus)
-            },
-            (0.0, false),
+                    (sy, max_sy, has_focus)
+                },
+                (0.0, 0.0, false),
+            );
+        let next_sticky: bool = update_chat_auto_scroll_stickiness(
+            stick_on_scroll.get(),
+            scroll_y,
+            max_scroll_y,
+            event_dy,
         );
+        stick_on_scroll.set(next_sticky);
         let kb_open: bool = kb_vis_sig.get_untracked();
         st_scroll_chat.handle_chat_scroll(scroll_y, event_dy, kb_open, focused_input);
     });
@@ -5182,45 +5294,82 @@ pub fn mount_chat_panel(
     let vision_busy_sig: Signal<bool> = state.get_vision_capture_busy();
     let cam_active_sig: Signal<bool> = state.get_camera_active();
     let scr_active_sig: Signal<bool> = state.get_screen_share_active();
+    let active_thread_stick_sig: Signal<String> = state.get_active_thread_id();
+    let stick_on_thread: Rc<Cell<bool>> = Rc::clone(&stick_to_bottom);
+    let stick_for_chrome: Rc<Cell<bool>> = Rc::clone(&stick_to_bottom);
+    let stick_for_auto_scroll: Rc<Cell<bool>> = Rc::clone(&stick_to_bottom);
     let (panel_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         let _: Effect = Effect::new(move || {
+            let _tid: String = active_thread_stick_sig.get();
+            stick_on_thread.set(true);
+        });
+        let _: Effect = Effect::new(move || {
+            let safe: SafeAreaInsets = safe_sig.get();
             let kb_open: bool = kb_vis_sig.get();
             let is_live: bool = streaming_sig.get();
             let is_rec: bool = voice_rec_sig.get();
             let is_vis: bool =
                 vision_busy_sig.get() || cam_active_sig.get() || scr_active_sig.get();
+            let has_approval: bool = dyn_blocks_sig
+                .get()
+                .iter()
+                .any(|blk: &DynamicUiBlock| matches!(blk, DynamicUiBlock::ApprovalGate { .. }));
+            let has_inspector_drawer: bool = inspector_tab_sig.get().is_some();
             let allow_hide: bool = prefs_sig.get().get_auto_hide_chrome_on_scroll();
-            let keep_visible: bool = [kb_open, is_live, is_rec, is_vis, !allow_hide]
-                .into_iter()
-                .any(|flag: bool| flag);
+            let keep_visible: bool = [
+                kb_open,
+                is_live,
+                is_rec,
+                is_vis,
+                has_approval,
+                has_inspector_drawer,
+                !allow_hide,
+            ]
+            .into_iter()
+            .any(|flag: bool| flag);
             if keep_visible {
                 st_chrome_guard.reveal_chrome();
             }
             let hidden_now: bool = chrome_hidden_sig.get() && !keep_visible;
-            let dock_disp: Display = if hidden_now {
+            let bar_disp: Display = if hidden_now {
                 Display::None
             } else {
                 Display::Flex
             };
-            let pill_disp: Display = if hidden_now {
-                Display::Flex
-            } else {
-                Display::None
-            };
+            let next_root_pad: Edges = compute_chat_hidden_safe_pad(safe, hidden_now);
+            let dirty_sub: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+            let dirty_all: u16 = dirty_sub | DIRTY_PAINT;
+            let mut toggled_vis: bool = false;
             handle_chrome_vis.with_write(
                 |tree: &mut SceneTree| {
-                    if let Some(node) = tree.get_node_mut(composer_dock) {
+                    if let Some(node) = tree.get_node_mut(root) {
                         let layout: &mut LayoutStyle = node.get_mut_style().get_mut_layout();
-                        if layout.get_display() != dock_disp {
-                            let _: &mut LayoutStyle = layout.set_display(dock_disp);
-                            tree.mark_dirty(composer_dock, DIRTY_LAYOUT | DIRTY_PAINT);
+                        if layout.get_padding() != next_root_pad {
+                            let _: &mut LayoutStyle = layout.set_padding(next_root_pad);
+                            tree.mark_dirty(root, dirty_all);
                         }
                     }
-                    if let Some(node) = tree.get_node_mut(reveal_chrome_bar) {
+                    if let Some(node) = tree.get_node_mut(inspector_host) {
                         let layout: &mut LayoutStyle = node.get_mut_style().get_mut_layout();
-                        if layout.get_display() != pill_disp {
-                            let _: &mut LayoutStyle = layout.set_display(pill_disp);
-                            tree.mark_dirty(reveal_chrome_bar, DIRTY_LAYOUT | DIRTY_PAINT);
+                        if layout.get_display() != bar_disp {
+                            let _: &mut LayoutStyle = layout.set_display(bar_disp);
+                            tree.mark_dirty(inspector_host, dirty_all);
+                            toggled_vis = true;
+                        }
+                    }
+                    if let Some(node) = tree.get_node_mut(composer_dock) {
+                        let layout: &mut LayoutStyle = node.get_mut_style().get_mut_layout();
+                        if layout.get_display() != bar_disp {
+                            let _: &mut LayoutStyle = layout.set_display(bar_disp);
+                            tree.mark_dirty(composer_dock, dirty_all);
+                            toggled_vis = true;
+                        }
+                    }
+                    if toggled_vis {
+                        tree.mark_dirty(reading_lane_node, dirty_all);
+                        tree.mark_dirty(stream_scroll_node, dirty_all);
+                        if !hidden_now && stick_for_chrome.get() {
+                            tree.request_scroll_into_view(stream_anchor);
                         }
                     }
                 },
@@ -5259,7 +5408,7 @@ pub fn mount_chat_panel(
             let next_max_w: Length = chat_reading_lane_max_width(prefs.get_reading_lane_width());
             let (lane_pad, msg_gap, _): (f32, f32, f32) =
                 chat_density_metrics(prefs.get_density(), is_compact);
-            let next_dock_pad: Edges = compute_dock_pad(safe, prefs.get_density(), kb_vis);
+            let next_dock_pad: Edges = compute_dock_pad(safe, prefs.get_density());
             let next_inner_pad: Edges = Edges::new(lane_pad, lane_pad, SPACE_SM, lane_pad);
             let next_inspector_pad: Edges = Edges::new(
                 CHAT_INSPECTOR_STRIP_PAD_TOP_PX,
@@ -5302,13 +5451,13 @@ pub fn mount_chat_panel(
                         tree.mark_dirty(messages_host, DIRTY_LAYOUT | DIRTY_PAINT);
                     }
                     if let Some(node) = tree.get_node_mut(composer_dock) {
-                        let _: &mut LayoutStyle = node
-                            .get_mut_style()
-                            .get_mut_layout()
-                            .set_padding(next_dock_pad);
-                        tree.mark_dirty(composer_dock, DIRTY_LAYOUT | DIRTY_PAINT);
+                        let layout: &mut LayoutStyle = node.get_mut_style().get_mut_layout();
+                        if layout.get_padding() != next_dock_pad {
+                            let _: &mut LayoutStyle = layout.set_padding(next_dock_pad);
+                            tree.mark_dirty(composer_dock, DIRTY_LAYOUT | DIRTY_PAINT);
+                        }
                     }
-                    if kb_vis {
+                    if kb_vis && stick_to_bottom.get() {
                         tree.request_scroll_into_view(stream_anchor);
                     }
                 },
@@ -5338,7 +5487,7 @@ pub fn mount_chat_panel(
                 || reasoning_len > 0
                 || live_calls_len > 0
                 || live_dyn_len > 0;
-            if has_content {
+            if has_content && stick_for_auto_scroll.get() {
                 handle_scroll.with_write(
                     |tree: &mut SceneTree| {
                         tree.request_scroll_into_view(stream_anchor);

@@ -399,5 +399,10 @@
   "vision.capturing": "Erfasse...",
   "vision.live_attached_hint": "Live-Ansicht aktiv",
   "settings.row_auto_hide_chrome": "Navigation & Eingabe beim Scrollen ausblenden",
-  "chat.reveal_chrome": "Navigation & Eingabe anzeigen"
+  "voice.btn_speaker": "Lautsprecher",
+  "voice.btn_end": "Beenden",
+  "voice.btn_mute": "Stumm",
+  "voice.btn_unmute": "Aktivieren",
+  "voice.btn_minimize": "Anruf minimieren",
+  "voice.return_to_call": "Zurück zum Anruf"
 }

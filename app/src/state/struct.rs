@@ -740,6 +740,15 @@ pub struct AgentClientState {
     /// Real-Time Open-Source Voice Call overlay visibility signal.
     #[get(type(copy))]
     pub(crate) voice_call_open: Signal<bool>,
+    /// Whether an active Voice Call is minimized into the floating top-right mini-pill while staying live in the background.
+    #[get(type(copy))]
+    pub(crate) voice_call_minimized: Signal<bool>,
+    /// Whether live Voice Call speaker audio output is enabled (`true` by default).
+    #[get(type(copy))]
+    pub(crate) voice_call_speaker_enabled: Signal<bool>,
+    /// Live elapsed call duration in whole seconds powering the Voice Call `MM:SS` timer and floating mini-pill.
+    #[get(type(copy))]
+    pub(crate) voice_call_elapsed_secs: Signal<u64>,
     /// Thread-safe real-time Voice Call controller orchestrating VAD, local STT, and streaming local TTS.
     #[debug(skip)]
     #[get(skip)]

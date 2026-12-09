@@ -399,5 +399,10 @@
   "vision.capturing": "Capturing...",
   "vision.live_attached_hint": "Live vision active",
   "settings.row_auto_hide_chrome": "Auto-hide Navigation & Composer on Scroll",
-  "chat.reveal_chrome": "Show Navigation & Composer"
+  "voice.btn_speaker": "Speaker",
+  "voice.btn_end": "End",
+  "voice.btn_mute": "Mute",
+  "voice.btn_unmute": "Unmute",
+  "voice.btn_minimize": "Minimize Call",
+  "voice.return_to_call": "Return to Call"
 }

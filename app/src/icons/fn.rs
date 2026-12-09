@@ -1637,6 +1637,66 @@ fn draw_icon_screen_share(dl: &mut DisplayList, grid: (f32, f32, f32), color: Co
     icon_seg(dl, grid, (14.8, 9.8), (12.0, 7.0), paint);
 }
 
+/// Draws a speaker silhouette with a mute cross (`24x24` optical grid).
+///
+/// # Arguments
+///
+/// - `&mut DisplayList` - Destination display list.
+/// - `(f32, f32, f32)` - Normalized `(origin_x, origin_y, unit_scale)` grid transform.
+/// - `Color` - Foreground stroke color.
+/// - `f32` - Normalized primary stroke width in logical pixels.
+fn draw_icon_volume_off(dl: &mut DisplayList, grid: (f32, f32, f32), color: Color, sw: f32) {
+    let muted_col: Color = color.multiply_alpha(ICON_MUTED_GLYPH_ALPHA);
+    let tint: Color = muted_col.multiply_alpha(ICON_DUOTONE_ALPHA);
+    let paint: (Color, f32) = (muted_col, sw);
+    let slash: (Color, f32) = (color, sw);
+    icon_rrect(
+        dl,
+        grid,
+        (3.4, 9.2, 4.0, 5.6),
+        1.0,
+        tint,
+        (COLOR_TRANSPARENT, 0.0),
+    );
+    icon_tri_fill(dl, grid, [(6.6, 12.0), (11.6, 5.8), (11.6, 18.2)], tint);
+    icon_quad(dl, grid, [(3.2, 10.1), (3.2, 9.0), (4.3, 9.0)], 5, paint);
+    icon_seg(dl, grid, (4.3, 9.0), (6.8, 9.0), paint);
+    icon_seg(dl, grid, (6.8, 9.0), (10.7, 5.6), paint);
+    icon_quad(dl, grid, [(10.7, 5.6), (11.8, 4.8), (11.8, 6.3)], 5, paint);
+    icon_seg(dl, grid, (11.8, 6.3), (11.8, 17.7), paint);
+    icon_quad(
+        dl,
+        grid,
+        [(11.8, 17.7), (11.8, 19.2), (10.7, 18.4)],
+        5,
+        paint,
+    );
+    icon_seg(dl, grid, (10.7, 18.4), (6.8, 15.0), paint);
+    icon_seg(dl, grid, (6.8, 15.0), (4.3, 15.0), paint);
+    icon_quad(dl, grid, [(4.3, 15.0), (3.2, 15.0), (3.2, 13.9)], 5, paint);
+    icon_seg(dl, grid, (3.2, 13.9), (3.2, 10.1), paint);
+    icon_seg(dl, grid, (15.5, 9.5), (20.5, 14.5), slash);
+    icon_seg(dl, grid, (20.5, 9.5), (15.5, 14.5), slash);
+}
+
+/// Draws crisp inward diagonal collapse arrows for minimizing a full-screen call (`24x24` optical grid).
+///
+/// # Arguments
+///
+/// - `&mut DisplayList` - Destination display list.
+/// - `(f32, f32, f32)` - Normalized `(origin_x, origin_y, unit_scale)` grid transform.
+/// - `Color` - Foreground stroke color.
+/// - `f32` - Normalized primary stroke width in logical pixels.
+fn draw_icon_minimize_call(dl: &mut DisplayList, grid: (f32, f32, f32), color: Color, sw: f32) {
+    let paint: (Color, f32) = (color, sw);
+    icon_seg(dl, grid, (19.5, 4.5), (14.0, 10.0), paint);
+    icon_seg(dl, grid, (14.0, 5.5), (14.0, 10.0), paint);
+    icon_seg(dl, grid, (14.0, 10.0), (18.5, 10.0), paint);
+    icon_seg(dl, grid, (4.5, 19.5), (10.0, 14.0), paint);
+    icon_seg(dl, grid, (5.5, 14.0), (10.0, 14.0), paint);
+    icon_seg(dl, grid, (10.0, 14.0), (10.0, 18.5), paint);
+}
+
 /// Draws an exquisite `24x24` optical-grid vector icon for `glyph` directly into `dl` inside `bounds`.
 ///
 /// # Arguments
@@ -1707,6 +1767,8 @@ pub fn draw_exquisite_icon_by_key(key: &str, bounds: Rect, dl: &mut DisplayList,
         ICON_KEY_PHONE => draw_icon_phone(dl, grid, color, sw),
         ICON_KEY_PHONE_OFF => draw_icon_phone_off(dl, grid, color, sw),
         ICON_KEY_MIC_OFF => draw_icon_mic_off(dl, grid, color, sw),
+        ICON_KEY_VOLUME_OFF => draw_icon_volume_off(dl, grid, color, sw),
+        ICON_KEY_MINIMIZE_CALL => draw_icon_minimize_call(dl, grid, color, sw),
         ICON_KEY_SIDEBAR => draw_icon_sidebar(dl, grid, color, sw),
         ICON_KEY_FILES => draw_icon_files(dl, grid, color, sw),
         ICON_KEY_CPU | ICON_KEY_MODELS => draw_icon_cpu(dl, grid, color, sw),

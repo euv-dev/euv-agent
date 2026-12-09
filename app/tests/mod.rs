@@ -14,6 +14,7 @@ mod storage_persistence;
 mod theme_parity;
 mod tool_approval;
 mod ui_anomaly;
+mod ux_duo_voice_call;
 mod vision_live;
 mod vscode_icons;
 mod wave10;

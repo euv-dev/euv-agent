@@ -399,5 +399,10 @@
   "vision.capturing": "جارٍ الالتقاط...",
   "vision.live_attached_hint": "البث المرئي نشط",
   "settings.row_auto_hide_chrome": "إخفاء شريط التنقل والإدخال عند التمرير",
-  "chat.reveal_chrome": "إظهار شريط التنقل والإدخال"
+  "voice.btn_speaker": "مكبر الصوت",
+  "voice.btn_end": "إنهاء",
+  "voice.btn_mute": "كتم",
+  "voice.btn_unmute": "إلغاء الكتم",
+  "voice.btn_minimize": "تصغير المكالمة",
+  "voice.return_to_call": "العودة إلى المكالمة"
 }

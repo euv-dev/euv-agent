@@ -399,5 +399,10 @@
   "vision.capturing": "捕获中...",
   "vision.live_attached_hint": "实时画面已开启",
   "settings.row_auto_hide_chrome": "滚动时自动隐藏导航栏与输入框",
-  "chat.reveal_chrome": "显示导航栏与输入框"
+  "voice.btn_speaker": "扬声器",
+  "voice.btn_end": "结束",
+  "voice.btn_mute": "静音",
+  "voice.btn_unmute": "取消静音",
+  "voice.btn_minimize": "缩小通话",
+  "voice.return_to_call": "返回通话"
 }

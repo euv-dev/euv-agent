@@ -399,5 +399,10 @@
   "vision.capturing": "取得中...",
   "vision.live_attached_hint": "ライブ映像有効",
   "settings.row_auto_hide_chrome": "スクロール時にナビと入力欄を自動非表示",
-  "chat.reveal_chrome": "ナビと入力欄を表示"
+  "voice.btn_speaker": "スピーカー",
+  "voice.btn_end": "終了",
+  "voice.btn_mute": "ミュート",
+  "voice.btn_unmute": "ミュート解除",
+  "voice.btn_minimize": "通話を最小化",
+  "voice.return_to_call": "通話に戻る"
 }

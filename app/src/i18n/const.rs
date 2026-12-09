@@ -526,6 +526,24 @@ pub const I18N_KEY_VOICE_EMPTY_CAPTION: &str = "voice.empty_caption";
 /// Translation key for Voice Call muted caption.
 pub const I18N_KEY_VOICE_MUTED_CAPTION: &str = "voice.muted_caption";
 
+/// Translation key for Voice Call Speaker toggle button.
+pub const I18N_KEY_VOICE_BTN_SPEAKER: &str = "voice.btn_speaker";
+
+/// Translation key for Voice Call End button.
+pub const I18N_KEY_VOICE_BTN_END: &str = "voice.btn_end";
+
+/// Translation key for Voice Call Mute button.
+pub const I18N_KEY_VOICE_BTN_MUTE: &str = "voice.btn_mute";
+
+/// Translation key for Voice Call Unmute button.
+pub const I18N_KEY_VOICE_BTN_UNMUTE: &str = "voice.btn_unmute";
+
+/// Translation key for Voice Call Minimize button.
+pub const I18N_KEY_VOICE_BTN_MINIMIZE: &str = "voice.btn_minimize";
+
+/// Translation key for Voice Call floating mini-pill restore button.
+pub const I18N_KEY_VOICE_RETURN_TO_CALL: &str = "voice.return_to_call";
+
 /// Translation key for Logs page title.
 pub const I18N_KEY_LOGS_TITLE: &str = "logs.page_title";
 
@@ -570,9 +588,6 @@ pub const I18N_KEY_VISION_LIVE_HINT: &str = "vision.live_attached_hint";
 
 /// Translation key for Settings Appearance toggle controlling scroll-to-hide navigation bar and composer dock.
 pub const I18N_KEY_SET_ROW_AUTO_HIDE_CHROME: &str = "settings.row_auto_hide_chrome";
-
-/// Translation key for the subtle floating pill button revealing hidden top navigation bar and composer dock.
-pub const I18N_KEY_CHAT_REVEAL_CHROME: &str = "chat.reveal_chrome";
 
 pub(crate) const I18N_FALLBACK_EMPTY: &str = "";
 

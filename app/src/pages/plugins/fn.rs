@@ -1305,7 +1305,7 @@ pub fn mount_plugins_panel(state: &AgentClientState, tokens: ThemeTokens) -> Nod
         resolve_plugin_density_metrics(init_prefs.get_density());
     let init_card_radius: f32 = resolve_plugin_card_radius(geo, init_prefs.get_corner_radius());
     let title_style: Style = style! {
-        FontSize(geo.get_font_title() * init_prefs.get_font_scale().factor())
+        FontSize(geo.get_font_title())
         FontWeight::SemiBold
         TextColor(pal.get_foreground())
     };
@@ -1462,7 +1462,7 @@ pub fn mount_plugins_panel(state: &AgentClientState, tokens: ThemeTokens) -> Nod
         let prefs: UserPreferences = prefs_sig.get();
         let (_, card_pad, _): (f32, f32, f32) = resolve_plugin_density_metrics(prefs.get_density());
         let card_radius: f32 = resolve_plugin_card_radius(cur_geo, prefs.get_corner_radius());
-        let font_scale: f32 = prefs.get_font_scale().factor();
+        let font_scale: f32 = 1.0;
         let tab_idx: usize = filter_tab_sig.get();
         let query_lower: String = search_sig.get().trim().to_ascii_lowercase();
         let list: Vec<PluginStatusSnapshot> = snaps_sig.get();

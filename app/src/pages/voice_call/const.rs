@@ -1,5 +1,7 @@
+use super::*;
+
 /// Header caller identity displayed at the top of the full-screen Voice Call screen.
-pub const VCALL_TITLE: &str = "Euv Agent";
+pub const VCALL_TITLE: &str = "euv-agent";
 
 /// Accessible label for the root full-screen Voice Call overlay container.
 pub const VCALL_OVERLAY_A11Y: &str = "Real-time open-source AI voice call";
@@ -16,17 +18,32 @@ pub const VCALL_EMPTY_CAPTION: &str = "Speak naturally…";
 /// Calm borderless caption shown when the microphone is muted.
 pub const VCALL_MUTED_CAPTION: &str = "Microphone muted";
 
-/// Accessible label for toggling microphone mute.
-pub(crate) const VCALL_A11Y_MUTE: &str = "Toggle microphone mute";
+/// Accessible label for the top-left frosted Minimize Voice Call button.
+pub const VCALL_A11Y_MINIMIZE: &str = "Minimize voice call";
 
-/// Accessible label for manually flushing captured speech to local STT.
-pub(crate) const VCALL_A11Y_FLUSH: &str = "Send captured speech to model";
+/// Accessible label for the top-center HD application logo card inside Voice Call.
+pub const VCALL_A11Y_APP_LOGO: &str = "Euv Agent HD logo";
 
-/// Accessible label for interrupting active AI speech playback.
-pub(crate) const VCALL_A11Y_INTERRUPT: &str = "Interrupt AI speech playback";
+/// Accessible label for the live `MM:SS` call duration timer readout.
+pub const VCALL_A11Y_TIMER: &str = "Call duration timer";
+
+/// Accessible label for toggling live Speaker audio output.
+pub const VCALL_A11Y_SPEAKER: &str = "Toggle call speaker";
 
 /// Accessible label for ending the active voice call.
-pub(crate) const VCALL_A11Y_END_CALL: &str = "End active voice call";
+pub const VCALL_A11Y_END_CALL: &str = "End active voice call";
+
+/// Accessible label for toggling microphone mute.
+pub const VCALL_A11Y_MUTE: &str = "Toggle microphone mute";
+
+/// Accessible label for the floating minimized active-call pill restoring full-screen view.
+pub const VCALL_A11Y_MINI_PILL: &str = "Return to active voice call";
+
+/// Accessible label for the floating mini-pill quick Mute toggle button.
+pub const VCALL_A11Y_MINI_MUTE: &str = "Quick toggle call mute";
+
+/// Accessible label for the floating mini-pill quick red End Call button.
+pub const VCALL_A11Y_MINI_END: &str = "Quick end active voice call";
 
 /// Accessible label for the animated GPU Voice Orb canvas.
 pub(crate) const VCALL_A11Y_ORB: &str = "Live voice energy orb";
@@ -35,27 +52,60 @@ pub(crate) const VCALL_A11Y_ORB: &str = "Live voice energy orb";
 pub(crate) const VCALL_HINT_DOWNLOADING_LC: &str = "downloading";
 
 /// Edge dimension in logical pixels for the fluid GPU Voice Orb canvas on standard viewports.
-pub(crate) const VCALL_ORB_STAGE_PX: f32 = 240.0;
+pub(crate) const VCALL_ORB_STAGE_PX: f32 = 216.0;
 
 /// Edge dimension in logical pixels for the fluid GPU Voice Orb canvas on compact mobile heights.
-pub(crate) const VCALL_ORB_STAGE_COMPACT_PX: f32 = 180.0;
+pub(crate) const VCALL_ORB_STAGE_COMPACT_PX: f32 = 156.0;
 
 /// Maximum logical width of the borderless live caption text under the Voice Orb.
 pub(crate) const VCALL_CAPTION_MAX_WIDTH_PX: f32 = 420.0;
 
-/// Circular diameter in logical pixels for the secondary side controls (`Mute` and `Interrupt`/`Send`).
-pub(crate) const VCALL_SIDE_BTN_PX: f32 = 56.0;
+/// Circular diameter in logical pixels for the top-left frosted Minimize button (`44px`).
+pub(crate) const VCALL_MINIMIZE_BTN_PX: f32 = 44.0;
 
-/// Circular diameter in logical pixels for the centered destructive `Hang Up` button.
-pub(crate) const VCALL_HANGUP_BTN_PX: f32 = 64.0;
+/// Vector icon size inside the top-left frosted Minimize button (`18px`).
+pub(crate) const VCALL_MINIMIZE_ICON_PX: f32 = 18.0;
 
-/// Vector icon size inside circular secondary phone-call buttons.
-pub(crate) const VCALL_SIDE_ICON_PX: f32 = 22.0;
+/// Square logical dimension in pixels for the top-center HD app logo card (`70px`).
+pub(crate) const VCALL_LOGO_CARD_PX: f32 = 70.0;
 
-/// Vector icon size inside the centered destructive `Hang Up` circular button.
-pub(crate) const VCALL_HANGUP_ICON_PX: f32 = 26.0;
+/// Corner radius in logical pixels for the top-center HD app logo rounded squircle (`18px`).
+pub(crate) const VCALL_LOGO_CARD_RADIUS_PX: f32 = 18.0;
 
-/// Viewport height breakpoint below which the Voice Orb switches to compact height for `360x640` phones.
+/// Circular diameter in logical pixels for all 3 bottom phone-call action buttons (`64px`).
+pub(crate) const VCALL_ACTION_BTN_PX: f32 = 64.0;
+
+/// Vector icon size inside the 3 bottom phone-call action circular buttons (`25px`).
+pub(crate) const VCALL_ACTION_ICON_PX: f32 = 25.0;
+
+/// Maximum horizontal width in logical pixels of the 3-column bottom call action bar.
+pub(crate) const VCALL_BOTTOM_BAR_MAX_W_PX: f32 = 340.0;
+
+/// Iconic vivid red idle fill for the centered End Call button (`#E53935`).
+pub(crate) const VCALL_END_RED: Color = Color::rgb(229, 57, 53);
+
+/// Vivid red hover fill for the centered End Call button (`#D32F2F`).
+pub(crate) const VCALL_END_RED_HOVER: Color = Color::rgb(211, 47, 47);
+
+/// Pure crisp white glyph color for destructive End Call handset icon.
+pub(crate) const VCALL_PURE_WHITE: Color = Color::rgb(255, 255, 255);
+
+/// Crisp deep charcoal icon color for active luminous white Speaker / Mute circular buttons.
+pub(crate) const VCALL_ACTIVE_DARK_ICON: Color = Color::rgb(20, 24, 32);
+
+/// Live green status indicator dot color inside the minimized floating call mini-pill (`#22C55E`).
+pub(crate) const VCALL_LIVE_GREEN: Color = Color::rgb(34, 197, 94);
+
+/// Mini-pill quick action circular button diameter (`30px`).
+pub(crate) const VCALL_MINI_BTN_PX: f32 = 30.0;
+
+/// Mini-pill quick action icon size (`14px`).
+pub(crate) const VCALL_MINI_ICON_PX: f32 = 14.0;
+
+/// Mini-pill HD brand logo square dimension (`26px`).
+pub(crate) const VCALL_MINI_LOGO_PX: f32 = 26.0;
+
+/// Viewport height breakpoint below which the Voice Orb switches to compact height for short phones.
 pub(crate) const VCALL_COMPACT_HEIGHT_BP_PX: f32 = 680.0;
 
 /// Maximum displayed character count for the calm borderless 2-3 line live caption.

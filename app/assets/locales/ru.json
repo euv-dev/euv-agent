@@ -399,5 +399,10 @@
   "vision.capturing": "Захват...",
   "vision.live_attached_hint": "Видео в реальном времени",
   "settings.row_auto_hide_chrome": "Скрывать панель и ввод при прокрутке",
-  "chat.reveal_chrome": "Показать панель и ввод"
+  "voice.btn_speaker": "Динамик",
+  "voice.btn_end": "Завершить",
+  "voice.btn_mute": "Без звука",
+  "voice.btn_unmute": "Вкл. микрофон",
+  "voice.btn_minimize": "Свернуть вызов",
+  "voice.return_to_call": "Вернуться к вызову"
 }

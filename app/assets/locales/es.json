@@ -399,5 +399,10 @@
   "vision.capturing": "Capturando...",
   "vision.live_attached_hint": "Visión en vivo activa",
   "settings.row_auto_hide_chrome": "Ocultar navegación y entrada al desplazarse",
-  "chat.reveal_chrome": "Mostrar navegación y entrada"
+  "voice.btn_speaker": "Altavoz",
+  "voice.btn_end": "Finalizar",
+  "voice.btn_mute": "Silenciar",
+  "voice.btn_unmute": "Activar voz",
+  "voice.btn_minimize": "Minimizar llamada",
+  "voice.return_to_call": "Volver a la llamada"
 }

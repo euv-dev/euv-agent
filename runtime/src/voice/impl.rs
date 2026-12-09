@@ -2524,6 +2524,7 @@ impl VoiceCallController {
             #[cfg(not(target_arch = "wasm32"))]
             started_at: None,
             muted: false,
+            speaker_enabled: true,
             user_transcript: String::new(),
             interim_transcript: String::new(),
             ai_transcript: String::new(),
@@ -2647,6 +2648,7 @@ impl VoiceCallController {
                 guard.first_tts_enqueued_at = None;
             }
             guard.muted = false;
+            guard.speaker_enabled = true;
             guard.user_transcript.clear();
             guard.interim_transcript.clear();
             guard.ai_transcript.clear();
@@ -2670,7 +2672,7 @@ impl VoiceCallController {
             } else {
                 VOICE_CALL_HINT_MISSING_MODELS.to_string()
             };
-            guard.earcon_enabled
+            guard.earcon_enabled && guard.speaker_enabled
         };
         engine.prewarm_for_voice_call();
         if play_chime {
@@ -2680,6 +2682,37 @@ impl VoiceCallController {
         }
         self.ensure_tts_worker_spawned();
         self.snapshot()
+    }
+
+    /// Enables or disables live call speaker audio output without ending the active call or stopping STT/LLM processing.
+    ///
+    /// # Arguments
+    ///
+    /// - `bool` - `true` to route TTS playback to speaker output, `false` to silence speaker output.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Resulting speaker output state.
+    pub fn set_speaker_enabled(&self, enabled: bool) -> bool {
+        let Self { engine, .. } = self;
+        {
+            let mut guard: RwLockWriteGuard<'_, VoiceCallInner> = self.write_call_inner();
+            guard.speaker_enabled = enabled;
+        }
+        if !enabled {
+            engine.stop_speaking();
+        }
+        enabled
+    }
+
+    /// Returns whether live call speaker audio output is currently enabled.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when speaker output is enabled.
+    #[must_use]
+    pub fn is_speaker_enabled(&self) -> bool {
+        self.read_call_inner().speaker_enabled
     }
 
     /// Terminates the active voice call immediately, killing the persistent audio sink, Piper daemon, queued synthesis jobs, and microphone capture.
@@ -2707,6 +2740,7 @@ impl VoiceCallController {
                 guard.first_tts_enqueued_at = None;
             }
             guard.muted = false;
+            guard.speaker_enabled = true;
             guard.interim_transcript.clear();
             guard.waveform_bars = vec![0.0; VOICE_CALL_WAVEFORM_BARS];
             guard.energy_level = 0.0;
@@ -3393,11 +3427,14 @@ impl VoiceCallController {
                         };
                         if let Some(chunk) = next_ready {
                             let gen_id: u64 = chunk.get_generation_id();
-                            let still_valid: bool = {
+                            let (still_valid, speaker_on): (bool, bool) = {
                                 let guard: RwLockReadGuard<'_, VoiceCallInner> =
                                     controller.inner.read().await;
-                                guard.generation_id == gen_id
-                                    && guard.state != VoiceCallState::Inactive
+                                (
+                                    guard.generation_id == gen_id
+                                        && guard.state != VoiceCallState::Inactive,
+                                    guard.speaker_enabled,
+                                )
                             };
                             if !still_valid {
                                 continue;
@@ -3406,6 +3443,9 @@ impl VoiceCallController {
                                 controller
                                     .record_first_audio_reached(gen_id, chunk.get_synth_ms())
                                     .await;
+                            }
+                            if !speaker_on {
+                                continue;
                             }
                             let pcm_sink: PersistentRawPcmPlayer = controller.engine.pcm_player();
                             let sr: u32 = chunk.get_sample_rate_hz();
