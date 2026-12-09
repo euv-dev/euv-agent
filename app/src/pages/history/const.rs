@@ -58,6 +58,12 @@ pub const HIST_GLYPH_FAILED: &str = "✕";
 /// Compact accent pill prefix rendered on sidebar thread rows executing on a paired remote PC.
 pub const HIST_REMOTE_PC_PREFIX: &str = "PC · ";
 
+/// Long-press hold duration in milliseconds required on a conversation thread row to activate multi-select mode.
+pub const HIST_LONG_PRESS_HOLD_MS: u64 = 320;
+
+/// Template token replaced with the active selected thread count in localized multi-select labels.
+pub const HIST_COUNT_PLACEHOLDER: &str = "{count}";
+
 /// Subtle amber warning surface fill alpha (`~0.14`) applied to inactive threads awaiting approval.
 pub(crate) const HIST_APPROVAL_BG_ALPHA: u8 = 36;
 
@@ -84,3 +90,27 @@ pub(crate) const HIST_STATUS_ICON_PX: f32 = 10.0;
 
 /// Maximum logical width in pixels for the compact `PC · <name>` sidebar pill badge.
 pub(crate) const HIST_REMOTE_BADGE_MAX_W_PX: f32 = 126.0;
+
+/// Maximum pointer drag distance in logical pixels before an armed long-press hold is cancelled for scrolling.
+pub(crate) const HIST_LONG_PRESS_DRAG_CANCEL_PX: f32 = 10.0;
+
+/// Logical width and height in pixels for the leading history multi-select checkbox.
+pub(crate) const HIST_CHECKBOX_SIZE_PX: f32 = 16.0;
+
+/// Corner radius in logical pixels for the leading history multi-select checkbox.
+pub(crate) const HIST_CHECKBOX_RADIUS_PX: f32 = 4.0;
+
+/// Vector checkmark icon size in logical pixels inside a checked multi-select checkbox.
+pub(crate) const HIST_CHECKBOX_ICON_PX: f32 = 10.0;
+
+/// Primary tint alpha applied to selected thread rows while history multi-select mode is active.
+pub(crate) const HIST_SELECTED_BG_ALPHA: u8 = 36;
+
+/// Primary hover tint alpha applied to selected thread rows while history multi-select mode is active.
+pub(crate) const HIST_SELECTED_HOVER_ALPHA: u8 = 54;
+
+/// Border stroke thickness in logical pixels highlighting a checked thread row in multi-select mode.
+pub(crate) const HIST_SELECTED_BORDER_PX: f32 = 1.0;
+
+/// Subtle accent tint alpha applied to the multi-select action toolbar surface.
+pub(crate) const HIST_TOOLBAR_BG_ALPHA: u8 = 24;

@@ -379,6 +379,12 @@ pub struct AgentClientState {
     /// Currently active conversation thread identifier.
     #[get(type(copy))]
     pub(crate) active_thread_id: Signal<String>,
+    /// Reactive flag indicating whether conversation history multi-select mode is active.
+    #[get(type(copy))]
+    pub(crate) history_multi_select: Signal<bool>,
+    /// Reactive set of selected conversation thread identifiers in history multi-select mode.
+    #[get(type(copy))]
+    pub(crate) history_selected_ids: Signal<BTreeSet<String>>,
     /// Monotonic sequence counter for newly created conversation threads.
     pub(crate) next_thread_seq: Rc<Cell<u64>>,
     /// Reduced-motion accessibility preference signal.

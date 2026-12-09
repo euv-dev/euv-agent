@@ -631,6 +631,24 @@ pub const I18N_KEY_VOICE_RECORDING_HOLD: &str = "voice.recording_hold_hint";
 /// Translation key for automatic Voice Call greeting prompt dispatched on call connect.
 pub const I18N_KEY_VOICE_CALL_AUTO_GREETING: &str = "voice.call_auto_greeting";
 
+/// Translation key for history multi-select selected thread count label template.
+pub const I18N_KEY_HISTORY_MULTI_SELECTED_COUNT: &str = "history.multi_selected_count";
+
+/// Translation key for history multi-select Select All button label.
+pub const I18N_KEY_HISTORY_SELECT_ALL: &str = "history.select_all";
+
+/// Translation key for history multi-select Deselect All button label.
+pub const I18N_KEY_HISTORY_DESELECT_ALL: &str = "history.deselect_all";
+
+/// Translation key for history multi-select Delete button label template.
+pub const I18N_KEY_HISTORY_DELETE_SELECTED: &str = "history.delete_selected";
+
+/// Translation key for history multi-select Cancel button label.
+pub const I18N_KEY_HISTORY_CANCEL_SELECT: &str = "history.cancel_select";
+
+/// Translation key for subtle sidebar hint telling users they can long-press to multi-select.
+pub const I18N_KEY_HISTORY_LONG_PRESS_HINT: &str = "history.long_press_hint";
+
 pub(crate) const I18N_FALLBACK_EMPTY: &str = "";
 
 pub(crate) const I18N_LANG_EN: &str = "en";

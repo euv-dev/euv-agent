@@ -418,5 +418,11 @@
   "attach.empty_workspace": "لا توجد ملفات قابلة للإرفاق في مساحة العمل",
   "voice.hold_to_speak_hint": "اضغط مطولاً للتحدث ثم اترك للتحويل إلى نص",
   "voice.recording_hold_hint": "جارٍ الاستماع... اترك لإيقاف التسجيل",
-  "voice.call_auto_greeting": "مرحبًا، لقد بدأت للتو مكالمة صوتية. رحّب بي بإيجاز وبشكل طبيعي."
+  "voice.call_auto_greeting": "مرحبًا، لقد بدأت للتو مكالمة صوتية. رحّب بي بإيجاز وبشكل طبيعي.",
+  "history.multi_selected_count": "تم تحديد {count}",
+  "history.select_all": "تحديد الكل",
+  "history.deselect_all": "إلغاء التحديد",
+  "history.delete_selected": "حذف ({count})",
+  "history.cancel_select": "إلغاء",
+  "history.long_press_hint": "اضغط مطولاً للتحديد"
 }

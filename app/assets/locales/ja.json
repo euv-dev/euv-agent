@@ -418,5 +418,11 @@
   "attach.empty_workspace": "ワークスペースに添付可能なファイルがありません",
   "voice.hold_to_speak_hint": "長押しして話し、離すと文字起こし",
   "voice.recording_hold_hint": "録音中…離すと文字起こし",
-  "voice.call_auto_greeting": "こんにちは、音声通話がつながりました。短く自然に挨拶してください。"
+  "voice.call_auto_greeting": "こんにちは、音声通話がつながりました。短く自然に挨拶してください。",
+  "history.multi_selected_count": "{count} 件選択中",
+  "history.select_all": "すべて選択",
+  "history.deselect_all": "選択解除",
+  "history.delete_selected": "削除 ({count})",
+  "history.cancel_select": "キャンセル",
+  "history.long_press_hint": "長押しで選択"
 }

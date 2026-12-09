@@ -645,6 +645,8 @@ impl AgentClientState {
             mobile_nav_key: Signal::new(MOBILE_TAB_CHAT.to_string()),
             threads: Signal::new(initial_threads),
             active_thread_id: Signal::new(initial_active_thread_id),
+            history_multi_select: Signal::new(false),
+            history_selected_ids: Signal::new(BTreeSet::new()),
             next_thread_seq: Rc::new(Cell::new(initial_next_thread_seq)),
             reduced_motion: Signal::new(initial_prefs.get_reduced_motion()),
             engine,
@@ -1084,6 +1086,11 @@ impl AgentClientState {
     ///
     /// - `OverlayLayer` - Modal or drawer layer to close.
     pub fn close_overlay(&self, layer: OverlayLayer) {
+        if layer == OverlayLayer::TabletHistoryDrawer
+            && self.get_history_multi_select().get_untracked()
+        {
+            self.exit_history_multi_select();
+        }
         let mut stack: Vec<OverlayLayer> = self.get_overlay_stack().get_untracked();
         let before: usize = stack.len();
         stack.retain(|entry: &OverlayLayer| *entry != layer);
@@ -1223,6 +1230,10 @@ impl AgentClientState {
     pub fn handle_system_back_step(&self) -> bool {
         if EuvOverlayStack::has_fullscreen() {
             let _: usize = EuvOverlayStack::dismiss_fullscreen();
+            return true;
+        }
+        if self.get_history_multi_select().get_untracked() {
+            self.exit_history_multi_select();
             return true;
         }
         if self.pop_top_overlay() {
@@ -1368,6 +1379,155 @@ impl AgentClientState {
         true
     }
 
+    /// Activates conversation history multi-select mode and pre-selects `initial_thread_id` when present in the current thread list.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Conversation thread identifier to pre-select upon entering multi-select mode.
+    pub fn enter_history_multi_select(&self, initial_thread_id: &str) {
+        let threads: Vec<AgentConversationThread> = self.get_threads().get_untracked();
+        let was_active: bool = self.get_history_multi_select().get_untracked();
+        let mut selected: BTreeSet<String> = if was_active {
+            self.get_history_selected_ids().get_untracked()
+        } else {
+            BTreeSet::new()
+        };
+        if threads
+            .iter()
+            .any(|item: &AgentConversationThread| item.get_id().as_str() == initial_thread_id)
+        {
+            let _: bool = selected.insert(initial_thread_id.to_string());
+        }
+        let _: bool = self.get_history_selected_ids().set_if_changed(selected);
+        let _: bool = self.get_history_multi_select().set_if_changed(true);
+    }
+
+    /// Exits conversation history multi-select mode and clears all selected thread identifiers.
+    pub fn exit_history_multi_select(&self) {
+        let _: bool = self
+            .get_history_selected_ids()
+            .set_if_changed(BTreeSet::new());
+        let _: bool = self.get_history_multi_select().set_if_changed(false);
+    }
+
+    /// Toggles selection of `thread_id` while staying in conversation history multi-select mode.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Conversation thread identifier to select or deselect.
+    pub fn toggle_history_thread_selection(&self, thread_id: &str) {
+        let mut selected: BTreeSet<String> = self.get_history_selected_ids().get_untracked();
+        if selected.contains(thread_id) {
+            let _: bool = selected.remove(thread_id);
+        } else {
+            let threads: Vec<AgentConversationThread> = self.get_threads().get_untracked();
+            if threads
+                .iter()
+                .any(|item: &AgentConversationThread| item.get_id().as_str() == thread_id)
+            {
+                let _: bool = selected.insert(thread_id.to_string());
+            }
+        }
+        let _: bool = self.get_history_selected_ids().set_if_changed(selected);
+    }
+
+    /// Toggles selecting all visible conversation threads or clearing the entire selection when all threads are already selected.
+    pub fn toggle_history_select_all(&self) {
+        let threads: Vec<AgentConversationThread> = self.get_threads().get_untracked();
+        let all_ids: BTreeSet<String> = threads
+            .iter()
+            .map(|item: &AgentConversationThread| item.get_id().clone())
+            .collect();
+        let current: BTreeSet<String> = self.get_history_selected_ids().get_untracked();
+        let all_selected: bool =
+            !all_ids.is_empty() && all_ids.iter().all(|id: &String| current.contains(id));
+        let next_selected: BTreeSet<String> = if all_selected {
+            BTreeSet::new()
+        } else {
+            all_ids
+        };
+        let _: bool = self
+            .get_history_selected_ids()
+            .set_if_changed(next_selected);
+    }
+
+    /// Deletes every matching conversation thread in `ids`, cancelling their active runs, purging runtime state, preserving a valid active thread, and persisting once cleanly.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[String]` - Slice of conversation thread identifiers to delete.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Number of matching conversation threads removed.
+    pub fn delete_threads_batch(&self, ids: &[String]) -> usize {
+        let targets: BTreeSet<&str> = ids.iter().map(|id: &String| id.as_str()).collect();
+        if targets.is_empty() {
+            return 0;
+        }
+        self.adopt_legacy_test_llm_slot();
+        let active_id: String = self.get_active_thread_id().get_untracked();
+        let mut threads: Vec<AgentConversationThread> = self.get_threads().get_untracked();
+        let mut removed_ids: Vec<String> = Vec::new();
+        threads.retain(|item: &AgentConversationThread| {
+            let item_id: &str = item.get_id().as_str();
+            if targets.contains(item_id) {
+                removed_ids.push(item_id.to_string());
+                false
+            } else {
+                true
+            }
+        });
+        let removed_count: usize = removed_ids.len();
+        if removed_count == 0 {
+            return 0;
+        }
+        let mut run_states: BTreeMap<String, ThreadSidebarRuntime> =
+            self.get_thread_run_states().get_untracked();
+        let mut selected: BTreeSet<String> = self.get_history_selected_ids().get_untracked();
+        for removed_id in removed_ids.iter() {
+            let _: u64 = self.bump_llm_generation_and_cancel_thread(removed_id);
+            self.clear_pending_tool_resume_for_thread(removed_id);
+            let _: Option<ThreadSidebarRuntime> = run_states.remove(removed_id.as_str());
+            let _: bool = selected.remove(removed_id.as_str());
+        }
+        let _: bool = self.get_thread_run_states().set_if_changed(run_states);
+        let _: bool = self.get_history_selected_ids().set_if_changed(selected);
+        let _: bool = self.get_threads().set(threads.clone());
+        let active_deleted: bool = removed_ids
+            .iter()
+            .any(|id: &String| id.as_str() == active_id.as_str());
+        if threads.is_empty() {
+            let _: String = self.create_new_thread();
+        } else if active_deleted {
+            if let Some(first) = threads.first() {
+                self.select_thread(first.get_id());
+            }
+        } else {
+            self.persist_threads_store();
+        }
+        removed_count
+    }
+
+    /// Deletes all currently selected conversation threads in history multi-select mode and exits multi-select mode cleanly after deletion.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Number of selected conversation threads deleted.
+    pub fn delete_selected_history_threads(&self) -> usize {
+        let selected_ids: Vec<String> = self
+            .get_history_selected_ids()
+            .get_untracked()
+            .into_iter()
+            .collect();
+        if selected_ids.is_empty() {
+            return 0;
+        }
+        let deleted: usize = self.delete_threads_batch(&selected_ids);
+        self.exit_history_multi_select();
+        deleted
+    }
+
     /// Deletes a conversation thread by ID, cancelling ONLY that specific thread's active run and switching cleanly to another thread (or creating a fresh thread if the last one was deleted).
     ///
     /// # Arguments
@@ -1378,31 +1538,7 @@ impl AgentClientState {
     ///
     /// - `bool` - `true` when a matching thread was removed.
     pub fn delete_thread(&self, thread_id: &str) -> bool {
-        self.adopt_legacy_test_llm_slot();
-        let active_id: String = self.get_active_thread_id().get_untracked();
-        let mut threads: Vec<AgentConversationThread> = self.get_threads().get_untracked();
-        let before: usize = threads.len();
-        threads.retain(|item: &AgentConversationThread| item.get_id().as_str() != thread_id);
-        if threads.len() == before {
-            return false;
-        }
-        let _: u64 = self.bump_llm_generation_and_cancel_thread(thread_id);
-        self.clear_pending_tool_resume_for_thread(thread_id);
-        let mut run_states: BTreeMap<String, ThreadSidebarRuntime> =
-            self.get_thread_run_states().get_untracked();
-        let _: Option<ThreadSidebarRuntime> = run_states.remove(thread_id);
-        let _: bool = self.get_thread_run_states().set_if_changed(run_states);
-        let _: bool = self.get_threads().set(threads.clone());
-        if active_id.as_str() == thread_id {
-            if let Some(first) = threads.first() {
-                self.select_thread(first.get_id());
-            } else {
-                let _: String = self.create_new_thread();
-            }
-        } else {
-            self.persist_threads_store();
-        }
-        true
+        self.delete_threads_batch(&[thread_id.to_string()]) > 0
     }
 
     /// Switches the active center workbench view and keeps mobile navigation synchronized.

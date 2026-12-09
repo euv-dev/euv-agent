@@ -649,7 +649,13 @@ pub(crate) fn attach_overlay_escape_handlers(
                 UiEventKind::KeyDown(KeyCode::Escape | KeyCode::Back, _)
             ) && st_key.overlay_signal(layer).get_untracked()
             {
-                st_key.close_overlay(layer);
+                if layer == OverlayLayer::TabletHistoryDrawer
+                    && st_key.get_history_multi_select().get_untracked()
+                {
+                    st_key.exit_history_multi_select();
+                } else {
+                    st_key.close_overlay(layer);
+                }
             }
         });
     }

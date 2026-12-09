@@ -418,5 +418,11 @@
   "attach.empty_workspace": "Keine anhängbaren Dateien im Workspace gefunden",
   "voice.hold_to_speak_hint": "Zum Sprechen gedrückt halten, loslassen zum Transkribieren",
   "voice.recording_hold_hint": "Hört zu... loslassen zum Transkribieren",
-  "voice.call_auto_greeting": "Hallo, ich habe gerade einen Sprachanruf verbunden. Begrüße mich kurz und natürlich."
+  "voice.call_auto_greeting": "Hallo, ich habe gerade einen Sprachanruf verbunden. Begrüße mich kurz und natürlich.",
+  "history.multi_selected_count": "{count} ausgewählt",
+  "history.select_all": "Alle auswählen",
+  "history.deselect_all": "Auswahl aufheben",
+  "history.delete_selected": "Löschen ({count})",
+  "history.cancel_select": "Abbrechen",
+  "history.long_press_hint": "Lang drücken"
 }

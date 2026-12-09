@@ -418,5 +418,11 @@
   "attach.empty_workspace": "워크스페이스에 첨부할 파일이 없습니다",
   "voice.hold_to_speak_hint": "길게 눌러 말하고 손을 떼면 변환됩니다",
   "voice.recording_hold_hint": "듣는 중... 손을 떼면 변환됩니다",
-  "voice.call_auto_greeting": "안녕하세요, 음성 통화가 연결되었습니다. 짧고 자연스럽게 인사해 주세요."
+  "voice.call_auto_greeting": "안녕하세요, 음성 통화가 연결되었습니다. 짧고 자연스럽게 인사해 주세요.",
+  "history.multi_selected_count": "{count}개 선택됨",
+  "history.select_all": "전체 선택",
+  "history.deselect_all": "선택 해제",
+  "history.delete_selected": "삭제 ({count})",
+  "history.cancel_select": "취소",
+  "history.long_press_hint": "길게 눌러 선택"
 }

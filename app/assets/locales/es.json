@@ -418,5 +418,11 @@
   "attach.empty_workspace": "No hay archivos adjuntables en el espacio de trabajo",
   "voice.hold_to_speak_hint": "Mantén pulsado para hablar y suelta para transcribir",
   "voice.recording_hold_hint": "Escuchando... suelta para transcribir",
-  "voice.call_auto_greeting": "Hola, acabo de conectar una llamada de voz. Salúdame de forma breve y natural."
+  "voice.call_auto_greeting": "Hola, acabo de conectar una llamada de voz. Salúdame de forma breve y natural.",
+  "history.multi_selected_count": "{count} seleccionados",
+  "history.select_all": "Seleccionar todo",
+  "history.deselect_all": "Deseleccionar",
+  "history.delete_selected": "Eliminar ({count})",
+  "history.cancel_select": "Cancelar",
+  "history.long_press_hint": "Mantén pulsado"
 }

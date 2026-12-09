@@ -418,5 +418,11 @@
   "attach.empty_workspace": "В рабочей области нет файлов для прикрепления",
   "voice.hold_to_speak_hint": "Удерживайте, чтобы говорить; отпустите для расшифровки",
   "voice.recording_hold_hint": "Слушаю... отпустите для расшифровки",
-  "voice.call_auto_greeting": "Привет, я только что подключил голосовой звонок. Поприветствуй меня кратко и естественно."
+  "voice.call_auto_greeting": "Привет, я только что подключил голосовой звонок. Поприветствуй меня кратко и естественно.",
+  "history.multi_selected_count": "Выбрано: {count}",
+  "history.select_all": "Выбрать все",
+  "history.deselect_all": "Снять выбор",
+  "history.delete_selected": "Удалить ({count})",
+  "history.cancel_select": "Отмена",
+  "history.long_press_hint": "Удерживайте"
 }

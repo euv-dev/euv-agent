@@ -418,5 +418,11 @@
   "attach.empty_workspace": "当前工作区暂无可添加的文件",
   "voice.hold_to_speak_hint": "长按说话，松手自动转写",
   "voice.recording_hold_hint": "正在聆听…松手停止采集",
-  "voice.call_auto_greeting": "你好，我已接通语音通话，请简短自然地向我打个招呼。"
+  "voice.call_auto_greeting": "你好，我已接通语音通话，请简短自然地向我打个招呼。",
+  "history.multi_selected_count": "已选 {count} 项",
+  "history.select_all": "全选",
+  "history.deselect_all": "取消全选",
+  "history.delete_selected": "删除 ({count})",
+  "history.cancel_select": "取消",
+  "history.long_press_hint": "长按多选"
 }

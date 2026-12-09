@@ -6,6 +6,7 @@ mod config_bundle;
 mod coverage_and_layout_audit;
 mod dynamic_ui_render;
 mod e2e_workflows;
+mod history_multiselect;
 mod i18n;
 mod perf;
 mod plugins_e2e;
