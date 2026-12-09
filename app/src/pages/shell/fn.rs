@@ -3365,6 +3365,8 @@ fn mount_export_modal_body(state: &AgentClientState, tokens: ThemeTokens) -> Nod
         let copy_payload: String = full_content.clone();
         let on_copy = move |_: &UiEvent| {
             let _: bool = current_context().copy_to_clipboard(&copy_payload);
+            #[cfg(target_arch = "wasm32")]
+            web_copy_text_to_clipboard(&copy_payload);
             let _: bool = copied_sig.set_if_changed(true);
             let msg: String = t(cur_loc, I18N_KEY_EXPORT_COPIED_NOTICE).to_string();
             let _: bool = st_copy.get_export_notice().set(msg.clone());

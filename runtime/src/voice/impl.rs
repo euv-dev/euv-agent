@@ -1568,7 +1568,7 @@ impl VoiceEngineHandle {
         }
         #[cfg(target_arch = "wasm32")]
         {
-            let _: &mut VoiceEngineInner = &mut *guard;
+            let _: &mut VoiceEngineInner = &mut guard;
         }
     }
 

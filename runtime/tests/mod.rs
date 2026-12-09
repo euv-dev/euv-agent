@@ -22,6 +22,7 @@ mod skills;
 mod swarm_runner;
 mod vision_capture;
 mod voice;
+mod web_wire_parity;
 mod workspace;
 
 #[cfg(unix)]

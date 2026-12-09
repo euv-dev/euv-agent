@@ -613,11 +613,9 @@ pub const MSG_VOICE_AUTO_SETUP: &str =
     "First-time voice setup: installing open-source local model & runtime…";
 
 /// Status notice displayed while fetching remote provider models asynchronously.
-#[cfg(not(target_arch = "wasm32"))]
 pub const MSG_MODEL_FETCHING: &str = "Fetching available models from provider…";
 
 /// Status notice displayed while testing provider connectivity asynchronously.
-#[cfg(not(target_arch = "wasm32"))]
 pub const MSG_MODEL_TESTING: &str = "Testing provider connection…";
 
 /// Reasoning effort keyword selecting provider default reasoning budget.
@@ -727,15 +725,12 @@ pub const ERR_A2A_UI_WASM_UNSUPPORTED: &str =
 pub const SIDEBAR_TIMER_TICK_MS: u64 = 1000;
 
 /// Concise sidebar stage hint shown immediately after a thread dispatches a new LLM turn.
-#[cfg(not(target_arch = "wasm32"))]
 pub const THREAD_RUN_HINT_STARTING: &str = "Starting…";
 
 /// Concise sidebar stage hint shown while a thread is streaming model thinking/reasoning tokens.
-#[cfg(not(target_arch = "wasm32"))]
 pub const THREAD_RUN_HINT_THINKING: &str = "Thinking…";
 
 /// Concise sidebar stage hint shown while a thread is streaming assistant reply Markdown tokens.
-#[cfg(not(target_arch = "wasm32"))]
 pub const THREAD_RUN_HINT_STREAMING: &str = "Responding…";
 
 /// Concise sidebar stage hint shown while a thread is paused on an interactive permission approval gate.
@@ -1008,6 +1003,7 @@ pub(crate) const EXT_WEBP: &str = "webp";
 pub(crate) const EXPORT_FMT_JSON: &str = "json";
 
 /// Filename prefix for exported conversation artifacts.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const EXPORT_FILE_PREFIX: &str = "euv-agent-export-";
 
 /// Log source tag for sanitized conversation transcript exports.
@@ -1043,15 +1039,12 @@ pub(crate) const MSG_CHAT_MODE_LOOP_STOPPED: &str = "Loop mode stopped.";
 pub(crate) const MSG_CHAT_MODE_PLAN_EXITED: &str = "Exited Plan mode (AutoSafe restored).";
 
 /// Status banner notice displayed when `/goal` reaches verified completion.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const MSG_CHAT_MODE_GOAL_VERIFIED: &str = "Goal verified complete.";
 
 /// Status banner notice displayed when `/goal` reaches its maximum iteration budget.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const MSG_CHAT_MODE_GOAL_LIMIT: &str = "Goal loop reached maximum iteration limit.";
 
 /// Status banner notice displayed when `/loop` completes all requested iterations.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const MSG_CHAT_MODE_LOOP_FINISHED: &str = "Loop completed all scheduled iterations.";
 
 /// Reply shown when `/swarm status` is invoked with no active inline Swarm session.
@@ -1187,7 +1180,6 @@ pub(crate) const PC_BRIDGE_WILDCARD_PREFIX: &str = "0.0.0.0:";
 pub(crate) const MSG_QR_SCANNER_OPEN: &str = "Opening QR scanner…";
 
 /// Status banner notice displayed while verifying a scanned or pasted PC pairing URI.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const MSG_PAIRING_IN_PROGRESS: &str = "Pairing with PC…";
 
 /// Status banner notice displayed when a QR scan is cancelled without payload.
@@ -1214,7 +1206,6 @@ pub(crate) const ERR_WASM_REMOTE_PAIR_UNSUPPORTED: &str =
 pub(crate) const PAIR_STATUS_BRIDGE_STOPPED: &str = "PC pair bridge stopped.";
 
 /// Fallback author prefix for streaming replies proxied from a paired PC.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PAIR_REMOTE_AUTHOR_PREFIX: &str = "PC";
 
 /// Default device identifier fallback when local device info returns an empty ID.

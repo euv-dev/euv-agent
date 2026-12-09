@@ -1389,3 +1389,17 @@ pub(crate) const LLM_DATA_URI_PREFIX: &str = "data:";
 
 /// Base64 delimiter stripped when normalizing raw base64 media attachment payloads.
 pub(crate) const LLM_DATA_URI_BASE64_SEP: &str = ";base64,";
+
+/// Lowercase browser fetch error substrings indicating a CORS policy block or unreachable network endpoint.
+pub(crate) const WEB_CORS_ERROR_MARKERS: [&str; 7] = [
+    "failed to fetch",
+    "networkerror",
+    "load failed",
+    "typeerror",
+    "cors",
+    "err_failed",
+    "opaque",
+];
+
+/// Actionable browser CORS troubleshooting hint appended when browser `fetch()` fails due to cross-origin restrictions.
+pub(crate) const WEB_CORS_HINT_SUFFIX: &str = "Browser blocked cross-origin request (CORS) or endpoint is unreachable. Use a CORS-enabled API endpoint/reverse proxy, or pair with a local euv-agent PC.";

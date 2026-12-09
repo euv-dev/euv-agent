@@ -127,7 +127,14 @@ pub fn create_agent_app_with_viewport(
     let user_home: Option<PathBuf> = if headless {
         None
     } else {
-        resolve_persistent_home_dir()
+        #[cfg(target_arch = "wasm32")]
+        {
+            Some(PathBuf::from(WEB_STORAGE_HOME_DIR))
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            resolve_persistent_home_dir()
+        }
     };
     let state: AgentClientState =
         AgentClientState::initialize(workspace_root, user_home, dev_platform, permission_mode);

@@ -16,7 +16,6 @@ pub type LlmCancelFlagSlot = Rc<RefCell<Option<Arc<AtomicBool>>>>;
 pub type ActiveThreadRunMap = Rc<RefCell<BTreeMap<String, ActiveThreadRun>>>;
 
 /// Cloned live UI hydration snapshot for an active running thread (`author`, `text`, `reasoning`, `calls`, `queued_prompts`, `dynamic_blocks`, `live_timeline`).
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) type ActiveThreadLiveSnapshot = (
     String,
     String,

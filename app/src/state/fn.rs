@@ -1347,8 +1347,8 @@ pub fn save_threads_bundle(path: &Path, bundle: &PersistedThreadsBundle) -> Resu
     }
     #[cfg(target_arch = "wasm32")]
     {
-        let _: (&Path, &PersistedThreadsBundle) = (path, bundle);
-        Ok(())
+        let _: &Path = path;
+        web_save_threads_bundle(bundle)
     }
 }
 
@@ -1376,7 +1376,7 @@ pub fn load_threads_bundle(path: &Path) -> Option<PersistedThreadsBundle> {
     #[cfg(target_arch = "wasm32")]
     {
         let _: &Path = path;
-        None
+        web_load_threads_bundle()
     }
 }
 

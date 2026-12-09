@@ -518,8 +518,7 @@ pub(crate) fn handle_bridge_connection(mut stream: TcpStream, ctx: &BridgeRuntim
 /// # Returns
 ///
 /// - `Result<Option<Result<LlmAgentTurnResult, String>>, String>` - `Some(outcome)` on terminal `Completed`, `None` for incremental or non-data lines, or decode error.
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn consume_remote_sse_line<EventFn>(
+pub fn consume_remote_sse_line<EventFn>(
     line: &str,
     on_event: &mut EventFn,
 ) -> Result<Option<Result<LlmAgentTurnResult, String>>, String>

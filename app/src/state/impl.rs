@@ -211,8 +211,20 @@ impl AgentClientState {
                 session_dir.join(SCHEDULE_FILE_NAME),
             )
         };
-        let (initial_bundle, _initial_vault): (ClientConfigBundle, SecretVaultStore) =
-            load_client_config_bundle(&client_config_path);
+        let (initial_bundle, _initial_vault): (ClientConfigBundle, SecretVaultStore) = {
+            #[cfg(target_arch = "wasm32")]
+            {
+                if user_home.is_some() {
+                    web_load_client_config_bundle()
+                } else {
+                    load_client_config_bundle(&client_config_path)
+                }
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                load_client_config_bundle(&client_config_path)
+            }
+        };
         let secrets_vault_path: PathBuf =
             resolve_secrets_vault_path(&client_config_path, &initial_bundle);
         let initial_voice_config: VoiceConfig = initial_bundle.get_voice().sanitized();
@@ -397,7 +409,14 @@ impl AgentClientState {
         let initial_paired_pcs: Vec<PairedPcProfile> = if headless_isolated {
             Vec::new()
         } else {
-            load_paired_pcs(&paired_pcs_path).get_peers().clone()
+            #[cfg(target_arch = "wasm32")]
+            {
+                web_load_paired_pcs().get_peers().clone()
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                load_paired_pcs(&paired_pcs_path).get_peers().clone()
+            }
         };
         let restored_bundle: Option<PersistedThreadsBundle> = if headless_isolated {
             None
@@ -610,6 +629,8 @@ impl AgentClientState {
             llm_cancel_flag: Rc::new(RefCell::new(None)),
             #[cfg(not(target_arch = "wasm32"))]
             active_thread_runs: Rc::new(RefCell::new(BTreeMap::new())),
+            #[cfg(target_arch = "wasm32")]
+            web_active_thread_runs: Rc::new(RefCell::new(BTreeMap::new())),
             pending_tool_resumes: Rc::new(RefCell::new(BTreeMap::new())),
             thread_run_states: Signal::new(initial_thread_run_states),
             left_pane_open: Signal::new(initial_prefs.get_default_left_pane_open()),
@@ -1757,20 +1778,7 @@ impl AgentClientState {
         }
         #[cfg(target_arch = "wasm32")]
         {
-            match fetch_provider_models(&profile) {
-                Ok(models) => {
-                    let count: usize = models.len();
-                    let _: bool = self.get_model_discovered_list().set(models);
-                    let msg: String = format!(
-                        "Fetched {count} model(s) from {}.",
-                        profile.normalized_base_url()
-                    );
-                    let _: bool = self.get_model_status_notice().set_if_changed(msg);
-                }
-                Err(err_msg) => {
-                    let _: bool = self.get_model_status_notice().set_if_changed(err_msg);
-                }
-            }
+            web_fetch_models_async(self.clone(), profile);
         }
     }
 
@@ -1799,9 +1807,7 @@ impl AgentClientState {
         }
         #[cfg(target_arch = "wasm32")]
         {
-            let probe: ModelConnectionTestResult = test_provider_connection(&profile);
-            let msg: String = probe.get_message().clone();
-            let _: bool = self.get_model_status_notice().set_if_changed(msg);
+            web_test_connection_async(self.clone(), profile);
         }
     }
 
@@ -1889,7 +1895,11 @@ impl AgentClientState {
         }
         #[cfg(target_arch = "wasm32")]
         {
-            false
+            let Self {
+                web_active_thread_runs,
+                ..
+            } = self;
+            !web_active_thread_runs.borrow().is_empty()
         }
     }
 
@@ -2294,7 +2304,41 @@ impl AgentClientState {
         }
         #[cfg(target_arch = "wasm32")]
         {
-            let _: &str = thread_id;
+            let live_snap: Option<ActiveThreadLiveSnapshot> = {
+                let Self {
+                    web_active_thread_runs,
+                    ..
+                } = self;
+                web_active_thread_runs
+                    .borrow()
+                    .get(thread_id)
+                    .map(|run: &WebActiveThreadRun| {
+                        (
+                            run.get_streaming_author().clone(),
+                            run.get_streaming_text().clone(),
+                            run.get_streaming_reasoning().clone(),
+                            run.get_live_call_records().clone(),
+                            run.get_queued_prompts().clone(),
+                            run.get_streaming_dynamic_blocks().clone(),
+                            run.get_live_timeline().clone(),
+                        )
+                    })
+            };
+            if let Some((author, text, reasoning, live_calls, queued, live_blocks, live_timeline)) =
+                live_snap
+            {
+                let _: bool = self.get_composer_streaming().set_if_changed(true);
+                let _: bool = self.get_streaming_msg_author().set_if_changed(author);
+                let _: bool = self.get_streaming_msg_content().set_if_changed(text);
+                let _: bool = self
+                    .get_streaming_reasoning_content()
+                    .set_if_changed(reasoning);
+                let _: bool = self.get_streaming_call_records().set(live_calls);
+                let _: bool = self.get_streaming_dynamic_blocks().set(live_blocks);
+                let _: bool = self.get_streaming_timeline().set(live_timeline);
+                let _: bool = self.get_queued_user_prompts().set(queued);
+                return;
+            }
         }
         let _: bool = self.get_composer_streaming().set_if_changed(false);
         let _: bool = self
@@ -2340,7 +2384,20 @@ impl AgentClientState {
         }
         #[cfg(target_arch = "wasm32")]
         {
-            let _: &str = thread_id;
+            let removed: Option<WebActiveThreadRun> = {
+                let Self {
+                    web_active_thread_runs,
+                    ..
+                } = self;
+                web_active_thread_runs.borrow_mut().remove(thread_id)
+            };
+            if let Some(run) = removed {
+                run.get_cancel_flag().set(true);
+                run.get_abort_controller().abort();
+                if let Some(peer) = run.try_get_remote_peer().clone() {
+                    web_dispatch_remote_chat_cancel(peer, thread_id.to_string());
+                }
+            }
         }
         next_gen
     }
@@ -2397,7 +2454,13 @@ impl AgentClientState {
         }
         #[cfg(target_arch = "wasm32")]
         {
-            let _: &str = active_id.as_str();
+            let Self {
+                web_active_thread_runs,
+                ..
+            } = self;
+            if let Some(run) = web_active_thread_runs.borrow_mut().get_mut(&active_id) {
+                run.get_mut_queued_prompts().clear();
+            }
         }
         let _: bool = self.get_queued_user_prompts().set(Vec::new());
     }
@@ -2623,15 +2686,51 @@ impl AgentClientState {
             Vec<DynamicUiBlock>,
             Vec<ChatTimelineSegment>,
             bool,
-        ) = (
-            self.get_streaming_msg_author().get_untracked(),
-            self.get_streaming_msg_content().get_untracked(),
-            self.get_streaming_reasoning_content().get_untracked(),
-            self.get_streaming_call_records().get_untracked(),
-            self.get_streaming_dynamic_blocks().get_untracked(),
-            self.get_streaming_timeline().get_untracked(),
-            false,
-        );
+        ) = {
+            let removed_run: Option<WebActiveThreadRun> = {
+                let Self {
+                    web_active_thread_runs,
+                    ..
+                } = self;
+                web_active_thread_runs.borrow_mut().remove(&active_id)
+            };
+            if let Some(run) = removed_run {
+                run.get_cancel_flag().set(true);
+                run.get_abort_controller().abort();
+                if let Some(peer) = run.try_get_remote_peer().clone() {
+                    web_dispatch_remote_chat_cancel(peer, active_id.clone());
+                }
+                let WebActiveThreadRun {
+                    streaming_author,
+                    streaming_text,
+                    streaming_reasoning,
+                    live_call_records,
+                    streaming_dynamic_blocks,
+                    live_timeline,
+                    voice_call_bound,
+                    ..
+                } = run;
+                (
+                    streaming_author,
+                    streaming_text,
+                    streaming_reasoning,
+                    live_call_records,
+                    streaming_dynamic_blocks,
+                    live_timeline,
+                    voice_call_bound,
+                )
+            } else {
+                (
+                    self.get_streaming_msg_author().get_untracked(),
+                    self.get_streaming_msg_content().get_untracked(),
+                    self.get_streaming_reasoning_content().get_untracked(),
+                    self.get_streaming_call_records().get_untracked(),
+                    self.get_streaming_dynamic_blocks().get_untracked(),
+                    self.get_streaming_timeline().get_untracked(),
+                    false,
+                )
+            }
+        };
         for rec in live_call_records.iter_mut() {
             if matches!(
                 rec.get_status(),
@@ -2780,7 +2879,18 @@ impl AgentClientState {
         }
         #[cfg(target_arch = "wasm32")]
         {
-            0
+            let active_id: String = self.get_active_thread_id().get_untracked();
+            let Self {
+                web_active_thread_runs,
+                ..
+            } = self;
+            web_active_thread_runs
+                .borrow()
+                .get(&active_id)
+                .map(|run: &WebActiveThreadRun| {
+                    current_epoch_ms().saturating_sub(run.get_started_at_ms())
+                })
+                .unwrap_or(0)
         }
     }
 
@@ -2792,7 +2902,51 @@ impl AgentClientState {
     pub fn poll_pending_llm_turn(&self) -> bool {
         #[cfg(target_arch = "wasm32")]
         {
-            false
+            let mut changed: bool = false;
+            let now_ms: u64 = current_epoch_ms();
+            let updates: Vec<(String, u64, String)> = {
+                let Self {
+                    web_active_thread_runs,
+                    ..
+                } = self;
+                web_active_thread_runs
+                    .borrow()
+                    .iter()
+                    .map(|(tid, run): (&String, &WebActiveThreadRun)| {
+                        (
+                            tid.clone(),
+                            now_ms.saturating_sub(run.get_started_at_ms()) / 1000,
+                            run.get_active_tool_hint().clone(),
+                        )
+                    })
+                    .collect()
+            };
+            if !updates.is_empty() {
+                let current_map: BTreeMap<String, ThreadSidebarRuntime> =
+                    self.get_thread_run_states().get_untracked();
+                for (tid, elapsed_secs, hint) in updates.into_iter() {
+                    let prev_elapsed: u64 = current_map
+                        .get(&tid)
+                        .map(|r: &ThreadSidebarRuntime| r.get_elapsed_secs())
+                        .unwrap_or(u64::MAX);
+                    if prev_elapsed != elapsed_secs {
+                        self.set_thread_run_state(
+                            &tid,
+                            ThreadSidebarRuntime::new(
+                                ThreadRunStatus::Running,
+                                elapsed_secs,
+                                0,
+                                hint,
+                            ),
+                        );
+                        changed = true;
+                    }
+                }
+            }
+            if self.poll_chat_loop_mode() {
+                changed = true;
+            }
+            changed
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -3093,7 +3247,6 @@ impl AgentClientState {
     /// - `&str` - Background conversation thread identifier.
     /// - `Option<TaskCharter>` - Optional updated Mission Charter.
     /// - `Option<CoordinationMetrics>` - Optional live coordination metrics snapshot.
-    #[cfg(not(target_arch = "wasm32"))]
     fn apply_background_thread_coord_updates(
         &self,
         thread_id: &str,
@@ -3126,7 +3279,6 @@ impl AgentClientState {
     /// # Arguments
     ///
     /// - `FinishedThreadTurn` - Detached completed thread run payload.
-    #[cfg(not(target_arch = "wasm32"))]
     fn finalize_thread_llm_turn(&self, finished: FinishedThreadTurn) {
         let FinishedThreadTurn {
             thread_id,
@@ -6123,7 +6275,18 @@ impl AgentClientState {
             self.get_paired_pcs().get_untracked(),
         );
         let paired_path: PathBuf = self.active_paired_pcs_path();
-        if let Err(err) = save_paired_pcs(&paired_path, &store) {
+        let save_res: Result<(), String> = {
+            #[cfg(target_arch = "wasm32")]
+            {
+                let _: &Path = paired_path.as_path();
+                web_save_paired_pcs(&store)
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                save_paired_pcs(&paired_path, &store)
+            }
+        };
+        if let Err(err) = save_res {
             self.push_log(
                 LogLevel::Warn,
                 LOG_SRC_PEER,
@@ -6413,10 +6576,7 @@ impl AgentClientState {
         }
         #[cfg(target_arch = "wasm32")]
         {
-            let _: PeerPairingPayload = payload;
-            let _: bool = self
-                .get_status_banner()
-                .set_if_changed(ERR_WASM_REMOTE_PAIR_UNSUPPORTED.to_string());
+            web_pair_pc_from_uri_async(self.clone(), payload);
         }
     }
 
@@ -6917,7 +7077,6 @@ impl AgentClientState {
     /// - `&str` - Target conversation thread identifier.
     /// - `&str` - Trimmed user prompt popped from `thread_id`'s FIFO queue.
     /// - `Vec<String>` - Remaining follow-up prompts to attach to the new thread run.
-    #[cfg(not(target_arch = "wasm32"))]
     fn dispatch_user_prompt_for_thread(
         &self,
         thread_id: &str,
@@ -7880,15 +8039,110 @@ impl AgentClientState {
         }
         #[cfg(target_arch = "wasm32")]
         {
-            let _: (&ModelProviderProfile, Vec<LlmChatMessage>, Vec<String>) =
-                (&profile, llm_history, carry_queued_prompts);
-            let _: String = self.append_message_to_thread_returning_id(
+            let next_gen: u64 = self.bump_llm_generation_and_cancel_thread(thread_id);
+            let Ok(abort_ctrl) = AbortController::new() else {
+                let _: String = self.append_message_to_thread_returning_id(
+                    thread_id,
+                    ChatRole::Assistant,
+                    CHAT_AUTHOR_CLIENT,
+                    (ERR_WEB_NO_WINDOW.to_string(), String::new()),
+                    Vec::new(),
+                    None,
+                );
+                return;
+            };
+            let cancel_flag: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+            let active_id: String = self.get_active_thread_id().get_untracked();
+            let is_foreground: bool = thread_id == active_id.as_str();
+            let model_label: String = profile.get_model_id().clone();
+            let provider_name: String = profile.get_name().clone();
+            let voice_call_live: bool = is_foreground && self.get_voice_call_open().get_untracked();
+            let new_run: WebActiveThreadRun = WebActiveThreadRun {
+                generation: next_gen,
+                abort_controller: abort_ctrl.clone(),
+                cancel_flag: Rc::clone(&cancel_flag),
+                started_at_ms: current_epoch_ms(),
+                streaming_author: model_label.clone(),
+                streaming_text: String::new(),
+                streaming_reasoning: String::new(),
+                live_call_records: Vec::new(),
+                streaming_dynamic_blocks: Vec::new(),
+                live_timeline: Vec::new(),
+                queued_prompts: carry_queued_prompts.clone(),
+                active_tool_hint: THREAD_RUN_HINT_STARTING.to_string(),
+                provider_name: provider_name.clone(),
+                model_id: model_label.clone(),
+                voice_call_bound: voice_call_live,
+                remote_peer: None,
+            };
+            {
+                let Self {
+                    web_active_thread_runs,
+                    ..
+                } = self;
+                let _: Option<WebActiveThreadRun> = web_active_thread_runs
+                    .borrow_mut()
+                    .insert(thread_id.to_string(), new_run);
+            }
+            self.set_thread_run_state(
                 thread_id,
-                ChatRole::Assistant,
-                CHAT_AUTHOR_CLIENT,
-                (ERR_WASM_LLM_UNSUPPORTED.to_string(), String::new()),
-                Vec::new(),
-                None,
+                ThreadSidebarRuntime::new(
+                    ThreadRunStatus::Running,
+                    0,
+                    0,
+                    THREAD_RUN_HINT_STARTING.to_string(),
+                ),
+            );
+            if is_foreground {
+                let _: bool = self
+                    .get_streaming_msg_author()
+                    .set_if_changed(model_label.clone());
+                let _: bool = self
+                    .get_streaming_msg_content()
+                    .set_if_changed(String::new());
+                let _: bool = self
+                    .get_streaming_reasoning_content()
+                    .set_if_changed(String::new());
+                let _: bool = self.get_streaming_call_records().set(Vec::new());
+                let _: bool = self.get_streaming_dynamic_blocks().set(Vec::new());
+                let _: bool = self.get_streaming_timeline().set(Vec::new());
+                let _: bool = self.get_queued_user_prompts().set(carry_queued_prompts);
+                let _: bool = self.get_composer_streaming().set_if_changed(true);
+                self.refresh_composer_telemetry();
+            }
+            let prefs_snap: UserPreferences = self.get_user_preferences().get_untracked();
+            let persona_trimmed: String = prefs_snap.get_custom_system_persona().trim().to_string();
+            let custom_persona: Option<String> = match (persona_trimmed.is_empty(), voice_call_live)
+            {
+                (true, false) => None,
+                (true, true) => Some(VOICE_CALL_FAST_SYSTEM_DIRECTIVE.to_string()),
+                (false, false) => Some(persona_trimmed),
+                (false, true) => Some(format!(
+                    "{persona_trimmed}\n\n{VOICE_CALL_FAST_SYSTEM_DIRECTIVE}"
+                )),
+            };
+            let mut outbound_history: Vec<LlmChatMessage> = llm_history;
+            let _: usize = attach_active_live_vision_frames_to_convo(
+                self.get_engine(),
+                &mut outbound_history,
+                false,
+            );
+            self.push_log(
+                LogLevel::Info,
+                LOG_SRC_MODEL,
+                format!(
+                    "[{thread_id}] Dispatching browser streaming turn to {provider_name} ({model_label} · {})",
+                    profile.get_wire_api().display_label()
+                ),
+            );
+            web_spawn_direct_llm_turn(
+                self.clone(),
+                thread_id.to_string(),
+                next_gen,
+                profile,
+                outbound_history,
+                custom_persona,
+                (cancel_flag, abort_ctrl),
             );
         }
     }
@@ -8067,17 +8321,419 @@ impl AgentClientState {
         }
         #[cfg(target_arch = "wasm32")]
         {
-            let _: (&PairedPcProfile, &str, Vec<LlmChatMessage>, Vec<String>) =
-                (&peer, pc_name, llm_history, carry_queued_prompts);
-            let _: String = self.append_message_to_thread_returning_id(
+            let next_gen: u64 = self.bump_llm_generation_and_cancel_thread(thread_id);
+            let Ok(abort_ctrl) = AbortController::new() else {
+                let _: String = self.append_message_to_thread_returning_id(
+                    thread_id,
+                    ChatRole::Assistant,
+                    CHAT_AUTHOR_CLIENT,
+                    (ERR_WEB_NO_WINDOW.to_string(), String::new()),
+                    Vec::new(),
+                    None,
+                );
+                return;
+            };
+            let cancel_flag: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+            let active_id: String = self.get_active_thread_id().get_untracked();
+            let is_foreground: bool = thread_id == active_id.as_str();
+            let display_pc_name: String = if peer.get_name().trim().is_empty() {
+                pc_name.to_string()
+            } else {
+                peer.get_name().clone()
+            };
+            let model_label: String = if peer.get_model_label().trim().is_empty() {
+                format!("{PAIR_REMOTE_AUTHOR_PREFIX} · {display_pc_name}")
+            } else {
+                format!(
+                    "{PAIR_REMOTE_AUTHOR_PREFIX} · {display_pc_name} ({})",
+                    peer.get_model_label()
+                )
+            };
+            let voice_call_live: bool = is_foreground && self.get_voice_call_open().get_untracked();
+            let new_run: WebActiveThreadRun = WebActiveThreadRun {
+                generation: next_gen,
+                abort_controller: abort_ctrl.clone(),
+                cancel_flag: Rc::clone(&cancel_flag),
+                started_at_ms: current_epoch_ms(),
+                streaming_author: model_label.clone(),
+                streaming_text: String::new(),
+                streaming_reasoning: String::new(),
+                live_call_records: Vec::new(),
+                streaming_dynamic_blocks: Vec::new(),
+                live_timeline: Vec::new(),
+                queued_prompts: carry_queued_prompts.clone(),
+                active_tool_hint: THREAD_RUN_HINT_STARTING.to_string(),
+                provider_name: display_pc_name.clone(),
+                model_id: model_label.clone(),
+                voice_call_bound: voice_call_live,
+                remote_peer: Some(peer.clone()),
+            };
+            {
+                let Self {
+                    web_active_thread_runs,
+                    ..
+                } = self;
+                let _: Option<WebActiveThreadRun> = web_active_thread_runs
+                    .borrow_mut()
+                    .insert(thread_id.to_string(), new_run);
+            }
+            self.set_thread_run_state(
                 thread_id,
-                ChatRole::Assistant,
-                CHAT_AUTHOR_CLIENT,
-                (ERR_WASM_REMOTE_PAIR_UNSUPPORTED.to_string(), String::new()),
-                Vec::new(),
-                None,
+                ThreadSidebarRuntime::new(
+                    ThreadRunStatus::Running,
+                    0,
+                    0,
+                    THREAD_RUN_HINT_STARTING.to_string(),
+                ),
+            );
+            if is_foreground {
+                let _: bool = self
+                    .get_streaming_msg_author()
+                    .set_if_changed(model_label.clone());
+                let _: bool = self
+                    .get_streaming_msg_content()
+                    .set_if_changed(String::new());
+                let _: bool = self
+                    .get_streaming_reasoning_content()
+                    .set_if_changed(String::new());
+                let _: bool = self.get_streaming_call_records().set(Vec::new());
+                let _: bool = self.get_streaming_dynamic_blocks().set(Vec::new());
+                let _: bool = self.get_streaming_timeline().set(Vec::new());
+                let _: bool = self.get_queued_user_prompts().set(carry_queued_prompts);
+                let _: bool = self.get_composer_streaming().set_if_changed(true);
+                self.refresh_composer_telemetry();
+            }
+            let prefs_snap: UserPreferences = self.get_user_preferences().get_untracked();
+            let persona_trimmed: String = prefs_snap.get_custom_system_persona().trim().to_string();
+            let custom_persona: Option<String> = match (persona_trimmed.is_empty(), voice_call_live)
+            {
+                (true, false) => None,
+                (true, true) => Some(VOICE_CALL_FAST_SYSTEM_DIRECTIVE.to_string()),
+                (false, false) => Some(persona_trimmed),
+                (false, true) => Some(format!(
+                    "{persona_trimmed}\n\n{VOICE_CALL_FAST_SYSTEM_DIRECTIVE}"
+                )),
+            };
+            let bg_charter: TaskCharter = if is_foreground {
+                self.get_task_charter().get_untracked()
+            } else {
+                self.get_threads()
+                    .get_untracked()
+                    .iter()
+                    .find(|t: &&AgentConversationThread| t.get_id().as_str() == thread_id)
+                    .map(|t: &AgentConversationThread| t.get_task_charter().clone())
+                    .unwrap_or_default()
+            };
+            let active_perm_mode: PermissionMode =
+                self.get_permission_policy().get_untracked().get_mode();
+            let bg_occupancy: u8 = self.context_occupancy_pct();
+            let bg_threshold: u8 = prefs_snap.sanitized().get_auto_compact_threshold_pct();
+            let mut outbound_history: Vec<LlmChatMessage> = llm_history;
+            let _: usize = attach_active_live_vision_frames_to_convo(
+                self.get_engine(),
+                &mut outbound_history,
+                false,
+            );
+            let stream_req: RemoteChatStreamRequest = RemoteChatStreamRequest::new(
+                thread_id.to_string(),
+                outbound_history,
+                active_perm_mode,
+                custom_persona,
+                bg_charter,
+                bg_occupancy,
+                bg_threshold,
+            );
+            self.push_log(
+                LogLevel::Info,
+                LOG_SRC_PEER,
+                format!(
+                    "[{thread_id}] Proxying browser streaming turn to PC `{display_pc_name}` ({})",
+                    peer.get_endpoint_url()
+                ),
+            );
+            web_spawn_remote_pc_llm_turn(
+                self.clone(),
+                thread_id.to_string(),
+                next_gen,
+                peer,
+                stream_req,
+                cancel_flag,
+                abort_ctrl,
             );
         }
+    }
+
+    /// Applies one incremental text or reasoning chunk from a WebAssembly `ReadableStream` onto the active thread run and live foreground signals.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Owning conversation thread identifier.
+    /// - `u64` - Monotonic generation token guarding against cancelled runs.
+    /// - `bool` - `true` when `slice` is model reasoning text, `false` for visible Markdown text.
+    /// - `&str` - Newly received UTF-8 delta chunk.
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn apply_web_stream_chunk(
+        &self,
+        thread_id: &str,
+        generation: u64,
+        is_reasoning: bool,
+        slice: &str,
+    ) {
+        let ev: LlmStreamEvent = if is_reasoning {
+            LlmStreamEvent::ReasoningDelta(slice.to_string())
+        } else {
+            LlmStreamEvent::Delta(slice.to_string())
+        };
+        self.apply_web_stream_event(thread_id, generation, ev);
+    }
+
+    /// Applies one incremental [`LlmStreamEvent`] emitted by a WebAssembly direct LLM or remote-PC stream onto `web_active_thread_runs` and reactive UI signals.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Owning conversation thread identifier.
+    /// - `u64` - Monotonic generation token guarding against cancelled runs.
+    /// - `LlmStreamEvent` - Incremental streaming event.
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn apply_web_stream_event(
+        &self,
+        thread_id: &str,
+        generation: u64,
+        event: LlmStreamEvent,
+    ) {
+        let mut delta_changed: bool = false;
+        let mut reasoning_changed: bool = false;
+        let mut call_event: Option<(bool, AgentCallRecord)> = None;
+        let mut tool_notice: Option<String> = None;
+        let mut charter_update: Option<TaskCharter> = None;
+        let mut metrics_update: Option<CoordinationMetrics> = None;
+        let mut mounted_block: Option<DynamicUiBlock> = None;
+        let snap: Option<WebStreamTickSnapshot> = {
+            let Self {
+                web_active_thread_runs,
+                ..
+            } = self;
+            let mut map: RefMut<'_, BTreeMap<String, WebActiveThreadRun>> =
+                web_active_thread_runs.borrow_mut();
+            let Some(run) = map.get_mut(thread_id) else {
+                return;
+            };
+            if run.get_generation() != generation {
+                return;
+            }
+            match event {
+                LlmStreamEvent::Delta(chunk) => {
+                    run.get_mut_streaming_text().push_str(&chunk);
+                    push_timeline_text_delta(run.get_mut_live_timeline(), &chunk);
+                    let _: &mut WebActiveThreadRun =
+                        run.set_active_tool_hint(THREAD_RUN_HINT_STREAMING.to_string());
+                    delta_changed = true;
+                }
+                LlmStreamEvent::ReasoningDelta(chunk) => {
+                    run.get_mut_streaming_reasoning().push_str(&chunk);
+                    push_timeline_reasoning_delta(run.get_mut_live_timeline(), &chunk);
+                    if run.get_streaming_text().is_empty() {
+                        let _: &mut WebActiveThreadRun =
+                            run.set_active_tool_hint(THREAD_RUN_HINT_THINKING.to_string());
+                    }
+                    reasoning_changed = true;
+                }
+                LlmStreamEvent::ToolStarted(tool_name) => {
+                    let _: &mut WebActiveThreadRun = run.set_active_tool_hint(tool_name.clone());
+                    tool_notice = Some(tool_name);
+                }
+                LlmStreamEvent::CallStarted(record) => {
+                    let target_label: String = record.display_target();
+                    let _: &mut WebActiveThreadRun = run.set_active_tool_hint(target_label.clone());
+                    tool_notice = Some(target_label);
+                    push_timeline_call(run.get_mut_live_timeline(), record.get_id());
+                    upsert_call_record_in_vec(run.get_mut_live_call_records(), record.clone());
+                    call_event = Some((false, record));
+                }
+                LlmStreamEvent::CallFinished(record) => {
+                    push_timeline_call(run.get_mut_live_timeline(), record.get_id());
+                    upsert_call_record_in_vec(run.get_mut_live_call_records(), record.clone());
+                    call_event = Some((true, record));
+                }
+                LlmStreamEvent::CharterUpdated(updated) => {
+                    charter_update = Some(updated);
+                }
+                LlmStreamEvent::MetricsUpdated(updated) => {
+                    metrics_update = Some(updated);
+                }
+                LlmStreamEvent::DynamicUiMounted(block) => {
+                    let blk_idx: usize = run.get_streaming_dynamic_blocks().len();
+                    run.get_mut_streaming_dynamic_blocks().push(block.clone());
+                    push_timeline_dynamic_block(run.get_mut_live_timeline(), blk_idx);
+                    mounted_block = Some(block);
+                }
+                LlmStreamEvent::Completed(_) => return,
+            }
+            let elapsed_secs: u64 =
+                current_epoch_ms().saturating_sub(run.get_started_at_ms()) / 1000;
+            Some((
+                run.get_streaming_text().clone(),
+                run.get_streaming_reasoning().clone(),
+                run.get_live_call_records().clone(),
+                run.get_streaming_dynamic_blocks().clone(),
+                run.get_live_timeline().clone(),
+                run.get_active_tool_hint().clone(),
+                elapsed_secs,
+            ))
+        };
+        let Some((
+            text_snap,
+            reasoning_snap,
+            calls_snap,
+            blocks_snap,
+            timeline_snap,
+            tool_hint,
+            elapsed_secs,
+        )) = snap
+        else {
+            return;
+        };
+        self.set_thread_run_state(
+            thread_id,
+            ThreadSidebarRuntime::new(ThreadRunStatus::Running, elapsed_secs, 0, tool_hint),
+        );
+        let has_call: bool = call_event.is_some();
+        if let Some((_, rec)) = call_event {
+            self.upsert_call_record_for_thread(thread_id, rec);
+        }
+        let active_id: String = self.get_active_thread_id().get_untracked();
+        let is_foreground: bool = thread_id == active_id.as_str();
+        if is_foreground {
+            if let Some(updated_charter) = charter_update {
+                let _: bool = self.get_task_charter().set(updated_charter);
+                self.refresh_blackboard_snapshot();
+            }
+            if let Some(live_metrics) = metrics_update {
+                let mut merged: CoordinationMetrics =
+                    self.get_coordination_metrics().get_untracked();
+                let _: &mut CoordinationMetrics = merged
+                    .set_active_tool_count(live_metrics.get_active_tool_count())
+                    .set_total_tool_count(live_metrics.get_total_tool_count())
+                    .set_budget_tier(live_metrics.get_budget_tier());
+                let _: bool = self.get_coordination_metrics().set(merged);
+            }
+            if let Some(tool_name) = tool_notice {
+                let _: bool = self
+                    .get_status_banner()
+                    .set_if_changed(format!("Running `{tool_name}`…"));
+            }
+            if delta_changed {
+                let _: bool = self.get_streaming_msg_content().set(text_snap);
+            }
+            if reasoning_changed {
+                let _: bool = self.get_streaming_reasoning_content().set(reasoning_snap);
+            }
+            if has_call {
+                let _: bool = self.get_streaming_call_records().set(calls_snap);
+            }
+            if let Some(blk) = mounted_block {
+                let _: bool = self.get_streaming_dynamic_blocks().set(blocks_snap);
+                if let Some((url, title)) = find_auto_open_webview(&blk) {
+                    let _: bool = self.open_dynamic_webview(&url, &title);
+                }
+            }
+            let _: bool = self.get_streaming_timeline().set(timeline_snap);
+            self.refresh_composer_telemetry();
+        } else if charter_update.is_some() || metrics_update.is_some() {
+            self.apply_background_thread_coord_updates(thread_id, charter_update, metrics_update);
+        }
+    }
+
+    /// Finalizes a completed or failed WebAssembly streaming turn through the exact same `finalize_thread_llm_turn` pipeline as desktop and mobile hosts.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Owning conversation thread identifier.
+    /// - `u64` - Monotonic generation token guarding against cancelled runs.
+    /// - `LlmTurnOutcome` - Terminal turn result or formatted error string.
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn complete_web_llm_turn(
+        &self,
+        thread_id: &str,
+        generation: u64,
+        outcome: LlmTurnOutcome,
+    ) {
+        let removed: Option<WebActiveThreadRun> = {
+            let Self {
+                web_active_thread_runs,
+                ..
+            } = self;
+            let mut map: RefMut<'_, BTreeMap<String, WebActiveThreadRun>> =
+                web_active_thread_runs.borrow_mut();
+            let matches_gen: bool = map
+                .get(thread_id)
+                .is_some_and(|run: &WebActiveThreadRun| run.get_generation() == generation);
+            if matches_gen {
+                map.remove(thread_id)
+            } else {
+                None
+            }
+        };
+        let Some(run) = removed else {
+            return;
+        };
+        let elapsed_secs: u64 = current_epoch_ms().saturating_sub(run.get_started_at_ms()) / 1000;
+        let finished: FinishedThreadTurn = FinishedThreadTurn {
+            thread_id: thread_id.to_string(),
+            outcome,
+            partial_stream: run.get_streaming_text().clone(),
+            partial_reasoning: run.get_streaming_reasoning().clone(),
+            final_delta_chunk: String::new(),
+            streaming_author: run.get_streaming_author().clone(),
+            provider_name: run.get_provider_name().clone(),
+            model_id: run.get_model_id().clone(),
+            elapsed_secs,
+            queued_prompts: run.get_queued_prompts().clone(),
+            call_events: Vec::new(),
+            live_charter_update: None,
+            live_metrics_update: None,
+            mounted_dynamic_blocks: run.get_streaming_dynamic_blocks().clone(),
+            newly_mounted_blocks: Vec::new(),
+            live_timeline: run.get_live_timeline().clone(),
+            voice_call_bound: run.get_voice_call_bound(),
+        };
+        self.finalize_thread_llm_turn(finished);
+    }
+
+    /// Upserts a paired PC claimed asynchronously via WebAssembly `fetch()` and persists to `localStorage`.
+    ///
+    /// # Arguments
+    ///
+    /// - `PairedPcProfile` - Verified paired PC profile.
+    ///
+    /// # Returns
+    ///
+    /// - `PairedPcProfile` - Saved paired PC profile.
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn apply_paired_pc_profile_from_web(
+        &self,
+        profile: PairedPcProfile,
+    ) -> PairedPcProfile {
+        self.apply_paired_pc_profile(profile)
+    }
+
+    /// Applies a browser-captured [`LiveVisionFrame`] onto live preview signals and runtime cache with generation guarding.
+    ///
+    /// # Arguments
+    ///
+    /// - `LiveVisionFrame` - Freshly captured browser camera or screen frame.
+    /// - `Option<u64>` - Optional camera-facing generation counter.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the frame was accepted and applied.
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn apply_web_captured_vision_frame(
+        &self,
+        frame: LiveVisionFrame,
+        frame_gen: Option<u64>,
+    ) -> bool {
+        self.apply_captured_vision_frame_with_gen(frame, frame_gen)
     }
 
     /// Records a [`CommandExecutionOutcome`] into the log viewer and active chat thread as a collapsible Tool Call card (or interactive ApprovalGate if gated).
@@ -10888,8 +11544,16 @@ impl AgentClientState {
     /// - `String` - Resolved secret string, or empty string when absent.
     #[must_use]
     pub fn resolve_runtime_secret(&self, raw: &str) -> String {
-        let vault_path: PathBuf = self.active_secrets_vault_path();
-        resolve_secret_value_from_path(raw, &vault_path)
+        #[cfg(target_arch = "wasm32")]
+        {
+            let vault: SecretVaultStore = web_load_secret_vault();
+            resolve_secret_value(raw, &vault)
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let vault_path: PathBuf = self.active_secrets_vault_path();
+            resolve_secret_value_from_path(raw, &vault_path)
+        }
     }
 
     /// Snapshots all live client settings into ONE portable `config.json`, redacting any plaintext API keys or tokens into `secrets.json` (`0600`).
@@ -10912,7 +11576,22 @@ impl AgentClientState {
             .set_peer(peer_cfg)
             .set_subagents(self.subagent_scheduler().config_store_snapshot());
         let cfg_path: PathBuf = self.active_client_config_path();
-        match save_client_config_bundle(&cfg_path, &bundle) {
+        let save_outcome: Result<(ClientConfigBundle, SecretVaultStore), String> = {
+            #[cfg(target_arch = "wasm32")]
+            {
+                let _: &Path = cfg_path.as_path();
+                if self.is_headless_isolated() {
+                    save_client_config_bundle(&cfg_path, &bundle)
+                } else {
+                    web_save_client_config_bundle(&bundle)
+                }
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                save_client_config_bundle(&cfg_path, &bundle)
+            }
+        };
+        match save_outcome {
             Ok((redacted_bundle, _vault)) => {
                 let redacted_models: ModelConfigStore = redacted_bundle.get_models().clone();
                 if self.get_model_store().get_untracked() != redacted_models {
@@ -11722,7 +12401,7 @@ impl AgentClientState {
                     &custom_persona,
                 );
                 Ok(ScheduleRunOutput::from_text(format!(
-                    "{ERR_WASM_LLM_UNSUPPORTED} ({prompt_text})"
+                    "{MSG_WEB_SCHEDULE_DIRECT_HINT} ({prompt_text})"
                 )))
             }
         }
@@ -13349,7 +14028,10 @@ impl AgentClientState {
         }
         #[cfg(target_arch = "wasm32")]
         {
-            self.open_attach_file_sheet();
+            let _: bool = self
+                .get_status_banner()
+                .set_if_changed(MSG_ATTACHMENT_PICKER_OPEN.to_string());
+            web_pick_attachment_file(self.clone());
         }
     }
 
@@ -13496,6 +14178,8 @@ impl AgentClientState {
             return Ok(true);
         }
         let _: bool = current_context().copy_to_clipboard(payload.as_str());
+        #[cfg(target_arch = "wasm32")]
+        web_copy_text_to_clipboard(payload.as_str());
         let notice: String = format!(
             "{} ({})",
             t(loc, I18N_KEY_EXPORT_COPIED_NOTICE),
@@ -13515,8 +14199,17 @@ impl AgentClientState {
     #[must_use]
     pub fn collect_live_known_secrets(&self) -> Vec<String> {
         let mut secrets: Vec<String> = Vec::new();
-        let vault_path: PathBuf = self.active_secrets_vault_path();
-        let vault: SecretVaultStore = load_secret_vault(&vault_path);
+        let vault: SecretVaultStore = {
+            #[cfg(target_arch = "wasm32")]
+            {
+                web_load_secret_vault()
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let vault_path: PathBuf = self.active_secrets_vault_path();
+                load_secret_vault(&vault_path)
+            }
+        };
         for val in vault.get_secrets().values() {
             if !val.trim().is_empty() {
                 secrets.push(val.clone());
@@ -13589,23 +14282,34 @@ impl AgentClientState {
     ) -> Result<(PathBuf, RedactionStats), String> {
         let active_id: String = self.get_active_thread_id().get_untracked();
         let payload: SanitizedExportPayload = self.build_sanitized_export_payload(format)?;
-        let ws_root: PathBuf = self.get_engine().workspace_root();
         let stamp: u64 = current_epoch_secs();
-        let stem: String = format!("{EXPORT_FILE_PREFIX}{active_id}-{stamp}");
-        let exports_dir: PathBuf = ws_root.join(PRIVACY_EXPORT_DIR_NAME);
-        let dest: PathBuf = match write_sanitized_export_to_dir(&exports_dir, &stem, &payload) {
-            Ok(written) => written,
-            Err(primary_err) => {
-                if let Some(home_dir) = self.active_persistent_home_dir() {
-                    let fallback_dir: PathBuf = home_dir.join(PRIVACY_EXPORT_DIR_NAME);
-                    write_sanitized_export_to_dir(&fallback_dir, &stem, &payload)
-                        .map_err(|fb_err: String| format!("{primary_err}; fallback: {fb_err}"))?
-                } else {
-                    return Err(primary_err);
+        #[cfg(target_arch = "wasm32")]
+        {
+            let filename: String = build_web_export_filename(&active_id, stamp, format);
+            let mime: &str = web_export_mime_type(format);
+            web_trigger_blob_download(&filename, mime, payload.as_str())?;
+            Ok((PathBuf::from(filename), payload.stats().clone()))
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let ws_root: PathBuf = self.get_engine().workspace_root();
+            let stem: String = format!("{EXPORT_FILE_PREFIX}{active_id}-{stamp}");
+            let exports_dir: PathBuf = ws_root.join(PRIVACY_EXPORT_DIR_NAME);
+            let dest: PathBuf = match write_sanitized_export_to_dir(&exports_dir, &stem, &payload) {
+                Ok(written) => written,
+                Err(primary_err) => {
+                    if let Some(home_dir) = self.active_persistent_home_dir() {
+                        let fallback_dir: PathBuf = home_dir.join(PRIVACY_EXPORT_DIR_NAME);
+                        write_sanitized_export_to_dir(&fallback_dir, &stem, &payload).map_err(
+                            |fb_err: String| format!("{primary_err}; fallback: {fb_err}"),
+                        )?
+                    } else {
+                        return Err(primary_err);
+                    }
                 }
-            }
-        };
-        Ok((dest, payload.stats().clone()))
+            };
+            Ok((dest, payload.stats().clone()))
+        }
     }
 
     /// Exports the active conversation thread with guaranteed privacy redaction and updates the reactive confirmation banner with exact path and redaction count.
@@ -13871,16 +14575,9 @@ impl AgentClientState {
         if store.active_profile().is_none() {
             return;
         }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let active_id: String = self.get_active_thread_id().get_untracked();
-            self.clear_pending_tool_resume_for_thread(&active_id);
-            self.spawn_llm_turn_for_thread(&active_id, prompt, Vec::new());
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            let _: &str = prompt;
-        }
+        let active_id: String = self.get_active_thread_id().get_untracked();
+        self.clear_pending_tool_resume_for_thread(&active_id);
+        self.spawn_llm_turn_for_thread(&active_id, prompt, Vec::new());
     }
 
     /// Advances active `/goal` auto-audit continuation or `/loop` next-tick scheduling after a foreground turn completes.
@@ -13889,7 +14586,6 @@ impl AgentClientState {
     ///
     /// - `&str` - Active thread identifier whose turn just completed.
     /// - `&str` - Final assistant Markdown output from the completed turn.
-    #[cfg(not(target_arch = "wasm32"))]
     fn advance_chat_mode_after_turn(&self, thread_id: &str, assistant_output: &str) {
         let current: ChatExecutionMode = self.get_chat_execution_mode().get_untracked();
         match current {
@@ -14288,6 +14984,8 @@ impl AgentClientState {
             );
             self.capture_live_vision_frame_async_internal(VisionCaptureSource::Camera, true);
         } else {
+            #[cfg(target_arch = "wasm32")]
+            web_stop_live_vision_stream(VisionCaptureSource::Camera);
             let _: bool = self.get_live_camera_frame().set(None);
             self.get_engine()
                 .clear_live_vision_frame(VisionCaptureSource::Camera);
@@ -14388,6 +15086,8 @@ impl AgentClientState {
             );
             self.capture_live_vision_frame_async_internal(VisionCaptureSource::Screen, true);
         } else {
+            #[cfg(target_arch = "wasm32")]
+            web_stop_live_vision_stream(VisionCaptureSource::Screen);
             let _: bool = self.get_live_screen_frame().set(None);
             self.get_engine()
                 .clear_live_vision_frame(VisionCaptureSource::Screen);
@@ -14437,10 +15137,6 @@ impl AgentClientState {
         force_priority: bool,
     ) {
         let facing: CameraFacing = self.get_camera_facing().get_untracked();
-        #[cfg(target_arch = "wasm32")]
-        {
-            let _: bool = force_priority;
-        }
         let mobile_cb: Option<AndroidVisionCaptureCallback> = {
             let Self {
                 android_vision_capture_cb,
@@ -14520,6 +15216,23 @@ impl AgentClientState {
                 let _: Result<(), SendError<VisionCaptureAsyncOutcome>> =
                     tx.send((source, capture_gen, outcome));
             });
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let capture_gen: u64 = {
+                let Self {
+                    camera_facing_generation,
+                    ..
+                } = self;
+                camera_facing_generation.get()
+            };
+            web_capture_live_vision_frame(
+                self.clone(),
+                source,
+                facing,
+                capture_gen,
+                force_priority,
+            );
         }
     }
 
@@ -14869,6 +15582,12 @@ impl AgentClientState {
                         self.capture_live_vision_frame_async(VisionCaptureSource::Screen);
                     }
                 }
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            if web_poll_live_vision_refresh(self) {
+                changed = true;
             }
         }
         changed

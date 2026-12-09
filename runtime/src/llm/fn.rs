@@ -1432,6 +1432,31 @@ pub fn build_agent_tool_schemas() -> Vec<Value> {
     schemas
 }
 
+/// Builds the browser-safe client tool schemas (`render_euv_ui`) available for direct WebAssembly LLM requests without native shell or filesystem access.
+///
+/// # Returns
+///
+/// - `Vec<Value>` - Ordered JSON tool definitions executable directly inside the WebAssembly browser runtime.
+#[must_use]
+pub fn build_web_client_safe_tool_schemas() -> Vec<Value> {
+    vec![build_tool_schema(
+        TOOL_RENDER_EUV_UI,
+        TOOL_DESC_RENDER_EUV_UI,
+        vec![
+            (JKEY_TYPE, JVAL_STRING, PARAM_DESC_UI_TYPE),
+            (JKEY_TITLE, JVAL_STRING, PARAM_DESC_UI_TITLE),
+            (JKEY_URL, JVAL_STRING, PARAM_DESC_UI_URL),
+            (JKEY_HEIGHT_PX, JVAL_NUMBER, PARAM_DESC_UI_HEIGHT_PX),
+            (JKEY_AUTO_OPEN_SHEET, JVAL_BOOLEAN, PARAM_DESC_UI_AUTO_OPEN),
+            (JKEY_APP_ID, JVAL_STRING, PARAM_DESC_UI_APP_ID),
+            (JKEY_INITIAL_STATE, JVAL_OBJECT, PARAM_DESC_UI_STATE),
+            (JKEY_ROOT, JVAL_OBJECT, PARAM_DESC_UI_ROOT),
+            (JKEY_HANDLERS, JVAL_OBJECT, PARAM_DESC_UI_HANDLERS),
+        ],
+        &[JKEY_TYPE],
+    )]
+}
+
 /// Formats a [`CommandExecutionOutcome`] as a flat structured JSON tool result payload for LLM consumption.
 ///
 /// # Arguments
@@ -2449,6 +2474,146 @@ fn build_llm_http_client(timeout_secs: u64) -> HttpClient {
         .build()
 }
 
+/// Builds the ordered HTTP request headers (optional `Content-Type`, wire-protocol authentication, and custom profile headers) shared across native and WebAssembly LLM transports.
+///
+/// # Arguments
+///
+/// - `&ModelProviderProfile` - Target provider profile defining wire protocol and custom headers.
+/// - `&str` - Resolved runtime API key secret (empty skips authentication headers).
+/// - `bool` - Whether to include `Content-Type: application/json`.
+///
+/// # Returns
+///
+/// - `Vec<(String, String)>` - Ordered `(header_name, header_value)` pairs ready for native HTTP or browser `fetch()`.
+#[must_use]
+pub fn build_provider_request_headers(
+    profile: &ModelProviderProfile,
+    resolved_key: &str,
+    include_json_content_type: bool,
+) -> Vec<(String, String)> {
+    let mut headers: Vec<(String, String)> = Vec::new();
+    if include_json_content_type {
+        headers.push((HEADER_CONTENT_TYPE.to_string(), MIME_JSON.to_string()));
+    }
+    match profile.get_wire_api() {
+        ProviderWireApi::OpenAiChat | ProviderWireApi::OpenAiResponses => {
+            if !resolved_key.is_empty() {
+                headers.push((
+                    HEADER_AUTHORIZATION.to_string(),
+                    format!("{AUTH_BEARER_PREFIX}{resolved_key}"),
+                ));
+            }
+        }
+        ProviderWireApi::AnthropicMessages => {
+            if !resolved_key.is_empty() {
+                headers.push((HEADER_ANTHROPIC_KEY.to_string(), resolved_key.to_string()));
+            }
+            headers.push((
+                HEADER_ANTHROPIC_VERSION.to_string(),
+                ANTHROPIC_API_VERSION.to_string(),
+            ));
+        }
+        ProviderWireApi::GeminiGenerateContent => {
+            if !resolved_key.is_empty() {
+                headers.push((HEADER_GEMINI_KEY.to_string(), resolved_key.to_string()));
+            }
+        }
+    }
+    for (hk, hv) in profile.get_custom_headers().iter() {
+        headers.push((hk.clone(), hv.clone()));
+    }
+    headers
+}
+
+/// Validates `profile` and builds the provider-specific `/models` discovery endpoint URL shared across native and WebAssembly transports.
+///
+/// # Arguments
+///
+/// - `&ModelProviderProfile` - Target provider profile.
+///
+/// # Returns
+///
+/// - `Result<String, String>` - Normalized `/models` endpoint URL or validation error.
+pub fn build_provider_models_url(profile: &ModelProviderProfile) -> Result<String, String> {
+    profile.validate()?;
+    let base: String = profile.normalized_base_url();
+    let url: String = match profile.get_wire_api() {
+        ProviderWireApi::AnthropicMessages => {
+            if base.ends_with(ANTHROPIC_V1_SUFFIX) {
+                format!("{base}/models")
+            } else {
+                format!("{base}/v1/models")
+            }
+        }
+        _ => format!("{base}/models"),
+    };
+    Ok(url)
+}
+
+/// Parses a provider `/models` JSON response body (OpenAI `data[].id` or Gemini/generic `models[].name|id`) into a sorted, deduplicated model ID list.
+///
+/// # Arguments
+///
+/// - `&str` - Request URL included in JSON decode diagnostics.
+/// - `&str` - Raw UTF-8 JSON response body text.
+///
+/// # Returns
+///
+/// - `Result<Vec<String>, String>` - Sorted, deduplicated model identifiers or parse error.
+pub fn parse_provider_models_response(url: &str, body_text: &str) -> Result<Vec<String>, String> {
+    let parsed: Value = from_str::<Value>(body_text)
+        .map_err(|err: Error| format!("invalid JSON from `{url}`: {err}"))?;
+    let mut ids: Vec<String> = Vec::new();
+    if let Some(arr) = parsed.get(JKEY_DATA).and_then(|v: &Value| v.as_array()) {
+        for item in arr.iter() {
+            if let Some(id_str) = item.get(JKEY_ID).and_then(|v: &Value| v.as_str()) {
+                ids.push(id_str.to_string());
+            }
+        }
+    }
+    if let Some(arr) = parsed.get(JKEY_MODELS).and_then(|v: &Value| v.as_array()) {
+        for item in arr.iter() {
+            if let Some(name_str) = item.get(JKEY_NAME).and_then(|v: &Value| v.as_str()) {
+                let clean: &str = name_str
+                    .strip_prefix(GEMINI_MODELS_PREFIX)
+                    .unwrap_or(name_str);
+                ids.push(clean.to_string());
+            } else if let Some(id_str) = item.get(JKEY_ID).and_then(|v: &Value| v.as_str()) {
+                ids.push(id_str.to_string());
+            }
+        }
+    }
+    ids.sort();
+    ids.dedup();
+    Ok(ids)
+}
+
+/// Formats a browser `fetch()` failure into an actionable diagnostic message, attaching CORS guidance when browser cross-origin restrictions or network errors occur.
+///
+/// # Arguments
+///
+/// - `&str` - Target endpoint URL requested by the browser.
+/// - `&str` - Raw error string returned by the browser `fetch()` promise or HTTP layer.
+///
+/// # Returns
+///
+/// - `String` - Human-readable diagnostic message with CORS mitigation guidance when applicable.
+#[must_use]
+pub fn format_web_fetch_error(url: &str, raw_err: &str) -> String {
+    let clean_err: &str = raw_err.trim();
+    let lower: String = clean_err.to_ascii_lowercase();
+    let is_cors_or_net: bool = WEB_CORS_ERROR_MARKERS
+        .iter()
+        .any(|marker: &&str| lower.contains(marker));
+    if is_cors_or_net {
+        format!("Web fetch to `{url}` failed ({clean_err}). {WEB_CORS_HINT_SUFFIX}")
+    } else if clean_err.is_empty() {
+        format!("Web fetch to `{url}` failed. {WEB_CORS_HINT_SUFFIX}")
+    } else {
+        clean_err.to_string()
+    }
+}
+
 /// Applies provider authentication, optional JSON content-type, and custom headers to a native `http-request` request builder.
 ///
 /// # Arguments
@@ -2464,33 +2629,9 @@ fn apply_request_headers(
     resolved_key: &str,
     include_json_content_type: bool,
 ) {
-    if include_json_content_type {
-        let _: &mut RequestBuilder = req.header(HEADER_CONTENT_TYPE, MIME_JSON);
-    }
-    match profile.get_wire_api() {
-        ProviderWireApi::OpenAiChat | ProviderWireApi::OpenAiResponses => {
-            if !resolved_key.is_empty() {
-                let _: &mut RequestBuilder = req.header(
-                    HEADER_AUTHORIZATION,
-                    format!("{AUTH_BEARER_PREFIX}{resolved_key}"),
-                );
-            }
-        }
-        ProviderWireApi::AnthropicMessages => {
-            if !resolved_key.is_empty() {
-                let _: &mut RequestBuilder = req.header(HEADER_ANTHROPIC_KEY, resolved_key);
-            }
-            let _: &mut RequestBuilder =
-                req.header(HEADER_ANTHROPIC_VERSION, ANTHROPIC_API_VERSION);
-        }
-        ProviderWireApi::GeminiGenerateContent => {
-            if !resolved_key.is_empty() {
-                let _: &mut RequestBuilder = req.header(HEADER_GEMINI_KEY, resolved_key);
-            }
-        }
-    }
-    for (hk, hv) in profile.get_custom_headers().iter() {
-        let _: &mut RequestBuilder = req.header(hk.as_str(), hv.as_str());
+    for (hk, hv) in build_provider_request_headers(profile, resolved_key, include_json_content_type)
+    {
+        let _: &mut RequestBuilder = req.header(hk, hv);
     }
 }
 
@@ -2555,19 +2696,8 @@ pub fn fetch_dynamic_ui_http_get(_url: &str) -> Result<String, String> {
 /// - `Result<Vec<String>, String>` - Sorted discovered model identifiers or diagnostic error.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn fetch_provider_models(profile: &ModelProviderProfile) -> Result<Vec<String>, String> {
-    profile.validate()?;
-    let base: String = profile.normalized_base_url();
+    let url: String = build_provider_models_url(profile)?;
     let key: String = resolve_profile_api_key(profile);
-    let url: String = match profile.get_wire_api() {
-        ProviderWireApi::AnthropicMessages => {
-            if base.ends_with(ANTHROPIC_V1_SUFFIX) {
-                format!("{base}/models")
-            } else {
-                format!("{base}/v1/models")
-            }
-        }
-        _ => format!("{base}/models"),
-    };
     let client: HttpClient = build_llm_http_client(LLM_PROBE_TIMEOUT_SECS);
     let mut req: RequestBuilder = client.get(&url);
     apply_request_headers(&mut req, profile, &key, false);
@@ -2580,31 +2710,7 @@ pub fn fetch_provider_models(profile: &ModelProviderProfile) -> Result<Vec<Strin
         let snippet: String = body_text.chars().take(240).collect();
         return Err(format!("HTTP {status} from `{url}`: {snippet}"));
     }
-    let parsed: Value = from_str::<Value>(&body_text)
-        .map_err(|err: Error| format!("invalid JSON from `{url}`: {err}"))?;
-    let mut ids: Vec<String> = Vec::new();
-    if let Some(arr) = parsed.get(JKEY_DATA).and_then(|v: &Value| v.as_array()) {
-        for item in arr.iter() {
-            if let Some(id_str) = item.get(JKEY_ID).and_then(|v: &Value| v.as_str()) {
-                ids.push(id_str.to_string());
-            }
-        }
-    }
-    if let Some(arr) = parsed.get(JKEY_MODELS).and_then(|v: &Value| v.as_array()) {
-        for item in arr.iter() {
-            if let Some(name_str) = item.get(JKEY_NAME).and_then(|v: &Value| v.as_str()) {
-                let clean: &str = name_str
-                    .strip_prefix(GEMINI_MODELS_PREFIX)
-                    .unwrap_or(name_str);
-                ids.push(clean.to_string());
-            } else if let Some(id_str) = item.get(JKEY_ID).and_then(|v: &Value| v.as_str()) {
-                ids.push(id_str.to_string());
-            }
-        }
-    }
-    ids.sort();
-    ids.dedup();
-    Ok(ids)
+    parse_provider_models_response(&url, &body_text)
 }
 
 /// WebAssembly stub returning an unsupported error for native HTTP model discovery.
@@ -2680,9 +2786,8 @@ pub fn test_provider_connection(_profile: &ModelProviderProfile) -> ModelConnect
 /// # Returns
 ///
 /// - `bool` - `true` when output was truncated by `max_tokens` / `length` / `MAX_TOKENS`.
-#[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-fn is_truncation_finish_reason(reason: &str) -> bool {
+pub(crate) fn is_truncation_finish_reason(reason: &str) -> bool {
     let trimmed: &str = reason.trim();
     trimmed.eq_ignore_ascii_case(FINISH_REASON_LENGTH)
         || trimmed.eq_ignore_ascii_case(FINISH_REASON_MAX_TOKENS)
@@ -2699,9 +2804,8 @@ fn is_truncation_finish_reason(reason: &str) -> bool {
 /// # Returns
 ///
 /// - `Option<String>` - Serialized arguments string when non-empty.
-#[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-fn extract_json_arguments_text(val: &Value) -> Option<String> {
+pub(crate) fn extract_json_arguments_text(val: &Value) -> Option<String> {
     match val {
         Value::String(s) if !s.is_empty() => Some(s.clone()),
         Value::Object(_) => to_string(val).ok(),
@@ -2718,8 +2822,7 @@ fn extract_json_arguments_text(val: &Value) -> Option<String> {
 /// # Returns
 ///
 /// - `ProviderStepResponse` - Assistant text, tool calls, token counts, and truncation flags.
-#[cfg(not(target_arch = "wasm32"))]
-fn parse_openai_chat_response_detailed(parsed: &Value) -> ProviderStepResponse {
+pub(crate) fn parse_openai_chat_response_detailed(parsed: &Value) -> ProviderStepResponse {
     let prompt_tok: u32 = parsed
         .pointer(JPTR_USAGE_PROMPT_TOKENS)
         .and_then(|v: &Value| v.as_u64())
@@ -2809,8 +2912,7 @@ fn parse_openai_chat_response_detailed(parsed: &Value) -> ProviderStepResponse {
 /// # Returns
 ///
 /// - `ProviderStepResponse` - Assistant text, tool calls, token counts, and truncation flags.
-#[cfg(not(target_arch = "wasm32"))]
-fn parse_openai_responses_payload_detailed(parsed: &Value) -> ProviderStepResponse {
+pub(crate) fn parse_openai_responses_payload_detailed(parsed: &Value) -> ProviderStepResponse {
     let prompt_tok: u32 = parsed
         .pointer(JPTR_USAGE_INPUT_TOKENS)
         .and_then(|v: &Value| v.as_u64())
@@ -2928,8 +3030,7 @@ fn parse_openai_responses_payload_detailed(parsed: &Value) -> ProviderStepRespon
 /// # Returns
 ///
 /// - `ProviderStepResponse` - Assistant text, tool calls, token counts, and truncation flags.
-#[cfg(not(target_arch = "wasm32"))]
-fn parse_anthropic_response_detailed(parsed: &Value) -> ProviderStepResponse {
+pub(crate) fn parse_anthropic_response_detailed(parsed: &Value) -> ProviderStepResponse {
     let base_in: u64 = parsed
         .pointer(JPTR_USAGE_INPUT_TOKENS)
         .and_then(|v: &Value| v.as_u64())
@@ -3044,8 +3145,7 @@ fn parse_anthropic_response_detailed(parsed: &Value) -> ProviderStepResponse {
 /// # Returns
 ///
 /// - `ProviderStepResponse` - Assistant text, reasoning text, tool calls with thought signatures, token counts, and truncation flags.
-#[cfg(not(target_arch = "wasm32"))]
-fn parse_gemini_response_detailed(parsed: &Value) -> ProviderStepResponse {
+pub(crate) fn parse_gemini_response_detailed(parsed: &Value) -> ProviderStepResponse {
     let prompt_tok: u32 = parsed
         .pointer(JPTR_GEMINI_PROMPT_TOKENS)
         .and_then(|v: &Value| v.as_u64())
@@ -3130,6 +3230,54 @@ fn parse_gemini_response_detailed(parsed: &Value) -> ProviderStepResponse {
     resp
 }
 
+/// Parses one non-streaming provider JSON response across all four wire protocols into a [`ProviderStepResponse`].
+///
+/// # Arguments
+///
+/// - `ProviderWireApi` - Active provider wire protocol.
+/// - `&Value` - Decoded upstream JSON response payload.
+///
+/// # Returns
+///
+/// - `ProviderStepResponse` - Assistant text, reasoning text, thinking blocks, tool calls, token counts, and truncation flags.
+#[must_use]
+pub fn parse_provider_response_detailed(
+    wire_api: ProviderWireApi,
+    parsed: &Value,
+) -> ProviderStepResponse {
+    match wire_api {
+        ProviderWireApi::OpenAiChat => parse_openai_chat_response_detailed(parsed),
+        ProviderWireApi::OpenAiResponses => parse_openai_responses_payload_detailed(parsed),
+        ProviderWireApi::AnthropicMessages => parse_anthropic_response_detailed(parsed),
+        ProviderWireApi::GeminiGenerateContent => parse_gemini_response_detailed(parsed),
+    }
+}
+
+/// Parses a complete Server-Sent Events payload slice for `wire_api`, forwarding live `(is_reasoning, text)` chunks through `on_chunk`.
+///
+/// # Arguments
+///
+/// - `ProviderWireApi` - Active provider wire protocol.
+/// - `&str` - Complete SSE text chunk or payload containing one or more `data:` lines.
+/// - `&mut ChunkFn` - Unified live callback invoked with `(false, visible_chunk)` or `(true, reasoning_chunk)`.
+///
+/// # Returns
+///
+/// - `ProviderStepResponse` - Finalized accumulated response across text, reasoning, tool calls, token counts, and truncation flags.
+#[must_use]
+pub fn parse_sse_chunk_for_protocol<ChunkFn>(
+    wire_api: ProviderWireApi,
+    chunk: &str,
+    on_chunk: &mut ChunkFn,
+) -> ProviderStepResponse
+where
+    ChunkFn: FnMut(bool, &str),
+{
+    let mut parser: ProviderSseStreamParser = ProviderSseStreamParser::new(wire_api);
+    parser.push_bytes(chunk.as_bytes(), on_chunk);
+    parser.finish(on_chunk)
+}
+
 /// Reads an OpenAI/Anthropic/Gemini Server-Sent Events stream incrementally using lossy UTF-8 byte framing, invoking `on_chunk(is_reasoning, text)` live.
 ///
 /// # Arguments
@@ -3142,7 +3290,6 @@ fn parse_gemini_response_detailed(parsed: &Value) -> ProviderStepResponse {
 /// # Returns
 ///
 /// - `Result<ProviderStepResponse, String>` - Accumulated assistant text, reasoning text, thinking blocks, losslessly reassembled tool calls, token counts, and truncation flags.
-#[cfg(not(target_arch = "wasm32"))]
 fn read_provider_sse_stream_dispatch<R, ChunkFn>(
     wire_api: ProviderWireApi,
     reader: R,
@@ -3153,21 +3300,7 @@ where
     R: BufRead,
     ChunkFn: FnMut(bool, &str),
 {
-    let mut full_text: String = String::new();
-    let mut full_reasoning: String = String::new();
-    let mut prompt_tokens: u32 = 0;
-    let mut completion_tokens: u32 = 0;
-    let mut cache_read_tokens: u64 = 0;
-    let mut cache_creation_tokens: u64 = 0;
-    let mut was_truncated: bool = false;
-    let mut finish_reason: String = String::new();
-    let mut had_reasoning: bool = false;
-    let mut openai_calls: BTreeMap<usize, (String, String, String)> = BTreeMap::new();
-    let mut anth_calls: BTreeMap<usize, (String, String, String, String)> = BTreeMap::new();
-    let mut anth_thinking: BTreeMap<usize, LlmThinkingBlock> = BTreeMap::new();
-    let mut direct_calls: Vec<LlmToolCall> = Vec::new();
-    let mut responses_final: Option<ProviderStepResponse> = None;
-    let mut think_splitter: ThinkTagStreamSplitter = ThinkTagStreamSplitter::default();
+    let mut parser: ProviderSseStreamParser = ProviderSseStreamParser::new(wire_api);
     let mut buf_reader: R = reader;
     let mut raw_line: Vec<u8> = Vec::new();
     loop {
@@ -3184,467 +3317,9 @@ where
             break;
         }
         let line_cow: std::borrow::Cow<'_, str> = String::from_utf8_lossy(&raw_line);
-        let trimmed: &str = line_cow.trim();
-        let Some(data_raw) = trimmed.strip_prefix(SSE_DATA_PREFIX) else {
-            continue;
-        };
-        let data: &str = data_raw.trim();
-        if data.is_empty() || data == SSE_DONE_SENTINEL {
-            continue;
-        }
-        let Ok(val) = from_str::<Value>(data) else {
-            continue;
-        };
-        match wire_api {
-            ProviderWireApi::OpenAiChat => {
-                if let Some(p) = val
-                    .pointer(JPTR_USAGE_PROMPT_TOKENS)
-                    .and_then(|v: &Value| v.as_u64())
-                {
-                    prompt_tokens = p as u32;
-                }
-                if let Some(c) = val
-                    .pointer(JPTR_USAGE_COMPLETION_TOKENS)
-                    .and_then(|v: &Value| v.as_u64())
-                {
-                    completion_tokens = c as u32;
-                }
-                if let Some(cr) = val
-                    .pointer(JPTR_OPENAI_CHAT_CACHED_TOKENS)
-                    .and_then(|v: &Value| v.as_u64())
-                {
-                    cache_read_tokens = cache_read_tokens.max(cr);
-                }
-                if let Some(fr) = val
-                    .pointer(JPTR_CHOICES_0_FINISH_REASON)
-                    .and_then(|v: &Value| v.as_str())
-                    && !fr.is_empty()
-                {
-                    finish_reason = fr.to_string();
-                    if is_truncation_finish_reason(fr) {
-                        was_truncated = true;
-                    }
-                }
-                if let Some(delta) = val
-                    .pointer(JPTR_CHOICES_0_DELTA)
-                    .or_else(|| val.pointer(JPTR_CHOICES_0_MESSAGE))
-                {
-                    if let Some(r_chunk) = delta
-                        .get(JKEY_REASONING_CONTENT)
-                        .or_else(|| delta.get(JKEY_REASONING))
-                        .and_then(|v: &Value| v.as_str())
-                        && !r_chunk.is_empty()
-                    {
-                        had_reasoning = true;
-                        full_reasoning.push_str(r_chunk);
-                        on_chunk(true, r_chunk);
-                    }
-                    if let Some(chunk) = delta.get(JKEY_CONTENT).and_then(|v: &Value| v.as_str())
-                        && !chunk.is_empty()
-                    {
-                        think_splitter.push_dispatch(
-                            chunk,
-                            &mut |is_reasoning: bool, slice: &str| {
-                                if is_reasoning {
-                                    had_reasoning = true;
-                                    full_reasoning.push_str(slice);
-                                } else {
-                                    full_text.push_str(slice);
-                                }
-                                on_chunk(is_reasoning, slice);
-                            },
-                        );
-                    }
-                    if let Some(tc_arr) = delta
-                        .get(JKEY_TOOL_CALLS)
-                        .and_then(|v: &Value| v.as_array())
-                    {
-                        for item in tc_arr.iter() {
-                            let explicit_idx: Option<usize> = item
-                                .get(JKEY_INDEX)
-                                .and_then(|v: &Value| v.as_u64())
-                                .map(|n: u64| usize::try_from(n).unwrap_or(usize::MAX));
-                            let item_id: Option<&str> = item
-                                .get(JKEY_ID)
-                                .and_then(|v: &Value| v.as_str())
-                                .filter(|s: &&str| !s.is_empty());
-                            let idx: usize = explicit_idx.unwrap_or_else(|| {
-                                if let Some(cid) = item_id {
-                                    if let Some((existing_idx, _)) = openai_calls.iter().find(
-                                        |(_, entry): &(&usize, &(String, String, String))| {
-                                            entry.0.as_str() == cid
-                                        },
-                                    ) {
-                                        *existing_idx
-                                    } else {
-                                        openai_calls
-                                            .keys()
-                                            .next_back()
-                                            .map(|k: &usize| k.saturating_add(1))
-                                            .unwrap_or(0)
-                                    }
-                                } else {
-                                    openai_calls.keys().next_back().copied().unwrap_or(0)
-                                }
-                            });
-                            let entry: &mut (String, String, String) =
-                                openai_calls.entry(idx).or_default();
-                            if let Some(id) = item_id {
-                                entry.0 = id.to_string();
-                            }
-                            if let Some(fn_obj) = item.get(JKEY_FUNCTION) {
-                                if let Some(nm) =
-                                    fn_obj.get(JKEY_NAME).and_then(|v: &Value| v.as_str())
-                                    && !nm.is_empty()
-                                    && entry.1 != nm
-                                {
-                                    entry.1.push_str(nm);
-                                }
-                                if let Some(ar_val) = fn_obj.get(JKEY_ARGUMENTS)
-                                    && let Some(ar) = extract_json_arguments_text(ar_val)
-                                {
-                                    entry.2.push_str(&ar);
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            ProviderWireApi::OpenAiResponses => {
-                let ev_type: &str = val
-                    .get(JKEY_TYPE)
-                    .and_then(|v: &Value| v.as_str())
-                    .unwrap_or("");
-                if ev_type == SSE_EV_RESPONSE_TEXT_DELTA
-                    && let Some(chunk) = val.get(JKEY_DELTA).and_then(|v: &Value| v.as_str())
-                    && !chunk.is_empty()
-                {
-                    full_text.push_str(chunk);
-                    on_chunk(false, chunk);
-                } else if (ev_type == SSE_EV_RESPONSE_REASONING_SUMMARY_DELTA
-                    || ev_type == SSE_EV_RESPONSE_REASONING_TEXT_DELTA)
-                    && let Some(chunk) = val.get(JKEY_DELTA).and_then(|v: &Value| v.as_str())
-                    && !chunk.is_empty()
-                {
-                    had_reasoning = true;
-                    full_reasoning.push_str(chunk);
-                    on_chunk(true, chunk);
-                } else if (ev_type == SSE_EV_RESPONSE_COMPLETED
-                    || ev_type == SSE_EV_RESPONSE_INCOMPLETE)
-                    && let Some(resp_obj) = val.get(JKEY_RESPONSE)
-                {
-                    let mut parsed_resp: ProviderStepResponse =
-                        parse_openai_responses_payload_detailed(resp_obj);
-                    if ev_type == SSE_EV_RESPONSE_INCOMPLETE && !parsed_resp.get_was_truncated() {
-                        let _: &mut ProviderStepResponse = parsed_resp.set_was_truncated(true);
-                    }
-                    responses_final = Some(parsed_resp);
-                }
-            }
-            ProviderWireApi::AnthropicMessages => {
-                let ev_type: &str = val
-                    .get(JKEY_TYPE)
-                    .and_then(|v: &Value| v.as_str())
-                    .unwrap_or("");
-                if ev_type == SSE_EV_MESSAGE_START {
-                    let base_in: u64 = val
-                        .pointer(JPTR_ANTHROPIC_MSG_INPUT_TOKENS)
-                        .and_then(|v: &Value| v.as_u64())
-                        .unwrap_or(0);
-                    let cache_create_in: u64 = val
-                        .pointer(JPTR_ANTHROPIC_MSG_CACHE_CREATION_TOKENS)
-                        .and_then(|v: &Value| v.as_u64())
-                        .unwrap_or(0);
-                    let cache_read_in: u64 = val
-                        .pointer(JPTR_ANTHROPIC_MSG_CACHE_READ_TOKENS)
-                        .and_then(|v: &Value| v.as_u64())
-                        .unwrap_or(0);
-                    let total_in: u64 = base_in
-                        .saturating_add(cache_create_in)
-                        .saturating_add(cache_read_in);
-                    if total_in > 0 {
-                        prompt_tokens = total_in as u32;
-                    }
-                    if cache_create_in > 0 {
-                        cache_creation_tokens = cache_creation_tokens.max(cache_create_in);
-                    }
-                    if cache_read_in > 0 {
-                        cache_read_tokens = cache_read_tokens.max(cache_read_in);
-                    }
-                    if let Some(out_tok) = val
-                        .pointer(JPTR_ANTHROPIC_MSG_OUTPUT_TOKENS)
-                        .and_then(|v: &Value| v.as_u64())
-                        && out_tok > 0
-                    {
-                        completion_tokens = completion_tokens.max(out_tok as u32);
-                    }
-                } else if ev_type == SSE_EV_MESSAGE_DELTA {
-                    let delta_in: u64 = val
-                        .pointer(JPTR_USAGE_INPUT_TOKENS)
-                        .and_then(|v: &Value| v.as_u64())
-                        .unwrap_or(0);
-                    let delta_cc: u64 = val
-                        .pointer(JPTR_USAGE_CACHE_CREATION_INPUT_TOKENS)
-                        .and_then(|v: &Value| v.as_u64())
-                        .unwrap_or(0);
-                    let delta_cr: u64 = val
-                        .pointer(JPTR_USAGE_CACHE_READ_INPUT_TOKENS)
-                        .and_then(|v: &Value| v.as_u64())
-                        .unwrap_or(0);
-                    let delta_total_in: u64 =
-                        delta_in.saturating_add(delta_cc).saturating_add(delta_cr);
-                    if delta_total_in > 0 {
-                        prompt_tokens = prompt_tokens.max(delta_total_in as u32);
-                    }
-                    if delta_cc > 0 {
-                        cache_creation_tokens = cache_creation_tokens.max(delta_cc);
-                    }
-                    if delta_cr > 0 {
-                        cache_read_tokens = cache_read_tokens.max(delta_cr);
-                    }
-                    if let Some(c) = val
-                        .pointer(JPTR_USAGE_OUTPUT_TOKENS)
-                        .and_then(|v: &Value| v.as_u64())
-                    {
-                        completion_tokens = c as u32;
-                    }
-                    if let Some(sr) = val
-                        .pointer(JPTR_ANTHROPIC_DELTA_STOP_REASON)
-                        .and_then(|v: &Value| v.as_str())
-                        && !sr.is_empty()
-                    {
-                        finish_reason = sr.to_string();
-                        if is_truncation_finish_reason(sr) {
-                            was_truncated = true;
-                        }
-                    }
-                } else if ev_type == SSE_EV_CONTENT_BLOCK_START {
-                    let idx: usize = val
-                        .get(JKEY_INDEX)
-                        .and_then(|v: &Value| v.as_u64())
-                        .map(|n: u64| usize::try_from(n).unwrap_or(usize::MAX))
-                        .unwrap_or(0);
-                    if let Some(block) = val.get(JKEY_CONTENT_BLOCK) {
-                        let b_type: &str = block
-                            .get(JKEY_TYPE)
-                            .and_then(|v: &Value| v.as_str())
-                            .unwrap_or("");
-                        if b_type == JVAL_TOOL_USE {
-                            let id: String = block
-                                .get(JKEY_ID)
-                                .and_then(|v: &Value| v.as_str())
-                                .unwrap_or("")
-                                .to_string();
-                            let name: String = block
-                                .get(JKEY_NAME)
-                                .and_then(|v: &Value| v.as_str())
-                                .unwrap_or("")
-                                .to_string();
-                            let initial_json: String = block
-                                .get(JKEY_INPUT)
-                                .filter(|v: &&Value| {
-                                    v.as_object()
-                                        .is_some_and(|obj: &Map<String, Value>| !obj.is_empty())
-                                })
-                                .and_then(|v: &Value| to_string(v).ok())
-                                .unwrap_or_default();
-                            let _: Option<(String, String, String, String)> =
-                                anth_calls.insert(idx, (id, name, String::new(), initial_json));
-                        } else if b_type == JVAL_THINKING {
-                            let init_thinking: String = block
-                                .get(JKEY_THINKING)
-                                .and_then(|v: &Value| v.as_str())
-                                .unwrap_or("")
-                                .to_string();
-                            let init_sig: String = block
-                                .get(JKEY_SIGNATURE)
-                                .and_then(|v: &Value| v.as_str())
-                                .unwrap_or("")
-                                .to_string();
-                            if !init_thinking.is_empty() {
-                                had_reasoning = true;
-                                full_reasoning.push_str(&init_thinking);
-                                on_chunk(true, &init_thinking);
-                            }
-                            let _: Option<LlmThinkingBlock> = anth_thinking
-                                .insert(idx, LlmThinkingBlock::thinking(init_thinking, init_sig));
-                        } else if b_type == JVAL_REDACTED_THINKING {
-                            let data: String = block
-                                .get(JKEY_DATA)
-                                .and_then(|v: &Value| v.as_str())
-                                .unwrap_or("")
-                                .to_string();
-                            if !data.is_empty() {
-                                had_reasoning = true;
-                            }
-                            let _: Option<LlmThinkingBlock> =
-                                anth_thinking.insert(idx, LlmThinkingBlock::redacted(data));
-                        }
-                    }
-                } else if ev_type == SSE_EV_CONTENT_BLOCK_DELTA {
-                    let idx: usize = val
-                        .get(JKEY_INDEX)
-                        .and_then(|v: &Value| v.as_u64())
-                        .map(|n: u64| usize::try_from(n).unwrap_or(usize::MAX))
-                        .unwrap_or(0);
-                    if let Some(delta) = val.get(JKEY_DELTA) {
-                        let d_type: &str = delta
-                            .get(JKEY_TYPE)
-                            .and_then(|v: &Value| v.as_str())
-                            .unwrap_or("");
-                        if d_type == SSE_DELTA_TEXT
-                            && let Some(chunk) =
-                                delta.get(JKEY_TEXT).and_then(|v: &Value| v.as_str())
-                            && !chunk.is_empty()
-                        {
-                            full_text.push_str(chunk);
-                            on_chunk(false, chunk);
-                        } else if d_type == SSE_DELTA_INPUT_JSON
-                            && let Some(part) = delta
-                                .get(JKEY_PARTIAL_JSON)
-                                .and_then(|v: &Value| v.as_str())
-                            && let Some(entry) = anth_calls.get_mut(&idx)
-                        {
-                            entry.2.push_str(part);
-                        } else if d_type == SSE_DELTA_THINKING
-                            && let Some(chunk) =
-                                delta.get(JKEY_THINKING).and_then(|v: &Value| v.as_str())
-                            && !chunk.is_empty()
-                        {
-                            had_reasoning = true;
-                            full_reasoning.push_str(chunk);
-                            on_chunk(true, chunk);
-                            let entry: &mut LlmThinkingBlock =
-                                anth_thinking.entry(idx).or_insert_with(|| {
-                                    LlmThinkingBlock::thinking(String::new(), String::new())
-                                });
-                            entry.get_mut_thinking().push_str(chunk);
-                        } else if d_type == SSE_DELTA_SIGNATURE
-                            && let Some(sig_part) =
-                                delta.get(JKEY_SIGNATURE).and_then(|v: &Value| v.as_str())
-                            && !sig_part.is_empty()
-                        {
-                            let entry: &mut LlmThinkingBlock =
-                                anth_thinking.entry(idx).or_insert_with(|| {
-                                    LlmThinkingBlock::thinking(String::new(), String::new())
-                                });
-                            entry.get_mut_signature().push_str(sig_part);
-                        }
-                    }
-                }
-            }
-            ProviderWireApi::GeminiGenerateContent => {
-                let chunk_resp: ProviderStepResponse = parse_gemini_response_detailed(&val);
-                if !chunk_resp.get_reasoning_text().is_empty() {
-                    had_reasoning = true;
-                    full_reasoning.push_str(chunk_resp.get_reasoning_text());
-                    on_chunk(true, chunk_resp.get_reasoning_text());
-                }
-                if !chunk_resp.get_text().is_empty() {
-                    full_text.push_str(chunk_resp.get_text());
-                    on_chunk(false, chunk_resp.get_text());
-                }
-                for mut call in chunk_resp.get_tool_calls().iter().cloned() {
-                    let next_id: String = format!("gem-call-{}", direct_calls.len());
-                    call.set_call_id(next_id);
-                    direct_calls.push(call);
-                }
-                if chunk_resp.get_prompt_tokens() > 0 {
-                    prompt_tokens = chunk_resp.get_prompt_tokens();
-                }
-                if chunk_resp.get_completion_tokens() > 0 {
-                    completion_tokens = chunk_resp.get_completion_tokens();
-                }
-                if chunk_resp.get_cache_read_tokens() > 0 {
-                    cache_read_tokens = chunk_resp.get_cache_read_tokens();
-                }
-                if !chunk_resp.get_finish_reason().is_empty() {
-                    finish_reason = chunk_resp.get_finish_reason().clone();
-                }
-                if chunk_resp.get_was_truncated() {
-                    was_truncated = true;
-                }
-            }
-        }
+        parser.push_line(line_cow.as_ref(), on_chunk);
     }
-    if wire_api == ProviderWireApi::OpenAiChat {
-        think_splitter.finish_dispatch(&mut |is_reasoning: bool, slice: &str| {
-            if is_reasoning {
-                had_reasoning = true;
-                full_reasoning.push_str(slice);
-            } else {
-                full_text.push_str(slice);
-            }
-            on_chunk(is_reasoning, slice);
-        });
-    }
-    if let Some(mut resp_final) = responses_final {
-        if !full_text.is_empty() {
-            let _: &mut ProviderStepResponse = resp_final.set_text(full_text);
-        }
-        if !full_reasoning.is_empty() {
-            let _: &mut ProviderStepResponse = resp_final
-                .set_reasoning_text(full_reasoning)
-                .set_had_reasoning(true);
-        } else if !resp_final.get_reasoning_text().is_empty() {
-            on_chunk(true, resp_final.get_reasoning_text().as_str());
-        }
-        return Ok(resp_final);
-    }
-    for (idx, (id, name, args)) in openai_calls.into_iter() {
-        if !name.is_empty() {
-            let call_id: String = if id.is_empty() {
-                format!("call_{idx}")
-            } else {
-                id
-            };
-            let args_json: String = if args.trim().is_empty() {
-                EMPTY_JSON_OBJ.to_string()
-            } else {
-                args
-            };
-            direct_calls.push(LlmToolCall::new(call_id, name, args_json));
-        }
-    }
-    for (idx, (id, name, streamed_args, initial_json)) in anth_calls.into_iter() {
-        if !name.is_empty() {
-            let call_id: String = if id.is_empty() {
-                format!("toolu_{idx}")
-            } else {
-                id
-            };
-            let args_json: String = if !streamed_args.trim().is_empty() {
-                streamed_args
-            } else if !initial_json.trim().is_empty() {
-                initial_json
-            } else {
-                EMPTY_JSON_OBJ.to_string()
-            };
-            direct_calls.push(LlmToolCall::new(call_id, name, args_json));
-        }
-    }
-    let thinking_blocks: Vec<LlmThinkingBlock> = anth_thinking
-        .into_values()
-        .filter(|tb: &LlmThinkingBlock| {
-            !tb.get_thinking().is_empty()
-                || !tb.get_signature().is_empty()
-                || !tb.get_data().is_empty()
-        })
-        .collect();
-    let mut out: ProviderStepResponse = ProviderStepResponse::default();
-    let _: &mut ProviderStepResponse = out
-        .set_text(full_text)
-        .set_tool_calls(direct_calls)
-        .set_prompt_tokens(prompt_tokens)
-        .set_completion_tokens(completion_tokens)
-        .set_cache_read_tokens(cache_read_tokens)
-        .set_cache_creation_tokens(cache_creation_tokens)
-        .set_was_truncated(was_truncated)
-        .set_finish_reason(finish_reason)
-        .set_had_reasoning(had_reasoning)
-        .set_reasoning_text(full_reasoning)
-        .set_thinking_blocks(thinking_blocks);
-    Ok(out)
+    Ok(parser.finish(on_chunk))
 }
 
 /// Reads an OpenAI/Anthropic/Gemini Server-Sent Events stream incrementally using lossy UTF-8 byte framing, streaming both visible Markdown deltas (`on_delta`) and model thinking/reasoning chunks (`on_reasoning`) live.
@@ -3660,7 +3335,6 @@ where
 /// # Returns
 ///
 /// - `Result<ProviderStepResponse, String>` - Accumulated assistant text, reasoning text, thinking blocks, losslessly reassembled tool calls, token counts, and truncation flags.
-#[cfg(not(target_arch = "wasm32"))]
 pub fn read_provider_sse_stream_with_reasoning<R, DeltaFn, ReasoningFn>(
     wire_api: ProviderWireApi,
     reader: R,
@@ -3699,7 +3373,6 @@ where
 /// # Returns
 ///
 /// - `Result<ProviderStepResponse, String>` - Accumulated assistant text, reasoning text, thinking blocks, losslessly reassembled tool calls, token counts, and truncation flags.
-#[cfg(not(target_arch = "wasm32"))]
 pub fn read_provider_sse_stream_detailed<R, DeltaFn>(
     wire_api: ProviderWireApi,
     reader: R,
@@ -3731,7 +3404,6 @@ where
 /// # Returns
 ///
 /// - `Result<(String, Vec<LlmToolCall>, u32, u32), String>` - Accumulated assistant text, tool calls, prompt tokens, and completion tokens.
-#[cfg(not(target_arch = "wasm32"))]
 pub fn read_provider_sse_stream<R, DeltaFn>(
     wire_api: ProviderWireApi,
     reader: R,
@@ -4846,12 +4518,8 @@ where
     }
     let parsed: Value = from_str::<Value>(&text_body)
         .map_err(|err: Error| format!("invalid JSON response from `{url}`: {err}"))?;
-    let result: ProviderStepResponse = match profile.get_wire_api() {
-        ProviderWireApi::OpenAiChat => parse_openai_chat_response_detailed(&parsed),
-        ProviderWireApi::OpenAiResponses => parse_openai_responses_payload_detailed(&parsed),
-        ProviderWireApi::AnthropicMessages => parse_anthropic_response_detailed(&parsed),
-        ProviderWireApi::GeminiGenerateContent => parse_gemini_response_detailed(&parsed),
-    };
+    let result: ProviderStepResponse =
+        parse_provider_response_detailed(profile.get_wire_api(), &parsed);
     if !result.get_reasoning_text().is_empty() {
         on_chunk(true, result.get_reasoning_text().as_str());
     }

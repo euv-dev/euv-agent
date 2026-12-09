@@ -163,7 +163,6 @@ pub(crate) struct LiveThreadTick {
 }
 
 /// Completed or disconnected per-thread background LLM run detached from `active_thread_runs` for finalization.
-#[cfg(not(target_arch = "wasm32"))]
 #[derive(Debug)]
 pub(crate) struct FinishedThreadTurn {
     /// Owning conversation thread identifier.
@@ -332,6 +331,11 @@ pub struct AgentClientState {
     #[debug(skip)]
     #[get(skip)]
     pub(crate) active_thread_runs: ActiveThreadRunMap,
+    /// Concurrent per-thread map of in-flight WebAssembly streaming LLM turns keyed by thread ID (`ZERO std::sync::Mutex`).
+    #[cfg(target_arch = "wasm32")]
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) web_active_thread_runs: WebActiveThreadRunMap,
     /// Concurrent per-thread map of suspended LLM tool turns awaiting interactive user permission approvals.
     #[debug(skip)]
     #[get(skip)]
