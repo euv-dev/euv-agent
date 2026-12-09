@@ -39,6 +39,86 @@ impl Default for UserPreferences {
             send_dispatch_mode: SendDispatchMode::Queue,
             ui_locale: AppLocale::Auto,
             auto_hide_chrome_on_scroll: DEFAULT_AUTO_HIDE_CHROME_ON_SCROLL,
+            output_level: ChatOutputLevel::FullProcess,
+        }
+    }
+}
+
+/// Visibility, indexing, and cycling helpers for [`ChatOutputLevel`].
+impl ChatOutputLevel {
+    /// Returns `true` when model reasoning traces should be rendered in Chat.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` only for [`Self::FullProcess`].
+    #[must_use]
+    pub fn shows_reasoning(&self) -> bool {
+        matches!(self, Self::FullProcess)
+    }
+
+    /// Returns `true` when collapsible tool, command, MCP, and vision call cards should be rendered in Chat.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` for [`Self::ToolCalls`] and [`Self::FullProcess`].
+    #[must_use]
+    pub fn shows_tool_calls(&self) -> bool {
+        matches!(self, Self::ToolCalls | Self::FullProcess)
+    }
+
+    /// Returns `true` when per-message token and latency telemetry badges should be rendered in Chat.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` only for [`Self::FullProcess`].
+    #[must_use]
+    pub fn shows_message_tokens(&self) -> bool {
+        matches!(self, Self::FullProcess)
+    }
+
+    /// Maps this output level to its zero-based segmented control index (`0=AiOnly`, `1=ToolCalls`, `2=FullProcess`).
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Zero-based segmented control index.
+    #[must_use]
+    pub fn to_index(&self) -> usize {
+        match self {
+            Self::AiOnly => 0,
+            Self::ToolCalls => 1,
+            Self::FullProcess => 2,
+        }
+    }
+
+    /// Resolves a zero-based segmented control index into a [`ChatOutputLevel`], defaulting out-of-range values to [`Self::FullProcess`].
+    ///
+    /// # Arguments
+    ///
+    /// - `usize` - Zero-based segmented control index.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Corresponding output display level.
+    #[must_use]
+    pub fn from_index(index: usize) -> Self {
+        match index {
+            0 => Self::AiOnly,
+            1 => Self::ToolCalls,
+            _ => Self::FullProcess,
+        }
+    }
+
+    /// Returns the next output display level in the quick-cycle order (`FullProcess -> ToolCalls -> AiOnly -> FullProcess`).
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Next cycled output display level.
+    #[must_use]
+    pub fn next(&self) -> Self {
+        match self {
+            Self::FullProcess => Self::ToolCalls,
+            Self::ToolCalls => Self::AiOnly,
+            Self::AiOnly => Self::FullProcess,
         }
     }
 }

@@ -101,6 +101,17 @@ impl UsageEventSource {
 
 /// Sanitization and normalization helpers for [`SessionUsageEvent`].
 impl SessionUsageEvent {
+    /// Returns the optional remote paired PC identifier when this event originated on a controlled remote host.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&str>` - Remote paired PC identifier slice, or `None` for local usage events.
+    #[must_use]
+    pub fn try_get_remote_pc_id(&self) -> Option<&str> {
+        let Self { remote_pc_id, .. } = self;
+        remote_pc_id.as_deref()
+    }
+
     /// Returns a normalized copy with trimmed metadata and consistent `total_tokens`.
     ///
     /// # Returns
@@ -109,11 +120,17 @@ impl SessionUsageEvent {
     #[must_use]
     pub fn sanitized(&self) -> Self {
         let mut next: Self = self.clone();
+        let trimmed_remote: Option<String> = self
+            .try_get_remote_pc_id()
+            .map(str::trim)
+            .filter(|val: &&str| !val.is_empty())
+            .map(str::to_string);
         let _: &mut Self = next
             .set_thread_id(self.get_thread_id().trim().to_string())
             .set_thread_title(self.get_thread_title().trim().to_string())
             .set_provider_name(self.get_provider_name().trim().to_string())
-            .set_model_id(self.get_model_id().trim().to_string());
+            .set_model_id(self.get_model_id().trim().to_string())
+            .set_remote_pc_id(trimmed_remote);
         let summed: u64 = next
             .get_prompt_tokens()
             .saturating_add(next.get_completion_tokens());

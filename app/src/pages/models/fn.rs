@@ -128,7 +128,6 @@ pub fn mount_models_modal_body(state: &AgentClientState, tokens: ThemeTokens) ->
             } else {
                 let use_btn_style: Style = style! {
                     Width(Length::FitContent)
-                    Height(Length::Px(MOD_ICON_BTN_PX))
                     FlexShrink(0.0)
                 };
                 view! {
@@ -353,7 +352,6 @@ pub fn mount_models_modal_body(state: &AgentClientState, tokens: ThemeTokens) ->
     };
     let save_btn_style: Style = style! {
         Width(Length::FitContent)
-        Height(Length::Px(MOD_ICON_BTN_PX))
         FlexShrink(0.0)
     };
     let save_btn: NodeId = view! {
@@ -433,7 +431,6 @@ pub fn mount_models_modal_body(state: &AgentClientState, tokens: ThemeTokens) ->
         }
         let chip_btn_style: Style = style! {
             Width(Length::FitContent)
-            Height(Length::Px(MOD_ICON_BTN_PX))
             FlexShrink(0.0)
         };
         let mut chip_nodes: Vec<NodeId> = Vec::with_capacity(list.len().min(24));

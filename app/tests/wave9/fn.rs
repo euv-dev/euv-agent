@@ -285,8 +285,8 @@ fn wave9_voice_call_open_close_slide_animations_stable_60hz_clicks_and_unified_m
     let (dl_btn_nid, dl_x, dl_y): (NodeId, f32, f32) =
         find_visible_text_node_and_center(&app, vcall_dl_lbl)
             .expect("voice call download models pill");
-    let flush_btn_nid: NodeId =
-        find_node_by_a11y_label(&app, VCALL_A11Y_FLUSH).expect("voice call paper-airplane button");
+    let spk_btn_nid: NodeId =
+        find_node_by_a11y_label(&app, VCALL_A11Y_SPEAKER).expect("voice call speaker button");
     for tick in 1..=5_u8 {
         let mut s: VoiceCallSnapshot = state.get_voice_call_snapshot().get_untracked();
         let _: &mut VoiceCallSnapshot = s
@@ -297,15 +297,15 @@ fn wave9_voice_call_open_close_slide_animations_stable_60hz_clicks_and_unified_m
     }
     let dl_after_60hz: (NodeId, f32, f32) = find_visible_text_node_and_center(&app, vcall_dl_lbl)
         .expect("download models pill after 60Hz ticks");
-    let flush_after_60hz: NodeId = find_node_by_a11y_label(&app, VCALL_A11Y_FLUSH)
-        .expect("paper-airplane button after 60Hz ticks");
+    let spk_after_60hz: NodeId =
+        find_node_by_a11y_label(&app, VCALL_A11Y_SPEAKER).expect("speaker button after 60Hz ticks");
     assert_eq!(dl_after_60hz.0, dl_btn_nid);
-    assert_eq!(flush_after_60hz, flush_btn_nid);
-    let flush_center: (f32, f32) = app
+    assert_eq!(spk_after_60hz, spk_btn_nid);
+    let spk_center: (f32, f32) = app
         .get_scene()
         .with_read(
             |tree: &SceneTree| {
-                tree.node_screen_bounds(flush_after_60hz).map(|b: Rect| {
+                tree.node_screen_bounds(spk_after_60hz).map(|b: Rect| {
                     (
                         b.get_x() + b.get_width() * 0.5,
                         b.get_y() + b.get_height() * 0.5,
@@ -314,16 +314,11 @@ fn wave9_voice_call_open_close_slide_animations_stable_60hz_clicks_and_unified_m
             },
             None,
         )
-        .expect("flush button bounds");
-    click_at(&mut app, flush_center.0, flush_center.1);
+        .expect("speaker button bounds");
+    assert!(state.get_voice_call_speaker_enabled().get_untracked());
+    click_at(&mut app, spk_center.0, spk_center.1);
     let _: FrameStats = app.step_frame().unwrap();
-    assert!(
-        !state
-            .get_voice_call_snapshot()
-            .get_untracked()
-            .get_status_hint()
-            .is_empty()
-    );
+    assert!(!state.get_voice_call_speaker_enabled().get_untracked());
     click_at(&mut app, dl_x, dl_y);
     let _: FrameStats = app.step_frame().unwrap();
     let hint_after_dl: String = state
@@ -1076,7 +1071,6 @@ fn wave9_all_viewports_all_screens_light_dark_ui_consistency_audit() {
             let set_loc: AppLocale = state.active_locale_untracked();
             for tab_lbl in [
                 t(set_loc, I18N_KEY_SET_TAB_THEME),
-                t(set_loc, I18N_KEY_SET_TAB_LAYOUT),
                 t(set_loc, I18N_KEY_SET_TAB_CONTEXT),
                 t(set_loc, I18N_KEY_SET_TAB_PEER),
             ] {

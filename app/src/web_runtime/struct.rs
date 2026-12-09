@@ -1,0 +1,60 @@
+use super::*;
+
+/// Per-thread in-flight WebAssembly streaming LLM run backed by browser `AbortController` and reactive signal updates (`ZERO std::sync::Mutex`).
+#[cfg(target_arch = "wasm32")]
+#[derive(CustomDebug, Data)]
+pub struct WebActiveThreadRun {
+    /// Monotonic generation counter discarding cancelled or superseded async callbacks.
+    #[get(type(copy))]
+    pub(crate) generation: u64,
+    /// Browser `AbortController` cancelling the active `fetch()` request immediately on Stop.
+    #[debug(skip)]
+    pub(crate) abort_controller: AbortController,
+    /// Cooperative local cancellation flag checked between `ReadableStream` chunks and tool steps.
+    #[debug(skip)]
+    pub(crate) cancel_flag: Rc<Cell<bool>>,
+    /// Unix epoch millisecond timestamp when this Web turn started.
+    #[get(type(copy))]
+    pub(crate) started_at_ms: u64,
+    /// Display author label for this thread's active streaming assistant turn.
+    pub(crate) streaming_author: String,
+    /// Accumulated live assistant Markdown reply buffer for this thread.
+    pub(crate) streaming_text: String,
+    /// Accumulated live model thinking or reasoning buffer for this thread.
+    pub(crate) streaming_reasoning: String,
+    /// Live in-flight and completed tool call records emitted during this turn.
+    pub(crate) live_call_records: Vec<AgentCallRecord>,
+    /// Live dynamically mounted [`DynamicUiBlock`] instances emitted mid-turn via `render_euv_ui`.
+    pub(crate) streaming_dynamic_blocks: Vec<DynamicUiBlock>,
+    /// Chronological live timeline preserving exact arrival order of reasoning, text, calls, and dynamic blocks.
+    pub(crate) live_timeline: Vec<ChatTimelineSegment>,
+    /// FIFO queue of follow-up user prompts waiting for this thread's active turn to complete cleanly.
+    pub(crate) queued_prompts: Vec<String>,
+    /// Concise active stage or tool label displayed in the sidebar while running.
+    pub(crate) active_tool_hint: String,
+    /// Provider display name captured when this turn started.
+    pub(crate) provider_name: String,
+    /// Model identifier captured when this turn started.
+    pub(crate) model_id: String,
+    /// Whether this turn was initiated during an active Voice Call session.
+    #[get(type(copy))]
+    pub(crate) voice_call_bound: bool,
+    /// Optional paired remote PC target used to dispatch best-effort remote cancel on stop.
+    pub(crate) remote_peer: Option<PairedPcProfile>,
+}
+
+/// Active browser live media stream and offscreen `<video>` capture surface for Web Camera or Screen Share.
+#[cfg(target_arch = "wasm32")]
+#[derive(CustomDebug)]
+pub(crate) struct WebLiveMediaHandle {
+    /// Active browser `MediaStream` whose tracks are stopped when capture ends.
+    #[debug(skip)]
+    pub(crate) stream: MediaStream,
+    /// Hidden `<video>` element playing the live stream for zero-prompt periodic frame snapshots.
+    #[debug(skip)]
+    pub(crate) video: HtmlVideoElement,
+    /// Active camera lens orientation (`Some(facing)` for Camera, `None` for Screen Share).
+    pub(crate) facing: Option<CameraFacing>,
+    /// Epoch millisecond timestamp of the most recently captured frame.
+    pub(crate) last_frame_ms: u64,
+}

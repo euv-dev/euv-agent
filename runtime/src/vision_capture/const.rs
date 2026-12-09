@@ -41,6 +41,28 @@ pub const VISION_PREVIEW_MAX_EDGE_PX: u32 = 240;
 /// Maximum accepted raw encoded vision frame byte size (12 MiB safety cap).
 pub const VISION_MAX_FRAME_BYTES: usize = 12 * 1024 * 1024;
 
+/// Target maximum encoded JPEG byte size for live LLM multimodal payloads (500 KiB).
+pub const VISION_TARGET_MAX_LLM_BYTES: usize = 500 * 1024;
+
+/// Maximum age in seconds before a cached live vision frame is refreshed automatically on send.
+pub const VISION_FRAME_FRESH_MAX_AGE_SECS: u64 = 10;
+
+/// User context cue appended when a live screen share screenshot is attached to an outgoing turn.
+pub const LIVE_SCREEN_SHARE_USER_HINT: &str = "[Live Screen Share attached - inspect the attached screenshot image directly to answer the user's question about their screen.]";
+
+/// User context cue appended when a live camera frame is attached to an outgoing turn.
+pub const LIVE_CAMERA_USER_HINT: &str =
+    "[Live Camera attached - inspect the attached camera image directly.]";
+
+/// Actionable macOS error returned when `screencapture` fails or outputs an empty file due to missing Screen Recording permission.
+pub const ERR_VISION_MACOS_SCREEN_RECORDING_PERMISSION: &str = "Unable to capture the macOS screen. Grant Screen Recording permission in System Settings -> Privacy & Security -> Screen Recording, then restart euv-agent.";
+
+/// Metadata mode string indicating distinct hardware front/back camera lenses are active.
+pub const VISION_FLIP_MODE_HARDWARE: &str = "hardware_lens";
+
+/// Metadata mode string indicating single-camera horizontal mirror flip mode is active.
+pub const VISION_FLIP_MODE_SINGLE_MIRROR: &str = "single_camera_mirror";
+
 /// Canonical string identifier for the front camera facing.
 pub const CAMERA_FACING_FRONT_STR: &str = "front";
 
@@ -115,6 +137,12 @@ pub(crate) const VKEY_CAPTURED_AT: &str = "captured_at_epoch_secs";
 
 /// JSON key `attached_for_vision`.
 pub(crate) const VKEY_ATTACHED_FOR_VISION: &str = "attached_for_vision";
+
+/// JSON key `mirrored`.
+pub(crate) const VKEY_MIRRORED: &str = "mirrored";
+
+/// JSON key `flip_mode`.
+pub(crate) const VKEY_FLIP_MODE: &str = "flip_mode";
 
 /// JSON key `camera_enabled`.
 pub(crate) const VKEY_CAMERA_ENABLED: &str = "camera_enabled";
@@ -318,6 +346,38 @@ pub(crate) const ARG_SIPS_FORMAT: &str = "format";
 #[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
 pub(crate) const ARG_SIPS_OUT: &str = "--out";
 
+/// macOS `sips` format options keyword `"formatOptions"`.
+#[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
+pub(crate) const ARG_SIPS_FORMAT_OPTIONS: &str = "formatOptions";
+
+/// macOS `sips` JPEG format name `"jpeg"`.
+#[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
+pub(crate) const ARG_SIPS_JPEG_FORMAT: &str = "jpeg";
+
+/// macOS `sips` standard JPEG quality percentage `"78"`.
+#[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
+pub(crate) const ARG_SIPS_JPEG_QUALITY_STD: &str = "78";
+
+/// macOS `sips` compact fallback JPEG quality percentage `"58"`.
+#[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
+pub(crate) const ARG_SIPS_JPEG_QUALITY_COMPACT: &str = "58";
+
+/// macOS `sips` horizontal flip direction `"horizontal"`.
+#[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
+pub(crate) const ARG_SIPS_HORIZONTAL: &str = "horizontal";
+
+/// macOS `sips` compact fallback maximum dimension `"960"`.
+#[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
+pub(crate) const VISION_COMPACT_DIM_ARG: &str = "960";
+
+/// Substring markers indicating macOS `screencapture` failed due to Screen Recording permissions.
+pub(crate) const MACOS_SCREENCAPTURE_DENIED_MARKERS: [&str; 4] = [
+    "could not create image",
+    "not permitted",
+    "permission",
+    "denied",
+];
+
 /// `ffmpeg` input format flag for AVFoundation.
 #[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
 pub(crate) const ARG_FFMPEG_AVFOUNDATION: &str = "avfoundation";
@@ -347,9 +407,17 @@ pub(crate) const ARG_FFMPEG_VIDEO_SIZE: &str = "-video_size";
 pub(crate) const ARG_FFMPEG_DEFAULT_SIZE: &str = "1280x720";
 
 /// `ffmpeg` scale filter prefix for bounding maximum edge.
-#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub(crate) const ARG_FFMPEG_SCALE_FILTER_1280: &str =
     "scale='min(1280,iw)':'min(1280,ih)':force_original_aspect_ratio=decrease";
+
+/// `ffmpeg` horizontally mirrored scale filter for single-camera front selfie mode.
+pub(crate) const ARG_FFMPEG_HFLIP_SCALE_FILTER_1280: &str =
+    "hflip,scale='min(1280,iw)':'min(1280,ih)':force_original_aspect_ratio=decrease";
+
+/// `ffmpeg` compact fallback scale filter for oversized screenshots.
+#[cfg(all(not(target_arch = "wasm32"), target_os = "linux"))]
+pub(crate) const ARG_FFMPEG_SCALE_FILTER_960: &str =
+    "scale='min(960,iw)':'min(960,ih)':force_original_aspect_ratio=decrease";
 
 /// `ffmpeg` preview scale filter bounding thumbnail to 240px.
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]

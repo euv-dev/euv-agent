@@ -16,7 +16,6 @@ pub type LlmCancelFlagSlot = Rc<RefCell<Option<Arc<AtomicBool>>>>;
 pub type ActiveThreadRunMap = Rc<RefCell<BTreeMap<String, ActiveThreadRun>>>;
 
 /// Cloned live UI hydration snapshot for an active running thread (`author`, `text`, `reasoning`, `calls`, `queued_prompts`, `dynamic_blocks`, `live_timeline`).
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) type ActiveThreadLiveSnapshot = (
     String,
     String,
@@ -60,6 +59,11 @@ pub type PendingVoiceEventSlot = Rc<RefCell<Vec<Receiver<VoiceAsyncEvent>>>>;
 /// Pending UI-thread client-control action paired with a one-shot response sender so background LLM workers never block on locks.
 #[cfg(not(target_arch = "wasm32"))]
 pub type PendingClientControlRequest = (ClientControlAction, Sender<Result<Value, String>>);
+
+/// Pending client-control action tagged with its owning conversation thread identifier for strict remote isolation.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) type ScopedClientControlRequest =
+    (String, ClientControlAction, Sender<Result<Value, String>>);
 
 /// Channel pair carrying a single UI-thread client-control JSON result back to the calling background LLM worker.
 #[cfg(not(target_arch = "wasm32"))]
@@ -110,9 +114,9 @@ pub type AndroidVisionCaptureCallback =
 /// Optional registered host-native live vision capture callback slot.
 pub type AndroidVisionCaptureSlot = Rc<RefCell<Option<AndroidVisionCaptureCallback>>>;
 
-/// Background live vision capture completion payload carrying `(source, result)`.
+/// Background live vision capture completion payload carrying `(source, facing_generation, result)`.
 #[cfg(not(target_arch = "wasm32"))]
-pub type VisionCaptureAsyncOutcome = (VisionCaptureSource, Result<LiveVisionFrame, String>);
+pub type VisionCaptureAsyncOutcome = (VisionCaptureSource, u64, Result<LiveVisionFrame, String>);
 
 /// Non-blocking UI-thread queue of in-flight desktop live vision capture channels (`ZERO std::sync::Mutex`).
 #[cfg(not(target_arch = "wasm32"))]
@@ -121,6 +125,19 @@ pub type PendingVisionCaptureSlot = Rc<RefCell<Vec<Receiver<VisionCaptureAsyncOu
 /// Last live-preview refresh timestamp slot used for periodic background preview ticks on native hosts.
 #[cfg(not(target_arch = "wasm32"))]
 pub type LastVisionRefreshSlot = Rc<Cell<Option<Instant>>>;
+
+/// Thread-safe shared [`FullConfigTransferEnvelope`] snapshot served by `GET /api/v1/config/export` on the local bridge.
+pub type SharedConfigExportSlot = Arc<RwLock<FullConfigTransferEnvelope>>;
+
+/// Lightweight filesystem `(mtime_nanos, byte_len)` fingerprint registry used for zero-echo live config hot-reload.
+pub type LiveConfigFingerprintMap = BTreeMap<PathBuf, (u128, u64)>;
+
+/// UI-thread shared slot storing the last observed filesystem fingerprints of watched configuration files.
+pub type LiveConfigFingerprintSlot = Rc<RefCell<LiveConfigFingerprintMap>>;
+
+/// Last filesystem hot-reload check timestamp slot enforcing the 500ms polling cadence on native hosts.
+#[cfg(not(target_arch = "wasm32"))]
+pub type LastConfigHotReloadSlot = Rc<Cell<Option<Instant>>>;
 
 /// Active thread fields extracted while hydrating persisted conversation history on boot.
 pub(crate) type RestoredActiveThreadFields = (

@@ -75,4 +75,8 @@ pub struct UserPreferences {
     #[serde(default = "default_auto_hide_chrome")]
     #[get(type(copy))]
     pub(crate) auto_hide_chrome_on_scroll: bool,
+    /// Active Chat timeline output verbosity level (`ai_only`, `tool_calls`, or `full_process`).
+    #[serde(default)]
+    #[get(type(copy))]
+    pub(crate) output_level: ChatOutputLevel,
 }

@@ -202,3 +202,90 @@ fn remote_pair_claim_chat_stream_cancel_and_pc_file_write_e2e() {
     server.stop();
     let _: Result<(), io::Error> = fs::remove_dir_all(&pc_ws);
 }
+
+#[test]
+fn bridge_serves_authenticated_config_export_remote_approvals_and_remote_state() {
+    let pc_ws: PathBuf = make_temp_dir("bridge-config-isolation");
+    let pc_engine: AgentRuntimeEngine = AgentRuntimeEngine::create(
+        pc_ws.clone(),
+        None,
+        DevicePlatform::MacOs,
+        PermissionMode::AskAlways,
+    );
+    let mut server: PeerBridgeServer = PeerBridgeServer::start(
+        "127.0.0.1:0",
+        "sync-token-42".to_string(),
+        pc_engine.clone(),
+    )
+    .unwrap();
+    server.set_active_model_label("claude-sonnet-4".to_string());
+    let client: PeerBridgeClient =
+        PeerBridgeClient::new(server.endpoint_url(), "sync-token-42".to_string());
+    assert!(client.fetch_config_export().is_err());
+    server.set_config_exporter(Arc::new(|| Err("temporary export error".to_string())));
+    assert!(client.fetch_config_export().is_err());
+    let mut expected_env: FullConfigTransferEnvelope = FullConfigTransferEnvelope::default();
+    let _: &mut FullConfigTransferEnvelope = expected_env
+        .set_source_device("Host Mac Studio".to_string())
+        .set_exported_at(1_733_800_000)
+        .set_permission_mode(PermissionMode::AutoSafe);
+    let env_for_srv: FullConfigTransferEnvelope = expected_env.clone();
+    server.set_config_exporter(Arc::new(move || Ok(env_for_srv.clone())));
+    let bad_client: PeerBridgeClient =
+        PeerBridgeClient::new(server.endpoint_url(), "wrong-token".to_string());
+    assert!(bad_client.fetch_config_export().is_err());
+    assert!(bad_client.fetch_remote_state().is_err());
+    let bad_resolve: RemoteApprovalResolveRequest =
+        RemoteApprovalResolveRequest::new("apr-bad".to_string(), true, false);
+    assert!(bad_client.resolve_remote_approval(&bad_resolve).is_err());
+    let exported: FullConfigTransferEnvelope = client.fetch_config_export().unwrap();
+    assert_eq!(exported.get_source_device(), "Host Mac Studio");
+    assert_eq!(exported.get_exported_at(), 1_733_800_000);
+    assert_eq!(exported.get_permission_mode(), PermissionMode::AutoSafe);
+    let state_before: RemoteHostStateSnapshot = client.fetch_remote_state().unwrap();
+    assert_eq!(state_before.get_active_model_label(), "claude-sonnet-4");
+    assert_eq!(
+        state_before.get_permission_mode(),
+        PermissionMode::AskAlways
+    );
+    let bad_json_url: String = format!(
+        "{}{}",
+        server.endpoint_url(),
+        PAIR_APPROVALS_RESOLVE_HTTP_PATH
+    );
+    let raw_http: HttpClient = HttpClient::builder().timeout(3_000).build();
+    let mut raw_req: RequestBuilder = raw_http.post(&bad_json_url);
+    let _: &mut RequestBuilder = raw_req
+        .header("authorization", "Bearer sync-token-42")
+        .body(b"{not-valid-json".to_vec());
+    let raw_resp: HttpResponse = raw_req.send().unwrap();
+    assert_eq!(raw_resp.get_status_code(), 400);
+    let gated_write: AgentRpcResponse = pc_engine.dispatch_rpc(AgentRpcRequest::WriteFile {
+        path: "isolated_remote.txt".to_string(),
+        content: "remote approved\n".to_string(),
+        origin_device: "controller-mobile".to_string(),
+    });
+    let approval_id: String = match gated_write {
+        AgentRpcResponse::FileWriteResult(outcome) => {
+            outcome.pending_approval_id().unwrap().to_string()
+        }
+        other => panic!("expected FileWriteResult, got {other:?}"),
+    };
+    assert!(!approval_id.is_empty());
+    let resolve_req: RemoteApprovalResolveRequest =
+        RemoteApprovalResolveRequest::new(approval_id, true, true);
+    let resolved: AgentRpcResponse = client.resolve_remote_approval(&resolve_req).unwrap();
+    assert!(matches!(resolved, AgentRpcResponse::FileWriteResult(_)));
+    let written: String = fs::read_to_string(pc_ws.join("isolated_remote.txt")).unwrap();
+    assert_eq!(written, "remote approved\n");
+    let state_after: RemoteHostStateSnapshot = client.fetch_remote_state().unwrap();
+    assert_eq!(state_after.get_permission_mode(), PermissionMode::Yolo);
+    let closed_url: String = server.endpoint_url();
+    server.stop();
+    let dead_client: PeerBridgeClient =
+        PeerBridgeClient::new(closed_url, "sync-token-42".to_string());
+    assert!(dead_client.fetch_config_export().is_err());
+    assert!(dead_client.fetch_remote_state().is_err());
+    assert!(dead_client.resolve_remote_approval(&bad_resolve).is_err());
+    let _: Result<(), io::Error> = fs::remove_dir_all(&pc_ws);
+}

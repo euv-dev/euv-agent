@@ -3,7 +3,7 @@ members = ["protocol", "kernel", "runtime", "plugins", "app"]
 resolver = "3"
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 readme = "README.md"
 edition = "2024"
 authors = ["vshengbro"]
@@ -12,14 +12,14 @@ repository = "https://github.com/vshengbro/euv-agent.git"
 exclude = ["target", "sh", ".github"]
 
 [workspace.dependencies]
-euv = { path = "../euv" }
-euv-ui = { path = "../euv/ui" }
-euv-automation = { path = "../euv/automation" }
+euv = { path = "../euv", version = "0.64.0" }
 http-request = { path = "../hyperlane/request" }
-euv-agent-kernel = { path = "kernel", version = "0.1.0" }
-euv-agent-plugins = { path = "plugins", version = "0.1.0" }
-euv-agent-runtime = { path = "runtime", version = "0.1.0" }
-euv-agent-protocol = { path = "protocol", version = "0.1.0" }
+euv-ui = { path = "../euv/ui", version = "0.64.0" }
+euv-agent-kernel = { path = "kernel", version = "0.2.0" }
+euv-agent-plugins = { path = "plugins", version = "0.2.0" }
+euv-agent-runtime = { path = "runtime", version = "0.2.0" }
+euv-agent-protocol = { path = "protocol", version = "0.2.0" }
+euv-automation = { path = "../euv/automation", version = "0.64.0" }
 
 chrono = "0.4.45"
 flate2 = "1.1.11"
@@ -33,26 +33,50 @@ console_error_panic_hook = "0.1.7"
 serde = { version = "1.0.229", features = ["derive"] }
 tokio = { version = "1.54.1", default-features = false, features = ["sync"] }
 web-sys = { version = "0.3.107", features = [
+    "Url",
+    "Blob",
+    "File",
+    "Node",
     "Event",
     "Window",
     "DomRect",
     "Element",
+    "Headers",
+    "Request",
     "Storage",
     "Document",
+    "FileList",
     "Location",
     "Response",
+    "Clipboard",
+    "ImageData",
+    "Navigator",
+    "FileReader",
     "WheelEvent",
+    "AbortSignal",
     "EventSource",
     "EventTarget",
     "HtmlElement",
+    "MediaStream",
     "Performance",
     "RequestInit",
     "RequestMode",
+    "MediaDevices",
     "MessageEvent",
     "PointerEvent",
     "KeyboardEvent",
     "MediaQueryList",
+    "ReadableStream",
+    "AbortController",
+    "BlobPropertyBag",
+    "HtmlInputElement",
+    "HtmlVideoElement",
+    "MediaStreamTrack",
+    "HtmlAnchorElement",
     "HtmlCanvasElement",
+    "MediaStreamConstraints",
+    "CanvasRenderingContext2d",
+    "ReadableStreamDefaultReader",
 ] }
 
 [profile.dev]

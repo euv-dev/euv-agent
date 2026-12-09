@@ -1,0 +1,79 @@
+use super::*;
+
+/// Deterministic visual and telemetry node in the live Agent Call Topology Graph.
+#[derive(Clone, Data, Debug, Default, New, PartialEq)]
+pub struct AgentTopologyNode {
+    /// Stable unique identifier for graph edges and interactive selection.
+    pub(crate) id: String,
+    /// Concise display label painted inside the node card.
+    pub(crate) label: String,
+    /// Short functional role badge (for example `Coordinator`, `Swarm`, `A2A`, `MCP`, or `Tool`).
+    pub(crate) role_badge: String,
+    /// Hierarchical layer placement controlling vertical band assignment.
+    #[get(type(copy))]
+    pub(crate) layer: TopologyNodeLayer,
+    /// Current aggregate execution status controlling indicator color.
+    #[get(type(copy))]
+    pub(crate) status: TopologyNodeStatus,
+    /// Total number of calls or delegations associated with this node.
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) call_count: usize,
+    /// Number of failed, cancelled, or killed executions associated with this node.
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) failed_count: usize,
+    /// Cumulative execution latency in milliseconds across calls targeting this node.
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) total_duration_ms: u64,
+    /// Most recent invoked tool name, delegation target, or role summary.
+    #[new(skip)]
+    pub(crate) latest_target: String,
+    /// Concise preview of the latest output, error, or board message.
+    #[new(skip)]
+    pub(crate) latest_preview: String,
+    /// Deterministic normalized horizontal center coordinate in `(0.0, 1.0)`.
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) norm_x: f32,
+    /// Deterministic normalized vertical center coordinate in `(0.0, 1.0)`.
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) norm_y: f32,
+}
+
+/// Directed weighted call edge linking two nodes in the live Agent Call Topology Graph.
+#[derive(Clone, Data, Debug, Default, New, PartialEq)]
+pub struct AgentTopologyEdge {
+    /// Source node identifier (caller or delegator).
+    pub(crate) from_id: String,
+    /// Destination node identifier (callee, peer, MCP server, or tool domain).
+    pub(crate) to_id: String,
+    /// Total directed invocations or messages along this edge.
+    #[get(type(copy))]
+    pub(crate) call_count: usize,
+    /// `true` while an active running call or working delegation is traversing this edge.
+    #[get(type(copy))]
+    pub(crate) active_running: bool,
+    /// Count of failed or cancelled calls along this edge.
+    #[get(type(copy))]
+    pub(crate) failed_count: usize,
+    /// Cumulative latency in milliseconds across calls along this edge.
+    #[get(type(copy))]
+    pub(crate) total_duration_ms: u64,
+    /// Latest call target or message label associated with this edge.
+    pub(crate) latest_label: String,
+}
+
+/// Complete layered directed graph snapshot rendered by the live GPU-vector Agent Call Topology inspector.
+#[derive(Clone, Data, Debug, Default, New, PartialEq)]
+pub struct AgentCallTopologyGraph {
+    /// Ordered layer-sorted topology nodes with precomputed normalized `(x, y)` coordinates.
+    pub(crate) nodes: Vec<AgentTopologyNode>,
+    /// Directed call and delegation edges connecting nodes across layers.
+    pub(crate) edges: Vec<AgentTopologyEdge>,
+    /// `true` while any streaming call or Swarm worker is actively running.
+    #[get(type(copy))]
+    pub(crate) live_active: bool,
+}

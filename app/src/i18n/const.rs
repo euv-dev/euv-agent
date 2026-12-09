@@ -301,13 +301,10 @@ pub const I18N_KEY_EXPLORER_CLOSE: &str = "explorer.btn_close";
 /// Translation key for settings Theme tab.
 pub const I18N_KEY_SET_TAB_THEME: &str = "settings.tab_appearance";
 
-/// Translation key for settings Layout tab.
-pub const I18N_KEY_SET_TAB_LAYOUT: &str = "settings.tab_layout";
-
-/// Translation key for settings Context tab.
+/// Translation key for settings Agent & Context tab.
 pub const I18N_KEY_SET_TAB_CONTEXT: &str = "settings.tab_persona";
 
-/// Translation key for settings Peer tab.
+/// Translation key for settings System & Pairing tab.
 pub const I18N_KEY_SET_TAB_PEER: &str = "settings.tab_peer";
 
 /// Translation key for settings Theme section title.
@@ -322,47 +319,11 @@ pub const I18N_KEY_SET_SEC_SCHEMES: &str = "settings.sec_schemes";
 /// Translation key for settings Schemes section subtitle.
 pub const I18N_KEY_SET_SEC_SCHEMES_SUB: &str = "settings.sec_schemes_sub";
 
-/// Translation key for settings Geometry section title.
-pub const I18N_KEY_SET_SEC_GEOMETRY: &str = "settings.sec_geometry";
-
 /// Translation key for settings Color Mode row.
 pub const I18N_KEY_SET_ROW_DARK: &str = "settings.row_dark";
 
 /// Translation key for settings Color Mode description.
 pub const I18N_KEY_SET_ROW_DARK_DESC: &str = "settings.row_dark_desc";
-
-/// Translation key for settings Reduced Motion row.
-pub const I18N_KEY_SET_ROW_MOTION: &str = "settings.row_motion";
-
-/// Translation key for settings Reduced Motion description.
-pub const I18N_KEY_SET_ROW_MOTION_DESC: &str = "settings.row_motion_desc";
-
-/// Translation key for settings UI Density field label.
-pub const I18N_KEY_SET_FIELD_DENSITY: &str = "settings.field_density";
-
-/// Translation key for settings Corner Radius field label.
-pub const I18N_KEY_SET_FIELD_RADIUS: &str = "settings.field_radius";
-
-/// Translation key for settings Font Scale field label.
-pub const I18N_KEY_SET_FIELD_FONT: &str = "settings.field_font";
-
-/// Translation key for compact UI density option.
-pub const I18N_KEY_SET_OPT_COMPACT: &str = "settings.opt_compact";
-
-/// Translation key for comfortable UI density option.
-pub const I18N_KEY_SET_OPT_COMFORTABLE: &str = "settings.opt_comfortable";
-
-/// Translation key for spacious UI density option.
-pub const I18N_KEY_SET_OPT_SPACIOUS: &str = "settings.opt_spacious";
-
-/// Translation key for sharp corner radius option.
-pub const I18N_KEY_SET_OPT_SHARP: &str = "settings.opt_sharp";
-
-/// Translation key for balanced corner radius option.
-pub const I18N_KEY_SET_OPT_BALANCED: &str = "settings.opt_balanced";
-
-/// Translation key for rounded corner radius option.
-pub const I18N_KEY_SET_OPT_ROUNDED: &str = "settings.opt_rounded";
 
 /// Translation key for settings Reset Defaults button.
 pub const I18N_KEY_SET_BTN_RESET: &str = "settings.btn_reset";
@@ -526,6 +487,24 @@ pub const I18N_KEY_VOICE_EMPTY_CAPTION: &str = "voice.empty_caption";
 /// Translation key for Voice Call muted caption.
 pub const I18N_KEY_VOICE_MUTED_CAPTION: &str = "voice.muted_caption";
 
+/// Translation key for Voice Call Speaker toggle button.
+pub const I18N_KEY_VOICE_BTN_SPEAKER: &str = "voice.btn_speaker";
+
+/// Translation key for Voice Call End button.
+pub const I18N_KEY_VOICE_BTN_END: &str = "voice.btn_end";
+
+/// Translation key for Voice Call Mute button.
+pub const I18N_KEY_VOICE_BTN_MUTE: &str = "voice.btn_mute";
+
+/// Translation key for Voice Call Unmute button.
+pub const I18N_KEY_VOICE_BTN_UNMUTE: &str = "voice.btn_unmute";
+
+/// Translation key for Voice Call Minimize button.
+pub const I18N_KEY_VOICE_BTN_MINIMIZE: &str = "voice.btn_minimize";
+
+/// Translation key for Voice Call floating mini-pill restore button.
+pub const I18N_KEY_VOICE_RETURN_TO_CALL: &str = "voice.return_to_call";
+
 /// Translation key for Logs page title.
 pub const I18N_KEY_LOGS_TITLE: &str = "logs.page_title";
 
@@ -568,11 +547,239 @@ pub const I18N_KEY_VISION_CAPTURING: &str = "vision.capturing";
 /// Translation key for active live vision attachment hint.
 pub const I18N_KEY_VISION_LIVE_HINT: &str = "vision.live_attached_hint";
 
-/// Translation key for Settings Appearance toggle controlling scroll-to-hide navigation bar and composer dock.
-pub const I18N_KEY_SET_ROW_AUTO_HIDE_CHROME: &str = "settings.row_auto_hide_chrome";
+/// Translation key for Settings Output Display Level section heading.
+pub const I18N_KEY_SET_SEC_OUTPUT_LEVEL: &str = "settings.sec_output_level";
 
-/// Translation key for the subtle floating pill button revealing hidden top navigation bar and composer dock.
-pub const I18N_KEY_CHAT_REVEAL_CHROME: &str = "chat.reveal_chrome";
+/// Translation key for `ChatOutputLevel::AiOnly` short option label.
+pub const I18N_KEY_SET_OUTPUT_AI_ONLY: &str = "settings.output_level_ai_only";
+
+/// Translation key for `ChatOutputLevel::ToolCalls` short option label.
+pub const I18N_KEY_SET_OUTPUT_TOOL_CALLS: &str = "settings.output_level_tool_calls";
+
+/// Translation key for `ChatOutputLevel::FullProcess` short option label.
+pub const I18N_KEY_SET_OUTPUT_FULL_PROCESS: &str = "settings.output_level_full_process";
+
+/// Translation key for `ChatOutputLevel::AiOnly` full explanation description.
+pub const I18N_KEY_SET_OUTPUT_AI_ONLY_DESC: &str = "settings.output_level_ai_only_desc";
+
+/// Translation key for `ChatOutputLevel::ToolCalls` full explanation description.
+pub const I18N_KEY_SET_OUTPUT_TOOL_CALLS_DESC: &str = "settings.output_level_tool_calls_desc";
+
+/// Translation key for `ChatOutputLevel::FullProcess` full explanation description.
+pub const I18N_KEY_SET_OUTPUT_FULL_PROCESS_DESC: &str = "settings.output_level_full_process_desc";
+
+/// Translation key for Chat inspector quick-cycle Output Display Level accessible label.
+pub const I18N_KEY_CHAT_OUTPUT_LEVEL_A11Y: &str = "chat.chip_output_level_a11y";
+
+/// Translation key for root double-back exit confirmation toast message.
+pub const I18N_KEY_SHELL_DOUBLE_BACK_EXIT: &str = "shell.double_back_exit_prompt";
+
+/// Translation key for Export Conversation sheet modal title.
+pub const I18N_KEY_EXPORT_MODAL_TITLE: &str = "export.modal_title";
+
+/// Translation key for Export sheet format selector label.
+pub const I18N_KEY_EXPORT_FORMAT_LABEL: &str = "export.format_label";
+
+/// Translation key for Markdown export format option.
+pub const I18N_KEY_EXPORT_FORMAT_MD: &str = "export.format_markdown";
+
+/// Translation key for JSON export format option.
+pub const I18N_KEY_EXPORT_FORMAT_JSON: &str = "export.format_json";
+
+/// Translation key for Export sheet privacy redaction guarantee title.
+pub const I18N_KEY_EXPORT_REDACTION_GUARANTEE: &str = "export.redaction_guarantee";
+
+/// Translation key for Export sheet redacted preview heading.
+pub const I18N_KEY_EXPORT_PREVIEW_LABEL: &str = "export.preview_label";
+
+/// Translation key for Export sheet Copy button.
+pub const I18N_KEY_EXPORT_BTN_COPY: &str = "export.btn_copy";
+
+/// Translation key for Export sheet Copied confirmation label.
+pub const I18N_KEY_EXPORT_BTN_COPIED: &str = "export.btn_copied";
+
+/// Translation key for Export sheet Save to File button.
+pub const I18N_KEY_EXPORT_BTN_SAVE: &str = "export.btn_save";
+
+/// Translation key for Export sheet native Share button.
+pub const I18N_KEY_EXPORT_BTN_SHARE: &str = "export.btn_share";
+
+/// Translation key for Export copied status notice.
+pub const I18N_KEY_EXPORT_COPIED_NOTICE: &str = "export.copied_notice";
+
+/// Translation key for Export shared status notice.
+pub const I18N_KEY_EXPORT_SHARED_NOTICE: &str = "export.shared_notice";
+
+/// Translation key for Attach File sheet modal title.
+pub const I18N_KEY_ATTACH_MODAL_TITLE: &str = "attach.modal_title";
+
+/// Translation key for Attach File sheet native OS picker button.
+pub const I18N_KEY_ATTACH_BTN_SYSTEM: &str = "attach.btn_system_picker";
+
+/// Translation key for Attach File sheet workspace files heading.
+pub const I18N_KEY_ATTACH_WORKSPACE_FILES: &str = "attach.workspace_files";
+
+/// Translation key for Attach File sheet empty workspace message.
+pub const I18N_KEY_ATTACH_EMPTY_WORKSPACE: &str = "attach.empty_workspace";
+
+/// Translation key for Hold-to-Talk short-tap hint instructing the user to press and hold.
+pub const I18N_KEY_VOICE_HOLD_TO_SPEAK: &str = "voice.hold_to_speak_hint";
+
+/// Translation key for Hold-to-Talk active recording status hint.
+pub const I18N_KEY_VOICE_RECORDING_HOLD: &str = "voice.recording_hold_hint";
+
+/// Translation key for automatic Voice Call greeting prompt dispatched on call connect.
+pub const I18N_KEY_VOICE_CALL_AUTO_GREETING: &str = "voice.call_auto_greeting";
+
+/// Translation key for history multi-select selected thread count label template.
+pub const I18N_KEY_HISTORY_MULTI_SELECTED_COUNT: &str = "history.multi_selected_count";
+
+/// Translation key for history multi-select Select All button label.
+pub const I18N_KEY_HISTORY_SELECT_ALL: &str = "history.select_all";
+
+/// Translation key for history multi-select Deselect All button label.
+pub const I18N_KEY_HISTORY_DESELECT_ALL: &str = "history.deselect_all";
+
+/// Translation key for history multi-select Delete button label template.
+pub const I18N_KEY_HISTORY_DELETE_SELECTED: &str = "history.delete_selected";
+
+/// Translation key for history multi-select Cancel button label.
+pub const I18N_KEY_HISTORY_CANCEL_SELECT: &str = "history.cancel_select";
+
+/// Translation key for subtle sidebar hint telling users they can long-press to multi-select.
+pub const I18N_KEY_HISTORY_LONG_PRESS_HINT: &str = "history.long_press_hint";
+
+/// Translation key for live running tool-call burst summary bar template (`{tool}`, `{done}`, `{total}`, `{duration}`).
+pub const I18N_KEY_CHAT_CALL_BURST_RUNNING: &str = "chat.call_burst_running";
+
+/// Translation key for completed tool-call burst summary bar template (`{total}`, `{duration}`).
+pub const I18N_KEY_CHAT_CALL_BURST_COMPLETED: &str = "chat.call_burst_completed";
+
+/// Translation key for completed tool-call burst summary bar with failures (`{total}`, `{failed}`, `{duration}`).
+pub const I18N_KEY_CHAT_CALL_BURST_FAILED: &str = "chat.call_burst_failed";
+
+/// Translation key for accessible toggle label on a grouped tool-call burst drawer (`{total}`).
+pub const I18N_KEY_CHAT_CALL_BURST_EXPAND_A11Y: &str = "chat.call_burst_expand_a11y";
+
+/// Translation key for the floating capsule button jumping back to the latest streaming messages.
+pub const I18N_KEY_CHAT_JUMP_TO_LATEST: &str = "chat.jump_to_latest";
+
+/// Translation key for the accessibility label of the floating Jump to Latest button.
+pub const I18N_KEY_CHAT_JUMP_TO_LATEST_A11Y: &str = "chat.jump_to_latest_a11y";
+
+/// Translation key for the Chat Inspector Strip chip opening the live Agent Call Topology Graph.
+pub const I18N_KEY_CHAT_INSPECTOR_TOPOLOGY_CHIP: &str = "chat.inspector_topology_chip";
+
+/// Translation key for the drawer title of the live Agent Call Topology Graph.
+pub const I18N_KEY_CHAT_INSPECTOR_TOPOLOGY_TITLE: &str = "chat.inspector_topology_title";
+
+/// Translation key for the accessibility label of the Agent Call Topology chip.
+pub const I18N_KEY_CHAT_INSPECTOR_TOPOLOGY_A11Y: &str = "chat.inspector_topology_a11y";
+
+/// Translation key for the empty-state guidance inside the Agent Call Topology drawer.
+pub const I18N_KEY_CHAT_TOPOLOGY_EMPTY_HINT: &str = "chat.topology_empty_hint";
+
+/// Translation key for the live activity status badge inside the Agent Call Topology header.
+pub const I18N_KEY_CHAT_TOPOLOGY_LIVE_BADGE: &str = "chat.topology_live_badge";
+
+/// Translation key for Layer 0 (Coordinator) legend label in the Agent Call Topology Graph.
+pub const I18N_KEY_CHAT_TOPOLOGY_LEGEND_COORDINATOR: &str = "chat.topology_legend_coordinator";
+
+/// Translation key for Layer 1 (Swarm / A2A) legend label in the Agent Call Topology Graph.
+pub const I18N_KEY_CHAT_TOPOLOGY_LEGEND_PEERS: &str = "chat.topology_legend_peers";
+
+/// Translation key for Layer 2 (MCP / Tools) legend label in the Agent Call Topology Graph.
+pub const I18N_KEY_CHAT_TOPOLOGY_LEGEND_TOOLS: &str = "chat.topology_legend_tools";
+
+/// Translation key for interactive selection guidance below the Agent Call Topology canvas.
+pub const I18N_KEY_CHAT_TOPOLOGY_DETAIL_HINT: &str = "chat.topology_detail_hint";
+
+/// Translation key for selected node call-count and duration summary template (`{count}`, `{duration}`).
+pub const I18N_KEY_CHAT_TOPOLOGY_DETAIL_CALLS: &str = "chat.topology_detail_calls";
+
+/// Translation key for selected node failed-call badge template (`{failed}`).
+pub const I18N_KEY_CHAT_TOPOLOGY_DETAIL_FAILED: &str = "chat.topology_detail_failed";
+
+/// Translation key for the accessibility label of the live GPU-vector topology canvas.
+pub const I18N_KEY_CHAT_TOPOLOGY_CANVAS_A11Y: &str = "chat.topology_canvas_a11y";
+
+/// Translation key for Analytics Input Cache Hit KPI heading.
+pub const I18N_KEY_ANALYTICS_KPI_CACHE: &str = "analytics.kpi_cache_hit";
+
+/// Translation key for Analytics cached tokens caption prefix.
+pub const I18N_KEY_ANALYTICS_CACHE_CACHED_PREFIX: &str = "analytics.cache_cached_prefix";
+
+/// Translation key for Analytics input tokens suffix on cache hit caption.
+pub const I18N_KEY_ANALYTICS_CACHE_INPUT_SUFFIX: &str = "analytics.cache_input_suffix";
+
+/// Translation key for Analytics cache write tokens suffix.
+pub const I18N_KEY_ANALYTICS_CACHE_WRITE_SUFFIX: &str = "analytics.cache_write_suffix";
+
+/// Translation key for per-model Analytics cache hit badge prefix.
+pub const I18N_KEY_ANALYTICS_MODEL_CACHE_BADGE: &str = "analytics.model_cache_badge";
+
+/// Translation key for unified QR generator card title in Settings.
+pub const I18N_KEY_QR_SEC_TITLE: &str = "qr.sec_title";
+
+/// Translation key for QR generator mode 0 (Cross-Device Control).
+pub const I18N_KEY_QR_MODE_CONTROL: &str = "qr.mode_control";
+
+/// Translation key for QR generator mode 1 (Full Config Overwrite).
+pub const I18N_KEY_QR_MODE_CONFIG_SYNC: &str = "qr.mode_config_sync";
+
+/// Translation key for copying the active QR protocol URI.
+pub const I18N_KEY_QR_BTN_COPY_URI: &str = "qr.btn_copy_uri";
+
+/// Translation key for LAN full-config overwrite QR helper caption.
+pub const I18N_KEY_QR_HINT_CONFIG_LAN: &str = "qr.hint_config_lan";
+
+/// Translation key for inline offline full-config overwrite QR helper caption.
+pub const I18N_KEY_QR_HINT_CONFIG_INLINE: &str = "qr.hint_config_inline";
+
+/// Translation key for oversized inline config QR fallback hint.
+pub const I18N_KEY_QR_HINT_CONFIG_TOO_LARGE: &str = "qr.hint_config_too_large";
+
+/// Translation key for unified single-scanner QR section title.
+pub const I18N_KEY_QR_SCAN_SEC_TITLE: &str = "qr.scan_sec_title";
+
+/// Translation key for unified QR URI paste input placeholder.
+pub const I18N_KEY_QR_SCAN_PLACEHOLDER: &str = "qr.scan_placeholder";
+
+/// Translation key for unified QR URI apply button.
+pub const I18N_KEY_QR_BTN_APPLY: &str = "qr.btn_apply";
+
+/// Translation key for unified QR camera scan button.
+pub const I18N_KEY_QR_BTN_SCAN: &str = "qr.btn_scan";
+
+/// Translation key for invalid QR protocol error banner prefix.
+pub const I18N_KEY_QR_ERR_PARSE_PREFIX: &str = "qr.err_parse_prefix";
+
+/// Translation key for full config overwrite success banner.
+pub const I18N_KEY_QR_STATUS_CONFIG_APPLIED: &str = "qr.status_config_applied";
+
+/// Translation key for LAN full config fetch in-progress status banner.
+pub const I18N_KEY_QR_STATUS_CONFIG_FETCHING: &str = "qr.status_config_fetching";
+
+/// Translation key for sidebar Capabilities navigation group header.
+pub const I18N_KEY_SIDEBAR_GROUP_CAPABILITIES: &str = "sidebar.group_capabilities";
+
+/// Translation key for sidebar System navigation group header.
+pub const I18N_KEY_SIDEBAR_GROUP_SYSTEM: &str = "sidebar.group_system";
+
+/// Translation key for Local Workspace threads group header in History pane.
+pub const I18N_KEY_SIDEBAR_LOCAL_THREADS: &str = "sidebar.local_threads";
+
+/// Translation key for Remote Devices threads group header in History pane.
+pub const I18N_KEY_SIDEBAR_REMOTE_THREADS: &str = "sidebar.remote_threads";
+
+/// Translation key for Chat remote host context bar prefix.
+pub const I18N_KEY_CHAT_REMOTE_BAR_PREFIX: &str = "chat.remote_bar_prefix";
+
+/// Translation key for Chat remote host isolation explanation suffix.
+pub const I18N_KEY_CHAT_REMOTE_BAR_ISOLATED: &str = "chat.remote_bar_isolated";
+
+/// Translation key for Chat remote host 1-click Return to Local button.
+pub const I18N_KEY_CHAT_REMOTE_RETURN_LOCAL: &str = "chat.remote_return_local";
 
 pub(crate) const I18N_FALLBACK_EMPTY: &str = "";
 

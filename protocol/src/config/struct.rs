@@ -47,3 +47,32 @@ pub struct SecretVaultStore {
     /// Map from canonical secret key identifiers (e.g. `model.openai.api_key`) to secret values.
     pub(crate) secrets: BTreeMap<String, String>,
 }
+
+/// Complete cross-device configuration overwrite transfer envelope serialized over LAN QR sync or compressed inline QR payloads.
+#[derive(Clone, Data, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(default)]
+pub struct FullConfigTransferEnvelope {
+    /// Wire envelope schema version (`1`).
+    #[get(type(copy))]
+    pub(crate) schema_version: u32,
+    /// Unix UTC export timestamp in seconds.
+    #[get(type(copy))]
+    pub(crate) exported_at: u64,
+    /// Human-readable source device display name.
+    pub(crate) source_device: String,
+    /// Unified portable client configuration bundle (models, preferences, theme/scheme/locale/output level, plugins, voice, schedules, peer, subagents).
+    pub(crate) client_config: ClientConfigBundle,
+    /// Full local secrets vault carrying provider API keys and peer tokens for atomic overwrite on the target device.
+    pub(crate) secrets: SecretVaultStore,
+    /// Explicit scheduled agent tasks snapshot mirrored alongside `client_config.schedules`.
+    pub(crate) schedules: Vec<ScheduledAgentTask>,
+    /// Paired remote PC profiles transferred to the target device.
+    pub(crate) paired_pcs: Vec<PairedPcProfile>,
+    /// Active local execution permission posture (`AskAlways`, `AutoSafe`, `Yolo`, `PlanReadOnly`, `AcceptEdits`).
+    #[get(type(copy))]
+    pub(crate) permission_mode: PermissionMode,
+    /// Persisted Agent2Agent (A2A) peer profiles.
+    pub(crate) a2a_peers: Vec<A2aPeerProfile>,
+    /// Persisted Model Context Protocol (MCP) server configurations.
+    pub(crate) mcp_servers: Vec<McpServerSpec>,
+}

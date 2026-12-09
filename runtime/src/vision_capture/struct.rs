@@ -48,6 +48,14 @@ pub struct LiveVisionFrame {
     #[new(skip)]
     #[get(type(copy))]
     pub(crate) captured_at_epoch_secs: u64,
+    /// Whether horizontal mirroring was applied (single-camera front selfie mode).
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) mirrored: bool,
+    /// Whether `Front` and `Back` map to distinct physical camera lenses on this device.
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) hardware_lens_switched: bool,
 }
 
 /// Strict user-opt-in privacy and consent state governing AI access to live camera and screen capture tools.

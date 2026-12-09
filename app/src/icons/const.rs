@@ -64,6 +64,12 @@ pub const ICON_KEY_PHONE_OFF: &str = "phone_off";
 /// Icon lookup key for muted microphone actions.
 pub const ICON_KEY_MIC_OFF: &str = "mic_off";
 
+/// Icon lookup key for muted speaker audio output actions.
+pub const ICON_KEY_VOLUME_OFF: &str = "volume_off";
+
+/// Icon lookup key for minimizing full-screen Voice Call into a floating mini-pill.
+pub const ICON_KEY_MINIMIZE_CALL: &str = "minimize_call";
+
 /// Icon lookup key for privacy-redacted conversation export actions.
 pub const ICON_KEY_EXPORT: &str = "export";
 
@@ -76,6 +82,9 @@ pub const ICON_KEY_FLIP_CAMERA: &str = "flip_camera";
 /// Icon lookup key for live Screen Share toggles.
 pub const ICON_KEY_SCREEN_SHARE: &str = "screen_share";
 
+/// Icon lookup key for warning / approval alert triangles.
+pub const ICON_KEY_WARNING: &str = "warning";
+
 /// Optical vector coordinate grid extent (`24x24` standard Lucide and SF Symbols live grid).
 pub(crate) const ICON_GRID_UNITS: f32 = 24.0;
 
@@ -85,11 +94,11 @@ pub(crate) const ICON_MIN_BOUNDS_PX: f32 = 8.0;
 /// Canonical optical stroke ratio (`1.75 / 24.0`) shared across every icon for uniform visual weight.
 pub(crate) const ICON_STROKE_RATIO: f32 = 1.75 / 24.0;
 
-/// Lower clamp bound for primary icon stroke thickness in logical pixels.
-pub(crate) const ICON_STROKE_MIN_PX: f32 = 1.35;
+/// Lower clamp bound for primary icon stroke thickness in logical pixels (aligned 1-to-1 with `euv`).
+pub(crate) const ICON_STROKE_MIN_PX: f32 = 1.2;
 
-/// Upper clamp bound for primary icon stroke thickness in logical pixels.
-pub(crate) const ICON_STROKE_MAX_PX: f32 = 2.1;
+/// Upper clamp bound for primary icon stroke thickness in logical pixels (aligned 1-to-1 with `euv`).
+pub(crate) const ICON_STROKE_MAX_PX: f32 = 2.0;
 
 /// Subtle duotone interior fill alpha derived from the foreground color for Light and Dark parity.
 pub(crate) const ICON_DUOTONE_ALPHA: f32 = 0.11;

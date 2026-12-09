@@ -108,6 +108,8 @@ impl PeerBridgeServer {
         let shutdown: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
         let chat_executor: Arc<RwLock<Option<RemoteChatExecutor>>> =
             Arc::new(RwLock::new(executor));
+        let config_exporter: Arc<RwLock<Option<RemoteConfigExporter>>> =
+            Arc::new(RwLock::new(None));
         let active_model_label: Arc<RwLock<String>> = Arc::new(RwLock::new(active_model_label_str));
         let active_cancels: ActiveCancelMap = Arc::new(RwLock::new(BTreeMap::new()));
         let loop_flag: Arc<AtomicBool> = shutdown.clone();
@@ -115,6 +117,7 @@ impl PeerBridgeServer {
             engine,
             auth_token: auth_token.clone(),
             chat_executor: chat_executor.clone(),
+            config_exporter: config_exporter.clone(),
             active_model_label: active_model_label.clone(),
             active_cancels: active_cancels.clone(),
         };
@@ -141,6 +144,7 @@ impl PeerBridgeServer {
             shutdown,
             thread_handle: Some(thread_handle),
             chat_executor,
+            config_exporter,
             active_model_label,
             active_cancels,
         })
@@ -156,6 +160,20 @@ impl PeerBridgeServer {
         let mut guard: RwLockWriteGuard<'_, Option<RemoteChatExecutor>> =
             write_bridge_lock(chat_executor);
         *guard = Some(executor);
+    }
+
+    /// Installs or replaces the live full-configuration exporter callback serving `GET /api/v1/config/export`.
+    ///
+    /// # Arguments
+    ///
+    /// - `RemoteConfigExporter` - Callback returning the host's live [`FullConfigTransferEnvelope`].
+    pub fn set_config_exporter(&self, exporter: RemoteConfigExporter) {
+        let Self {
+            config_exporter, ..
+        } = self;
+        let mut guard: RwLockWriteGuard<'_, Option<RemoteConfigExporter>> =
+            write_bridge_lock(config_exporter);
+        *guard = Some(exporter);
     }
 
     /// Updates the active PC model label reported to mobile clients by `POST /api/v1/pair/claim`.
@@ -307,6 +325,13 @@ impl PeerBridgeServer {
     ///
     /// - `RemoteChatExecutor` - Ignored executor on WebAssembly.
     pub fn set_chat_executor(&self, _executor: RemoteChatExecutor) {}
+
+    /// No-op config exporter setter on WebAssembly.
+    ///
+    /// # Arguments
+    ///
+    /// - `RemoteConfigExporter` - Ignored config exporter on WebAssembly.
+    pub fn set_config_exporter(&self, _exporter: RemoteConfigExporter) {}
 
     /// No-op model label setter on WebAssembly.
     ///
@@ -492,6 +517,138 @@ impl PeerBridgeClient {
     /// - `Result<RemotePairClaimResponse, String>` - Always returns `ERR_WASM_TCP_UNSUPPORTED`.
     #[cfg(target_arch = "wasm32")]
     pub fn claim_pairing(&self) -> Result<RemotePairClaimResponse, String> {
+        Err(ERR_WASM_TCP_UNSUPPORTED.to_string())
+    }
+
+    /// Fetches the host device's live [`FullConfigTransferEnvelope`] via authenticated `GET /api/v1/config/export`.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<FullConfigTransferEnvelope, String>` - Validated full configuration transfer envelope or error.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn fetch_config_export(&self) -> Result<FullConfigTransferEnvelope, String> {
+        let url: String = self.build_target_url(PAIR_CONFIG_EXPORT_HTTP_PATH);
+        let client: HttpClient = build_bridge_http_client(BRIDGE_CONTROL_HTTP_TIMEOUT_SECS);
+        let mut req: RequestBuilder = client.get(&url);
+        self.apply_auth_headers(&mut req);
+        let resp: HttpResponse = req
+            .send()
+            .map_err(|err: RequestError| format!("config export GET `{url}` failed: {err}"))?;
+        let status: usize = resp.get_status_code();
+        if status == 401 {
+            return Err(ERR_INVALID_PAIRING_TOKEN.to_string());
+        }
+        if !(200..300).contains(&status) {
+            let body_text: String = resp.text();
+            return Err(format!(
+                "config export failed with HTTP {status}: {body_text}"
+            ));
+        }
+        let parsed: FullConfigTransferEnvelope = from_slice(resp.bytes())
+            .map_err(|err: Error| format!("decode config export response failed: {err}"))?;
+        Ok(parsed.sanitized())
+    }
+
+    /// WebAssembly stub returning an unsupported error for synchronous native config export fetches.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<FullConfigTransferEnvelope, String>` - Always returns `ERR_WASM_TCP_UNSUPPORTED`.
+    #[cfg(target_arch = "wasm32")]
+    pub fn fetch_config_export(&self) -> Result<FullConfigTransferEnvelope, String> {
+        Err(ERR_WASM_TCP_UNSUPPORTED.to_string())
+    }
+
+    /// Fetches live isolated state metadata from the controlled remote host via authenticated `GET /api/v1/remote/state`.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<RemoteHostStateSnapshot, String>` - Remote host state snapshot or transport/auth error.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn fetch_remote_state(&self) -> Result<RemoteHostStateSnapshot, String> {
+        let url: String = self.build_target_url(PAIR_REMOTE_STATE_HTTP_PATH);
+        let client: HttpClient = build_bridge_http_client(BRIDGE_CONTROL_HTTP_TIMEOUT_SECS);
+        let mut req: RequestBuilder = client.get(&url);
+        self.apply_auth_headers(&mut req);
+        let resp: HttpResponse = req
+            .send()
+            .map_err(|err: RequestError| format!("remote state GET `{url}` failed: {err}"))?;
+        let status: usize = resp.get_status_code();
+        if status == 401 {
+            return Err(ERR_INVALID_PAIRING_TOKEN.to_string());
+        }
+        if !(200..300).contains(&status) {
+            let body_text: String = resp.text();
+            return Err(format!(
+                "remote state failed with HTTP {status}: {body_text}"
+            ));
+        }
+        from_slice(resp.bytes())
+            .map_err(|err: Error| format!("decode remote state response failed: {err}"))
+    }
+
+    /// WebAssembly stub returning an unsupported error for synchronous native remote state queries.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<RemoteHostStateSnapshot, String>` - Always returns `ERR_WASM_TCP_UNSUPPORTED`.
+    #[cfg(target_arch = "wasm32")]
+    pub fn fetch_remote_state(&self) -> Result<RemoteHostStateSnapshot, String> {
+        Err(ERR_WASM_TCP_UNSUPPORTED.to_string())
+    }
+
+    /// Forwards a pending approval resolution strictly to the controlled remote host via authenticated `POST /api/v1/approvals/resolve`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&RemoteApprovalResolveRequest` - Approval resolution payload targeting the remote host engine.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<AgentRpcResponse, String>` - Remote host execution response or transport/auth error.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn resolve_remote_approval(
+        &self,
+        resolve_req: &RemoteApprovalResolveRequest,
+    ) -> Result<AgentRpcResponse, String> {
+        let url: String = self.build_target_url(PAIR_APPROVALS_RESOLVE_HTTP_PATH);
+        let body: Vec<u8> = to_vec(resolve_req)
+            .map_err(|err: Error| format!("encode approval resolve request failed: {err}"))?;
+        let client: HttpClient = build_bridge_http_client(BRIDGE_CONTROL_HTTP_TIMEOUT_SECS);
+        let mut req: RequestBuilder = client.post(&url);
+        self.apply_auth_headers(&mut req);
+        let _: &mut RequestBuilder = req.body(body);
+        let resp: HttpResponse = req
+            .send()
+            .map_err(|err: RequestError| format!("remote approval POST `{url}` failed: {err}"))?;
+        let status: usize = resp.get_status_code();
+        if status == 401 {
+            return Err(ERR_INVALID_PAIRING_TOKEN.to_string());
+        }
+        if !(200..300).contains(&status) {
+            let body_text: String = resp.text();
+            return Err(format!(
+                "remote approval resolve failed with HTTP {status}: {body_text}"
+            ));
+        }
+        from_slice(resp.bytes())
+            .map_err(|err: Error| format!("decode remote approval response failed: {err}"))
+    }
+
+    /// WebAssembly stub returning an unsupported error for synchronous native remote approval forwarding.
+    ///
+    /// # Arguments
+    ///
+    /// - `&RemoteApprovalResolveRequest` - Ignored request on WebAssembly.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<AgentRpcResponse, String>` - Always returns `ERR_WASM_TCP_UNSUPPORTED`.
+    #[cfg(target_arch = "wasm32")]
+    pub fn resolve_remote_approval(
+        &self,
+        _resolve_req: &RemoteApprovalResolveRequest,
+    ) -> Result<AgentRpcResponse, String> {
         Err(ERR_WASM_TCP_UNSUPPORTED.to_string())
     }
 

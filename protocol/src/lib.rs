@@ -38,11 +38,13 @@ pub use {
 use std::{
     collections::BTreeMap,
     fmt::{self, Debug, Formatter},
+    io::{self, Read, Write},
     str::{Chars, SplitWhitespace},
     sync::Arc,
 };
 
 use {
+    flate2::{Compression, read::ZlibDecoder, write::ZlibEncoder},
     lombok_macros::{Data, New},
     serde::{Deserialize, Serialize},
     serde_json::{Error, Map, from_str, to_string},

@@ -163,7 +163,6 @@ pub(crate) struct LiveThreadTick {
 }
 
 /// Completed or disconnected per-thread background LLM run detached from `active_thread_runs` for finalization.
-#[cfg(not(target_arch = "wasm32"))]
 #[derive(Debug)]
 pub(crate) struct FinishedThreadTurn {
     /// Owning conversation thread identifier.
@@ -332,6 +331,11 @@ pub struct AgentClientState {
     #[debug(skip)]
     #[get(skip)]
     pub(crate) active_thread_runs: ActiveThreadRunMap,
+    /// Concurrent per-thread map of in-flight WebAssembly streaming LLM turns keyed by thread ID (`ZERO std::sync::Mutex`).
+    #[cfg(target_arch = "wasm32")]
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) web_active_thread_runs: WebActiveThreadRunMap,
     /// Concurrent per-thread map of suspended LLM tool turns awaiting interactive user permission approvals.
     #[debug(skip)]
     #[get(skip)]
@@ -375,6 +379,12 @@ pub struct AgentClientState {
     /// Currently active conversation thread identifier.
     #[get(type(copy))]
     pub(crate) active_thread_id: Signal<String>,
+    /// Reactive flag indicating whether conversation history multi-select mode is active.
+    #[get(type(copy))]
+    pub(crate) history_multi_select: Signal<bool>,
+    /// Reactive set of selected conversation thread identifiers in history multi-select mode.
+    #[get(type(copy))]
+    pub(crate) history_selected_ids: Signal<BTreeSet<String>>,
     /// Monotonic sequence counter for newly created conversation threads.
     pub(crate) next_thread_seq: Rc<Cell<u64>>,
     /// Reduced-motion accessibility preference signal.
@@ -419,6 +429,13 @@ pub struct AgentClientState {
     /// Live ISO/IEC 18004 QR code module matrix rendered on PC for mobile camera scanning.
     #[get(type(copy))]
     pub(crate) local_pair_qr_matrix: Signal<Option<QrCodeMatrix>>,
+    /// Active unified QR generator mode (`0` = Cross-Device Control, `1` = Full Config Overwrite).
+    #[get(type(copy))]
+    pub(crate) qr_generator_mode: Signal<usize>,
+    /// Thread-safe shared live [`FullConfigTransferEnvelope`] served by `GET /api/v1/config/export`.
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) shared_config_export: SharedConfigExportSlot,
     /// Visibility signal for the `+` New Chat Target Picker popover (`Local` vs paired PCs).
     #[get(type(copy))]
     pub(crate) new_chat_target_picker_open: Signal<bool>,
@@ -479,6 +496,12 @@ pub struct AgentClientState {
     /// Set of call record identifiers currently expanded to reveal full JSON input and output payloads.
     #[get(type(copy))]
     pub(crate) expanded_call_ids: Signal<BTreeSet<String>>,
+    /// Set of consecutive tool-call burst group identifiers currently expanded inside the chat timeline.
+    #[get(type(copy))]
+    pub(crate) expanded_call_group_ids: Signal<BTreeSet<String>>,
+    /// Currently selected node identifier inside the live Agent Call Topology inspector graph.
+    #[get(type(copy))]
+    pub(crate) selected_topology_node_id: Signal<Option<String>>,
     /// Monotonic counter generating unique identifiers for locally recorded skill load trace entries.
     pub(crate) next_call_seq: Rc<Cell<u64>>,
     /// Live streaming assistant Markdown buffer incrementally fed by SSE deltas for the active thread.
@@ -656,6 +679,17 @@ pub struct AgentClientState {
     /// Unified `Cmd+K` Command Palette modal open visibility signal.
     #[get(type(copy))]
     pub(crate) command_palette_open: Signal<bool>,
+    /// Interactive privacy-redacted Conversation Export modal open visibility signal.
+    #[get(type(copy))]
+    pub(crate) export_modal_open: Signal<bool>,
+    /// Cross-platform Attach File sheet/modal open visibility signal.
+    #[get(type(copy))]
+    pub(crate) attach_modal_open: Signal<bool>,
+    /// Active Android native WAV capture path while Hold-to-Talk is recording via `AudioRecord`.
+    #[cfg(target_os = "android")]
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) android_mic_wav_path: Rc<RefCell<Option<PathBuf>>>,
     /// Live search query input inside the `Cmd+K` Command Palette.
     #[get(type(copy))]
     pub(crate) command_palette_query: Signal<String>,
@@ -740,6 +774,15 @@ pub struct AgentClientState {
     /// Real-Time Open-Source Voice Call overlay visibility signal.
     #[get(type(copy))]
     pub(crate) voice_call_open: Signal<bool>,
+    /// Whether an active Voice Call is minimized into the floating top-right mini-pill while staying live in the background.
+    #[get(type(copy))]
+    pub(crate) voice_call_minimized: Signal<bool>,
+    /// Whether live Voice Call speaker audio output is enabled (`true` by default).
+    #[get(type(copy))]
+    pub(crate) voice_call_speaker_enabled: Signal<bool>,
+    /// Live elapsed call duration in whole seconds powering the Voice Call `MM:SS` timer and floating mini-pill.
+    #[get(type(copy))]
+    pub(crate) voice_call_elapsed_secs: Signal<u64>,
     /// Thread-safe real-time Voice Call controller orchestrating VAD, local STT, and streaming local TTS.
     #[debug(skip)]
     #[get(skip)]
@@ -820,6 +863,10 @@ pub struct AgentClientState {
     /// Reactive camera lens orientation (`Front` or `Back`) synchronized with runtime vision tools.
     #[get(type(copy))]
     pub(crate) camera_facing: Signal<CameraFacing>,
+    /// Monotonic camera-facing generation counter rejecting stale in-flight frames after a flip.
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) camera_facing_generation: Rc<Cell<u64>>,
     /// Reactive toggle indicating whether the user has explicitly enabled live Screen Share in Chat.
     #[get(type(copy))]
     pub(crate) screen_share_active: Signal<bool>,
@@ -853,4 +900,13 @@ pub struct AgentClientState {
     #[debug(skip)]
     #[get(skip)]
     pub(crate) chrome_scroll_tracker: Rc<Cell<ChromeScrollAutoHideTracker>>,
+    /// Lightweight `(mtime, size)` fingerprints for watched config/analytics files preventing hot-reload echo loops.
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) live_config_fingerprints: LiveConfigFingerprintSlot,
+    /// Timestamp of the last throttled 500ms filesystem hot-reload check on native hosts.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) last_config_hot_reload: LastConfigHotReloadSlot,
 }

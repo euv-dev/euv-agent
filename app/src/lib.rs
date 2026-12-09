@@ -13,6 +13,7 @@ mod motion;
 mod pages;
 mod plugin_ui;
 mod state;
+mod web_runtime;
 
 #[cfg(test)]
 #[path = "../tests/mod.rs"]
@@ -20,6 +21,7 @@ mod tests;
 
 pub use {
     boot::*, dynamic_renderer::*, i18n::*, icons::*, motion::*, pages::*, plugin_ui::*, state::*,
+    web_runtime::*,
 };
 
 pub use {euv_agent_kernel::*, euv_agent_plugins::*};
@@ -27,7 +29,11 @@ pub use {euv_agent_kernel::*, euv_agent_plugins::*};
 #[cfg(target_arch = "wasm32")]
 use euv_automation::install_wasm_ai_protocol_bridge;
 #[cfg(target_arch = "wasm32")]
-use js_sys::{Function, Object, Reflect};
+use js_sys::{Array, ArrayBuffer, Function, Object, Promise, Reflect, Uint8Array};
+#[cfg(target_arch = "wasm32")]
+use serde_json::{Error, to_string};
+#[cfg(target_arch = "wasm32")]
+use std::borrow::Cow;
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 use std::process::{Command, Output};
 use std::{
@@ -37,9 +43,10 @@ use std::{
     ffi::OsStr,
     fs,
     io::Read,
+    mem::take,
     path::{Path, PathBuf},
     rc::Rc,
-    str::SplitWhitespace,
+    str::{SplitWhitespace, from_utf8},
     sync::{
         Arc, OnceLock,
         atomic::{AtomicU8, Ordering},
@@ -57,14 +64,20 @@ use std::{
         mpsc::{Receiver, RecvTimeoutError, SendError, Sender, TryRecvError, channel},
     },
     thread::{JoinHandle, spawn},
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen::{JsCast, JsValue, closure::Closure, prelude::wasm_bindgen};
 #[cfg(target_arch = "wasm32")]
+use wasm_bindgen_futures::{JsFuture, spawn_local};
+#[cfg(target_arch = "wasm32")]
 use web_sys::{
-    Document, DomRect, Element, Event, EventTarget, HtmlCanvasElement, HtmlElement, KeyboardEvent,
-    MediaQueryList, WheelEvent, Window, window,
+    AbortController, Blob, BlobPropertyBag, CanvasRenderingContext2d, Clipboard, Document, DomRect,
+    Element, Event, EventTarget, FileList, FileReader, Headers, HtmlAnchorElement,
+    HtmlCanvasElement, HtmlElement, HtmlInputElement, HtmlVideoElement, ImageData, KeyboardEvent,
+    MediaQueryList, MediaStream, MediaStreamConstraints, MediaStreamTrack, Navigator, Node,
+    ReadableStreamDefaultReader, Request, RequestInit, RequestMode, Response, Storage, Url,
+    WheelEvent, Window, window,
 };
 use {
     chrono::Local,

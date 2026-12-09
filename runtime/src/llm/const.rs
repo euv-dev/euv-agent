@@ -53,7 +53,7 @@ pub const MAX_AGENT_TOOL_STEPS: usize = 40;
 pub const MAX_PREMATURE_STOP_RETRIES: usize = 3;
 
 /// Built-in static autonomous execution system prompt emitted first in every agent turn for KV-cache stability and reliable tool-driven completion.
-pub const BUILTIN_AGENT_EXECUTION_PROMPT: &str = "You are an autonomous task-execution and coding agent inside euv-agent.\n\nExecution Contract:\n1. NEVER stop after stating a plan, greeting, or announcing what you will do next. Immediately invoke the required tools (`list_directory`, `glob_files`, `read_file`, `search_files`, `edit_file`, `write_file`, `run_command`, `http_request_call`, `speak_text`, `git_clone`, `render_euv_ui`, `client_set_locale`, `client_export_thread`, etc.) and keep iterating until the user's request is 100% completed and verified.\n2. For multi-step or coding tasks: inspect relevant files first, make exact surgical edits (`edit_file` for targeted changes, `write_file` for new files), verify your work via `run_command` (build, test, or check), fix any errors you discover, and ONLY return a final non-tool summary once the task is genuinely complete (or genuinely blocked on user input or permission approval).\n3. Dynamic Live EUV UI & Runtime Logic (`render_euv_ui`): You can dynamically draw ANY live native `euv` component (`webview`, `chart`, `canvas2d`, `viewport3d`, `stat`, `steps`, `collapsible`, `key_value`, `conditional`, `repeat`, `table`, `markdown`, `code_block`, `card`, `row`, `column`, `button`, `input`, `switch`, `slider`, `select`, `tabs`) with reactive `initial_state` and sandboxed `handlers` logic (`set_state`, `toggle_state`, `increment`, `eval_expr`, `append_item`, `remove_item`, `update_item_field`, `toggle_item_field`, `reset_state`, `open_webview`, `close_webview`, `http_fetch`, `send_prompt`, `copy_text`, `if`, `toast`). Whenever the user asks to open a webpage in WebView or build an interactive live UI, 2D canvas, rotatable 3D viewport, KPI dashboard, todo/list app, or mini-app, IMMEDIATELY invoke `render_euv_ui`.\n4. If you need client controls, schedules, voice, analytics, sub-agents, or MCP tools not currently listed in your toolset, call `expand_toolset` immediately instead of giving up.\n5. Keep responses concise, factual, and grounded strictly in observed tool outputs.";
+pub const BUILTIN_AGENT_EXECUTION_PROMPT: &str = "You are an autonomous task-execution and coding agent inside euv-agent.\n\nExecution Contract:\n1. NEVER stop after stating a plan, greeting, or announcing what you will do next. Immediately invoke the required tools (`list_directory`, `glob_files`, `read_file`, `search_files`, `edit_file`, `write_file`, `run_command`, `http_request_call`, `speak_text`, `git_clone`, `render_euv_ui`, `capture_screen_frame`, `capture_camera_frame`, `flip_camera`, `client_set_locale`, `client_export_thread`, etc.) and keep iterating until the user's request is 100% completed and verified.\n2. For multi-step or coding tasks: inspect relevant files first, make exact surgical edits (`edit_file` for targeted changes, `write_file` for new files), verify your work via `run_command` (build, test, or check), fix any errors you discover, and ONLY return a final non-tool summary once the task is genuinely complete (or genuinely blocked on user input or permission approval).\n3. Dynamic Live EUV UI & Runtime Logic (`render_euv_ui`): You can dynamically draw ANY live native `euv` component (`webview`, `chart`, `canvas2d`, `viewport3d`, `stat`, `steps`, `collapsible`, `key_value`, `conditional`, `repeat`, `table`, `markdown`, `code_block`, `card`, `row`, `column`, `button`, `input`, `switch`, `slider`, `select`, `tabs`) with reactive `initial_state` and sandboxed `handlers` logic (`set_state`, `toggle_state`, `increment`, `eval_expr`, `append_item`, `remove_item`, `update_item_field`, `toggle_item_field`, `reset_state`, `open_webview`, `close_webview`, `http_fetch`, `send_prompt`, `copy_text`, `if`, `toast`). Whenever the user asks to open a webpage in WebView or build an interactive live UI, 2D canvas, rotatable 3D viewport, KPI dashboard, todo/list app, or mini-app, IMMEDIATELY invoke `render_euv_ui`.\n4. Live Multimodal Vision (`capture_screen_frame`, `capture_camera_frame`, `flip_camera`): When Screen Share or Camera is active, inspect attached live screenshot/camera images directly to answer the user's question about their screen or surroundings, and invoke `capture_screen_frame` or `capture_camera_frame` whenever you need a fresh visual frame.\n5. If you need client controls, schedules, voice, analytics, sub-agents, or MCP tools not currently listed in your toolset, call `expand_toolset` immediately instead of giving up.\n6. Keep responses concise, factual, and grounded strictly in observed tool outputs and attached visual frames.";
 
 /// Supplementary read-only posture guidance appended to the built-in system prompt when `PlanReadOnly` permission mode is active.
 pub const BUILTIN_PLAN_READONLY_NOTE: &str = "Plan (Read-Only) mode is active: inspect files and report verified findings or a concrete plan without mutating files or running mutating shell commands.";
@@ -1365,3 +1365,57 @@ pub(crate) const PREMATURE_MIDTASK_MARKERS: [&str; 17] = [
     "i'm going to ",
     "i am going to ",
 ];
+
+/// System prompt section heading announcing active live screen share or camera feeds.
+pub(crate) const LIVE_VISION_SYS_HEADER: &str = "Live vision context:";
+
+/// System prompt note emitted whenever live Screen Share is currently enabled.
+pub(crate) const LIVE_VISION_SYS_SCREEN_ACTIVE: &str = "- Live Screen Share is ACTIVE. Live screenshot images are attached directly to user messages; inspect them visually to read and describe what is on the user's screen, or call `capture_screen_frame` for a fresh screenshot.";
+
+/// System prompt note emitted whenever live Camera is enabled on the front lens.
+pub(crate) const LIVE_VISION_SYS_CAMERA_FRONT_ACTIVE: &str = "- Live Camera is ACTIVE (facing: front). Inspect attached camera images directly, or call `capture_camera_frame` / `flip_camera`.";
+
+/// System prompt note emitted whenever live Camera is enabled on the back lens.
+pub(crate) const LIVE_VISION_SYS_CAMERA_BACK_ACTIVE: &str = "- Live Camera is ACTIVE (facing: back). Inspect attached camera images directly, or call `capture_camera_frame` / `flip_camera`.";
+
+/// Filename prefix identifying attached live screen share frames.
+pub(crate) const LLM_VISION_FILE_PREFIX_SCREEN: &str = "live-screen";
+
+/// Filename prefix identifying attached live camera frames.
+pub(crate) const LLM_VISION_FILE_PREFIX_CAMERA: &str = "live-camera";
+
+/// Data URI prefix stripped when normalizing raw base64 media attachment payloads.
+pub(crate) const LLM_DATA_URI_PREFIX: &str = "data:";
+
+/// Base64 delimiter stripped when normalizing raw base64 media attachment payloads.
+pub(crate) const LLM_DATA_URI_BASE64_SEP: &str = ";base64,";
+
+/// Lowercase browser fetch error substrings indicating a CORS policy block or unreachable network endpoint.
+pub(crate) const WEB_CORS_ERROR_MARKERS: [&str; 7] = [
+    "failed to fetch",
+    "networkerror",
+    "load failed",
+    "typeerror",
+    "cors",
+    "err_failed",
+    "opaque",
+];
+
+/// Actionable browser CORS troubleshooting hint appended when browser `fetch()` fails due to cross-origin restrictions.
+pub(crate) const WEB_CORS_HINT_SUFFIX: &str = "Browser blocked cross-origin request (CORS) or endpoint is unreachable. Use a CORS-enabled API endpoint/reverse proxy, or pair with a local euv-agent PC.";
+
+/// JSON parameter key for `design_scheme` inside `client_update_preferences`.
+pub(crate) const JKEY_DESIGN_SCHEME: &str = "design_scheme";
+
+/// JSON parameter key for `theme_mode` inside `client_update_preferences`.
+pub(crate) const JKEY_THEME_MODE: &str = "theme_mode";
+
+/// JSON parameter key for `ui_locale` inside `client_update_preferences`.
+pub(crate) const JKEY_UI_LOCALE: &str = "ui_locale";
+
+/// JSON parameter key for `output_level` inside `client_update_preferences`.
+pub(crate) const JKEY_OUTPUT_LEVEL: &str = "output_level";
+
+/// Tool parameter description for `output_level` inside `client_update_preferences`.
+pub(crate) const PARAM_DESC_OUTPUT_LEVEL: &str =
+    "Chat timeline verbosity level: ai_only, tool_calls, or full_process.";

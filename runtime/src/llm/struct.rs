@@ -55,3 +55,65 @@ pub struct ThinkTagStreamSplitter {
     #[get(type(copy))]
     pub(crate) emitted_visible: bool,
 }
+
+/// Incremental cross-platform Server-Sent Events parser shared identically by native HTTP and WebAssembly `ReadableStream` clients across all four LLM wire protocols.
+#[derive(Clone, Data, Debug, Eq, New, PartialEq)]
+pub struct ProviderSseStreamParser {
+    /// Active provider wire protocol governing SSE frame decoding.
+    #[get(type(copy))]
+    pub(crate) wire_api: ProviderWireApi,
+    /// Trailing partial line bytes buffered across arbitrary network chunk boundaries.
+    #[new(skip)]
+    pub(crate) pending_bytes: Vec<u8>,
+    /// Accumulated visible assistant Markdown text emitted during this stream.
+    #[new(skip)]
+    pub(crate) full_text: String,
+    /// Accumulated model reasoning or thinking text emitted during this stream.
+    #[new(skip)]
+    pub(crate) full_reasoning: String,
+    /// Reported prompt or input token count.
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) prompt_tokens: u32,
+    /// Reported completion or output token count.
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) completion_tokens: u32,
+    /// Reported prompt cache read token count.
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) cache_read_tokens: u64,
+    /// Reported prompt cache creation token count.
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) cache_creation_tokens: u64,
+    /// Whether the provider signaled output truncation due to token limits.
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) was_truncated: bool,
+    /// Raw finish or stop reason string reported by the provider.
+    #[new(skip)]
+    pub(crate) finish_reason: String,
+    /// Whether any reasoning or thinking output was observed during this stream.
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) had_reasoning: bool,
+    /// OpenAI Chat tool-call accumulator indexed by tool call slot `(id, name, arguments)`.
+    #[new(skip)]
+    pub(crate) openai_calls: BTreeMap<usize, (String, String, String)>,
+    /// Anthropic tool-use accumulator indexed by content block index `(id, name, partial_json, initial_json)`.
+    #[new(skip)]
+    pub(crate) anth_calls: BTreeMap<usize, (String, String, String, String)>,
+    /// Anthropic thinking and redacted-thinking block accumulator indexed by content block index.
+    #[new(skip)]
+    pub(crate) anth_thinking: BTreeMap<usize, LlmThinkingBlock>,
+    /// Direct completed tool calls collected from Gemini stream chunks.
+    #[new(skip)]
+    pub(crate) direct_calls: Vec<LlmToolCall>,
+    /// Final OpenAI Responses payload captured on `response.completed` or `response.incomplete`.
+    #[new(skip)]
+    pub(crate) responses_final: Option<ProviderStepResponse>,
+    /// Incremental inline `<think>...</think>` splitter used for OpenAI Chat streams.
+    #[new(skip)]
+    pub(crate) think_splitter: ThinkTagStreamSplitter,
+}

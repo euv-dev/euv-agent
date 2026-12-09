@@ -16,3 +16,7 @@ pub type RemoteChatExecutor = Arc<
 
 /// Concurrent cancellation flag registry keyed by `thread_id` guarded by `tokio::sync::RwLock`.
 pub type ActiveCancelMap = Arc<RwLock<BTreeMap<String, Arc<AtomicBool>>>>;
+
+/// Pluggable host callback serving a live [`FullConfigTransferEnvelope`] for authenticated `GET /api/v1/config/export`.
+pub type RemoteConfigExporter =
+    Arc<dyn Fn() -> Result<FullConfigTransferEnvelope, String> + Send + Sync>;

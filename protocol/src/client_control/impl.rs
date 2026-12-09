@@ -230,6 +230,50 @@ impl ClientPreferencesPatch {
         *auto_hide_chrome_on_scroll
     }
 
+    /// Returns the optional design scheme override.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&str>` - Requested design scheme identifier when specified.
+    #[must_use]
+    pub fn try_get_design_scheme(&self) -> Option<&str> {
+        let Self { design_scheme, .. } = self;
+        design_scheme.as_deref()
+    }
+
+    /// Returns the optional theme mode override (`"light"` or `"dark"`).
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&str>` - Requested theme mode when specified.
+    #[must_use]
+    pub fn try_get_theme_mode(&self) -> Option<&str> {
+        let Self { theme_mode, .. } = self;
+        theme_mode.as_deref()
+    }
+
+    /// Returns the optional UI locale override.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<AppLocale>` - Requested UI locale when specified.
+    #[must_use]
+    pub fn try_get_ui_locale(&self) -> Option<AppLocale> {
+        let Self { ui_locale, .. } = self;
+        *ui_locale
+    }
+
+    /// Returns the optional Chat output display level override.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<ChatOutputLevel>` - Requested output display level when specified.
+    #[must_use]
+    pub fn try_get_output_level(&self) -> Option<ChatOutputLevel> {
+        let Self { output_level, .. } = self;
+        *output_level
+    }
+
     /// Applies all populated fields from this patch onto `prefs` and returns the sanitized result.
     ///
     /// # Arguments
@@ -271,6 +315,18 @@ impl ClientPreferencesPatch {
         }
         if let Some(auto_hide) = self.try_get_auto_hide_chrome_on_scroll() {
             let _: &mut UserPreferences = next.set_auto_hide_chrome_on_scroll(auto_hide);
+        }
+        if let Some(scheme) = self.try_get_design_scheme() {
+            let _: &mut UserPreferences = next.set_design_scheme(scheme.to_string());
+        }
+        if let Some(mode) = self.try_get_theme_mode() {
+            let _: &mut UserPreferences = next.set_theme_mode(mode.to_string());
+        }
+        if let Some(locale) = self.try_get_ui_locale() {
+            let _: &mut UserPreferences = next.set_ui_locale(locale);
+        }
+        if let Some(level) = self.try_get_output_level() {
+            let _: &mut UserPreferences = next.set_output_level(level);
         }
         next.sanitized()
     }
@@ -985,6 +1041,50 @@ impl ClientControlAction {
         if let Some(auto_hide) = Self::opt_bool(obj, CC_KEY_AUTO_HIDE_CHROME_ON_SCROLL)? {
             let _: &mut ClientPreferencesPatch =
                 patch.set_auto_hide_chrome_on_scroll(Some(auto_hide));
+        }
+        if let Some(scheme) = Self::opt_non_empty_str(obj, CC_KEY_DESIGN_SCHEME)
+            .or_else(|| Self::opt_non_empty_str(obj, CC_KEY_SCHEME))
+        {
+            let _: &mut ClientPreferencesPatch =
+                patch.set_design_scheme(Some(scheme.to_ascii_lowercase()));
+        }
+        if let Some(raw_mode) = Self::opt_non_empty_str(obj, CC_KEY_THEME_MODE)
+            .or_else(|| Self::opt_non_empty_str(obj, CC_KEY_MODE))
+        {
+            let lower: String = raw_mode.to_ascii_lowercase();
+            if lower == DEFAULT_THEME_MODE || lower == THEME_MODE_DARK {
+                let _: &mut ClientPreferencesPatch = patch.set_theme_mode(Some(lower));
+            } else {
+                return Err(format!(
+                    "invalid theme_mode `{raw_mode}`; expected `light` or `dark`"
+                ));
+            }
+        }
+        if let Some(raw_locale) = Self::opt_non_empty_str(obj, CC_KEY_UI_LOCALE)
+            .or_else(|| Self::opt_non_empty_str(obj, CC_KEY_LOCALE))
+        {
+            let parsed_loc: AppLocale = AppLocale::from_tag_loose(&raw_locale).ok_or_else(|| {
+                format!("invalid ui_locale `{raw_locale}`; expected auto, en, zh-CN, zh-TW, ja, ko, es, fr, de, pt, ru, or ar")
+            })?;
+            let _: &mut ClientPreferencesPatch = patch.set_ui_locale(Some(parsed_loc));
+        }
+        if let Some(raw_level) = Self::opt_non_empty_str(obj, CC_KEY_OUTPUT_LEVEL) {
+            let lower: String = raw_level.to_ascii_lowercase();
+            let parsed_lvl: ChatOutputLevel = match lower.as_str() {
+                CC_OUTPUT_LEVEL_AI_ONLY | CC_OUTPUT_LEVEL_AI_ONLY_DASH => ChatOutputLevel::AiOnly,
+                CC_OUTPUT_LEVEL_TOOL_CALLS | CC_OUTPUT_LEVEL_TOOL_CALLS_DASH => {
+                    ChatOutputLevel::ToolCalls
+                }
+                CC_OUTPUT_LEVEL_FULL_PROCESS
+                | CC_OUTPUT_LEVEL_FULL_PROCESS_DASH
+                | CC_OUTPUT_LEVEL_FULL => ChatOutputLevel::FullProcess,
+                _ => {
+                    return Err(format!(
+                        "invalid output_level `{raw_level}`; expected `ai_only`, `tool_calls`, or `full_process`"
+                    ));
+                }
+            };
+            let _: &mut ClientPreferencesPatch = patch.set_output_level(Some(parsed_lvl));
         }
         Ok(Self::UpdatePreferences(patch))
     }

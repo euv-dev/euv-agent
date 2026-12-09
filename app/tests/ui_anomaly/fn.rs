@@ -1057,10 +1057,10 @@ fn hovering_overlay_tabs_and_surfaces_keeps_backdrop_mask_pixels_invariant() {
     let loc: AppLocale = state.active_locale_untracked();
     let appearance_tab: (f32, f32) =
         find_text_node_center(&app, t(loc, I18N_KEY_SET_TAB_THEME)).expect("Theme tab must exist");
-    let layout_tab: (f32, f32) = find_text_node_center(&app, t(loc, I18N_KEY_SET_TAB_LAYOUT))
-        .expect("Layout tab must exist");
     let context_tab: (f32, f32) = find_text_node_center(&app, t(loc, I18N_KEY_SET_TAB_CONTEXT))
         .expect("Context tab must exist");
+    let peer_tab: (f32, f32) = find_text_node_center(&app, t(loc, I18N_KEY_SET_TAB_PEER))
+        .expect("System & Pairing tab must exist");
     let header_title: (f32, f32) =
         find_text_node_center(&app, t(loc, I18N_KEY_SHELL_MODAL_SETTINGS))
             .expect("Settings modal title must exist");
@@ -1070,11 +1070,11 @@ fn hovering_overlay_tabs_and_surfaces_keeps_backdrop_mask_pixels_invariant() {
             header_title.0,
             header_title.1,
         ),
-        ("tab-layout", layout_tab.0, layout_tab.1),
         ("tab-context", context_tab.0, context_tab.1),
+        ("tab-peer", peer_tab.0, peer_tab.1),
         ("tab-appearance-active", appearance_tab.0, appearance_tab.1),
         ("backdrop-outer-mask", 40.0, 400.0),
-        ("tab-layout-again", layout_tab.0, layout_tab.1),
+        ("tab-context-again", context_tab.0, context_tab.1),
     ];
     for (label, hx, hy) in hover_targets.into_iter() {
         app.dispatch_window_event(WindowEvent::PointerMove(wid, PointerEvent::mouse(hx, hy)));

@@ -613,11 +613,9 @@ pub const MSG_VOICE_AUTO_SETUP: &str =
     "First-time voice setup: installing open-source local model & runtime…";
 
 /// Status notice displayed while fetching remote provider models asynchronously.
-#[cfg(not(target_arch = "wasm32"))]
 pub const MSG_MODEL_FETCHING: &str = "Fetching available models from provider…";
 
 /// Status notice displayed while testing provider connectivity asynchronously.
-#[cfg(not(target_arch = "wasm32"))]
 pub const MSG_MODEL_TESTING: &str = "Testing provider connection…";
 
 /// Reasoning effort keyword selecting provider default reasoning budget.
@@ -727,15 +725,12 @@ pub const ERR_A2A_UI_WASM_UNSUPPORTED: &str =
 pub const SIDEBAR_TIMER_TICK_MS: u64 = 1000;
 
 /// Concise sidebar stage hint shown immediately after a thread dispatches a new LLM turn.
-#[cfg(not(target_arch = "wasm32"))]
 pub const THREAD_RUN_HINT_STARTING: &str = "Starting…";
 
 /// Concise sidebar stage hint shown while a thread is streaming model thinking/reasoning tokens.
-#[cfg(not(target_arch = "wasm32"))]
 pub const THREAD_RUN_HINT_THINKING: &str = "Thinking…";
 
 /// Concise sidebar stage hint shown while a thread is streaming assistant reply Markdown tokens.
-#[cfg(not(target_arch = "wasm32"))]
 pub const THREAD_RUN_HINT_STREAMING: &str = "Responding…";
 
 /// Concise sidebar stage hint shown while a thread is paused on an interactive permission approval gate.
@@ -826,6 +821,46 @@ pub const VISION_PREVIEW_REFRESH_INTERVAL_MS: u64 = 2000;
 
 /// Log source tag for live camera and screen share vision events.
 pub const LOG_SRC_VISION: &str = "vision";
+
+/// Log source tag for file attachment picker and staging events.
+pub const LOG_SRC_ATTACH: &str = "attach";
+
+/// Minimum pointer hold duration in milliseconds before Push-to-Talk microphone recording engages (`180ms`).
+pub const PTT_HOLD_ARM_THRESHOLD_MS: u64 = 180;
+
+/// Maximum millisecond window between two root system Back presses to trigger app exit (`2000ms`, aligned with `euv`).
+pub const APP_DOUBLE_BACK_EXIT_WINDOW_MS: u64 = 2000;
+
+/// Hold duration in seconds for the in-app root double-back exit toast pill before fading out (`1.72s`, aligned with `euv`).
+pub const APP_DOUBLE_BACK_TOAST_HOLD_SECS: f32 = 1.72;
+
+/// Native action bridge command name requesting the OS attachment file picker (`ACTION_OPEN_DOCUMENT` / `UIDocumentPicker`).
+pub const NATIVE_ACTION_PICK_ATTACHMENT: &str = "pick_attachment";
+
+/// Native action bridge command name sharing sanitized transcript text via OS share sheet (`ACTION_SEND` / `UIActivityViewController`).
+pub const NATIVE_ACTION_SHARE_TEXT: &str = "share_text";
+
+/// Native action bridge command name starting Android `AudioRecord` 16 kHz mono PCM WAV capture (`arg1` carries output WAV path).
+pub const NATIVE_ACTION_MIC_RECORD_START: &str = "mic_record_start";
+
+/// Native action bridge command name stopping active Android `AudioRecord` capture and finalizing the WAV header.
+pub const NATIVE_ACTION_MIC_RECORD_STOP: &str = "mic_record_stop";
+
+/// Live filesystem configuration hot-reload polling cadence in milliseconds (`500ms`).
+pub const LIVE_CONFIG_HOT_RELOAD_INTERVAL_MS: u64 = 500;
+
+/// QR generator mode index for Cross-Device Remote Control (`euv-agent://pair?...`).
+pub const QR_GEN_MODE_CONTROL: usize = 0;
+
+/// QR generator mode index for Full Configuration Overwrite (`euv-agent://config-sync?...` or `euv-agent://config-inline?z=...`).
+pub const QR_GEN_MODE_CONFIG_SYNC: usize = 1;
+
+/// Maximum inline QR URI byte length that fits comfortably inside a scannable ISO/IEC 18004 QR code.
+pub const MAX_INLINE_QR_URI_BYTES: usize = 2_400;
+
+/// Error returned when a remote-controlled PC thread attempts to mutate the Controller's local configuration.
+pub const ERR_REMOTE_LOCAL_CONFIG_BLOCKED: &str =
+    "Remote PC session cannot modify Controller local configuration.";
 
 /// JSON field key `version` inside `threads.json`.
 pub(crate) const TKEY_VERSION: &str = "version";
@@ -984,6 +1019,7 @@ pub(crate) const EXT_WEBP: &str = "webp";
 pub(crate) const EXPORT_FMT_JSON: &str = "json";
 
 /// Filename prefix for exported conversation artifacts.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const EXPORT_FILE_PREFIX: &str = "euv-agent-export-";
 
 /// Log source tag for sanitized conversation transcript exports.
@@ -1019,15 +1055,12 @@ pub(crate) const MSG_CHAT_MODE_LOOP_STOPPED: &str = "Loop mode stopped.";
 pub(crate) const MSG_CHAT_MODE_PLAN_EXITED: &str = "Exited Plan mode (AutoSafe restored).";
 
 /// Status banner notice displayed when `/goal` reaches verified completion.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const MSG_CHAT_MODE_GOAL_VERIFIED: &str = "Goal verified complete.";
 
 /// Status banner notice displayed when `/goal` reaches its maximum iteration budget.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const MSG_CHAT_MODE_GOAL_LIMIT: &str = "Goal loop reached maximum iteration limit.";
 
 /// Status banner notice displayed when `/loop` completes all requested iterations.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const MSG_CHAT_MODE_LOOP_FINISHED: &str = "Loop completed all scheduled iterations.";
 
 /// Reply shown when `/swarm status` is invoked with no active inline Swarm session.
@@ -1109,6 +1142,8 @@ pub(crate) const OS_TOOL_POWERSHELL: &str = "powershell";
 
 /// Diagnostic returned when native file picker is invoked on unsupported mobile/headless OS.
 #[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(target_os = "android"))]
+#[cfg(not(target_os = "ios"))]
 pub(crate) const ERR_NATIVE_FILE_PICKER_UNAVAILABLE: &str =
     "Native file picker unavailable on this platform — use `/attach <path>` instead";
 
@@ -1163,7 +1198,6 @@ pub(crate) const PC_BRIDGE_WILDCARD_PREFIX: &str = "0.0.0.0:";
 pub(crate) const MSG_QR_SCANNER_OPEN: &str = "Opening QR scanner…";
 
 /// Status banner notice displayed while verifying a scanned or pasted PC pairing URI.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const MSG_PAIRING_IN_PROGRESS: &str = "Pairing with PC…";
 
 /// Status banner notice displayed when a QR scan is cancelled without payload.
@@ -1190,7 +1224,6 @@ pub(crate) const ERR_WASM_REMOTE_PAIR_UNSUPPORTED: &str =
 pub(crate) const PAIR_STATUS_BRIDGE_STOPPED: &str = "PC pair bridge stopped.";
 
 /// Fallback author prefix for streaming replies proxied from a paired PC.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PAIR_REMOTE_AUTHOR_PREFIX: &str = "PC";
 
 /// Default device identifier fallback when local device info returns an empty ID.
@@ -1298,11 +1331,35 @@ pub(crate) const CHROME_AUTO_HIDE_TOP_REVEAL_Y: f32 = 16.0;
 /// Minimum vertical scroll offset (px) required before downward scrolling hides topbar and composer chrome.
 pub(crate) const CHROME_AUTO_HIDE_MIN_SCROLL_Y: f32 = 48.0;
 
-/// Accumulated downward scroll delta (px) required to hide topbar and composer chrome.
-pub(crate) const CHROME_AUTO_HIDE_DOWN_THRESHOLD: f32 = 28.0;
+/// Accumulated downward scroll delta (px) required to hide topbar and composer chrome (aligned with `euv`).
+pub(crate) const CHROME_AUTO_HIDE_DOWN_THRESHOLD: f32 = 16.0;
 
-/// Accumulated upward scroll delta (px) required to reveal hidden topbar and composer chrome.
-pub(crate) const CHROME_AUTO_HIDE_UP_THRESHOLD: f32 = 18.0;
+/// Accumulated upward scroll delta (px) required to reveal hidden topbar and composer chrome (aligned with `euv`).
+pub(crate) const CHROME_AUTO_HIDE_UP_THRESHOLD: f32 = 12.0;
 
 /// Number of residual downward scroll momentum samples suppressed immediately after programmatic chrome reveal.
 pub(crate) const CHROME_AUTO_HIDE_SUPPRESS_TICKS: u8 = 2;
+
+/// Legacy standalone preferences filename watched for external live hot-reload edits.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const WATCH_PREFERENCES_FILE_NAME: &str = "preferences.json";
+
+/// Standalone MCP configuration filename watched for external live hot-reload edits.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const WATCH_MCP_FILE_NAME: &str = "mcp.json";
+
+/// Standalone models configuration filename watched for external live hot-reload edits.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const WATCH_MODELS_FILE_NAME: &str = "models.json";
+
+/// Standalone plugins configuration filename watched for external live hot-reload edits.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const WATCH_PLUGINS_FILE_NAME: &str = "plugins.json";
+
+/// Standalone schedules configuration filename watched for external live hot-reload edits.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const WATCH_SCHEDULES_FILE_NAME: &str = "schedules.json";
+
+/// Workspace dot-directory holding project-local `.euv-agent/mcp.json` overrides.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const WATCH_WORKSPACE_DOT_DIR: &str = ".euv-agent";

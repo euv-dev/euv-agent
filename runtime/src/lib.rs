@@ -50,7 +50,7 @@ use std::{
     ffi::{CString, NulError, OsString, c_char, c_float, c_void},
     fmt::{self, Debug, Formatter},
     fs::ReadDir,
-    io::{BufRead, BufReader, Write},
+    io::{BufReader, Write},
     mem::transmute,
     net::{SocketAddr, TcpListener, TcpStream, UdpSocket},
     num::NonZeroUsize,
@@ -67,11 +67,13 @@ use std::{
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, HashMap, HashSet, VecDeque},
     f32::consts::PI,
     ffi::OsStr,
     fs::{self, DirEntry, File, Metadata},
-    io::{self, Read},
+    io::{self, BufRead, Read},
+    mem::take,
     net::{IpAddr, Ipv4Addr, Ipv6Addr},
     path::{Component, Path, PathBuf},
     str::SplitWhitespace,

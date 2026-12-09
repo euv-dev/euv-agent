@@ -280,6 +280,15 @@ impl LiveVisionFrame {
         if let Some(facing) = self.try_get_facing() {
             entries.push((VKEY_FACING, Value::String(facing.as_str().to_string())));
         }
+        if self.get_source() == VisionCaptureSource::Camera {
+            entries.push((VKEY_MIRRORED, Value::Bool(self.get_mirrored())));
+            let flip_mode: &str = if self.get_hardware_lens_switched() {
+                VISION_FLIP_MODE_HARDWARE
+            } else {
+                VISION_FLIP_MODE_SINGLE_MIRROR
+            };
+            entries.push((VKEY_FLIP_MODE, Value::String(flip_mode.to_string())));
+        }
         vision_json_obj(entries)
     }
 }

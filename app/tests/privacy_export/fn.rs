@@ -250,6 +250,43 @@ fn app_header_export_button_triggers_sanitized_export_and_renders_confirmation_b
     app.dispatch_window_event(WindowEvent::PointerDown(wid, ev));
     app.dispatch_window_event(WindowEvent::PointerUp(wid, ev));
     let _: FrameStats = settle_app_animations(&mut app);
+    assert!(
+        state.get_export_modal_open().get_untracked(),
+        "clicking header Export button must open the interactive Export Conversation modal"
+    );
+    let save_lbl: &str = t(state.active_locale_untracked(), I18N_KEY_EXPORT_BTN_SAVE);
+    let save_btn_pos: Option<(f32, f32)> = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            for (idx, node) in tree.get_nodes().iter().enumerate() {
+                if !node.get_alive() {
+                    continue;
+                }
+                let matched: bool =
+                    matches!(node.get_kind(), NodeKind::Text(txt) if txt == save_lbl)
+                        || node
+                            .a11y_props_ref()
+                            .is_some_and(|a: &A11yProps| a.get_label() == save_lbl);
+                if matched {
+                    let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                    if let Some(bounds) = tree.node_screen_bounds(nid) {
+                        return Some((
+                            bounds.get_x() + bounds.get_width() * 0.5,
+                            bounds.get_y() + bounds.get_height() * 0.5,
+                        ));
+                    }
+                }
+            }
+            None
+        },
+        None,
+    );
+    let (sx, sy): (f32, f32) =
+        save_btn_pos.expect("Save to File button must be visible in Export modal");
+    let save_ev: PointerEvent = PointerEvent::mouse(sx, sy);
+    app.dispatch_window_event(WindowEvent::PointerMove(wid, save_ev));
+    app.dispatch_window_event(WindowEvent::PointerDown(wid, save_ev));
+    app.dispatch_window_event(WindowEvent::PointerUp(wid, save_ev));
+    let _: FrameStats = settle_app_animations(&mut app);
     let notice: String = state.get_export_notice().get_untracked();
     assert!(notice.contains("Exported sanitized transcript to"));
     assert!(notice.contains(PRIVACY_EXPORT_DIR_NAME));

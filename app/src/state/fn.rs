@@ -1347,8 +1347,8 @@ pub fn save_threads_bundle(path: &Path, bundle: &PersistedThreadsBundle) -> Resu
     }
     #[cfg(target_arch = "wasm32")]
     {
-        let _: (&Path, &PersistedThreadsBundle) = (path, bundle);
-        Ok(())
+        let _: &Path = path;
+        web_save_threads_bundle(bundle)
     }
 }
 
@@ -1376,7 +1376,7 @@ pub fn load_threads_bundle(path: &Path) -> Option<PersistedThreadsBundle> {
     #[cfg(target_arch = "wasm32")]
     {
         let _: &Path = path;
-        None
+        web_load_threads_bundle()
     }
 }
 
@@ -1610,6 +1610,8 @@ pub fn read_attachment_from_path(path: &Path) -> Result<LlmMediaAttachment, Stri
 ///
 /// - `Result<Option<String>, String>` - Selected absolute path, `Ok(None)` when cancelled, or platform diagnostic error.
 #[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(target_os = "android"))]
+#[cfg(not(target_os = "ios"))]
 pub(crate) fn pick_native_attachment_file_dialog(
     initial_dir: &Path,
 ) -> Result<Option<String>, String> {
@@ -1694,11 +1696,6 @@ pub(crate) fn pick_native_attachment_file_dialog(
         } else {
             Ok(Some(chosen))
         }
-    }
-    #[cfg(any(target_os = "android", target_os = "ios"))]
-    {
-        let _: &Path = initial_dir;
-        Err(ERR_NATIVE_FILE_PICKER_UNAVAILABLE.to_string())
     }
 }
 

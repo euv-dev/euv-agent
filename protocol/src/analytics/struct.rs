@@ -24,6 +24,15 @@ pub struct SessionUsageEvent {
     /// Total tokens consumed (`prompt_tokens + completion_tokens` when omitted).
     #[get(type(copy))]
     pub(crate) total_tokens: u64,
+    /// Prompt input tokens served from provider prompt/KV cache on this turn.
+    #[get(type(copy))]
+    pub(crate) cache_read_tokens: u64,
+    /// Prompt input tokens written into provider prompt/KV cache on this turn.
+    #[get(type(copy))]
+    pub(crate) cache_creation_tokens: u64,
+    /// Remote paired PC identifier when executed on a controlled remote host (`None` for local turns).
+    #[get(skip)]
+    pub(crate) remote_pc_id: Option<String>,
     /// Turn wall-clock duration in milliseconds.
     #[get(type(copy))]
     pub(crate) elapsed_ms: u64,
@@ -56,6 +65,12 @@ pub struct AnalyticsTimeBucket {
     /// Summed total tokens within this bucket.
     #[get(type(copy))]
     pub(crate) total_tokens: u64,
+    /// Summed prompt cache read tokens within this bucket.
+    #[get(type(copy))]
+    pub(crate) cache_read_tokens: u64,
+    /// Summed prompt cache creation tokens within this bucket.
+    #[get(type(copy))]
+    pub(crate) cache_creation_tokens: u64,
     /// Number of recorded turns within this bucket.
     #[get(type(copy))]
     pub(crate) turn_count: u64,
@@ -84,6 +99,15 @@ pub struct AnalyticsModelBreakdown {
     /// Summed total tokens consumed by this model.
     #[get(type(copy))]
     pub(crate) total_tokens: u64,
+    /// Summed prompt cache read tokens served by this model.
+    #[get(type(copy))]
+    pub(crate) cache_read_tokens: u64,
+    /// Summed prompt cache creation tokens written by this model.
+    #[get(type(copy))]
+    pub(crate) cache_creation_tokens: u64,
+    /// Prompt cache hit rate percentage (`0.0..=100.0`) for this model.
+    #[get(type(copy))]
+    pub(crate) cache_hit_rate_pct: f32,
     /// Percentage share (`0.0..=100.0`) of total dashboard tokens.
     #[get(type(copy))]
     pub(crate) share_pct: f32,
@@ -154,6 +178,15 @@ pub struct AnalyticsDashboardSnapshot {
     /// Summed total tokens across all matching events.
     #[get(type(copy))]
     pub(crate) total_tokens: u64,
+    /// Summed prompt cache read tokens across all matching local events.
+    #[get(type(copy))]
+    pub(crate) total_cache_read_tokens: u64,
+    /// Summed prompt cache creation tokens across all matching local events.
+    #[get(type(copy))]
+    pub(crate) total_cache_creation_tokens: u64,
+    /// Overall prompt cache hit rate percentage (`0.0..=100.0`) across matching local events.
+    #[get(type(copy))]
+    pub(crate) cache_hit_rate_pct: f32,
     /// Total number of matching recorded turns.
     #[get(type(copy))]
     pub(crate) total_turns: u64,

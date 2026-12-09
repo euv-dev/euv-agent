@@ -1,18 +1,345 @@
 use super::*;
 
-/// Attaches a hover [`PaintStyle`] to `node_id` in the active scene tree.
+/// Formats a localized history multi-select template string by replacing `{count}` with `count`.
 ///
 /// # Arguments
 ///
-/// - `NodeId` - Target mounted scene node handle.
-/// - `PaintStyle` - Hover paint preserving exact idle corner radius.
-fn attach_history_hover_paint(node_id: NodeId, hover_paint: PaintStyle) {
-    let ctx: Context = current_context();
+/// - `&str` - Localized template string optionally containing `{count}`.
+/// - `usize` - Number of currently selected conversation threads.
+///
+/// # Returns
+///
+/// - `String` - Formatted user-facing count label.
+#[must_use]
+pub fn format_history_count_label(template: &str, count: usize) -> String {
+    let count_str: String = count.to_string();
+    if template.contains(HIST_COUNT_PLACEHOLDER) {
+        template.replace(HIST_COUNT_PLACEHOLDER, &count_str)
+    } else {
+        format!("{template} ({count_str})")
+    }
+}
+
+/// Builds the leading 16x16 rounded multi-select checkbox node for a conversation thread row.
+///
+/// # Arguments
+///
+/// - `bool` - Whether the conversation thread is currently selected.
+/// - `ThemePalette` - Active live theme palette.
+/// - `ThemeGeometry` - Active live theme geometry.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted non-interactive checkbox visual node handle.
+#[must_use]
+fn build_history_checkbox(checked: bool, lp: ThemePalette, lg: ThemeGeometry) -> NodeId {
+    let border_w: f32 = lg.get_border_width().max(1.0);
+    if checked {
+        let pri: Color = lp.get_primary();
+        let pri_fg: Color = lp.get_primary_foreground();
+        let box_style: Style = style! {
+            Width(Length::Px(HIST_CHECKBOX_SIZE_PX))
+            Height(Length::Px(HIST_CHECKBOX_SIZE_PX))
+            FlexDirection::Row
+            AlignItems::Center
+            JustifyContent::Center
+            Background(pri)
+            Border::new(border_w, pri)
+            Radius(HIST_CHECKBOX_RADIUS_PX)
+            FlexShrink(0.0)
+            PointerEvents::None
+        };
+        let icon_style: Style = style! {
+            Width(Length::Px(HIST_CHECKBOX_ICON_PX))
+            Height(Length::Px(HIST_CHECKBOX_ICON_PX))
+            FlexShrink(0.0)
+            PointerEvents::None
+        };
+        let paint_check = move |bounds: Rect, dl: &mut DisplayList| {
+            draw_exquisite_icon_by_key(ICON_KEY_CHECK, bounds, dl, pri_fg);
+        };
+        view! {
+            row {
+                style: box_style
+                canvas {
+                    style: icon_style
+                    painter: paint_check
+                }
+            }
+        }
+    } else {
+        let box_style: Style = style! {
+            Width(Length::Px(HIST_CHECKBOX_SIZE_PX))
+            Height(Length::Px(HIST_CHECKBOX_SIZE_PX))
+            FlexDirection::Row
+            AlignItems::Center
+            JustifyContent::Center
+            Background(COLOR_TRANSPARENT)
+            Border::new(border_w, lp.get_border())
+            Radius(HIST_CHECKBOX_RADIUS_PX)
+            FlexShrink(0.0)
+            PointerEvents::None
+        };
+        view! {
+            row {
+                style: box_style
+            }
+        }
+    }
+}
+
+/// Attaches reactive hover/press surface feedback and 320ms long-press multi-select detection onto a conversation thread row node.
+///
+/// # Arguments
+///
+/// - `NodeId` - Target mounted conversation thread row node handle.
+/// - `&AgentClientState` - Shared reactive client state.
+/// - `String` - Conversation thread identifier represented by this row.
+/// - `HistoryRowPaintConfig` - Resting, hover, and pressed backgrounds, invariant border, and corner radius.
+/// - `HistoryHoldControl` - Shared pane-level long-press suppression flag, active timer ID, generation counter, and active held thread slot.
+fn attach_history_thread_row_interaction(
+    node_id: NodeId,
+    state: &AgentClientState,
+    thread_id: String,
+    paint_cfg: HistoryRowPaintConfig,
+    hold_ctrl: HistoryHoldControl,
+) {
+    let (idle_bg, hover_bg, press_bg, border, radius): HistoryRowPaintConfig = paint_cfg;
+    let (long_press_consumed, hold_timer_id, hold_gen, hold_thread): HistoryHoldControl = hold_ctrl;
+    let mut ctx: Context = current_context();
+    let hov_sig: Signal<bool> = Signal::new(false);
+    let press_sig: Signal<bool> = Signal::new(false);
+    let down_origin: Rc<Cell<Option<Point>>> = Rc::new(Cell::new(None));
+    let h_scene: SceneHandle = ctx.get_scene().clone();
+    ctx.on_pointer_enter(node_id, move |_: &UiEvent| {
+        let _: bool = hov_sig.set_if_changed(true);
+    });
+    let ctx_leave: Context = ctx.clone();
+    let timer_leave: Rc<Cell<u64>> = Rc::clone(&hold_timer_id);
+    let gen_leave: Rc<Cell<u64>> = Rc::clone(&hold_gen);
+    let thread_leave: Rc<RefCell<Option<String>>> = Rc::clone(&hold_thread);
+    let origin_leave: Rc<Cell<Option<Point>>> = Rc::clone(&down_origin);
+    ctx.on_pointer_leave(node_id, move |_: &UiEvent| {
+        let _: bool = hov_sig.set_if_changed(false);
+        let _: bool = press_sig.set_if_changed(false);
+        origin_leave.set(None);
+        let prev_tid: u64 = timer_leave.replace(0);
+        ctx_leave.cancel_timeout(prev_tid);
+        gen_leave.set(gen_leave.get().wrapping_add(1));
+        *thread_leave.borrow_mut() = None;
+    });
+    let st_down: AgentClientState = state.clone();
+    let ctx_down: Context = ctx.clone();
+    let consumed_down: Rc<Cell<bool>> = Rc::clone(&long_press_consumed);
+    let timer_down: Rc<Cell<u64>> = Rc::clone(&hold_timer_id);
+    let gen_down: Rc<Cell<u64>> = Rc::clone(&hold_gen);
+    let thread_down: Rc<RefCell<Option<String>>> = Rc::clone(&hold_thread);
+    let origin_down: Rc<Cell<Option<Point>>> = Rc::clone(&down_origin);
+    let tid_down: String = thread_id;
+    ctx.on_pointer_down(node_id, move |ev: &UiEvent| {
+        consumed_down.set(false);
+        let prev_tid: u64 = timer_down.replace(0);
+        ctx_down.cancel_timeout(prev_tid);
+        let next_gen: u64 = gen_down.get().wrapping_add(1);
+        gen_down.set(next_gen);
+        let _: bool = press_sig.set_if_changed(true);
+        if let UiEventKind::PointerDown(pt) = ev.get_kind() {
+            origin_down.set(Some(*pt));
+        } else {
+            origin_down.set(None);
+        }
+        *thread_down.borrow_mut() = Some(tid_down.clone());
+        if !st_down.get_history_multi_select().get_untracked() {
+            let st_arm: AgentClientState = st_down.clone();
+            let consumed_arm: Rc<Cell<bool>> = Rc::clone(&consumed_down);
+            let timer_arm: Rc<Cell<u64>> = Rc::clone(&timer_down);
+            let gen_arm: Rc<Cell<u64>> = Rc::clone(&gen_down);
+            let thread_arm: Rc<RefCell<Option<String>>> = Rc::clone(&thread_down);
+            let tid_arm: String = tid_down.clone();
+            let tid: u64 = ctx_down.schedule_timeout(HIST_LONG_PRESS_HOLD_MS, move || {
+                if gen_arm.get() == next_gen
+                    && press_sig.get_untracked()
+                    && !st_arm.get_history_multi_select().get_untracked()
+                {
+                    consumed_arm.set(true);
+                    let _: u64 = timer_arm.replace(0);
+                    *thread_arm.borrow_mut() = None;
+                    st_arm.enter_history_multi_select(&tid_arm);
+                }
+            });
+            timer_down.set(tid);
+        }
+    });
+    let ctx_move: Context = ctx.clone();
+    let consumed_move: Rc<Cell<bool>> = Rc::clone(&long_press_consumed);
+    let timer_move: Rc<Cell<u64>> = Rc::clone(&hold_timer_id);
+    let gen_move: Rc<Cell<u64>> = Rc::clone(&hold_gen);
+    let thread_move: Rc<RefCell<Option<String>>> = Rc::clone(&hold_thread);
+    let origin_move: Rc<Cell<Option<Point>>> = Rc::clone(&down_origin);
+    ctx.on_pointer_move(node_id, move |ev: &UiEvent| {
+        if let UiEventKind::PointerMove(pt) = ev.get_kind()
+            && let Some(origin) = origin_move.get()
+        {
+            let dx: f32 = pt.get_x() - origin.get_x();
+            let dy: f32 = pt.get_y() - origin.get_y();
+            if dx.hypot(dy) > HIST_LONG_PRESS_DRAG_CANCEL_PX {
+                let _: bool = press_sig.set_if_changed(false);
+                consumed_move.set(true);
+                origin_move.set(None);
+                let prev_tid: u64 = timer_move.replace(0);
+                ctx_move.cancel_timeout(prev_tid);
+                gen_move.set(gen_move.get().wrapping_add(1));
+                *thread_move.borrow_mut() = None;
+            }
+        }
+    });
+    let ctx_up: Context = ctx.clone();
+    let timer_up: Rc<Cell<u64>> = Rc::clone(&hold_timer_id);
+    let gen_up: Rc<Cell<u64>> = Rc::clone(&hold_gen);
+    let thread_up: Rc<RefCell<Option<String>>> = Rc::clone(&hold_thread);
+    let origin_up: Rc<Cell<Option<Point>>> = Rc::clone(&down_origin);
+    ctx.on_pointer_up(node_id, move |_: &UiEvent| {
+        let _: bool = press_sig.set_if_changed(false);
+        origin_up.set(None);
+        let prev_tid: u64 = timer_up.replace(0);
+        ctx_up.cancel_timeout(prev_tid);
+        gen_up.set(gen_up.get().wrapping_add(1));
+        *thread_up.borrow_mut() = None;
+    });
+    let ctx_cancel: Context = ctx.clone();
+    let timer_cancel: Rc<Cell<u64>> = Rc::clone(&hold_timer_id);
+    let gen_cancel: Rc<Cell<u64>> = Rc::clone(&hold_gen);
+    let thread_cancel: Rc<RefCell<Option<String>>> = Rc::clone(&hold_thread);
+    let origin_cancel: Rc<Cell<Option<Point>>> = Rc::clone(&down_origin);
+    ctx.on_pointer_cancel(node_id, move |_: &UiEvent| {
+        let _: bool = press_sig.set_if_changed(false);
+        origin_cancel.set(None);
+        let prev_tid: u64 = timer_cancel.replace(0);
+        ctx_cancel.cancel_timeout(prev_tid);
+        gen_cancel.set(gen_cancel.get().wrapping_add(1));
+        *thread_cancel.borrow_mut() = None;
+    });
+    let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        Effect::new(move || {
+            let is_hov: bool = hov_sig.get();
+            let is_press: bool = press_sig.get();
+            let next_bg: Color = if is_press {
+                press_bg
+            } else if is_hov {
+                hover_bg
+            } else {
+                idle_bg
+            };
+            h_scene.with_write(
+                |tree: &mut SceneTree| {
+                    if let Some(node) = tree.get_node_mut(node_id) {
+                        let _: &mut PaintStyle = node
+                            .get_mut_style()
+                            .get_mut_paint()
+                            .set_background(Some(next_bg))
+                            .set_border(border);
+                        tree.mark_dirty(node_id, DIRTY_PAINT);
+                    }
+                },
+                (),
+            );
+        })
+    });
+    let hover_paint: PaintStyle = style! {
+        Background(hover_bg)
+        Border::new(border.get_width(), border.get_color())
+        Radius(radius)
+    }
+    .get_paint();
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
             if let Some(node) = tree.get_node_mut(node_id) {
                 let _: &mut SceneNode = node.set_hover_style(Some(hover_paint));
+                let _: &mut InteractionState = node.get_mut_interaction().set_focusable(true);
             }
+            tree.attach_scope(node_id, scope);
+        },
+        (),
+    );
+}
+
+/// Attaches reactive hover + pressed surface feedback and keyboard focusability onto a sidebar row node.
+///
+/// # Arguments
+///
+/// - `NodeId` - Target mounted scene node handle.
+/// - `Color` - Resting background color.
+/// - `Color` - Hover background color.
+/// - `Color` - Pressed background color.
+/// - `Border` - Hover-invariant border preserved across all interaction states.
+/// - `f32` - Corner radius in logical pixels.
+fn attach_history_interactive_paint(
+    node_id: NodeId,
+    idle_bg: Color,
+    hover_bg: Color,
+    press_bg: Color,
+    border: Border,
+    radius: f32,
+) {
+    let mut ctx: Context = current_context();
+    let hov_sig: Signal<bool> = Signal::new(false);
+    let press_sig: Signal<bool> = Signal::new(false);
+    let h_scene: SceneHandle = ctx.get_scene().clone();
+    ctx.on_pointer_enter(node_id, move |_: &UiEvent| {
+        let _: bool = hov_sig.set_if_changed(true);
+    });
+    ctx.on_pointer_leave(node_id, move |_: &UiEvent| {
+        let _: bool = hov_sig.set_if_changed(false);
+        let _: bool = press_sig.set_if_changed(false);
+    });
+    ctx.on_pointer_down(node_id, move |_: &UiEvent| {
+        let _: bool = press_sig.set_if_changed(true);
+    });
+    ctx.on_pointer_up(node_id, move |_: &UiEvent| {
+        let _: bool = press_sig.set_if_changed(false);
+    });
+    ctx.on_pointer_cancel(node_id, move |_: &UiEvent| {
+        let _: bool = press_sig.set_if_changed(false);
+    });
+    let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        Effect::new(move || {
+            let is_hov: bool = hov_sig.get();
+            let is_press: bool = press_sig.get();
+            let next_bg: Color = if is_press {
+                press_bg
+            } else if is_hov {
+                hover_bg
+            } else {
+                idle_bg
+            };
+            h_scene.with_write(
+                |tree: &mut SceneTree| {
+                    if let Some(node) = tree.get_node_mut(node_id) {
+                        let _: &mut PaintStyle = node
+                            .get_mut_style()
+                            .get_mut_paint()
+                            .set_background(Some(next_bg))
+                            .set_border(border);
+                        tree.mark_dirty(node_id, DIRTY_PAINT);
+                    }
+                },
+                (),
+            );
+        })
+    });
+    let hover_paint: PaintStyle = style! {
+        Background(hover_bg)
+        Border::new(border.get_width(), border.get_color())
+        Radius(radius)
+    }
+    .get_paint();
+    ctx.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            if let Some(node) = tree.get_node_mut(node_id) {
+                let _: &mut SceneNode = node.set_hover_style(Some(hover_paint));
+                let _: &mut InteractionState = node.get_mut_interaction().set_focusable(true);
+            }
+            tree.attach_scope(node_id, scope);
         },
         (),
     );
@@ -49,60 +376,6 @@ fn mark_history_nodes_theme_owned(nodes: &[NodeId]) {
         },
         (),
     );
-}
-
-/// Paints a compiled-in pure-Rust GPU vector workspace folder icon into `dl` inside `bounds`.
-///
-/// # Arguments
-///
-/// - `Rect` - Target logical bounding rectangle.
-/// - `&mut DisplayList` - Destination vector display list.
-/// - `Color` - Active theme foreground/accent color.
-fn draw_history_folder_icon(bounds: Rect, dl: &mut DisplayList, color: Color) {
-    let bx: f32 = bounds.get_x();
-    let by: f32 = bounds.get_y();
-    let bw: f32 = bounds.get_width();
-    let bh: f32 = bounds.get_height();
-    let tab_w: f32 = (bw * 0.44).max(4.5);
-    let tab_h: f32 = (bh * 0.20).max(2.4);
-    dl.push(DrawCommand::FillRoundedRect {
-        rect: Rect::new(bx + 1.0, by + 2.0, tab_w, tab_h + 0.8),
-        color: color.with_alpha(200),
-        radius: CornerRadius::all(1.2),
-        border: Border::default(),
-    });
-    let body_y: f32 = by + 2.0 + tab_h * 0.72;
-    let body_h: f32 = (bh - (body_y - by) - 1.8).max(6.0);
-    dl.push(DrawCommand::FillRoundedRect {
-        rect: Rect::new(bx + 1.0, body_y, (bw - 2.0).max(8.0), body_h),
-        color,
-        radius: CornerRadius::all(1.8),
-        border: Border::default(),
-    });
-}
-
-/// Paints a compiled-in pure-Rust GPU vector warning exclamation icon (`!`) inside a compact status pill.
-///
-/// # Arguments
-///
-/// - `Rect` - Target logical bounding rectangle.
-/// - `&mut DisplayList` - Destination vector display list.
-/// - `Color` - Active readable badge foreground color.
-fn draw_history_warning_icon(bounds: Rect, dl: &mut DisplayList, color: Color) {
-    let cx: f32 = bounds.get_x() + bounds.get_width() * 0.5;
-    let by: f32 = bounds.get_y();
-    let bh: f32 = bounds.get_height();
-    dl.push(DrawCommand::Line {
-        from: Point::new(cx, by + bh * 0.16),
-        to: Point::new(cx, by + bh * 0.60),
-        color,
-        width: 1.5,
-    });
-    dl.push(DrawCommand::Circle {
-        center: Point::new(cx, by + bh * 0.80),
-        radius: 0.95,
-        color,
-    });
 }
 
 /// Builds the status pill badge node and formatted metadata line for one conversation thread row.
@@ -156,7 +429,7 @@ fn build_thread_status_decoration(
                 PointerEvents::None
             };
             let paint_warn = move |bounds: Rect, dl: &mut DisplayList| {
-                draw_history_warning_icon(bounds, dl, badge_fg);
+                draw_exquisite_icon_by_key(ICON_KEY_WARNING, bounds, dl, badge_fg);
             };
             let txt_style: Style = style! {
                 FontSize(10.0)
@@ -442,6 +715,7 @@ pub fn mount_history_pane(state: &AgentClientState, tokens: ThemeTokens) -> Node
     let pal: ThemePalette = init_tok.get_palette();
     let st_new: AgentClientState = state.clone();
     let on_new = move |_: &UiEvent| {
+        st_new.exit_history_multi_select();
         st_new.request_new_chat_from_plus_button();
         if !st_new.get_new_chat_target_picker_open().get_untracked() {
             st_new.close_overlay(OverlayLayer::TabletHistoryDrawer);
@@ -470,7 +744,7 @@ pub fn mount_history_pane(state: &AgentClientState, tokens: ThemeTokens) -> Node
         };
         let folder_color: Color = cp.get_primary();
         let paint_folder = move |bounds: Rect, dl: &mut DisplayList| {
-            draw_history_folder_icon(bounds, dl, folder_color);
+            draw_exquisite_icon_by_key(ICON_KEY_FILES, bounds, dl, folder_color);
         };
         let brand_style: Style = style! {
             FontSize(cg.get_font_body())
@@ -533,10 +807,10 @@ pub fn mount_history_pane(state: &AgentClientState, tokens: ThemeTokens) -> Node
         }
     };
     let sec_label_style: Style = style! {
-        FontSize(10.0)
+        FontSize(11.0)
         FontWeight::SemiBold
         TextColor(pal.get_muted_foreground())
-        Padding(Edges::new(SPACE_XS, SPACE_SM, 2.0, SPACE_SM))
+        Padding(Edges::new(SPACE_XS, SPACE_SM, 4.0, SPACE_SM))
     };
     let hist_loc: AppLocale = state.active_locale_untracked();
     let sec_ws_title: &str = t(hist_loc, I18N_KEY_SIDEBAR_WORKSPACE);
@@ -573,95 +847,154 @@ pub fn mount_history_pane(state: &AgentClientState, tokens: ThemeTokens) -> Node
                 .cmp(&b.get_order())
                 .then_with(|| a.get_id().cmp(b.get_id()))
         });
-        let mut nodes: Vec<NodeId> = Vec::with_capacity(nav_views.len());
+        let mut workspace_views: Vec<PluginViewSpec> = Vec::new();
+        let mut capability_views: Vec<PluginViewSpec> = Vec::new();
         for view_spec in nav_views.into_iter() {
-            let target_vid: String = view_spec.get_id().clone();
-            let icon_key: String = view_spec.get_icon().clone();
-            let label_text: String =
-                localized_plugin_view_title(nav_loc, &target_vid, view_spec.get_title());
-            let is_active: bool = active_vid == target_vid;
-            let row_bg: Color = if is_active {
-                lp.get_accent()
+            let vid: &str = view_spec.get_id().as_str();
+            if vid == VIEW_ID_CORE_CHAT
+                || vid == VIEW_ID_ANALYTICS
+                || vid == VIEW_ID_BUILTIN_EXPLORER_PANE
+            {
+                workspace_views.push(view_spec);
             } else {
-                COLOR_TRANSPARENT
-            };
-            let txt_weight: FontWeight = if is_active {
-                FontWeight::Medium
-            } else {
-                FontWeight::Normal
-            };
-            let base_fg: Color = if is_active {
-                lp.get_foreground()
-            } else {
-                lp.get_muted_foreground()
-            };
-            let row_style: Style = style! {
-                Width(Length::Percent(100.0))
-                Height(Length::Px(32.0))
-                FlexDirection::Row
-                AlignItems::Center
-                Gap(SPACE_SM)
-                Padding(Edges::new(0.0, SPACE_SM, 0.0, SPACE_SM))
-                Radius(lg.get_radius_sm())
-                Background(row_bg)
-                FlexShrink(0.0)
-                CursorIcon::Pointer
-            };
-            let icon_style: Style = style! {
-                Width(Length::Px(15.0))
-                Height(Length::Px(15.0))
-                FlexShrink(0.0)
-                PointerEvents::None
-            };
-            let paint_nav_icon = move |bounds: Rect, dl: &mut DisplayList| {
-                let cur_pal: ThemePalette = live_tokens_untracked(live_tok).get_palette();
-                let fg: Color = if is_active {
-                    cur_pal.get_foreground()
-                } else {
-                    cur_pal.get_muted_foreground()
-                };
-                draw_exquisite_icon_by_key(&icon_key, bounds, dl, fg);
-            };
-            let txt_style: Style = style! {
-                FontSize(13.0)
-                txt_weight
-                TextColor(base_fg)
-                FlexGrow(1.0)
-                FlexShrink(1.0)
-                MinWidth(Length::Px(0.0))
-                Overflow::Hidden
-                TextOverflow::Ellipsis
-                PointerEvents::None
-            };
-            let st_click: AgentClientState = st_nav.clone();
-            let on_click = move |_: &UiEvent| {
-                st_click.select_plugin_view(&target_vid);
-                st_click.close_overlay(OverlayLayer::TabletHistoryDrawer);
-            };
-            let nav_a11y: String = label_text.clone();
-            let item: NodeId = view! {
-                row {
-                    style: row_style
-                    role: A11yRole::Button
-                    a11y_label: nav_a11y
-                    on_click: on_click
-                    canvas {
-                        style: icon_style
-                        painter: paint_nav_icon
-                    }
-                    text {
-                        style: txt_style
-                        { label_text }
-                    }
-                }
-            };
-            let nav_hover: PaintStyle = style! {
-                Background(lp.get_accent())
-                Radius(lg.get_radius_sm())
+                capability_views.push(view_spec);
             }
-            .get_paint();
-            attach_history_hover_paint(item, nav_hover);
-            nodes.push(item);
+        }
+        let mut nodes: Vec<NodeId> =
+            Vec::with_capacity(workspace_views.len() + capability_views.len() + 1);
+        let grouped_sets: [(Option<&str>, Vec<PluginViewSpec>); 2] = [
+            (None, workspace_views),
+            (
+                Some(t(nav_loc, I18N_KEY_SIDEBAR_GROUP_CAPABILITIES)),
+                capability_views,
+            ),
+        ];
+        for (group_heading_opt, group_views) in grouped_sets.into_iter() {
+            if group_views.is_empty() {
+                continue;
+            }
+            if let Some(group_heading) = group_heading_opt {
+                let grp_lbl_style: Style = style! {
+                    FontSize(10.0)
+                    FontWeight::SemiBold
+                    TextColor(lp.get_muted_foreground())
+                    Padding(Edges::new(3.0, SPACE_SM, 1.0, SPACE_SM))
+                    FlexShrink(0.0)
+                };
+                let grp_lbl: String = group_heading.to_string();
+                nodes.push(view! {
+                    text {
+                        style: grp_lbl_style
+                        { grp_lbl }
+                    }
+                });
+            }
+            for view_spec in group_views.into_iter() {
+                let target_vid: String = view_spec.get_id().clone();
+                let icon_key: String = view_spec.get_icon().clone();
+                let label_text: String =
+                    localized_plugin_view_title(nav_loc, &target_vid, view_spec.get_title());
+                let is_active: bool = active_vid == target_vid;
+                let idle_surf: SurfaceColors =
+                    lp.interaction_colors(InteractionRole::NavItem, is_active, false, false);
+                let hov_surf: SurfaceColors =
+                    lp.interaction_colors(InteractionRole::NavItem, is_active, true, false);
+                let press_surf: SurfaceColors =
+                    lp.interaction_colors(InteractionRole::NavItem, is_active, true, true);
+                let row_bg: Color = idle_surf.get_bg();
+                let txt_weight: FontWeight = if is_active {
+                    FontWeight::SemiBold
+                } else {
+                    FontWeight::Normal
+                };
+                let base_fg: Color = idle_surf.get_fg();
+                let row_h: f32 = lg.get_control_sm().max(34.0);
+                let row_r: f32 = lg.get_radius_md();
+                let pill_bg: Color = if is_active {
+                    idle_surf.get_border()
+                } else {
+                    COLOR_TRANSPARENT
+                };
+                let pill_style: Style = style! {
+                    Width(Length::Px(3.5))
+                    Height(Length::Px(18.0))
+                    Radius(RADIUS_PILL)
+                    Background(pill_bg)
+                    FlexShrink(0.0)
+                    PointerEvents::None
+                };
+                let row_style: Style = style! {
+                    Width(Length::Percent(100.0))
+                    Height(Length::Px(row_h))
+                    FlexDirection::Row
+                    AlignItems::Center
+                    Gap(SPACE_SM)
+                    Padding(Edges::new(0.0, SPACE_SM, 0.0, 4.0))
+                    Radius(row_r)
+                    Background(row_bg)
+                    FlexShrink(0.0)
+                    CursorIcon::Pointer
+                };
+                let icon_style: Style = style! {
+                    Width(Length::Px(16.0))
+                    Height(Length::Px(16.0))
+                    FlexShrink(0.0)
+                    PointerEvents::None
+                };
+                let paint_nav_icon = move |bounds: Rect, dl: &mut DisplayList| {
+                    let cur_pal: ThemePalette = live_tokens_untracked(live_tok).get_palette();
+                    let fg: Color = cur_pal
+                        .interaction_colors(InteractionRole::NavItem, is_active, false, false)
+                        .get_fg();
+                    draw_exquisite_icon_by_key(&icon_key, bounds, dl, fg);
+                };
+                let txt_style: Style = style! {
+                    FontSize(13.5)
+                    txt_weight
+                    TextColor(base_fg)
+                    FlexGrow(1.0)
+                    FlexShrink(1.0)
+                    MinWidth(Length::Px(0.0))
+                    Overflow::Hidden
+                    TextOverflow::Ellipsis
+                    PointerEvents::None
+                };
+                let st_click: AgentClientState = st_nav.clone();
+                let on_click = move |_: &UiEvent| {
+                    st_click.exit_history_multi_select();
+                    st_click.select_plugin_view(&target_vid);
+                    st_click.close_overlay(OverlayLayer::TabletHistoryDrawer);
+                };
+                let nav_a11y: String = label_text.clone();
+                let item: NodeId = view! {
+                    row {
+                        style: row_style
+                        role: A11yRole::Button
+                        a11y_label: nav_a11y
+                        on_click: on_click
+                        view {
+                            style: pill_style
+                        }
+                        canvas {
+                            style: icon_style
+                            painter: paint_nav_icon
+                        }
+                        text {
+                            style: txt_style
+                            { label_text }
+                        }
+                    }
+                };
+                attach_history_interactive_paint(
+                    item,
+                    row_bg,
+                    hov_surf.get_bg(),
+                    press_surf.get_bg(),
+                    Border::new(0.0, COLOR_TRANSPARENT),
+                    row_r,
+                );
+                nodes.push(item);
+            }
         }
         mark_history_nodes_theme_owned(&nodes);
         nodes
@@ -689,20 +1022,228 @@ pub fn mount_history_pane(state: &AgentClientState, tokens: ThemeTokens) -> Node
         }
     };
     let mid_divider: NodeId = EuvDivider::horizontal(init_tok).mount();
-    let threads_heading_style: Style = style! {
-        FontSize(10.0)
-        FontWeight::SemiBold
-        TextColor(pal.get_muted_foreground())
-        Padding(Edges::new(SPACE_XS, SPACE_SM, 2.0, SPACE_SM))
+    let multi_select_sig: Signal<bool> = state.get_history_multi_select();
+    let selected_ids_sig: Signal<BTreeSet<String>> = state.get_history_selected_ids();
+    let locale_head_sig: Signal<AppLocale> = state.get_active_locale();
+    let build_threads_heading = move || -> Vec<NodeId> {
+        let head_loc: AppLocale = locale_head_sig.get();
+        let is_ms: bool = multi_select_sig.get();
+        let live_tok: ThemeTokens = use_live_tokens(tokens);
+        let lp: ThemePalette = live_tok.get_palette();
+        let heading_txt_style: Style = style! {
+            FontSize(11.0)
+            FontWeight::SemiBold
+            TextColor(lp.get_muted_foreground())
+            FlexShrink(0.0)
+        };
+        let heading_row_style: Style = style! {
+            Width(Length::Percent(100.0))
+            FlexDirection::Row
+            AlignItems::Center
+            JustifyContent::SpaceBetween
+            Gap(6.0)
+            Padding(Edges::new(SPACE_XS, SPACE_SM, 4.0, SPACE_SM))
+            FlexShrink(0.0)
+        };
+        let sec_threads_title: &str = t(head_loc, I18N_KEY_SIDEBAR_THREADS);
+        let heading_row: NodeId = if is_ms {
+            view! {
+                row {
+                    style: heading_row_style
+                    text {
+                        style: heading_txt_style
+                        { sec_threads_title }
+                    }
+                }
+            }
+        } else {
+            let hint_txt_style: Style = style! {
+                FontSize(10.0)
+                TextColor(lp.get_muted_foreground())
+                FlexShrink(1.0)
+                MinWidth(Length::Px(0.0))
+                Overflow::Hidden
+                TextOverflow::Ellipsis
+            };
+            let hint_lbl: &str = t(head_loc, I18N_KEY_HISTORY_LONG_PRESS_HINT);
+            view! {
+                row {
+                    style: heading_row_style
+                    text {
+                        style: heading_txt_style
+                        { sec_threads_title }
+                    }
+                    text {
+                        style: hint_txt_style
+                        { hint_lbl }
+                    }
+                }
+            }
+        };
+        mark_history_nodes_theme_owned(&[heading_row]);
+        vec![heading_row]
+    };
+    let threads_heading_host_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Column
         FlexShrink(0.0)
     };
-    let sec_threads_title: &str = t(hist_loc, I18N_KEY_SIDEBAR_THREADS);
-    let threads_heading: NodeId = view! {
-        text {
-            style: threads_heading_style
-            { sec_threads_title }
+    let threads_heading_host: NodeId = view! {
+        column {
+            style: threads_heading_host_style
+            bind_children: build_threads_heading
         }
     };
+    let threads_bar_sig: Signal<Vec<AgentConversationThread>> = state.get_threads();
+    let locale_bar_sig: Signal<AppLocale> = state.get_active_locale();
+    let st_bar: AgentClientState = state.clone();
+    let build_multi_select_toolbar = move || -> Vec<NodeId> {
+        let is_ms: bool = multi_select_sig.get();
+        if !is_ms {
+            return Vec::new();
+        }
+        let bar_loc: AppLocale = locale_bar_sig.get();
+        let live_tok: ThemeTokens = use_live_tokens(tokens);
+        let lp: ThemePalette = live_tok.get_palette();
+        let lg: ThemeGeometry = live_tok.get_geometry();
+        let threads: Vec<AgentConversationThread> = threads_bar_sig.get();
+        let selected: BTreeSet<String> = selected_ids_sig.get();
+        let selected_count: usize = selected.len();
+        let all_selected: bool = !threads.is_empty()
+            && threads
+                .iter()
+                .all(|item: &AgentConversationThread| selected.contains(item.get_id().as_str()));
+        let count_text: String = format_history_count_label(
+            t(bar_loc, I18N_KEY_HISTORY_MULTI_SELECTED_COUNT),
+            selected_count,
+        );
+        let cancel_text: String = t(bar_loc, I18N_KEY_HISTORY_CANCEL_SELECT).to_string();
+        let select_all_text: String = if all_selected {
+            t(bar_loc, I18N_KEY_HISTORY_DESELECT_ALL).to_string()
+        } else {
+            t(bar_loc, I18N_KEY_HISTORY_SELECT_ALL).to_string()
+        };
+        let delete_text: String = format_history_count_label(
+            t(bar_loc, I18N_KEY_HISTORY_DELETE_SELECTED),
+            selected_count,
+        );
+        let st_cancel: AgentClientState = st_bar.clone();
+        let cancel_btn: NodeId = EuvButton::new(cancel_text, live_tok)
+            .ghost()
+            .small()
+            .on_click(move |_: &UiEvent| {
+                st_cancel.exit_history_multi_select();
+            })
+            .mount();
+        let st_all: AgentClientState = st_bar.clone();
+        let select_all_btn: NodeId = EuvButton::new(select_all_text, live_tok)
+            .outline()
+            .small()
+            .on_click(move |_: &UiEvent| {
+                st_all.toggle_history_select_all();
+            })
+            .mount();
+        let st_del: AgentClientState = st_bar.clone();
+        let delete_btn: NodeId = EuvButton::new(delete_text, live_tok)
+            .destructive()
+            .small()
+            .disabled(selected_count == 0)
+            .on_click(move |_: &UiEvent| {
+                if st_del.get_history_selected_ids().get_untracked().is_empty() {
+                    return;
+                }
+                let _: usize = st_del.delete_selected_history_threads();
+            })
+            .mount();
+        let bar_bg: Color = blend_over(
+            lp.get_primary().with_alpha(HIST_TOOLBAR_BG_ALPHA),
+            lp.get_card(),
+        );
+        let count_fg: Color = lp.readable_foreground_with(lp.get_foreground(), bar_bg);
+        let count_style: Style = style! {
+            FontSize(12.0)
+            FontWeight::SemiBold
+            TextColor(count_fg)
+            FlexGrow(1.0)
+            FlexShrink(1.0)
+            MinWidth(Length::Px(0.0))
+            Overflow::Hidden
+            TextOverflow::Ellipsis
+        };
+        let top_row_style: Style = style! {
+            Width(Length::Percent(100.0))
+            FlexDirection::Row
+            AlignItems::Center
+            JustifyContent::SpaceBetween
+            Gap(4.0)
+        };
+        let actions_row_style: Style = style! {
+            Width(Length::Percent(100.0))
+            FlexDirection::Row
+            FlexWrap::Wrap
+            AlignItems::Center
+            JustifyContent::SpaceBetween
+            Gap(4.0)
+        };
+        let bar_card_style: Style = style! {
+            Width(Length::Percent(100.0))
+            FlexDirection::Column
+            Gap(6.0)
+            Padding(Edges::new(6.0, SPACE_SM, 6.0, SPACE_SM))
+            Background(bar_bg)
+            Border::new(lg.get_border_width().max(1.0), lp.get_border())
+            Radius(lg.get_radius_md())
+            FlexShrink(0.0)
+        };
+        let bar_wrap_style: Style = style! {
+            Width(Length::Percent(100.0))
+            FlexDirection::Column
+            Padding(Edges::new(0.0, 6.0, 4.0, 6.0))
+            FlexShrink(0.0)
+        };
+        let bar_wrap: NodeId = view! {
+            column {
+                style: bar_wrap_style
+                column {
+                    style: bar_card_style
+                    row {
+                        style: top_row_style
+                        text {
+                            style: count_style
+                            { count_text }
+                        }
+                        { cancel_btn }
+                    }
+                    row {
+                        style: actions_row_style
+                        { select_all_btn }
+                        { delete_btn }
+                    }
+                }
+            }
+        };
+        mark_history_nodes_theme_owned(&[bar_wrap]);
+        vec![bar_wrap]
+    };
+    let multi_select_bar_host_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Column
+        FlexShrink(0.0)
+    };
+    let multi_select_bar_host: NodeId = view! {
+        column {
+            style: multi_select_bar_host_style
+            bind_children: build_multi_select_toolbar
+        }
+    };
+    let long_press_consumed: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+    let hold_timer_id: Rc<Cell<u64>> = Rc::new(Cell::new(0));
+    let hold_gen: Rc<Cell<u64>> = Rc::new(Cell::new(0));
+    let hold_thread: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
+    let consumed_list: Rc<Cell<bool>> = Rc::clone(&long_press_consumed);
+    let timer_list: Rc<Cell<u64>> = Rc::clone(&hold_timer_id);
+    let gen_list: Rc<Cell<u64>> = Rc::clone(&hold_gen);
+    let thread_list: Rc<RefCell<Option<String>>> = Rc::clone(&hold_thread);
     let threads_sig: Signal<Vec<AgentConversationThread>> = state.get_threads();
     let active_id_sig: Signal<String> = state.get_active_thread_id();
     let run_states_sig: Signal<BTreeMap<String, ThreadSidebarRuntime>> =
@@ -717,6 +1258,8 @@ pub fn mount_history_pane(state: &AgentClientState, tokens: ThemeTokens) -> Node
         let threads: Vec<AgentConversationThread> = threads_sig.get();
         let active_id: String = active_id_sig.get();
         let run_states: BTreeMap<String, ThreadSidebarRuntime> = run_states_sig.get();
+        let is_multi_select: bool = multi_select_sig.get();
+        let selected_ids: BTreeSet<String> = selected_ids_sig.get();
         if threads.is_empty() {
             let empty_style: Style = style! {
                 FontSize(12.0)
@@ -733,211 +1276,322 @@ pub fn mount_history_pane(state: &AgentClientState, tokens: ThemeTokens) -> Node
             mark_history_nodes_theme_owned(&[empty_node]);
             return vec![empty_node];
         }
-        let mut rows: Vec<NodeId> = Vec::with_capacity(threads.len());
-        let row_radius: f32 = lg.get_radius_sm();
-        for entry in threads.iter() {
-            let is_active: bool = entry.get_id().as_str() == active_id.as_str();
-            let thread_id: String = entry.get_id().clone();
-            let runtime_opt: Option<&ThreadSidebarRuntime> = run_states.get(thread_id.as_str());
-            let status: ThreadRunStatus = runtime_opt
-                .map(|rt: &ThreadSidebarRuntime| rt.get_status())
-                .unwrap_or_else(|| entry.get_last_run_status());
-            let elapsed_secs: u64 = runtime_opt
-                .map(|rt: &ThreadSidebarRuntime| rt.get_elapsed_secs())
-                .unwrap_or_else(|| entry.get_last_run_duration_secs());
-            let pending_approvals: usize = runtime_opt
-                .map(|rt: &ThreadSidebarRuntime| rt.get_pending_approval_count())
-                .unwrap_or(0);
-            let active_hint: &str = runtime_opt
-                .map(|rt: &ThreadSidebarRuntime| rt.get_active_tool_hint().as_str())
-                .unwrap_or("");
-            let is_approval: bool = status == ThreadRunStatus::AwaitingApproval;
-            let (row_bg, row_border, hover_bg, row_eff_bg): (Color, Border, Color, Color) =
-                if is_approval {
-                    let warn_col: Color = lp.get_warning();
-                    let bg_alpha: u8 = if is_active {
-                        HIST_APPROVAL_ACTIVE_BG_ALPHA
-                    } else {
-                        HIST_APPROVAL_BG_ALPHA
-                    };
-                    let fill: Color = blend_over(warn_col.with_alpha(bg_alpha), lp.get_card());
-                    let h_fill: Color = blend_over(
-                        warn_col.with_alpha(HIST_APPROVAL_HOVER_ALPHA),
-                        lp.get_card(),
-                    );
-                    let border: Border = Border::new(HIST_APPROVAL_BORDER_PX, warn_col);
-                    (fill, border, h_fill, fill)
-                } else {
-                    let fill: Color = if is_active {
-                        lp.get_accent()
-                    } else {
-                        COLOR_TRANSPARENT
-                    };
-                    let eff: Color = if is_active {
-                        lp.get_accent()
-                    } else {
-                        lp.get_card()
-                    };
-                    (
-                        fill,
-                        Border::new(0.0, COLOR_TRANSPARENT),
-                        lp.get_accent(),
-                        eff,
-                    )
+        let local_threads: Vec<&AgentConversationThread> = threads
+            .iter()
+            .filter(|entry: &&AgentConversationThread| !entry.get_execution_target().is_remote())
+            .collect();
+        let remote_threads: Vec<&AgentConversationThread> = threads
+            .iter()
+            .filter(|entry: &&AgentConversationThread| entry.get_execution_target().is_remote())
+            .collect();
+        let show_split_headers: bool = !remote_threads.is_empty();
+        let thread_groups: [(&str, Vec<&AgentConversationThread>); 2] = [
+            (t(list_loc, I18N_KEY_SIDEBAR_LOCAL_THREADS), local_threads),
+            (t(list_loc, I18N_KEY_SIDEBAR_REMOTE_THREADS), remote_threads),
+        ];
+        let mut rows: Vec<NodeId> = Vec::with_capacity(threads.len() + 2);
+        let row_radius: f32 = lg.get_radius_md();
+        for (group_title, group_items) in thread_groups.into_iter() {
+            if group_items.is_empty() {
+                continue;
+            }
+            if show_split_headers {
+                let grp_header_style: Style = style! {
+                    Width(Length::Percent(100.0))
+                    FlexDirection::Row
+                    AlignItems::Center
+                    JustifyContent::SpaceBetween
+                    Padding(Edges::new(3.0, SPACE_SM, 1.0, SPACE_SM))
+                    FlexShrink(0.0)
                 };
-            let title_fg: Color = lp.readable_foreground_with(lp.get_foreground(), row_eff_bg);
-            let meta_fg: Color = if is_approval {
-                lp.readable_foreground_with(lp.get_foreground(), row_eff_bg)
-            } else {
-                lp.get_muted_foreground()
-            };
-            let (badge_opt, meta_line, a11y_suffix): (Option<NodeId>, String, String) =
-                build_thread_status_decoration(
-                    entry,
-                    status,
-                    elapsed_secs,
-                    pending_approvals,
-                    active_hint,
-                    row_eff_bg,
-                    lp,
-                );
-            let st_sel: AgentClientState = st_list.clone();
-            let on_select = move |_: &UiEvent| {
-                st_sel.select_thread(&thread_id);
-            };
-            let title_weight: FontWeight = if is_active || is_approval {
-                FontWeight::Medium
-            } else {
-                FontWeight::Normal
-            };
-            let row_title_style: Style = style! {
-                FlexGrow(1.0)
-                FlexShrink(1.0)
-                MinWidth(Length::Px(0.0))
-                FontSize(13.0)
-                title_weight
-                TextColor(title_fg)
-                Overflow::Hidden
-                TextOverflow::Ellipsis
-                PointerEvents::None
-            };
-            let title_row_style: Style = style! {
-                Width(Length::Percent(100.0))
-                FlexDirection::Row
-                AlignItems::Center
-                JustifyContent::SpaceBetween
-                Gap(6.0)
-                PointerEvents::None
-            };
-            let row_meta_style: Style = style! {
-                Width(Length::Percent(100.0))
-                FontSize(11.0)
-                TextColor(meta_fg)
-                Overflow::Hidden
-                TextOverflow::Ellipsis
-                PointerEvents::None
-            };
-            let item_style: Style = style! {
-                Width(Length::Percent(100.0))
-                FlexDirection::Column
-                Gap(2.0)
-                Padding(Edges::new(6.0, SPACE_SM, 6.0, SPACE_SM))
-                Radius(row_radius)
-                Background(row_bg)
-                Border::new(row_border.get_width(), row_border.get_color())
-                Overflow::Hidden
-                FlexShrink(0.0)
-                CursorIcon::Pointer
-            };
-            let title_text: String = entry.get_title().clone();
-            let remote_pc_name_opt: Option<&str> = entry.get_execution_target().pc_name_ref();
-            let remote_a11y: String = remote_pc_name_opt
-                .map(|pc_name: &str| format!(" · {HIST_REMOTE_PC_PREFIX}{pc_name}"))
-                .unwrap_or_default();
-            let item_a11y: String = format!("{title_text}{remote_a11y}{a11y_suffix}");
-            let mut title_row_node: NodeId = NodeId::default();
-            let item_node: NodeId = if let Some(pc_name) = remote_pc_name_opt {
-                let remote_badge: NodeId = build_remote_pc_thread_badge(pc_name, row_eff_bg, lp);
-                let row_meta_flex_style: Style = style! {
+                let grp_title_style: Style = style! {
+                    FontSize(10.5)
+                    FontWeight::SemiBold
+                    TextColor(lp.get_muted_foreground())
+                };
+                let grp_cnt_style: Style = style! {
+                    FontFamily::Monospace
+                    FontSize(10.0)
+                    TextColor(lp.get_muted_foreground())
+                };
+                let grp_title_owned: String = group_title.to_string();
+                let grp_cnt_owned: String = format!("{}", group_items.len());
+                rows.push(view! {
+                    row {
+                        style: grp_header_style
+                        text {
+                            style: grp_title_style
+                            { grp_title_owned }
+                        }
+                        text {
+                            style: grp_cnt_style
+                            { grp_cnt_owned }
+                        }
+                    }
+                });
+            }
+            for entry in group_items.into_iter() {
+                let is_active: bool = entry.get_id().as_str() == active_id.as_str();
+                let thread_id: String = entry.get_id().clone();
+                let is_selected: bool =
+                    is_multi_select && selected_ids.contains(thread_id.as_str());
+                let runtime_opt: Option<&ThreadSidebarRuntime> = run_states.get(thread_id.as_str());
+                let status: ThreadRunStatus = runtime_opt
+                    .map(|rt: &ThreadSidebarRuntime| rt.get_status())
+                    .unwrap_or_else(|| entry.get_last_run_status());
+                let elapsed_secs: u64 = runtime_opt
+                    .map(|rt: &ThreadSidebarRuntime| rt.get_elapsed_secs())
+                    .unwrap_or_else(|| entry.get_last_run_duration_secs());
+                let pending_approvals: usize = runtime_opt
+                    .map(|rt: &ThreadSidebarRuntime| rt.get_pending_approval_count())
+                    .unwrap_or(0);
+                let active_hint: &str = runtime_opt
+                    .map(|rt: &ThreadSidebarRuntime| rt.get_active_tool_hint().as_str())
+                    .unwrap_or("");
+                let is_approval: bool = status == ThreadRunStatus::AwaitingApproval;
+                let (row_bg, row_border, hover_bg, row_eff_bg): (Color, Border, Color, Color) =
+                    if is_selected {
+                        let pri_col: Color = lp.get_primary();
+                        let fill: Color =
+                            blend_over(pri_col.with_alpha(HIST_SELECTED_BG_ALPHA), lp.get_card());
+                        let h_fill: Color = blend_over(
+                            pri_col.with_alpha(HIST_SELECTED_HOVER_ALPHA),
+                            lp.get_card(),
+                        );
+                        let border: Border = Border::new(HIST_SELECTED_BORDER_PX, pri_col);
+                        (fill, border, h_fill, fill)
+                    } else if is_approval && !is_multi_select {
+                        let warn_col: Color = lp.get_warning();
+                        let bg_alpha: u8 = if is_active {
+                            HIST_APPROVAL_ACTIVE_BG_ALPHA
+                        } else {
+                            HIST_APPROVAL_BG_ALPHA
+                        };
+                        let fill: Color = blend_over(warn_col.with_alpha(bg_alpha), lp.get_card());
+                        let h_fill: Color = blend_over(
+                            warn_col.with_alpha(HIST_APPROVAL_HOVER_ALPHA),
+                            lp.get_card(),
+                        );
+                        let border: Border = Border::new(HIST_APPROVAL_BORDER_PX, warn_col);
+                        (fill, border, h_fill, fill)
+                    } else {
+                        let fill: Color = if is_active && !is_multi_select {
+                            lp.get_accent()
+                        } else {
+                            COLOR_TRANSPARENT
+                        };
+                        let eff: Color = if is_active && !is_multi_select {
+                            lp.get_accent()
+                        } else {
+                            lp.get_card()
+                        };
+                        (
+                            fill,
+                            Border::new(0.0, COLOR_TRANSPARENT),
+                            lp.get_accent(),
+                            eff,
+                        )
+                    };
+                let title_fg: Color = lp.readable_foreground_with(lp.get_foreground(), row_eff_bg);
+                let meta_fg: Color = if is_approval || is_selected {
+                    lp.readable_foreground_with(lp.get_foreground(), row_eff_bg)
+                } else {
+                    lp.get_muted_foreground()
+                };
+                let (badge_opt, meta_line, a11y_suffix): (Option<NodeId>, String, String) =
+                    build_thread_status_decoration(
+                        entry,
+                        status,
+                        elapsed_secs,
+                        pending_approvals,
+                        active_hint,
+                        row_eff_bg,
+                        lp,
+                    );
+                let st_sel: AgentClientState = st_list.clone();
+                let consumed_click: Rc<Cell<bool>> = Rc::clone(&consumed_list);
+                let thread_id_click: String = thread_id.clone();
+                let on_select = move |_: &UiEvent| {
+                    if consumed_click.replace(false) {
+                        return;
+                    }
+                    if st_sel.get_history_multi_select().get_untracked() {
+                        st_sel.toggle_history_thread_selection(&thread_id_click);
+                    } else {
+                        st_sel.select_thread(&thread_id_click);
+                    }
+                };
+                let emphasized_title: bool = is_active || is_approval;
+                let title_weight: FontWeight = if emphasized_title || is_selected {
+                    FontWeight::Medium
+                } else {
+                    FontWeight::Normal
+                };
+                let row_title_style: Style = style! {
                     FlexGrow(1.0)
                     FlexShrink(1.0)
                     MinWidth(Length::Px(0.0))
+                    FontSize(13.0)
+                    title_weight
+                    TextColor(title_fg)
+                    Overflow::Hidden
+                    TextOverflow::Ellipsis
+                    PointerEvents::None
+                };
+                let title_row_style: Style = style! {
+                    Width(Length::Percent(100.0))
+                    FlexDirection::Row
+                    AlignItems::Center
+                    JustifyContent::SpaceBetween
+                    Gap(6.0)
+                    PointerEvents::None
+                };
+                let row_meta_style: Style = style! {
+                    Width(Length::Percent(100.0))
                     FontSize(11.0)
                     TextColor(meta_fg)
                     Overflow::Hidden
                     TextOverflow::Ellipsis
                     PointerEvents::None
                 };
-                let meta_row_style: Style = style! {
+                let item_style: Style = style! {
                     Width(Length::Percent(100.0))
                     FlexDirection::Row
                     AlignItems::Center
-                    Gap(5.0)
+                    Gap(8.0)
+                    Padding(Edges::new(6.0, SPACE_SM, 6.0, SPACE_SM))
+                    Radius(row_radius)
+                    Background(row_bg)
+                    Border::new(row_border.get_width(), row_border.get_color())
+                    Overflow::Hidden
+                    FlexShrink(0.0)
+                    CursorIcon::Pointer
+                };
+                let content_col_style: Style = style! {
+                    FlexGrow(1.0)
+                    FlexShrink(1.0)
+                    MinWidth(Length::Px(0.0))
+                    FlexDirection::Column
+                    Gap(2.0)
+                    Overflow::Hidden
                     PointerEvents::None
                 };
-                view! {
-                    column {
-                        style: item_style
-                        role: A11yRole::Button
-                        a11y_label: item_a11y
-                        on_click: on_select
-                        row {
-                            node_ref: title_row_node
-                            style: title_row_style
-                            text {
-                                style: row_title_style
-                                { title_text }
+                let title_text: String = entry.get_title().clone();
+                let remote_pc_name_opt: Option<&str> = entry.get_execution_target().pc_name_ref();
+                let remote_a11y: String = remote_pc_name_opt
+                    .map(|pc_name: &str| format!(" · {HIST_REMOTE_PC_PREFIX}{pc_name}"))
+                    .unwrap_or_default();
+                let item_a11y: String = format!("{title_text}{remote_a11y}{a11y_suffix}");
+                let mut title_row_node: NodeId = NodeId::default();
+                let content_col: NodeId = if let Some(pc_name) = remote_pc_name_opt {
+                    let remote_badge: NodeId =
+                        build_remote_pc_thread_badge(pc_name, row_eff_bg, lp);
+                    let row_meta_flex_style: Style = style! {
+                        FlexGrow(1.0)
+                        FlexShrink(1.0)
+                        MinWidth(Length::Px(0.0))
+                        FontSize(11.0)
+                        TextColor(meta_fg)
+                        Overflow::Hidden
+                        TextOverflow::Ellipsis
+                        PointerEvents::None
+                    };
+                    let meta_row_style: Style = style! {
+                        Width(Length::Percent(100.0))
+                        FlexDirection::Row
+                        AlignItems::Center
+                        Gap(5.0)
+                        PointerEvents::None
+                    };
+                    view! {
+                        column {
+                            style: content_col_style
+                            row {
+                                node_ref: title_row_node
+                                style: title_row_style
+                                text {
+                                    style: row_title_style
+                                    { title_text }
+                                }
+                            }
+                            row {
+                                style: meta_row_style
+                                { remote_badge }
+                                text {
+                                    style: row_meta_flex_style
+                                    { meta_line }
+                                }
                             }
                         }
-                        row {
-                            style: meta_row_style
-                            { remote_badge }
+                    }
+                } else {
+                    view! {
+                        column {
+                            style: content_col_style
+                            row {
+                                node_ref: title_row_node
+                                style: title_row_style
+                                text {
+                                    style: row_title_style
+                                    { title_text }
+                                }
+                            }
                             text {
-                                style: row_meta_flex_style
+                                style: row_meta_style
                                 { meta_line }
                             }
                         }
                     }
+                };
+                if !is_multi_select && let Some(badge_node) = badge_opt {
+                    let ctx_b: Context = current_context();
+                    ctx_b.get_scene().with_write(
+                        |tree: &mut SceneTree| {
+                            tree.append_child(title_row_node, badge_node);
+                        },
+                        (),
+                    );
                 }
-            } else {
-                view! {
-                    column {
-                        style: item_style
-                        role: A11yRole::Button
-                        a11y_label: item_a11y
-                        on_click: on_select
+                let item_node: NodeId = if is_multi_select {
+                    let checkbox_node: NodeId = build_history_checkbox(is_selected, lp, lg);
+                    view! {
                         row {
-                            node_ref: title_row_node
-                            style: title_row_style
-                            text {
-                                style: row_title_style
-                                { title_text }
-                            }
-                        }
-                        text {
-                            style: row_meta_style
-                            { meta_line }
+                            style: item_style
+                            role: A11yRole::Button
+                            a11y_label: item_a11y
+                            on_click: on_select
+                            { checkbox_node }
+                            { content_col }
                         }
                     }
-                }
-            };
-            if let Some(badge_node) = badge_opt {
-                let ctx_b: Context = current_context();
-                ctx_b.get_scene().with_write(
-                    |tree: &mut SceneTree| {
-                        tree.append_child(title_row_node, badge_node);
-                    },
-                    (),
+                } else {
+                    view! {
+                        row {
+                            style: item_style
+                            role: A11yRole::Button
+                            a11y_label: item_a11y
+                            on_click: on_select
+                            { content_col }
+                        }
+                    }
+                };
+                let press_bg: Color = lp
+                    .interaction_colors(InteractionRole::NavItem, is_active, true, true)
+                    .get_bg();
+                attach_history_thread_row_interaction(
+                    item_node,
+                    &st_list,
+                    thread_id,
+                    (row_bg, hover_bg, press_bg, row_border, row_radius),
+                    (
+                        Rc::clone(&consumed_list),
+                        Rc::clone(&timer_list),
+                        Rc::clone(&gen_list),
+                        Rc::clone(&thread_list),
+                    ),
                 );
+                rows.push(item_node);
             }
-            let row_hover: PaintStyle = style! {
-                Background(hover_bg)
-                Border::new(row_border.get_width(), row_border.get_color())
-                Radius(row_radius)
-            }
-            .get_paint();
-            attach_history_hover_paint(item_node, row_hover);
-            rows.push(item_node);
         }
         mark_history_nodes_theme_owned(&rows);
         rows
@@ -968,6 +1622,7 @@ pub fn mount_history_pane(state: &AgentClientState, tokens: ThemeTokens) -> Node
     let footer_divider: NodeId = EuvDivider::horizontal(init_tok).mount();
     let st_models: AgentClientState = state.clone();
     let on_models = move |_: &UiEvent| {
+        st_models.exit_history_multi_select();
         st_models.close_overlay(OverlayLayer::TabletHistoryDrawer);
         st_models.push_overlay(OverlayLayer::ModelsModal);
     };
@@ -980,6 +1635,7 @@ pub fn mount_history_pane(state: &AgentClientState, tokens: ThemeTokens) -> Node
     );
     let st_settings: AgentClientState = state.clone();
     let on_settings = move |_: &UiEvent| {
+        st_settings.exit_history_multi_select();
         st_settings.close_overlay(OverlayLayer::TabletHistoryDrawer);
         st_settings.push_overlay(OverlayLayer::SettingsModal);
     };
@@ -1018,7 +1674,8 @@ pub fn mount_history_pane(state: &AgentClientState, tokens: ThemeTokens) -> Node
             { top_header }
             { nav_section }
             { mid_divider }
-            { threads_heading }
+            { threads_heading_host }
+            { multi_select_bar_host }
             { thread_scroll }
             { footer_divider }
             { utility_footer }
@@ -1026,7 +1683,25 @@ pub fn mount_history_pane(state: &AgentClientState, tokens: ThemeTokens) -> Node
     };
     let ctx: Context = current_context();
     let handle_theme: SceneHandle = ctx.get_scene().clone();
+    let gesture_sig: Signal<Option<GestureEvent>> = ctx.get_gesture();
+    let st_gesture: AgentClientState = state.clone();
+    let ctx_gesture: Context = ctx.clone();
     let (pane_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        let _: Effect = Effect::new(move || {
+            if let Some(ev) = gesture_sig.get()
+                && ev.get_kind() == GestureEventKind::LongPress
+                && !st_gesture.get_history_multi_select().get_untracked()
+            {
+                let held_tid: Option<String> = hold_thread.borrow_mut().take();
+                if let Some(tid_str) = held_tid {
+                    let prev_tid: u64 = hold_timer_id.replace(0);
+                    ctx_gesture.cancel_timeout(prev_tid);
+                    hold_gen.set(hold_gen.get().wrapping_add(1));
+                    long_press_consumed.set(true);
+                    st_gesture.enter_history_multi_select(&tid_str);
+                }
+            }
+        });
         Effect::new(move || {
             let live_tok: ThemeTokens = use_live_tokens(tokens);
             let lp: ThemePalette = live_tok.get_palette();
@@ -1034,13 +1709,7 @@ pub fn mount_history_pane(state: &AgentClientState, tokens: ThemeTokens) -> Node
                 |tree: &mut SceneTree| {
                     mark_theme_owned(
                         tree,
-                        &[
-                            pane_node,
-                            sec_label_node,
-                            threads_heading,
-                            mid_divider,
-                            footer_divider,
-                        ],
+                        &[pane_node, sec_label_node, mid_divider, footer_divider],
                     );
                     if let Some(node) = tree.get_node_mut(pane_node) {
                         let _: &mut PaintStyle = node
@@ -1049,14 +1718,12 @@ pub fn mount_history_pane(state: &AgentClientState, tokens: ThemeTokens) -> Node
                             .set_background(Some(lp.get_card()));
                         tree.mark_dirty(pane_node, DIRTY_PAINT);
                     }
-                    for &heading_id in [sec_label_node, threads_heading].iter() {
-                        if let Some(node) = tree.get_node_mut(heading_id) {
-                            let _: &mut TextStyle = node
-                                .get_mut_style()
-                                .get_mut_text()
-                                .set_color(lp.get_muted_foreground());
-                            tree.mark_dirty(heading_id, DIRTY_PAINT);
-                        }
+                    if let Some(node) = tree.get_node_mut(sec_label_node) {
+                        let _: &mut TextStyle = node
+                            .get_mut_style()
+                            .get_mut_text()
+                            .set_color(lp.get_muted_foreground());
+                        tree.mark_dirty(sec_label_node, DIRTY_PAINT);
                     }
                     for &div_id in [mid_divider, footer_divider].iter() {
                         if let Some(node) = tree.get_node_mut(div_id) {

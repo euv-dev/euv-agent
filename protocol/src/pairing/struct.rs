@@ -108,3 +108,58 @@ pub struct RemotePairClaimResponse {
     /// Pairing wire protocol version string reported by the PC bridge.
     pub(crate) protocol_version: String,
 }
+
+/// Compact QR payload directing a scanner to pull a full configuration overwrite envelope from `GET /api/v1/config/export`.
+#[derive(Clone, Data, Debug, Deserialize, Eq, New, PartialEq, Serialize)]
+#[serde(default)]
+pub struct ConfigSyncQrPayload {
+    /// Protocol payload version (`1`).
+    #[get(type(copy))]
+    pub(crate) version: u8,
+    /// Stable unique source device identifier.
+    pub(crate) device_id: String,
+    /// Human-readable source device display name.
+    pub(crate) device_name: String,
+    /// Reachable LAN or loopback HTTP endpoint URL serving `GET /api/v1/config/export`.
+    pub(crate) endpoint_url: String,
+    /// Shared secret bearer token authorizing the configuration export pull.
+    pub(crate) token: String,
+}
+
+/// Request payload sent by a controller client to `POST /api/v1/approvals/resolve` on a controlled remote PC.
+#[derive(Clone, Data, Debug, Default, Deserialize, Eq, New, PartialEq, Serialize)]
+#[serde(default)]
+pub struct RemoteApprovalResolveRequest {
+    /// Pending approval identifier owned by the remote host engine.
+    pub(crate) approval_id: String,
+    /// `true` to approve and execute on the remote host, `false` to deny.
+    #[get(type(copy))]
+    pub(crate) approve: bool,
+    /// When `true` alongside `approve`, elevates ONLY the controlled remote host to YOLO mode.
+    #[get(type(copy))]
+    pub(crate) switch_to_yolo: bool,
+}
+
+/// Live isolated execution state snapshot returned by `GET /api/v1/remote/state` on a controlled remote PC.
+#[derive(Clone, Data, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(default)]
+pub struct RemoteHostStateSnapshot {
+    /// Stable unique host device identifier.
+    pub(crate) device_id: String,
+    /// Human-readable host PC display name.
+    pub(crate) device_name: String,
+    /// Active host workspace display name.
+    pub(crate) workspace_name: String,
+    /// Canonical filesystem path of the active host workspace root.
+    pub(crate) workspace_root: String,
+    /// Active LLM model display label configured on the controlled host.
+    pub(crate) active_model_label: String,
+    /// Active permission posture currently enforced on the controlled host.
+    #[get(type(copy))]
+    pub(crate) permission_mode: PermissionMode,
+    /// Number of currently pending gated approvals awaiting resolution on the controlled host.
+    #[get(type(copy))]
+    pub(crate) pending_approval_count: usize,
+    /// Pairing wire protocol version string reported by the host bridge.
+    pub(crate) protocol_version: String,
+}

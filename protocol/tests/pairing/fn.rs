@@ -182,3 +182,154 @@ fn paired_pc_store_upsert_find_remove_and_remote_stream_event_roundtrip() {
         assert_eq!(decoded.into_llm_event(), event);
     }
 }
+
+#[test]
+fn unified_qr_protocol_parses_pair_config_sync_inline_and_rejects_invalid() {
+    let pair_payload: PeerPairingPayload = PeerPairingPayload::new(
+        PAIR_PAYLOAD_VERSION,
+        "pc-unified-1".to_string(),
+        "Studio Workstation".to_string(),
+        "http://192.168.1.77:47890".to_string(),
+        "tok-unified-secret".to_string(),
+        "euv-agent".to_string(),
+    );
+    let unified_pair_uri: String = pair_payload.to_unified_pair_uri();
+    assert!(unified_pair_uri.starts_with(UNIFIED_QR_PAIR_PREFIX));
+    let parsed_pair: EuvAgentQrProtocol = parse_euv_agent_qr_protocol(&unified_pair_uri).unwrap();
+    assert_eq!(
+        parsed_pair,
+        EuvAgentQrProtocol::RemoteControlPair(pair_payload.clone())
+    );
+    let legacy_uri: String = pair_payload.to_pairing_uri();
+    let parsed_legacy: EuvAgentQrProtocol = parse_euv_agent_qr_protocol(&legacy_uri).unwrap();
+    assert_eq!(
+        parsed_legacy,
+        EuvAgentQrProtocol::RemoteControlPair(pair_payload)
+    );
+    let sync_payload: ConfigSyncQrPayload = ConfigSyncQrPayload::new(
+        PAIR_PAYLOAD_VERSION,
+        "pc-unified-1".to_string(),
+        "Studio Workstation".to_string(),
+        "http://192.168.1.77:47890".to_string(),
+        "tok-sync-999".to_string(),
+    );
+    let sync_uri: String = sync_payload.to_config_sync_uri();
+    assert!(sync_uri.starts_with(UNIFIED_QR_CONFIG_SYNC_PREFIX));
+    let parsed_sync: EuvAgentQrProtocol = parse_euv_agent_qr_protocol(&sync_uri).unwrap();
+    assert_eq!(
+        parsed_sync,
+        EuvAgentQrProtocol::FullConfigSyncLan(sync_payload)
+    );
+    let mut envelope: FullConfigTransferEnvelope = FullConfigTransferEnvelope::default();
+    let _: &mut FullConfigTransferEnvelope = envelope
+        .set_exported_at(1_733_700_000)
+        .set_source_device("MacBook Studio".to_string())
+        .set_permission_mode(PermissionMode::AutoSafe);
+    let mut vault: SecretVaultStore = SecretVaultStore::default();
+    vault.set_secret(
+        "model.openai.api_key".to_string(),
+        "sk-test-123".to_string(),
+    );
+    let _: &mut FullConfigTransferEnvelope = envelope.set_secrets(vault);
+    let inline_uri: String = encode_config_inline_qr_uri(&envelope).unwrap();
+    assert!(inline_uri.starts_with(UNIFIED_QR_CONFIG_INLINE_PREFIX));
+    let parsed_inline: EuvAgentQrProtocol = parse_euv_agent_qr_protocol(&inline_uri).unwrap();
+    match parsed_inline {
+        EuvAgentQrProtocol::FullConfigSyncInline(decoded) => {
+            assert_eq!(decoded.get_source_device(), "MacBook Studio");
+            assert_eq!(decoded.get_exported_at(), 1_733_700_000);
+            assert_eq!(
+                decoded.get_secrets().get_secret("model.openai.api_key"),
+                Some("sk-test-123")
+            );
+        }
+        other => panic!("expected FullConfigSyncInline, got {other:?}"),
+    }
+    assert!(parse_euv_agent_qr_protocol("").is_err());
+    assert!(parse_euv_agent_qr_protocol("https://evil.example/pair?id=1").is_err());
+    assert!(parse_euv_agent_qr_protocol("euv-agent://unknown?foo=bar").is_err());
+    assert!(parse_euv_agent_qr_protocol("euv-agent://config-sync?id=pc1").is_err());
+    assert!(
+        parse_euv_agent_qr_protocol(
+            "euv-agent://config-sync?v=99&id=pc1&url=http://1.2.3.4:1&token=t"
+        )
+        .is_err()
+    );
+    assert!(parse_euv_agent_qr_protocol("euv-agent://config-inline?z=!!!not-base64!!!").is_err());
+    assert!(parse_euv_agent_qr_protocol("euv-agent://config-inline?z=AAAA").is_err());
+}
+
+#[test]
+fn client_update_preferences_parses_and_validates_live_theme_locale_and_output_level() {
+    let args: String = json!({
+        "design_scheme": "Supabase",
+        "theme_mode": "DARK",
+        "ui_locale": "ja",
+        "output_level": "ai_only"
+    })
+    .to_string();
+    let parsed: ClientControlAction =
+        ClientControlAction::from_tool_call(TOOL_CLIENT_UPDATE_PREFERENCES, &args).unwrap();
+    let mut prefs: UserPreferences = UserPreferences::default();
+    match parsed {
+        ClientControlAction::UpdatePreferences(patch) => {
+            prefs = patch.apply_to_preferences(&prefs);
+        }
+        other => panic!("expected UpdatePreferences, got {other:?}"),
+    }
+    assert_eq!(prefs.get_design_scheme(), "supabase");
+    assert_eq!(prefs.get_theme_mode(), "dark");
+    assert_eq!(prefs.get_ui_locale(), AppLocale::Ja);
+    assert_eq!(prefs.get_output_level(), ChatOutputLevel::AiOnly);
+    let args_tool_calls: String = json!({
+        "scheme": "linear",
+        "mode": "light",
+        "locale": "zh-CN",
+        "output_level": "tool-calls"
+    })
+    .to_string();
+    let parsed_tc: ClientControlAction =
+        ClientControlAction::from_tool_call(TOOL_CLIENT_UPDATE_PREFERENCES, &args_tool_calls)
+            .unwrap();
+    match parsed_tc {
+        ClientControlAction::UpdatePreferences(patch) => {
+            prefs = patch.apply_to_preferences(&prefs);
+        }
+        other => panic!("expected UpdatePreferences, got {other:?}"),
+    }
+    assert_eq!(prefs.get_design_scheme(), "linear");
+    assert_eq!(prefs.get_theme_mode(), "light");
+    assert_eq!(prefs.get_ui_locale(), AppLocale::ZhCn);
+    assert_eq!(prefs.get_output_level(), ChatOutputLevel::ToolCalls);
+    let args_full: String = json!({"output_level": "full"}).to_string();
+    let parsed_full: ClientControlAction =
+        ClientControlAction::from_tool_call(TOOL_CLIENT_UPDATE_PREFERENCES, &args_full).unwrap();
+    match parsed_full {
+        ClientControlAction::UpdatePreferences(patch) => {
+            prefs = patch.apply_to_preferences(&prefs);
+        }
+        other => panic!("expected UpdatePreferences, got {other:?}"),
+    }
+    assert_eq!(prefs.get_output_level(), ChatOutputLevel::FullProcess);
+    assert!(
+        ClientControlAction::from_tool_call(
+            TOOL_CLIENT_UPDATE_PREFERENCES,
+            r#"{"theme_mode":"sepia"}"#,
+        )
+        .is_err()
+    );
+    assert!(
+        ClientControlAction::from_tool_call(
+            TOOL_CLIENT_UPDATE_PREFERENCES,
+            r#"{"ui_locale":"xx-INVALID"}"#,
+        )
+        .is_err()
+    );
+    assert!(
+        ClientControlAction::from_tool_call(
+            TOOL_CLIENT_UPDATE_PREFERENCES,
+            r#"{"output_level":"verbose_debug"}"#,
+        )
+        .is_err()
+    );
+}

@@ -1,37 +1,37 @@
 use super::*;
 
-/// Canonical easing curve shared across every micro-interaction, view switch, modal, drawer, and reveal transition.
-pub const MOTION_EASE_DEFAULT: Easing = Easing::EaseOutCubic;
+/// Canonical entrance easing curve aligned 1-to-1 with `euv-ui` (`EaseOutQuint`).
+pub const MOTION_EASE_DEFAULT: Easing = MOTION_EASE_ENTER;
 
-/// Micro-interaction transition duration in seconds (`120ms`).
-pub const APP_MOTION_MICRO_SECS: f32 = 0.12;
+/// Micro-interaction transition duration in seconds (`220ms`, aligned with `euv-ui` `MOTION_MICRO_SECS`).
+pub const APP_MOTION_MICRO_SECS: f32 = MOTION_MICRO_SECS;
 
-/// Center view switch entrance duration in seconds (`180ms`).
-pub const MOTION_VIEW_SECS: f32 = 0.18;
+/// Center view switch entrance duration in seconds (`220ms`).
+pub const MOTION_VIEW_SECS: f32 = MOTION_MICRO_SECS;
 
-/// Expand/reveal section entrance duration in seconds (`180ms`).
-pub const MOTION_REVEAL_SECS: f32 = 0.18;
+/// Expand/reveal section entrance duration in seconds (`220ms`).
+pub const MOTION_REVEAL_SECS: f32 = MOTION_MICRO_SECS;
 
-/// Modal and Command Palette entrance duration in seconds (`220ms`).
-pub const MOTION_MODAL_SECS: f32 = 0.22;
+/// Modal and Command Palette entrance duration in seconds (`300ms`, aligned with `euv-ui` `MOTION_STANDARD_SECS`).
+pub const MOTION_MODAL_SECS: f32 = MOTION_STANDARD_SECS;
 
-/// Modal and Command Palette dismiss duration in seconds (`180ms`).
-pub const MOTION_MODAL_EXIT_SECS: f32 = 0.18;
+/// Modal and Command Palette dismiss duration in seconds (`220ms`).
+pub const MOTION_MODAL_EXIT_SECS: f32 = MOTION_MICRO_SECS;
 
-/// Slide-over drawer entrance duration in seconds (`220ms`).
-pub const MOTION_DRAWER_SECS: f32 = 0.22;
+/// Slide-over drawer entrance duration in seconds (`300ms`, aligned with `euv-ui` `MOTION_STANDARD_SECS`).
+pub const MOTION_DRAWER_SECS: f32 = MOTION_STANDARD_SECS;
 
-/// Slide-over drawer exit duration in seconds (`180ms`).
-pub const MOTION_DRAWER_EXIT_SECS: f32 = 0.18;
+/// Slide-over drawer exit duration in seconds (`220ms`).
+pub const MOTION_DRAWER_EXIT_SECS: f32 = MOTION_MICRO_SECS;
 
-/// Slide-over drawer partial-drag snap-back duration in seconds (`160ms`).
-pub const MOTION_DRAWER_SNAP_SECS: f32 = 0.16;
+/// Slide-over drawer partial-drag snap-back duration in seconds (`360ms`, aligned with `euv-ui` `MOTION_EMPHASIZED_SECS`).
+pub const MOTION_DRAWER_SNAP_SECS: f32 = MOTION_EMPHASIZED_SECS;
 
-/// Full-screen edge-to-edge overlay entrance duration in seconds (`260ms`).
-pub const MOTION_FULLSCREEN_SECS: f32 = 0.26;
+/// Full-screen edge-to-edge overlay entrance duration in seconds (`360ms`, aligned with `euv-ui` `MOTION_EMPHASIZED_SECS`).
+pub const MOTION_FULLSCREEN_SECS: f32 = MOTION_EMPHASIZED_SECS;
 
-/// Full-screen edge-to-edge overlay dismiss duration in seconds (`220ms`).
-pub const MOTION_FULLSCREEN_EXIT_SECS: f32 = 0.22;
+/// Full-screen edge-to-edge overlay dismiss duration in seconds (`300ms`, aligned with `euv-ui` `MOTION_STANDARD_SECS`).
+pub const MOTION_FULLSCREEN_EXIT_SECS: f32 = MOTION_STANDARD_SECS;
 
 /// Upward settle offset in logical pixels for center view switches (`14px`).
 pub const MOTION_VIEW_ENTER_Y_PX: f32 = 14.0;

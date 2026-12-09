@@ -202,6 +202,7 @@ pub(crate) struct VoiceCallInner {
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) started_at: Option<Instant>,
     pub(crate) muted: bool,
+    pub(crate) speaker_enabled: bool,
     pub(crate) user_transcript: String,
     pub(crate) interim_transcript: String,
     pub(crate) ai_transcript: String,

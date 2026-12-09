@@ -67,6 +67,10 @@ pub enum OverlayLayer {
     CommandPalette,
     /// Full-featured custom-drawn GPU Real-Time Open-Source Voice Call overlay.
     VoiceCallOverlay,
+    /// Responsive privacy-redacted Conversation Export sheet/modal.
+    ExportModal,
+    /// Cross-platform Attach File picker sheet/modal with workspace file listing and native OS picker trigger.
+    AttachModal,
 }
 
 /// Active expandable drawer tab inside the slim Chat Agent Context & Trace Strip.
@@ -80,6 +84,8 @@ pub enum ChatInspectorTab {
     Calls,
     /// Compaction-proof Mission Charter, milestones, constraints, blackboard leases/facts, and coordination savings telemetry.
     Charter,
+    /// Real-time GPU-vector directed call graph across Coordinator, Swarm workers, A2A peers, MCP servers, and tool domains.
+    Topology,
 }
 
 /// Quick category filter applied inside the Chat Execution Trace Drawer.
@@ -159,4 +165,19 @@ pub enum VoiceAsyncEvent {
     },
     /// Background remote PC QR/URI pairing claim completed.
     PairPcClaimed(Result<PairedPcProfile, String>),
+    /// Background LAN full-configuration overwrite export fetch completed.
+    ConfigSyncFetched(Result<Box<FullConfigTransferEnvelope>, String>),
+}
+
+/// Typed outcome returned by the unified single-scanner QR protocol dispatcher (`handle_scanned_qr_payload`).
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum QrScanDispatchOutcome {
+    /// Accepted an `euv-agent://pair` (or legacy `euv-pair://v1`) payload and started asynchronous PC claim handshake.
+    RemotePairStarted,
+    /// Completed a synchronous remote PC pairing claim handshake.
+    RemotePairCompleted,
+    /// Accepted an `euv-agent://config-sync` payload and started asynchronous LAN config fetch.
+    FullConfigSyncStarted,
+    /// Applied an inline or LAN [`FullConfigTransferEnvelope`] overwriting all local configs live.
+    FullConfigOverwritten,
 }

@@ -165,6 +165,8 @@ runs:
         import os
         from pathlib import Path
         import shutil
+        import subprocess
+        import sys
 
         out_dir = Path(os.environ['OUT_DIR'])
         version = os.environ['WORKSPACE_VERSION']
@@ -178,11 +180,38 @@ runs:
         shutil.copy2('web/manifest.webmanifest', out_dir / 'manifest.webmanifest')
         (out_dir / '.nojekyll').write_text('', encoding='utf-8')
 
+        subprocess.run(
+            [
+                sys.executable,
+                'scripts/generate_euv_icons.py',
+                '--euv-root',
+                '../euv',
+                '--web-dir',
+                str(out_dir),
+                '--embed-web-html',
+                str(out_dir / 'index.html'),
+                '--embed-web-html',
+                str(out_dir / '404.html'),
+            ],
+            check=True,
+        )
+
+        for html_name in ('index.html', '404.html'):
+            html_body = (out_dir / html_name).read_text(encoding='utf-8')
+            assert 'data:image/png;base64,' in html_body, f'{html_name} missing inline brand logo data URI'
+            assert '__EUV_BRAND_LOGO_DATA_URI__' not in html_body, f'{html_name} has unexpanded logo placeholder'
+
         required = [
             'index.html',
             '404.html',
             '.nojekyll',
             'manifest.webmanifest',
+            'favicon.png',
+            'apple-touch-icon.png',
+            'icon-64.png',
+            'icon-180.png',
+            'icon-192.png',
+            'icon-512.png',
             'euv_agent_app.js',
             'euv_agent_app_bg.wasm',
         ]

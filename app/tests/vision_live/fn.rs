@@ -264,3 +264,388 @@ fn chat_live_vision_preview_strip_renders_cleanly_light_dark_and_mobile() {
         );
     }
 }
+
+fn find_vision_node_and_center(app: &App, a11y_label: &str) -> Option<(NodeId, f32, f32)> {
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            for (idx, node) in tree.get_nodes().iter().enumerate() {
+                if !node.get_alive() {
+                    continue;
+                }
+                if node
+                    .a11y_props_ref()
+                    .is_some_and(|a: &A11yProps| a.get_label() == a11y_label)
+                {
+                    let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                    if let Some(bounds) = tree.node_screen_bounds(nid)
+                        && bounds.get_width() > 0.0
+                        && bounds.get_height() > 0.0
+                    {
+                        return Some((
+                            nid,
+                            bounds.get_x() + bounds.get_width() * 0.5,
+                            bounds.get_y() + bounds.get_height() * 0.5,
+                        ));
+                    }
+                }
+            }
+            None
+        },
+        None,
+    )
+}
+
+fn dispatch_real_click_at(app: &mut App, x: f32, y: f32) {
+    let wid: WindowId = app.get_window_state().get_id();
+    let ev: PointerEvent = PointerEvent::mouse(x, y);
+    app.dispatch_window_event(WindowEvent::PointerMove(wid, ev));
+    app.dispatch_window_event(WindowEvent::PointerDown(wid, ev));
+    app.dispatch_window_event(WindowEvent::PointerUp(wid, ev));
+}
+
+#[test]
+fn flip_camera_button_preserves_stable_node_id_across_capture_ticks_and_flips_on_real_click() {
+    let _guard: MutexGuard<'_, ()> = lock_ui_runtime();
+    let dir: PathBuf = make_app_temp_dir("vision-flip-stable");
+    seed_sample_workspace(&dir);
+    let (mut app, state): (App, AgentClientState) = create_agent_app_with_viewport(
+        true,
+        RenderMode::Software,
+        1280,
+        800,
+        1.0,
+        dir,
+        PermissionMode::AutoSafe,
+    )
+    .expect("headless app should mount");
+    state.set_ui_locale(AppLocale::En);
+    state.register_android_vision_capture_callback(|_: VisionCaptureSource, _: CameraFacing| {});
+    settle_app_animations(&mut app);
+
+    assert!(state.toggle_camera());
+    settle_app_animations(&mut app);
+    let (flip_id_initial, flip_x, flip_y): (NodeId, f32, f32) =
+        find_vision_node_and_center(&app, CHAT_VISION_A11Y_FLIP)
+            .expect("flip button should mount when camera is active");
+
+    let frame1_jpeg: Vec<u8> =
+        encode_jpeg_rgba(64, 48, &sample_rgba_buffer(64, 48, 20, 120, 220), 80)
+            .expect("frame1 jpeg");
+    assert!(on_mobile_vision_frame_captured(
+        &state,
+        "camera",
+        "front",
+        &encode_base64_standard(&frame1_jpeg)
+    ));
+    let _: bool = state.get_vision_capture_busy().set(true);
+    settle_app_animations(&mut app);
+    let _: bool = state.get_vision_capture_busy().set(false);
+    let frame2_jpeg: Vec<u8> =
+        encode_jpeg_rgba(80, 60, &sample_rgba_buffer(80, 60, 220, 80, 40), 80)
+            .expect("frame2 jpeg");
+    assert!(on_mobile_vision_frame_captured(
+        &state,
+        "camera",
+        "front",
+        &encode_base64_standard(&frame2_jpeg)
+    ));
+    settle_app_animations(&mut app);
+
+    let (flip_id_after_ticks, click_x, click_y): (NodeId, f32, f32) =
+        find_vision_node_and_center(&app, CHAT_VISION_A11Y_FLIP)
+            .expect("flip button should stay mounted after frame ticks");
+    assert_eq!(
+        flip_id_initial, flip_id_after_ticks,
+        "flip button NodeId must remain stable across live frame & busy ticks"
+    );
+    assert!((flip_x - click_x).abs() < 40.0);
+    assert!((flip_y - click_y).abs() < 40.0);
+
+    dispatch_real_click_at(&mut app, click_x, click_y);
+    settle_app_animations(&mut app);
+    assert_eq!(
+        state.get_camera_facing().get_untracked(),
+        CameraFacing::Back
+    );
+    let (flip_id_after_flip, click_x2, click_y2): (NodeId, f32, f32) =
+        find_vision_node_and_center(&app, CHAT_VISION_A11Y_FLIP)
+            .expect("flip button should remain mounted after flip click");
+    assert_eq!(
+        flip_id_initial, flip_id_after_flip,
+        "flip button NodeId must remain stable across facing flip"
+    );
+    let labels_back: Vec<String> = collect_scene_text_and_a11y(&app);
+    assert!(labels_back.iter().any(|s: &String| s == "Camera · Back"));
+
+    dispatch_real_click_at(&mut app, click_x2, click_y2);
+    settle_app_animations(&mut app);
+    assert_eq!(
+        state.get_camera_facing().get_untracked(),
+        CameraFacing::Front
+    );
+    let labels_front: Vec<String> = collect_scene_text_and_a11y(&app);
+    assert!(labels_front.iter().any(|s: &String| s == "Camera · Front"));
+
+    let (_, snap_x, snap_y): (NodeId, f32, f32) =
+        find_vision_node_and_center(&app, CHAT_VISION_A11Y_SNAP)
+            .expect("snap button should mount on camera card");
+    dispatch_real_click_at(&mut app, snap_x, snap_y);
+    settle_app_animations(&mut app);
+    assert_eq!(state.get_pending_attachments().get_untracked().len(), 1);
+
+    let (_, stop_cam_x, stop_cam_y): (NodeId, f32, f32) =
+        find_vision_node_and_center(&app, CHAT_VISION_A11Y_STOP)
+            .expect("stop button should mount on camera card");
+    dispatch_real_click_at(&mut app, stop_cam_x, stop_cam_y);
+    settle_app_animations(&mut app);
+    assert!(!state.get_camera_active().get_untracked());
+
+    assert!(state.toggle_screen_share());
+    settle_app_animations(&mut app);
+    let busy_labels: Vec<String> = collect_scene_text_and_a11y(&app);
+    assert!(
+        busy_labels
+            .iter()
+            .any(|s: &String| s == t(AppLocale::En, I18N_KEY_VISION_CAPTURING))
+    );
+    let _: bool = state.get_vision_capture_busy().set(false);
+    settle_app_animations(&mut app);
+    let live_labels: Vec<String> = collect_scene_text_and_a11y(&app);
+    assert!(
+        live_labels
+            .iter()
+            .any(|s: &String| s == t(AppLocale::En, I18N_KEY_VISION_LIVE_HINT))
+    );
+    let (_, stop_scr_x, stop_scr_y): (NodeId, f32, f32) =
+        find_vision_node_and_center(&app, CHAT_VISION_A11Y_STOP)
+            .expect("stop button should mount on screen share card");
+    dispatch_real_click_at(&mut app, stop_scr_x, stop_scr_y);
+    settle_app_animations(&mut app);
+    assert!(!state.get_screen_share_active().get_untracked());
+}
+
+#[test]
+fn stale_inflight_camera_frame_from_old_facing_cannot_clobber_flipped_facing() {
+    let _guard: MutexGuard<'_, ()> = lock_ui_runtime();
+    let dir: PathBuf = make_app_temp_dir("vision-stale-facing");
+    seed_sample_workspace(&dir);
+    let (_app, state): (App, AgentClientState) = create_agent_app_with_viewport(
+        true,
+        RenderMode::Software,
+        1280,
+        800,
+        1.0,
+        dir,
+        PermissionMode::AutoSafe,
+    )
+    .expect("headless app should mount");
+    state.register_android_vision_capture_callback(|_: VisionCaptureSource, _: CameraFacing| {});
+
+    assert!(state.toggle_camera());
+    let front_jpeg: Vec<u8> =
+        encode_jpeg_rgba(64, 48, &sample_rgba_buffer(64, 48, 30, 140, 210), 80)
+            .expect("front jpeg");
+    let front_b64: String = encode_base64_standard(&front_jpeg);
+    assert!(on_mobile_vision_frame_captured(
+        &state, "camera", "front", &front_b64
+    ));
+
+    let next_facing: CameraFacing = state.flip_camera();
+    assert_eq!(next_facing, CameraFacing::Back);
+
+    let stale_accepted: bool =
+        on_mobile_vision_frame_captured(&state, "camera", "front", &front_b64);
+    assert!(
+        !stale_accepted,
+        "late frame from old front facing must be rejected after user flipped to back"
+    );
+    assert_eq!(
+        state.get_camera_facing().get_untracked(),
+        CameraFacing::Back,
+        "camera_facing must not revert to Front when stale in-flight frame arrives"
+    );
+
+    let back_jpeg: Vec<u8> =
+        encode_jpeg_rgba(64, 48, &sample_rgba_buffer(64, 48, 210, 90, 40), 80).expect("back jpeg");
+    let back_b64: String = encode_base64_standard(&back_jpeg);
+    assert!(on_mobile_vision_frame_captured(
+        &state, "camera", "back", &back_b64
+    ));
+    let latest_cam: LiveVisionFrame = state
+        .get_live_camera_frame()
+        .get_untracked()
+        .expect("back camera frame should apply");
+    assert_eq!(latest_cam.try_get_facing(), Some(CameraFacing::Back));
+
+    let _: CameraFacing = state.get_engine().flip_camera_facing();
+    assert!(state.poll_live_vision_capture());
+    assert_eq!(
+        state.get_camera_facing().get_untracked(),
+        CameraFacing::Front
+    );
+    assert!(!on_mobile_vision_frame_captured(
+        &state,
+        "camera",
+        "front",
+        "!!!not-valid-base64!!!"
+    ));
+    let _: bool = state.toggle_camera();
+    assert!(!on_mobile_vision_frame_captured(
+        &state, "camera", "front", &front_b64
+    ));
+}
+
+#[test]
+fn screen_share_forwards_live_image_and_hint_over_remote_pc_chat_stream() {
+    let _guard: MutexGuard<'_, ()> = lock_ui_runtime();
+    let dir: PathBuf = make_app_temp_dir("vision-remote-pc-stream");
+    seed_sample_workspace(&dir);
+    let (_app, state): (App, AgentClientState) = create_agent_app_with_viewport(
+        true,
+        RenderMode::Software,
+        1280,
+        800,
+        1.0,
+        dir.clone(),
+        PermissionMode::AutoSafe,
+    )
+    .expect("headless app should mount");
+    state.set_ui_locale(AppLocale::En);
+    state.register_android_vision_capture_callback(|_: VisionCaptureSource, _: CameraFacing| {});
+
+    let remote_engine: AgentRuntimeEngine =
+        AgentRuntimeEngine::create(dir, None, DevicePlatform::MacOs, PermissionMode::AutoSafe);
+    let server: PeerBridgeServer = PeerBridgeServer::start(
+        "127.0.0.1:0",
+        "vision-pair-token".to_string(),
+        remote_engine,
+    )
+    .expect("local peer bridge should start");
+    let received_messages: Arc<Mutex<Vec<LlmChatMessage>>> = Arc::new(Mutex::new(Vec::new()));
+    let rec_clone: Arc<Mutex<Vec<LlmChatMessage>>> = Arc::clone(&received_messages);
+    server.set_chat_executor(Arc::new(
+        move |req: &RemoteChatStreamRequest,
+              _cancel: &AtomicBool,
+              on_event: &mut dyn FnMut(LlmStreamEvent)|
+              -> Result<LlmAgentTurnResult, String> {
+            if let Ok(mut guard) = rec_clone.lock() {
+                *guard = req.get_messages().clone();
+            }
+            let reply: String = "I can see the attached green screen.".to_string();
+            on_event(LlmStreamEvent::Delta(reply.clone()));
+            Ok(LlmAgentTurnResult::new(reply, String::new(), 0, 10, 12, 1))
+        },
+    ));
+    let pair_uri: String = format!(
+        "{PAIR_URI_SCHEME}?{PAIR_QUERY_KEY_ID}=pc-test-vision&{PAIR_QUERY_KEY_URL}={}&{PAIR_QUERY_KEY_TOKEN}=vision-pair-token&{PAIR_QUERY_KEY_NAME}=TestPC",
+        server.endpoint_url()
+    );
+    let paired: PairedPcProfile = state
+        .pair_pc_from_uri(&pair_uri)
+        .expect("pairing with local test PC should succeed");
+    let _: String = state.create_new_thread_with_target(ThreadExecutionTarget::RemotePc {
+        pc_id: paired.get_id().clone(),
+        pc_name: paired.get_name().clone(),
+    });
+
+    assert!(state.toggle_screen_share());
+    let scr_png: Vec<u8> =
+        encode_png_rgba(64, 48, &sample_rgba_buffer(64, 48, 30, 210, 90)).expect("scr png");
+    assert!(on_mobile_vision_frame_captured(
+        &state,
+        "screen",
+        "",
+        &encode_base64_standard(&scr_png)
+    ));
+    assert!(state.toggle_camera());
+    let cam_jpg: Vec<u8> =
+        encode_jpeg_rgba(64, 48, &sample_rgba_buffer(64, 48, 90, 120, 210), 80).expect("cam jpg");
+    assert!(on_mobile_vision_frame_captured(
+        &state,
+        "camera",
+        "front",
+        &encode_base64_standard(&cam_jpg)
+    ));
+
+    state.submit_user_input("What is on my screen right now?");
+    let deadline: Instant = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        let _: bool = state.poll_mobile_runtime();
+        let captured_empty: bool = received_messages
+            .lock()
+            .map(|g: MutexGuard<'_, Vec<LlmChatMessage>>| g.is_empty())
+            .unwrap_or(true);
+        if !captured_empty && !state.get_composer_streaming().get_untracked() {
+            break;
+        }
+        sleep(Duration::from_millis(20));
+    }
+
+    let wire_msgs: Vec<LlmChatMessage> = received_messages
+        .lock()
+        .map(|g: MutexGuard<'_, Vec<LlmChatMessage>>| g.clone())
+        .unwrap_or_default();
+    let last_user: &LlmChatMessage = wire_msgs
+        .iter()
+        .rev()
+        .find(|m: &&LlmChatMessage| m.get_role() == LlmMessageRole::User)
+        .expect("remote PC bridge should receive trailing user message");
+    assert!(
+        last_user
+            .get_attachments()
+            .iter()
+            .any(LlmMediaAttachment::is_image),
+        "remote PC stream must receive live screen image attachment"
+    );
+    assert!(
+        last_user
+            .get_content()
+            .contains(LIVE_SCREEN_SHARE_USER_HINT),
+        "remote PC stream trailing user message must carry live screen share hint"
+    );
+    assert!(
+        last_user.get_content().contains(LIVE_CAMERA_USER_HINT),
+        "remote PC stream trailing user message must carry live camera hint"
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn desktop_screen_share_collect_captures_real_frame_when_cache_empty_or_stale() {
+    let _guard: MutexGuard<'_, ()> = lock_ui_runtime();
+    let dir: PathBuf = make_app_temp_dir("vision-desktop-screen-fallback");
+    seed_sample_workspace(&dir);
+    let (_app, state): (App, AgentClientState) = create_agent_app_with_viewport(
+        true,
+        RenderMode::Software,
+        1280,
+        800,
+        1.0,
+        dir,
+        PermissionMode::AutoSafe,
+    )
+    .expect("headless app should mount");
+
+    assert!(state.toggle_screen_share());
+    let deadline: Instant = Instant::now() + Duration::from_secs(4);
+    while Instant::now() < deadline && state.get_live_screen_frame().get_untracked().is_none() {
+        let _: bool = state.poll_live_vision_capture();
+        sleep(Duration::from_millis(25));
+    }
+    assert!(
+        state.get_live_screen_frame().get_untracked().is_some(),
+        "desktop async toggle_screen_share capture should deliver a real frame via poll_live_vision_capture"
+    );
+
+    let _: bool = state.get_live_screen_frame().set(None);
+    state
+        .get_engine()
+        .clear_live_vision_frame(VisionCaptureSource::Screen);
+
+    let atts: Vec<LlmMediaAttachment> = state.collect_active_live_vision_attachments(&[]);
+    assert_eq!(atts.len(), 1);
+    assert!(atts[0].is_image());
+    assert_eq!(atts[0].get_filename(), "live-screen.jpg");
+    assert!(state.get_live_screen_frame().get_untracked().is_some());
+    let _: bool = state.toggle_screen_share();
+}

@@ -289,11 +289,11 @@ pub const CHAT_TOOLBAR_CHIP_PAD_X_PX: f32 = 9.0;
 /// Compact horizontal padding in logical pixels for chips on narrow mobile viewports.
 pub const CHAT_TOOLBAR_CHIP_PAD_X_COMPACT_PX: f32 = 7.5;
 
-/// Unified vector icon edge size in logical pixels for text+icon chips in the chat composer toolbar.
-pub const CHAT_TOOLBAR_CHIP_ICON_PX: f32 = 13.0;
+/// Unified vector icon edge size in logical pixels for text+icon chips in the chat composer toolbar (`14px`, aligned with `euv`).
+pub const CHAT_TOOLBAR_CHIP_ICON_PX: f32 = 14.0;
 
-/// Unified vector icon edge size in logical pixels for 28x28 circular icon-only composer toolbar buttons.
-pub const CHAT_TOOLBAR_ICON_ONLY_PX: f32 = 13.5;
+/// Unified vector icon edge size in logical pixels for 28x28 circular icon-only composer toolbar buttons (`14px`, aligned with `euv`).
+pub const CHAT_TOOLBAR_ICON_ONLY_PX: f32 = 14.0;
 
 /// Unified icon-to-label gap in logical pixels inside every chip in the chat composer toolbar.
 pub const CHAT_TOOLBAR_CHIP_GAP_PX: f32 = 5.0;
@@ -517,6 +517,15 @@ pub const CHAT_VISION_A11Y_SNAP: &str = "Snap live vision frame to prompt";
 /// Accessibility label for the 1-click Stop action button inside a live vision preview card.
 pub const CHAT_VISION_A11Y_STOP: &str = "Stop live vision sharing";
 
+/// Safety margin in logical pixels subtracted from viewport height before smart auto-scroll locks to turn start.
+pub const CHAT_SMART_SCROLL_FIT_MARGIN_PX: f32 = 24.0;
+
+/// Minimum distance from scroll bottom in logical pixels before the floating Jump to Latest pill activates.
+pub const CHAT_UNREAD_PILL_THRESHOLD_PX: f32 = 48.0;
+
+/// Stable root node identifier for the primary Coordinator inside the Agent Call Topology Graph.
+pub const CHAT_TOPOLOGY_NODE_COORDINATOR: &str = "coordinator";
+
 /// Angular tessellation segment count for smooth annular ring progress arc sweeps.
 pub(crate) const CHAT_CONTEXT_RING_SEGMENTS: usize = 36;
 
@@ -561,3 +570,215 @@ pub(crate) const CHAT_VISION_DOT_PX: f32 = 8.0;
 
 /// Placeholder icon size in logical pixels shown inside thumbnail frame before first capture completes.
 pub(crate) const CHAT_VISION_PLACEHOLDER_ICON_PX: f32 = 22.0;
+
+/// Live streaming group prefix for grouped consecutive tool-call burst drawers.
+pub(crate) const CHAT_LIVE_BURST_PREFIX: &str = "live";
+
+/// Template placeholder token replaced with the active tool name in burst summary strings.
+pub(crate) const CHAT_TPL_TOOL: &str = "{tool}";
+
+/// Template placeholder token replaced with the completed step count in burst summary strings.
+pub(crate) const CHAT_TPL_DONE: &str = "{done}";
+
+/// Template placeholder token replaced with the total call count in burst summary strings.
+pub(crate) const CHAT_TPL_TOTAL: &str = "{total}";
+
+/// Template placeholder token replaced with the formatted duration in burst and topology strings.
+pub(crate) const CHAT_TPL_DURATION: &str = "{duration}";
+
+/// Template placeholder token replaced with the failed call count in burst and topology strings.
+pub(crate) const CHAT_TPL_FAILED: &str = "{failed}";
+
+/// Template placeholder token replaced with the call count in topology node detail strings.
+pub(crate) const CHAT_TPL_COUNT: &str = "{count}";
+
+/// Default display label for the Layer 0 Coordinator node when no active model identifier is configured.
+pub(crate) const CHAT_TOPOLOGY_ROLE_COORDINATOR: &str = "Coordinator";
+
+/// Default role badge for Layer 1 Swarm worker nodes.
+pub(crate) const CHAT_TOPOLOGY_ROLE_SWARM: &str = "Swarm";
+
+/// Default role badge for Layer 1 A2A remote peer nodes.
+pub(crate) const CHAT_TOPOLOGY_ROLE_A2A: &str = "A2A";
+
+/// Default role badge for Layer 2 MCP server nodes.
+pub(crate) const CHAT_TOPOLOGY_ROLE_MCP: &str = "MCP";
+
+/// Default role badge for Layer 2 progressive skill domain nodes.
+pub(crate) const CHAT_TOPOLOGY_ROLE_SKILL: &str = "Skill";
+
+/// Default role badge for Layer 2 plugin nodes.
+pub(crate) const CHAT_TOPOLOGY_ROLE_PLUGIN: &str = "Plugin";
+
+/// Default role badge for Layer 2 workspace and client tool domain nodes.
+pub(crate) const CHAT_TOPOLOGY_ROLE_TOOL: &str = "Tool";
+
+/// Topology node identifier prefix for Swarm workers.
+pub(crate) const CHAT_TOPOLOGY_PREFIX_SWARM: &str = "swarm:";
+
+/// Topology node identifier prefix for remote A2A peers.
+pub(crate) const CHAT_TOPOLOGY_PREFIX_A2A: &str = "a2a:";
+
+/// Topology node identifier prefix for MCP servers.
+pub(crate) const CHAT_TOPOLOGY_PREFIX_MCP: &str = "mcp:";
+
+/// Topology node identifier prefix for dynamic plugins.
+pub(crate) const CHAT_TOPOLOGY_PREFIX_PLUGIN: &str = "plugin:";
+
+/// Topology node identifier for the Swarm shared board fallback node.
+pub(crate) const CHAT_TOPOLOGY_NODE_SWARM_BOARD: &str = "swarm:board";
+
+/// Topology node identifier for an unspecified remote A2A peer call.
+pub(crate) const CHAT_TOPOLOGY_NODE_A2A_REMOTE: &str = "a2a:remote";
+
+/// Topology node identifier for the progressive Skills domain.
+pub(crate) const CHAT_TOPOLOGY_DOMAIN_SKILLS: &str = "domain:skills";
+
+/// Topology node identifier for the Filesystem & Git tool domain.
+pub(crate) const CHAT_TOPOLOGY_DOMAIN_FS: &str = "domain:fs";
+
+/// Topology node identifier for the Shell & Terminal tool domain.
+pub(crate) const CHAT_TOPOLOGY_DOMAIN_SHELL: &str = "domain:shell";
+
+/// Topology node identifier for the Vision & Camera tool domain.
+pub(crate) const CHAT_TOPOLOGY_DOMAIN_VISION: &str = "domain:vision";
+
+/// Topology node identifier for the Web & HTTP tool domain.
+pub(crate) const CHAT_TOPOLOGY_DOMAIN_WEB: &str = "domain:web";
+
+/// Topology node identifier for the Dynamic UI rendering domain.
+pub(crate) const CHAT_TOPOLOGY_DOMAIN_UI: &str = "domain:ui";
+
+/// Topology node identifier for the Voice & Audio tool domain.
+pub(crate) const CHAT_TOPOLOGY_DOMAIN_VOICE: &str = "domain:voice";
+
+/// Topology node identifier for the Host Client Control tool domain.
+pub(crate) const CHAT_TOPOLOGY_DOMAIN_CLIENT: &str = "domain:client";
+
+/// Topology node identifier for general workspace tools.
+pub(crate) const CHAT_TOPOLOGY_DOMAIN_TOOLS: &str = "domain:tools";
+
+/// Display label for the Filesystem domain node.
+pub(crate) const CHAT_TOPOLOGY_LABEL_FS: &str = "Filesystem";
+
+/// Display label for the Shell domain node.
+pub(crate) const CHAT_TOPOLOGY_LABEL_SHELL: &str = "Shell";
+
+/// Display label for the Vision domain node.
+pub(crate) const CHAT_TOPOLOGY_LABEL_VISION: &str = "Vision";
+
+/// Display label for the Web domain node.
+pub(crate) const CHAT_TOPOLOGY_LABEL_WEB: &str = "Web";
+
+/// Display label for the Dynamic UI domain node.
+pub(crate) const CHAT_TOPOLOGY_LABEL_UI: &str = "Dynamic UI";
+
+/// Display label for the Voice domain node.
+pub(crate) const CHAT_TOPOLOGY_LABEL_VOICE: &str = "Voice";
+
+/// Display label for the Client Control domain node.
+pub(crate) const CHAT_TOPOLOGY_LABEL_CLIENT: &str = "Client";
+
+/// Display label for the Skills domain node.
+pub(crate) const CHAT_TOPOLOGY_LABEL_SKILLS: &str = "Skills";
+
+/// Display label for the general Workspace Tools domain node.
+pub(crate) const CHAT_TOPOLOGY_LABEL_TOOLS: &str = "Workspace";
+
+/// Display label for an unnamed MCP server node.
+pub(crate) const CHAT_TOPOLOGY_LABEL_MCP_DEFAULT: &str = "MCP Server";
+
+/// Display label for the Swarm board fallback node.
+pub(crate) const CHAT_TOPOLOGY_LABEL_SWARM_BOARD: &str = "Swarm Board";
+
+/// Display label for an unspecified A2A peer node.
+pub(crate) const CHAT_TOPOLOGY_LABEL_A2A_REMOTE: &str = "A2A Peer";
+
+/// Source label identifying built-in workspace tools.
+pub(crate) const CHAT_TOPOLOGY_SRC_BUILTIN: &str = "builtin";
+
+/// Source label identifying workspace tools.
+pub(crate) const CHAT_TOPOLOGY_SRC_WORKSPACE: &str = "workspace";
+
+/// Source label identifying A2A peer invocations.
+pub(crate) const CHAT_TOPOLOGY_SRC_A2A: &str = "a2a";
+
+/// Source label identifying Swarm invocations.
+pub(crate) const CHAT_TOPOLOGY_SRC_SWARM: &str = "swarm";
+
+/// Prefix identifying A2A tool names.
+pub(crate) const CHAT_TOPOLOGY_TOOL_PREFIX_A2A: &str = "a2a_";
+
+/// Prefix identifying Swarm tool names.
+pub(crate) const CHAT_TOPOLOGY_TOOL_PREFIX_SWARM: &str = "swarm_";
+
+/// Prefix identifying subagent delegation tool names.
+pub(crate) const CHAT_TOPOLOGY_TOOL_PREFIX_SUBAGENT: &str = "subagent";
+
+/// Tool name keywords mapped to the Filesystem topology domain.
+pub(crate) const CHAT_TOPOLOGY_KW_FS: [&str; 9] = [
+    "file",
+    "dir",
+    "grep",
+    "glob",
+    "patch",
+    "git_",
+    "search_files",
+    "fs_",
+    "diff",
+];
+
+/// Tool name keywords mapped to the Shell topology domain.
+pub(crate) const CHAT_TOPOLOGY_KW_SHELL: [&str; 6] =
+    ["command", "shell", "exec", "terminal", "bash", "process"];
+
+/// Tool name keywords mapped to the Vision topology domain.
+pub(crate) const CHAT_TOPOLOGY_KW_VISION: [&str; 6] = [
+    "vision",
+    "camera",
+    "screen",
+    "image",
+    "capture",
+    "screenshot",
+];
+
+/// Tool name keywords mapped to the Web topology domain.
+pub(crate) const CHAT_TOPOLOGY_KW_WEB: [&str; 6] =
+    ["web", "http", "fetch", "browse", "url", "curl"];
+
+/// Tool name keywords mapped to the Dynamic UI topology domain.
+pub(crate) const CHAT_TOPOLOGY_KW_UI: [&str; 4] = ["render_euv_ui", "dynamic_ui", "canvas", "ui_"];
+
+/// Tool name keywords mapped to the Voice topology domain.
+pub(crate) const CHAT_TOPOLOGY_KW_VOICE: [&str; 6] =
+    ["voice", "audio", "tts", "stt", "speak", "mic"];
+
+/// Broadcast mention token matched inside Swarm board posts.
+pub(crate) const CHAT_TOPOLOGY_MENTION_ALL: &str = "@all";
+
+/// Coordinator mention token matched inside Swarm board posts.
+pub(crate) const CHAT_TOPOLOGY_MENTION_COORDINATOR: &str = "@coordinator";
+
+/// Desktop logical height in pixels for the live GPU-vector Agent Call Topology canvas.
+pub(crate) const CHAT_TOPOLOGY_CANVAS_H_PX: f32 = 216.0;
+
+/// Compact mobile logical height in pixels for the live GPU-vector Agent Call Topology canvas.
+pub(crate) const CHAT_TOPOLOGY_CANVAS_H_COMPACT_PX: f32 = 176.0;
+
+/// Maximum logical width in pixels for a painted topology node card on desktop/mobile canvases.
+pub(crate) const CHAT_TOPOLOGY_NODE_MAX_W_PX: f32 = 148.0;
+
+/// Minimum logical width in pixels for a painted topology node card.
+pub(crate) const CHAT_TOPOLOGY_NODE_MIN_W_PX: f32 = 76.0;
+
+/// Fixed logical height in pixels for a painted topology node card.
+pub(crate) const CHAT_TOPOLOGY_NODE_H_PX: f32 = 38.0;
+
+/// Horizontal padding in logical pixels inside the topology canvas frame.
+pub(crate) const CHAT_TOPOLOGY_CANVAS_PAD_X_PX: f32 = 12.0;
+
+/// Vertical padding in logical pixels inside the topology canvas frame.
+pub(crate) const CHAT_TOPOLOGY_CANVAS_PAD_Y_PX: f32 = 10.0;
+
+/// Maximum character count preserved in a selected topology node output preview snippet.
+pub(crate) const CHAT_TOPOLOGY_PREVIEW_MAX_CHARS: usize = 160;
