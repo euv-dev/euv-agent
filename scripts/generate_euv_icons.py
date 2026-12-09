@@ -10,13 +10,29 @@ composition specified in `euv/cli/src/builder/icon/{const,fn}.rs`.
 from __future__ import annotations
 
 import argparse
+import base64
 import math
 import operator
+import re
 import struct
 import sys
 import zlib
 from dataclasses import dataclass
 from pathlib import Path
+
+PNG_DATA_URI_PREFIX = "data:image/png;base64,"
+ICON_DATA_URI_SIZE = 192
+_EUV_DATA_URI_RE = re.compile(
+    r'pub\s+const\s+DEFAULT_BRAND_LOGO_DATA_URI:\s*&str\s*=\s*"(data:image/png;base64,[A-Za-z0-9+/=]+)"\s*;'
+)
+_HTML_ICON_LINK_RE = re.compile(
+    r'(<link\s+[^>]*rel="icon"[^>]*href=")([^"]*)("[^>]*>)',
+    re.IGNORECASE,
+)
+_HTML_LOADER_IMG_RE = re.compile(
+    r'(<div\s+class="euv-wl-mark"[^>]*>\s*<img\s+[^>]*src=")([^"]*)(")',
+    re.IGNORECASE | re.DOTALL,
+)
 
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 PNG_CHUNK_IHDR = b"IHDR"
@@ -990,6 +1006,65 @@ def generate_web_icons(web_dir: Path, cropped: RgbaImage) -> list[Path]:
     return written
 
 
+def resolve_icon_data_uri(
+    euv_root: Path | None = None,
+    source_override: Path | None = None,
+    cropped: RgbaImage | None = None,
+) -> str:
+    """Resolves a self-contained 192x192 studio badge PNG data URI matching euv-cli 1-to-1."""
+    if source_override is None:
+        resolved_euv = euv_root
+        if resolved_euv is None:
+            repo_root = Path(__file__).resolve().parent.parent
+            resolved_euv = (repo_root.parent / "euv").resolve()
+        const_rs = resolved_euv / "cli" / "src" / "builder" / "icon" / "const.rs"
+        if const_rs.is_file():
+            match = _EUV_DATA_URI_RE.search(const_rs.read_text(encoding="utf-8"))
+            if match is not None:
+                uri = match.group(1)
+                raw_png = base64.b64decode(uri[len(PNG_DATA_URI_PREFIX) :])
+                decoded = decode_png_rgba(raw_png)
+                if decoded.width == ICON_DATA_URI_SIZE and decoded.height == ICON_DATA_URI_SIZE:
+                    return uri
+
+    if cropped is None:
+        icon_source = resolve_icon_source(euv_root=euv_root, source_override=source_override)
+        cropped, _ = load_cropped_master(icon_source)
+    badge = compose_rounded_studio_tile_from_cropped(
+        cropped,
+        ICON_DATA_URI_SIZE,
+        STUDIO_BADGE_TILE_RATIO,
+        STUDIO_BADGE_CORNER_RATIO,
+        STUDIO_BADGE_EMBLEM_PCT,
+    )
+    encoded = base64.b64encode(encode_png_rgba(badge)).decode("ascii")
+    return f"{PNG_DATA_URI_PREFIX}{encoded}"
+
+
+def embed_logo_in_web_html(html_path: Path, logo_data_uri: str) -> Path:
+    """Embeds the canonical inline PNG data URI into a Web HTML favicon and splash loader."""
+    html = html_path.read_text(encoding="utf-8")
+    if "__EUV_BRAND_LOGO_DATA_URI__" in html:
+        updated = html.replace("__EUV_BRAND_LOGO_DATA_URI__", logo_data_uri)
+    else:
+        updated, icon_subs = _HTML_ICON_LINK_RE.subn(
+            lambda m: f"{m.group(1)}{logo_data_uri}{m.group(3)}",
+            html,
+            count=1,
+        )
+        updated, img_subs = _HTML_LOADER_IMG_RE.subn(
+            lambda m: f"{m.group(1)}{logo_data_uri}{m.group(3)}",
+            updated,
+            count=1,
+        )
+        if icon_subs != 1 or img_subs != 1:
+            raise ValueError(
+                f"Failed to locate favicon link (subs={icon_subs}) or splash loader img (subs={img_subs}) in {html_path}"
+            )
+    html_path.write_text(updated, encoding="utf-8")
+    return html_path
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Generate canonical Euv brand icons for Android, iOS, and Web using pure Python stdlib."
@@ -1024,36 +1099,72 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=None,
         help="Output Web distribution directory for favicon and PWA PNG icons.",
     )
+    parser.add_argument(
+        "--embed-web-html",
+        type=Path,
+        action="append",
+        default=[],
+        help="HTML file to update with canonical inline 192x192 PNG studio badge data URI (repeatable).",
+    )
     return parser.parse_args(argv)
 
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
-    if args.android_res is None and args.ios_bundle is None and args.web_dir is None:
+    if (
+        args.android_res is None
+        and args.ios_bundle is None
+        and args.web_dir is None
+        and not args.embed_web_html
+    ):
         print(
-            "Error: specify at least one output target (--android-res, --ios-bundle, or --web-dir).",
+            "Error: specify at least one output target (--android-res, --ios-bundle, --web-dir, or --embed-web-html).",
             file=sys.stderr,
         )
         return 2
 
-    icon_source = resolve_icon_source(euv_root=args.euv_root, source_override=args.source)
-    cropped, circum_ratio = load_cropped_master(icon_source)
+    need_raster = (
+        args.android_res is not None
+        or args.ios_bundle is not None
+        or args.web_dir is not None
+        or args.source is not None
+    )
+    icon_source: Path | None = None
+    cropped: RgbaImage | None = None
+    circum_ratio: float | None = None
+    if need_raster:
+        icon_source = resolve_icon_source(euv_root=args.euv_root, source_override=args.source)
+        cropped, circum_ratio = load_cropped_master(icon_source)
 
     total_written = 0
     if args.android_res is not None:
+        assert cropped is not None
         paths = generate_android_icons(args.android_res, cropped, circum_ratio=circum_ratio)
         total_written += len(paths)
         print(f"Generated {len(paths)} Android icon resources in {args.android_res}")
     if args.ios_bundle is not None:
+        assert cropped is not None
         paths = generate_ios_icons(args.ios_bundle, cropped)
         total_written += len(paths)
         print(f"Generated {len(paths)} iOS bundle icons in {args.ios_bundle}")
     if args.web_dir is not None:
+        assert cropped is not None
         paths = generate_web_icons(args.web_dir, cropped)
         total_written += len(paths)
         print(f"Generated {len(paths)} Web/PWA icons in {args.web_dir}")
+    if args.embed_web_html:
+        logo_uri = resolve_icon_data_uri(
+            euv_root=args.euv_root,
+            source_override=args.source,
+            cropped=cropped,
+        )
+        for html_path in args.embed_web_html:
+            embed_logo_in_web_html(html_path, logo_uri)
+            total_written += 1
+            print(f"Embedded canonical 192x192 inline PNG brand logo in {html_path}")
 
-    print(f"Canonical icon generation complete ({total_written} files from {icon_source})")
+    source_desc = str(icon_source) if icon_source is not None else "canonical euv data URI"
+    print(f"Canonical icon generation complete ({total_written} files from {source_desc})")
     return 0
 
 
