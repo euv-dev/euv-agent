@@ -240,6 +240,16 @@ pub struct LlmAgentTurnResult {
     /// Approximate or provider-reported completion tokens.
     #[get(type(copy))]
     pub(crate) completion_tokens: u32,
+    /// Prompt input tokens served from provider prompt/KV cache across all steps in this turn.
+    #[new(skip)]
+    #[serde(default)]
+    #[get(type(copy))]
+    pub(crate) cache_read_tokens: u64,
+    /// Prompt input tokens written into provider prompt/KV cache across all steps in this turn.
+    #[new(skip)]
+    #[serde(default)]
+    #[get(type(copy))]
+    pub(crate) cache_creation_tokens: u64,
     /// Structured execution trace spans for UI rendering.
     #[new(skip)]
     pub(crate) trace_spans: Vec<DynamicTraceSpan>,

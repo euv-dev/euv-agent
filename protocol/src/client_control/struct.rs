@@ -34,6 +34,18 @@ pub struct ClientPreferencesPatch {
     /// Optional scroll-to-hide navigation bar and composer dock toggle.
     #[get(skip)]
     pub(crate) auto_hide_chrome_on_scroll: Option<bool>,
+    /// Optional design language scheme key across all 17 built-in schemes.
+    #[get(skip)]
+    pub(crate) design_scheme: Option<String>,
+    /// Optional appearance color mode (`"light"` or `"dark"`).
+    #[get(skip)]
+    pub(crate) theme_mode: Option<String>,
+    /// Optional UI language preference (`Auto` or any of the 11 concrete locales).
+    #[get(skip)]
+    pub(crate) ui_locale: Option<AppLocale>,
+    /// Optional Chat timeline output display level (`ai_only`, `tool_calls`, or `full_process`).
+    #[get(skip)]
+    pub(crate) output_level: Option<ChatOutputLevel>,
 }
 
 /// Partial update payload applied to persisted [`VoiceConfig`] via `client_voice_config`.

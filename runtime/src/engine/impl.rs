@@ -166,6 +166,17 @@ impl AgentRuntimeEngine {
         guard.get_device().clone()
     }
 
+    /// Returns a cloned snapshot of this node's active [`PermissionPolicy`] including pending approval records.
+    ///
+    /// # Returns
+    ///
+    /// - `PermissionPolicy` - Active host execution permission policy snapshot.
+    #[must_use]
+    pub fn permission_policy_snapshot(&self) -> PermissionPolicy {
+        let guard: RwLockReadGuard<'_, RuntimeInner> = self.read_inner();
+        guard.get_permission().clone()
+    }
+
     /// Returns the currently active workspace root directory path.
     ///
     /// # Returns

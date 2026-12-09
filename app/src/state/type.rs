@@ -60,6 +60,11 @@ pub type PendingVoiceEventSlot = Rc<RefCell<Vec<Receiver<VoiceAsyncEvent>>>>;
 #[cfg(not(target_arch = "wasm32"))]
 pub type PendingClientControlRequest = (ClientControlAction, Sender<Result<Value, String>>);
 
+/// Pending client-control action tagged with its owning conversation thread identifier for strict remote isolation.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) type ScopedClientControlRequest =
+    (String, ClientControlAction, Sender<Result<Value, String>>);
+
 /// Channel pair carrying a single UI-thread client-control JSON result back to the calling background LLM worker.
 #[cfg(not(target_arch = "wasm32"))]
 pub type ClientControlResponseChannel = (
@@ -120,6 +125,19 @@ pub type PendingVisionCaptureSlot = Rc<RefCell<Vec<Receiver<VisionCaptureAsyncOu
 /// Last live-preview refresh timestamp slot used for periodic background preview ticks on native hosts.
 #[cfg(not(target_arch = "wasm32"))]
 pub type LastVisionRefreshSlot = Rc<Cell<Option<Instant>>>;
+
+/// Thread-safe shared [`FullConfigTransferEnvelope`] snapshot served by `GET /api/v1/config/export` on the local bridge.
+pub type SharedConfigExportSlot = Arc<RwLock<FullConfigTransferEnvelope>>;
+
+/// Lightweight filesystem `(mtime_nanos, byte_len)` fingerprint registry used for zero-echo live config hot-reload.
+pub type LiveConfigFingerprintMap = BTreeMap<PathBuf, (u128, u64)>;
+
+/// UI-thread shared slot storing the last observed filesystem fingerprints of watched configuration files.
+pub type LiveConfigFingerprintSlot = Rc<RefCell<LiveConfigFingerprintMap>>;
+
+/// Last filesystem hot-reload check timestamp slot enforcing the 500ms polling cadence on native hosts.
+#[cfg(not(target_arch = "wasm32"))]
+pub type LastConfigHotReloadSlot = Rc<Cell<Option<Instant>>>;
 
 /// Active thread fields extracted while hydrating persisted conversation history on boot.
 pub(crate) type RestoredActiveThreadFields = (

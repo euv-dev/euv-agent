@@ -180,6 +180,28 @@ pub(crate) const CC_KEY_FORMAT: &str = "format";
 
 pub(crate) const CC_KEY_AUTO_HIDE_CHROME_ON_SCROLL: &str = "auto_hide_chrome_on_scroll";
 
+pub(crate) const CC_KEY_DESIGN_SCHEME: &str = "design_scheme";
+
+pub(crate) const CC_KEY_THEME_MODE: &str = "theme_mode";
+
+pub(crate) const CC_KEY_UI_LOCALE: &str = "ui_locale";
+
+pub(crate) const CC_KEY_OUTPUT_LEVEL: &str = "output_level";
+
+pub(crate) const CC_OUTPUT_LEVEL_AI_ONLY: &str = "ai_only";
+
+pub(crate) const CC_OUTPUT_LEVEL_AI_ONLY_DASH: &str = "ai-only";
+
+pub(crate) const CC_OUTPUT_LEVEL_TOOL_CALLS: &str = "tool_calls";
+
+pub(crate) const CC_OUTPUT_LEVEL_TOOL_CALLS_DASH: &str = "tool-calls";
+
+pub(crate) const CC_OUTPUT_LEVEL_FULL_PROCESS: &str = "full_process";
+
+pub(crate) const CC_OUTPUT_LEVEL_FULL_PROCESS_DASH: &str = "full-process";
+
+pub(crate) const CC_OUTPUT_LEVEL_FULL: &str = "full";
+
 pub(crate) const CC_DENSITY_COMPACT: &str = "compact";
 
 pub(crate) const CC_DENSITY_COMFORTABLE: &str = "comfortable";

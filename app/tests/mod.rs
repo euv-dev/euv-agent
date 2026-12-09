@@ -9,6 +9,7 @@ mod dynamic_ui_render;
 mod e2e_workflows;
 mod history_multiselect;
 mod i18n;
+mod live_sync_qr_isolation;
 mod perf;
 mod plugins_e2e;
 mod privacy_export;

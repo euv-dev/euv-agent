@@ -2558,15 +2558,45 @@ fn mount_host_pc_qr_section(state: &AgentClientState, tokens: ThemeTokens) -> No
     let qr_matrix_sig: Signal<Option<QrCodeMatrix>> = state.get_local_pair_qr_matrix();
     let qr_uri_sig: Signal<String> = state.get_local_pair_qr_uri();
     let host_url_sig: Signal<String> = state.get_host_bridge_url();
+    let qr_mode_sig: Signal<usize> = state.get_qr_generator_mode();
+    let qr_locale_sig: Signal<AppLocale> = state.get_active_locale();
     let st_qr_body: AgentClientState = state.clone();
     let build_qr_body = move || -> Vec<NodeId> {
         let live_tok: ThemeTokens = use_live_tokens(tokens);
         let lp: ThemePalette = live_tok.get_palette();
         let lg: ThemeGeometry = live_tok.get_geometry();
-        let matrix_opt: Option<QrCodeMatrix> = qr_matrix_sig.get();
-        let qr_uri: String = qr_uri_sig.get();
+        let loc: AppLocale = qr_locale_sig.get();
+        let active_mode: usize = qr_mode_sig.get();
+        let _matrix_opt: Option<QrCodeMatrix> = qr_matrix_sig.get();
+        let _qr_uri: String = qr_uri_sig.get();
         let host_url: String = host_url_sig.get();
-        let Some(matrix) = matrix_opt else {
+        let mode_options: Vec<String> = vec![
+            t(loc, I18N_KEY_QR_MODE_CONTROL).to_string(),
+            t(loc, I18N_KEY_QR_MODE_CONFIG_SYNC).to_string(),
+        ];
+        let mode_seg: NodeId = view! {
+            EuvSegmented {
+                options: mode_options
+                selected: qr_mode_sig
+                tokens: live_tok
+            }
+        };
+        let mode_wrap_style: Style = style! {
+            Width(Length::Percent(100.0))
+            FlexDirection::Column
+            FlexShrink(0.0)
+        };
+        let mode_wrap: NodeId = view! {
+            column {
+                style: mode_wrap_style
+                { mode_seg }
+            }
+        };
+        let resolved_res: Result<(String, Option<QrCodeMatrix>, bool), String> =
+            st_qr_body.build_active_qr_payload_uri();
+        let (active_uri, active_matrix_opt, is_lan_mode): (String, Option<QrCodeMatrix>, bool) =
+            resolved_res.unwrap_or_default();
+        if active_mode == QR_GEN_MODE_CONTROL && active_matrix_opt.is_none() {
             let idle_row_style: Style = style! {
                 Width(Length::Percent(100.0))
                 FlexDirection::Column
@@ -2588,6 +2618,7 @@ fn mount_host_pc_qr_section(state: &AgentClientState, tokens: ThemeTokens) -> No
             let idle_col: NodeId = view! {
                 column {
                     style: idle_row_style
+                    { mode_wrap }
                     { badge }
                     text {
                         style: hint_style
@@ -2596,56 +2627,37 @@ fn mount_host_pc_qr_section(state: &AgentClientState, tokens: ThemeTokens) -> No
                 }
             };
             return vec![idle_col];
+        }
+        let dev_name: String = detect_local_device_name();
+        let ws_name: String = st_qr_body.workspace_folder_name();
+        let dev_meta: String = format!("{dev_name} · {ws_name}");
+        let url_caption: String = if is_lan_mode && !host_url.trim().is_empty() {
+            host_url
+        } else {
+            active_uri.chars().take(72).collect()
         };
-        let parsed_opt: Option<PeerPairingPayload> =
-            PeerPairingPayload::from_pairing_uri(&qr_uri).ok();
-        let dev_name: String = parsed_opt
-            .as_ref()
-            .map(|p: &PeerPairingPayload| p.get_device_name().clone())
-            .filter(|s: &String| !s.trim().is_empty())
-            .unwrap_or_else(detect_local_device_name);
-        let lan_url: String = parsed_opt
-            .as_ref()
-            .map(|p: &PeerPairingPayload| p.get_endpoint_url().clone())
-            .filter(|s: &String| !s.trim().is_empty())
-            .unwrap_or(host_url);
-        let ws_name: String = parsed_opt
-            .as_ref()
-            .map(|p: &PeerPairingPayload| p.get_workspace_name().clone())
-            .filter(|s: &String| !s.trim().is_empty())
-            .unwrap_or_else(|| st_qr_body.workspace_folder_name());
-        let canvas_style: Style = style! {
-            Width(Length::Px(SET_QR_CANVAS_PX))
-            Height(Length::Px(SET_QR_CANVAS_PX))
-            FlexShrink(0.0)
+        let hint_text: &str = if active_mode == QR_GEN_MODE_CONTROL {
+            SET_QR_LIVE_HINT
+        } else if is_lan_mode {
+            t(loc, I18N_KEY_QR_HINT_CONFIG_LAN)
+        } else if active_matrix_opt.is_some() {
+            t(loc, I18N_KEY_QR_HINT_CONFIG_INLINE)
+        } else {
+            t(loc, I18N_KEY_QR_HINT_CONFIG_TOO_LARGE)
         };
-        let paint_qr = move |bounds: Rect, dl: &mut DisplayList| {
-            draw_qr_matrix_canvas(&matrix, bounds, dl);
-        };
-        let qr_frame_style: Style = style! {
-            Width(Length::FitContent)
-            Height(Length::FitContent)
-            Padding(Edges::all(SET_QR_FRAME_PAD_PX))
-            Background(SET_QR_QUIET_BG)
-            Border::new(lg.get_border_width(), lp.get_border())
-            Radius(lg.get_radius_md())
-            FlexShrink(0.0)
-        };
-        let qr_box: NodeId = view! {
-            column {
-                style: qr_frame_style
-                role: A11yRole::Image
-                a11y_label: SET_QR_CANVAS_A11Y.to_string()
-                canvas {
-                    style: canvas_style
-                    painter: paint_qr
-                }
-            }
+        let badge_label: String = if active_mode == QR_GEN_MODE_CONTROL {
+            SET_QR_STATUS_LIVE.to_string()
+        } else {
+            t(loc, I18N_KEY_QR_MODE_CONFIG_SYNC).to_string()
         };
         let live_badge: NodeId = view! {
             EuvBadge {
-                label: SET_QR_STATUS_LIVE.to_string()
-                tone: EuvTone::Success
+                label: badge_label
+                tone: if active_mode == QR_GEN_MODE_CONTROL {
+                    EuvTone::Success
+                } else {
+                    EuvTone::Primary
+                }
                 tokens: live_tok
             }
         };
@@ -2666,12 +2678,12 @@ fn mount_host_pc_qr_section(state: &AgentClientState, tokens: ThemeTokens) -> No
             TextColor(lp.get_muted_foreground())
             TextOverflow::Wrap
         };
-        let dev_meta: String = format!("{dev_name} · {ws_name}");
-        let uri_to_copy: String = qr_uri;
+        let uri_to_copy: String = active_uri;
         let st_copy: AgentClientState = st_qr_body.clone();
+        let copy_lbl: String = t(loc, I18N_KEY_QR_BTN_COPY_URI).to_string();
         let copy_btn: NodeId = mount_pair_fit_pill_btn(
-            SET_QR_BTN_COPY_URI.to_string(),
-            SET_QR_BTN_COPY_URI.to_string(),
+            copy_lbl.clone(),
+            copy_lbl,
             EuvTone::Neutral,
             live_tok,
             move |_: &UiEvent| {
@@ -2702,10 +2714,60 @@ fn mount_host_pc_qr_section(state: &AgentClientState, tokens: ThemeTokens) -> No
             Gap(SPACE_MD)
             FlexShrink(0.0)
         };
-        let content_row: NodeId = view! {
-            row {
-                style: layout_row_style
-                { qr_box }
+        let content_row: NodeId = if let Some(matrix) = active_matrix_opt {
+            let canvas_style: Style = style! {
+                Width(Length::Px(SET_QR_CANVAS_PX))
+                Height(Length::Px(SET_QR_CANVAS_PX))
+                FlexShrink(0.0)
+            };
+            let paint_qr = move |bounds: Rect, dl: &mut DisplayList| {
+                draw_qr_matrix_canvas(&matrix, bounds, dl);
+            };
+            let qr_frame_style: Style = style! {
+                Width(Length::FitContent)
+                Height(Length::FitContent)
+                Padding(Edges::all(SET_QR_FRAME_PAD_PX))
+                Background(SET_QR_QUIET_BG)
+                Border::new(lg.get_border_width(), lp.get_border())
+                Radius(lg.get_radius_md())
+                FlexShrink(0.0)
+            };
+            let qr_box: NodeId = view! {
+                column {
+                    style: qr_frame_style
+                    role: A11yRole::Image
+                    a11y_label: SET_QR_CANVAS_A11Y.to_string()
+                    canvas {
+                        style: canvas_style
+                        painter: paint_qr
+                    }
+                }
+            };
+            view! {
+                row {
+                    style: layout_row_style
+                    { qr_box }
+                    column {
+                        style: info_col_style
+                        { live_badge }
+                        text {
+                            style: dev_style
+                            { dev_meta }
+                        }
+                        text {
+                            style: url_style
+                            { url_caption }
+                        }
+                        text {
+                            style: hint_style
+                            { hint_text }
+                        }
+                        { copy_btn }
+                    }
+                }
+            }
+        } else {
+            view! {
                 column {
                     style: info_col_style
                     { live_badge }
@@ -2714,18 +2776,27 @@ fn mount_host_pc_qr_section(state: &AgentClientState, tokens: ThemeTokens) -> No
                         { dev_meta }
                     }
                     text {
-                        style: url_style
-                        { lan_url }
-                    }
-                    text {
                         style: hint_style
-                        { SET_QR_LIVE_HINT }
+                        { hint_text }
                     }
                     { copy_btn }
                 }
             }
         };
-        vec![content_row]
+        let outer_style: Style = style! {
+            Width(Length::Percent(100.0))
+            FlexDirection::Column
+            Gap(SPACE_SM)
+            FlexShrink(0.0)
+        };
+        let outer_col: NodeId = view! {
+            column {
+                style: outer_style
+                { mode_wrap }
+                { content_row }
+            }
+        };
+        vec![outer_col]
     };
     let qr_body_host_style: Style = style! {
         Width(Length::Percent(100.0))
@@ -2757,11 +2828,12 @@ fn mount_host_pc_qr_section(state: &AgentClientState, tokens: ThemeTokens) -> No
 /// - `NodeId` - Mounted `EuvSection` for mobile-to-PC pairing and paired PC management.
 #[must_use]
 fn mount_pair_with_pc_section(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
+    let loc: AppLocale = state.active_locale_untracked();
     let uri_draft: Signal<String> = Signal::new(String::new());
     let uri_input: NodeId = view! {
         EuvInput {
             value: uri_draft
-            placeholder: SET_PAIR_URI_PLACEHOLDER.to_string()
+            placeholder: t(loc, I18N_KEY_QR_SCAN_PLACEHOLDER).to_string()
             tokens: tokens
         }
     };
@@ -2777,7 +2849,7 @@ fn mount_pair_with_pc_section(state: &AgentClientState, tokens: ThemeTokens) -> 
         if raw.trim().is_empty() {
             return;
         }
-        st_pair.pair_pc_from_uri_async(&raw);
+        let _: Result<QrScanDispatchOutcome, String> = st_pair.handle_scanned_qr_payload(&raw);
         let _: bool = uri_draft.set(String::new());
     };
     let pair_btn_style: Style = style! {
@@ -2786,7 +2858,7 @@ fn mount_pair_with_pc_section(state: &AgentClientState, tokens: ThemeTokens) -> 
     };
     let pair_btn: NodeId = view! {
         EuvButton {
-            label: SET_PAIR_BTN_PAIR.to_string()
+            label: t(loc, I18N_KEY_QR_BTN_APPLY).to_string()
             tokens: tokens
             style: pair_btn_style
             on_click: on_pair
@@ -2802,7 +2874,7 @@ fn mount_pair_with_pc_section(state: &AgentClientState, tokens: ThemeTokens) -> 
     };
     let scan_btn: NodeId = view! {
         EuvButton {
-            label: SET_PAIR_BTN_SCAN_QR.to_string()
+            label: t(loc, I18N_KEY_QR_BTN_SCAN).to_string()
             tokens: tokens
             outline()
             style: scan_btn_style

@@ -1210,6 +1210,10 @@ pub fn build_client_control_tool_schemas() -> Vec<Value> {
                     JVAL_STRING,
                     PARAM_DESC_CUSTOM_PERSONA,
                 ),
+                (JKEY_DESIGN_SCHEME, JVAL_STRING, PARAM_DESC_THEME_SCHEME),
+                (JKEY_THEME_MODE, JVAL_STRING, PARAM_DESC_THEME_MODE),
+                (JKEY_UI_LOCALE, JVAL_STRING, PARAM_DESC_LOCALE),
+                (JKEY_OUTPUT_LEVEL, JVAL_STRING, PARAM_DESC_OUTPUT_LEVEL),
             ],
             &[],
         ),
@@ -5558,6 +5562,15 @@ where
             }
             total_prompt = total_prompt.saturating_add(wrapup_resp.get_prompt_tokens());
             total_comp = total_comp.saturating_add(wrapup_resp.get_completion_tokens());
+            let wrapup_cr: u64 = metrics
+                .get_cache_read_tokens()
+                .saturating_add(wrapup_resp.get_cache_read_tokens());
+            let wrapup_cc: u64 = metrics
+                .get_cache_creation_tokens()
+                .saturating_add(wrapup_resp.get_cache_creation_tokens());
+            let _: &mut CoordinationMetrics = metrics
+                .set_cache_read_tokens(wrapup_cr)
+                .set_cache_creation_tokens(wrapup_cc);
             let wrapup_ms: f32 = wrapup_start.elapsed().as_secs_f32() * 1000.0;
             raw_spans.push((
                 format!("llm.wrapup ({})", profile.get_model_id()),
@@ -5582,6 +5595,8 @@ where
         total_prompt,
         total_comp,
     );
+    result.set_cache_read_tokens(metrics.get_cache_read_tokens());
+    result.set_cache_creation_tokens(metrics.get_cache_creation_tokens());
     result.set_trace_spans(spans);
     result.set_pending_approvals(pending_approvals);
     result.set_workspace_mutated(workspace_mutated);

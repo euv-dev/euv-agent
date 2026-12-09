@@ -165,4 +165,19 @@ pub enum VoiceAsyncEvent {
     },
     /// Background remote PC QR/URI pairing claim completed.
     PairPcClaimed(Result<PairedPcProfile, String>),
+    /// Background LAN full-configuration overwrite export fetch completed.
+    ConfigSyncFetched(Result<Box<FullConfigTransferEnvelope>, String>),
+}
+
+/// Typed outcome returned by the unified single-scanner QR protocol dispatcher (`handle_scanned_qr_payload`).
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum QrScanDispatchOutcome {
+    /// Accepted an `euv-agent://pair` (or legacy `euv-pair://v1`) payload and started asynchronous PC claim handshake.
+    RemotePairStarted,
+    /// Completed a synchronous remote PC pairing claim handshake.
+    RemotePairCompleted,
+    /// Accepted an `euv-agent://config-sync` payload and started asynchronous LAN config fetch.
+    FullConfigSyncStarted,
+    /// Applied an inline or LAN [`FullConfigTransferEnvelope`] overwriting all local configs live.
+    FullConfigOverwritten,
 }

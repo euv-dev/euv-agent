@@ -346,6 +346,22 @@ pub(crate) fn web_save_client_config_bundle(
     Ok((clean, next_vault))
 }
 
+/// Atomically replaces the browser `localStorage` [`SecretVaultStore`] during a full configuration overwrite transfer.
+///
+/// # Arguments
+///
+/// - `&SecretVaultStore` - Replacement secrets vault payload.
+///
+/// # Returns
+///
+/// - `Result<(), String>` - `Ok(())` on write success or storage error diagnostic.
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn web_save_secret_vault(vault: &SecretVaultStore) -> Result<(), String> {
+    let vault_json: String = to_string_pretty(vault)
+        .map_err(|err: Error| format!("serialize web secrets failed: {err}"))?;
+    web_storage_set(WEB_STORAGE_KEY_SECRETS, &vault_json)
+}
+
 /// Loads persisted conversation threads from browser `localStorage`.
 ///
 /// # Returns
@@ -881,6 +897,8 @@ pub(crate) fn web_spawn_direct_llm_turn(
         convo.extend(llm_history);
         let mut total_prompt_tokens: u32 = 0;
         let mut total_completion_tokens: u32 = 0;
+        let mut total_cache_read_tokens: u64 = 0;
+        let mut total_cache_creation_tokens: u64 = 0;
         let mut tool_calls_executed: usize = 0;
         let mut dynamic_blocks: Vec<DynamicUiBlock> = Vec::new();
         let mut call_records: Vec<AgentCallRecord> = Vec::new();
@@ -925,6 +943,10 @@ pub(crate) fn web_spawn_direct_llm_turn(
             total_prompt_tokens = total_prompt_tokens.saturating_add(step.get_prompt_tokens());
             total_completion_tokens =
                 total_completion_tokens.saturating_add(step.get_completion_tokens());
+            total_cache_read_tokens =
+                total_cache_read_tokens.saturating_add(step.get_cache_read_tokens());
+            total_cache_creation_tokens =
+                total_cache_creation_tokens.saturating_add(step.get_cache_creation_tokens());
             if !step.get_reasoning_text().is_empty() {
                 if !accumulated_reasoning.is_empty() {
                     accumulated_reasoning.push('\n');
@@ -962,32 +984,50 @@ pub(crate) fn web_spawn_direct_llm_turn(
                     generation,
                     LlmStreamEvent::CallStarted(started_rec.clone()),
                 );
-                let (tool_json, succeeded): (String, bool) =
-                    if call.get_name() == TOOL_RENDER_EUV_UI {
-                        match execute_render_euv_ui_tool(&parsed_args) {
-                            Ok((blk, summary_json)) => {
-                                dynamic_blocks.push(blk.clone());
-                                state.apply_web_stream_event(
-                                    &thread_id,
-                                    generation,
-                                    LlmStreamEvent::DynamicUiMounted(blk),
-                                );
-                                (summary_json, true)
-                            }
-                            Err(err_msg) => (
-                                format_tool_error_json(WEB_ERR_CODE_TOOL_UNSUPPORTED, &err_msg),
-                                false,
-                            ),
+                let (tool_json, succeeded): (String, bool) = if call.get_name()
+                    == TOOL_RENDER_EUV_UI
+                {
+                    match execute_render_euv_ui_tool(&parsed_args) {
+                        Ok((blk, summary_json)) => {
+                            dynamic_blocks.push(blk.clone());
+                            state.apply_web_stream_event(
+                                &thread_id,
+                                generation,
+                                LlmStreamEvent::DynamicUiMounted(blk),
+                            );
+                            (summary_json, true)
                         }
-                    } else {
-                        (
-                            format_tool_error_json(
-                                WEB_ERR_CODE_TOOL_UNSUPPORTED,
-                                WEB_ERR_MSG_TOOL_UNSUPPORTED,
-                            ),
+                        Err(err_msg) => (
+                            format_tool_error_json(WEB_ERR_CODE_TOOL_UNSUPPORTED, &err_msg),
                             false,
-                        )
-                    };
+                        ),
+                    }
+                } else if ClientControlAction::is_client_control_tool(call.get_name()) {
+                    match ClientControlAction::from_tool_call(call.get_name(), &norm_args) {
+                        Ok(action) => {
+                            match state.execute_client_control_action_for_thread(&thread_id, action)
+                            {
+                                Ok(val) => (val.to_string(), true),
+                                Err(err_msg) => (
+                                    format_tool_error_json(WEB_ERR_CODE_TOOL_UNSUPPORTED, &err_msg),
+                                    false,
+                                ),
+                            }
+                        }
+                        Err(err_msg) => (
+                            format_tool_error_json(WEB_ERR_CODE_TOOL_UNSUPPORTED, &err_msg),
+                            false,
+                        ),
+                    }
+                } else {
+                    (
+                        format_tool_error_json(
+                            WEB_ERR_CODE_TOOL_UNSUPPORTED,
+                            WEB_ERR_MSG_TOOL_UNSUPPORTED,
+                        ),
+                        false,
+                    )
+                };
                 tool_calls_executed = tool_calls_executed.saturating_add(1);
                 let mut done_rec: AgentCallRecord = started_rec;
                 let _: &mut AgentCallRecord = done_rec
@@ -1029,7 +1069,14 @@ pub(crate) fn web_spawn_direct_llm_turn(
                     total_prompt_tokens,
                     total_completion_tokens,
                 );
+                let mut coord_metrics: CoordinationMetrics = CoordinationMetrics::default();
+                let _: &mut CoordinationMetrics = coord_metrics
+                    .set_cache_read_tokens(total_cache_read_tokens)
+                    .set_cache_creation_tokens(total_cache_creation_tokens);
                 let _: &mut LlmAgentTurnResult = res
+                    .set_cache_read_tokens(total_cache_read_tokens)
+                    .set_cache_creation_tokens(total_cache_creation_tokens)
+                    .set_coordination_metrics(coord_metrics)
                     .set_dynamic_blocks(dynamic_blocks)
                     .set_reasoning_content(accumulated_reasoning)
                     .set_call_records(call_records);
@@ -1092,6 +1139,60 @@ pub(crate) fn web_pair_pc_from_uri_async(state: AgentClientState, payload: PeerP
             }
             Err(err) => {
                 let notice: String = format!("Invalid pair claim JSON from `{url}`: {err}");
+                let _: bool = state.get_status_banner().set_if_changed(notice.clone());
+                state.push_log(LogLevel::Error, LOG_SRC_PEER, notice);
+            }
+        }
+    });
+}
+
+/// Fetches a host's full configuration overwrite envelope from `GET /api/v1/config/export` over browser `fetch()` and applies it live.
+///
+/// # Arguments
+///
+/// - `AgentClientState` - Shared reactive client state.
+/// - `ConfigSyncQrPayload` - Parsed LAN configuration sync payload carrying endpoint URL and bearer token.
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn web_fetch_config_sync_async(state: AgentClientState, payload: ConfigSyncQrPayload) {
+    let loc: AppLocale = state.active_locale_untracked();
+    let _: bool = state
+        .get_status_banner()
+        .set_if_changed(t(loc, I18N_KEY_QR_STATUS_CONFIG_FETCHING).to_string());
+    spawn_local(async move {
+        let url: String =
+            build_web_remote_endpoint_url(payload.get_endpoint_url(), PAIR_CONFIG_EXPORT_HTTP_PATH);
+        let headers: Vec<(String, String)> = vec![(
+            HEADER_BRIDGE_AUTHORIZATION.to_string(),
+            format!("{BRIDGE_BEARER_PREFIX}{}", payload.get_token()),
+        )];
+        let resp: Response =
+            match web_fetch_response(WEB_HTTP_GET, &url, &headers, None, None).await {
+                Ok(r) => r,
+                Err(err_msg) => {
+                    let notice: String = format!("Config sync failed: {err_msg}");
+                    let _: bool = state.get_status_banner().set_if_changed(notice.clone());
+                    state.push_log(LogLevel::Error, LOG_SRC_PEER, notice);
+                    return;
+                }
+            };
+        let status: u16 = resp.status();
+        let body_text: String = web_response_text(&resp).await.unwrap_or_default();
+        if !(200..300).contains(&status) {
+            let snippet: String = body_text.chars().take(240).collect();
+            let notice: String = format!("Config sync HTTP {status} from `{url}`: {snippet}");
+            let _: bool = state.get_status_banner().set_if_changed(notice.clone());
+            state.push_log(LogLevel::Error, LOG_SRC_PEER, notice);
+            return;
+        }
+        match from_str::<FullConfigTransferEnvelope>(&body_text) {
+            Ok(envelope) => {
+                if let Err(err_msg) = state.apply_full_config_overwrite(envelope) {
+                    let _: bool = state.get_status_banner().set_if_changed(err_msg.clone());
+                    state.push_log(LogLevel::Error, LOG_SRC_PEER, err_msg);
+                }
+            }
+            Err(err) => {
+                let notice: String = format!("Invalid config export JSON from `{url}`: {err}");
                 let _: bool = state.get_status_banner().set_if_changed(notice.clone());
                 state.push_log(LogLevel::Error, LOG_SRC_PEER, notice);
             }

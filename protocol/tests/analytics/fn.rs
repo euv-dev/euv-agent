@@ -55,3 +55,56 @@ fn analytics_granularity_and_usage_event_sanitize_and_roundtrip_json() {
     assert_eq!(empty_snap.get_granularity(), AnalyticsGranularity::Hour);
     assert_eq!(empty_snap.get_total_tokens(), 0);
 }
+
+#[test]
+fn session_usage_and_analytics_snapshot_preserve_cache_tokens_and_remote_pc_id() {
+    let legacy_json: &str = "{\"timestamp_epoch_secs\":1700000000,\"thread_id\":\"th-old\",\"prompt_tokens\":1000,\"completion_tokens\":200,\"total_tokens\":1200,\"success\":true}";
+    let legacy_decoded: SessionUsageEvent = from_str(legacy_json).unwrap();
+    assert_eq!(legacy_decoded.get_cache_read_tokens(), 0);
+    assert_eq!(legacy_decoded.get_cache_creation_tokens(), 0);
+    assert_eq!(legacy_decoded.try_get_remote_pc_id(), None);
+    let mut cached_ev: SessionUsageEvent = SessionUsageEvent::default();
+    let _: &mut SessionUsageEvent = cached_ev
+        .set_timestamp_epoch_secs(1_733_600_000)
+        .set_thread_id("th-cache".to_string())
+        .set_model_id("claude-sonnet-4".to_string())
+        .set_prompt_tokens(2_000)
+        .set_completion_tokens(300)
+        .set_total_tokens(2_300)
+        .set_cache_read_tokens(1_500)
+        .set_cache_creation_tokens(400)
+        .set_remote_pc_id(Some("  pc-studio  ".to_string()))
+        .set_success(true);
+    let sanitized: SessionUsageEvent = cached_ev.sanitized();
+    assert_eq!(sanitized.get_cache_read_tokens(), 1_500);
+    assert_eq!(sanitized.get_cache_creation_tokens(), 400);
+    assert_eq!(sanitized.try_get_remote_pc_id(), Some("pc-studio"));
+    let mut blank_remote: SessionUsageEvent = sanitized.clone();
+    let _: &mut SessionUsageEvent = blank_remote.set_remote_pc_id(Some("   ".to_string()));
+    assert_eq!(blank_remote.sanitized().try_get_remote_pc_id(), None);
+    let mut bucket: AnalyticsTimeBucket = AnalyticsTimeBucket::default();
+    let _: &mut AnalyticsTimeBucket = bucket
+        .set_cache_read_tokens(900)
+        .set_cache_creation_tokens(100);
+    assert_eq!(bucket.get_cache_read_tokens(), 900);
+    assert_eq!(bucket.get_cache_creation_tokens(), 100);
+    let mut model_row: AnalyticsModelBreakdown = AnalyticsModelBreakdown::default();
+    let _: &mut AnalyticsModelBreakdown = model_row
+        .set_cache_read_tokens(1_500)
+        .set_cache_creation_tokens(400)
+        .set_cache_hit_rate_pct(75.0);
+    assert_eq!(model_row.get_cache_read_tokens(), 1_500);
+    assert_eq!(model_row.get_cache_creation_tokens(), 400);
+    assert!((model_row.get_cache_hit_rate_pct() - 75.0).abs() < 0.01);
+    let mut snap: AnalyticsDashboardSnapshot =
+        AnalyticsDashboardSnapshot::empty(AnalyticsGranularity::Day);
+    let _: &mut AnalyticsDashboardSnapshot = snap
+        .set_total_cache_read_tokens(1_500)
+        .set_total_cache_creation_tokens(400)
+        .set_cache_hit_rate_pct(75.0);
+    let encoded: String = to_string(&snap).unwrap();
+    let decoded: AnalyticsDashboardSnapshot = from_str(&encoded).unwrap();
+    assert_eq!(decoded.get_total_cache_read_tokens(), 1_500);
+    assert_eq!(decoded.get_total_cache_creation_tokens(), 400);
+    assert!((decoded.get_cache_hit_rate_pct() - 75.0).abs() < 0.01);
+}

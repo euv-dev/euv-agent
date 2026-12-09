@@ -703,6 +703,84 @@ pub const I18N_KEY_CHAT_TOPOLOGY_DETAIL_FAILED: &str = "chat.topology_detail_fai
 /// Translation key for the accessibility label of the live GPU-vector topology canvas.
 pub const I18N_KEY_CHAT_TOPOLOGY_CANVAS_A11Y: &str = "chat.topology_canvas_a11y";
 
+/// Translation key for Analytics Input Cache Hit KPI heading.
+pub const I18N_KEY_ANALYTICS_KPI_CACHE: &str = "analytics.kpi_cache_hit";
+
+/// Translation key for Analytics cached tokens caption prefix.
+pub const I18N_KEY_ANALYTICS_CACHE_CACHED_PREFIX: &str = "analytics.cache_cached_prefix";
+
+/// Translation key for Analytics input tokens suffix on cache hit caption.
+pub const I18N_KEY_ANALYTICS_CACHE_INPUT_SUFFIX: &str = "analytics.cache_input_suffix";
+
+/// Translation key for Analytics cache write tokens suffix.
+pub const I18N_KEY_ANALYTICS_CACHE_WRITE_SUFFIX: &str = "analytics.cache_write_suffix";
+
+/// Translation key for per-model Analytics cache hit badge prefix.
+pub const I18N_KEY_ANALYTICS_MODEL_CACHE_BADGE: &str = "analytics.model_cache_badge";
+
+/// Translation key for unified QR generator card title in Settings.
+pub const I18N_KEY_QR_SEC_TITLE: &str = "qr.sec_title";
+
+/// Translation key for QR generator mode 0 (Cross-Device Control).
+pub const I18N_KEY_QR_MODE_CONTROL: &str = "qr.mode_control";
+
+/// Translation key for QR generator mode 1 (Full Config Overwrite).
+pub const I18N_KEY_QR_MODE_CONFIG_SYNC: &str = "qr.mode_config_sync";
+
+/// Translation key for copying the active QR protocol URI.
+pub const I18N_KEY_QR_BTN_COPY_URI: &str = "qr.btn_copy_uri";
+
+/// Translation key for LAN full-config overwrite QR helper caption.
+pub const I18N_KEY_QR_HINT_CONFIG_LAN: &str = "qr.hint_config_lan";
+
+/// Translation key for inline offline full-config overwrite QR helper caption.
+pub const I18N_KEY_QR_HINT_CONFIG_INLINE: &str = "qr.hint_config_inline";
+
+/// Translation key for oversized inline config QR fallback hint.
+pub const I18N_KEY_QR_HINT_CONFIG_TOO_LARGE: &str = "qr.hint_config_too_large";
+
+/// Translation key for unified single-scanner QR section title.
+pub const I18N_KEY_QR_SCAN_SEC_TITLE: &str = "qr.scan_sec_title";
+
+/// Translation key for unified QR URI paste input placeholder.
+pub const I18N_KEY_QR_SCAN_PLACEHOLDER: &str = "qr.scan_placeholder";
+
+/// Translation key for unified QR URI apply button.
+pub const I18N_KEY_QR_BTN_APPLY: &str = "qr.btn_apply";
+
+/// Translation key for unified QR camera scan button.
+pub const I18N_KEY_QR_BTN_SCAN: &str = "qr.btn_scan";
+
+/// Translation key for invalid QR protocol error banner prefix.
+pub const I18N_KEY_QR_ERR_PARSE_PREFIX: &str = "qr.err_parse_prefix";
+
+/// Translation key for full config overwrite success banner.
+pub const I18N_KEY_QR_STATUS_CONFIG_APPLIED: &str = "qr.status_config_applied";
+
+/// Translation key for LAN full config fetch in-progress status banner.
+pub const I18N_KEY_QR_STATUS_CONFIG_FETCHING: &str = "qr.status_config_fetching";
+
+/// Translation key for sidebar Capabilities navigation group header.
+pub const I18N_KEY_SIDEBAR_GROUP_CAPABILITIES: &str = "sidebar.group_capabilities";
+
+/// Translation key for sidebar System navigation group header.
+pub const I18N_KEY_SIDEBAR_GROUP_SYSTEM: &str = "sidebar.group_system";
+
+/// Translation key for Local Workspace threads group header in History pane.
+pub const I18N_KEY_SIDEBAR_LOCAL_THREADS: &str = "sidebar.local_threads";
+
+/// Translation key for Remote Devices threads group header in History pane.
+pub const I18N_KEY_SIDEBAR_REMOTE_THREADS: &str = "sidebar.remote_threads";
+
+/// Translation key for Chat remote host context bar prefix.
+pub const I18N_KEY_CHAT_REMOTE_BAR_PREFIX: &str = "chat.remote_bar_prefix";
+
+/// Translation key for Chat remote host isolation explanation suffix.
+pub const I18N_KEY_CHAT_REMOTE_BAR_ISOLATED: &str = "chat.remote_bar_isolated";
+
+/// Translation key for Chat remote host 1-click Return to Local button.
+pub const I18N_KEY_CHAT_REMOTE_RETURN_LOCAL: &str = "chat.remote_return_local";
+
 pub(crate) const I18N_FALLBACK_EMPTY: &str = "";
 
 pub(crate) const I18N_LANG_EN: &str = "en";

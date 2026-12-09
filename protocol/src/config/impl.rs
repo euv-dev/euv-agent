@@ -144,3 +144,61 @@ impl SecretVaultStore {
         let _: Option<String> = secrets.remove(key_id.trim());
     }
 }
+
+/// Default schema version initialization for [`FullConfigTransferEnvelope`].
+impl Default for FullConfigTransferEnvelope {
+    /// Returns a clean schema-versioned [`FullConfigTransferEnvelope`] ready for export or overwrite transfer.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Default full configuration transfer envelope.
+    fn default() -> Self {
+        Self {
+            schema_version: CLIENT_CONFIG_SCHEMA_VERSION,
+            exported_at: 0,
+            source_device: String::new(),
+            client_config: ClientConfigBundle::default(),
+            secrets: SecretVaultStore::default(),
+            schedules: Vec::new(),
+            paired_pcs: Vec::new(),
+            permission_mode: PermissionMode::default(),
+            a2a_peers: Vec::new(),
+            mcp_servers: Vec::new(),
+        }
+    }
+}
+
+/// Normalization helpers for [`FullConfigTransferEnvelope`].
+impl FullConfigTransferEnvelope {
+    /// Returns a sanitized copy with normalized `client_config`, synchronized `schedules`, and trimmed `source_device`.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Sanitized transfer envelope ready for atomic application.
+    #[must_use]
+    pub fn sanitized(&self) -> Self {
+        let mut clean_cfg: ClientConfigBundle = self.get_client_config().sanitized();
+        let effective_schedules: Vec<ScheduledAgentTask> = if !self.get_schedules().is_empty() {
+            self.get_schedules().clone()
+        } else {
+            clean_cfg.get_schedules().clone()
+        };
+        let _: &mut ClientConfigBundle = clean_cfg.set_schedules(effective_schedules.clone());
+        Self {
+            schema_version: if self.get_schema_version() == 0 {
+                CLIENT_CONFIG_SCHEMA_VERSION
+            } else {
+                self.get_schema_version()
+            },
+            exported_at: self.get_exported_at(),
+            source_device: self.get_source_device().trim().to_string(),
+            client_config: clean_cfg,
+            secrets: self.get_secrets().clone(),
+            schedules: effective_schedules,
+            paired_pcs: self.get_paired_pcs().clone(),
+            permission_mode: self.get_permission_mode(),
+            a2a_peers: self.get_a2a_peers().clone(),
+            mcp_servers: self.get_mcp_servers().clone(),
+        }
+    }
+}

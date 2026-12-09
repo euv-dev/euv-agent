@@ -39,3 +39,14 @@ pub enum RemoteStreamEvent {
     /// Terminal completion payload carrying either the finalized [`LlmAgentTurnResult`] or an error string.
     Completed(Result<LlmAgentTurnResult, String>),
 }
+
+/// Discriminated QR payload protocol parsed by the unified single-scanner entry point.
+#[derive(Clone, Debug, PartialEq)]
+pub enum EuvAgentQrProtocol {
+    /// Cross-device remote control pairing (`euv-agent://pair?...` or legacy `euv-pair://v1?...`).
+    RemoteControlPair(PeerPairingPayload),
+    /// Authenticated LAN full-configuration overwrite transfer (`euv-agent://config-sync?...`).
+    FullConfigSyncLan(ConfigSyncQrPayload),
+    /// Self-contained compressed inline full-configuration overwrite transfer (`euv-agent://config-inline?z=...`).
+    FullConfigSyncInline(Box<FullConfigTransferEnvelope>),
+}

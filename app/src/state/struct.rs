@@ -429,6 +429,13 @@ pub struct AgentClientState {
     /// Live ISO/IEC 18004 QR code module matrix rendered on PC for mobile camera scanning.
     #[get(type(copy))]
     pub(crate) local_pair_qr_matrix: Signal<Option<QrCodeMatrix>>,
+    /// Active unified QR generator mode (`0` = Cross-Device Control, `1` = Full Config Overwrite).
+    #[get(type(copy))]
+    pub(crate) qr_generator_mode: Signal<usize>,
+    /// Thread-safe shared live [`FullConfigTransferEnvelope`] served by `GET /api/v1/config/export`.
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) shared_config_export: SharedConfigExportSlot,
     /// Visibility signal for the `+` New Chat Target Picker popover (`Local` vs paired PCs).
     #[get(type(copy))]
     pub(crate) new_chat_target_picker_open: Signal<bool>,
@@ -893,4 +900,13 @@ pub struct AgentClientState {
     #[debug(skip)]
     #[get(skip)]
     pub(crate) chrome_scroll_tracker: Rc<Cell<ChromeScrollAutoHideTracker>>,
+    /// Lightweight `(mtime, size)` fingerprints for watched config/analytics files preventing hot-reload echo loops.
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) live_config_fingerprints: LiveConfigFingerprintSlot,
+    /// Timestamp of the last throttled 500ms filesystem hot-reload check on native hosts.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) last_config_hot_reload: LastConfigHotReloadSlot,
 }

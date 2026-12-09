@@ -10,6 +10,8 @@ pub(crate) struct BridgeRuntimeContext {
     pub(crate) auth_token: String,
     /// Optional pluggable PC chat stream executor callback.
     pub(crate) chat_executor: Arc<RwLock<Option<RemoteChatExecutor>>>,
+    /// Optional pluggable full-config exporter callback for `GET /api/v1/config/export`.
+    pub(crate) config_exporter: Arc<RwLock<Option<RemoteConfigExporter>>>,
     /// Dynamic active LLM model display label reported by `POST /api/v1/pair/claim`.
     pub(crate) active_model_label: Arc<RwLock<String>>,
     /// Active remote turn cancellation flags indexed by `thread_id`.
@@ -29,6 +31,8 @@ pub struct PeerBridgeServer {
     pub(crate) thread_handle: Option<JoinHandle<()>>,
     /// Optional pluggable PC chat stream executor wired for `POST /api/v1/chat/stream`.
     pub(crate) chat_executor: Arc<RwLock<Option<RemoteChatExecutor>>>,
+    /// Optional pluggable full-config exporter wired for `GET /api/v1/config/export`.
+    pub(crate) config_exporter: Arc<RwLock<Option<RemoteConfigExporter>>>,
     /// Active PC model label reported by `POST /api/v1/pair/claim`.
     pub(crate) active_model_label: Arc<RwLock<String>>,
     /// Active remote chat cancellation map keyed by `thread_id`.

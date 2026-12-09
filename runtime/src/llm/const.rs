@@ -1403,3 +1403,19 @@ pub(crate) const WEB_CORS_ERROR_MARKERS: [&str; 7] = [
 
 /// Actionable browser CORS troubleshooting hint appended when browser `fetch()` fails due to cross-origin restrictions.
 pub(crate) const WEB_CORS_HINT_SUFFIX: &str = "Browser blocked cross-origin request (CORS) or endpoint is unreachable. Use a CORS-enabled API endpoint/reverse proxy, or pair with a local euv-agent PC.";
+
+/// JSON parameter key for `design_scheme` inside `client_update_preferences`.
+pub(crate) const JKEY_DESIGN_SCHEME: &str = "design_scheme";
+
+/// JSON parameter key for `theme_mode` inside `client_update_preferences`.
+pub(crate) const JKEY_THEME_MODE: &str = "theme_mode";
+
+/// JSON parameter key for `ui_locale` inside `client_update_preferences`.
+pub(crate) const JKEY_UI_LOCALE: &str = "ui_locale";
+
+/// JSON parameter key for `output_level` inside `client_update_preferences`.
+pub(crate) const JKEY_OUTPUT_LEVEL: &str = "output_level";
+
+/// Tool parameter description for `output_level` inside `client_update_preferences`.
+pub(crate) const PARAM_DESC_OUTPUT_LEVEL: &str =
+    "Chat timeline verbosity level: ai_only, tool_calls, or full_process.";

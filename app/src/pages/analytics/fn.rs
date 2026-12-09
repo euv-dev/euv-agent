@@ -75,12 +75,19 @@ pub fn build_token_line_chart_option(
         .iter()
         .map(|bucket: &AnalyticsTimeBucket| bucket.get_completion_tokens() as f32)
         .collect();
+    let cached: Vec<f32> = series_buckets
+        .iter()
+        .map(|bucket: &AnalyticsTimeBucket| bucket.get_cache_read_tokens() as f32)
+        .collect();
     let total_line: EuvChartLineSeries = EuvChartLineSeries::from_values(totals)
         .smooth(true)
         .area(0.14);
     let prompt_line: EuvChartLineSeries = EuvChartLineSeries::from_values(prompts).smooth(true);
     let completion_line: EuvChartLineSeries =
         EuvChartLineSeries::from_values(completions).smooth(true);
+    let cached_line: EuvChartLineSeries = EuvChartLineSeries::from_values(cached)
+        .smooth(true)
+        .area(0.10);
     EuvChartOption::default()
         .legend(EuvChartLegend::default())
         .tooltip(EuvChartTooltip::new(
@@ -91,6 +98,7 @@ pub fn build_token_line_chart_option(
             pal.get_primary(),
             pal.get_success(),
             pal.get_warning(),
+            pal.get_primary().lerp(pal.get_success(), 0.5),
         ])
         .x_axis(EuvChartAxis::category(labels))
         .y_axis(EuvChartAxis::default())
@@ -105,6 +113,10 @@ pub fn build_token_line_chart_option(
         .add_series(EuvChartSeries::new(
             ANALYTICS_SERIES_COMPLETION,
             EuvChartSeriesData::Line(completion_line),
+        ))
+        .add_series(EuvChartSeries::new(
+            ANALYTICS_SERIES_CACHED,
+            EuvChartSeriesData::Line(cached_line),
         ))
 }
 
@@ -206,9 +218,12 @@ fn mount_analytics_kpi_grid(
     vp_width: f32,
     tokens: ThemeTokens,
 ) -> NodeId {
+    let locale: AppLocale = current_ui_locale();
     let is_compact: bool = vp_width < ANALYTICS_COMPACT_BP_PX;
     let cols: u16 = if vp_width >= ANALYTICS_WIDE_KPI_BP_PX {
-        4
+        5
+    } else if vp_width >= ANALYTICS_MID_KPI_BP_PX {
+        3
     } else {
         2
     };
@@ -218,6 +233,24 @@ fn mount_analytics_kpi_grid(
         format_analytics_tokens(snap.get_total_prompt_tokens()),
         format_analytics_tokens(snap.get_total_completion_tokens())
     );
+    let cache_val: String = format!("{:.1}%", snap.get_cache_hit_rate_pct());
+    let cached_prefix: &str = t(locale, I18N_KEY_ANALYTICS_CACHE_CACHED_PREFIX);
+    let input_suffix: &str = t(locale, I18N_KEY_ANALYTICS_CACHE_INPUT_SUFFIX);
+    let write_suffix: &str = t(locale, I18N_KEY_ANALYTICS_CACHE_WRITE_SUFFIX);
+    let cache_cap: String = if snap.get_total_cache_creation_tokens() > 0 {
+        format!(
+            "{cached_prefix}: {} / {} {input_suffix} · +{} {write_suffix}",
+            format_analytics_tokens(snap.get_total_cache_read_tokens()),
+            format_analytics_tokens(snap.get_total_prompt_tokens()),
+            format_analytics_tokens(snap.get_total_cache_creation_tokens())
+        )
+    } else {
+        format!(
+            "{cached_prefix}: {} / {} {input_suffix}",
+            format_analytics_tokens(snap.get_total_cache_read_tokens()),
+            format_analytics_tokens(snap.get_total_prompt_tokens())
+        )
+    };
     let turns_val: String = format!("{} turns", snap.get_total_turns());
     let turns_cap: String = format!("{} threads", snap.get_active_threads());
     let tools_val: String = format!("{} tools", snap.get_total_tool_calls());
@@ -232,28 +265,35 @@ fn mount_analytics_kpi_grid(
     };
     let model_cap: String = format!("{:.0}% ok", snap.get_success_rate_pct());
     let card_tokens: NodeId = mount_analytics_kpi_card(
-        ANALYTICS_KPI_TOKENS_LABEL,
+        t(locale, I18N_KEY_ANALYTICS_KPI_TOKENS),
         tok_val,
         tok_cap,
         is_compact,
         tokens,
     );
+    let card_cache: NodeId = mount_analytics_kpi_card(
+        t(locale, I18N_KEY_ANALYTICS_KPI_CACHE),
+        cache_val,
+        cache_cap,
+        is_compact,
+        tokens,
+    );
     let card_turns: NodeId = mount_analytics_kpi_card(
-        ANALYTICS_KPI_TURNS_LABEL,
+        t(locale, I18N_KEY_ANALYTICS_KPI_TURNS),
         turns_val,
         turns_cap,
         is_compact,
         tokens,
     );
     let card_tools: NodeId = mount_analytics_kpi_card(
-        ANALYTICS_KPI_TOOLS_LABEL,
+        t(locale, I18N_KEY_ANALYTICS_KPI_TOOLS),
         tools_val,
         tools_cap,
         is_compact,
         tokens,
     );
     let card_model: NodeId = mount_analytics_kpi_card(
-        ANALYTICS_KPI_MODEL_LABEL,
+        t(locale, I18N_KEY_ANALYTICS_KPI_MODEL),
         model_val,
         model_cap,
         is_compact,
@@ -269,6 +309,7 @@ fn mount_analytics_kpi_grid(
         grid {
             style: grid_style
             { card_tokens }
+            { card_cache }
             { card_turns }
             { card_tools }
             { card_model }
@@ -686,6 +727,31 @@ fn mount_model_distribution_card(
             format_analytics_tokens(model.get_prompt_tokens()),
             format_analytics_tokens(model.get_completion_tokens())
         );
+        let cache_lbl_prefix: &str = t(current_ui_locale(), I18N_KEY_ANALYTICS_MODEL_CACHE_BADGE);
+        let cache_badge_label: String = format!(
+            "{cache_lbl_prefix} {:.1}% · {}",
+            model.get_cache_hit_rate_pct(),
+            format_analytics_tokens(model.get_cache_read_tokens())
+        );
+        let cache_badge: NodeId = view! {
+            EuvBadge {
+                label: cache_badge_label
+                tone: if model.get_cache_read_tokens() > 0 {
+                    EuvTone::Success
+                } else {
+                    EuvTone::Neutral
+                }
+                tokens: tokens
+            }
+        };
+        let split_wrap_style: Style = style! {
+            FlexDirection::Row
+            FlexWrap::Wrap
+            AlignItems::Center
+            Gap(SPACE_XS)
+            FlexShrink(1.0)
+            MinWidth(Length::Px(0.0))
+        };
         let metrics_label: String = format!(
             "{}t · {} · {:.0}%",
             model.get_turn_count(),
@@ -714,9 +780,13 @@ fn mount_model_distribution_card(
                 }
                 row {
                     style: sub_row_style
-                    text {
-                        style: meta_style
-                        { tok_split }
+                    row {
+                        style: split_wrap_style
+                        text {
+                            style: meta_style
+                            { tok_split }
+                        }
+                        { cache_badge }
                     }
                     text {
                         style: meta_style

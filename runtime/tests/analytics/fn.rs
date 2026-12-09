@@ -117,3 +117,78 @@ fn analytics_store_persists_atomically_and_aggregates_all_five_granularities_hea
     assert_eq!(reloaded.event_count(), 0);
     let _: Result<(), io::Error> = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn aggregate_session_usage_computes_cache_hit_rate_and_excludes_remote_pc_events() {
+    let now_utc: u64 = (days_from_civil(2025, 6, 15) * 86_400 + 14 * 3_600 + 30 * 60) as u64;
+    let mut local_ev1: SessionUsageEvent = SessionUsageEvent::default();
+    let _: &mut SessionUsageEvent = local_ev1
+        .set_timestamp_epoch_secs(now_utc - 60)
+        .set_thread_id("local-1".to_string())
+        .set_thread_title("Local Cache Test".to_string())
+        .set_provider_name("Anthropic".to_string())
+        .set_model_id("claude-sonnet-4".to_string())
+        .set_prompt_tokens(2_000)
+        .set_completion_tokens(500)
+        .set_total_tokens(2_500)
+        .set_cache_read_tokens(1_500)
+        .set_cache_creation_tokens(300)
+        .set_elapsed_ms(600)
+        .set_success(true);
+    let mut local_ev2: SessionUsageEvent = SessionUsageEvent::default();
+    let _: &mut SessionUsageEvent = local_ev2
+        .set_timestamp_epoch_secs(now_utc - 30)
+        .set_thread_id("local-1".to_string())
+        .set_thread_title("Local Cache Test".to_string())
+        .set_provider_name("OpenAI".to_string())
+        .set_model_id("gpt-5.4".to_string())
+        .set_prompt_tokens(2_000)
+        .set_completion_tokens(500)
+        .set_total_tokens(2_500)
+        .set_cache_read_tokens(500)
+        .set_cache_creation_tokens(0)
+        .set_elapsed_ms(400)
+        .set_success(true);
+    let mut remote_ev: SessionUsageEvent = SessionUsageEvent::default();
+    let _: &mut SessionUsageEvent = remote_ev
+        .set_timestamp_epoch_secs(now_utc - 10)
+        .set_thread_id("remote-thread-99".to_string())
+        .set_thread_title("Remote Controlled Session".to_string())
+        .set_provider_name("Anthropic".to_string())
+        .set_model_id("claude-sonnet-4".to_string())
+        .set_prompt_tokens(99_000)
+        .set_completion_tokens(1_000)
+        .set_total_tokens(100_000)
+        .set_cache_read_tokens(90_000)
+        .set_remote_pc_id(Some("pc-remote-01".to_string()))
+        .set_elapsed_ms(1_500)
+        .set_success(true);
+    let events: Vec<SessionUsageEvent> = vec![local_ev1, local_ev2, remote_ev];
+    let snap: AnalyticsDashboardSnapshot =
+        aggregate_session_usage(&events, AnalyticsGranularity::Day, now_utc, None, 0);
+    assert_eq!(snap.get_total_turns(), 2);
+    assert_eq!(snap.get_total_prompt_tokens(), 4_000);
+    assert_eq!(snap.get_total_tokens(), 5_000);
+    assert_eq!(snap.get_total_cache_read_tokens(), 2_000);
+    assert_eq!(snap.get_total_cache_creation_tokens(), 300);
+    assert!((snap.get_cache_hit_rate_pct() - 50.0).abs() < 0.01);
+    assert_eq!(snap.get_active_threads(), 1);
+    let today_bucket: &AnalyticsTimeBucket = &snap.get_series()[29];
+    assert_eq!(today_bucket.get_cache_read_tokens(), 2_000);
+    assert_eq!(today_bucket.get_cache_creation_tokens(), 300);
+    let claude_row: &AnalyticsModelBreakdown = snap
+        .get_models()
+        .iter()
+        .find(|row: &&AnalyticsModelBreakdown| row.get_model_id() == "claude-sonnet-4")
+        .unwrap();
+    assert_eq!(claude_row.get_cache_read_tokens(), 1_500);
+    assert_eq!(claude_row.get_cache_creation_tokens(), 300);
+    assert!((claude_row.get_cache_hit_rate_pct() - 75.0).abs() < 0.01);
+    let gpt_row: &AnalyticsModelBreakdown = snap
+        .get_models()
+        .iter()
+        .find(|row: &&AnalyticsModelBreakdown| row.get_model_id() == "gpt-5.4")
+        .unwrap();
+    assert_eq!(gpt_row.get_cache_read_tokens(), 500);
+    assert!((gpt_row.get_cache_hit_rate_pct() - 25.0).abs() < 0.01);
+}

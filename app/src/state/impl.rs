@@ -662,6 +662,8 @@ impl AgentClientState {
             active_thread_target: Signal::new(initial_active_thread_target),
             local_pair_qr_uri: Signal::new(String::new()),
             local_pair_qr_matrix: Signal::new(None),
+            qr_generator_mode: Signal::new(QR_GEN_MODE_CONTROL),
+            shared_config_export: Arc::new(RwLock::new(FullConfigTransferEnvelope::default())),
             new_chat_target_picker_open: Signal::new(false),
             android_qr_scanner_cb: Rc::new(RefCell::new(None)),
             pc_bridge_model_profile: Arc::new(RwLock::new(None)),
@@ -820,8 +822,13 @@ impl AgentClientState {
             last_vision_refresh: Rc::new(Cell::new(None)),
             chrome_hidden: Signal::new(false),
             chrome_scroll_tracker: Rc::new(Cell::new(ChromeScrollAutoHideTracker::default())),
+            live_config_fingerprints: Rc::new(RefCell::new(BTreeMap::new())),
+            #[cfg(not(target_arch = "wasm32"))]
+            last_config_hot_reload: Rc::new(Cell::new(None)),
         };
         client.sync_pc_bridge_active_model();
+        client.sync_shared_config_export();
+        client.refresh_live_config_fingerprints();
         client.refresh_composer_telemetry();
         client.push_log(LogLevel::Info, LOG_SRC_POLICY, STATUS_READY.to_string());
         client
@@ -2116,6 +2123,9 @@ impl AgentClientState {
     pub fn on_foreground_resume(&self) -> bool {
         let mut changed: bool = false;
         if self.poll_client_control_requests() {
+            changed = true;
+        }
+        if self.poll_live_config_hot_reload() {
             changed = true;
         }
         if self.poll_pending_llm_turn() {
@@ -3642,6 +3652,17 @@ impl AgentClientState {
                     }
                     let _: bool = self.get_threads().set(threads);
                 }
+                let cache_read_tok: u64 = turn
+                    .get_cache_read_tokens()
+                    .max(turn.get_coordination_metrics().get_cache_read_tokens());
+                let cache_create_tok: u64 = turn
+                    .get_cache_creation_tokens()
+                    .max(turn.get_coordination_metrics().get_cache_creation_tokens());
+                let remote_pc_id: Option<String> = self
+                    .thread_execution_target(&thread_id)
+                    .pc_id_ref()
+                    .map(str::to_string);
+                let is_remote_turn: bool = remote_pc_id.is_some();
                 let mut usage_ev: SessionUsageEvent = SessionUsageEvent::default();
                 let _: &mut SessionUsageEvent = usage_ev
                     .set_timestamp_epoch_secs(current_epoch_secs())
@@ -3652,11 +3673,17 @@ impl AgentClientState {
                     .set_prompt_tokens(p_tok)
                     .set_completion_tokens(c_tok)
                     .set_total_tokens(turn_tokens)
+                    .set_cache_read_tokens(cache_read_tok)
+                    .set_cache_creation_tokens(cache_create_tok)
+                    .set_remote_pc_id(remote_pc_id)
                     .set_elapsed_ms(turn.get_elapsed_ms())
                     .set_tool_calls(turn.get_tool_calls_executed())
                     .set_success(true)
                     .set_source(UsageEventSource::Chat);
                 self.record_usage_event(usage_ev);
+                if !is_remote_turn && turn.get_tool_calls_executed() > 0 {
+                    let _: bool = self.poll_live_config_hot_reload();
+                }
                 if voice_call_bound && voice_call_active {
                     let _: Option<String> = self.voice_call_controller().finish_llm_stream();
                     self.sync_voice_call_snapshot();
@@ -3776,6 +3803,10 @@ impl AgentClientState {
                         String::new(),
                     ),
                 );
+                let fail_remote_pc_id: Option<String> = self
+                    .thread_execution_target(&thread_id)
+                    .pc_id_ref()
+                    .map(str::to_string);
                 let mut fail_ev: SessionUsageEvent = SessionUsageEvent::default();
                 let _: &mut SessionUsageEvent = fail_ev
                     .set_timestamp_epoch_secs(current_epoch_secs())
@@ -3783,6 +3814,7 @@ impl AgentClientState {
                     .set_thread_title(self.thread_title_by_id(&thread_id))
                     .set_provider_name(provider_name)
                     .set_model_id(model_id)
+                    .set_remote_pc_id(fail_remote_pc_id)
                     .set_success(false)
                     .set_source(UsageEventSource::Chat);
                 self.record_usage_event(fail_ev);
@@ -3859,6 +3891,7 @@ impl AgentClientState {
         let _: bool = self.get_user_preferences().set_if_changed(clean);
         self.refresh_composer_telemetry();
         self.persist_unified_client_config();
+        notify_frame_needed();
     }
 
     /// Selects one of the 17 built-in `euv-ui` design schemes live and persists to user preferences.
@@ -3874,6 +3907,7 @@ impl AgentClientState {
         let _: bool = self.get_user_preferences().set_if_changed(clean);
         self.refresh_composer_telemetry();
         self.persist_unified_client_config();
+        notify_frame_needed();
     }
 
     /// Dispatches an RPC request to either the local runtime engine or the connected remote PC/Mobile peer.
@@ -5357,11 +5391,15 @@ impl AgentClientState {
     ///
     /// - `PermissionMode` - Next permission posture.
     pub fn set_permission_mode(&self, mode: PermissionMode) {
+        let is_remote_thread: bool = self.get_active_thread_target().get_untracked().is_remote();
         let resp: AgentRpcResponse =
             self.dispatch_target_rpc(AgentRpcRequest::SetPermissionMode { mode });
         match resp {
             AgentRpcResponse::PermissionState(policy) => {
-                let _: bool = self.get_permission_policy().set(policy);
+                if !is_remote_thread {
+                    let _: bool = self.get_permission_policy().set(policy);
+                    self.sync_shared_config_export();
+                }
                 let msg: String = format!("Permission mode: {}", mode.display_label());
                 let _: bool = self.get_status_banner().set_if_changed(msg.clone());
                 self.push_log(LogLevel::Warn, LOG_SRC_POLICY, msg);
@@ -5601,17 +5639,46 @@ impl AgentClientState {
     /// - `bool` - When `true`, also switches the active target into YOLO mode.
     pub fn resolve_approval(&self, approval_id: &str, approve: bool, switch_to_yolo: bool) {
         let owner_thread_id: String = self.find_approval_owner_thread(approval_id);
+        let owner_target: ThreadExecutionTarget = self.thread_execution_target(&owner_thread_id);
+        let is_remote_owner: bool = owner_target.is_remote();
         let pending_llm_match: Option<LlmPendingApproval> =
             self.find_pending_llm_approval(&owner_thread_id, approval_id);
         self.prune_approval_gate_for_thread(&owner_thread_id, approval_id);
-        let resp: AgentRpcResponse = self.dispatch_rpc_for_thread(
-            &owner_thread_id,
-            AgentRpcRequest::ResolveApproval {
-                approval_id: approval_id.to_string(),
-                approve,
-                switch_to_yolo,
-            },
-        );
+        let resp: AgentRpcResponse =
+            if let ThreadExecutionTarget::RemotePc { ref pc_id, .. } = owner_target {
+                if let Some(peer) = self.find_paired_pc(pc_id) {
+                    let client: PeerBridgeClient = PeerBridgeClient::new(
+                        peer.get_endpoint_url().clone(),
+                        peer.get_token().clone(),
+                    );
+                    let req: RemoteApprovalResolveRequest = RemoteApprovalResolveRequest::new(
+                        approval_id.to_string(),
+                        approve,
+                        switch_to_yolo,
+                    );
+                    match client.resolve_remote_approval(&req) {
+                        Ok(ok_resp) => ok_resp,
+                        Err(message) => AgentRpcResponse::Error {
+                            code: RPC_ERR_EXECUTION_FAILED.to_string(),
+                            message,
+                        },
+                    }
+                } else {
+                    AgentRpcResponse::Error {
+                        code: RPC_ERR_EXECUTION_FAILED.to_string(),
+                        message: ERR_PAIRED_PC_NOT_FOUND.to_string(),
+                    }
+                }
+            } else {
+                self.dispatch_rpc_for_thread(
+                    &owner_thread_id,
+                    AgentRpcRequest::ResolveApproval {
+                        approval_id: approval_id.to_string(),
+                        approve,
+                        switch_to_yolo,
+                    },
+                )
+            };
         let tool_result_json: String = match resp {
             AgentRpcResponse::CommandResult(outcome) => {
                 if let Some(ref pending_info) = pending_llm_match {
@@ -5647,7 +5714,9 @@ impl AgentClientState {
                 }
             }
             AgentRpcResponse::FileWriteResult(outcome) => {
-                let _: bool = self.get_latest_diff().set(Some(outcome.get_diff().clone()));
+                if !is_remote_owner {
+                    let _: bool = self.get_latest_diff().set(Some(outcome.get_diff().clone()));
+                }
                 self.push_log(
                     LogLevel::Info,
                     LOG_SRC_EXEC,
@@ -5773,24 +5842,28 @@ impl AgentClientState {
                 }
             }
         };
-        if approve && switch_to_yolo {
-            let yolo_resp: AgentRpcResponse = self.dispatch_rpc_for_thread(
-                &owner_thread_id,
-                AgentRpcRequest::SetPermissionMode {
-                    mode: PermissionMode::Yolo,
-                },
-            );
-            if let AgentRpcResponse::PermissionState(policy) = yolo_resp {
-                let _: bool = self.get_permission_policy().set(policy);
+        if !is_remote_owner {
+            if approve && switch_to_yolo {
+                let yolo_resp: AgentRpcResponse = self.dispatch_rpc_for_thread(
+                    &owner_thread_id,
+                    AgentRpcRequest::SetPermissionMode {
+                        mode: PermissionMode::Yolo,
+                    },
+                );
+                if let AgentRpcResponse::PermissionState(policy) = yolo_resp {
+                    let _: bool = self.get_permission_policy().set(policy);
+                    self.sync_shared_config_export();
+                }
+            } else {
+                let cur_mode: PermissionMode =
+                    self.get_permission_policy().get_untracked().get_mode();
+                let _: AgentRpcResponse = self.dispatch_rpc_for_thread(
+                    &owner_thread_id,
+                    AgentRpcRequest::SetPermissionMode { mode: cur_mode },
+                );
             }
-        } else if !self.thread_execution_target(&owner_thread_id).is_remote() {
-            let cur_mode: PermissionMode = self.get_permission_policy().get_untracked().get_mode();
-            let _: AgentRpcResponse = self.dispatch_rpc_for_thread(
-                &owner_thread_id,
-                AgentRpcRequest::SetPermissionMode { mode: cur_mode },
-            );
+            self.refresh_workspace_tree();
         }
-        self.refresh_workspace_tree();
         self.sync_active_thread_snapshot();
         if let Some((resumed_tid, resumed_convo)) =
             self.apply_resolved_approval_to_pending_turn_with_thread(approval_id, tool_result_json)
@@ -6457,6 +6530,8 @@ impl AgentClientState {
                 format!("Failed to persist paired PCs store: {err}"),
             );
         }
+        self.sync_shared_config_export();
+        self.refresh_live_config_fingerprints();
     }
 
     /// Synchronizes the resolved active [`ModelProviderProfile`] into the shared PC bridge slot and updates any live bridge's advertised model label.
@@ -6586,6 +6661,18 @@ impl AgentClientState {
                 active_model_label,
                 executor,
             )?;
+            self.sync_shared_config_export();
+            let export_slot: SharedConfigExportSlot = {
+                let Self {
+                    shared_config_export,
+                    ..
+                } = self;
+                Arc::clone(shared_config_export)
+            };
+            server.set_config_exporter(Arc::new(move || {
+                let snap: FullConfigTransferEnvelope = export_slot.blocking_read().clone();
+                Ok(snap)
+            }));
             let bound_port: u16 = server.bound_port();
             let (device_id, device_name): (String, String) = match self
                 .get_engine()
@@ -6831,7 +6918,7 @@ impl AgentClientState {
                 .set_if_changed(MSG_PAIRING_CANCELLED.to_string());
             return false;
         }
-        self.pair_pc_from_uri_async(trimmed);
+        let _: Result<QrScanDispatchOutcome, String> = self.handle_scanned_qr_payload(trimmed);
         true
     }
 
@@ -9937,6 +10024,7 @@ impl AgentClientState {
         }
         self.refresh_composer_telemetry();
         self.persist_unified_client_config();
+        notify_frame_needed();
     }
 
     /// Returns the reactively tracked resolved UI [`AppLocale`] (subscribes the active reactive observer).
@@ -11077,6 +11165,21 @@ impl AgentClientState {
                         self.push_log(LogLevel::Error, LOG_SRC_PEER, notice);
                     }
                 },
+                VoiceAsyncEvent::ConfigSyncFetched(outcome) => match outcome {
+                    Ok(envelope) => {
+                        if let Err(err_msg) = self.apply_full_config_overwrite(*envelope) {
+                            let _: bool = self.get_status_banner().set_if_changed(err_msg.clone());
+                            self.push_log(LogLevel::Error, LOG_SRC_PEER, err_msg);
+                        }
+                    }
+                    Err(err_msg) => {
+                        let loc: AppLocale = self.active_locale_untracked();
+                        let prefix: &str = t(loc, I18N_KEY_QR_ERR_PARSE_PREFIX);
+                        let notice: String = format!("{prefix}: {err_msg}");
+                        let _: bool = self.get_status_banner().set_if_changed(notice.clone());
+                        self.push_log(LogLevel::Error, LOG_SRC_PEER, notice);
+                    }
+                },
             }
         }
         if self.poll_dynamic_fetches() {
@@ -11784,6 +11887,8 @@ impl AgentClientState {
                 );
             }
         }
+        self.sync_shared_config_export();
+        self.refresh_live_config_fingerprints();
     }
 
     /// Executes `/compact` and its threshold/auto/keep/window/status subcommands directly from Chat.
@@ -12434,6 +12539,15 @@ impl AgentClientState {
         self.refresh_analytics_snapshot();
     }
 
+    /// Appends a single [`SessionUsageEvent`] to persistent local analytics and immediately refreshes dashboard signals.
+    ///
+    /// # Arguments
+    ///
+    /// - `SessionUsageEvent` - Recorded chat, scheduled, or sub-agent usage telemetry record.
+    pub fn record_session_usage_event(&self, event: SessionUsageEvent) {
+        self.record_usage_event(event);
+    }
+
     /// Appends a single [`SessionUsageEvent`] to persistent local analytics and refreshes dashboard signals.
     ///
     /// # Arguments
@@ -12441,7 +12555,9 @@ impl AgentClientState {
     /// - `SessionUsageEvent` - Recorded chat, scheduled, or sub-agent usage telemetry record.
     fn record_usage_event(&self, event: SessionUsageEvent) {
         let _: Result<(), String> = self.analytics_store().record_event(event);
+        self.refresh_live_config_fingerprints();
         self.refresh_analytics_snapshot();
+        notify_frame_needed();
     }
 
     /// Returns a cloned handle to the long-running agent-internal [`LongRunningScheduleEngine`].
@@ -12585,22 +12701,27 @@ impl AgentClientState {
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let mut batch: Vec<PendingClientControlRequest> = Vec::new();
+            let mut batch: Vec<ScopedClientControlRequest> = Vec::new();
             {
                 let Self {
                     active_thread_runs, ..
                 } = self;
                 let mut runs_map: RefMut<'_, BTreeMap<String, ActiveThreadRun>> =
                     active_thread_runs.borrow_mut();
-                for run in runs_map.values_mut() {
-                    run.drain_client_control_requests(&mut batch);
+                for (tid, run) in runs_map.iter_mut() {
+                    let mut per_thread: Vec<PendingClientControlRequest> = Vec::new();
+                    run.drain_client_control_requests(&mut per_thread);
+                    for (action, resp_tx) in per_thread.into_iter() {
+                        batch.push((tid.clone(), action, resp_tx));
+                    }
                 }
             }
             if batch.is_empty() {
                 return false;
             }
-            for (action, resp_tx) in batch.into_iter() {
-                let res: Result<Value, String> = self.execute_client_control_action(action);
+            for (tid, action, resp_tx) in batch.into_iter() {
+                let res: Result<Value, String> =
+                    self.execute_client_control_action_for_thread(&tid, action);
                 let _: Result<(), SendError<Result<Value, String>>> = resp_tx.send(res);
             }
             true
@@ -15757,5 +15878,675 @@ impl AgentClientState {
             }
         }
         changed
+    }
+
+    /// Executes a [`ClientControlAction`] scoped to `thread_id`, strictly blocking local configuration mutations from remote-controlled PC threads.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Owning conversation thread identifier.
+    /// - `ClientControlAction` - Validated client capability command emitted by the LLM.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<Value, String>` - Structured JSON execution outcome or isolation error.
+    pub fn execute_client_control_action_for_thread(
+        &self,
+        thread_id: &str,
+        action: ClientControlAction,
+    ) -> Result<Value, String> {
+        if self.thread_execution_target(thread_id).is_remote() {
+            let mutates_local: bool = matches!(
+                action,
+                ClientControlAction::SetTheme { .. }
+                    | ClientControlAction::UpdatePreferences(_)
+                    | ClientControlAction::SetLocale { .. }
+                    | ClientControlAction::SetPermissionMode { .. }
+                    | ClientControlAction::TogglePlugin { .. }
+                    | ClientControlAction::ImportPluginJson { .. }
+                    | ClientControlAction::SelectModel { .. }
+                    | ClientControlAction::ScheduleCreate { .. }
+                    | ClientControlAction::ScheduleUpdate { .. }
+                    | ClientControlAction::ScheduleDelete { .. }
+                    | ClientControlAction::VoiceConfig(_)
+            );
+            if mutates_local {
+                return Err(ERR_REMOTE_LOCAL_CONFIG_BLOCKED.to_string());
+            }
+        }
+        self.execute_client_control_action(action)
+    }
+
+    /// Switches immediately from a controlled remote PC thread back to the most recent local workspace thread (or creates a fresh local thread).
+    pub fn return_to_local_thread(&self) {
+        let threads: Vec<AgentConversationThread> = self.get_threads().get_untracked();
+        if let Some(local_thread) = threads
+            .iter()
+            .find(|item: &&AgentConversationThread| !item.get_execution_target().is_remote())
+        {
+            let tid: String = local_thread.get_id().clone();
+            self.select_thread(&tid);
+        } else {
+            let _: String = self.create_new_thread_with_target(ThreadExecutionTarget::Local);
+        }
+        self.select_plugin_view(VIEW_ID_CORE_CHAT);
+        let _: bool = self
+            .get_mobile_pane()
+            .set_if_changed(MobileWorkspacePane::Chat);
+        notify_frame_needed();
+    }
+
+    /// Builds a complete live [`FullConfigTransferEnvelope`] bundling all local settings, secrets, schedules, paired PCs, permissions, A2A peers, and MCP servers.
+    ///
+    /// # Returns
+    ///
+    /// - `FullConfigTransferEnvelope` - Sanitized full configuration transfer envelope ready for QR sync export.
+    #[must_use]
+    pub fn export_full_config_transfer_envelope(&self) -> FullConfigTransferEnvelope {
+        let schedules: Vec<ScheduledAgentTask> = self.get_scheduled_tasks().get_untracked();
+        let plugin_cfg: PluginRegistryConfig = self.read_plugin_registry().export_config();
+        let peer_cfg: PeerClientConfig = PeerClientConfig::new(
+            self.get_host_bind_input().get_untracked(),
+            self.get_peer_endpoint_input().get_untracked(),
+            self.get_peer_token_input().get_untracked(),
+        );
+        let mut bundle: ClientConfigBundle = ClientConfigBundle::default();
+        let _: &mut ClientConfigBundle = bundle
+            .set_preferences(self.get_user_preferences().get_untracked())
+            .set_models(self.get_model_store().get_untracked())
+            .set_plugins(plugin_cfg)
+            .set_voice(self.get_voice_config().get_untracked())
+            .set_schedules(schedules.clone())
+            .set_peer(peer_cfg)
+            .set_subagents(self.subagent_scheduler().config_store_snapshot());
+        let vault: SecretVaultStore = {
+            #[cfg(target_arch = "wasm32")]
+            {
+                web_load_secret_vault()
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                load_secret_vault(&self.active_secrets_vault_path())
+            }
+        };
+        let mut envelope: FullConfigTransferEnvelope = FullConfigTransferEnvelope::default();
+        let _: &mut FullConfigTransferEnvelope = envelope
+            .set_schema_version(CLIENT_CONFIG_SCHEMA_VERSION)
+            .set_exported_at(current_epoch_secs())
+            .set_source_device(detect_local_device_name())
+            .set_client_config(bundle)
+            .set_secrets(vault)
+            .set_schedules(schedules)
+            .set_paired_pcs(self.get_paired_pcs().get_untracked())
+            .set_permission_mode(self.get_permission_policy().get_untracked().get_mode())
+            .set_a2a_peers(self.get_a2a_peers().get_untracked());
+        envelope.sanitized()
+    }
+
+    /// Synchronizes the live [`FullConfigTransferEnvelope`] into the thread-safe shared export slot served by `GET /api/v1/config/export`.
+    fn sync_shared_config_export(&self) {
+        let envelope: FullConfigTransferEnvelope = self.export_full_config_transfer_envelope();
+        let Self {
+            shared_config_export,
+            ..
+        } = self;
+        if let Ok(mut guard) = shared_config_export.try_write() {
+            *guard = envelope;
+        }
+    }
+
+    /// Builds the active QR protocol URI and optional rendered [`QrCodeMatrix`] for the selected `qr_generator_mode` (`0` = Cross-Device Control, `1` = Full Config Overwrite).
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(String, Option<QrCodeMatrix>, bool), String>` - Tuple `(uri, optional_qr_matrix, uses_lan_server)` or diagnostic error.
+    pub fn build_active_qr_payload_uri(
+        &self,
+    ) -> Result<(String, Option<QrCodeMatrix>, bool), String> {
+        let mode: usize = self.get_qr_generator_mode().get_untracked();
+        let pair_uri: String = self.get_local_pair_qr_uri().get_untracked();
+        if mode == QR_GEN_MODE_CONTROL {
+            if pair_uri.trim().is_empty() {
+                return Ok((String::new(), None, false));
+            }
+            if let Ok(parsed_pair) = PeerPairingPayload::from_pairing_uri(&pair_uri) {
+                let unified_uri: String = parsed_pair.to_unified_pair_uri();
+                let matrix: Option<QrCodeMatrix> = encode_qr_matrix(&unified_uri).ok();
+                return Ok((unified_uri, matrix, true));
+            }
+            let matrix: Option<QrCodeMatrix> = self.get_local_pair_qr_matrix().get_untracked();
+            return Ok((pair_uri, matrix, true));
+        }
+        if !pair_uri.trim().is_empty()
+            && let Ok(parsed_pair) = PeerPairingPayload::from_pairing_uri(&pair_uri)
+        {
+            self.sync_shared_config_export();
+            let sync_payload: ConfigSyncQrPayload = ConfigSyncQrPayload::new(
+                PAIR_PAYLOAD_VERSION,
+                parsed_pair.get_device_id().clone(),
+                parsed_pair.get_device_name().clone(),
+                parsed_pair.get_endpoint_url().clone(),
+                parsed_pair.get_token().clone(),
+            );
+            let sync_uri: String = sync_payload.to_config_sync_uri();
+            let matrix: Option<QrCodeMatrix> = encode_qr_matrix(&sync_uri).ok();
+            return Ok((sync_uri, matrix, true));
+        }
+        let envelope: FullConfigTransferEnvelope = self.export_full_config_transfer_envelope();
+        let inline_uri: String = encode_config_inline_qr_uri(&envelope)?;
+        let matrix: Option<QrCodeMatrix> = if inline_uri.len() <= MAX_INLINE_QR_URI_BYTES {
+            encode_qr_matrix(&inline_uri).ok()
+        } else {
+            None
+        };
+        Ok((inline_uri, matrix, false))
+    }
+
+    /// Atomically overwrites ALL local configs (models, secrets, preferences, theme/scheme, locale, output level, permissions, plugins, voice, schedules, paired PCs, and A2A peers) and updates all live reactive UI signals with zero restart.
+    ///
+    /// # Arguments
+    ///
+    /// - `FullConfigTransferEnvelope` - Validated full configuration transfer envelope to apply.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), String>` - `Ok(())` on complete live overwrite and persistence or error diagnostic.
+    pub fn apply_full_config_overwrite(
+        &self,
+        envelope: FullConfigTransferEnvelope,
+    ) -> Result<(), String> {
+        let clean_env: FullConfigTransferEnvelope = envelope.sanitized();
+        let bundle: &ClientConfigBundle = clean_env.get_client_config();
+        let vault: &SecretVaultStore = clean_env.get_secrets();
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let vault_path: PathBuf = self.active_secrets_vault_path();
+            save_secret_vault(&vault_path, vault)?;
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            if !self.is_headless_isolated() {
+                web_save_secret_vault(vault)?;
+            }
+        }
+        self.apply_reloaded_client_config_bundle(bundle);
+        let perm_mode: PermissionMode = clean_env.get_permission_mode();
+        if let AgentRpcResponse::PermissionState(policy) = self
+            .get_engine()
+            .dispatch_rpc(AgentRpcRequest::SetPermissionMode { mode: perm_mode })
+        {
+            let _: bool = self.get_permission_policy().set(policy);
+        }
+        let next_peers: Vec<PairedPcProfile> = clean_env.get_paired_pcs().clone();
+        let _: bool = self.get_paired_pcs().set(next_peers);
+        self.persist_paired_pcs_store();
+        let next_a2a: Vec<A2aPeerProfile> = clean_env.get_a2a_peers().clone();
+        if !next_a2a.is_empty() {
+            let _: bool = self.get_a2a_peers().set(next_a2a);
+        }
+        let cfg_path: PathBuf = self.active_client_config_path();
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _: (ClientConfigBundle, SecretVaultStore) =
+                save_client_config_bundle_with_vault(&cfg_path, bundle, vault)?;
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _: &Path = cfg_path.as_path();
+            if !self.is_headless_isolated() {
+                let _: (ClientConfigBundle, SecretVaultStore) =
+                    web_save_client_config_bundle(bundle)?;
+            }
+        }
+        self.sync_pc_bridge_active_model();
+        self.sync_shared_config_export();
+        self.refresh_live_config_fingerprints();
+        self.refresh_composer_telemetry();
+        let loc: AppLocale = self.active_locale_untracked();
+        let status_msg: String = t(loc, I18N_KEY_QR_STATUS_CONFIG_APPLIED).to_string();
+        let _: bool = self.get_status_banner().set_if_changed(status_msg.clone());
+        self.push_log(LogLevel::Info, LOG_SRC_PEER, status_msg);
+        notify_frame_needed();
+        Ok(())
+    }
+
+    /// Parses a scanned or pasted QR payload through the unified `euv-agent://` protocol and dispatches either Remote Control Pairing or Full Config Overwrite non-blockingly.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Raw scanned QR URI or legacy JSON pairing payload.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<QrScanDispatchOutcome, String>` - Typed dispatch outcome or crisp localized parse error without mutating local state.
+    pub fn handle_scanned_qr_payload(&self, raw_qr: &str) -> Result<QrScanDispatchOutcome, String> {
+        let parsed: EuvAgentQrProtocol = match parse_euv_agent_qr_protocol(raw_qr) {
+            Ok(proto) => proto,
+            Err(err_msg) => {
+                let loc: AppLocale = self.active_locale_untracked();
+                let prefix: &str = t(loc, I18N_KEY_QR_ERR_PARSE_PREFIX);
+                let banner: String = format!("{prefix}: {err_msg}");
+                let _: bool = self.get_status_banner().set_if_changed(banner.clone());
+                self.push_log(LogLevel::Error, LOG_SRC_PEER, banner);
+                return Err(err_msg);
+            }
+        };
+        match parsed {
+            EuvAgentQrProtocol::RemoteControlPair(payload) => {
+                self.pair_pc_from_payload_async(payload);
+                Ok(QrScanDispatchOutcome::RemotePairStarted)
+            }
+            EuvAgentQrProtocol::FullConfigSyncLan(payload) => {
+                self.fetch_config_sync_async(payload);
+                Ok(QrScanDispatchOutcome::FullConfigSyncStarted)
+            }
+            EuvAgentQrProtocol::FullConfigSyncInline(envelope) => {
+                self.apply_full_config_overwrite(*envelope)?;
+                Ok(QrScanDispatchOutcome::FullConfigOverwritten)
+            }
+        }
+    }
+
+    /// Synchronous native helper executing the full unified QR protocol handshake (pairing claim or LAN config export fetch) inline.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Raw scanned QR URI payload.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<QrScanDispatchOutcome, String>` - Completed dispatch outcome or error diagnostic.
+    pub fn handle_scanned_qr_payload_sync(
+        &self,
+        raw_qr: &str,
+    ) -> Result<QrScanDispatchOutcome, String> {
+        let parsed: EuvAgentQrProtocol = parse_euv_agent_qr_protocol(raw_qr)?;
+        match parsed {
+            EuvAgentQrProtocol::RemoteControlPair(payload) => {
+                let client: PeerBridgeClient = PeerBridgeClient::new(
+                    payload.get_endpoint_url().clone(),
+                    payload.get_token().clone(),
+                );
+                let claim: RemotePairClaimResponse = client.claim_pairing()?;
+                let profile: PairedPcProfile = build_paired_pc_profile_from_claim(&payload, &claim);
+                let _: PairedPcProfile = self.apply_paired_pc_profile(profile);
+                Ok(QrScanDispatchOutcome::RemotePairCompleted)
+            }
+            EuvAgentQrProtocol::FullConfigSyncLan(payload) => {
+                let client: PeerBridgeClient = PeerBridgeClient::new(
+                    payload.get_endpoint_url().clone(),
+                    payload.get_token().clone(),
+                );
+                let envelope: FullConfigTransferEnvelope = client.fetch_config_export()?;
+                self.apply_full_config_overwrite(envelope)?;
+                Ok(QrScanDispatchOutcome::FullConfigOverwritten)
+            }
+            EuvAgentQrProtocol::FullConfigSyncInline(envelope) => {
+                self.apply_full_config_overwrite(*envelope)?;
+                Ok(QrScanDispatchOutcome::FullConfigOverwritten)
+            }
+        }
+    }
+
+    /// Launches a non-blocking pairing claim handshake from an already-validated [`PeerPairingPayload`].
+    ///
+    /// # Arguments
+    ///
+    /// - `PeerPairingPayload` - Parsed remote control pairing payload.
+    fn pair_pc_from_payload_async(&self, payload: PeerPairingPayload) {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let (tx, rx): (Sender<VoiceAsyncEvent>, Receiver<VoiceAsyncEvent>) = channel();
+            {
+                let Self {
+                    pending_voice_rxs, ..
+                } = self;
+                pending_voice_rxs.borrow_mut().push(rx);
+            }
+            let _: bool = self.get_voice_busy().set_if_changed(true);
+            let _: bool = self
+                .get_status_banner()
+                .set_if_changed(MSG_PAIRING_IN_PROGRESS.to_string());
+            let _: JoinHandle<()> = spawn(move || {
+                let client: PeerBridgeClient = PeerBridgeClient::new(
+                    payload.get_endpoint_url().clone(),
+                    payload.get_token().clone(),
+                );
+                let outcome: Result<PairedPcProfile, String> =
+                    client
+                        .claim_pairing()
+                        .map(|claim: RemotePairClaimResponse| {
+                            build_paired_pc_profile_from_claim(&payload, &claim)
+                        });
+                let _: Result<(), SendError<VoiceAsyncEvent>> =
+                    tx.send(VoiceAsyncEvent::PairPcClaimed(outcome));
+            });
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            web_pair_pc_from_uri_async(self.clone(), payload);
+        }
+    }
+
+    /// Launches a non-blocking LAN pull from `GET /api/v1/config/export` for an `euv-agent://config-sync` QR payload.
+    ///
+    /// # Arguments
+    ///
+    /// - `ConfigSyncQrPayload` - Parsed LAN configuration sync payload.
+    fn fetch_config_sync_async(&self, payload: ConfigSyncQrPayload) {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let (tx, rx): (Sender<VoiceAsyncEvent>, Receiver<VoiceAsyncEvent>) = channel();
+            {
+                let Self {
+                    pending_voice_rxs, ..
+                } = self;
+                pending_voice_rxs.borrow_mut().push(rx);
+            }
+            let loc: AppLocale = self.active_locale_untracked();
+            let _: bool = self.get_voice_busy().set_if_changed(true);
+            let _: bool = self
+                .get_status_banner()
+                .set_if_changed(t(loc, I18N_KEY_QR_STATUS_CONFIG_FETCHING).to_string());
+            let _: JoinHandle<()> = spawn(move || {
+                let client: PeerBridgeClient = PeerBridgeClient::new(
+                    payload.get_endpoint_url().clone(),
+                    payload.get_token().clone(),
+                );
+                let outcome: Result<Box<FullConfigTransferEnvelope>, String> =
+                    client.fetch_config_export().map(Box::new);
+                let _: Result<(), SendError<VoiceAsyncEvent>> =
+                    tx.send(VoiceAsyncEvent::ConfigSyncFetched(outcome));
+            });
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            web_fetch_config_sync_async(self.clone(), payload);
+        }
+    }
+
+    /// Applies a reloaded [`ClientConfigBundle`] to ALL live reactive UI signals without writing back to disk (preventing echo loops).
+    ///
+    /// # Arguments
+    ///
+    /// - `&ClientConfigBundle` - Freshly loaded or transferred unified client configuration bundle.
+    fn apply_reloaded_client_config_bundle(&self, bundle: &ClientConfigBundle) {
+        let clean_bundle: ClientConfigBundle = bundle.sanitized();
+        let prefs: UserPreferences = clean_bundle.get_preferences().sanitized();
+        let next_scheme: DesignScheme = resolve_design_scheme_by_name(prefs.get_design_scheme());
+        let next_mode: ThemeMode = if prefs.is_dark_mode() {
+            ThemeMode::Dark
+        } else {
+            ThemeMode::Light
+        };
+        self.get_theme().select_scheme(next_scheme);
+        let _: bool = self.get_theme().get_mode().set_if_changed(next_mode);
+        let _: bool = self
+            .get_reduced_motion()
+            .set_if_changed(prefs.get_reduced_motion());
+        let next_locale: AppLocale = resolve_effective_locale(prefs.get_ui_locale());
+        set_current_ui_locale(next_locale);
+        let _: bool = self.get_active_locale().set_if_changed(next_locale);
+        let auto_hide_enabled: bool = prefs.get_auto_hide_chrome_on_scroll();
+        let _: bool = self.get_user_preferences().set_if_changed(prefs);
+        if !auto_hide_enabled {
+            self.reveal_chrome();
+        }
+        let next_models: ModelConfigStore = clean_bundle.get_models().clone();
+        let active_model_label: String = next_models
+            .active_profile()
+            .map(|p: &ModelProviderProfile| p.get_model_id().clone())
+            .unwrap_or_default();
+        if self.get_model_store().get_untracked() != next_models {
+            let _: bool = self.get_model_store().set(next_models);
+        }
+        if !active_model_label.is_empty() {
+            let _: bool = self.get_active_model().set_if_changed(active_model_label);
+        }
+        let next_voice: VoiceConfig = clean_bundle.get_voice().sanitized();
+        if self.get_voice_config().get_untracked() != next_voice {
+            self.voice_engine().update_config(next_voice.clone());
+            let _: bool = self.get_voice_config().set(next_voice);
+        }
+        let next_schedules: Vec<ScheduledAgentTask> = clean_bundle.get_schedules().clone();
+        if self.get_scheduled_tasks().get_untracked() != next_schedules {
+            self.schedule_engine().sync_tasks(next_schedules.clone());
+            let _: bool = self.get_scheduled_tasks().set(next_schedules);
+        }
+        let peer_cfg: &PeerClientConfig = clean_bundle.get_peer();
+        let _: bool = self
+            .get_host_bind_input()
+            .set_if_changed(peer_cfg.get_host_bind_addr().clone());
+        let _: bool = self
+            .get_peer_endpoint_input()
+            .set_if_changed(peer_cfg.get_remote_endpoint().clone());
+        let _: bool = self
+            .get_peer_token_input()
+            .set_if_changed(peer_cfg.get_pairing_token_ref().clone());
+        {
+            let mut reg_guard: RwLockWriteGuard<'_, PluginRegistry> = self.write_plugin_registry();
+            reg_guard.apply_persisted_config(clean_bundle.get_plugins());
+        }
+        let next_plugin_snaps: Vec<PluginStatusSnapshot> = self.read_plugin_registry().snapshots();
+        let _: bool = self.get_plugin_snapshots().set(next_plugin_snaps);
+        let _: usize = self
+            .get_engine()
+            .sync_registry_skill_packs(&self.read_plugin_registry());
+        self.sync_pc_bridge_active_model();
+        self.refresh_composer_telemetry();
+    }
+
+    /// Reads lightweight `(mtime_nanos, byte_size)` metadata for a single filesystem path.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Path` - Candidate configuration or telemetry file path.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<(u128, u64)>` - `(modified_epoch_nanos, len_bytes)` when the file exists.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn stat_file_fingerprint(path: &Path) -> Option<(u128, u64)> {
+        let meta: fs::Metadata = fs::metadata(path).ok()?;
+        let mtime_nanos: u128 = meta
+            .modified()
+            .ok()
+            .and_then(|ts: SystemTime| ts.duration_since(UNIX_EPOCH).ok())
+            .map(|dur: Duration| dur.as_nanos())
+            .unwrap_or(0);
+        Some((mtime_nanos, meta.len()))
+    }
+
+    /// Captures current `(mtime, size)` fingerprints for all watched local configuration and telemetry files.
+    ///
+    /// # Returns
+    ///
+    /// - `LiveConfigFingerprintMap` - Map from watched path to current `(mtime_nanos, len_bytes)`.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn snapshot_watched_config_fingerprints(&self) -> LiveConfigFingerprintMap {
+        let cfg_path: PathBuf = self.active_client_config_path();
+        let secrets_path: PathBuf = self.active_secrets_vault_path();
+        let paired_path: PathBuf = self.active_paired_pcs_path();
+        let analytics_path: PathBuf = self.analytics_store().path();
+        let a2a_path: PathBuf = self.a2a_registry().path();
+        let mut paths: Vec<PathBuf> = vec![
+            cfg_path.clone(),
+            secrets_path,
+            paired_path,
+            analytics_path,
+            a2a_path,
+        ];
+        if let Some(data_dir) = cfg_path.parent() {
+            paths.push(data_dir.join(WATCH_PREFERENCES_FILE_NAME));
+            paths.push(data_dir.join(WATCH_MODELS_FILE_NAME));
+            paths.push(data_dir.join(WATCH_PLUGINS_FILE_NAME));
+            paths.push(data_dir.join(WATCH_SCHEDULES_FILE_NAME));
+            paths.push(data_dir.join(WATCH_MCP_FILE_NAME));
+        }
+        let ws_root: PathBuf = self.get_engine().workspace_root();
+        paths.push(
+            ws_root
+                .join(WATCH_WORKSPACE_DOT_DIR)
+                .join(WATCH_MCP_FILE_NAME),
+        );
+        let mut map: LiveConfigFingerprintMap = BTreeMap::new();
+        for path in paths.into_iter() {
+            if let Some(fp) = Self::stat_file_fingerprint(&path) {
+                let _: Option<(u128, u64)> = map.insert(path, fp);
+            }
+        }
+        map
+    }
+
+    /// Refreshes recorded filesystem fingerprints immediately after local client writes to prevent hot-reload echo loops.
+    fn refresh_live_config_fingerprints(&self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let next_map: LiveConfigFingerprintMap = self.snapshot_watched_config_fingerprints();
+            let Self {
+                live_config_fingerprints,
+                ..
+            } = self;
+            *live_config_fingerprints.borrow_mut() = next_map;
+        }
+    }
+
+    /// Throttled ~500ms filesystem hot-reload check invoked on each native UI event loop tick.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when at least one external config or analytics change was hot-reloaded live.
+    pub fn poll_live_config_hot_reload_if_due(&self) -> bool {
+        #[cfg(target_arch = "wasm32")]
+        {
+            false
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let due: bool = {
+                let Self {
+                    last_config_hot_reload,
+                    ..
+                } = self;
+                match last_config_hot_reload.get() {
+                    Some(prev) => {
+                        prev.elapsed() >= Duration::from_millis(LIVE_CONFIG_HOT_RELOAD_INTERVAL_MS)
+                    }
+                    None => true,
+                }
+            };
+            if !due {
+                return false;
+            }
+            {
+                let Self {
+                    last_config_hot_reload,
+                    ..
+                } = self;
+                last_config_hot_reload.set(Some(Instant::now()));
+            }
+            self.poll_live_config_hot_reload()
+        }
+    }
+
+    /// Immediately inspects watched configuration and analytics files on disk, hot-reloading any external or AI-authored mutations into live reactive UI signals with zero restart and zero page switch.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when at least one watched file changed and updated live client state.
+    pub fn poll_live_config_hot_reload(&self) -> bool {
+        #[cfg(target_arch = "wasm32")]
+        {
+            false
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let current_fps: LiveConfigFingerprintMap = self.snapshot_watched_config_fingerprints();
+            let prev_fps: LiveConfigFingerprintMap = {
+                let Self {
+                    live_config_fingerprints,
+                    ..
+                } = self;
+                live_config_fingerprints.borrow().clone()
+            };
+            if current_fps == prev_fps {
+                return false;
+            }
+            {
+                let Self {
+                    live_config_fingerprints,
+                    ..
+                } = self;
+                *live_config_fingerprints.borrow_mut() = current_fps.clone();
+            }
+            let cfg_path: PathBuf = self.active_client_config_path();
+            let secrets_path: PathBuf = self.active_secrets_vault_path();
+            let paired_path: PathBuf = self.active_paired_pcs_path();
+            let analytics_path: PathBuf = self.analytics_store().path();
+            let a2a_path: PathBuf = self.a2a_registry().path();
+            let mut reloaded_any: bool = false;
+            if current_fps.get(&cfg_path) != prev_fps.get(&cfg_path)
+                || current_fps.get(&secrets_path) != prev_fps.get(&secrets_path)
+            {
+                let (reloaded_bundle, _): (ClientConfigBundle, SecretVaultStore) =
+                    load_client_config_bundle(&cfg_path);
+                self.apply_reloaded_client_config_bundle(&reloaded_bundle);
+                reloaded_any = true;
+            }
+            if let Some(data_dir) = cfg_path.parent() {
+                let legacy_prefs_path: PathBuf = data_dir.join(WATCH_PREFERENCES_FILE_NAME);
+                if current_fps.get(&legacy_prefs_path) != prev_fps.get(&legacy_prefs_path)
+                    && let Ok(raw_prefs) = fs::read_to_string(&legacy_prefs_path)
+                    && let Ok(parsed_prefs) = from_str::<UserPreferences>(&raw_prefs)
+                {
+                    let (mut cur_bundle, _): (ClientConfigBundle, SecretVaultStore) =
+                        load_client_config_bundle(&cfg_path);
+                    let _: &mut ClientConfigBundle = cur_bundle.set_preferences(parsed_prefs);
+                    self.apply_reloaded_client_config_bundle(&cur_bundle);
+                    reloaded_any = true;
+                }
+                let mcp_data_path: PathBuf = data_dir.join(WATCH_MCP_FILE_NAME);
+                let ws_mcp_path: PathBuf = self
+                    .get_engine()
+                    .workspace_root()
+                    .join(WATCH_WORKSPACE_DOT_DIR)
+                    .join(WATCH_MCP_FILE_NAME);
+                if current_fps.get(&mcp_data_path) != prev_fps.get(&mcp_data_path)
+                    || current_fps.get(&ws_mcp_path) != prev_fps.get(&ws_mcp_path)
+                {
+                    if let AgentRpcResponse::ProgressiveState(prog) = self
+                        .get_engine()
+                        .dispatch_rpc(AgentRpcRequest::ScanProgressiveRules {
+                            workspace_root: None,
+                        })
+                    {
+                        let _: bool = self.get_progressive_state().set(prog);
+                    }
+                    reloaded_any = true;
+                }
+            }
+            if current_fps.get(&paired_path) != prev_fps.get(&paired_path) {
+                let reloaded_store: PairedPcStore = load_paired_pcs(&paired_path);
+                let _: bool = self
+                    .get_paired_pcs()
+                    .set(reloaded_store.get_peers().clone());
+                reloaded_any = true;
+            }
+            if current_fps.get(&analytics_path) != prev_fps.get(&analytics_path) {
+                let _: usize = self.analytics_store().rebind_and_reload(analytics_path);
+                self.refresh_analytics_snapshot();
+                reloaded_any = true;
+            }
+            if current_fps.get(&a2a_path) != prev_fps.get(&a2a_path) {
+                let reloaded_a2a: A2aPeerStore = self.a2a_registry().rebind_and_reload(a2a_path);
+                let _: bool = self.get_a2a_peers().set(reloaded_a2a.get_peers().clone());
+                reloaded_any = true;
+            }
+            if reloaded_any {
+                self.sync_shared_config_export();
+                notify_frame_needed();
+            }
+            reloaded_any
+        }
     }
 }

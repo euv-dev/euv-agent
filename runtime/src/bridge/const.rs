@@ -127,6 +127,10 @@ pub const ERR_REMOTE_CHAT_CANCELLED: &str = "remote PC chat turn cancelled";
 pub const ERR_REMOTE_EXECUTOR_PANICKED: &str =
     "remote PC chat stream executor panicked unexpectedly";
 
+/// Error returned when `GET /api/v1/config/export` is requested without a registered config exporter.
+pub const ERR_CONFIG_EXPORTER_UNAVAILABLE: &str =
+    "full configuration export is not configured on this bridge";
+
 /// Debug struct label for [`PeerBridgeServer`].
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const BRIDGE_SERVER_DEBUG_NAME: &str = "PeerBridgeServer";

@@ -846,6 +846,22 @@ pub const NATIVE_ACTION_MIC_RECORD_START: &str = "mic_record_start";
 /// Native action bridge command name stopping active Android `AudioRecord` capture and finalizing the WAV header.
 pub const NATIVE_ACTION_MIC_RECORD_STOP: &str = "mic_record_stop";
 
+/// Live filesystem configuration hot-reload polling cadence in milliseconds (`500ms`).
+pub const LIVE_CONFIG_HOT_RELOAD_INTERVAL_MS: u64 = 500;
+
+/// QR generator mode index for Cross-Device Remote Control (`euv-agent://pair?...`).
+pub const QR_GEN_MODE_CONTROL: usize = 0;
+
+/// QR generator mode index for Full Configuration Overwrite (`euv-agent://config-sync?...` or `euv-agent://config-inline?z=...`).
+pub const QR_GEN_MODE_CONFIG_SYNC: usize = 1;
+
+/// Maximum inline QR URI byte length that fits comfortably inside a scannable ISO/IEC 18004 QR code.
+pub const MAX_INLINE_QR_URI_BYTES: usize = 2_400;
+
+/// Error returned when a remote-controlled PC thread attempts to mutate the Controller's local configuration.
+pub const ERR_REMOTE_LOCAL_CONFIG_BLOCKED: &str =
+    "Remote PC session cannot modify Controller local configuration.";
+
 /// JSON field key `version` inside `threads.json`.
 pub(crate) const TKEY_VERSION: &str = "version";
 
@@ -1321,3 +1337,27 @@ pub(crate) const CHROME_AUTO_HIDE_UP_THRESHOLD: f32 = 12.0;
 
 /// Number of residual downward scroll momentum samples suppressed immediately after programmatic chrome reveal.
 pub(crate) const CHROME_AUTO_HIDE_SUPPRESS_TICKS: u8 = 2;
+
+/// Legacy standalone preferences filename watched for external live hot-reload edits.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const WATCH_PREFERENCES_FILE_NAME: &str = "preferences.json";
+
+/// Standalone MCP configuration filename watched for external live hot-reload edits.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const WATCH_MCP_FILE_NAME: &str = "mcp.json";
+
+/// Standalone models configuration filename watched for external live hot-reload edits.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const WATCH_MODELS_FILE_NAME: &str = "models.json";
+
+/// Standalone plugins configuration filename watched for external live hot-reload edits.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const WATCH_PLUGINS_FILE_NAME: &str = "plugins.json";
+
+/// Standalone schedules configuration filename watched for external live hot-reload edits.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const WATCH_SCHEDULES_FILE_NAME: &str = "schedules.json";
+
+/// Workspace dot-directory holding project-local `.euv-agent/mcp.json` overrides.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const WATCH_WORKSPACE_DOT_DIR: &str = ".euv-agent";

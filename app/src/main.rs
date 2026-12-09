@@ -63,6 +63,7 @@ fn run_interactive_agent(app: &mut App, state: &AgentClientState) -> FrameStats 
         }
         let _: bool = state.poll_client_control_requests();
         let _: bool = state.poll_pending_llm_turn();
+        let _: bool = state.poll_live_config_hot_reload_if_due();
         let _: bool = state.poll_scheduled_tasks();
         let _: bool = state.poll_plugin_background_ticks();
         let _: bool = state.poll_voice_events();

@@ -6003,6 +6003,7 @@ pub fn mount_chat_panel(
     let live_reasoning_toggled_sig: Signal<BTreeSet<String>> = Signal::new(BTreeSet::new());
     let prog_sig: Signal<ProgressiveContextState> = state.get_progressive_state();
     let active_target_sig: Signal<ThreadExecutionTarget> = state.get_active_thread_target();
+    let paired_pcs_sig: Signal<Vec<PairedPcProfile>> = state.get_paired_pcs();
     let inspector_tab_sig: Signal<Option<ChatInspectorTab>> = state.get_chat_inspector_tab();
     let trace_filter_sig: Signal<ChatTraceFilter> = state.get_chat_trace_filter();
     let streaming_sig: Signal<bool> = state.get_composer_streaming();
@@ -6307,6 +6308,7 @@ pub fn mount_chat_panel(
     let build_agent_inspector = move || -> Vec<NodeId> {
         let live_tok: ThemeTokens = use_live_tokens(tokens);
         let active_target: ThreadExecutionTarget = active_target_sig.get();
+        let paired_pcs_snap: Vec<PairedPcProfile> = paired_pcs_sig.get();
         let _prog: ProgressiveContextState = prog_sig.get();
         let _snaps: Vec<PluginStatusSnapshot> = snaps_sig.get();
         let active_tab: Option<ChatInspectorTab> = inspector_tab_sig.get();
@@ -6538,7 +6540,112 @@ pub fn mount_chat_panel(
                 (),
             );
         }
-        let mut out: Vec<NodeId> = Vec::with_capacity(2);
+        let mut out: Vec<NodeId> = Vec::with_capacity(3);
+        if let ThreadExecutionTarget::RemotePc {
+            ref pc_id,
+            ref pc_name,
+        } = active_target
+        {
+            let lp: ThemePalette = live_tok.get_palette();
+            let lg: ThemeGeometry = live_tok.get_geometry();
+            let remote_model: String = paired_pcs_snap
+                .iter()
+                .find(|p: &&PairedPcProfile| p.get_id().as_str() == pc_id.as_str())
+                .map(|p: &PairedPcProfile| p.get_model_label().clone())
+                .filter(|m: &String| !m.trim().is_empty())
+                .unwrap_or_default();
+            let prefix_lbl: &str = t(_cur_loc, I18N_KEY_CHAT_REMOTE_BAR_PREFIX);
+            let isolated_lbl: &str = t(_cur_loc, I18N_KEY_CHAT_REMOTE_BAR_ISOLATED);
+            let return_lbl: String = t(_cur_loc, I18N_KEY_CHAT_REMOTE_RETURN_LOCAL).to_string();
+            let banner_text: String = format!("{prefix_lbl}: {pc_name} · {isolated_lbl}");
+            let bar_bg: Color = blend_over(lp.get_primary().with_alpha(20), lp.get_card());
+            let bar_fg: Color = lp.readable_foreground_with(lp.get_foreground(), bar_bg);
+            let bar_style: Style = style! {
+                Width(Length::Percent(100.0))
+                FlexDirection::Row
+                FlexWrap::Wrap
+                AlignItems::Center
+                JustifyContent::SpaceBetween
+                Gap(SPACE_XS)
+                Padding(Edges::new(6.0, SPACE_SM, 6.0, SPACE_SM))
+                Background(bar_bg)
+                Border::new(lg.get_border_width(), lp.get_primary().with_alpha(96))
+                Radius(lg.get_radius_md())
+                FlexShrink(0.0)
+            };
+            let left_grp_style: Style = style! {
+                FlexDirection::Row
+                FlexWrap::Wrap
+                AlignItems::Center
+                Gap(SPACE_XS)
+                FlexGrow(1.0)
+                FlexShrink(1.0)
+                MinWidth(Length::Px(0.0))
+            };
+            let bar_txt_style: Style = style! {
+                FontSize(12.0)
+                FontWeight::Medium
+                TextColor(bar_fg)
+                FlexShrink(1.0)
+                MinWidth(Length::Px(0.0))
+                Overflow::Hidden
+                TextOverflow::Ellipsis
+            };
+            let st_return: AgentClientState = st_inspector.clone();
+            let return_btn_style: Style = style! {
+                Width(Length::FitContent)
+                FlexShrink(0.0)
+            };
+            let return_btn: NodeId = view! {
+                EuvButton {
+                    label: return_lbl
+                    tokens: live_tok
+                    outline()
+                    style: return_btn_style
+                    on_click: move |_: &UiEvent| {
+                        st_return.return_to_local_thread();
+                    }
+                }
+            };
+            let remote_bar: NodeId = if !remote_model.is_empty() {
+                let model_badge: NodeId = view! {
+                    EuvBadge {
+                        label: remote_model
+                        tone: EuvTone::Primary
+                        tokens: live_tok
+                    }
+                };
+                view! {
+                    row {
+                        style: bar_style
+                        row {
+                            style: left_grp_style
+                            text {
+                                style: bar_txt_style
+                                { banner_text }
+                            }
+                            { model_badge }
+                        }
+                        { return_btn }
+                    }
+                }
+            } else {
+                view! {
+                    row {
+                        style: bar_style
+                        row {
+                            style: left_grp_style
+                            text {
+                                style: bar_txt_style
+                                { banner_text }
+                            }
+                        }
+                        { return_btn }
+                    }
+                }
+            };
+            out.push(remote_bar);
+        }
         out.push(strip_row);
         if let Some(tab) = active_tab {
             let _filter: ChatTraceFilter = trace_filter_sig.get();

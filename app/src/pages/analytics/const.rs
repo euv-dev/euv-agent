@@ -22,6 +22,9 @@ pub const ANALYTICS_KPI_TOOLS_LABEL: &str = "Tools & Latency";
 /// KPI card 4 label displaying top model and turn success rate.
 pub const ANALYTICS_KPI_MODEL_LABEL: &str = "Top Model";
 
+/// KPI card 5 label displaying prompt input cache hit rate and cached tokens.
+pub const ANALYTICS_KPI_CACHE_LABEL: &str = "Cache Hit Rate";
+
 /// Fallback value displayed when no usage events have been recorded yet.
 pub const ANALYTICS_NONE_YET: &str = "None yet";
 
@@ -36,6 +39,9 @@ pub const ANALYTICS_SERIES_PROMPT: &str = "Prompt";
 
 /// Series name for completion/output tokens in the line chart.
 pub const ANALYTICS_SERIES_COMPLETION: &str = "Completion";
+
+/// Series name for cached prompt read tokens in the line chart.
+pub const ANALYTICS_SERIES_CACHED: &str = "Cached";
 
 /// Section title for the 7x24 weekday-by-hour activity heatmap.
 pub const ANALYTICS_SEC_HEATMAP_TITLE: &str = "24h x 7d Activity Heatmap";
@@ -80,6 +86,9 @@ pub(crate) const ANALYTICS_COMPACT_BP_PX: f32 = 600.0;
 
 /// Desktop viewport width threshold expanding the Analytics KPI grid from 2x2 to 4 columns.
 pub(crate) const ANALYTICS_WIDE_KPI_BP_PX: f32 = 960.0;
+
+/// Tablet viewport width threshold expanding the 5-card Analytics KPI grid to 3 columns.
+pub(crate) const ANALYTICS_MID_KPI_BP_PX: f32 = 640.0;
 
 /// Unified height in logical pixels for Analytics model filter pills matching the 28px toolbar rhythm.
 pub(crate) const ANALYTICS_FILTER_PILL_HEIGHT_PX: f32 = 28.0;

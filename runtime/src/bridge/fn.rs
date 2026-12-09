@@ -305,6 +305,114 @@ fn handle_pair_claim_request(stream: &mut TcpStream, ctx: &BridgeRuntimeContext)
     write_http_response(stream, HTTP_STATUS_OK, &payload);
 }
 
+/// Handles authenticated `GET /api/v1/config/export` returning the host's live [`FullConfigTransferEnvelope`].
+///
+/// # Arguments
+///
+/// - `&mut TcpStream` - Connected peer TCP stream.
+/// - `&BridgeRuntimeContext` - Shared bridge runtime context.
+#[cfg(not(target_arch = "wasm32"))]
+fn handle_config_export_request(stream: &mut TcpStream, ctx: &BridgeRuntimeContext) {
+    let exporter_opt: Option<RemoteConfigExporter> = read_bridge_lock(&ctx.config_exporter).clone();
+    let Some(exporter) = exporter_opt else {
+        let err_resp: AgentRpcResponse = AgentRpcResponse::Error {
+            code: RPC_ERR_EXECUTION_FAILED.to_string(),
+            message: ERR_CONFIG_EXPORTER_UNAVAILABLE.to_string(),
+        };
+        let payload: Vec<u8> = to_vec(&err_resp).unwrap_or_default();
+        write_http_response(stream, HTTP_STATUS_SERVICE_UNAVAILABLE, &payload);
+        return;
+    };
+    match exporter() {
+        Ok(envelope) => {
+            let payload: Vec<u8> = to_vec(&envelope.sanitized()).unwrap_or_default();
+            write_http_response(stream, HTTP_STATUS_OK, &payload);
+        }
+        Err(message) => {
+            let err_resp: AgentRpcResponse = AgentRpcResponse::Error {
+                code: RPC_ERR_EXECUTION_FAILED.to_string(),
+                message,
+            };
+            let payload: Vec<u8> = to_vec(&err_resp).unwrap_or_default();
+            write_http_response(stream, HTTP_STATUS_SERVICE_UNAVAILABLE, &payload);
+        }
+    }
+}
+
+/// Handles authenticated `GET /api/v1/remote/state` returning live host execution metadata without exposing controller data.
+///
+/// # Arguments
+///
+/// - `&mut TcpStream` - Connected peer TCP stream.
+/// - `&BridgeRuntimeContext` - Shared bridge runtime context.
+#[cfg(not(target_arch = "wasm32"))]
+fn handle_remote_state_request(stream: &mut TcpStream, ctx: &BridgeRuntimeContext) {
+    let device: PeerDeviceInfo = ctx.engine.device_info();
+    let ws_root: PathBuf = ctx.engine.workspace_root();
+    let ws_name: String = ws_root
+        .file_name()
+        .and_then(|name: &OsStr| name.to_str())
+        .map(|name: &str| name.trim().to_string())
+        .filter(|name: &String| !name.is_empty())
+        .unwrap_or_else(|| FALLBACK_WORKSPACE_NAME.to_string());
+    let model_label: String = read_bridge_lock(&ctx.active_model_label).clone();
+    let policy: PermissionPolicy = ctx.engine.permission_policy_snapshot();
+    let perm_mode: PermissionMode = policy.get_mode();
+    let pending_count: usize = policy.get_pending().len();
+    let mut snap: RemoteHostStateSnapshot = RemoteHostStateSnapshot::default();
+    let _: &mut RemoteHostStateSnapshot = snap
+        .set_device_id(device.get_device_id().clone())
+        .set_device_name(device.get_display_name().clone())
+        .set_workspace_name(ws_name)
+        .set_workspace_root(ws_root.to_string_lossy().to_string())
+        .set_active_model_label(model_label)
+        .set_permission_mode(perm_mode)
+        .set_pending_approval_count(pending_count)
+        .set_protocol_version(PAIR_PROTOCOL_VERSION_LABEL.to_string());
+    let payload: Vec<u8> = to_vec(&snap).unwrap_or_default();
+    write_http_response(stream, HTTP_STATUS_OK, &payload);
+}
+
+/// Handles authenticated `POST /api/v1/approvals/resolve` executing gated approval resolution strictly on the controlled host engine.
+///
+/// # Arguments
+///
+/// - `&mut TcpStream` - Connected peer TCP stream.
+/// - `&[u8]` - Raw JSON request body containing [`RemoteApprovalResolveRequest`].
+/// - `&BridgeRuntimeContext` - Shared bridge runtime context.
+#[cfg(not(target_arch = "wasm32"))]
+fn handle_approval_resolve_request(
+    stream: &mut TcpStream,
+    body: &[u8],
+    ctx: &BridgeRuntimeContext,
+) {
+    let decoded: Result<RemoteApprovalResolveRequest, Error> = from_slice(body);
+    let req: RemoteApprovalResolveRequest = match decoded {
+        Ok(parsed) => parsed,
+        Err(err) => {
+            let err_resp: AgentRpcResponse = AgentRpcResponse::Error {
+                code: RPC_ERR_BAD_REQUEST.to_string(),
+                message: format!("invalid approval resolve JSON: {err}"),
+            };
+            let payload: Vec<u8> = to_vec(&err_resp).unwrap_or_default();
+            write_http_response(stream, HTTP_STATUS_BAD_REQUEST, &payload);
+            return;
+        }
+    };
+    let resp: AgentRpcResponse = ctx.engine.dispatch_rpc(AgentRpcRequest::ResolveApproval {
+        approval_id: req.get_approval_id().clone(),
+        approve: req.get_approve(),
+        switch_to_yolo: req.get_switch_to_yolo(),
+    });
+    if req.get_approve() && req.get_switch_to_yolo() {
+        let _: AgentRpcResponse = ctx.engine.dispatch_rpc(AgentRpcRequest::SetPermissionMode {
+            mode: PermissionMode::Yolo,
+        });
+    }
+    let payload: Vec<u8> = to_vec(&resp).unwrap_or_default();
+    write_http_response(stream, HTTP_STATUS_OK, &payload);
+}
+
 /// Handles `POST /api/v1/chat/cancel` signalling cancellation for an active remote thread turn.
 ///
 /// # Arguments
@@ -461,6 +569,11 @@ pub(crate) fn handle_bridge_connection(mut stream: TcpStream, ctx: &BridgeRuntim
         write_http_response(&mut stream, HTTP_STATUS_OK, HEALTH_OK_JSON.as_bytes());
         return;
     }
+    let is_known_get: bool = method == HTTP_METHOD_GET
+        && matches!(
+            path,
+            PAIR_CONFIG_EXPORT_HTTP_PATH | PAIR_REMOTE_STATE_HTTP_PATH
+        );
     let is_known_post: bool = method == HTTP_METHOD_POST
         && matches!(
             path,
@@ -468,8 +581,9 @@ pub(crate) fn handle_bridge_connection(mut stream: TcpStream, ctx: &BridgeRuntim
                 | PAIR_CLAIM_HTTP_PATH
                 | PAIR_CHAT_STREAM_HTTP_PATH
                 | PAIR_CHAT_CANCEL_HTTP_PATH
+                | PAIR_APPROVALS_RESOLVE_HTTP_PATH
         );
-    if !is_known_post {
+    if !is_known_get && !is_known_post {
         write_http_response(&mut stream, HTTP_STATUS_NOT_FOUND, &[]);
         return;
     }
@@ -481,6 +595,11 @@ pub(crate) fn handle_bridge_connection(mut stream: TcpStream, ctx: &BridgeRuntim
         }
     }
     match path {
+        PAIR_CONFIG_EXPORT_HTTP_PATH => handle_config_export_request(&mut stream, ctx),
+        PAIR_REMOTE_STATE_HTTP_PATH => handle_remote_state_request(&mut stream, ctx),
+        PAIR_APPROVALS_RESOLVE_HTTP_PATH => {
+            handle_approval_resolve_request(&mut stream, &body, ctx)
+        }
         PAIR_CLAIM_HTTP_PATH => handle_pair_claim_request(&mut stream, ctx),
         PAIR_CHAT_CANCEL_HTTP_PATH => handle_chat_cancel_request(&mut stream, &body, ctx),
         PAIR_CHAT_STREAM_HTTP_PATH => handle_chat_stream_request(&mut stream, &body, ctx),

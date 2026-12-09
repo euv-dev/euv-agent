@@ -404,12 +404,17 @@ pub fn aggregate_session_usage(
     let mut total_prompt: u64 = 0;
     let mut total_completion: u64 = 0;
     let mut total_tokens: u64 = 0;
+    let mut total_cache_read: u64 = 0;
+    let mut total_cache_creation: u64 = 0;
     let mut total_turns: u64 = 0;
     let mut total_tools: u64 = 0;
     let mut total_latency_sum: u64 = 0;
     let mut total_success: u64 = 0;
     for raw_ev in events.iter() {
         let ev: SessionUsageEvent = raw_ev.sanitized();
+        if ev.try_get_remote_pc_id().is_some() {
+            continue;
+        }
         let model_name: String = if ev.get_model_id().is_empty() {
             ANALYTICS_UNKNOWN_MODEL.to_string()
         } else {
@@ -428,12 +433,16 @@ pub fn aggregate_session_usage(
         let ev_prompt: u64 = ev.get_prompt_tokens();
         let ev_comp: u64 = ev.get_completion_tokens();
         let ev_total: u64 = ev.get_total_tokens();
+        let ev_cache_read: u64 = ev.get_cache_read_tokens();
+        let ev_cache_create: u64 = ev.get_cache_creation_tokens();
         let ev_elapsed: u64 = ev.get_elapsed_ms();
         let ev_tools: u64 = ev.get_tool_calls() as u64;
         let ev_ts: u64 = ev.get_timestamp_epoch_secs();
         total_prompt = total_prompt.saturating_add(ev_prompt);
         total_completion = total_completion.saturating_add(ev_comp);
         total_tokens = total_tokens.saturating_add(ev_total);
+        total_cache_read = total_cache_read.saturating_add(ev_cache_read);
+        total_cache_creation = total_cache_creation.saturating_add(ev_cache_create);
         total_turns = total_turns.saturating_add(1);
         total_tools = total_tools.saturating_add(ev_tools);
         total_latency_sum = total_latency_sum.saturating_add(ev_elapsed);
@@ -446,12 +455,18 @@ pub fn aggregate_session_usage(
             let next_p: u64 = bucket.get_prompt_tokens().saturating_add(ev_prompt);
             let next_c: u64 = bucket.get_completion_tokens().saturating_add(ev_comp);
             let next_t: u64 = bucket.get_total_tokens().saturating_add(ev_total);
+            let next_cr: u64 = bucket.get_cache_read_tokens().saturating_add(ev_cache_read);
+            let next_cc: u64 = bucket
+                .get_cache_creation_tokens()
+                .saturating_add(ev_cache_create);
             let next_turns: u64 = bucket.get_turn_count().saturating_add(1);
             let next_tools: u64 = bucket.get_tool_calls().saturating_add(ev_tools);
             let _: &mut AnalyticsTimeBucket = bucket
                 .set_prompt_tokens(next_p)
                 .set_completion_tokens(next_c)
                 .set_total_tokens(next_t)
+                .set_cache_read_tokens(next_cr)
+                .set_cache_creation_tokens(next_cc)
                 .set_turn_count(next_turns)
                 .set_tool_calls(next_tools);
             bucket_latency_sum[idx] = bucket_latency_sum[idx].saturating_add(ev_elapsed);
@@ -461,9 +476,9 @@ pub fn aggregate_session_usage(
         if weekday_mon0 < ANALYTICS_HEATMAP_DAYS && hh < ANALYTICS_HEATMAP_HOURS {
             heatmap_raw[weekday_mon0][hh] = heatmap_raw[weekday_mon0][hh].saturating_add(ev_total);
         }
-        let model_entry: &mut (String, u64, u64, u64, u64, u64, u64) = model_acc
+        let model_entry: &mut (String, u64, u64, u64, u64, u64, u64, u64, u64) = model_acc
             .entry(model_name.clone())
-            .or_insert_with(|| (provider_name.clone(), 0, 0, 0, 0, 0, 0));
+            .or_insert_with(|| (provider_name.clone(), 0, 0, 0, 0, 0, 0, 0, 0));
         model_entry.1 = model_entry.1.saturating_add(ev_prompt);
         model_entry.2 = model_entry.2.saturating_add(ev_comp);
         model_entry.3 = model_entry.3.saturating_add(ev_total);
@@ -472,6 +487,8 @@ pub fn aggregate_session_usage(
         if ev.get_success() {
             model_entry.6 = model_entry.6.saturating_add(1);
         }
+        model_entry.7 = model_entry.7.saturating_add(ev_cache_read);
+        model_entry.8 = model_entry.8.saturating_add(ev_cache_create);
         let thread_id: String = if ev.get_thread_id().is_empty() {
             ANALYTICS_UNTITLED_THREAD.to_string()
         } else {
@@ -526,7 +543,7 @@ pub fn aggregate_session_usage(
         }
     }
     let mut models: Vec<AnalyticsModelBreakdown> = Vec::with_capacity(model_acc.len());
-    for (model_id, (provider_name, p_tok, c_tok, t_tok, turns, lat_sum, ok_cnt)) in
+    for (model_id, (provider_name, p_tok, c_tok, t_tok, turns, lat_sum, ok_cnt, cr_tok, cc_tok)) in
         model_acc.into_iter()
     {
         let share_pct: f32 = if total_tokens > 0 {
@@ -540,6 +557,11 @@ pub fn aggregate_session_usage(
         } else {
             0.0
         };
+        let model_cache_hit_pct: f32 = if p_tok > 0 {
+            ((cr_tok as f32) * 100.0 / (p_tok as f32)).clamp(0.0, 100.0)
+        } else {
+            0.0
+        };
         let mut item: AnalyticsModelBreakdown = AnalyticsModelBreakdown::default();
         let _: &mut AnalyticsModelBreakdown = item
             .set_model_id(model_id)
@@ -547,6 +569,9 @@ pub fn aggregate_session_usage(
             .set_prompt_tokens(p_tok)
             .set_completion_tokens(c_tok)
             .set_total_tokens(t_tok)
+            .set_cache_read_tokens(cr_tok)
+            .set_cache_creation_tokens(cc_tok)
+            .set_cache_hit_rate_pct(model_cache_hit_pct)
             .set_share_pct(share_pct)
             .set_turn_count(turns)
             .set_avg_latency_ms(avg_lat)
@@ -596,12 +621,20 @@ pub fn aggregate_session_usage(
     } else {
         0.0
     };
+    let cache_hit_rate_pct: f32 = if total_prompt > 0 {
+        ((total_cache_read as f32) * 100.0 / (total_prompt as f32)).clamp(0.0, 100.0)
+    } else {
+        0.0
+    };
     let active_threads: usize = threads.len();
     let mut snapshot: AnalyticsDashboardSnapshot = AnalyticsDashboardSnapshot::empty(granularity);
     let _: &mut AnalyticsDashboardSnapshot = snapshot
         .set_total_prompt_tokens(total_prompt)
         .set_total_completion_tokens(total_completion)
         .set_total_tokens(total_tokens)
+        .set_total_cache_read_tokens(total_cache_read)
+        .set_total_cache_creation_tokens(total_cache_creation)
+        .set_cache_hit_rate_pct(cache_hit_rate_pct)
         .set_total_turns(total_turns)
         .set_total_tool_calls(total_tools)
         .set_active_threads(active_threads)
