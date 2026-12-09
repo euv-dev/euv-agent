@@ -1142,6 +1142,8 @@ pub(crate) const OS_TOOL_POWERSHELL: &str = "powershell";
 
 /// Diagnostic returned when native file picker is invoked on unsupported mobile/headless OS.
 #[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(target_os = "android"))]
+#[cfg(not(target_os = "ios"))]
 pub(crate) const ERR_NATIVE_FILE_PICKER_UNAVAILABLE: &str =
     "Native file picker unavailable on this platform — use `/attach <path>` instead";
 
