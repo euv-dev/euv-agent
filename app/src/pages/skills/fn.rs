@@ -94,49 +94,49 @@ where
     let (idle_bg, hover_bg, fg, border_col): (Color, Color, Color, Color) =
         skills_pill_colors(pal, tone);
     let lbl_style: Style = style! {
-        FontSize(SKILLS_PILL_FONT_PX)
+        FontSize::new(SKILLS_PILL_FONT_PX)
         FontWeight::Medium
-        TextColor(fg)
+        TextColor::new(fg)
         Overflow::Hidden
         TextOverflow::Ellipsis
         PointerEvents::None
     };
     let btn_style: Style = if fill_width {
         style! {
-            FlexGrow(1.0)
-            FlexShrink(1.0)
-            FlexBasis(Length::Px(0.0))
-            MinWidth(Length::Px(0.0))
-            Height(Length::Px(SKILLS_PILL_HEIGHT_PX))
+            FlexGrow::new(1.0)
+            FlexShrink::new(1.0)
+            FlexBasis::new(Length::Px(0.0))
+            MinWidth::new(Length::Px(0.0))
+            Height::new(Length::Px(SKILLS_PILL_HEIGHT_PX))
             FlexDirection::Row
             AlignItems::Center
             JustifyContent::Center
-            Padding(Edges::new(0.0, SKILLS_PILL_PAD_X_PX, 0.0, SKILLS_PILL_PAD_X_PX))
-            Background(idle_bg)
+            Padding::new(Edges::new(0.0, SKILLS_PILL_PAD_X_PX, 0.0, SKILLS_PILL_PAD_X_PX))
+            Background::new(idle_bg)
             Border::new(geo.get_border_width(), border_col)
-            Radius(RADIUS_PILL)
+            Radius::new(RADIUS_PILL)
             Overflow::Hidden
             CursorIcon::Pointer
         }
     } else {
         style! {
-            Width(Length::FitContent)
-            Height(Length::Px(SKILLS_PILL_HEIGHT_PX))
+            Width::new(Length::FitContent)
+            Height::new(Length::Px(SKILLS_PILL_HEIGHT_PX))
             FlexDirection::Row
             AlignItems::Center
             JustifyContent::Center
-            Padding(Edges::new(0.0, SKILLS_PILL_PAD_X_PX, 0.0, SKILLS_PILL_PAD_X_PX))
-            Background(idle_bg)
+            Padding::new(Edges::new(0.0, SKILLS_PILL_PAD_X_PX, 0.0, SKILLS_PILL_PAD_X_PX))
+            Background::new(idle_bg)
             Border::new(geo.get_border_width(), border_col)
-            Radius(RADIUS_PILL)
+            Radius::new(RADIUS_PILL)
             CursorIcon::Pointer
-            FlexShrink(0.0)
+            FlexShrink::new(0.0)
         }
     };
     let hover_paint: PaintStyle = style! {
-        Background(hover_bg)
+        Background::new(hover_bg)
         Border::new(geo.get_border_width(), border_col)
-        Radius(RADIUS_PILL)
+        Radius::new(RADIUS_PILL)
     }
     .get_paint();
     let mut lbl_node: NodeId = NodeId::default();
@@ -167,9 +167,9 @@ where
             let (next_idle, next_hov, next_fg, next_border): (Color, Color, Color, Color) =
                 skills_pill_colors(lp, tone);
             let next_hover: PaintStyle = style! {
-                Background(next_hov)
+                Background::new(next_hov)
                 Border::new(lg.get_border_width(), next_border)
-                Radius(RADIUS_PILL)
+                Radius::new(RADIUS_PILL)
             }
             .get_paint();
             handle_theme.with_write(
@@ -378,39 +378,39 @@ fn mount_conflict_side_box(
         }
     };
     let box_style: Style = style! {
-        FlexGrow(1.0)
-        FlexShrink(1.0)
-        MinWidth(Length::Px(140.0))
+        FlexGrow::new(1.0)
+        FlexShrink::new(1.0)
+        MinWidth::new(Length::Px(140.0))
         FlexDirection::Column
-        Gap(4.0)
-        Padding(Edges::new(SPACE_SM, SPACE_SM, SPACE_SM, SPACE_SM))
-        Background(pal.get_muted())
+        Gap::new(4.0)
+        Padding::new(Edges::new(SPACE_SM, SPACE_SM, SPACE_SM, SPACE_SM))
+        Background::new(pal.get_muted())
         Border::new(geo.get_border_width(), pal.get_border())
-        Radius(geo.get_radius_sm())
+        Radius::new(geo.get_radius_sm())
     };
     let hdr_row_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Row
         AlignItems::Center
         JustifyContent::SpaceBetween
-        Gap(SPACE_XS)
+        Gap::new(SPACE_XS)
     };
     let hdr_txt_style: Style = style! {
-        FontSize(11.5)
+        FontSize::new(11.5)
         FontWeight::SemiBold
-        TextColor(pal.get_foreground())
+        TextColor::new(pal.get_foreground())
     };
     let desc_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FontSize(12.0)
-        TextColor(pal.get_foreground())
+        Width::new(Length::Percent(100.0))
+        FontSize::new(12.0)
+        TextColor::new(pal.get_foreground())
         Overflow::Hidden
         TextOverflow::Ellipsis
     };
     let detail_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FontSize(11.0)
-        TextColor(pal.get_muted_foreground())
+        Width::new(Length::Percent(100.0))
+        FontSize::new(11.0)
+        TextColor::new(pal.get_muted_foreground())
         Overflow::Hidden
         TextOverflow::Ellipsis
     };
@@ -591,44 +591,44 @@ fn mount_skill_conflict_card(
         on_rename,
     );
     let card_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Column
-        Gap(SPACE_SM)
-        Padding(Edges::new(SPACE_SM, SPACE_MD, SPACE_SM, SPACE_MD))
-        Background(pal.get_card())
+        Gap::new(SPACE_SM)
+        Padding::new(Edges::new(SPACE_SM, SPACE_MD, SPACE_SM, SPACE_MD))
+        Background::new(pal.get_card())
         Border::new(geo.get_border_width(), pal.get_warning())
-        Radius(geo.get_radius_md())
+        Radius::new(geo.get_radius_md())
     };
     let top_row_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Row
         FlexWrap::Wrap
         AlignItems::Center
         JustifyContent::SpaceBetween
-        Gap(SPACE_XS)
+        Gap::new(SPACE_XS)
     };
     let title_style: Style = style! {
-        FontSize(13.0)
+        FontSize::new(13.0)
         FontWeight::SemiBold
-        TextColor(pal.get_foreground())
+        TextColor::new(pal.get_foreground())
     };
     let sub_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FontSize(11.5)
-        TextColor(pal.get_muted_foreground())
+        Width::new(Length::Percent(100.0))
+        FontSize::new(11.5)
+        TextColor::new(pal.get_muted_foreground())
     };
     let compare_row_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Row
         FlexWrap::Wrap
         AlignItems::Stretch
-        Gap(SPACE_SM)
+        Gap::new(SPACE_SM)
     };
     let actions_row_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Row
         AlignItems::Center
-        Gap(6.0)
+        Gap::new(6.0)
     };
     let title_text: String = format!("{SKILLS_CONFLICT_TITLE}: {}", conflict.get_skill_name());
     view! {
@@ -779,32 +779,32 @@ fn mount_cross_scope_duplicate_card(
         on_rename_gl,
     );
     let card_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Column
-        Gap(6.0)
-        Padding(Edges::new(SPACE_SM, SPACE_MD, SPACE_SM, SPACE_MD))
-        Background(pal.get_card())
+        Gap::new(6.0)
+        Padding::new(Edges::new(SPACE_SM, SPACE_MD, SPACE_SM, SPACE_MD))
+        Background::new(pal.get_card())
         Border::new(geo.get_border_width(), pal.get_warning())
-        Radius(geo.get_radius_md())
+        Radius::new(geo.get_radius_md())
     };
     let top_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Row
         FlexWrap::Wrap
         AlignItems::Center
         JustifyContent::SpaceBetween
-        Gap(SPACE_XS)
+        Gap::new(SPACE_XS)
     };
     let title_style: Style = style! {
-        FontSize(12.5)
+        FontSize::new(12.5)
         FontWeight::SemiBold
-        TextColor(pal.get_foreground())
+        TextColor::new(pal.get_foreground())
     };
     let row_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Row
         AlignItems::Center
-        Gap(6.0)
+        Gap::new(6.0)
     };
     let title_text: String = format!("{SKILLS_DUP_TITLE}: {skill_name}");
     view! {
@@ -881,27 +881,27 @@ fn mount_managed_skill_card(
         st_open.open_local_file_preview(&open_path, &open_name);
     };
     let name_style: Style = style! {
-        FontSize(13.5)
+        FontSize::new(13.5)
         FontWeight::SemiBold
-        TextColor(pal.get_foreground())
+        TextColor::new(pal.get_foreground())
         Overflow::Hidden
         TextOverflow::Ellipsis
         PointerEvents::None
     };
     let title_btn_style: Style = style! {
-        FlexGrow(1.0)
-        FlexShrink(1.0)
-        MinWidth(Length::Px(120.0))
+        FlexGrow::new(1.0)
+        FlexShrink::new(1.0)
+        MinWidth::new(Length::Px(120.0))
         FlexDirection::Row
         AlignItems::Center
-        Padding(Edges::new(3.0, 6.0, 3.0, 6.0))
-        Radius(geo.get_radius_sm())
-        Background(COLOR_TRANSPARENT)
+        Padding::new(Edges::new(3.0, 6.0, 3.0, 6.0))
+        Radius::new(geo.get_radius_sm())
+        Background::new(COLOR_TRANSPARENT)
         CursorIcon::Pointer
     };
     let title_hover: PaintStyle = style! {
-        Background(pal.get_accent())
-        Radius(geo.get_radius_sm())
+        Background::new(pal.get_accent())
+        Radius::new(geo.get_radius_sm())
     }
     .get_paint();
     let title_a11y: String = format!("{SKILLS_A11Y_OPEN_SKILL} {}", item.get_name());
@@ -930,8 +930,8 @@ fn mount_managed_skill_card(
         FlexDirection::Row
         FlexWrap::Wrap
         AlignItems::Center
-        Gap(4.0)
-        FlexShrink(0.0)
+        Gap::new(4.0)
+        FlexShrink::new(0.0)
     };
     let badges_row: NodeId = view! {
         row {
@@ -971,12 +971,12 @@ fn mount_managed_skill_card(
         );
     }
     let top_row_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Row
         FlexWrap::Wrap
         AlignItems::Center
         JustifyContent::SpaceBetween
-        Gap(6.0)
+        Gap::new(6.0)
     };
     let top_row: NodeId = view! {
         row {
@@ -986,9 +986,9 @@ fn mount_managed_skill_card(
         }
     };
     let desc_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FontSize(12.0)
-        TextColor(pal.get_muted_foreground())
+        Width::new(Length::Percent(100.0))
+        FontSize::new(12.0)
+        TextColor::new(pal.get_muted_foreground())
         Overflow::Hidden
         TextOverflow::Ellipsis
     };
@@ -998,17 +998,17 @@ fn mount_managed_skill_card(
         (None, _) => item.get_skill_md_path().clone(),
     };
     let meta_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FontSize(11.0)
-        TextColor(pal.get_muted_foreground())
+        Width::new(Length::Percent(100.0))
+        FontSize::new(11.0)
+        TextColor::new(pal.get_muted_foreground())
         Overflow::Hidden
         TextOverflow::Ellipsis
     };
     let actions_row_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Row
         AlignItems::Center
-        Gap(6.0)
+        Gap::new(6.0)
     };
     let actions_row: NodeId = view! {
         row {
@@ -1119,13 +1119,13 @@ fn mount_managed_skill_card(
         (),
     );
     let card_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Column
-        Gap(6.0)
-        Padding(Edges::new(SPACE_SM, SPACE_MD, SPACE_SM, SPACE_MD))
-        Background(pal.get_card())
+        Gap::new(6.0)
+        Padding::new(Edges::new(SPACE_SM, SPACE_MD, SPACE_SM, SPACE_MD))
+        Background::new(pal.get_card())
         Border::new(geo.get_border_width(), pal.get_border())
-        Radius(geo.get_radius_md())
+        Radius::new(geo.get_radius_md())
     };
     view! {
         column {
@@ -1156,6 +1156,29 @@ fn mount_managed_skill_card(
 /// - `NodeId` - Mounted responsive Skills Manager container ready to embed in the Skills panel.
 #[must_use]
 pub fn mount_skills_manager_section(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
+    view! {
+        SkillsManagerSection {
+            state: state.clone()
+            tokens: tokens
+        }
+    }
+}
+
+/// Renders the skills registry manager section backing [`SkillsManagerSection`].
+///
+/// # Arguments
+///
+/// - `&AgentClientState` - Shared reactive client state.
+/// - `ThemeTokens` - Active theme tokens snapshot.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted root scene node handle.
+#[must_use]
+pub(crate) fn render_skills_manager_section(
+    state: &AgentClientState,
+    tokens: ThemeTokens,
+) -> NodeId {
     let tokens: ThemeTokens = live_tokens_untracked(tokens);
     let pal: ThemePalette = tokens.get_palette();
     let geo: ThemeGeometry = tokens.get_geometry();
@@ -1175,9 +1198,9 @@ pub fn mount_skills_manager_section(state: &AgentClientState, tokens: ThemeToken
         }
     };
     let input_wrap_style: Style = style! {
-        FlexGrow(1.0)
-        FlexShrink(1.0)
-        MinWidth(Length::Px(0.0))
+        FlexGrow::new(1.0)
+        FlexShrink::new(1.0)
+        MinWidth::new(Length::Px(0.0))
         FlexDirection::Column
     };
     let input_wrap: NodeId = view! {
@@ -1228,8 +1251,8 @@ pub fn mount_skills_manager_section(state: &AgentClientState, tokens: ThemeToken
     let hdr_controls_style: Style = style! {
         FlexDirection::Row
         AlignItems::Center
-        Gap(6.0)
-        FlexShrink(0.0)
+        Gap::new(6.0)
+        FlexShrink::new(0.0)
     };
     let hdr_controls_row: NodeId = view! {
         row {
@@ -1287,8 +1310,8 @@ pub fn mount_skills_manager_section(state: &AgentClientState, tokens: ThemeToken
             SKILLS_BTN_FETCH
         };
         let fetch_btn_style: Style = style! {
-            Width(Length::FitContent)
-            FlexShrink(0.0)
+            Width::new(Length::FitContent)
+            FlexShrink::new(0.0)
         };
         let fetch_btn: NodeId = view! {
             EuvButton {
@@ -1303,7 +1326,7 @@ pub fn mount_skills_manager_section(state: &AgentClientState, tokens: ThemeToken
     let fetch_slot_style: Style = style! {
         FlexDirection::Row
         AlignItems::Center
-        FlexShrink(0.0)
+        FlexShrink::new(0.0)
     };
     let fetch_slot: NodeId = view! {
         row {
@@ -1312,10 +1335,10 @@ pub fn mount_skills_manager_section(state: &AgentClientState, tokens: ThemeToken
         }
     };
     let add_bar_row_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Row
         AlignItems::Center
-        Gap(SPACE_XS)
+        Gap::new(SPACE_XS)
     };
     let build_notice = move || -> Vec<NodeId> {
         let live_tok: ThemeTokens = use_live_tokens(tokens);
@@ -1339,7 +1362,7 @@ pub fn mount_skills_manager_section(state: &AgentClientState, tokens: ThemeToken
         vec![alert]
     };
     let notice_host_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Column
     };
     let notice_host: NodeId = view! {
@@ -1383,9 +1406,9 @@ pub fn mount_skills_manager_section(state: &AgentClientState, tokens: ThemeToken
         nodes
     };
     let conflict_host_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Column
-        Gap(SPACE_SM)
+        Gap::new(SPACE_SM)
     };
     let conflict_host: NodeId = view! {
         column {
@@ -1426,9 +1449,9 @@ pub fn mount_skills_manager_section(state: &AgentClientState, tokens: ThemeToken
         cards
     };
     let list_host_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Column
-        Gap(SPACE_SM)
+        Gap::new(SPACE_SM)
     };
     let list_host: NodeId = view! {
         column {
@@ -1437,41 +1460,41 @@ pub fn mount_skills_manager_section(state: &AgentClientState, tokens: ThemeToken
         }
     };
     let title_style: Style = style! {
-        FontSize(geo.get_font_body())
+        FontSize::new(geo.get_font_body())
         FontWeight::SemiBold
-        TextColor(pal.get_foreground())
-        FlexGrow(1.0)
-        FlexShrink(1.0)
-        MinWidth(Length::Px(0.0))
+        TextColor::new(pal.get_foreground())
+        FlexGrow::new(1.0)
+        FlexShrink::new(1.0)
+        MinWidth::new(Length::Px(0.0))
         Overflow::Hidden
         TextOverflow::Ellipsis
     };
     let card_hdr_row_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Row
         FlexWrap::Wrap
         AlignItems::Center
         JustifyContent::SpaceBetween
-        Gap(SPACE_XS)
+        Gap::new(SPACE_XS)
     };
     let subtitle_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FontSize(11.5)
-        TextColor(pal.get_muted_foreground())
+        Width::new(Length::Percent(100.0))
+        FontSize::new(11.5)
+        TextColor::new(pal.get_muted_foreground())
     };
     let add_card_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Column
-        Gap(SPACE_SM)
-        Padding(Edges::new(SPACE_SM, SPACE_MD, SPACE_SM, SPACE_MD))
-        Background(pal.get_card())
+        Gap::new(SPACE_SM)
+        Padding::new(Edges::new(SPACE_SM, SPACE_MD, SPACE_SM, SPACE_MD))
+        Background::new(pal.get_card())
         Border::new(geo.get_border_width(), pal.get_border())
-        Radius(geo.get_radius_md())
+        Radius::new(geo.get_radius_md())
     };
     let root_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Column
-        Gap(SPACE_SM)
+        Gap::new(SPACE_SM)
     };
     let skills_loc: AppLocale = state.active_locale_untracked();
     let skills_mgr_title: &str = t(skills_loc, I18N_KEY_SKILLS_MGR_TITLE);

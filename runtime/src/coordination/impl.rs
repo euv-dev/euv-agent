@@ -9,21 +9,7 @@ impl CoordinationBlackboard {
     /// - `RwLockReadGuard<'_, CoordinationBlackboardInner>` - Shared read guard.
     fn read_inner(&self) -> RwLockReadGuard<'_, CoordinationBlackboardInner> {
         let Self { inner } = self;
-        if let Ok(guard) = inner.try_read() {
-            return guard;
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            if Handle::try_current().is_ok() {
-                block_in_place(|| inner.blocking_read())
-            } else {
-                inner.blocking_read()
-            }
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            inner.try_read().expect(ERR_BLACKBOARD_LOCK)
-        }
+        safe_rwlock_read(inner)
     }
 
     /// Acquires an exclusive write guard on the internal `tokio::sync::RwLock`.
@@ -33,21 +19,7 @@ impl CoordinationBlackboard {
     /// - `RwLockWriteGuard<'_, CoordinationBlackboardInner>` - Exclusive write guard.
     fn write_inner(&self) -> RwLockWriteGuard<'_, CoordinationBlackboardInner> {
         let Self { inner } = self;
-        if let Ok(guard) = inner.try_write() {
-            return guard;
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            if Handle::try_current().is_ok() {
-                block_in_place(|| inner.blocking_write())
-            } else {
-                inner.blocking_write()
-            }
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            inner.try_write().expect(ERR_BLACKBOARD_LOCK)
-        }
+        safe_rwlock_write(inner)
     }
 
     /// Atomically claims one or more normalized workspace path prefixes for `owner_agent`, rejecting overlapping exclusive lease conflicts.

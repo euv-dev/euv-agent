@@ -64,23 +64,9 @@ impl AnalyticsStore {
     #[must_use]
     pub fn path(&self) -> PathBuf {
         let Self { path, .. } = self;
-        if let Ok(guard) = path.try_read() {
-            return guard.clone();
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            if Handle::try_current().is_ok() {
-                block_in_place(|| path.blocking_read().clone())
-            } else {
-                path.blocking_read().clone()
-            }
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            path.try_read()
-                .map(|guard: RwLockReadGuard<'_, PathBuf>| guard.clone())
-                .unwrap_or_default()
-        }
+        try_safe_rwlock_read(path)
+            .map(|guard: RwLockReadGuard<'_, PathBuf>| guard.clone())
+            .unwrap_or_default()
     }
 
     /// Rebinds this analytics store to `new_path` across all cloned handles and reloads persisted events from disk.
@@ -97,20 +83,8 @@ impl AnalyticsStore {
         let count: usize = loaded.len();
         {
             let Self { path, .. } = self;
-            #[cfg(not(target_arch = "wasm32"))]
-            {
-                let mut pguard: RwLockWriteGuard<'_, PathBuf> = if Handle::try_current().is_ok() {
-                    block_in_place(|| path.blocking_write())
-                } else {
-                    path.blocking_write()
-                };
+            if let Some(mut pguard) = try_safe_rwlock_write(path) {
                 *pguard = new_path;
-            }
-            #[cfg(target_arch = "wasm32")]
-            {
-                if let Ok(mut pguard) = path.try_write() {
-                    *pguard = new_path;
-                }
             }
         }
         let mut guard: RwLockWriteGuard<'_, Vec<SessionUsageEvent>> = self.write_events();
@@ -240,21 +214,7 @@ impl AnalyticsStore {
     /// - `RwLockReadGuard<'_, Vec<SessionUsageEvent>>` - Shared read guard.
     fn read_events(&self) -> RwLockReadGuard<'_, Vec<SessionUsageEvent>> {
         let Self { events, .. } = self;
-        if let Ok(guard) = events.try_read() {
-            return guard;
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            if Handle::try_current().is_ok() {
-                block_in_place(|| events.blocking_read())
-            } else {
-                events.blocking_read()
-            }
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            events.try_read().expect(ERR_RUNTIME_LOCK_POISONED)
-        }
+        safe_rwlock_read(events)
     }
 
     /// Acquires an exclusive write guard on the internal `tokio::sync::RwLock`.
@@ -264,20 +224,6 @@ impl AnalyticsStore {
     /// - `RwLockWriteGuard<'_, Vec<SessionUsageEvent>>` - Exclusive write guard.
     fn write_events(&self) -> RwLockWriteGuard<'_, Vec<SessionUsageEvent>> {
         let Self { events, .. } = self;
-        if let Ok(guard) = events.try_write() {
-            return guard;
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            if Handle::try_current().is_ok() {
-                block_in_place(|| events.blocking_write())
-            } else {
-                events.blocking_write()
-            }
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            events.try_write().expect(ERR_RUNTIME_LOCK_POISONED)
-        }
+        safe_rwlock_write(events)
     }
 }

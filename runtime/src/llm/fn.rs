@@ -405,9 +405,17 @@ pub fn build_progressive_system_context(engine: &AgentRuntimeEngine) -> Option<S
     }
     let mut sections: Vec<String> = Vec::new();
     if !prog.get_discovered().is_empty() {
-        let mut lines: Vec<String> = Vec::with_capacity(prog.get_discovered().len() + 1);
+        let mut discovered_sorted: Vec<&SkillMetadata> = prog.get_discovered().iter().collect();
+        discovered_sorted.sort_by(|lhs: &&SkillMetadata, rhs: &&SkillMetadata| {
+            lhs.get_id().cmp(rhs.get_id()).then_with(|| {
+                lhs.get_vendor()
+                    .display_name()
+                    .cmp(rhs.get_vendor().display_name())
+            })
+        });
+        let mut lines: Vec<String> = Vec::with_capacity(discovered_sorted.len() + 1);
         lines.push(PROG_TIER0_CONTEXT_HEADING.to_string());
-        for meta in prog.get_discovered().iter() {
+        for meta in discovered_sorted.into_iter() {
             lines.push(format!(
                 "- {} [{}]: {}",
                 meta.get_id(),
@@ -417,12 +425,19 @@ pub fn build_progressive_system_context(engine: &AgentRuntimeEngine) -> Option<S
         }
         sections.push(lines.join("\n"));
     }
-    for (skill_id, loaded) in prog.get_active_skills().iter() {
+    let mut active_sorted: Vec<(&String, &LoadedSkill)> = prog.get_active_skills().iter().collect();
+    active_sorted
+        .sort_by(|lhs: &(&String, &LoadedSkill), rhs: &(&String, &LoadedSkill)| lhs.0.cmp(rhs.0));
+    for (skill_id, loaded) in active_sorted.into_iter() {
         sections.push(format!(
             "Active external skill `{skill_id}`:\n{}",
             loaded.get_body_markdown()
         ));
-        for (res_path, res_body) in loaded.get_loaded_resources().iter() {
+        let mut resources_sorted: Vec<(&String, &String)> =
+            loaded.get_loaded_resources().iter().collect();
+        resources_sorted
+            .sort_by(|lhs: &(&String, &String), rhs: &(&String, &String)| lhs.0.cmp(rhs.0));
+        for (res_path, res_body) in resources_sorted.into_iter() {
             sections.push(format!(
                 "Active external skill `{skill_id}` resource `{res_path}`:\n{res_body}"
             ));
@@ -474,6 +489,25 @@ pub fn build_plugin_tool_schema(spec: &PluginToolSpec) -> Value {
     ])
 }
 
+/// Sorts OpenAI-style function tool schemas deterministically by canonical function name so serialized tool JSON bytes remain byte-identical across turns and restarts.
+///
+/// # Arguments
+///
+/// - `&mut [Value]` - Tool schema array to sort in place.
+fn sort_tool_schemas_canonical(schemas: &mut [Value]) {
+    schemas.sort_by(|lhs: &Value, rhs: &Value| {
+        let lhs_name: &str = lhs
+            .pointer(JPTR_FUNCTION_NAME)
+            .and_then(|v: &Value| v.as_str())
+            .unwrap_or("");
+        let rhs_name: &str = rhs
+            .pointer(JPTR_FUNCTION_NAME)
+            .and_then(|v: &Value| v.as_str())
+            .unwrap_or("");
+        lhs_name.cmp(rhs_name)
+    });
+}
+
 /// Builds the combined OpenAI-style tool schema array containing core workspace tools plus active plugin tools.
 ///
 /// # Arguments
@@ -482,7 +516,7 @@ pub fn build_plugin_tool_schema(spec: &PluginToolSpec) -> Value {
 ///
 /// # Returns
 ///
-/// - `Vec<Value>` - Deduplicated JSON tool definitions preserving core tools first.
+/// - `Vec<Value>` - Deduplicated JSON tool definitions sorted deterministically by canonical name.
 #[must_use]
 pub fn build_agent_tool_schemas_with_plugins(plugin_tools: &[PluginToolSpec]) -> Vec<Value> {
     let mut schemas: Vec<Value> = build_agent_tool_schemas();
@@ -501,6 +535,7 @@ pub fn build_agent_tool_schemas_with_plugins(plugin_tools: &[PluginToolSpec]) ->
             schemas.push(build_plugin_tool_schema(spec));
         }
     }
+    sort_tool_schemas_canonical(&mut schemas);
     schemas
 }
 
@@ -512,7 +547,7 @@ pub fn build_agent_tool_schemas_with_plugins(plugin_tools: &[PluginToolSpec]) ->
 ///
 /// # Returns
 ///
-/// - `Vec<Value>` - Full unfiltered JSON tool definitions ready for dynamic role/intent filtering.
+/// - `Vec<Value>` - Full unfiltered JSON tool definitions sorted deterministically by canonical name.
 #[must_use]
 pub fn build_agent_tool_schemas_with_coordination(plugin_tools: &[PluginToolSpec]) -> Vec<Value> {
     let mut schemas: Vec<Value> = build_agent_tool_schemas_with_plugins(plugin_tools);
@@ -534,51 +569,28 @@ pub fn build_agent_tool_schemas_with_coordination(plugin_tools: &[PluginToolSpec
             schemas.push(coord_schema);
         }
     }
+    sort_tool_schemas_canonical(&mut schemas);
     schemas
 }
 
-/// Composes the leading static autonomous execution system prompt, workspace/permission posture, optional user persona, and external progressive Tier 0/1 skills.
+/// Composes the immutable static Block 0 execution system prompt (execution contract, workspace root, optional user persona) and a separate trailing volatile `System` block for runtime permission mode, live vision toggles, and progressive Tier 0/1 skills.
 ///
 /// # Arguments
 ///
-/// - `&AgentRuntimeEngine` - Active runtime engine supplying workspace root, permission mode, and progressive skill metadata.
+/// - `&AgentRuntimeEngine` - Active runtime engine supplying workspace root, permission mode, live vision permissions, and progressive skill metadata.
 /// - `Option<&str>` - Optional user-authored custom system persona (`UserPreferences::custom_system_persona`).
 ///
 /// # Returns
 ///
-/// - `Vec<LlmChatMessage>` - One or two leading `System` messages starting with the deterministic KV-cache-friendly built-in execution contract.
+/// - `Vec<LlmChatMessage>` - Leading immutable Block 0 `System` message followed by a trailing volatile runtime `System` message so Block 0 KV cache is never invalidated by runtime state toggles.
 #[must_use]
 pub fn compose_system_context_messages(
     engine: &AgentRuntimeEngine,
     custom_system_persona: Option<&str>,
 ) -> Vec<LlmChatMessage> {
     let ws_root: String = engine.workspace_root().to_string_lossy().to_string();
-    let perm_mode: PermissionMode = engine.device_info().get_permission_mode();
-    let mut primary_system: String = format!(
-        "{BUILTIN_AGENT_EXECUTION_PROMPT}\n\nWorkspace root: {ws_root}\nPermission mode: {}",
-        perm_mode.display_label()
-    );
-    if perm_mode == PermissionMode::PlanReadOnly {
-        primary_system.push('\n');
-        primary_system.push_str(BUILTIN_PLAN_READONLY_NOTE);
-    }
-    let vision_perms: VisionSessionPermissions = engine.vision_permissions();
-    if vision_perms.get_screen_share_enabled() || vision_perms.get_camera_enabled() {
-        primary_system.push_str("\n\n");
-        primary_system.push_str(LIVE_VISION_SYS_HEADER);
-        if vision_perms.get_screen_share_enabled() {
-            primary_system.push('\n');
-            primary_system.push_str(LIVE_VISION_SYS_SCREEN_ACTIVE);
-        }
-        if vision_perms.get_camera_enabled() {
-            primary_system.push('\n');
-            let cam_note: &str = match vision_perms.get_camera_facing() {
-                CameraFacing::Front => LIVE_VISION_SYS_CAMERA_FRONT_ACTIVE,
-                CameraFacing::Back => LIVE_VISION_SYS_CAMERA_BACK_ACTIVE,
-            };
-            primary_system.push_str(cam_note);
-        }
-    }
+    let mut primary_system: String =
+        format!("{BUILTIN_AGENT_EXECUTION_PROMPT}\n\nWorkspace root: {ws_root}");
     if let Some(persona) = custom_system_persona {
         let trimmed: &str = persona.trim();
         if !trimmed.is_empty() {
@@ -586,10 +598,41 @@ pub fn compose_system_context_messages(
             primary_system.push_str(trimmed);
         }
     }
+    let perm_mode: PermissionMode = engine.device_info().get_permission_mode();
+    let mut volatile_parts: Vec<String> = Vec::new();
+    let mut perm_block: String = format!("Permission mode: {}", perm_mode.display_label());
+    if perm_mode == PermissionMode::PlanReadOnly {
+        perm_block.push('\n');
+        perm_block.push_str(BUILTIN_PLAN_READONLY_NOTE);
+    }
+    volatile_parts.push(perm_block);
+    let vision_perms: VisionSessionPermissions = engine.vision_permissions();
+    if vision_perms.get_screen_share_enabled() || vision_perms.get_camera_enabled() {
+        let mut vision_block: String = LIVE_VISION_SYS_HEADER.to_string();
+        if vision_perms.get_screen_share_enabled() {
+            vision_block.push('\n');
+            vision_block.push_str(LIVE_VISION_SYS_SCREEN_ACTIVE);
+        }
+        if vision_perms.get_camera_enabled() {
+            vision_block.push('\n');
+            let cam_note: &str = match vision_perms.get_camera_facing() {
+                CameraFacing::Front => LIVE_VISION_SYS_CAMERA_FRONT_ACTIVE,
+                CameraFacing::Back => LIVE_VISION_SYS_CAMERA_BACK_ACTIVE,
+            };
+            vision_block.push_str(cam_note);
+        }
+        volatile_parts.push(vision_block);
+    }
+    if let Some(ext_ctx) = build_progressive_system_context(engine) {
+        volatile_parts.push(ext_ctx);
+    }
     let mut messages: Vec<LlmChatMessage> =
         vec![LlmChatMessage::new(LlmMessageRole::System, primary_system)];
-    if let Some(ext_ctx) = build_progressive_system_context(engine) {
-        messages.push(LlmChatMessage::new(LlmMessageRole::System, ext_ctx));
+    if !volatile_parts.is_empty() {
+        messages.push(LlmChatMessage::new(
+            LlmMessageRole::System,
+            volatile_parts.join("\n\n"),
+        ));
     }
     messages
 }
@@ -1433,6 +1476,7 @@ pub fn build_agent_tool_schemas() -> Vec<Value> {
     schemas.extend(build_a2a_tool_schemas());
     schemas.extend(build_vision_tool_schemas());
     schemas.extend(build_client_control_tool_schemas());
+    sort_tool_schemas_canonical(&mut schemas);
     schemas
 }
 
@@ -2655,16 +2699,11 @@ pub fn fetch_dynamic_ui_http_get(url: &str) -> Result<String, String> {
         return Err(ERR_DYNAMIC_UI_URL_SCHEME.to_string());
     }
     let client: HttpClient = build_llm_http_client(DYNAMIC_UI_HTTP_TIMEOUT_SECS);
-    let resp: HttpResponse = client
-        .get(trimmed)
-        .send()
-        .map_err(|err: RequestError| format!("HTTP GET `{trimmed}` failed: {err}"))?;
-    let status: usize = resp.get_status_code();
+    let policy: HttpRetryPolicy = HttpRetryPolicy::default_api();
+    let cancel: AtomicBool = AtomicBool::new(false);
+    let resp: HttpResponse =
+        send_http_with_retry(&policy, &cancel, trimmed, || client.get(trimmed).send())?;
     let body_text: String = resp.text();
-    if !(200..300).contains(&status) {
-        let snippet: String = body_text.chars().take(240).collect();
-        return Err(format!("HTTP {status} from `{trimmed}`: {snippet}"));
-    }
     if body_text.len() <= DYNAMIC_UI_HTTP_MAX_BYTES {
         return Ok(body_text);
     }
@@ -2703,17 +2742,14 @@ pub fn fetch_provider_models(profile: &ModelProviderProfile) -> Result<Vec<Strin
     let url: String = build_provider_models_url(profile)?;
     let key: String = resolve_profile_api_key(profile);
     let client: HttpClient = build_llm_http_client(LLM_PROBE_TIMEOUT_SECS);
-    let mut req: RequestBuilder = client.get(&url);
-    apply_request_headers(&mut req, profile, &key, false);
-    let resp: HttpResponse = req
-        .send()
-        .map_err(|err: RequestError| format!("HTTP GET `{url}` failed: {err}"))?;
-    let status: usize = resp.get_status_code();
+    let policy: HttpRetryPolicy = HttpRetryPolicy::default_api();
+    let cancel: AtomicBool = AtomicBool::new(false);
+    let resp: HttpResponse = send_http_with_retry(&policy, &cancel, &url, || {
+        let mut req: RequestBuilder = client.get(&url);
+        apply_request_headers(&mut req, profile, &key, false);
+        req.send()
+    })?;
     let body_text: String = resp.text();
-    if !(200..300).contains(&status) {
-        let snippet: String = body_text.chars().take(240).collect();
-        return Err(format!("HTTP {status} from `{url}`: {snippet}"));
-    }
     parse_provider_models_response(&url, &body_text)
 }
 
@@ -2837,6 +2873,7 @@ pub(crate) fn parse_openai_chat_response_detailed(parsed: &Value) -> ProviderSte
         .unwrap_or(0) as u32;
     let cache_read_tok: u64 = parsed
         .pointer(JPTR_OPENAI_CHAT_CACHED_TOKENS)
+        .or_else(|| parsed.pointer(JPTR_DEEPSEEK_CACHE_HIT_TOKENS))
         .and_then(|v: &Value| v.as_u64())
         .unwrap_or(0);
     let finish_reason: String = parsed
@@ -2927,6 +2964,8 @@ pub(crate) fn parse_openai_responses_payload_detailed(parsed: &Value) -> Provide
         .unwrap_or(0) as u32;
     let cache_read_tok: u64 = parsed
         .pointer(JPTR_OPENAI_RESPONSES_CACHED_TOKENS)
+        .or_else(|| parsed.pointer(JPTR_OPENAI_CHAT_CACHED_TOKENS))
+        .or_else(|| parsed.pointer(JPTR_DEEPSEEK_CACHE_HIT_TOKENS))
         .and_then(|v: &Value| v.as_u64())
         .unwrap_or(0);
     let status: &str = parsed
@@ -3534,14 +3573,13 @@ pub fn derive_prompt_cache_key(
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     hash = fnv1a_update(hash, profile.get_model_id().as_bytes());
     hash = fnv1a_update(hash, b"\x1f");
-    for msg in messages.iter() {
-        if msg.get_role() == LlmMessageRole::System {
-            has_seed = true;
-            hash = fnv1a_update(hash, msg.get_content().as_bytes());
-            hash = fnv1a_update(hash, b"\x1e");
-        } else {
-            break;
-        }
+    if let Some(first_sys) = messages
+        .first()
+        .filter(|m: &&LlmChatMessage| m.get_role() == LlmMessageRole::System)
+    {
+        has_seed = true;
+        hash = fnv1a_update(hash, first_sys.get_content().as_bytes());
+        hash = fnv1a_update(hash, b"\x1e");
     }
     if let Some(first_user) = messages
         .iter()
@@ -4174,6 +4212,9 @@ pub fn build_provider_request_payload(
                 let penultimate_idx: usize = user_msg_indices[user_msg_indices.len() - 2];
                 attach_anthropic_message_cache_control(&mut wire_msgs[penultimate_idx]);
             }
+            if let Some(&latest_idx) = user_msg_indices.last() {
+                attach_anthropic_message_cache_control(&mut wire_msgs[latest_idx]);
+            }
             let mut anth_tools: Vec<Value> = tools
                 .iter()
                 .filter_map(|t: &Value| {
@@ -4206,12 +4247,21 @@ pub fn build_provider_request_payload(
                 body_entries.push((JKEY_TOOLS, Value::Array(anth_tools)));
             }
             if !sys_parts.is_empty() {
-                let sys_block: Value = json_obj(vec![
+                let mut sys_blocks: Vec<Value> = vec![json_obj(vec![
                     (JKEY_TYPE, jstr(JVAL_TEXT)),
-                    (JKEY_TEXT, jstr(&sys_parts.join("\n\n"))),
+                    (JKEY_TEXT, jstr(&sys_parts[0])),
                     (JKEY_CACHE_CONTROL, ephemeral_cache_control()),
-                ]);
-                body_entries.push((JKEY_SYSTEM, Value::Array(vec![sys_block])));
+                ])];
+                if sys_parts.len() > 1 {
+                    let volatile_text: String = sys_parts[1..].join("\n\n");
+                    if !volatile_text.trim().is_empty() {
+                        sys_blocks.push(json_obj(vec![
+                            (JKEY_TYPE, jstr(JVAL_TEXT)),
+                            (JKEY_TEXT, jstr(&volatile_text)),
+                        ]));
+                    }
+                }
+                body_entries.push((JKEY_SYSTEM, Value::Array(sys_blocks)));
             }
             let endpoint: String = if base.ends_with(ANTHROPIC_V1_SUFFIX) {
                 format!("{base}/messages")
@@ -4486,20 +4536,18 @@ where
         build_provider_request_payload(profile, messages, tools, request_stream);
     let req_bytes: Vec<u8> =
         to_vec(&payload).map_err(|err: Error| format!("encode LLM payload failed: {err}"))?;
-    let mut req: RequestBuilder = client.post(&url);
-    apply_request_headers(&mut req, profile, resolved_key, true);
-    let _: &mut RequestBuilder = req.body(req_bytes);
-    let resp: HttpResponse = req
-        .send()
-        .map_err(|err: RequestError| format!("HTTP POST `{url}` failed: {err}"))?;
-    let status: usize = resp.get_status_code();
+    let policy: HttpRetryPolicy = HttpRetryPolicy::default_api();
+    let resp: HttpResponse = send_http_with_retry(&policy, cancel_flag, &url, || {
+        let mut req: RequestBuilder = client.post(&url);
+        apply_request_headers(&mut req, profile, resolved_key, true);
+        let _: &mut RequestBuilder = req.body(req_bytes.clone());
+        req.send()
+    })?;
     let content_type: String = resp.content_type().unwrap_or("").to_ascii_lowercase();
-    if !(200..300).contains(&status) {
-        let text_body: String = resp.text();
-        let snippet: String = text_body.chars().take(360).collect();
-        return Err(format!("Upstream HTTP {status} from `{url}`: {snippet}"));
-    }
     let raw_bytes: &[u8] = resp.bytes();
+    if raw_bytes.is_empty() {
+        return Err(format!("{HTTP_ERR_EMPTY_BODY} from `{url}`"));
+    }
     if content_type.contains(MIME_EVENT_STREAM) {
         let cursor: io::Cursor<&[u8]> = io::Cursor::new(raw_bytes);
         return read_provider_sse_stream_dispatch(
@@ -4511,6 +4559,9 @@ where
     }
     let text_body: String = resp.text();
     let trimmed_body: &str = text_body.trim_start();
+    if trimmed_body.is_empty() {
+        return Err(format!("{HTTP_ERR_EMPTY_BODY} from `{url}`"));
+    }
     if trimmed_body.starts_with(SSE_DATA_PREFIX) || trimmed_body.starts_with(SSE_EVENT_PREFIX) {
         let cursor: io::Cursor<&[u8]> = io::Cursor::new(raw_bytes);
         return read_provider_sse_stream_dispatch(
@@ -4545,9 +4596,10 @@ where
 #[cfg(not(target_arch = "wasm32"))]
 #[must_use]
 fn is_retryable_provider_error(err: &str) -> bool {
-    RETRYABLE_HTTP_MARKERS
-        .iter()
-        .any(|marker: &&str| err.contains(marker))
+    is_retryable_transport_error(err)
+        || RETRYABLE_HTTP_MARKERS
+            .iter()
+            .any(|marker: &&str| err.contains(marker))
 }
 
 /// Sleeps for `total_ms` milliseconds in short slices while checking `cancel_flag` for immediate abort.
@@ -5133,7 +5185,7 @@ where
             .set_schema_tokens_saved(schema_saved_next)
             .set_active_tool_count(filter_out.get_emitted_tool_count())
             .set_total_tool_count(filter_out.get_total_tool_count());
-        if budget_tier != BudgetTier::Normal {
+        if budget_tier == BudgetTier::CompactRequired || is_hard_overflow {
             let epoch_keep_rounds: usize = if is_hard_overflow {
                 COMPACT_OVERFLOW_KEEP_ROUNDS
             } else {

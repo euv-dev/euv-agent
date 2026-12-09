@@ -65,11 +65,21 @@ impl AsyncSubAgentScheduler {
     #[cfg(not(target_arch = "wasm32"))]
     fn run_blocking<T, F>(&self, fut: F) -> Option<T>
     where
-        F: Future<Output = T>,
+        T: Send,
+        F: Future<Output = T> + Send,
     {
         let Self { runtime, .. } = self;
         if let Ok(handle) = Handle::try_current() {
-            return Some(block_in_place(|| handle.block_on(fut)));
+            if handle.runtime_flavor() == RuntimeFlavor::MultiThread {
+                return Some(block_in_place(|| handle.block_on(fut)));
+            }
+            if let Some(rt) = runtime.as_ref() {
+                let rt_clone: Arc<Runtime> = Arc::clone(rt);
+                return scope(|s: &Scope<'_, '_>| {
+                    s.spawn(move || rt_clone.block_on(fut)).join().ok()
+                });
+            }
+            return None;
         }
         runtime.as_ref().map(|rt: &Arc<Runtime>| rt.block_on(fut))
     }

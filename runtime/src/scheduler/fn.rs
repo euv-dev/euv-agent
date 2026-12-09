@@ -12,25 +12,7 @@ use super::*;
 pub(crate) fn read_engine_inner(
     lock: &Arc<RwLock<ScheduleEngineInner>>,
 ) -> RwLockReadGuard<'_, ScheduleEngineInner> {
-    if let Ok(guard) = lock.try_read() {
-        return guard;
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        if Handle::try_current().is_ok() {
-            block_in_place(|| lock.blocking_read())
-        } else {
-            lock.blocking_read()
-        }
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        loop {
-            if let Ok(guard) = lock.try_read() {
-                return guard;
-            }
-        }
-    }
+    safe_rwlock_read(lock)
 }
 
 /// Acquires an exclusive write guard on a `tokio::sync::RwLock` safely from both sync and Tokio contexts.
@@ -45,25 +27,7 @@ pub(crate) fn read_engine_inner(
 pub(crate) fn write_engine_inner(
     lock: &Arc<RwLock<ScheduleEngineInner>>,
 ) -> RwLockWriteGuard<'_, ScheduleEngineInner> {
-    if let Ok(guard) = lock.try_write() {
-        return guard;
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        if Handle::try_current().is_ok() {
-            block_in_place(|| lock.blocking_write())
-        } else {
-            lock.blocking_write()
-        }
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        loop {
-            if let Ok(guard) = lock.try_write() {
-                return guard;
-            }
-        }
-    }
+    safe_rwlock_write(lock)
 }
 
 /// Appends an event to the bounded scheduler event ring buffer.

@@ -1147,3 +1147,349 @@ fn mounted_streaming_timeline_bursts_trailing_calls_and_multihop_topology_edges(
     let _: FrameStats = settle_app_animations(&mut app);
     assert_eq!(state.get_selected_topology_node_id().get_untracked(), None);
 }
+
+#[test]
+fn analytics_square_heatmap_no_bottom_cache_badge_and_fullscreen_all_four_charts() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let cell_desktop: f32 = compute_heatmap_square_cell_size(700.0, 156.0, 34.0, 16.0, 3.0);
+    let cell_mobile: f32 = compute_heatmap_square_cell_size(320.0, 132.0, 28.0, 16.0, 1.5);
+    assert!(cell_desktop >= 12.0 && cell_desktop.is_finite());
+    assert!(cell_mobile >= 4.0 && cell_mobile.is_finite());
+    assert_eq!(
+        compute_heatmap_square_cell_size(f32::NAN, -10.0, 28.0, 16.0, 2.0),
+        4.0
+    );
+    let ws: PathBuf = make_app_temp_dir("analytics-v030-ws");
+    seed_sample_workspace(&ws);
+    reset_reactive_runtime();
+    let (mut app, state): (App, AgentClientState) = create_agent_app_with_viewport(
+        true,
+        RenderMode::Software,
+        1280,
+        820,
+        1.0,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    )
+    .unwrap();
+    state.select_plugin_view(VIEW_ID_ANALYTICS);
+    let mut snap: AnalyticsDashboardSnapshot = state.get_analytics_snapshot().get_untracked();
+    let mut model_row: AnalyticsModelBreakdown = AnalyticsModelBreakdown::default();
+    let _: &mut AnalyticsModelBreakdown = model_row
+        .set_model_id("claude-sonnet-4".to_string())
+        .set_provider_name("Anthropic".to_string())
+        .set_total_tokens(12_000)
+        .set_prompt_tokens(9_000)
+        .set_completion_tokens(3_000)
+        .set_cache_read_tokens(8_000)
+        .set_cache_hit_rate_pct(88.9)
+        .set_share_pct(100.0)
+        .set_turn_count(4)
+        .set_avg_latency_ms(420)
+        .set_success_rate_pct(100.0);
+    let _: &mut AnalyticsDashboardSnapshot = snap.set_models(vec![model_row]);
+    let _: bool = state.get_analytics_snapshot().set(snap);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let loc: AppLocale = state.active_locale_untracked();
+    let redundant_cache_prefix: &str = t(loc, I18N_KEY_ANALYTICS_MODEL_CACHE_BADGE);
+    let redundant_badge_needle: String = format!("{redundant_cache_prefix} 88.9%");
+    let has_redundant_model_cache_badge: bool = app.get_scene().with_read(
+        |tree: &SceneTree| has_visible_text(tree, &redundant_badge_needle),
+        false,
+    );
+    assert!(
+        !has_redundant_model_cache_badge,
+        "Model Distribution card must not render redundant per-model cache hit badge"
+    );
+    let fs_a11y_prefix: &str = t(loc, I18N_KEY_CHART_FULLSCREEN_A11Y);
+    let fs_btns: Vec<(NodeId, Rect)> = app.get_scene().with_read(
+        |tree: &SceneTree| find_visible_button_by_label(tree, fs_a11y_prefix),
+        Vec::new(),
+    );
+    assert_eq!(
+        fs_btns.len(),
+        4,
+        "All 4 analytics chart cards must provide a Fullscreen button"
+    );
+    assert_zero_ui_anomaly_errors(&mut app, "analytics-dashboard-square-heatmap");
+    let wid: WindowId = app.get_window_state().get_id();
+    let first_fs_rect: Rect = fs_btns[0].1;
+    let fs_cx: f32 = first_fs_rect.get_x() + first_fs_rect.get_width() * 0.5;
+    let fs_cy: f32 = first_fs_rect.get_y() + first_fs_rect.get_height() * 0.5;
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::mouse(fs_cx, fs_cy),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::mouse(fs_cx, fs_cy),
+    ));
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(state.get_chart_fullscreen_open().get_untracked());
+    let close_lbl: &str = t(loc, I18N_KEY_CHART_FULLSCREEN_CLOSE);
+    let close_btns: Vec<(NodeId, Rect)> = app.get_scene().with_read(
+        |tree: &SceneTree| find_visible_button_by_label(tree, close_lbl),
+        Vec::new(),
+    );
+    if let Some((_, cr)) = close_btns.last() {
+        let ccx: f32 = cr.get_x() + cr.get_width() * 0.5;
+        let ccy: f32 = cr.get_y() + cr.get_height() * 0.5;
+        app.dispatch_window_event(WindowEvent::PointerDown(wid, PointerEvent::mouse(ccx, ccy)));
+        app.dispatch_window_event(WindowEvent::PointerUp(wid, PointerEvent::mouse(ccx, ccy)));
+        let _: FrameStats = settle_app_animations(&mut app);
+    } else {
+        state.close_chart_fullscreen();
+        let _: FrameStats = settle_app_animations(&mut app);
+    }
+    assert!(!state.get_chart_fullscreen_open().get_untracked());
+    for kind in [
+        AnalyticsFullscreenChartKind::TokenTrend,
+        AnalyticsFullscreenChartKind::ActivityHeatmap,
+        AnalyticsFullscreenChartKind::ModelDistribution,
+        AnalyticsFullscreenChartKind::SessionsBreakdown,
+    ]
+    .into_iter()
+    {
+        state.open_chart_fullscreen(kind);
+        let _: FrameStats = settle_app_animations(&mut app);
+        assert!(state.get_chart_fullscreen_open().get_untracked());
+        assert_eq!(
+            state.get_analytics_fullscreen_chart().get_untracked(),
+            Some(kind)
+        );
+        assert_zero_ui_anomaly_errors(&mut app, &format!("chart-fullscreen-{kind:?}"));
+        assert!(state.handle_system_back_step());
+        let _: FrameStats = settle_app_animations(&mut app);
+        assert!(!state.get_chart_fullscreen_open().get_untracked());
+    }
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn topology_dag_zero_overlap_full_session_actors_and_fullscreen_modal() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("topology-v030-ws");
+    seed_sample_workspace(&ws);
+    reset_reactive_runtime();
+    let (mut app, state): (App, AgentClientState) = create_agent_app_with_viewport(
+        true,
+        RenderMode::Software,
+        1280,
+        820,
+        1.0,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    )
+    .unwrap();
+    let _: bool = state
+        .get_swarm_board_snapshot()
+        .set(SwarmBoardSnapshot::new(
+            "Dense Multi-Agent Swarm".to_string(),
+            1,
+            vec![
+                SwarmWorkerEntry::new(
+                    "w1".to_string(),
+                    "Coder".to_string(),
+                    SwarmWorkerState::Working,
+                    "Build UI".to_string(),
+                    1,
+                ),
+                SwarmWorkerEntry::new(
+                    "w2".to_string(),
+                    "Tester".to_string(),
+                    SwarmWorkerState::Done,
+                    "Verify".to_string(),
+                    2,
+                ),
+                SwarmWorkerEntry::new(
+                    "w3".to_string(),
+                    "Reviewer".to_string(),
+                    SwarmWorkerState::Waiting,
+                    "Audit".to_string(),
+                    1,
+                ),
+                SwarmWorkerEntry::new(
+                    "w4".to_string(),
+                    "Ops".to_string(),
+                    SwarmWorkerState::Working,
+                    "Deploy".to_string(),
+                    1,
+                ),
+            ],
+            vec![SwarmBoardPost::new(
+                1,
+                "w1".to_string(),
+                "@w2 ready for tests".to_string(),
+                "12:00:00".to_string(),
+            )],
+        ));
+    let mut peer: A2aPeerProfile = A2aPeerProfile::default();
+    let _: &mut A2aPeerProfile = peer
+        .set_id("peer-1".to_string())
+        .set_name("Remote Reviewer".to_string())
+        .set_url("https://a2a.example.com".to_string())
+        .set_enabled(true);
+    let _: bool = state.get_a2a_peers().set(vec![peer]);
+    let _: bool = state
+        .get_active_thread_target()
+        .set(ThreadExecutionTarget::RemotePc {
+            pc_id: "mac-studio".to_string(),
+            pc_name: "Mac Studio".to_string(),
+        });
+    let sched: ScheduledAgentTask = ScheduledAgentTask::new(
+        "sched-1".to_string(),
+        "Nightly Check".to_string(),
+        "Run audit".to_string(),
+        300,
+        true,
+    );
+    let _: bool = state.get_scheduled_tasks().set(vec![sched]);
+    let calls: Vec<AgentCallRecord> = vec![
+        make_test_call(
+            "tc1",
+            "m1",
+            AgentCallCategory::ToolCall,
+            "builtin",
+            "read_file",
+            (AgentCallStatus::Succeeded, 10),
+            "ok",
+        ),
+        make_test_call(
+            "tc2",
+            "m1",
+            AgentCallCategory::ToolCall,
+            "builtin",
+            "run_command",
+            (AgentCallStatus::Running, 20),
+            "running",
+        ),
+        make_test_call(
+            "tc3",
+            "m1",
+            AgentCallCategory::McpCall,
+            "github",
+            "list_prs",
+            (AgentCallStatus::Succeeded, 30),
+            "[]",
+        ),
+        make_test_call(
+            "tc4",
+            "m1",
+            AgentCallCategory::ToolCall,
+            "builtin",
+            "web_search",
+            (AgentCallStatus::Succeeded, 40),
+            "ok",
+        ),
+    ];
+    let _: bool = state.get_thread_call_records().set(calls);
+    let graph: AgentCallTopologyGraph = build_session_call_topology_for_state(&state);
+    assert!(
+        graph.get_nodes().len() >= 10,
+        "Expected >= 10 multi-agent session nodes, got {}",
+        graph.get_nodes().len()
+    );
+    assert!(
+        graph
+            .get_nodes()
+            .iter()
+            .any(|n: &AgentTopologyNode| n.get_id().starts_with("remote:"))
+    );
+    assert!(
+        graph
+            .get_nodes()
+            .iter()
+            .any(|n: &AgentTopologyNode| n.get_id().starts_with("sched:"))
+    );
+    assert!(
+        graph
+            .get_nodes()
+            .iter()
+            .any(|n: &AgentTopologyNode| n.get_id().starts_with("swarm:"))
+    );
+    let sz: Size = compute_topology_dag_canvas_size(&graph, 460.0, 216.0);
+    let bounds: Rect = Rect::new(0.0, 0.0, sz.get_width(), sz.get_height());
+    let layout: BTreeMap<String, Rect> = compute_topology_dag_layout(&graph, bounds);
+    assert_eq!(layout.len(), graph.get_nodes().len());
+    let rects: Vec<(&String, &Rect)> = layout.iter().collect();
+    for i in 0..rects.len() {
+        for j in (i + 1)..rects.len() {
+            let ra: Rect = *rects[i].1;
+            let rb: Rect = *rects[j].1;
+            assert!(
+                ra.intersect(rb).is_none(),
+                "Topology DAG cards must never overlap: {} ({ra:?}) vs {} ({rb:?})",
+                rects[i].0,
+                rects[j].0
+            );
+            if (ra.get_y() - rb.get_y()).abs() < 1.0 {
+                let h_gap: f32 = if ra.get_x() < rb.get_x() {
+                    rb.get_x() - (ra.get_x() + ra.get_width())
+                } else {
+                    ra.get_x() - (rb.get_x() + rb.get_width())
+                };
+                assert!(h_gap >= 24.0, "Horizontal gap must be >= 24px, got {h_gap}");
+            } else {
+                let v_gap: f32 = if ra.get_y() < rb.get_y() {
+                    rb.get_y() - (ra.get_y() + ra.get_height())
+                } else {
+                    ra.get_y() - (rb.get_y() + rb.get_height())
+                };
+                assert!(v_gap >= 36.0, "Vertical gap must be >= 36px, got {v_gap}");
+            }
+        }
+    }
+    state.open_topology_fullscreen();
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(state.get_topology_fullscreen_open().get_untracked());
+    assert_zero_ui_anomaly_errors(&mut app, "topology-fullscreen-modal");
+    let wid: WindowId = app.get_window_state().get_id();
+    let chip_btns: Vec<(NodeId, Rect)> = app.get_scene().with_read(
+        |tree: &SceneTree| find_visible_button_by_label(tree, "Coder"),
+        Vec::new(),
+    );
+    if let Some((_, chip_rect)) = chip_btns.first() {
+        let cx: f32 = chip_rect.get_x() + chip_rect.get_width() * 0.5;
+        let cy: f32 = chip_rect.get_y() + chip_rect.get_height() * 0.5;
+        app.dispatch_window_event(WindowEvent::PointerDown(wid, PointerEvent::mouse(cx, cy)));
+        app.dispatch_window_event(WindowEvent::PointerUp(wid, PointerEvent::mouse(cx, cy)));
+        let _: FrameStats = settle_app_animations(&mut app);
+        assert!(
+            state
+                .get_selected_topology_node_id()
+                .get_untracked()
+                .is_some()
+        );
+        app.dispatch_window_event(WindowEvent::PointerDown(wid, PointerEvent::mouse(cx, cy)));
+        app.dispatch_window_event(WindowEvent::PointerUp(wid, PointerEvent::mouse(cx, cy)));
+        let _: FrameStats = settle_app_animations(&mut app);
+        assert!(
+            state
+                .get_selected_topology_node_id()
+                .get_untracked()
+                .is_none()
+        );
+    }
+    let loc: AppLocale = state.active_locale_untracked();
+    let close_lbl: &str = t(loc, I18N_KEY_TOPOLOGY_FULLSCREEN_CLOSE);
+    let close_btns: Vec<(NodeId, Rect)> = app.get_scene().with_read(
+        |tree: &SceneTree| find_visible_button_by_label(tree, close_lbl),
+        Vec::new(),
+    );
+    if let Some((_, close_rect)) = close_btns.last() {
+        let cx: f32 = close_rect.get_x() + close_rect.get_width() * 0.5;
+        let cy: f32 = close_rect.get_y() + close_rect.get_height() * 0.5;
+        app.dispatch_window_event(WindowEvent::PointerDown(wid, PointerEvent::mouse(cx, cy)));
+        app.dispatch_window_event(WindowEvent::PointerUp(wid, PointerEvent::mouse(cx, cy)));
+        let _: FrameStats = settle_app_animations(&mut app);
+        assert!(!state.get_topology_fullscreen_open().get_untracked());
+        state.open_topology_fullscreen();
+        let _: FrameStats = settle_app_animations(&mut app);
+    }
+    assert!(state.handle_system_back_step());
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(!state.get_topology_fullscreen_open().get_untracked());
+    state.close_topology_fullscreen();
+    state.close_chart_fullscreen();
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}

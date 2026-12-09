@@ -2134,11 +2134,19 @@ fn wave7_multi_viewport_light_dark_zero_anomalies_drawers_and_swipe_gestures() {
                     None,
                 )
                 .expect("Right files drawer dialog bounds");
-            let expected_right_w: f32 = compute_drawer_width(width as f32, DrawerSide::Right);
-            assert!((right_bounds.right() - (width as f32)).abs() <= 1.0);
-            assert!(right_bounds.get_y().abs() <= 1.0);
-            assert!((right_bounds.get_height() - (height as f32)).abs() <= 1.0);
-            assert!((right_bounds.get_width() - expected_right_w).abs() <= 1.0);
+            if is_mobile_files_bottom_sheet(width as f32) {
+                let expected_sheet_h: f32 = compute_bottom_sheet_height(height as f32);
+                assert!((right_bounds.get_width() - (width as f32)).abs() <= 1.0);
+                assert!((right_bounds.get_height() - expected_sheet_h).abs() <= 1.5);
+                assert!(right_bounds.get_y() > 20.0);
+                assert!((right_bounds.bottom() - (height as f32)).abs() <= 1.5);
+            } else {
+                let expected_right_w: f32 = compute_drawer_width(width as f32, DrawerSide::Right);
+                assert!((right_bounds.right() - (width as f32)).abs() <= 1.0);
+                assert!(right_bounds.get_y().abs() <= 1.0);
+                assert!((right_bounds.get_height() - (height as f32)).abs() <= 1.0);
+                assert!((right_bounds.get_width() - expected_right_w).abs() <= 1.0);
+            }
             let right_rep: UiAnomalyReport =
                 UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
             assert_eq!(
@@ -2147,23 +2155,45 @@ fn wave7_multi_viewport_light_dark_zero_anomalies_drawers_and_swipe_gestures() {
                 "Wave 7 {width}x{height} Right drawer UI errors: {:?}",
                 right_rep.get_findings()
             );
-            app.dispatch_window_event(WindowEvent::PointerDown(
-                wid,
-                PointerEvent::mouse((width as f32) - 160.0, swipe_y),
-            ));
-            app.dispatch_window_event(WindowEvent::PointerMove(
-                wid,
-                PointerEvent::mouse((width as f32) - 40.0, swipe_y),
-            ));
-            app.dispatch_window_event(WindowEvent::PointerUp(
-                wid,
-                PointerEvent::mouse((width as f32) - 40.0, swipe_y),
-            ));
-            let _: usize = settle_motion_frames(&mut app, 25);
-            assert!(
-                !state.get_mobile_files_drawer_open().get_untracked(),
-                "swipe-right must close Right Files drawer on {width}x{height}"
-            );
+            if is_mobile_files_bottom_sheet(width as f32) {
+                let handle_x: f32 = (width as f32) * 0.5;
+                let handle_y: f32 = right_bounds.get_y() + 10.0;
+                app.dispatch_window_event(WindowEvent::PointerDown(
+                    wid,
+                    PointerEvent::mouse(handle_x, handle_y),
+                ));
+                app.dispatch_window_event(WindowEvent::PointerMove(
+                    wid,
+                    PointerEvent::mouse(handle_x, handle_y + 120.0),
+                ));
+                app.dispatch_window_event(WindowEvent::PointerUp(
+                    wid,
+                    PointerEvent::mouse(handle_x, handle_y + 120.0),
+                ));
+                let _: usize = settle_motion_frames(&mut app, 25);
+                assert!(
+                    !state.get_mobile_files_drawer_open().get_untracked(),
+                    "swipe-down must close Mobile Files bottom sheet on {width}x{height}"
+                );
+            } else {
+                app.dispatch_window_event(WindowEvent::PointerDown(
+                    wid,
+                    PointerEvent::mouse((width as f32) - 160.0, swipe_y),
+                ));
+                app.dispatch_window_event(WindowEvent::PointerMove(
+                    wid,
+                    PointerEvent::mouse((width as f32) - 40.0, swipe_y),
+                ));
+                app.dispatch_window_event(WindowEvent::PointerUp(
+                    wid,
+                    PointerEvent::mouse((width as f32) - 40.0, swipe_y),
+                ));
+                let _: usize = settle_motion_frames(&mut app, 25);
+                assert!(
+                    !state.get_mobile_files_drawer_open().get_untracked(),
+                    "swipe-right must close Right Files drawer on {width}x{height}"
+                );
+            }
         }
     }
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);

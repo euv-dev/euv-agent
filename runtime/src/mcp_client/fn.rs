@@ -461,37 +461,29 @@ fn send_http_mcp_post(
     let endpoint: String = validate_http_url(spec.get_command_or_url())?;
     let body_bytes: Vec<u8> =
         to_vec(payload).map_err(|err: Error| format!("encode MCP HTTP JSON-RPC failed: {err}"))?;
-    let mut req: RequestBuilder = client.post(&endpoint);
-    let _: &mut RequestBuilder = req
-        .header(MCP_HTTP_HEADER_CONTENT_TYPE, MCP_HTTP_MIME_JSON)
-        .header(MCP_HTTP_HEADER_ACCEPT, MCP_HTTP_ACCEPT_BOTH);
-    if let Some(sid) = session_id {
-        let _: &mut RequestBuilder = req.header(MCP_HTTP_HEADER_SESSION_ID, sid);
-    }
-    for (k, v) in spec.get_headers().iter() {
-        let _: &mut RequestBuilder = req.header(k, v);
-    }
-    let _: &mut RequestBuilder = req.body(body_bytes);
-    let resp: HttpResponse = req.send().map_err(|err: RequestError| {
-        format!(
-            "MCP HTTP request to `{}` (`{endpoint}`) failed: {err}",
-            spec.get_name()
-        )
-    })?;
-    let status: usize = resp.get_status_code();
+    let policy: HttpRetryPolicy = HttpRetryPolicy::default_api();
+    let cancel: AtomicBool = AtomicBool::new(false);
+    let resp: HttpResponse = send_http_with_retry(&policy, &cancel, &endpoint, || {
+        let mut req: RequestBuilder = client.post(&endpoint);
+        let _: &mut RequestBuilder = req
+            .header(MCP_HTTP_HEADER_CONTENT_TYPE, MCP_HTTP_MIME_JSON)
+            .header(MCP_HTTP_HEADER_ACCEPT, MCP_HTTP_ACCEPT_BOTH);
+        if let Some(sid) = session_id {
+            let _: &mut RequestBuilder = req.header(MCP_HTTP_HEADER_SESSION_ID, sid);
+        }
+        for (k, v) in spec.get_headers().iter() {
+            let _: &mut RequestBuilder = req.header(k, v);
+        }
+        let _: &mut RequestBuilder = req.body(body_bytes.clone());
+        req.send()
+    })
+    .map_err(|err: String| format!("MCP HTTP request to `{}` failed: {err}", spec.get_name()))?;
     let returned_sid: Option<String> = resp
         .get_header(MCP_HTTP_HEADER_SESSION_ID)
         .map(str::trim)
         .filter(|s: &&str| !s.is_empty())
         .map(str::to_string);
     let text: String = resp.text();
-    if !resp.is_success() {
-        return Err(format!(
-            "MCP HTTP {status} from `{}`: {}",
-            spec.get_name(),
-            text.trim()
-        ));
-    }
     if !expect_body && text.trim().is_empty() {
         return Ok((None, returned_sid));
     }

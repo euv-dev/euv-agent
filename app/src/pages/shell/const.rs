@@ -1,3 +1,5 @@
+use super::*;
+
 /// Accessible label for left Conversation History sidebar/drawer toggle icon button.
 pub const SHELL_BTN_HISTORY: &str = "Threads";
 
@@ -226,6 +228,30 @@ pub const SHELL_MODAL_EXPORT_TITLE: &str = "Export Conversation";
 /// Modal window title for the Attach File picker sheet.
 pub const SHELL_MODAL_ATTACH_TITLE: &str = "Attach File";
 
+/// Mobile bottom-sheet Files drawer height ratio relative to viewport height (`72%`).
+pub const SHELL_BOTTOM_SHEET_HEIGHT_RATIO: f32 = 0.72;
+
+/// Minimum logical height in pixels for the mobile bottom-sheet Files drawer (`220px`).
+pub const SHELL_BOTTOM_SHEET_MIN_H_PX: f32 = 220.0;
+
+/// Minimum top backdrop breathing room in logical pixels above the mobile bottom-sheet Files drawer (`48px`).
+pub const SHELL_BOTTOM_SHEET_TOP_MARGIN_PX: f32 = 48.0;
+
+/// Top corner radius in logical pixels for the mobile bottom-sheet Files drawer (`16px`).
+pub const SHELL_BOTTOM_SHEET_TOP_RADIUS_PX: f32 = 16.0;
+
+/// Drag handle bar height in logical pixels at the top of the mobile bottom-sheet Files drawer (`20px`).
+pub const SHELL_BOTTOM_SHEET_HANDLE_BAR_H_PX: f32 = 20.0;
+
+/// Visual centered drag handle pill width in logical pixels for the mobile bottom-sheet Files drawer (`36px`).
+pub const SHELL_BOTTOM_SHEET_HANDLE_W_PX: f32 = 36.0;
+
+/// Visual centered drag handle pill height in logical pixels for the mobile bottom-sheet Files drawer (`4px`).
+pub const SHELL_BOTTOM_SHEET_HANDLE_H_PX: f32 = 4.0;
+
+/// Accessible label for the mobile bottom-sheet drag handle bar.
+pub const SHELL_BOTTOM_SHEET_HANDLE_A11Y: &str = "Drag handle for Files bottom sheet";
+
 /// Maximum logical width in pixels for the New Chat Target Picker dialog card.
 pub(crate) const SHELL_PICKER_MAX_W_PX: f32 = 340.0;
 
@@ -247,6 +273,12 @@ pub(crate) const SHELL_PICKER_DOT_PX: f32 = 6.0;
 /// Accessible label for dismissing the sanitized export confirmation banner.
 pub(crate) const SHELL_BTN_DISMISS_EXPORT: &str = "Dismiss Export Notice";
 
+/// Preview filename label displayed on the Markdown export code block.
+pub(crate) const SHELL_EXPORT_PREVIEW_MD_FILE: &str = "conversation-export.md";
+
+/// Preview filename label displayed on the JSON export code block.
+pub(crate) const SHELL_EXPORT_PREVIEW_JSON_FILE: &str = "conversation-export.json";
+
 /// Logical square icon size in pixels for the export confirmation check icon.
 pub(crate) const SHELL_EXPORT_ICON_PX: f32 = 14.0;
 
@@ -258,3 +290,8 @@ pub(crate) const SHELL_COMPACT_ICON_PX: f32 = 14.0;
 
 /// Z-index layer hosting the root double-back exit confirmation toast pill above workspace chrome.
 pub(crate) const SHELL_EXIT_TOAST_Z_INDEX: i32 = 980;
+
+var! {
+    pub(crate) const SHELL_WORKSPACE_BORDER_PX: f32 = 1.0;
+    pub(crate) const SHELL_WORKSPACE_FULL_PERCENT: f32 = 100.0;
+}

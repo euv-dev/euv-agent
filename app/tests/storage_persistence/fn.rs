@@ -499,3 +499,237 @@ fn settings_persistent_storage_card_renders_cleanly_across_mobile_and_desktop_li
     }
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
 }
+
+#[test]
+fn cold_start_recovery_restores_interrupted_tasks_and_terminal_sessions_with_resume_rerun_dismiss()
+{
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let home: PathBuf = make_app_temp_dir("cold-start-rec-home");
+    let ws: PathBuf = make_app_temp_dir("cold-start-rec-ws");
+    seed_sample_workspace(&ws);
+    reset_reactive_runtime();
+    let spec1: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1280,
+        820,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (_app1, state1): (App, AgentClientState) =
+        create_agent_app_for_platform_with_home(spec1, Some(home.clone())).unwrap();
+    let active_tid: String = state1.get_active_thread_id().get_untracked();
+    state1.checkpoint_in_flight_task(
+        "task-cold-1",
+        &active_tid,
+        "Finish migration audit",
+        "Checked 2 files so far",
+        3,
+    );
+    state1.checkpoint_terminal_command_start("echo cold-start-ok", &ws.to_string_lossy());
+    drop(state1);
+    drop(_app1);
+    reset_reactive_runtime();
+    let spec2: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1280,
+        820,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (mut app2, state2): (App, AgentClientState) =
+        create_agent_app_for_platform_with_home(spec2, Some(home.clone())).unwrap();
+    let _: FrameStats = settle_app_animations(&mut app2);
+    let tasks: Vec<InFlightTaskCheckpoint> =
+        state2.get_recovered_interrupted_tasks().get_untracked();
+    assert_eq!(tasks.len(), 1);
+    assert_eq!(tasks[0].get_task_id(), "task-cold-1");
+    assert_eq!(
+        tasks[0].get_status(),
+        TaskCheckpointStatus::InterruptedOnColdStart
+    );
+    let terms: Vec<TerminalSessionCheckpoint> =
+        state2.get_recovered_terminal_sessions().get_untracked();
+    assert_eq!(terms.len(), 1);
+    assert!(terms[0].get_was_running_at_exit());
+    assert_eq!(terms[0].last_running_command(), Some("echo cold-start-ok"));
+    assert_eq!(
+        state2.get_terminal_cmd_input().get_untracked(),
+        "echo cold-start-ok"
+    );
+    let chat_audit: UiAnomalyReport =
+        UiAnomalyAuditor::audit_app(&app2, &UiAnomalyAuditConfig::default());
+    assert_eq!(
+        chat_audit.get_error_count(),
+        0,
+        "chat recovery banner audit failed: {:?}",
+        chat_audit.get_findings()
+    );
+    let wid2: WindowId = app2.get_window_state().get_id();
+    let loc2: AppLocale = state2.active_locale_untracked();
+    let resume_lbl: &str = t(loc2, I18N_KEY_RECOVERY_BTN_RESUME);
+    let resume_rect_opt: Option<Rect> = app2.get_scene().with_read(
+        |tree: &SceneTree| -> Option<Rect> {
+            for (idx, node) in tree.get_nodes().iter().enumerate() {
+                if !node.get_alive() {
+                    continue;
+                }
+                let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                if let Some(a11y) = node.a11y_props_ref()
+                    && a11y.get_role() == A11yRole::Button
+                    && a11y.get_label() == resume_lbl
+                {
+                    return tree.node_screen_bounds(nid);
+                }
+            }
+            None
+        },
+        None,
+    );
+    if let Some(rr) = resume_rect_opt {
+        let rx: f32 = rr.get_x() + rr.get_width() * 0.5;
+        let ry: f32 = rr.get_y() + rr.get_height() * 0.5;
+        app2.dispatch_window_event(WindowEvent::PointerDown(wid2, PointerEvent::mouse(rx, ry)));
+        app2.dispatch_window_event(WindowEvent::PointerUp(wid2, PointerEvent::mouse(rx, ry)));
+        let _: FrameStats = settle_app_animations(&mut app2);
+    } else {
+        assert!(state2.resume_interrupted_task("task-cold-1"));
+    }
+    assert!(
+        state2
+            .get_recovered_interrupted_tasks()
+            .get_untracked()
+            .is_empty()
+    );
+    state2.select_plugin_view(VIEW_ID_BUILTIN_TERMINAL);
+    let _: FrameStats = settle_app_animations(&mut app2);
+    let rerun_lbl: &str = t(loc2, I18N_KEY_RECOVERY_BTN_RERUN);
+    let rerun_rect_opt: Option<Rect> = app2.get_scene().with_read(
+        |tree: &SceneTree| -> Option<Rect> {
+            for (idx, node) in tree.get_nodes().iter().enumerate() {
+                if !node.get_alive() {
+                    continue;
+                }
+                let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                if let Some(a11y) = node.a11y_props_ref()
+                    && a11y.get_role() == A11yRole::Button
+                    && a11y.get_label() == rerun_lbl
+                {
+                    return tree.node_screen_bounds(nid);
+                }
+            }
+            None
+        },
+        None,
+    );
+    if let Some(rr) = rerun_rect_opt {
+        let rx: f32 = rr.get_x() + rr.get_width() * 0.5;
+        let ry: f32 = rr.get_y() + rr.get_height() * 0.5;
+        app2.dispatch_window_event(WindowEvent::PointerDown(wid2, PointerEvent::mouse(rx, ry)));
+        app2.dispatch_window_event(WindowEvent::PointerUp(wid2, PointerEvent::mouse(rx, ry)));
+        let _: FrameStats = settle_app_animations(&mut app2);
+    } else {
+        assert!(state2.rerun_recovered_terminal_command(DEFAULT_TERMINAL_SESSION_ID));
+    }
+    assert!(
+        state2
+            .get_recovered_terminal_sessions()
+            .get_untracked()
+            .is_empty()
+    );
+    state2.checkpoint_terminal_command_start("echo dismiss-term", &ws.to_string_lossy());
+    let term_bundle: ColdStartRecoveryBundle =
+        state2.get_cold_start_recovery_bundle().get_untracked();
+    let _: bool = state2
+        .get_recovered_terminal_sessions()
+        .set(term_bundle.get_terminal_sessions().clone());
+    let _: FrameStats = settle_app_animations(&mut app2);
+    let dismiss_lbl: &str = t(loc2, I18N_KEY_RECOVERY_BTN_DISMISS);
+    let term_dismiss_rect: Option<Rect> = app2.get_scene().with_read(
+        |tree: &SceneTree| -> Option<Rect> {
+            for (idx, node) in tree.get_nodes().iter().enumerate() {
+                if !node.get_alive() {
+                    continue;
+                }
+                let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                if let Some(a11y) = node.a11y_props_ref()
+                    && a11y.get_role() == A11yRole::Button
+                    && a11y.get_label() == dismiss_lbl
+                {
+                    return tree.node_screen_bounds(nid);
+                }
+            }
+            None
+        },
+        None,
+    );
+    if let Some(dr) = term_dismiss_rect {
+        let dx: f32 = dr.get_x() + dr.get_width() * 0.5;
+        let dy: f32 = dr.get_y() + dr.get_height() * 0.5;
+        app2.dispatch_window_event(WindowEvent::PointerDown(wid2, PointerEvent::mouse(dx, dy)));
+        app2.dispatch_window_event(WindowEvent::PointerUp(wid2, PointerEvent::mouse(dx, dy)));
+        let _: FrameStats = settle_app_animations(&mut app2);
+    } else {
+        assert!(state2.dismiss_recovered_terminal_session(DEFAULT_TERMINAL_SESSION_ID));
+    }
+    assert!(
+        state2
+            .get_recovered_terminal_sessions()
+            .get_untracked()
+            .is_empty()
+    );
+    state2.select_plugin_view(VIEW_ID_CORE_CHAT);
+    state2.checkpoint_in_flight_task("task-cold-2", &active_tid, "Dismiss me", "", 1);
+    let mut bundle: ColdStartRecoveryBundle =
+        state2.get_cold_start_recovery_bundle().get_untracked();
+    let _: usize = bundle.mark_running_as_interrupted();
+    let interrupted_tasks: Vec<InFlightTaskCheckpoint> = bundle
+        .get_tasks()
+        .iter()
+        .filter(|task: &&InFlightTaskCheckpoint| {
+            task.get_status() == TaskCheckpointStatus::InterruptedOnColdStart
+        })
+        .cloned()
+        .collect();
+    let _: bool = state2.get_cold_start_recovery_bundle().set(bundle);
+    let _: bool = state2
+        .get_recovered_interrupted_tasks()
+        .set(interrupted_tasks);
+    let _: FrameStats = settle_app_animations(&mut app2);
+    let chat_dismiss_rect: Option<Rect> = app2.get_scene().with_read(
+        |tree: &SceneTree| -> Option<Rect> {
+            for (idx, node) in tree.get_nodes().iter().enumerate() {
+                if !node.get_alive() {
+                    continue;
+                }
+                let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                if let Some(a11y) = node.a11y_props_ref()
+                    && a11y.get_role() == A11yRole::Button
+                    && a11y.get_label() == dismiss_lbl
+                {
+                    return tree.node_screen_bounds(nid);
+                }
+            }
+            None
+        },
+        None,
+    );
+    if let Some(dr) = chat_dismiss_rect {
+        let dx: f32 = dr.get_x() + dr.get_width() * 0.5;
+        let dy: f32 = dr.get_y() + dr.get_height() * 0.5;
+        app2.dispatch_window_event(WindowEvent::PointerDown(wid2, PointerEvent::mouse(dx, dy)));
+        app2.dispatch_window_event(WindowEvent::PointerUp(wid2, PointerEvent::mouse(dx, dy)));
+        let _: FrameStats = settle_app_animations(&mut app2);
+    } else {
+        assert!(state2.dismiss_interrupted_task("task-cold-2"));
+    }
+    assert!(
+        state2
+            .get_recovered_interrupted_tasks()
+            .get_untracked()
+            .is_empty()
+    );
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&home);
+}

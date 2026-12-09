@@ -76,6 +76,9 @@ pub const NATIVE_ACTION_CAPTURE_CAMERA: &str = "capture_camera";
 /// Native action bridge command name requesting a live Android `MediaProjection` screen capture frame.
 pub const NATIVE_ACTION_CAPTURE_SCREEN: &str = "capture_screen";
 
+/// Native action bridge command name switching the active mobile audio output route (`speaker`, `earpiece`, `headphones`, `bluetooth`).
+pub const NATIVE_ACTION_SET_AUDIO_ROUTE: &str = "set_audio_route";
+
 /// Minimum browser device pixel ratio enforced on WebAssembly canvases.
 pub(crate) const WEB_AGENT_DPR_MIN: f32 = 1.0;
 

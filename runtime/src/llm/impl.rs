@@ -414,6 +414,7 @@ impl ProviderSseStreamParser {
         }
         if let Some(cr) = val
             .pointer(JPTR_OPENAI_CHAT_CACHED_TOKENS)
+            .or_else(|| val.pointer(JPTR_DEEPSEEK_CACHE_HIT_TOKENS))
             .and_then(|v: &Value| v.as_u64())
         {
             let next_cr: u64 = self.get_cache_read_tokens().max(cr);

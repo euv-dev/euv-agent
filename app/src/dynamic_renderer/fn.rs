@@ -55,15 +55,61 @@ pub fn mount_dynamic_ui_block(
     state: &AgentClientState,
     tokens: ThemeTokens,
 ) -> NodeId {
+    view! {
+        DynamicUiBlockView {
+            block: block.clone()
+            state: state.clone()
+            tokens: tokens
+        }
+    }
+}
+
+/// Maps a protocol [`DynamicButtonVariant`] onto its `euv-ui` [`EuvButtonVariant`].
+///
+/// # Arguments
+///
+/// - `DynamicButtonVariant` - Protocol button variant.
+///
+/// # Returns
+///
+/// - `EuvButtonVariant` - Equivalent `euv-ui` button variant.
+#[must_use]
+fn map_dynamic_button_variant(variant: DynamicButtonVariant) -> EuvButtonVariant {
+    match variant {
+        DynamicButtonVariant::Primary => EuvButtonVariant::Primary,
+        DynamicButtonVariant::Secondary => EuvButtonVariant::Secondary,
+        DynamicButtonVariant::Outline => EuvButtonVariant::Outline,
+        DynamicButtonVariant::Destructive => EuvButtonVariant::Destructive,
+        DynamicButtonVariant::Ghost => EuvButtonVariant::Ghost,
+    }
+}
+
+/// Renders a validated [`DynamicUiBlock`] backing [`DynamicUiBlockView`].
+///
+/// # Arguments
+///
+/// - `&DynamicUiBlock` - Validated dynamic UI block specification.
+/// - `&AgentClientState` - Reactive client state receiving interactive callbacks.
+/// - `ThemeTokens` - Live resolved design tokens.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted native `euv-ui` scene node.
+#[must_use]
+pub(crate) fn render_dynamic_ui_block(
+    block: &DynamicUiBlock,
+    state: &AgentClientState,
+    tokens: ThemeTokens,
+) -> NodeId {
     let live_tok: ThemeTokens = live_tokens_untracked(tokens);
     let palette: ThemePalette = live_tok.get_palette();
     let card_no_shrink: Style = style! {
-        Width(Length::Percent(100.0))
-        FlexShrink(0.0)
+        Width::new(Length::Percent(100.0))
+        FlexShrink::new(0.0)
     };
     let inner: NodeId = match block {
         DynamicUiBlock::MetricGrid { title, items } => {
-            let mut grid: EuvStatGrid = EuvStatGrid::new();
+            let mut cards: Vec<NodeId> = Vec::with_capacity(items.len());
             for item in items.iter() {
                 let card: NodeId = view! {
                     EuvStatCard {
@@ -73,9 +119,13 @@ pub fn mount_dynamic_ui_block(
                         tokens: live_tok
                     }
                 };
-                grid = grid.card(card);
+                cards.push(card);
             }
-            let grid_node: NodeId = grid.mount();
+            let grid_node: NodeId = view! {
+                EuvStatGrid {
+                    ..cards
+                }
+            };
             view! {
                 EuvCard {
                     title: title.clone()
@@ -114,25 +164,30 @@ pub fn mount_dynamic_ui_block(
                     col
                 })
                 .collect();
-            let grid_node: NodeId = EuvDataGrid::new(schema, rows.clone(), live_tok)
-                .page_size(24)
-                .selectable(false)
-                .searchable(true)
-                .mount();
+            let grid_node: NodeId = view! {
+                EuvDataGrid {
+                    columns: schema
+                    rows: rows.clone()
+                    page_size: 24
+                    selectable: false
+                    searchable: true
+                    tokens: live_tok
+                }
+            };
             let geo: ThemeGeometry = live_tok.get_geometry();
             let table_wrap_style: Style = style! {
-                Width(Length::Percent(100.0))
+                Width::new(Length::Percent(100.0))
                 FlexDirection::Column
-                Gap(SPACE_XS)
-                Padding(Edges::new(10.0, 12.0, 10.0, 12.0))
-                Background(palette.get_card())
+                Gap::new(SPACE_XS)
+                Padding::new(Edges::new(10.0, 12.0, 10.0, 12.0))
+                Background::new(palette.get_card())
                 Border::new(geo.get_border_width(), palette.get_border())
-                Radius(geo.get_radius_lg())
+                Radius::new(geo.get_radius_lg())
             };
             let table_title_style: Style = style! {
-                FontSize(13.0)
+                FontSize::new(13.0)
                 FontWeight::SemiBold
-                TextColor(palette.get_foreground())
+                TextColor::new(palette.get_foreground())
             };
             view! {
                 column {
@@ -191,22 +246,26 @@ pub fn mount_dynamic_ui_block(
             code,
             highlight_lines,
         } => {
-            let mut block_widget: EuvCodeBlock = EuvCodeBlock::new(code.clone(), live_tok);
-            block_widget.set_language(EuvCodeLanguage::from(language.as_str()));
-            block_widget.set_filename(Some(filename.clone()));
-            block_widget.set_show_line_numbers(true);
-            block_widget.set_highlight_lines(highlight_lines.clone());
-            block_widget.set_size_mode(EuvCodeBlockSizeMode::AutoExpandHeight);
-            let code_node: NodeId = block_widget.mount();
+            let code_node: NodeId = view! {
+                EuvCodeBlock {
+                    code: code.clone()
+                    tokens: live_tok
+                    language: EuvCodeLanguage::from(language.as_str())
+                    filename: filename.clone()
+                    show_line_numbers: true
+                    highlight_lines: highlight_lines.clone()
+                    size_mode: EuvCodeBlockSizeMode::AutoExpandHeight
+                }
+            };
             let card_style: Style = style! {
-                Width(Length::Percent(100.0))
+                Width::new(Length::Percent(100.0))
                 FlexDirection::Column
-                Gap(SPACE_XS)
+                Gap::new(SPACE_XS)
             };
             let title_style: Style = style! {
-                FontSize(12.5)
+                FontSize::new(12.5)
                 FontWeight::SemiBold
-                TextColor(palette.get_foreground())
+                TextColor::new(palette.get_foreground())
             };
             view! {
                 column {
@@ -232,12 +291,16 @@ pub fn mount_dynamic_ui_block(
             } else {
                 DiffViewMode::Unified
             };
-            let diff_node: NodeId =
-                EuvDiffViewer::new(old_text.clone(), new_text.clone(), live_tok)
-                    .old_title(old_title.clone())
-                    .new_title(new_title.clone())
-                    .mode(diff_mode)
-                    .mount();
+            let diff_node: NodeId = view! {
+                EuvDiffViewer {
+                    old_text: old_text.clone()
+                    new_text: new_text.clone()
+                    tokens: live_tok
+                    old_title: old_title.clone()
+                    new_title: new_title.clone()
+                    mode: diff_mode
+                }
+            };
             view! {
                 EuvCard {
                     title: title.clone()
@@ -247,11 +310,15 @@ pub fn mount_dynamic_ui_block(
             }
         }
         DynamicUiBlock::JsonInspector { title, json_source } => {
-            EuvJsonTree::new(json_source.clone(), live_tok)
-                .title(title.clone())
-                .default_expand_depth(2)
-                .show_search(true)
-                .mount()
+            view! {
+                EuvJsonTree {
+                    source: json_source.clone()
+                    tokens: live_tok
+                    title: title.clone()
+                    default_expand_depth: 2
+                    show_search: true
+                }
+            }
         }
         DynamicUiBlock::Questionnaire {
             id,
@@ -271,8 +338,8 @@ pub fn mount_dynamic_ui_block(
                 }
             };
             let (q_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
-                Effect::new(move || {
-                    if let Some(idx) = selected.get()
+                watch!((selected) => move |selected_opt: Option<usize>| {
+                    if let Some(idx) = selected_opt
                         && let Some(chosen) = options_clone.get(idx)
                     {
                         state_c.push_log(
@@ -297,7 +364,7 @@ pub fn mount_dynamic_ui_block(
             subtitle,
             actions,
         } => {
-            let mut action_row: EuvActionRow = EuvActionRow::new();
+            let mut action_row_nodes: Vec<NodeId> = Vec::with_capacity(actions.len());
             let mut primary_used: bool = false;
             for item in actions.iter() {
                 let cmd_str: String = item.get_command().clone();
@@ -316,36 +383,41 @@ pub fn mount_dynamic_ui_block(
                     } else {
                         item.get_variant()
                     };
-                let mut btn: EuvButton = EuvButton::new(item.get_label().clone(), live_tok);
-                btn = match effective_variant {
-                    DynamicButtonVariant::Primary => btn,
-                    DynamicButtonVariant::Secondary => btn.secondary(),
-                    DynamicButtonVariant::Outline => btn.outline(),
-                    DynamicButtonVariant::Destructive => btn.destructive(),
-                    DynamicButtonVariant::Ghost => btn.ghost(),
+                let btn_variant: EuvButtonVariant = map_dynamic_button_variant(effective_variant);
+                let btn_node: NodeId = view! {
+                    EuvButton {
+                        label: item.get_label().clone()
+                        tokens: live_tok
+                        variant: btn_variant
+                        small()
+                        on_click: on_act
+                    }
                 };
-                let btn_node: NodeId = btn.small().on_click(on_act).mount();
-                action_row = action_row.child(btn_node);
+                action_row_nodes.push(btn_node);
             }
-            let row_node: NodeId = action_row.mount();
+            let row_node: NodeId = view! {
+                EuvActionRow {
+                    ..action_row_nodes
+                }
+            };
             let geo: ThemeGeometry = live_tok.get_geometry();
             let panel_style: Style = style! {
-                Width(Length::Percent(100.0))
+                Width::new(Length::Percent(100.0))
                 FlexDirection::Column
-                Gap(SPACE_XS)
-                Padding(Edges::new(10.0, 14.0, 10.0, 14.0))
-                Background(palette.get_card())
+                Gap::new(SPACE_XS)
+                Padding::new(Edges::new(10.0, 14.0, 10.0, 14.0))
+                Background::new(palette.get_card())
                 Border::new(geo.get_border_width(), palette.get_border())
-                Radius(geo.get_radius_lg())
+                Radius::new(geo.get_radius_lg())
             };
             let title_style: Style = style! {
-                FontSize(13.0)
+                FontSize::new(13.0)
                 FontWeight::SemiBold
-                TextColor(palette.get_foreground())
+                TextColor::new(palette.get_foreground())
             };
             let sub_style: Style = style! {
-                FontSize(12.0)
-                TextColor(palette.get_muted_foreground())
+                FontSize::new(12.0)
+                TextColor::new(palette.get_muted_foreground())
                 TextOverflow::Wrap
             };
             view! {
@@ -434,14 +506,14 @@ pub fn mount_dynamic_ui_block(
                 }
             };
             let caption_style: Style = style! {
-                Width(Length::Percent(100.0))
-                FontSize(13.0)
-                TextColor(palette.get_muted_foreground())
+                Width::new(Length::Percent(100.0))
+                FontSize::new(13.0)
+                TextColor::new(palette.get_muted_foreground())
             };
             let body_col_style: Style = style! {
-                Width(Length::Percent(100.0))
+                Width::new(Length::Percent(100.0))
                 FlexDirection::Column
-                Gap(SPACE_SM)
+                Gap::new(SPACE_SM)
             };
             let body: NodeId = view! {
                 column {
@@ -469,11 +541,15 @@ pub fn mount_dynamic_ui_block(
                     EuvDescriptionItem::new(kv.get_key().clone(), kv.get_value().clone())
                 })
                 .collect();
-            EuvDescriptions::new(desc_items, live_tok)
-                .title(title.clone())
-                .columns(2)
-                .bordered(true)
-                .mount()
+            view! {
+                EuvDescriptions {
+                    title: title.clone()
+                    items: desc_items
+                    columns: 2
+                    bordered: true
+                    tokens: live_tok
+                }
+            }
         }
         DynamicUiBlock::ApprovalGate {
             approval_id,
@@ -481,15 +557,17 @@ pub fn mount_dynamic_ui_block(
             command_or_path,
             risk_summary,
             allow_yolo_shortcut,
-        } => mount_approval_gate_card(
-            approval_id,
-            title,
-            command_or_path,
-            risk_summary,
-            *allow_yolo_shortcut,
-            state,
-            live_tok,
-        ),
+        } => view! {
+            ApprovalGateCard {
+                approval_id: approval_id.as_str()
+                title: title.as_str()
+                command_or_path: command_or_path.as_str()
+                risk_summary: risk_summary.as_str()
+                allow_yolo_shortcut: *allow_yolo_shortcut
+                state: state.clone()
+                tokens: live_tok
+            }
+        },
         DynamicUiBlock::SwarmSummary {
             title,
             goal,
@@ -521,7 +599,13 @@ pub fn mount_dynamic_ui_block(
                     tokens: live_tok
                 }
             };
-            let grid_node: NodeId = EuvStatGrid::new().card(c1).card(c2).card(c3).mount();
+            let grid_node: NodeId = view! {
+                EuvStatGrid {
+                    { c1 }
+                    { c2 }
+                    { c3 }
+                }
+            };
             view! {
                 EuvCard {
                     title: title.clone()
@@ -536,22 +620,32 @@ pub fn mount_dynamic_ui_block(
             url,
             height_px,
             ..
-        } => mount_webview_surface_card(title, url, *height_px, state, live_tok),
+        } => view! {
+            WebviewSurfaceCard {
+                title: title.as_str()
+                url: url.as_str()
+                height_px: *height_px
+                state: state.clone()
+                tokens: live_tok
+            }
+        },
         DynamicUiBlock::LiveEuvApp {
             app_id,
             title,
             initial_state,
             root,
             handlers,
-        } => mount_live_euv_app(
-            app_id,
-            title,
-            initial_state,
-            root,
-            handlers,
-            state,
-            live_tok,
-        ),
+        } => view! {
+            LiveEuvAppView {
+                app_id: app_id.as_str()
+                title: title.as_str()
+                initial_state: initial_state.clone()
+                root: root.as_ref().clone()
+                handlers: handlers.clone()
+                state: state.clone()
+                tokens: live_tok
+            }
+        },
     };
     view! {
         column {
@@ -578,6 +672,44 @@ pub fn mount_dynamic_ui_block(
 /// - `NodeId` - Mounted interactive permission gate card handle.
 #[must_use]
 pub fn mount_approval_gate_card(
+    approval_id: &str,
+    title: &str,
+    command_or_path: &str,
+    risk_summary: &str,
+    allow_yolo_shortcut: bool,
+    state: &AgentClientState,
+    tokens: ThemeTokens,
+) -> NodeId {
+    view! {
+        ApprovalGateCard {
+            approval_id: approval_id
+            title: title
+            command_or_path: command_or_path
+            risk_summary: risk_summary
+            allow_yolo_shortcut: allow_yolo_shortcut
+            state: state.clone()
+            tokens: tokens
+        }
+    }
+}
+
+/// Renders an interactive tool approval gate card backing [`ApprovalGateCard`].
+///
+/// # Arguments
+///
+/// - `&str` - Unique approval request identifier.
+/// - `&str` - Human-readable approval heading.
+/// - `&str` - Command or path requesting approval.
+/// - `&str` - Risk summary text.
+/// - `bool` - Whether the `/yolo` shortcut is shown.
+/// - `&AgentClientState` - Shared reactive client state.
+/// - `ThemeTokens` - Live resolved design tokens.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted interactive permission gate card handle.
+#[must_use]
+pub(crate) fn render_approval_gate_card(
     approval_id: &str,
     title: &str,
     command_or_path: &str,
@@ -614,56 +746,56 @@ pub fn mount_approval_gate_card(
         }
     };
     let title_style: Style = style! {
-        FontSize(13.0)
+        FontSize::new(13.0)
         FontWeight::SemiBold
-        TextColor(heading_fg)
-        FlexGrow(1.0)
-        FlexShrink(1.0)
-        MinWidth(Length::Px(0.0))
+        TextColor::new(heading_fg)
+        FlexGrow::new(1.0)
+        FlexShrink::new(1.0)
+        MinWidth::new(Length::Px(0.0))
         Overflow::Hidden
         TextOverflow::Ellipsis
     };
     let id_tag_style: Style = style! {
         FontFamily::Monospace
-        FontSize(10.5)
-        TextColor(pal.get_muted_foreground())
-        FlexShrink(0.0)
+        FontSize::new(10.5)
+        TextColor::new(pal.get_muted_foreground())
+        FlexShrink::new(0.0)
     };
     let id_label: String = format!("#{approval_id}");
     let head_row_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Row
         FlexWrap::Wrap
         AlignItems::Center
-        Gap(SPACE_XS)
-        Padding(Edges::new(8.0, 12.0, 8.0, 12.0))
-        Background(header_bg)
-        FlexShrink(0.0)
+        Gap::new(SPACE_XS)
+        Padding::new(Edges::new(8.0, 12.0, 8.0, 12.0))
+        Background::new(header_bg)
+        FlexShrink::new(0.0)
     };
     let cmd_text_style: Style = style! {
-        Width(Length::Percent(100.0))
-        MaxWidth(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
+        MaxWidth::new(Length::Percent(100.0))
         FontFamily::Monospace
-        FontSize(12.0)
-        LineHeight(1.42)
-        TextColor(code_fg)
+        FontSize::new(12.0)
+        LineHeight::new(1.42)
+        TextColor::new(code_fg)
         TextOverflow::Wrap
         TextSelectMode::SelectAndCopy
     };
     let cmd_box_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Column
-        Padding(Edges::new(7.0, 10.0, 7.0, 10.0))
-        Background(code_bg)
+        Padding::new(Edges::new(7.0, 10.0, 7.0, 10.0))
+        Background::new(code_bg)
         Border::new(geo.get_border_width(), pal.get_border())
-        Radius(geo.get_radius_sm())
-        FlexShrink(0.0)
+        Radius::new(geo.get_radius_sm())
+        FlexShrink::new(0.0)
     };
     let summary_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FontSize(12.0)
-        LineHeight(1.40)
-        TextColor(summary_fg)
+        Width::new(Length::Percent(100.0))
+        FontSize::new(12.0)
+        LineHeight::new(1.40)
+        TextColor::new(summary_fg)
         TextOverflow::Wrap
     };
     let id_approve: String = approval_id.to_string();
@@ -693,7 +825,7 @@ pub fn mount_approval_gate_card(
             on_click: on_deny
         }
     };
-    let mut row_builder: EuvActionRow = EuvActionRow::new().child(approve_btn);
+    let mut action_nodes: Vec<NodeId> = vec![approve_btn];
     if allow_yolo_shortcut {
         let id_yolo: String = approval_id.to_string();
         let st_yolo: AgentClientState = state.clone();
@@ -709,38 +841,43 @@ pub fn mount_approval_gate_card(
                 on_click: on_yolo
             }
         };
-        row_builder = row_builder.child(yolo_btn);
+        action_nodes.push(yolo_btn);
     }
-    let actions_node: NodeId = row_builder.child(deny_btn).mount();
+    action_nodes.push(deny_btn);
+    let actions_node: NodeId = view! {
+        EuvActionRow {
+            ..action_nodes
+        }
+    };
     let body_col_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Column
-        Gap(SPACE_XS)
-        Padding(Edges::new(8.0, 12.0, 10.0, 12.0))
-        FlexShrink(0.0)
+        Gap::new(SPACE_XS)
+        Padding::new(Edges::new(8.0, 12.0, 10.0, 12.0))
+        FlexShrink::new(0.0)
     };
     let main_col_style: Style = style! {
-        FlexGrow(1.0)
-        FlexShrink(1.0)
-        MinWidth(Length::Px(0.0))
+        FlexGrow::new(1.0)
+        FlexShrink::new(1.0)
+        MinWidth::new(Length::Px(0.0))
         FlexDirection::Column
-        Gap(0.0)
+        Gap::new(0.0)
     };
     let rail_style: Style = style! {
-        Width(Length::Px(GATE_ACCENT_RAIL_PX))
-        FlexShrink(0.0)
+        Width::new(Length::Px(GATE_ACCENT_RAIL_PX))
+        FlexShrink::new(0.0)
         AlignSelf::Stretch
-        Background(warn_bg)
+        Background::new(warn_bg)
     };
     let card_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FlexShrink(0.0)
+        Width::new(Length::Percent(100.0))
+        FlexShrink::new(0.0)
         FlexDirection::Row
         AlignItems::Stretch
-        Gap(0.0)
-        Background(card_bg)
+        Gap::new(0.0)
+        Background::new(card_bg)
         Border::new(1.5, warn_bg)
-        Radius(geo.get_radius_md())
+        Radius::new(geo.get_radius_md())
         Overflow::Hidden
     };
     let cmd_owned: String = command_or_path.to_string();
@@ -798,6 +935,29 @@ pub fn mount_approval_gate_card(
 /// - `NodeId` - Mounted sticky pending-approval dock handle.
 #[must_use]
 pub fn mount_pending_approval_dock(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
+    view! {
+        PendingApprovalDock {
+            state: state.clone()
+            tokens: tokens
+        }
+    }
+}
+
+/// Renders the sticky pending-approval dock backing [`PendingApprovalDock`].
+///
+/// # Arguments
+///
+/// - `&AgentClientState` - Shared reactive client state.
+/// - `ThemeTokens` - Active design tokens.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted sticky pending-approval dock handle.
+#[must_use]
+pub(crate) fn render_pending_approval_dock(
+    state: &AgentClientState,
+    tokens: ThemeTokens,
+) -> NodeId {
     let blocks_sig: Signal<Vec<DynamicUiBlock>> = state.get_dynamic_blocks();
     let has_initial: bool = blocks_sig
         .get_untracked()
@@ -824,10 +984,10 @@ pub fn mount_pending_approval_dock(state: &AgentClientState, tokens: ThemeTokens
         let mut nodes: Vec<NodeId> = Vec::with_capacity(total.min(GATE_DOCK_MAX_VISIBLE) + 2);
         if total > 1 {
             let count_style: Style = style! {
-                FontSize(11.0)
+                FontSize::new(11.0)
                 FontWeight::SemiBold
-                TextColor(pal.get_muted_foreground())
-                FlexShrink(0.0)
+                TextColor::new(pal.get_muted_foreground())
+                FlexShrink::new(0.0)
             };
             let count_label: String = format!("{total} {GATE_DOCK_MULTI_SUFFIX}");
             nodes.push(view! {
@@ -846,23 +1006,25 @@ pub fn mount_pending_approval_dock(state: &AgentClientState, tokens: ThemeTokens
                 allow_yolo_shortcut,
             } = gate
             {
-                nodes.push(mount_approval_gate_card(
-                    approval_id,
-                    title,
-                    command_or_path,
-                    risk_summary,
-                    *allow_yolo_shortcut,
-                    &st_dock,
-                    live_tok,
-                ));
+                nodes.push(view! {
+                    ApprovalGateCard {
+                        approval_id: approval_id.as_str()
+                        title: title.as_str()
+                        command_or_path: command_or_path.as_str()
+                        risk_summary: risk_summary.as_str()
+                        allow_yolo_shortcut: *allow_yolo_shortcut
+                        state: st_dock.clone()
+                        tokens: live_tok
+                    }
+                });
             }
         }
         if total > GATE_DOCK_MAX_VISIBLE {
             let rem: usize = total - GATE_DOCK_MAX_VISIBLE;
             let more_style: Style = style! {
-                FontSize(11.0)
-                TextColor(pal.get_muted_foreground())
-                FlexShrink(0.0)
+                FontSize::new(11.0)
+                TextColor::new(pal.get_muted_foreground())
+                FlexShrink::new(0.0)
             };
             let more_label: String = format!("+{rem} {GATE_DOCK_MORE_SUFFIX}");
             nodes.push(view! {
@@ -878,14 +1040,14 @@ pub fn mount_pending_approval_dock(state: &AgentClientState, tokens: ThemeTokens
     let vp_sig: Signal<Size> = ctx.get_viewport_size();
     let init_max_h: f32 = (vp_sig.get_untracked().get_height() * 0.42).clamp(160.0, 300.0);
     let dock_style: Style = style! {
-        Width(Length::Percent(100.0))
-        MaxHeight(Length::Px(init_max_h))
-        MinHeight(Length::Px(0.0))
+        Width::new(Length::Percent(100.0))
+        MaxHeight::new(Length::Px(init_max_h))
+        MinHeight::new(Length::Px(0.0))
         if has_initial { Display::Flex } else { Display::None }
         FlexDirection::Column
-        Gap(SPACE_XS)
+        Gap::new(SPACE_XS)
         Overflow::Scroll
-        FlexShrink(0.0)
+        FlexShrink::new(0.0)
     };
     let mut dock_node: NodeId = NodeId::default();
     let root: NodeId = view! {
@@ -968,10 +1130,36 @@ pub fn mount_streaming_ui_placeholder(
     bytes_received: usize,
     tokens: ThemeTokens,
 ) -> NodeId {
+    view! {
+        StreamingUiPlaceholder {
+            tag: tag
+            bytes_received: bytes_received
+            tokens: tokens
+        }
+    }
+}
+
+/// Renders the streaming UI placeholder card backing [`StreamingUiPlaceholder`].
+///
+/// # Arguments
+///
+/// - `&str` - Dynamic block tag currently streaming.
+/// - `usize` - Bytes received so far.
+/// - `ThemeTokens` - Live resolved design tokens.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted placeholder card handle.
+#[must_use]
+pub(crate) fn render_streaming_ui_placeholder(
+    tag: &str,
+    bytes_received: usize,
+    tokens: ThemeTokens,
+) -> NodeId {
     let live_tok: ThemeTokens = live_tokens_untracked(tokens);
     let sk_style: Style = style! {
-        Width(Length::Percent(100.0))
-        Height(Length::Px(48.0))
+        Width::new(Length::Percent(100.0))
+        Height::new(Length::Px(48.0))
     };
     let sk_node: NodeId = view! {
         EuvSkeleton {
@@ -980,8 +1168,8 @@ pub fn mount_streaming_ui_placeholder(
         }
     };
     let card_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FlexShrink(0.0)
+        Width::new(Length::Percent(100.0))
+        FlexShrink::new(0.0)
     };
     view! {
         EuvCard {
@@ -1036,6 +1224,38 @@ pub fn mount_webview_surface_card(
     state: &AgentClientState,
     tokens: ThemeTokens,
 ) -> NodeId {
+    view! {
+        WebviewSurfaceCard {
+            title: title
+            url: url
+            height_px: height_px
+            state: state.clone()
+            tokens: tokens
+        }
+    }
+}
+
+/// Renders the interactive webview surface card backing [`WebviewSurfaceCard`].
+///
+/// # Arguments
+///
+/// - `&str` - Card display title.
+/// - `&str` - Target webview URL.
+/// - `f32` - Requested logical height in pixels.
+/// - `&AgentClientState` - Shared reactive client state.
+/// - `ThemeTokens` - Live resolved design tokens.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted interactive WebView surface card node handle.
+#[must_use]
+pub(crate) fn render_webview_surface_card(
+    title: &str,
+    url: &str,
+    height_px: f32,
+    state: &AgentClientState,
+    tokens: ThemeTokens,
+) -> NodeId {
     let init_tok: ThemeTokens = live_tokens_untracked(tokens);
     let pal: ThemePalette = init_tok.get_palette();
     let geo: ThemeGeometry = init_tok.get_geometry();
@@ -1057,84 +1277,92 @@ pub fn mount_webview_surface_card(
     let open_url: String = clean_url.clone();
     let open_title: String = clean_title.clone();
     let st_open: AgentClientState = state.clone();
-    let open_btn: NodeId = EuvButton::new(BTN_OPEN_WEBVIEW.to_string(), init_tok)
-        .small()
-        .on_click(move |_: &UiEvent| {
-            let _: bool = st_open.open_dynamic_webview(&open_url, &open_title);
-        })
-        .mount();
+    let open_btn: NodeId = view! {
+        EuvButton {
+            label: BTN_OPEN_WEBVIEW.to_string()
+            tokens: init_tok
+            small()
+            on_click: move |_: &UiEvent| {
+                let _: bool = st_open.open_dynamic_webview(&open_url, &open_title);
+            }
+        }
+    };
     let reload_url: String = clean_url.clone();
     let reload_title: String = clean_title.clone();
     let st_reload: AgentClientState = state.clone();
-    let reload_btn: NodeId = EuvButton::new(BTN_RELOAD_WEBVIEW.to_string(), init_tok)
-        .outline()
-        .small()
-        .on_click(move |_: &UiEvent| {
-            let _: bool = st_reload.open_dynamic_webview(&reload_url, &reload_title);
-        })
-        .mount();
+    let reload_btn: NodeId = view! {
+        EuvButton {
+            label: BTN_RELOAD_WEBVIEW.to_string()
+            tokens: init_tok
+            outline()
+            small()
+            on_click: move |_: &UiEvent| {
+                let _: bool = st_reload.open_dynamic_webview(&reload_url, &reload_title);
+            }
+        }
+    };
     let card_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Column
-        Gap(SPACE_SM)
-        Padding(Edges::new(10.0, 12.0, 10.0, 12.0))
-        Background(pal.get_card())
+        Gap::new(SPACE_SM)
+        Padding::new(Edges::new(10.0, 12.0, 10.0, 12.0))
+        Background::new(pal.get_card())
         Border::new(geo.get_border_width(), pal.get_border())
-        Radius(geo.get_radius_lg())
-        FlexShrink(0.0)
+        Radius::new(geo.get_radius_lg())
+        FlexShrink::new(0.0)
     };
     let head_row_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Row
         AlignItems::Center
-        Gap(SPACE_XS)
-        FlexShrink(0.0)
+        Gap::new(SPACE_XS)
+        FlexShrink::new(0.0)
     };
     let title_style: Style = style! {
-        FontSize(13.0)
+        FontSize::new(13.0)
         FontWeight::SemiBold
-        TextColor(pal.get_foreground())
-        FlexGrow(1.0)
-        FlexShrink(1.0)
-        MinWidth(Length::Px(0.0))
+        TextColor::new(pal.get_foreground())
+        FlexGrow::new(1.0)
+        FlexShrink::new(1.0)
+        MinWidth::new(Length::Px(0.0))
         Overflow::Hidden
         TextOverflow::Ellipsis
     };
     let url_pill_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Row
         AlignItems::Center
-        Padding(Edges::new(6.0, 10.0, 6.0, 10.0))
-        Background(pal.get_muted())
+        Padding::new(Edges::new(6.0, 10.0, 6.0, 10.0))
+        Background::new(pal.get_muted())
         Border::new(geo.get_border_width(), pal.get_border())
-        Radius(geo.get_radius_sm())
+        Radius::new(geo.get_radius_sm())
         Overflow::Hidden
-        FlexShrink(0.0)
+        FlexShrink::new(0.0)
     };
     let url_text_style: Style = style! {
-        FlexGrow(1.0)
-        FlexShrink(1.0)
-        MinWidth(Length::Px(0.0))
+        FlexGrow::new(1.0)
+        FlexShrink::new(1.0)
+        MinWidth::new(Length::Px(0.0))
         FontFamily::Monospace
-        FontSize(11.5)
-        TextColor(pal.get_foreground())
+        FontSize::new(11.5)
+        TextColor::new(pal.get_foreground())
         Overflow::Hidden
         TextOverflow::Ellipsis
         TextSelectMode::SelectAndCopy
     };
     let caption_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FontSize(11.5)
-        TextColor(pal.get_muted_foreground())
+        Width::new(Length::Percent(100.0))
+        FontSize::new(11.5)
+        TextColor::new(pal.get_muted_foreground())
         TextOverflow::Wrap
     };
     let actions_row_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Row
         FlexWrap::NoWrap
         AlignItems::Center
-        Gap(SPACE_XS)
-        FlexShrink(0.0)
+        Gap::new(SPACE_XS)
+        FlexShrink::new(0.0)
     };
     let a11y_label: String = format!("{WEBVIEW_CARD_A11Y}: {clean_title}");
     view! {
@@ -1845,6 +2073,44 @@ pub fn mount_live_euv_app(
     state: &AgentClientState,
     tokens: ThemeTokens,
 ) -> NodeId {
+    view! {
+        LiveEuvAppView {
+            app_id: app_id
+            title: title
+            initial_state: initial_state.clone()
+            root: root.clone()
+            handlers: handlers.clone()
+            state: state.clone()
+            tokens: tokens
+        }
+    }
+}
+
+/// Renders a live sandboxed dynamic mini-app backing [`LiveEuvAppView`].
+///
+/// # Arguments
+///
+/// - `&str` - Unique live app identifier.
+/// - `&str` - Display title.
+/// - `&BTreeMap<String, Value>` - Initial reactive state map.
+/// - `&EuvDynamicNode` - Declarative root component tree.
+/// - `&BTreeMap<String, Vec<DynamicLogicOp>>` - Named sandboxed event handler pipelines.
+/// - `&AgentClientState` - Shared client state.
+/// - `ThemeTokens` - Live resolved design tokens.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted interactive live app card handle.
+#[must_use]
+pub(crate) fn render_live_euv_app(
+    app_id: &str,
+    title: &str,
+    initial_state: &BTreeMap<String, Value>,
+    root: &EuvDynamicNode,
+    handlers: &BTreeMap<String, Vec<DynamicLogicOp>>,
+    state: &AgentClientState,
+    tokens: ThemeTokens,
+) -> NodeId {
     let init_tok: ThemeTokens = live_tokens_untracked(tokens);
     let pal: ThemePalette = init_tok.get_palette();
     let geo: ThemeGeometry = init_tok.get_geometry();
@@ -1877,29 +2143,29 @@ pub fn mount_live_euv_app(
         init_tok,
     );
     let card_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Column
-        Gap(SPACE_SM)
-        Padding(Edges::new(12.0, 14.0, 12.0, 14.0))
-        Background(pal.get_card())
+        Gap::new(SPACE_SM)
+        Padding::new(Edges::new(12.0, 14.0, 12.0, 14.0))
+        Background::new(pal.get_card())
         Border::new(geo.get_border_width(), pal.get_border())
-        Radius(geo.get_radius_lg())
-        FlexShrink(0.0)
+        Radius::new(geo.get_radius_lg())
+        FlexShrink::new(0.0)
     };
     let head_row_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Row
         AlignItems::Center
-        Gap(SPACE_XS)
-        FlexShrink(0.0)
+        Gap::new(SPACE_XS)
+        FlexShrink::new(0.0)
     };
     let title_style: Style = style! {
-        FontSize(13.5)
+        FontSize::new(13.5)
         FontWeight::SemiBold
-        TextColor(pal.get_foreground())
-        FlexGrow(1.0)
-        FlexShrink(1.0)
-        MinWidth(Length::Px(0.0))
+        TextColor::new(pal.get_foreground())
+        FlexGrow::new(1.0)
+        FlexShrink::new(1.0)
+        MinWidth::new(Length::Px(0.0))
         Overflow::Hidden
         TextOverflow::Ellipsis
     };
@@ -1910,28 +2176,32 @@ pub fn mount_live_euv_app(
         let visible: bool = !toast_sig.get().trim().is_empty();
         let tint_bg: Color = blend_over(lp.get_primary().with_alpha(24), lp.get_card());
         style! {
-            Width(Length::Percent(100.0))
+            Width::new(Length::Percent(100.0))
             if visible { Display::Flex } else { Display::None }
             FlexDirection::Row
             AlignItems::Center
-            Padding(Edges::new(6.0, 10.0, 6.0, 10.0))
-            Background(tint_bg)
+            Padding::new(Edges::new(6.0, 10.0, 6.0, 10.0))
+            Background::new(tint_bg)
             Border::new(lg.get_border_width(), lp.get_border())
-            Radius(lg.get_radius_sm())
-            FlexShrink(0.0)
+            Radius::new(lg.get_radius_sm())
+            FlexShrink::new(0.0)
         }
     };
     let toast_text_style = move || -> Style {
         let lp: ThemePalette = use_live_tokens(init_tok).get_palette();
         style! {
-            FontSize(12.0)
+            FontSize::new(12.0)
             FontWeight::Medium
-            TextColor(lp.get_foreground())
+            TextColor::new(lp.get_foreground())
             TextOverflow::Wrap
         }
     };
     let toast_text = move || -> String { toast_sig.get() };
-    let divider: NodeId = EuvDivider::horizontal(init_tok).mount();
+    let divider: NodeId = view! {
+        EuvDivider {
+            tokens: init_tok
+        }
+    };
     let a11y_label: String = if app_id.trim().is_empty() {
         format!("{LIVE_APP_CARD_A11Y}: {display_title}")
     } else {
@@ -2053,10 +2323,10 @@ fn mount_euv_dynamic_node(
         EuvDynamicNode::Column { gap, children } => {
             let col_gap: f32 = gap.clamp(0.0, 32.0);
             let col_style: Style = style! {
-                Width(Length::Percent(100.0))
+                Width::new(Length::Percent(100.0))
                 FlexDirection::Column
-                Gap(col_gap)
-                FlexShrink(0.0)
+                Gap::new(col_gap)
+                FlexShrink::new(0.0)
             };
             let mounted: Vec<NodeId> = mount_euv_dynamic_children(
                 children,
@@ -2085,12 +2355,12 @@ fn mount_euv_dynamic_node(
                 FlexWrap::NoWrap
             };
             let row_style: Style = style! {
-                Width(Length::Percent(100.0))
+                Width::new(Length::Percent(100.0))
                 FlexDirection::Row
                 wrap_mode
                 AlignItems::Center
-                Gap(row_gap)
-                FlexShrink(0.0)
+                Gap::new(row_gap)
+                FlexShrink::new(0.0)
             };
             let mounted: Vec<NodeId> = mount_euv_dynamic_children(
                 children,
@@ -2113,24 +2383,24 @@ fn mount_euv_dynamic_node(
             children,
         } => {
             let card_style: Style = style! {
-                Width(Length::Percent(100.0))
+                Width::new(Length::Percent(100.0))
                 FlexDirection::Column
-                Gap(SPACE_SM)
-                Padding(Edges::all(SPACE_MD))
-                Background(pal.get_background())
+                Gap::new(SPACE_SM)
+                Padding::new(Edges::all(SPACE_MD))
+                Background::new(pal.get_background())
                 Border::new(geo.get_border_width(), pal.get_border())
-                Radius(geo.get_radius_md())
-                FlexShrink(0.0)
+                Radius::new(geo.get_radius_md())
+                FlexShrink::new(0.0)
             };
             let title_style: Style = style! {
-                FontSize(13.0)
+                FontSize::new(13.0)
                 FontWeight::SemiBold
-                TextColor(pal.get_foreground())
+                TextColor::new(pal.get_foreground())
                 TextOverflow::Wrap
             };
             let sub_style: Style = style! {
-                FontSize(11.5)
-                TextColor(pal.get_muted_foreground())
+                FontSize::new(11.5)
+                TextColor::new(pal.get_muted_foreground())
                 TextOverflow::Wrap
             };
             let title_tpl: String = title.clone();
@@ -2185,12 +2455,12 @@ fn mount_euv_dynamic_node(
             let grid_gap: f32 = gap.clamp(0.0, 24.0);
             let basis_pct: f32 = (100.0 / (cols as f32) - 4.0).max(20.0);
             let grid_style: Style = style! {
-                Width(Length::Percent(100.0))
+                Width::new(Length::Percent(100.0))
                 FlexDirection::Row
                 FlexWrap::Wrap
                 AlignItems::Stretch
-                Gap(grid_gap)
-                FlexShrink(0.0)
+                Gap::new(grid_gap)
+                FlexShrink::new(0.0)
             };
             let mounted: Vec<NodeId> = mount_euv_dynamic_children(
                 children,
@@ -2203,10 +2473,10 @@ fn mount_euv_dynamic_node(
                 .into_iter()
                 .map(|inner_node: NodeId| {
                     let cell_style: Style = style! {
-                        FlexGrow(1.0)
-                        FlexShrink(1.0)
-                        FlexBasis(Length::Percent(basis_pct))
-                        MinWidth(Length::Px(110.0))
+                        FlexGrow::new(1.0)
+                        FlexShrink::new(1.0)
+                        FlexBasis::new(Length::Percent(basis_pct))
+                        MinWidth::new(Length::Px(110.0))
                         FlexDirection::Column
                     };
                     view! {
@@ -2278,16 +2548,16 @@ fn mount_euv_dynamic_node(
                     .collect()
             };
             let wrap_style: Style = style! {
-                Width(Length::Percent(100.0))
+                Width::new(Length::Percent(100.0))
                 FlexDirection::Column
-                Gap(SPACE_SM)
-                FlexShrink(0.0)
+                Gap::new(SPACE_SM)
+                FlexShrink::new(0.0)
             };
             let pane_style: Style = style! {
-                Width(Length::Percent(100.0))
+                Width::new(Length::Percent(100.0))
                 FlexDirection::Column
-                Gap(SPACE_XS)
-                FlexShrink(0.0)
+                Gap::new(SPACE_XS)
+                FlexShrink::new(0.0)
             };
             let root_tabs: NodeId = view! {
                 column {
@@ -2322,19 +2592,23 @@ fn mount_euv_dynamic_node(
             }
             root_tabs
         }
-        EuvDynamicNode::Divider => EuvDivider::horizontal(live_tok).mount(),
+        EuvDynamicNode::Divider => view! {
+            EuvDivider {
+                tokens: live_tok
+            }
+        },
         EuvDynamicNode::Scroll {
             max_height_px,
             children,
         } => {
             let max_h: f32 = max_height_px.clamp(80.0, 800.0);
             let scroll_style: Style = style! {
-                Width(Length::Percent(100.0))
-                MaxHeight(Length::Px(max_h))
+                Width::new(Length::Percent(100.0))
+                MaxHeight::new(Length::Px(max_h))
                 FlexDirection::Column
-                Gap(SPACE_XS)
+                Gap::new(SPACE_XS)
                 Overflow::Scroll
-                FlexShrink(0.0)
+                FlexShrink::new(0.0)
             };
             let mounted: Vec<NodeId> = mount_euv_dynamic_children(
                 children,
@@ -2367,10 +2641,10 @@ fn mount_euv_dynamic_node(
                 FontFamily::Sans
             };
             let txt_style: Style = style! {
-                Width(Length::Percent(100.0))
-                FontSize(12.5)
+                Width::new(Length::Percent(100.0))
+                FontSize::new(12.5)
                 fam
-                TextColor(fg)
+                TextColor::new(fg)
                 TextOverflow::Wrap
             };
             let tpl: String = text.clone();
@@ -2395,10 +2669,10 @@ fn mount_euv_dynamic_node(
                 _ => 13.0,
             };
             let hd_style: Style = style! {
-                Width(Length::Percent(100.0))
-                FontSize(font_sz)
+                Width::new(Length::Percent(100.0))
+                FontSize::new(font_sz)
                 FontWeight::Bold
-                TextColor(pal.get_foreground())
+                TextColor::new(pal.get_foreground())
                 TextOverflow::Wrap
             };
             let tpl: String = text.clone();
@@ -2418,14 +2692,14 @@ fn mount_euv_dynamic_node(
         EuvDynamicNode::Badge { label, tone } => {
             let (bg, fg): (Color, Color) = map_dynamic_tone(*tone).colors(pal);
             let badge_style: Style = style! {
-                Width(Length::FitContent)
-                Padding(Edges::new(3.0, 8.0, 3.0, 8.0))
-                Background(bg)
-                Radius(RADIUS_PILL)
-                FontSize(11.0)
+                Width::new(Length::FitContent)
+                Padding::new(Edges::new(3.0, 8.0, 3.0, 8.0))
+                Background::new(bg)
+                Radius::new(RADIUS_PILL)
+                FontSize::new(11.0)
                 FontWeight::Medium
-                TextColor(fg)
-                FlexShrink(0.0)
+                TextColor::new(fg)
+                FlexShrink::new(0.0)
             };
             let tpl: String = label.clone();
             let lbl_locals: Rc<BTreeMap<String, Value>> = Rc::clone(&repeat_locals);
@@ -2485,8 +2759,8 @@ fn mount_euv_dynamic_node(
                 if !lbl_owned.trim().is_empty() {
                     let expanded: String = interpolate_dynamic_template(&lbl_owned, &map);
                     let lbl_style: Style = style! {
-                        FontSize(11.5)
-                        TextColor(lp.get_muted_foreground())
+                        FontSize::new(11.5)
+                        TextColor::new(lp.get_muted_foreground())
                     };
                     out.push(view! {
                         text {
@@ -2499,10 +2773,10 @@ fn mount_euv_dynamic_node(
                 out
             };
             let prog_col_style: Style = style! {
-                Width(Length::Percent(100.0))
+                Width::new(Length::Percent(100.0))
                 FlexDirection::Column
-                Gap(4.0)
-                FlexShrink(0.0)
+                Gap::new(4.0)
+                FlexShrink::new(0.0)
             };
             view! {
                 column {
@@ -2529,14 +2803,28 @@ fn mount_euv_dynamic_node(
         } => {
             let init_code: String =
                 interpolate_dynamic_template(code, &app_state_sig.get_untracked());
-            let mut widget: EuvCodeBlock = EuvCodeBlock::new(init_code, live_tok);
-            widget.set_language(EuvCodeLanguage::from(language.as_str()));
             if !filename.trim().is_empty() {
-                widget.set_filename(Some(filename.clone()));
+                view! {
+                    EuvCodeBlock {
+                        code: init_code
+                        tokens: live_tok
+                        language: EuvCodeLanguage::from(language.as_str())
+                        filename: filename.clone()
+                        show_line_numbers: true
+                        size_mode: EuvCodeBlockSizeMode::AutoExpandHeight
+                    }
+                }
+            } else {
+                view! {
+                    EuvCodeBlock {
+                        code: init_code
+                        tokens: live_tok
+                        language: EuvCodeLanguage::from(language.as_str())
+                        show_line_numbers: true
+                        size_mode: EuvCodeBlockSizeMode::AutoExpandHeight
+                    }
+                }
             }
-            widget.set_show_line_numbers(true);
-            widget.set_size_mode(EuvCodeBlockSizeMode::AutoExpandHeight);
-            widget.mount()
         }
         EuvDynamicNode::Mermaid { source } => view! {
             EuvMermaid {
@@ -2575,11 +2863,16 @@ fn mount_euv_dynamic_node(
                     col
                 })
                 .collect();
-            EuvDataGrid::new(schema, rows.clone(), live_tok)
-                .page_size(12)
-                .selectable(false)
-                .searchable(true)
-                .mount()
+            view! {
+                EuvDataGrid {
+                    columns: schema
+                    rows: rows.clone()
+                    page_size: 12
+                    selectable: false
+                    searchable: true
+                    tokens: live_tok
+                }
+            }
         }
         EuvDynamicNode::KeyValues { title, items } => {
             let map: BTreeMap<String, Value> = app_state_sig.get_untracked();
@@ -2592,13 +2885,16 @@ fn mount_euv_dynamic_node(
                     )
                 })
                 .collect();
-            let mut widget: EuvDescriptions = EuvDescriptions::new(desc_items, live_tok)
-                .columns(2)
-                .bordered(true);
-            if !title.trim().is_empty() {
-                widget = widget.title(title.clone());
+            let desc_title: String = title.trim().to_string();
+            view! {
+                EuvDescriptions {
+                    title: desc_title
+                    items: desc_items
+                    columns: 2
+                    bordered: true
+                    tokens: live_tok
+                }
             }
-            widget.mount()
         }
         EuvDynamicNode::Canvas {
             width_px,
@@ -2609,13 +2905,13 @@ fn mount_euv_dynamic_node(
             let h: f32 = height_px.clamp(40.0, 640.0);
             let ops_owned: Vec<DynamicCanvasOp> = ops.clone();
             let canvas_style: Style = style! {
-                Width(Length::Percent(100.0))
-                MaxWidth(Length::Px(w))
-                Height(Length::Px(h))
-                Background(pal.get_background())
+                Width::new(Length::Percent(100.0))
+                MaxWidth::new(Length::Px(w))
+                Height::new(Length::Px(h))
+                Background::new(pal.get_background())
                 Border::new(geo.get_border_width(), pal.get_border())
-                Radius(geo.get_radius_md())
-                FlexShrink(0.0)
+                Radius::new(geo.get_radius_md())
+                FlexShrink::new(0.0)
             };
             let painter = move |bounds: Rect, dl: &mut DisplayList| {
                 let lp: ThemePalette = live_tokens_untracked(live_tok).get_palette();
@@ -2756,13 +3052,15 @@ fn mount_euv_dynamic_node(
             let resolved_title: String = interpolate_dynamic_template(title, &map);
             let resolved_url: String = interpolate_dynamic_template(url, &map);
             if !url.contains("{{") && !title.contains("{{") {
-                return mount_webview_surface_card(
-                    &resolved_title,
-                    &resolved_url,
-                    *height_px,
-                    state,
-                    live_tok,
-                );
+                return view! {
+                    WebviewSurfaceCard {
+                        title: resolved_title
+                        url: resolved_url
+                        height_px: *height_px
+                        state: state.clone()
+                        tokens: live_tok
+                    }
+                };
             }
             let title_tpl: String = title.clone();
             let url_tpl: String = url.clone();
@@ -2773,18 +3071,20 @@ fn mount_euv_dynamic_node(
                 let live_map: BTreeMap<String, Value> = app_state_sig.get();
                 let next_title: String = interpolate_dynamic_template(&title_tpl, &live_map);
                 let next_url: String = interpolate_dynamic_template(&url_tpl, &live_map);
-                vec![mount_webview_surface_card(
-                    &next_title,
-                    &next_url,
-                    h_px,
-                    &st_web,
-                    tok_now,
-                )]
+                vec![view! {
+                    WebviewSurfaceCard {
+                        title: next_title
+                        url: next_url
+                        height_px: h_px
+                        state: st_web.clone()
+                        tokens: tok_now
+                    }
+                }]
             };
             let host_style: Style = style! {
-                Width(Length::Percent(100.0))
+                Width::new(Length::Percent(100.0))
                 FlexDirection::Column
-                FlexShrink(0.0)
+                FlexShrink::new(0.0)
             };
             view! {
                 column {
@@ -2811,29 +3111,28 @@ fn mount_euv_dynamic_node(
             let init_btn: Rc<BTreeMap<String, Value>> = Rc::clone(&initial_state);
             let locals_btn: Rc<BTreeMap<String, Value>> = Rc::clone(&repeat_locals);
             let st_btn: AgentClientState = state.clone();
-            let mut btn: EuvButton = EuvButton::new(clean_label, live_tok);
-            btn = match *variant {
-                DynamicButtonVariant::Primary => btn,
-                DynamicButtonVariant::Secondary => btn.secondary(),
-                DynamicButtonVariant::Outline => btn.outline(),
-                DynamicButtonVariant::Destructive => btn.destructive(),
-                DynamicButtonVariant::Ghost => btn.ghost(),
-            };
-            btn.small()
-                .on_click(move |_: &UiEvent| {
-                    if let Some(ops) = handlers_btn.get(&action_owned) {
-                        execute_dynamic_logic_ops_with_context(
-                            ops,
-                            app_state_sig,
-                            toast_sig,
-                            &st_btn,
-                            0,
-                            &init_btn,
-                            &locals_btn,
-                        );
+            let btn_variant: EuvButtonVariant = map_dynamic_button_variant(*variant);
+            view! {
+                EuvButton {
+                    label: clean_label
+                    tokens: live_tok
+                    variant: btn_variant
+                    small()
+                    on_click: move |_: &UiEvent| {
+                        if let Some(ops) = handlers_btn.get(&action_owned) {
+                            execute_dynamic_logic_ops_with_context(
+                                ops,
+                                app_state_sig,
+                                toast_sig,
+                                &st_btn,
+                                0,
+                                &init_btn,
+                                &locals_btn,
+                            );
+                        }
                     }
-                })
-                .mount()
+                }
+            }
         }
         EuvDynamicNode::Input {
             state_key,
@@ -2947,7 +3246,7 @@ fn mount_euv_dynamic_node(
                 .get_untracked()
                 .get(state_key)
                 .and_then(|v: &Value| v.as_f64())
-                .map(|n: f64| (n as f32).clamp(lo, hi))
+                .map(|n: f64| safe_clamp_f32(n as f32, lo, hi))
                 .unwrap_or(lo);
             let slider_sig: Signal<f32> = Signal::new(init_num);
             let slider_node: NodeId = view! {
@@ -2964,7 +3263,7 @@ fn mount_euv_dynamic_node(
                 let _: Effect = Effect::new(move || {
                     let raw: f32 = slider_sig.get();
                     let quantized: f32 =
-                        (((raw - lo) / step_val).round() * step_val + lo).clamp(lo, hi);
+                        safe_clamp_f32(((raw - lo) / step_val).round() * step_val + lo, lo, hi);
                     let mut map: BTreeMap<String, Value> = app_state_sig.get_untracked();
                     let prev: f32 = map
                         .get(&key_to_state)
@@ -2982,7 +3281,7 @@ fn mount_euv_dynamic_node(
                     if let Some(next_num) = map
                         .get(&key_from_state)
                         .and_then(|v: &Value| v.as_f64())
-                        .map(|n: f64| (n as f32).clamp(lo, hi))
+                        .map(|n: f64| safe_clamp_f32(n as f32, lo, hi))
                     {
                         let cur: f32 = slider_sig.get_untracked();
                         if (cur - next_num).abs() > 1e-4 {
@@ -3102,10 +3401,10 @@ fn mount_euv_dynamic_node(
                     .collect()
             };
             let host_style: Style = style! {
-                Width(Length::Percent(100.0))
+                Width::new(Length::Percent(100.0))
                 FlexDirection::Column
-                Gap(SPACE_XS)
-                FlexShrink(0.0)
+                Gap::new(SPACE_XS)
+                FlexShrink::new(0.0)
             };
             view! {
                 column {
@@ -3152,9 +3451,9 @@ fn mount_euv_dynamic_node(
                         return Vec::new();
                     }
                     let empty_style: Style = style! {
-                        Width(Length::Percent(100.0))
-                        FontSize(12.0)
-                        TextColor(lp.get_muted_foreground())
+                        Width::new(Length::Percent(100.0))
+                        FontSize::new(12.0)
+                        TextColor::new(lp.get_muted_foreground())
                         TextOverflow::Wrap
                     };
                     let empty_str: String = interpolate_dynamic_template(&empty_owned, &merged);
@@ -3186,10 +3485,10 @@ fn mount_euv_dynamic_node(
                 rows
             };
             let list_style: Style = style! {
-                Width(Length::Percent(100.0))
+                Width::new(Length::Percent(100.0))
                 FlexDirection::Column
-                Gap(SPACE_XS)
-                FlexShrink(0.0)
+                Gap::new(SPACE_XS)
+                FlexShrink::new(0.0)
             };
             view! {
                 column {
@@ -3220,38 +3519,38 @@ fn mount_euv_dynamic_node(
                 let exp_delta: String = interpolate_dynamic_template(&delta_tpl, &merged);
                 let tone_col: Color = resolve_dynamic_tone_color(stat_tone, lp);
                 let card_style: Style = style! {
-                    Width(Length::Percent(100.0))
+                    Width::new(Length::Percent(100.0))
                     FlexDirection::Column
-                    Gap(4.0)
-                    Padding(Edges::new(10.0, 12.0, 10.0, 12.0))
-                    Background(lp.get_background())
+                    Gap::new(4.0)
+                    Padding::new(Edges::new(10.0, 12.0, 10.0, 12.0))
+                    Background::new(lp.get_background())
                     Border::new(lg.get_border_width(), lp.get_border())
-                    Radius(lg.get_radius_md())
-                    FlexShrink(0.0)
+                    Radius::new(lg.get_radius_md())
+                    FlexShrink::new(0.0)
                 };
                 let top_row_style: Style = style! {
-                    Width(Length::Percent(100.0))
+                    Width::new(Length::Percent(100.0))
                     FlexDirection::Row
                     AlignItems::Center
                     JustifyContent::SpaceBetween
-                    Gap(SPACE_XS)
+                    Gap::new(SPACE_XS)
                 };
                 let lbl_style: Style = style! {
-                    FontSize(11.5)
+                    FontSize::new(11.5)
                     FontWeight::Medium
-                    TextColor(lp.get_muted_foreground())
+                    TextColor::new(lp.get_muted_foreground())
                 };
                 let val_style: Style = style! {
-                    FontSize(20.0)
+                    FontSize::new(20.0)
                     FontWeight::Bold
-                    TextColor(lp.get_foreground())
+                    TextColor::new(lp.get_foreground())
                 };
                 let accent_dot_style: Style = style! {
-                    Width(Length::Px(8.0))
-                    Height(Length::Px(8.0))
-                    Radius(RADIUS_PILL)
-                    Background(tone_col)
-                    FlexShrink(0.0)
+                    Width::new(Length::Px(8.0))
+                    Height::new(Length::Px(8.0))
+                    Radius::new(RADIUS_PILL)
+                    Background::new(tone_col)
+                    FlexShrink::new(0.0)
                 };
                 let has_delta: bool = !exp_delta.trim().is_empty();
                 let delta_badge: NodeId = view! {
@@ -3285,9 +3584,9 @@ fn mount_euv_dynamic_node(
                 }]
             };
             let stat_host_style: Style = style! {
-                Width(Length::Percent(100.0))
+                Width::new(Length::Percent(100.0))
                 FlexDirection::Column
-                FlexShrink(0.0)
+                FlexShrink::new(0.0)
             };
             view! {
                 column {
@@ -3348,10 +3647,10 @@ fn mount_euv_dynamic_node(
             };
             let open_sig: Signal<bool> = Signal::new(*default_open);
             let body_style: Style = style! {
-                Width(Length::Percent(100.0))
+                Width::new(Length::Percent(100.0))
                 FlexDirection::Column
-                Gap(SPACE_XS)
-                FlexShrink(0.0)
+                Gap::new(SPACE_XS)
+                FlexShrink::new(0.0)
             };
             let mounted: Vec<NodeId> = mount_euv_dynamic_children(
                 children,
@@ -3391,17 +3690,19 @@ fn mount_euv_dynamic_node(
                         )
                     })
                     .collect();
-                vec![
-                    EuvDescriptions::new(desc_items, tok_now)
-                        .columns(2)
-                        .bordered(true)
-                        .mount(),
-                ]
+                vec![view! {
+                    EuvDescriptions {
+                        items: desc_items
+                        columns: 2
+                        bordered: true
+                        tokens: tok_now
+                    }
+                }]
             };
             let kv_host_style: Style = style! {
-                Width(Length::Percent(100.0))
+                Width::new(Length::Percent(100.0))
                 FlexDirection::Column
-                FlexShrink(0.0)
+                FlexShrink::new(0.0)
             };
             view! {
                 column {
@@ -3423,13 +3724,13 @@ fn mount_euv_dynamic_node(
             let cmds_owned: Vec<DynamicCanvas2dCommand> = commands.clone();
             let locals_cv: Rc<BTreeMap<String, Value>> = Rc::clone(&repeat_locals);
             let canvas_style: Style = style! {
-                Width(Length::Percent(100.0))
-                MaxWidth(Length::Px(w))
-                Height(Length::Px(h))
-                Background(canvas_bg)
+                Width::new(Length::Percent(100.0))
+                MaxWidth::new(Length::Px(w))
+                Height::new(Length::Px(h))
+                Background::new(canvas_bg)
                 Border::new(geo.get_border_width(), pal.get_border())
-                Radius(geo.get_radius_md())
-                FlexShrink(0.0)
+                Radius::new(geo.get_radius_md())
+                FlexShrink::new(0.0)
             };
             let painter = move |bounds: Rect, dl: &mut DisplayList| {
                 let lp: ThemePalette = live_tokens_untracked(live_tok).get_palette();
@@ -3636,13 +3937,13 @@ fn mount_euv_dynamic_node(
             let dragging: Rc<Cell<bool>> = Rc::new(Cell::new(false));
             let last_pt: Rc<Cell<(f32, f32)>> = Rc::new(Cell::new((0.0, 0.0)));
             let canvas_style: Style = style! {
-                Width(Length::Percent(100.0))
-                Height(Length::Px(VIEWPORT3D_CANVAS_HEIGHT_PX))
-                Background(pal.get_background())
+                Width::new(Length::Percent(100.0))
+                Height::new(Length::Px(VIEWPORT3D_CANVAS_HEIGHT_PX))
+                Background::new(pal.get_background())
                 Border::new(geo.get_border_width(), pal.get_border())
-                Radius(geo.get_radius_md())
+                Radius::new(geo.get_radius_md())
                 CursorIcon::Grab
-                FlexShrink(0.0)
+                FlexShrink::new(0.0)
             };
             let painter = move |bounds: Rect, dl: &mut DisplayList| {
                 let lp: ThemePalette = live_tokens_untracked(live_tok).get_palette();
@@ -3712,14 +4013,18 @@ fn mount_euv_dynamic_node(
                     );
                 })
             });
-            let reset_btn: NodeId = EuvButton::new(BTN_RESET_3D_VIEW.to_string(), live_tok)
-                .outline()
-                .small()
-                .on_click(move |_: &UiEvent| {
-                    let _: bool = yaw_sig.set(init_yaw);
-                    let _: bool = pitch_sig.set(VIEWPORT3D_INIT_PITCH);
-                })
-                .mount();
+            let reset_btn: NodeId = view! {
+                EuvButton {
+                    label: BTN_RESET_3D_VIEW.to_string()
+                    tokens: live_tok
+                    outline()
+                    small()
+                    on_click: move |_: &UiEvent| {
+                        let _: bool = yaw_sig.set(init_yaw);
+                        let _: bool = pitch_sig.set(VIEWPORT3D_INIT_PITCH);
+                    }
+                }
+            };
             let shape_badge: NodeId = view! {
                 EuvBadge {
                     label: shape_label.to_string()
@@ -3728,37 +4033,37 @@ fn mount_euv_dynamic_node(
                 }
             };
             let wrap_style: Style = style! {
-                Width(Length::Percent(100.0))
+                Width::new(Length::Percent(100.0))
                 FlexDirection::Column
-                Gap(SPACE_XS)
-                Padding(Edges::all(SPACE_SM))
-                Background(pal.get_card())
+                Gap::new(SPACE_XS)
+                Padding::new(Edges::all(SPACE_SM))
+                Background::new(pal.get_card())
                 Border::new(geo.get_border_width(), pal.get_border())
-                Radius(geo.get_radius_md())
-                FlexShrink(0.0)
+                Radius::new(geo.get_radius_md())
+                FlexShrink::new(0.0)
             };
             let head_style: Style = style! {
-                Width(Length::Percent(100.0))
+                Width::new(Length::Percent(100.0))
                 FlexDirection::Row
                 AlignItems::Center
                 JustifyContent::SpaceBetween
-                Gap(SPACE_XS)
+                Gap::new(SPACE_XS)
             };
             let title_grp_style: Style = style! {
                 FlexDirection::Row
                 AlignItems::Center
-                Gap(SPACE_XS)
-                FlexShrink(1.0)
-                MinWidth(Length::Px(0.0))
+                Gap::new(SPACE_XS)
+                FlexShrink::new(1.0)
+                MinWidth::new(Length::Px(0.0))
             };
             let title_style: Style = style! {
-                FontSize(12.5)
+                FontSize::new(12.5)
                 FontWeight::SemiBold
-                TextColor(pal.get_foreground())
+                TextColor::new(pal.get_foreground())
             };
             let hint_style: Style = style! {
-                FontSize(11.0)
-                TextColor(pal.get_muted_foreground())
+                FontSize::new(11.0)
+                TextColor::new(pal.get_muted_foreground())
             };
             let vp_card: NodeId = view! {
                 column {

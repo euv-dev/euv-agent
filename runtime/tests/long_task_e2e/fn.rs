@@ -179,16 +179,21 @@ fn assert_valid_wire_alternation(step_num: usize, payload: &Value, expected_syst
         "step {step_num} must keep static system prefix bit-exact"
     );
     let mut prev_role: &str = "system";
+    let mut seen_non_system: bool = false;
     let mut pending_tool_ids: Vec<String> = Vec::new();
     for (idx, msg) in msgs.iter().enumerate().skip(1) {
         let role: &str = msg
             .get("role")
             .and_then(|v: &Value| v.as_str())
             .unwrap_or("");
-        assert_ne!(
-            role, "system",
-            "step {step_num} msg {idx}: unexpected mid-conversation system message"
-        );
+        if role == "system" {
+            assert!(
+                !seen_non_system,
+                "step {step_num} msg {idx}: unexpected mid-conversation system message"
+            );
+            continue;
+        }
+        seen_non_system = true;
         if role == "tool" {
             assert!(
                 prev_role == "assistant" || prev_role == "tool",
@@ -595,7 +600,12 @@ fn live_15_step_long_running_autonomous_agent_task_over_sse_with_compaction_a2a_
         "step 8 must receive Recovery coach hint from intentional step 7 edit_file mismatch"
     );
     let step10_msgs: &Vec<Value> = reqs[9]["messages"].as_array().unwrap();
-    let step10_compact_msg: &str = step10_msgs[1]["content"].as_str().unwrap_or("");
+    let step10_compact_msg: &str = step10_msgs
+        .iter()
+        .find(|m: &&Value| m.get("role").and_then(|v: &Value| v.as_str()) != Some("system"))
+        .and_then(|m: &Value| m.get("content"))
+        .and_then(|v: &Value| v.as_str())
+        .unwrap_or("");
     assert!(
         step10_compact_msg.contains(COMPACT_LLM_SUMMARY_PREFIX),
         "step 10 must trigger mid-turn Charter-Preserving Compaction after 82% occupancy"

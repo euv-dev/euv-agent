@@ -148,3 +148,15 @@ pub(crate) const TERM_PLAN_DOT_PX: f32 = 7.0;
 
 /// Maximum number of most-recent matching log rows materialized in the scroll list.
 pub(crate) const TERM_MAX_RENDERED_LOGS: usize = 250;
+
+/// Template token replaced with the interrupted command line in the terminal recovery banner.
+pub(crate) const TERM_RECOVERY_TPL_CMD: &str = "{cmd}";
+
+/// Template token replaced with the restored command count in the terminal recovery banner.
+pub(crate) const TERM_RECOVERY_TPL_COUNT: &str = "{count}";
+
+/// Template token replaced with the restored working directory in the terminal recovery banner.
+pub(crate) const TERM_RECOVERY_TPL_CWD: &str = "{cwd}";
+
+/// Accessibility label for the cold-start terminal session recovery banner.
+pub(crate) const TERM_RECOVERY_BANNER_A11Y: &str = "Restored terminal session recovery banner";

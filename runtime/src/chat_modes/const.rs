@@ -4,10 +4,6 @@ pub const SWARM_BOARD_DONE_MARKER: &str = "[done]";
 /// Timestamp format string used for inline Swarm board posts.
 pub(crate) const CHAT_MODE_BOARD_TS_FMT: &str = "%H:%M:%S";
 
-/// Diagnostic message used only if a single-threaded WebAssembly RwLock is unexpectedly contended.
-#[cfg(target_arch = "wasm32")]
-pub(crate) const ERR_SWARM_BOARD_LOCK: &str = "swarm board RwLock contended";
-
 /// Subcommand keyword toggling the inline Swarm Board card in Chat.
 pub(crate) const SUBCMD_BOARD: &str = "board";
 

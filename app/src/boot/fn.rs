@@ -139,7 +139,13 @@ pub fn create_agent_app_with_viewport(
     let state: AgentClientState =
         AgentClientState::initialize(workspace_root, user_home, dev_platform, permission_mode);
     let mount_state: AgentClientState = state.clone();
-    let _: NodeId = app.mount(move || mount_agent_root(&mount_state));
+    let _: NodeId = app.mount(move || {
+        view! {
+            AgentWorkspaceRoot {
+                state: mount_state.clone()
+            }
+        }
+    });
     Ok((app, state))
 }
 
@@ -211,7 +217,13 @@ pub fn create_agent_app_for_platform_with_home(
         spec.get_permission_mode(),
     );
     let mount_state: AgentClientState = state.clone();
-    let _: NodeId = app.mount(move || mount_agent_root(&mount_state));
+    let _: NodeId = app.mount(move || {
+        view! {
+            AgentWorkspaceRoot {
+                state: mount_state.clone()
+            }
+        }
+    });
     Ok((app, state))
 }
 
@@ -291,6 +303,14 @@ pub fn create_agent_app_for_mobile_host(
                     let _: bool = dispatch_native_action(NATIVE_ACTION_CAPTURE_SCREEN, "", "");
                 }
             },
+        );
+        register_platform_audio_output_route_hooks(
+            None,
+            Some(Arc::new(|route: AudioOutputRoute| {
+                let _: bool =
+                    dispatch_native_action(NATIVE_ACTION_SET_AUDIO_ROUTE, route.as_wire_str(), "");
+                Some(route)
+            })),
         );
     }
     Ok((app, state))

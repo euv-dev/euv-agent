@@ -216,28 +216,28 @@ where
     };
     let border_color: Color = pal.get_border();
     let lbl_style: Style = style! {
-        FontSize(12.0)
+        FontSize::new(12.0)
         FontWeight::Medium
-        TextColor(base_fg)
+        TextColor::new(base_fg)
         PointerEvents::None
     };
     let btn_style: Style = style! {
-        Width(Length::FitContent)
-        Height(Length::Px(TERM_PILL_HEIGHT))
+        Width::new(Length::FitContent)
+        Height::new(Length::Px(TERM_PILL_HEIGHT))
         FlexDirection::Row
         AlignItems::Center
         JustifyContent::Center
-        Padding(Edges::symmetric(0.0, 10.0))
-        Background(idle_bg)
+        Padding::new(Edges::symmetric(0.0, 10.0))
+        Background::new(idle_bg)
         Border::new(geo.get_border_width(), border_color)
-        Radius(RADIUS_PILL)
+        Radius::new(RADIUS_PILL)
         CursorIcon::Pointer
-        FlexShrink(0.0)
+        FlexShrink::new(0.0)
     };
     let hover_paint: PaintStyle = style! {
-        Background(hover_bg)
+        Background::new(hover_bg)
         Border::new(geo.get_border_width(), border_color)
-        Radius(RADIUS_PILL)
+        Radius::new(RADIUS_PILL)
     }
     .get_paint();
     let lbl_owned: String = label.to_string();
@@ -310,10 +310,10 @@ where
         pal.get_muted_foreground().with_alpha(150)
     };
     let dot_style: Style = style! {
-        Width(Length::Px(TERM_PLAN_DOT_PX))
-        Height(Length::Px(TERM_PLAN_DOT_PX))
+        Width::new(Length::Px(TERM_PLAN_DOT_PX))
+        Height::new(Length::Px(TERM_PLAN_DOT_PX))
         PointerEvents::None
-        FlexShrink(0.0)
+        FlexShrink::new(0.0)
     };
     let paint_dot = move |bounds: Rect, dl: &mut DisplayList| {
         let live_tok: ThemeTokens = live_tokens_untracked(tokens);
@@ -330,28 +330,28 @@ where
         });
     };
     let lbl_style: Style = style! {
-        FontSize(12.0)
+        FontSize::new(12.0)
         FontWeight::Medium
-        TextColor(fg_color)
+        TextColor::new(fg_color)
         PointerEvents::None
     };
     let btn_style: Style = style! {
-        Width(Length::FitContent)
-        Height(Length::Px(TERM_PILL_HEIGHT))
+        Width::new(Length::FitContent)
+        Height::new(Length::Px(TERM_PILL_HEIGHT))
         FlexDirection::Row
         AlignItems::Center
-        Gap(6.0)
-        Padding(Edges::symmetric(0.0, 11.0))
-        Background(idle_bg)
+        Gap::new(6.0)
+        Padding::new(Edges::symmetric(0.0, 11.0))
+        Background::new(idle_bg)
         Border::new(geo.get_border_width(), border_color)
-        Radius(RADIUS_PILL)
+        Radius::new(RADIUS_PILL)
         CursorIcon::Pointer
-        FlexShrink(0.0)
+        FlexShrink::new(0.0)
     };
     let hover_paint: PaintStyle = style! {
-        Background(hover_bg)
+        Background::new(hover_bg)
         Border::new(geo.get_border_width(), border_color)
-        Radius(RADIUS_PILL)
+        Radius::new(RADIUS_PILL)
     }
     .get_paint();
     let btn: NodeId = view! {
@@ -430,10 +430,10 @@ fn mount_expandable_log_row(
     let muted_fg: Color = pal.readable_foreground_with(pal.get_muted_foreground(), idle_bg);
     let chev_base_fg: Color = muted_fg;
     let chev_style: Style = style! {
-        Width(Length::Px(TERM_CHEVRON_PX))
-        Height(Length::Px(TERM_CHEVRON_PX))
+        Width::new(Length::Px(TERM_CHEVRON_PX))
+        Height::new(Length::Px(TERM_CHEVRON_PX))
         PointerEvents::None
-        FlexShrink(0.0)
+        FlexShrink::new(0.0)
     };
     let paint_chev = move |bounds: Rect, dl: &mut DisplayList| {
         let live_tok: ThemeTokens = live_tokens_untracked(tokens);
@@ -441,32 +441,32 @@ fn mount_expandable_log_row(
         draw_disclosure_chevron(is_expanded, bounds, dl, fg);
     };
     let ts_style: Style = style! {
-        Width(Length::Px(66.0))
-        FlexShrink(0.0)
+        Width::new(Length::Px(66.0))
+        FlexShrink::new(0.0)
         FontFamily::Monospace
-        FontSize(10.5)
-        TextColor(muted_fg)
+        FontSize::new(10.5)
+        TextColor::new(muted_fg)
         Overflow::Hidden
         TextOverflow::Ellipsis
         PointerEvents::None
     };
     let badge_style: Style = style! {
-        Width(Length::Px(48.0))
-        Height(Length::Px(18.0))
-        FlexShrink(0.0)
+        Width::new(Length::Px(48.0))
+        Height::new(Length::Px(18.0))
+        FlexShrink::new(0.0)
         FlexDirection::Row
         JustifyContent::Center
         AlignItems::Center
-        Background(badge_bg)
-        Radius(RADIUS_PILL)
+        Background::new(badge_bg)
+        Radius::new(RADIUS_PILL)
         Overflow::Hidden
         PointerEvents::None
     };
     let badge_txt_style: Style = style! {
         FontFamily::Monospace
-        FontSize(9.5)
+        FontSize::new(9.5)
         FontWeight::Bold
-        TextColor(badge_fg)
+        TextColor::new(badge_fg)
         TextAlign::Center
         TextOverflow::Clip
         PointerEvents::None
@@ -477,42 +477,42 @@ fn mount_expandable_log_row(
         entry.get_source().clone()
     };
     let src_style: Style = style! {
-        Width(Length::Px(88.0))
-        FlexShrink(0.0)
+        Width::new(Length::Px(88.0))
+        FlexShrink::new(0.0)
         FontFamily::Monospace
-        FontSize(11.0)
+        FontSize::new(11.0)
         FontWeight::Medium
-        TextColor(muted_fg)
+        TextColor::new(muted_fg)
         Overflow::Hidden
         TextOverflow::Ellipsis
         PointerEvents::None
     };
     let preview_text: String = term_single_line_preview(entry.get_message().as_str());
     let msg_preview_style: Style = style! {
-        FlexGrow(1.0)
-        FlexShrink(1.0)
-        MinWidth(Length::Px(0.0))
+        FlexGrow::new(1.0)
+        FlexShrink::new(1.0)
+        MinWidth::new(Length::Px(0.0))
         FontFamily::Monospace
-        FontSize(12.0)
-        TextColor(row_fg)
+        FontSize::new(12.0)
+        TextColor::new(row_fg)
         Overflow::Hidden
         TextOverflow::Ellipsis
         PointerEvents::None
     };
     let header_style: Style = style! {
-        Width(Length::Percent(100.0))
-        Height(Length::Px(TERM_LOG_ROW_HEIGHT))
-        FlexShrink(0.0)
+        Width::new(Length::Percent(100.0))
+        Height::new(Length::Px(TERM_LOG_ROW_HEIGHT))
+        FlexShrink::new(0.0)
         FlexDirection::Row
         AlignItems::Center
-        Gap(8.0)
-        Padding(Edges::symmetric(0.0, 10.0))
-        Background(idle_bg)
+        Gap::new(8.0)
+        Padding::new(Edges::symmetric(0.0, 10.0))
+        Background::new(idle_bg)
         Overflow::Hidden
         CursorIcon::Pointer
     };
     let header_hover_paint: PaintStyle = style! {
-        Background(hover_bg)
+        Background::new(hover_bg)
     }
     .get_paint();
     let a11y_prefix: &str = if is_expanded {
@@ -573,10 +573,10 @@ fn mount_expandable_log_row(
         (),
     );
     let sep_style: Style = style! {
-        Width(Length::Percent(100.0))
-        Height(Length::Px(1.0))
-        FlexShrink(0.0)
-        Background(pal.get_border().with_alpha(72))
+        Width::new(Length::Percent(100.0))
+        Height::new(Length::Px(1.0))
+        FlexShrink::new(0.0)
+        Background::new(pal.get_border().with_alpha(72))
     };
     let sep_node: NodeId = view! {
         row {
@@ -584,10 +584,10 @@ fn mount_expandable_log_row(
         }
     };
     let wrap_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FlexShrink(0.0)
+        Width::new(Length::Percent(100.0))
+        FlexShrink::new(0.0)
         FlexDirection::Column
-        Gap(0.0)
+        Gap::new(0.0)
     };
     if !is_expanded {
         return view! {
@@ -605,11 +605,11 @@ fn mount_expandable_log_row(
         pal.readable_foreground_with(pal.get_muted_foreground(), detail_bg);
     let accent_color: Color = term_level_accent_color(entry.get_level(), pal);
     let accent_bar_style: Style = style! {
-        Width(Length::Px(2.5))
-        FlexShrink(0.0)
+        Width::new(Length::Px(2.5))
+        FlexShrink::new(0.0)
         AlignSelf::Stretch
-        Background(accent_color)
-        Radius(RADIUS_PILL)
+        Background::new(accent_color)
+        Radius::new(RADIUS_PILL)
     };
     let meta_text: String = format!(
         "#{} · {} · {} · {}",
@@ -619,13 +619,13 @@ fn mount_expandable_log_row(
         lvl_lbl
     );
     let meta_style: Style = style! {
-        FlexGrow(1.0)
-        FlexShrink(1.0)
-        MinWidth(Length::Px(0.0))
+        FlexGrow::new(1.0)
+        FlexShrink::new(1.0)
+        MinWidth::new(Length::Px(0.0))
         FontFamily::Monospace
-        FontSize(10.5)
+        FontSize::new(10.5)
         FontWeight::Medium
-        TextColor(detail_muted_fg)
+        TextColor::new(detail_muted_fg)
         Overflow::Hidden
         TextOverflow::Ellipsis
     };
@@ -643,39 +643,39 @@ fn mount_expandable_log_row(
     let copy_btn: NodeId =
         mount_term_pill_button(copy_lbl, TERM_COPY_A11Y, is_copied, tokens, on_copy);
     let meta_row_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Row
         JustifyContent::SpaceBetween
         AlignItems::Center
-        Gap(8.0)
-        FlexShrink(0.0)
+        Gap::new(8.0)
+        FlexShrink::new(0.0)
     };
     let full_msg_text: String = entry.get_message().clone();
     let full_msg_style: Style = style! {
-        Width(Length::Percent(100.0))
-        MaxWidth(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
+        MaxWidth::new(Length::Percent(100.0))
         FontFamily::Monospace
-        FontSize(12.0)
-        LineHeight(1.48)
-        TextColor(detail_fg)
+        FontSize::new(12.0)
+        LineHeight::new(1.48)
+        TextColor::new(detail_fg)
         TextOverflow::Wrap
         TextSelectMode::SelectAndCopy
     };
     let detail_col_style: Style = style! {
-        FlexGrow(1.0)
-        FlexShrink(1.0)
-        MinWidth(Length::Px(0.0))
+        FlexGrow::new(1.0)
+        FlexShrink::new(1.0)
+        MinWidth::new(Length::Px(0.0))
         FlexDirection::Column
-        Gap(6.0)
+        Gap::new(6.0)
     };
     let detail_row_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FlexShrink(0.0)
+        Width::new(Length::Percent(100.0))
+        FlexShrink::new(0.0)
         FlexDirection::Row
         AlignItems::Stretch
-        Gap(10.0)
-        Padding(Edges::new(8.0, 12.0, 10.0, 26.0))
-        Background(detail_bg)
+        Gap::new(10.0)
+        Padding::new(Edges::new(8.0, 12.0, 10.0, 26.0))
+        Background::new(detail_bg)
     };
     let detail_node: NodeId = view! {
         row {
@@ -723,6 +723,26 @@ fn mount_expandable_log_row(
 /// - `NodeId` - Mounted terminal workbench panel handle.
 #[must_use]
 pub fn mount_terminal_panel(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
+    view! {
+        TerminalPanel {
+            state: state.clone()
+            tokens: tokens
+        }
+    }
+}
+
+/// Renders the terminal and YOLO command execution panel backing [`TerminalPanel`].
+///
+/// # Arguments
+///
+/// - `&AgentClientState` - Shared reactive client state.
+/// - `ThemeTokens` - Active theme tokens snapshot.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted root scene node handle.
+#[must_use]
+pub(crate) fn render_terminal_panel(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
     let pal: ThemePalette = tokens.get_palette();
     let geo: ThemeGeometry = tokens.get_geometry();
     let initial_mode: PermissionMode = state.get_permission_policy().get_untracked().get_mode();
@@ -759,9 +779,9 @@ pub fn mount_terminal_panel(state: &AgentClientState, tokens: ThemeTokens) -> No
         }
     };
     let target_wrap_style: Style = style! {
-        Width(Length::Px(TERM_TARGET_SEG_WIDTH))
-        MaxWidth(Length::Percent(100.0))
-        FlexShrink(0.0)
+        Width::new(Length::Px(TERM_TARGET_SEG_WIDTH))
+        MaxWidth::new(Length::Percent(100.0))
+        FlexShrink::new(0.0)
         FlexDirection::Column
     };
     let target_wrap: NodeId = view! {
@@ -771,9 +791,9 @@ pub fn mount_terminal_panel(state: &AgentClientState, tokens: ThemeTokens) -> No
         }
     };
     let approval_wrap_style: Style = style! {
-        Width(Length::Px(TERM_APPROVAL_SEG_WIDTH))
-        MaxWidth(Length::Percent(100.0))
-        FlexShrink(0.0)
+        Width::new(Length::Px(TERM_APPROVAL_SEG_WIDTH))
+        MaxWidth::new(Length::Percent(100.0))
+        FlexShrink::new(0.0)
         FlexDirection::Column
     };
     let approval_wrap: NodeId = view! {
@@ -801,8 +821,8 @@ pub fn mount_terminal_panel(state: &AgentClientState, tokens: ThemeTokens) -> No
         vec![pill]
     };
     let plan_slot_style: Style = style! {
-        Width(Length::FitContent)
-        FlexShrink(0.0)
+        Width::new(Length::FitContent)
+        FlexShrink::new(0.0)
         FlexDirection::Row
         AlignItems::Center
     };
@@ -816,8 +836,8 @@ pub fn mount_terminal_panel(state: &AgentClientState, tokens: ThemeTokens) -> No
         FlexDirection::Row
         FlexWrap::Wrap
         AlignItems::Center
-        Gap(8.0)
-        FlexShrink(1.0)
+        Gap::new(8.0)
+        FlexShrink::new(1.0)
     };
     let policy_right: NodeId = view! {
         row {
@@ -827,17 +847,17 @@ pub fn mount_terminal_panel(state: &AgentClientState, tokens: ThemeTokens) -> No
         }
     };
     let policy_bar_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FlexShrink(0.0)
+        Width::new(Length::Percent(100.0))
+        FlexShrink::new(0.0)
         FlexDirection::Row
         FlexWrap::Wrap
         JustifyContent::SpaceBetween
         AlignItems::Center
-        Gap(SPACE_SM)
-        Padding(Edges::symmetric(8.0, 10.0))
-        Background(pal.get_card())
+        Gap::new(SPACE_SM)
+        Padding::new(Edges::symmetric(8.0, 10.0))
+        Background::new(pal.get_card())
         Border::new(geo.get_border_width(), pal.get_border())
-        Radius(geo.get_radius_md())
+        Radius::new(geo.get_radius_md())
     };
     let policy_bar: NodeId = view! {
         row {
@@ -854,9 +874,9 @@ pub fn mount_terminal_panel(state: &AgentClientState, tokens: ThemeTokens) -> No
         }
     };
     let cmd_input_wrap_style: Style = style! {
-        FlexGrow(1.0)
-        FlexShrink(1.0)
-        MinWidth(Length::Px(0.0))
+        FlexGrow::new(1.0)
+        FlexShrink::new(1.0)
+        MinWidth::new(Length::Px(0.0))
         FlexDirection::Column
     };
     let cmd_input_wrap: NodeId = view! {
@@ -871,8 +891,8 @@ pub fn mount_terminal_panel(state: &AgentClientState, tokens: ThemeTokens) -> No
         st_run.run_command(&cmd);
     };
     let run_btn_style: Style = style! {
-        Width(Length::FitContent)
-        FlexShrink(0.0)
+        Width::new(Length::FitContent)
+        FlexShrink::new(0.0)
     };
     let term_loc: AppLocale = state.active_locale_untracked();
     let run_btn: NodeId = view! {
@@ -897,11 +917,11 @@ pub fn mount_terminal_panel(state: &AgentClientState, tokens: ThemeTokens) -> No
         }
     };
     let run_bar_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FlexShrink(0.0)
+        Width::new(Length::Percent(100.0))
+        FlexShrink::new(0.0)
         FlexDirection::Row
         AlignItems::Center
-        Gap(6.0)
+        Gap::new(6.0)
     };
     let run_bar: NodeId = view! {
         row {
@@ -944,8 +964,8 @@ pub fn mount_terminal_panel(state: &AgentClientState, tokens: ThemeTokens) -> No
         FlexDirection::Row
         FlexWrap::Wrap
         AlignItems::Center
-        Gap(6.0)
-        FlexShrink(0.0)
+        Gap::new(6.0)
+        FlexShrink::new(0.0)
     };
     let filter_pills_host: NodeId = view! {
         row {
@@ -961,9 +981,9 @@ pub fn mount_terminal_panel(state: &AgentClientState, tokens: ThemeTokens) -> No
         }
     };
     let search_wrap_style: Style = style! {
-        FlexGrow(1.0)
-        FlexShrink(1.0)
-        MinWidth(Length::Px(110.0))
+        FlexGrow::new(1.0)
+        FlexShrink::new(1.0)
+        MinWidth::new(Length::Px(110.0))
         FlexDirection::Column
     };
     let search_wrap: NodeId = view! {
@@ -1005,10 +1025,10 @@ pub fn mount_terminal_panel(state: &AgentClientState, tokens: ThemeTokens) -> No
             format!("{shown_count} / {total_count}")
         };
         let count_style: Style = style! {
-            FontSize(11.0)
+            FontSize::new(11.0)
             FontWeight::Medium
-            TextColor(live_pal.get_muted_foreground())
-            FlexShrink(0.0)
+            TextColor::new(live_pal.get_muted_foreground())
+            FlexShrink::new(0.0)
         };
         let count_node: NodeId = view! {
             text {
@@ -1046,8 +1066,8 @@ pub fn mount_terminal_panel(state: &AgentClientState, tokens: ThemeTokens) -> No
     let stream_actions_host_style: Style = style! {
         FlexDirection::Row
         AlignItems::Center
-        Gap(6.0)
-        FlexShrink(0.0)
+        Gap::new(6.0)
+        FlexShrink::new(0.0)
     };
     let stream_actions_host: NodeId = view! {
         row {
@@ -1056,14 +1076,14 @@ pub fn mount_terminal_panel(state: &AgentClientState, tokens: ThemeTokens) -> No
         }
     };
     let stream_toolbar_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FlexShrink(0.0)
+        Width::new(Length::Percent(100.0))
+        FlexShrink::new(0.0)
         FlexDirection::Row
         FlexWrap::Wrap
         AlignItems::Center
-        Gap(8.0)
-        Padding(Edges::symmetric(8.0, 10.0))
-        Background(blend_over(pal.get_muted().with_alpha(96), pal.get_card()))
+        Gap::new(8.0)
+        Padding::new(Edges::symmetric(8.0, 10.0))
+        Background::new(blend_over(pal.get_muted().with_alpha(96), pal.get_card()))
     };
     let stream_toolbar: NodeId = view! {
         row {
@@ -1074,10 +1094,10 @@ pub fn mount_terminal_panel(state: &AgentClientState, tokens: ThemeTokens) -> No
         }
     };
     let stream_divider_style: Style = style! {
-        Width(Length::Percent(100.0))
-        Height(Length::Px(1.0))
-        FlexShrink(0.0)
-        Background(pal.get_border())
+        Width::new(Length::Percent(100.0))
+        Height::new(Length::Px(1.0))
+        FlexShrink::new(0.0)
+        Background::new(pal.get_border())
     };
     let stream_divider: NodeId = view! {
         row {
@@ -1116,15 +1136,15 @@ pub fn mount_terminal_panel(state: &AgentClientState, tokens: ThemeTokens) -> No
                 TERM_EMPTY_FILTERED
             };
             let empty_style: Style = style! {
-                Width(Length::Percent(100.0))
-                Padding(Edges::symmetric(28.0, 16.0))
+                Width::new(Length::Percent(100.0))
+                Padding::new(Edges::symmetric(28.0, 16.0))
                 FlexDirection::Column
                 AlignItems::Center
                 JustifyContent::Center
             };
             let empty_txt_style: Style = style! {
-                FontSize(12.5)
-                TextColor(live_pal.get_muted_foreground())
+                FontSize::new(12.5)
+                TextColor::new(live_pal.get_muted_foreground())
                 TextAlign::Center
                 TextOverflow::Wrap
             };
@@ -1159,10 +1179,10 @@ pub fn mount_terminal_panel(state: &AgentClientState, tokens: ThemeTokens) -> No
         row_nodes
     };
     let rows_host_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Column
-        Gap(0.0)
-        Padding(Edges::new(0.0, 0.0, initial_safe.get_bottom().max(SPACE_SM), 0.0))
+        Gap::new(0.0)
+        Padding::new(Edges::new(0.0, 0.0, initial_safe.get_bottom().max(SPACE_SM), 0.0))
     };
     let rows_host: NodeId = view! {
         column {
@@ -1171,10 +1191,10 @@ pub fn mount_terminal_panel(state: &AgentClientState, tokens: ThemeTokens) -> No
         }
     };
     let scroll_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FlexGrow(1.0)
-        FlexShrink(1.0)
-        MinHeight(Length::Px(120.0))
+        Width::new(Length::Percent(100.0))
+        FlexGrow::new(1.0)
+        FlexShrink::new(1.0)
+        MinHeight::new(Length::Px(120.0))
         FlexDirection::Column
         Overflow::Scroll
     };
@@ -1185,15 +1205,15 @@ pub fn mount_terminal_panel(state: &AgentClientState, tokens: ThemeTokens) -> No
         }
     };
     let stream_card_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FlexGrow(1.0)
-        FlexShrink(1.0)
-        MinHeight(Length::Px(220.0))
+        Width::new(Length::Percent(100.0))
+        FlexGrow::new(1.0)
+        FlexShrink::new(1.0)
+        MinHeight::new(Length::Px(220.0))
         FlexDirection::Column
-        Gap(0.0)
-        Background(pal.get_card())
+        Gap::new(0.0)
+        Background::new(pal.get_card())
         Border::new(geo.get_border_width(), pal.get_border())
-        Radius(geo.get_radius_md())
+        Radius::new(geo.get_radius_md())
         Overflow::Hidden
     };
     let stream_card: NodeId = view! {
@@ -1204,18 +1224,158 @@ pub fn mount_terminal_panel(state: &AgentClientState, tokens: ThemeTokens) -> No
             { log_scroll }
         }
     };
-    let panel_style: Style = style! {
-        Width(Length::Percent(100.0))
-        Height(Length::Percent(100.0))
+    let recovered_terms_sig: Signal<Vec<TerminalSessionCheckpoint>> =
+        state.get_recovered_terminal_sessions();
+    let locale_sig: Signal<AppLocale> = state.get_active_locale();
+    let st_rec_term: AgentClientState = state.clone();
+    let build_term_recovery_banner = move || -> Vec<NodeId> {
+        let sessions: Vec<TerminalSessionCheckpoint> = recovered_terms_sig.get();
+        let Some(first) = sessions.first().cloned() else {
+            return Vec::new();
+        };
+        let live_tok: ThemeTokens = use_live_tokens(tokens);
+        let lp: ThemePalette = live_tok.get_palette();
+        let lg: ThemeGeometry = live_tok.get_geometry();
+        let cur_loc: AppLocale = locale_sig.get();
+        let title_str: String = t(cur_loc, I18N_KEY_RECOVERY_TERM_TITLE).to_string();
+        let detail_str: String = if first.get_was_running_at_exit()
+            && let Some(cmd) = first.last_running_command()
+        {
+            t(cur_loc, I18N_KEY_RECOVERY_TERM_RUNNING).replace(TERM_RECOVERY_TPL_CMD, cmd)
+        } else {
+            t(cur_loc, I18N_KEY_RECOVERY_TERM_RESTORED)
+                .replace(
+                    TERM_RECOVERY_TPL_COUNT,
+                    &first.get_command_history().len().to_string(),
+                )
+                .replace(TERM_RECOVERY_TPL_CWD, first.get_working_dir())
+        };
+        let sid_rerun: String = first.get_session_id().clone();
+        let sid_dismiss: String = first.get_session_id().clone();
+        let st_rerun: AgentClientState = st_rec_term.clone();
+        let st_dismiss: AgentClientState = st_rec_term.clone();
+        let has_cmd: bool =
+            first.last_running_command().is_some() || !first.get_command_history().is_empty();
+        let title_style: Style = style! {
+            FontSize::new(12.5)
+            FontWeight::SemiBold
+            TextColor::new(lp.get_foreground())
+        };
+        let detail_style: Style = style! {
+            FontSize::new(11.5)
+            TextColor::new(lp.get_muted_foreground())
+            TextOverflow::Wrap
+        };
+        let text_col_style: Style = style! {
+            FlexGrow::new(1.0)
+            FlexShrink::new(1.0)
+            MinWidth::new(Length::Px(0.0))
+            FlexDirection::Column
+            Gap::new(2.0)
+        };
+        let actions_row_style: Style = style! {
+            FlexDirection::Row
+            AlignItems::Center
+            Gap::new(6.0)
+            FlexShrink::new(0.0)
+        };
+        let dismiss_btn: NodeId = view! {
+            EuvButton {
+                label: t(cur_loc, I18N_KEY_RECOVERY_BTN_DISMISS).to_string()
+                tokens: live_tok
+                outline()
+                small()
+                on_click: move |_: &UiEvent| {
+                    let _: bool = st_dismiss.dismiss_recovered_terminal_session(&sid_dismiss);
+                }
+            }
+        };
+        let actions_row: NodeId = if has_cmd {
+            let rerun_btn: NodeId = view! {
+                EuvButton {
+                    label: t(cur_loc, I18N_KEY_RECOVERY_BTN_RERUN).to_string()
+                    tokens: live_tok
+                    small()
+                    on_click: move |_: &UiEvent| {
+                        let _: bool = st_rerun.rerun_recovered_terminal_command(&sid_rerun);
+                    }
+                }
+            };
+            view! {
+                row {
+                    style: actions_row_style
+                    { rerun_btn }
+                    { dismiss_btn }
+                }
+            }
+        } else {
+            view! {
+                row {
+                    style: actions_row_style
+                    { dismiss_btn }
+                }
+            }
+        };
+        let banner_style: Style = style! {
+            Width::new(Length::Percent(100.0))
+            FlexDirection::Row
+            FlexWrap::Wrap
+            AlignItems::Center
+            JustifyContent::SpaceBetween
+            Gap::new(SPACE_SM)
+            Padding::new(Edges::symmetric(8.0, 12.0))
+            Background::new(blend_over(lp.get_warning().with_alpha(26), lp.get_card()))
+            Border::new(lg.get_border_width(), lp.get_warning().with_alpha(130))
+            Radius::new(lg.get_radius_md())
+            FlexShrink::new(0.0)
+        };
+        let banner: NodeId = view! {
+            row {
+                style: banner_style
+                role: A11yRole::Group
+                a11y_label: TERM_RECOVERY_BANNER_A11Y.to_string()
+                column {
+                    style: text_col_style
+                    text {
+                        style: title_style
+                        { title_str }
+                    }
+                    text {
+                        style: detail_style
+                        { detail_str }
+                    }
+                }
+                { actions_row }
+            }
+        };
+        vec![banner]
+    };
+    let init_has_term_recovery: bool = !recovered_terms_sig.get_untracked().is_empty();
+    let term_recovery_host_style: Style = style! {
+        Width::new(Length::Percent(100.0))
         FlexDirection::Column
-        Gap(SPACE_SM)
-        Padding(Edges::new(12.0, 14.0, SPACE_SM, 14.0))
+        FlexShrink::new(0.0)
+        if init_has_term_recovery { Display::Flex } else { Display::None }
+    };
+    let term_recovery_host: NodeId = view! {
+        column {
+            style: term_recovery_host_style
+            bind_children: build_term_recovery_banner
+        }
+    };
+    let panel_style: Style = style! {
+        Width::new(Length::Percent(100.0))
+        Height::new(Length::Percent(100.0))
+        FlexDirection::Column
+        Gap::new(SPACE_SM)
+        Padding::new(Edges::new(12.0, 14.0, SPACE_SM, 14.0))
     };
     let panel_node: NodeId = view! {
         column {
             style: panel_style
             { policy_bar }
             { run_bar }
+            { term_recovery_host }
             { stream_card }
         }
     };
@@ -1226,7 +1386,28 @@ pub fn mount_terminal_panel(state: &AgentClientState, tokens: ThemeTokens) -> No
     let prev_idx_ui: Rc<Cell<usize>> = Rc::clone(&prev_approval_idx);
     let ctx: Context = current_context();
     let handle_safe: SceneHandle = ctx.get_scene().clone();
+    let handle_rec_vis: SceneHandle = ctx.get_scene().clone();
     let (panel_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        let _: Effect = Effect::new(move || {
+            let show_rec: bool = !recovered_terms_sig.get().is_empty();
+            let next_disp: Display = if show_rec {
+                Display::Flex
+            } else {
+                Display::None
+            };
+            handle_rec_vis.with_write(
+                |tree: &mut SceneTree| {
+                    if let Some(node) = tree.get_node_mut(term_recovery_host) {
+                        let layout: &mut LayoutStyle = node.get_mut_style().get_mut_layout();
+                        if layout.get_display() != next_disp {
+                            let _: &mut LayoutStyle = layout.set_display(next_disp);
+                            tree.mark_dirty(term_recovery_host, DIRTY_LAYOUT | DIRTY_PAINT);
+                        }
+                    }
+                },
+                (),
+            );
+        });
         let _: Effect = Effect::new(move || {
             let safe: SafeAreaInsets = safe_sig.get();
             let next_pad: Edges = Edges::new(0.0, 0.0, safe.get_bottom().max(SPACE_SM), 0.0);

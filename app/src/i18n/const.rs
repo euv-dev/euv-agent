@@ -490,6 +490,15 @@ pub const I18N_KEY_VOICE_MUTED_CAPTION: &str = "voice.muted_caption";
 /// Translation key for Voice Call Speaker toggle button.
 pub const I18N_KEY_VOICE_BTN_SPEAKER: &str = "voice.btn_speaker";
 
+/// Translation key for Voice Call Earpiece audio route caption.
+pub const I18N_KEY_VOICE_BTN_EARPIECE: &str = "voice.btn_earpiece";
+
+/// Translation key for Voice Call Headphones audio route caption.
+pub const I18N_KEY_VOICE_BTN_HEADPHONES: &str = "voice.btn_headphones";
+
+/// Translation key for Voice Call Bluetooth audio route caption.
+pub const I18N_KEY_VOICE_BTN_BLUETOOTH: &str = "voice.btn_bluetooth";
+
 /// Translation key for Voice Call End button.
 pub const I18N_KEY_VOICE_BTN_END: &str = "voice.btn_end";
 
@@ -682,6 +691,51 @@ pub const I18N_KEY_CHAT_TOPOLOGY_EMPTY_HINT: &str = "chat.topology_empty_hint";
 /// Translation key for the live activity status badge inside the Agent Call Topology header.
 pub const I18N_KEY_CHAT_TOPOLOGY_LIVE_BADGE: &str = "chat.topology_live_badge";
 
+/// Translation key for the Fullscreen / Expand button inside the Agent Call Topology panel header.
+pub const I18N_KEY_TOPOLOGY_FULLSCREEN: &str = "chat.topology_fullscreen";
+
+/// Translation key for the accessibility label of the Agent Call Topology Fullscreen button.
+pub const I18N_KEY_TOPOLOGY_FULLSCREEN_A11Y: &str = "chat.topology_fullscreen_a11y";
+
+/// Translation key for the Close button inside the fullscreen Agent Call Topology viewer.
+pub const I18N_KEY_TOPOLOGY_FULLSCREEN_CLOSE: &str = "chat.topology_fullscreen_close";
+
+/// Translation key for the live node/edge summary badge template (`{nodes}`, `{edges}`) in the fullscreen topology header.
+pub const I18N_KEY_TOPOLOGY_FULLSCREEN_SUMMARY: &str = "chat.topology_fullscreen_summary";
+
+/// Translation key for the Fullscreen / Expand icon button on every analytics data chart card.
+pub const I18N_KEY_CHART_FULLSCREEN: &str = "analytics.chart_fullscreen";
+
+/// Translation key for the accessibility label of the chart Fullscreen button.
+pub const I18N_KEY_CHART_FULLSCREEN_A11Y: &str = "analytics.chart_fullscreen_a11y";
+
+/// Translation key for the Close button inside the unified fullscreen chart viewer.
+pub const I18N_KEY_CHART_FULLSCREEN_CLOSE: &str = "analytics.chart_fullscreen_close";
+
+/// Translation key for the Chat cold-start interrupted task recovery banner title.
+pub const I18N_KEY_RECOVERY_CHAT_TITLE: &str = "recovery.chat_banner_title";
+
+/// Translation key for the Chat cold-start interrupted task detail template (`{steps}`).
+pub const I18N_KEY_RECOVERY_CHAT_DETAIL: &str = "recovery.chat_banner_detail";
+
+/// Translation key for the Chat cold-start Resume Task action button.
+pub const I18N_KEY_RECOVERY_BTN_RESUME: &str = "recovery.btn_resume_task";
+
+/// Translation key for the Dismiss recovery banner action button.
+pub const I18N_KEY_RECOVERY_BTN_DISMISS: &str = "recovery.btn_dismiss";
+
+/// Translation key for the Terminal cold-start restored session banner title.
+pub const I18N_KEY_RECOVERY_TERM_TITLE: &str = "recovery.terminal_banner_title";
+
+/// Translation key for the Terminal interrupted running command template (`{cmd}`).
+pub const I18N_KEY_RECOVERY_TERM_RUNNING: &str = "recovery.terminal_banner_running";
+
+/// Translation key for the Terminal restored command history template (`{count}`, `{cwd}`).
+pub const I18N_KEY_RECOVERY_TERM_RESTORED: &str = "recovery.terminal_banner_restored";
+
+/// Translation key for the Terminal Re-run Command action button.
+pub const I18N_KEY_RECOVERY_BTN_RERUN: &str = "recovery.btn_rerun_command";
+
 /// Translation key for Layer 0 (Coordinator) legend label in the Agent Call Topology Graph.
 pub const I18N_KEY_CHAT_TOPOLOGY_LEGEND_COORDINATOR: &str = "chat.topology_legend_coordinator";
 
@@ -717,6 +771,30 @@ pub const I18N_KEY_ANALYTICS_CACHE_WRITE_SUFFIX: &str = "analytics.cache_write_s
 
 /// Translation key for per-model Analytics cache hit badge prefix.
 pub const I18N_KEY_ANALYTICS_MODEL_CACHE_BADGE: &str = "analytics.model_cache_badge";
+
+/// Translation key for Analytics heatmap low-intensity legend label.
+pub const I18N_KEY_ANALYTICS_HEATMAP_LESS: &str = "analytics.heatmap_less";
+
+/// Translation key for Analytics heatmap high-intensity legend label.
+pub const I18N_KEY_ANALYTICS_HEATMAP_MORE: &str = "analytics.heatmap_more";
+
+/// Translation key for Analytics empty model distribution notice.
+pub const I18N_KEY_ANALYTICS_MODELS_EMPTY: &str = "analytics.models_empty";
+
+/// Translation key for Analytics empty sessions notice.
+pub const I18N_KEY_ANALYTICS_SESSIONS_EMPTY: &str = "analytics.sessions_empty";
+
+/// Translation key for Analytics model table column heading.
+pub const I18N_KEY_ANALYTICS_HDR_MODEL: &str = "analytics.hdr_model";
+
+/// Translation key for Analytics share table column heading.
+pub const I18N_KEY_ANALYTICS_HDR_SHARE: &str = "analytics.hdr_share";
+
+/// Translation key for Analytics metrics table column heading.
+pub const I18N_KEY_ANALYTICS_HDR_METRICS: &str = "analytics.hdr_metrics";
+
+/// Translation key for Analytics fallback value when no usage has been recorded.
+pub const I18N_KEY_ANALYTICS_NONE_YET: &str = "analytics.none_yet";
 
 /// Translation key for unified QR generator card title in Settings.
 pub const I18N_KEY_QR_SEC_TITLE: &str = "qr.sec_title";

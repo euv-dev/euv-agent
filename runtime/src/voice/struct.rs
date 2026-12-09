@@ -1,5 +1,12 @@
 use super::*;
 
+/// Pluggable platform audio output route hooks registered by mobile or desktop host bridges.
+#[derive(Default)]
+pub(crate) struct AudioOutputRouteHooks {
+    pub(crate) query_hook: Option<AudioRouteQueryHook>,
+    pub(crate) set_hook: Option<AudioRouteSetHook>,
+}
+
 /// Cached raw 16-bit little-endian PCM synthesis output retained in RAM for 0ms instant replay.
 #[derive(Clone, Data, Debug, Eq, New, PartialEq)]
 pub struct CachedPcmAudio {
@@ -203,6 +210,7 @@ pub(crate) struct VoiceCallInner {
     pub(crate) started_at: Option<Instant>,
     pub(crate) muted: bool,
     pub(crate) speaker_enabled: bool,
+    pub(crate) audio_output_route: AudioOutputRoute,
     pub(crate) user_transcript: String,
     pub(crate) interim_transcript: String,
     pub(crate) ai_transcript: String,

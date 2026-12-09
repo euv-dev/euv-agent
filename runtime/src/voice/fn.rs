@@ -598,25 +598,6 @@ pub fn list_installed_voice_models(models_dir: &Path) -> Vec<String> {
     installed
 }
 
-/// Returns `true` when `bytes` appear to be an accidental HTML error page instead of binary model or archive data.
-///
-/// # Arguments
-///
-/// - `&[u8]` - Leading bytes of a downloaded asset.
-///
-/// # Returns
-///
-/// - `bool` - `true` if leading bytes start with `<!doctype` or `<html`.
-#[cfg(not(target_arch = "wasm32"))]
-#[must_use]
-fn looks_like_html_error_body(bytes: &[u8]) -> bool {
-    let sample_len: usize = bytes.len().min(64);
-    let prefix: String = String::from_utf8_lossy(&bytes[..sample_len])
-        .trim_start()
-        .to_ascii_lowercase();
-    prefix.starts_with(VOICE_HTML_PREFIX_DOCTYPE) || prefix.starts_with(VOICE_HTML_PREFIX_TAG)
-}
-
 /// Returns `true` when `url` points to a compressed archive (`.tar.bz2`, `.tar.gz`, `.tgz`, or `.zip`).
 ///
 /// # Arguments
@@ -705,32 +686,13 @@ fn fetch_http_range_with_retries(
     end: u64,
 ) -> Result<HttpResponse, String> {
     let range_header: String = format!("bytes={start}-{end}");
-    let mut last_err: String = String::new();
-    for attempt in 0..VOICE_DOWNLOAD_MAX_RETRIES {
+    let policy: HttpRetryPolicy = HttpRetryPolicy::default_download();
+    let cancel: AtomicBool = AtomicBool::new(false);
+    send_http_with_retry(&policy, &cancel, url, || {
         let mut req: RequestBuilder = client.get(url);
         let _: &mut RequestBuilder = req.header(VOICE_HEADER_RANGE, &range_header);
-        match req.send() {
-            Ok(resp) => {
-                let code: usize = resp.get_status_code();
-                if code == 206 || code == 200 {
-                    return Ok(resp);
-                }
-                last_err = format!("HTTP {code} for {range_header} from {url}");
-                if code < 500 && code != 429 {
-                    return Err(last_err);
-                }
-            }
-            Err(err) => {
-                last_err = format!("{err}");
-            }
-        }
-        if attempt + 1 < VOICE_DOWNLOAD_MAX_RETRIES {
-            sleep(Duration::from_millis(
-                400u64.saturating_mul((attempt as u64) + 1),
-            ));
-        }
-    }
-    Err(format!("download failed after retries ({last_err})"))
+        req.send()
+    })
 }
 
 /// Streams a remote file at `url` to `dest_path` via atomic `.part` write, HTTP redirect following, 8 MiB `Range` chunking (bypassing the 64 MiB single-response cap), and live progress reporting.
@@ -770,6 +732,7 @@ where
         .parent()
         .unwrap_or_else(|| Path::new("."))
         .join(part_name);
+    let asset_kind: BinaryAssetKind = infer_binary_asset_kind_from_path(dest_path);
     let client: HttpClient = build_voice_download_http_client(VOICE_DOWNLOAD_TIMEOUT_SECS);
     let probe_end: u64 = VOICE_DOWNLOAD_PROBE_BYTES.saturating_sub(1);
     let probe_res: Result<HttpResponse, String> =
@@ -778,14 +741,14 @@ where
         Ok(first_resp) => {
             let status: usize = first_resp.get_status_code();
             let first_bytes: &[u8] = first_resp.bytes();
-            if first_bytes.is_empty() {
-                return Err(format!("downloaded empty file from {url}"));
-            }
-            if looks_like_html_error_body(first_bytes) {
-                return Err(format!(
-                    "server returned HTML page instead of binary asset from {url}"
-                ));
-            }
+            let expected_full_len: Option<u64> = if status == 200 {
+                first_resp
+                    .get_header(HTTP_HEADER_CONTENT_LENGTH)
+                    .and_then(|v: &str| v.trim().parse::<u64>().ok())
+            } else {
+                None
+            };
+            validate_binary_download_payload(first_bytes, expected_full_len, asset_kind)?;
             let mut file: File = File::create(&part_path)
                 .map_err(|err: io::Error| format!("create temp download file failed: {err}"))?;
             file.write_all(first_bytes)
@@ -816,6 +779,12 @@ where
                         })?;
                         written = written.saturating_add(chunk_bytes.len() as u64);
                         on_progress(written, Some(total), "");
+                    }
+                    if written != total {
+                        let _: Result<(), io::Error> = fs::remove_file(&part_path);
+                        return Err(format!(
+                            "{HTTP_ERR_CONTENT_LENGTH_MISMATCH}: expected {total} bytes, got {written}"
+                        ));
                     }
                 }
             } else {
@@ -856,6 +825,16 @@ where
                 if size == 0 {
                     let _: Result<(), io::Error> = fs::remove_file(&part_path);
                     return Err(format!("downloaded empty file from {url}"));
+                }
+                let mut head_buf: [u8; 512] = [0; 512];
+                let head_len: usize = File::open(&part_path)
+                    .and_then(|mut f: File| f.read(&mut head_buf))
+                    .unwrap_or(0);
+                if let Err(val_err) =
+                    validate_binary_download_payload(&head_buf[..head_len], None, asset_kind)
+                {
+                    let _: Result<(), io::Error> = fs::remove_file(&part_path);
+                    return Err(val_err);
                 }
                 fs::rename(&part_path, dest_path)
                     .map_err(|err: io::Error| format!("commit downloaded file failed: {err}"))?;
@@ -4354,25 +4333,24 @@ pub(crate) fn synthesize_openai_to_file(
     let body_bytes: Vec<u8> =
         to_vec(&payload).map_err(|err: Error| format!("encode TTS JSON payload failed: {err}"))?;
     let client: HttpClient = build_voice_http_client(VOICE_HTTP_TIMEOUT_SECS);
-    let mut req: RequestBuilder = client.post(&endpoint);
-    let _: &mut RequestBuilder = req
-        .header(VOICE_HEADER_CONTENT_TYPE, VOICE_CONTENT_TYPE_JSON)
-        .header(VOICE_HEADER_AUTHORIZATION, format!("Bearer {api_key}"))
-        .body(body_bytes);
-    let response: HttpResponse = req
-        .send()
-        .map_err(|err: RequestError| format!("OpenAI TTS request failed: {err}"))?;
-    if !response.is_success() {
-        return Err(format!(
-            "OpenAI TTS HTTP {}: {}",
-            response.get_status_code(),
-            response.text()
-        ));
-    }
+    let policy: HttpRetryPolicy = HttpRetryPolicy::default_api();
+    let cancel: AtomicBool = AtomicBool::new(false);
+    let auth_header: String = format!("Bearer {api_key}");
+    let response: HttpResponse = send_http_with_retry(&policy, &cancel, &endpoint, || {
+        let mut req: RequestBuilder = client.post(&endpoint);
+        let _: &mut RequestBuilder = req
+            .header(VOICE_HEADER_CONTENT_TYPE, VOICE_CONTENT_TYPE_JSON)
+            .header(VOICE_HEADER_AUTHORIZATION, &auth_header)
+            .body(body_bytes.clone());
+        req.send()
+    })?;
     let audio_bytes: &[u8] = response.bytes();
-    if audio_bytes.is_empty() {
-        return Err(format!("OpenAI TTS returned empty audio from {endpoint}"));
-    }
+    let asset_kind: BinaryAssetKind = if prefer_wav {
+        BinaryAssetKind::Wav
+    } else {
+        BinaryAssetKind::AnyBinary
+    };
+    validate_binary_download_payload(audio_bytes, None, asset_kind)?;
     fs::write(output_path, audio_bytes)
         .map_err(|err: io::Error| format!("write OpenAI TTS audio file failed: {err}"))?;
     let voice_name: String = if config.get_tts_voice_name().is_empty() {
@@ -4642,21 +4620,17 @@ fn transcribe_openai_audio(
     );
     let content_type: String = format!("multipart/form-data; boundary={boundary}");
     let client: HttpClient = build_voice_http_client(VOICE_HTTP_TIMEOUT_SECS);
-    let mut req: RequestBuilder = client.post(&endpoint);
-    let _: &mut RequestBuilder = req
-        .header(VOICE_HEADER_CONTENT_TYPE, content_type)
-        .header(VOICE_HEADER_AUTHORIZATION, format!("Bearer {api_key}"))
-        .body(body);
-    let response: HttpResponse = req
-        .send()
-        .map_err(|err: RequestError| format!("OpenAI STT request failed: {err}"))?;
-    if !response.is_success() {
-        return Err(format!(
-            "OpenAI STT HTTP {}: {}",
-            response.get_status_code(),
-            response.text()
-        ));
-    }
+    let policy: HttpRetryPolicy = HttpRetryPolicy::default_api();
+    let cancel: AtomicBool = AtomicBool::new(false);
+    let auth_header: String = format!("Bearer {api_key}");
+    let response: HttpResponse = send_http_with_retry(&policy, &cancel, &endpoint, || {
+        let mut req: RequestBuilder = client.post(&endpoint);
+        let _: &mut RequestBuilder = req
+            .header(VOICE_HEADER_CONTENT_TYPE, &content_type)
+            .header(VOICE_HEADER_AUTHORIZATION, &auth_header)
+            .body(body.clone());
+        req.send()
+    })?;
     let parsed: Value = from_slice::<Value>(response.bytes())
         .map_err(|err: Error| format!("parse OpenAI STT JSON failed: {err}"))?;
     let text: String = parsed
@@ -5134,6 +5108,15 @@ pub fn play_wav_file(audio_path: &Path) -> Result<Child, String> {
 /// - `Result<Child, String>` - Tracked playback child process handle.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn spawn_audio_file_playback(audio_path: &Path) -> Result<Child, String> {
+    let valid_file: bool = fs::metadata(audio_path)
+        .map(|meta: Metadata| meta.is_file() && meta.len() > 0)
+        .unwrap_or(false);
+    if !valid_file {
+        return Err(format!(
+            "{ERR_VOICE_EMPTY_AUDIO_FILE}: {}",
+            audio_path.display()
+        ));
+    }
     #[cfg(target_os = "macos")]
     {
         if let Some(afplay_bin) = resolve_voice_runner_binary(&[VOICE_CMD_AFPLAY]) {
@@ -5222,4 +5205,232 @@ pub(crate) fn spawn_audio_file_playback(audio_path: &Path) -> Result<Child, Stri
     }
     #[cfg(not(target_os = "android"))]
     Err(ERR_VOICE_NO_PLAYER.to_string())
+}
+
+/// Classifies a human-readable OS audio output device name into a canonical [`AudioOutputRoute`].
+///
+/// # Arguments
+///
+/// - `&str` - OS audio output device or transport description string.
+///
+/// # Returns
+///
+/// - `AudioOutputRoute` - Classified output route (`Bluetooth`, `Headphones`, `Earpiece`, or `Speaker`).
+#[must_use]
+pub fn classify_audio_output_device_name(device_name: &str) -> AudioOutputRoute {
+    let lower: String = device_name.trim().to_ascii_lowercase();
+    if lower.is_empty() {
+        return AudioOutputRoute::Speaker;
+    }
+    if AUDIO_ROUTE_BLUETOOTH_KEYWORDS
+        .iter()
+        .any(|kw: &&str| lower.contains(*kw))
+    {
+        return AudioOutputRoute::Bluetooth;
+    }
+    if AUDIO_ROUTE_HEADPHONES_KEYWORDS
+        .iter()
+        .any(|kw: &&str| lower.contains(*kw))
+    {
+        return AudioOutputRoute::Headphones;
+    }
+    if AUDIO_ROUTE_EARPIECE_KEYWORDS
+        .iter()
+        .any(|kw: &&str| lower.contains(*kw))
+    {
+        return AudioOutputRoute::Earpiece;
+    }
+    AudioOutputRoute::Speaker
+}
+
+/// Registers optional platform-specific audio output route query and setter hooks (for example Android `AudioManager` or iOS `AVAudioSession` FFI bridges).
+///
+/// # Arguments
+///
+/// - `Option<AudioRouteQueryHook>` - Optional callback returning the live hardware [`AudioOutputRoute`].
+/// - `Option<AudioRouteSetHook>` - Optional callback switching the OS output route and returning the resulting route.
+pub fn register_platform_audio_output_route_hooks(
+    query_hook: Option<AudioRouteQueryHook>,
+    set_hook: Option<AudioRouteSetHook>,
+) {
+    let lock: &RwLock<AudioOutputRouteHooks> =
+        AUDIO_ROUTE_HOOKS.get_or_init(|| RwLock::new(AudioOutputRouteHooks::default()));
+    if let Some(mut guard) = try_safe_rwlock_write(lock) {
+        guard.query_hook = query_hook;
+        guard.set_hook = set_hook;
+    }
+}
+
+/// Parses macOS `system_profiler SPAudioDataType` text to classify the default output audio route.
+///
+/// # Arguments
+///
+/// - `&str` - Standard output from `system_profiler SPAudioDataType`.
+///
+/// # Returns
+///
+/// - `Option<AudioOutputRoute>` - Detected default output device route when found.
+#[cfg(target_os = "macos")]
+#[must_use]
+fn parse_macos_spaudio_default_output(raw: &str) -> Option<AudioOutputRoute> {
+    let mut current_device: String = String::new();
+    let mut current_is_default: bool = false;
+    let mut current_is_bt: bool = false;
+    for line in raw.lines() {
+        let trimmed: &str = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let lower: String = trimmed.to_ascii_lowercase();
+        if trimmed.ends_with(':') && !trimmed.contains(": ") && line.starts_with("        ") {
+            if current_is_default {
+                if current_is_bt {
+                    return Some(AudioOutputRoute::Bluetooth);
+                }
+                return Some(classify_audio_output_device_name(&current_device));
+            }
+            current_device = trimmed.trim_end_matches(':').to_string();
+            current_is_default = false;
+            current_is_bt = false;
+            continue;
+        }
+        if lower.contains(VOICE_MACOS_DEFAULT_OUTPUT_MARKER) {
+            current_is_default = true;
+        }
+        if lower.contains(VOICE_MACOS_TRANSPORT_BLUETOOTH) {
+            current_is_bt = true;
+        }
+    }
+    if current_is_default {
+        if current_is_bt {
+            return Some(AudioOutputRoute::Bluetooth);
+        }
+        return Some(classify_audio_output_device_name(&current_device));
+    }
+    None
+}
+
+/// Probes the desktop operating system for the active default audio output route without blocking the caller.
+#[cfg(not(target_arch = "wasm32"))]
+fn trigger_nonblocking_desktop_route_probe() {
+    let now_ms: u64 = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d: Duration| d.as_millis() as u64)
+        .unwrap_or(0);
+    let last_ms: u64 = AUDIO_ROUTE_LAST_PROBE_MS.load(Ordering::Acquire);
+    if now_ms.saturating_sub(last_ms) < AUDIO_ROUTE_PROBE_CACHE_TTL_MS {
+        return;
+    }
+    if AUDIO_ROUTE_PROBE_IN_FLIGHT
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return;
+    }
+    AUDIO_ROUTE_LAST_PROBE_MS.store(now_ms, Ordering::Release);
+    let _: JoinHandle<()> = spawn(move || {
+        let _: Result<(), Box<dyn Any + Send>> = catch_unwind(AssertUnwindSafe(|| {
+            #[cfg(target_os = "macos")]
+            {
+                if let Ok(output) = Command::new(VOICE_CMD_SYSTEM_PROFILER)
+                    .arg(VOICE_ARG_SPAUDIO_DATA_TYPE)
+                    .stdin(Stdio::null())
+                    .stderr(Stdio::null())
+                    .output()
+                    && output.status.success()
+                {
+                    let text: Cow<'_, str> = String::from_utf8_lossy(&output.stdout);
+                    if let Some(route) = parse_macos_spaudio_default_output(&text) {
+                        AUDIO_ROUTE_CACHED.store(route.to_u8(), Ordering::Release);
+                    }
+                }
+            }
+            #[cfg(target_os = "linux")]
+            {
+                if let Ok(output) = Command::new(VOICE_CMD_PACTL)
+                    .arg(VOICE_ARG_GET_DEFAULT_SINK)
+                    .stdin(Stdio::null())
+                    .stderr(Stdio::null())
+                    .output()
+                    && output.status.success()
+                {
+                    let text: Cow<'_, str> = String::from_utf8_lossy(&output.stdout);
+                    let route: AudioOutputRoute = classify_audio_output_device_name(&text);
+                    AUDIO_ROUTE_CACHED.store(route.to_u8(), Ordering::Release);
+                }
+            }
+        }));
+        AUDIO_ROUTE_PROBE_IN_FLIGHT.store(false, Ordering::Release);
+    });
+}
+
+/// Detects the currently active hardware [`AudioOutputRoute`] without ever blocking UI frames.
+///
+/// # Returns
+///
+/// - `AudioOutputRoute` - Active route reported by the platform hook or cached non-blocking OS audio probe.
+#[must_use]
+pub fn detect_active_audio_output_route() -> AudioOutputRoute {
+    let hook_opt: Option<AudioRouteQueryHook> = AUDIO_ROUTE_HOOKS
+        .get()
+        .and_then(|lock: &RwLock<AudioOutputRouteHooks>| lock.try_read().ok())
+        .and_then(|guard: RwLockReadGuard<'_, AudioOutputRouteHooks>| guard.query_hook.clone());
+    if let Some(query_hook) = hook_opt
+        && let Some(route) = query_hook()
+    {
+        AUDIO_ROUTE_CACHED.store(route.to_u8(), Ordering::Release);
+        return route;
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    trigger_nonblocking_desktop_route_probe();
+    AudioOutputRoute::from_u8(AUDIO_ROUTE_CACHED.load(Ordering::Acquire))
+}
+
+/// Requests switching the active audio output route via any registered platform hook and updates the cached runtime route.
+///
+/// # Arguments
+///
+/// - `AudioOutputRoute` - Desired audio output route.
+///
+/// # Returns
+///
+/// - `AudioOutputRoute` - Resulting active audio output route confirmed by the host platform or runtime cache.
+#[must_use]
+pub fn set_audio_output_route(route: AudioOutputRoute) -> AudioOutputRoute {
+    let hook_opt: Option<AudioRouteSetHook> = AUDIO_ROUTE_HOOKS
+        .get()
+        .and_then(|lock: &RwLock<AudioOutputRouteHooks>| lock.try_read().ok())
+        .and_then(|guard: RwLockReadGuard<'_, AudioOutputRouteHooks>| guard.set_hook.clone());
+    let applied: AudioOutputRoute = hook_opt
+        .and_then(|set_hook: AudioRouteSetHook| set_hook(route))
+        .unwrap_or(route);
+    AUDIO_ROUTE_CACHED.store(applied.to_u8(), Ordering::Release);
+    applied
+}
+
+/// Cycles from `current` to the next logical hardware [`AudioOutputRoute`], honoring any connected Bluetooth or wired headset before falling back to `Speaker <-> Earpiece`.
+///
+/// # Arguments
+///
+/// - `AudioOutputRoute` - Currently selected audio output route.
+///
+/// # Returns
+///
+/// - `AudioOutputRoute` - Newly applied active audio output route.
+#[must_use]
+pub fn cycle_audio_output_route(current: AudioOutputRoute) -> AudioOutputRoute {
+    let detected: AudioOutputRoute = detect_active_audio_output_route();
+    let target: AudioOutputRoute = match current {
+        AudioOutputRoute::Speaker => {
+            if detected.is_external_headset() {
+                detected
+            } else {
+                AudioOutputRoute::Earpiece
+            }
+        }
+        AudioOutputRoute::Earpiece | AudioOutputRoute::Headphones | AudioOutputRoute::Bluetooth => {
+            AudioOutputRoute::Speaker
+        }
+    };
+    set_audio_output_route(target)
 }

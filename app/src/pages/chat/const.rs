@@ -526,6 +526,15 @@ pub const CHAT_UNREAD_PILL_THRESHOLD_PX: f32 = 48.0;
 /// Stable root node identifier for the primary Coordinator inside the Agent Call Topology Graph.
 pub const CHAT_TOPOLOGY_NODE_COORDINATOR: &str = "coordinator";
 
+/// Guaranteed minimum horizontal gap in logical pixels between adjacent layered DAG topology cards (`>= 24.0px`).
+pub const CHAT_TOPOLOGY_H_GAP_PX: f32 = 28.0;
+
+/// Guaranteed minimum vertical gap in logical pixels between layered DAG topology bands (`>= 36.0px`).
+pub const CHAT_TOPOLOGY_V_GAP_PX: f32 = 44.0;
+
+/// Uniform logical width in pixels for layered DAG topology node cards ensuring deterministic non-overlapping bounds.
+pub const CHAT_TOPOLOGY_CARD_W_PX: f32 = 136.0;
+
 /// Angular tessellation segment count for smooth annular ring progress arc sweeps.
 pub(crate) const CHAT_CONTEXT_RING_SEGMENTS: usize = 36;
 
@@ -591,6 +600,33 @@ pub(crate) const CHAT_TPL_FAILED: &str = "{failed}";
 
 /// Template placeholder token replaced with the call count in topology node detail strings.
 pub(crate) const CHAT_TPL_COUNT: &str = "{count}";
+
+/// Template placeholder token replaced with the node count in topology summary strings.
+pub(crate) const CHAT_TPL_NODES: &str = "{nodes}";
+
+/// Template placeholder token replaced with the edge count in topology summary strings.
+pub(crate) const CHAT_TPL_EDGES: &str = "{edges}";
+
+/// Default role badge for Layer 1 asynchronous sub-agent nodes.
+pub(crate) const CHAT_TOPOLOGY_ROLE_SUBAGENT: &str = "Subagent";
+
+/// Default role badge for Layer 1 paired Remote PC execution target nodes.
+pub(crate) const CHAT_TOPOLOGY_ROLE_REMOTE_PC: &str = "Remote PC";
+
+/// Default role badge for Layer 1 scheduled job nodes.
+pub(crate) const CHAT_TOPOLOGY_ROLE_SCHEDULE: &str = "Schedule";
+
+/// Node ID prefix for Layer 1 asynchronous sub-agent nodes.
+pub(crate) const CHAT_TOPOLOGY_PREFIX_SUBAGENT: &str = "subagent:";
+
+/// Node ID prefix for Layer 1 paired Remote PC execution target nodes.
+pub(crate) const CHAT_TOPOLOGY_PREFIX_REMOTE: &str = "remote:";
+
+/// Node ID prefix for Layer 1 scheduled job nodes.
+pub(crate) const CHAT_TOPOLOGY_PREFIX_SCHEDULE: &str = "sched:";
+
+/// Node ID prefix for Layer 2 active Skill nodes.
+pub(crate) const CHAT_TOPOLOGY_PREFIX_SKILL: &str = "skill:";
 
 /// Default display label for the Layer 0 Coordinator node when no active model identifier is configured.
 pub(crate) const CHAT_TOPOLOGY_ROLE_COORDINATOR: &str = "Coordinator";
@@ -782,3 +818,37 @@ pub(crate) const CHAT_TOPOLOGY_CANVAS_PAD_Y_PX: f32 = 10.0;
 
 /// Maximum character count preserved in a selected topology node output preview snippet.
 pub(crate) const CHAT_TOPOLOGY_PREVIEW_MAX_CHARS: usize = 160;
+
+/// Overlay stack registration name of the fullscreen Agent Call Topology viewer.
+pub(crate) const CHAT_TOPOLOGY_FULLSCREEN_OVERLAY_NAME: &str = "TopologyFullscreenModal";
+
+/// Accessibility label of the fullscreen Agent Call Topology viewer dialog.
+pub(crate) const CHAT_TOPOLOGY_FULLSCREEN_DIALOG_A11Y: &str =
+    "Fullscreen Agent Call Topology Viewer";
+
+/// Compact top padding in logical pixels for the floating bottom chat composer dock (`4.0..=6.0px`).
+pub(crate) const CHAT_COMPOSER_DOCK_PAD_TOP_PX: f32 = 5.0;
+
+/// Estimated logical height of the floating top inspector chip strip for detached popover anchoring and top clearance.
+pub(crate) const CHAT_INSPECTOR_STRIP_CLEARANCE_PX: f32 = 42.0;
+
+/// Minimum symmetric top/bottom safe-scroll clearance in logical pixels reserving room for floating top/bottom chrome.
+pub(crate) const CHAT_SYMMETRIC_CHROME_MIN_PAD_PX: f32 = 136.0;
+
+/// Accessibility label for the full-height invariant chat message scroll viewport.
+pub(crate) const CHAT_STREAM_SCROLL_A11Y: &str = "Chat conversation scroll viewport";
+
+/// Accessibility label for the top safe-scroll spacer inside the chat stream.
+pub(crate) const CHAT_TOP_SPACER_A11Y: &str = "Chat top safe scroll zone";
+
+/// Accessibility label for the bottom safe-scroll spacer inside the chat stream.
+pub(crate) const CHAT_BOTTOM_SPACER_A11Y: &str = "Chat bottom safe scroll zone";
+
+/// Accessibility label for the detached floating top inspector popover container.
+pub(crate) const CHAT_DETACHED_POPOVER_A11Y: &str = "Chat detached inspector popover";
+
+/// Accessibility label for the cold-start interrupted task recovery banner in Chat.
+pub(crate) const CHAT_TASK_RECOVERY_BANNER_A11Y: &str = "Interrupted task recovery banner";
+
+/// Template placeholder replaced with the completed step count in the Chat cold-start recovery banner.
+pub(crate) const CHAT_RECOVERY_TPL_STEPS: &str = "{steps}";

@@ -67,6 +67,15 @@ pub const ICON_KEY_MIC_OFF: &str = "mic_off";
 /// Icon lookup key for muted speaker audio output actions.
 pub const ICON_KEY_VOLUME_OFF: &str = "volume_off";
 
+/// Icon lookup key for phone earpiece / handset receiver audio output routing.
+pub const ICON_KEY_EARPIECE: &str = "earpiece";
+
+/// Icon lookup key for wired or USB headphones audio output routing.
+pub const ICON_KEY_HEADPHONES: &str = "headphones";
+
+/// Icon lookup key for Bluetooth audio output routing.
+pub const ICON_KEY_BLUETOOTH: &str = "bluetooth";
+
 /// Icon lookup key for minimizing full-screen Voice Call into a floating mini-pill.
 pub const ICON_KEY_MINIMIZE_CALL: &str = "minimize_call";
 

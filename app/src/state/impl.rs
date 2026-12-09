@@ -406,6 +406,38 @@ impl AgentClientState {
         let headless_isolated: bool = !has_user_home;
         let threads_store_path: PathBuf = resolve_threads_store_path(&client_config_path);
         let paired_pcs_path: PathBuf = resolve_paired_pcs_store_path(&client_config_path);
+        let cold_start_recovery_path: PathBuf =
+            resolve_cold_start_recovery_path(&client_config_path);
+        let initial_recovery_bundle: ColdStartRecoveryBundle = if headless_isolated {
+            ColdStartRecoveryBundle::default()
+        } else {
+            #[cfg(target_arch = "wasm32")]
+            {
+                web_load_cold_start_recovery()
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                load_cold_start_recovery_and_mark_interrupted(&cold_start_recovery_path)
+            }
+        };
+        let initial_interrupted_tasks: Vec<InFlightTaskCheckpoint> =
+            initial_recovery_bundle.interrupted_tasks();
+        let initial_recovered_terminals: Vec<TerminalSessionCheckpoint> = initial_recovery_bundle
+            .get_terminal_sessions()
+            .iter()
+            .filter(|s: &&TerminalSessionCheckpoint| {
+                s.get_was_running_at_exit() || !s.get_command_history().is_empty()
+            })
+            .cloned()
+            .collect();
+        let initial_terminal_cmd_seed: String = initial_recovered_terminals
+            .first()
+            .and_then(|s: &TerminalSessionCheckpoint| {
+                s.last_running_command()
+                    .map(|c: &str| c.to_string())
+                    .or_else(|| s.get_command_history().last().cloned())
+            })
+            .unwrap_or_default();
         let initial_paired_pcs: Vec<PairedPcProfile> = if headless_isolated {
             Vec::new()
         } else {
@@ -603,6 +635,7 @@ impl AgentClientState {
                 schedule_config_path,
                 preferences_path,
                 voice_config_path,
+                cold_start_recovery_path,
                 headless_isolated,
             }));
         let client: Self = Self {
@@ -719,7 +752,7 @@ impl AgentClientState {
             selected_file_path: Signal::new(None),
             file_preview: Signal::new(None),
             latest_diff: Signal::new(None),
-            terminal_cmd_input: Signal::new(String::new()),
+            terminal_cmd_input: Signal::new(initial_terminal_cmd_seed),
             log_entries: Signal::new(Vec::new()),
             next_log_id: Rc::new(Cell::new(1)),
             progressive_state: Signal::new(initial_progressive),
@@ -782,7 +815,10 @@ impl AgentClientState {
             schedule_engine,
             voice_call_open: Signal::new(false),
             voice_call_minimized: Signal::new(false),
-            voice_call_speaker_enabled: Signal::new(true),
+            voice_call_speaker_enabled: Signal::new(
+                detect_active_audio_output_route().is_speaker(),
+            ),
+            voice_call_audio_route: Signal::new(detect_active_audio_output_route()),
             voice_call_elapsed_secs: Signal::new(0),
             voice_call_controller,
             voice_call_snapshot: Signal::new(initial_voice_call_snapshot),
@@ -821,6 +857,13 @@ impl AgentClientState {
             #[cfg(not(target_arch = "wasm32"))]
             last_vision_refresh: Rc::new(Cell::new(None)),
             chrome_hidden: Signal::new(false),
+            voice_call_mini_pill_pos: Signal::new(None),
+            topology_fullscreen_open: Signal::new(false),
+            chart_fullscreen_open: Signal::new(false),
+            analytics_fullscreen_chart: Signal::new(None),
+            cold_start_recovery_bundle: Signal::new(initial_recovery_bundle),
+            recovered_interrupted_tasks: Signal::new(initial_interrupted_tasks),
+            recovered_terminal_sessions: Signal::new(initial_recovered_terminals.clone()),
             chrome_scroll_tracker: Rc::new(Cell::new(ChromeScrollAutoHideTracker::default())),
             live_config_fingerprints: Rc::new(RefCell::new(BTreeMap::new())),
             #[cfg(not(target_arch = "wasm32"))]
@@ -830,6 +873,13 @@ impl AgentClientState {
         client.sync_shared_config_export();
         client.refresh_live_config_fingerprints();
         client.refresh_composer_telemetry();
+        for term_cp in initial_recovered_terminals.iter() {
+            for line in term_cp.get_output_tail().iter() {
+                if !line.trim().is_empty() {
+                    client.push_log(LogLevel::Info, LOG_SRC_RECOVERY, line.clone());
+                }
+            }
+        }
         client.push_log(LogLevel::Info, LOG_SRC_POLICY, STATUS_READY.to_string());
         client
     }
@@ -1075,7 +1125,49 @@ impl AgentClientState {
             OverlayLayer::VoiceCallOverlay => self.get_voice_call_open(),
             OverlayLayer::ExportModal => self.get_export_modal_open(),
             OverlayLayer::AttachModal => self.get_attach_modal_open(),
+            OverlayLayer::TopologyFullscreenModal => self.get_topology_fullscreen_open(),
+            OverlayLayer::ChartFullscreenModal => self.get_chart_fullscreen_open(),
         }
+    }
+
+    /// Opens the fullscreen 2D-scrollable Agent Call Topology viewer on top of the overlay stack.
+    pub fn open_topology_fullscreen(&self) {
+        self.push_overlay(OverlayLayer::TopologyFullscreenModal);
+    }
+
+    /// Returns a snapshot of all live and completed asynchronous sub-agent tasks for topology inspection.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<AsyncSubAgentTaskRecord>` - Snapshot of scheduled sub-agent tasks.
+    #[must_use]
+    pub fn list_subagent_tasks(&self) -> Vec<AsyncSubAgentTaskRecord> {
+        let Self {
+            subagent_scheduler, ..
+        } = self;
+        subagent_scheduler.list_tasks()
+    }
+
+    /// Closes the fullscreen Agent Call Topology viewer, popping only its own overlay layer.
+    pub fn close_topology_fullscreen(&self) {
+        self.close_overlay(OverlayLayer::TopologyFullscreenModal);
+    }
+
+    /// Opens the unified fullscreen data chart viewer for `kind` on top of the overlay stack.
+    ///
+    /// # Arguments
+    ///
+    /// - `AnalyticsFullscreenChartKind` - Chart kind to expand.
+    pub fn open_chart_fullscreen(&self, kind: AnalyticsFullscreenChartKind) {
+        let _: bool = self
+            .get_analytics_fullscreen_chart()
+            .set_if_changed(Some(kind));
+        self.push_overlay(OverlayLayer::ChartFullscreenModal);
+    }
+
+    /// Closes the unified fullscreen data chart viewer, popping only its own overlay layer.
+    pub fn close_chart_fullscreen(&self) {
+        self.close_overlay(OverlayLayer::ChartFullscreenModal);
     }
 
     /// Pushes `layer` onto the top of the LIFO overlay stack without closing underlying layers.
@@ -1163,7 +1255,13 @@ impl AgentClientState {
         if stack.is_empty() {
             return true;
         }
-        stack.last().copied() == Some(layer)
+        if stack.last().copied() == Some(layer) {
+            return true;
+        }
+        matches!(
+            layer,
+            OverlayLayer::MobileFilesDrawer | OverlayLayer::TabletHistoryDrawer
+        ) && stack.last().copied() == Some(OverlayLayer::CodeViewer)
     }
 
     /// Computes the reactive z-index for `layer` from its position in the LIFO overlay stack.
@@ -1206,6 +1304,8 @@ impl AgentClientState {
             return true;
         }
         for fallback in [
+            OverlayLayer::ChartFullscreenModal,
+            OverlayLayer::TopologyFullscreenModal,
             OverlayLayer::VoiceCallOverlay,
             OverlayLayer::ExportModal,
             OverlayLayer::AttachModal,
@@ -2600,7 +2700,9 @@ impl AgentClientState {
             let Self {
                 active_thread_runs, ..
             } = self;
-            if let Some(run) = active_thread_runs.borrow_mut().get_mut(&active_id) {
+            if let Ok(mut runs) = active_thread_runs.try_borrow_mut()
+                && let Some(run) = runs.get_mut(&active_id)
+            {
                 run.get_mut_queued_prompts().clear();
             }
         }
@@ -2610,7 +2712,9 @@ impl AgentClientState {
                 web_active_thread_runs,
                 ..
             } = self;
-            if let Some(run) = web_active_thread_runs.borrow_mut().get_mut(&active_id) {
+            if let Ok(mut runs) = web_active_thread_runs.try_borrow_mut()
+                && let Some(run) = runs.get_mut(&active_id)
+            {
                 run.get_mut_queued_prompts().clear();
             }
         }
@@ -2733,6 +2837,7 @@ impl AgentClientState {
         let next_gen: u64 = self.get_active_llm_generation().get().wrapping_add(1);
         self.get_active_llm_generation().set(next_gen);
         let active_id: String = self.get_active_thread_id().get_untracked();
+        self.complete_in_flight_task_checkpoint(&active_id);
         #[cfg(not(target_arch = "wasm32"))]
         let (
             streaming_author,
@@ -3343,6 +3448,8 @@ impl AgentClientState {
                         || !reasoning_chunk.is_empty()
                         || has_call_events
                         || has_new_dynamic_blocks;
+                    let text_for_cp: String = streaming_text_snap.clone();
+                    let calls_count_for_cp: usize = live_calls_snap.len();
                     if !delta_chunk.is_empty() {
                         let _: bool = self.get_streaming_msg_content().set(streaming_text_snap);
                     }
@@ -3369,6 +3476,15 @@ impl AgentClientState {
                     }
                     if had_events {
                         self.refresh_composer_telemetry();
+                        if has_call_events {
+                            self.checkpoint_in_flight_task(
+                                &thread_id,
+                                &thread_id,
+                                "",
+                                &text_for_cp,
+                                calls_count_for_cp,
+                            );
+                        }
                     }
                 } else if live_charter_update.is_some() || live_metrics_update.is_some() {
                     self.apply_background_thread_coord_updates(
@@ -3432,6 +3548,7 @@ impl AgentClientState {
     ///
     /// - `FinishedThreadTurn` - Detached completed thread run payload.
     fn finalize_thread_llm_turn(&self, finished: FinishedThreadTurn) {
+        self.complete_in_flight_task_checkpoint(finished.thread_id.as_str());
         let FinishedThreadTurn {
             thread_id,
             outcome,
@@ -5558,8 +5675,8 @@ impl AgentClientState {
                 pending_tool_resumes,
                 ..
             } = self;
-            let mut map: std::cell::RefMut<'_, BTreeMap<String, PendingToolResumeState>> =
-                pending_tool_resumes.borrow_mut();
+            let mut map: RefMut<'_, BTreeMap<String, PendingToolResumeState>> =
+                pending_tool_resumes.try_borrow_mut().ok()?;
             let owner_tid: String =
                 map.iter()
                     .find_map(|(tid, st): (&String, &PendingToolResumeState)| {
@@ -6268,6 +6385,8 @@ impl AgentClientState {
         if trimmed.is_empty() {
             return;
         }
+        let cwd_now: String = self.get_workspace_path().get_untracked();
+        self.checkpoint_terminal_command_start(trimmed, &cwd_now);
         let harness: AgentHarnessKind = self.get_active_harness().get_untracked();
         let origin: String = self.get_engine().device_info().get_device_id().clone();
         let resp: AgentRpcResponse = self.dispatch_target_rpc(AgentRpcRequest::ExecuteCommand {
@@ -6278,12 +6397,33 @@ impl AgentClientState {
         });
         match resp {
             AgentRpcResponse::CommandResult(outcome) => {
+                let mut out_lines: Vec<String> = Vec::new();
+                for line in outcome.get_stdout().lines().take(24) {
+                    out_lines.push(line.to_string());
+                }
+                for line in outcome.get_stderr().lines().take(12) {
+                    out_lines.push(line.to_string());
+                }
+                self.checkpoint_terminal_command_finish(
+                    trimmed,
+                    outcome.get_cwd(),
+                    out_lines,
+                    Some(outcome.get_exit_code()),
+                );
                 self.record_command_outcome(&outcome);
             }
             AgentRpcResponse::Error { message, .. } => {
+                self.checkpoint_terminal_command_finish(
+                    trimmed,
+                    &cwd_now,
+                    vec![message.clone()],
+                    Some(1),
+                );
                 self.push_log(LogLevel::Error, LOG_SRC_EXEC, message);
             }
-            _ => {}
+            _ => {
+                self.checkpoint_terminal_command_finish(trimmed, &cwd_now, Vec::new(), None);
+            }
         }
     }
 
@@ -8116,6 +8256,13 @@ impl AgentClientState {
         let Some(mut profile) = store.active_profile().cloned() else {
             return;
         };
+        let prompt_preview: String = llm_history
+            .iter()
+            .rev()
+            .find(|m: &&LlmChatMessage| m.get_role() == LlmMessageRole::User)
+            .map(|m: &LlmChatMessage| m.get_content().clone())
+            .unwrap_or_default();
+        self.checkpoint_in_flight_task(thread_id, thread_id, &prompt_preview, "", 0);
         let resolved_key: String = self.resolve_runtime_secret(profile.get_api_key());
         profile.set_api_key(resolved_key);
         #[cfg(not(target_arch = "wasm32"))]
@@ -9644,17 +9791,7 @@ impl AgentClientState {
         let Self {
             plugin_registry, ..
         } = self;
-        if let Ok(guard) = plugin_registry.try_read() {
-            return guard;
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            plugin_registry.blocking_read()
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            plugin_registry.try_read().expect(ERR_RUNTIME_LOCK_POISONED)
-        }
+        safe_rwlock_read(plugin_registry)
     }
 
     /// Acquires an exclusive write guard on the microkernel `tokio::sync::RwLock<PluginRegistry>`.
@@ -9666,19 +9803,7 @@ impl AgentClientState {
         let Self {
             plugin_registry, ..
         } = self;
-        if let Ok(guard) = plugin_registry.try_write() {
-            return guard;
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            plugin_registry.blocking_write()
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            plugin_registry
-                .try_write()
-                .expect(ERR_RUNTIME_LOCK_POISONED)
-        }
+        safe_rwlock_write(plugin_registry)
     }
 
     /// Synchronizes reactive `plugin_snapshots` and progressive skill packs from the live [`PluginRegistry`].
@@ -11283,6 +11408,345 @@ impl AgentClientState {
         persistent_paths.borrow().threads_store_path.clone()
     }
 
+    /// Returns the active persistent `cold_start_recovery.json` checkpoint file path.
+    ///
+    /// # Returns
+    ///
+    /// - `PathBuf` - Active cold-start recovery file path.
+    #[must_use]
+    pub fn active_cold_start_recovery_path(&self) -> PathBuf {
+        let Self {
+            persistent_paths, ..
+        } = self;
+        persistent_paths
+            .try_borrow()
+            .map(|p: Ref<'_, PersistentStoragePaths>| p.cold_start_recovery_path.clone())
+            .unwrap_or_else(|_| default_cold_start_recovery_path())
+    }
+
+    /// Atomically persists the current [`ColdStartRecoveryBundle`] to disk (native) or `localStorage` (`wasm32`).
+    pub fn persist_cold_start_recovery(&self) {
+        let isolated: bool = {
+            let Self {
+                persistent_paths, ..
+            } = self;
+            persistent_paths
+                .try_borrow()
+                .map(|p: Ref<'_, PersistentStoragePaths>| p.headless_isolated)
+                .unwrap_or(true)
+        };
+        if isolated {
+            return;
+        }
+        let bundle: ColdStartRecoveryBundle = self.get_cold_start_recovery_bundle().get_untracked();
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _: Result<(), String> = web_save_cold_start_recovery(&bundle);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let path: PathBuf = self.active_cold_start_recovery_path();
+            let _: Result<(), String> = save_cold_start_recovery(&path, &bundle);
+        }
+    }
+
+    /// Records or updates a running [`InFlightTaskCheckpoint`] and persists the recovery bundle atomically.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Unique task checkpoint identifier.
+    /// - `&str` - Owning conversation thread identifier.
+    /// - `&str` - Original user prompt (preserves existing prompt if empty).
+    /// - `&str` - Accumulated partial assistant text.
+    /// - `usize` - Count of completed tool/model steps.
+    pub fn checkpoint_in_flight_task(
+        &self,
+        task_id: &str,
+        thread_id: &str,
+        prompt: &str,
+        partial_text: &str,
+        completed_steps: usize,
+    ) {
+        if task_id.trim().is_empty() {
+            return;
+        }
+        let now_ms: u64 = current_epoch_ms();
+        let mut bundle: ColdStartRecoveryBundle =
+            self.get_cold_start_recovery_bundle().get_untracked();
+        let existing_opt: Option<&InFlightTaskCheckpoint> = bundle
+            .get_tasks()
+            .iter()
+            .find(|t: &&InFlightTaskCheckpoint| t.get_task_id().as_str() == task_id);
+        let preserved_prompt: String = if !prompt.trim().is_empty() {
+            prompt.to_string()
+        } else {
+            existing_opt
+                .map(|t: &InFlightTaskCheckpoint| t.get_prompt().clone())
+                .unwrap_or_default()
+        };
+        let started_ms: u64 = existing_opt
+            .map(|t: &InFlightTaskCheckpoint| t.get_started_at_ms())
+            .filter(|ms: &u64| *ms > 0)
+            .unwrap_or(now_ms);
+        let active_profile_id: String = self
+            .get_model_store()
+            .get_untracked()
+            .get_active_profile_id()
+            .clone();
+        let mut cp: InFlightTaskCheckpoint = InFlightTaskCheckpoint::default();
+        let _: &mut InFlightTaskCheckpoint = cp
+            .set_task_id(task_id.to_string())
+            .set_thread_id(thread_id.to_string())
+            .set_prompt(preserved_prompt)
+            .set_partial_assistant_text(partial_text.to_string())
+            .set_completed_steps(completed_steps)
+            .set_working_dir(self.get_workspace_path().get_untracked())
+            .set_model_profile_id(active_profile_id)
+            .set_started_at_ms(started_ms)
+            .set_updated_at_ms(now_ms)
+            .set_status(TaskCheckpointStatus::Running);
+        bundle.upsert_task(cp);
+        let interrupted: Vec<InFlightTaskCheckpoint> = bundle.interrupted_tasks();
+        let _: bool = self.get_cold_start_recovery_bundle().set(bundle);
+        let _: bool = self
+            .get_recovered_interrupted_tasks()
+            .set_if_changed(interrupted);
+        self.persist_cold_start_recovery();
+    }
+
+    /// Removes a completed or cancelled in-flight task checkpoint and persists the updated bundle.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Task checkpoint identifier to clear.
+    pub fn complete_in_flight_task_checkpoint(&self, task_id: &str) {
+        let mut bundle: ColdStartRecoveryBundle =
+            self.get_cold_start_recovery_bundle().get_untracked();
+        if bundle.complete_task(task_id) {
+            let interrupted: Vec<InFlightTaskCheckpoint> = bundle.interrupted_tasks();
+            let _: bool = self.get_cold_start_recovery_bundle().set(bundle);
+            let _: bool = self
+                .get_recovered_interrupted_tasks()
+                .set_if_changed(interrupted);
+            self.persist_cold_start_recovery();
+        }
+    }
+
+    /// Checkpoints the start of an interactive terminal command so an unexpected crash marks `was_running_at_exit = true`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Command string about to execute.
+    /// - `&str` - Active working directory.
+    pub fn checkpoint_terminal_command_start(&self, command: &str, working_dir: &str) {
+        let now_ms: u64 = current_epoch_ms();
+        let mut bundle: ColdStartRecoveryBundle =
+            self.get_cold_start_recovery_bundle().get_untracked();
+        let mut session: TerminalSessionCheckpoint = bundle
+            .get_terminal_sessions()
+            .iter()
+            .find(|s: &&TerminalSessionCheckpoint| {
+                s.get_session_id().as_str() == DEFAULT_TERMINAL_SESSION_ID
+            })
+            .cloned()
+            .unwrap_or_else(|| {
+                let mut fresh: TerminalSessionCheckpoint = TerminalSessionCheckpoint::default();
+                let _: &mut TerminalSessionCheckpoint = fresh
+                    .set_session_id(DEFAULT_TERMINAL_SESSION_ID.to_string())
+                    .set_title(DEFAULT_TERMINAL_SESSION_TITLE.to_string());
+                fresh
+            });
+        let _: &mut TerminalSessionCheckpoint = session
+            .set_working_dir(working_dir.to_string())
+            .set_last_running_command(Some(command.to_string()))
+            .set_was_running_at_exit(true)
+            .set_updated_at_ms(now_ms);
+        session.get_mut_command_history().push(command.to_string());
+        bundle.upsert_terminal_session(session);
+        let _: bool = self.get_cold_start_recovery_bundle().set(bundle);
+        self.persist_cold_start_recovery();
+    }
+
+    /// Checkpoints completion of a terminal command, clearing `was_running_at_exit` and saving output tail lines.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Command string that finished.
+    /// - `&str` - Working directory reported by command execution.
+    /// - `Vec<String>` - Output tail lines to preserve for cold-start context.
+    /// - `Option<i32>` - Exit code when known.
+    pub fn checkpoint_terminal_command_finish(
+        &self,
+        command: &str,
+        working_dir: &str,
+        output_lines: Vec<String>,
+        exit_code: Option<i32>,
+    ) {
+        let now_ms: u64 = current_epoch_ms();
+        let mut bundle: ColdStartRecoveryBundle =
+            self.get_cold_start_recovery_bundle().get_untracked();
+        let mut session: TerminalSessionCheckpoint = bundle
+            .get_terminal_sessions()
+            .iter()
+            .find(|s: &&TerminalSessionCheckpoint| {
+                s.get_session_id().as_str() == DEFAULT_TERMINAL_SESSION_ID
+            })
+            .cloned()
+            .unwrap_or_else(|| {
+                let mut fresh: TerminalSessionCheckpoint = TerminalSessionCheckpoint::default();
+                let _: &mut TerminalSessionCheckpoint = fresh
+                    .set_session_id(DEFAULT_TERMINAL_SESSION_ID.to_string())
+                    .set_title(DEFAULT_TERMINAL_SESSION_TITLE.to_string());
+                fresh
+            });
+        let _: &mut TerminalSessionCheckpoint = session
+            .set_working_dir(working_dir.to_string())
+            .set_last_running_command(Some(command.to_string()))
+            .set_was_running_at_exit(false)
+            .set_last_exit_code(exit_code)
+            .set_updated_at_ms(now_ms);
+        session.get_mut_output_tail().extend(output_lines);
+        bundle.upsert_terminal_session(session);
+        let _: bool = self.get_cold_start_recovery_bundle().set(bundle);
+        self.persist_cold_start_recovery();
+    }
+
+    /// Resumes an interrupted cold-start task checkpoint by marking it `Resumed`, switching to its thread, and dispatching its prompt.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Interrupted task checkpoint identifier.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when a matching interrupted task was found and resumed.
+    pub fn resume_interrupted_task(&self, task_id: &str) -> bool {
+        let mut bundle: ColdStartRecoveryBundle =
+            self.get_cold_start_recovery_bundle().get_untracked();
+        let Some(found) = bundle
+            .interrupted_tasks()
+            .into_iter()
+            .find(|t: &InFlightTaskCheckpoint| t.get_task_id().as_str() == task_id)
+        else {
+            return false;
+        };
+        let now_ms: u64 = current_epoch_ms();
+        let _: bool = bundle.mark_task_resumed(task_id, now_ms);
+        let remaining: Vec<InFlightTaskCheckpoint> = bundle.interrupted_tasks();
+        let _: bool = self.get_cold_start_recovery_bundle().set(bundle);
+        let _: bool = self
+            .get_recovered_interrupted_tasks()
+            .set_if_changed(remaining);
+        self.persist_cold_start_recovery();
+        if !found.get_thread_id().trim().is_empty()
+            && self
+                .get_threads()
+                .get_untracked()
+                .iter()
+                .any(|t: &AgentConversationThread| t.get_id() == found.get_thread_id())
+        {
+            self.select_thread(found.get_thread_id());
+        }
+        let resume_prompt: String = if found.get_partial_assistant_text().trim().is_empty() {
+            found.get_prompt().clone()
+        } else {
+            format!(
+                "{}\n\n[Resuming interrupted task after {} completed steps]",
+                found.get_prompt(),
+                found.get_completed_steps()
+            )
+        };
+        if !resume_prompt.trim().is_empty() {
+            self.submit_user_input(&resume_prompt);
+        }
+        true
+    }
+
+    /// Dismisses an interrupted cold-start task checkpoint so its Chat recovery banner disappears durably.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Interrupted task checkpoint identifier.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when a matching task was marked `Dismissed`.
+    pub fn dismiss_interrupted_task(&self, task_id: &str) -> bool {
+        let mut bundle: ColdStartRecoveryBundle =
+            self.get_cold_start_recovery_bundle().get_untracked();
+        let now_ms: u64 = current_epoch_ms();
+        if !bundle.dismiss_task(task_id, now_ms) {
+            return false;
+        }
+        let remaining: Vec<InFlightTaskCheckpoint> = bundle.interrupted_tasks();
+        let _: bool = self.get_cold_start_recovery_bundle().set(bundle);
+        let _: bool = self
+            .get_recovered_interrupted_tasks()
+            .set_if_changed(remaining);
+        self.persist_cold_start_recovery();
+        true
+    }
+
+    /// Re-runs the last command from a restored terminal session checkpoint and clears its recovery banner.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Terminal session checkpoint identifier.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when a command was found and executed.
+    pub fn rerun_recovered_terminal_command(&self, session_id: &str) -> bool {
+        let sessions: Vec<TerminalSessionCheckpoint> =
+            self.get_recovered_terminal_sessions().get_untracked();
+        let Some(target) = sessions
+            .iter()
+            .find(|s: &&TerminalSessionCheckpoint| s.get_session_id().as_str() == session_id)
+            .cloned()
+        else {
+            return false;
+        };
+        let cmd_opt: Option<String> = target
+            .last_running_command()
+            .map(|c: &str| c.trim().to_string())
+            .filter(|c: &String| !c.is_empty())
+            .or_else(|| target.get_command_history().last().cloned());
+        let _: bool = self.dismiss_recovered_terminal_session(session_id);
+        let Some(cmd) = cmd_opt else {
+            return false;
+        };
+        let _: bool = self.get_terminal_cmd_input().set_if_changed(cmd.clone());
+        self.run_command(&cmd);
+        true
+    }
+
+    /// Dismisses a restored terminal session banner and clears `was_running_at_exit` in persistent storage.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Terminal session checkpoint identifier.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when a matching recovered terminal banner was dismissed.
+    pub fn dismiss_recovered_terminal_session(&self, session_id: &str) -> bool {
+        let mut recovered: Vec<TerminalSessionCheckpoint> =
+            self.get_recovered_terminal_sessions().get_untracked();
+        let prev_len: usize = recovered.len();
+        recovered.retain(|s: &TerminalSessionCheckpoint| s.get_session_id().as_str() != session_id);
+        if recovered.len() == prev_len {
+            return false;
+        }
+        let _: bool = self.get_recovered_terminal_sessions().set(recovered);
+        let mut bundle: ColdStartRecoveryBundle =
+            self.get_cold_start_recovery_bundle().get_untracked();
+        let now_ms: u64 = current_epoch_ms();
+        let _: bool = bundle.clear_terminal_running_flag(session_id, None, now_ms);
+        let _: bool = self.get_cold_start_recovery_bundle().set(bundle);
+        self.persist_cold_start_recovery();
+        true
+    }
+
     /// Returns the active paired PCs store path (`~/.euv-agent/paired_pcs.json`).
     ///
     /// # Returns
@@ -11511,6 +11975,8 @@ impl AgentClientState {
         let new_schedule_config_path: PathBuf = target_data_dir.join(SCHEDULE_FILE_NAME);
         let new_threads_store_path: PathBuf = resolve_threads_store_path(&new_client_config_path);
         let new_paired_pcs_path: PathBuf = resolve_paired_pcs_store_path(&new_client_config_path);
+        let new_cold_start_recovery_path: PathBuf =
+            resolve_cold_start_recovery_path(&new_client_config_path);
         let new_analytics_path: PathBuf = target_data_dir.join(ANALYTICS_FILE_NAME);
         let new_a2a_path: PathBuf = target_data_dir.join(A2A_PEERS_FILE_NAME);
         let (reloaded_bundle, _reloaded_vault): (ClientConfigBundle, SecretVaultStore) =
@@ -11531,6 +11997,7 @@ impl AgentClientState {
             guard.schedule_config_path = new_schedule_config_path;
             guard.preferences_path = new_preferences_path;
             guard.voice_config_path = new_voice_config_path;
+            guard.cold_start_recovery_path = new_cold_start_recovery_path;
             guard.headless_isolated = false;
         }
         let reloaded_prefs: UserPreferences = reloaded_bundle.get_preferences().sanitized();
@@ -13194,6 +13661,18 @@ impl AgentClientState {
         let elapsed: u64 = snap.get_elapsed_secs();
         let _: bool = self.get_voice_call_elapsed_secs().set_if_changed(elapsed);
         let _: bool = self.get_voice_call_snapshot().set_if_changed(snap);
+        self.sync_voice_call_audio_route();
+    }
+
+    /// Synchronizes the reactive [`AudioOutputRoute`] and speaker flag with the live hardware audio route reported by [`VoiceCallController`].
+    pub fn sync_voice_call_audio_route(&self) {
+        let route: AudioOutputRoute = self.voice_call_controller().active_audio_output_route();
+        let spk_enabled: bool = self.voice_call_controller().is_speaker_enabled()
+            && route != AudioOutputRoute::Earpiece;
+        let _: bool = self.get_voice_call_audio_route().set_if_changed(route);
+        let _: bool = self
+            .get_voice_call_speaker_enabled()
+            .set_if_changed(spk_enabled);
     }
 
     /// Opens the custom-drawn GPU Voice Call overlay idempotently, starts the real-time STT/TTS call controller, launches PCM capture when available, and dispatches an automatic localized greeting prompt on fresh call connect so the AI replies and speaks immediately.
@@ -13203,10 +13682,17 @@ impl AgentClientState {
             return;
         }
         let _: bool = self.get_voice_call_minimized().set_if_changed(false);
-        let _: bool = self.get_voice_call_speaker_enabled().set_if_changed(true);
         let _: bool = self.get_voice_call_elapsed_secs().set_if_changed(0);
-        let _: bool = self.voice_call_controller().set_speaker_enabled(true);
         let snap: VoiceCallSnapshot = self.voice_call_controller().start_call();
+        let _: bool = self.voice_call_controller().set_speaker_enabled(true);
+        let active_route: AudioOutputRoute =
+            self.voice_call_controller().active_audio_output_route();
+        let _: bool = self
+            .get_voice_call_audio_route()
+            .set_if_changed(active_route);
+        let _: bool = self
+            .get_voice_call_speaker_enabled()
+            .set_if_changed(self.voice_call_controller().is_speaker_enabled());
         let _: bool = self.get_voice_call_snapshot().set(snap);
         self.push_overlay(OverlayLayer::VoiceCallOverlay);
         #[cfg(not(target_arch = "wasm32"))]
@@ -13254,11 +13740,70 @@ impl AgentClientState {
         self.push_overlay(OverlayLayer::VoiceCallOverlay);
     }
 
-    /// Toggles live speaker audio output routing during an active Voice Call.
+    /// Cycles the active hardware audio output route during a Voice Call and synchronizes both reactive signals.
+    ///
+    /// # Returns
+    ///
+    /// - `AudioOutputRoute` - Newly applied active hardware audio output route.
+    pub fn cycle_voice_call_audio_route(&self) -> AudioOutputRoute {
+        let current_route: AudioOutputRoute =
+            self.voice_call_controller().active_audio_output_route();
+        let next_route: AudioOutputRoute = match current_route {
+            AudioOutputRoute::Earpiece => {
+                let _: bool = self.voice_call_controller().set_speaker_enabled(true);
+                self.voice_call_controller().active_audio_output_route()
+            }
+            AudioOutputRoute::Speaker => {
+                let detected: AudioOutputRoute = detect_active_audio_output_route();
+                if detected.is_external_headset() {
+                    self.voice_call_controller()
+                        .set_audio_output_route(detected)
+                } else {
+                    let _: bool = self.voice_call_controller().set_speaker_enabled(false);
+                    AudioOutputRoute::Earpiece
+                }
+            }
+            AudioOutputRoute::Headphones | AudioOutputRoute::Bluetooth => {
+                self.voice_call_controller().cycle_audio_output_route()
+            }
+        };
+        let spk_enabled: bool = self.voice_call_controller().is_speaker_enabled()
+            && next_route != AudioOutputRoute::Earpiece;
+        let _: bool = self.get_voice_call_audio_route().set_if_changed(next_route);
+        let _: bool = self
+            .get_voice_call_speaker_enabled()
+            .set_if_changed(spk_enabled);
+        next_route
+    }
+
+    /// Explicitly selects `route` as the active hardware audio output route during a Voice Call.
+    ///
+    /// # Arguments
+    ///
+    /// - `AudioOutputRoute` - Desired hardware audio output route.
+    ///
+    /// # Returns
+    ///
+    /// - `AudioOutputRoute` - Resulting applied audio output route confirmed by the host platform.
+    pub fn set_voice_call_audio_route(&self, route: AudioOutputRoute) -> AudioOutputRoute {
+        let applied: AudioOutputRoute = if route == AudioOutputRoute::Earpiece {
+            let _: bool = self.voice_call_controller().set_speaker_enabled(false);
+            AudioOutputRoute::Earpiece
+        } else {
+            self.voice_call_controller().set_audio_output_route(route)
+        };
+        let spk_enabled: bool = self.voice_call_controller().is_speaker_enabled()
+            && applied != AudioOutputRoute::Earpiece;
+        let _: bool = self.get_voice_call_audio_route().set_if_changed(applied);
+        let _: bool = self
+            .get_voice_call_speaker_enabled()
+            .set_if_changed(spk_enabled);
+        applied
+    }
+
+    /// Toggles live speaker audio output routing during an active Voice Call by cycling the real hardware [`AudioOutputRoute`].
     pub fn toggle_voice_call_speaker(&self) {
-        let next: bool = !self.get_voice_call_speaker_enabled().get_untracked();
-        let _: bool = self.get_voice_call_speaker_enabled().set_if_changed(next);
-        let _: bool = self.voice_call_controller().set_speaker_enabled(next);
+        let _: AudioOutputRoute = self.cycle_voice_call_audio_route();
     }
 
     /// Terminates any active voice call, stops background audio capture and TTS playback, and dismisses the overlay.

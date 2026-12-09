@@ -200,6 +200,11 @@ runs:
             html_body = (out_dir / html_name).read_text(encoding='utf-8')
             assert 'data:image/png;base64,' in html_body, f'{html_name} missing inline brand logo data URI'
             assert '__EUV_BRAND_LOGO_DATA_URI__' not in html_body, f'{html_name} has unexpanded logo placeholder'
+            assert 'Euv Agent' in html_body, f'{html_name} missing Euv Agent title metadata'
+            assert 'dev.euv.showcase' not in html_body and 'EuvShowcase' not in html_body, f'{html_name} leaked showcase identifier'
+        webmanifest_body = (out_dir / 'manifest.webmanifest').read_text(encoding='utf-8')
+        assert 'Euv Agent' in webmanifest_body, 'manifest.webmanifest missing Euv Agent metadata'
+        assert 'dev.euv.showcase' not in webmanifest_body and 'EuvShowcase' not in webmanifest_body, 'manifest.webmanifest leaked showcase identifier'
 
         required = [
             'index.html',

@@ -1038,6 +1038,9 @@ pub const JVAL_BASE64: &str = "base64";
 /// JSON pointer `/usage/prompt_tokens_details/cached_tokens` for OpenAI Chat prompt cache telemetry.
 pub const JPTR_OPENAI_CHAT_CACHED_TOKENS: &str = "/usage/prompt_tokens_details/cached_tokens";
 
+/// JSON pointer `/usage/prompt_cache_hit_tokens` for DeepSeek OpenAI-compatible prompt cache telemetry.
+pub const JPTR_DEEPSEEK_CACHE_HIT_TOKENS: &str = "/usage/prompt_cache_hit_tokens";
+
 /// JSON pointer `/usage/input_tokens_details/cached_tokens` for OpenAI Responses prompt cache telemetry.
 pub const JPTR_OPENAI_RESPONSES_CACHED_TOKENS: &str = "/usage/input_tokens_details/cached_tokens";
 

@@ -9,6 +9,23 @@ fn adapt_ultra_narrow_chat_bubble(msg_root: NodeId) {
     let ctx: Context = current_context();
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
+            let children: Vec<NodeId> = tree.children_vec(msg_root);
+            if let Some(&header_row_id) = children.first() {
+                let mut stack: Vec<NodeId> = vec![header_row_id];
+                while let Some(cur) = stack.pop() {
+                    let kids: Vec<NodeId> = tree.children_vec(cur);
+                    stack.extend(kids);
+                    if let Some(node) = tree.get_node_mut(cur)
+                        && matches!(node.get_kind(), NodeKind::Text(_))
+                    {
+                        let _: &mut TextStyle = node
+                            .get_mut_style()
+                            .get_mut_text()
+                            .set_overflow(TextOverflow::Clip);
+                        tree.mark_dirty(cur, DIRTY_LAYOUT | DIRTY_PAINT);
+                    }
+                }
+            }
             let root_w: f32 = tree
                 .get_node(tree.get_root())
                 .map(|node: &SceneNode| node.get_layout_box().get_bounds().get_width())
@@ -16,7 +33,6 @@ fn adapt_ultra_narrow_chat_bubble(msg_root: NodeId) {
             if root_w <= 0.0 || root_w >= 360.0 {
                 return;
             }
-            let children: Vec<NodeId> = tree.children_vec(msg_root);
             for child_id in children.into_iter() {
                 if let Some(node) = tree.get_node_mut(child_id) {
                     let max_w: Length = node.style_ref().get_layout().get_max_width();
@@ -528,32 +544,32 @@ fn mount_call_burst_drawer(
         t(loc, I18N_KEY_CHAT_CALL_BURST_EXPAND_A11Y).replace(CHAT_TPL_TOTAL, &total.to_string());
     let card_radius: f32 = geo.get_radius_md();
     let dot_style: Style = style! {
-        Width(Length::Px(7.0))
-        Height(Length::Px(7.0))
-        Radius(RADIUS_PILL)
-        Background(dot_col)
-        FlexShrink(0.0)
+        Width::new(Length::Px(7.0))
+        Height::new(Length::Px(7.0))
+        Radius::new(RADIUS_PILL)
+        Background::new(dot_col)
+        FlexShrink::new(0.0)
         PointerEvents::None
     };
     let count_badge_style: Style = style! {
-        Width(Length::FitContent)
-        FontSize(10.0)
+        Width::new(Length::FitContent)
+        FontSize::new(10.0)
         FontWeight::SemiBold
-        TextColor(badge_fg)
-        Background(badge_bg)
-        Radius(RADIUS_PILL)
-        Padding(Edges::new(2.0, 6.0, 2.0, 6.0))
-        FlexShrink(0.0)
+        TextColor::new(badge_fg)
+        Background::new(badge_bg)
+        Radius::new(RADIUS_PILL)
+        Padding::new(Edges::new(2.0, 6.0, 2.0, 6.0))
+        FlexShrink::new(0.0)
         PointerEvents::None
     };
     let count_badge_text: String = format!("{done_count}/{total}");
     let summary_style: Style = style! {
-        FontSize(12.0)
+        FontSize::new(12.0)
         FontWeight::Medium
-        TextColor(pal.get_foreground())
-        FlexGrow(1.0)
-        FlexShrink(1.0)
-        MinWidth(Length::Px(0.0))
+        TextColor::new(pal.get_foreground())
+        FlexGrow::new(1.0)
+        FlexShrink::new(1.0)
+        MinWidth::new(Length::Px(0.0))
         Overflow::Hidden
         TextOverflow::Ellipsis
         PointerEvents::None
@@ -564,9 +580,9 @@ fn mount_call_burst_drawer(
         ICON_KEY_CHEVRON_RIGHT
     };
     let chev_style: Style = style! {
-        Width(Length::Px(12.0))
-        Height(Length::Px(12.0))
-        FlexShrink(0.0)
+        Width::new(Length::Px(12.0))
+        Height::new(Length::Px(12.0))
+        FlexShrink::new(0.0)
         PointerEvents::None
     };
     let paint_chev = move |bounds: Rect, dl: &mut DisplayList| {
@@ -581,15 +597,15 @@ fn mount_call_burst_drawer(
         st_toggle.toggle_call_group_expanded(&gid_toggle);
     };
     let header_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Row
         AlignItems::Center
-        Gap(8.0)
-        Padding(Edges::new(7.0, 10.0, 7.0, 10.0))
-        Background(COLOR_TRANSPARENT)
-        Radius(card_radius)
+        Gap::new(8.0)
+        Padding::new(Edges::new(7.0, 10.0, 7.0, 10.0))
+        Background::new(COLOR_TRANSPARENT)
+        Radius::new(card_radius)
         CursorIcon::Pointer
-        FlexShrink(0.0)
+        FlexShrink::new(0.0)
     };
     let header_row: NodeId = view! {
         row {
@@ -615,18 +631,18 @@ fn mount_call_burst_drawer(
         }
     };
     let header_hover: PaintStyle = style! {
-        Background(pal.get_muted())
-        Radius(card_radius)
+        Background::new(pal.get_muted())
+        Radius::new(card_radius)
     }
     .get_paint();
     let card_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Column
-        Gap(0.0)
-        Background(pal.get_card())
+        Gap::new(0.0)
+        Background::new(pal.get_card())
         Border::new(geo.get_border_width(), pal.get_border())
-        Radius(card_radius)
-        FlexShrink(0.0)
+        Radius::new(card_radius)
+        FlexShrink::new(0.0)
     };
     let card_node: NodeId = view! {
         column {
@@ -652,11 +668,11 @@ fn mount_call_burst_drawer(
     );
     if is_expanded {
         let body_style: Style = style! {
-            Width(Length::Percent(100.0))
+            Width::new(Length::Percent(100.0))
             FlexDirection::Column
-            Gap(4.0)
-            Padding(Edges::new(4.0, 8.0, 8.0, 8.0))
-            FlexShrink(0.0)
+            Gap::new(4.0)
+            Padding::new(Edges::new(4.0, 8.0, 8.0, 8.0))
+            FlexShrink::new(0.0)
         };
         let body_col: NodeId = view! {
             column {
@@ -676,28 +692,37 @@ fn mount_call_burst_drawer(
     card_node
 }
 
-/// Computes top and bottom safe-area padding for the chat panel root when scroll auto-hide hides the header and bottom composer.
+/// Computes symmetric equal-height top and bottom safe-scroll clearance (`top_pad == bottom_pad`) for the floating chat top chrome and bottom composer dock.
 ///
 /// # Arguments
 ///
+/// - `Size` - Active logical viewport size.
 /// - `SafeAreaInsets` - Active hardware safe-area insets.
-/// - `bool` - Whether chrome auto-hide is currently hiding top and bottom bars.
+/// - `bool` - Whether the chat panel is mounted in compact mobile layout.
 ///
 /// # Returns
 ///
-/// - `Edges` - Top/bottom safe-area reservation when hidden, or zero padding when header and composer own those insets.
+/// - `f32` - Finite equal-height top and bottom clearance in logical pixels.
 #[must_use]
-fn compute_chat_hidden_safe_pad(safe: SafeAreaInsets, chrome_hidden: bool) -> Edges {
-    if chrome_hidden {
-        Edges::new(
-            safe.get_top().max(0.0),
-            0.0,
-            safe.get_bottom().max(0.0),
-            0.0,
-        )
+pub fn compute_chat_symmetric_chrome_pad(vp: Size, safe: SafeAreaInsets, is_compact: bool) -> f32 {
+    let vp_mode: WorkspaceViewportMode = AgentClientState::classify_viewport(vp.get_width());
+    let (hdr_h, _, _, _): (f32, Edges, f32, f32) =
+        compute_workspace_header_geometry(vp, safe, vp_mode, false);
+    let safe_bottom: f32 = safe.get_bottom().max(0.0);
+    let top_needed: f32 = hdr_h + CHAT_INSPECTOR_STRIP_CLEARANCE_PX + 8.0;
+    let bottom_needed: f32 = safe_bottom
+        + if is_compact {
+            CHAT_SYMMETRIC_CHROME_MIN_PAD_PX
+        } else {
+            CHAT_SYMMETRIC_CHROME_MIN_PAD_PX + 8.0
+        };
+    let raw: f32 = top_needed.max(bottom_needed);
+    let max_reasonable: f32 = if vp.get_height().is_finite() && vp.get_height() > 240.0 {
+        (vp.get_height() * 0.42).max(CHAT_SYMMETRIC_CHROME_MIN_PAD_PX)
     } else {
-        Edges::all(0.0)
-    }
+        CHAT_SYMMETRIC_CHROME_MIN_PAD_PX
+    };
+    safe_clamp_f32(raw, CHAT_SYMMETRIC_CHROME_MIN_PAD_PX, max_reasonable)
 }
 
 /// Locates the mounted `EuvChatComposer` model selector pill button node matching `expected_label`.
@@ -799,36 +824,36 @@ where
         Length::Px(85.0)
     };
     let card_style: Style = style! {
-        FlexGrow(1.0)
-        FlexShrink(1.0)
-        FlexBasis(basis_len)
-        MinWidth(min_w)
-        MinHeight(min_h)
+        FlexGrow::new(1.0)
+        FlexShrink::new(1.0)
+        FlexBasis::new(basis_len)
+        MinWidth::new(min_w)
+        MinHeight::new(min_h)
         FlexDirection::Row
         AlignItems::Start
-        Gap(SPACE_SM)
-        Padding(Edges::all(card_pad))
-        Background(pal.get_card())
+        Gap::new(SPACE_SM)
+        Padding::new(Edges::all(card_pad))
+        Background::new(pal.get_card())
         Border::new(card_border.get_width(), card_border.get_color())
-        Radius(card_radius)
+        Radius::new(card_radius)
         geo.get_shadow_sm()
         CursorIcon::Pointer
     };
     let icon_tile_style: Style = style! {
-        Width(Length::Px(32.0))
-        Height(Length::Px(32.0))
+        Width::new(Length::Px(32.0))
+        Height::new(Length::Px(32.0))
         FlexDirection::Row
         AlignItems::Center
         JustifyContent::Center
-        Background(pal.get_muted())
+        Background::new(pal.get_muted())
         Border::new(geo.get_border_width(), pal.get_border())
-        Radius(geo.get_radius_md())
-        FlexShrink(0.0)
+        Radius::new(geo.get_radius_md())
+        FlexShrink::new(0.0)
         PointerEvents::None
     };
     let icon_style: Style = style! {
-        Width(Length::Px(16.0))
-        Height(Length::Px(16.0))
+        Width::new(Length::Px(16.0))
+        Height::new(Length::Px(16.0))
         PointerEvents::None
     };
     let paint_icon = move |bounds: Rect, dl: &mut DisplayList| {
@@ -837,20 +862,20 @@ where
     };
     let text_col_style: Style = style! {
         FlexDirection::Column
-        Gap(2.0)
-        FlexGrow(1.0)
-        FlexShrink(1.0)
-        MinWidth(Length::Px(0.0))
+        Gap::new(2.0)
+        FlexGrow::new(1.0)
+        FlexShrink::new(1.0)
+        MinWidth::new(Length::Px(0.0))
     };
     let title_style: Style = style! {
-        FontSize((13.5 * scale).max(12.0))
+        FontSize::new((13.5 * scale).max(12.0))
         FontWeight::SemiBold
-        TextColor(pal.get_foreground())
+        TextColor::new(pal.get_foreground())
         TextOverflow::Wrap
     };
     let desc_style: Style = style! {
-        FontSize((12.0 * scale).max(11.0))
-        TextColor(pal.get_muted_foreground())
+        FontSize::new((12.0 * scale).max(11.0))
+        TextColor::new(pal.get_muted_foreground())
         TextOverflow::Wrap
     };
     let title_str: String = title.to_string();
@@ -883,9 +908,9 @@ where
         }
     };
     let hover_paint: PaintStyle = style! {
-        Background(pal.get_accent())
+        Background::new(pal.get_accent())
         Border::new(card_border.get_width(), card_border.get_color())
-        Radius(card_radius)
+        Radius::new(card_radius)
     }
     .get_paint();
     attach_chat_hover_paint(card_node, hover_paint);
@@ -936,7 +961,7 @@ fn mount_quick_connect_card(
             on_click: on_cfg
         }
     };
-    let mut pill_row: EuvActionRow = EuvActionRow::new().child(configure_btn);
+    let mut pill_nodes: Vec<NodeId> = vec![configure_btn];
     for (preset_id, short_label) in wanted_presets.into_iter() {
         if let Some(found) = all_presets
             .iter()
@@ -957,14 +982,18 @@ fn mount_quick_connect_card(
                     on_click: on_preset
                 }
             };
-            pill_row = pill_row.child(btn);
+            pill_nodes.push(btn);
         }
     }
-    let presets_node: NodeId = pill_row.mount();
+    let presets_node: NodeId = view! {
+        EuvActionRow {
+            ..pill_nodes
+        }
+    };
     let cpu_icon_style: Style = style! {
-        Width(Length::Px(16.0))
-        Height(Length::Px(16.0))
-        FlexShrink(0.0)
+        Width::new(Length::Px(16.0))
+        Height::new(Length::Px(16.0))
+        FlexShrink::new(0.0)
         PointerEvents::None
     };
     let paint_cpu = move |bounds: Rect, dl: &mut DisplayList| {
@@ -972,15 +1001,15 @@ fn mount_quick_connect_card(
         draw_app_icon_glyph(AppIconGlyph::Cpu, bounds, dl, fg);
     };
     let title_style: Style = style! {
-        FontSize((14.0 * scale).max(12.5))
+        FontSize::new((14.0 * scale).max(12.5))
         FontWeight::SemiBold
-        TextColor(pal.get_foreground())
+        TextColor::new(pal.get_foreground())
         TextOverflow::Wrap
     };
     let sub_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FontSize((12.0 * scale).max(11.0))
-        TextColor(pal.get_muted_foreground())
+        Width::new(Length::Percent(100.0))
+        FontSize::new((12.0 * scale).max(11.0))
+        TextColor::new(pal.get_muted_foreground())
         TextOverflow::Wrap
     };
     let badge_node: NodeId = view! {
@@ -993,27 +1022,27 @@ fn mount_quick_connect_card(
     let hdr_left_style: Style = style! {
         FlexDirection::Row
         AlignItems::Center
-        Gap(SPACE_XS)
-        FlexShrink(1.0)
-        MinWidth(Length::Px(0.0))
+        Gap::new(SPACE_XS)
+        FlexShrink::new(1.0)
+        MinWidth::new(Length::Px(0.0))
     };
     let hdr_row_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Row
         FlexWrap::Wrap
         AlignItems::Center
         JustifyContent::SpaceBetween
-        Gap(SPACE_SM)
+        Gap::new(SPACE_SM)
     };
     let card_style: Style = style! {
-        Width(Length::Percent(100.0))
-        MaxWidth(Length::Px(640.0))
+        Width::new(Length::Percent(100.0))
+        MaxWidth::new(Length::Px(640.0))
         FlexDirection::Column
-        Gap(SPACE_SM)
-        Padding(Edges::all(card_pad))
-        Background(pal.get_card())
+        Gap::new(SPACE_SM)
+        Padding::new(Edges::all(card_pad))
+        Background::new(pal.get_card())
         Border::new(geo.get_border_width(), pal.get_border())
-        Radius(card_radius)
+        Radius::new(card_radius)
     };
     let qc_loc: AppLocale = state.active_locale_untracked();
     let qc_title: &str = t(qc_loc, I18N_KEY_CHAT_QC_TITLE);
@@ -1084,8 +1113,8 @@ fn mount_editorial_welcome_stage(
         )
     };
     let hero_icon_style: Style = style! {
-        Width(Length::Px(20.0))
-        Height(Length::Px(20.0))
+        Width::new(Length::Px(20.0))
+        Height::new(Length::Px(20.0))
         PointerEvents::None
     };
     let paint_hero = move |bounds: Rect, dl: &mut DisplayList| {
@@ -1093,34 +1122,34 @@ fn mount_editorial_welcome_stage(
         draw_app_icon_glyph(AppIconGlyph::Sparkles, bounds, dl, fg);
     };
     let hero_tile_style: Style = style! {
-        Width(Length::Px(42.0))
-        Height(Length::Px(42.0))
+        Width::new(Length::Px(42.0))
+        Height::new(Length::Px(42.0))
         FlexDirection::Row
         AlignItems::Center
         JustifyContent::Center
-        Background(pal.get_muted())
+        Background::new(pal.get_muted())
         Border::new(geo.get_border_width(), pal.get_border())
-        Radius(card_radius)
-        FlexShrink(0.0)
+        Radius::new(card_radius)
+        FlexShrink::new(0.0)
     };
     let headline_style: Style = style! {
-        FontSize((21.0 * scale).max(18.0))
+        FontSize::new((21.0 * scale).max(18.0))
         FontWeight::SemiBold
-        TextColor(pal.get_foreground())
+        TextColor::new(pal.get_foreground())
         TextOverflow::Wrap
     };
     let sub_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FontSize((12.5 * scale).max(11.5))
-        TextColor(pal.get_muted_foreground())
+        Width::new(Length::Percent(100.0))
+        FontSize::new((12.5 * scale).max(11.5))
+        TextColor::new(pal.get_muted_foreground())
         TextAlign::Center
         TextOverflow::Wrap
     };
     let hero_col_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Column
         AlignItems::Center
-        Gap(SPACE_XS)
+        Gap::new(SPACE_XS)
     };
     let loc: AppLocale = state.active_locale_untracked();
     let welcome_headline: &str = t(loc, I18N_KEY_CHAT_WELCOME);
@@ -1202,19 +1231,19 @@ fn mount_editorial_welcome_stage(
     );
     let cards_grid_style: Style = if is_compact {
         style! {
-            Width(Length::Percent(100.0))
-            MaxWidth(Length::Px(640.0))
+            Width::new(Length::Percent(100.0))
+            MaxWidth::new(Length::Px(640.0))
             FlexDirection::Column
-            Gap(SPACE_SM)
+            Gap::new(SPACE_SM)
         }
     } else {
         style! {
-            Width(Length::Percent(100.0))
-            MaxWidth(Length::Px(640.0))
+            Width::new(Length::Percent(100.0))
+            MaxWidth::new(Length::Px(640.0))
             FlexDirection::Row
             FlexWrap::Wrap
             AlignItems::Stretch
-            Gap(SPACE_SM)
+            Gap::new(SPACE_SM)
         }
     };
     let starters_grid: NodeId = view! {
@@ -1227,12 +1256,12 @@ fn mount_editorial_welcome_stage(
         }
     };
     let wrap_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Column
         AlignItems::Center
-        Gap(SPACE_MD)
-        Padding(Edges::new(SPACE_XS, SPACE_XS, SPACE_MD, SPACE_XS))
-        FlexShrink(0.0)
+        Gap::new(SPACE_MD)
+        Padding::new(Edges::new(SPACE_XS, SPACE_XS, SPACE_MD, SPACE_XS))
+        FlexShrink::new(0.0)
     };
     let stage: NodeId = view! {
         column {
@@ -1335,9 +1364,9 @@ where
         resolve_composer_chip_colors(init_tone, init_pal);
     let tone_sig: Signal<ComposerChipTone> = Signal::new(init_tone);
     let icon_style: Style = style! {
-        Width(Length::Px(CHAT_TOOLBAR_ICON_ONLY_PX))
-        Height(Length::Px(CHAT_TOOLBAR_ICON_ONLY_PX))
-        FlexShrink(0.0)
+        Width::new(Length::Px(CHAT_TOOLBAR_ICON_ONLY_PX))
+        Height::new(Length::Px(CHAT_TOOLBAR_ICON_ONLY_PX))
+        FlexShrink::new(0.0)
         PointerEvents::None
     };
     let paint_icon = move |bounds: Rect, dl: &mut DisplayList| {
@@ -1347,15 +1376,15 @@ where
         draw_exquisite_icon_by_key(icon_key, bounds, dl, fg);
     };
     let btn_style: Style = style! {
-        Width(Length::Px(CHAT_TOOLBAR_CHIP_HEIGHT_PX))
-        Height(Length::Px(CHAT_TOOLBAR_CHIP_HEIGHT_PX))
+        Width::new(Length::Px(CHAT_TOOLBAR_CHIP_HEIGHT_PX))
+        Height::new(Length::Px(CHAT_TOOLBAR_CHIP_HEIGHT_PX))
         FlexDirection::Row
         AlignItems::Center
         JustifyContent::Center
-        Background(bg_color)
+        Background::new(bg_color)
         Border::new(init_geo.get_border_width(), border_color)
-        Radius(RADIUS_PILL)
-        FlexShrink(0.0)
+        Radius::new(RADIUS_PILL)
+        FlexShrink::new(0.0)
         CursorIcon::Pointer
     };
     let a11y_owned: String = a11y_label.to_string();
@@ -1413,9 +1442,9 @@ where
                 idle_bg
             };
             let next_hover: PaintStyle = style! {
-                Background(next_hover_bg)
+                Background::new(next_hover_bg)
                 Border::new(lg.get_border_width(), next_border)
-                Radius(RADIUS_PILL)
+                Radius::new(RADIUS_PILL)
             }
             .get_paint();
             h_scene.with_write(
@@ -1436,9 +1465,9 @@ where
         })
     });
     let hover_paint: PaintStyle = style! {
-        Background(hover_bg)
+        Background::new(hover_bg)
         Border::new(init_geo.get_border_width(), border_color)
-        Radius(RADIUS_PILL)
+        Radius::new(RADIUS_PILL)
     }
     .get_paint();
     ctx.get_scene().with_write(
@@ -1486,15 +1515,15 @@ where
     let (bg_color, fg_color, border_color, hover_bg): (Color, Color, Color, Color) =
         resolve_composer_chip_colors(tone, pal);
     let icon_style: Style = style! {
-        Width(Length::Px(CHAT_TOOLBAR_CHIP_ICON_PX))
-        Height(Length::Px(CHAT_TOOLBAR_CHIP_ICON_PX))
-        FlexShrink(0.0)
+        Width::new(Length::Px(CHAT_TOOLBAR_CHIP_ICON_PX))
+        Height::new(Length::Px(CHAT_TOOLBAR_CHIP_ICON_PX))
+        FlexShrink::new(0.0)
         PointerEvents::None
     };
     let close_style: Style = style! {
-        Width(Length::Px(12.0))
-        Height(Length::Px(12.0))
-        FlexShrink(0.0)
+        Width::new(Length::Px(12.0))
+        Height::new(Length::Px(12.0))
+        FlexShrink::new(0.0)
         PointerEvents::None
     };
     let paint_lead = move |bounds: Rect, dl: &mut DisplayList| {
@@ -1510,24 +1539,24 @@ where
         draw_exquisite_icon_by_key(ICON_KEY_CLOSE, bounds, dl, fg);
     };
     let lbl_style: Style = style! {
-        FontSize(CHAT_TOOLBAR_CHIP_FONT_PX)
+        FontSize::new(CHAT_TOOLBAR_CHIP_FONT_PX)
         FontWeight::Medium
-        TextColor(fg_color)
-        FlexShrink(0.0)
+        TextColor::new(fg_color)
+        FlexShrink::new(0.0)
         PointerEvents::None
     };
     let chip_style: Style = style! {
-        Width(Length::FitContent)
-        Height(Length::Px(CHAT_TOOLBAR_CHIP_HEIGHT_PX))
+        Width::new(Length::FitContent)
+        Height::new(Length::Px(CHAT_TOOLBAR_CHIP_HEIGHT_PX))
         FlexDirection::Row
         AlignItems::Center
         JustifyContent::Center
-        Gap(CHAT_TOOLBAR_CHIP_GAP_PX)
-        Padding(Edges::new(0.0, CHAT_TOOLBAR_CHIP_PAD_X_PX, 0.0, CHAT_TOOLBAR_CHIP_PAD_X_PX))
-        Background(bg_color)
+        Gap::new(CHAT_TOOLBAR_CHIP_GAP_PX)
+        Padding::new(Edges::new(0.0, CHAT_TOOLBAR_CHIP_PAD_X_PX, 0.0, CHAT_TOOLBAR_CHIP_PAD_X_PX))
+        Background::new(bg_color)
         Border::new(geo.get_border_width(), border_color)
-        Radius(RADIUS_PILL)
-        FlexShrink(0.0)
+        Radius::new(RADIUS_PILL)
+        FlexShrink::new(0.0)
         CursorIcon::Pointer
     };
     let label_owned: String = label.to_string();
@@ -1553,9 +1582,9 @@ where
         }
     };
     let hover_paint: PaintStyle = style! {
-        Background(hover_bg)
+        Background::new(hover_bg)
         Border::new(geo.get_border_width(), border_color)
-        Radius(RADIUS_PILL)
+        Radius::new(RADIUS_PILL)
     }
     .get_paint();
     attach_chat_hover_paint(chip_node, hover_paint);
@@ -1593,9 +1622,9 @@ where
     let (bg_color, fg_color, border_color, hover_bg): (Color, Color, Color, Color) =
         resolve_composer_chip_colors(tone, pal);
     let icon_style: Style = style! {
-        Width(Length::Px(12.0))
-        Height(Length::Px(12.0))
-        FlexShrink(0.0)
+        Width::new(Length::Px(12.0))
+        Height::new(Length::Px(12.0))
+        FlexShrink::new(0.0)
         PointerEvents::None
     };
     let paint_icon = move |bounds: Rect, dl: &mut DisplayList| {
@@ -1605,22 +1634,22 @@ where
         draw_exquisite_icon_by_key(icon_key, bounds, dl, fg);
     };
     let text_style: Style = style! {
-        FontSize(11.0)
+        FontSize::new(11.0)
         FontWeight::Medium
-        TextColor(fg_color)
+        TextColor::new(fg_color)
         PointerEvents::None
     };
     let btn_style: Style = style! {
-        Width(Length::FitContent)
-        Height(Length::Px(CHAT_VISION_ACTION_H_PX))
+        Width::new(Length::FitContent)
+        Height::new(Length::Px(CHAT_VISION_ACTION_H_PX))
         FlexDirection::Row
         AlignItems::Center
-        Gap(4.0)
-        Padding(Edges::new(0.0, 8.0, 0.0, 7.0))
-        Background(bg_color)
+        Gap::new(4.0)
+        Padding::new(Edges::new(0.0, 8.0, 0.0, 7.0))
+        Background::new(bg_color)
         Border::new(geo.get_border_width(), border_color)
-        Radius(RADIUS_PILL)
-        FlexShrink(0.0)
+        Radius::new(RADIUS_PILL)
+        FlexShrink::new(0.0)
         CursorIcon::Pointer
     };
     let label_owned: String = label.to_string();
@@ -1642,9 +1671,9 @@ where
         }
     };
     let hover_paint: PaintStyle = style! {
-        Background(hover_bg)
+        Background::new(hover_bg)
         Border::new(geo.get_border_width(), border_color)
-        Radius(RADIUS_PILL)
+        Radius::new(RADIUS_PILL)
     }
     .get_paint();
     attach_chat_hover_paint(btn, hover_paint);
@@ -1753,10 +1782,10 @@ fn mount_live_vision_preview_card(
         VisionCaptureSource::Screen => ICON_KEY_SCREEN_SHARE,
     };
     let thumb_style: Style = style! {
-        Width(Length::Px(thumb_w))
-        Height(Length::Px(thumb_h))
-        Radius(CHAT_VISION_THUMB_RADIUS_PX)
-        FlexShrink(0.0)
+        Width::new(Length::Px(thumb_w))
+        Height::new(Length::Px(thumb_h))
+        Radius::new(CHAT_VISION_THUMB_RADIUS_PX)
+        FlexShrink::new(0.0)
         PointerEvents::None
     };
     let initial_badge_text: String =
@@ -1765,37 +1794,37 @@ fn mount_live_vision_preview_card(
     let initial_meta_text: String =
         format_vision_card_meta_text(loc, initial_frame.as_ref(), busy_sig.get_untracked());
     let dot_style: Style = style! {
-        Width(Length::Px(CHAT_VISION_DOT_PX))
-        Height(Length::Px(CHAT_VISION_DOT_PX))
-        FlexShrink(0.0)
+        Width::new(Length::Px(CHAT_VISION_DOT_PX))
+        Height::new(Length::Px(CHAT_VISION_DOT_PX))
+        FlexShrink::new(0.0)
         PointerEvents::None
     };
     let badge_style: Style = style! {
-        FontSize(12.0)
+        FontSize::new(12.0)
         FontWeight::SemiBold
-        TextColor(pal.get_foreground())
-        FlexShrink(1.0)
-        MinWidth(Length::Px(0.0))
+        TextColor::new(pal.get_foreground())
+        FlexShrink::new(1.0)
+        MinWidth::new(Length::Px(0.0))
         Overflow::Hidden
         TextOverflow::Ellipsis
     };
     let meta_style: Style = style! {
-        FontSize(11.0)
-        TextColor(pal.get_muted_foreground())
-        FlexShrink(0.0)
+        FontSize::new(11.0)
+        TextColor::new(pal.get_muted_foreground())
+        FlexShrink::new(0.0)
     };
     let header_row_style: Style = style! {
         FlexDirection::Row
         AlignItems::Center
-        Gap(6.0)
-        MinWidth(Length::Px(0.0))
+        Gap::new(6.0)
+        MinWidth::new(Length::Px(0.0))
     };
     let actions_row_style: Style = style! {
         FlexDirection::Row
         AlignItems::Center
         FlexWrap::Wrap
-        Gap(4.0)
-        MinWidth(Length::Px(0.0))
+        Gap::new(4.0)
+        MinWidth::new(Length::Px(0.0))
     };
     let actions_row: NodeId = view! {
         row {
@@ -1855,22 +1884,22 @@ fn mount_live_vision_preview_card(
     let info_col_style: Style = style! {
         FlexDirection::Column
         JustifyContent::Center
-        Gap(5.0)
-        MinWidth(Length::Px(0.0))
-        FlexShrink(1.0)
+        Gap::new(5.0)
+        MinWidth::new(Length::Px(0.0))
+        FlexShrink::new(1.0)
     };
     let card_style: Style = style! {
-        Width(Length::FitContent)
-        MaxWidth(Length::Percent(100.0))
+        Width::new(Length::FitContent)
+        MaxWidth::new(Length::Percent(100.0))
         FlexDirection::Row
         AlignItems::Center
-        Gap(8.0)
-        Padding(Edges::new(6.0, 8.0, 6.0, 6.0))
-        Background(pal.get_card())
+        Gap::new(8.0)
+        Padding::new(Edges::new(6.0, 8.0, 6.0, 6.0))
+        Background::new(pal.get_card())
         Border::new(geo.get_border_width(), pal.get_border())
-        Radius(geo.get_radius_md())
-        FlexShrink(1.0)
-        MinWidth(Length::Px(0.0))
+        Radius::new(geo.get_radius_md())
+        FlexShrink::new(1.0)
+        MinWidth::new(Length::Px(0.0))
     };
     let thumb_node: NodeId = view! {
         canvas {
@@ -2046,9 +2075,9 @@ fn mount_push_to_talk_mic_btn(
     let press_sig: Signal<bool> = Signal::new(false);
     let hov_sig: Signal<bool> = Signal::new(false);
     let icon_style: Style = style! {
-        Width(Length::Px(CHAT_TOOLBAR_ICON_ONLY_PX))
-        Height(Length::Px(CHAT_TOOLBAR_ICON_ONLY_PX))
-        FlexShrink(0.0)
+        Width::new(Length::Px(CHAT_TOOLBAR_ICON_ONLY_PX))
+        Height::new(Length::Px(CHAT_TOOLBAR_ICON_ONLY_PX))
+        FlexShrink::new(0.0)
         PointerEvents::None
     };
     let paint_icon = move |bounds: Rect, dl: &mut DisplayList| {
@@ -2065,17 +2094,17 @@ fn mount_push_to_talk_mic_btn(
         draw_exquisite_icon_by_key(ICON_KEY_VOICE, bounds, dl, fg);
     };
     let btn_style: Style = style! {
-        Width(Length::Px(CHAT_TOOLBAR_CHIP_HEIGHT_PX))
-        Height(Length::Px(CHAT_TOOLBAR_CHIP_HEIGHT_PX))
+        Width::new(Length::Px(CHAT_TOOLBAR_CHIP_HEIGHT_PX))
+        Height::new(Length::Px(CHAT_TOOLBAR_CHIP_HEIGHT_PX))
         FlexDirection::Row
         AlignItems::Center
         JustifyContent::Center
-        Background(bg_color)
+        Background::new(bg_color)
         Border::new(init_geo.get_border_width(), border_color)
-        Radius(RADIUS_PILL)
-        StopScrollPropagation(true)
-        StopEventPropagation(true)
-        FlexShrink(0.0)
+        Radius::new(RADIUS_PILL)
+        StopScrollPropagation::new(true)
+        StopEventPropagation::new(true)
+        FlexShrink::new(0.0)
         CursorIcon::Pointer
     };
     let mut icon_node: NodeId = NodeId::default();
@@ -2092,9 +2121,9 @@ fn mount_push_to_talk_mic_btn(
         }
     };
     let init_hover: PaintStyle = style! {
-        Background(hover_bg)
+        Background::new(hover_bg)
         Border::new(init_geo.get_border_width(), border_color)
-        Radius(RADIUS_PILL)
+        Radius::new(RADIUS_PILL)
     }
     .get_paint();
     attach_chat_hover_paint(btn_node, init_hover);
@@ -2204,9 +2233,9 @@ fn mount_push_to_talk_mic_btn(
                 next_bg
             };
             let next_hover: PaintStyle = style! {
-                Background(next_hover_bg)
+                Background::new(next_hover_bg)
                 Border::new(lg.get_border_width(), next_border)
-                Radius(RADIUS_PILL)
+                Radius::new(RADIUS_PILL)
             }
             .get_paint();
             h_scene.with_write(
@@ -2295,14 +2324,14 @@ fn mount_composer_voice_notice(
     );
     let notice_style: Style = style! {
         if init_text.is_empty() { Display::None } else { Display::Flex }
-        FontSize(11.5)
-        TextColor(init_lp.get_muted_foreground())
+        FontSize::new(11.5)
+        TextColor::new(init_lp.get_muted_foreground())
         Overflow::Hidden
         TextOverflow::Ellipsis
-        FlexGrow(1.0)
-        FlexShrink(1.0)
-        MinWidth(Length::Px(0.0))
-        MaxWidth(Length::Px(notice_max_w))
+        FlexGrow::new(1.0)
+        FlexShrink::new(1.0)
+        MinWidth::new(Length::Px(0.0))
+        MaxWidth::new(Length::Px(notice_max_w))
     };
     let notice_node: NodeId = view! {
         text {
@@ -2461,9 +2490,9 @@ where
     let (bg_color, fg_color, border_color, hover_bg): (Color, Color, Color, Color) =
         resolve_composer_chip_colors(tone, pal);
     let ring_style: Style = style! {
-        Width(Length::Px(CHAT_CONTEXT_RING_CANVAS_PX))
-        Height(Length::Px(CHAT_CONTEXT_RING_CANVAS_PX))
-        FlexShrink(0.0)
+        Width::new(Length::Px(CHAT_CONTEXT_RING_CANVAS_PX))
+        Height::new(Length::Px(CHAT_CONTEXT_RING_CANVAS_PX))
+        FlexShrink::new(0.0)
         PointerEvents::None
     };
     let paint_ring = move |bounds: Rect, dl: &mut DisplayList| {
@@ -2471,24 +2500,24 @@ where
     };
     let lbl_style: Style = style! {
         FontFamily::Monospace
-        FontSize(11.0)
+        FontSize::new(11.0)
         FontWeight::Medium
-        TextColor(fg_color)
-        FlexShrink(0.0)
+        TextColor::new(fg_color)
+        FlexShrink::new(0.0)
         PointerEvents::None
     };
     let chip_style: Style = style! {
-        Width(Length::FitContent)
-        Height(Length::Px(CHAT_TOOLBAR_CHIP_HEIGHT_PX))
+        Width::new(Length::FitContent)
+        Height::new(Length::Px(CHAT_TOOLBAR_CHIP_HEIGHT_PX))
         FlexDirection::Row
         AlignItems::Center
         JustifyContent::Center
-        Gap(5.0)
-        Padding(Edges::new(0.0, 8.0, 0.0, 6.0))
-        Background(bg_color)
+        Gap::new(5.0)
+        Padding::new(Edges::new(0.0, 8.0, 0.0, 6.0))
+        Background::new(bg_color)
         Border::new(geo.get_border_width(), border_color)
-        Radius(RADIUS_PILL)
-        FlexShrink(0.0)
+        Radius::new(RADIUS_PILL)
+        FlexShrink::new(0.0)
         CursorIcon::Pointer
     };
     let pct_text: String = format!("{pct}%");
@@ -2511,9 +2540,9 @@ where
         }
     };
     let hover_paint: PaintStyle = style! {
-        Background(hover_bg)
+        Background::new(hover_bg)
         Border::new(geo.get_border_width(), border_color)
-        Radius(RADIUS_PILL)
+        Radius::new(RADIUS_PILL)
     }
     .get_paint();
     attach_chat_hover_paint(pill_node, hover_paint);
@@ -2552,9 +2581,9 @@ where
     let (bg_color, fg_color, border_color, hover_bg): (Color, Color, Color, Color) =
         resolve_composer_chip_colors(tone, pal);
     let icon_style: Style = style! {
-        Width(Length::Px(CHAT_TOOLBAR_CHIP_ICON_PX))
-        Height(Length::Px(CHAT_TOOLBAR_CHIP_ICON_PX))
-        FlexShrink(0.0)
+        Width::new(Length::Px(CHAT_TOOLBAR_CHIP_ICON_PX))
+        Height::new(Length::Px(CHAT_TOOLBAR_CHIP_ICON_PX))
+        FlexShrink::new(0.0)
         PointerEvents::None
     };
     let paint_icon = move |bounds: Rect, dl: &mut DisplayList| {
@@ -2564,24 +2593,26 @@ where
         draw_exquisite_icon_by_key(icon_key, bounds, dl, fg);
     };
     let lbl_style: Style = style! {
-        FontSize(CHAT_TOOLBAR_CHIP_FONT_PX)
+        FontSize::new(CHAT_TOOLBAR_CHIP_FONT_PX)
         FontWeight::Medium
-        TextColor(fg_color)
-        FlexShrink(0.0)
+        TextColor::new(fg_color)
+        TextOverflow::Clip
+        FlexShrink::new(0.0)
         PointerEvents::None
     };
     let chip_style: Style = style! {
-        Width(Length::FitContent)
-        Height(Length::Px(CHAT_TOOLBAR_CHIP_HEIGHT_PX))
+        Width::new(Length::FitContent)
+        Height::new(Length::Px(CHAT_TOOLBAR_CHIP_HEIGHT_PX))
         FlexDirection::Row
         AlignItems::Center
         JustifyContent::Center
-        Gap(CHAT_TOOLBAR_CHIP_GAP_PX)
-        Padding(Edges::new(0.0, pad_x, 0.0, pad_x))
-        Background(bg_color)
+        Gap::new(CHAT_TOOLBAR_CHIP_GAP_PX)
+        Padding::new(Edges::new(0.0, pad_x, 0.0, pad_x))
+        Background::new(bg_color)
         Border::new(geo.get_border_width(), border_color)
-        Radius(RADIUS_PILL)
-        FlexShrink(0.0)
+        Radius::new(RADIUS_PILL)
+        Overflow::Hidden
+        FlexShrink::new(0.0)
         CursorIcon::Pointer
     };
     let label_owned: String = label.to_string();
@@ -2603,9 +2634,9 @@ where
         }
     };
     let hover_paint: PaintStyle = style! {
-        Background(hover_bg)
+        Background::new(hover_bg)
         Border::new(geo.get_border_width(), border_color)
-        Radius(RADIUS_PILL)
+        Radius::new(RADIUS_PILL)
     }
     .get_paint();
     attach_chat_hover_paint(chip_node, hover_paint);
@@ -2632,23 +2663,23 @@ fn mount_charter_section_card(
     geo: ThemeGeometry,
 ) -> NodeId {
     let sec_card_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Column
-        Gap(4.0)
-        Padding(Edges::new(7.0, 10.0, 7.0, 10.0))
-        Background(pal.get_background())
+        Gap::new(4.0)
+        Padding::new(Edges::new(7.0, 10.0, 7.0, 10.0))
+        Background::new(pal.get_background())
         Border::new(geo.get_border_width(), pal.get_border())
-        Radius(geo.get_radius_sm())
-        FlexShrink(0.0)
+        Radius::new(geo.get_radius_sm())
+        FlexShrink::new(0.0)
     };
     let sec_title_style: Style = style! {
-        FontSize(11.0)
+        FontSize::new(11.0)
         FontWeight::SemiBold
-        TextColor(pal.get_muted_foreground())
+        TextColor::new(pal.get_muted_foreground())
     };
     let sec_body_style: Style = style! {
-        FontSize(12.0)
-        TextColor(pal.get_foreground())
+        FontSize::new(12.0)
+        TextColor::new(pal.get_foreground())
         TextOverflow::Wrap
     };
     view! {
@@ -2941,24 +2972,26 @@ where
         )
     };
     let lbl_style: Style = style! {
-        FontSize(11.0)
+        FontSize::new(11.0)
         FontWeight::Medium
-        TextColor(fg)
-        FlexShrink(0.0)
+        TextColor::new(fg)
+        TextOverflow::Clip
+        FlexShrink::new(0.0)
         PointerEvents::None
     };
     let chip_style: Style = style! {
-        Width(Length::FitContent)
-        Height(Length::Px(CHAT_INSPECTOR_MINI_CHIP_HEIGHT_PX))
+        Width::new(Length::FitContent)
+        Height::new(Length::Px(CHAT_INSPECTOR_MINI_CHIP_HEIGHT_PX))
         FlexDirection::Row
         AlignItems::Center
         JustifyContent::Center
-        Gap(4.0)
-        Padding(Edges::new(0.0, 9.0, 0.0, 9.0))
-        Background(bg)
+        Gap::new(4.0)
+        Padding::new(Edges::new(0.0, 9.0, 0.0, 9.0))
+        Background::new(bg)
         Border::new(geo.get_border_width(), border_col)
-        Radius(RADIUS_PILL)
-        FlexShrink(0.0)
+        Radius::new(RADIUS_PILL)
+        Overflow::Hidden
+        FlexShrink::new(0.0)
         CursorIcon::Pointer
     };
     let label_owned: String = label.to_string();
@@ -2973,9 +3006,9 @@ where
     };
     let icon_opt: Option<NodeId> = icon_key.map(|key: &'static str| {
         let icon_style: Style = style! {
-            Width(Length::Px(11.0))
-            Height(Length::Px(11.0))
-            FlexShrink(0.0)
+            Width::new(Length::Px(11.0))
+            Height::new(Length::Px(11.0))
+            FlexShrink::new(0.0)
             PointerEvents::None
         };
         let paint_icon = move |bounds: Rect, dl: &mut DisplayList| {
@@ -3004,9 +3037,9 @@ where
         }
     };
     let hover_paint: PaintStyle = style! {
-        Background(hover_bg)
+        Background::new(hover_bg)
         Border::new(geo.get_border_width(), border_col)
-        Radius(RADIUS_PILL)
+        Radius::new(RADIUS_PILL)
     }
     .get_paint();
     let ctx: Context = current_context();
@@ -3051,45 +3084,45 @@ fn mount_call_record_card(
         call_status_colors(record.get_status(), pal);
     let card_radius: f32 = geo.get_radius_md();
     let cat_badge_style: Style = style! {
-        Width(Length::FitContent)
-        FontSize(10.0)
+        Width::new(Length::FitContent)
+        FontSize::new(10.0)
         FontWeight::SemiBold
-        TextColor(cat_fg)
-        Background(cat_bg)
-        Radius(RADIUS_PILL)
-        Padding(Edges::new(2.0, 6.0, 2.0, 6.0))
-        FlexShrink(0.0)
+        TextColor::new(cat_fg)
+        Background::new(cat_bg)
+        Radius::new(RADIUS_PILL)
+        Padding::new(Edges::new(2.0, 6.0, 2.0, 6.0))
+        FlexShrink::new(0.0)
         PointerEvents::None
     };
     let target_style: Style = style! {
         FontFamily::Monospace
-        FontSize(12.0)
+        FontSize::new(12.0)
         FontWeight::Medium
-        TextColor(pal.get_foreground())
-        FlexGrow(1.0)
-        FlexShrink(1.0)
-        MinWidth(Length::Px(0.0))
+        TextColor::new(pal.get_foreground())
+        FlexGrow::new(1.0)
+        FlexShrink::new(1.0)
+        MinWidth::new(Length::Px(0.0))
         Overflow::Hidden
         TextOverflow::Ellipsis
         PointerEvents::None
     };
     let dot_style: Style = style! {
-        Width(Length::Px(7.0))
-        Height(Length::Px(7.0))
-        Radius(RADIUS_PILL)
-        Background(dot_col)
-        FlexShrink(0.0)
+        Width::new(Length::Px(7.0))
+        Height::new(Length::Px(7.0))
+        Radius::new(RADIUS_PILL)
+        Background::new(dot_col)
+        FlexShrink::new(0.0)
         PointerEvents::None
     };
     let st_badge_style: Style = style! {
-        Width(Length::FitContent)
-        FontSize(10.0)
+        Width::new(Length::FitContent)
+        FontSize::new(10.0)
         FontWeight::Medium
-        TextColor(st_fg)
-        Background(st_bg)
-        Radius(RADIUS_PILL)
-        Padding(Edges::new(2.0, 6.0, 2.0, 6.0))
-        FlexShrink(0.0)
+        TextColor::new(st_fg)
+        Background::new(st_bg)
+        Radius::new(RADIUS_PILL)
+        Padding::new(Edges::new(2.0, 6.0, 2.0, 6.0))
+        FlexShrink::new(0.0)
         PointerEvents::None
     };
     let latency_text: String = if record.get_status().is_terminal() {
@@ -3099,9 +3132,9 @@ fn mount_call_record_card(
     };
     let latency_style: Style = style! {
         FontFamily::Monospace
-        FontSize(10.5)
-        TextColor(pal.get_muted_foreground())
-        FlexShrink(0.0)
+        FontSize::new(10.5)
+        TextColor::new(pal.get_muted_foreground())
+        FlexShrink::new(0.0)
         PointerEvents::None
     };
     let chev_key: &'static str = if is_expanded {
@@ -3110,9 +3143,9 @@ fn mount_call_record_card(
         ICON_KEY_CHEVRON_RIGHT
     };
     let chev_style: Style = style! {
-        Width(Length::Px(12.0))
-        Height(Length::Px(12.0))
-        FlexShrink(0.0)
+        Width::new(Length::Px(12.0))
+        Height::new(Length::Px(12.0))
+        FlexShrink::new(0.0)
         PointerEvents::None
     };
     let paint_chev = move |bounds: Rect, dl: &mut DisplayList| {
@@ -3131,15 +3164,15 @@ fn mount_call_record_card(
         st_toggle.toggle_call_record_expanded(&rec_id_toggle);
     };
     let header_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Row
         AlignItems::Center
-        Gap(6.0)
-        Padding(Edges::new(6.0, 10.0, 6.0, 10.0))
-        Background(COLOR_TRANSPARENT)
-        Radius(card_radius)
+        Gap::new(6.0)
+        Padding::new(Edges::new(6.0, 10.0, 6.0, 10.0))
+        Background::new(COLOR_TRANSPARENT)
+        Radius::new(card_radius)
         CursorIcon::Pointer
-        FlexShrink(0.0)
+        FlexShrink::new(0.0)
     };
     let header_row: NodeId = view! {
         row {
@@ -3173,19 +3206,19 @@ fn mount_call_record_card(
         }
     };
     let header_hover: PaintStyle = style! {
-        Background(pal.get_muted())
-        Radius(card_radius)
+        Background::new(pal.get_muted())
+        Radius::new(card_radius)
     }
     .get_paint();
     let card_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Column
-        Gap(0.0)
-        Background(pal.get_card())
+        Gap::new(0.0)
+        Background::new(pal.get_card())
         Border::new(geo.get_border_width(), pal.get_border())
-        Radius(card_radius)
+        Radius::new(card_radius)
         geo.get_shadow_sm()
-        FlexShrink(0.0)
+        FlexShrink::new(0.0)
     };
     let card_node: NodeId = view! {
         column {
@@ -3223,60 +3256,58 @@ fn mount_call_record_card(
             )
         };
         let meta_style: Style = style! {
-            FontSize(11.0)
-            TextColor(pal.get_muted_foreground())
+            FontSize::new(11.0)
+            TextColor::new(pal.get_muted_foreground())
             TextOverflow::Wrap
         };
         let sec_lbl_style: Style = style! {
-            FontSize(11.0)
+            FontSize::new(11.0)
             FontWeight::SemiBold
-            TextColor(pal.get_muted_foreground())
+            TextColor::new(pal.get_muted_foreground())
         };
         let sec_lbl_style_out: Style = style! {
-            FontSize(11.0)
+            FontSize::new(11.0)
             FontWeight::SemiBold
-            TextColor(if record.get_status() == AgentCallStatus::Failed {
+            TextColor::new(if record.get_status() == AgentCallStatus::Failed {
                 pal.get_destructive()
                 } else {
                     pal.get_muted_foreground()
             })
         };
         let st_copy_in: AgentClientState = state.clone();
-        let input_code_block: NodeId = EuvCodeBlock::new(pretty_args, tokens)
-            .language(in_lang)
-            .size_mode(EuvCodeBlockSizeMode::Fixed)
-            .max_height(CHAT_CALL_INPUT_MAX_HEIGHT_PX)
-            .collapsed_by_default(false)
-            .on_copy(move |raw_code: &str| {
-                let _: bool = current_context().copy_to_clipboard(raw_code);
-                st_copy_in.push_log(
-                    LogLevel::Info,
-                    CHAT_LOG_SRC_COPY,
-                    CHAT_LOG_COPIED_CALL.to_string(),
-                );
-            })
-            .mount();
+        let input_code_block: NodeId = view! {
+            EuvCodeBlock {
+                code: pretty_args
+                tokens: tokens
+                language: in_lang
+                size_mode: EuvCodeBlockSizeMode::Fixed
+                max_height: CHAT_CALL_INPUT_MAX_HEIGHT_PX
+                collapsed_by_default: false
+                on_copy: move |raw_code: &str| {
+                    handle_chat_copy_snippet(&st_copy_in, raw_code, CHAT_LOG_COPIED_CALL);
+                }
+            }
+        };
         let st_copy_out: AgentClientState = state.clone();
-        let output_code_block: NodeId = EuvCodeBlock::new(pretty_output, tokens)
-            .language(out_lang)
-            .size_mode(EuvCodeBlockSizeMode::Fixed)
-            .max_height(CHAT_CALL_OUTPUT_MAX_HEIGHT_PX)
-            .collapsed_by_default(false)
-            .on_copy(move |raw_code: &str| {
-                let _: bool = current_context().copy_to_clipboard(raw_code);
-                st_copy_out.push_log(
-                    LogLevel::Info,
-                    CHAT_LOG_SRC_COPY,
-                    CHAT_LOG_COPIED_CALL.to_string(),
-                );
-            })
-            .mount();
+        let output_code_block: NodeId = view! {
+            EuvCodeBlock {
+                code: pretty_output
+                tokens: tokens
+                language: out_lang
+                size_mode: EuvCodeBlockSizeMode::Fixed
+                max_height: CHAT_CALL_OUTPUT_MAX_HEIGHT_PX
+                collapsed_by_default: false
+                on_copy: move |raw_code: &str| {
+                    handle_chat_copy_snippet(&st_copy_out, raw_code, CHAT_LOG_COPIED_CALL);
+                }
+            }
+        };
         let detail_col_style: Style = style! {
-            Width(Length::Percent(100.0))
+            Width::new(Length::Percent(100.0))
             FlexDirection::Column
-            Gap(6.0)
-            Padding(Edges::new(4.0, 10.0, 10.0, 10.0))
-            FlexShrink(0.0)
+            Gap::new(6.0)
+            Padding::new(Edges::new(4.0, 10.0, 10.0, 10.0))
+            FlexShrink::new(0.0)
         };
         let detail_node: NodeId = view! {
             column {
@@ -3347,9 +3378,9 @@ where
     let card_radius: f32 = geo.get_radius_md();
     let char_count: usize = reasoning_text.chars().count();
     let spark_style: Style = style! {
-        Width(Length::Px(13.0))
-        Height(Length::Px(13.0))
-        FlexShrink(0.0)
+        Width::new(Length::Px(13.0))
+        Height::new(Length::Px(13.0))
+        FlexShrink::new(0.0)
         PointerEvents::None
     };
     let paint_spark = move |bounds: Rect, dl: &mut DisplayList| {
@@ -3367,9 +3398,9 @@ where
         ICON_KEY_CHEVRON_RIGHT
     };
     let chev_style: Style = style! {
-        Width(Length::Px(12.0))
-        Height(Length::Px(12.0))
-        FlexShrink(0.0)
+        Width::new(Length::Px(12.0))
+        Height::new(Length::Px(12.0))
+        FlexShrink::new(0.0)
         PointerEvents::None
     };
     let paint_chev = move |bounds: Rect, dl: &mut DisplayList| {
@@ -3382,14 +3413,14 @@ where
         let badge_bg: Color = blend_over(pal.get_primary().with_alpha(28), pal.get_card());
         let badge_fg: Color = pal.readable_foreground_with(pal.get_primary(), badge_bg);
         let badge_style: Style = style! {
-            Width(Length::FitContent)
-            FontSize(10.5)
+            Width::new(Length::FitContent)
+            FontSize::new(10.5)
             FontWeight::SemiBold
-            TextColor(badge_fg)
-            Background(badge_bg)
-            Radius(RADIUS_PILL)
-            Padding(Edges::new(2.0, 7.0, 2.0, 7.0))
-            FlexShrink(0.0)
+            TextColor::new(badge_fg)
+            Background::new(badge_bg)
+            Radius::new(RADIUS_PILL)
+            Padding::new(Edges::new(2.0, 7.0, 2.0, 7.0))
+            FlexShrink::new(0.0)
             PointerEvents::None
         };
         view! {
@@ -3400,10 +3431,10 @@ where
         }
     } else {
         let title_style: Style = style! {
-            FontSize(12.0)
+            FontSize::new(12.0)
             FontWeight::Medium
-            TextColor(pal.get_foreground())
-            FlexShrink(0.0)
+            TextColor::new(pal.get_foreground())
+            FlexShrink::new(0.0)
             PointerEvents::None
         };
         view! {
@@ -3416,11 +3447,11 @@ where
     let summary_text: String = format!("· {char_count} {CHAT_REASONING_CHARS_SUFFIX}");
     let summary_style: Style = style! {
         FontFamily::Monospace
-        FontSize(11.0)
-        TextColor(pal.get_muted_foreground())
-        FlexGrow(1.0)
-        FlexShrink(1.0)
-        MinWidth(Length::Px(0.0))
+        FontSize::new(11.0)
+        TextColor::new(pal.get_muted_foreground())
+        FlexGrow::new(1.0)
+        FlexShrink::new(1.0)
+        MinWidth::new(Length::Px(0.0))
         Overflow::Hidden
         TextOverflow::Ellipsis
         PointerEvents::None
@@ -3431,16 +3462,16 @@ where
         format!("{CHAT_REASONING_TITLE} {summary_text}")
     };
     let header_style: Style = style! {
-        FlexGrow(1.0)
-        FlexShrink(1.0)
-        MinWidth(Length::Px(0.0))
-        Height(Length::Px(CHAT_INSPECTOR_MINI_CHIP_HEIGHT_PX))
+        FlexGrow::new(1.0)
+        FlexShrink::new(1.0)
+        MinWidth::new(Length::Px(0.0))
+        Height::new(Length::Px(CHAT_INSPECTOR_MINI_CHIP_HEIGHT_PX))
         FlexDirection::Row
         AlignItems::Center
-        Gap(6.0)
-        Padding(Edges::new(0.0, 8.0, 0.0, 8.0))
-        Background(COLOR_TRANSPARENT)
-        Radius(card_radius)
+        Gap::new(6.0)
+        Padding::new(Edges::new(0.0, 8.0, 0.0, 8.0))
+        Background::new(COLOR_TRANSPARENT)
+        Radius::new(card_radius)
         CursorIcon::Pointer
     };
     let header_row: NodeId = view! {
@@ -3465,17 +3496,17 @@ where
         }
     };
     let header_hover: PaintStyle = style! {
-        Background(pal.get_muted())
-        Radius(card_radius)
+        Background::new(pal.get_muted())
+        Radius::new(card_radius)
     }
     .get_paint();
     let header_bar_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Row
         AlignItems::Center
-        Gap(SPACE_XS)
-        Padding(Edges::new(4.0, if is_expanded { 8.0 } else { 4.0 }, 4.0, 4.0))
-        FlexShrink(0.0)
+        Gap::new(SPACE_XS)
+        Padding::new(Edges::new(4.0, if is_expanded { 8.0 } else { 4.0 }, 4.0, 4.0))
+        FlexShrink::new(0.0)
     };
     let header_bar: NodeId = view! {
         row {
@@ -3484,14 +3515,14 @@ where
         }
     };
     let card_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Column
-        Gap(0.0)
-        Background(pal.get_card())
+        Gap::new(0.0)
+        Background::new(pal.get_card())
         Border::new(geo.get_border_width(), pal.get_border())
-        Radius(card_radius)
+        Radius::new(card_radius)
         geo.get_shadow_sm()
-        FlexShrink(0.0)
+        FlexShrink::new(0.0)
     };
     let card_node: NodeId = view! {
         column {
@@ -3521,35 +3552,35 @@ where
             },
         );
         let reasoning_text_style: Style = style! {
-            Width(Length::Percent(100.0))
-            MaxWidth(Length::Percent(100.0))
-            FontSize(12.0)
-            LineHeight(1.45)
-            TextColor(well_fg)
+            Width::new(Length::Percent(100.0))
+            MaxWidth::new(Length::Percent(100.0))
+            FontSize::new(12.0)
+            LineHeight::new(1.45)
+            TextColor::new(well_fg)
             TextOverflow::Wrap
             TextSelectMode::SelectAndCopy
         };
         let scroll_inner_style: Style = style! {
-            Width(Length::Percent(100.0))
+            Width::new(Length::Percent(100.0))
             FlexDirection::Column
-            Padding(Edges::new(8.0, 10.0, 8.0, 10.0))
-            FlexShrink(0.0)
+            Padding::new(Edges::new(8.0, 10.0, 8.0, 10.0))
+            FlexShrink::new(0.0)
         };
         let scroll_well_style: Style = style! {
-            Width(Length::Percent(100.0))
-            MaxHeight(Length::Px(CHAT_REASONING_MAX_HEIGHT_PX))
+            Width::new(Length::Percent(100.0))
+            MaxHeight::new(Length::Px(CHAT_REASONING_MAX_HEIGHT_PX))
             FlexDirection::Column
-            Background(well_bg)
+            Background::new(well_bg)
             Border::new(geo.get_border_width(), pal.get_border())
-            Radius(geo.get_radius_sm())
+            Radius::new(geo.get_radius_sm())
             Overflow::Scroll
-            FlexShrink(0.0)
+            FlexShrink::new(0.0)
         };
         let body_wrap_style: Style = style! {
-            Width(Length::Percent(100.0))
+            Width::new(Length::Percent(100.0))
             FlexDirection::Column
-            Padding(Edges::new(2.0, 10.0, 10.0, 10.0))
-            FlexShrink(0.0)
+            Padding::new(Edges::new(2.0, 10.0, 10.0, 10.0))
+            FlexShrink::new(0.0)
         };
         let body_node: NodeId = view! {
             column {
@@ -3602,28 +3633,28 @@ fn mount_streaming_working_indicator(tokens: ThemeTokens) -> NodeId {
     let pal: ThemePalette = tokens.get_palette();
     let geo: ThemeGeometry = tokens.get_geometry();
     let dot_style: Style = style! {
-        Width(Length::Px(7.0))
-        Height(Length::Px(7.0))
-        Radius(RADIUS_PILL)
-        Background(pal.get_primary())
-        FlexShrink(0.0)
+        Width::new(Length::Px(7.0))
+        Height::new(Length::Px(7.0))
+        Radius::new(RADIUS_PILL)
+        Background::new(pal.get_primary())
+        FlexShrink::new(0.0)
     };
     let lbl_style: Style = style! {
-        FontSize(12.0)
+        FontSize::new(12.0)
         FontWeight::Medium
-        TextColor(pal.get_muted_foreground())
-        FlexShrink(0.0)
+        TextColor::new(pal.get_muted_foreground())
+        FlexShrink::new(0.0)
     };
     let row_style: Style = style! {
-        Width(Length::FitContent)
+        Width::new(Length::FitContent)
         FlexDirection::Row
         AlignItems::Center
-        Gap(6.0)
-        Padding(Edges::new(5.0, 10.0, 5.0, 10.0))
-        Background(pal.get_card())
+        Gap::new(6.0)
+        Padding::new(Edges::new(5.0, 10.0, 5.0, 10.0))
+        Background::new(pal.get_card())
         Border::new(geo.get_border_width(), pal.get_border())
-        Radius(RADIUS_PILL)
-        FlexShrink(0.0)
+        Radius::new(RADIUS_PILL)
+        FlexShrink::new(0.0)
     };
     view! {
         row {
@@ -3668,35 +3699,55 @@ fn mount_primary_chat_message_bubble(
         String::new()
     };
     let msg_item_style: Style = style! {
-        FlexShrink(0.0)
+        FlexShrink::new(0.0)
     };
     let st_copy: AgentClientState = state.clone();
     let st_regen: AgentClientState = state.clone();
-    let mut msg_widget: EuvChatMessage =
-        EuvChatMessage::new(msg.get_role(), content_sig, is_streaming_sig, tokens)
-            .message_id(msg.get_id().clone())
-            .author(msg.get_author().clone())
-            .timestamp(msg.get_timestamp().clone())
-            .attachments(msg.get_attachments().clone())
-            .tool_calls(msg.get_tool_calls().clone())
-            .token_usage(usage_str)
-            .code_blocks_collapsed_by_default(true)
-            .style(msg_item_style)
-            .on_copy(move |raw: &str| {
-                let _: bool = current_context().copy_to_clipboard(raw);
-                st_copy.push_log(
-                    LogLevel::Info,
-                    CHAT_LOG_SRC_COPY,
-                    CHAT_LOG_COPIED.to_string(),
-                );
-            })
-            .on_regenerate(move |mid: &str| {
-                let _: bool = st_regen.regenerate_message(mid);
-            });
-    if !msg.get_citations().is_empty() {
-        msg_widget = msg_widget.citations(Signal::new(msg.get_citations().clone()));
-    }
-    let mounted_msg: NodeId = msg_widget.mount();
+    let on_copy_msg = move |raw: &str| handle_chat_copy_snippet(&st_copy, raw, CHAT_LOG_COPIED);
+    let on_regen_msg = move |mid: &str| {
+        let _: bool = st_regen.regenerate_message(mid);
+    };
+    let mounted_msg: NodeId = if !msg.get_citations().is_empty() {
+        let citations_sig: Signal<Vec<CitationSource>> = Signal::new(msg.get_citations().clone());
+        view! {
+            EuvChatMessage {
+                role: msg.get_role()
+                content: content_sig
+                is_streaming: is_streaming_sig
+                tokens: tokens
+                message_id: msg.get_id().clone()
+                author: msg.get_author().clone()
+                timestamp: msg.get_timestamp().clone()
+                attachments: msg.get_attachments().clone()
+                tool_calls: msg.get_tool_calls().clone()
+                token_usage: usage_str
+                code_blocks_collapsed_by_default: true
+                style: msg_item_style
+                citations: citations_sig
+                on_copy: on_copy_msg
+                on_regenerate: on_regen_msg
+            }
+        }
+    } else {
+        view! {
+            EuvChatMessage {
+                role: msg.get_role()
+                content: content_sig
+                is_streaming: is_streaming_sig
+                tokens: tokens
+                message_id: msg.get_id().clone()
+                author: msg.get_author().clone()
+                timestamp: msg.get_timestamp().clone()
+                attachments: msg.get_attachments().clone()
+                tool_calls: msg.get_tool_calls().clone()
+                token_usage: usage_str
+                code_blocks_collapsed_by_default: true
+                style: msg_item_style
+                on_copy: on_copy_msg
+                on_regenerate: on_regen_msg
+            }
+        }
+    };
     adapt_ultra_narrow_chat_bubble(mounted_msg);
     mounted_msg
 }
@@ -3726,35 +3777,33 @@ fn mount_timeline_continuation_bubble(
     let content_sig: Signal<String> = Signal::new(markdown.to_string());
     let streaming_sig: Signal<bool> = Signal::new(is_streaming);
     let st_copy: AgentClientState = state.clone();
-    let md_node: NodeId = EuvStreamingMarkdown::new(content_sig, streaming_sig, tokens)
-        .code_blocks_collapsed_by_default(true)
-        .on_copy(move |raw: &str| {
-            let _: bool = current_context().copy_to_clipboard(raw);
-            st_copy.push_log(
-                LogLevel::Info,
-                CHAT_LOG_SRC_COPY,
-                CHAT_LOG_COPIED.to_string(),
-            );
-        })
-        .mount();
+    let md_node: NodeId = view! {
+        EuvStreamingMarkdown {
+            content: content_sig
+            is_streaming: streaming_sig
+            tokens: tokens
+            code_blocks_collapsed_by_default: true
+            on_copy: move |raw: &str| handle_chat_copy_snippet(&st_copy, raw, CHAT_LOG_COPIED)
+        }
+    };
     let bubble_style: Style = style! {
-        MaxWidth(Length::Percent(92.0))
-        MinWidth(Length::Px(44.0))
+        MaxWidth::new(Length::Percent(92.0))
+        MinWidth::new(Length::Px(44.0))
         FlexDirection::Column
         AlignItems::Start
-        Gap(SPACE_XS)
-        Padding(Edges::new(10.0, 14.0, 10.0, 14.0))
-        FlexShrink(0.0)
-        Background(card_surf.get_bg())
+        Gap::new(SPACE_XS)
+        Padding::new(Edges::new(10.0, 14.0, 10.0, 14.0))
+        FlexShrink::new(0.0)
+        Background::new(card_surf.get_bg())
         Border::new(geo.get_border_width(), card_surf.get_border())
-        Radius(geo.get_radius_lg())
+        Radius::new(geo.get_radius_lg())
     };
     let outer_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Column
         AlignItems::Start
-        FlexShrink(0.0)
-        Background(COLOR_TRANSPARENT)
+        FlexShrink::new(0.0)
+        Background::new(COLOR_TRANSPARENT)
     };
     let wrapper: NodeId = view! {
         column {
@@ -4464,6 +4513,426 @@ pub fn build_session_call_topology(
     AgentCallTopologyGraph::new(positioned_nodes, edges, live_active)
 }
 
+/// Builds the complete live multi-agent session Call Topology Graph from [`AgentClientState`], covering Coordinator -> Subagents, Swarm Workers, Remote A2A & Remote PC targets, Scheduled Jobs, MCP servers, Plugins, active Skills, and Tool Domains.
+///
+/// # Arguments
+///
+/// - `&AgentClientState` - Shared reactive client state.
+///
+/// # Returns
+///
+/// - `AgentCallTopologyGraph` - Complete layered directed session topology graph.
+#[must_use]
+pub fn build_session_call_topology_for_state(state: &AgentClientState) -> AgentCallTopologyGraph {
+    let records: Vec<AgentCallRecord> = state.get_thread_call_records().get();
+    let live_calls: Vec<AgentCallRecord> = state.get_streaming_call_records().get();
+    let swarm_snap: SwarmBoardSnapshot = state.get_swarm_board_snapshot().get();
+    let a2a_peers: Vec<A2aPeerProfile> = state.get_a2a_peers().get();
+    let model_store: ModelConfigStore = state.get_model_store().get();
+    let active_target: ThreadExecutionTarget = state.get_active_thread_target().get();
+    let schedules: Vec<ScheduledAgentTask> = state.get_scheduled_tasks().get();
+    let plugins: Vec<PluginStatusSnapshot> = state.get_plugin_snapshots().get();
+    let active_model: String = model_store
+        .active_profile()
+        .map(|p: &ModelProviderProfile| p.get_model_id().clone())
+        .unwrap_or_default();
+    let base: AgentCallTopologyGraph = build_session_call_topology(
+        &active_model,
+        &records,
+        &live_calls,
+        &swarm_snap,
+        &a2a_peers,
+    );
+    let mut node_map: BTreeMap<String, AgentTopologyNode> = BTreeMap::new();
+    for node in base.get_nodes().iter().cloned() {
+        let _: Option<AgentTopologyNode> = node_map.insert(node.get_id().clone(), node);
+    }
+    let mut edge_map: BTreeMap<(String, String), AgentTopologyEdge> = BTreeMap::new();
+    for edge in base.get_edges().iter().cloned() {
+        let key: (String, String) = (edge.get_from_id().clone(), edge.get_to_id().clone());
+        let _: Option<AgentTopologyEdge> = edge_map.insert(key, edge);
+    }
+    let mut live_active: bool = base.get_live_active();
+    for sub in state.list_subagent_tasks().into_iter() {
+        let raw_name: String = if sub.get_agent_name().trim().is_empty() {
+            sub.get_task_id().clone()
+        } else {
+            sub.get_agent_name().trim().to_string()
+        };
+        let nid: String = format!(
+            "{CHAT_TOPOLOGY_PREFIX_SUBAGENT}{}",
+            sanitize_topology_slug(&raw_name)
+        );
+        let st: TopologyNodeStatus = match sub.get_state() {
+            AsyncSubAgentTaskState::Running | AsyncSubAgentTaskState::Queued => {
+                live_active = true;
+                TopologyNodeStatus::Running
+            }
+            AsyncSubAgentTaskState::Waiting => TopologyNodeStatus::AwaitingApproval,
+            AsyncSubAgentTaskState::Completed => TopologyNodeStatus::Succeeded,
+            AsyncSubAgentTaskState::Failed
+            | AsyncSubAgentTaskState::TimedOut
+            | AsyncSubAgentTaskState::Cancelled => TopologyNodeStatus::Failed,
+        };
+        let role_badge: String = if sub.get_role().trim().is_empty() {
+            CHAT_TOPOLOGY_ROLE_SUBAGENT.to_string()
+        } else {
+            sub.get_role().trim().to_string()
+        };
+        let is_failed: bool = st == TopologyNodeStatus::Failed;
+        let preview_src: &str = if !sub.get_error().trim().is_empty() {
+            sub.get_error().as_str()
+        } else if !sub.get_output().trim().is_empty() {
+            sub.get_output().as_str()
+        } else {
+            sub.get_brief().as_str()
+        };
+        let preview: String = truncate_topology_text(preview_src, CHAT_TOPOLOGY_PREVIEW_MAX_CHARS);
+        if let Some(existing) = node_map.get_mut(&nid) {
+            let next_calls: usize = existing.get_call_count().saturating_add(1);
+            let next_failed: usize = existing
+                .get_failed_count()
+                .saturating_add(usize::from(is_failed));
+            let next_dur: u64 = existing
+                .get_total_duration_ms()
+                .saturating_add(sub.get_duration_ms());
+            let next_st: TopologyNodeStatus = merge_topology_status(existing.get_status(), st);
+            let _: &mut AgentTopologyNode = existing
+                .set_status(next_st)
+                .set_call_count(next_calls)
+                .set_failed_count(next_failed)
+                .set_total_duration_ms(next_dur)
+                .set_latest_target(sub.get_task_id().clone())
+                .set_latest_preview(preview);
+        } else {
+            let mut node: AgentTopologyNode = AgentTopologyNode::new(
+                nid.clone(),
+                raw_name,
+                role_badge.clone(),
+                TopologyNodeLayer::AgentPeer,
+                st,
+            );
+            let _: &mut AgentTopologyNode = node
+                .set_call_count(1)
+                .set_failed_count(usize::from(is_failed))
+                .set_total_duration_ms(sub.get_duration_ms())
+                .set_latest_target(sub.get_task_id().clone())
+                .set_latest_preview(preview);
+            let _: Option<AgentTopologyNode> = node_map.insert(nid.clone(), node);
+        }
+        upsert_topology_edge(
+            &mut edge_map,
+            CHAT_TOPOLOGY_NODE_COORDINATOR,
+            &nid,
+            st == TopologyNodeStatus::Running,
+            is_failed,
+            sub.get_duration_ms(),
+            &role_badge,
+        );
+    }
+    if let ThreadExecutionTarget::RemotePc { pc_id, pc_name } = active_target {
+        let nid: String = format!(
+            "{CHAT_TOPOLOGY_PREFIX_REMOTE}{}",
+            sanitize_topology_slug(&pc_id)
+        );
+        let label: String = if pc_name.trim().is_empty() {
+            pc_id.clone()
+        } else {
+            pc_name.trim().to_string()
+        };
+        if !node_map.contains_key(&nid) {
+            let mut node: AgentTopologyNode = AgentTopologyNode::new(
+                nid.clone(),
+                label,
+                CHAT_TOPOLOGY_ROLE_REMOTE_PC.to_string(),
+                TopologyNodeLayer::AgentPeer,
+                TopologyNodeStatus::Succeeded,
+            );
+            let _: &mut AgentTopologyNode = node.set_call_count(1).set_latest_target(pc_id);
+            let _: Option<AgentTopologyNode> = node_map.insert(nid.clone(), node);
+        }
+        upsert_topology_edge(
+            &mut edge_map,
+            CHAT_TOPOLOGY_NODE_COORDINATOR,
+            &nid,
+            false,
+            false,
+            0,
+            CHAT_TOPOLOGY_ROLE_REMOTE_PC,
+        );
+    }
+    for task in schedules
+        .iter()
+        .filter(|t: &&ScheduledAgentTask| t.get_enabled())
+    {
+        let nid: String = format!(
+            "{CHAT_TOPOLOGY_PREFIX_SCHEDULE}{}",
+            sanitize_topology_slug(task.get_id())
+        );
+        let label: String = if task.get_name().trim().is_empty() {
+            task.get_id().clone()
+        } else {
+            task.get_name().trim().to_string()
+        };
+        let st: TopologyNodeStatus = if task.get_run_count() > 0 {
+            TopologyNodeStatus::Succeeded
+        } else {
+            TopologyNodeStatus::Idle
+        };
+        if !node_map.contains_key(&nid) {
+            let mut node: AgentTopologyNode = AgentTopologyNode::new(
+                nid.clone(),
+                label,
+                CHAT_TOPOLOGY_ROLE_SCHEDULE.to_string(),
+                TopologyNodeLayer::AgentPeer,
+                st,
+            );
+            let _: &mut AgentTopologyNode = node
+                .set_call_count(task.get_run_count() as usize)
+                .set_latest_target(format!("every {}s", task.get_interval_secs()))
+                .set_latest_preview(truncate_topology_text(
+                    task.get_prompt(),
+                    CHAT_TOPOLOGY_PREVIEW_MAX_CHARS,
+                ));
+            let _: Option<AgentTopologyNode> = node_map.insert(nid.clone(), node);
+        }
+        let edge_lbl: String = format!("{}s", task.get_interval_secs());
+        upsert_topology_edge(
+            &mut edge_map,
+            CHAT_TOPOLOGY_NODE_COORDINATOR,
+            &nid,
+            false,
+            false,
+            0,
+            &edge_lbl,
+        );
+    }
+    for mcp in state.loaded_mcp_summaries().into_iter().take(6) {
+        let slug: String = sanitize_topology_slug(mcp.get_name());
+        let nid: String = format!("{CHAT_TOPOLOGY_PREFIX_MCP}{slug}");
+        if !node_map.contains_key(&nid) {
+            let mut node: AgentTopologyNode = AgentTopologyNode::new(
+                nid.clone(),
+                mcp.get_name().clone(),
+                CHAT_TOPOLOGY_ROLE_MCP.to_string(),
+                TopologyNodeLayer::ToolDomain,
+                TopologyNodeStatus::Idle,
+            );
+            let _: &mut AgentTopologyNode = node.set_latest_target(mcp.get_endpoint().clone());
+            let _: Option<AgentTopologyNode> = node_map.insert(nid.clone(), node);
+            upsert_topology_edge(
+                &mut edge_map,
+                CHAT_TOPOLOGY_NODE_COORDINATOR,
+                &nid,
+                false,
+                false,
+                0,
+                CHAT_TOPOLOGY_ROLE_MCP,
+            );
+        }
+    }
+    for skill in state
+        .loaded_skill_summaries()
+        .into_iter()
+        .filter(|s: &LoadedSkillSummary| s.get_active())
+        .take(6)
+    {
+        let slug: String = sanitize_topology_slug(skill.get_name());
+        let nid: String = format!("{CHAT_TOPOLOGY_PREFIX_SKILL}{slug}");
+        if !node_map.contains_key(&nid) {
+            let mut node: AgentTopologyNode = AgentTopologyNode::new(
+                nid.clone(),
+                skill.get_name().clone(),
+                CHAT_TOPOLOGY_ROLE_SKILL.to_string(),
+                TopologyNodeLayer::ToolDomain,
+                TopologyNodeStatus::Succeeded,
+            );
+            let _: &mut AgentTopologyNode = node.set_latest_preview(truncate_topology_text(
+                skill.get_description(),
+                CHAT_TOPOLOGY_PREVIEW_MAX_CHARS,
+            ));
+            let _: Option<AgentTopologyNode> = node_map.insert(nid.clone(), node);
+            upsert_topology_edge(
+                &mut edge_map,
+                CHAT_TOPOLOGY_NODE_COORDINATOR,
+                &nid,
+                false,
+                false,
+                0,
+                CHAT_TOPOLOGY_ROLE_SKILL,
+            );
+        }
+    }
+    for plug in plugins
+        .iter()
+        .filter(|p: &&PluginStatusSnapshot| p.get_enabled() && p.get_can_uninstall())
+        .take(6)
+    {
+        let plug_id: &str = plug.get_manifest().get_id().as_str();
+        let slug: String = sanitize_topology_slug(plug_id);
+        let nid: String = format!("{CHAT_TOPOLOGY_PREFIX_PLUGIN}{slug}");
+        if !node_map.contains_key(&nid) {
+            let mut node: AgentTopologyNode = AgentTopologyNode::new(
+                nid.clone(),
+                plug.get_manifest().get_name().clone(),
+                CHAT_TOPOLOGY_ROLE_PLUGIN.to_string(),
+                TopologyNodeLayer::ToolDomain,
+                TopologyNodeStatus::Idle,
+            );
+            let _: &mut AgentTopologyNode = node.set_latest_target(plug_id.to_string());
+            let _: Option<AgentTopologyNode> = node_map.insert(nid.clone(), node);
+            upsert_topology_edge(
+                &mut edge_map,
+                CHAT_TOPOLOGY_NODE_COORDINATOR,
+                &nid,
+                false,
+                false,
+                0,
+                CHAT_TOPOLOGY_ROLE_PLUGIN,
+            );
+        }
+    }
+    let mut layer0: Vec<AgentTopologyNode> = Vec::new();
+    let mut layer1: Vec<AgentTopologyNode> = Vec::new();
+    let mut layer2: Vec<AgentTopologyNode> = Vec::new();
+    for (_, node) in node_map.into_iter() {
+        match node.get_layer() {
+            TopologyNodeLayer::Coordinator => layer0.push(node),
+            TopologyNodeLayer::AgentPeer => layer1.push(node),
+            TopologyNodeLayer::ToolDomain => layer2.push(node),
+        }
+    }
+    let mut active_layers: Vec<Vec<AgentTopologyNode>> = Vec::with_capacity(3);
+    if !layer0.is_empty() {
+        active_layers.push(layer0);
+    }
+    if !layer1.is_empty() {
+        active_layers.push(layer1);
+    }
+    if !layer2.is_empty() {
+        active_layers.push(layer2);
+    }
+    let layer_count: usize = active_layers.len();
+    let mut positioned_nodes: Vec<AgentTopologyNode> = Vec::new();
+    for (layer_idx, mut band) in active_layers.into_iter().enumerate() {
+        let norm_y: f32 = match layer_count {
+            1 => 0.50,
+            2 => {
+                if layer_idx == 0 {
+                    0.24
+                } else {
+                    0.76
+                }
+            }
+            _ => match layer_idx {
+                0 => 0.17,
+                1 => 0.50,
+                _ => 0.83,
+            },
+        };
+        let band_len: usize = band.len().max(1);
+        for (item_idx, node) in band.iter_mut().enumerate() {
+            let norm_x: f32 = ((item_idx as f32) + 0.5) / (band_len as f32);
+            let _: &mut AgentTopologyNode = node.set_norm_x(norm_x).set_norm_y(norm_y);
+        }
+        positioned_nodes.extend(band);
+    }
+    let edges: Vec<AgentTopologyEdge> = edge_map.into_values().collect();
+    AgentCallTopologyGraph::new(positioned_nodes, edges, live_active)
+}
+
+/// Computes the exact minimum 2D canvas size in logical pixels required to render all layered DAG topology cards with guaranteed non-overlapping gaps (`CHAT_TOPOLOGY_H_GAP_PX >= 24px`, `CHAT_TOPOLOGY_V_GAP_PX >= 36px`).
+///
+/// # Arguments
+///
+/// - `&AgentCallTopologyGraph` - Active topology graph snapshot.
+/// - `f32` - Minimum preferred canvas width in logical pixels.
+/// - `f32` - Minimum preferred canvas height in logical pixels.
+///
+/// # Returns
+///
+/// - `Size` - Exact non-overlapping canvas dimensions suitable for 2D scrolling.
+#[must_use]
+pub fn compute_topology_dag_canvas_size(
+    graph: &AgentCallTopologyGraph,
+    min_w: f32,
+    min_h: f32,
+) -> Size {
+    let mut c0: usize = 0;
+    let mut c1: usize = 0;
+    let mut c2: usize = 0;
+    for node in graph.get_nodes().iter() {
+        match node.get_layer() {
+            TopologyNodeLayer::Coordinator => c0 = c0.saturating_add(1),
+            TopologyNodeLayer::AgentPeer => c1 = c1.saturating_add(1),
+            TopologyNodeLayer::ToolDomain => c2 = c2.saturating_add(1),
+        }
+    }
+    let active_layers: usize =
+        (usize::from(c0 > 0) + usize::from(c1 > 0) + usize::from(c2 > 0)).max(1);
+    let max_cols: usize = c0.max(c1).max(c2).max(1);
+    let req_w: f32 = CHAT_TOPOLOGY_CANVAS_PAD_X_PX * 2.0
+        + (max_cols as f32) * CHAT_TOPOLOGY_CARD_W_PX
+        + ((max_cols.saturating_sub(1)) as f32) * CHAT_TOPOLOGY_H_GAP_PX;
+    let req_h: f32 = CHAT_TOPOLOGY_CANVAS_PAD_Y_PX * 2.0
+        + (active_layers as f32) * CHAT_TOPOLOGY_NODE_H_PX
+        + ((active_layers.saturating_sub(1)) as f32) * CHAT_TOPOLOGY_V_GAP_PX;
+    Size::new(req_w.max(min_w), req_h.max(min_h))
+}
+
+/// Computes deterministic, mathematically guaranteed zero-overlap card rectangles for every node in `graph` within `bounds`.
+///
+/// # Arguments
+///
+/// - `&AgentCallTopologyGraph` - Active topology graph snapshot.
+/// - `Rect` - Target canvas rectangle in logical pixels (sized at least to [`compute_topology_dag_canvas_size`]).
+///
+/// # Returns
+///
+/// - `BTreeMap<String, Rect>` - Exact pixel rectangle for each node ID with `H_GAP >= 28px` and `V_GAP >= 44px`.
+#[must_use]
+pub fn compute_topology_dag_layout(
+    graph: &AgentCallTopologyGraph,
+    bounds: Rect,
+) -> BTreeMap<String, Rect> {
+    let mut bands: [Vec<&AgentTopologyNode>; 3] = [Vec::new(), Vec::new(), Vec::new()];
+    for node in graph.get_nodes().iter() {
+        match node.get_layer() {
+            TopologyNodeLayer::Coordinator => bands[0].push(node),
+            TopologyNodeLayer::AgentPeer => bands[1].push(node),
+            TopologyNodeLayer::ToolDomain => bands[2].push(node),
+        }
+    }
+    let active_bands: Vec<Vec<&AgentTopologyNode>> = bands
+        .into_iter()
+        .filter(|b: &Vec<&AgentTopologyNode>| !b.is_empty())
+        .collect();
+    let layer_count: usize = active_bands.len().max(1);
+    let total_h: f32 = (layer_count as f32) * CHAT_TOPOLOGY_NODE_H_PX
+        + ((layer_count.saturating_sub(1)) as f32) * CHAT_TOPOLOGY_V_GAP_PX;
+    let start_y: f32 =
+        bounds.get_y() + ((bounds.get_height() - total_h) * 0.5).max(CHAT_TOPOLOGY_CANVAS_PAD_Y_PX);
+    let mut out: BTreeMap<String, Rect> = BTreeMap::new();
+    for (row_idx, band) in active_bands.into_iter().enumerate() {
+        let count: usize = band.len().max(1);
+        let row_w: f32 = (count as f32) * CHAT_TOPOLOGY_CARD_W_PX
+            + ((count.saturating_sub(1)) as f32) * CHAT_TOPOLOGY_H_GAP_PX;
+        let start_x: f32 = bounds.get_x()
+            + ((bounds.get_width() - row_w) * 0.5).max(CHAT_TOPOLOGY_CANVAS_PAD_X_PX);
+        let y: f32 =
+            start_y + (row_idx as f32) * (CHAT_TOPOLOGY_NODE_H_PX + CHAT_TOPOLOGY_V_GAP_PX);
+        for (col_idx, node) in band.into_iter().enumerate() {
+            let x: f32 =
+                start_x + (col_idx as f32) * (CHAT_TOPOLOGY_CARD_W_PX + CHAT_TOPOLOGY_H_GAP_PX);
+            let _: Option<Rect> = out.insert(
+                node.get_id().clone(),
+                Rect::new(x, y, CHAT_TOPOLOGY_CARD_W_PX, CHAT_TOPOLOGY_NODE_H_PX),
+            );
+        }
+    }
+    out
+}
+
 /// Computes the exact pixel bounding rectangle of a topology node card within `bounds`.
 ///
 /// # Arguments
@@ -4478,8 +4947,11 @@ pub fn build_session_call_topology(
 pub fn compute_topology_node_rect(node: &AgentTopologyNode, bounds: Rect) -> Rect {
     let inner_w: f32 = (bounds.get_width() - CHAT_TOPOLOGY_CANVAS_PAD_X_PX * 2.0).max(80.0);
     let inner_h: f32 = (bounds.get_height() - CHAT_TOPOLOGY_CANVAS_PAD_Y_PX * 2.0).max(60.0);
-    let card_w: f32 =
-        (inner_w * 0.28).clamp(CHAT_TOPOLOGY_NODE_MIN_W_PX, CHAT_TOPOLOGY_NODE_MAX_W_PX);
+    let card_w: f32 = safe_clamp_f32(
+        inner_w * 0.28,
+        CHAT_TOPOLOGY_NODE_MIN_W_PX,
+        CHAT_TOPOLOGY_NODE_MAX_W_PX,
+    );
     let card_h: f32 = CHAT_TOPOLOGY_NODE_H_PX;
     let cx: f32 = bounds.get_x() + CHAT_TOPOLOGY_CANVAS_PAD_X_PX + node.get_norm_x() * inner_w;
     let cy: f32 = bounds.get_y() + CHAT_TOPOLOGY_CANVAS_PAD_Y_PX + node.get_norm_y() * inner_h;
@@ -4487,8 +4959,8 @@ pub fn compute_topology_node_rect(node: &AgentTopologyNode, bounds: Rect) -> Rec
     let max_x: f32 = (bounds.get_x() + bounds.get_width() - card_w - 4.0).max(min_x);
     let min_y: f32 = bounds.get_y() + 4.0;
     let max_y: f32 = (bounds.get_y() + bounds.get_height() - card_h - 4.0).max(min_y);
-    let x: f32 = (cx - card_w * 0.5).clamp(min_x, max_x);
-    let y: f32 = (cy - card_h * 0.5).clamp(min_y, max_y);
+    let x: f32 = safe_clamp_f32(cx - card_w * 0.5, min_x, max_x);
+    let y: f32 = safe_clamp_f32(cy - card_h * 0.5, min_y, max_y);
     Rect::new(x, y, card_w, card_h)
 }
 
@@ -4511,8 +4983,12 @@ pub fn hit_test_topology_node(
 ) -> Option<String> {
     let px: f32 = point.get_x();
     let py: f32 = point.get_y();
+    let layout: BTreeMap<String, Rect> = compute_topology_dag_layout(graph, bounds);
     for node in graph.get_nodes().iter() {
-        let r: Rect = compute_topology_node_rect(node, bounds);
+        let r: Rect = layout
+            .get(node.get_id().as_str())
+            .copied()
+            .unwrap_or_else(|| compute_topology_node_rect(node, bounds));
         let inside_x: bool = px >= r.get_x() && px <= r.get_x() + r.get_width();
         let inside_y: bool = py >= r.get_y() && py <= r.get_y() + r.get_height();
         if inside_x && inside_y {
@@ -4569,9 +5045,13 @@ fn paint_agent_call_topology_canvas(
         radius: bg_radius,
         border: Border::new(1.0, pal.get_border()),
     });
+    let dag_layout: BTreeMap<String, Rect> = compute_topology_dag_layout(graph, bounds);
     let mut rects_by_id: BTreeMap<&str, Rect> = BTreeMap::new();
     for node in graph.get_nodes().iter() {
-        let r: Rect = compute_topology_node_rect(node, bounds);
+        let r: Rect = dag_layout
+            .get(node.get_id().as_str())
+            .copied()
+            .unwrap_or_else(|| compute_topology_node_rect(node, bounds));
         let _: Option<Rect> = rects_by_id.insert(node.get_id().as_str(), r);
     }
     for edge in graph.get_edges().iter() {
@@ -4727,7 +5207,7 @@ fn paint_agent_call_topology_canvas(
 ///
 /// - `NodeId` - Mounted topology graph panel container handle.
 #[must_use]
-fn mount_agent_call_topology_panel(
+pub(crate) fn render_agent_call_topology_panel(
     graph: &AgentCallTopologyGraph,
     state: &AgentClientState,
     is_compact: bool,
@@ -4738,27 +5218,73 @@ fn mount_agent_call_topology_panel(
     let loc: AppLocale = state.active_locale_untracked();
     let selected_id_opt: Option<String> = state.get_selected_topology_node_id().get_untracked();
     let legend_row_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Row
         FlexWrap::Wrap
         AlignItems::Center
-        Gap(8.0)
-        FlexShrink(0.0)
+        JustifyContent::SpaceBetween
+        Gap::new(8.0)
+        FlexShrink::new(0.0)
+    };
+    let legend_left_style: Style = style! {
+        FlexDirection::Row
+        FlexWrap::Wrap
+        AlignItems::Center
+        Gap::new(6.0)
+        FlexShrink::new(1.0)
+        MinWidth::new(Length::Px(0.0))
     };
     let legend_text_style: Style = style! {
-        FontSize(10.5)
-        TextColor(pal.get_muted_foreground())
-        FlexShrink(0.0)
+        FontSize::new(10.5)
+        TextColor::new(pal.get_muted_foreground())
+        FlexShrink::new(0.0)
     };
     let live_badge_style: Style = style! {
-        Width(Length::FitContent)
-        FontSize(9.5)
+        Width::new(Length::FitContent)
+        FontSize::new(9.5)
         FontWeight::SemiBold
-        TextColor(pal.get_primary_foreground())
-        Background(pal.get_primary())
-        Radius(RADIUS_PILL)
-        Padding(Edges::new(2.0, 6.0, 2.0, 6.0))
-        FlexShrink(0.0)
+        TextColor::new(pal.get_primary_foreground())
+        Background::new(pal.get_primary())
+        Radius::new(RADIUS_PILL)
+        Padding::new(Edges::new(2.0, 6.0, 2.0, 6.0))
+        FlexShrink::new(0.0)
+    };
+    let fs_btn_style: Style = style! {
+        Width::new(Length::FitContent)
+        Height::new(Length::Px(22.0))
+        FlexDirection::Row
+        AlignItems::Center
+        JustifyContent::Center
+        Padding::new(Edges::new(0.0, 8.0, 0.0, 8.0))
+        Background::new(pal.get_muted())
+        Border::new(geo.get_border_width(), pal.get_border())
+        Radius::new(RADIUS_PILL)
+        CursorIcon::Pointer
+        FlexShrink::new(0.0)
+    };
+    let fs_txt_style: Style = style! {
+        FontSize::new(10.5)
+        FontWeight::Medium
+        TextColor::new(pal.get_foreground())
+        TextOverflow::Clip
+        PointerEvents::None
+    };
+    let fs_lbl: String = t(loc, I18N_KEY_TOPOLOGY_FULLSCREEN).to_string();
+    let fs_a11y: String = t(loc, I18N_KEY_TOPOLOGY_FULLSCREEN_A11Y).to_string();
+    let st_open_fs: AgentClientState = state.clone();
+    let fs_btn: NodeId = view! {
+        row {
+            style: fs_btn_style
+            role: A11yRole::Button
+            a11y_label: fs_a11y
+            on_click: move |_: &UiEvent| {
+                st_open_fs.open_topology_fullscreen();
+            }
+            text {
+                style: fs_txt_style
+                { fs_lbl }
+            }
+        }
     };
     let legend_summary: String = format!(
         "{} -> {} -> {}",
@@ -4766,13 +5292,19 @@ fn mount_agent_call_topology_panel(
         t(loc, I18N_KEY_CHAT_TOPOLOGY_LEGEND_PEERS),
         t(loc, I18N_KEY_CHAT_TOPOLOGY_LEGEND_TOOLS)
     );
+    let mut legend_left: NodeId = NodeId::default();
     let legend_row: NodeId = view! {
         row {
             style: legend_row_style
-            text {
-                style: legend_text_style
-                { legend_summary }
+            row {
+                node_ref: legend_left
+                style: legend_left_style
+                text {
+                    style: legend_text_style
+                    { legend_summary }
+                }
             }
+            { fs_btn }
         }
     };
     if graph.get_live_active() {
@@ -4786,21 +5318,23 @@ fn mount_agent_call_topology_panel(
         let ctx_lb: Context = current_context();
         ctx_lb.get_scene().with_write(
             |tree: &mut SceneTree| {
-                tree.append_child(legend_row, live_badge);
+                tree.append_child(legend_left, live_badge);
             },
             (),
         );
     }
-    let canvas_h: f32 = if is_compact {
+    let viewport_h: f32 = if is_compact {
         CHAT_TOPOLOGY_CANVAS_H_COMPACT_PX
     } else {
         CHAT_TOPOLOGY_CANVAS_H_PX
     };
+    let min_canvas_w: f32 = if is_compact { 300.0 } else { 460.0 };
+    let dag_size: Size = compute_topology_dag_canvas_size(graph, min_canvas_w, viewport_h);
     let canvas_style: Style = style! {
-        Width(Length::Percent(100.0))
-        Height(Length::Px(canvas_h))
+        Width::new(Length::Px(dag_size.get_width()))
+        Height::new(Length::Px(dag_size.get_height()))
         CursorIcon::Pointer
-        FlexShrink(0.0)
+        FlexShrink::new(0.0)
     };
     let graph_for_paint: AgentCallTopologyGraph = graph.clone();
     let sel_for_paint: Option<String> = selected_id_opt.clone();
@@ -4842,12 +5376,12 @@ fn mount_agent_call_topology_panel(
         }
     });
     let chip_row_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Row
         FlexWrap::Wrap
         AlignItems::Center
-        Gap(4.0)
-        FlexShrink(0.0)
+        Gap::new(4.0)
+        FlexShrink::new(0.0)
     };
     let chip_row: NodeId = view! {
         row {
@@ -4900,41 +5434,41 @@ fn mount_agent_call_topology_panel(
             format!("{} | {calls_meta}", node.get_role_badge())
         };
         let detail_card_style: Style = style! {
-            Width(Length::Percent(100.0))
+            Width::new(Length::Percent(100.0))
             FlexDirection::Column
-            Gap(4.0)
-            Padding(Edges::all(8.0))
-            Background(pal.get_muted())
+            Gap::new(4.0)
+            Padding::new(Edges::all(8.0))
+            Background::new(pal.get_muted())
             Border::new(geo.get_border_width(), pal.get_border())
-            Radius(geo.get_radius_sm())
-            FlexShrink(0.0)
+            Radius::new(geo.get_radius_sm())
+            FlexShrink::new(0.0)
         };
         let detail_hdr_style: Style = style! {
-            Width(Length::Percent(100.0))
+            Width::new(Length::Percent(100.0))
             FlexDirection::Row
             AlignItems::Center
-            Gap(6.0)
-            FlexShrink(0.0)
+            Gap::new(6.0)
+            FlexShrink::new(0.0)
         };
         let dot_style: Style = style! {
-            Width(Length::Px(7.0))
-            Height(Length::Px(7.0))
-            Radius(RADIUS_PILL)
-            Background(st_col)
-            FlexShrink(0.0)
+            Width::new(Length::Px(7.0))
+            Height::new(Length::Px(7.0))
+            Radius::new(RADIUS_PILL)
+            Background::new(st_col)
+            FlexShrink::new(0.0)
         };
         let name_style: Style = style! {
-            FontSize(12.0)
+            FontSize::new(12.0)
             FontWeight::SemiBold
-            TextColor(pal.get_foreground())
-            FlexShrink(0.0)
+            TextColor::new(pal.get_foreground())
+            FlexShrink::new(0.0)
         };
         let meta_style: Style = style! {
-            FontSize(11.0)
-            TextColor(pal.get_muted_foreground())
-            FlexGrow(1.0)
-            FlexShrink(1.0)
-            MinWidth(Length::Px(0.0))
+            FontSize::new(11.0)
+            TextColor::new(pal.get_muted_foreground())
+            FlexGrow::new(1.0)
+            FlexShrink::new(1.0)
+            MinWidth::new(Length::Px(0.0))
             TextOverflow::Wrap
         };
         let detail_card: NodeId = view! {
@@ -4959,11 +5493,11 @@ fn mount_agent_call_topology_panel(
         if !node.get_latest_target().trim().is_empty() {
             let target_style: Style = style! {
                 FontFamily::Monospace
-                FontSize(11.0)
+                FontSize::new(11.0)
                 FontWeight::Medium
-                TextColor(pal.get_foreground())
+                TextColor::new(pal.get_foreground())
                 TextOverflow::Wrap
-                FlexShrink(0.0)
+                FlexShrink::new(0.0)
             };
             let target_node: NodeId = view! {
                 text {
@@ -4981,10 +5515,10 @@ fn mount_agent_call_topology_panel(
         if !node.get_latest_preview().trim().is_empty() {
             let preview_style: Style = style! {
                 FontFamily::Monospace
-                FontSize(10.5)
-                TextColor(pal.get_muted_foreground())
+                FontSize::new(10.5)
+                TextColor::new(pal.get_muted_foreground())
                 TextOverflow::Wrap
-                FlexShrink(0.0)
+                FlexShrink::new(0.0)
             };
             let preview_node: NodeId = view! {
                 text {
@@ -5007,10 +5541,10 @@ fn mount_agent_call_topology_panel(
             t(loc, I18N_KEY_CHAT_TOPOLOGY_DETAIL_HINT).to_string()
         };
         let hint_style: Style = style! {
-            FontSize(11.0)
-            TextColor(pal.get_muted_foreground())
+            FontSize::new(11.0)
+            TextColor::new(pal.get_muted_foreground())
             TextOverflow::Wrap
-            FlexShrink(0.0)
+            FlexShrink::new(0.0)
         };
         view! {
             text {
@@ -5020,10 +5554,10 @@ fn mount_agent_call_topology_panel(
         }
     };
     let panel_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Column
-        Gap(6.0)
-        FlexShrink(0.0)
+        Gap::new(6.0)
+        FlexShrink::new(0.0)
     };
     let panel_node: NodeId = view! {
         column {
@@ -5084,16 +5618,16 @@ fn mount_chat_inspector_drawer_inner(
         ChatInspectorTab::Topology => t(loc, I18N_KEY_CHAT_INSPECTOR_TOPOLOGY_TITLE),
     };
     let title_style: Style = style! {
-        FontSize(12.5)
+        FontSize::new(12.5)
         FontWeight::SemiBold
-        TextColor(pal.get_foreground())
-        FlexGrow(1.0)
-        FlexShrink(1.0)
-        MinWidth(Length::Px(0.0))
+        TextColor::new(pal.get_foreground())
+        FlexGrow::new(1.0)
+        FlexShrink::new(1.0)
+        MinWidth::new(Length::Px(0.0))
     };
     let close_icon_style: Style = style! {
-        Width(Length::Px(13.0))
-        Height(Length::Px(13.0))
+        Width::new(Length::Px(13.0))
+        Height::new(Length::Px(13.0))
         PointerEvents::None
     };
     let paint_close = move |bounds: Rect, dl: &mut DisplayList| {
@@ -5103,15 +5637,15 @@ fn mount_chat_inspector_drawer_inner(
         draw_exquisite_icon_by_key(ICON_KEY_CLOSE, bounds, dl, mapped);
     };
     let close_btn_style: Style = style! {
-        Width(Length::Px(24.0))
-        Height(Length::Px(24.0))
+        Width::new(Length::Px(24.0))
+        Height::new(Length::Px(24.0))
         FlexDirection::Row
         AlignItems::Center
         JustifyContent::Center
-        Background(COLOR_TRANSPARENT)
-        Radius(RADIUS_PILL)
+        Background::new(COLOR_TRANSPARENT)
+        Radius::new(RADIUS_PILL)
         CursorIcon::Pointer
-        FlexShrink(0.0)
+        FlexShrink::new(0.0)
     };
     let st_close: AgentClientState = state.clone();
     let close_btn: NodeId = view! {
@@ -5129,24 +5663,24 @@ fn mount_chat_inspector_drawer_inner(
         }
     };
     let close_hover: PaintStyle = style! {
-        Background(pal.get_muted())
-        Radius(RADIUS_PILL)
+        Background::new(pal.get_muted())
+        Radius::new(RADIUS_PILL)
     }
     .get_paint();
     let hdr_row_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Row
         AlignItems::Center
         JustifyContent::SpaceBetween
-        Gap(SPACE_XS)
-        FlexShrink(0.0)
+        Gap::new(SPACE_XS)
+        FlexShrink::new(0.0)
     };
     let mut body_items: Vec<NodeId> = Vec::new();
     let empty_style: Style = style! {
-        FontSize(12.0)
-        TextColor(pal.get_muted_foreground())
+        FontSize::new(12.0)
+        TextColor::new(pal.get_muted_foreground())
         TextOverflow::Wrap
-        Padding(Edges::new(4.0, 2.0, 4.0, 2.0))
+        Padding::new(Edges::new(4.0, 2.0, 4.0, 2.0))
     };
     match tab {
         ChatInspectorTab::Skills => {
@@ -5174,57 +5708,57 @@ fn mount_chat_inspector_drawer_inner(
                         (pal.get_muted(), pal.get_muted_foreground())
                     };
                     let name_style: Style = style! {
-                        FontSize(12.5)
+                        FontSize::new(12.5)
                         FontWeight::SemiBold
-                        TextColor(pal.get_foreground())
-                        FlexShrink(0.0)
+                        TextColor::new(pal.get_foreground())
+                        FlexShrink::new(0.0)
                     };
                     let badge_style: Style = style! {
-                        Width(Length::FitContent)
-                        FontSize(10.0)
+                        Width::new(Length::FitContent)
+                        FontSize::new(10.0)
                         FontWeight::Medium
-                        TextColor(badge_fg)
-                        Background(badge_bg)
-                        Radius(RADIUS_PILL)
-                        Padding(Edges::new(2.0, 6.0, 2.0, 6.0))
-                        FlexShrink(0.0)
+                        TextColor::new(badge_fg)
+                        Background::new(badge_bg)
+                        Radius::new(RADIUS_PILL)
+                        Padding::new(Edges::new(2.0, 6.0, 2.0, 6.0))
+                        FlexShrink::new(0.0)
                     };
                     let src_style: Style = style! {
-                        Width(Length::FitContent)
-                        FontSize(10.0)
-                        TextColor(pal.get_muted_foreground())
-                        Background(pal.get_muted())
-                        Radius(RADIUS_PILL)
-                        Padding(Edges::new(2.0, 6.0, 2.0, 6.0))
-                        FlexShrink(0.0)
+                        Width::new(Length::FitContent)
+                        FontSize::new(10.0)
+                        TextColor::new(pal.get_muted_foreground())
+                        Background::new(pal.get_muted())
+                        Radius::new(RADIUS_PILL)
+                        Padding::new(Edges::new(2.0, 6.0, 2.0, 6.0))
+                        FlexShrink::new(0.0)
                     };
                     let desc_style: Style = style! {
-                        FontSize(11.5)
-                        TextColor(pal.get_muted_foreground())
+                        FontSize::new(11.5)
+                        TextColor::new(pal.get_muted_foreground())
                         TextOverflow::Wrap
                     };
                     let top_left_style: Style = style! {
-                        FlexGrow(1.0)
-                        FlexShrink(1.0)
-                        MinWidth(Length::Px(0.0))
+                        FlexGrow::new(1.0)
+                        FlexShrink::new(1.0)
+                        MinWidth::new(Length::Px(0.0))
                         FlexDirection::Row
                         FlexWrap::Wrap
                         AlignItems::Center
-                        Gap(6.0)
+                        Gap::new(6.0)
                     };
                     let actions_row_style: Style = style! {
                         FlexDirection::Row
                         AlignItems::Center
-                        Gap(4.0)
-                        FlexShrink(0.0)
+                        Gap::new(4.0)
+                        FlexShrink::new(0.0)
                     };
                     let top_row_style: Style = style! {
-                        Width(Length::Percent(100.0))
+                        Width::new(Length::Percent(100.0))
                         FlexDirection::Row
                         FlexWrap::Wrap
                         AlignItems::Center
                         JustifyContent::SpaceBetween
-                        Gap(SPACE_XS)
+                        Gap::new(SPACE_XS)
                     };
                     let preview_path: String = skill.get_entry_path().clone();
                     let preview_title: String = skill.get_name().clone();
@@ -5262,14 +5796,14 @@ fn mount_chat_inspector_drawer_inner(
                         },
                     );
                     let row_card_style: Style = style! {
-                        Width(Length::Percent(100.0))
+                        Width::new(Length::Percent(100.0))
                         FlexDirection::Column
-                        Gap(4.0)
-                        Padding(Edges::new(7.0, 10.0, 7.0, 10.0))
-                        Background(pal.get_background())
+                        Gap::new(4.0)
+                        Padding::new(Edges::new(7.0, 10.0, 7.0, 10.0))
+                        Background::new(pal.get_background())
                         Border::new(geo.get_border_width(), pal.get_border())
-                        Radius(row_radius)
-                        FlexShrink(0.0)
+                        Radius::new(row_radius)
+                        FlexShrink::new(0.0)
                     };
                     let item_node: NodeId = view! {
                         column {
@@ -5324,28 +5858,28 @@ fn mount_chat_inspector_drawer_inner(
                         pal.get_muted_foreground()
                     };
                     let dot_style: Style = style! {
-                        Width(Length::Px(7.0))
-                        Height(Length::Px(7.0))
-                        Radius(RADIUS_PILL)
-                        Background(dot_color)
-                        FlexShrink(0.0)
+                        Width::new(Length::Px(7.0))
+                        Height::new(Length::Px(7.0))
+                        Radius::new(RADIUS_PILL)
+                        Background::new(dot_color)
+                        FlexShrink::new(0.0)
                     };
                     let name_style: Style = style! {
-                        FontSize(12.5)
+                        FontSize::new(12.5)
                         FontWeight::SemiBold
-                        TextColor(pal.get_foreground())
-                        FlexShrink(0.0)
+                        TextColor::new(pal.get_foreground())
+                        FlexShrink::new(0.0)
                     };
                     let tr_badge_style: Style = style! {
-                        Width(Length::FitContent)
+                        Width::new(Length::FitContent)
                         FontFamily::Monospace
-                        FontSize(10.0)
+                        FontSize::new(10.0)
                         FontWeight::Medium
-                        TextColor(pal.get_foreground())
-                        Background(pal.get_muted())
-                        Radius(RADIUS_PILL)
-                        Padding(Edges::new(2.0, 6.0, 2.0, 6.0))
-                        FlexShrink(0.0)
+                        TextColor::new(pal.get_foreground())
+                        Background::new(pal.get_muted())
+                        Radius::new(RADIUS_PILL)
+                        Padding::new(Edges::new(2.0, 6.0, 2.0, 6.0))
+                        FlexShrink::new(0.0)
                     };
                     let st_lbl: &str = if srv.get_enabled() {
                         CHAT_MCP_STATUS_ENABLED
@@ -5353,34 +5887,34 @@ fn mount_chat_inspector_drawer_inner(
                         CHAT_MCP_STATUS_DISABLED
                     };
                     let st_style: Style = style! {
-                        FontSize(10.5)
-                        TextColor(pal.get_muted_foreground())
-                        FlexShrink(0.0)
+                        FontSize::new(10.5)
+                        TextColor::new(pal.get_muted_foreground())
+                        FlexShrink::new(0.0)
                     };
                     let top_row_style: Style = style! {
-                        Width(Length::Percent(100.0))
+                        Width::new(Length::Percent(100.0))
                         FlexDirection::Row
                         FlexWrap::Wrap
                         AlignItems::Center
-                        Gap(6.0)
+                        Gap::new(6.0)
                     };
                     let ep_style: Style = style! {
-                        Width(Length::Percent(100.0))
+                        Width::new(Length::Percent(100.0))
                         FontFamily::Monospace
-                        FontSize(11.0)
-                        TextColor(pal.get_muted_foreground())
+                        FontSize::new(11.0)
+                        TextColor::new(pal.get_muted_foreground())
                         Overflow::Hidden
                         TextOverflow::Ellipsis
                     };
                     let card_style: Style = style! {
-                        Width(Length::Percent(100.0))
+                        Width::new(Length::Percent(100.0))
                         FlexDirection::Column
-                        Gap(5.0)
-                        Padding(Edges::new(7.0, 10.0, 7.0, 10.0))
-                        Background(pal.get_background())
+                        Gap::new(5.0)
+                        Padding::new(Edges::new(7.0, 10.0, 7.0, 10.0))
+                        Background::new(pal.get_background())
                         Border::new(geo.get_border_width(), pal.get_border())
-                        Radius(row_radius)
-                        FlexShrink(0.0)
+                        Radius::new(row_radius)
+                        FlexShrink::new(0.0)
                     };
                     let endpoint_owned: String = srv.get_endpoint().clone();
                     let srv_card: NodeId = view! {
@@ -5414,10 +5948,10 @@ fn mount_chat_inspector_drawer_inner(
                     };
                     if !srv.get_exposed_tools().is_empty() {
                         let tools_row_style: Style = style! {
-                            Width(Length::Percent(100.0))
+                            Width::new(Length::Percent(100.0))
                             FlexDirection::Row
                             FlexWrap::Wrap
-                            Gap(4.0)
+                            Gap::new(4.0)
                         };
                         let tools_row: NodeId = view! {
                             row {
@@ -5432,14 +5966,14 @@ fn mount_chat_inspector_drawer_inner(
                             let chip_fg: Color =
                                 pal.readable_foreground_with(pal.get_primary(), chip_bg);
                             let tchip_style: Style = style! {
-                                Width(Length::FitContent)
+                                Width::new(Length::FitContent)
                                 FontFamily::Monospace
-                                FontSize(10.5)
-                                TextColor(chip_fg)
-                                Background(chip_bg)
-                                Radius(RADIUS_PILL)
-                                Padding(Edges::new(2.0, 7.0, 2.0, 7.0))
-                                FlexShrink(0.0)
+                                FontSize::new(10.5)
+                                TextColor::new(chip_fg)
+                                Background::new(chip_bg)
+                                Radius::new(RADIUS_PILL)
+                                Padding::new(Edges::new(2.0, 7.0, 2.0, 7.0))
+                                FlexShrink::new(0.0)
                             };
                             tool_chips.push(view! {
                                 text {
@@ -5503,15 +6037,15 @@ fn mount_chat_inspector_drawer_inner(
             let ok_fg: Color = pal.readable_foreground_with(pal.get_foreground(), ok_bg);
             let metric_chip = |text_val: String, bg: Color, fg: Color| -> NodeId {
                 let st: Style = style! {
-                    Width(Length::FitContent)
+                    Width::new(Length::FitContent)
                     FontFamily::Monospace
-                    FontSize(10.5)
+                    FontSize::new(10.5)
                     FontWeight::Medium
-                    TextColor(fg)
-                    Background(bg)
-                    Radius(RADIUS_PILL)
-                    Padding(Edges::new(3.0, 8.0, 3.0, 8.0))
-                    FlexShrink(0.0)
+                    TextColor::new(fg)
+                    Background::new(bg)
+                    Radius::new(RADIUS_PILL)
+                    Padding::new(Edges::new(3.0, 8.0, 3.0, 8.0))
+                    FlexShrink::new(0.0)
                 };
                 view! {
                     text {
@@ -5521,12 +6055,12 @@ fn mount_chat_inspector_drawer_inner(
                 }
             };
             let metrics_row_style: Style = style! {
-                Width(Length::Percent(100.0))
+                Width::new(Length::Percent(100.0))
                 FlexDirection::Row
                 FlexWrap::Wrap
                 AlignItems::Center
-                Gap(5.0)
-                FlexShrink(0.0)
+                Gap::new(5.0)
+                FlexShrink::new(0.0)
             };
             let saved_pill: NodeId = metric_chip(
                 format!(
@@ -5718,12 +6252,14 @@ fn mount_chat_inspector_drawer_inner(
             }
         }
         ChatInspectorTab::Topology => {
-            body_items.push(mount_agent_call_topology_panel(
-                topology_graph,
-                state,
-                is_compact,
-                tokens,
-            ));
+            body_items.push(view! {
+                AgentCallTopologyPanel {
+                    graph: topology_graph.clone()
+                    state: state.clone()
+                    is_compact: is_compact
+                    tokens: tokens
+                }
+            });
         }
     }
     let filter_row_opt: Option<NodeId> = if tab == ChatInspectorTab::Calls {
@@ -5734,12 +6270,12 @@ fn mount_chat_inspector_drawer_inner(
             (ChatTraceFilter::Skills, CHAT_TRACE_FILTER_SKILLS),
         ];
         let filter_row_style: Style = style! {
-            Width(Length::Percent(100.0))
+            Width::new(Length::Percent(100.0))
             FlexDirection::Row
             FlexWrap::Wrap
             AlignItems::Center
-            Gap(4.0)
-            FlexShrink(0.0)
+            Gap::new(4.0)
+            FlexShrink::new(0.0)
         };
         let f_row: NodeId = view! {
             row {
@@ -5775,10 +6311,10 @@ fn mount_chat_inspector_drawer_inner(
         None
     };
     let scroll_inner_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Column
-        Gap(6.0)
-        FlexShrink(0.0)
+        Gap::new(6.0)
+        FlexShrink::new(0.0)
     };
     let scroll_inner: NodeId = view! {
         column {
@@ -5793,20 +6329,20 @@ fn mount_chat_inspector_drawer_inner(
         CHAT_INSPECTOR_MAX_BODY_PX
     };
     let scroll_box_style: Style = style! {
-        Width(Length::Percent(100.0))
-        MaxHeight(Length::Px(max_body_px))
+        Width::new(Length::Percent(100.0))
+        MaxHeight::new(Length::Px(max_body_px))
         FlexDirection::Column
         Overflow::Scroll
     };
     let drawer_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Column
-        Gap(SPACE_XS)
-        Padding(Edges::all(10.0))
-        Background(pal.get_card())
+        Gap::new(SPACE_XS)
+        Padding::new(Edges::all(10.0))
+        Background::new(pal.get_card())
         Border::new(geo.get_border_width(), pal.get_border())
-        Radius(geo.get_radius_md())
-        FlexShrink(0.0)
+        Radius::new(geo.get_radius_md())
+        FlexShrink::new(0.0)
     };
     let drawer_node: NodeId = view! {
         column {
@@ -5883,43 +6419,43 @@ fn mount_remote_pc_strip_badge(
     let pill_fg: Color = lp.readable_foreground_with(pri_col, pill_bg);
     let border_w: f32 = lg.get_border_width();
     let icon_style: Style = style! {
-        Width(Length::Px(CHAT_TOOLBAR_CHIP_ICON_PX))
-        Height(Length::Px(CHAT_TOOLBAR_CHIP_ICON_PX))
-        FlexShrink(0.0)
+        Width::new(Length::Px(CHAT_TOOLBAR_CHIP_ICON_PX))
+        Height::new(Length::Px(CHAT_TOOLBAR_CHIP_ICON_PX))
+        FlexShrink::new(0.0)
         PointerEvents::None
     };
     let paint_pc = move |bounds: Rect, dl: &mut DisplayList| {
         draw_remote_pc_monitor_icon(bounds, dl, pill_fg);
     };
     let lbl_style: Style = style! {
-        FontSize(CHAT_TOOLBAR_CHIP_FONT_PX)
+        FontSize::new(CHAT_TOOLBAR_CHIP_FONT_PX)
         FontWeight::SemiBold
-        TextColor(pill_fg)
-        FlexShrink(1.0)
-        MinWidth(Length::Px(0.0))
+        TextColor::new(pill_fg)
+        FlexShrink::new(1.0)
+        MinWidth::new(Length::Px(0.0))
         Overflow::Hidden
         TextOverflow::Ellipsis
         PointerEvents::None
     };
     let pill_style: Style = style! {
-        Width(Length::FitContent)
-        MaxWidth(Length::Px(CHAT_REMOTE_PC_PILL_MAX_W_PX))
-        Height(Length::Px(CHAT_TOOLBAR_CHIP_HEIGHT_PX))
+        Width::new(Length::FitContent)
+        MaxWidth::new(Length::Px(CHAT_REMOTE_PC_PILL_MAX_W_PX))
+        Height::new(Length::Px(CHAT_TOOLBAR_CHIP_HEIGHT_PX))
         FlexDirection::Row
         AlignItems::Center
-        Gap(CHAT_TOOLBAR_CHIP_GAP_PX)
-        Padding(Edges::new(0.0, pad_x, 0.0, pad_x))
-        Background(pill_bg)
+        Gap::new(CHAT_TOOLBAR_CHIP_GAP_PX)
+        Padding::new(Edges::new(0.0, pad_x, 0.0, pad_x))
+        Background::new(pill_bg)
         Border::new(border_w, pri_col)
-        Radius(RADIUS_PILL)
+        Radius::new(RADIUS_PILL)
         Overflow::Hidden
-        FlexShrink(0.0)
+        FlexShrink::new(0.0)
         CursorIcon::Pointer
     };
     let hover_paint: PaintStyle = style! {
-        Background(hover_bg)
+        Background::new(hover_bg)
         Border::new(border_w, pri_col)
-        Radius(RADIUS_PILL)
+        Radius::new(RADIUS_PILL)
     }
     .get_paint();
     let badge_text: String = format!("{CHAT_REMOTE_PC_BADGE_PREFIX}{pc_name}");
@@ -5973,6 +6509,47 @@ pub fn mount_chat_panel(
     state: &AgentClientState,
     tokens: ThemeTokens,
     is_compact: bool,
+    vp_height: f32,
+) -> NodeId {
+    view! {
+        ChatPanel {
+            state: state.clone()
+            tokens: tokens
+            is_compact: is_compact
+            vp_height: vp_height
+        }
+    }
+}
+
+/// Copies a chat code or message snippet to the clipboard and records a copy audit log entry.
+///
+/// # Arguments
+///
+/// - `&AgentClientState` - Shared reactive client state.
+/// - `&str` - Raw snippet text to copy.
+/// - `&str` - Log message recording the copy action.
+fn handle_chat_copy_snippet(state: &AgentClientState, raw: &str, log_msg: &str) {
+    let _: bool = current_context().copy_to_clipboard(raw);
+    state.push_log(LogLevel::Info, CHAT_LOG_SRC_COPY, log_msg.to_string());
+}
+
+/// Renders the primary Chat panel backing [`ChatPanel`].
+///
+/// # Arguments
+///
+/// - `&AgentClientState` - Shared reactive client state.
+/// - `ThemeTokens` - Active design tokens.
+/// - `bool` - `true` on compact mobile screens.
+/// - `f32` - Active viewport logical height in pixels.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted chat stage column handle.
+#[must_use]
+pub(crate) fn render_chat_panel(
+    state: &AgentClientState,
+    tokens: ThemeTokens,
+    is_compact: bool,
     _vp_height: f32,
 ) -> NodeId {
     let init_tok: ThemeTokens = live_tokens_untracked(tokens);
@@ -5980,7 +6557,6 @@ pub fn mount_chat_panel(
     let (safe_sig, _): (Signal<SafeAreaInsets>, Signal<ThemeMode>) = use_window();
     let kb_vis_sig: Signal<bool> = current_context().get_keyboard_visible();
     let init_safe: SafeAreaInsets = safe_sig.get_untracked();
-    let init_kb_vis: bool = kb_vis_sig.get_untracked();
     let prefs_sig: Signal<UserPreferences> = state.get_user_preferences();
     let init_prefs: UserPreferences = prefs_sig.get_untracked();
     let messages_sig: Signal<Vec<ChatMessageData>> = state.get_chat_messages();
@@ -6127,9 +6703,13 @@ pub fn mount_chat_panel(
                                         && rendered_block_indices.insert(*block_index)
                                         && !matches!(block, DynamicUiBlock::ApprovalGate { .. })
                                     {
-                                        nodes.push(mount_dynamic_ui_block(
-                                            block, &st_stream, live_tok,
-                                        ));
+                                        nodes.push(view! {
+                                            DynamicUiBlockView {
+                                                block: block.clone()
+                                                state: st_stream.clone()
+                                                tokens: live_tok
+                                            }
+                                        });
                                     }
                                 }
                                 ChatTimelineSegment::Call { .. } => {}
@@ -6230,7 +6810,13 @@ pub fn mount_chat_panel(
                         if rendered_block_indices.insert(blk_idx)
                             && !matches!(block, DynamicUiBlock::ApprovalGate { .. })
                         {
-                            nodes.push(mount_dynamic_ui_block(block, &st_stream, live_tok));
+                            nodes.push(view! {
+                                DynamicUiBlockView {
+                                    block: block.clone()
+                                    state: st_stream.clone()
+                                    tokens: live_tok
+                                }
+                            });
                         }
                     }
                 }
@@ -6294,7 +6880,13 @@ pub fn mount_chat_panel(
             if let Some(inline_blocks) = blocks_map.get(msg.get_id()) {
                 for block in inline_blocks.iter() {
                     if !matches!(block, DynamicUiBlock::ApprovalGate { .. }) {
-                        nodes.push(mount_dynamic_ui_block(block, &st_stream, live_tok));
+                        nodes.push(view! {
+                            DynamicUiBlockView {
+                                block: block.clone()
+                                state: st_stream.clone()
+                                tokens: live_tok
+                            }
+                        });
                     }
                 }
             }
@@ -6322,17 +6914,13 @@ pub fn mount_chat_panel(
         let charter_snap: TaskCharter = charter_sig.get();
         let metrics_snap: CoordinationMetrics = coord_metrics_sig.get();
         let _bb_snap: CoordinationBlackboardSnapshot = blackboard_sig.get();
-        let active_model_label: String = model_store
-            .active_profile()
-            .map(|p: &ModelProviderProfile| p.get_model_id().clone())
-            .unwrap_or_default();
-        let topology_graph: AgentCallTopologyGraph = build_session_call_topology(
-            &active_model_label,
-            &records,
-            &live_stream_calls,
-            &swarm_snap,
-            &a2a_peers,
-        );
+        let _records_len: usize = records.len();
+        let _live_calls_len: usize = live_stream_calls.len();
+        let _swarm_workers: usize = swarm_snap.get_workers().len();
+        let _a2a_len: usize = a2a_peers.len();
+        let _model_count: usize = model_store.get_profiles().len();
+        let topology_graph: AgentCallTopologyGraph =
+            build_session_call_topology_for_state(&st_inspector);
         let skills: Vec<LoadedSkillSummary> = st_inspector.loaded_skill_summaries();
         let mcps: Vec<LoadedMcpSummary> = st_inspector.loaded_mcp_summaries();
         let active_skills_count: usize = skills
@@ -6509,12 +7097,12 @@ pub fn mount_chat_panel(
             },
         );
         let strip_row_style: Style = style! {
-            Width(Length::Percent(100.0))
+            Width::new(Length::Percent(100.0))
             FlexDirection::Row
             AlignItems::Center
             FlexWrap::Wrap
-            Gap(row_gap)
-            FlexShrink(0.0)
+            Gap::new(row_gap)
+            FlexShrink::new(0.0)
         };
         let strip_row: NodeId = view! {
             row {
@@ -6561,40 +7149,40 @@ pub fn mount_chat_panel(
             let bar_bg: Color = blend_over(lp.get_primary().with_alpha(20), lp.get_card());
             let bar_fg: Color = lp.readable_foreground_with(lp.get_foreground(), bar_bg);
             let bar_style: Style = style! {
-                Width(Length::Percent(100.0))
+                Width::new(Length::Percent(100.0))
                 FlexDirection::Row
                 FlexWrap::Wrap
                 AlignItems::Center
                 JustifyContent::SpaceBetween
-                Gap(SPACE_XS)
-                Padding(Edges::new(6.0, SPACE_SM, 6.0, SPACE_SM))
-                Background(bar_bg)
+                Gap::new(SPACE_XS)
+                Padding::new(Edges::new(6.0, SPACE_SM, 6.0, SPACE_SM))
+                Background::new(bar_bg)
                 Border::new(lg.get_border_width(), lp.get_primary().with_alpha(96))
-                Radius(lg.get_radius_md())
-                FlexShrink(0.0)
+                Radius::new(lg.get_radius_md())
+                FlexShrink::new(0.0)
             };
             let left_grp_style: Style = style! {
                 FlexDirection::Row
                 FlexWrap::Wrap
                 AlignItems::Center
-                Gap(SPACE_XS)
-                FlexGrow(1.0)
-                FlexShrink(1.0)
-                MinWidth(Length::Px(0.0))
+                Gap::new(SPACE_XS)
+                FlexGrow::new(1.0)
+                FlexShrink::new(1.0)
+                MinWidth::new(Length::Px(0.0))
             };
             let bar_txt_style: Style = style! {
-                FontSize(12.0)
+                FontSize::new(12.0)
                 FontWeight::Medium
-                TextColor(bar_fg)
-                FlexShrink(1.0)
-                MinWidth(Length::Px(0.0))
+                TextColor::new(bar_fg)
+                FlexShrink::new(1.0)
+                MinWidth::new(Length::Px(0.0))
                 Overflow::Hidden
                 TextOverflow::Ellipsis
             };
             let st_return: AgentClientState = st_inspector.clone();
             let return_btn_style: Style = style! {
-                Width(Length::FitContent)
-                FlexShrink(0.0)
+                Width::new(Length::FitContent)
+                FlexShrink::new(0.0)
             };
             let return_btn: NodeId = view! {
                 EuvButton {
@@ -6647,47 +7235,130 @@ pub fn mount_chat_panel(
             out.push(remote_bar);
         }
         out.push(strip_row);
-        if let Some(tab) = active_tab {
-            let _filter: ChatTraceFilter = trace_filter_sig.get();
-            let _expanded_ids: BTreeSet<String> = expanded_calls_sig.get();
-            let _selected_topo: Option<String> = selected_topo_sig.get();
-            let drawer: NodeId = mount_chat_inspector_drawer_inner(
-                tab,
-                &st_inspector,
-                &skills,
-                &mcps,
-                &topology_graph,
-                is_compact,
-                live_tok,
-            );
-            out.push(drawer);
-        }
         mark_chat_nodes_theme_owned(&out);
         out
     };
-    let inspector_host_style: Style = style! {
-        Width(Length::Percent(100.0))
+    let vp_sig_chat: Signal<Size> = use_viewport_size();
+    let init_vp_chat: Size = vp_sig_chat.get_untracked();
+    let init_vp_mode_chat: WorkspaceViewportMode =
+        AgentClientState::classify_viewport(init_vp_chat.get_width());
+    let (init_hdr_h, _, _, _): (f32, Edges, f32, f32) =
+        compute_workspace_header_geometry(init_vp_chat, init_safe, init_vp_mode_chat, false);
+    let st_popover: AgentClientState = state.clone();
+    let build_detached_inspector_popover = move || -> Vec<NodeId> {
+        let Some(tab) = inspector_tab_sig.get() else {
+            return Vec::new();
+        };
+        let live_tok: ThemeTokens = use_live_tokens(tokens);
+        let lg: ThemeGeometry = live_tok.get_geometry();
+        let _cur_loc: AppLocale = locale_sig.get();
+        let _filter: ChatTraceFilter = trace_filter_sig.get();
+        let _expanded_ids: BTreeSet<String> = expanded_calls_sig.get();
+        let _selected_topo: Option<String> = selected_topo_sig.get();
+        let _prog: ProgressiveContextState = prog_sig.get();
+        let _snaps: Vec<PluginStatusSnapshot> = snaps_sig.get();
+        let skills: Vec<LoadedSkillSummary> = st_popover.loaded_skill_summaries();
+        let mcps: Vec<LoadedMcpSummary> = st_popover.loaded_mcp_summaries();
+        let persisted_calls: Vec<AgentCallRecord> = call_records_sig.get();
+        let live_calls: Vec<AgentCallRecord> = stream_calls_sig.get();
+        let swarm_snap: SwarmBoardSnapshot = swarm_snap_sig.get();
+        let a2a_list: Vec<A2aPeerProfile> = a2a_peers_sig.get();
+        let model_store: ModelConfigStore = store_sig.get();
+        let _persisted_len: usize = persisted_calls.len();
+        let _live_len: usize = live_calls.len();
+        let _swarm_w: usize = swarm_snap.get_workers().len();
+        let _a2a_n: usize = a2a_list.len();
+        let _mdl_n: usize = model_store.get_profiles().len();
+        let topology_graph: AgentCallTopologyGraph =
+            build_session_call_topology_for_state(&st_popover);
+        let drawer: NodeId = mount_chat_inspector_drawer_inner(
+            tab,
+            &st_popover,
+            &skills,
+            &mcps,
+            &topology_graph,
+            is_compact,
+            live_tok,
+        );
+        let pop_card_style: Style = style! {
+            Width::new(Length::Percent(100.0))
+            FlexDirection::Column
+            Background::new(COLOR_TRANSPARENT)
+            Radius::new(lg.get_radius_lg())
+            lg.get_shadow_lg()
+            FlexShrink::new(0.0)
+        };
+        let pop_card: NodeId = view! {
+            column {
+                style: pop_card_style
+                { drawer }
+            }
+        };
+        mark_chat_nodes_theme_owned(&[pop_card]);
+        vec![pop_card]
+    };
+    let init_popover_open: bool = inspector_tab_sig.get_untracked().is_some();
+    let init_popover_max_h: f32 = safe_clamp_f32(init_vp_chat.get_height() * 0.52, 180.0, 460.0);
+    let inspector_popover_style: Style = style! {
+        Width::new(Length::Percent(100.0))
+        MaxHeight::new(Length::Px(init_popover_max_h))
         FlexDirection::Column
-        Gap(SPACE_XS)
-        Padding(Edges::new(
+        Padding::new(Edges::new(0.0, init_lane_pad, 4.0, init_lane_pad))
+        Overflow::Scroll
+        StopScrollPropagation::new(true)
+        FlexShrink::new(0.0)
+        if init_popover_open { Display::Flex } else { Display::None }
+        if init_popover_open { PointerEvents::Auto } else { PointerEvents::None }
+    };
+    let inspector_popover_host: NodeId = view! {
+        scroll {
+            style: inspector_popover_style
+            role: A11yRole::Group
+            a11y_label: CHAT_DETACHED_POPOVER_A11Y.to_string()
+            bind_children: build_detached_inspector_popover
+        }
+    };
+    let inspector_strip_style: Style = style! {
+        Width::new(Length::Percent(100.0))
+        FlexDirection::Column
+        Gap::new(SPACE_XS)
+        Padding::new(Edges::new(
             CHAT_INSPECTOR_STRIP_PAD_TOP_PX,
             init_lane_pad,
             CHAT_INSPECTOR_STRIP_PAD_BOTTOM_PX,
             init_lane_pad,
         ))
-        FlexShrink(0.0)
+        Background::new(pal.get_background().with_alpha(238))
+        FlexShrink::new(0.0)
     };
-    let inspector_host: NodeId = view! {
+    let inspector_strip_host: NodeId = view! {
         column {
-            style: inspector_host_style
+            style: inspector_strip_style
             bind_children: build_agent_inspector
         }
     };
-    let msg_list_style: Style = style! {
-        Width(Length::Percent(100.0))
+    let inspector_host_style: Style = style! {
+        Position::Absolute
+        Inset::new(Some(init_hdr_h), Some(0.0), None, Some(0.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Column
-        Gap(init_msg_gap)
-        FlexShrink(0.0)
+        Gap::new(4.0)
+        Background::new(COLOR_TRANSPARENT)
+        ZIndex::new(Z_INDEX_CHROME + 1)
+        FlexShrink::new(0.0)
+    };
+    let inspector_host: NodeId = view! {
+        portal {
+            style: inspector_host_style
+            { inspector_strip_host }
+            { inspector_popover_host }
+        }
+    };
+    let msg_list_style: Style = style! {
+        Width::new(Length::Percent(100.0))
+        FlexDirection::Column
+        Gap::new(init_msg_gap)
+        FlexShrink::new(0.0)
     };
     let messages_host: NodeId = view! {
         column {
@@ -6786,32 +7457,32 @@ pub fn mount_chat_panel(
                                     if Some(seg_idx) == first_text_idx {
                                         let st_copy: AgentClientState = st_live_copy.clone();
                                         let live_item_style: Style = style! {
-                                            FlexShrink(0.0)
+                                            FlexShrink::new(0.0)
                                         };
                                         let seg_content_sig: Signal<String> =
                                             Signal::new(markdown.clone());
                                         let seg_streaming_sig: Signal<bool> =
                                             Signal::new(is_active_tail);
-                                        let live_msg: NodeId = EuvChatMessage::new(
-                                            ChatRole::Assistant,
-                                            seg_content_sig,
-                                            seg_streaming_sig,
-                                            live_tok,
-                                        )
-                                        .message_id(CHAT_STREAMING_MSG_ID)
-                                        .author(author.clone())
-                                        .timestamp(CHAT_STREAMING_TIMESTAMP)
-                                        .code_blocks_collapsed_by_default(true)
-                                        .style(live_item_style)
-                                        .on_copy(move |raw: &str| {
-                                            let _: bool = current_context().copy_to_clipboard(raw);
-                                            st_copy.push_log(
-                                                LogLevel::Info,
-                                                CHAT_LOG_SRC_COPY,
-                                                CHAT_LOG_COPIED.to_string(),
-                                            );
-                                        })
-                                        .mount();
+                                        let live_msg: NodeId = view! {
+                                            EuvChatMessage {
+                                                role: ChatRole::Assistant
+                                                content: seg_content_sig
+                                                is_streaming: seg_streaming_sig
+                                                tokens: live_tok
+                                                message_id: CHAT_STREAMING_MSG_ID
+                                                author: author.clone()
+                                                timestamp: CHAT_STREAMING_TIMESTAMP
+                                                code_blocks_collapsed_by_default: true
+                                                style: live_item_style
+                                                on_copy: move |raw: &str| {
+                                                    handle_chat_copy_snippet(
+                                                        &st_copy,
+                                                        raw,
+                                                        CHAT_LOG_COPIED,
+                                                    );
+                                                }
+                                            }
+                                        };
                                         adapt_ultra_narrow_chat_bubble(live_msg);
                                         nodes.push(live_msg);
                                     } else {
@@ -6829,11 +7500,13 @@ pub fn mount_chat_panel(
                                     && rendered_block_indices.insert(*block_index)
                                     && !matches!(blk, DynamicUiBlock::ApprovalGate { .. })
                                 {
-                                    nodes.push(mount_dynamic_ui_block(
-                                        blk,
-                                        &st_live_copy,
-                                        live_tok,
-                                    ));
+                                    nodes.push(view! {
+                                        DynamicUiBlockView {
+                                            block: blk.clone()
+                                            state: st_live_copy.clone()
+                                            tokens: live_tok
+                                        }
+                                    });
                                 }
                             }
                             ChatTimelineSegment::Call { .. } => {}
@@ -6948,7 +7621,13 @@ pub fn mount_chat_panel(
                 if rendered_block_indices.insert(blk_idx)
                     && !matches!(blk, DynamicUiBlock::ApprovalGate { .. })
                 {
-                    nodes.push(mount_dynamic_ui_block(blk, &st_live_copy, live_tok));
+                    nodes.push(view! {
+                        DynamicUiBlockView {
+                            block: blk.clone()
+                            state: st_live_copy.clone()
+                            tokens: live_tok
+                        }
+                    });
                 }
             }
             if nodes.is_empty() {
@@ -6994,35 +7673,37 @@ pub fn mount_chat_panel(
         }
         for blk in streaming_dyn_blocks.iter() {
             if !matches!(blk, DynamicUiBlock::ApprovalGate { .. }) {
-                nodes.push(mount_dynamic_ui_block(blk, &st_live_copy, live_tok));
+                nodes.push(view! {
+                    DynamicUiBlockView {
+                        block: blk.clone()
+                        state: st_live_copy.clone()
+                        tokens: live_tok
+                    }
+                });
             }
         }
         let rendered_any_calls: bool = show_calls && !live_calls.is_empty();
         if has_stream_text {
             let st_copy: AgentClientState = st_live_copy.clone();
             let live_item_style: Style = style! {
-                FlexShrink(0.0)
+                FlexShrink::new(0.0)
             };
-            let live_msg: NodeId = EuvChatMessage::new(
-                ChatRole::Assistant,
-                stream_content_sig,
-                streaming_sig,
-                live_tok,
-            )
-            .message_id(CHAT_STREAMING_MSG_ID)
-            .author(author)
-            .timestamp(CHAT_STREAMING_TIMESTAMP)
-            .code_blocks_collapsed_by_default(true)
-            .style(live_item_style)
-            .on_copy(move |raw: &str| {
-                let _: bool = current_context().copy_to_clipboard(raw);
-                st_copy.push_log(
-                    LogLevel::Info,
-                    CHAT_LOG_SRC_COPY,
-                    CHAT_LOG_COPIED.to_string(),
-                );
-            })
-            .mount();
+            let live_msg: NodeId = view! {
+                EuvChatMessage {
+                    role: ChatRole::Assistant
+                    content: stream_content_sig
+                    is_streaming: streaming_sig
+                    tokens: live_tok
+                    message_id: CHAT_STREAMING_MSG_ID
+                    author: author
+                    timestamp: CHAT_STREAMING_TIMESTAMP
+                    code_blocks_collapsed_by_default: true
+                    style: live_item_style
+                    on_copy: move |raw: &str| {
+                        handle_chat_copy_snippet(&st_copy, raw, CHAT_LOG_COPIED);
+                    }
+                }
+            };
             adapt_ultra_narrow_chat_bubble(live_msg);
             nodes.push(live_msg);
         } else if !has_reasoning && !rendered_any_calls && streaming_dyn_blocks.is_empty() {
@@ -7032,10 +7713,10 @@ pub fn mount_chat_panel(
         nodes
     };
     let streaming_host_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Column
-        Gap(SPACE_XS)
-        FlexShrink(0.0)
+        Gap::new(SPACE_XS)
+        FlexShrink::new(0.0)
     };
     let streaming_host: NodeId = view! {
         column {
@@ -7116,37 +7797,37 @@ pub fn mount_chat_panel(
                 }
             };
             let cmd_style: Style = style! {
-                FontSize(12.0)
+                FontSize::new(12.0)
                 FontWeight::SemiBold
-                TextColor(lp.get_primary())
-                FlexShrink(0.0)
+                TextColor::new(lp.get_primary())
+                FlexShrink::new(0.0)
             };
             let desc_style: Style = style! {
-                FontSize(11.5)
-                TextColor(lp.get_muted_foreground())
+                FontSize::new(11.5)
+                TextColor::new(lp.get_muted_foreground())
                 Overflow::Hidden
                 TextOverflow::Ellipsis
-                FlexGrow(1.0)
-                FlexShrink(1.0)
-                MinWidth(Length::Px(0.0))
+                FlexGrow::new(1.0)
+                FlexShrink::new(1.0)
+                MinWidth::new(Length::Px(0.0))
             };
             let src_pill_style: Style = style! {
-                Width(Length::FitContent)
-                FontSize(10.5)
+                Width::new(Length::FitContent)
+                FontSize::new(10.5)
                 FontWeight::Medium
-                TextColor(lp.get_muted_foreground())
-                Background(lp.get_muted())
-                Radius(lg.get_radius_sm())
-                Padding(Edges::new(2.0, 6.0, 2.0, 6.0))
-                FlexShrink(0.0)
+                TextColor::new(lp.get_muted_foreground())
+                Background::new(lp.get_muted())
+                Radius::new(lg.get_radius_sm())
+                Padding::new(Edges::new(2.0, 6.0, 2.0, 6.0))
+                FlexShrink::new(0.0)
             };
             let item_row_style: Style = style! {
-                Width(Length::Percent(100.0))
+                Width::new(Length::Percent(100.0))
                 FlexDirection::Row
                 AlignItems::Center
-                Gap(SPACE_SM)
-                Padding(Edges::new(4.0, SPACE_SM, 4.0, SPACE_SM))
-                Radius(lg.get_radius_sm())
+                Gap::new(SPACE_SM)
+                Padding::new(Edges::new(4.0, SPACE_SM, 4.0, SPACE_SM))
+                Radius::new(lg.get_radius_sm())
                 CursorIcon::Pointer
             };
             let row_node: NodeId = view! {
@@ -7168,8 +7849,8 @@ pub fn mount_chat_panel(
                 }
             };
             let hover_paint: PaintStyle = style! {
-                Background(lp.get_accent())
-                Radius(lg.get_radius_sm())
+                Background::new(lp.get_accent())
+                Radius::new(lg.get_radius_sm())
             }
             .get_paint();
             let row_ctx: Context = current_context();
@@ -7184,14 +7865,14 @@ pub fn mount_chat_panel(
             items.push(row_node);
         }
         let tray_style: Style = style! {
-            Width(Length::Percent(100.0))
+            Width::new(Length::Percent(100.0))
             FlexDirection::Column
-            Gap(2.0)
-            Padding(Edges::all(4.0))
-            Background(lp.get_card())
+            Gap::new(2.0)
+            Padding::new(Edges::all(4.0))
+            Background::new(lp.get_card())
             Border::new(lg.get_border_width(), lp.get_border())
-            Radius(lg.get_radius_md())
-            FlexShrink(0.0)
+            Radius::new(lg.get_radius_md())
+            FlexShrink::new(0.0)
         };
         let tray: NodeId = view! {
             column {
@@ -7210,10 +7891,16 @@ pub fn mount_chat_panel(
         mark_chat_nodes_theme_owned(&[tray]);
         vec![tray]
     };
+    let init_has_slash: bool = {
+        let d: String = draft_sig.get_untracked();
+        let tr: &str = d.trim_start();
+        tr.starts_with('/') && !tr.contains('\n')
+    };
     let slash_host_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Column
-        FlexShrink(0.0)
+        FlexShrink::new(0.0)
+        if init_has_slash { Display::Flex } else { Display::None }
     };
     let slash_host: NodeId = view! {
         column {
@@ -7255,13 +7942,13 @@ pub fn mount_chat_panel(
             ));
         }
         let strip_style: Style = style! {
-            Width(Length::Percent(100.0))
+            Width::new(Length::Percent(100.0))
             FlexDirection::Row
             AlignItems::Center
             FlexWrap::Wrap
-            Gap(8.0)
-            FlexShrink(0.0)
-            MinWidth(Length::Px(0.0))
+            Gap::new(8.0)
+            FlexShrink::new(0.0)
+            MinWidth::new(Length::Px(0.0))
         };
         let strip: NodeId = view! {
             row {
@@ -7282,11 +7969,14 @@ pub fn mount_chat_panel(
         mark_chat_nodes_theme_owned(&[strip]);
         vec![strip]
     };
+    let init_has_vision: bool =
+        camera_active_sig.get_untracked() || screen_share_active_sig.get_untracked();
     let vision_preview_host_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Column
-        FlexShrink(0.0)
-        MinWidth(Length::Px(0.0))
+        FlexShrink::new(0.0)
+        MinWidth::new(Length::Px(0.0))
+        if init_has_vision { Display::Flex } else { Display::None }
     };
     let vision_preview_host: NodeId = view! {
         column {
@@ -7436,9 +8126,9 @@ pub fn mount_chat_panel(
         resolve_composer_chip_colors(mode_init_tone, mode_init_tok.get_palette());
     let mode_tone_sig: Signal<ComposerChipTone> = Signal::new(mode_init_tone);
     let mode_icon_style: Style = style! {
-        Width(Length::Px(CHAT_TOOLBAR_CHIP_ICON_PX))
-        Height(Length::Px(CHAT_TOOLBAR_CHIP_ICON_PX))
-        FlexShrink(0.0)
+        Width::new(Length::Px(CHAT_TOOLBAR_CHIP_ICON_PX))
+        Height::new(Length::Px(CHAT_TOOLBAR_CHIP_ICON_PX))
+        FlexShrink::new(0.0)
         PointerEvents::None
     };
     let paint_mode_icon = move |bounds: Rect, dl: &mut DisplayList| {
@@ -7448,24 +8138,26 @@ pub fn mount_chat_panel(
         draw_exquisite_icon_by_key(ICON_KEY_SEND, bounds, dl, fg);
     };
     let mode_lbl_style: Style = style! {
-        FontSize(CHAT_TOOLBAR_CHIP_FONT_PX)
+        FontSize::new(CHAT_TOOLBAR_CHIP_FONT_PX)
         FontWeight::Medium
-        TextColor(mode_fg)
-        FlexShrink(0.0)
+        TextColor::new(mode_fg)
+        TextOverflow::Clip
+        FlexShrink::new(0.0)
         PointerEvents::None
     };
     let mode_chip_style: Style = style! {
-        Width(Length::FitContent)
-        Height(Length::Px(CHAT_TOOLBAR_CHIP_HEIGHT_PX))
+        Width::new(Length::FitContent)
+        Height::new(Length::Px(CHAT_TOOLBAR_CHIP_HEIGHT_PX))
         FlexDirection::Row
         AlignItems::Center
         JustifyContent::Center
-        Gap(CHAT_TOOLBAR_CHIP_GAP_PX)
-        Padding(Edges::new(0.0, CHAT_TOOLBAR_CHIP_PAD_X_PX, 0.0, CHAT_TOOLBAR_CHIP_PAD_X_PX))
-        Background(mode_bg)
+        Gap::new(CHAT_TOOLBAR_CHIP_GAP_PX)
+        Padding::new(Edges::new(0.0, CHAT_TOOLBAR_CHIP_PAD_X_PX, 0.0, CHAT_TOOLBAR_CHIP_PAD_X_PX))
+        Background::new(mode_bg)
         Border::new(mode_init_tok.get_geometry().get_border_width(), mode_border)
-        Radius(RADIUS_PILL)
-        FlexShrink(0.0)
+        Radius::new(RADIUS_PILL)
+        Overflow::Hidden
+        FlexShrink::new(0.0)
         CursorIcon::Pointer
     };
     let mode_init_label: String = if mode_init_is_int {
@@ -7548,9 +8240,9 @@ pub fn mount_chat_panel(
                 t(cur_loc, I18N_KEY_COMPOSER_QUEUE).to_string()
             };
             let next_hover: PaintStyle = style! {
-                Background(h_bg)
+                Background::new(h_bg)
                 Border::new(lg.get_border_width(), border)
-                Radius(RADIUS_PILL)
+                Radius::new(RADIUS_PILL)
             }
             .get_paint();
             h_mode_scene.with_write(
@@ -7577,9 +8269,9 @@ pub fn mount_chat_panel(
         })
     });
     let mode_init_hover: PaintStyle = style! {
-        Background(mode_hov_bg)
+        Background::new(mode_hov_bg)
         Border::new(mode_init_tok.get_geometry().get_border_width(), mode_border)
-        Radius(RADIUS_PILL)
+        Radius::new(RADIUS_PILL)
     }
     .get_paint();
     ctx_mode.get_scene().with_write(
@@ -7611,33 +8303,33 @@ pub fn mount_chat_panel(
     };
     let queue_chip_style: Style = style! {
         queue_init_display
-        Width(Length::FitContent)
-        Height(Length::Px(CHAT_TOOLBAR_CHIP_HEIGHT_PX))
+        Width::new(Length::FitContent)
+        Height::new(Length::Px(CHAT_TOOLBAR_CHIP_HEIGHT_PX))
         FlexDirection::Row
         AlignItems::Center
         JustifyContent::Center
-        Gap(CHAT_TOOLBAR_CHIP_GAP_PX)
-        Padding(Edges::new(0.0, CHAT_TOOLBAR_CHIP_PAD_X_PX, 0.0, CHAT_TOOLBAR_CHIP_PAD_X_PX))
-        Background(queue_init_bg)
+        Gap::new(CHAT_TOOLBAR_CHIP_GAP_PX)
+        Padding::new(Edges::new(0.0, CHAT_TOOLBAR_CHIP_PAD_X_PX, 0.0, CHAT_TOOLBAR_CHIP_PAD_X_PX))
+        Background::new(queue_init_bg)
         Border::new(queue_init_geo.get_border_width(), queue_init_border)
-        Radius(RADIUS_PILL)
-        FlexShrink(0.0)
+        Radius::new(RADIUS_PILL)
+        FlexShrink::new(0.0)
         CursorIcon::Pointer
     };
     let queue_icon_style: Style = style! {
-        Width(Length::Px(CHAT_TOOLBAR_CHIP_ICON_PX))
-        Height(Length::Px(CHAT_TOOLBAR_CHIP_ICON_PX))
-        FlexShrink(0.0)
+        Width::new(Length::Px(CHAT_TOOLBAR_CHIP_ICON_PX))
+        Height::new(Length::Px(CHAT_TOOLBAR_CHIP_ICON_PX))
+        FlexShrink::new(0.0)
     };
     let queue_close_icon_style: Style = style! {
-        Width(Length::Px(11.0))
-        Height(Length::Px(11.0))
-        FlexShrink(0.0)
+        Width::new(Length::Px(11.0))
+        Height::new(Length::Px(11.0))
+        FlexShrink::new(0.0)
     };
     let queue_txt_style: Style = style! {
-        FontSize(CHAT_TOOLBAR_CHIP_FONT_PX)
+        FontSize::new(CHAT_TOOLBAR_CHIP_FONT_PX)
         FontWeight::Medium
-        TextColor(queue_init_fg)
+        TextColor::new(queue_init_fg)
         TextOverflow::Clip
     };
     let queue_paint_icon = move |bounds: Rect, dl: &mut DisplayList| {
@@ -7699,9 +8391,9 @@ pub fn mount_chat_panel(
                 Display::None
             };
             let next_hover: PaintStyle = style! {
-                Background(hov)
+                Background::new(hov)
                 Border::new(lg.get_border_width(), border)
-                Radius(RADIUS_PILL)
+                Radius::new(RADIUS_PILL)
             }
             .get_paint();
             scene_queue.with_write(
@@ -7732,9 +8424,9 @@ pub fn mount_chat_panel(
         })
     });
     let queue_init_hover: PaintStyle = style! {
-        Background(queue_init_hov)
+        Background::new(queue_init_hov)
         Border::new(queue_init_geo.get_border_width(), queue_init_border)
-        Radius(RADIUS_PILL)
+        Radius::new(RADIUS_PILL)
     }
     .get_paint();
     ctx_queue.get_scene().with_write(
@@ -7800,8 +8492,8 @@ pub fn mount_chat_panel(
         FlexDirection::Row
         AlignItems::Center
         FlexWrap::Wrap
-        Gap(tb_gap)
-        FlexShrink(1.0)
+        Gap::new(tb_gap)
+        FlexShrink::new(1.0)
     };
     let dynamic_chips_row: NodeId = view! {
         row {
@@ -7810,12 +8502,12 @@ pub fn mount_chat_panel(
         }
     };
     let composer_toolbar_host_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Row
         AlignItems::Center
         FlexWrap::Wrap
-        Gap(tb_gap)
-        FlexShrink(0.0)
+        Gap::new(tb_gap)
+        FlexShrink::new(0.0)
     };
     let composer_toolbar_host: NodeId = view! {
         row {
@@ -7858,25 +8550,26 @@ pub fn mount_chat_panel(
         let stick_send_cb: Rc<Cell<bool>> = Rc::clone(&stick_on_send);
         let hold_rel_send_cb: Rc<Cell<bool>> = Rc::clone(&hold_rel_on_send);
         let comp_loc: AppLocale = st_composer.active_locale_untracked();
-        let composer: NodeId = EuvChatComposer::new(
-            st_composer.get_composer_draft(),
-            st_composer.get_composer_streaming(),
-            live_tok,
-        )
-        .placeholder(t(comp_loc, I18N_KEY_COMPOSER_PLACEHOLDER))
-        .models(labels)
-        .selected_model(st_composer.get_selected_model_idx())
-        .status_text(filtered_telemetry_sig)
-        .on_send(move |prompt: &str| {
-            stick_send_cb.set(true);
-            hold_rel_send_cb.set(false);
-            let _: bool = has_unread_below_sig.set_if_changed(false);
-            st_send.submit_user_input(prompt);
-        })
-        .on_stop(move || {
-            st_stop.cancel_active_llm_turn();
-        })
-        .mount();
+        let composer: NodeId = view! {
+            EuvChatComposer {
+                value: st_composer.get_composer_draft()
+                is_streaming: st_composer.get_composer_streaming()
+                tokens: live_tok
+                placeholder: t(comp_loc, I18N_KEY_COMPOSER_PLACEHOLDER)
+                models: labels
+                selected_model: st_composer.get_selected_model_idx()
+                status_text: filtered_telemetry_sig
+                on_send: move |prompt: &str| {
+                    stick_send_cb.set(true);
+                    hold_rel_send_cb.set(false);
+                    let _: bool = has_unread_below_sig.set_if_changed(false);
+                    st_send.submit_user_input(prompt);
+                }
+                on_stop: move || {
+                    st_stop.cancel_active_llm_turn();
+                }
+            }
+        };
         let mut ctx_comp: Context = current_context();
         let pill_opt: Option<NodeId> = ctx_comp.get_scene().with_read(
             |tree: &SceneTree| find_composer_model_pill(tree, composer, &expected_pill_label),
@@ -7900,9 +8593,9 @@ pub fn mount_chat_panel(
         vec![composer]
     };
     let composer_wrap_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Column
-        FlexShrink(0.0)
+        FlexShrink::new(0.0)
     };
     let composer_host: NodeId = view! {
         column {
@@ -7914,22 +8607,36 @@ pub fn mount_chat_panel(
         let (lane_pad, _, _): (f32, f32, f32) = chat_density_metrics(density, is_compact);
         let safe_bottom: f32 = safe.get_bottom().max(0.0);
         let bottom_pad: f32 = safe_bottom + if is_compact { SPACE_SM } else { SPACE_MD };
-        Edges::new(SPACE_XS, lane_pad, bottom_pad, lane_pad)
+        Edges::new(
+            CHAT_COMPOSER_DOCK_PAD_TOP_PX,
+            lane_pad,
+            bottom_pad,
+            lane_pad,
+        )
     };
     let dock_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Position::Absolute
+        Inset::new(None, Some(0.0), Some(0.0), Some(0.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Column
-        Gap(SPACE_XS)
-        Padding(compute_dock_pad(init_safe, init_prefs.get_density()))
-        FlexShrink(0.0)
+        Gap::new(SPACE_XS)
+        Padding::new(compute_dock_pad(init_safe, init_prefs.get_density()))
+        Background::new(pal.get_background().with_alpha(244))
+        ZIndex::new(Z_INDEX_CHROME)
+        FlexShrink::new(0.0)
     };
     let mut reading_lane_node: NodeId = NodeId::default();
     let mut stream_scroll_node: NodeId = NodeId::default();
     let mut stream_inner_node: NodeId = NodeId::default();
+    let mut top_safe_spacer: NodeId = NodeId::default();
+    let mut bottom_safe_spacer: NodeId = NodeId::default();
     let mut composer_dock: NodeId = NodeId::default();
     let mut stream_anchor: NodeId = NodeId::default();
     let anchor_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let scroll_node_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let anchor_for_pill: Rc<Cell<NodeId>> = Rc::clone(&anchor_cell);
+    let scroll_for_pill: Rc<Cell<NodeId>> = Rc::clone(&scroll_node_cell);
+    let jump_scene_for_pill: SceneHandle = current_context().get_scene().clone();
     let stick_for_pill: Rc<Cell<bool>> = Rc::clone(&stick_to_bottom);
     let hold_rel_for_pill: Rc<Cell<bool>> = Rc::clone(&turn_hold_released);
     let st_jump_pill: AgentClientState = state.clone();
@@ -7946,31 +8653,35 @@ pub fn mount_chat_panel(
         let stick_click: Rc<Cell<bool>> = Rc::clone(&stick_for_pill);
         let hold_click: Rc<Cell<bool>> = Rc::clone(&hold_rel_for_pill);
         let anchor_click: Rc<Cell<NodeId>> = Rc::clone(&anchor_for_pill);
+        let scroll_click: Rc<Cell<NodeId>> = Rc::clone(&scroll_for_pill);
+        let click_scene: SceneHandle = jump_scene_for_pill.clone();
         let pill_style: Style = style! {
-            Width(Length::FitContent)
-            Height(Length::Px(30.0))
+            Width::new(Length::FitContent)
+            Height::new(Length::Px(30.0))
             FlexDirection::Row
             AlignItems::Center
             JustifyContent::Center
-            Padding(Edges::new(0.0, 14.0, 0.0, 14.0))
-            Background(lp.get_primary())
-            Radius(RADIUS_PILL)
+            Padding::new(Edges::new(0.0, 14.0, 0.0, 14.0))
+            Background::new(lp.get_primary())
+            Radius::new(RADIUS_PILL)
             CursorIcon::Pointer
-            FlexShrink(0.0)
+            PointerEvents::Auto
+            FlexShrink::new(0.0)
         };
         let label_style: Style = style! {
-            FontSize(12.0)
+            FontSize::new(12.0)
             FontWeight::SemiBold
-            TextColor(lp.get_primary_foreground())
+            TextColor::new(lp.get_primary_foreground())
+            TextOverflow::Clip
             PointerEvents::None
         };
         let wrap_style: Style = style! {
-            Width(Length::Percent(100.0))
+            Width::new(Length::FitContent)
             FlexDirection::Row
             AlignItems::Center
             JustifyContent::Center
-            Padding(Edges::new(4.0, 0.0, 4.0, 0.0))
-            FlexShrink(0.0)
+            Background::new(COLOR_TRANSPARENT)
+            FlexShrink::new(0.0)
         };
         let pill_btn: NodeId = view! {
             row {
@@ -7982,12 +8693,21 @@ pub fn mount_chat_panel(
                     hold_click.set(true);
                     let _: bool = has_unread_below_sig.set_if_changed(false);
                     let target_anchor: NodeId = anchor_click.get();
-                    current_context().get_scene().with_write(
+                    let target_scroll: NodeId = scroll_click.get();
+                    click_scene.with_write(
                         |tree: &mut SceneTree| {
+                            if let Some(snode) = tree.get_node(target_scroll) {
+                                let lb: LayoutBox = snode.get_layout_box();
+                                let max_y: f32 = (lb.get_content_size().get_height()
+                                    - lb.get_bounds().get_height())
+                                .max(0.0);
+                                tree.set_scroll_offset(target_scroll, Point::new(0.0, max_y));
+                            }
                             tree.request_scroll_into_view(target_anchor);
                         },
                         (),
                     );
+                    notify_frame_needed();
                 }
                 text {
                     style: label_style
@@ -8004,59 +8724,216 @@ pub fn mount_chat_panel(
         mark_chat_nodes_theme_owned(&[wrap]);
         vec![wrap]
     };
+    let init_sym_pad: f32 = compute_chat_symmetric_chrome_pad(init_vp_chat, init_safe, is_compact);
+    let init_jump_bottom: f32 = init_safe.get_bottom().max(0.0) + CHAT_SYMMETRIC_CHROME_MIN_PAD_PX;
     let jump_latest_host_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Position::Absolute
+        Inset::new(None, None, Some(init_jump_bottom), None)
+        AlignSelf::Center
+        Width::new(Length::FitContent)
         FlexDirection::Column
-        FlexShrink(0.0)
+        AlignItems::Center
+        Background::new(COLOR_TRANSPARENT)
+        ZIndex::new(Z_INDEX_CHROME + 2)
+        Display::None
+        FlexShrink::new(0.0)
     };
     let jump_latest_host: NodeId = view! {
-        column {
+        portal {
             style: jump_latest_host_style
             bind_children: build_jump_latest_pill
         }
     };
+    let spacer_style: Style = style! {
+        Width::new(Length::Percent(100.0))
+        Height::new(Length::Px(init_sym_pad))
+        FlexShrink::new(0.0)
+        PointerEvents::None
+    };
     let anchor_style: Style = style! {
-        Width(Length::Percent(100.0))
-        Height(Length::Px(1.0))
-        FlexShrink(0.0)
+        Width::new(Length::Percent(100.0))
+        Height::new(Length::Px(1.0))
+        FlexShrink::new(0.0)
     };
     let stream_inner_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Column
-        Gap(init_msg_gap)
-        Padding(Edges::new(init_lane_pad, init_lane_pad, SPACE_SM, init_lane_pad))
-        FlexShrink(0.0)
+        Gap::new(init_msg_gap)
+        Padding::new(Edges::new(0.0, init_lane_pad, 0.0, init_lane_pad))
+        FlexShrink::new(0.0)
     };
     let stream_scroll_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FlexGrow(1.0)
-        FlexShrink(1.0)
-        MinHeight(Length::Px(0.0))
+        Width::new(Length::Percent(100.0))
+        Height::new(Length::Percent(100.0))
+        FlexGrow::new(1.0)
+        FlexShrink::new(1.0)
+        MinHeight::new(Length::Px(0.0))
         FlexDirection::Column
         Overflow::Scroll
     };
     let reading_lane_style: Style = style! {
-        Width(Length::Percent(100.0))
-        MaxWidth(chat_reading_lane_max_width(init_prefs.get_reading_lane_width()))
-        Height(Length::Percent(100.0))
-        FlexGrow(1.0)
-        FlexShrink(1.0)
-        MinHeight(Length::Px(0.0))
+        Position::Relative
+        Width::new(Length::Percent(100.0))
+        MaxWidth::new(chat_reading_lane_max_width(init_prefs.get_reading_lane_width()))
+        Height::new(Length::Percent(100.0))
+        Padding::new(Edges::new(
+            init_safe.get_top().max(0.0),
+            0.0,
+            init_safe.get_bottom().max(0.0),
+            0.0,
+        ))
+        FlexGrow::new(1.0)
+        FlexShrink::new(1.0)
+        MinHeight::new(Length::Px(0.0))
         AlignSelf::Center
         FlexDirection::Column
         Overflow::Hidden
     };
+    let recovered_tasks_sig: Signal<Vec<InFlightTaskCheckpoint>> =
+        state.get_recovered_interrupted_tasks();
+    let st_task_rec: AgentClientState = state.clone();
+    let build_task_recovery_banner = move || -> Vec<NodeId> {
+        let tasks: Vec<InFlightTaskCheckpoint> = recovered_tasks_sig.get();
+        let Some(first) = tasks.first().cloned() else {
+            return Vec::new();
+        };
+        let live_tok: ThemeTokens = use_live_tokens(tokens);
+        let lp: ThemePalette = live_tok.get_palette();
+        let lg: ThemeGeometry = live_tok.get_geometry();
+        let cur_loc: AppLocale = locale_sig.get();
+        let title_str: String = t(cur_loc, I18N_KEY_RECOVERY_CHAT_TITLE).to_string();
+        let detail_str: String = t(cur_loc, I18N_KEY_RECOVERY_CHAT_DETAIL).replace(
+            CHAT_RECOVERY_TPL_STEPS,
+            &first.get_completed_steps().to_string(),
+        );
+        let prompt_snip: String = first.get_prompt().chars().take(120).collect();
+        let tid_resume: String = first.get_task_id().clone();
+        let tid_dismiss: String = first.get_task_id().clone();
+        let st_res: AgentClientState = st_task_rec.clone();
+        let st_dis: AgentClientState = st_task_rec.clone();
+        let title_st: Style = style! {
+            FontSize::new(12.5)
+            FontWeight::SemiBold
+            TextColor::new(lp.get_foreground())
+        };
+        let detail_st: Style = style! {
+            FontSize::new(11.5)
+            TextColor::new(lp.get_muted_foreground())
+            TextOverflow::Wrap
+        };
+        let col_st: Style = style! {
+            FlexGrow::new(1.0)
+            FlexShrink::new(1.0)
+            MinWidth::new(Length::Px(0.0))
+            FlexDirection::Column
+            Gap::new(2.0)
+        };
+        let btn_row_st: Style = style! {
+            FlexDirection::Row
+            AlignItems::Center
+            Gap::new(6.0)
+            FlexShrink::new(0.0)
+        };
+        let resume_btn: NodeId = view! {
+            EuvButton {
+                label: t(cur_loc, I18N_KEY_RECOVERY_BTN_RESUME).to_string()
+                tokens: live_tok
+                small()
+                on_click: move |_: &UiEvent| {
+                    let _: bool = st_res.resume_interrupted_task(&tid_resume);
+                }
+            }
+        };
+        let dismiss_btn: NodeId = view! {
+            EuvButton {
+                label: t(cur_loc, I18N_KEY_RECOVERY_BTN_DISMISS).to_string()
+                tokens: live_tok
+                outline()
+                small()
+                on_click: move |_: &UiEvent| {
+                    let _: bool = st_dis.dismiss_interrupted_task(&tid_dismiss);
+                }
+            }
+        };
+        let banner_st: Style = style! {
+            Width::new(Length::Percent(100.0))
+            FlexDirection::Row
+            FlexWrap::Wrap
+            AlignItems::Center
+            JustifyContent::SpaceBetween
+            Gap::new(SPACE_SM)
+            Padding::new(Edges::symmetric(8.0, 12.0))
+            Background::new(blend_over(lp.get_warning().with_alpha(26), lp.get_card()))
+            Border::new(lg.get_border_width(), lp.get_warning().with_alpha(130))
+            Radius::new(lg.get_radius_md())
+            FlexShrink::new(0.0)
+        };
+        let full_detail: String = if prompt_snip.trim().is_empty() {
+            detail_str
+        } else {
+            format!("{detail_str} — {prompt_snip}")
+        };
+        let banner: NodeId = view! {
+            row {
+                style: banner_st
+                role: A11yRole::Group
+                a11y_label: CHAT_TASK_RECOVERY_BANNER_A11Y.to_string()
+                column {
+                    style: col_st
+                    text {
+                        style: title_st
+                        { title_str }
+                    }
+                    text {
+                        style: detail_st
+                        { full_detail }
+                    }
+                }
+                row {
+                    style: btn_row_st
+                    { resume_btn }
+                    { dismiss_btn }
+                }
+            }
+        };
+        mark_chat_nodes_theme_owned(&[banner]);
+        vec![banner]
+    };
+    let init_has_task_recovery: bool = !recovered_tasks_sig.get_untracked().is_empty();
+    let task_recovery_host_style: Style = style! {
+        Width::new(Length::Percent(100.0))
+        FlexDirection::Column
+        FlexShrink::new(0.0)
+        if init_has_task_recovery { Display::Flex } else { Display::None }
+    };
+    let task_recovery_host: NodeId = view! {
+        column {
+            style: task_recovery_host_style
+            bind_children: build_task_recovery_banner
+        }
+    };
     let st_approval: AgentClientState = state.clone();
     let build_approval_dock = move || -> Vec<NodeId> {
         let live_tok: ThemeTokens = use_live_tokens(tokens);
-        let dock_node: NodeId = mount_pending_approval_dock(&st_approval, live_tok);
+        let dock_node: NodeId = view! {
+            PendingApprovalDock {
+                state: st_approval.clone()
+                tokens: live_tok
+            }
+        };
         mark_chat_nodes_theme_owned(&[dock_node]);
         vec![dock_node]
     };
+    let dyn_blocks_sig: Signal<Vec<DynamicUiBlock>> = state.get_dynamic_blocks();
+    let init_has_approval: bool = dyn_blocks_sig
+        .get_untracked()
+        .iter()
+        .any(|blk: &DynamicUiBlock| matches!(blk, DynamicUiBlock::ApprovalGate { .. }));
     let approval_host_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Column
-        FlexShrink(0.0)
+        FlexShrink::new(0.0)
+        if init_has_approval { Display::Flex } else { Display::None }
     };
     let approval_dock: NodeId = view! {
         column {
@@ -8067,21 +8944,22 @@ pub fn mount_chat_panel(
     let st_mode_toggle: AgentClientState = state.clone();
     let st_mode_stop: AgentClientState = state.clone();
     let st_mode_exit: AgentClientState = state.clone();
-    let mode_banner_node: NodeId = mount_active_chat_mode_banner(
-        state.get_chat_execution_mode(),
-        state.get_swarm_board_snapshot(),
-        tokens,
-        move || st_mode_toggle.toggle_swarm_board(),
-        move || st_mode_stop.stop_active_chat_mode(),
-        move || st_mode_exit.exit_plan_mode(),
-    );
+    let mode_banner_node: NodeId = view! {
+        ActiveChatModeBanner {
+            mode_sig: state.get_chat_execution_mode()
+            board_sig: state.get_swarm_board_snapshot()
+            tokens: tokens
+            on_toggle_board: move || st_mode_toggle.toggle_swarm_board()
+            on_stop_mode: move || st_mode_stop.stop_active_chat_mode()
+            on_exit_plan: move || st_mode_exit.exit_plan_mode()
+        }
+    };
     let mode_banner_host_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Column
-        Padding(Edges::new(0.0, init_lane_pad, 0.0, init_lane_pad))
-        FlexShrink(1.0)
-        MinHeight(Length::Px(0.0))
-        MinWidth(Length::Px(0.0))
+        FlexShrink::new(0.0)
+        MinHeight::new(Length::Px(0.0))
+        MinWidth::new(Length::Px(0.0))
     };
     let mode_banner_host: NodeId = view! {
         column {
@@ -8090,25 +8968,15 @@ pub fn mount_chat_panel(
         }
     };
     let chrome_hidden_sig: Signal<bool> = state.get_chrome_hidden();
-    let dyn_blocks_sig: Signal<Vec<DynamicUiBlock>> = state.get_dynamic_blocks();
-    let init_has_approval: bool = dyn_blocks_sig
-        .get_untracked()
-        .iter()
-        .any(|blk: &DynamicUiBlock| matches!(blk, DynamicUiBlock::ApprovalGate { .. }));
-    let init_chrome_hidden: bool = chrome_hidden_sig.get_untracked()
-        && init_prefs.get_auto_hide_chrome_on_scroll()
-        && !init_kb_vis
-        && !init_has_approval
-        && inspector_tab_sig.get_untracked().is_none();
     let panel_style_with_safe: Style = style! {
-        Width(Length::Percent(100.0))
-        Height(Length::Percent(100.0))
-        MinHeight(Length::Px(0.0))
-        Padding(compute_chat_hidden_safe_pad(init_safe, init_chrome_hidden))
+        Width::new(Length::Percent(100.0))
+        Height::new(Length::Percent(100.0))
+        MinHeight::new(Length::Px(0.0))
+        Padding::new(Edges::all(0.0))
         FlexDirection::Column
         AlignItems::Center
         Overflow::Hidden
-        Background(pal.get_background())
+        Background::new(pal.get_background())
     };
     let root: NodeId = view! {
         column {
@@ -8116,24 +8984,38 @@ pub fn mount_chat_panel(
             column {
                 node_ref: reading_lane_node
                 style: reading_lane_style
-                { inspector_host }
-                { mode_banner_host }
                 scroll {
                     node_ref: stream_scroll_node
                     style: stream_scroll_style
+                    role: A11yRole::Group
+                    a11y_label: CHAT_STREAM_SCROLL_A11Y.to_string()
                     column {
                         node_ref: stream_inner_node
                         style: stream_inner_style
+                        view {
+                            node_ref: top_safe_spacer
+                            style: spacer_style
+                            role: A11yRole::Group
+                            a11y_label: CHAT_TOP_SPACER_A11Y.to_string()
+                        }
+                        { task_recovery_host }
+                        { mode_banner_host }
                         { messages_host }
                         { streaming_host }
+                        view {
+                            node_ref: bottom_safe_spacer
+                            style: spacer_style
+                            role: A11yRole::Group
+                            a11y_label: CHAT_BOTTOM_SPACER_A11Y.to_string()
+                        }
                         column {
                             node_ref: stream_anchor
                             style: anchor_style
                         }
                     }
                 }
-                { jump_latest_host }
-                column {
+                { inspector_host }
+                portal {
                     node_ref: composer_dock
                     style: dock_style
                     { approval_dock }
@@ -8142,10 +9024,12 @@ pub fn mount_chat_panel(
                     { composer_toolbar_host }
                     { composer_host }
                 }
+                { jump_latest_host }
             }
         }
     };
     anchor_cell.set(stream_anchor);
+    scroll_node_cell.set(stream_scroll_node);
     let mut ctx: Context = current_context();
     let st_scroll_chat: AgentClientState = state.clone();
     let scroll_scene_handle: SceneHandle = ctx.get_scene().clone();
@@ -8215,6 +9099,8 @@ pub fn mount_chat_panel(
     let handle_prefs: SceneHandle = ctx.get_scene().clone();
     let handle_scroll: SceneHandle = ctx.get_scene().clone();
     let handle_chrome_vis: SceneHandle = ctx.get_scene().clone();
+    let handle_optional_hosts: SceneHandle = ctx.get_scene().clone();
+    let handle_jump_vis: SceneHandle = ctx.get_scene().clone();
     let model_idx_sig: Signal<usize> = state.get_selected_model_idx();
     let st_model_watch: AgentClientState = state.clone();
     let st_chrome_guard: AgentClientState = state.clone();
@@ -8222,10 +9108,12 @@ pub fn mount_chat_panel(
     let vision_busy_sig: Signal<bool> = state.get_vision_capture_busy();
     let cam_active_sig: Signal<bool> = state.get_camera_active();
     let scr_active_sig: Signal<bool> = state.get_screen_share_active();
+    let chat_overlay_sig: Signal<Vec<OverlayLayer>> = state.get_overlay_stack();
+    let chat_webview_sig: Signal<bool> = state.get_dynamic_webview_open();
+    let chat_picker_sig: Signal<bool> = state.get_new_chat_target_picker_open();
     let active_thread_stick_sig: Signal<String> = state.get_active_thread_id();
     let stick_on_thread: Rc<Cell<bool>> = Rc::clone(&stick_to_bottom);
     let hold_rel_on_thread: Rc<Cell<bool>> = Rc::clone(&turn_hold_released);
-    let stick_for_chrome: Rc<Cell<bool>> = Rc::clone(&stick_to_bottom);
     let stick_for_auto_scroll: Rc<Cell<bool>> = Rc::clone(&stick_to_bottom);
     let hold_rel_for_auto_scroll: Rc<Cell<bool>> = Rc::clone(&turn_hold_released);
     let (panel_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
@@ -8236,7 +9124,97 @@ pub fn mount_chat_panel(
             let _: bool = has_unread_below_sig.set_if_changed(false);
         });
         let _: Effect = Effect::new(move || {
+            let has_overlay: bool = !chat_overlay_sig.get().is_empty()
+                || chat_webview_sig.get()
+                || chat_picker_sig.get();
+            let show_jump: bool = has_unread_below_sig.get() && !has_overlay;
             let safe: SafeAreaInsets = safe_sig.get();
+            let hidden_now: bool = chrome_hidden_sig.get();
+            let jump_bottom: f32 = if hidden_now {
+                safe.get_bottom().max(0.0) + 16.0
+            } else {
+                safe.get_bottom().max(0.0) + CHAT_SYMMETRIC_CHROME_MIN_PAD_PX
+            };
+            let next_disp: Display = if show_jump {
+                Display::Flex
+            } else {
+                Display::None
+            };
+            handle_jump_vis.with_write(
+                |tree: &mut SceneTree| {
+                    let dock_h: f32 = tree
+                        .get_node(composer_dock)
+                        .map(|n: &SceneNode| n.get_layout_box().get_bounds().get_height())
+                        .unwrap_or(0.0);
+                    let resolved_bottom: f32 = if hidden_now {
+                        jump_bottom
+                    } else {
+                        (jump_bottom + 12.0).max(dock_h + 10.0)
+                    };
+                    if let Some(node) = tree.get_node_mut(jump_latest_host) {
+                        let layout: &mut LayoutStyle = node.get_mut_style().get_mut_layout();
+                        let _: &mut LayoutStyle = layout
+                            .set_display(next_disp)
+                            .set_bottom(Some(resolved_bottom));
+                        tree.mark_dirty(jump_latest_host, DIRTY_LAYOUT | DIRTY_PAINT);
+                    }
+                },
+                (),
+            );
+        });
+        let _: Effect = Effect::new(move || {
+            let has_approval: bool = dyn_blocks_sig
+                .get()
+                .iter()
+                .any(|blk: &DynamicUiBlock| matches!(blk, DynamicUiBlock::ApprovalGate { .. }));
+            let has_slash: bool = {
+                let d: String = draft_sig.get();
+                let tr: &str = d.trim_start();
+                tr.starts_with('/') && !tr.contains('\n')
+            };
+            let has_vision: bool = cam_active_sig.get() || scr_active_sig.get();
+            let has_recovery: bool = !recovered_tasks_sig.get().is_empty();
+            let has_popover: bool = inspector_tab_sig.get().is_some();
+            handle_optional_hosts.with_write(
+                |tree: &mut SceneTree| {
+                    for (nid, show) in [
+                        (approval_dock, has_approval),
+                        (slash_host, has_slash),
+                        (vision_preview_host, has_vision),
+                        (task_recovery_host, has_recovery),
+                    ] {
+                        let disp: Display = if show { Display::Flex } else { Display::None };
+                        if let Some(node) = tree.get_node_mut(nid) {
+                            let layout: &mut LayoutStyle = node.get_mut_style().get_mut_layout();
+                            if layout.get_display() != disp {
+                                let _: &mut LayoutStyle = layout.set_display(disp);
+                                tree.mark_dirty(nid, DIRTY_LAYOUT | DIRTY_PAINT);
+                            }
+                        }
+                    }
+                    if let Some(node) = tree.get_node_mut(inspector_popover_host) {
+                        let disp: Display = if has_popover {
+                            Display::Flex
+                        } else {
+                            Display::None
+                        };
+                        let pe: PointerEvents = if has_popover {
+                            PointerEvents::Auto
+                        } else {
+                            PointerEvents::None
+                        };
+                        let st_mut: &mut Style = node.get_mut_style();
+                        if st_mut.get_layout().get_display() != disp {
+                            let _: &mut LayoutStyle = st_mut.get_mut_layout().set_display(disp);
+                            let _: &mut PaintStyle = st_mut.get_mut_paint().set_pointer_events(pe);
+                            tree.mark_dirty(inspector_popover_host, DIRTY_LAYOUT | DIRTY_PAINT);
+                        }
+                    }
+                },
+                (),
+            );
+        });
+        let _: Effect = Effect::new(move || {
             let kb_open: bool = kb_vis_sig.get();
             let is_live: bool = streaming_sig.get();
             let is_rec: bool = voice_rec_sig.get();
@@ -8262,31 +9240,45 @@ pub fn mount_chat_panel(
             if keep_visible {
                 st_chrome_guard.reveal_chrome();
             }
-            let hidden_now: bool = chrome_hidden_sig.get() && !keep_visible;
+            let has_overlay: bool = !chat_overlay_sig.get().is_empty()
+                || chat_webview_sig.get()
+                || chat_picker_sig.get();
+            let hidden_now: bool = has_overlay || (chrome_hidden_sig.get() && !keep_visible);
             let bar_disp: Display = if hidden_now {
                 Display::None
             } else {
                 Display::Flex
             };
-            let next_root_pad: Edges = compute_chat_hidden_safe_pad(safe, hidden_now);
+            let popover_disp: Display = if has_overlay || !has_inspector_drawer {
+                Display::None
+            } else {
+                Display::Flex
+            };
             let dirty_sub: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
             let dirty_all: u16 = dirty_sub | DIRTY_PAINT;
-            let mut toggled_vis: bool = false;
             handle_chrome_vis.with_write(
                 |tree: &mut SceneTree| {
-                    if let Some(node) = tree.get_node_mut(root) {
-                        let layout: &mut LayoutStyle = node.get_mut_style().get_mut_layout();
-                        if layout.get_padding() != next_root_pad {
-                            let _: &mut LayoutStyle = layout.set_padding(next_root_pad);
-                            tree.mark_dirty(root, dirty_all);
-                        }
-                    }
                     if let Some(node) = tree.get_node_mut(inspector_host) {
                         let layout: &mut LayoutStyle = node.get_mut_style().get_mut_layout();
                         if layout.get_display() != bar_disp {
                             let _: &mut LayoutStyle = layout.set_display(bar_disp);
                             tree.mark_dirty(inspector_host, dirty_all);
-                            toggled_vis = true;
+                        }
+                    }
+                    if let Some(node) = tree.get_node_mut(inspector_popover_host) {
+                        let style_mut: &mut Style = node.get_mut_style();
+                        if style_mut.get_layout().get_display() != popover_disp {
+                            let _: &mut LayoutStyle =
+                                style_mut.get_mut_layout().set_display(popover_disp);
+                            let _: &mut PaintStyle = style_mut.get_mut_paint().set_pointer_events(
+                                if popover_disp == Display::Flex {
+                                    PointerEvents::Auto
+                                } else {
+                                    PointerEvents::None
+                                },
+                            );
+                            tree.mark_dirty(inspector_popover_host, dirty_all);
+                            tree.mark_dirty(inspector_host, dirty_all);
                         }
                     }
                     if let Some(node) = tree.get_node_mut(composer_dock) {
@@ -8294,14 +9286,6 @@ pub fn mount_chat_panel(
                         if layout.get_display() != bar_disp {
                             let _: &mut LayoutStyle = layout.set_display(bar_disp);
                             tree.mark_dirty(composer_dock, dirty_all);
-                            toggled_vis = true;
-                        }
-                    }
-                    if toggled_vis {
-                        tree.mark_dirty(reading_lane_node, dirty_all);
-                        tree.mark_dirty(stream_scroll_node, dirty_all);
-                        if !hidden_now && stick_for_chrome.get() {
-                            tree.request_scroll_into_view(stream_anchor);
                         }
                     }
                 },
@@ -8313,13 +9297,27 @@ pub fn mount_chat_panel(
             let bg: Color = live_tok.get_palette().get_background();
             handle_theme.with_write(
                 |tree: &mut SceneTree| {
-                    mark_theme_owned(tree, &[root]);
+                    mark_theme_owned(tree, &[root, inspector_strip_host, composer_dock]);
                     if let Some(node) = tree.get_node_mut(root) {
                         let _: &mut PaintStyle = node
                             .get_mut_style()
                             .get_mut_paint()
                             .set_background(Some(bg));
                         tree.mark_dirty(root, DIRTY_PAINT);
+                    }
+                    if let Some(node) = tree.get_node_mut(inspector_strip_host) {
+                        let _: &mut PaintStyle = node
+                            .get_mut_style()
+                            .get_mut_paint()
+                            .set_background(Some(bg.with_alpha(238)));
+                        tree.mark_dirty(inspector_strip_host, DIRTY_PAINT);
+                    }
+                    if let Some(node) = tree.get_node_mut(composer_dock) {
+                        let _: &mut PaintStyle = node
+                            .get_mut_style()
+                            .get_mut_paint()
+                            .set_background(Some(bg.with_alpha(244)));
+                        tree.mark_dirty(composer_dock, DIRTY_PAINT);
                     }
                 },
                 (),
@@ -8335,41 +9333,73 @@ pub fn mount_chat_panel(
         });
         let _: Effect = Effect::new(move || {
             let safe: SafeAreaInsets = safe_sig.get();
+            let vp_now: Size = vp_sig_chat.get();
             let kb_vis: bool = kb_vis_sig.get();
             let prefs: UserPreferences = prefs_sig.get();
             let next_max_w: Length = chat_reading_lane_max_width(prefs.get_reading_lane_width());
             let (lane_pad, msg_gap, _): (f32, f32, f32) =
                 chat_density_metrics(prefs.get_density(), is_compact);
             let next_dock_pad: Edges = compute_dock_pad(safe, prefs.get_density());
-            let next_inner_pad: Edges = Edges::new(lane_pad, lane_pad, SPACE_SM, lane_pad);
+            let next_inner_pad: Edges = Edges::new(0.0, lane_pad, 0.0, lane_pad);
+            let vp_mode_now: WorkspaceViewportMode =
+                AgentClientState::classify_viewport(vp_now.get_width());
+            let (next_hdr_h, _, _, _): (f32, Edges, f32, f32) =
+                compute_workspace_header_geometry(vp_now, safe, vp_mode_now, false);
+            let next_sym_pad: f32 = compute_chat_symmetric_chrome_pad(vp_now, safe, is_compact);
+            let next_pop_max_h: f32 = safe_clamp_f32(vp_now.get_height() * 0.52, 180.0, 460.0);
             let next_inspector_pad: Edges = Edges::new(
                 CHAT_INSPECTOR_STRIP_PAD_TOP_PX,
                 lane_pad,
                 CHAT_INSPECTOR_STRIP_PAD_BOTTOM_PX,
                 lane_pad,
             );
+            let next_pop_pad: Edges = Edges::new(0.0, lane_pad, 4.0, lane_pad);
             handle_prefs.with_write(
                 |tree: &mut SceneTree| {
+                    let lane_safe_pad: Edges = Edges::new(
+                        safe.get_top().max(0.0),
+                        0.0,
+                        safe.get_bottom().max(0.0),
+                        0.0,
+                    );
                     if let Some(node) = tree.get_node_mut(reading_lane_node) {
                         let _: &mut LayoutStyle = node
                             .get_mut_style()
                             .get_mut_layout()
-                            .set_max_width(next_max_w);
+                            .set_max_width(next_max_w)
+                            .set_padding(lane_safe_pad);
                         tree.mark_dirty(reading_lane_node, DIRTY_LAYOUT | DIRTY_PAINT);
                     }
                     if let Some(node) = tree.get_node_mut(inspector_host) {
                         let _: &mut LayoutStyle = node
                             .get_mut_style()
                             .get_mut_layout()
-                            .set_padding(next_inspector_pad);
+                            .set_top(Some(next_hdr_h));
                         tree.mark_dirty(inspector_host, DIRTY_LAYOUT | DIRTY_PAINT);
                     }
-                    if let Some(node) = tree.get_node_mut(mode_banner_host) {
+                    if let Some(node) = tree.get_node_mut(inspector_strip_host) {
                         let _: &mut LayoutStyle = node
                             .get_mut_style()
                             .get_mut_layout()
-                            .set_padding(Edges::new(0.0, lane_pad, 0.0, lane_pad));
-                        tree.mark_dirty(mode_banner_host, DIRTY_LAYOUT | DIRTY_PAINT);
+                            .set_padding(next_inspector_pad);
+                        tree.mark_dirty(inspector_strip_host, DIRTY_LAYOUT | DIRTY_PAINT);
+                    }
+                    if let Some(node) = tree.get_node_mut(inspector_popover_host) {
+                        let layout: &mut LayoutStyle = node.get_mut_style().get_mut_layout();
+                        let _: &mut LayoutStyle = layout
+                            .set_padding(next_pop_pad)
+                            .set_max_height(Length::Px(next_pop_max_h));
+                        tree.mark_dirty(inspector_popover_host, DIRTY_LAYOUT | DIRTY_PAINT);
+                    }
+                    for &spacer_id in [top_safe_spacer, bottom_safe_spacer].iter() {
+                        if let Some(node) = tree.get_node_mut(spacer_id) {
+                            let layout: &mut LayoutStyle = node.get_mut_style().get_mut_layout();
+                            if layout.get_height() != Length::Px(next_sym_pad) {
+                                let _: &mut LayoutStyle =
+                                    layout.set_height(Length::Px(next_sym_pad));
+                                tree.mark_dirty(spacer_id, DIRTY_LAYOUT | DIRTY_PAINT);
+                            }
+                        }
                     }
                     if let Some(node) = tree.get_node_mut(stream_inner_node) {
                         let layout: &mut LayoutStyle = node.get_mut_style().get_mut_layout();
@@ -8536,4 +9566,285 @@ pub fn mount_chat_panel(
         (),
     );
     root
+}
+
+/// Renders the fullscreen 2D-scrollable live Agent Call Topology viewer overlay backing [`TopologyFullscreenModal`].
+///
+/// # Arguments
+///
+/// - `&AgentClientState` - Shared reactive client state.
+/// - `ThemeTokens` - Active design tokens.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted fullscreen topology overlay handle.
+#[must_use]
+pub(crate) fn render_topology_fullscreen_modal(
+    state: &AgentClientState,
+    tokens: ThemeTokens,
+) -> NodeId {
+    let locale_sig: Signal<AppLocale> = state.get_active_locale();
+    let selected_topo_sig: Signal<Option<String>> = state.get_selected_topology_node_id();
+    let st_fs: AgentClientState = state.clone();
+    let build_fs_topology = move || -> Vec<NodeId> {
+        let live_tok: ThemeTokens = use_live_tokens(tokens);
+        let lp: ThemePalette = live_tok.get_palette();
+        let lg: ThemeGeometry = live_tok.get_geometry();
+        let loc: AppLocale = locale_sig.get();
+        let selected_id_opt: Option<String> = selected_topo_sig.get();
+        let graph: AgentCallTopologyGraph = build_session_call_topology_for_state(&st_fs);
+        let summary_text: String = t(loc, I18N_KEY_TOPOLOGY_FULLSCREEN_SUMMARY)
+            .replace(CHAT_TPL_NODES, &graph.get_nodes().len().to_string())
+            .replace(CHAT_TPL_EDGES, &graph.get_edges().len().to_string());
+        let summary_badge: NodeId = view! {
+            EuvBadge {
+                label: summary_text
+                tone: if graph.get_live_active() {
+                    EuvTone::Primary
+                } else {
+                    EuvTone::Neutral
+                }
+                tokens: live_tok
+            }
+        };
+        let close_lbl: String = t(loc, I18N_KEY_TOPOLOGY_FULLSCREEN_CLOSE).to_string();
+        let st_close: AgentClientState = st_fs.clone();
+        let close_btn: NodeId = view! {
+            EuvButton {
+                label: close_lbl
+                tokens: live_tok
+                outline()
+                small()
+                on_click: move |_: &UiEvent| {
+                    st_close.close_topology_fullscreen();
+                }
+            }
+        };
+        let title_str: String = t(loc, I18N_KEY_CHAT_TOPOLOGY_CANVAS_A11Y).to_string();
+        let title_style: Style = style! {
+            FontSize::new(16.0)
+            FontWeight::SemiBold
+            TextColor::new(lp.get_foreground())
+            FlexGrow::new(1.0)
+            FlexShrink::new(1.0)
+            MinWidth::new(Length::Px(0.0))
+            Overflow::Hidden
+            TextOverflow::Ellipsis
+        };
+        let hdr_right_style: Style = style! {
+            FlexDirection::Row
+            AlignItems::Center
+            Gap::new(SPACE_XS)
+            FlexShrink::new(0.0)
+        };
+        let hdr_style: Style = style! {
+            Width::new(Length::Percent(100.0))
+            FlexDirection::Row
+            AlignItems::Center
+            JustifyContent::SpaceBetween
+            Gap::new(SPACE_SM)
+            Padding::new(Edges::new(SPACE_SM, SPACE_MD, SPACE_SM, SPACE_MD))
+            Background::new(lp.get_card())
+            FlexShrink::new(0.0)
+        };
+        let div_node: NodeId = view! {
+            EuvDivider {
+                tokens: live_tok
+            }
+        };
+        let dag_size: Size = compute_topology_dag_canvas_size(&graph, 720.0, 400.0);
+        let fs_canvas_style: Style = style! {
+            Width::new(Length::Px(dag_size.get_width()))
+            Height::new(Length::Px(dag_size.get_height()))
+            CursorIcon::Pointer
+            FlexShrink::new(0.0)
+        };
+        let graph_paint: AgentCallTopologyGraph = graph.clone();
+        let sel_paint: Option<String> = selected_id_opt.clone();
+        let paint_fs_topo = move |bounds: Rect, dl: &mut DisplayList| {
+            let cur_pal: ThemePalette = live_tokens_untracked(live_tok).get_palette();
+            paint_agent_call_topology_canvas(
+                &graph_paint,
+                sel_paint.as_deref(),
+                bounds,
+                dl,
+                cur_pal,
+            );
+        };
+        let canvas_a11y: String = t(loc, I18N_KEY_CHAT_TOPOLOGY_CANVAS_A11Y).to_string();
+        let mut fs_canvas: NodeId = NodeId::default();
+        let scroll_style: Style = style! {
+            Width::new(Length::Percent(100.0))
+            FlexGrow::new(1.0)
+            MinHeight::new(Length::Px(220.0))
+            FlexDirection::Column
+            Overflow::Scroll
+            Background::new(lp.get_background())
+            Padding::new(Edges::all(SPACE_MD))
+        };
+        let scroll_node: NodeId = view! {
+            scroll {
+                style: scroll_style
+                canvas {
+                    node_ref: fs_canvas
+                    style: fs_canvas_style
+                    role: A11yRole::Group
+                    a11y_label: canvas_a11y
+                    painter: paint_fs_topo
+                }
+            }
+        };
+        let mut ctx_fs: Context = current_context();
+        let scene_hit: SceneHandle = ctx_fs.get_scene().clone();
+        let graph_hit: AgentCallTopologyGraph = graph.clone();
+        let st_hit: AgentClientState = st_fs.clone();
+        ctx_fs.on_pointer_down(fs_canvas, move |ev: &UiEvent| {
+            if let UiEventKind::PointerDown(pt) = ev.get_kind() {
+                let bounds_opt: Option<Rect> = scene_hit
+                    .with_read(|tree: &SceneTree| tree.node_screen_bounds(fs_canvas), None);
+                if let Some(bounds) = bounds_opt {
+                    let hit_id: Option<String> = hit_test_topology_node(&graph_hit, bounds, *pt);
+                    if hit_id.is_some() {
+                        st_hit.select_topology_node(hit_id);
+                    }
+                }
+            }
+        });
+        let footer_style: Style = style! {
+            Width::new(Length::Percent(100.0))
+            FlexDirection::Column
+            Gap::new(6.0)
+            Padding::new(Edges::new(SPACE_SM, SPACE_MD, SPACE_SM, SPACE_MD))
+            Background::new(lp.get_card())
+            Border::new(lg.get_border_width(), lp.get_border())
+            FlexShrink::new(0.0)
+        };
+        let chips_style: Style = style! {
+            Width::new(Length::Percent(100.0))
+            FlexDirection::Row
+            FlexWrap::Wrap
+            AlignItems::Center
+            Gap::new(6.0)
+            FlexShrink::new(0.0)
+        };
+        let chips_row: NodeId = view! {
+            row {
+                style: chips_style
+            }
+        };
+        let mut chip_nodes: Vec<NodeId> = Vec::with_capacity(graph.get_nodes().len());
+        for node in graph.get_nodes().iter() {
+            let is_sel: bool = selected_id_opt.as_deref() == Some(node.get_id().as_str());
+            let lbl: String = if node.get_call_count() > 0 {
+                format!("{} ({})", node.get_label(), node.get_call_count())
+            } else {
+                node.get_label().clone()
+            };
+            let nid_click: String = node.get_id().clone();
+            let st_chip: AgentClientState = st_fs.clone();
+            let chip: NodeId = mount_inspector_mini_chip(
+                None,
+                &lbl,
+                &lbl,
+                is_sel,
+                live_tok,
+                move |_: &UiEvent| {
+                    let cur: Option<String> =
+                        st_chip.get_selected_topology_node_id().get_untracked();
+                    if cur.as_deref() == Some(nid_click.as_str()) {
+                        st_chip.select_topology_node(None);
+                    } else {
+                        st_chip.select_topology_node(Some(nid_click.clone()));
+                    }
+                },
+            );
+            chip_nodes.push(chip);
+        }
+        ctx_fs.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                for chip in chip_nodes.into_iter() {
+                    tree.append_child(chips_row, chip);
+                }
+            },
+            (),
+        );
+        let detail_text: String = if let Some(sel_id) = selected_id_opt.as_deref()
+            && let Some(node) = graph
+                .get_nodes()
+                .iter()
+                .find(|n: &&AgentTopologyNode| n.get_id().as_str() == sel_id)
+        {
+            let dur_str: String = format_compact_duration_ms(node.get_total_duration_ms());
+            let calls_meta: String = t(loc, I18N_KEY_CHAT_TOPOLOGY_DETAIL_CALLS)
+                .replace(CHAT_TPL_COUNT, &node.get_call_count().to_string())
+                .replace(CHAT_TPL_DURATION, &dur_str);
+            format!(
+                "{} · {} · {calls_meta}",
+                node.get_label(),
+                node.get_role_badge()
+            )
+        } else {
+            t(loc, I18N_KEY_CHAT_TOPOLOGY_DETAIL_HINT).to_string()
+        };
+        let detail_lbl_style: Style = style! {
+            FontSize::new(12.0)
+            TextColor::new(lp.get_muted_foreground())
+            TextOverflow::Wrap
+            FlexShrink::new(0.0)
+        };
+        let root_style: Style = style! {
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Percent(100.0))
+            FlexDirection::Column
+            Background::new(lp.get_background())
+        };
+        let page: NodeId = view! {
+            column {
+                style: root_style
+                row {
+                    style: hdr_style
+                    text {
+                        style: title_style
+                        { title_str }
+                    }
+                    row {
+                        style: hdr_right_style
+                        { summary_badge }
+                        { close_btn }
+                    }
+                }
+                { div_node }
+                { scroll_node }
+                column {
+                    style: footer_style
+                    { chips_row }
+                    text {
+                        style: detail_lbl_style
+                        { detail_text }
+                    }
+                }
+            }
+        };
+        vec![page]
+    };
+    let body_style: Style = style! {
+        Width::new(Length::Percent(100.0))
+        Height::new(Length::Percent(100.0))
+        FlexDirection::Column
+    };
+    let body: NodeId = view! {
+        column {
+            style: body_style
+            bind_children: build_fs_topology
+        }
+    };
+    mount_fullscreen_overlay(
+        state,
+        OverlayLayer::TopologyFullscreenModal,
+        CHAT_TOPOLOGY_FULLSCREEN_DIALOG_A11Y,
+        CHAT_TOPOLOGY_FULLSCREEN_OVERLAY_NAME,
+        body,
+        true,
+        tokens,
+    )
 }

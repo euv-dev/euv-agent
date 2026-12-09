@@ -864,17 +864,58 @@ fn fetch_http_markdown_following_redirects(initial_url: &str) -> Result<String, 
         .build();
     let mut current_url: String = initial_url.to_string();
     let mut visited: HashSet<String> = HashSet::new();
+    let policy: HttpRetryPolicy = HttpRetryPolicy::default_api();
+    let cancel: AtomicBool = AtomicBool::new(false);
     for _ in 0..=SKILL_HTTP_MAX_REDIRECTS {
         if !visited.insert(current_url.clone()) {
             return Err(ERR_SKILL_TOO_MANY_REDIRECTS.to_string());
         }
-        let mut req: RequestBuilder = client.get(&current_url);
-        let _: &mut RequestBuilder = req
-            .header(HEADER_USER_AGENT, SKILL_FETCH_USER_AGENT)
-            .header(HEADER_ACCEPT, SKILL_FETCH_ACCEPT);
-        let resp: HttpResponse = req
-            .send()
-            .map_err(|err: RequestError| format!("HTTP GET `{current_url}` failed: {err}"))?;
+        let mut attempt: usize = 0;
+        let resp: HttpResponse = loop {
+            let mut req: RequestBuilder = client.get(&current_url);
+            let _: &mut RequestBuilder = req
+                .header(HEADER_USER_AGENT, SKILL_FETCH_USER_AGENT)
+                .header(HEADER_ACCEPT, SKILL_FETCH_ACCEPT);
+            match req.send() {
+                Ok(r) => {
+                    let st_u16: u16 = u16::try_from(r.get_status_code()).unwrap_or(500);
+                    if SKILL_HTTP_REDIRECT_STATUSES.contains(&r.get_status_code()) || r.is_success()
+                    {
+                        break r;
+                    }
+                    let retry_after: Option<u64> =
+                        r.get_header(HTTP_HEADER_RETRY_AFTER).and_then(|v: &str| {
+                            parse_retry_after_secs(v, policy.get_retry_after_cap_secs())
+                        });
+                    let err_msg: String = format_http_status_error(&current_url, st_u16, &r.text());
+                    if attempt >= policy.get_max_retries()
+                        || classify_http_failure(Some(st_u16), &err_msg)
+                            == HttpRetryDisposition::NonRetryable
+                    {
+                        return Err(err_msg);
+                    }
+                    let delay_ms: u64 = policy.compute_backoff_ms(attempt, retry_after);
+                    attempt = attempt.saturating_add(1);
+                    if sleep_with_cancel_polling(delay_ms, policy.get_cancel_poll_ms(), &cancel) {
+                        return Err(HTTP_ERR_CANCELLED.to_string());
+                    }
+                }
+                Err(err) => {
+                    let err_msg: String = format!("HTTP GET `{current_url}` failed: {err}");
+                    if attempt >= policy.get_max_retries()
+                        || classify_http_failure(None, &err_msg)
+                            == HttpRetryDisposition::NonRetryable
+                    {
+                        return Err(err_msg);
+                    }
+                    let delay_ms: u64 = policy.compute_backoff_ms(attempt, None);
+                    attempt = attempt.saturating_add(1);
+                    if sleep_with_cancel_polling(delay_ms, policy.get_cancel_poll_ms(), &cancel) {
+                        return Err(HTTP_ERR_CANCELLED.to_string());
+                    }
+                }
+            }
+        };
         let status: usize = resp.get_status_code();
         if SKILL_HTTP_REDIRECT_STATUSES.contains(&status) {
             let Some(loc) = resp.location() else {
@@ -882,9 +923,6 @@ fn fetch_http_markdown_following_redirects(initial_url: &str) -> Result<String, 
             };
             current_url = resolve_redirect_url(&current_url, loc)?;
             continue;
-        }
-        if !resp.is_success() {
-            return Err(format!("HTTP {status} fetching skill from `{current_url}`"));
         }
         if resp
             .content_type()

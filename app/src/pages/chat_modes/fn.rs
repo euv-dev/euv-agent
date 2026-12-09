@@ -151,23 +151,23 @@ fn build_mode_action_button(
         palette.readable_foreground_with(palette.get_foreground(), idle_bg)
     };
     let btn_style: Style = style! {
-        Width(Length::FitContent)
-        Height(Length::Px(CHAT_MODE_ACTION_BTN_HEIGHT_PX))
+        Width::new(Length::FitContent)
+        Height::new(Length::Px(CHAT_MODE_ACTION_BTN_HEIGHT_PX))
         FlexDirection::Row
         AlignItems::Center
         JustifyContent::Center
-        Padding(Edges::new(0.0, 10.0, 0.0, 10.0))
-        Background(idle_bg)
+        Padding::new(Edges::new(0.0, 10.0, 0.0, 10.0))
+        Background::new(idle_bg)
         Border::new(1.0, border_col)
-        Radius(RADIUS_PILL)
-        FlexShrink(0.0)
+        Radius::new(RADIUS_PILL)
+        FlexShrink::new(0.0)
         CursorIcon::Pointer
     };
     let lbl_style: Style = style! {
-        FontSize(12.0)
+        FontSize::new(12.0)
         FontWeight::Medium
-        TextColor(fg_col)
-        FlexShrink(0.0)
+        TextColor::new(fg_col)
+        FlexShrink::new(0.0)
         PointerEvents::None
     };
     let label_str: String = label.to_string();
@@ -188,9 +188,9 @@ fn build_mode_action_button(
         }
     };
     let hover_paint: PaintStyle = style! {
-        Background(hover_bg)
+        Background::new(hover_bg)
         Border::new(1.0, border_col)
-        Radius(RADIUS_PILL)
+        Radius::new(RADIUS_PILL)
     }
     .get_paint();
     attach_chat_mode_hover_paint(btn_node, hover_paint);
@@ -233,28 +233,28 @@ fn build_inline_swarm_board_card(
         snapshot.get_head_seq()
     );
     let title_style: Style = style! {
-        FontSize(12.5)
+        FontSize::new(12.5)
         FontWeight::SemiBold
-        TextColor(title_fg)
-        FlexGrow(1.0)
-        FlexShrink(1.0)
-        MinWidth(Length::Px(0.0))
+        TextColor::new(title_fg)
+        FlexGrow::new(1.0)
+        FlexShrink::new(1.0)
+        MinWidth::new(Length::Px(0.0))
         Overflow::Hidden
         TextOverflow::Ellipsis
     };
     let meta_style: Style = style! {
         FontFamily::Monospace
-        FontSize(11.0)
-        TextColor(muted_fg)
-        FlexShrink(0.0)
+        FontSize::new(11.0)
+        TextColor::new(muted_fg)
+        FlexShrink::new(0.0)
     };
     let header_row_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Row
         AlignItems::Center
         JustifyContent::SpaceBetween
-        Gap(SPACE_SM)
-        MinWidth(Length::Px(0.0))
+        Gap::new(SPACE_SM)
+        MinWidth::new(Length::Px(0.0))
     };
     let header_row: NodeId = view! {
         row {
@@ -272,9 +272,9 @@ fn build_inline_swarm_board_card(
     let mut roster_children: Vec<NodeId> = Vec::new();
     if snapshot.get_workers().is_empty() {
         let empty_workers_style: Style = style! {
-            Width(Length::Percent(100.0))
-            FontSize(11.5)
-            TextColor(muted_fg)
+            Width::new(Length::Percent(100.0))
+            FontSize::new(11.5)
+            TextColor::new(muted_fg)
             TextOverflow::Wrap
         };
         let empty_node: NodeId = view! {
@@ -291,11 +291,11 @@ fn build_inline_swarm_board_card(
             let pill_fg: Color =
                 palette.readable_foreground_with(palette.get_foreground(), pill_bg);
             let dot_style: Style = style! {
-                Width(Length::Px(CHAT_MODE_DOT_PX))
-                Height(Length::Px(CHAT_MODE_DOT_PX))
-                Radius(RADIUS_PILL)
-                Background(state_col)
-                FlexShrink(0.0)
+                Width::new(Length::Px(CHAT_MODE_DOT_PX))
+                Height::new(Length::Px(CHAT_MODE_DOT_PX))
+                Radius::new(RADIUS_PILL)
+                Background::new(state_col)
+                FlexShrink::new(0.0)
                 PointerEvents::None
             };
             let pill_txt: String = format!(
@@ -305,23 +305,23 @@ fn build_inline_swarm_board_card(
                 worker.get_state().display_label()
             );
             let txt_style: Style = style! {
-                FontSize(11.0)
+                FontSize::new(11.0)
                 FontWeight::Medium
-                TextColor(pill_fg)
-                FlexShrink(0.0)
+                TextColor::new(pill_fg)
+                FlexShrink::new(0.0)
                 PointerEvents::None
             };
             let pill_style: Style = style! {
-                Width(Length::FitContent)
-                Height(Length::Px(CHAT_MODE_WORKER_PILL_HEIGHT_PX))
+                Width::new(Length::FitContent)
+                Height::new(Length::Px(CHAT_MODE_WORKER_PILL_HEIGHT_PX))
                 FlexDirection::Row
                 AlignItems::Center
-                Gap(5.0)
-                Padding(Edges::new(0.0, 8.0, 0.0, 7.0))
-                Background(pill_bg)
+                Gap::new(5.0)
+                Padding::new(Edges::new(0.0, 8.0, 0.0, 7.0))
+                Background::new(pill_bg)
                 Border::new(1.0, state_col.with_alpha(96))
-                Radius(RADIUS_PILL)
-                FlexShrink(0.0)
+                Radius::new(RADIUS_PILL)
+                FlexShrink::new(0.0)
             };
             let worker_pill: NodeId = view! {
                 row {
@@ -339,12 +339,12 @@ fn build_inline_swarm_board_card(
         }
     }
     let roster_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Row
         FlexWrap::Wrap
         AlignItems::Center
-        Gap(6.0)
-        MinWidth(Length::Px(0.0))
+        Gap::new(6.0)
+        MinWidth::new(Length::Px(0.0))
     };
     let roster_row: NodeId = view! {
         row {
@@ -354,9 +354,9 @@ fn build_inline_swarm_board_card(
     let mut msg_children: Vec<NodeId> = Vec::new();
     if snapshot.get_messages().is_empty() {
         let empty_msg_style: Style = style! {
-            Width(Length::Percent(100.0))
-            FontSize(11.5)
-            TextColor(muted_fg)
+            Width::new(Length::Percent(100.0))
+            FontSize::new(11.5)
+            TextColor::new(muted_fg)
             TextOverflow::Wrap
         };
         let empty_msg_node: NodeId = view! {
@@ -382,49 +382,49 @@ fn build_inline_swarm_board_card(
             let body_text: String = post.get_text().clone();
             let seq_style: Style = style! {
                 FontFamily::Monospace
-                FontSize(11.0)
+                FontSize::new(11.0)
                 FontWeight::SemiBold
-                TextColor(post_seq_fg)
-                FlexShrink(0.0)
+                TextColor::new(post_seq_fg)
+                FlexShrink::new(0.0)
             };
             let sender_style: Style = style! {
-                FontSize(11.5)
+                FontSize::new(11.5)
                 FontWeight::SemiBold
-                TextColor(post_fg)
-                FlexGrow(1.0)
-                FlexShrink(1.0)
-                MinWidth(Length::Px(0.0))
+                TextColor::new(post_fg)
+                FlexGrow::new(1.0)
+                FlexShrink::new(1.0)
+                MinWidth::new(Length::Px(0.0))
                 Overflow::Hidden
                 TextOverflow::Ellipsis
             };
             let ts_style: Style = style! {
                 FontFamily::Monospace
-                FontSize(10.5)
-                TextColor(post_ts_fg)
-                FlexShrink(0.0)
+                FontSize::new(10.5)
+                TextColor::new(post_ts_fg)
+                FlexShrink::new(0.0)
             };
             let meta_row_style: Style = style! {
-                Width(Length::Percent(100.0))
+                Width::new(Length::Percent(100.0))
                 FlexDirection::Row
                 AlignItems::Center
-                Gap(6.0)
-                MinWidth(Length::Px(0.0))
+                Gap::new(6.0)
+                MinWidth::new(Length::Px(0.0))
             };
             let body_style: Style = style! {
-                Width(Length::Percent(100.0))
-                FontSize(12.0)
-                TextColor(post_fg)
+                Width::new(Length::Percent(100.0))
+                FontSize::new(12.0)
+                TextColor::new(post_fg)
                 TextOverflow::Wrap
             };
             let post_card_style: Style = style! {
-                Width(Length::Percent(100.0))
+                Width::new(Length::Percent(100.0))
                 FlexDirection::Column
-                Gap(2.0)
-                Padding(Edges::new(6.0, 8.0, 6.0, 8.0))
-                Background(post_bg)
-                Radius(geo.get_radius_sm())
-                FlexShrink(0.0)
-                MinWidth(Length::Px(0.0))
+                Gap::new(2.0)
+                Padding::new(Edges::new(6.0, 8.0, 6.0, 8.0))
+                Background::new(post_bg)
+                Radius::new(geo.get_radius_sm())
+                FlexShrink::new(0.0)
+                MinWidth::new(Length::Px(0.0))
             };
             let post_node: NodeId = view! {
                 column {
@@ -454,14 +454,14 @@ fn build_inline_swarm_board_card(
         }
     }
     let log_style: Style = style! {
-        Width(Length::Percent(100.0))
-        MaxHeight(Length::Px(CHAT_MODE_BOARD_MAX_HEIGHT_PX))
+        Width::new(Length::Percent(100.0))
+        MaxHeight::new(Length::Px(CHAT_MODE_BOARD_MAX_HEIGHT_PX))
         Overflow::Scroll
         FlexDirection::Column
-        Gap(4.0)
-        FlexShrink(1.0)
-        MinHeight(Length::Px(0.0))
-        MinWidth(Length::Px(0.0))
+        Gap::new(4.0)
+        FlexShrink::new(1.0)
+        MinHeight::new(Length::Px(0.0))
+        MinWidth::new(Length::Px(0.0))
     };
     let log_col: NodeId = view! {
         column {
@@ -469,16 +469,16 @@ fn build_inline_swarm_board_card(
         }
     };
     let board_card_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Column
-        Gap(SPACE_XS)
-        Padding(Edges::new(10.0, 10.0, 10.0, 10.0))
-        Background(card_bg)
+        Gap::new(SPACE_XS)
+        Padding::new(Edges::new(10.0, 10.0, 10.0, 10.0))
+        Background::new(card_bg)
         Border::new(1.0, palette.get_border())
-        Radius(geo.get_radius_md())
-        FlexShrink(1.0)
-        MinHeight(Length::Px(0.0))
-        MinWidth(Length::Px(0.0))
+        Radius::new(geo.get_radius_md())
+        FlexShrink::new(1.0)
+        MinHeight::new(Length::Px(0.0))
+        MinWidth::new(Length::Px(0.0))
     };
     let board_a11y: String = CHAT_MODE_BOARD_A11Y.to_string();
     let board_card: NodeId = view! {
@@ -534,16 +534,48 @@ where
     FStop: Fn() + 'static,
     FExit: Fn() + 'static,
 {
-    let toggle_cb: Rc<dyn Fn()> = Rc::new(on_toggle_board);
-    let stop_cb: Rc<dyn Fn()> = Rc::new(on_stop_mode);
-    let exit_cb: Rc<dyn Fn()> = Rc::new(on_exit_plan);
+    view! {
+        ActiveChatModeBanner {
+            mode_sig: mode_sig
+            board_sig: board_sig
+            tokens: tokens
+            on_toggle_board: on_toggle_board
+            on_stop_mode: on_stop_mode
+            on_exit_plan: on_exit_plan
+        }
+    }
+}
+
+/// Renders the active chat execution mode banner backing [`ActiveChatModeBanner`].
+///
+/// # Arguments
+///
+/// - `Signal<ChatExecutionMode>` - Reactive mode signal.
+/// - `Signal<SwarmBoardSnapshot>` - Reactive Swarm board snapshot signal.
+/// - `ThemeTokens` - Active design tokens.
+/// - `ChatModeActionHandler` - Callback invoked when toggling the Swarm board.
+/// - `ChatModeActionHandler` - Callback invoked when stopping the active mode.
+/// - `ChatModeActionHandler` - Callback invoked when exiting Plan mode.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted root container handle ready to embed inside the Chat column.
+#[must_use]
+pub(crate) fn render_active_chat_mode_banner(
+    mode_sig: Signal<ChatExecutionMode>,
+    board_sig: Signal<SwarmBoardSnapshot>,
+    tokens: ThemeTokens,
+    toggle_cb: ChatModeActionHandler,
+    stop_cb: ChatModeActionHandler,
+    exit_cb: ChatModeActionHandler,
+) -> NodeId {
     let initially_active: bool = mode_sig.get_untracked().is_active();
     let mut root_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Column
-        Gap(6.0)
-        FlexShrink(0.0)
-        MinWidth(Length::Px(0.0))
+        Gap::new(6.0)
+        FlexShrink::new(0.0)
+        MinWidth::new(Length::Px(0.0))
     };
     if !initially_active {
         let _: &mut LayoutStyle = root_style.get_mut_layout().set_display(Display::None);
@@ -568,30 +600,30 @@ where
         };
         let summary_text: String = mode.summary_text();
         let badge_txt_style: Style = style! {
-            FontSize(11.0)
+            FontSize::new(11.0)
             FontWeight::SemiBold
-            TextColor(badge_fg)
-            FlexShrink(0.0)
+            TextColor::new(badge_fg)
+            FlexShrink::new(0.0)
             PointerEvents::None
         };
         let badge_pill_style: Style = style! {
-            Width(Length::FitContent)
-            Height(Length::Px(CHAT_MODE_BADGE_HEIGHT_PX))
+            Width::new(Length::FitContent)
+            Height::new(Length::Px(CHAT_MODE_BADGE_HEIGHT_PX))
             FlexDirection::Row
             AlignItems::Center
             JustifyContent::Center
-            Padding(Edges::new(0.0, 8.0, 0.0, 8.0))
-            Background(badge_bg)
-            Radius(RADIUS_PILL)
-            FlexShrink(0.0)
+            Padding::new(Edges::new(0.0, 8.0, 0.0, 8.0))
+            Background::new(badge_bg)
+            Radius::new(RADIUS_PILL)
+            FlexShrink::new(0.0)
             PointerEvents::None
         };
         let summary_style: Style = style! {
-            FontSize(12.0)
-            TextColor(summary_fg)
-            FlexGrow(1.0)
-            FlexShrink(1.0)
-            MinWidth(Length::Px(0.0))
+            FontSize::new(12.0)
+            TextColor::new(summary_fg)
+            FlexGrow::new(1.0)
+            FlexShrink::new(1.0)
+            MinWidth::new(Length::Px(0.0))
             Overflow::Hidden
             TextOverflow::Ellipsis
             PointerEvents::None
@@ -599,30 +631,30 @@ where
         let left_group_style: Style = style! {
             FlexDirection::Row
             AlignItems::Center
-            Gap(SPACE_SM)
-            FlexGrow(1.0)
-            FlexShrink(1.0)
-            MinWidth(Length::Px(0.0))
+            Gap::new(SPACE_SM)
+            FlexGrow::new(1.0)
+            FlexShrink::new(1.0)
+            MinWidth::new(Length::Px(0.0))
             Overflow::Hidden
         };
         let actions_row_style: Style = style! {
             FlexDirection::Row
             AlignItems::Center
-            Gap(6.0)
-            FlexShrink(0.0)
+            Gap::new(6.0)
+            FlexShrink::new(0.0)
         };
         let strip_style: Style = style! {
-            Width(Length::Percent(100.0))
+            Width::new(Length::Percent(100.0))
             FlexDirection::Row
             AlignItems::Center
             JustifyContent::SpaceBetween
-            Gap(SPACE_SM)
-            Padding(Edges::new(6.0, 10.0, 6.0, 10.0))
-            Background(strip_bg)
+            Gap::new(SPACE_SM)
+            Padding::new(Edges::new(6.0, 10.0, 6.0, 10.0))
+            Background::new(strip_bg)
             Border::new(1.0, accent.with_alpha(90))
-            Radius(lg.get_radius_md())
-            FlexShrink(0.0)
-            MinWidth(Length::Px(0.0))
+            Radius::new(lg.get_radius_md())
+            FlexShrink::new(0.0)
+            MinWidth::new(Length::Px(0.0))
         };
         let mut action_buttons: Vec<NodeId> = Vec::new();
         match &mode {

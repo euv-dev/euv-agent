@@ -291,6 +291,67 @@ pub(crate) fn web_storage_set(key: &str, value: &str) -> Result<(), String> {
         .map_err(|err: JsValue| js_error_to_string(&err))
 }
 
+/// Loads [`ColdStartRecoveryBundle`] from browser `localStorage`, transitions any `Running` tasks to `InterruptedOnColdStart`, and saves the marked state back cleanly.
+///
+/// # Returns
+///
+/// - `ColdStartRecoveryBundle` - Hydrated recovery bundle with interrupted tasks marked.
+#[cfg(target_arch = "wasm32")]
+#[must_use]
+pub fn web_load_cold_start_recovery() -> ColdStartRecoveryBundle {
+    let mut bundle: ColdStartRecoveryBundle = web_storage_get(WEB_STORAGE_KEY_COLD_START_RECOVERY)
+        .and_then(|raw: String| from_str::<ColdStartRecoveryBundle>(&raw).ok())
+        .map(|b: ColdStartRecoveryBundle| b.sanitized())
+        .unwrap_or_default();
+    if bundle.mark_running_as_interrupted() > 0 {
+        let _: Result<(), String> = web_save_cold_start_recovery(&bundle);
+    }
+    bundle
+}
+
+/// Native fallback stub for browser `localStorage` cold-start recovery loading (native uses `load_cold_start_recovery_and_mark_interrupted`).
+///
+/// # Returns
+///
+/// - `ColdStartRecoveryBundle` - Empty default bundle on non-WebAssembly targets.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+pub fn web_load_cold_start_recovery() -> ColdStartRecoveryBundle {
+    ColdStartRecoveryBundle::default()
+}
+
+/// Persists `bundle` into browser `localStorage` under the `euv_agent_cold_start_recovery_v1` key.
+///
+/// # Arguments
+///
+/// - `&ColdStartRecoveryBundle` - Cold-start recovery bundle to sanitize and persist.
+///
+/// # Returns
+///
+/// - `Result<(), String>` - `Ok(())` on write success or storage error diagnostic.
+#[cfg(target_arch = "wasm32")]
+pub fn web_save_cold_start_recovery(bundle: &ColdStartRecoveryBundle) -> Result<(), String> {
+    let clean: ColdStartRecoveryBundle = bundle.clone().sanitized();
+    let json_text: String = to_string_pretty(&clean)
+        .map_err(|err: Error| format!("serialize web cold-start recovery failed: {err}"))?;
+    web_storage_set(WEB_STORAGE_KEY_COLD_START_RECOVERY, &json_text)
+}
+
+/// Native fallback stub for browser `localStorage` cold-start recovery saving (native uses `save_cold_start_recovery`).
+///
+/// # Arguments
+///
+/// - `&ColdStartRecoveryBundle` - Ignored recovery bundle on non-WebAssembly targets.
+///
+/// # Returns
+///
+/// - `Result<(), String>` - Always returns `Ok(())`.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn web_save_cold_start_recovery(bundle: &ColdStartRecoveryBundle) -> Result<(), String> {
+    let _: &ColdStartRecoveryBundle = bundle;
+    Ok(())
+}
+
 /// Hydrates the unified [`ClientConfigBundle`] and [`SecretVaultStore`] from browser `localStorage`.
 ///
 /// # Returns
@@ -622,6 +683,117 @@ async fn web_fetch_response(
         .map_err(|err: JsValue| format_web_fetch_error(url, &js_error_to_string(&err)))
 }
 
+/// Awaits `total_ms` milliseconds in browser timers while polling `cancel_flag` every `poll_ms` milliseconds for immediate cooperative cancellation.
+///
+/// # Arguments
+///
+/// - `u64` - Total backoff duration in milliseconds.
+/// - `u64` - Polling slice interval in milliseconds.
+/// - `Option<&Rc<Cell<bool>>>` - Optional cooperative cancellation flag.
+///
+/// # Returns
+///
+/// - `bool` - `true` when aborted by cancellation, `false` when full sleep completed.
+#[cfg(target_arch = "wasm32")]
+async fn web_sleep_with_cancel(
+    total_ms: u64,
+    poll_ms: u64,
+    cancel_flag: Option<&Rc<Cell<bool>>>,
+) -> bool {
+    let step: u64 = poll_ms.max(1);
+    let mut remaining: u64 = total_ms;
+    while remaining > 0 {
+        if cancel_flag.is_some_and(|flag: &Rc<Cell<bool>>| flag.get()) {
+            return true;
+        }
+        let slice_ms: i32 = i32::try_from(remaining.min(step)).unwrap_or(50);
+        let promise: Promise = Promise::new(&mut |resolve: Function, _reject: Function| {
+            if let Some(win) = window() {
+                let _: Result<i32, JsValue> =
+                    win.set_timeout_with_callback_and_timeout_and_arguments_0(&resolve, slice_ms);
+            } else {
+                let _: Result<JsValue, JsValue> = resolve.call0(&JsValue::NULL);
+            }
+        });
+        let _: Result<JsValue, JsValue> = JsFuture::from(promise).await;
+        remaining = remaining.saturating_sub(step.min(remaining));
+    }
+    cancel_flag.is_some_and(|flag: &Rc<Cell<bool>>| flag.get())
+}
+
+/// Executes a browser `fetch()` request with unified exponential backoff retries on transient transport errors and HTTP `408`/`429`/`5xx`, honoring `Retry-After` and fast-failing non-retryable `4xx` codes.
+///
+/// # Arguments
+///
+/// - `&str` - HTTP method (`"GET"` or `"POST"`).
+/// - `&str` - Target HTTP(S) endpoint URL.
+/// - `&[(String, String)]` - Request headers to attach.
+/// - `Option<&str>` - Optional UTF-8 request body string.
+/// - `Option<&AbortController>` - Optional browser abort controller.
+/// - `Option<&Rc<Cell<bool>>>` - Optional cooperative cancellation flag polled every 50ms during retry backoff.
+///
+/// # Returns
+///
+/// - `Result<Response, String>` - Successful 2xx browser `Response` object or structured diagnostic error.
+#[cfg(target_arch = "wasm32")]
+async fn web_fetch_response_with_retry(
+    method: &str,
+    url: &str,
+    headers: &[(String, String)],
+    body: Option<&str>,
+    abort_ctrl: Option<&AbortController>,
+    cancel_flag: Option<&Rc<Cell<bool>>>,
+) -> Result<Response, String> {
+    let policy: HttpRetryPolicy = HttpRetryPolicy::default_api();
+    let mut attempt: usize = 0;
+    loop {
+        if cancel_flag.is_some_and(|flag: &Rc<Cell<bool>>| flag.get()) {
+            return Err(HTTP_ERR_CANCELLED.to_string());
+        }
+        match web_fetch_response(method, url, headers, body, abort_ctrl).await {
+            Ok(resp) => {
+                let status: u16 = resp.status();
+                if (200..300).contains(&status) {
+                    return Ok(resp);
+                }
+                let retry_after: Option<u64> = resp
+                    .headers()
+                    .get(HTTP_HEADER_RETRY_AFTER)
+                    .ok()
+                    .flatten()
+                    .and_then(|val: String| {
+                        parse_retry_after_secs(&val, policy.get_retry_after_cap_secs())
+                    });
+                let err_body: String = web_response_text(&resp).await.unwrap_or_default();
+                let err_msg: String = format_http_status_error(url, status, &err_body);
+                if attempt >= policy.get_max_retries()
+                    || classify_http_failure(Some(status), &err_msg)
+                        == HttpRetryDisposition::NonRetryable
+                {
+                    return Err(err_msg);
+                }
+                let delay_ms: u64 = policy.compute_backoff_ms(attempt, retry_after);
+                attempt = attempt.saturating_add(1);
+                if web_sleep_with_cancel(delay_ms, policy.get_cancel_poll_ms(), cancel_flag).await {
+                    return Err(HTTP_ERR_CANCELLED.to_string());
+                }
+            }
+            Err(err_msg) => {
+                if attempt >= policy.get_max_retries()
+                    || classify_http_failure(None, &err_msg) == HttpRetryDisposition::NonRetryable
+                {
+                    return Err(err_msg);
+                }
+                let delay_ms: u64 = policy.compute_backoff_ms(attempt, None);
+                attempt = attempt.saturating_add(1);
+                if web_sleep_with_cancel(delay_ms, policy.get_cancel_poll_ms(), cancel_flag).await {
+                    return Err(HTTP_ERR_CANCELLED.to_string());
+                }
+            }
+        }
+    }
+}
+
 /// Reads the full UTF-8 text body of a browser `Response`.
 ///
 /// # Arguments
@@ -664,21 +836,16 @@ pub(crate) fn web_fetch_models_async(state: AgentClientState, profile: ModelProv
         let key: String = resolve_profile_api_key(&profile);
         let headers: Vec<(String, String)> = build_provider_request_headers(&profile, &key, false);
         let resp: Response =
-            match web_fetch_response(WEB_HTTP_GET, &url, &headers, None, None).await {
+            match web_fetch_response_with_retry(WEB_HTTP_GET, &url, &headers, None, None, None)
+                .await
+            {
                 Ok(r) => r,
                 Err(err_msg) => {
                     let _: bool = state.get_model_status_notice().set_if_changed(err_msg);
                     return;
                 }
             };
-        let status: u16 = resp.status();
         let body_text: String = web_response_text(&resp).await.unwrap_or_default();
-        if !(200..300).contains(&status) {
-            let snippet: String = body_text.chars().take(240).collect();
-            let err_msg: String = format!("HTTP {status} from `{url}`: {snippet}");
-            let _: bool = state.get_model_status_notice().set_if_changed(err_msg);
-            return;
-        }
         match parse_provider_models_response(&url, &body_text) {
             Ok(models) => {
                 let count: usize = models.len();
@@ -719,22 +886,17 @@ pub(crate) fn web_test_connection_async(state: AgentClientState, profile: ModelP
         let key: String = resolve_profile_api_key(&profile);
         let headers: Vec<(String, String)> = build_provider_request_headers(&profile, &key, false);
         let resp: Response =
-            match web_fetch_response(WEB_HTTP_GET, &url, &headers, None, None).await {
+            match web_fetch_response_with_retry(WEB_HTTP_GET, &url, &headers, None, None, None)
+                .await
+            {
                 Ok(r) => r,
                 Err(err_msg) => {
                     let _: bool = state.get_model_status_notice().set_if_changed(err_msg);
                     return;
                 }
             };
-        let status: u16 = resp.status();
         let body_text: String = web_response_text(&resp).await.unwrap_or_default();
         let latency_ms: u64 = current_epoch_ms().saturating_sub(started_ms);
-        if !(200..300).contains(&status) {
-            let snippet: String = body_text.chars().take(240).collect();
-            let err_msg: String = format!("HTTP {status} from `{url}`: {snippet}");
-            let _: bool = state.get_model_status_notice().set_if_changed(err_msg);
-            return;
-        }
         match parse_provider_models_response(&url, &body_text) {
             Ok(models) => {
                 let count: usize = models.len();
@@ -787,20 +949,15 @@ where
         to_string(&payload).map_err(|err: Error| format!("encode LLM payload failed: {err}"))?;
     let headers: Vec<(String, String)> =
         build_provider_request_headers(profile, resolved_key, true);
-    let resp: Response = web_fetch_response(
+    let resp: Response = web_fetch_response_with_retry(
         WEB_HTTP_POST,
         &url,
         &headers,
         Some(&body_str),
         Some(abort_ctrl),
+        Some(cancel_flag),
     )
     .await?;
-    let status: u16 = resp.status();
-    if !(200..300).contains(&status) {
-        let err_body: String = web_response_text(&resp).await.unwrap_or_default();
-        let snippet: String = err_body.chars().take(360).collect();
-        return Err(format!("Upstream HTTP {status} from `{url}`: {snippet}"));
-    }
     let content_type: String = resp
         .headers()
         .get(WEB_HEADER_CONTENT_TYPE_LOWER)
@@ -846,6 +1003,9 @@ where
     }
     let text_body: String = web_response_text(&resp).await?;
     let trimmed_body: &str = text_body.trim_start();
+    if trimmed_body.is_empty() {
+        return Err(format!("{HTTP_ERR_EMPTY_BODY} from `{url}`"));
+    }
     if trimmed_body.starts_with(SSE_DATA_PREFIX) || trimmed_body.starts_with(SSE_EVENT_PREFIX) {
         return Ok(parse_sse_chunk_for_protocol(
             profile.get_wire_api(),
@@ -1111,27 +1271,25 @@ pub(crate) fn web_pair_pc_from_uri_async(state: AgentClientState, payload: PeerP
                 format!("{BRIDGE_BEARER_PREFIX}{}", payload.get_token()),
             ),
         ];
-        let resp: Response =
-            match web_fetch_response(WEB_HTTP_POST, &url, &headers, Some(EMPTY_JSON_OBJECT), None)
-                .await
-            {
-                Ok(r) => r,
-                Err(err_msg) => {
-                    let notice: String = format!("Pairing failed: {err_msg}");
-                    let _: bool = state.get_status_banner().set_if_changed(notice.clone());
-                    state.push_log(LogLevel::Error, LOG_SRC_PEER, notice);
-                    return;
-                }
-            };
-        let status: u16 = resp.status();
+        let resp: Response = match web_fetch_response_with_retry(
+            WEB_HTTP_POST,
+            &url,
+            &headers,
+            Some(EMPTY_JSON_OBJECT),
+            None,
+            None,
+        )
+        .await
+        {
+            Ok(r) => r,
+            Err(err_msg) => {
+                let notice: String = format!("Pairing failed: {err_msg}");
+                let _: bool = state.get_status_banner().set_if_changed(notice.clone());
+                state.push_log(LogLevel::Error, LOG_SRC_PEER, notice);
+                return;
+            }
+        };
         let body_text: String = web_response_text(&resp).await.unwrap_or_default();
-        if !(200..300).contains(&status) {
-            let snippet: String = body_text.chars().take(240).collect();
-            let notice: String = format!("Pairing HTTP {status} from `{url}`: {snippet}");
-            let _: bool = state.get_status_banner().set_if_changed(notice.clone());
-            state.push_log(LogLevel::Error, LOG_SRC_PEER, notice);
-            return;
-        }
         match from_str::<RemotePairClaimResponse>(&body_text) {
             Ok(claim) => {
                 let profile: PairedPcProfile = build_paired_pc_profile_from_claim(&payload, &claim);
@@ -1430,7 +1588,9 @@ pub(crate) fn web_stop_live_vision_stream(source: VisionCaptureSource) {
     match source {
         VisionCaptureSource::Camera => {
             WEB_CAMERA_HANDLE.with(|slot: &RefCell<Option<WebLiveMediaHandle>>| {
-                if let Some(handle) = slot.borrow_mut().take() {
+                if let Ok(mut guard) = slot.try_borrow_mut()
+                    && let Some(handle) = guard.take()
+                {
                     stop_browser_media_stream(&handle.stream);
                     handle.video.remove();
                 }
@@ -1438,7 +1598,9 @@ pub(crate) fn web_stop_live_vision_stream(source: VisionCaptureSource) {
         }
         VisionCaptureSource::Screen => {
             WEB_SCREEN_HANDLE.with(|slot: &RefCell<Option<WebLiveMediaHandle>>| {
-                if let Some(handle) = slot.borrow_mut().take() {
+                if let Ok(mut guard) = slot.try_borrow_mut()
+                    && let Some(handle) = guard.take()
+                {
                     stop_browser_media_stream(&handle.stream);
                     handle.video.remove();
                 }
@@ -1570,7 +1732,11 @@ pub(crate) fn web_capture_live_vision_frame(
     let existing_frame: Option<Result<LiveVisionFrame, String>> = match source {
         VisionCaptureSource::Camera => {
             WEB_CAMERA_HANDLE.with(|slot: &RefCell<Option<WebLiveMediaHandle>>| {
-                let mut borrow: RefMut<'_, Option<WebLiveMediaHandle>> = slot.borrow_mut();
+                let Ok(mut borrow): Result<RefMut<'_, Option<WebLiveMediaHandle>>, _> =
+                    slot.try_borrow_mut()
+                else {
+                    return None;
+                };
                 if let Some(handle) = borrow.as_mut()
                     && !force_reopen
                     && handle.facing == Some(facing)
@@ -1587,7 +1753,11 @@ pub(crate) fn web_capture_live_vision_frame(
         }
         VisionCaptureSource::Screen => {
             WEB_SCREEN_HANDLE.with(|slot: &RefCell<Option<WebLiveMediaHandle>>| {
-                let mut borrow: RefMut<'_, Option<WebLiveMediaHandle>> = slot.borrow_mut();
+                let Ok(mut borrow): Result<RefMut<'_, Option<WebLiveMediaHandle>>, _> =
+                    slot.try_borrow_mut()
+                else {
+                    return None;
+                };
                 if let Some(handle) = borrow.as_mut()
                     && !force_reopen
                 {
@@ -1736,12 +1906,16 @@ pub(crate) fn web_capture_live_vision_frame(
         match source {
             VisionCaptureSource::Camera => {
                 WEB_CAMERA_HANDLE.with(|slot: &RefCell<Option<WebLiveMediaHandle>>| {
-                    *slot.borrow_mut() = Some(handle);
+                    if let Ok(mut borrow) = slot.try_borrow_mut() {
+                        *borrow = Some(handle);
+                    }
                 });
             }
             VisionCaptureSource::Screen => {
                 WEB_SCREEN_HANDLE.with(|slot: &RefCell<Option<WebLiveMediaHandle>>| {
-                    *slot.borrow_mut() = Some(handle);
+                    if let Ok(mut borrow) = slot.try_borrow_mut() {
+                        *borrow = Some(handle);
+                    }
                 });
             }
         }
@@ -1774,7 +1948,11 @@ pub(crate) fn web_poll_live_vision_refresh(state: &AgentClientState) -> bool {
         let facing: CameraFacing = state.get_camera_facing().get_untracked();
         let snapped: Option<LiveVisionFrame> =
             WEB_CAMERA_HANDLE.with(|slot: &RefCell<Option<WebLiveMediaHandle>>| {
-                let mut borrow: RefMut<'_, Option<WebLiveMediaHandle>> = slot.borrow_mut();
+                let Ok(mut borrow): Result<RefMut<'_, Option<WebLiveMediaHandle>>, _> =
+                    slot.try_borrow_mut()
+                else {
+                    return None;
+                };
                 if let Some(handle) = borrow.as_mut()
                     && handle.facing == Some(facing)
                     && now_ms.saturating_sub(handle.last_frame_ms)
@@ -1799,7 +1977,11 @@ pub(crate) fn web_poll_live_vision_refresh(state: &AgentClientState) -> bool {
     if state.get_screen_share_active().get_untracked() {
         let snapped: Option<LiveVisionFrame> =
             WEB_SCREEN_HANDLE.with(|slot: &RefCell<Option<WebLiveMediaHandle>>| {
-                let mut borrow: RefMut<'_, Option<WebLiveMediaHandle>> = slot.borrow_mut();
+                let Ok(mut borrow): Result<RefMut<'_, Option<WebLiveMediaHandle>>, _> =
+                    slot.try_borrow_mut()
+                else {
+                    return None;
+                };
                 if let Some(handle) = borrow.as_mut()
                     && now_ms.saturating_sub(handle.last_frame_ms)
                         >= VISION_PREVIEW_REFRESH_INTERVAL_MS

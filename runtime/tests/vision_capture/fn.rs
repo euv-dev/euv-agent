@@ -725,15 +725,21 @@ fn active_screen_share_injects_system_context_and_attaches_frame_on_user_turn() 
             .get_content()
             .contains("Live Screen Share is ACTIVE")
     );
-
-    engine.set_screen_share_enabled(true);
-    let on_sys: Vec<LlmChatMessage> = compose_system_context_messages(&engine, None);
     assert!(
-        on_sys[0]
+        !off_sys[1]
             .get_content()
             .contains("Live Screen Share is ACTIVE")
     );
-    assert!(on_sys[0].get_content().contains(TOOL_CAPTURE_SCREEN_FRAME));
+
+    engine.set_screen_share_enabled(true);
+    let on_sys: Vec<LlmChatMessage> = compose_system_context_messages(&engine, None);
+    assert_eq!(on_sys[0].get_content(), off_sys[0].get_content());
+    assert!(
+        on_sys[1]
+            .get_content()
+            .contains("Live Screen Share is ACTIVE")
+    );
+    assert!(on_sys[1].get_content().contains(TOOL_CAPTURE_SCREEN_FRAME));
 
     let cached_screen: LiveVisionFrame = build_live_vision_frame_from_encoded(
         VisionCaptureSource::Screen,
@@ -778,10 +784,12 @@ fn active_screen_share_injects_system_context_and_attaches_frame_on_user_turn() 
 
     engine.set_camera_enabled(true);
     let cam_front_sys: Vec<LlmChatMessage> = compose_system_context_messages(&engine, None);
-    assert!(cam_front_sys[0].get_content().contains("facing: front"));
+    assert_eq!(cam_front_sys[0].get_content(), off_sys[0].get_content());
+    assert!(cam_front_sys[1].get_content().contains("facing: front"));
     let _: CameraFacing = engine.flip_camera_facing();
     let cam_back_sys: Vec<LlmChatMessage> = compose_system_context_messages(&engine, None);
-    assert!(cam_back_sys[0].get_content().contains("facing: back"));
+    assert_eq!(cam_back_sys[0].get_content(), off_sys[0].get_content());
+    assert!(cam_back_sys[1].get_content().contains("facing: back"));
 
     let cached_cam: LiveVisionFrame = build_live_vision_frame_from_encoded(
         VisionCaptureSource::Camera,

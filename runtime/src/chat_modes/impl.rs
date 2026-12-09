@@ -33,21 +33,7 @@ impl SwarmBoardEngine {
     /// - `RwLockReadGuard<'_, SwarmBoardEngineInner>` - Shared read guard.
     fn read_inner(&self) -> RwLockReadGuard<'_, SwarmBoardEngineInner> {
         let Self { inner } = self;
-        if let Ok(guard) = inner.try_read() {
-            return guard;
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            if Handle::try_current().is_ok() {
-                block_in_place(|| inner.blocking_read())
-            } else {
-                inner.blocking_read()
-            }
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            inner.try_read().expect(ERR_SWARM_BOARD_LOCK)
-        }
+        safe_rwlock_read(inner)
     }
 
     /// Acquires an exclusive write guard on the internal `tokio::sync::RwLock`.
@@ -57,21 +43,7 @@ impl SwarmBoardEngine {
     /// - `RwLockWriteGuard<'_, SwarmBoardEngineInner>` - Exclusive write guard.
     fn write_inner(&self) -> RwLockWriteGuard<'_, SwarmBoardEngineInner> {
         let Self { inner } = self;
-        if let Ok(guard) = inner.try_write() {
-            return guard;
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            if Handle::try_current().is_ok() {
-                block_in_place(|| inner.blocking_write())
-            } else {
-                inner.blocking_write()
-            }
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            inner.try_write().expect(ERR_SWARM_BOARD_LOCK)
-        }
+        safe_rwlock_write(inner)
     }
 
     /// Returns `true` when an inline Swarm session is currently active.
