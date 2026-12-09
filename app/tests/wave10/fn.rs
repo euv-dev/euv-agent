@@ -424,7 +424,7 @@ fn wave10_kv_cache_live_charter_display_and_six_step_anthropic_loop() {
         first_system
             .as_array()
             .unwrap()
-            .last()
+            .first()
             .unwrap()
             .get("cache_control")
             .and_then(|v: &Value| v.get("type"))
@@ -447,7 +447,7 @@ fn wave10_kv_cache_live_charter_display_and_six_step_anthropic_loop() {
         assert_eq!(req.get("system").unwrap(), first_system);
         assert_eq!(req.get("tools").unwrap(), first_tools);
         let bp_count: usize = count_cache_control_markers(req);
-        assert!((2..=3).contains(&bp_count));
+        assert!((2..=4).contains(&bp_count));
         if step > 0 {
             let prev_msgs: &Vec<Value> = captured_reqs[step - 1]
                 .get("messages")

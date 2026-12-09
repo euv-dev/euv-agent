@@ -710,7 +710,7 @@ fn wave11_all_viewports_pair_ui_light_dark_consistency_audit() {
             assert!(state.get_new_chat_target_picker_open().get_untracked());
             let loc: AppLocale = state.active_locale_untracked();
             assert!(
-                scene_visible_text_contains_w11(&app, SHELL_PICKER_TITLE),
+                scene_visible_text_contains_w11(&app, t(loc, I18N_KEY_SHELL_PICKER_TITLE)),
                 "[{tag}] New Chat Target Picker title must be visible"
             );
             assert!(

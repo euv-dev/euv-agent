@@ -130,10 +130,6 @@ pub(crate) const A2A_TIMESTAMP_FMT: &str = "%Y-%m-%dT%H:%M:%SZ";
 pub(crate) const ERR_A2A_WASM_UNSUPPORTED: &str =
     "A2A native TCP server and synchronous HTTP client are unavailable on WebAssembly";
 
-/// Error returned when an A2A lock is contended on single-threaded WebAssembly.
-#[cfg(target_arch = "wasm32")]
-pub(crate) const ERR_A2A_LOCK_CONTENDED: &str = "A2A RwLock contended on WebAssembly";
-
 /// Error returned when a supplied A2A URL is empty or lacks `http://` / `https://`.
 pub(crate) const ERR_A2A_INVALID_URL: &str =
     "A2A URL must start with `http://` or `https://` and include a valid host";

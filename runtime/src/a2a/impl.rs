@@ -9,21 +9,7 @@ impl A2aTaskStore {
     /// - `RwLockReadGuard<'_, BTreeMap<String, A2aTask>>` - Shared read guard.
     fn read_tasks(&self) -> RwLockReadGuard<'_, BTreeMap<String, A2aTask>> {
         let Self { tasks } = self;
-        if let Ok(guard) = tasks.try_read() {
-            return guard;
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            if Handle::try_current().is_ok() {
-                block_in_place(|| tasks.blocking_read())
-            } else {
-                tasks.blocking_read()
-            }
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            tasks.try_read().expect(ERR_A2A_LOCK_CONTENDED)
-        }
+        safe_rwlock_read(tasks)
     }
 
     /// Acquires an exclusive write guard on the internal `tokio::sync::RwLock`.
@@ -33,21 +19,7 @@ impl A2aTaskStore {
     /// - `RwLockWriteGuard<'_, BTreeMap<String, A2aTask>>` - Exclusive write guard.
     fn write_tasks(&self) -> RwLockWriteGuard<'_, BTreeMap<String, A2aTask>> {
         let Self { tasks } = self;
-        if let Ok(guard) = tasks.try_write() {
-            return guard;
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            if Handle::try_current().is_ok() {
-                block_in_place(|| tasks.blocking_write())
-            } else {
-                tasks.blocking_write()
-            }
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            tasks.try_write().expect(ERR_A2A_LOCK_CONTENDED)
-        }
+        safe_rwlock_write(tasks)
     }
 
     /// Inserts or replaces a task snapshot keyed by its task ID.
@@ -169,21 +141,7 @@ impl A2aPeerRegistry {
     /// - `RwLockReadGuard<'_, A2aPeerStore>` - Shared read guard.
     fn read_store(&self) -> RwLockReadGuard<'_, A2aPeerStore> {
         let Self { store, .. } = self;
-        if let Ok(guard) = store.try_read() {
-            return guard;
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            if Handle::try_current().is_ok() {
-                block_in_place(|| store.blocking_read())
-            } else {
-                store.blocking_read()
-            }
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            store.try_read().expect(ERR_A2A_LOCK_CONTENDED)
-        }
+        safe_rwlock_read(store)
     }
 
     /// Acquires an exclusive write guard on the internal `tokio::sync::RwLock`.
@@ -193,21 +151,7 @@ impl A2aPeerRegistry {
     /// - `RwLockWriteGuard<'_, A2aPeerStore>` - Exclusive write guard.
     fn write_store(&self) -> RwLockWriteGuard<'_, A2aPeerStore> {
         let Self { store, .. } = self;
-        if let Ok(guard) = store.try_write() {
-            return guard;
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            if Handle::try_current().is_ok() {
-                block_in_place(|| store.blocking_write())
-            } else {
-                store.blocking_write()
-            }
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            store.try_write().expect(ERR_A2A_LOCK_CONTENDED)
-        }
+        safe_rwlock_write(store)
     }
 
     /// Returns the filesystem path backing this registry.
@@ -218,23 +162,9 @@ impl A2aPeerRegistry {
     #[must_use]
     pub fn path(&self) -> PathBuf {
         let Self { path, .. } = self;
-        if let Ok(guard) = path.try_read() {
-            return guard.clone();
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            if Handle::try_current().is_ok() {
-                block_in_place(|| path.blocking_read().clone())
-            } else {
-                path.blocking_read().clone()
-            }
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            path.try_read()
-                .map(|guard: RwLockReadGuard<'_, PathBuf>| guard.clone())
-                .unwrap_or_default()
-        }
+        try_safe_rwlock_read(path)
+            .map(|guard: RwLockReadGuard<'_, PathBuf>| guard.clone())
+            .unwrap_or_default()
     }
 
     /// Rebinds this registry to `new_path` across all cloned handles and reloads persisted peers and server settings from disk.
@@ -250,20 +180,8 @@ impl A2aPeerRegistry {
         let loaded: A2aPeerStore = load_a2a_peer_store(&new_path);
         {
             let Self { path, .. } = self;
-            #[cfg(not(target_arch = "wasm32"))]
-            {
-                let mut pguard: RwLockWriteGuard<'_, PathBuf> = if Handle::try_current().is_ok() {
-                    block_in_place(|| path.blocking_write())
-                } else {
-                    path.blocking_write()
-                };
+            if let Some(mut pguard) = try_safe_rwlock_write(path) {
                 *pguard = new_path;
-            }
-            #[cfg(target_arch = "wasm32")]
-            {
-                if let Ok(mut pguard) = path.try_write() {
-                    *pguard = new_path;
-                }
             }
         }
         let mut guard: RwLockWriteGuard<'_, A2aPeerStore> = self.write_store();
@@ -426,6 +344,7 @@ impl A2aPeerRegistry {
 
 /// Lifecycle accessors and cooperative shutdown for native [`A2aServerHandle`].
 #[cfg(not(target_arch = "wasm32"))]
+/// Inherent implementation of [`A2aServerHandle`].
 impl A2aServerHandle {
     /// Returns the concrete bound socket address of the local A2A server.
     ///
@@ -507,6 +426,7 @@ impl A2aServerHandle {
 
 /// Automatic graceful shutdown on drop guaranteeing zero leaked sockets or threads.
 #[cfg(not(target_arch = "wasm32"))]
+/// Implements [`Drop`] for [`A2aServerHandle`].
 impl Drop for A2aServerHandle {
     /// Signals shutdown and joins the accept thread when dropped.
     fn drop(&mut self) {
@@ -516,6 +436,7 @@ impl Drop for A2aServerHandle {
 
 /// WebAssembly stub lifecycle methods for [`A2aServerHandle`].
 #[cfg(target_arch = "wasm32")]
+/// Inherent implementation of [`A2aServerHandle`].
 impl A2aServerHandle {
     /// Returns the configured logical base URL label on WebAssembly.
     ///

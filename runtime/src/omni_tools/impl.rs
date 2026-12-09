@@ -38,21 +38,7 @@ impl OmniMemoryStore {
     /// - `Option<RwLockReadGuard<'_, Vec<OmniMemoryEntry>>>` - Active read guard when lock acquisition succeeds.
     fn read_entries(&self) -> Option<RwLockReadGuard<'_, Vec<OmniMemoryEntry>>> {
         let Self { entries, .. } = self;
-        if let Ok(guard) = entries.try_read() {
-            return Some(guard);
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            if Handle::try_current().is_ok() {
-                Some(block_in_place(|| entries.blocking_read()))
-            } else {
-                Some(entries.blocking_read())
-            }
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            entries.try_read().ok()
-        }
+        try_safe_rwlock_read(entries)
     }
 
     /// Acquires an exclusive write guard over the in-memory entry list without panicking.
@@ -62,21 +48,7 @@ impl OmniMemoryStore {
     /// - `Option<RwLockWriteGuard<'_, Vec<OmniMemoryEntry>>>` - Active write guard when lock acquisition succeeds.
     fn write_entries(&self) -> Option<RwLockWriteGuard<'_, Vec<OmniMemoryEntry>>> {
         let Self { entries, .. } = self;
-        if let Ok(guard) = entries.try_write() {
-            return Some(guard);
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            if Handle::try_current().is_ok() {
-                Some(block_in_place(|| entries.blocking_write()))
-            } else {
-                Some(entries.blocking_write())
-            }
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            entries.try_write().ok()
-        }
+        try_safe_rwlock_write(entries)
     }
 
     /// Lists all persisted [`OmniMemoryEntry`] records currently loaded in this store.

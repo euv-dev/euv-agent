@@ -142,3 +142,7 @@ pub(crate) const BRIDGE_DEBUG_FIELD_ADDR: &str = "local_addr";
 /// Debug field label indicating whether a chat stream executor is installed.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const BRIDGE_DEBUG_FIELD_HAS_EXECUTOR: &str = "has_chat_executor";
+
+/// Substring marker matching HTTP 401 unauthorized status codes in unified HTTP retry errors.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const BRIDGE_HTTP_401_MARKER: &str = "HTTP 401";

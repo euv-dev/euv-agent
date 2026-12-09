@@ -510,17 +510,58 @@ fn fetch_http_text_following_redirects(
         .build();
     let mut current_url: String = validated;
     let mut visited: HashSet<String> = HashSet::new();
+    let policy: HttpRetryPolicy = HttpRetryPolicy::default_api();
+    let cancel: AtomicBool = AtomicBool::new(false);
     for redirect_count in 0..=MAX_WEB_REDIRECTS {
         if !visited.insert(current_url.clone()) {
             return Err(ERR_OMNI_TOO_MANY_REDIRECTS.to_string());
         }
-        let mut req: RequestBuilder = client.get(&current_url);
-        let _: &mut RequestBuilder = req
-            .header(OMNI_HEADER_USER_AGENT, OMNI_WEB_USER_AGENT)
-            .header(OMNI_HEADER_ACCEPT, OMNI_WEB_ACCEPT);
-        let resp: HttpResponse = req
-            .send()
-            .map_err(|err: RequestError| format!("HTTP GET `{current_url}` failed: {err}"))?;
+        let mut attempt: usize = 0;
+        let resp: HttpResponse = loop {
+            let mut req: RequestBuilder = client.get(&current_url);
+            let _: &mut RequestBuilder = req
+                .header(OMNI_HEADER_USER_AGENT, OMNI_WEB_USER_AGENT)
+                .header(OMNI_HEADER_ACCEPT, OMNI_WEB_ACCEPT);
+            match req.send() {
+                Ok(r) => {
+                    let st_u16: u16 = u16::try_from(r.get_status_code()).unwrap_or(500);
+                    if OMNI_HTTP_REDIRECT_STATUSES.contains(&r.get_status_code()) || r.is_success()
+                    {
+                        break r;
+                    }
+                    let retry_after: Option<u64> =
+                        r.get_header(HTTP_HEADER_RETRY_AFTER).and_then(|v: &str| {
+                            parse_retry_after_secs(v, policy.get_retry_after_cap_secs())
+                        });
+                    let err_msg: String = format_http_status_error(&current_url, st_u16, &r.text());
+                    if attempt >= policy.get_max_retries()
+                        || classify_http_failure(Some(st_u16), &err_msg)
+                            == HttpRetryDisposition::NonRetryable
+                    {
+                        return Err(err_msg);
+                    }
+                    let delay_ms: u64 = policy.compute_backoff_ms(attempt, retry_after);
+                    attempt = attempt.saturating_add(1);
+                    if sleep_with_cancel_polling(delay_ms, policy.get_cancel_poll_ms(), &cancel) {
+                        return Err(HTTP_ERR_CANCELLED.to_string());
+                    }
+                }
+                Err(err) => {
+                    let err_msg: String = format!("HTTP GET `{current_url}` failed: {err}");
+                    if attempt >= policy.get_max_retries()
+                        || classify_http_failure(None, &err_msg)
+                            == HttpRetryDisposition::NonRetryable
+                    {
+                        return Err(err_msg);
+                    }
+                    let delay_ms: u64 = policy.compute_backoff_ms(attempt, None);
+                    attempt = attempt.saturating_add(1);
+                    if sleep_with_cancel_polling(delay_ms, policy.get_cancel_poll_ms(), &cancel) {
+                        return Err(HTTP_ERR_CANCELLED.to_string());
+                    }
+                }
+            }
+        };
         let status: usize = resp.get_status_code();
         if OMNI_HTTP_REDIRECT_STATUSES.contains(&status) {
             let Some(loc) = resp.location() else {
@@ -528,9 +569,6 @@ fn fetch_http_text_following_redirects(
             };
             current_url = resolve_omni_redirect_url(&current_url, loc)?;
             continue;
-        }
-        if !resp.is_success() {
-            return Err(format!("HTTP {status} fetching `{current_url}`"));
         }
         let content_type: String = resp.content_type().unwrap_or("").to_string();
         let body: String = resp.text();
@@ -2544,30 +2582,65 @@ pub fn execute_http_request_call(
         .decode(true)
         .redirect(MAX_WEB_REDIRECTS)
         .build();
-    let mut builder: RequestBuilder = match method_upper.as_str() {
-        OMNI_HTTP_METHOD_GET => client.get(&clean_url),
-        OMNI_HTTP_METHOD_POST => client.post(&clean_url),
-        OMNI_HTTP_METHOD_PUT => client.put(&clean_url),
-        _ => client.delete(&clean_url),
-    };
-    let _: &mut RequestBuilder = builder.header(OMNI_HEADER_USER_AGENT, OMNI_WEB_USER_AGENT);
-    for (hk, hv) in headers.iter() {
-        let _: &mut RequestBuilder = builder.header(hk.as_str(), hv.as_str());
-    }
-    if let Some(body_val) = body {
-        match body_val {
-            Value::Null => {}
-            Value::String(s) => {
-                let _: &mut RequestBuilder = builder.body_text(s.as_str());
-            }
-            other => {
-                let _: &mut RequestBuilder = builder.body_json(other);
+    let policy: HttpRetryPolicy = HttpRetryPolicy::default_api();
+    let cancel: AtomicBool = AtomicBool::new(false);
+    let mut attempt: usize = 0;
+    let resp: HttpResponse = loop {
+        let mut builder: RequestBuilder = match method_upper.as_str() {
+            OMNI_HTTP_METHOD_GET => client.get(&clean_url),
+            OMNI_HTTP_METHOD_POST => client.post(&clean_url),
+            OMNI_HTTP_METHOD_PUT => client.put(&clean_url),
+            _ => client.delete(&clean_url),
+        };
+        let _: &mut RequestBuilder = builder.header(OMNI_HEADER_USER_AGENT, OMNI_WEB_USER_AGENT);
+        for (hk, hv) in headers.iter() {
+            let _: &mut RequestBuilder = builder.header(hk.as_str(), hv.as_str());
+        }
+        if let Some(body_val) = body {
+            match body_val {
+                Value::Null => {}
+                Value::String(s) => {
+                    let _: &mut RequestBuilder = builder.body_text(s.as_str());
+                }
+                other => {
+                    let _: &mut RequestBuilder = builder.body_json(other);
+                }
             }
         }
-    }
-    let resp: HttpResponse = builder
-        .send()
-        .map_err(|err: RequestError| format!("HTTP {method_upper} `{clean_url}` failed: {err}"))?;
+        match builder.send() {
+            Ok(r) => {
+                let st_u16: u16 = u16::try_from(r.get_status_code()).unwrap_or(500);
+                if attempt < policy.get_max_retries()
+                    && method_upper == OMNI_HTTP_METHOD_GET
+                    && is_retryable_http_status(st_u16)
+                {
+                    let retry_after: Option<u64> =
+                        r.get_header(HTTP_HEADER_RETRY_AFTER).and_then(|v: &str| {
+                            parse_retry_after_secs(v, policy.get_retry_after_cap_secs())
+                        });
+                    let delay_ms: u64 = policy.compute_backoff_ms(attempt, retry_after);
+                    attempt = attempt.saturating_add(1);
+                    if !sleep_with_cancel_polling(delay_ms, policy.get_cancel_poll_ms(), &cancel) {
+                        continue;
+                    }
+                }
+                break r;
+            }
+            Err(err) => {
+                let err_msg: String = format!("HTTP {method_upper} `{clean_url}` failed: {err}");
+                if attempt >= policy.get_max_retries()
+                    || classify_http_failure(None, &err_msg) == HttpRetryDisposition::NonRetryable
+                {
+                    return Err(err_msg);
+                }
+                let delay_ms: u64 = policy.compute_backoff_ms(attempt, None);
+                attempt = attempt.saturating_add(1);
+                if sleep_with_cancel_polling(delay_ms, policy.get_cancel_poll_ms(), &cancel) {
+                    return Err(HTTP_ERR_CANCELLED.to_string());
+                }
+            }
+        }
+    };
     let status: usize = resp.get_status_code();
     let raw_body: String = resp.text();
     let truncated: bool = raw_body.len() > DEFAULT_HTTP_CALL_MAX_BYTES;

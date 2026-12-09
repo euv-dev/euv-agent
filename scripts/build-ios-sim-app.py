@@ -24,6 +24,7 @@ XCODE_SDK_IOS_SIM = "iphonesimulator"
 MIN_IOS_SIM_FLAG = "-mios-simulator-version-min=17.0"
 
 APPLE_IOS_FRAMEWORKS = (
+    "AVFoundation",
     "UIKit",
     "UniformTypeIdentifiers",
     "WebKit",
@@ -180,6 +181,12 @@ def render_info_plist(version: str, build_number: str, bundle_id: str) -> str:
     </dict>
     <key>UIApplicationSupportsIndirectInputEvents</key><true/>
     <key>NSMotionUsageDescription</key><string>Motion sensors support interactive physics and visual effects.</string>
+    <key>NSMicrophoneUsageDescription</key><string>Microphone access enables real-time voice calls and speech transcription with Euv Agent.</string>
+    <key>NSCameraUsageDescription</key><string>Camera access enables live multimodal visual assistance and QR code pairing.</string>
+    <key>UIBackgroundModes</key>
+    <array>
+        <string>audio</string>
+    </array>
     <key>UIDeviceFamily</key>
     <array>
         <integer>1</integer>
@@ -276,12 +283,14 @@ def generate_ios_host_project(
         host_lib_rs,
         "    h.app.dispatch_system_event(ev);",
         (
-            "    if tag == 3 {\n"
-            "        let _: bool = on_mobile_foreground_resume(&h.state);\n"
-            "    }\n"
-            "    h.app.dispatch_system_event(ev);"
+            "    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {\n"
+            "        if tag == 3 {\n"
+            "            let _: bool = on_mobile_foreground_resume(&h.state);\n"
+            "        }\n"
+            "        h.app.dispatch_system_event(ev);\n"
+            "    }));"
         ),
-        "ios host_lib foreground lifecycle flush",
+        "ios host_lib panic-safe lifecycle dispatch",
     )
     host_lib_rs = replace_exact(
         host_lib_rs,
@@ -317,13 +326,17 @@ def generate_ios_host_project(
         main_m_tmpl,
         "#import <UIKit/UIKit.h>",
         (
+            "#import <AVFoundation/AVFoundation.h>\n"
             "#import <UIKit/UIKit.h>\n"
             "#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>\n"
             "int32_t euv_agent_ios_request_attachment_picker(void);\n"
             "int32_t euv_agent_ios_take_picked_attachment_path(char *out_buf, size_t out_cap);\n"
-            "int32_t euv_agent_ios_share_text_or_file(const char *title, const char *content, const char *file_path);"
+            "int32_t euv_agent_ios_share_text_or_file(const char *title, const char *content, const char *file_path);\n"
+            "void euv_agent_ios_configure_audio_session(void);\n"
+            "int32_t euv_agent_ios_get_audio_output_route(char *out_buf, size_t out_cap);\n"
+            "int32_t euv_agent_ios_set_audio_output_route(const char *route_utf8);"
         ),
-        "ios main.m UTType import",
+        "ios main.m AVFoundation and UTType imports",
     )
     main_m = replace_exact(
         main_m,
@@ -437,42 +450,135 @@ def generate_ios_host_project(
             "    return (int32_t)len;\n"
             "}\n\n"
             "int32_t euv_agent_ios_share_text_or_file(const char *title, const char *content, const char *file_path) {\n"
-            '    NSString *titleStr = (title && title[0] != \'\\0\') ? [NSString stringWithUTF8String:title] : @"";\n'
-            '    NSString *contentStr = (content && content[0] != \'\\0\') ? [NSString stringWithUTF8String:content] : @"";\n'
-            '    NSString *pathStr = (file_path && file_path[0] != \'\\0\') ? [NSString stringWithUTF8String:file_path] : @"";\n'
-            "    dispatch_block_t shareBlock = ^{\n"
-            "        UIViewController *presenter = euv_ios_top_presenter();\n"
-            "        if (!presenter) {\n"
-            "            return;\n"
+            "    @try {\n"
+            '        NSString *titleStr = (title && title[0] != \'\\0\') ? [NSString stringWithUTF8String:title] : @"";\n'
+            '        NSString *contentStr = (content && content[0] != \'\\0\') ? [NSString stringWithUTF8String:content] : @"";\n'
+            '        NSString *pathStr = (file_path && file_path[0] != \'\\0\') ? [NSString stringWithUTF8String:file_path] : @"";\n'
+            "        dispatch_block_t shareBlock = ^{\n"
+            "            @try {\n"
+            "                UIViewController *presenter = euv_ios_top_presenter();\n"
+            "                if (!presenter) {\n"
+            "                    return;\n"
+            "                }\n"
+            "                NSMutableArray *items = [NSMutableArray array];\n"
+            "                if (pathStr.length > 0 && [[NSFileManager defaultManager] fileExistsAtPath:pathStr]) {\n"
+            "                    [items addObject:[NSURL fileURLWithPath:pathStr]];\n"
+            "                }\n"
+            "                if (contentStr.length > 0) {\n"
+            "                    [items addObject:contentStr];\n"
+            "                }\n"
+            "                if (items.count == 0) {\n"
+            "                    return;\n"
+            "                }\n"
+            "                UIActivityViewController *sheet = [[UIActivityViewController alloc] initWithActivityItems:items applicationActivities:nil];\n"
+            "                if (titleStr.length > 0) {\n"
+            "                    sheet.title = titleStr;\n"
+            "                }\n"
+            "                UIPopoverPresentationController *pop = sheet.popoverPresentationController;\n"
+            "                if (pop) {\n"
+            "                    pop.sourceView = presenter.view;\n"
+            "                    pop.sourceRect = CGRectMake(CGRectGetMidX(presenter.view.bounds), CGRectGetMidY(presenter.view.bounds), 1.0, 1.0);\n"
+            "                    pop.permittedArrowDirections = 0;\n"
+            "                }\n"
+            "                [presenter presentViewController:sheet animated:YES completion:nil];\n"
+            '            } @catch (NSException *ex) { NSLog(@"euv-ios share exception: %@", ex); }\n'
+            "        };\n"
+            "        if ([NSThread isMainThread]) {\n"
+            "            shareBlock();\n"
+            "        } else {\n"
+            "            dispatch_async(dispatch_get_main_queue(), shareBlock);\n"
             "        }\n"
-            "        NSMutableArray *items = [NSMutableArray array];\n"
-            "        if (pathStr.length > 0 && [[NSFileManager defaultManager] fileExistsAtPath:pathStr]) {\n"
-            "            [items addObject:[NSURL fileURLWithPath:pathStr]];\n"
+            "        return 1;\n"
+            '    } @catch (NSException *ex) { NSLog(@"euv-ios share setup exception: %@", ex); return 0; }\n'
+            "}\n\n"
+            "void euv_agent_ios_configure_audio_session(void) {\n"
+            "    static dispatch_once_t audioOnceToken;\n"
+            "    dispatch_once(&audioOnceToken, ^{\n"
+            "        @try {\n"
+            "            AVAudioSession *session = [AVAudioSession sharedInstance];\n"
+            "            NSError *err = nil;\n"
+            "            AVAudioSessionCategoryOptions opts = AVAudioSessionCategoryOptionMixWithOthers\n"
+            "                | AVAudioSessionCategoryOptionAllowBluetooth\n"
+            "                | AVAudioSessionCategoryOptionAllowBluetoothA2DP\n"
+            "                | AVAudioSessionCategoryOptionDefaultToSpeaker;\n"
+            "            [session setCategory:AVAudioSessionCategoryPlayAndRecord withOptions:opts error:&err];\n"
+            "            if (err) {\n"
+            '                NSLog(@"euv-ios AVAudioSession setCategory warning: %@", err);\n'
+            "            }\n"
+            "            NSError *actErr = nil;\n"
+            "            [session setActive:YES error:&actErr];\n"
+            "            [[NSNotificationCenter defaultCenter] addObserverForName:AVAudioSessionInterruptionNotification\n"
+            "                                                              object:session\n"
+            "                                                               queue:[NSOperationQueue mainQueue]\n"
+            "                                                          usingBlock:^(NSNotification *note) {\n"
+            "                @try {\n"
+            "                    NSNumber *typeVal = note.userInfo[AVAudioSessionInterruptionTypeKey];\n"
+            "                    if (typeVal && typeVal.unsignedIntegerValue == AVAudioSessionInterruptionTypeEnded) {\n"
+            "                        NSError *resumeErr = nil;\n"
+            "                        [[AVAudioSession sharedInstance] setActive:YES error:&resumeErr];\n"
+            "                    }\n"
+            "                    euv_ios_request_frame_wakeup();\n"
+            '                } @catch (NSException *ex) { NSLog(@"euv-ios audio interruption handled: %@", ex); }\n'
+            "            }];\n"
+            "            [[NSNotificationCenter defaultCenter] addObserverForName:AVAudioSessionRouteChangeNotification\n"
+            "                                                              object:session\n"
+            "                                                               queue:[NSOperationQueue mainQueue]\n"
+            "                                                          usingBlock:^(NSNotification *note) {\n"
+            "                (void)note;\n"
+            "                @try {\n"
+            "                    euv_ios_request_frame_wakeup();\n"
+            '                } @catch (NSException *ex) { NSLog(@"euv-ios audio route change handled: %@", ex); }\n'
+            "            }];\n"
+            '        } @catch (NSException *ex) { NSLog(@"euv-ios audio session init exception: %@", ex); }\n'
+            "    });\n"
+            "}\n\n"
+            "int32_t euv_agent_ios_get_audio_output_route(char *out_buf, size_t out_cap) {\n"
+            "    euv_agent_ios_configure_audio_session();\n"
+            '    const char *route = "speaker";\n'
+            "    @try {\n"
+            "        AVAudioSessionRouteDescription *desc = [[AVAudioSession sharedInstance] currentRoute];\n"
+            "        for (AVAudioSessionPortDescription *port in desc.outputs) {\n"
+            "            NSString *pt = port.portType;\n"
+            "            if ([pt isEqualToString:AVAudioSessionPortBluetoothA2DP]\n"
+            "                || [pt isEqualToString:AVAudioSessionPortBluetoothHFP]\n"
+            "                || [pt isEqualToString:AVAudioSessionPortBluetoothLE]) {\n"
+            '                route = "bluetooth";\n'
+            "                break;\n"
+            "            }\n"
+            "            if ([pt isEqualToString:AVAudioSessionPortHeadphones]\n"
+            "                || [pt isEqualToString:AVAudioSessionPortUSBAudio]\n"
+            "                || [pt isEqualToString:AVAudioSessionPortLineOut]) {\n"
+            '                route = "headphones";\n'
+            "                break;\n"
+            "            }\n"
+            "            if ([pt isEqualToString:AVAudioSessionPortBuiltInReceiver]) {\n"
+            '                route = "earpiece";\n'
+            "            }\n"
             "        }\n"
-            "        if (contentStr.length > 0) {\n"
-            "            [items addObject:contentStr];\n"
-            "        }\n"
-            "        if (items.count == 0) {\n"
-            "            return;\n"
-            "        }\n"
-            "        UIActivityViewController *sheet = [[UIActivityViewController alloc] initWithActivityItems:items applicationActivities:nil];\n"
-            "        if (titleStr.length > 0) {\n"
-            "            sheet.title = titleStr;\n"
-            "        }\n"
-            "        UIPopoverPresentationController *pop = sheet.popoverPresentationController;\n"
-            "        if (pop) {\n"
-            "            pop.sourceView = presenter.view;\n"
-            "            pop.sourceRect = CGRectMake(CGRectGetMidX(presenter.view.bounds), CGRectGetMidY(presenter.view.bounds), 1.0, 1.0);\n"
-            "            pop.permittedArrowDirections = 0;\n"
-            "        }\n"
-            "        [presenter presentViewController:sheet animated:YES completion:nil];\n"
-            "    };\n"
-            "    if ([NSThread isMainThread]) {\n"
-            "        shareBlock();\n"
-            "    } else {\n"
-            "        dispatch_async(dispatch_get_main_queue(), shareBlock);\n"
+            '    } @catch (NSException *ex) { NSLog(@"euv-ios get_audio_output_route exception: %@", ex); }\n'
+            "    size_t len = strlen(route);\n"
+            "    if (out_buf && out_cap > 0) {\n"
+            "        size_t copyLen = len < (out_cap - 1) ? len : (out_cap - 1);\n"
+            "        memcpy(out_buf, route, copyLen);\n"
+            "        out_buf[copyLen] = '\\0';\n"
+            "        return (int32_t)copyLen;\n"
             "    }\n"
-            "    return 1;\n"
+            "    return (int32_t)len;\n"
+            "}\n\n"
+            "int32_t euv_agent_ios_set_audio_output_route(const char *route_utf8) {\n"
+            "    euv_agent_ios_configure_audio_session();\n"
+            "    @try {\n"
+            "        AVAudioSession *session = [AVAudioSession sharedInstance];\n"
+            '        NSString *r = (route_utf8 && route_utf8[0] != \'\\0\') ? [[NSString stringWithUTF8String:route_utf8] lowercaseString] : @"speaker";\n'
+            "        NSError *err = nil;\n"
+            '        if ([r isEqualToString:@"speaker"]) {\n'
+            "            [session overrideOutputAudioPort:AVAudioSessionPortOverrideSpeaker error:&err];\n"
+            "        } else {\n"
+            "            [session overrideOutputAudioPort:AVAudioSessionPortOverrideNone error:&err];\n"
+            "        }\n"
+            "        euv_ios_request_frame_wakeup();\n"
+            "        return err == nil ? 1 : 0;\n"
+            '    } @catch (NSException *ex) { NSLog(@"euv-ios set_audio_output_route exception: %@", ex); return 0; }\n'
             "}\n\n"
             "void euv_ios_request_frame_wakeup(void) {"
         ),
@@ -501,6 +607,7 @@ def generate_ios_host_project(
             "        if (preferredLang.length > 0) {\n"
             '            setenv("EUV_AGENT_LOCALE", [preferredLang UTF8String], 1);\n'
             "        }\n"
+            "        euv_agent_ios_configure_audio_session();\n"
             "        return UIApplicationMain(argc, argv, nil, NSStringFromClass([EuvAppDelegate class]));"
         ),
         "ios main.m startup locale export",
@@ -533,6 +640,10 @@ def generate_ios_host_project(
     )
 
     info_plist = render_info_plist(version, build_number, bundle_id)
+    if "dev.euv.showcase" in info_plist or "EuvShowcase" in info_plist:
+        raise RuntimeError("Generated Info.plist must not contain euv-example showcase identifiers")
+    if f"<string>{bundle_id}</string>" not in info_plist or f"<string>{URL_SCHEME}</string>" not in info_plist:
+        raise RuntimeError("Generated Info.plist missing expected bundle_id or URL scheme")
 
     (build_dir / "Cargo.toml").write_text(cargo_toml, encoding="utf-8")
     root_lock = repo_root / "Cargo.lock"
@@ -610,6 +721,13 @@ def main() -> int:
 
     if platform.system().lower() != "darwin":
         raise RuntimeError("Building iOS Simulator .app bundles requires macOS with Xcode SDK")
+
+    bundle_id = args.bundle_id.strip()
+    if not bundle_id or bundle_id == "dev.euv.showcase" or "showcase" in bundle_id.lower():
+        raise RuntimeError(f"Forbidden iOS bundle ID {bundle_id!r}; euv-agent must remain distinct from euv-example")
+    assert BUNDLE_NAME == "EuvAgent.app", f"Unexpected bundle name: {BUNDLE_NAME}"
+    assert EXEC_NAME == "EuvAgent", f"Unexpected executable name: {EXEC_NAME}"
+    assert URL_SCHEME == "euv-agent", f"Unexpected URL scheme: {URL_SCHEME}"
 
     release = not args.debug
     repo_root = Path(__file__).resolve().parent.parent

@@ -728,6 +728,24 @@ pub fn resolve_paired_pcs_store_path(client_config_path: &Path) -> PathBuf {
         .unwrap_or_else(|| PathBuf::from(PAIRED_PCS_STORE_FILE_NAME))
 }
 
+/// Resolves the persistent JSON file path for cold-start task and terminal recovery checkpoints (`cold_start_recovery.json`).
+///
+/// # Arguments
+///
+/// - `&Path` - Active client configuration file path (`config.json`).
+///
+/// # Returns
+///
+/// - `PathBuf` - Sibling `cold_start_recovery.json` checkpoint path.
+#[must_use]
+pub fn resolve_cold_start_recovery_path(client_config_path: &Path) -> PathBuf {
+    client_config_path
+        .parent()
+        .filter(|p: &&Path| !p.as_os_str().is_empty())
+        .map(|parent: &Path| parent.join(COLD_START_RECOVERY_FILE_NAME))
+        .unwrap_or_else(default_cold_start_recovery_path)
+}
+
 /// Normalizes a configured bridge bind address so PC QR pairing listens on a LAN-reachable wildcard interface when `127.0.0.1` or empty is supplied.
 ///
 /// # Arguments
@@ -2097,4 +2115,32 @@ pub(crate) fn format_command_call_target_label(command: &str) -> (&'static str, 
     } else {
         (CALL_SOURCE_SHELL, format!("$ {trimmed}"))
     }
+}
+
+/// Clamps `val` into the inclusive range spanned by `lo` and `hi` without ever panicking.
+///
+/// Unlike [`f32::clamp`], this helper tolerates inverted bounds (`hi < lo`, common on tiny, split-screen, foldable, or keyboard-open viewports) by swapping them, and maps non-finite inputs to the lower bound.
+///
+/// # Arguments
+///
+/// - `f32` - Value to clamp.
+/// - `f32` - First range bound (normally the minimum).
+/// - `f32` - Second range bound (normally the maximum).
+///
+/// # Returns
+///
+/// - `f32` - Finite value inside `[min(lo, hi), max(lo, hi)]`, or a finite fallback when bounds are non-finite.
+#[must_use]
+pub fn safe_clamp_f32(val: f32, lo: f32, hi: f32) -> f32 {
+    let lo_f: f32 = if lo.is_finite() { lo } else { 0.0 };
+    let hi_f: f32 = if hi.is_finite() { hi } else { lo_f };
+    let (min_b, max_b): (f32, f32) = if lo_f <= hi_f {
+        (lo_f, hi_f)
+    } else {
+        (hi_f, lo_f)
+    };
+    if !val.is_finite() {
+        return min_b;
+    }
+    val.clamp(min_b, max_b)
 }

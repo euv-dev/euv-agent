@@ -13,6 +13,7 @@ mod command_exec;
 mod config_store;
 mod coordination;
 mod engine;
+mod http_retry;
 mod llm;
 mod mcp_client;
 mod omni_tools;
@@ -21,9 +22,11 @@ mod plugin_exec;
 mod preferences_store;
 mod privacy_export;
 mod progressive_loader;
+mod recovery;
 mod scheduler;
 mod skills;
 mod swarm_runner;
+mod sync_lock;
 mod vision_capture;
 mod voice;
 mod workspace;
@@ -34,9 +37,10 @@ mod tests;
 
 pub use {
     a2a::*, analytics::*, bridge::*, chat_modes::*, command_exec::*, config_store::*,
-    coordination::*, engine::*, llm::*, mcp_client::*, omni_tools::*, pairing::*, plugin_exec::*,
-    preferences_store::*, privacy_export::*, progressive_loader::*, scheduler::*, skills::*,
-    swarm_runner::*, vision_capture::*, voice::*, workspace::*,
+    coordination::*, engine::*, http_retry::*, llm::*, mcp_client::*, omni_tools::*, pairing::*,
+    plugin_exec::*, preferences_store::*, privacy_export::*, progressive_loader::*, recovery::*,
+    scheduler::*, skills::*, swarm_runner::*, sync_lock::*, vision_capture::*, voice::*,
+    workspace::*,
 };
 
 #[cfg(all(not(target_arch = "wasm32"), unix))]
@@ -59,11 +63,10 @@ use std::{
     ptr, slice,
     str::Lines,
     sync::{
-        OnceLock,
         atomic::AtomicU64,
         mpsc::{Receiver, RecvError, Sender, channel},
     },
-    thread::{JoinHandle, available_parallelism, sleep, spawn},
+    thread::{JoinHandle, Scope, available_parallelism, scope, sleep, spawn, yield_now},
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
 use std::{
@@ -78,8 +81,8 @@ use std::{
     path::{Component, Path, PathBuf},
     str::SplitWhitespace,
     sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
+        Arc, OnceLock,
+        atomic::{AtomicBool, AtomicU8, Ordering},
     },
     time::Duration,
 };
@@ -108,7 +111,7 @@ use {
     http_request::{HttpClient, HttpResponse, RequestBuilder, RequestError},
     serde_json::{from_slice, from_value, to_vec},
     tokio::{
-        runtime::{Builder, Handle, Runtime},
+        runtime::{Builder, Handle, Runtime, RuntimeFlavor},
         sync::{
             Semaphore,
             mpsc::{UnboundedReceiver, UnboundedSender, error::SendError, unbounded_channel},

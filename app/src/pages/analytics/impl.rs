@@ -104,6 +104,25 @@ impl AnalyticsDashboardView {
         self
     }
 
+    /// Binds the fullscreen chart expansion callback fluently.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Component builder instance.
+    /// - `OpenFsFn` - Callback invoked with the target [`AnalyticsFullscreenChartKind`].
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated component instance.
+    #[must_use]
+    pub fn on_open_fullscreen<OpenFsFn>(mut self, callback: OpenFsFn) -> Self
+    where
+        OpenFsFn: Fn(AnalyticsFullscreenChartKind) + 'static,
+    {
+        self.set_on_open_fullscreen(Some(Rc::new(callback)));
+        self
+    }
+
     /// Renders the analytics dashboard into the ambient `euv` scene context.
     ///
     /// # Arguments
@@ -137,14 +156,51 @@ impl AnalyticsDashboardView {
             .try_get_on_refresh()
             .clone()
             .unwrap_or_else(|| Rc::new(|| {}));
+        let open_fs_cb: Option<AnalyticsOpenFullscreenHandler> =
+            self.try_get_on_open_fullscreen().clone();
         render_analytics_dashboard_view(
             *snapshot_sig,
             *gran_sig,
             *model_filter_sig,
             *available_models_sig,
-            select_cb,
-            refresh_cb,
+            (select_cb, refresh_cb, open_fs_cb),
             self.get_tokens(),
         )
+    }
+}
+
+/// Fluent prop setters and declarative rendering for [`ChartFullscreenModal`].
+impl ChartFullscreenModal {
+    /// Binds the shared [`AgentClientState`] prop fluently for declarative `view!` mounting.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Component builder instance.
+    /// - `AgentClientState` - Shared reactive client state.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated component instance.
+    #[must_use]
+    pub fn state(mut self, value: AgentClientState) -> Self {
+        self.set_state(Some(value));
+        self
+    }
+
+    /// Renders the unified fullscreen live data chart viewer into the ambient `euv` scene context.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Component instance reference.
+    ///
+    /// # Returns
+    ///
+    /// - `NodeId` - Mounted fullscreen chart overlay handle.
+    #[must_use]
+    pub fn render(&self) -> NodeId {
+        let Some(state) = self.try_get_state() else {
+            return view! { fragment {} };
+        };
+        render_chart_fullscreen_modal(state, self.get_tokens())
     }
 }

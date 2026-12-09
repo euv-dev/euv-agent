@@ -111,8 +111,9 @@ fn plugin_tool_schemas_custom_persona_and_registry_dispatch_integrate_cleanly() 
         PermissionMode::AutoSafe,
     );
     let default_sys: Vec<LlmChatMessage> = compose_system_context_messages(&engine, None);
-    assert_eq!(default_sys.len(), 1);
+    assert_eq!(default_sys.len(), 2);
     assert_eq!(default_sys[0].get_role(), LlmMessageRole::System);
+    assert_eq!(default_sys[1].get_role(), LlmMessageRole::System);
     assert!(
         default_sys[0]
             .get_content()
@@ -124,7 +125,7 @@ fn plugin_tool_schemas_custom_persona_and_registry_dispatch_integrate_cleanly() 
             .contains(&root.to_string_lossy().to_string())
     );
     assert!(
-        default_sys[0]
+        default_sys[1]
             .get_content()
             .contains(PermissionMode::AutoSafe.display_label())
     );
@@ -132,7 +133,7 @@ fn plugin_tool_schemas_custom_persona_and_registry_dispatch_integrate_cleanly() 
     assert_eq!(blank_sys, default_sys);
     let custom_sys: Vec<LlmChatMessage> =
         compose_system_context_messages(&engine, Some("  Reply as a Rust reviewer.  "));
-    assert_eq!(custom_sys.len(), 1);
+    assert_eq!(custom_sys.len(), 2);
     assert_eq!(custom_sys[0].get_role(), LlmMessageRole::System);
     assert!(
         custom_sys[0]
@@ -151,9 +152,10 @@ fn plugin_tool_schemas_custom_persona_and_registry_dispatch_integrate_cleanly() 
         PermissionMode::PlanReadOnly,
     );
     let plan_sys: Vec<LlmChatMessage> = compose_system_context_messages(&plan_engine, None);
-    assert_eq!(plan_sys.len(), 1);
+    assert_eq!(plan_sys.len(), 2);
+    assert_eq!(plan_sys[0].get_content(), default_sys[0].get_content());
     assert!(
-        plan_sys[0]
+        plan_sys[1]
             .get_content()
             .contains(BUILTIN_PLAN_READONLY_NOTE)
     );
@@ -386,7 +388,7 @@ fn tool_call_requiring_approval_pauses_immediately_with_clean_suspended_convo() 
         .iter()
         .filter(|m: &&Value| m.get("role").and_then(|v: &Value| v.as_str()) == Some("system"))
         .count();
-    assert_eq!(sys_count, 1);
+    assert_eq!(sys_count, 2);
     let tool_entry: &Value = msgs2
         .iter()
         .find(|m: &&Value| m.get("role").and_then(|v: &Value| v.as_str()) == Some("tool"))
@@ -2330,7 +2332,7 @@ fn anthropic_payload_emits_exact_three_point_ephemeral_cache_control_and_openai_
     ];
     let (_, anth_body): (String, Value) =
         build_provider_request_payload(&anth_profile, &convo, &tools, true);
-    assert_eq!(count_cache_control_markers(&anth_body), 3);
+    assert_eq!(count_cache_control_markers(&anth_body), 4);
     let sys_blocks: &[Value] = anth_body
         .get(JKEY_SYSTEM)
         .and_then(|v: &Value| v.as_array())
@@ -2377,7 +2379,14 @@ fn anthropic_payload_emits_exact_three_point_ephemeral_cache_control_and_openai_
         .get(JKEY_CONTENT)
         .and_then(|v: &Value| v.as_array())
         .expect("tail tool_result blocks");
-    assert!(tail_blocks[0].get(JKEY_CACHE_CONTROL).is_none());
+    assert_eq!(
+        tail_blocks
+            .last()
+            .expect("tail last block")
+            .pointer("/cache_control/type")
+            .and_then(|v: &Value| v.as_str()),
+        Some(JVAL_EPHEMERAL)
+    );
     let openai_chat: ModelProviderProfile = ModelProviderProfile::with_defaults(
         "oai-chat".to_string(),
         "OpenAI Chat".to_string(),
@@ -2875,4 +2884,283 @@ fn multimodal_attachments_serialize_across_all_four_wire_apis_and_dynamic_http_g
     let fetched: String = fetch_dynamic_ui_http_get(&format!("{http_url}/data")).expect("http get");
     srv.join().unwrap();
     assert_eq!(fetched, r#"{"status":"live","value":42}"#);
+}
+
+#[test]
+fn prompt_cache_99_immutable_block0_and_stable_cache_key_across_vision_permission_and_skill_toggles()
+ {
+    let root: PathBuf = make_temp_dir("prompt-cache-99-block0");
+    let engine: AgentRuntimeEngine = AgentRuntimeEngine::create(
+        root.clone(),
+        None,
+        DevicePlatform::MacOs,
+        PermissionMode::AutoSafe,
+    );
+    let profile: ModelProviderProfile = ModelProviderProfile::with_defaults(
+        "oai-kv".to_string(),
+        "OpenAI KV".to_string(),
+        ProviderWireApi::OpenAiChat,
+        "https://api.openai.com/v1".to_string(),
+        "sk-test".to_string(),
+        "gpt-5".to_string(),
+    );
+    let base_sys: Vec<LlmChatMessage> =
+        compose_system_context_messages(&engine, Some("Be exact and deterministic."));
+    let base_block0: String = base_sys[0].get_content().clone();
+    let mut base_convo: Vec<LlmChatMessage> = base_sys.clone();
+    base_convo.push(LlmChatMessage::new(
+        LlmMessageRole::User,
+        "Audit prompt cache stability.".to_string(),
+    ));
+    let base_key: String = derive_prompt_cache_key(&profile, &base_convo);
+    assert!(!base_key.is_empty());
+
+    engine.set_screen_share_enabled(true);
+    engine.set_camera_enabled(true);
+    let _: CameraFacing = engine.flip_camera_facing();
+    let _: AgentRpcResponse = engine.dispatch_rpc(AgentRpcRequest::SetPermissionMode {
+        mode: PermissionMode::PlanReadOnly,
+    });
+    let toggled_sys: Vec<LlmChatMessage> =
+        compose_system_context_messages(&engine, Some("Be exact and deterministic."));
+    assert!(toggled_sys.len() >= 2);
+    assert_eq!(toggled_sys[0].get_content(), &base_block0);
+    assert!(!toggled_sys[0].get_content().contains("Live Screen Share"));
+    assert!(
+        !toggled_sys[0]
+            .get_content()
+            .contains(BUILTIN_PLAN_READONLY_NOTE)
+    );
+    assert!(toggled_sys[1].get_content().contains("Live Screen Share"));
+    assert!(toggled_sys[1].get_content().contains("facing: back"));
+    assert!(
+        toggled_sys[1]
+            .get_content()
+            .contains(BUILTIN_PLAN_READONLY_NOTE)
+    );
+
+    let mut toggled_convo: Vec<LlmChatMessage> = toggled_sys;
+    toggled_convo.push(LlmChatMessage::new(
+        LlmMessageRole::User,
+        "Audit prompt cache stability.".to_string(),
+    ));
+    let toggled_key: String = derive_prompt_cache_key(&profile, &toggled_convo);
+    assert_eq!(toggled_key, base_key);
+}
+
+#[test]
+fn prompt_cache_99_anthropic_four_breakpoint_rolling_cache_and_separate_volatile_system_block() {
+    let anth_profile: ModelProviderProfile = ModelProviderProfile::with_defaults(
+        "anth-4bp".to_string(),
+        "Anthropic 4BP".to_string(),
+        ProviderWireApi::AnthropicMessages,
+        "https://api.anthropic.com".to_string(),
+        "sk-ant".to_string(),
+        "claude-sonnet-4-5".to_string(),
+    );
+    let tools: Vec<Value> = build_agent_tool_schemas();
+    let mut asst_1: LlmChatMessage = LlmChatMessage::new(LlmMessageRole::Assistant, String::new());
+    asst_1.set_tool_calls(vec![LlmToolCall::new(
+        "call_r1".to_string(),
+        TOOL_READ_FILE.to_string(),
+        r#"{"path":"Cargo.toml"}"#.to_string(),
+    )]);
+    let mut tool_1: LlmChatMessage =
+        LlmChatMessage::new(LlmMessageRole::Tool, r#"{"ok":true,"step":1}"#.to_string());
+    tool_1.set_tool_call_id("call_r1".to_string());
+    tool_1.set_tool_name(TOOL_READ_FILE.to_string());
+    let mut asst_2: LlmChatMessage = LlmChatMessage::new(LlmMessageRole::Assistant, String::new());
+    asst_2.set_tool_calls(vec![LlmToolCall::new(
+        "call_r2".to_string(),
+        TOOL_LIST_DIRECTORY.to_string(),
+        r#"{"path":"src"}"#.to_string(),
+    )]);
+    let mut tool_2: LlmChatMessage =
+        LlmChatMessage::new(LlmMessageRole::Tool, r#"{"ok":true,"step":2}"#.to_string());
+    tool_2.set_tool_call_id("call_r2".to_string());
+    tool_2.set_tool_name(TOOL_LIST_DIRECTORY.to_string());
+
+    let convo_step2: Vec<LlmChatMessage> = vec![
+        LlmChatMessage::new(LlmMessageRole::System, "Immutable Block 0".to_string()),
+        LlmChatMessage::new(
+            LlmMessageRole::System,
+            "Volatile runtime notice: screen off".to_string(),
+        ),
+        LlmChatMessage::new(LlmMessageRole::User, "Run tool loop.".to_string()),
+        asst_1,
+        tool_1,
+        asst_2,
+        tool_2,
+    ];
+    let (_, body_a): (String, Value) =
+        build_provider_request_payload(&anth_profile, &convo_step2, &tools, true);
+    assert_eq!(count_cache_control_markers(&body_a), 4);
+    let sys_blocks_a: &[Value] = body_a
+        .get(JKEY_SYSTEM)
+        .and_then(|v: &Value| v.as_array())
+        .expect("system blocks");
+    assert_eq!(sys_blocks_a.len(), 2);
+    assert_eq!(
+        sys_blocks_a[0]
+            .get(JKEY_TEXT)
+            .and_then(|v: &Value| v.as_str()),
+        Some("Immutable Block 0")
+    );
+    assert_eq!(
+        sys_blocks_a[0]
+            .pointer("/cache_control/type")
+            .and_then(|v: &Value| v.as_str()),
+        Some(JVAL_EPHEMERAL)
+    );
+    assert!(sys_blocks_a[1].get(JKEY_CACHE_CONTROL).is_none());
+
+    let msgs_a: &[Value] = body_a
+        .get(JKEY_MESSAGES)
+        .and_then(|v: &Value| v.as_array())
+        .expect("messages");
+    assert_eq!(msgs_a.len(), 5);
+    assert_eq!(
+        msgs_a[2]
+            .get(JKEY_CONTENT)
+            .and_then(|v: &Value| v.as_array())
+            .and_then(|arr: &Vec<Value>| arr.last())
+            .and_then(|blk: &Value| blk.pointer("/cache_control/type"))
+            .and_then(|v: &Value| v.as_str()),
+        Some(JVAL_EPHEMERAL)
+    );
+    assert_eq!(
+        msgs_a[4]
+            .get(JKEY_CONTENT)
+            .and_then(|v: &Value| v.as_array())
+            .and_then(|arr: &Vec<Value>| arr.last())
+            .and_then(|blk: &Value| blk.pointer("/cache_control/type"))
+            .and_then(|v: &Value| v.as_str()),
+        Some(JVAL_EPHEMERAL)
+    );
+
+    let mut convo_volatile_changed: Vec<LlmChatMessage> = convo_step2;
+    let _: &mut LlmChatMessage = convo_volatile_changed[1]
+        .set_content("Volatile runtime notice: screen ON, camera front".to_string());
+    let (_, body_b): (String, Value) =
+        build_provider_request_payload(&anth_profile, &convo_volatile_changed, &tools, true);
+    let sys_blocks_b: &[Value] = body_b
+        .get(JKEY_SYSTEM)
+        .and_then(|v: &Value| v.as_array())
+        .expect("system blocks b");
+    assert_eq!(sys_blocks_a[0], sys_blocks_b[0]);
+    assert_eq!(body_a.get(JKEY_TOOLS), body_b.get(JKEY_TOOLS));
+}
+
+#[test]
+fn prompt_cache_99_deterministic_canonical_tool_schema_ordering() {
+    let plugin_z: PluginToolSpec = PluginToolSpec::new(
+        "zeta_plugin_tool".to_string(),
+        "Zeta tool".to_string(),
+        "{}".to_string(),
+        0,
+    );
+    let plugin_a: PluginToolSpec = PluginToolSpec::new(
+        "alpha_plugin_tool".to_string(),
+        "Alpha tool".to_string(),
+        "{}".to_string(),
+        0,
+    );
+    let schemas_1: Vec<Value> =
+        build_agent_tool_schemas_with_coordination(&[plugin_z.clone(), plugin_a.clone()]);
+    let schemas_2: Vec<Value> = build_agent_tool_schemas_with_coordination(&[plugin_a, plugin_z]);
+    assert_eq!(schemas_1, schemas_2);
+    let names: Vec<String> = schemas_1
+        .iter()
+        .filter_map(|v: &Value| {
+            v.pointer(JPTR_FUNCTION_NAME)
+                .and_then(|n: &Value| n.as_str())
+                .map(str::to_string)
+        })
+        .collect();
+    let mut sorted_names: Vec<String> = names.clone();
+    sorted_names.sort();
+    assert_eq!(names, sorted_names);
+}
+
+#[test]
+fn prompt_cache_99_telemetry_hit_rate_across_anthropic_openai_deepseek_and_gemini() {
+    let anth_json: Value = json!({
+        "content": [{"type": "text", "text": "ok"}],
+        "stop_reason": "end_turn",
+        "usage": {
+            "input_tokens": 100,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 9900,
+            "output_tokens": 40
+        }
+    });
+    let anth_resp: ProviderStepResponse =
+        parse_provider_response_detailed(ProviderWireApi::AnthropicMessages, &anth_json);
+    assert_eq!(anth_resp.get_prompt_tokens(), 10_000);
+    assert_eq!(anth_resp.get_cache_read_tokens(), 9_900);
+    assert_eq!(anth_resp.get_cache_creation_tokens(), 0);
+
+    let oai_json: Value = json!({
+        "choices": [{"message": {"role": "assistant", "content": "ok"}, "finish_reason": "stop"}],
+        "usage": {
+            "prompt_tokens": 10000,
+            "completion_tokens": 50,
+            "prompt_tokens_details": {"cached_tokens": 9900}
+        }
+    });
+    let oai_resp: ProviderStepResponse =
+        parse_provider_response_detailed(ProviderWireApi::OpenAiChat, &oai_json);
+    assert_eq!(oai_resp.get_prompt_tokens(), 10_000);
+    assert_eq!(oai_resp.get_cache_read_tokens(), 9_900);
+
+    let deepseek_json: Value = json!({
+        "choices": [{"message": {"role": "assistant", "content": "ok"}, "finish_reason": "stop"}],
+        "usage": {
+            "prompt_tokens": 10000,
+            "completion_tokens": 60,
+            "prompt_cache_hit_tokens": 9900,
+            "prompt_cache_miss_tokens": 100
+        }
+    });
+    let ds_resp: ProviderStepResponse =
+        parse_provider_response_detailed(ProviderWireApi::OpenAiChat, &deepseek_json);
+    assert_eq!(ds_resp.get_prompt_tokens(), 10_000);
+    assert_eq!(ds_resp.get_cache_read_tokens(), 9_900);
+
+    let ds_sse: &str = "data: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}],\"usage\":{\"prompt_tokens\":10000,\"completion_tokens\":20,\"prompt_cache_hit_tokens\":9900}}\n\ndata: [DONE]\n\n";
+    let mut ds_parser: ProviderSseStreamParser =
+        ProviderSseStreamParser::new(ProviderWireApi::OpenAiChat);
+    ds_parser.push_bytes(ds_sse.as_bytes(), &mut |_: bool, _: &str| {});
+    let ds_stream_resp: ProviderStepResponse = ds_parser.finish(&mut |_: bool, _: &str| {});
+    assert_eq!(ds_stream_resp.get_cache_read_tokens(), 9_900);
+
+    let gem_json: Value = json!({
+        "candidates": [{"content": {"parts": [{"text": "ok"}]}, "finishReason": "STOP"}],
+        "usageMetadata": {
+            "promptTokenCount": 10000,
+            "candidatesTokenCount": 30,
+            "cachedContentTokenCount": 9900
+        }
+    });
+    let gem_resp: ProviderStepResponse =
+        parse_provider_response_detailed(ProviderWireApi::GeminiGenerateContent, &gem_json);
+    assert_eq!(gem_resp.get_prompt_tokens(), 10_000);
+    assert_eq!(gem_resp.get_cache_read_tokens(), 9_900);
+
+    let mut ev: SessionUsageEvent = SessionUsageEvent::default();
+    let _: &mut SessionUsageEvent = ev
+        .set_timestamp_epoch_secs(1_735_000_000)
+        .set_model_id("claude-sonnet-4-5".to_string())
+        .set_provider_name("Anthropic".to_string())
+        .set_prompt_tokens(u64::from(anth_resp.get_prompt_tokens()))
+        .set_completion_tokens(u64::from(anth_resp.get_completion_tokens()))
+        .set_total_tokens(
+            u64::from(anth_resp.get_prompt_tokens()) + u64::from(anth_resp.get_completion_tokens()),
+        )
+        .set_cache_read_tokens(anth_resp.get_cache_read_tokens())
+        .set_cache_creation_tokens(anth_resp.get_cache_creation_tokens())
+        .set_success(true);
+    let snap: AnalyticsDashboardSnapshot =
+        aggregate_session_usage(&[ev], AnalyticsGranularity::Day, 1_735_000_100, None, 0);
+    assert!((snap.get_cache_hit_rate_pct() - 99.0).abs() < 0.01);
 }

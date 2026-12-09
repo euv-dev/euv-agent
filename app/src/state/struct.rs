@@ -258,6 +258,8 @@ pub struct PersistentStoragePaths {
     pub(crate) preferences_path: PathBuf,
     /// Persistent local JSON path for saving built-in voice settings (`~/.euv-agent/voice.json`).
     pub(crate) voice_config_path: PathBuf,
+    /// Persistent atomic JSON path for cold-start task and terminal session recovery (`~/.euv-agent/cold_start_recovery.json`).
+    pub(crate) cold_start_recovery_path: PathBuf,
     /// When `true`, skips persisting `threads.json` and `paired_pcs.json` in isolated headless tests.
     pub(crate) headless_isolated: bool,
 }
@@ -780,6 +782,10 @@ pub struct AgentClientState {
     /// Whether live Voice Call speaker audio output is enabled (`true` by default).
     #[get(type(copy))]
     pub(crate) voice_call_speaker_enabled: Signal<bool>,
+    /// Active hardware audio output route (`Speaker`, `Earpiece`, `Headphones`, `Bluetooth`) synchronized with the host audio subsystem.
+    #[get(type(copy))]
+    #[set(skip)]
+    pub(crate) voice_call_audio_route: Signal<AudioOutputRoute>,
     /// Live elapsed call duration in whole seconds powering the Voice Call `MM:SS` timer and floating mini-pill.
     #[get(type(copy))]
     pub(crate) voice_call_elapsed_secs: Signal<u64>,
@@ -896,6 +902,27 @@ pub struct AgentClientState {
     /// Reactive visibility state indicating whether top navigation bar and bottom composer dock are auto-hidden on downward chat scroll.
     #[get(type(copy))]
     pub(crate) chrome_hidden: Signal<bool>,
+    /// Persisted top-left logical position of the draggable minimized voice call pill, or `None` for the default top-right safe-area corner.
+    #[get(type(copy))]
+    pub(crate) voice_call_mini_pill_pos: Signal<Option<(f32, f32)>>,
+    /// Visibility of the fullscreen 2D-scrollable Agent Call Topology viewer.
+    #[get(type(copy))]
+    pub(crate) topology_fullscreen_open: Signal<bool>,
+    /// Visibility of the unified fullscreen data chart viewer.
+    #[get(type(copy))]
+    pub(crate) chart_fullscreen_open: Signal<bool>,
+    /// Chart kind currently expanded inside the unified fullscreen data chart viewer.
+    #[get(type(copy))]
+    pub(crate) analytics_fullscreen_chart: Signal<Option<AnalyticsFullscreenChartKind>>,
+    /// Atomic persisted bundle tracking in-flight agent tasks and terminal sessions across cold restarts.
+    #[get(type(copy))]
+    pub(crate) cold_start_recovery_bundle: Signal<ColdStartRecoveryBundle>,
+    /// Reactive list of cold-start interrupted agent tasks awaiting Resume or Dismiss in Chat.
+    #[get(type(copy))]
+    pub(crate) recovered_interrupted_tasks: Signal<Vec<InFlightTaskCheckpoint>>,
+    /// Reactive list of restored terminal sessions surfaced in Terminal after cold start.
+    #[get(type(copy))]
+    pub(crate) recovered_terminal_sessions: Signal<Vec<TerminalSessionCheckpoint>>,
     /// UI-thread scroll-direction hysteresis tracker computing chrome auto-hide transitions.
     #[debug(skip)]
     #[get(skip)]

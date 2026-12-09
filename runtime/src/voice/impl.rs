@@ -1,5 +1,99 @@
 use super::*;
 
+/// Inherent implementation of [`AudioOutputRoute`].
+impl AudioOutputRoute {
+    /// Returns `true` when this route targets an external headset (`Headphones` or `Bluetooth`).
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` for wired/USB headphones or Bluetooth audio devices.
+    #[must_use]
+    pub fn is_external_headset(self) -> bool {
+        matches!(self, Self::Headphones | Self::Bluetooth)
+    }
+
+    /// Returns `true` when this route targets the built-in loudspeaker.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when `self == AudioOutputRoute::Speaker`.
+    #[must_use]
+    pub fn is_speaker(self) -> bool {
+        matches!(self, Self::Speaker)
+    }
+
+    /// Serializes this route to its canonical lowercase wire identifier (`speaker`, `earpiece`, `headphones`, `bluetooth`).
+    ///
+    /// # Returns
+    ///
+    /// - `&'static str` - Canonical wire identifier string.
+    #[must_use]
+    pub fn as_wire_str(self) -> &'static str {
+        match self {
+            Self::Speaker => AUDIO_ROUTE_WIRE_SPEAKER,
+            Self::Earpiece => AUDIO_ROUTE_WIRE_EARPIECE,
+            Self::Headphones => AUDIO_ROUTE_WIRE_HEADPHONES,
+            Self::Bluetooth => AUDIO_ROUTE_WIRE_BLUETOOTH,
+        }
+    }
+
+    /// Parses a platform bridge or wire route string into an [`AudioOutputRoute`], defaulting safely to [`AudioOutputRoute::Speaker`].
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Wire string from Android/iOS bridge or configuration.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Parsed [`AudioOutputRoute`].
+    #[must_use]
+    pub fn from_wire_str(raw: &str) -> Self {
+        let lower: String = raw.trim().to_ascii_lowercase();
+        match lower.as_str() {
+            AUDIO_ROUTE_WIRE_BLUETOOTH => Self::Bluetooth,
+            AUDIO_ROUTE_WIRE_HEADPHONES => Self::Headphones,
+            AUDIO_ROUTE_WIRE_EARPIECE => Self::Earpiece,
+            AUDIO_ROUTE_WIRE_SPEAKER => Self::Speaker,
+            _ => classify_audio_output_device_name(&lower),
+        }
+    }
+
+    /// Encodes this route into a compact `u8` for lock-free atomic caching.
+    ///
+    /// # Returns
+    ///
+    /// - `u8` - Compact integer discriminant (`0..=3`).
+    #[must_use]
+    pub(crate) fn to_u8(self) -> u8 {
+        match self {
+            Self::Speaker => 0,
+            Self::Earpiece => 1,
+            Self::Headphones => 2,
+            Self::Bluetooth => 3,
+        }
+    }
+
+    /// Decodes a compact cached `u8` discriminant back into an [`AudioOutputRoute`].
+    ///
+    /// # Arguments
+    ///
+    /// - `u8` - Cached atomic discriminant.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Decoded [`AudioOutputRoute`].
+    #[must_use]
+    pub(crate) fn from_u8(raw: u8) -> Self {
+        match raw {
+            1 => Self::Earpiece,
+            2 => Self::Headphones,
+            3 => Self::Bluetooth,
+            _ => Self::Speaker,
+        }
+    }
+}
+
+/// Default construction for [`VoicePhraseAudioCache`].
 impl Default for VoicePhraseAudioCache {
     /// Creates an in-memory LRU phrase synthesis cache with the default 64-entry capacity.
     ///
@@ -11,6 +105,7 @@ impl Default for VoicePhraseAudioCache {
     }
 }
 
+/// Inherent implementation of [`VoicePhraseAudioCache`].
 impl VoicePhraseAudioCache {
     /// Creates a new thread-safe RAM LRU phrase audio cache bounded to `capacity` entries.
     ///
@@ -159,21 +254,7 @@ impl VoicePhraseAudioCache {
     /// - `RwLockReadGuard<'_, VoicePhraseCacheInner>` - Shared read guard.
     fn read_inner(&self) -> RwLockReadGuard<'_, VoicePhraseCacheInner> {
         let Self { inner } = self;
-        if let Ok(guard) = inner.try_read() {
-            return guard;
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            if Handle::try_current().is_ok() {
-                block_in_place(|| inner.blocking_read())
-            } else {
-                inner.blocking_read()
-            }
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            inner.try_read().expect(ERR_RUNTIME_LOCK_POISONED)
-        }
+        safe_rwlock_read(inner)
     }
 
     /// Acquires an exclusive write guard over the phrase cache.
@@ -183,24 +264,11 @@ impl VoicePhraseAudioCache {
     /// - `RwLockWriteGuard<'_, VoicePhraseCacheInner>` - Exclusive write guard.
     fn write_inner(&self) -> RwLockWriteGuard<'_, VoicePhraseCacheInner> {
         let Self { inner } = self;
-        if let Ok(guard) = inner.try_write() {
-            return guard;
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            if Handle::try_current().is_ok() {
-                block_in_place(|| inner.blocking_write())
-            } else {
-                inner.blocking_write()
-            }
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            inner.try_write().expect(ERR_RUNTIME_LOCK_POISONED)
-        }
+        safe_rwlock_write(inner)
     }
 }
 
+/// Default construction for [`PersistentRawPcmPlayer`].
 impl Default for PersistentRawPcmPlayer {
     /// Creates an idle persistent raw-PCM audio sink handle.
     ///
@@ -212,6 +280,7 @@ impl Default for PersistentRawPcmPlayer {
     }
 }
 
+/// Inherent implementation of [`PersistentRawPcmPlayer`].
 impl PersistentRawPcmPlayer {
     /// Creates a new persistent raw-PCM audio player handle backed by `tokio::sync::RwLock`.
     ///
@@ -399,13 +468,17 @@ impl PersistentRawPcmPlayer {
         {
             let sink: Self = self.clone();
             let _: JoinHandle<()> = spawn(move || {
-                let rate: u32 = {
-                    let guard: RwLockReadGuard<'_, PersistentRawPcmSinkInner> = sink.read_inner();
-                    guard.sample_rate_hz.max(8_000)
-                };
-                let samples: Vec<i16> = generate_earcon_pcm_i16(kind, rate);
-                let bytes: Vec<u8> = pcm_i16_to_le_bytes(&samples);
-                let _: Result<(), String> = sink.write_pcm(rate, &bytes);
+                let _: Result<(), Box<dyn Any + Send>> =
+                    catch_unwind(AssertUnwindSafe(move || {
+                        let rate: u32 = {
+                            let guard: RwLockReadGuard<'_, PersistentRawPcmSinkInner> =
+                                sink.read_inner();
+                            guard.sample_rate_hz.max(8_000)
+                        };
+                        let samples: Vec<i16> = generate_earcon_pcm_i16(kind, rate);
+                        let bytes: Vec<u8> = pcm_i16_to_le_bytes(&samples);
+                        let _: Result<(), String> = sink.write_pcm(rate, &bytes);
+                    }));
             });
         }
         #[cfg(target_arch = "wasm32")]
@@ -447,21 +520,7 @@ impl PersistentRawPcmPlayer {
     /// - `RwLockReadGuard<'_, PersistentRawPcmSinkInner>` - Shared read guard.
     fn read_inner(&self) -> RwLockReadGuard<'_, PersistentRawPcmSinkInner> {
         let Self { inner } = self;
-        if let Ok(guard) = inner.try_read() {
-            return guard;
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            if Handle::try_current().is_ok() {
-                block_in_place(|| inner.blocking_read())
-            } else {
-                inner.blocking_read()
-            }
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            inner.try_read().expect(ERR_RUNTIME_LOCK_POISONED)
-        }
+        safe_rwlock_read(inner)
     }
 
     /// Acquires an exclusive write guard over the raw-PCM sink state.
@@ -472,17 +531,11 @@ impl PersistentRawPcmPlayer {
     #[cfg(not(target_arch = "wasm32"))]
     fn write_inner(&self) -> RwLockWriteGuard<'_, PersistentRawPcmSinkInner> {
         let Self { inner } = self;
-        if let Ok(guard) = inner.try_write() {
-            return guard;
-        }
-        if Handle::try_current().is_ok() {
-            block_in_place(|| inner.blocking_write())
-        } else {
-            inner.blocking_write()
-        }
+        safe_rwlock_write(inner)
     }
 }
 
+/// Default construction for [`PersistentPiperDaemon`].
 impl Default for PersistentPiperDaemon {
     /// Creates an unstarted persistent Piper streaming daemon handle.
     ///
@@ -494,6 +547,7 @@ impl Default for PersistentPiperDaemon {
     }
 }
 
+/// Inherent implementation of [`PersistentPiperDaemon`].
 impl PersistentPiperDaemon {
     /// Creates a new persistent streaming Piper daemon handle backed by `tokio::sync::RwLock`.
     ///
@@ -718,21 +772,7 @@ impl PersistentPiperDaemon {
     /// - `RwLockReadGuard<'_, PersistentPiperDaemonInner>` - Shared read guard.
     fn read_inner(&self) -> RwLockReadGuard<'_, PersistentPiperDaemonInner> {
         let Self { inner } = self;
-        if let Ok(guard) = inner.try_read() {
-            return guard;
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            if Handle::try_current().is_ok() {
-                block_in_place(|| inner.blocking_read())
-            } else {
-                inner.blocking_read()
-            }
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            inner.try_read().expect(ERR_RUNTIME_LOCK_POISONED)
-        }
+        safe_rwlock_read(inner)
     }
 
     /// Acquires an exclusive write guard over the Piper daemon state.
@@ -743,17 +783,11 @@ impl PersistentPiperDaemon {
     #[cfg(not(target_arch = "wasm32"))]
     fn write_inner(&self) -> RwLockWriteGuard<'_, PersistentPiperDaemonInner> {
         let Self { inner } = self;
-        if let Ok(guard) = inner.try_write() {
-            return guard;
-        }
-        if Handle::try_current().is_ok() {
-            block_in_place(|| inner.blocking_write())
-        } else {
-            inner.blocking_write()
-        }
+        safe_rwlock_write(inner)
     }
 }
 
+/// Implements [`Drop`] for [`PersistentRawPcmSinkInner`].
 impl Drop for PersistentRawPcmSinkInner {
     /// Terminates any lingering `ffplay` raw-PCM sink process when the voice engine drops.
     fn drop(&mut self) {
@@ -762,6 +796,7 @@ impl Drop for PersistentRawPcmSinkInner {
     }
 }
 
+/// Implements [`Drop`] for [`PersistentPiperDaemonInner`].
 impl Drop for PersistentPiperDaemonInner {
     /// Terminates any lingering `piper --output-raw` streaming daemon when the voice engine drops.
     fn drop(&mut self) {
@@ -770,6 +805,7 @@ impl Drop for PersistentPiperDaemonInner {
     }
 }
 
+/// Inherent implementation of [`OrderedPcmPlaybackQueue`].
 impl OrderedPcmPlaybackQueue {
     /// Creates an empty ordered playback queue pinned to `generation_id`.
     ///
@@ -856,6 +892,7 @@ impl OrderedPcmPlaybackQueue {
     }
 }
 
+/// Inherent implementation of [`VoiceEngineInner`].
 impl VoiceEngineInner {
     /// Polls any active playback child process and cleans up finished temporary audio files.
     ///
@@ -958,6 +995,7 @@ impl VoiceEngineInner {
     fn stop_playback_locked(&mut self) {}
 }
 
+/// Inherent implementation of [`VoiceEngineHandle`].
 impl VoiceEngineHandle {
     /// Creates a new thread-safe open-source voice engine handle backed by `config` and `models_dir`.
     ///
@@ -1093,50 +1131,56 @@ impl VoiceEngineHandle {
         {
             let engine: Self = self.clone();
             let _: JoinHandle<()> = spawn(move || {
-                let (cfg, models_dir, sink, piper): (
-                    VoiceConfig,
-                    PathBuf,
-                    PersistentRawPcmPlayer,
-                    PersistentPiperDaemon,
-                ) = {
-                    let guard: RwLockReadGuard<'_, VoiceEngineInner> = engine.read_inner();
-                    (
-                        guard.config.clone(),
-                        guard.models_dir.clone(),
-                        guard.pcm_player.clone(),
-                        guard.piper_daemon.clone(),
-                    )
-                };
-                let runners: Vec<String> = list_open_source_voice_runners();
-                {
-                    let mut guard: RwLockWriteGuard<'_, VoiceEngineInner> = engine.write_inner();
-                    guard.cached_runners = runners;
-                    guard.runners_loaded = true;
-                }
-                let _: Result<(), String> = sink.ensure_warm(VOICE_DEFAULT_RAW_PCM_RATE);
-                let _: Result<(), String> = warmup_warm_sherpa_tts(&cfg, &models_dir);
-                if let Some(piper_model) =
-                    PersistentPiperDaemon::resolve_streamable_model(&cfg, &models_dir)
-                {
-                    let _: Result<(), String> =
-                        piper.ensure_warm(&piper_model, cfg.get_tts_rate(), sink.clone());
-                }
-                if let Some(stt_spec) =
-                    find_voice_model_spec(cfg.get_active_stt_model_id().as_str())
-                {
-                    let stt_path: PathBuf = resolve_voice_model_path(&models_dir, &stt_spec);
-                    if stt_path.is_file() {
-                        warm_file_os_page_cache(&stt_path, VOICE_PREWARM_MAX_BYTES);
-                    }
-                }
-                if let Some(tts_spec) =
-                    find_voice_model_spec(cfg.get_active_tts_model_id().as_str())
-                {
-                    let tts_path: PathBuf = resolve_voice_model_path(&models_dir, &tts_spec);
-                    if tts_path.is_file() {
-                        warm_file_os_page_cache(&tts_path, VOICE_PREWARM_MAX_BYTES);
-                    }
-                }
+                let _: Result<(), Box<dyn Any + Send>> =
+                    catch_unwind(AssertUnwindSafe(move || {
+                        let (cfg, models_dir, sink, piper): (
+                            VoiceConfig,
+                            PathBuf,
+                            PersistentRawPcmPlayer,
+                            PersistentPiperDaemon,
+                        ) = {
+                            let guard: RwLockReadGuard<'_, VoiceEngineInner> = engine.read_inner();
+                            (
+                                guard.config.clone(),
+                                guard.models_dir.clone(),
+                                guard.pcm_player.clone(),
+                                guard.piper_daemon.clone(),
+                            )
+                        };
+                        let runners: Vec<String> = list_open_source_voice_runners();
+                        {
+                            let mut guard: RwLockWriteGuard<'_, VoiceEngineInner> =
+                                engine.write_inner();
+                            guard.cached_runners = runners;
+                            guard.runners_loaded = true;
+                        }
+                        let _: Result<(), String> = sink.ensure_warm(VOICE_DEFAULT_RAW_PCM_RATE);
+                        let _: Result<(), String> = warmup_warm_sherpa_tts(&cfg, &models_dir);
+                        if let Some(piper_model) =
+                            PersistentPiperDaemon::resolve_streamable_model(&cfg, &models_dir)
+                        {
+                            let _: Result<(), String> =
+                                piper.ensure_warm(&piper_model, cfg.get_tts_rate(), sink.clone());
+                        }
+                        if let Some(stt_spec) =
+                            find_voice_model_spec(cfg.get_active_stt_model_id().as_str())
+                        {
+                            let stt_path: PathBuf =
+                                resolve_voice_model_path(&models_dir, &stt_spec);
+                            if stt_path.is_file() {
+                                warm_file_os_page_cache(&stt_path, VOICE_PREWARM_MAX_BYTES);
+                            }
+                        }
+                        if let Some(tts_spec) =
+                            find_voice_model_spec(cfg.get_active_tts_model_id().as_str())
+                        {
+                            let tts_path: PathBuf =
+                                resolve_voice_model_path(&models_dir, &tts_spec);
+                            if tts_path.is_file() {
+                                warm_file_os_page_cache(&tts_path, VOICE_PREWARM_MAX_BYTES);
+                            }
+                        }
+                    }));
             });
         }
     }
@@ -1764,21 +1808,7 @@ impl VoiceEngineHandle {
     /// - `RwLockReadGuard<'_, VoiceEngineInner>` - Shared read guard over internal voice state.
     fn read_inner(&self) -> RwLockReadGuard<'_, VoiceEngineInner> {
         let Self { inner } = self;
-        if let Ok(guard) = inner.try_read() {
-            return guard;
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            if Handle::try_current().is_ok() {
-                block_in_place(|| inner.blocking_read())
-            } else {
-                inner.blocking_read()
-            }
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            inner.try_read().expect(ERR_RUNTIME_LOCK_POISONED)
-        }
+        safe_rwlock_read(inner)
     }
 
     /// Acquires an exclusive write guard on the internal `tokio::sync::RwLock`.
@@ -1788,21 +1818,7 @@ impl VoiceEngineHandle {
     /// - `RwLockWriteGuard<'_, VoiceEngineInner>` - Exclusive write guard over internal voice state.
     fn write_inner(&self) -> RwLockWriteGuard<'_, VoiceEngineInner> {
         let Self { inner } = self;
-        if let Ok(guard) = inner.try_write() {
-            return guard;
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            if Handle::try_current().is_ok() {
-                block_in_place(|| inner.blocking_write())
-            } else {
-                inner.blocking_write()
-            }
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            inner.try_write().expect(ERR_RUNTIME_LOCK_POISONED)
-        }
+        safe_rwlock_write(inner)
     }
 
     /// Records or clears the most recent runtime voice error message.
@@ -1816,6 +1832,7 @@ impl VoiceEngineHandle {
     }
 }
 
+/// Default construction for [`VoiceActivityDetector`].
 impl Default for VoiceActivityDetector {
     /// Creates a 16 kHz adaptive mono VAD configured with `Turbo` (`280ms`) ultra-low-latency endpointing and 200ms pre-roll.
     ///
@@ -1831,6 +1848,7 @@ impl Default for VoiceActivityDetector {
     }
 }
 
+/// Inherent implementation of [`VoiceActivityDetector`].
 impl VoiceActivityDetector {
     /// Creates a configurable pure-Rust adaptive noise-floor voice activity detector with 200ms pre-roll ring buffer.
     ///
@@ -2157,6 +2175,7 @@ impl VoiceActivityDetector {
     }
 }
 
+/// Inherent implementation of [`SentenceStreamSplitter`].
 impl SentenceStreamSplitter {
     /// Creates an empty adaptive dual-tier streaming clause/sentence splitter armed in First-Clause Fast-Start mode.
     ///
@@ -2506,6 +2525,7 @@ impl SentenceStreamSplitter {
     }
 }
 
+/// Inherent implementation of [`VoiceCallController`].
 impl VoiceCallController {
     /// Creates a new ultra-low-latency Voice Call controller backed by `tokio::sync::RwLock` and `tokio::sync::Notify` (zero `std::sync::Mutex`).
     ///
@@ -2525,6 +2545,7 @@ impl VoiceCallController {
             started_at: None,
             muted: false,
             speaker_enabled: true,
+            audio_output_route: detect_active_audio_output_route(),
             user_transcript: String::new(),
             interim_transcript: String::new(),
             ai_transcript: String::new(),
@@ -2649,6 +2670,7 @@ impl VoiceCallController {
             }
             guard.muted = false;
             guard.speaker_enabled = true;
+            guard.audio_output_route = detect_active_audio_output_route();
             guard.user_transcript.clear();
             guard.interim_transcript.clear();
             guard.ai_transcript.clear();
@@ -2684,6 +2706,52 @@ impl VoiceCallController {
         self.snapshot()
     }
 
+    /// Returns the currently active hardware [`AudioOutputRoute`] for this voice call session.
+    ///
+    /// # Returns
+    ///
+    /// - `AudioOutputRoute` - Active audio output route.
+    #[must_use]
+    pub fn active_audio_output_route(&self) -> AudioOutputRoute {
+        let detected: AudioOutputRoute = detect_active_audio_output_route();
+        let current: AudioOutputRoute = self.read_call_inner().audio_output_route;
+        if detected.is_external_headset() && current != detected {
+            return detected;
+        }
+        current
+    }
+
+    /// Switches the voice call's hardware audio output route cleanly via the platform audio router.
+    ///
+    /// # Arguments
+    ///
+    /// - `AudioOutputRoute` - Desired audio output route (`Speaker`, `Earpiece`, `Headphones`, or `Bluetooth`).
+    ///
+    /// # Returns
+    ///
+    /// - `AudioOutputRoute` - Resulting active audio output route.
+    pub fn set_audio_output_route(&self, route: AudioOutputRoute) -> AudioOutputRoute {
+        let applied: AudioOutputRoute = set_audio_output_route(route);
+        let mut guard: RwLockWriteGuard<'_, VoiceCallInner> = self.write_call_inner();
+        guard.audio_output_route = applied;
+        guard.speaker_enabled = true;
+        applied
+    }
+
+    /// Cycles the voice call's active audio output route (honoring connected Bluetooth/wired headsets, or toggling `Speaker <-> Earpiece`).
+    ///
+    /// # Returns
+    ///
+    /// - `AudioOutputRoute` - Newly active audio output route.
+    pub fn cycle_audio_output_route(&self) -> AudioOutputRoute {
+        let current: AudioOutputRoute = self.active_audio_output_route();
+        let next_route: AudioOutputRoute = cycle_audio_output_route(current);
+        let mut guard: RwLockWriteGuard<'_, VoiceCallInner> = self.write_call_inner();
+        guard.audio_output_route = next_route;
+        guard.speaker_enabled = true;
+        next_route
+    }
+
     /// Enables or disables live call speaker audio output without ending the active call or stopping STT/LLM processing.
     ///
     /// # Arguments
@@ -2695,9 +2763,20 @@ impl VoiceCallController {
     /// - `bool` - Resulting speaker output state.
     pub fn set_speaker_enabled(&self, enabled: bool) -> bool {
         let Self { engine, .. } = self;
+        let detected: AudioOutputRoute = detect_active_audio_output_route();
+        let target_route: AudioOutputRoute = if enabled {
+            if detected.is_external_headset() {
+                detected
+            } else {
+                set_audio_output_route(AudioOutputRoute::Speaker)
+            }
+        } else {
+            AudioOutputRoute::Earpiece
+        };
         {
             let mut guard: RwLockWriteGuard<'_, VoiceCallInner> = self.write_call_inner();
             guard.speaker_enabled = enabled;
+            guard.audio_output_route = target_route;
         }
         if !enabled {
             engine.stop_speaking();
@@ -2741,6 +2820,7 @@ impl VoiceCallController {
             }
             guard.muted = false;
             guard.speaker_enabled = true;
+            guard.audio_output_route = detect_active_audio_output_route();
             guard.interim_transcript.clear();
             guard.waveform_bars = vec![0.0; VOICE_CALL_WAVEFORM_BARS];
             guard.energy_level = 0.0;
@@ -3311,91 +3391,100 @@ impl VoiceCallController {
                         }
                         return;
                     };
-                    rt.block_on(async move {
-                        loop {
-                            let next_item: Option<TtsQueuedChunk> = {
-                                let mut guard: RwLockWriteGuard<'_, VoiceCallInner> =
-                                    controller.inner.write().await;
-                                if guard.state == VoiceCallState::Inactive {
-                                    break;
-                                }
-                                guard.tts_queue.pop_front()
-                            };
-                            if let Some(chunk) = next_item {
-                                let cfg: VoiceConfig = controller.engine.config();
-                                let models_dir: PathBuf = controller.engine.models_dir();
-                                if let Some(piper_model) =
-                                    PersistentPiperDaemon::resolve_streamable_model(
-                                        &cfg,
-                                        &models_dir,
-                                    )
-                                {
-                                    let sink: PersistentRawPcmPlayer =
-                                        controller.engine.pcm_player();
-                                    let daemon: PersistentPiperDaemon =
-                                        controller.engine.piper_daemon();
-                                    let start_t: Instant = Instant::now();
-                                    if daemon
-                                        .ensure_warm(&piper_model, cfg.get_tts_rate(), sink)
-                                        .is_ok()
-                                        && daemon.send_sentence(&chunk.text).is_ok()
-                                    {
-                                        if chunk.is_first_of_turn {
-                                            controller
-                                                .record_first_audio_reached(
-                                                    chunk.generation_id,
-                                                    start_t.elapsed().as_millis() as u64,
-                                                )
-                                                .await;
+                    let _: Result<(), Box<dyn Any + Send>> =
+                        catch_unwind(AssertUnwindSafe(move || {
+                            rt.block_on(async move {
+                                loop {
+                                    let next_item: Option<TtsQueuedChunk> = {
+                                        let mut guard: RwLockWriteGuard<'_, VoiceCallInner> =
+                                            controller.inner.write().await;
+                                        if guard.state == VoiceCallState::Inactive {
+                                            break;
+                                        }
+                                        guard.tts_queue.pop_front()
+                                    };
+                                    if let Some(chunk) = next_item {
+                                        let cfg: VoiceConfig = controller.engine.config();
+                                        let models_dir: PathBuf = controller.engine.models_dir();
+                                        if let Some(piper_model) =
+                                            PersistentPiperDaemon::resolve_streamable_model(
+                                                &cfg,
+                                                &models_dir,
+                                            )
+                                        {
+                                            let sink: PersistentRawPcmPlayer =
+                                                controller.engine.pcm_player();
+                                            let daemon: PersistentPiperDaemon =
+                                                controller.engine.piper_daemon();
+                                            let start_t: Instant = Instant::now();
+                                            if daemon
+                                                .ensure_warm(&piper_model, cfg.get_tts_rate(), sink)
+                                                .is_ok()
+                                                && daemon.send_sentence(&chunk.text).is_ok()
+                                            {
+                                                if chunk.is_first_of_turn {
+                                                    controller
+                                                        .record_first_audio_reached(
+                                                            chunk.generation_id,
+                                                            start_t.elapsed().as_millis() as u64,
+                                                        )
+                                                        .await;
+                                                }
+                                                continue;
+                                            }
+                                        }
+                                        match controller.engine.synthesize_pcm_cached(&chunk.text) {
+                                            Ok((audio, synth_ms, from_cache)) => {
+                                                let ready_chunk: SynthesizedPcmChunk =
+                                                    SynthesizedPcmChunk::new(
+                                                        chunk.seq,
+                                                        chunk.generation_id,
+                                                        audio.get_sample_rate_hz(),
+                                                        Arc::clone(audio.get_pcm_bytes()),
+                                                        synth_ms,
+                                                        from_cache,
+                                                        chunk.is_first_of_turn,
+                                                    );
+                                                let pushed: bool = {
+                                                    let mut guard: RwLockWriteGuard<
+                                                        '_,
+                                                        VoiceCallInner,
+                                                    > = controller.inner.write().await;
+                                                    guard
+                                                        .playback_queue
+                                                        .push_synthesized(ready_chunk)
+                                                };
+                                                if pushed {
+                                                    controller.playback_notify.notify_one();
+                                                }
+                                            }
+                                            Err(err) => {
+                                                let mut guard: RwLockWriteGuard<
+                                                    '_,
+                                                    VoiceCallInner,
+                                                > = controller.inner.write().await;
+                                                if guard.generation_id == chunk.generation_id
+                                                    && guard.state != VoiceCallState::Inactive
+                                                {
+                                                    guard.status_hint = err;
+                                                    guard.playback_queue.next_play_seq = guard
+                                                        .playback_queue
+                                                        .next_play_seq
+                                                        .max(chunk.seq.saturating_add(1));
+                                                }
+                                                controller.playback_notify.notify_one();
+                                            }
                                         }
                                         continue;
                                     }
+                                    let _: Result<(), _> = timeout(
+                                        Duration::from_millis(120),
+                                        controller.tts_notify.notified(),
+                                    )
+                                    .await;
                                 }
-                                match controller.engine.synthesize_pcm_cached(&chunk.text) {
-                                    Ok((audio, synth_ms, from_cache)) => {
-                                        let ready_chunk: SynthesizedPcmChunk =
-                                            SynthesizedPcmChunk::new(
-                                                chunk.seq,
-                                                chunk.generation_id,
-                                                audio.get_sample_rate_hz(),
-                                                Arc::clone(audio.get_pcm_bytes()),
-                                                synth_ms,
-                                                from_cache,
-                                                chunk.is_first_of_turn,
-                                            );
-                                        let pushed: bool = {
-                                            let mut guard: RwLockWriteGuard<'_, VoiceCallInner> =
-                                                controller.inner.write().await;
-                                            guard.playback_queue.push_synthesized(ready_chunk)
-                                        };
-                                        if pushed {
-                                            controller.playback_notify.notify_one();
-                                        }
-                                    }
-                                    Err(err) => {
-                                        let mut guard: RwLockWriteGuard<'_, VoiceCallInner> =
-                                            controller.inner.write().await;
-                                        if guard.generation_id == chunk.generation_id
-                                            && guard.state != VoiceCallState::Inactive
-                                        {
-                                            guard.status_hint = err;
-                                            guard.playback_queue.next_play_seq = guard
-                                                .playback_queue
-                                                .next_play_seq
-                                                .max(chunk.seq.saturating_add(1));
-                                        }
-                                        controller.playback_notify.notify_one();
-                                    }
-                                }
-                                continue;
-                            }
-                            let _: Result<(), _> = timeout(
-                                Duration::from_millis(120),
-                                controller.tts_notify.notified(),
-                            )
-                            .await;
-                        }
-                    });
+                            });
+                        }));
                     if is_primary {
                         running_flag.store(false, Ordering::Release);
                     }
@@ -3415,103 +3504,123 @@ impl VoiceCallController {
                     pb_flag.store(false, Ordering::Release);
                     return;
                 };
-                rt.block_on(async move {
-                    loop {
-                        let next_ready: Option<SynthesizedPcmChunk> = {
-                            let mut guard: RwLockWriteGuard<'_, VoiceCallInner> =
-                                controller.inner.write().await;
-                            if guard.state == VoiceCallState::Inactive {
-                                break;
-                            }
-                            guard.playback_queue.pop_next_ready()
-                        };
-                        if let Some(chunk) = next_ready {
-                            let gen_id: u64 = chunk.get_generation_id();
-                            let (still_valid, speaker_on): (bool, bool) = {
-                                let guard: RwLockReadGuard<'_, VoiceCallInner> =
-                                    controller.inner.read().await;
-                                (
-                                    guard.generation_id == gen_id
-                                        && guard.state != VoiceCallState::Inactive,
-                                    guard.speaker_enabled,
-                                )
-                            };
-                            if !still_valid {
-                                continue;
-                            }
-                            if chunk.get_is_first_of_turn() {
-                                controller
-                                    .record_first_audio_reached(gen_id, chunk.get_synth_ms())
-                                    .await;
-                            }
-                            if !speaker_on {
-                                continue;
-                            }
-                            let pcm_sink: PersistentRawPcmPlayer = controller.engine.pcm_player();
-                            let sr: u32 = chunk.get_sample_rate_hz();
-                            let pcm_slice: &[u8] = chunk.get_pcm_bytes().as_slice();
-                            if pcm_sink.write_pcm(sr, pcm_slice).is_err() {
-                                let wav_bytes: Vec<u8> = encode_pcm_le_to_wav_bytes(sr, pcm_slice);
-                                let tmp_wav: PathBuf =
-                                    make_voice_temp_path(VOICE_STEM_NEURAL_TTS, VOICE_WAV_EXT);
-                                if fs::write(&tmp_wav, &wav_bytes).is_ok() {
-                                    if let Ok(mut child) = play_wav_file(&tmp_wav) {
-                                        loop {
-                                            let keep_playing: bool = {
-                                                let guard: RwLockReadGuard<'_, VoiceCallInner> =
-                                                    controller.inner.read().await;
-                                                guard.generation_id == gen_id
-                                                    && guard.state != VoiceCallState::Inactive
-                                            };
-                                            if !keep_playing {
-                                                let _: Result<(), io::Error> = child.kill();
-                                                let _: Result<ExitStatus, io::Error> = child.wait();
-                                                break;
+                let _: Result<(), Box<dyn Any + Send>> =
+                    catch_unwind(AssertUnwindSafe(move || {
+                        rt.block_on(async move {
+                            loop {
+                                let next_ready: Option<SynthesizedPcmChunk> = {
+                                    let mut guard: RwLockWriteGuard<'_, VoiceCallInner> =
+                                        controller.inner.write().await;
+                                    if guard.state == VoiceCallState::Inactive {
+                                        break;
+                                    }
+                                    guard.playback_queue.pop_next_ready()
+                                };
+                                if let Some(chunk) = next_ready {
+                                    let gen_id: u64 = chunk.get_generation_id();
+                                    let (still_valid, speaker_on): (bool, bool) = {
+                                        let guard: RwLockReadGuard<'_, VoiceCallInner> =
+                                            controller.inner.read().await;
+                                        (
+                                            guard.generation_id == gen_id
+                                                && guard.state != VoiceCallState::Inactive,
+                                            guard.speaker_enabled,
+                                        )
+                                    };
+                                    if !still_valid {
+                                        continue;
+                                    }
+                                    if chunk.get_is_first_of_turn() {
+                                        controller
+                                            .record_first_audio_reached(
+                                                gen_id,
+                                                chunk.get_synth_ms(),
+                                            )
+                                            .await;
+                                    }
+                                    if !speaker_on {
+                                        continue;
+                                    }
+                                    let pcm_sink: PersistentRawPcmPlayer =
+                                        controller.engine.pcm_player();
+                                    let sr: u32 = chunk.get_sample_rate_hz();
+                                    let pcm_slice: &[u8] = chunk.get_pcm_bytes().as_slice();
+                                    if pcm_sink.write_pcm(sr, pcm_slice).is_err() {
+                                        let wav_bytes: Vec<u8> =
+                                            encode_pcm_le_to_wav_bytes(sr, pcm_slice);
+                                        let tmp_wav: PathBuf = make_voice_temp_path(
+                                            VOICE_STEM_NEURAL_TTS,
+                                            VOICE_WAV_EXT,
+                                        );
+                                        if fs::write(&tmp_wav, &wav_bytes).is_ok() {
+                                            if let Ok(mut child) = play_wav_file(&tmp_wav) {
+                                                loop {
+                                                    let keep_playing: bool = {
+                                                        let guard: RwLockReadGuard<
+                                                            '_,
+                                                            VoiceCallInner,
+                                                        > = controller.inner.read().await;
+                                                        guard.generation_id == gen_id
+                                                            && guard.state
+                                                                != VoiceCallState::Inactive
+                                                    };
+                                                    if !keep_playing {
+                                                        let _: Result<(), io::Error> = child.kill();
+                                                        let _: Result<ExitStatus, io::Error> =
+                                                            child.wait();
+                                                        break;
+                                                    }
+                                                    if matches!(
+                                                        child.try_wait(),
+                                                        Ok(Some(_)) | Err(_)
+                                                    ) {
+                                                        break;
+                                                    }
+                                                    sleep(Duration::from_millis(
+                                                        VOICE_CALL_WORKER_POLL_MS,
+                                                    ));
+                                                }
                                             }
-                                            if matches!(child.try_wait(), Ok(Some(_)) | Err(_)) {
-                                                break;
-                                            }
-                                            sleep(Duration::from_millis(VOICE_CALL_WORKER_POLL_MS));
+                                            let _: Result<(), io::Error> =
+                                                fs::remove_file(&tmp_wav);
                                         }
                                     }
-                                    let _: Result<(), io::Error> = fs::remove_file(&tmp_wav);
+                                    continue;
                                 }
-                            }
-                            continue;
-                        }
-                        let should_finish_speaking: bool = {
-                            let guard: RwLockReadGuard<'_, VoiceCallInner> =
-                                controller.inner.read().await;
-                            guard.state == VoiceCallState::Speaking
-                                && !guard.llm_stream_open
-                                && guard.tts_queue.is_empty()
-                                && guard.playback_queue.pending_count() == 0
-                                && !controller.engine.is_speaking()
-                        };
-                        if should_finish_speaking {
-                            let mut guard: RwLockWriteGuard<'_, VoiceCallInner> =
-                                controller.inner.write().await;
-                            if guard.state == VoiceCallState::Speaking
-                                && !guard.llm_stream_open
-                                && guard.tts_queue.is_empty()
-                                && guard.playback_queue.pending_count() == 0
-                                && !controller.engine.is_speaking()
-                            {
-                                guard.state = if guard.muted {
-                                    VoiceCallState::Muted
-                                } else {
-                                    VoiceCallState::Listening
+                                let should_finish_speaking: bool = {
+                                    let guard: RwLockReadGuard<'_, VoiceCallInner> =
+                                        controller.inner.read().await;
+                                    guard.state == VoiceCallState::Speaking
+                                        && !guard.llm_stream_open
+                                        && guard.tts_queue.is_empty()
+                                        && guard.playback_queue.pending_count() == 0
+                                        && !controller.engine.is_speaking()
                                 };
-                                guard.status_hint = VOICE_CALL_HINT_READY.to_string();
+                                if should_finish_speaking {
+                                    let mut guard: RwLockWriteGuard<'_, VoiceCallInner> =
+                                        controller.inner.write().await;
+                                    if guard.state == VoiceCallState::Speaking
+                                        && !guard.llm_stream_open
+                                        && guard.tts_queue.is_empty()
+                                        && guard.playback_queue.pending_count() == 0
+                                        && !controller.engine.is_speaking()
+                                    {
+                                        guard.state = if guard.muted {
+                                            VoiceCallState::Muted
+                                        } else {
+                                            VoiceCallState::Listening
+                                        };
+                                        guard.status_hint = VOICE_CALL_HINT_READY.to_string();
+                                    }
+                                }
+                                let _: Result<(), _> = timeout(
+                                    Duration::from_millis(VOICE_CALL_WORKER_POLL_MS * 4),
+                                    controller.playback_notify.notified(),
+                                )
+                                .await;
                             }
-                        }
-                        let _: Result<(), _> = timeout(
-                            Duration::from_millis(VOICE_CALL_WORKER_POLL_MS * 4),
-                            controller.playback_notify.notified(),
-                        )
-                        .await;
-                    }
-                });
+                        });
+                    }));
                 pb_flag.store(false, Ordering::Release);
             });
         }
@@ -3528,21 +3637,7 @@ impl VoiceCallController {
     /// - `RwLockReadGuard<'_, VoiceCallInner>` - Shared read guard.
     fn read_call_inner(&self) -> RwLockReadGuard<'_, VoiceCallInner> {
         let Self { inner, .. } = self;
-        if let Ok(guard) = inner.try_read() {
-            return guard;
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            if Handle::try_current().is_ok() {
-                block_in_place(|| inner.blocking_read())
-            } else {
-                inner.blocking_read()
-            }
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            inner.try_read().expect(ERR_RUNTIME_LOCK_POISONED)
-        }
+        safe_rwlock_read(inner)
     }
 
     /// Acquires an exclusive write guard on `VoiceCallInner`.
@@ -3552,20 +3647,6 @@ impl VoiceCallController {
     /// - `RwLockWriteGuard<'_, VoiceCallInner>` - Exclusive write guard.
     fn write_call_inner(&self) -> RwLockWriteGuard<'_, VoiceCallInner> {
         let Self { inner, .. } = self;
-        if let Ok(guard) = inner.try_write() {
-            return guard;
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            if Handle::try_current().is_ok() {
-                block_in_place(|| inner.blocking_write())
-            } else {
-                inner.blocking_write()
-            }
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            inner.try_write().expect(ERR_RUNTIME_LOCK_POISONED)
-        }
+        safe_rwlock_write(inner)
     }
 }

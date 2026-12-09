@@ -68,9 +68,9 @@ DEVTOOLS_MARKERS = [
 
 STYLES_LIGHT_XML = """<?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="euv_launch_bg">#FAFAFA</color>
-    <style name="EuvLaunchTheme" parent="@android:style/Theme.DeviceDefault.Light.NoActionBar">
-        <item name="android:windowBackground">@color/euv_launch_bg</item>
+    <color name="euv_agent_launch_bg">#FAFAFA</color>
+    <style name="EuvAgentLaunchTheme" parent="@android:style/Theme.DeviceDefault.Light.NoActionBar">
+        <item name="android:windowBackground">@color/euv_agent_launch_bg</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:enforceStatusBarContrast">false</item>
@@ -81,9 +81,9 @@ STYLES_LIGHT_XML = """<?xml version="1.0" encoding="utf-8"?>
 
 STYLES_NIGHT_XML = """<?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="euv_launch_bg">#09090B</color>
-    <style name="EuvLaunchTheme" parent="@android:style/Theme.DeviceDefault.NoActionBar">
-        <item name="android:windowBackground">@color/euv_launch_bg</item>
+    <color name="euv_agent_launch_bg">#09090B</color>
+    <style name="EuvAgentLaunchTheme" parent="@android:style/Theme.DeviceDefault.NoActionBar">
+        <item name="android:windowBackground">@color/euv_agent_launch_bg</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:enforceStatusBarContrast">false</item>
@@ -94,9 +94,9 @@ STYLES_NIGHT_XML = """<?xml version="1.0" encoding="utf-8"?>
 
 STYLES_V31_XML = """<?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="EuvLaunchTheme" parent="@android:style/Theme.DeviceDefault.Light.NoActionBar">
-        <item name="android:windowBackground">@color/euv_launch_bg</item>
-        <item name="android:windowSplashScreenBackground">@color/euv_launch_bg</item>
+    <style name="EuvAgentLaunchTheme" parent="@android:style/Theme.DeviceDefault.Light.NoActionBar">
+        <item name="android:windowBackground">@color/euv_agent_launch_bg</item>
+        <item name="android:windowSplashScreenBackground">@color/euv_agent_launch_bg</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:enforceStatusBarContrast">false</item>
@@ -107,9 +107,9 @@ STYLES_V31_XML = """<?xml version="1.0" encoding="utf-8"?>
 
 STYLES_NIGHT_V31_XML = """<?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="EuvLaunchTheme" parent="@android:style/Theme.DeviceDefault.NoActionBar">
-        <item name="android:windowBackground">@color/euv_launch_bg</item>
-        <item name="android:windowSplashScreenBackground">@color/euv_launch_bg</item>
+    <style name="EuvAgentLaunchTheme" parent="@android:style/Theme.DeviceDefault.NoActionBar">
+        <item name="android:windowBackground">@color/euv_agent_launch_bg</item>
+        <item name="android:windowSplashScreenBackground">@color/euv_agent_launch_bg</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:enforceStatusBarContrast">false</item>
@@ -257,6 +257,7 @@ def render_manifest_xml(version: str, version_code: int, api_level: str) -> str:
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
@@ -274,10 +275,11 @@ def render_manifest_xml(version: str, version_code: int, api_level: str) -> str:
         android:usesCleartextTraffic="true"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
-        android:theme="@style/EuvLaunchTheme"
+        android:theme="@style/EuvAgentLaunchTheme"
         android:hardwareAccelerated="true">
         <activity
             android:name="{ACTIVITY_COMPONENT}"
+            android:taskAffinity="{PACKAGE_ID}"
             android:launchMode="singleTop"
             android:exported="true"
             android:windowSoftInputMode="adjustResize|stateHidden"
@@ -695,15 +697,18 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeHasActiveBa
     _cls: JObject,
     ptr: i64,
 ) -> i32 {
-    if ptr == 0 {
-        return 0;
-    }
-    let h: &EuvAndroidHandle = unsafe { &*(ptr as *const EuvAndroidHandle) };
-    if has_mobile_background_work(&h.state) {
-        1
-    } else {
-        0
-    }
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if ptr == 0 {
+            return 0;
+        }
+        let h: &EuvAndroidHandle = unsafe { &*(ptr as *const EuvAndroidHandle) };
+        if has_mobile_background_work(&h.state) {
+            1
+        } else {
+            0
+        }
+    }))
+    .unwrap_or(0)
 }
 
 #[unsafe(no_mangle)]
@@ -712,16 +717,19 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnForegroun
     _cls: JObject,
     ptr: i64,
 ) -> i32 {
-    if ptr == 0 {
-        return 0;
-    }
-    let _jni_guard: JniEnvGuard = JniEnvGuard::enter(env);
-    let h: &mut EuvAndroidHandle = unsafe { &mut *(ptr as *mut EuvAndroidHandle) };
-    if on_mobile_foreground_resume(&h.state) {
-        1
-    } else {
-        0
-    }
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if ptr == 0 {
+            return 0;
+        }
+        let _jni_guard: JniEnvGuard = JniEnvGuard::enter(env);
+        let h: &mut EuvAndroidHandle = unsafe { &mut *(ptr as *mut EuvAndroidHandle) };
+        if on_mobile_foreground_resume(&h.state) {
+            1
+        } else {
+            0
+        }
+    }))
+    .unwrap_or(0)
 }
 
 #[unsafe(no_mangle)]
@@ -730,17 +738,20 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativePollBackgro
     _cls: JObject,
     ptr: i64,
 ) -> i32 {
-    if ptr == 0 {
-        return 0;
-    }
-    let _jni_guard: JniEnvGuard = JniEnvGuard::enter(env);
-    let h: &mut EuvAndroidHandle = unsafe { &mut *(ptr as *mut EuvAndroidHandle) };
-    let _: bool = h.state.poll_mobile_runtime();
-    if has_mobile_background_work(&h.state) {
-        1
-    } else {
-        0
-    }
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if ptr == 0 {
+            return 0;
+        }
+        let _jni_guard: JniEnvGuard = JniEnvGuard::enter(env);
+        let h: &mut EuvAndroidHandle = unsafe { &mut *(ptr as *mut EuvAndroidHandle) };
+        let _: bool = h.state.poll_mobile_runtime();
+        if has_mobile_background_work(&h.state) {
+            1
+        } else {
+            0
+        }
+    }))
+    .unwrap_or(0)
 }
 
 #[unsafe(no_mangle)]
@@ -750,17 +761,20 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnWorkspace
     ptr: i64,
     utf8_bytes: JByteArray,
 ) -> i32 {
-    if ptr == 0 {
-        return 0;
-    }
-    let _jni_guard: JniEnvGuard = JniEnvGuard::enter(env);
-    let h: &mut EuvAndroidHandle = unsafe { &mut *(ptr as *mut EuvAndroidHandle) };
-    let picked: String = read_jni_utf8(env, utf8_bytes).unwrap_or_default();
-    if on_mobile_workspace_directory_picked(&h.state, &picked) {
-        1
-    } else {
-        0
-    }
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if ptr == 0 {
+            return 0;
+        }
+        let _jni_guard: JniEnvGuard = JniEnvGuard::enter(env);
+        let h: &mut EuvAndroidHandle = unsafe { &mut *(ptr as *mut EuvAndroidHandle) };
+        let picked: String = read_jni_utf8(env, utf8_bytes).unwrap_or_default();
+        if on_mobile_workspace_directory_picked(&h.state, &picked) {
+            1
+        } else {
+            0
+        }
+    }))
+    .unwrap_or(0)
 }
 
 #[unsafe(no_mangle)]
@@ -770,17 +784,20 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnQrCodeSca
     ptr: i64,
     utf8_bytes: JByteArray,
 ) -> i32 {
-    if ptr == 0 {
-        return 0;
-    }
-    let _jni_guard: JniEnvGuard = JniEnvGuard::enter(env);
-    let h: &mut EuvAndroidHandle = unsafe { &mut *(ptr as *mut EuvAndroidHandle) };
-    let payload: String = read_jni_utf8(env, utf8_bytes).unwrap_or_default();
-    if on_mobile_qr_code_scanned(&h.state, &payload) {
-        1
-    } else {
-        0
-    }
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if ptr == 0 {
+            return 0;
+        }
+        let _jni_guard: JniEnvGuard = JniEnvGuard::enter(env);
+        let h: &mut EuvAndroidHandle = unsafe { &mut *(ptr as *mut EuvAndroidHandle) };
+        let payload: String = read_jni_utf8(env, utf8_bytes).unwrap_or_default();
+        if on_mobile_qr_code_scanned(&h.state, &payload) {
+            1
+        } else {
+            0
+        }
+    }))
+    .unwrap_or(0)
 }
 
 #[unsafe(no_mangle)]
@@ -790,17 +807,20 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnPersisten
     ptr: i64,
     utf8_bytes: JByteArray,
 ) -> i32 {
-    if ptr == 0 {
-        return 0;
-    }
-    let _jni_guard: JniEnvGuard = JniEnvGuard::enter(env);
-    let h: &mut EuvAndroidHandle = unsafe { &mut *(ptr as *mut EuvAndroidHandle) };
-    let persistent_home: String = read_jni_utf8(env, utf8_bytes).unwrap_or_default();
-    if on_mobile_persistent_storage_ready(&h.state, &persistent_home) {
-        1
-    } else {
-        0
-    }
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if ptr == 0 {
+            return 0;
+        }
+        let _jni_guard: JniEnvGuard = JniEnvGuard::enter(env);
+        let h: &mut EuvAndroidHandle = unsafe { &mut *(ptr as *mut EuvAndroidHandle) };
+        let persistent_home: String = read_jni_utf8(env, utf8_bytes).unwrap_or_default();
+        if on_mobile_persistent_storage_ready(&h.state, &persistent_home) {
+            1
+        } else {
+            0
+        }
+    }))
+    .unwrap_or(0)
 }
 
 #[unsafe(no_mangle)]
@@ -812,19 +832,22 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnVisionFra
     facing_bytes: JByteArray,
     base64_jpeg_bytes: JByteArray,
 ) -> i32 {
-    if ptr == 0 {
-        return 0;
-    }
-    let _jni_guard: JniEnvGuard = JniEnvGuard::enter(env);
-    let h: &mut EuvAndroidHandle = unsafe { &mut *(ptr as *mut EuvAndroidHandle) };
-    let source: String = read_jni_utf8(env, source_bytes).unwrap_or_default();
-    let facing: String = read_jni_utf8(env, facing_bytes).unwrap_or_default();
-    let base64_jpeg: String = read_jni_utf8(env, base64_jpeg_bytes).unwrap_or_default();
-    if on_mobile_vision_frame_captured(&h.state, &source, &facing, &base64_jpeg) {
-        1
-    } else {
-        0
-    }
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if ptr == 0 {
+            return 0;
+        }
+        let _jni_guard: JniEnvGuard = JniEnvGuard::enter(env);
+        let h: &mut EuvAndroidHandle = unsafe { &mut *(ptr as *mut EuvAndroidHandle) };
+        let source: String = read_jni_utf8(env, source_bytes).unwrap_or_default();
+        let facing: String = read_jni_utf8(env, facing_bytes).unwrap_or_default();
+        let base64_jpeg: String = read_jni_utf8(env, base64_jpeg_bytes).unwrap_or_default();
+        if on_mobile_vision_frame_captured(&h.state, &source, &facing, &base64_jpeg) {
+            1
+        } else {
+            0
+        }
+    }))
+    .unwrap_or(0)
 }
 
 #[unsafe(no_mangle)]
@@ -834,20 +857,24 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnAttachmen
     ptr: i64,
     path_bytes: JByteArray,
 ) -> i32 {
-    if ptr == 0 {
-        return 0;
-    }
-    let _jni_guard: JniEnvGuard = JniEnvGuard::enter(env);
-    let h: &mut EuvAndroidHandle = unsafe { &mut *(ptr as *mut EuvAndroidHandle) };
-    let path: String = read_jni_utf8(env, path_bytes).unwrap_or_default();
-    if on_mobile_attachment_picked(&h.state, &path) {
-        1
-    } else {
-        0
-    }
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if ptr == 0 {
+            return 0;
+        }
+        let _jni_guard: JniEnvGuard = JniEnvGuard::enter(env);
+        let h: &mut EuvAndroidHandle = unsafe { &mut *(ptr as *mut EuvAndroidHandle) };
+        let path: String = read_jni_utf8(env, path_bytes).unwrap_or_default();
+        if on_mobile_attachment_picked(&h.state, &path) {
+            1
+        } else {
+            0
+        }
+    }))
+    .unwrap_or(0)
 }
 """
-    host_lib_rs = host_lib_rs.replace("Java_dev_euv_showcase_EuvNativeBridge_", "Java_dev_euv_agent_EuvNativeBridge_")
+    jni_pkg_prefix = f"Java_{PACKAGE_ID.replace('.', '_')}_EuvNativeBridge_"
+    host_lib_rs = host_lib_rs.replace("Java_dev_euv_showcase_EuvNativeBridge_", jni_pkg_prefix)
 
     for forbidden in ("euv_example", "ShowcaseState", "create_showcase_app_for_platform", "Java_dev_euv_showcase_"):
         if forbidden in host_lib_rs:
@@ -921,6 +948,34 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnAttachmen
             "        }\n"
             "        return false;\n"
             "    }\n\n"
+            "    public static boolean playAndroidWavFile(String wavPath) {\n"
+            "        Activity act = currentHostActivity();\n"
+            "        if (act instanceof EuvActivity && !act.isFinishing() && !act.isDestroyed()) {\n"
+            "            return ((EuvActivity) act).playAndroidWavFile(wavPath);\n"
+            "        }\n"
+            "        return false;\n"
+            "    }\n\n"
+            "    public static boolean stopAndroidWavPlayback() {\n"
+            "        Activity act = currentHostActivity();\n"
+            "        if (act instanceof EuvActivity && !act.isFinishing() && !act.isDestroyed()) {\n"
+            "            return ((EuvActivity) act).stopAndroidWavPlayback();\n"
+            "        }\n"
+            "        return false;\n"
+            "    }\n\n"
+            "    public static String getActiveAudioOutputRoute() {\n"
+            "        Activity act = currentHostActivity();\n"
+            "        if (act instanceof EuvActivity && !act.isFinishing() && !act.isDestroyed()) {\n"
+            "            return ((EuvActivity) act).getActiveAudioOutputRoute();\n"
+            "        }\n"
+            '        return "speaker";\n'
+            "    }\n\n"
+            "    public static String setAudioOutputRoute(String route) {\n"
+            "        Activity act = currentHostActivity();\n"
+            "        if (act instanceof EuvActivity && !act.isFinishing() && !act.isDestroyed()) {\n"
+            "            return ((EuvActivity) act).setAudioOutputRoute(route);\n"
+            "        }\n"
+            '        return "speaker";\n'
+            "    }\n\n"
             "    public static boolean requestFrameWakeup() {"
         ),
         "bridge audio permission helpers",
@@ -990,6 +1045,24 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnAttachmen
             "                        }\n"
             "                        break;\n"
             "                    }\n"
+            '                    case "play_wav": {\n'
+            "                        if (act instanceof EuvActivity) {\n"
+            "                            ((EuvActivity) act).playAndroidWavFile(arg1);\n"
+            "                        }\n"
+            "                        break;\n"
+            "                    }\n"
+            '                    case "stop_wav": {\n'
+            "                        if (act instanceof EuvActivity) {\n"
+            "                            ((EuvActivity) act).stopAndroidWavPlayback();\n"
+            "                        }\n"
+            "                        break;\n"
+            "                    }\n"
+            '                    case "set_audio_route": {\n'
+            "                        if (act instanceof EuvActivity) {\n"
+            "                            ((EuvActivity) act).setAudioOutputRoute(arg1);\n"
+            "                        }\n"
+            "                        break;\n"
+            "                    }\n"
             '                    case "permission": {'
         ),
         "bridge record_audio and pick_directory actions",
@@ -1031,10 +1104,16 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnAttachmen
             "import android.hardware.camera2.CaptureRequest;\n"
             "import android.hardware.display.DisplayManager;\n"
             "import android.hardware.display.VirtualDisplay;\n"
+            "import android.media.AudioAttributes;\n"
+            "import android.media.AudioDeviceCallback;\n"
+            "import android.media.AudioDeviceInfo;\n"
+            "import android.media.AudioFocusRequest;\n"
             "import android.media.AudioFormat;\n"
+            "import android.media.AudioManager;\n"
             "import android.media.AudioRecord;\n"
             "import android.media.Image;\n"
             "import android.media.ImageReader;\n"
+            "import android.media.MediaPlayer;\n"
             "import android.media.MediaRecorder;\n"
             "import android.media.projection.MediaProjection;\n"
             "import android.media.projection.MediaProjectionManager;\n"
@@ -1059,6 +1138,7 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnAttachmen
             "import java.io.RandomAccessFile;\n"
             "import java.nio.ByteBuffer;\n"
             "import java.util.Collections;\n"
+            "import java.util.List;\n"
             "import java.util.concurrent.atomic.AtomicBoolean;\n"
             "import java.util.concurrent.atomic.AtomicReference;"
         ),
@@ -1093,6 +1173,20 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnAttachmen
             "    private Thread activeMicThread = null;\n"
             "    private volatile boolean micRecordingActive = false;\n"
             "    private volatile String pendingMicWavPath = null;\n"
+            "    private final Object wavPlayerLock = new Object();\n"
+            "    private MediaPlayer activeWavPlayer = null;\n"
+            "    private AudioFocusRequest activeAudioFocusRequest = null;\n"
+            "    private AudioDeviceCallback activeAudioDeviceCallback = null;\n"
+            "    private final AudioManager.OnAudioFocusChangeListener safeAudioFocusListener = focusChange -> {\n"
+            "        try {\n"
+            "            if (focusChange == AudioManager.AUDIOFOCUS_LOSS || focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {\n"
+            "                stopAndroidWavPlayback();\n"
+            "            }\n"
+            "            EuvNativeBridge.requestFrameWakeup();\n"
+            "        } catch (Throwable t) {\n"
+            '            Log.w("euv-audio", "Audio focus callback handled safely: " + t.getMessage());\n'
+            "        }\n"
+            "    };\n"
             "    private static final long FOREGROUND_RESUME_FOLLOWUP_MS = 80L;\n"
             "    private static final long BACKGROUND_WORK_POLL_MS = 500L;\n"
             "    private volatile boolean persistentStorageActive = false;\n\n"
@@ -1946,6 +2040,212 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnAttachmen
             "        writeLeInt(hdr, 40, dataBytes);\n"
             "        return hdr;\n"
             "    }\n\n"
+            "    private AudioAttributes buildVoiceAudioAttributes() {\n"
+            "        return new AudioAttributes.Builder()\n"
+            "            .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)\n"
+            "            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)\n"
+            "            .build();\n"
+            "    }\n\n"
+            "    private void ensureAudioDeviceCallbackRegistered() {\n"
+            "        try {\n"
+            "            if (activeAudioDeviceCallback != null) {\n"
+            "                return;\n"
+            "            }\n"
+            "            AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);\n"
+            "            if (am == null) {\n"
+            "                return;\n"
+            "            }\n"
+            "            AudioDeviceCallback cb = new AudioDeviceCallback() {\n"
+            "                @Override\n"
+            "                public void onAudioDevicesAdded(AudioDeviceInfo[] addedDevices) {\n"
+            "                    try { EuvNativeBridge.requestFrameWakeup(); } catch (Throwable ignored) {}\n"
+            "                }\n"
+            "                @Override\n"
+            "                public void onAudioDevicesRemoved(AudioDeviceInfo[] removedDevices) {\n"
+            "                    try { EuvNativeBridge.requestFrameWakeup(); } catch (Throwable ignored) {}\n"
+            "                }\n"
+            "            };\n"
+            "            am.registerAudioDeviceCallback(cb, new Handler(android.os.Looper.getMainLooper()));\n"
+            "            activeAudioDeviceCallback = cb;\n"
+            "        } catch (Throwable t) {\n"
+            '            Log.w("euv-audio", "registerAudioDeviceCallback skipped: " + t.getMessage());\n'
+            "        }\n"
+            "    }\n\n"
+            "    private void requestVoiceCallAudioFocus() {\n"
+            "        try {\n"
+            "            ensureAudioDeviceCallbackRegistered();\n"
+            "            AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);\n"
+            "            if (am == null) {\n"
+            "                return;\n"
+            "            }\n"
+            "            AudioFocusRequest req = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)\n"
+            "                .setAudioAttributes(buildVoiceAudioAttributes())\n"
+            "                .setAcceptsDelayedFocusGain(true)\n"
+            "                .setWillPauseWhenDucked(false)\n"
+            "                .setOnAudioFocusChangeListener(safeAudioFocusListener)\n"
+            "                .build();\n"
+            "            activeAudioFocusRequest = req;\n"
+            "            am.requestAudioFocus(req);\n"
+            "        } catch (Throwable t) {\n"
+            '            Log.w("euv-audio", "requestVoiceCallAudioFocus degraded safely: " + t.getMessage());\n'
+            "        }\n"
+            "    }\n\n"
+            "    private void abandonVoiceCallAudioFocus() {\n"
+            "        try {\n"
+            "            AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);\n"
+            "            if (am != null && activeAudioFocusRequest != null) {\n"
+            "                am.abandonAudioFocusRequest(activeAudioFocusRequest);\n"
+            "                activeAudioFocusRequest = null;\n"
+            "            }\n"
+            "        } catch (Throwable t) {\n"
+            '            Log.w("euv-audio", "abandonVoiceCallAudioFocus skipped: " + t.getMessage());\n'
+            "        }\n"
+            "    }\n\n"
+            "    @SuppressWarnings(\"deprecation\")\n"
+            "    public String getActiveAudioOutputRoute() {\n"
+            "        try {\n"
+            "            ensureAudioDeviceCallbackRegistered();\n"
+            "            AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);\n"
+            "            if (am == null) {\n"
+            '                return "speaker";\n'
+            "            }\n"
+            "            AudioDeviceInfo[] outputs = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS);\n"
+            "            if (outputs != null) {\n"
+            "                for (AudioDeviceInfo dev : outputs) {\n"
+            "                    int kind = dev.getType();\n"
+            "                    if (kind == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP\n"
+            "                        || kind == AudioDeviceInfo.TYPE_BLUETOOTH_SCO\n"
+            "                        || kind == 26\n"
+            "                        || kind == 27) {\n"
+            '                        return "bluetooth";\n'
+            "                    }\n"
+            "                }\n"
+            "                for (AudioDeviceInfo dev : outputs) {\n"
+            "                    int kind = dev.getType();\n"
+            "                    if (kind == AudioDeviceInfo.TYPE_WIRED_HEADSET\n"
+            "                        || kind == AudioDeviceInfo.TYPE_WIRED_HEADPHONES\n"
+            "                        || kind == AudioDeviceInfo.TYPE_USB_HEADSET\n"
+            "                        || kind == AudioDeviceInfo.TYPE_USB_DEVICE) {\n"
+            '                        return "headphones";\n'
+            "                    }\n"
+            "                }\n"
+            "            }\n"
+            "            if (Build.VERSION.SDK_INT >= 31) {\n"
+            "                AudioDeviceInfo comm = am.getCommunicationDevice();\n"
+            "                if (comm != null) {\n"
+            "                    int kind = comm.getType();\n"
+            "                    if (kind == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE) {\n"
+            '                        return "earpiece";\n'
+            "                    }\n"
+            "                    if (kind == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER) {\n"
+            '                        return "speaker";\n'
+            "                    }\n"
+            "                }\n"
+            "            }\n"
+            '            return am.isSpeakerphoneOn() ? "speaker" : "earpiece";\n'
+            "        } catch (Throwable t) {\n"
+            '            Log.w("euv-audio", "getActiveAudioOutputRoute fallback: " + t.getMessage());\n'
+            '            return "speaker";\n'
+            "        }\n"
+            "    }\n\n"
+            "    @SuppressWarnings(\"deprecation\")\n"
+            "    public String setAudioOutputRoute(String route) {\n"
+            "        try {\n"
+            "            ensureAudioDeviceCallbackRegistered();\n"
+            "            AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);\n"
+            "            if (am == null) {\n"
+            '                return "speaker";\n'
+            "            }\n"
+            '            String norm = route == null ? "speaker" : route.trim().toLowerCase();\n'
+            '            boolean wantSpeaker = "speaker".equals(norm);\n'
+            '            boolean wantEarpiece = "earpiece".equals(norm);\n'
+            "            if (Build.VERSION.SDK_INT >= 31) {\n"
+            "                List<AudioDeviceInfo> avail = am.getAvailableCommunicationDevices();\n"
+            "                if (avail != null) {\n"
+            "                    for (AudioDeviceInfo dev : avail) {\n"
+            "                        int kind = dev.getType();\n"
+            "                        if (wantSpeaker && kind == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER) {\n"
+            "                            am.setCommunicationDevice(dev);\n"
+            "                            EuvNativeBridge.requestFrameWakeup();\n"
+            '                            return "speaker";\n'
+            "                        }\n"
+            "                        if (wantEarpiece && kind == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE) {\n"
+            "                            am.setCommunicationDevice(dev);\n"
+            "                            EuvNativeBridge.requestFrameWakeup();\n"
+            '                            return "earpiece";\n'
+            "                        }\n"
+            "                    }\n"
+            "                }\n"
+            "                if (!wantSpeaker && !wantEarpiece) {\n"
+            "                    am.clearCommunicationDevice();\n"
+            "                }\n"
+            "            } else {\n"
+            "                am.setSpeakerphoneOn(wantSpeaker);\n"
+            "            }\n"
+            "            EuvNativeBridge.requestFrameWakeup();\n"
+            "            return getActiveAudioOutputRoute();\n"
+            "        } catch (Throwable t) {\n"
+            '            Log.w("euv-audio", "setAudioOutputRoute degraded safely: " + t.getMessage());\n'
+            "            return getActiveAudioOutputRoute();\n"
+            "        }\n"
+            "    }\n\n"
+            "    public boolean playAndroidWavFile(String wavPath) {\n"
+            "        if (activityDestroyed || isDestroyed() || wavPath == null || wavPath.trim().isEmpty()) {\n"
+            "            return false;\n"
+            "        }\n"
+            "        File wavFile = new File(wavPath.trim());\n"
+            "        if (!wavFile.isFile() || wavFile.length() == 0L) {\n"
+            "            return false;\n"
+            "        }\n"
+            "        stopAndroidWavPlayback();\n"
+            "        requestVoiceCallAudioFocus();\n"
+            "        MediaPlayer mp = null;\n"
+            "        try {\n"
+            "            mp = new MediaPlayer();\n"
+            "            mp.setAudioAttributes(buildVoiceAudioAttributes());\n"
+            "            mp.setDataSource(wavFile.getAbsolutePath());\n"
+            "            mp.setOnCompletionListener(player -> {\n"
+            "                try { player.release(); } catch (Throwable ignored) {}\n"
+            "                synchronized (wavPlayerLock) {\n"
+            "                    if (activeWavPlayer == player) { activeWavPlayer = null; }\n"
+            "                }\n"
+            "            });\n"
+            "            mp.setOnErrorListener((player, what, extra) -> {\n"
+            '                Log.w("euv-audio", "MediaPlayer error what=" + what + " extra=" + extra);\n'
+            "                try { player.release(); } catch (Throwable ignored) {}\n"
+            "                synchronized (wavPlayerLock) {\n"
+            "                    if (activeWavPlayer == player) { activeWavPlayer = null; }\n"
+            "                }\n"
+            "                return true;\n"
+            "            });\n"
+            "            mp.prepare();\n"
+            "            synchronized (wavPlayerLock) {\n"
+            "                activeWavPlayer = mp;\n"
+            "            }\n"
+            "            mp.start();\n"
+            "            return true;\n"
+            "        } catch (Throwable t) {\n"
+            '            Log.w("euv-audio", "playAndroidWavFile failed safely: " + t.getMessage());\n'
+            "            if (mp != null) {\n"
+            "                try { mp.release(); } catch (Throwable ignored) {}\n"
+            "            }\n"
+            "            return false;\n"
+            "        }\n"
+            "    }\n\n"
+            "    public boolean stopAndroidWavPlayback() {\n"
+            "        MediaPlayer mp;\n"
+            "        synchronized (wavPlayerLock) {\n"
+            "            mp = activeWavPlayer;\n"
+            "            activeWavPlayer = null;\n"
+            "        }\n"
+            "        if (mp != null) {\n"
+            "            try { if (mp.isPlaying()) { mp.stop(); } } catch (Throwable ignored) {}\n"
+            "            try { mp.reset(); } catch (Throwable ignored) {}\n"
+            "            try { mp.release(); } catch (Throwable ignored) {}\n"
+            "            return true;\n"
+            "        }\n"
+            "        return false;\n"
+            "    }\n\n"
             "    public boolean startAndroidMicRecording(String wavPath) {\n"
             "        if (activityDestroyed || isDestroyed() || wavPath == null || wavPath.trim().isEmpty()) {\n"
             "            return false;\n"
@@ -1956,6 +2256,7 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnAttachmen
             "            return false;\n"
             "        }\n"
             "        stopAndroidMicRecording();\n"
+            "        requestVoiceCallAudioFocus();\n"
             "        final int sampleRate = 16000;\n"
             "        final int channelCfg = AudioFormat.CHANNEL_IN_MONO;\n"
             "        final int audioFmt = AudioFormat.ENCODING_PCM_16BIT;\n"
@@ -1963,13 +2264,26 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnAttachmen
             "        int bufSize = Math.max(minBuf > 0 ? minBuf * 2 : 4096, 4096);\n"
             "        AudioRecord rec = null;\n"
             "        try {\n"
-            "            rec = new AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, sampleRate, channelCfg, audioFmt, bufSize);\n"
-            "            if (rec.getState() != AudioRecord.STATE_INITIALIZED) {\n"
-            "                try { rec.release(); } catch (Throwable ignored) {}\n"
-            "                rec = new AudioRecord(MediaRecorder.AudioSource.MIC, sampleRate, channelCfg, audioFmt, bufSize);\n"
+            "            int[] sources = new int[] {\n"
+            "                MediaRecorder.AudioSource.VOICE_COMMUNICATION,\n"
+            "                MediaRecorder.AudioSource.VOICE_RECOGNITION,\n"
+            "                MediaRecorder.AudioSource.MIC\n"
+            "            };\n"
+            "            for (int src : sources) {\n"
+            "                AudioRecord candidate = null;\n"
+            "                try {\n"
+            "                    candidate = new AudioRecord(src, sampleRate, channelCfg, audioFmt, bufSize);\n"
+            "                    if (candidate.getState() == AudioRecord.STATE_INITIALIZED) {\n"
+            "                        rec = candidate;\n"
+            "                        break;\n"
+            "                    }\n"
+            "                } catch (Throwable ignored) {}\n"
+            "                if (candidate != null) {\n"
+            "                    try { candidate.release(); } catch (Throwable ignored) {}\n"
+            "                }\n"
             "            }\n"
-            "            if (rec.getState() != AudioRecord.STATE_INITIALIZED) {\n"
-            "                try { rec.release(); } catch (Throwable ignored) {}\n"
+            "            if (rec == null || rec.getState() != AudioRecord.STATE_INITIALIZED) {\n"
+            "                if (rec != null) { try { rec.release(); } catch (Throwable ignored) {} }\n"
             "                return false;\n"
             "            }\n"
             "            final AudioRecord recorder = rec;\n"
@@ -1979,6 +2293,10 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnAttachmen
             "                parent.mkdirs();\n"
             "            }\n"
             "            recorder.startRecording();\n"
+            "            if (recorder.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING) {\n"
+            "                try { recorder.release(); } catch (Throwable ignored) {}\n"
+            "                return false;\n"
+            "            }\n"
             "            micRecordingActive = true;\n"
             "            Thread worker = new Thread(() -> {\n"
             "                int totalPcmBytes = 0;\n"
@@ -1986,7 +2304,13 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnAttachmen
             "                    fos.write(buildPcmWavHeader(sampleRate, 1, 16, 0));\n"
             "                    byte[] pcmBuf = new byte[bufSize];\n"
             "                    while (micRecordingActive) {\n"
-            "                        int n = recorder.read(pcmBuf, 0, pcmBuf.length);\n"
+            "                        int n;\n"
+            "                        try {\n"
+            "                            n = recorder.read(pcmBuf, 0, pcmBuf.length);\n"
+            "                        } catch (Throwable readErr) {\n"
+            '                            Log.w("euv-audio", "AudioRecord read interrupted safely: " + readErr.getMessage());\n'
+            "                            break;\n"
+            "                        }\n"
             "                        if (n > 0) {\n"
             "                            fos.write(pcmBuf, 0, n);\n"
             "                            totalPcmBytes += n;\n"
@@ -2042,6 +2366,7 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnAttachmen
             "        if (rec != null) {\n"
             "            try { rec.release(); } catch (Throwable ignored) {}\n"
             "        }\n"
+            "        abandonVoiceCallAudioFocus();\n"
             "        return rec != null;\n"
             "    }\n\n"
             "    @Override\n"
@@ -2209,6 +2534,15 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnAttachmen
         ),
         (
             "        stopAndroidMicRecording();\n"
+            "        stopAndroidWavPlayback();\n"
+            "        abandonVoiceCallAudioFocus();\n"
+            "        try {\n"
+            "            if (activeAudioDeviceCallback != null) {\n"
+            "                AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);\n"
+            "                if (am != null) { am.unregisterAudioDeviceCallback(activeAudioDeviceCallback); }\n"
+            "                activeAudioDeviceCallback = null;\n"
+            "            }\n"
+            "        } catch (Throwable ignored) {}\n"
             "        releaseMediaProjection();\n"
             "        EuvBackgroundWorkService.stopIfRunning(this);\n"
             "        EuvNativeBridge.clearHostActivity(this, sessionGen);\n"
@@ -2576,6 +2910,7 @@ def list_online_devices(adb_bin: Path) -> list[str]:
 
 
 def main() -> int:
+    global PACKAGE_ID
     parser = argparse.ArgumentParser(description="Build and optionally install the euv-agent Android APK.")
     parser.add_argument("--debug", action="store_true", help="Build debug APK instead of release APK.")
     parser.add_argument("--release", action="store_true", help="Build release APK (default).")
@@ -2584,12 +2919,21 @@ def main() -> int:
     parser.add_argument("--api-level", default=os.environ.get("ANDROID_API_LEVEL", DEFAULT_API_LEVEL))
     parser.add_argument("--build-tools", default=os.environ.get("ANDROID_BUILD_TOOLS", DEFAULT_BUILD_TOOLS))
     parser.add_argument("--version", help="Explicit semantic version override.")
+    parser.add_argument(
+        "--package-id",
+        default=PACKAGE_ID,
+        help="Android application package ID (default: dev.euv.agent; must not be dev.euv.showcase).",
+    )
     parser.add_argument("--out", "--out-file", dest="out", type=Path, help="Output APK path.")
     parser.add_argument("--install", action="store_true", help="Install APK via adb onto connected device(s).")
     parser.add_argument("--serial", help="Specific adb device serial to install/launch onto.")
     parser.add_argument("--no-launch", action="store_true", help="Do not launch Activity after installing.")
     parser.add_argument("--offline", action="store_true", help="Pass --offline to cargo build.")
     args = parser.parse_args()
+
+    PACKAGE_ID = args.package_id.strip()
+    if not PACKAGE_ID or PACKAGE_ID == "dev.euv.showcase" or "showcase" in PACKAGE_ID.lower():
+        raise RuntimeError(f"Forbidden Android package ID {PACKAGE_ID!r}; euv-agent must remain distinct from euv-example")
 
     release = not args.debug
     abis = args.abi if args.abi else ["arm64-v8a"]
@@ -2722,7 +3066,12 @@ def main() -> int:
     run_checked([str(zipalign), "-f", "-P", "16", "4", str(unaligned_apk), str(aligned_apk)])
 
     print("[5/6] Signing and verifying APK...")
-    ks_path = Path(os.environ.get("EUV_ANDROID_KEYSTORE", str(Path.home() / ".android" / "debug.keystore")))
+    ks_default = str(Path.home() / ".android" / "euv-agent-debug.keystore")
+    ks_path = Path(
+        os.environ.get("EUV_AGENT_ANDROID_KEYSTORE")
+        or os.environ.get("EUV_ANDROID_KEYSTORE")
+        or ks_default
+    )
     ks_pass = os.environ.get("EUV_ANDROID_KEYSTORE_PASS", DEFAULT_KEYSTORE_PASS)
     key_pass = os.environ.get("EUV_ANDROID_KEY_PASS", ks_pass)
     key_alias = os.environ.get("EUV_ANDROID_KEY_ALIAS", DEFAULT_KEY_ALIAS)
@@ -2745,7 +3094,14 @@ def main() -> int:
         ]
     )
     run_checked([str(apksigner), "verify", str(apk_out)])
-    print(f"      Signed APK ready: {apk_out} ({apk_out.stat().st_size:,} bytes)")
+    badging = run_checked([str(aapt2), "dump", "badging", str(apk_out)]).stdout
+    expected_pkg_marker = f"package: name='{PACKAGE_ID}'"
+    if expected_pkg_marker not in badging:
+        raise RuntimeError(f"APK badging verification failed: expected {expected_pkg_marker!r}")
+    for forbidden_badging in ("dev.euv.showcase", "EuvShowcase"):
+        if forbidden_badging in badging:
+            raise RuntimeError(f"APK badging verification failed: forbidden marker {forbidden_badging!r} detected")
+    print(f"      Signed APK ready: {apk_out} ({apk_out.stat().st_size:,} bytes, pkg={PACKAGE_ID})")
 
     if args.install:
         print("[6/6] Installing APK onto connected ADB device(s)...")

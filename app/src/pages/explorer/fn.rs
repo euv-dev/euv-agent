@@ -703,23 +703,23 @@ where
             palette.get_row_fg()
         };
         let row_style: Style = style! {
-            Width(Length::Percent(100.0))
-            Height(Length::Px(VSCODE_EXPLORER_ROW_HEIGHT))
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Px(VSCODE_EXPLORER_ROW_HEIGHT))
             FlexDirection::Row
             AlignItems::Center
             JustifyContent::Start
-            Padding(Edges::new(0.0, 6.0, 0.0, 0.0))
-            Radius(VSCODE_EXPLORER_ROW_RADIUS)
-            Background(row_bg)
+            Padding::new(Edges::new(0.0, 6.0, 0.0, 0.0))
+            Radius::new(VSCODE_EXPLORER_ROW_RADIUS)
+            Background::new(row_bg)
             Overflow::Hidden
             CursorIcon::Pointer
             TextSelectMode::None
-            FlexShrink(0.0)
+            FlexShrink::new(0.0)
         };
         let indent_style: Style = style! {
-            Width(Length::Px(indent_w))
-            Height(Length::Px(VSCODE_EXPLORER_ROW_HEIGHT))
-            FlexShrink(0.0)
+            Width::new(Length::Px(indent_w))
+            Height::new(Length::Px(VSCODE_EXPLORER_ROW_HEIGHT))
+            FlexShrink::new(0.0)
             PointerEvents::None
         };
         let guide_color: Color = palette.get_indent_guide();
@@ -727,10 +727,10 @@ where
             draw_vscode_indent_guides(depth, bounds, dl, guide_color);
         };
         let chevron_style: Style = style! {
-            Width(Length::Px(VSCODE_EXPLORER_ICON_SIZE))
-            Height(Length::Px(VSCODE_EXPLORER_ICON_SIZE))
-            Margin(Edges::new(0.0, VSCODE_EXPLORER_CHEVRON_GAP, 0.0, 0.0))
-            FlexShrink(0.0)
+            Width::new(Length::Px(VSCODE_EXPLORER_ICON_SIZE))
+            Height::new(Length::Px(VSCODE_EXPLORER_ICON_SIZE))
+            Margin::new(Edges::new(0.0, VSCODE_EXPLORER_CHEVRON_GAP, 0.0, 0.0))
+            FlexShrink::new(0.0)
             AlignSelf::Center
             PointerEvents::None
         };
@@ -757,10 +757,10 @@ where
             }
         };
         let icon_style: Style = style! {
-            Width(Length::Px(VSCODE_EXPLORER_ICON_SIZE))
-            Height(Length::Px(VSCODE_EXPLORER_ICON_SIZE))
-            Margin(Edges::new(0.0, VSCODE_EXPLORER_ICON_GAP, 0.0, 0.0))
-            FlexShrink(0.0)
+            Width::new(Length::Px(VSCODE_EXPLORER_ICON_SIZE))
+            Height::new(Length::Px(VSCODE_EXPLORER_ICON_SIZE))
+            Margin::new(Edges::new(0.0, VSCODE_EXPLORER_ICON_GAP, 0.0, 0.0))
+            FlexShrink::new(0.0)
             AlignSelf::Center
             PointerEvents::None
         };
@@ -774,15 +774,15 @@ where
             }
         };
         let label_style: Style = style! {
-            FlexGrow(1.0)
-            FlexShrink(1.0)
-            MinWidth(Length::Px(0.0))
-            FontSize(VSCODE_EXPLORER_FONT_SIZE)
+            FlexGrow::new(1.0)
+            FlexShrink::new(1.0)
+            MinWidth::new(Length::Px(0.0))
+            FontSize::new(VSCODE_EXPLORER_FONT_SIZE)
             FontWeight::Normal
             Overflow::Hidden
             TextOverflow::Ellipsis
             TextSelectMode::None
-            TextColor(label_fg)
+            TextColor::new(label_fg)
             PointerEvents::None
         };
         let label_node: NodeId = view! {
@@ -795,15 +795,15 @@ where
             None
         } else {
             let parent_style: Style = style! {
-                FontSize(VSCODE_EXPLORER_HEADER_FONT_SIZE)
+                FontSize::new(VSCODE_EXPLORER_HEADER_FONT_SIZE)
                 FontWeight::Normal
                 Overflow::Hidden
                 TextOverflow::Ellipsis
                 TextSelectMode::None
-                FlexShrink(1.0)
-                MinWidth(Length::Px(0.0))
-                Margin(Edges::new(0.0, 4.0, 0.0, 6.0))
-                TextColor(palette.get_muted_fg())
+                FlexShrink::new(1.0)
+                MinWidth::new(Length::Px(0.0))
+                Margin::new(Edges::new(0.0, 4.0, 0.0, 6.0))
+                TextColor::new(palette.get_muted_fg())
                 PointerEvents::None
             };
             Some(view! {
@@ -825,9 +825,9 @@ where
                 effective_row_bg,
             );
             let dot_style: Style = style! {
-                Width(Length::Px(VSCODE_EXPLORER_BADGE_SLOT_W))
-                Height(Length::Px(VSCODE_EXPLORER_ROW_HEIGHT))
-                FlexShrink(0.0)
+                Width::new(Length::Px(VSCODE_EXPLORER_BADGE_SLOT_W))
+                Height::new(Length::Px(VSCODE_EXPLORER_ROW_HEIGHT))
+                FlexShrink::new(0.0)
                 PointerEvents::None
             };
             let paint_dot = move |bounds: Rect, dl: &mut DisplayList| {
@@ -850,13 +850,13 @@ where
             git_status.badge_label().map(|badge_str: &'static str| {
                 let badge_col: Color = palette.color_for_git_status(git_status);
                 let badge_style: Style = style! {
-                    MinWidth(Length::Px(VSCODE_EXPLORER_BADGE_SLOT_W))
-                    FontSize(VSCODE_EXPLORER_BADGE_FONT_SIZE)
+                    MinWidth::new(Length::Px(VSCODE_EXPLORER_BADGE_SLOT_W))
+                    FontSize::new(VSCODE_EXPLORER_BADGE_FONT_SIZE)
                     FontWeight::SemiBold
                     TextAlign::Right
                     TextSelectMode::None
-                    FlexShrink(0.0)
-                    TextColor(badge_col)
+                    FlexShrink::new(0.0)
+                    TextColor::new(badge_col)
                     PointerEvents::None
                 };
                 view! {
@@ -973,25 +973,26 @@ pub(crate) fn render_code_tree_pane(state: &AgentClientState, tokens: ThemeToken
             on_refresh,
         );
         let top_title_style: Style = style! {
-            FontSize(VSCODE_EXPLORER_HEADER_FONT_SIZE)
+            FontSize::new(VSCODE_EXPLORER_HEADER_FONT_SIZE)
             FontWeight::SemiBold
-            TextColor(vsc.get_section_fg())
+            TextColor::new(vsc.get_section_fg())
+            TextOverflow::Clip
         };
         let actions_style: Style = style! {
             FlexDirection::Row
             AlignItems::Center
-            Gap(4.0)
-            FlexShrink(0.0)
+            Gap::new(4.0)
+            FlexShrink::new(0.0)
         };
         let top_bar_style: Style = style! {
-            Width(Length::Percent(100.0))
-            Height(Length::Px(EXP_TOP_BAR_HEIGHT_PX))
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Px(EXP_TOP_BAR_HEIGHT_PX))
             FlexDirection::Row
             AlignItems::Center
             JustifyContent::SpaceBetween
-            Padding(Edges::new(0.0, 8.0, 0.0, 12.0))
-            Background(vsc.get_sidebar_bg())
-            FlexShrink(0.0)
+            Padding::new(Edges::new(0.0, 8.0, 0.0, 12.0))
+            Background::new(vsc.get_sidebar_bg())
+            FlexShrink::new(0.0)
         };
         let exp_loc: AppLocale = st_pane.active_locale_untracked();
         let exp_title: &str = t(exp_loc, I18N_KEY_EXPLORER_TITLE);
@@ -1009,9 +1010,9 @@ pub(crate) fn render_code_tree_pane(state: &AgentClientState, tokens: ThemeToken
             }
         };
         let section_icon_style: Style = style! {
-            Width(Length::Px(VSCODE_EXPLORER_ICON_SIZE))
-            Height(Length::Px(VSCODE_EXPLORER_ICON_SIZE))
-            FlexShrink(0.0)
+            Width::new(Length::Px(VSCODE_EXPLORER_ICON_SIZE))
+            Height::new(Length::Px(VSCODE_EXPLORER_ICON_SIZE))
+            FlexShrink::new(0.0)
             PointerEvents::None
         };
         let sec_folder_raster: Option<VscodeRasterIcon> =
@@ -1038,13 +1039,13 @@ pub(crate) fn render_code_tree_pane(state: &AgentClientState, tokens: ThemeToken
             let cur_path: String = ws_path_sig.get();
             let ws_upper: String = workspace_chip_label(&cur_path).to_ascii_uppercase();
             let section_title_style: Style = style! {
-                FontSize(VSCODE_EXPLORER_HEADER_FONT_SIZE)
+                FontSize::new(VSCODE_EXPLORER_HEADER_FONT_SIZE)
                 FontWeight::Bold
-                TextColor(vsc.get_section_fg())
+                TextColor::new(vsc.get_section_fg())
                 Overflow::Hidden
                 TextOverflow::Ellipsis
-                FlexShrink(1.0)
-                MinWidth(Length::Px(0.0))
+                FlexShrink::new(1.0)
+                MinWidth::new(Length::Px(0.0))
                 PointerEvents::None
             };
             let title_node: NodeId = view! {
@@ -1058,9 +1059,9 @@ pub(crate) fn render_code_tree_pane(state: &AgentClientState, tokens: ThemeToken
         let ws_name_host_style: Style = style! {
             FlexDirection::Row
             AlignItems::Center
-            FlexGrow(1.0)
-            FlexShrink(1.0)
-            MinWidth(Length::Px(0.0))
+            FlexGrow::new(1.0)
+            FlexShrink::new(1.0)
+            MinWidth::new(Length::Px(0.0))
             Overflow::Hidden
             PointerEvents::None
         };
@@ -1071,21 +1072,22 @@ pub(crate) fn render_code_tree_pane(state: &AgentClientState, tokens: ThemeToken
             }
         };
         let switch_pill_style: Style = style! {
-            Width(Length::FitContent)
-            Height(Length::Px(EXP_SWITCH_PILL_H))
+            Width::new(Length::FitContent)
+            Height::new(Length::Px(EXP_SWITCH_PILL_H))
             FlexDirection::Row
             AlignItems::Center
-            Padding(Edges::new(0.0, 8.0, 0.0, 8.0))
-            Radius(RADIUS_PILL)
-            Background(COLOR_TRANSPARENT)
+            Padding::new(Edges::new(0.0, 8.0, 0.0, 8.0))
+            Radius::new(RADIUS_PILL)
+            Background::new(COLOR_TRANSPARENT)
             Border::new(lg.get_border_width(), lp.get_border())
-            FlexShrink(0.0)
+            FlexShrink::new(0.0)
             PointerEvents::None
         };
         let switch_pill_txt_style: Style = style! {
-            FontSize(10.5)
+            FontSize::new(10.5)
             FontWeight::Medium
-            TextColor(vsc.get_muted_fg())
+            TextColor::new(vsc.get_muted_fg())
+            TextOverflow::Clip
             PointerEvents::None
         };
         let st_switch: AgentClientState = st_pane.clone();
@@ -1093,20 +1095,20 @@ pub(crate) fn render_code_tree_pane(state: &AgentClientState, tokens: ThemeToken
             st_switch.pick_workspace_directory_native();
         };
         let section_hdr_style: Style = style! {
-            Width(Length::Percent(100.0))
-            Height(Length::Px(VSCODE_EXPLORER_ROW_HEIGHT + 8.0))
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Px(VSCODE_EXPLORER_ROW_HEIGHT + 8.0))
             FlexDirection::Row
             AlignItems::Center
             JustifyContent::SpaceBetween
-            Gap(6.0)
-            Padding(Edges::new(0.0, 8.0, 0.0, 8.0))
-            Background(vsc.get_section_bg())
+            Gap::new(6.0)
+            Padding::new(Edges::new(0.0, 8.0, 0.0, 8.0))
+            Background::new(vsc.get_section_bg())
             Border::new(1.0, vsc.get_border())
             CursorIcon::Pointer
-            FlexShrink(0.0)
+            FlexShrink::new(0.0)
         };
         let section_hdr_hover: Style = style! {
-            Background(lp.get_accent())
+            Background::new(lp.get_accent())
             Border::new(1.0, vsc.get_border())
         };
         let switch_lbl: &str = t(exp_loc, I18N_KEY_EXPLORER_SWITCH);
@@ -1147,10 +1149,10 @@ pub(crate) fn render_code_tree_pane(state: &AgentClientState, tokens: ThemeToken
             }
         };
         let filter_wrap_style: Style = style! {
-            Width(Length::Percent(100.0))
-            Padding(Edges::new(6.0, 8.0, 6.0, 8.0))
-            Background(vsc.get_sidebar_bg())
-            FlexShrink(0.0)
+            Width::new(Length::Percent(100.0))
+            Padding::new(Edges::new(6.0, 8.0, 6.0, 8.0))
+            Background::new(vsc.get_sidebar_bg())
+            FlexShrink::new(0.0)
         };
         let filter_bar: NodeId = view! {
             column {
@@ -1159,10 +1161,10 @@ pub(crate) fn render_code_tree_pane(state: &AgentClientState, tokens: ThemeToken
             }
         };
         let hairline_style: Style = style! {
-            Width(Length::Percent(100.0))
-            Height(Length::Px(1.0))
-            Background(vsc.get_border())
-            FlexShrink(0.0)
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Px(1.0))
+            Background::new(vsc.get_border())
+            FlexShrink::new(0.0)
         };
         let top_hairline: NodeId = view! {
             view {
@@ -1190,9 +1192,9 @@ pub(crate) fn render_code_tree_pane(state: &AgentClientState, tokens: ThemeToken
                 flatten_visible_tree_rows(&root_node, &expanded, &query);
             if flat_rows.is_empty() {
                 let no_match_style: Style = style! {
-                    FontSize(12.0)
-                    TextColor(vsc.get_muted_fg())
-                    Padding(Edges::all(SPACE_SM))
+                    FontSize::new(12.0)
+                    TextColor::new(vsc.get_muted_fg())
+                    Padding::new(Edges::all(SPACE_SM))
                 };
                 let no_match: NodeId = view! {
                     text {
@@ -1257,27 +1259,18 @@ pub(crate) fn render_code_tree_pane(state: &AgentClientState, tokens: ThemeToken
             }
         };
         let tree_col_style: Style = style! {
-            Width(Length::Percent(100.0))
+            Width::new(Length::Percent(100.0))
             FlexDirection::Column
-            Gap(0.0)
-            Padding(Edges::new(2.0, VSCODE_EXPLORER_ROW_INSET_X, 4.0, VSCODE_EXPLORER_ROW_INSET_X))
-            Background(vsc.get_sidebar_bg())
+            FlexGrow::new(1.0)
+            Gap::new(0.0)
+            Padding::new(Edges::new(2.0, VSCODE_EXPLORER_ROW_INSET_X, 4.0, VSCODE_EXPLORER_ROW_INSET_X))
+            Background::new(vsc.get_sidebar_bg())
+            FlexShrink::new(0.0)
         };
-        let tree_scroll_style: Style = style! {
-            Width(Length::Percent(100.0))
-            FlexGrow(1.0)
-            MinHeight(Length::Px(0.0))
-            FlexDirection::Column
-            Background(vsc.get_sidebar_bg())
-            Overflow::Scroll
-        };
-        let tree_scroll: NodeId = view! {
-            scroll {
-                style: tree_scroll_style
-                column {
-                    style: tree_col_style
-                    bind_children: build_tree_rows
-                }
+        let tree_list: NodeId = view! {
+            column {
+                style: tree_col_style
+                bind_children: build_tree_rows
             }
         };
         let footer_hairline: NodeId = view! {
@@ -1291,9 +1284,9 @@ pub(crate) fn render_code_tree_pane(state: &AgentClientState, tokens: ThemeToken
                 .filter(|s: &String| !s.is_empty())
                 .unwrap_or_else(|| EXP_FOOTER_NO_FILE.to_string());
             let txt_style: Style = style! {
-                Width(Length::Percent(100.0))
-                FontSize(11.0)
-                TextColor(vsc.get_muted_fg())
+                Width::new(Length::Percent(100.0))
+                FontSize::new(11.0)
+                TextColor::new(vsc.get_muted_fg())
                 Overflow::Hidden
                 TextOverflow::Ellipsis
             };
@@ -1306,13 +1299,13 @@ pub(crate) fn render_code_tree_pane(state: &AgentClientState, tokens: ThemeToken
             vec![node]
         };
         let footer_style: Style = style! {
-            Width(Length::Percent(100.0))
-            Height(Length::Px(24.0))
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Px(24.0))
             FlexDirection::Row
             AlignItems::Center
-            Padding(Edges::new(0.0, 8.0, 0.0, 10.0))
-            Background(vsc.get_sidebar_bg())
-            FlexShrink(0.0)
+            Padding::new(Edges::new(0.0, 8.0, 0.0, 10.0))
+            Background::new(vsc.get_sidebar_bg())
+            FlexShrink::new(0.0)
         };
         let footer_bar: NodeId = view! {
             row {
@@ -1320,23 +1313,40 @@ pub(crate) fn render_code_tree_pane(state: &AgentClientState, tokens: ThemeToken
                 bind_children: build_footer_path
             }
         };
-        let inner_pane_style: Style = style! {
-            Width(Length::Percent(100.0))
-            Height(Length::Percent(100.0))
+        let safe_bottom_exp: f32 = current_context()
+            .get_safe_area()
+            .get()
+            .get_bottom()
+            .max(0.0);
+        let inner_col_style: Style = style! {
+            Width::new(Length::Percent(100.0))
+            MinHeight::new(Length::Percent(100.0))
+            Padding::new(Edges::new(0.0, 0.0, safe_bottom_exp, 0.0))
             FlexDirection::Column
-            Background(vsc.get_sidebar_bg())
-            Overflow::Hidden
+            Background::new(vsc.get_sidebar_bg())
+            FlexShrink::new(0.0)
+        };
+        let inner_pane_style: Style = style! {
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Percent(100.0))
+            MinHeight::new(Length::Px(0.0))
+            FlexDirection::Column
+            Background::new(vsc.get_sidebar_bg())
+            Overflow::Scroll
         };
         let inner_pane: NodeId = view! {
-            column {
+            scroll {
                 style: inner_pane_style
-                { top_bar }
-                { section_header }
-                { filter_bar }
-                { top_hairline }
-                { tree_scroll }
-                { footer_hairline }
-                { footer_bar }
+                column {
+                    style: inner_col_style
+                    { top_bar }
+                    { section_header }
+                    { filter_bar }
+                    { top_hairline }
+                    { tree_list }
+                    { footer_hairline }
+                    { footer_bar }
+                }
             }
         };
         vec![inner_pane]
@@ -1344,10 +1354,10 @@ pub(crate) fn render_code_tree_pane(state: &AgentClientState, tokens: ThemeToken
     let init_tok: ThemeTokens = live_tokens_untracked(tokens);
     let pal: ThemePalette = init_tok.get_palette();
     let outer_style: Style = style! {
-        Width(Length::Percent(100.0))
-        Height(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
+        Height::new(Length::Percent(100.0))
         FlexDirection::Column
-        Background(pal.get_card())
+        Background::new(pal.get_card())
         Overflow::Hidden
     };
     view! {
@@ -1417,8 +1427,8 @@ pub(crate) fn render_code_editor_surface(
         }
         let active_mode: CodeStageMode = mode_sig.get();
         let mode_btn_style: Style = style! {
-            Width(Length::FitContent)
-            FlexShrink(0.0)
+            Width::new(Length::FitContent)
+            FlexShrink::new(0.0)
         };
         let st_preview: AgentClientState = st_mode_btns.clone();
         let on_preview = move |_: &UiEvent| {
@@ -1482,8 +1492,8 @@ pub(crate) fn render_code_editor_surface(
     let mode_btns_style: Style = style! {
         FlexDirection::Row
         AlignItems::Center
-        Gap(4.0)
-        FlexShrink(0.0)
+        Gap::new(4.0)
+        FlexShrink::new(0.0)
     };
     let mode_seg: NodeId = view! {
         row {
@@ -1513,9 +1523,9 @@ pub(crate) fn render_code_editor_surface(
             None => EXP_EMPTY_TITLE.to_string(),
         };
         let crumb_style: Style = style! {
-            FontSize(12.5)
+            FontSize::new(12.5)
             FontWeight::SemiBold
-            TextColor(lp.get_foreground())
+            TextColor::new(lp.get_foreground())
             Overflow::Hidden
             TextOverflow::Ellipsis
         };
@@ -1528,9 +1538,9 @@ pub(crate) fn render_code_editor_surface(
         vec![node]
     };
     let crumb_host_style: Style = style! {
-        FlexGrow(1.0)
-        FlexShrink(1.0)
-        MinWidth(Length::Px(0.0))
+        FlexGrow::new(1.0)
+        FlexShrink::new(1.0)
+        MinWidth::new(Length::Px(0.0))
         FlexDirection::Row
         AlignItems::Center
         Overflow::Hidden
@@ -1542,21 +1552,21 @@ pub(crate) fn render_code_editor_surface(
         }
     };
     let right_bar_style: Style = style! {
-        FlexShrink(0.0)
+        FlexShrink::new(0.0)
         FlexDirection::Row
         AlignItems::Center
-        Gap(SPACE_XS)
+        Gap::new(SPACE_XS)
     };
     let header_bar_style: Style = style! {
-        Width(Length::Percent(100.0))
-        Height(Length::Px(if is_mobile { EXP_CODE_HDR_MOBILE_H } else { EXP_CODE_HDR_DESKTOP_H }))
+        Width::new(Length::Percent(100.0))
+        Height::new(Length::Px(if is_mobile { EXP_CODE_HDR_MOBILE_H } else { EXP_CODE_HDR_DESKTOP_H }))
         FlexDirection::Row
         AlignItems::Center
         JustifyContent::SpaceBetween
-        Gap(SPACE_SM)
-        Padding(Edges::new(0.0, SPACE_SM, 0.0, SPACE_SM))
-        Background(pal.get_card())
-        FlexShrink(0.0)
+        Gap::new(SPACE_SM)
+        Padding::new(Edges::new(0.0, SPACE_SM, 0.0, SPACE_SM))
+        Background::new(pal.get_card())
+        FlexShrink::new(0.0)
         Overflow::Hidden
     };
     let header_bar: NodeId = view! {
@@ -1615,10 +1625,10 @@ pub(crate) fn render_code_editor_surface(
                     return vec![empty];
                 };
                 let fill_style: Style = style! {
-                    Width(Length::Percent(100.0))
-                    Height(Length::Percent(100.0))
-                    FlexGrow(1.0)
-                    MinHeight(Length::Px(0.0))
+                    Width::new(Length::Percent(100.0))
+                    Height::new(Length::Percent(100.0))
+                    FlexGrow::new(1.0)
+                    MinHeight::new(Length::Px(0.0))
                 };
                 let viewer: NodeId = view! {
                     EuvDiffViewer {
@@ -1636,13 +1646,13 @@ pub(crate) fn render_code_editor_surface(
         }
     };
     let body_host_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FlexGrow(1.0)
-        FlexShrink(1.0)
-        MinHeight(Length::Px(0.0))
+        Width::new(Length::Percent(100.0))
+        FlexGrow::new(1.0)
+        FlexShrink::new(1.0)
+        MinHeight::new(Length::Px(0.0))
         FlexDirection::Column
-        Padding(Edges::all(0.0))
-        Background(pal.get_background())
+        Padding::new(Edges::all(0.0))
+        Background::new(pal.get_background())
         Overflow::Hidden
     };
     let body_host: NodeId = view! {
@@ -1652,10 +1662,10 @@ pub(crate) fn render_code_editor_surface(
         }
     };
     let surface_style: Style = style! {
-        Width(Length::Percent(100.0))
-        Height(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
+        Height::new(Length::Percent(100.0))
         FlexDirection::Column
-        Background(pal.get_background())
+        Background::new(pal.get_background())
         Overflow::Hidden
     };
     view! {
@@ -1729,23 +1739,23 @@ pub(crate) fn render_code_viewer_modal(state: &AgentClientState, tokens: ThemeTo
     };
     let portal_style: Style = style! {
         Position::Fixed
-        Inset(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-        Width(Length::Percent(100.0))
-        Height(Length::Percent(100.0))
+        Inset::new(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        Width::new(Length::Percent(100.0))
+        Height::new(Length::Percent(100.0))
         FlexDirection::Column
-        Background(pal.get_background())
+        Background::new(pal.get_background())
         Overflow::Hidden
         PointerEvents::None
-        StopScrollPropagation(true)
-        ZIndex(Z_INDEX_MODAL + 10)
+        StopScrollPropagation::new(true)
+        ZIndex::new(Z_INDEX_MODAL + 10)
         Display::None
     };
     let page_style: Style = style! {
-        Width(Length::Percent(100.0))
-        Height(Length::Percent(100.0))
-        Padding(init_surface_pad)
+        Width::new(Length::Percent(100.0))
+        Height::new(Length::Percent(100.0))
+        Padding::new(init_surface_pad)
         FlexDirection::Column
-        Background(pal.get_background())
+        Background::new(pal.get_background())
         Overflow::Hidden
     };
     let mut page_node: NodeId = NodeId::default();
@@ -1907,12 +1917,12 @@ pub(crate) fn render_mobile_files_drawer(state: &AgentClientState, tokens: Theme
             tokens: init_tok
         }
     };
-    mount_slide_over_drawer(
+    let loc: AppLocale = state.active_locale_untracked();
+    mount_responsive_files_drawer(
         state,
         OverlayLayer::MobileFilesDrawer,
-        DrawerSide::Right,
         (
-            SHELL_DRAWER_FILES_TITLE,
+            t(loc, I18N_KEY_SHELL_DRAWER_FILES),
             EXP_MOBILE_FILES_A11Y,
             EXP_MOBILE_FILES_OVERLAY_NAME,
         ),

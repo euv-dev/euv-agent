@@ -1,0 +1,223 @@
+use super::*;
+
+#[test]
+fn http_retry_classifies_retryable_vs_non_retryable_statuses_and_transport_errors() {
+    for code in [408u16, 429, 500, 502, 503, 504] {
+        assert!(is_retryable_http_status(code));
+        assert_eq!(
+            classify_http_failure(Some(code), ""),
+            HttpRetryDisposition::Retryable
+        );
+    }
+    for code in [400u16, 401, 403, 404, 422] {
+        assert!(!is_retryable_http_status(code));
+        assert_eq!(
+            classify_http_failure(Some(code), ""),
+            HttpRetryDisposition::NonRetryable
+        );
+    }
+    assert_eq!(
+        classify_http_failure(None, "connection reset by peer"),
+        HttpRetryDisposition::Retryable
+    );
+    assert_eq!(
+        classify_http_failure(None, "broken pipe during write"),
+        HttpRetryDisposition::Retryable
+    );
+    assert_eq!(
+        classify_http_failure(None, "unexpected EOF while reading response"),
+        HttpRetryDisposition::Retryable
+    );
+    assert_eq!(
+        classify_http_failure(None, "DNS temporarily unavailable"),
+        HttpRetryDisposition::Retryable
+    );
+    assert_eq!(
+        classify_http_failure(None, "Upstream HTTP 401: invalid API key"),
+        HttpRetryDisposition::NonRetryable
+    );
+    assert_eq!(
+        classify_http_failure(None, "invalid JSON payload schema"),
+        HttpRetryDisposition::NonRetryable
+    );
+}
+
+#[test]
+fn http_retry_parses_retry_after_header_and_computes_deterministic_capped_backoff() {
+    assert_eq!(parse_retry_after_secs("5", 30), Some(5));
+    assert_eq!(parse_retry_after_secs("  120 ", 30), Some(30));
+    assert_eq!(parse_retry_after_secs("0", 30), Some(1));
+    assert_eq!(parse_retry_after_secs("1.2", 30), Some(2));
+    assert_eq!(parse_retry_after_secs("not-a-number", 30), None);
+    assert_eq!(parse_retry_after_secs("", 30), None);
+
+    let policy: HttpRetryPolicy = HttpRetryPolicy::default_api();
+    assert_eq!(policy.compute_backoff_ms(0, Some(7)), 7_000);
+    assert_eq!(policy.compute_backoff_ms(0, Some(99)), 30_000);
+    let b0: u64 = policy.compute_backoff_ms(0, None);
+    let b0_repeat: u64 = policy.compute_backoff_ms(0, None);
+    let b1: u64 = policy.compute_backoff_ms(1, None);
+    assert_eq!(b0, b0_repeat);
+    assert!(b0 >= HTTP_RETRY_BASE_BACKOFF_MS);
+    assert!(b1 > b0);
+    assert!(policy.compute_backoff_ms(10, None) <= HTTP_RETRY_MAX_BACKOFF_MS);
+}
+
+#[test]
+fn http_retry_short_circuits_immediately_when_cancelled() {
+    let cancel: AtomicBool = AtomicBool::new(true);
+    let started: Instant = Instant::now();
+    let aborted: bool = sleep_with_cancel_polling(5_000, 50, &cancel);
+    assert!(aborted);
+    assert!(started.elapsed() < Duration::from_millis(200));
+
+    let policy: HttpRetryPolicy = HttpRetryPolicy::default_api();
+    let mut called: usize = 0;
+    let res: Result<HttpResponse, String> =
+        send_http_with_retry(&policy, &cancel, "https://example.invalid/api", || {
+            called = called.saturating_add(1);
+            let client: HttpClient = HttpClient::builder().timeout(100).build();
+            client.get("http://127.0.0.1:1/unreachable").send()
+        });
+    assert!(res.is_err());
+    assert_eq!(called, 0);
+}
+
+#[test]
+fn http_retry_extracts_structured_error_bodies_and_rejects_html_disguised_binaries() {
+    let openai_err: &str =
+        r#"{"error":{"message":"Rate limit exceeded for gpt-5","type":"rate_limit_error"}}"#;
+    assert_eq!(
+        extract_structured_http_error(openai_err, 200),
+        "Rate limit exceeded for gpt-5"
+    );
+    let fastapi_err: &str = r#"{"detail":"Missing bearer token"}"#;
+    assert_eq!(
+        extract_structured_http_error(fastapi_err, 200),
+        "Missing bearer token"
+    );
+    let msg_err: &str = r#"{"message":"Gateway overloaded"}"#;
+    assert_eq!(
+        extract_structured_http_error(msg_err, 200),
+        "Gateway overloaded"
+    );
+    let html_err: &str =
+        "<!DOCTYPE html><html><head><title>502 Bad Gateway</title></head><body>oops</body></html>";
+    assert!(looks_like_html_document(html_err.as_bytes()));
+    assert!(extract_structured_http_error(html_err, 200).contains("HTML error page"));
+
+    assert!(validate_binary_download_payload(b"", None, BinaryAssetKind::AnyBinary).is_err());
+    assert!(
+        validate_binary_download_payload(html_err.as_bytes(), None, BinaryAssetKind::TarBz2)
+            .is_err()
+    );
+    assert!(
+        validate_binary_download_payload(b"BZh91AY&SY", Some(10), BinaryAssetKind::TarBz2).is_ok()
+    );
+    assert!(
+        validate_binary_download_payload(b"BZh91AY&SY", Some(99), BinaryAssetKind::TarBz2).is_err()
+    );
+    assert!(
+        validate_binary_download_payload(b"NOT_BZ2_DATA", None, BinaryAssetKind::TarBz2).is_err()
+    );
+    assert!(
+        validate_binary_download_payload(
+            &[0x1f, 0x8b, 0x08, 0x00],
+            Some(4),
+            BinaryAssetKind::TarGz
+        )
+        .is_ok()
+    );
+    assert!(
+        validate_binary_download_payload(
+            &[0x50, 0x4b, 0x03, 0x04, 0x14],
+            Some(5),
+            BinaryAssetKind::Zip
+        )
+        .is_ok()
+    );
+    assert!(
+        validate_binary_download_payload(
+            b"RIFF\x24\x00\x00\x00WAVEfmt ",
+            Some(16),
+            BinaryAssetKind::Wav
+        )
+        .is_ok()
+    );
+    assert!(
+        validate_binary_download_payload(b"{\"error\":\"not found\"}", None, BinaryAssetKind::Onnx)
+            .is_err()
+    );
+    assert!(
+        validate_binary_download_payload(
+            &[0x08, 0x07, 0x12, 0x04, 0x6f, 0x6e],
+            Some(6),
+            BinaryAssetKind::Onnx
+        )
+        .is_ok()
+    );
+}
+
+#[test]
+fn http_retry_loopback_retries_429_and_503_and_fast_fails_401() {
+    let listener: TcpListener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+    let addr: SocketAddr = listener.local_addr().expect("local addr");
+    let srv: JoinHandle<()> = spawn(move || {
+        for (status_line, extra_hdr, body) in [
+            (
+                "HTTP/1.1 429 Too Many Requests",
+                "Retry-After: 0\r\n",
+                r#"{"error":{"message":"Slow down please"}}"#,
+            ),
+            (
+                "HTTP/1.1 503 Service Unavailable",
+                "",
+                r#"{"detail":"Temporary outage"}"#,
+            ),
+            ("HTTP/1.1 200 OK", "", r#"{"ok":true}"#),
+            (
+                "HTTP/1.1 401 Unauthorized",
+                "",
+                r#"{"error":{"message":"Invalid token"}}"#,
+            ),
+        ] {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut req_buf: [u8; 1024] = [0; 1024];
+                let _: Result<usize, io::Error> = stream.read(&mut req_buf);
+                let raw_resp: String = format!(
+                    "{status_line}\r\n{extra_hdr}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _: Result<(), io::Error> = stream.write_all(raw_resp.as_bytes());
+            }
+        }
+    });
+    let url: String = format!("http://{addr}/test");
+    let client: HttpClient = HttpClient::builder().timeout(5_000).build();
+    let mut policy: HttpRetryPolicy = HttpRetryPolicy::default_api();
+    let _: &mut HttpRetryPolicy = policy
+        .set_base_backoff_ms(20)
+        .set_max_backoff_ms(100)
+        .set_retry_after_cap_secs(1);
+    let cancel: AtomicBool = AtomicBool::new(false);
+    let mut attempts_ok: usize = 0;
+    let ok_resp: HttpResponse = send_http_with_retry(&policy, &cancel, &url, || {
+        attempts_ok = attempts_ok.saturating_add(1);
+        client.get(&url).send()
+    })
+    .expect("should succeed after 429 and 503 retries");
+    assert_eq!(attempts_ok, 3);
+    assert_eq!(ok_resp.get_status_code(), 200);
+    assert_eq!(ok_resp.text(), r#"{"ok":true}"#);
+
+    let mut attempts_401: usize = 0;
+    let err_401: String = send_http_with_retry(&policy, &cancel, &url, || {
+        attempts_401 = attempts_401.saturating_add(1);
+        client.get(&url).send()
+    })
+    .expect_err("401 must fast-fail immediately");
+    assert_eq!(attempts_401, 1);
+    assert!(err_401.contains("401"));
+    assert!(err_401.contains("Invalid token"));
+    srv.join().expect("join loopback");
+}

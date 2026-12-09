@@ -1240,3 +1240,129 @@ fn live_breeze2_tw_warm_capi_synthesis_is_fast_and_produces_non_silent_audio_for
     assert!(!pcm.is_empty());
     let _: Result<(), io::Error> = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn audio_output_route_wire_roundtrip_classification_hooks_and_controller_cycle() {
+    assert_eq!(AudioOutputRoute::Speaker.as_wire_str(), "speaker");
+    assert_eq!(AudioOutputRoute::Earpiece.as_wire_str(), "earpiece");
+    assert_eq!(AudioOutputRoute::Headphones.as_wire_str(), "headphones");
+    assert_eq!(AudioOutputRoute::Bluetooth.as_wire_str(), "bluetooth");
+
+    assert_eq!(
+        AudioOutputRoute::from_wire_str("speaker"),
+        AudioOutputRoute::Speaker
+    );
+    assert_eq!(
+        AudioOutputRoute::from_wire_str("EARPIECE"),
+        AudioOutputRoute::Earpiece
+    );
+    assert_eq!(
+        AudioOutputRoute::from_wire_str("headphones"),
+        AudioOutputRoute::Headphones
+    );
+    assert_eq!(
+        AudioOutputRoute::from_wire_str("bluetooth"),
+        AudioOutputRoute::Bluetooth
+    );
+    assert_eq!(
+        AudioOutputRoute::from_wire_str("unknown"),
+        AudioOutputRoute::Speaker
+    );
+
+    assert!(AudioOutputRoute::Speaker.is_speaker());
+    assert!(!AudioOutputRoute::Speaker.is_external_headset());
+    assert!(AudioOutputRoute::Headphones.is_external_headset());
+    assert!(AudioOutputRoute::Bluetooth.is_external_headset());
+    assert!(!AudioOutputRoute::Earpiece.is_external_headset());
+
+    assert_eq!(
+        classify_audio_output_device_name("AirPods Pro"),
+        AudioOutputRoute::Bluetooth
+    );
+    assert_eq!(
+        classify_audio_output_device_name("Sony WH-1000XM5 Bluetooth"),
+        AudioOutputRoute::Bluetooth
+    );
+    assert_eq!(
+        classify_audio_output_device_name("External Headphones"),
+        AudioOutputRoute::Headphones
+    );
+    assert_eq!(
+        classify_audio_output_device_name("Handset Earpiece"),
+        AudioOutputRoute::Earpiece
+    );
+    assert_eq!(
+        classify_audio_output_device_name("MacBook Pro Speakers"),
+        AudioOutputRoute::Speaker
+    );
+
+    let mock_route: Arc<AtomicU8> = Arc::new(AtomicU8::new(3));
+    let q_ref: Arc<AtomicU8> = Arc::clone(&mock_route);
+    let s_ref: Arc<AtomicU8> = Arc::clone(&mock_route);
+    register_platform_audio_output_route_hooks(
+        Some(Arc::new(move || {
+            let code: u8 = q_ref.load(Ordering::Acquire);
+            Some(match code {
+                1 => AudioOutputRoute::Earpiece,
+                2 => AudioOutputRoute::Headphones,
+                3 => AudioOutputRoute::Bluetooth,
+                _ => AudioOutputRoute::Speaker,
+            })
+        })),
+        Some(Arc::new(move |desired: AudioOutputRoute| {
+            let code: u8 = match desired {
+                AudioOutputRoute::Speaker => 0,
+                AudioOutputRoute::Earpiece => 1,
+                AudioOutputRoute::Headphones => 2,
+                AudioOutputRoute::Bluetooth => 3,
+            };
+            s_ref.store(code, Ordering::Release);
+            Some(desired)
+        })),
+    );
+    assert_eq!(
+        detect_active_audio_output_route(),
+        AudioOutputRoute::Bluetooth
+    );
+    assert_eq!(
+        set_audio_output_route(AudioOutputRoute::Speaker),
+        AudioOutputRoute::Speaker
+    );
+    assert_eq!(
+        detect_active_audio_output_route(),
+        AudioOutputRoute::Speaker
+    );
+    assert_eq!(
+        cycle_audio_output_route(AudioOutputRoute::Speaker),
+        AudioOutputRoute::Earpiece
+    );
+    assert_eq!(
+        cycle_audio_output_route(AudioOutputRoute::Earpiece),
+        AudioOutputRoute::Speaker
+    );
+
+    let dir: PathBuf = make_temp_dir("voice-audio-route-ctrl");
+    let engine: VoiceEngineHandle = VoiceEngineHandle::new(VoiceConfig::default(), dir.clone());
+    let ctrl: VoiceCallController = VoiceCallController::new(engine);
+    assert_eq!(
+        ctrl.set_audio_output_route(AudioOutputRoute::Headphones),
+        AudioOutputRoute::Headphones
+    );
+    assert_eq!(
+        ctrl.active_audio_output_route(),
+        AudioOutputRoute::Headphones
+    );
+    assert_eq!(ctrl.cycle_audio_output_route(), AudioOutputRoute::Speaker);
+    assert!(ctrl.set_speaker_enabled(true));
+    assert!(!ctrl.set_speaker_enabled(false));
+    assert!(!ctrl.is_speaker_enabled());
+
+    register_platform_audio_output_route_hooks(None, None);
+
+    let missing_wav: PathBuf = dir.join("does_not_exist.wav");
+    assert!(play_wav_file(&missing_wav).is_err());
+    let empty_wav: PathBuf = dir.join("empty.wav");
+    fs::write(&empty_wav, b"").expect("write empty wav");
+    assert!(play_wav_file(&empty_wav).is_err());
+    let _: Result<(), io::Error> = fs::remove_dir_all(&dir);
+}

@@ -34,6 +34,22 @@ impl VoiceCallOverlay {
         self
     }
 
+    /// Binds the reactive hardware [`AudioOutputRoute`] signal fluently.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Component builder instance.
+    /// - `Signal<AudioOutputRoute>` - Reactive hardware audio output route signal.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated component instance.
+    #[must_use]
+    pub fn audio_route_sig(mut self, value: Signal<AudioOutputRoute>) -> Self {
+        self.set_audio_route_sig(Some(value));
+        self
+    }
+
     /// Binds the reactive call duration signal fluently.
     ///
     /// # Arguments
@@ -184,7 +200,7 @@ impl VoiceCallOverlay {
             self.try_get_on_download_models().clone().unwrap_or(noop);
         render_voice_call_overlay(
             *snapshot_sig,
-            *speaker_sig,
+            (*speaker_sig, *self.try_get_audio_route_sig()),
             *elapsed_sig,
             self.get_caller_title().clone(),
             (on_min, on_spk, on_end, on_mute, on_dl),

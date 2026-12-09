@@ -1,3 +1,18 @@
+/// Wire identifier for loudspeaker audio output routing.
+pub const AUDIO_ROUTE_WIRE_SPEAKER: &str = "speaker";
+
+/// Wire identifier for handset earpiece audio output routing.
+pub const AUDIO_ROUTE_WIRE_EARPIECE: &str = "earpiece";
+
+/// Wire identifier for wired or USB headphones audio output routing.
+pub const AUDIO_ROUTE_WIRE_HEADPHONES: &str = "headphones";
+
+/// Wire identifier for Bluetooth audio output routing.
+pub const AUDIO_ROUTE_WIRE_BLUETOOTH: &str = "bluetooth";
+
+/// Non-blocking desktop audio route probe cache TTL in milliseconds (`3000ms`).
+pub const AUDIO_ROUTE_PROBE_CACHE_TTL_MS: u64 = 3_000;
+
 /// Default RFC 7578 multipart boundary prefix for `/v1/audio/transcriptions` requests.
 pub const VOICE_MULTIPART_BOUNDARY_PREFIX: &str = "euv-agent-voice-boundary-";
 
@@ -667,9 +682,6 @@ pub(crate) const VOICE_CONNECT_TIMEOUT_SECS: u64 = 30;
 pub(crate) const VOICE_DOWNLOAD_PROBE_BYTES: u64 = 65_536;
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) const VOICE_DOWNLOAD_MAX_RETRIES: usize = 3;
-
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const VOICE_HEADER_RANGE: &str = "Range";
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -701,12 +713,6 @@ pub(crate) const VOICE_CMD_UNZIP: &str = "unzip";
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const VOICE_CMD_CURL: &str = "curl";
-
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) const VOICE_HTML_PREFIX_DOCTYPE: &str = "<!doctype";
-
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) const VOICE_HTML_PREFIX_TAG: &str = "<html";
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const VOICE_SHERPA_ARG_KOKORO_VOICES: &str = "--kokoro-voices";
@@ -971,3 +977,51 @@ pub(crate) const ERR_VOICE_WARM_SHERPA_UNAVAILABLE: &str =
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const ERR_VOICE_WARM_SHERPA_EMPTY_AUDIO: &str =
     "warm sherpa-onnx C-API returned empty audio buffer";
+
+pub(crate) const AUDIO_ROUTE_BLUETOOTH_KEYWORDS: [&str; 10] = [
+    "bluetooth",
+    "airpods",
+    "a2dp",
+    "sco",
+    "ble",
+    "galaxy buds",
+    "pixel buds",
+    "freebuds",
+    "beats",
+    "sony wh",
+];
+
+pub(crate) const AUDIO_ROUTE_HEADPHONES_KEYWORDS: [&str; 8] = [
+    "headphone",
+    "headset",
+    "earpods",
+    "external headphones",
+    "wired",
+    "usb audio",
+    "usb-c",
+    "line out",
+];
+
+pub(crate) const AUDIO_ROUTE_EARPIECE_KEYWORDS: [&str; 3] = ["earpiece", "receiver", "handset"];
+
+#[cfg(target_os = "macos")]
+pub(crate) const VOICE_CMD_SYSTEM_PROFILER: &str = "system_profiler";
+
+#[cfg(target_os = "macos")]
+pub(crate) const VOICE_ARG_SPAUDIO_DATA_TYPE: &str = "SPAudioDataType";
+
+#[cfg(target_os = "macos")]
+pub(crate) const VOICE_MACOS_DEFAULT_OUTPUT_MARKER: &str = "default output device: yes";
+
+#[cfg(target_os = "macos")]
+pub(crate) const VOICE_MACOS_TRANSPORT_BLUETOOTH: &str = "transport: bluetooth";
+
+#[cfg(target_os = "linux")]
+pub(crate) const VOICE_CMD_PACTL: &str = "pactl";
+
+#[cfg(target_os = "linux")]
+pub(crate) const VOICE_ARG_GET_DEFAULT_SINK: &str = "get-default-sink";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const ERR_VOICE_EMPTY_AUDIO_FILE: &str =
+    "audio playback skipped because target audio file is missing or empty";

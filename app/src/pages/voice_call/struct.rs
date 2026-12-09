@@ -12,6 +12,10 @@ pub struct VoiceCallOverlay {
     #[debug(skip)]
     #[prop(custom)]
     pub(crate) speaker_sig: Option<Signal<bool>>,
+    /// Reactive hardware audio output route signal (`Speaker`, `Earpiece`, `Headphones`, `Bluetooth`).
+    #[debug(skip)]
+    #[prop(custom)]
+    pub(crate) audio_route_sig: Option<Signal<AudioOutputRoute>>,
     /// Reactive elapsed call duration signal in seconds.
     #[debug(skip)]
     #[prop(custom)]

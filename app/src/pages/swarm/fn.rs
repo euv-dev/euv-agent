@@ -147,12 +147,12 @@ fn mount_profiles_tab(
         live_tok,
     );
     let tpl_row_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Row
         FlexWrap::Wrap
         AlignItems::Center
-        Gap(SPACE_XS)
-        FlexShrink(0.0)
+        Gap::new(SPACE_XS)
+        FlexShrink::new(0.0)
     };
     let tpl_row: NodeId = view! {
         row {
@@ -184,14 +184,14 @@ fn mount_profiles_tab(
         let mut nodes: Vec<NodeId> = Vec::with_capacity(store.get_profiles().len());
         for prof in store.get_profiles().iter() {
             let name_style: Style = style! {
-                FontSize(geo.get_font_body())
+                FontSize::new(geo.get_font_body())
                 FontWeight::SemiBold
-                TextColor(pal.get_foreground())
+                TextColor::new(pal.get_foreground())
             };
             let meta_style: Style = style! {
-                Width(Length::Percent(100.0))
-                FontSize(12.0)
-                TextColor(pal.get_muted_foreground())
+                Width::new(Length::Percent(100.0))
+                FontSize::new(12.0)
+                TextColor::new(pal.get_muted_foreground())
                 TextOverflow::Wrap
             };
             let role_badge: NodeId = view! {
@@ -288,33 +288,33 @@ fn mount_profiles_tab(
                 FlexDirection::Row
                 FlexWrap::Wrap
                 AlignItems::Center
-                Gap(SPACE_XS)
-                FlexShrink(0.0)
+                Gap::new(SPACE_XS)
+                FlexShrink::new(0.0)
             };
             let header_right_style: Style = style! {
                 FlexDirection::Row
                 AlignItems::Center
-                Gap(SPACE_XS)
-                FlexShrink(0.0)
+                Gap::new(SPACE_XS)
+                FlexShrink::new(0.0)
             };
             let header_row_style: Style = style! {
-                Width(Length::Percent(100.0))
+                Width::new(Length::Percent(100.0))
                 FlexDirection::Row
                 FlexWrap::Wrap
                 AlignItems::Center
                 JustifyContent::SpaceBetween
-                Gap(SPACE_XS)
-                FlexShrink(0.0)
+                Gap::new(SPACE_XS)
+                FlexShrink::new(0.0)
             };
             let card_style: Style = style! {
-                Width(Length::Percent(100.0))
+                Width::new(Length::Percent(100.0))
                 FlexDirection::Column
-                Gap(SPACE_XS)
-                Padding(Edges::all(SPACE_SM))
-                Background(pal.get_card())
+                Gap::new(SPACE_XS)
+                Padding::new(Edges::all(SPACE_SM))
+                Background::new(pal.get_card())
                 Border::new(geo.get_border_width(), pal.get_border())
-                Radius(geo.get_radius_md())
-                FlexShrink(0.0)
+                Radius::new(geo.get_radius_md())
+                FlexShrink::new(0.0)
             };
             let model_caption: String = if prof.get_model_profile_id().is_empty() {
                 SWARM_LABEL_INHERIT_MODEL.to_string()
@@ -358,10 +358,10 @@ fn mount_profiles_tab(
         nodes
     };
     let cards_col_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Column
-        Gap(SPACE_XS)
-        FlexShrink(0.0)
+        Gap::new(SPACE_XS)
+        FlexShrink::new(0.0)
     };
     let cards_host: NodeId = view! {
         column {
@@ -471,7 +471,7 @@ fn mount_profiles_tab(
         }
     };
     let ro_no_shrink: Style = style! {
-        FlexShrink(0.0)
+        FlexShrink::new(0.0)
     };
     let ro_row: NodeId = view! {
         EuvSettingRow {
@@ -550,10 +550,10 @@ fn mount_profiles_tab(
         }
     };
     let tab_col_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Column
-        Gap(SPACE_MD)
-        FlexShrink(0.0)
+        Gap::new(SPACE_MD)
+        FlexShrink::new(0.0)
     };
     view! {
         column {
@@ -768,14 +768,14 @@ fn mount_roster_kanban_tab(
         let mut cards: Vec<NodeId> = Vec::with_capacity(tasks.len());
         for task in tasks.iter().rev() {
             let title_style: Style = style! {
-                FontSize(cg.get_font_body())
+                FontSize::new(cg.get_font_body())
                 FontWeight::SemiBold
-                TextColor(cp.get_foreground())
+                TextColor::new(cp.get_foreground())
             };
             let detail_style: Style = style! {
-                Width(Length::Percent(100.0))
-                FontSize(12.0)
-                TextColor(cp.get_muted_foreground())
+                Width::new(Length::Percent(100.0))
+                FontSize::new(12.0)
+                TextColor::new(cp.get_muted_foreground())
                 TextOverflow::Wrap
             };
             let state_badge: NodeId = view! {
@@ -796,27 +796,27 @@ fn mount_roster_kanban_tab(
                 FlexDirection::Row
                 FlexWrap::Wrap
                 AlignItems::Center
-                Gap(SPACE_XS)
-                FlexShrink(0.0)
+                Gap::new(SPACE_XS)
+                FlexShrink::new(0.0)
             };
             let top_row_style: Style = style! {
-                Width(Length::Percent(100.0))
+                Width::new(Length::Percent(100.0))
                 FlexDirection::Row
                 FlexWrap::Wrap
                 AlignItems::Center
                 JustifyContent::SpaceBetween
-                Gap(SPACE_XS)
-                FlexShrink(0.0)
+                Gap::new(SPACE_XS)
+                FlexShrink::new(0.0)
             };
             let card_style: Style = style! {
-                Width(Length::Percent(100.0))
+                Width::new(Length::Percent(100.0))
                 FlexDirection::Column
-                Gap(SPACE_XS)
-                Padding(Edges::all(SPACE_SM))
-                Background(cp.get_card())
+                Gap::new(SPACE_XS)
+                Padding::new(Edges::all(SPACE_SM))
+                Background::new(cp.get_card())
                 Border::new(cg.get_border_width(), cp.get_border())
-                Radius(cg.get_radius_md())
-                FlexShrink(0.0)
+                Radius::new(cg.get_radius_md())
+                FlexShrink::new(0.0)
             };
             let preview: String = if !task.get_output().is_empty() {
                 task.get_output().clone()
@@ -893,10 +893,10 @@ fn mount_roster_kanban_tab(
         cards
     };
     let tasks_col_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Column
-        Gap(SPACE_XS)
-        FlexShrink(0.0)
+        Gap::new(SPACE_XS)
+        FlexShrink::new(0.0)
     };
     let tasks_host: NodeId = view! {
         column {
@@ -975,15 +975,15 @@ fn mount_roster_kanban_tab(
         }
     };
     let ws_desc_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FontSize(12.0)
-        TextColor(pal.get_muted_foreground())
+        Width::new(Length::Percent(100.0))
+        FontSize::new(12.0)
+        TextColor::new(pal.get_muted_foreground())
     };
     let ws_col_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Column
-        Gap(SPACE_XS)
-        FlexShrink(0.0)
+        Gap::new(SPACE_XS)
+        FlexShrink::new(0.0)
     };
     let ws_control: NodeId = view! {
         column {
@@ -1067,10 +1067,10 @@ fn mount_roster_kanban_tab(
         }
     };
     let tab_col_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Column
-        Gap(SPACE_MD)
-        FlexShrink(0.0)
+        Gap::new(SPACE_MD)
+        FlexShrink::new(0.0)
     };
     view! {
         column {
@@ -1114,23 +1114,23 @@ fn mount_collaboration_board_tab(state: &AgentClientState, tokens: ThemeTokens) 
         let mut cards: Vec<NodeId> = Vec::with_capacity(session.get_board().len());
         for msg in session.get_board().iter() {
             let seq_style: Style = style! {
-                FontSize(12.0)
+                FontSize::new(12.0)
                 FontWeight::SemiBold
-                TextColor(pal.get_primary())
+                TextColor::new(pal.get_primary())
             };
             let sender_style: Style = style! {
-                FontSize(geo.get_font_body())
+                FontSize::new(geo.get_font_body())
                 FontWeight::SemiBold
-                TextColor(pal.get_foreground())
+                TextColor::new(pal.get_foreground())
             };
             let ts_style: Style = style! {
-                FontSize(11.0)
-                TextColor(pal.get_muted_foreground())
+                FontSize::new(11.0)
+                TextColor::new(pal.get_muted_foreground())
             };
             let body_style: Style = style! {
-                Width(Length::Percent(100.0))
-                FontSize(geo.get_font_body())
-                TextColor(pal.get_foreground())
+                Width::new(Length::Percent(100.0))
+                FontSize::new(geo.get_font_body())
+                TextColor::new(pal.get_foreground())
                 TextOverflow::Wrap
             };
             let mut mention_badges: Vec<NodeId> = Vec::new();
@@ -1163,27 +1163,27 @@ fn mount_collaboration_board_tab(state: &AgentClientState, tokens: ThemeTokens) 
                 FlexDirection::Row
                 FlexWrap::Wrap
                 AlignItems::Center
-                Gap(SPACE_XS)
-                FlexShrink(0.0)
+                Gap::new(SPACE_XS)
+                FlexShrink::new(0.0)
             };
             let header_row_style: Style = style! {
-                Width(Length::Percent(100.0))
+                Width::new(Length::Percent(100.0))
                 FlexDirection::Row
                 FlexWrap::Wrap
                 AlignItems::Center
                 JustifyContent::SpaceBetween
-                Gap(SPACE_XS)
-                FlexShrink(0.0)
+                Gap::new(SPACE_XS)
+                FlexShrink::new(0.0)
             };
             let card_style: Style = style! {
-                Width(Length::Percent(100.0))
+                Width::new(Length::Percent(100.0))
                 FlexDirection::Column
-                Gap(SPACE_XS)
-                Padding(Edges::all(SPACE_SM))
-                Background(pal.get_card())
+                Gap::new(SPACE_XS)
+                Padding::new(Edges::all(SPACE_SM))
+                Background::new(pal.get_card())
                 Border::new(geo.get_border_width(), pal.get_border())
-                Radius(geo.get_radius_md())
-                FlexShrink(0.0)
+                Radius::new(geo.get_radius_md())
+                FlexShrink::new(0.0)
             };
             let card: NodeId = view! {
                 column {
@@ -1218,10 +1218,10 @@ fn mount_collaboration_board_tab(state: &AgentClientState, tokens: ThemeTokens) 
         cards
     };
     let board_col_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Column
-        Gap(SPACE_XS)
-        FlexShrink(0.0)
+        Gap::new(SPACE_XS)
+        FlexShrink::new(0.0)
     };
     let board_host: NodeId = view! {
         column {
@@ -1318,9 +1318,9 @@ pub(crate) fn render_swarm_panel(state: &AgentClientState, tokens: ThemeTokens) 
     let tasks_sig: Signal<Vec<AsyncSubAgentTaskRecord>> = Signal::new(Vec::new());
     let notice_sig: Signal<String> = Signal::new(String::new());
     let heading_style: Style = style! {
-        FontSize(geo.get_font_heading() + 1.0)
+        FontSize::new(geo.get_font_heading() + 1.0)
         FontWeight::SemiBold
-        TextColor(pal.get_foreground())
+        TextColor::new(pal.get_foreground())
     };
     let tabs_seg: NodeId = view! {
         EuvSegmented {
@@ -1334,19 +1334,19 @@ pub(crate) fn render_swarm_panel(state: &AgentClientState, tokens: ThemeTokens) 
         }
     };
     let seg_wrap_style: Style = style! {
-        Width(Length::Px(SWARM_TAB_SEG_WIDTH_PX))
-        MaxWidth(Length::Percent(100.0))
-        FlexShrink(1.0)
+        Width::new(Length::Px(SWARM_TAB_SEG_WIDTH_PX))
+        MaxWidth::new(Length::Percent(100.0))
+        FlexShrink::new(1.0)
         FlexDirection::Column
     };
     let header_row_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Row
         FlexWrap::Wrap
         AlignItems::Center
         JustifyContent::SpaceBetween
-        Gap(SPACE_SM)
-        FlexShrink(0.0)
+        Gap::new(SPACE_SM)
+        FlexShrink::new(0.0)
     };
     let header_row: NodeId = view! {
         row {
@@ -1369,10 +1369,10 @@ pub(crate) fn render_swarm_panel(state: &AgentClientState, tokens: ThemeTokens) 
         let cur_tok: ThemeTokens = live_tokens_untracked(tokens);
         let cp: ThemePalette = cur_tok.get_palette();
         let notice_style: Style = style! {
-            Width(Length::Percent(100.0))
-            FontSize(12.0)
-            TextColor(cp.get_muted_foreground())
-            FlexShrink(0.0)
+            Width::new(Length::Percent(100.0))
+            FontSize::new(12.0)
+            TextColor::new(cp.get_muted_foreground())
+            FlexShrink::new(0.0)
         };
         let node: NodeId = view! {
             text {
@@ -1383,9 +1383,9 @@ pub(crate) fn render_swarm_panel(state: &AgentClientState, tokens: ThemeTokens) 
         vec![node]
     };
     let notice_host_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Column
-        FlexShrink(0.0)
+        FlexShrink::new(0.0)
     };
     let notice_host: NodeId = view! {
         column {
@@ -1422,10 +1422,10 @@ pub(crate) fn render_swarm_panel(state: &AgentClientState, tokens: ThemeTokens) 
         vec![content]
     };
     let body_host_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Column
-        Gap(SPACE_MD)
-        FlexShrink(0.0)
+        Gap::new(SPACE_MD)
+        FlexShrink::new(0.0)
     };
     let body_host: NodeId = view! {
         column {
@@ -1442,15 +1442,15 @@ pub(crate) fn render_swarm_panel(state: &AgentClientState, tokens: ThemeTokens) 
         SPACE_SM + init_safe.get_left().max(0.0),
     );
     let inner_col_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Column
-        Gap(SPACE_SM)
-        Padding(init_pad)
+        Gap::new(SPACE_SM)
+        Padding::new(init_pad)
     };
     let scroll_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FlexGrow(1.0)
-        MinHeight(Length::Px(0.0))
+        Width::new(Length::Percent(100.0))
+        FlexGrow::new(1.0)
+        MinHeight::new(Length::Px(0.0))
         FlexDirection::Column
         Overflow::Scroll
     };

@@ -81,3 +81,39 @@ impl AgentCallTopologyPanel {
         )
     }
 }
+
+/// Fluent prop setters and declarative rendering for [`TopologyFullscreenModal`].
+impl TopologyFullscreenModal {
+    /// Binds the shared [`AgentClientState`] prop fluently for declarative `view!` mounting.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Component builder instance.
+    /// - `AgentClientState` - Shared reactive client state.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated component instance.
+    #[must_use]
+    pub fn state(mut self, value: AgentClientState) -> Self {
+        self.set_state(Some(value));
+        self
+    }
+
+    /// Renders the fullscreen live Agent Call Topology viewer into the ambient `euv` scene context.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Component instance reference.
+    ///
+    /// # Returns
+    ///
+    /// - `NodeId` - Mounted fullscreen topology overlay handle.
+    #[must_use]
+    pub fn render(&self) -> NodeId {
+        let Some(state) = self.try_get_state() else {
+            return view! { fragment {} };
+        };
+        render_topology_fullscreen_modal(state, self.get_tokens())
+    }
+}

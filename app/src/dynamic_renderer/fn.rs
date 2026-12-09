@@ -104,8 +104,8 @@ pub(crate) fn render_dynamic_ui_block(
     let live_tok: ThemeTokens = live_tokens_untracked(tokens);
     let palette: ThemePalette = live_tok.get_palette();
     let card_no_shrink: Style = style! {
-        Width(Length::Percent(100.0))
-        FlexShrink(0.0)
+        Width::new(Length::Percent(100.0))
+        FlexShrink::new(0.0)
     };
     let inner: NodeId = match block {
         DynamicUiBlock::MetricGrid { title, items } => {
@@ -176,18 +176,18 @@ pub(crate) fn render_dynamic_ui_block(
             };
             let geo: ThemeGeometry = live_tok.get_geometry();
             let table_wrap_style: Style = style! {
-                Width(Length::Percent(100.0))
+                Width::new(Length::Percent(100.0))
                 FlexDirection::Column
-                Gap(SPACE_XS)
-                Padding(Edges::new(10.0, 12.0, 10.0, 12.0))
-                Background(palette.get_card())
+                Gap::new(SPACE_XS)
+                Padding::new(Edges::new(10.0, 12.0, 10.0, 12.0))
+                Background::new(palette.get_card())
                 Border::new(geo.get_border_width(), palette.get_border())
-                Radius(geo.get_radius_lg())
+                Radius::new(geo.get_radius_lg())
             };
             let table_title_style: Style = style! {
-                FontSize(13.0)
+                FontSize::new(13.0)
                 FontWeight::SemiBold
-                TextColor(palette.get_foreground())
+                TextColor::new(palette.get_foreground())
             };
             view! {
                 column {
@@ -258,14 +258,14 @@ pub(crate) fn render_dynamic_ui_block(
                 }
             };
             let card_style: Style = style! {
-                Width(Length::Percent(100.0))
+                Width::new(Length::Percent(100.0))
                 FlexDirection::Column
-                Gap(SPACE_XS)
+                Gap::new(SPACE_XS)
             };
             let title_style: Style = style! {
-                FontSize(12.5)
+                FontSize::new(12.5)
                 FontWeight::SemiBold
-                TextColor(palette.get_foreground())
+                TextColor::new(palette.get_foreground())
             };
             view! {
                 column {
@@ -402,22 +402,22 @@ pub(crate) fn render_dynamic_ui_block(
             };
             let geo: ThemeGeometry = live_tok.get_geometry();
             let panel_style: Style = style! {
-                Width(Length::Percent(100.0))
+                Width::new(Length::Percent(100.0))
                 FlexDirection::Column
-                Gap(SPACE_XS)
-                Padding(Edges::new(10.0, 14.0, 10.0, 14.0))
-                Background(palette.get_card())
+                Gap::new(SPACE_XS)
+                Padding::new(Edges::new(10.0, 14.0, 10.0, 14.0))
+                Background::new(palette.get_card())
                 Border::new(geo.get_border_width(), palette.get_border())
-                Radius(geo.get_radius_lg())
+                Radius::new(geo.get_radius_lg())
             };
             let title_style: Style = style! {
-                FontSize(13.0)
+                FontSize::new(13.0)
                 FontWeight::SemiBold
-                TextColor(palette.get_foreground())
+                TextColor::new(palette.get_foreground())
             };
             let sub_style: Style = style! {
-                FontSize(12.0)
-                TextColor(palette.get_muted_foreground())
+                FontSize::new(12.0)
+                TextColor::new(palette.get_muted_foreground())
                 TextOverflow::Wrap
             };
             view! {
@@ -506,14 +506,14 @@ pub(crate) fn render_dynamic_ui_block(
                 }
             };
             let caption_style: Style = style! {
-                Width(Length::Percent(100.0))
-                FontSize(13.0)
-                TextColor(palette.get_muted_foreground())
+                Width::new(Length::Percent(100.0))
+                FontSize::new(13.0)
+                TextColor::new(palette.get_muted_foreground())
             };
             let body_col_style: Style = style! {
-                Width(Length::Percent(100.0))
+                Width::new(Length::Percent(100.0))
                 FlexDirection::Column
-                Gap(SPACE_SM)
+                Gap::new(SPACE_SM)
             };
             let body: NodeId = view! {
                 column {
@@ -746,56 +746,56 @@ pub(crate) fn render_approval_gate_card(
         }
     };
     let title_style: Style = style! {
-        FontSize(13.0)
+        FontSize::new(13.0)
         FontWeight::SemiBold
-        TextColor(heading_fg)
-        FlexGrow(1.0)
-        FlexShrink(1.0)
-        MinWidth(Length::Px(0.0))
+        TextColor::new(heading_fg)
+        FlexGrow::new(1.0)
+        FlexShrink::new(1.0)
+        MinWidth::new(Length::Px(0.0))
         Overflow::Hidden
         TextOverflow::Ellipsis
     };
     let id_tag_style: Style = style! {
         FontFamily::Monospace
-        FontSize(10.5)
-        TextColor(pal.get_muted_foreground())
-        FlexShrink(0.0)
+        FontSize::new(10.5)
+        TextColor::new(pal.get_muted_foreground())
+        FlexShrink::new(0.0)
     };
     let id_label: String = format!("#{approval_id}");
     let head_row_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Row
         FlexWrap::Wrap
         AlignItems::Center
-        Gap(SPACE_XS)
-        Padding(Edges::new(8.0, 12.0, 8.0, 12.0))
-        Background(header_bg)
-        FlexShrink(0.0)
+        Gap::new(SPACE_XS)
+        Padding::new(Edges::new(8.0, 12.0, 8.0, 12.0))
+        Background::new(header_bg)
+        FlexShrink::new(0.0)
     };
     let cmd_text_style: Style = style! {
-        Width(Length::Percent(100.0))
-        MaxWidth(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
+        MaxWidth::new(Length::Percent(100.0))
         FontFamily::Monospace
-        FontSize(12.0)
-        LineHeight(1.42)
-        TextColor(code_fg)
+        FontSize::new(12.0)
+        LineHeight::new(1.42)
+        TextColor::new(code_fg)
         TextOverflow::Wrap
         TextSelectMode::SelectAndCopy
     };
     let cmd_box_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Column
-        Padding(Edges::new(7.0, 10.0, 7.0, 10.0))
-        Background(code_bg)
+        Padding::new(Edges::new(7.0, 10.0, 7.0, 10.0))
+        Background::new(code_bg)
         Border::new(geo.get_border_width(), pal.get_border())
-        Radius(geo.get_radius_sm())
-        FlexShrink(0.0)
+        Radius::new(geo.get_radius_sm())
+        FlexShrink::new(0.0)
     };
     let summary_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FontSize(12.0)
-        LineHeight(1.40)
-        TextColor(summary_fg)
+        Width::new(Length::Percent(100.0))
+        FontSize::new(12.0)
+        LineHeight::new(1.40)
+        TextColor::new(summary_fg)
         TextOverflow::Wrap
     };
     let id_approve: String = approval_id.to_string();
@@ -850,34 +850,34 @@ pub(crate) fn render_approval_gate_card(
         }
     };
     let body_col_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Column
-        Gap(SPACE_XS)
-        Padding(Edges::new(8.0, 12.0, 10.0, 12.0))
-        FlexShrink(0.0)
+        Gap::new(SPACE_XS)
+        Padding::new(Edges::new(8.0, 12.0, 10.0, 12.0))
+        FlexShrink::new(0.0)
     };
     let main_col_style: Style = style! {
-        FlexGrow(1.0)
-        FlexShrink(1.0)
-        MinWidth(Length::Px(0.0))
+        FlexGrow::new(1.0)
+        FlexShrink::new(1.0)
+        MinWidth::new(Length::Px(0.0))
         FlexDirection::Column
-        Gap(0.0)
+        Gap::new(0.0)
     };
     let rail_style: Style = style! {
-        Width(Length::Px(GATE_ACCENT_RAIL_PX))
-        FlexShrink(0.0)
+        Width::new(Length::Px(GATE_ACCENT_RAIL_PX))
+        FlexShrink::new(0.0)
         AlignSelf::Stretch
-        Background(warn_bg)
+        Background::new(warn_bg)
     };
     let card_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FlexShrink(0.0)
+        Width::new(Length::Percent(100.0))
+        FlexShrink::new(0.0)
         FlexDirection::Row
         AlignItems::Stretch
-        Gap(0.0)
-        Background(card_bg)
+        Gap::new(0.0)
+        Background::new(card_bg)
         Border::new(1.5, warn_bg)
-        Radius(geo.get_radius_md())
+        Radius::new(geo.get_radius_md())
         Overflow::Hidden
     };
     let cmd_owned: String = command_or_path.to_string();
@@ -984,10 +984,10 @@ pub(crate) fn render_pending_approval_dock(
         let mut nodes: Vec<NodeId> = Vec::with_capacity(total.min(GATE_DOCK_MAX_VISIBLE) + 2);
         if total > 1 {
             let count_style: Style = style! {
-                FontSize(11.0)
+                FontSize::new(11.0)
                 FontWeight::SemiBold
-                TextColor(pal.get_muted_foreground())
-                FlexShrink(0.0)
+                TextColor::new(pal.get_muted_foreground())
+                FlexShrink::new(0.0)
             };
             let count_label: String = format!("{total} {GATE_DOCK_MULTI_SUFFIX}");
             nodes.push(view! {
@@ -1022,9 +1022,9 @@ pub(crate) fn render_pending_approval_dock(
         if total > GATE_DOCK_MAX_VISIBLE {
             let rem: usize = total - GATE_DOCK_MAX_VISIBLE;
             let more_style: Style = style! {
-                FontSize(11.0)
-                TextColor(pal.get_muted_foreground())
-                FlexShrink(0.0)
+                FontSize::new(11.0)
+                TextColor::new(pal.get_muted_foreground())
+                FlexShrink::new(0.0)
             };
             let more_label: String = format!("+{rem} {GATE_DOCK_MORE_SUFFIX}");
             nodes.push(view! {
@@ -1040,14 +1040,14 @@ pub(crate) fn render_pending_approval_dock(
     let vp_sig: Signal<Size> = ctx.get_viewport_size();
     let init_max_h: f32 = (vp_sig.get_untracked().get_height() * 0.42).clamp(160.0, 300.0);
     let dock_style: Style = style! {
-        Width(Length::Percent(100.0))
-        MaxHeight(Length::Px(init_max_h))
-        MinHeight(Length::Px(0.0))
+        Width::new(Length::Percent(100.0))
+        MaxHeight::new(Length::Px(init_max_h))
+        MinHeight::new(Length::Px(0.0))
         if has_initial { Display::Flex } else { Display::None }
         FlexDirection::Column
-        Gap(SPACE_XS)
+        Gap::new(SPACE_XS)
         Overflow::Scroll
-        FlexShrink(0.0)
+        FlexShrink::new(0.0)
     };
     let mut dock_node: NodeId = NodeId::default();
     let root: NodeId = view! {
@@ -1158,8 +1158,8 @@ pub(crate) fn render_streaming_ui_placeholder(
 ) -> NodeId {
     let live_tok: ThemeTokens = live_tokens_untracked(tokens);
     let sk_style: Style = style! {
-        Width(Length::Percent(100.0))
-        Height(Length::Px(48.0))
+        Width::new(Length::Percent(100.0))
+        Height::new(Length::Px(48.0))
     };
     let sk_node: NodeId = view! {
         EuvSkeleton {
@@ -1168,8 +1168,8 @@ pub(crate) fn render_streaming_ui_placeholder(
         }
     };
     let card_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FlexShrink(0.0)
+        Width::new(Length::Percent(100.0))
+        FlexShrink::new(0.0)
     };
     view! {
         EuvCard {
@@ -1302,67 +1302,67 @@ pub(crate) fn render_webview_surface_card(
         }
     };
     let card_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Column
-        Gap(SPACE_SM)
-        Padding(Edges::new(10.0, 12.0, 10.0, 12.0))
-        Background(pal.get_card())
+        Gap::new(SPACE_SM)
+        Padding::new(Edges::new(10.0, 12.0, 10.0, 12.0))
+        Background::new(pal.get_card())
         Border::new(geo.get_border_width(), pal.get_border())
-        Radius(geo.get_radius_lg())
-        FlexShrink(0.0)
+        Radius::new(geo.get_radius_lg())
+        FlexShrink::new(0.0)
     };
     let head_row_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Row
         AlignItems::Center
-        Gap(SPACE_XS)
-        FlexShrink(0.0)
+        Gap::new(SPACE_XS)
+        FlexShrink::new(0.0)
     };
     let title_style: Style = style! {
-        FontSize(13.0)
+        FontSize::new(13.0)
         FontWeight::SemiBold
-        TextColor(pal.get_foreground())
-        FlexGrow(1.0)
-        FlexShrink(1.0)
-        MinWidth(Length::Px(0.0))
+        TextColor::new(pal.get_foreground())
+        FlexGrow::new(1.0)
+        FlexShrink::new(1.0)
+        MinWidth::new(Length::Px(0.0))
         Overflow::Hidden
         TextOverflow::Ellipsis
     };
     let url_pill_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Row
         AlignItems::Center
-        Padding(Edges::new(6.0, 10.0, 6.0, 10.0))
-        Background(pal.get_muted())
+        Padding::new(Edges::new(6.0, 10.0, 6.0, 10.0))
+        Background::new(pal.get_muted())
         Border::new(geo.get_border_width(), pal.get_border())
-        Radius(geo.get_radius_sm())
+        Radius::new(geo.get_radius_sm())
         Overflow::Hidden
-        FlexShrink(0.0)
+        FlexShrink::new(0.0)
     };
     let url_text_style: Style = style! {
-        FlexGrow(1.0)
-        FlexShrink(1.0)
-        MinWidth(Length::Px(0.0))
+        FlexGrow::new(1.0)
+        FlexShrink::new(1.0)
+        MinWidth::new(Length::Px(0.0))
         FontFamily::Monospace
-        FontSize(11.5)
-        TextColor(pal.get_foreground())
+        FontSize::new(11.5)
+        TextColor::new(pal.get_foreground())
         Overflow::Hidden
         TextOverflow::Ellipsis
         TextSelectMode::SelectAndCopy
     };
     let caption_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FontSize(11.5)
-        TextColor(pal.get_muted_foreground())
+        Width::new(Length::Percent(100.0))
+        FontSize::new(11.5)
+        TextColor::new(pal.get_muted_foreground())
         TextOverflow::Wrap
     };
     let actions_row_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Row
         FlexWrap::NoWrap
         AlignItems::Center
-        Gap(SPACE_XS)
-        FlexShrink(0.0)
+        Gap::new(SPACE_XS)
+        FlexShrink::new(0.0)
     };
     let a11y_label: String = format!("{WEBVIEW_CARD_A11Y}: {clean_title}");
     view! {
@@ -2143,29 +2143,29 @@ pub(crate) fn render_live_euv_app(
         init_tok,
     );
     let card_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Column
-        Gap(SPACE_SM)
-        Padding(Edges::new(12.0, 14.0, 12.0, 14.0))
-        Background(pal.get_card())
+        Gap::new(SPACE_SM)
+        Padding::new(Edges::new(12.0, 14.0, 12.0, 14.0))
+        Background::new(pal.get_card())
         Border::new(geo.get_border_width(), pal.get_border())
-        Radius(geo.get_radius_lg())
-        FlexShrink(0.0)
+        Radius::new(geo.get_radius_lg())
+        FlexShrink::new(0.0)
     };
     let head_row_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Row
         AlignItems::Center
-        Gap(SPACE_XS)
-        FlexShrink(0.0)
+        Gap::new(SPACE_XS)
+        FlexShrink::new(0.0)
     };
     let title_style: Style = style! {
-        FontSize(13.5)
+        FontSize::new(13.5)
         FontWeight::SemiBold
-        TextColor(pal.get_foreground())
-        FlexGrow(1.0)
-        FlexShrink(1.0)
-        MinWidth(Length::Px(0.0))
+        TextColor::new(pal.get_foreground())
+        FlexGrow::new(1.0)
+        FlexShrink::new(1.0)
+        MinWidth::new(Length::Px(0.0))
         Overflow::Hidden
         TextOverflow::Ellipsis
     };
@@ -2176,23 +2176,23 @@ pub(crate) fn render_live_euv_app(
         let visible: bool = !toast_sig.get().trim().is_empty();
         let tint_bg: Color = blend_over(lp.get_primary().with_alpha(24), lp.get_card());
         style! {
-            Width(Length::Percent(100.0))
+            Width::new(Length::Percent(100.0))
             if visible { Display::Flex } else { Display::None }
             FlexDirection::Row
             AlignItems::Center
-            Padding(Edges::new(6.0, 10.0, 6.0, 10.0))
-            Background(tint_bg)
+            Padding::new(Edges::new(6.0, 10.0, 6.0, 10.0))
+            Background::new(tint_bg)
             Border::new(lg.get_border_width(), lp.get_border())
-            Radius(lg.get_radius_sm())
-            FlexShrink(0.0)
+            Radius::new(lg.get_radius_sm())
+            FlexShrink::new(0.0)
         }
     };
     let toast_text_style = move || -> Style {
         let lp: ThemePalette = use_live_tokens(init_tok).get_palette();
         style! {
-            FontSize(12.0)
+            FontSize::new(12.0)
             FontWeight::Medium
-            TextColor(lp.get_foreground())
+            TextColor::new(lp.get_foreground())
             TextOverflow::Wrap
         }
     };
@@ -2323,10 +2323,10 @@ fn mount_euv_dynamic_node(
         EuvDynamicNode::Column { gap, children } => {
             let col_gap: f32 = gap.clamp(0.0, 32.0);
             let col_style: Style = style! {
-                Width(Length::Percent(100.0))
+                Width::new(Length::Percent(100.0))
                 FlexDirection::Column
-                Gap(col_gap)
-                FlexShrink(0.0)
+                Gap::new(col_gap)
+                FlexShrink::new(0.0)
             };
             let mounted: Vec<NodeId> = mount_euv_dynamic_children(
                 children,
@@ -2355,12 +2355,12 @@ fn mount_euv_dynamic_node(
                 FlexWrap::NoWrap
             };
             let row_style: Style = style! {
-                Width(Length::Percent(100.0))
+                Width::new(Length::Percent(100.0))
                 FlexDirection::Row
                 wrap_mode
                 AlignItems::Center
-                Gap(row_gap)
-                FlexShrink(0.0)
+                Gap::new(row_gap)
+                FlexShrink::new(0.0)
             };
             let mounted: Vec<NodeId> = mount_euv_dynamic_children(
                 children,
@@ -2383,24 +2383,24 @@ fn mount_euv_dynamic_node(
             children,
         } => {
             let card_style: Style = style! {
-                Width(Length::Percent(100.0))
+                Width::new(Length::Percent(100.0))
                 FlexDirection::Column
-                Gap(SPACE_SM)
-                Padding(Edges::all(SPACE_MD))
-                Background(pal.get_background())
+                Gap::new(SPACE_SM)
+                Padding::new(Edges::all(SPACE_MD))
+                Background::new(pal.get_background())
                 Border::new(geo.get_border_width(), pal.get_border())
-                Radius(geo.get_radius_md())
-                FlexShrink(0.0)
+                Radius::new(geo.get_radius_md())
+                FlexShrink::new(0.0)
             };
             let title_style: Style = style! {
-                FontSize(13.0)
+                FontSize::new(13.0)
                 FontWeight::SemiBold
-                TextColor(pal.get_foreground())
+                TextColor::new(pal.get_foreground())
                 TextOverflow::Wrap
             };
             let sub_style: Style = style! {
-                FontSize(11.5)
-                TextColor(pal.get_muted_foreground())
+                FontSize::new(11.5)
+                TextColor::new(pal.get_muted_foreground())
                 TextOverflow::Wrap
             };
             let title_tpl: String = title.clone();
@@ -2455,12 +2455,12 @@ fn mount_euv_dynamic_node(
             let grid_gap: f32 = gap.clamp(0.0, 24.0);
             let basis_pct: f32 = (100.0 / (cols as f32) - 4.0).max(20.0);
             let grid_style: Style = style! {
-                Width(Length::Percent(100.0))
+                Width::new(Length::Percent(100.0))
                 FlexDirection::Row
                 FlexWrap::Wrap
                 AlignItems::Stretch
-                Gap(grid_gap)
-                FlexShrink(0.0)
+                Gap::new(grid_gap)
+                FlexShrink::new(0.0)
             };
             let mounted: Vec<NodeId> = mount_euv_dynamic_children(
                 children,
@@ -2473,10 +2473,10 @@ fn mount_euv_dynamic_node(
                 .into_iter()
                 .map(|inner_node: NodeId| {
                     let cell_style: Style = style! {
-                        FlexGrow(1.0)
-                        FlexShrink(1.0)
-                        FlexBasis(Length::Percent(basis_pct))
-                        MinWidth(Length::Px(110.0))
+                        FlexGrow::new(1.0)
+                        FlexShrink::new(1.0)
+                        FlexBasis::new(Length::Percent(basis_pct))
+                        MinWidth::new(Length::Px(110.0))
                         FlexDirection::Column
                     };
                     view! {
@@ -2548,16 +2548,16 @@ fn mount_euv_dynamic_node(
                     .collect()
             };
             let wrap_style: Style = style! {
-                Width(Length::Percent(100.0))
+                Width::new(Length::Percent(100.0))
                 FlexDirection::Column
-                Gap(SPACE_SM)
-                FlexShrink(0.0)
+                Gap::new(SPACE_SM)
+                FlexShrink::new(0.0)
             };
             let pane_style: Style = style! {
-                Width(Length::Percent(100.0))
+                Width::new(Length::Percent(100.0))
                 FlexDirection::Column
-                Gap(SPACE_XS)
-                FlexShrink(0.0)
+                Gap::new(SPACE_XS)
+                FlexShrink::new(0.0)
             };
             let root_tabs: NodeId = view! {
                 column {
@@ -2603,12 +2603,12 @@ fn mount_euv_dynamic_node(
         } => {
             let max_h: f32 = max_height_px.clamp(80.0, 800.0);
             let scroll_style: Style = style! {
-                Width(Length::Percent(100.0))
-                MaxHeight(Length::Px(max_h))
+                Width::new(Length::Percent(100.0))
+                MaxHeight::new(Length::Px(max_h))
                 FlexDirection::Column
-                Gap(SPACE_XS)
+                Gap::new(SPACE_XS)
                 Overflow::Scroll
-                FlexShrink(0.0)
+                FlexShrink::new(0.0)
             };
             let mounted: Vec<NodeId> = mount_euv_dynamic_children(
                 children,
@@ -2641,10 +2641,10 @@ fn mount_euv_dynamic_node(
                 FontFamily::Sans
             };
             let txt_style: Style = style! {
-                Width(Length::Percent(100.0))
-                FontSize(12.5)
+                Width::new(Length::Percent(100.0))
+                FontSize::new(12.5)
                 fam
-                TextColor(fg)
+                TextColor::new(fg)
                 TextOverflow::Wrap
             };
             let tpl: String = text.clone();
@@ -2669,10 +2669,10 @@ fn mount_euv_dynamic_node(
                 _ => 13.0,
             };
             let hd_style: Style = style! {
-                Width(Length::Percent(100.0))
-                FontSize(font_sz)
+                Width::new(Length::Percent(100.0))
+                FontSize::new(font_sz)
                 FontWeight::Bold
-                TextColor(pal.get_foreground())
+                TextColor::new(pal.get_foreground())
                 TextOverflow::Wrap
             };
             let tpl: String = text.clone();
@@ -2692,14 +2692,14 @@ fn mount_euv_dynamic_node(
         EuvDynamicNode::Badge { label, tone } => {
             let (bg, fg): (Color, Color) = map_dynamic_tone(*tone).colors(pal);
             let badge_style: Style = style! {
-                Width(Length::FitContent)
-                Padding(Edges::new(3.0, 8.0, 3.0, 8.0))
-                Background(bg)
-                Radius(RADIUS_PILL)
-                FontSize(11.0)
+                Width::new(Length::FitContent)
+                Padding::new(Edges::new(3.0, 8.0, 3.0, 8.0))
+                Background::new(bg)
+                Radius::new(RADIUS_PILL)
+                FontSize::new(11.0)
                 FontWeight::Medium
-                TextColor(fg)
-                FlexShrink(0.0)
+                TextColor::new(fg)
+                FlexShrink::new(0.0)
             };
             let tpl: String = label.clone();
             let lbl_locals: Rc<BTreeMap<String, Value>> = Rc::clone(&repeat_locals);
@@ -2759,8 +2759,8 @@ fn mount_euv_dynamic_node(
                 if !lbl_owned.trim().is_empty() {
                     let expanded: String = interpolate_dynamic_template(&lbl_owned, &map);
                     let lbl_style: Style = style! {
-                        FontSize(11.5)
-                        TextColor(lp.get_muted_foreground())
+                        FontSize::new(11.5)
+                        TextColor::new(lp.get_muted_foreground())
                     };
                     out.push(view! {
                         text {
@@ -2773,10 +2773,10 @@ fn mount_euv_dynamic_node(
                 out
             };
             let prog_col_style: Style = style! {
-                Width(Length::Percent(100.0))
+                Width::new(Length::Percent(100.0))
                 FlexDirection::Column
-                Gap(4.0)
-                FlexShrink(0.0)
+                Gap::new(4.0)
+                FlexShrink::new(0.0)
             };
             view! {
                 column {
@@ -2905,13 +2905,13 @@ fn mount_euv_dynamic_node(
             let h: f32 = height_px.clamp(40.0, 640.0);
             let ops_owned: Vec<DynamicCanvasOp> = ops.clone();
             let canvas_style: Style = style! {
-                Width(Length::Percent(100.0))
-                MaxWidth(Length::Px(w))
-                Height(Length::Px(h))
-                Background(pal.get_background())
+                Width::new(Length::Percent(100.0))
+                MaxWidth::new(Length::Px(w))
+                Height::new(Length::Px(h))
+                Background::new(pal.get_background())
                 Border::new(geo.get_border_width(), pal.get_border())
-                Radius(geo.get_radius_md())
-                FlexShrink(0.0)
+                Radius::new(geo.get_radius_md())
+                FlexShrink::new(0.0)
             };
             let painter = move |bounds: Rect, dl: &mut DisplayList| {
                 let lp: ThemePalette = live_tokens_untracked(live_tok).get_palette();
@@ -3082,9 +3082,9 @@ fn mount_euv_dynamic_node(
                 }]
             };
             let host_style: Style = style! {
-                Width(Length::Percent(100.0))
+                Width::new(Length::Percent(100.0))
                 FlexDirection::Column
-                FlexShrink(0.0)
+                FlexShrink::new(0.0)
             };
             view! {
                 column {
@@ -3246,7 +3246,7 @@ fn mount_euv_dynamic_node(
                 .get_untracked()
                 .get(state_key)
                 .and_then(|v: &Value| v.as_f64())
-                .map(|n: f64| (n as f32).clamp(lo, hi))
+                .map(|n: f64| safe_clamp_f32(n as f32, lo, hi))
                 .unwrap_or(lo);
             let slider_sig: Signal<f32> = Signal::new(init_num);
             let slider_node: NodeId = view! {
@@ -3263,7 +3263,7 @@ fn mount_euv_dynamic_node(
                 let _: Effect = Effect::new(move || {
                     let raw: f32 = slider_sig.get();
                     let quantized: f32 =
-                        (((raw - lo) / step_val).round() * step_val + lo).clamp(lo, hi);
+                        safe_clamp_f32(((raw - lo) / step_val).round() * step_val + lo, lo, hi);
                     let mut map: BTreeMap<String, Value> = app_state_sig.get_untracked();
                     let prev: f32 = map
                         .get(&key_to_state)
@@ -3281,7 +3281,7 @@ fn mount_euv_dynamic_node(
                     if let Some(next_num) = map
                         .get(&key_from_state)
                         .and_then(|v: &Value| v.as_f64())
-                        .map(|n: f64| (n as f32).clamp(lo, hi))
+                        .map(|n: f64| safe_clamp_f32(n as f32, lo, hi))
                     {
                         let cur: f32 = slider_sig.get_untracked();
                         if (cur - next_num).abs() > 1e-4 {
@@ -3401,10 +3401,10 @@ fn mount_euv_dynamic_node(
                     .collect()
             };
             let host_style: Style = style! {
-                Width(Length::Percent(100.0))
+                Width::new(Length::Percent(100.0))
                 FlexDirection::Column
-                Gap(SPACE_XS)
-                FlexShrink(0.0)
+                Gap::new(SPACE_XS)
+                FlexShrink::new(0.0)
             };
             view! {
                 column {
@@ -3451,9 +3451,9 @@ fn mount_euv_dynamic_node(
                         return Vec::new();
                     }
                     let empty_style: Style = style! {
-                        Width(Length::Percent(100.0))
-                        FontSize(12.0)
-                        TextColor(lp.get_muted_foreground())
+                        Width::new(Length::Percent(100.0))
+                        FontSize::new(12.0)
+                        TextColor::new(lp.get_muted_foreground())
                         TextOverflow::Wrap
                     };
                     let empty_str: String = interpolate_dynamic_template(&empty_owned, &merged);
@@ -3485,10 +3485,10 @@ fn mount_euv_dynamic_node(
                 rows
             };
             let list_style: Style = style! {
-                Width(Length::Percent(100.0))
+                Width::new(Length::Percent(100.0))
                 FlexDirection::Column
-                Gap(SPACE_XS)
-                FlexShrink(0.0)
+                Gap::new(SPACE_XS)
+                FlexShrink::new(0.0)
             };
             view! {
                 column {
@@ -3519,38 +3519,38 @@ fn mount_euv_dynamic_node(
                 let exp_delta: String = interpolate_dynamic_template(&delta_tpl, &merged);
                 let tone_col: Color = resolve_dynamic_tone_color(stat_tone, lp);
                 let card_style: Style = style! {
-                    Width(Length::Percent(100.0))
+                    Width::new(Length::Percent(100.0))
                     FlexDirection::Column
-                    Gap(4.0)
-                    Padding(Edges::new(10.0, 12.0, 10.0, 12.0))
-                    Background(lp.get_background())
+                    Gap::new(4.0)
+                    Padding::new(Edges::new(10.0, 12.0, 10.0, 12.0))
+                    Background::new(lp.get_background())
                     Border::new(lg.get_border_width(), lp.get_border())
-                    Radius(lg.get_radius_md())
-                    FlexShrink(0.0)
+                    Radius::new(lg.get_radius_md())
+                    FlexShrink::new(0.0)
                 };
                 let top_row_style: Style = style! {
-                    Width(Length::Percent(100.0))
+                    Width::new(Length::Percent(100.0))
                     FlexDirection::Row
                     AlignItems::Center
                     JustifyContent::SpaceBetween
-                    Gap(SPACE_XS)
+                    Gap::new(SPACE_XS)
                 };
                 let lbl_style: Style = style! {
-                    FontSize(11.5)
+                    FontSize::new(11.5)
                     FontWeight::Medium
-                    TextColor(lp.get_muted_foreground())
+                    TextColor::new(lp.get_muted_foreground())
                 };
                 let val_style: Style = style! {
-                    FontSize(20.0)
+                    FontSize::new(20.0)
                     FontWeight::Bold
-                    TextColor(lp.get_foreground())
+                    TextColor::new(lp.get_foreground())
                 };
                 let accent_dot_style: Style = style! {
-                    Width(Length::Px(8.0))
-                    Height(Length::Px(8.0))
-                    Radius(RADIUS_PILL)
-                    Background(tone_col)
-                    FlexShrink(0.0)
+                    Width::new(Length::Px(8.0))
+                    Height::new(Length::Px(8.0))
+                    Radius::new(RADIUS_PILL)
+                    Background::new(tone_col)
+                    FlexShrink::new(0.0)
                 };
                 let has_delta: bool = !exp_delta.trim().is_empty();
                 let delta_badge: NodeId = view! {
@@ -3584,9 +3584,9 @@ fn mount_euv_dynamic_node(
                 }]
             };
             let stat_host_style: Style = style! {
-                Width(Length::Percent(100.0))
+                Width::new(Length::Percent(100.0))
                 FlexDirection::Column
-                FlexShrink(0.0)
+                FlexShrink::new(0.0)
             };
             view! {
                 column {
@@ -3647,10 +3647,10 @@ fn mount_euv_dynamic_node(
             };
             let open_sig: Signal<bool> = Signal::new(*default_open);
             let body_style: Style = style! {
-                Width(Length::Percent(100.0))
+                Width::new(Length::Percent(100.0))
                 FlexDirection::Column
-                Gap(SPACE_XS)
-                FlexShrink(0.0)
+                Gap::new(SPACE_XS)
+                FlexShrink::new(0.0)
             };
             let mounted: Vec<NodeId> = mount_euv_dynamic_children(
                 children,
@@ -3700,9 +3700,9 @@ fn mount_euv_dynamic_node(
                 }]
             };
             let kv_host_style: Style = style! {
-                Width(Length::Percent(100.0))
+                Width::new(Length::Percent(100.0))
                 FlexDirection::Column
-                FlexShrink(0.0)
+                FlexShrink::new(0.0)
             };
             view! {
                 column {
@@ -3724,13 +3724,13 @@ fn mount_euv_dynamic_node(
             let cmds_owned: Vec<DynamicCanvas2dCommand> = commands.clone();
             let locals_cv: Rc<BTreeMap<String, Value>> = Rc::clone(&repeat_locals);
             let canvas_style: Style = style! {
-                Width(Length::Percent(100.0))
-                MaxWidth(Length::Px(w))
-                Height(Length::Px(h))
-                Background(canvas_bg)
+                Width::new(Length::Percent(100.0))
+                MaxWidth::new(Length::Px(w))
+                Height::new(Length::Px(h))
+                Background::new(canvas_bg)
                 Border::new(geo.get_border_width(), pal.get_border())
-                Radius(geo.get_radius_md())
-                FlexShrink(0.0)
+                Radius::new(geo.get_radius_md())
+                FlexShrink::new(0.0)
             };
             let painter = move |bounds: Rect, dl: &mut DisplayList| {
                 let lp: ThemePalette = live_tokens_untracked(live_tok).get_palette();
@@ -3937,13 +3937,13 @@ fn mount_euv_dynamic_node(
             let dragging: Rc<Cell<bool>> = Rc::new(Cell::new(false));
             let last_pt: Rc<Cell<(f32, f32)>> = Rc::new(Cell::new((0.0, 0.0)));
             let canvas_style: Style = style! {
-                Width(Length::Percent(100.0))
-                Height(Length::Px(VIEWPORT3D_CANVAS_HEIGHT_PX))
-                Background(pal.get_background())
+                Width::new(Length::Percent(100.0))
+                Height::new(Length::Px(VIEWPORT3D_CANVAS_HEIGHT_PX))
+                Background::new(pal.get_background())
                 Border::new(geo.get_border_width(), pal.get_border())
-                Radius(geo.get_radius_md())
+                Radius::new(geo.get_radius_md())
                 CursorIcon::Grab
-                FlexShrink(0.0)
+                FlexShrink::new(0.0)
             };
             let painter = move |bounds: Rect, dl: &mut DisplayList| {
                 let lp: ThemePalette = live_tokens_untracked(live_tok).get_palette();
@@ -4033,37 +4033,37 @@ fn mount_euv_dynamic_node(
                 }
             };
             let wrap_style: Style = style! {
-                Width(Length::Percent(100.0))
+                Width::new(Length::Percent(100.0))
                 FlexDirection::Column
-                Gap(SPACE_XS)
-                Padding(Edges::all(SPACE_SM))
-                Background(pal.get_card())
+                Gap::new(SPACE_XS)
+                Padding::new(Edges::all(SPACE_SM))
+                Background::new(pal.get_card())
                 Border::new(geo.get_border_width(), pal.get_border())
-                Radius(geo.get_radius_md())
-                FlexShrink(0.0)
+                Radius::new(geo.get_radius_md())
+                FlexShrink::new(0.0)
             };
             let head_style: Style = style! {
-                Width(Length::Percent(100.0))
+                Width::new(Length::Percent(100.0))
                 FlexDirection::Row
                 AlignItems::Center
                 JustifyContent::SpaceBetween
-                Gap(SPACE_XS)
+                Gap::new(SPACE_XS)
             };
             let title_grp_style: Style = style! {
                 FlexDirection::Row
                 AlignItems::Center
-                Gap(SPACE_XS)
-                FlexShrink(1.0)
-                MinWidth(Length::Px(0.0))
+                Gap::new(SPACE_XS)
+                FlexShrink::new(1.0)
+                MinWidth::new(Length::Px(0.0))
             };
             let title_style: Style = style! {
-                FontSize(12.5)
+                FontSize::new(12.5)
                 FontWeight::SemiBold
-                TextColor(pal.get_foreground())
+                TextColor::new(pal.get_foreground())
             };
             let hint_style: Style = style! {
-                FontSize(11.0)
-                TextColor(pal.get_muted_foreground())
+                FontSize::new(11.0)
+                TextColor::new(pal.get_muted_foreground())
             };
             let vp_card: NodeId = view! {
                 column {

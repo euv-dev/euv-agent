@@ -294,3 +294,85 @@ fn app_header_export_button_triggers_sanitized_export_and_renders_confirmation_b
     assert!(exports_dir.is_dir());
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
 }
+
+#[test]
+fn export_modal_renders_code_block_preview_and_keeps_modal_open_on_share() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("app-export-codeblock-share");
+    seed_sample_workspace(&ws);
+    let (mut app, state): (App, AgentClientState) = create_agent_app_with_viewport(
+        true,
+        RenderMode::Software,
+        1280,
+        800,
+        1.0,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    )
+    .unwrap();
+    let _: FrameStats = settle_app_animations(&mut app);
+    state.push_overlay(OverlayLayer::ExportModal);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(state.get_export_modal_open().get_untracked());
+    let has_code_block_file: bool = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_nodes().iter().any(|n: &SceneNode| {
+                n.get_alive()
+                    && matches!(n.get_kind(), NodeKind::Text(txt) if txt.contains("conversation-export.md"))
+            })
+        },
+        false,
+    );
+    assert!(
+        has_code_block_file,
+        "Export modal preview must render using EuvCodeBlock with conversation-export.md filename"
+    );
+    let share_lbl: &str = t(state.active_locale_untracked(), I18N_KEY_EXPORT_BTN_SHARE);
+    let share_pos: (f32, f32) = app
+        .get_scene()
+        .with_read(
+            |tree: &SceneTree| {
+                for (idx, node) in tree.get_nodes().iter().enumerate() {
+                    if !node.get_alive() {
+                        continue;
+                    }
+                    let matched: bool =
+                        matches!(node.get_kind(), NodeKind::Text(txt) if txt == share_lbl)
+                            || node
+                                .a11y_props_ref()
+                                .is_some_and(|a: &A11yProps| a.get_label() == share_lbl);
+                    if matched {
+                        let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                        if let Some(bounds) = tree.node_screen_bounds(nid) {
+                            return Some((
+                                bounds.get_x() + bounds.get_width() * 0.5,
+                                bounds.get_y() + bounds.get_height() * 0.5,
+                            ));
+                        }
+                    }
+                }
+                None
+            },
+            None,
+        )
+        .expect("Share button must be visible in Export modal");
+    let wid: WindowId = app.get_window_state().get_id();
+    let share_ev: PointerEvent = PointerEvent::mouse(share_pos.0, share_pos.1);
+    app.dispatch_window_event(WindowEvent::PointerMove(wid, share_ev));
+    app.dispatch_window_event(WindowEvent::PointerDown(wid, share_ev));
+    app.dispatch_window_event(WindowEvent::PointerUp(wid, share_ev));
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(
+        state.get_export_modal_open().get_untracked(),
+        "clicking Share must keep ExportModal open"
+    );
+    let report: UiAnomalyReport =
+        UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
+    assert_eq!(
+        report.get_error_count(),
+        0,
+        "Export modal audit failed: {:?}",
+        report.get_findings()
+    );
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}

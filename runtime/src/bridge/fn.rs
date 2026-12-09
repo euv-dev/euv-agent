@@ -57,14 +57,7 @@ pub fn parse_peer_authority(endpoint_url: &str) -> Result<String, String> {
 /// - `RwLockReadGuard<'_, T>` - Shared read guard.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn read_bridge_lock<T>(lock: &RwLock<T>) -> RwLockReadGuard<'_, T> {
-    if let Ok(guard) = lock.try_read() {
-        return guard;
-    }
-    if Handle::try_current().is_ok() {
-        block_in_place(|| lock.blocking_read())
-    } else {
-        lock.blocking_read()
-    }
+    safe_rwlock_read(lock)
 }
 
 /// Acquires an exclusive write guard on a `tokio::sync::RwLock` safely from both Tokio and OS threads.
@@ -78,14 +71,7 @@ pub(crate) fn read_bridge_lock<T>(lock: &RwLock<T>) -> RwLockReadGuard<'_, T> {
 /// - `RwLockWriteGuard<'_, T>` - Exclusive write guard.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn write_bridge_lock<T>(lock: &RwLock<T>) -> RwLockWriteGuard<'_, T> {
-    if let Ok(guard) = lock.try_write() {
-        return guard;
-    }
-    if Handle::try_current().is_ok() {
-        block_in_place(|| lock.blocking_write())
-    } else {
-        lock.blocking_write()
-    }
+    safe_rwlock_write(lock)
 }
 
 /// Builds a configured native `http-request` [`HttpClient`] for peer bridge control calls.

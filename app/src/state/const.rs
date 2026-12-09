@@ -862,6 +862,15 @@ pub const MAX_INLINE_QR_URI_BYTES: usize = 2_400;
 pub const ERR_REMOTE_LOCAL_CONFIG_BLOCKED: &str =
     "Remote PC session cannot modify Controller local configuration.";
 
+/// Default persistent terminal session identifier used for cold-start recovery checkpointing.
+pub const DEFAULT_TERMINAL_SESSION_ID: &str = "terminal-default";
+
+/// Default display title for the persistent interactive terminal session checkpoint.
+pub const DEFAULT_TERMINAL_SESSION_TITLE: &str = "Terminal";
+
+/// Log source label recorded when restoring cold-start terminal session output lines.
+pub const LOG_SRC_RECOVERY: &str = "recovery";
+
 /// JSON field key `version` inside `threads.json`.
 pub(crate) const TKEY_VERSION: &str = "version";
 

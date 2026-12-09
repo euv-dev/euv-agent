@@ -1,5 +1,80 @@
 use super::*;
 
+/// Resolves the vector icon key and localized single-line label for an active [`AudioOutputRoute`].
+///
+/// # Arguments
+///
+/// - `AudioOutputRoute` - Active hardware audio output route.
+/// - `AppLocale` - Active UI locale.
+///
+/// # Returns
+///
+/// - `(&'static str, &'static str)` - Tuple of `(icon_key, localized_label)`.
+#[must_use]
+pub fn resolve_audio_route_icon_and_label(
+    route: AudioOutputRoute,
+    loc: AppLocale,
+) -> (&'static str, &'static str) {
+    match route {
+        AudioOutputRoute::Speaker => (ICON_KEY_VOLUME, t(loc, I18N_KEY_VOICE_BTN_SPEAKER)),
+        AudioOutputRoute::Earpiece => (ICON_KEY_EARPIECE, t(loc, I18N_KEY_VOICE_BTN_EARPIECE)),
+        AudioOutputRoute::Headphones => {
+            (ICON_KEY_HEADPHONES, t(loc, I18N_KEY_VOICE_BTN_HEADPHONES))
+        }
+        AudioOutputRoute::Bluetooth => (ICON_KEY_BLUETOOTH, t(loc, I18N_KEY_VOICE_BTN_BLUETOOTH)),
+    }
+}
+
+/// Clamps the top-left logical position of the draggable minimized voice call pill inside the viewport safe area without ever panicking.
+///
+/// # Arguments
+///
+/// - `(f32, f32)` - Desired `(left_px, top_px)` position.
+/// - `Size` - Active logical viewport size.
+/// - `SafeAreaInsets` - Active hardware safe-area insets.
+/// - `Size` - Measured or fallback mini-pill logical dimensions.
+///
+/// # Returns
+///
+/// - `(f32, f32)` - Clamped `(left_px, top_px)` strictly inside safe-area bounds.
+#[must_use]
+pub fn clamp_mini_pill_position(
+    pos: (f32, f32),
+    vp: Size,
+    safe: SafeAreaInsets,
+    pill_size: Size,
+) -> (f32, f32) {
+    let vp_w: f32 = if vp.get_width().is_finite() {
+        vp.get_width().max(0.0)
+    } else {
+        0.0
+    };
+    let vp_h: f32 = if vp.get_height().is_finite() {
+        vp.get_height().max(0.0)
+    } else {
+        0.0
+    };
+    let pw: f32 = if pill_size.get_width().is_finite() && pill_size.get_width() > 1.0 {
+        pill_size.get_width()
+    } else {
+        VCALL_MINI_FALLBACK_W_PX
+    };
+    let ph: f32 = if pill_size.get_height().is_finite() && pill_size.get_height() > 1.0 {
+        pill_size.get_height()
+    } else {
+        VCALL_MINI_FALLBACK_H_PX
+    };
+    let min_x: f32 = safe.get_left().max(0.0) + VCALL_MINI_EDGE_MARGIN_PX;
+    let max_x: f32 = (vp_w - safe.get_right().max(0.0) - pw - VCALL_MINI_EDGE_MARGIN_PX).max(min_x);
+    let min_y: f32 = safe.get_top().max(0.0) + VCALL_MINI_EDGE_MARGIN_PX;
+    let max_y: f32 =
+        (vp_h - safe.get_bottom().max(0.0) - ph - VCALL_MINI_EDGE_MARGIN_PX).max(min_y);
+    (
+        safe_clamp_f32(pos.0, min_x, max_x),
+        safe_clamp_f32(pos.1, min_y, max_y),
+    )
+}
+
 /// Formats whole call elapsed seconds into zero-padded `MM:SS` text.
 ///
 /// # Arguments
@@ -205,8 +280,11 @@ fn draw_harmonic_fluid_layer(
         let wave_b: f32 = (lobe_b * theta - 1.3 * phase).cos() * 0.58;
         let wave_c: f32 = (2.0 * theta + 0.65 * phase).sin() * 0.32;
         let bar_e: f32 = sample_orb_spectrum(bars, frac);
-        let radius: f32 = (base_r + (wave_a + wave_b + wave_c) * amp + bar_e * bar_boost)
-            .clamp(base_r * 0.72, max_r);
+        let radius: f32 = safe_clamp_f32(
+            base_r + (wave_a + wave_b + wave_c) * amp + bar_e * bar_boost,
+            base_r * 0.72,
+            max_r,
+        );
         *slot = Point::new(cx + radius * theta.cos(), cy + radius * theta.sin());
     }
     for idx in 0..VCALL_ORB_WAVE_SEGMENTS {
@@ -524,7 +602,7 @@ fn resolve_circle_btn_colors(pal: ThemePalette, emphasis: (bool, bool)) -> (Colo
     } else {
         let frosted_bg: Color = blend_over(pal.get_foreground().with_alpha(22), pal.get_card());
         let hover: Color = blend_over(pal.get_foreground().with_alpha(38), pal.get_card());
-        (frosted_bg, hover, pal.get_border())
+        (frosted_bg, hover, COLOR_TRANSPARENT)
     }
 }
 
@@ -580,22 +658,22 @@ fn mount_voice_call_hd_logo(
     let inner_px: f32 = (card_px - optical_inset * 2.0).max(12.0);
     let hd_logo: ImageBuffer = euv_brand_logo_image_for_scale(inner_px, 3.0);
     let card_style: Style = style! {
-        Width(Length::Px(card_px))
-        Height(Length::Px(card_px))
+        Width::new(Length::Px(card_px))
+        Height::new(Length::Px(card_px))
         FlexDirection::Row
         AlignItems::Center
         JustifyContent::Center
-        Radius(radius_px)
-        Background(VCALL_PURE_WHITE)
+        Radius::new(radius_px)
+        Background::new(VCALL_PURE_WHITE)
         Border::new(geo.get_border_width(), pal.get_border())
         Overflow::Hidden
-        FlexShrink(0.0)
+        FlexShrink::new(0.0)
         PointerEvents::None
         geo.get_shadow_md()
     };
     let img_style: Style = style! {
-        Width(Length::Px(inner_px))
-        Height(Length::Px(inner_px))
+        Width::new(Length::Px(inner_px))
+        Height::new(Length::Px(inner_px))
         PointerEvents::None
     };
     let a11y_owned: String = a11y_label.to_string();
@@ -629,14 +707,13 @@ fn apply_circle_btn_theme(
     emphasis: (bool, bool),
 ) {
     let pal: ThemePalette = tokens.get_palette();
-    let geo: ThemeGeometry = tokens.get_geometry();
     let (idle_bg, hover_bg, border_col): (Color, Color, Color) =
         resolve_circle_btn_colors(pal, emphasis);
-    let border: Border = Border::new(geo.get_border_width(), border_col);
+    let border: Border = Border::new(VCALL_BTN_BORDER_PX, border_col);
     let hover_paint: PaintStyle = style! {
-        Background(hover_bg)
-        Border::new(geo.get_border_width(), border_col)
-        Radius(RADIUS_PILL)
+        Background::new(hover_bg)
+        Border::new(VCALL_BTN_BORDER_PX, border_col)
+        Radius::new(RADIUS_PILL)
     }
     .get_paint();
     if let Some(node) = tree.get_node_mut(btn) {
@@ -679,13 +756,12 @@ where
 {
     let (diameter_px, icon_px): (f32, f32) = metrics;
     let pal: ThemePalette = tokens.get_palette();
-    let geo: ThemeGeometry = tokens.get_geometry();
     let (idle_bg, hover_bg, border_col): (Color, Color, Color) =
         resolve_circle_btn_colors(pal, emphasis);
     let icon_style: Style = style! {
-        Width(Length::Px(icon_px))
-        Height(Length::Px(icon_px))
-        FlexShrink(0.0)
+        Width::new(Length::Px(icon_px))
+        Height::new(Length::Px(icon_px))
+        FlexShrink::new(0.0)
         PointerEvents::None
     };
     let icon_canvas: NodeId = view! {
@@ -695,21 +771,21 @@ where
         }
     };
     let btn_style: Style = style! {
-        Width(Length::Px(diameter_px))
-        Height(Length::Px(diameter_px))
+        Width::new(Length::Px(diameter_px))
+        Height::new(Length::Px(diameter_px))
         FlexDirection::Row
         AlignItems::Center
         JustifyContent::Center
-        Background(idle_bg)
-        Border::new(geo.get_border_width(), border_col)
-        Radius(RADIUS_PILL)
+        Background::new(idle_bg)
+        Border::new(VCALL_BTN_BORDER_PX, border_col)
+        Radius::new(RADIUS_PILL)
         CursorIcon::Pointer
-        FlexShrink(0.0)
+        FlexShrink::new(0.0)
     };
     let hover_paint: PaintStyle = style! {
-        Background(hover_bg)
-        Border::new(geo.get_border_width(), border_col)
-        Radius(RADIUS_PILL)
+        Background::new(hover_bg)
+        Border::new(VCALL_BTN_BORDER_PX, border_col)
+        Radius::new(RADIUS_PILL)
     }
     .get_paint();
     let a11y_owned: String = a11y_label.to_string();
@@ -756,9 +832,9 @@ fn apply_download_pill_theme(
     let fg: Color = pal.readable_foreground_with(pal.get_primary(), bg);
     let border: Border = Border::new(geo.get_border_width(), border_col);
     let hover_paint: PaintStyle = style! {
-        Background(hover_bg)
+        Background::new(hover_bg)
         Border::new(geo.get_border_width(), border_col)
-        Radius(RADIUS_PILL)
+        Radius::new(RADIUS_PILL)
     }
     .get_paint();
     if let Some(node) = tree.get_node_mut(pill_btn) {
@@ -809,9 +885,9 @@ where
         t(loc, I18N_KEY_VOICE_DOWNLOAD)
     };
     let lbl_style: Style = style! {
-        FontSize(12.5)
+        FontSize::new(12.5)
         FontWeight::Medium
-        TextColor(fg)
+        TextColor::new(fg)
         PointerEvents::None
     };
     let label_node: NodeId = view! {
@@ -821,25 +897,25 @@ where
         }
     };
     let mut pill_style: Style = style! {
-        Width(Length::FitContent)
-        Height(Length::Px(32.0))
+        Width::new(Length::FitContent)
+        Height::new(Length::Px(32.0))
         FlexDirection::Row
         AlignItems::Center
         JustifyContent::Center
-        Padding(Edges::symmetric(0.0, 14.0))
-        Background(bg)
+        Padding::new(Edges::symmetric(0.0, 14.0))
+        Background::new(bg)
         Border::new(geo.get_border_width(), border_col)
-        Radius(RADIUS_PILL)
+        Radius::new(RADIUS_PILL)
         CursorIcon::Pointer
-        FlexShrink(0.0)
+        FlexShrink::new(0.0)
     };
     if !visible {
         let _: &mut LayoutStyle = pill_style.get_mut_layout().set_display(Display::None);
     }
     let hover_paint: PaintStyle = style! {
-        Background(hover_bg)
+        Background::new(hover_bg)
         Border::new(geo.get_border_width(), border_col)
-        Radius(RADIUS_PILL)
+        Radius::new(RADIUS_PILL)
     }
     .get_paint();
     let btn: NodeId = view! {
@@ -963,7 +1039,7 @@ where
 /// # Arguments
 ///
 /// - `Signal<VoiceCallSnapshot>` - Reactive voice call snapshot signal.
-/// - `Signal<bool>` - Reactive speaker enabled signal.
+/// - `(Signal<bool>, Option<Signal<AudioOutputRoute>>)` - Tuple of `(speaker_sig, audio_route_sig)` reactive audio route signals.
 /// - `Signal<u64>` - Reactive elapsed seconds signal.
 /// - `String` - Display caller title.
 /// - `VoiceCallActionHandlers` - Action handler tuple.
@@ -976,13 +1052,15 @@ where
 #[must_use]
 pub(crate) fn render_voice_call_overlay(
     snapshot_sig: Signal<VoiceCallSnapshot>,
-    speaker_sig: Signal<bool>,
+    audio_signals: (Signal<bool>, Option<Signal<AudioOutputRoute>>),
     elapsed_sig: Signal<u64>,
     caller_title: String,
     actions: VoiceCallActionHandlers,
     tokens: ThemeTokens,
     reduced_motion: bool,
 ) -> NodeId {
+    let (speaker_sig, audio_route_sig): (Signal<bool>, Option<Signal<AudioOutputRoute>>) =
+        audio_signals;
     let (on_minimize, on_speaker, on_end, on_mute, on_download): VoiceCallActionHandlers = actions;
     let (safe_sig, _): (Signal<SafeAreaInsets>, Signal<ThemeMode>) = use_window();
     let vp_sig: Signal<Size> = use_viewport_size();
@@ -1015,7 +1093,16 @@ pub(crate) fn render_voice_call_overlay(
             .to_ascii_lowercase()
             .contains(VCALL_HINT_DOWNLOADING_LC);
     let init_muted: bool = init_snap.get_muted();
-    let init_speaker_on: bool = speaker_sig.get_untracked();
+    let init_route: AudioOutputRoute = audio_route_sig
+        .map(|sig: Signal<AudioOutputRoute>| sig.get_untracked())
+        .unwrap_or_else(|| {
+            if speaker_sig.get_untracked() {
+                AudioOutputRoute::Speaker
+            } else {
+                AudioOutputRoute::Earpiece
+            }
+        });
+    let init_route_active: bool = init_route != AudioOutputRoute::Earpiece;
     let orb_phase: Rc<Cell<f32>> = Rc::new(Cell::new(0.0));
     let dl_clicked: Rc<Cell<bool>> = Rc::new(Cell::new(init_dl_busy));
     let cb_min: VoiceCallActionHandler = Rc::clone(&on_minimize);
@@ -1032,17 +1119,17 @@ pub(crate) fn render_voice_call_overlay(
         move |ev: &UiEvent| cb_min(ev),
     );
     let top_bar_spacer_style: Style = style! {
-        Width(Length::Px(VCALL_MINIMIZE_BTN_PX))
-        Height(Length::Px(VCALL_MINIMIZE_BTN_PX))
-        FlexShrink(0.0)
+        Width::new(Length::Px(VCALL_MINIMIZE_BTN_PX))
+        Height::new(Length::Px(VCALL_MINIMIZE_BTN_PX))
+        FlexShrink::new(0.0)
         PointerEvents::None
     };
     let top_bar_row_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Row
         AlignItems::Center
         JustifyContent::SpaceBetween
-        FlexShrink(0.0)
+        FlexShrink::new(0.0)
     };
     let top_bar_row: NodeId = view! {
         row {
@@ -1065,17 +1152,19 @@ pub(crate) fn render_voice_call_overlay(
         caller_title
     };
     let title_style: Style = style! {
-        FontSize(18.0)
+        FontSize::new(18.0)
         FontWeight::SemiBold
-        TextColor(init_pal.get_foreground())
+        TextColor::new(init_pal.get_foreground())
         TextAlign::Center
     };
     let timer_style: Style = style! {
+        Height::new(Length::Px(VCALL_TIMER_SLOT_HEIGHT_PX))
         FontFamily::Monospace
-        FontSize(30.0)
+        FontSize::new(30.0)
         FontWeight::SemiBold
-        TextColor(init_pal.get_foreground())
+        TextColor::new(init_pal.get_foreground())
         TextAlign::Center
+        FlexShrink::new(0.0)
     };
     let title_node: NodeId = view! {
         text {
@@ -1092,11 +1181,11 @@ pub(crate) fn render_voice_call_overlay(
         }
     };
     let top_zone_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Column
         AlignItems::Center
-        Gap(8.0)
-        FlexShrink(0.0)
+        Gap::new(8.0)
+        FlexShrink::new(0.0)
     };
     let top_zone: NodeId = view! {
         column {
@@ -1108,10 +1197,10 @@ pub(crate) fn render_voice_call_overlay(
         }
     };
     let orb_canvas_style: Style = style! {
-        Width(Length::Px(init_orb_edge))
-        Height(Length::Px(init_orb_edge))
-        MaxWidth(Length::Percent(100.0))
-        FlexShrink(0.0)
+        Width::new(Length::Px(init_orb_edge))
+        Height::new(Length::Px(init_orb_edge))
+        MaxWidth::new(Length::Percent(100.0))
+        FlexShrink::new(0.0)
     };
     let orb_phase_paint: Rc<Cell<f32>> = Rc::clone(&orb_phase);
     let paint_orb = move |bounds: Rect, dl: &mut DisplayList| {
@@ -1135,18 +1224,35 @@ pub(crate) fn render_voice_call_overlay(
         }
     };
     let caption_style: Style = style! {
-        Width(Length::Percent(100.0))
-        MaxWidth(Length::Px(VCALL_CAPTION_MAX_WIDTH_PX))
-        FontSize(14.0)
-        LineHeight(1.45)
-        TextColor(init_caption_col)
+        Width::new(Length::Percent(100.0))
+        MaxWidth::new(Length::Px(VCALL_CAPTION_MAX_WIDTH_PX))
+        FontSize::new(14.0)
+        LineHeight::new(1.45)
+        TextColor::new(init_caption_col)
         TextAlign::Center
-        TextOverflow::Wrap
+        Overflow::Hidden
+        TextOverflow::Ellipsis
     };
     let caption_node: NodeId = view! {
         text {
             style: caption_style
             { init_caption.clone() }
+        }
+    };
+    let caption_slot_style: Style = style! {
+        Width::new(Length::Percent(100.0))
+        MaxWidth::new(Length::Px(VCALL_CAPTION_MAX_WIDTH_PX))
+        Height::new(Length::Px(VCALL_CAPTION_SLOT_HEIGHT_PX))
+        FlexDirection::Column
+        AlignItems::Center
+        JustifyContent::Center
+        Overflow::Hidden
+        FlexShrink::new(0.0)
+    };
+    let caption_slot: NodeId = view! {
+        column {
+            style: caption_slot_style
+            { caption_node }
         }
     };
     let ctx: Context = current_context();
@@ -1174,21 +1280,21 @@ pub(crate) fn render_voice_call_overlay(
     );
     dl_label_slot.set(Some(download_label_node));
     let center_zone_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FlexGrow(1.0)
-        FlexShrink(1.0)
-        MinHeight(Length::Px(0.0))
+        Width::new(Length::Percent(100.0))
+        FlexGrow::new(1.0)
+        FlexShrink::new(1.0)
+        MinHeight::new(Length::Px(0.0))
         FlexDirection::Column
         AlignItems::Center
         JustifyContent::Center
-        Gap(SPACE_SM)
-        Padding(Edges::symmetric(SPACE_XS, 0.0))
+        Gap::new(SPACE_SM)
+        Padding::new(Edges::symmetric(SPACE_XS, 0.0))
     };
     let center_zone: NodeId = view! {
         column {
             style: center_zone_style
             { orb_canvas }
-            { caption_node }
+            { caption_slot }
             { download_btn }
         }
     };
@@ -1196,17 +1302,23 @@ pub(crate) fn render_voice_call_overlay(
     let (speaker_btn, speaker_icon_canvas): (NodeId, NodeId) = mount_stable_circle_btn(
         VCALL_A11Y_SPEAKER,
         (VCALL_ACTION_BTN_PX, VCALL_ACTION_ICON_PX),
-        (false, init_speaker_on),
+        (false, init_route_active),
         init_tok,
         move |bounds: Rect, dl: &mut DisplayList| {
             let lp: ThemePalette = live_tokens_untracked(init_tok).get_palette();
-            let spk_now: bool = speaker_sig.get_untracked();
-            let icon_key: &'static str = if spk_now {
-                ICON_KEY_VOLUME
-            } else {
-                ICON_KEY_VOLUME_OFF
-            };
-            let mapped: Color = resolve_circle_btn_icon_color(lp, (false, spk_now));
+            let route_now: AudioOutputRoute = audio_route_sig
+                .map(|sig: Signal<AudioOutputRoute>| sig.get_untracked())
+                .unwrap_or_else(|| {
+                    if speaker_sig.get_untracked() {
+                        AudioOutputRoute::Speaker
+                    } else {
+                        AudioOutputRoute::Earpiece
+                    }
+                });
+            let (icon_key, _): (&'static str, &'static str) =
+                resolve_audio_route_icon_and_label(route_now, current_ui_locale());
+            let is_active: bool = route_now != AudioOutputRoute::Earpiece;
+            let mapped: Color = resolve_circle_btn_icon_color(lp, (false, is_active));
             draw_exquisite_icon_by_key(icon_key, bounds, dl, mapped);
         },
         move |ev: &UiEvent| cb_speaker(ev),
@@ -1242,16 +1354,23 @@ pub(crate) fn render_voice_call_overlay(
         move |ev: &UiEvent| cb_mute(ev),
     );
     let action_lbl_style: Style = style! {
-        FontSize(12.5)
+        Width::new(Length::Percent(100.0))
+        Height::new(Length::Px(VCALL_ACTION_LABEL_HEIGHT_PX))
+        FontSize::new(12.5)
         FontWeight::Medium
-        TextColor(init_pal.get_muted_foreground())
+        TextColor::new(init_pal.get_muted_foreground())
         TextAlign::Center
+        Overflow::Hidden
+        TextOverflow::Ellipsis
+        FlexShrink::new(0.0)
         PointerEvents::None
     };
+    let (_, init_route_lbl): (&'static str, &'static str) =
+        resolve_audio_route_icon_and_label(init_route, init_loc);
     let speaker_lbl_node: NodeId = view! {
         text {
             style: action_lbl_style
-            { t(init_loc, I18N_KEY_VOICE_BTN_SPEAKER) }
+            { init_route_lbl }
         }
     };
     let end_lbl_node: NodeId = view! {
@@ -1272,23 +1391,23 @@ pub(crate) fn render_voice_call_overlay(
         }
     };
     let action_col_style: Style = style! {
-        FlexGrow(1.0)
-        FlexShrink(1.0)
-        MinWidth(Length::Px(0.0))
+        Width::new(Length::Px(VCALL_ACTION_COL_WIDTH_PX))
+        FlexGrow::new(0.0)
+        FlexShrink::new(0.0)
         FlexDirection::Column
         AlignItems::Center
         JustifyContent::Center
-        Gap(8.0)
+        Gap::new(8.0)
     };
     let bottom_dock_style: Style = style! {
-        Width(Length::Percent(100.0))
-        MaxWidth(Length::Px(VCALL_BOTTOM_BAR_MAX_W_PX))
+        Width::new(Length::Percent(100.0))
+        MaxWidth::new(Length::Px(VCALL_BOTTOM_BAR_MAX_W_PX))
         FlexDirection::Row
         AlignItems::Start
         JustifyContent::SpaceBetween
-        Gap(SPACE_MD)
-        Padding(Edges::new(SPACE_SM, 0.0, 0.0, 0.0))
-        FlexShrink(0.0)
+        Gap::new(SPACE_MD)
+        Padding::new(Edges::new(SPACE_SM, 0.0, 0.0, 0.0))
+        FlexShrink::new(0.0)
     };
     let bottom_dock: NodeId = view! {
         row {
@@ -1311,13 +1430,13 @@ pub(crate) fn render_voice_call_overlay(
         }
     };
     let root_style: Style = style! {
-        Width(Length::Percent(100.0))
-        Height(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
+        Height::new(Length::Percent(100.0))
         FlexDirection::Column
         JustifyContent::SpaceBetween
         AlignItems::Center
-        Padding(compute_voice_call_pad(init_vp, init_safe))
-        Background(init_pal.get_background())
+        Padding::new(compute_voice_call_pad(init_vp, init_safe))
+        Background::new(init_pal.get_background())
         Overflow::Hidden
     };
     let root: NodeId = view! {
@@ -1343,7 +1462,7 @@ pub(crate) fn render_voice_call_overlay(
     let prev_models_ready: Cell<bool> = Cell::new(init_models_ready);
     let prev_dl_label_busy: Cell<bool> = Cell::new(init_dl_busy);
     let prev_muted: Cell<bool> = Cell::new(init_muted);
-    let prev_speaker: Cell<bool> = Cell::new(init_speaker_on);
+    let prev_route: Cell<AudioOutputRoute> = Cell::new(init_route);
     let orb_phase_effect: Rc<Cell<f32>> = Rc::clone(&orb_phase);
     let dl_clicked_effect: Rc<Cell<bool>> = Rc::clone(&dl_clicked);
     let (overlay_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
@@ -1450,11 +1569,23 @@ pub(crate) fn render_voice_call_overlay(
             );
         });
         let _: Effect = Effect::new(move || {
-            let spk_on: bool = speaker_sig.get();
-            if prev_speaker.replace(spk_on) == spk_on {
+            let spk_flag: bool = speaker_sig.get();
+            let route_now: AudioOutputRoute = audio_route_sig
+                .map(|sig: Signal<AudioOutputRoute>| sig.get())
+                .unwrap_or_else(|| {
+                    if spk_flag {
+                        AudioOutputRoute::Speaker
+                    } else {
+                        AudioOutputRoute::Earpiece
+                    }
+                });
+            if prev_route.replace(route_now) == route_now {
                 return;
             }
             let live_tok: ThemeTokens = live_tokens_untracked(init_tok);
+            let is_active: bool = route_now != AudioOutputRoute::Earpiece;
+            let (_, next_lbl): (&'static str, &'static str) =
+                resolve_audio_route_icon_and_label(route_now, current_ui_locale());
             handle_spk.with_write(
                 |tree: &mut SceneTree| {
                     apply_circle_btn_theme(
@@ -1462,8 +1593,9 @@ pub(crate) fn render_voice_call_overlay(
                         speaker_btn,
                         speaker_icon_canvas,
                         live_tok,
-                        (false, spk_on),
+                        (false, is_active),
                     );
+                    tree.set_text(speaker_lbl_node, next_lbl.to_string());
                 },
                 (),
             );
@@ -1482,7 +1614,16 @@ pub(crate) fn render_voice_call_overlay(
                 pal.get_foreground()
             };
             let is_muted: bool = snap.get_muted();
-            let is_speaker_on: bool = speaker_sig.get_untracked();
+            let route_now: AudioOutputRoute = audio_route_sig
+                .map(|sig: Signal<AudioOutputRoute>| sig.get_untracked())
+                .unwrap_or_else(|| {
+                    if speaker_sig.get_untracked() {
+                        AudioOutputRoute::Speaker
+                    } else {
+                        AudioOutputRoute::Earpiece
+                    }
+                });
+            let is_speaker_on: bool = route_now != AudioOutputRoute::Earpiece;
             handle_theme.with_write(
                 |tree: &mut SceneTree| {
                     if let Some(node) = tree.get_node_mut(root) {
@@ -1655,7 +1796,7 @@ pub fn mount_voice_call_mini_pill(state: &AgentClientState, tokens: ThemeTokens)
 /// - `NodeId` - Mounted floating mini-pill portal handle.
 #[must_use]
 pub(crate) fn render_voice_call_mini_pill(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
-    let ctx: Context = current_context();
+    let mut ctx: Context = current_context();
     let init_tok: ThemeTokens = live_tokens_untracked(tokens);
     let pal: ThemePalette = init_tok.get_palette();
     let geo: ThemeGeometry = init_tok.get_geometry();
@@ -1663,29 +1804,43 @@ pub(crate) fn render_voice_call_mini_pill(state: &AgentClientState, tokens: Them
     let min_sig: Signal<bool> = state.get_voice_call_minimized();
     let elapsed_sig: Signal<u64> = state.get_voice_call_elapsed_secs();
     let snap_sig: Signal<VoiceCallSnapshot> = state.get_voice_call_snapshot();
+    let pos_sig: Signal<Option<(f32, f32)>> = state.get_voice_call_mini_pill_pos();
     let safe_sig: Signal<SafeAreaInsets> = ctx.get_safe_area();
     let vp_sig: Signal<Size> = ctx.get_viewport_size();
     let init_safe: SafeAreaInsets = safe_sig.get_untracked();
     let init_vp: Size = vp_sig.get_untracked();
     let (init_top, init_right): (f32, f32) = compute_voice_call_mini_anchor(init_vp, init_safe);
+    let init_saved_pos: Option<(f32, f32)> = pos_sig.get_untracked().map(|p: (f32, f32)| {
+        clamp_mini_pill_position(
+            p,
+            init_vp,
+            init_safe,
+            Size::new(VCALL_MINI_FALLBACK_W_PX, VCALL_MINI_FALLBACK_H_PX),
+        )
+    });
     let init_visible: bool = open_sig.get_untracked() && min_sig.get_untracked();
     let init_timer: String = format_voice_call_elapsed(elapsed_sig.get_untracked());
+    let drag_armed: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+    let drag_active: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+    let suppress_restore_click: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+    let drag_start_pt: Rc<Cell<(f32, f32)>> = Rc::new(Cell::new((0.0, 0.0)));
+    let drag_start_origin: Rc<Cell<(f32, f32)>> = Rc::new(Cell::new((0.0, 0.0)));
     let mini_logo: NodeId =
         mount_voice_call_hd_logo(init_tok, VCALL_MINI_LOGO_PX, 7.0, VCALL_A11Y_APP_LOGO);
     let dot_style: Style = style! {
-        Width(Length::Px(8.0))
-        Height(Length::Px(8.0))
-        Radius(RADIUS_PILL)
-        Background(VCALL_LIVE_GREEN)
-        FlexShrink(0.0)
+        Width::new(Length::Px(8.0))
+        Height::new(Length::Px(8.0))
+        Radius::new(RADIUS_PILL)
+        Background::new(VCALL_LIVE_GREEN)
+        FlexShrink::new(0.0)
         PointerEvents::None
     };
     let timer_style: Style = style! {
         FontFamily::Monospace
-        FontSize(13.0)
+        FontSize::new(13.0)
         FontWeight::SemiBold
-        TextColor(pal.get_foreground())
-        FlexShrink(0.0)
+        TextColor::new(pal.get_foreground())
+        FlexShrink::new(0.0)
         PointerEvents::None
     };
     let timer_node: NodeId = view! {
@@ -1697,19 +1852,23 @@ pub(crate) fn render_voice_call_mini_pill(state: &AgentClientState, tokens: Them
     let restore_btn_style: Style = style! {
         FlexDirection::Row
         AlignItems::Center
-        Gap(6.0)
-        Padding(Edges::new(2.0, 6.0, 2.0, 2.0))
-        Radius(RADIUS_PILL)
+        Gap::new(6.0)
+        Padding::new(Edges::new(2.0, 6.0, 2.0, 2.0))
+        Radius::new(RADIUS_PILL)
         CursorIcon::Pointer
-        FlexShrink(0.0)
+        FlexShrink::new(0.0)
     };
     let st_restore: AgentClientState = state.clone();
+    let suppress_click_cb: Rc<Cell<bool>> = Rc::clone(&suppress_restore_click);
     let restore_btn: NodeId = view! {
         row {
             style: restore_btn_style
             role: A11yRole::Button
             a11y_label: VCALL_A11Y_MINI_PILL.to_string()
             on_click: move |_: &UiEvent| {
+                if suppress_click_cb.replace(false) {
+                    return;
+                }
                 st_restore.restore_voice_call();
             }
             { mini_logo }
@@ -1720,8 +1879,8 @@ pub(crate) fn render_voice_call_mini_pill(state: &AgentClientState, tokens: Them
         }
     };
     let restore_hov_paint: PaintStyle = style! {
-        Background(pal.get_accent())
-        Radius(RADIUS_PILL)
+        Background::new(pal.get_accent())
+        Radius::new(RADIUS_PILL)
     }
     .get_paint();
     ctx.get_scene().with_write(
@@ -1768,22 +1927,29 @@ pub(crate) fn render_voice_call_mini_pill(state: &AgentClientState, tokens: Them
             st_end.end_voice_call();
         },
     );
-    let pill_style: Style = style! {
+    let mut pill_style: Style = style! {
         Position::Fixed
-        Inset(Some(init_top), Some(init_right), None, None)
-        Width(Length::FitContent)
+        Inset::new(Some(init_top), Some(init_right), None, None)
+        Width::new(Length::FitContent)
         FlexDirection::Row
         AlignItems::Center
-        Gap(6.0)
-        Padding(Edges::new(5.0, 8.0, 5.0, 6.0))
-        Radius(RADIUS_PILL)
-        Background(pal.get_card())
+        Gap::new(6.0)
+        Padding::new(Edges::new(5.0, 8.0, 5.0, 6.0))
+        Radius::new(RADIUS_PILL)
+        Background::new(pal.get_card())
         Border::new(geo.get_border_width(), pal.get_border())
-        ZIndex(Z_INDEX_MODAL + 5)
+        ZIndex::new(Z_INDEX_MODAL + 5)
         geo.get_shadow_lg()
         if init_visible { Display::Flex } else { Display::None }
         if init_visible { PointerEvents::Auto } else { PointerEvents::None }
     };
+    if let Some((saved_left, saved_top)) = init_saved_pos {
+        let _: &mut LayoutStyle = pill_style
+            .get_mut_layout()
+            .set_left(Some(saved_left))
+            .set_top(Some(saved_top))
+            .set_right(None);
+    }
     let pill: NodeId = view! {
         portal {
             style: pill_style
@@ -1794,6 +1960,133 @@ pub(crate) fn render_voice_call_mini_pill(state: &AgentClientState, tokens: Them
             { mini_end_btn }
         }
     };
+    for &drag_target in [pill, restore_btn].iter() {
+        let armed_down: Rc<Cell<bool>> = Rc::clone(&drag_armed);
+        let active_down: Rc<Cell<bool>> = Rc::clone(&drag_active);
+        let suppress_down: Rc<Cell<bool>> = Rc::clone(&suppress_restore_click);
+        let start_pt_down: Rc<Cell<(f32, f32)>> = Rc::clone(&drag_start_pt);
+        let start_org_down: Rc<Cell<(f32, f32)>> = Rc::clone(&drag_start_origin);
+        let h_down: SceneHandle = ctx.get_scene().clone();
+        ctx.on_pointer_down(drag_target, move |ev: &UiEvent| {
+            if let UiEventKind::PointerDown(pt) = ev.get_kind() {
+                armed_down.set(true);
+                active_down.set(false);
+                suppress_down.set(false);
+                start_pt_down.set((pt.get_x(), pt.get_y()));
+                let vp_now: Size = vp_sig.get_untracked();
+                let safe_now: SafeAreaInsets = safe_sig.get_untracked();
+                let origin: (f32, f32) = h_down
+                    .with_read(
+                        |tree: &SceneTree| {
+                            tree.node_screen_bounds(pill)
+                                .map(|r: Rect| (r.get_x(), r.get_y()))
+                        },
+                        None,
+                    )
+                    .or_else(|| pos_sig.get_untracked())
+                    .unwrap_or_else(|| {
+                        let (def_top, def_right): (f32, f32) =
+                            compute_voice_call_mini_anchor(vp_now, safe_now);
+                        (
+                            (vp_now.get_width() - def_right - VCALL_MINI_FALLBACK_W_PX).max(0.0),
+                            def_top,
+                        )
+                    });
+                start_org_down.set(origin);
+            }
+        });
+        let armed_move: Rc<Cell<bool>> = Rc::clone(&drag_armed);
+        let active_move: Rc<Cell<bool>> = Rc::clone(&drag_active);
+        let suppress_move: Rc<Cell<bool>> = Rc::clone(&suppress_restore_click);
+        let start_pt_move: Rc<Cell<(f32, f32)>> = Rc::clone(&drag_start_pt);
+        let start_org_move: Rc<Cell<(f32, f32)>> = Rc::clone(&drag_start_origin);
+        let h_move: SceneHandle = ctx.get_scene().clone();
+        ctx.on_pointer_move(drag_target, move |ev: &UiEvent| {
+            if !armed_move.get() {
+                return;
+            }
+            if let UiEventKind::PointerMove(pt) = ev.get_kind() {
+                let (sx, sy): (f32, f32) = start_pt_move.get();
+                let dx: f32 = pt.get_x() - sx;
+                let dy: f32 = pt.get_y() - sy;
+                let dist: f32 = (dx * dx + dy * dy).sqrt();
+                if !active_move.get() {
+                    if dist < VCALL_MINI_DRAG_THRESHOLD_PX {
+                        return;
+                    }
+                    active_move.set(true);
+                    suppress_move.set(true);
+                }
+                let (ox, oy): (f32, f32) = start_org_move.get();
+                let vp_now: Size = vp_sig.get_untracked();
+                let safe_now: SafeAreaInsets = safe_sig.get_untracked();
+                let pill_sz: Size = h_move.with_read(
+                    |tree: &SceneTree| {
+                        tree.node_screen_bounds(pill)
+                            .map(|r: Rect| Size::new(r.get_width(), r.get_height()))
+                            .unwrap_or_else(|| {
+                                Size::new(VCALL_MINI_FALLBACK_W_PX, VCALL_MINI_FALLBACK_H_PX)
+                            })
+                    },
+                    Size::new(VCALL_MINI_FALLBACK_W_PX, VCALL_MINI_FALLBACK_H_PX),
+                );
+                let next_pos: (f32, f32) =
+                    clamp_mini_pill_position((ox + dx, oy + dy), vp_now, safe_now, pill_sz);
+                let _: bool = pos_sig.set_if_changed(Some(next_pos));
+                h_move.with_write(
+                    |tree: &mut SceneTree| {
+                        if let Some(node) = tree.get_node_mut(pill) {
+                            let layout: &mut LayoutStyle = node.get_mut_style().get_mut_layout();
+                            let _: &mut LayoutStyle = layout
+                                .set_left(Some(next_pos.0))
+                                .set_top(Some(next_pos.1))
+                                .set_right(None);
+                            tree.mark_dirty(pill, DIRTY_LAYOUT | DIRTY_PAINT);
+                        }
+                    },
+                    (),
+                );
+            }
+        });
+        let armed_up: Rc<Cell<bool>> = Rc::clone(&drag_armed);
+        let active_up: Rc<Cell<bool>> = Rc::clone(&drag_active);
+        let suppress_up: Rc<Cell<bool>> = Rc::clone(&suppress_restore_click);
+        let start_pt_up: Rc<Cell<(f32, f32)>> = Rc::clone(&drag_start_pt);
+        let start_org_up: Rc<Cell<(f32, f32)>> = Rc::clone(&drag_start_origin);
+        let h_up: SceneHandle = ctx.get_scene().clone();
+        ctx.on_pointer_up(drag_target, move |ev: &UiEvent| {
+            let was_armed: bool = armed_up.replace(false);
+            let was_dragging: bool = active_up.replace(false);
+            if !was_armed {
+                return;
+            }
+            if let UiEventKind::PointerUp(pt) = ev.get_kind() {
+                let (sx, sy): (f32, f32) = start_pt_up.get();
+                let dx: f32 = pt.get_x() - sx;
+                let dy: f32 = pt.get_y() - sy;
+                let dist: f32 = (dx * dx + dy * dy).sqrt();
+                if was_dragging || dist >= VCALL_MINI_DRAG_THRESHOLD_PX {
+                    suppress_up.set(true);
+                    let (ox, oy): (f32, f32) = start_org_up.get();
+                    let vp_now: Size = vp_sig.get_untracked();
+                    let safe_now: SafeAreaInsets = safe_sig.get_untracked();
+                    let pill_sz: Size = h_up.with_read(
+                        |tree: &SceneTree| {
+                            tree.node_screen_bounds(pill)
+                                .map(|r: Rect| Size::new(r.get_width(), r.get_height()))
+                                .unwrap_or_else(|| {
+                                    Size::new(VCALL_MINI_FALLBACK_W_PX, VCALL_MINI_FALLBACK_H_PX)
+                                })
+                        },
+                        Size::new(VCALL_MINI_FALLBACK_W_PX, VCALL_MINI_FALLBACK_H_PX),
+                    );
+                    let final_pos: (f32, f32) =
+                        clamp_mini_pill_position((ox + dx, oy + dy), vp_now, safe_now, pill_sz);
+                    let _: bool = pos_sig.set_if_changed(Some(final_pos));
+                }
+            }
+        });
+    }
     let handle_vis: SceneHandle = ctx.get_scene().clone();
     let handle_timer: SceneHandle = ctx.get_scene().clone();
     let handle_anchor: SceneHandle = ctx.get_scene().clone();
@@ -1860,14 +2153,34 @@ pub(crate) fn render_voice_call_mini_pill(state: &AgentClientState, tokens: Them
             );
         });
         let _: Effect = Effect::new(move || {
+            let vp_now: Size = vp_sig.get();
+            let safe_now: SafeAreaInsets = safe_sig.get();
+            let custom_pos: Option<(f32, f32)> = pos_sig.get();
             let (next_top, next_right): (f32, f32) =
-                compute_voice_call_mini_anchor(vp_sig.get(), safe_sig.get());
+                compute_voice_call_mini_anchor(vp_now, safe_now);
             handle_anchor.with_write(
                 |tree: &mut SceneTree| {
+                    let pill_sz: Size = tree
+                        .node_screen_bounds(pill)
+                        .map(|r: Rect| Size::new(r.get_width(), r.get_height()))
+                        .unwrap_or_else(|| {
+                            Size::new(VCALL_MINI_FALLBACK_W_PX, VCALL_MINI_FALLBACK_H_PX)
+                        });
                     if let Some(node) = tree.get_node_mut(pill) {
                         let layout: &mut LayoutStyle = node.get_mut_style().get_mut_layout();
-                        let _: &mut LayoutStyle =
-                            layout.set_top(Some(next_top)).set_right(Some(next_right));
+                        if let Some(pos) = custom_pos {
+                            let clamped: (f32, f32) =
+                                clamp_mini_pill_position(pos, vp_now, safe_now, pill_sz);
+                            let _: &mut LayoutStyle = layout
+                                .set_left(Some(clamped.0))
+                                .set_top(Some(clamped.1))
+                                .set_right(None);
+                        } else {
+                            let _: &mut LayoutStyle = layout
+                                .set_left(None)
+                                .set_top(Some(next_top))
+                                .set_right(Some(next_right));
+                        }
                         tree.mark_dirty(pill, DIRTY_LAYOUT | DIRTY_PAINT);
                     }
                 },

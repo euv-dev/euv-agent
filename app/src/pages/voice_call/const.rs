@@ -81,6 +81,33 @@ pub(crate) const VCALL_ACTION_ICON_PX: f32 = 25.0;
 /// Maximum horizontal width in logical pixels of the 3-column bottom call action bar.
 pub(crate) const VCALL_BOTTOM_BAR_MAX_W_PX: f32 = 340.0;
 
+/// Fixed logical column width for each of the 3 bottom call action columns preventing horizontal jitter on label change.
+pub(crate) const VCALL_ACTION_COL_WIDTH_PX: f32 = 86.0;
+
+/// Fixed single-line logical height for bottom call action labels preventing vertical jitter on text updates.
+pub(crate) const VCALL_ACTION_LABEL_HEIGHT_PX: f32 = 20.0;
+
+/// Invariant circular button border width in logical pixels (`COLOR_TRANSPARENT` when inactive) preventing paint/layout shift.
+pub(crate) const VCALL_BTN_BORDER_PX: f32 = 1.5;
+
+/// Fixed logical height for the top live `MM:SS` timer slot preventing vertical jitter during ticks.
+pub(crate) const VCALL_TIMER_SLOT_HEIGHT_PX: f32 = 38.0;
+
+/// Fixed logical height for the centered live caption slot preventing orb displacement when mute or captions change.
+pub(crate) const VCALL_CAPTION_SLOT_HEIGHT_PX: f32 = 44.0;
+
+/// Minimum pointer travel distance in logical pixels before a mini-pill gesture transitions from tap to drag.
+pub(crate) const VCALL_MINI_DRAG_THRESHOLD_PX: f32 = 6.0;
+
+/// Safe-area inset margin in logical pixels keeping the draggable mini-pill inside viewport boundaries.
+pub(crate) const VCALL_MINI_EDGE_MARGIN_PX: f32 = 8.0;
+
+/// Fallback logical width of the minimized voice call pill prior to first layout pass.
+pub(crate) const VCALL_MINI_FALLBACK_W_PX: f32 = 186.0;
+
+/// Fallback logical height of the minimized voice call pill prior to first layout pass.
+pub(crate) const VCALL_MINI_FALLBACK_H_PX: f32 = 42.0;
+
 /// Iconic vivid red idle fill for the centered End Call button (`#E53935`).
 pub(crate) const VCALL_END_RED: Color = Color::rgb(229, 57, 53);
 

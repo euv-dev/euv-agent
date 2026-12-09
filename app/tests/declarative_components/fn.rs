@@ -57,13 +57,11 @@ fn declarative_components_lifecycle_freeze_and_event_store_work() {
     );
     assert!((SHELL_WORKSPACE_BORDER_PX - 1.0).abs() < f32::EPSILON);
     assert!((SHELL_WORKSPACE_FULL_PERCENT - 100.0).abs() < f32::EPSILON);
-
     let store_after_mount: WorkspaceRuntimeStore =
         WorkspaceRuntimeStore::get_global().expect("global WorkspaceRuntimeStore initialized");
     assert_eq!(store_after_mount.get_mount_count(), 1);
     let initial_activates: u32 = store_after_mount.get_activate_count();
     assert!(initial_activates >= 1);
-
     root_comp.on_activate(NodeId::default());
     root_comp.on_freeze(NodeId::default());
     emit!(WorkspaceNoticeEvent {
@@ -84,7 +82,6 @@ fn declarative_components_lifecycle_freeze_and_event_store_work() {
         "declarative_test"
     );
     assert_eq!(store_after_events.get_last_notice_message(), "v0.3.0-ok");
-
     let stats: FrameStats = settle_app_animations(&mut app);
     assert_ne!(stats.get_frame_hash(), 0);
     let report: UiAnomalyReport =
@@ -122,7 +119,6 @@ fn declarative_components_render_populated_and_default_props_cleanly() {
         let local_counter: LocalState<u32> = state!(1u32);
         let doubled: Memo<u32> = computed!((local_counter) -> u32 => move |v: u32| v * 2);
         assert_eq!(untracked(|| doubled.get()), 2);
-
         let fallback_nodes: Vec<NodeId> = vec![
             view! { AgentWorkspaceRoot {} },
             view! { ChatPanel { tokens: tokens } },
@@ -154,7 +150,6 @@ fn declarative_components_render_populated_and_default_props_cleanly() {
             view! { DynamicPluginView { tokens: tokens } },
         ];
         assert_eq!(fallback_nodes.len(), 28);
-
         let sample_block: DynamicUiBlock = DynamicUiBlock::Callout {
             title: "Info".to_string(),
             description: "Declarative test".to_string(),
@@ -171,7 +166,6 @@ fn declarative_components_render_populated_and_default_props_cleanly() {
         let vc_elapsed: Signal<u64> = state_for_mount.get_voice_call_elapsed_secs();
         let mode_sig: Signal<ChatExecutionMode> = state_for_mount.get_chat_execution_mode();
         let board_sig: Signal<SwarmBoardSnapshot> = state_for_mount.get_swarm_board_snapshot();
-
         let populated_nodes: Vec<NodeId> = vec![
             view! {
                 ChatPanel {
@@ -310,7 +304,6 @@ fn declarative_components_render_populated_and_default_props_cleanly() {
             },
         ];
         assert_eq!(populated_nodes.len(), 28);
-
         let default_cb_nodes: Vec<NodeId> = vec![
             view! {
                 AnalyticsDashboardView {
@@ -340,10 +333,9 @@ fn declarative_components_render_populated_and_default_props_cleanly() {
             },
         ];
         assert_eq!(default_cb_nodes.len(), 3);
-
         let container_style: Style = style! {
-            Width(Length::Percent(100.0))
-            Height(Length::Percent(100.0))
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Percent(100.0))
             FlexDirection::Column
         };
         view! {
@@ -390,7 +382,6 @@ fn declarative_compat_wrappers_and_dynamic_blocks_render_cleanly() {
         },
         SWARM_COORDINATOR_NAME,
     );
-
     let st_mount: AgentClientState = state.clone();
     let root_node: NodeId = app.mount(move || {
         let mut init_map: BTreeMap<String, Value> = BTreeMap::new();
@@ -622,10 +613,9 @@ fn declarative_compat_wrappers_and_dynamic_blocks_render_cleanly() {
             tokens,
         ));
         assert!(nodes.len() >= 30);
-
         let col_style: Style = style! {
-            Width(Length::Percent(100.0))
-            Height(Length::Percent(100.0))
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Percent(100.0))
             FlexDirection::Column
         };
         view! {
@@ -636,7 +626,6 @@ fn declarative_compat_wrappers_and_dynamic_blocks_render_cleanly() {
         }
     });
     assert_ne!(root_node, NodeId::default());
-
     let st_btn_test: AgentClientState = state.clone();
     let noop_btn_app: NodeId = app.mount(move || {
         let btn_node: EuvDynamicNode = EuvDynamicNode::Button {
@@ -689,6 +678,5 @@ fn declarative_compat_wrappers_and_dynamic_blocks_render_cleanly() {
     app.dispatch_window_event(WindowEvent::PointerDown(wid, ev));
     app.dispatch_window_event(WindowEvent::PointerUp(wid, ev));
     let _: FrameStats = settle_app_animations(&mut app);
-
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
 }

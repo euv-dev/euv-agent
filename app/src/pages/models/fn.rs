@@ -106,9 +106,9 @@ pub(crate) fn render_models_modal_body(state: &AgentClientState, tokens: ThemeTo
         let store: ModelConfigStore = store_sig.get();
         if store.get_profiles().is_empty() {
             let empty_style: Style = style! {
-                FontSize(12.0)
-                TextColor(live_tok.get_palette().get_muted_foreground())
-                Padding(Edges::new(2.0, 0.0, 2.0, 0.0))
+                FontSize::new(12.0)
+                TextColor::new(live_tok.get_palette().get_muted_foreground())
+                Padding::new(Edges::new(2.0, 0.0, 2.0, 0.0))
             };
             let empty_hint: NodeId = view! {
                 text {
@@ -147,8 +147,8 @@ pub(crate) fn render_models_modal_body(state: &AgentClientState, tokens: ThemeTo
                 }
             } else {
                 let use_btn_style: Style = style! {
-                    Width(Length::FitContent)
-                    FlexShrink(0.0)
+                    Width::new(Length::FitContent)
+                    FlexShrink::new(0.0)
                 };
                 view! {
                     EuvButton {
@@ -177,8 +177,8 @@ pub(crate) fn render_models_modal_body(state: &AgentClientState, tokens: ThemeTo
             let ctrl_row_style: Style = style! {
                 FlexDirection::Row
                 AlignItems::Center
-                Gap(SPACE_XS)
-                FlexShrink(0.0)
+                Gap::new(SPACE_XS)
+                FlexShrink::new(0.0)
             };
             let controls: NodeId = view! {
                 row {
@@ -200,7 +200,7 @@ pub(crate) fn render_models_modal_body(state: &AgentClientState, tokens: ThemeTo
                 profile.normalized_base_url()
             );
             let no_shrink_style: Style = style! {
-                FlexShrink(0.0)
+                FlexShrink::new(0.0)
             };
             let row_node: NodeId = view! {
                 EuvSettingRow {
@@ -216,10 +216,10 @@ pub(crate) fn render_models_modal_body(state: &AgentClientState, tokens: ThemeTo
         rows
     };
     let saved_col_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Column
-        Gap(SPACE_XS)
-        FlexShrink(0.0)
+        Gap::new(SPACE_XS)
+        FlexShrink::new(0.0)
     };
     let saved_host: NodeId = view! {
         column {
@@ -229,7 +229,7 @@ pub(crate) fn render_models_modal_body(state: &AgentClientState, tokens: ThemeTo
     };
     let loc: AppLocale = state.active_locale_untracked();
     let saved_no_shrink: Style = style! {
-        FlexShrink(0.0)
+        FlexShrink::new(0.0)
     };
     let saved_section: NodeId = view! {
         EuvSection {
@@ -254,20 +254,20 @@ pub(crate) fn render_models_modal_body(state: &AgentClientState, tokens: ThemeTo
         tokens,
     );
     let pair_cell_style: Style = style! {
-        FlexGrow(1.0)
-        FlexShrink(1.0)
-        FlexBasis(Length::Px(MOD_PAIR_FIELD_MIN_PX))
-        MinWidth(Length::Px(MOD_PAIR_FIELD_MIN_PX))
-        MaxWidth(Length::Percent(100.0))
+        FlexGrow::new(1.0)
+        FlexShrink::new(1.0)
+        FlexBasis::new(Length::Px(MOD_PAIR_FIELD_MIN_PX))
+        MinWidth::new(Length::Px(MOD_PAIR_FIELD_MIN_PX))
+        MaxWidth::new(Length::Percent(100.0))
         FlexDirection::Column
     };
     let pair_row_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Row
         FlexWrap::Wrap
         AlignItems::Start
-        Gap(SPACE_SM)
-        FlexShrink(0.0)
+        Gap::new(SPACE_SM)
+        FlexShrink::new(0.0)
     };
     let id_name_row: NodeId = view! {
         row {
@@ -386,8 +386,8 @@ pub(crate) fn render_models_modal_body(state: &AgentClientState, tokens: ThemeTo
         let _: Result<(), String> = st_save.save_model_form_and_activate();
     };
     let save_btn_style: Style = style! {
-        Width(Length::FitContent)
-        FlexShrink(0.0)
+        Width::new(Length::FitContent)
+        FlexShrink::new(0.0)
     };
     let save_btn: NodeId = view! {
         EuvButton {
@@ -446,9 +446,9 @@ pub(crate) fn render_models_modal_body(state: &AgentClientState, tokens: ThemeTo
         vec![alert]
     };
     let notice_col_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Column
-        FlexShrink(0.0)
+        FlexShrink::new(0.0)
     };
     let notice_host: NodeId = view! {
         column {
@@ -465,8 +465,8 @@ pub(crate) fn render_models_modal_body(state: &AgentClientState, tokens: ThemeTo
             return Vec::new();
         }
         let chip_btn_style: Style = style! {
-            Width(Length::FitContent)
-            FlexShrink(0.0)
+            Width::new(Length::FitContent)
+            FlexShrink::new(0.0)
         };
         let mut chip_nodes: Vec<NodeId> = Vec::with_capacity(list.len().min(24));
         for model_name in list.into_iter().take(24) {
@@ -488,11 +488,11 @@ pub(crate) fn render_models_modal_body(state: &AgentClientState, tokens: ThemeTo
             chip_nodes.push(btn);
         }
         let chip_row_style: Style = style! {
-            Width(Length::Percent(100.0))
+            Width::new(Length::Percent(100.0))
             FlexDirection::Row
             FlexWrap::Wrap
             AlignItems::Center
-            Gap(SPACE_XS)
+            Gap::new(SPACE_XS)
         };
         let chip_row: NodeId = view! {
             row {
@@ -509,7 +509,7 @@ pub(crate) fn render_models_modal_body(state: &AgentClientState, tokens: ThemeTo
             (),
         );
         let sec_no_shrink: Style = style! {
-            FlexShrink(0.0)
+            FlexShrink::new(0.0)
         };
         let sec: NodeId = view! {
             EuvSection {
@@ -522,9 +522,9 @@ pub(crate) fn render_models_modal_body(state: &AgentClientState, tokens: ThemeTo
         vec![sec]
     };
     let disc_col_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Column
-        FlexShrink(0.0)
+        FlexShrink::new(0.0)
     };
     let discovered_host: NodeId = view! {
         column {
@@ -533,7 +533,7 @@ pub(crate) fn render_models_modal_body(state: &AgentClientState, tokens: ThemeTo
         }
     };
     let editor_no_shrink: Style = style! {
-        FlexShrink(0.0)
+        FlexShrink::new(0.0)
     };
     let editor_section: NodeId = view! {
         EuvSection {
@@ -552,11 +552,11 @@ pub(crate) fn render_models_modal_body(state: &AgentClientState, tokens: ThemeTo
         }
     };
     let body_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Column
-        Gap(SPACE_SM)
-        Padding(Edges::new(0.0, 0.0, SPACE_SM, 0.0))
-        FlexShrink(0.0)
+        Gap::new(SPACE_SM)
+        Padding::new(Edges::new(0.0, 0.0, SPACE_SM, 0.0))
+        FlexShrink::new(0.0)
     };
     view! {
         column {

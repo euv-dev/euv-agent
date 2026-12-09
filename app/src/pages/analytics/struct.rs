@@ -28,6 +28,23 @@ pub struct AnalyticsDashboardView {
     #[debug(skip)]
     #[prop(custom)]
     pub(crate) on_refresh: Option<AnalyticsRefreshHandler>,
+    /// Callback invoked when clicking Fullscreen on any analytics chart card.
+    #[debug(skip)]
+    #[prop(custom)]
+    pub(crate) on_open_fullscreen: Option<AnalyticsOpenFullscreenHandler>,
+    /// Active theme tokens snapshot for this render pass.
+    #[get(type(copy))]
+    pub(crate) tokens: ThemeTokens,
+}
+
+/// Declarative `euv` component rendering the unified fullscreen live data chart viewer.
+#[component]
+#[derive(Clone, CustomDebug, Data, Props)]
+pub struct ChartFullscreenModal {
+    /// Shared reactive agent client state backing the live chart data and overlay stack.
+    #[debug(skip)]
+    #[prop(custom)]
+    pub(crate) state: Option<AgentClientState>,
     /// Active theme tokens snapshot for this render pass.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,

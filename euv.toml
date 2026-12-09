@@ -1,0 +1,6 @@
+[app]
+id = "dev.euv.agent"
+name = "Euv Agent"
+package_id = "dev.euv.agent"
+bundle_id = "dev.euv.agent"
+scheme = "euv-agent"

@@ -626,16 +626,14 @@ fn scroll_auto_hide_hides_top_toolbar_removes_reveal_btn_and_preserves_safe_area
     let (_, revealed_scroll_rect, _, _): (NodeId, Rect, f32, f32) =
         find_primary_chat_scroll_node(&app).expect("revealed chat scroll view");
     assert!(
-        revealed_scroll_rect.get_y() >= hdr_rect.get_y() + hdr_rect.get_height() - 0.5,
-        "revealed chat scroll top {} must not be occluded by header bottom {}",
-        revealed_scroll_rect.get_y(),
-        hdr_rect.get_y() + hdr_rect.get_height()
+        (revealed_scroll_rect.get_y() - scroll_rect.get_y()).abs() <= 0.1
+            && (revealed_scroll_rect.get_height() - scroll_rect.get_height()).abs() <= 0.1,
+        "floating chrome reveal must cause 0.0px scroll viewport jump: before={scroll_rect:?} after={revealed_scroll_rect:?}"
     );
     assert!(
-        revealed_scroll_rect.get_y() + revealed_scroll_rect.get_height() <= comp_rect.get_y() + 0.5,
-        "revealed chat scroll bottom {} must not be occluded by composer top {}",
-        revealed_scroll_rect.get_y() + revealed_scroll_rect.get_height(),
-        comp_rect.get_y()
+        hdr_rect.get_y() >= safe.get_top() - 0.5
+            && comp_rect.get_y() + comp_rect.get_height() <= 678.0 - safe.get_bottom() + 0.5,
+        "revealed floating header ({hdr_rect:?}) and composer ({comp_rect:?}) must respect safe areas"
     );
     let revealed_report: UiAnomalyReport =
         UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
@@ -860,6 +858,215 @@ fn keyboard_dismiss_bottom_clearance_is_monotonic_without_upward_flash() {
     assert!(
         (final_bottom - low_kb_bottom).abs() <= 1.0,
         "flipping kb_vis true->false at kb_h<safe_bottom must NOT flash composer upward (low={low_kb_bottom}, final={final_bottom})"
+    );
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn voice_call_audio_route_hooks_reflect_bluetooth_and_headphones_without_false_speaker_label() {
+    let _guard: MutexGuard<'_, ()> = lock_ui_runtime();
+    let active_hw: Arc<AtomicU8> = Arc::new(AtomicU8::new(3));
+    let q_hw: Arc<AtomicU8> = Arc::clone(&active_hw);
+    let s_hw: Arc<AtomicU8> = Arc::clone(&active_hw);
+    register_platform_audio_output_route_hooks(
+        Some(Arc::new(move || {
+            let route: AudioOutputRoute = match q_hw.load(Ordering::Acquire) {
+                1 => AudioOutputRoute::Earpiece,
+                2 => AudioOutputRoute::Headphones,
+                3 => AudioOutputRoute::Bluetooth,
+                _ => AudioOutputRoute::Speaker,
+            };
+            Some(route)
+        })),
+        Some(Arc::new(move |target: AudioOutputRoute| {
+            let code: u8 = match target {
+                AudioOutputRoute::Speaker => 0,
+                AudioOutputRoute::Earpiece => 1,
+                AudioOutputRoute::Headphones => 2,
+                AudioOutputRoute::Bluetooth => 3,
+            };
+            s_hw.store(code, Ordering::Release);
+            Some(target)
+        })),
+    );
+    let ws: PathBuf = make_app_temp_dir("voice-audio-route-hooks");
+    seed_sample_workspace(&ws);
+    let home: PathBuf = ws.join("isolated-home");
+    fs::create_dir_all(&home).unwrap();
+    let spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::Ios,
+        RenderMode::Software,
+        430,
+        844,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (mut app, state): (App, AgentClientState) =
+        create_agent_app_for_platform_with_home(spec, Some(home)).unwrap();
+    let _: FrameStats = settle_app_animations(&mut app);
+    state.start_voice_call();
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert_eq!(
+        state.get_voice_call_audio_route().get_untracked(),
+        AudioOutputRoute::Bluetooth
+    );
+    let active_loc: AppLocale = state.active_locale_untracked();
+    let expected_bt_lbl: &str = t(active_loc, I18N_KEY_VOICE_BTN_BLUETOOTH);
+    let expected_hp_lbl: &str = t(active_loc, I18N_KEY_VOICE_BTN_HEADPHONES);
+    let (bt_icon, bt_lbl): (&'static str, &'static str) =
+        resolve_audio_route_icon_and_label(AudioOutputRoute::Bluetooth, AppLocale::ZhCn);
+    assert_eq!(bt_icon, ICON_KEY_BLUETOOTH);
+    assert_ne!(bt_lbl, t(AppLocale::ZhCn, I18N_KEY_VOICE_BTN_SPEAKER));
+    assert!(find_text_font_size_containing(&app, expected_bt_lbl).is_some());
+    let _: AudioOutputRoute = state.set_voice_call_audio_route(AudioOutputRoute::Headphones);
+    let _: FrameStats = app.step_frame().unwrap();
+    assert_eq!(
+        state.get_voice_call_audio_route().get_untracked(),
+        AudioOutputRoute::Headphones
+    );
+    assert!(find_text_font_size_containing(&app, expected_hp_lbl).is_some());
+    let _: AudioOutputRoute = state.cycle_voice_call_audio_route();
+    let _: FrameStats = app.step_frame().unwrap();
+    assert_eq!(
+        state.get_voice_call_audio_route().get_untracked(),
+        AudioOutputRoute::Speaker
+    );
+    assert!(state.get_voice_call_speaker_enabled().get_untracked());
+    register_platform_audio_output_route_hooks(None, None);
+    let _: AudioOutputRoute = set_audio_output_route(AudioOutputRoute::Speaker);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn voice_call_overlay_zero_layout_jitter_on_speaker_and_mute_toggle() {
+    let _guard: MutexGuard<'_, ()> = lock_ui_runtime();
+    register_platform_audio_output_route_hooks(None, None);
+    let _: AudioOutputRoute = set_audio_output_route(AudioOutputRoute::Speaker);
+    let ws: PathBuf = make_app_temp_dir("voice-zero-jitter");
+    seed_sample_workspace(&ws);
+    let home: PathBuf = ws.join("isolated-home");
+    fs::create_dir_all(&home).unwrap();
+    let spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::Ios,
+        RenderMode::Software,
+        390,
+        844,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (mut app, state): (App, AgentClientState) =
+        create_agent_app_for_platform_with_home(spec, Some(home)).unwrap();
+    let _: FrameStats = settle_app_animations(&mut app);
+    state.start_voice_call();
+    let _: FrameStats = settle_app_animations(&mut app);
+    let labels: [&str; 6] = [
+        "Live voice energy orb",
+        VCALL_A11Y_TIMER,
+        VCALL_A11Y_MINIMIZE,
+        VCALL_A11Y_SPEAKER,
+        VCALL_A11Y_END_CALL,
+        VCALL_A11Y_MUTE,
+    ];
+    let baseline: Vec<Rect> = labels
+        .iter()
+        .map(|lbl: &&str| find_node_bounds_by_a11y(&app, lbl).unwrap().1)
+        .collect();
+    state.toggle_voice_call_speaker();
+    let _: FrameStats = app.step_frame().unwrap();
+    for (idx, lbl) in labels.iter().enumerate() {
+        let cur: Rect = find_node_bounds_by_a11y(&app, lbl).unwrap().1;
+        let base: Rect = baseline[idx];
+        assert!(
+            (cur.get_x() - base.get_x()).abs() <= 0.01
+                && (cur.get_y() - base.get_y()).abs() <= 0.01
+                && (cur.get_width() - base.get_width()).abs() <= 0.01
+                && (cur.get_height() - base.get_height()).abs() <= 0.01,
+            "speaker toggle jittered {lbl}: base={base:?} cur={cur:?}"
+        );
+    }
+    state.toggle_voice_call_mute();
+    let _: FrameStats = app.step_frame().unwrap();
+    for (idx, lbl) in labels.iter().enumerate() {
+        let cur: Rect = find_node_bounds_by_a11y(&app, lbl).unwrap().1;
+        let base: Rect = baseline[idx];
+        assert!(
+            (cur.get_x() - base.get_x()).abs() <= 0.01
+                && (cur.get_y() - base.get_y()).abs() <= 0.01
+                && (cur.get_width() - base.get_width()).abs() <= 0.01
+                && (cur.get_height() - base.get_height()).abs() <= 0.01,
+            "mute toggle jittered {lbl}: base={base:?} cur={cur:?}"
+        );
+    }
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn voice_call_mini_pill_drag_clamps_to_safe_area_suppresses_restore_and_persists() {
+    let _guard: MutexGuard<'_, ()> = lock_ui_runtime();
+    let clamped_nan: (f32, f32) = clamp_mini_pill_position(
+        (f32::NAN, f32::INFINITY),
+        Size::new(390.0, 844.0),
+        SafeAreaInsets::new(59.0, 0.0, 34.0, 0.0),
+        Size::new(180.0, 40.0),
+    );
+    assert!(clamped_nan.0.is_finite() && clamped_nan.1.is_finite());
+    assert!(clamped_nan.0 >= 8.0 && clamped_nan.1 >= 67.0);
+    let clamped_tiny: (f32, f32) = clamp_mini_pill_position(
+        (-50.0, 9999.0),
+        Size::new(120.0, 200.0),
+        SafeAreaInsets::new(40.0, 10.0, 20.0, 10.0),
+        Size::new(180.0, 40.0),
+    );
+    assert!(clamped_tiny.0.is_finite() && clamped_tiny.1.is_finite());
+    let ws: PathBuf = make_app_temp_dir("voice-mini-pill-drag");
+    seed_sample_workspace(&ws);
+    let home: PathBuf = ws.join("isolated-home");
+    fs::create_dir_all(&home).unwrap();
+    let spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::Ios,
+        RenderMode::Software,
+        430,
+        844,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (mut app, state): (App, AgentClientState) =
+        create_agent_app_for_platform_with_home(spec, Some(home)).unwrap();
+    let _: FrameStats = settle_app_animations(&mut app);
+    state.start_voice_call();
+    let _: FrameStats = settle_app_animations(&mut app);
+    state.minimize_voice_call();
+    let _: FrameStats = settle_app_animations(&mut app);
+    let (_, init_rect): (NodeId, Rect) = find_button_bounds_by_label(&app, VCALL_A11Y_MINI_PILL)
+        .expect("minimized voice call pill must be mounted");
+    let sx: f32 = init_rect.get_x() + init_rect.get_width() * 0.5;
+    let sy: f32 = init_rect.get_y() + init_rect.get_height() * 0.5;
+    let wid: WindowId = app.get_window_state().get_id();
+    app.dispatch_window_event(WindowEvent::PointerDown(wid, PointerEvent::mouse(sx, sy)));
+    for step in 1..=6_u8 {
+        let nx: f32 = sx - f32::from(step) * 8.0;
+        let ny: f32 = sy + f32::from(step) * 10.0;
+        app.dispatch_window_event(WindowEvent::PointerMove(wid, PointerEvent::mouse(nx, ny)));
+        let _: FrameStats = app.step_frame().unwrap();
+    }
+    let ex: f32 = sx - 48.0;
+    let ey: f32 = sy + 60.0;
+    app.dispatch_window_event(WindowEvent::PointerUp(wid, PointerEvent::mouse(ex, ey)));
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!(
+        state.get_voice_call_minimized().get_untracked(),
+        "dragging >= 6px must NOT trigger restore_voice_call()"
+    );
+    let saved_pos: (f32, f32) = state
+        .get_voice_call_mini_pill_pos()
+        .get_untracked()
+        .expect("dragged mini-pill position must be persisted");
+    assert!(saved_pos.1 > init_rect.get_y() + 20.0);
+    state.select_plugin_view(VIEW_ID_BUILTIN_SKILLS);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert_eq!(
+        state.get_voice_call_mini_pill_pos().get_untracked(),
+        Some(saved_pos)
     );
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
 }

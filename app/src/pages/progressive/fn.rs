@@ -45,38 +45,38 @@ where
     };
     let a11y_text: String = format!("{a11y_prefix} {skill_name}");
     let chev_style: Style = style! {
-        Width(Length::Px(PROG_FILES_CHEVRON_PX))
-        Height(Length::Px(PROG_FILES_CHEVRON_PX))
+        Width::new(Length::Px(PROG_FILES_CHEVRON_PX))
+        Height::new(Length::Px(PROG_FILES_CHEVRON_PX))
         PointerEvents::None
-        FlexShrink(0.0)
+        FlexShrink::new(0.0)
     };
     let paint_chev = move |bounds: Rect, dl: &mut DisplayList| {
         let fg: Color = live_tokens_untracked(tokens).get_palette().get_foreground();
         draw_disclosure_chevron(is_expanded, bounds, dl, fg);
     };
     let lbl_style: Style = style! {
-        FontSize(12.0)
+        FontSize::new(12.0)
         FontWeight::Medium
-        TextColor(base_fg)
+        TextColor::new(base_fg)
         PointerEvents::None
     };
     let btn_style: Style = style! {
-        Width(Length::FitContent)
-        Height(Length::Px(PROG_FILES_TOGGLE_HEIGHT_PX))
+        Width::new(Length::FitContent)
+        Height::new(Length::Px(PROG_FILES_TOGGLE_HEIGHT_PX))
         FlexDirection::Row
         AlignItems::Center
-        Gap(4.0)
-        Padding(Edges::new(0.0, 9.0, 0.0, 7.0))
-        Background(idle_bg)
+        Gap::new(4.0)
+        Padding::new(Edges::new(0.0, 9.0, 0.0, 7.0))
+        Background::new(idle_bg)
         Border::new(geo.get_border_width(), pal.get_border())
-        Radius(RADIUS_PILL)
+        Radius::new(RADIUS_PILL)
         CursorIcon::Pointer
-        FlexShrink(0.0)
+        FlexShrink::new(0.0)
     };
     let hover_paint: PaintStyle = style! {
-        Background(pal.get_accent())
+        Background::new(pal.get_accent())
         Border::new(geo.get_border_width(), pal.get_border())
-        Radius(RADIUS_PILL)
+        Radius::new(RADIUS_PILL)
     }
     .get_paint();
     let btn: NodeId = view! {
@@ -133,17 +133,17 @@ fn mount_expanded_skill_files_drawer(
     let well_radius: f32 = concentric_radius(geo.get_radius_md(), 2.0);
     let row_radius: f32 = concentric_radius(well_radius, 2.0);
     let hdr_style: Style = style! {
-        FontSize(10.0)
+        FontSize::new(10.0)
         FontWeight::SemiBold
-        TextColor(pal.get_muted_foreground())
-        Padding(Edges::new(2.0, 8.0, 4.0, 8.0))
+        TextColor::new(pal.get_muted_foreground())
+        Padding::new(Edges::new(2.0, 8.0, 4.0, 8.0))
     };
     let rows_col_style: Style = style! {
-        FlexGrow(1.0)
-        FlexShrink(1.0)
-        MinWidth(Length::Px(0.0))
+        FlexGrow::new(1.0)
+        FlexShrink::new(1.0)
+        MinWidth::new(Length::Px(0.0))
         FlexDirection::Column
-        Gap(0.0)
+        Gap::new(0.0)
     };
     let rows_col: NodeId = view! {
         column {
@@ -160,10 +160,10 @@ fn mount_expanded_skill_files_drawer(
             st_sub.open_local_file_preview(&full_sub, &display_lbl);
         };
         let icon_style: Style = style! {
-            Width(Length::Px(PROG_SUB_FILE_ICON_PX))
-            Height(Length::Px(PROG_SUB_FILE_ICON_PX))
+            Width::new(Length::Px(PROG_SUB_FILE_ICON_PX))
+            Height::new(Length::Px(PROG_SUB_FILE_ICON_PX))
             PointerEvents::None
-            FlexShrink(0.0)
+            FlexShrink::new(0.0)
         };
         let sub_basename: &str = Path::new(rel)
             .file_name()
@@ -188,23 +188,23 @@ fn mount_expanded_skill_files_drawer(
             }
         };
         let sub_txt_style: Style = style! {
-            FlexGrow(1.0)
-            FlexShrink(1.0)
-            MinWidth(Length::Px(0.0))
-            FontSize(12.0)
-            TextColor(pal.get_foreground())
+            FlexGrow::new(1.0)
+            FlexShrink::new(1.0)
+            MinWidth::new(Length::Px(0.0))
+            FontSize::new(12.0)
+            TextColor::new(pal.get_foreground())
             Overflow::Hidden
             TextOverflow::Ellipsis
             PointerEvents::None
         };
         let sub_row_style: Style = style! {
-            Width(Length::Percent(100.0))
+            Width::new(Length::Percent(100.0))
             FlexDirection::Row
             AlignItems::Center
-            Gap(SPACE_SM)
-            Padding(Edges::new(5.0, 8.0, 5.0, 8.0))
-            Radius(row_radius)
-            Background(COLOR_TRANSPARENT)
+            Gap::new(SPACE_SM)
+            Padding::new(Edges::new(5.0, 8.0, 5.0, 8.0))
+            Radius::new(row_radius)
+            Background::new(COLOR_TRANSPARENT)
             CursorIcon::Pointer
         };
         let rel_owned: String = rel.clone();
@@ -225,8 +225,8 @@ fn mount_expanded_skill_files_drawer(
             }
         };
         let sub_hover: PaintStyle = style! {
-            Background(pal.get_accent())
-            Radius(row_radius)
+            Background::new(pal.get_accent())
+            Radius::new(row_radius)
         }
         .get_paint();
         ctx.get_scene().with_write(
@@ -248,26 +248,26 @@ fn mount_expanded_skill_files_drawer(
         (),
     );
     let guide_style: Style = style! {
-        Width(Length::Px(PROG_GUIDE_BAR_WIDTH_PX))
+        Width::new(Length::Px(PROG_GUIDE_BAR_WIDTH_PX))
         AlignSelf::Stretch
-        FlexShrink(0.0)
-        Radius(RADIUS_PILL)
-        Background(pal.get_border())
+        FlexShrink::new(0.0)
+        Radius::new(RADIUS_PILL)
+        Background::new(pal.get_border())
     };
     let inner_row_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Row
         AlignItems::Stretch
-        Gap(SPACE_XS)
+        Gap::new(SPACE_XS)
     };
     let well_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Column
-        Gap(2.0)
-        Padding(Edges::new(6.0, 6.0, 6.0, 8.0))
-        Background(pal.get_muted())
+        Gap::new(2.0)
+        Padding::new(Edges::new(6.0, 6.0, 6.0, 8.0))
+        Background::new(pal.get_muted())
         Border::new(geo.get_border_width(), pal.get_border())
-        Radius(well_radius)
+        Radius::new(well_radius)
     };
     view! {
         column {
@@ -349,18 +349,18 @@ pub(crate) fn render_progressive_panel(state: &AgentClientState, tokens: ThemeTo
         }
     };
     let title_style: Style = style! {
-        FontSize(geo.get_font_body())
+        FontSize::new(geo.get_font_body())
         FontWeight::SemiBold
-        TextColor(pal.get_foreground())
+        TextColor::new(pal.get_foreground())
     };
     let left_hdr_style: Style = style! {
         FlexDirection::Row
         AlignItems::Center
-        Gap(SPACE_SM)
+        Gap::new(SPACE_SM)
     };
     let seg_wrap_style: Style = style! {
-        Width(Length::Px(156.0))
-        FlexShrink(0.0)
+        Width::new(Length::Px(156.0))
+        FlexShrink::new(0.0)
     };
     let seg_wrap: NodeId = view! {
         row {
@@ -371,19 +371,19 @@ pub(crate) fn render_progressive_panel(state: &AgentClientState, tokens: ThemeTo
     let right_hdr_style: Style = style! {
         FlexDirection::Row
         AlignItems::Center
-        Gap(SPACE_XS)
-        FlexShrink(0.0)
+        Gap::new(SPACE_XS)
+        FlexShrink::new(0.0)
     };
     let header_bar_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Row
         FlexWrap::Wrap
         AlignItems::Center
         JustifyContent::SpaceBetween
-        Gap(SPACE_SM)
-        Padding(Edges::new(SPACE_SM, SPACE_MD, SPACE_SM, SPACE_MD))
-        Background(pal.get_background())
-        FlexShrink(0.0)
+        Gap::new(SPACE_SM)
+        Padding::new(Edges::new(SPACE_SM, SPACE_MD, SPACE_SM, SPACE_MD))
+        Background::new(pal.get_background())
+        FlexShrink::new(0.0)
     };
     let prog_loc: AppLocale = state.active_locale_untracked();
     let prog_title: &str = t(prog_loc, I18N_KEY_SKILLS_TITLE);
@@ -466,48 +466,48 @@ pub(crate) fn render_progressive_panel(state: &AgentClientState, tokens: ThemeTo
                     }
                 };
                 let card_style: Style = style! {
-                    Width(Length::Percent(100.0))
+                    Width::new(Length::Percent(100.0))
                     FlexDirection::Column
-                    Gap(4.0)
-                    Padding(Edges::new(SPACE_SM, SPACE_MD, SPACE_SM, SPACE_MD))
-                    Background(lp.get_card())
+                    Gap::new(4.0)
+                    Padding::new(Edges::new(SPACE_SM, SPACE_MD, SPACE_SM, SPACE_MD))
+                    Background::new(lp.get_card())
                     Border::new(lg.get_border_width(), lp.get_border())
-                    Radius(lg.get_radius_lg())
+                    Radius::new(lg.get_radius_lg())
                     lg.get_shadow_sm()
                     CursorIcon::Pointer
                 };
                 let top_row_style: Style = style! {
-                    Width(Length::Percent(100.0))
+                    Width::new(Length::Percent(100.0))
                     FlexDirection::Row
                     FlexWrap::Wrap
                     AlignItems::Center
                     JustifyContent::SpaceBetween
-                    Gap(SPACE_XS)
+                    Gap::new(SPACE_XS)
                 };
                 let badge_row_style: Style = style! {
                     FlexDirection::Row
                     AlignItems::Center
-                    Gap(SPACE_XS)
-                    FlexShrink(0.0)
+                    Gap::new(SPACE_XS)
+                    FlexShrink::new(0.0)
                 };
                 let name_style: Style = style! {
-                    FontSize(13.0)
+                    FontSize::new(13.0)
                     FontWeight::SemiBold
-                    TextColor(lp.get_foreground())
-                    FlexShrink(1.0)
-                    MinWidth(Length::Px(0.0))
+                    TextColor::new(lp.get_foreground())
+                    FlexShrink::new(1.0)
+                    MinWidth::new(Length::Px(0.0))
                     Overflow::Hidden
                     TextOverflow::Ellipsis
                 };
                 let target_style: Style = style! {
-                    FontSize(12.0)
-                    TextColor(lp.get_foreground())
+                    FontSize::new(12.0)
+                    TextColor::new(lp.get_foreground())
                     Overflow::Hidden
                     TextOverflow::Ellipsis
                 };
                 let meta_style: Style = style! {
-                    FontSize(11.0)
-                    TextColor(lp.get_muted_foreground())
+                    FontSize::new(11.0)
+                    TextColor::new(lp.get_muted_foreground())
                     Overflow::Hidden
                     TextOverflow::Ellipsis
                 };
@@ -574,9 +574,9 @@ pub(crate) fn render_progressive_panel(state: &AgentClientState, tokens: ThemeTo
                     }
                 };
                 let mcp_hov_paint: PaintStyle = style! {
-                    Background(lp.get_accent())
+                    Background::new(lp.get_accent())
                     Border::new(lg.get_border_width(), lp.get_border())
-                    Radius(lg.get_radius_lg())
+                    Radius::new(lg.get_radius_lg())
                 }
                 .get_paint();
                 let ctx_mcp: Context = current_context();
@@ -633,50 +633,50 @@ pub(crate) fn render_progressive_panel(state: &AgentClientState, tokens: ThemeTo
                 }
             };
             let card_style: Style = style! {
-                Width(Length::Percent(100.0))
+                Width::new(Length::Percent(100.0))
                 FlexDirection::Column
-                Gap(SPACE_SM)
-                Padding(Edges::new(SPACE_SM, SPACE_MD, SPACE_SM, SPACE_MD))
-                Background(lp.get_card())
+                Gap::new(SPACE_SM)
+                Padding::new(Edges::new(SPACE_SM, SPACE_MD, SPACE_SM, SPACE_MD))
+                Background::new(lp.get_card())
                 Border::new(lg.get_border_width(), lp.get_border())
-                Radius(lg.get_radius_lg())
+                Radius::new(lg.get_radius_lg())
                 lg.get_shadow_sm()
             };
             let top_row_style: Style = style! {
-                Width(Length::Percent(100.0))
+                Width::new(Length::Percent(100.0))
                 FlexDirection::Row
                 FlexWrap::Wrap
                 AlignItems::Center
                 JustifyContent::SpaceBetween
-                Gap(SPACE_SM)
+                Gap::new(SPACE_SM)
             };
             let badge_row_style: Style = style! {
                 FlexDirection::Row
                 FlexWrap::Wrap
                 AlignItems::Center
-                Gap(6.0)
-                FlexShrink(0.0)
+                Gap::new(6.0)
+                FlexShrink::new(0.0)
             };
             let name_style: Style = style! {
-                FontSize(13.5)
+                FontSize::new(13.5)
                 FontWeight::SemiBold
-                TextColor(lp.get_foreground())
+                TextColor::new(lp.get_foreground())
                 Overflow::Hidden
                 TextOverflow::Ellipsis
                 PointerEvents::None
             };
             let desc_style: Style = style! {
-                Width(Length::Percent(100.0))
-                FontSize(12.0)
-                TextColor(lp.get_muted_foreground())
+                Width::new(Length::Percent(100.0))
+                FontSize::new(12.0)
+                TextColor::new(lp.get_muted_foreground())
                 Overflow::Hidden
                 TextOverflow::Ellipsis
                 PointerEvents::None
             };
             let path_style: Style = style! {
-                Width(Length::Percent(100.0))
-                FontSize(11.0)
-                TextColor(lp.get_muted_foreground())
+                Width::new(Length::Percent(100.0))
+                FontSize::new(11.0)
+                TextColor::new(lp.get_muted_foreground())
                 Overflow::Hidden
                 TextOverflow::Ellipsis
                 PointerEvents::None
@@ -697,19 +697,19 @@ pub(crate) fn render_progressive_panel(state: &AgentClientState, tokens: ThemeTo
             let sub_count: usize = sub_files.len();
             let is_expanded: bool = expanded_set.contains(meta.get_id());
             let title_btn_style: Style = style! {
-                FlexGrow(1.0)
-                FlexShrink(1.0)
-                MinWidth(Length::Px(140.0))
+                FlexGrow::new(1.0)
+                FlexShrink::new(1.0)
+                MinWidth::new(Length::Px(140.0))
                 FlexDirection::Row
                 AlignItems::Center
-                Padding(Edges::new(3.0, 6.0, 3.0, 6.0))
-                Radius(lg.get_radius_sm())
-                Background(COLOR_TRANSPARENT)
+                Padding::new(Edges::new(3.0, 6.0, 3.0, 6.0))
+                Radius::new(lg.get_radius_sm())
+                Background::new(COLOR_TRANSPARENT)
                 CursorIcon::Pointer
             };
             let title_hover: PaintStyle = style! {
-                Background(lp.get_accent())
-                Radius(lg.get_radius_sm())
+                Background::new(lp.get_accent())
+                Radius::new(lg.get_radius_sm())
             }
             .get_paint();
             let open_a11y: String = format!("{PROG_OPEN_SKILL_A11Y} {}", meta.get_name());
@@ -776,11 +776,11 @@ pub(crate) fn render_progressive_panel(state: &AgentClientState, tokens: ThemeTo
                 }
             };
             let body_click_style: Style = style! {
-                Width(Length::Percent(100.0))
+                Width::new(Length::Percent(100.0))
                 FlexDirection::Column
-                Gap(2.0)
-                Padding(Edges::new(4.0, 6.0, 4.0, 6.0))
-                Radius(lg.get_radius_md())
+                Gap::new(2.0)
+                Padding::new(Edges::new(4.0, 6.0, 4.0, 6.0))
+                Radius::new(lg.get_radius_md())
                 CursorIcon::Pointer
             };
             let meta_body: NodeId = view! {
@@ -800,8 +800,8 @@ pub(crate) fn render_progressive_panel(state: &AgentClientState, tokens: ThemeTo
                 }
             };
             let body_hov_paint: PaintStyle = style! {
-                Background(lp.get_accent())
-                Radius(lg.get_radius_md())
+                Background::new(lp.get_accent())
+                Radius::new(lg.get_radius_md())
             }
             .get_paint();
             row_ctx.get_scene().with_write(
@@ -851,23 +851,23 @@ pub(crate) fn render_progressive_panel(state: &AgentClientState, tokens: ThemeTo
         SPACE_MD + init_safe.get_left().max(0.0),
     );
     let list_col_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Column
-        Gap(SPACE_SM)
-        Padding(init_list_pad)
+        Gap::new(SPACE_SM)
+        Padding::new(init_list_pad)
     };
     let scroll_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FlexGrow(1.0)
-        MinHeight(Length::Px(0.0))
+        Width::new(Length::Percent(100.0))
+        FlexGrow::new(1.0)
+        MinHeight::new(Length::Px(0.0))
         FlexDirection::Column
         Overflow::Scroll
     };
     let outer_style: Style = style! {
-        Width(Length::Percent(100.0))
-        Height(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
+        Height::new(Length::Percent(100.0))
         FlexDirection::Column
-        Background(pal.get_background())
+        Background::new(pal.get_background())
     };
     let mut list_col: NodeId = NodeId::default();
     let root: NodeId = view! {

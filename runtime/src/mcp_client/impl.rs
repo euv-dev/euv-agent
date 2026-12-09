@@ -19,21 +19,7 @@ impl McpClientManager {
     /// - `Option<RwLockReadGuard<'_, BTreeMap<String, Vec<McpDiscoveredTool>>>>` - Active read guard when lock acquisition succeeds.
     fn read_cache(&self) -> Option<RwLockReadGuard<'_, BTreeMap<String, Vec<McpDiscoveredTool>>>> {
         let Self { discovered_tools } = self;
-        if let Ok(guard) = discovered_tools.try_read() {
-            return Some(guard);
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            if Handle::try_current().is_ok() {
-                Some(block_in_place(|| discovered_tools.blocking_read()))
-            } else {
-                Some(discovered_tools.blocking_read())
-            }
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            discovered_tools.try_read().ok()
-        }
+        try_safe_rwlock_read(discovered_tools)
     }
 
     /// Acquires an exclusive write guard over the cached tool registry without panicking.
@@ -45,21 +31,7 @@ impl McpClientManager {
         &self,
     ) -> Option<RwLockWriteGuard<'_, BTreeMap<String, Vec<McpDiscoveredTool>>>> {
         let Self { discovered_tools } = self;
-        if let Ok(guard) = discovered_tools.try_write() {
-            return Some(guard);
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            if Handle::try_current().is_ok() {
-                Some(block_in_place(|| discovered_tools.blocking_write()))
-            } else {
-                Some(discovered_tools.blocking_write())
-            }
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            discovered_tools.try_write().ok()
-        }
+        try_safe_rwlock_write(discovered_tools)
     }
 
     /// Connects to the MCP server described by `spec`, runs `initialize` -> `notifications/initialized` -> `tools/list`, caches the discovered tools, and returns them.

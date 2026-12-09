@@ -361,32 +361,31 @@ pub fn discover_a2a_agent_card(
         format!("{origin}{A2A_WELL_KNOWN_AGENT_PATH}"),
         format!("{origin}{A2A_WELL_KNOWN_AGENT_CARD_PATH}"),
     ];
+    let policy: HttpRetryPolicy = HttpRetryPolicy::default_api();
+    let cancel: AtomicBool = AtomicBool::new(false);
     let mut last_err: String = String::new();
     for url in candidates.iter() {
-        let mut req: RequestBuilder = client.get(url);
-        apply_a2a_headers(&mut req, bearer_token, A2A_ACCEPT_JSON, false);
-        match req.send() {
+        match send_http_with_retry(&policy, &cancel, url, || {
+            let mut req: RequestBuilder = client.get(url);
+            apply_a2a_headers(&mut req, bearer_token, A2A_ACCEPT_JSON, false);
+            req.send()
+        }) {
             Ok(resp) => {
-                let status: usize = resp.get_status_code();
                 let body: String = resp.text();
-                if (200..300).contains(&status) {
-                    match from_str::<A2aAgentCard>(&body) {
-                        Ok(mut card) => {
-                            if card.get_url().trim().is_empty() {
-                                let _: &mut A2aAgentCard = card.set_url(normalized.clone());
-                            }
-                            return Ok(card);
+                match from_str::<A2aAgentCard>(&body) {
+                    Ok(mut card) => {
+                        if card.get_url().trim().is_empty() {
+                            let _: &mut A2aAgentCard = card.set_url(normalized.clone());
                         }
-                        Err(err) => {
-                            last_err = format!("decode Agent Card from `{url}` failed: {err}");
-                        }
+                        return Ok(card);
                     }
-                } else {
-                    last_err = format!("GET `{url}` returned HTTP {status}");
+                    Err(err) => {
+                        last_err = format!("decode Agent Card from `{url}` failed: {err}");
+                    }
                 }
             }
             Err(err) => {
-                last_err = format!("GET `{url}` failed: {err}");
+                last_err = err;
             }
         }
     }
@@ -523,23 +522,21 @@ fn call_a2a_jsonrpc(peer: &A2aPeerProfile, method: &str, params: Value) -> Resul
     let req_bytes: Vec<u8> =
         to_vec(&rpc_req).map_err(|err: Error| format!("encode A2A request failed: {err}"))?;
     let client: HttpClient = build_a2a_http_client();
-    let mut req: RequestBuilder = client.post(&rpc_url);
     let tok_opt: Option<&str> = if peer.get_bearer_token().trim().is_empty() {
         None
     } else {
         Some(peer.get_bearer_token().as_str())
     };
-    apply_a2a_headers(&mut req, tok_opt, A2A_ACCEPT_JSON, true);
-    let _: &mut RequestBuilder = req.body(req_bytes);
-    let resp: HttpResponse = req
-        .send()
-        .map_err(|err: RequestError| format!("A2A POST `{rpc_url}` failed: {err}"))?;
-    let status: usize = resp.get_status_code();
+    let policy: HttpRetryPolicy = HttpRetryPolicy::default_api();
+    let cancel: AtomicBool = AtomicBool::new(false);
+    let resp: HttpResponse = send_http_with_retry(&policy, &cancel, &rpc_url, || {
+        let mut req: RequestBuilder = client.post(&rpc_url);
+        apply_a2a_headers(&mut req, tok_opt, A2A_ACCEPT_JSON, true);
+        let _: &mut RequestBuilder = req.body(req_bytes.clone());
+        req.send()
+    })
+    .map_err(|err: String| format!("A2A POST `{rpc_url}` failed: {err}"))?;
     let text_body: String = resp.text();
-    if !(200..300).contains(&status) {
-        let snippet: String = text_body.chars().take(320).collect();
-        return Err(format!("A2A HTTP {status} from `{rpc_url}`: {snippet}"));
-    }
     let rpc_resp: A2aJsonRpcResponse = from_str::<A2aJsonRpcResponse>(&text_body)
         .map_err(|err: Error| format!("decode A2A JSON-RPC response failed: {err}"))?;
     if let Some(rpc_err) = rpc_resp.try_get_error() {

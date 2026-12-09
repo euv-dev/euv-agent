@@ -114,3 +114,16 @@ pub struct AgentCallTopologyPanel {
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
 }
+
+/// Declarative `euv` component rendering the fullscreen 2D-scrollable live Agent Call Topology viewer.
+#[component]
+#[derive(Clone, CustomDebug, Data, Props)]
+pub struct TopologyFullscreenModal {
+    /// Shared reactive agent client state backing the live topology graph and overlay stack.
+    #[debug(skip)]
+    #[prop(custom)]
+    pub(crate) state: Option<AgentClientState>,
+    /// Active theme tokens snapshot for this render pass.
+    #[get(type(copy))]
+    pub(crate) tokens: ThemeTokens,
+}

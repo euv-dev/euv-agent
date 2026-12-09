@@ -174,10 +174,6 @@ pub(crate) const PDESC_CHARTER_FOCUS: &str =
 /// Parameter description for `expand_toolset.domains`.
 pub(crate) const PDESC_EXPAND_DOMAINS: &str = "Comma-separated domain names to unlock (workspace_write, shell, client_control, schedule, voice, analytics, subagent, mcp, a2a).";
 
-/// Error returned when a blackboard lock cannot be acquired on single-threaded WebAssembly.
-#[cfg(target_arch = "wasm32")]
-pub(crate) const ERR_BLACKBOARD_LOCK: &str = "coordination blackboard RwLock contended";
-
 /// Error returned when an agent attempts to claim a path with an empty owner name.
 pub(crate) const ERR_LEASE_EMPTY_OWNER: &str = "territory lease requires non-empty owner_agent";
 

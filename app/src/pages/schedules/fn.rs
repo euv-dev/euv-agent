@@ -146,18 +146,18 @@ fn mount_policy_selector_group(
 ) -> NodeId {
     let pal: ThemePalette = tokens.get_palette();
     let lbl_style: Style = style! {
-        FontSize(11.0)
+        FontSize::new(11.0)
         FontWeight::Medium
-        TextColor(pal.get_muted_foreground())
+        TextColor::new(pal.get_muted_foreground())
     };
     let wrap_style: Style = style! {
-        FlexGrow(1.0)
-        FlexShrink(1.0)
-        FlexBasis(Length::Px(width_px))
-        MinWidth(Length::Px(150.0))
-        MaxWidth(Length::Percent(100.0))
+        FlexGrow::new(1.0)
+        FlexShrink::new(1.0)
+        FlexBasis::new(Length::Px(width_px))
+        MinWidth::new(Length::Px(150.0))
+        MaxWidth::new(Length::Percent(100.0))
         FlexDirection::Column
-        Gap(4.0)
+        Gap::new(4.0)
     };
     let label_text: String = label.to_string();
     view! {
@@ -220,18 +220,18 @@ fn mount_run_history_item(
     );
     let summary_style: Style = style! {
         FontFamily::Monospace
-        FontSize(11.0)
-        TextColor(lp.get_foreground())
-        FlexGrow(1.0)
-        FlexShrink(1.0)
-        MinWidth(Length::Px(0.0))
+        FontSize::new(11.0)
+        TextColor::new(lp.get_foreground())
+        FlexGrow::new(1.0)
+        FlexShrink::new(1.0)
+        MinWidth::new(Length::Px(0.0))
         Overflow::Hidden
         TextOverflow::Ellipsis
     };
     let chevron_style: Style = style! {
-        Width(Length::Px(SCHED_CHEVRON_PX))
-        Height(Length::Px(SCHED_CHEVRON_PX))
-        FlexShrink(0.0)
+        Width::new(Length::Px(SCHED_CHEVRON_PX))
+        Height::new(Length::Px(SCHED_CHEVRON_PX))
+        FlexShrink::new(0.0)
         PointerEvents::None
     };
     let init_tok: ThemeTokens = live_tokens_untracked(tokens);
@@ -254,18 +254,18 @@ fn mount_run_history_item(
     let idle_bg: Color = lp.get_card();
     let hover_bg: Color = blend_over(lp.get_accent().with_alpha(52), idle_bg);
     let header_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Row
         AlignItems::Center
-        Gap(6.0)
-        Padding(Edges::new(6.0, 8.0, 6.0, 8.0))
-        Background(idle_bg)
-        Radius(row_radius)
+        Gap::new(6.0)
+        Padding::new(Edges::new(6.0, 8.0, 6.0, 8.0))
+        Background::new(idle_bg)
+        Radius::new(row_radius)
         CursorIcon::Pointer
     };
     let header_hover_paint: PaintStyle = style! {
-        Background(hover_bg)
-        Radius(row_radius)
+        Background::new(hover_bg)
+        Radius::new(row_radius)
     }
     .get_paint();
     let header_node: NodeId = view! {
@@ -299,8 +299,8 @@ fn mount_run_history_item(
             let next_idle_bg: Color = live_p.get_card();
             let next_hover_bg: Color = blend_over(live_p.get_accent().with_alpha(52), next_idle_bg);
             let next_hover_paint: PaintStyle = style! {
-                Background(next_hover_bg)
-                Radius(next_radius)
+                Background::new(next_hover_bg)
+                Radius::new(next_radius)
             }
             .get_paint();
             handle_hdr_theme.with_write(
@@ -329,10 +329,10 @@ fn mount_run_history_item(
         (),
     );
     let item_wrap_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Column
-        Gap(4.0)
-        FlexShrink(0.0)
+        Gap::new(4.0)
+        FlexShrink::new(0.0)
     };
     if !is_expanded {
         return view! {
@@ -349,8 +349,8 @@ fn mount_run_history_item(
         let _: bool = copied_run_id.set(Some(rid_copy.clone()));
     };
     let copy_btn_style: Style = style! {
-        Width(Length::FitContent)
-        FlexShrink(0.0)
+        Width::new(Length::FitContent)
+        FlexShrink::new(0.0)
     };
     let copy_btn: NodeId = view! {
         EuvButton {
@@ -378,21 +378,21 @@ fn mount_run_history_item(
         record.get_retry_attempt()
     );
     let detail_meta_style: Style = style! {
-        FlexGrow(1.0)
-        FlexShrink(1.0)
-        MinWidth(Length::Px(0.0))
+        FlexGrow::new(1.0)
+        FlexShrink::new(1.0)
+        MinWidth::new(Length::Px(0.0))
         FontFamily::Monospace
-        FontSize(10.5)
-        TextColor(detail_muted_fg)
+        FontSize::new(10.5)
+        TextColor::new(detail_muted_fg)
         TextOverflow::Wrap
         TextSelectMode::SelectAndCopy
     };
     let detail_hdr_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Row
         AlignItems::Center
         JustifyContent::SpaceBetween
-        Gap(6.0)
+        Gap::new(6.0)
     };
     let mut detail_children: Vec<NodeId> = vec![view! {
         row {
@@ -407,17 +407,17 @@ fn mount_run_history_item(
     let output_text: &str = record.get_output_preview().trim();
     if !output_text.is_empty() {
         let out_lbl_style: Style = style! {
-            FontSize(10.5)
+            FontSize::new(10.5)
             FontWeight::SemiBold
-            TextColor(detail_muted_fg)
+            TextColor::new(detail_muted_fg)
         };
         let out_body_style: Style = style! {
-            Width(Length::Percent(100.0))
-            MaxWidth(Length::Percent(100.0))
+            Width::new(Length::Percent(100.0))
+            MaxWidth::new(Length::Percent(100.0))
             FontFamily::Monospace
-            FontSize(11.5)
-            LineHeight(1.45)
-            TextColor(detail_fg)
+            FontSize::new(11.5)
+            LineHeight::new(1.45)
+            TextColor::new(detail_fg)
             TextOverflow::Wrap
             TextSelectMode::SelectAndCopy
         };
@@ -439,17 +439,17 @@ fn mount_run_history_item(
         let err_trimmed: &str = err_raw.trim();
         if !err_trimmed.is_empty() {
             let err_lbl_style: Style = style! {
-                FontSize(10.5)
+                FontSize::new(10.5)
                 FontWeight::SemiBold
-                TextColor(lp.get_destructive())
+                TextColor::new(lp.get_destructive())
             };
             let err_body_style: Style = style! {
-                Width(Length::Percent(100.0))
-                MaxWidth(Length::Percent(100.0))
+                Width::new(Length::Percent(100.0))
+                MaxWidth::new(Length::Percent(100.0))
                 FontFamily::Monospace
-                FontSize(11.5)
-                LineHeight(1.45)
-                TextColor(lp.get_destructive())
+                FontSize::new(11.5)
+                LineHeight::new(1.45)
+                TextColor::new(lp.get_destructive())
                 TextOverflow::Wrap
                 TextSelectMode::SelectAndCopy
             };
@@ -475,9 +475,9 @@ fn mount_run_history_item(
             .unwrap_or(true)
     {
         let empty_body_style: Style = style! {
-            Width(Length::Percent(100.0))
-            FontSize(11.5)
-            TextColor(detail_muted_fg)
+            Width::new(Length::Percent(100.0))
+            FontSize::new(11.5)
+            TextColor::new(detail_muted_fg)
         };
         detail_children.push(view! {
             text {
@@ -487,13 +487,13 @@ fn mount_run_history_item(
         });
     }
     let detail_box_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Column
-        Gap(4.0)
-        Padding(Edges::new(8.0, 10.0, 8.0, 10.0))
-        Background(detail_bg)
+        Gap::new(4.0)
+        Padding::new(Edges::new(8.0, 10.0, 8.0, 10.0))
+        Background::new(detail_bg)
         Border::new(lg.get_border_width(), lp.get_border())
-        Radius(row_radius)
+        Radius::new(row_radius)
     };
     let detail_box: NodeId = view! {
         column {
@@ -567,25 +567,25 @@ fn mount_task_detail_inspector(
         thread_suffix
     );
     let section_lbl_style: Style = style! {
-        FontSize(11.0)
+        FontSize::new(11.0)
         FontWeight::SemiBold
-        TextColor(lp.get_muted_foreground())
+        TextColor::new(lp.get_muted_foreground())
     };
     let summary_text_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FontSize(11.5)
-        LineHeight(1.4)
-        TextColor(lp.get_foreground())
+        Width::new(Length::Percent(100.0))
+        FontSize::new(11.5)
+        LineHeight::new(1.4)
+        TextColor::new(lp.get_foreground())
         TextOverflow::Wrap
         TextSelectMode::SelectAndCopy
     };
     let body_text_style: Style = style! {
-        Width(Length::Percent(100.0))
-        MaxWidth(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
+        MaxWidth::new(Length::Percent(100.0))
         FontFamily::Monospace
-        FontSize(11.5)
-        LineHeight(1.45)
-        TextColor(lp.get_foreground())
+        FontSize::new(11.5)
+        LineHeight::new(1.45)
+        TextColor::new(lp.get_foreground())
         TextOverflow::Wrap
         TextSelectMode::SelectAndCopy
     };
@@ -635,9 +635,9 @@ fn mount_task_detail_inspector(
     });
     if history.is_empty() {
         let empty_hist_style: Style = style! {
-            Width(Length::Percent(100.0))
-            FontSize(11.5)
-            TextColor(lp.get_muted_foreground())
+            Width::new(Length::Percent(100.0))
+            FontSize::new(11.5)
+            TextColor::new(lp.get_muted_foreground())
             TextOverflow::Wrap
         };
         children.push(view! {
@@ -662,13 +662,13 @@ fn mount_task_detail_inspector(
         }
     }
     let inspector_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Column
-        Gap(6.0)
-        Padding(Edges::new(8.0, 10.0, 8.0, 10.0))
-        Background(lp.get_muted())
+        Gap::new(6.0)
+        Padding::new(Edges::new(8.0, 10.0, 8.0, 10.0))
+        Background::new(lp.get_muted())
         Border::new(lg.get_border_width(), lp.get_border())
-        Radius(lg.get_radius_sm())
+        Radius::new(lg.get_radius_sm())
     };
     let inspector_node: NodeId = view! {
         column {
@@ -731,12 +731,12 @@ pub(crate) fn render_schedules_panel(state: &AgentClientState, tokens: ThemeToke
     let expanded_run_ids: Signal<BTreeSet<String>> = Signal::new(BTreeSet::new());
     let copied_run_id: Signal<Option<String>> = Signal::new(None);
     let heading_style: Style = style! {
-        FontSize(geo.get_font_heading() + 1.0)
+        FontSize::new(geo.get_font_heading() + 1.0)
         FontWeight::SemiBold
-        TextColor(pal.get_foreground())
-        FlexGrow(1.0)
-        FlexShrink(1.0)
-        MinWidth(Length::Px(0.0))
+        TextColor::new(pal.get_foreground())
+        FlexGrow::new(1.0)
+        FlexShrink::new(1.0)
+        MinWidth::new(Length::Px(0.0))
         Overflow::Hidden
         TextOverflow::Ellipsis
     };
@@ -750,8 +750,8 @@ pub(crate) fn render_schedules_panel(state: &AgentClientState, tokens: ThemeToke
             let _: bool = creator_open.set_if_changed(!is_open);
         };
         let toggle_btn_style: Style = style! {
-            Width(Length::FitContent)
-            FlexShrink(0.0)
+            Width::new(Length::FitContent)
+            FlexShrink::new(0.0)
         };
         let btn: NodeId = if is_open {
             view! {
@@ -780,15 +780,15 @@ pub(crate) fn render_schedules_panel(state: &AgentClientState, tokens: ThemeToke
     let toggle_slot_style: Style = style! {
         FlexDirection::Row
         AlignItems::Center
-        FlexShrink(0.0)
+        FlexShrink::new(0.0)
     };
     let hdr_row_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Row
         AlignItems::Center
         JustifyContent::SpaceBetween
-        Gap(SPACE_SM)
-        FlexShrink(0.0)
+        Gap::new(SPACE_SM)
+        FlexShrink::new(0.0)
     };
     let sched_title: &str = t(sched_loc, I18N_KEY_SCHEDULES_TITLE);
     let header_row: NodeId = view! {
@@ -941,9 +941,9 @@ pub(crate) fn render_schedules_panel(state: &AgentClientState, tokens: ThemeToke
             }
         };
         let add_btn_style: Style = style! {
-            Width(Length::FitContent)
-            Height(Length::Px(SCHED_SUBMIT_BTN_H))
-            FlexShrink(0.0)
+            Width::new(Length::FitContent)
+            Height::new(Length::Px(SCHED_SUBMIT_BTN_H))
+            FlexShrink::new(0.0)
         };
         let add_btn: NodeId = view! {
             EuvButton {
@@ -955,69 +955,69 @@ pub(crate) fn render_schedules_panel(state: &AgentClientState, tokens: ThemeToke
             }
         };
         let name_wrap_style: Style = style! {
-            FlexGrow(1.0)
-            FlexShrink(1.0)
-            FlexBasis(Length::Px(160.0))
-            MinWidth(Length::Px(140.0))
-            MaxWidth(Length::Percent(100.0))
+            FlexGrow::new(1.0)
+            FlexShrink::new(1.0)
+            FlexBasis::new(Length::Px(160.0))
+            MinWidth::new(Length::Px(140.0))
+            MaxWidth::new(Length::Percent(100.0))
             FlexDirection::Column
         };
         let prompt_wrap_style: Style = style! {
-            FlexGrow(1.6)
-            FlexShrink(1.0)
-            FlexBasis(Length::Px(200.0))
-            MinWidth(Length::Px(160.0))
-            MaxWidth(Length::Percent(100.0))
+            FlexGrow::new(1.6)
+            FlexShrink::new(1.0)
+            FlexBasis::new(Length::Px(200.0))
+            MinWidth::new(Length::Px(160.0))
+            MaxWidth::new(Length::Percent(100.0))
             FlexDirection::Column
         };
         let fields_row_style: Style = style! {
-            Width(Length::Percent(100.0))
+            Width::new(Length::Percent(100.0))
             FlexDirection::Row
             FlexWrap::Wrap
             AlignItems::Center
-            Gap(SPACE_SM)
+            Gap::new(SPACE_SM)
         };
         let policy_row_style: Style = style! {
-            Width(Length::Percent(100.0))
+            Width::new(Length::Percent(100.0))
             FlexDirection::Row
             FlexWrap::Wrap
             AlignItems::End
             JustifyContent::SpaceBetween
-            Gap(SPACE_SM)
+            Gap::new(SPACE_SM)
         };
         let policy_group_row_style: Style = style! {
             FlexDirection::Row
             FlexWrap::Wrap
             AlignItems::End
-            Gap(SPACE_SM)
-            FlexGrow(1.0)
-            FlexShrink(1.0)
-            MinWidth(Length::Px(0.0))
+            Gap::new(SPACE_SM)
+            FlexGrow::new(1.0)
+            FlexShrink::new(1.0)
+            MinWidth::new(Length::Px(0.0))
         };
         let footer_row_style: Style = style! {
-            Width(Length::Percent(100.0))
+            Width::new(Length::Percent(100.0))
             FlexDirection::Row
             AlignItems::Center
             JustifyContent::SpaceBetween
-            Gap(SPACE_SM)
+            Gap::new(SPACE_SM)
         };
         let hint_style: Style = style! {
-            FontSize(11.5)
-            TextColor(cp.get_muted_foreground())
-            FlexGrow(1.0)
-            FlexShrink(1.0)
-            MinWidth(Length::Px(0.0))
+            FontSize::new(11.5)
+            TextColor::new(cp.get_muted_foreground())
+            FlexGrow::new(1.0)
+            FlexShrink::new(1.0)
+            MinWidth::new(Length::Px(0.0))
             TextOverflow::Wrap
         };
         let creator_card_style: Style = style! {
-            Width(Length::Percent(100.0))
+            Width::new(Length::Percent(100.0))
             FlexDirection::Column
-            Gap(SPACE_SM)
-            Padding(Edges::all(SPACE_MD))
-            Background(cp.get_card())
+            Gap::new(SPACE_SM)
+            Padding::new(Edges::all(SPACE_MD))
+            Background::new(cp.get_card())
             Border::new(cg.get_border_width(), cp.get_border())
-            Radius(cg.get_radius_md())
-            FlexShrink(0.0)
+            Radius::new(cg.get_radius_md())
+            FlexShrink::new(0.0)
         };
         let card: NodeId = view! {
             column {
@@ -1056,9 +1056,9 @@ pub(crate) fn render_schedules_panel(state: &AgentClientState, tokens: ThemeToke
         vec![card]
     };
     let creator_host_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Column
-        FlexShrink(0.0)
+        FlexShrink::new(0.0)
     };
     let build_notice = move || -> Vec<NodeId> {
         let cur_tok: ThemeTokens = use_live_tokens(tokens);
@@ -1067,9 +1067,9 @@ pub(crate) fn render_schedules_panel(state: &AgentClientState, tokens: ThemeToke
             return Vec::new();
         }
         let notice_style: Style = style! {
-            Width(Length::Percent(100.0))
-            FontSize(12.0)
-            TextColor(cur_tok.get_palette().get_muted_foreground())
+            Width::new(Length::Percent(100.0))
+            FontSize::new(12.0)
+            TextColor::new(cur_tok.get_palette().get_muted_foreground())
             TextOverflow::Wrap
         };
         let node: NodeId = view! {
@@ -1081,9 +1081,9 @@ pub(crate) fn render_schedules_panel(state: &AgentClientState, tokens: ThemeToke
         vec![node]
     };
     let notice_host_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Column
-        FlexShrink(0.0)
+        FlexShrink::new(0.0)
     };
     let tasks_sig: Signal<Vec<ScheduledAgentTask>> = state.get_scheduled_tasks();
     let st_list: AgentClientState = state.clone();
@@ -1158,8 +1158,8 @@ pub(crate) fn render_schedules_panel(state: &AgentClientState, tokens: ThemeToke
                 let _: bool = st_run.run_scheduled_task_now(&tid_run);
             };
             let card_btn_style: Style = style! {
-                Width(Length::FitContent)
-                FlexShrink(0.0)
+                Width::new(Length::FitContent)
+                FlexShrink::new(0.0)
             };
             let run_btn: NodeId = view! {
                 EuvButton {
@@ -1231,18 +1231,18 @@ pub(crate) fn render_schedules_panel(state: &AgentClientState, tokens: ThemeToke
                 on_del,
             );
             let title_style: Style = style! {
-                FontSize(13.5)
+                FontSize::new(13.5)
                 FontWeight::SemiBold
-                TextColor(lp.get_foreground())
-                FlexShrink(1.0)
-                MinWidth(Length::Px(0.0))
+                TextColor::new(lp.get_foreground())
+                FlexShrink::new(1.0)
+                MinWidth::new(Length::Px(0.0))
                 Overflow::Hidden
                 TextOverflow::Ellipsis
             };
             let prompt_style: Style = style! {
-                Width(Length::Percent(100.0))
-                FontSize(12.5)
-                TextColor(lp.get_foreground())
+                Width::new(Length::Percent(100.0))
+                FontSize::new(12.5)
+                TextColor::new(lp.get_foreground())
                 TextOverflow::Wrap
             };
             let next_caption: String = if !is_enabled {
@@ -1277,41 +1277,41 @@ pub(crate) fn render_schedules_panel(state: &AgentClientState, tokens: ThemeToke
                 failure_segment
             );
             let meta_style: Style = style! {
-                Width(Length::Percent(100.0))
-                FontSize(11.5)
-                TextColor(lp.get_muted_foreground())
+                Width::new(Length::Percent(100.0))
+                FontSize::new(11.5)
+                TextColor::new(lp.get_muted_foreground())
                 TextOverflow::Wrap
             };
             let left_info_style: Style = style! {
                 FlexDirection::Row
                 FlexWrap::Wrap
                 AlignItems::Center
-                Gap(6.0)
-                FlexGrow(1.0)
-                FlexShrink(1.0)
-                MinWidth(Length::Px(120.0))
+                Gap::new(6.0)
+                FlexGrow::new(1.0)
+                FlexShrink::new(1.0)
+                MinWidth::new(Length::Px(120.0))
             };
             let right_actions_style: Style = style! {
                 FlexDirection::Row
                 AlignItems::Center
-                Gap(SPACE_XS)
-                FlexShrink(0.0)
+                Gap::new(SPACE_XS)
+                FlexShrink::new(0.0)
             };
             let top_row_style: Style = style! {
-                Width(Length::Percent(100.0))
+                Width::new(Length::Percent(100.0))
                 FlexDirection::Row
                 FlexWrap::Wrap
                 AlignItems::Center
                 JustifyContent::SpaceBetween
-                Gap(SPACE_XS)
+                Gap::new(SPACE_XS)
             };
             let mut extra_rows: Vec<NodeId> = Vec::new();
             let checkpoint_text: &str = task.get_checkpoint_summary().trim();
             if !checkpoint_text.is_empty() && !is_details_open {
                 let ckpt_style: Style = style! {
-                    Width(Length::Percent(100.0))
-                    FontSize(11.5)
-                    TextColor(lp.get_muted_foreground())
+                    Width::new(Length::Percent(100.0))
+                    FontSize::new(11.5)
+                    TextColor::new(lp.get_muted_foreground())
                     TextOverflow::Wrap
                 };
                 let ckpt_line: String = format!("Checkpoint: {checkpoint_text}");
@@ -1335,19 +1335,19 @@ pub(crate) fn render_schedules_panel(state: &AgentClientState, tokens: ThemeToke
                 ));
             }
             let card_style: Style = style! {
-                Width(Length::Percent(100.0))
+                Width::new(Length::Percent(100.0))
                 FlexDirection::Column
-                Gap(4.0)
-                Padding(Edges::new(10.0, SPACE_MD, 10.0, SPACE_MD))
-                Background(lp.get_card())
+                Gap::new(4.0)
+                Padding::new(Edges::new(10.0, SPACE_MD, 10.0, SPACE_MD))
+                Background::new(lp.get_card())
                 Border::new(lg.get_border_width(), lp.get_border())
-                Radius(lg.get_radius_md())
-                FlexShrink(0.0)
+                Radius::new(lg.get_radius_md())
+                FlexShrink::new(0.0)
             };
             let extra_col_style: Style = style! {
-                Width(Length::Percent(100.0))
+                Width::new(Length::Percent(100.0))
                 FlexDirection::Column
-                Gap(4.0)
+                Gap::new(4.0)
             };
             let extra_col: NodeId = view! {
                 column {
@@ -1404,10 +1404,10 @@ pub(crate) fn render_schedules_panel(state: &AgentClientState, tokens: ThemeToke
         cards
     };
     let list_col_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Column
-        Gap(SPACE_SM)
-        FlexShrink(0.0)
+        Gap::new(SPACE_SM)
+        FlexShrink::new(0.0)
     };
     let (safe_sig, _): (Signal<SafeAreaInsets>, Signal<ThemeMode>) = use_window();
     let vp_sig: Signal<Size> = use_viewport_size();
@@ -1423,19 +1423,19 @@ pub(crate) fn render_schedules_panel(state: &AgentClientState, tokens: ThemeToke
         )
     };
     let inner_col_style: Style = style! {
-        Width(Length::Percent(100.0))
-        MaxWidth(Length::Px(CENTER_READING_MAX_WIDTH_PX))
+        Width::new(Length::Percent(100.0))
+        MaxWidth::new(Length::Px(CENTER_READING_MAX_WIDTH_PX))
         AlignSelf::Center
         FlexDirection::Column
-        Gap(SPACE_SM)
-        Padding(compute_pad(init_safe, init_vp_w))
+        Gap::new(SPACE_SM)
+        Padding::new(compute_pad(init_safe, init_vp_w))
     };
     let scroll_style: Style = style! {
-        Width(Length::Percent(100.0))
-        Height(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
+        Height::new(Length::Percent(100.0))
         FlexDirection::Column
         Overflow::Scroll
-        Background(pal.get_background())
+        Background::new(pal.get_background())
     };
     let mut inner_col: NodeId = NodeId::default();
     let root: NodeId = view! {

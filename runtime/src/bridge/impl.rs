@@ -2,6 +2,7 @@ use super::*;
 
 /// Debug formatter for native [`PeerBridgeServer`].
 #[cfg(not(target_arch = "wasm32"))]
+/// Formatting / debug-printing for [`PeerBridgeServer`].
 impl Debug for PeerBridgeServer {
     /// Formats bound socket address and chat executor availability without exposing secret tokens.
     ///
@@ -29,6 +30,7 @@ impl Debug for PeerBridgeServer {
 
 /// Server lifecycle management for native [`PeerBridgeServer`].
 #[cfg(not(target_arch = "wasm32"))]
+/// Inherent implementation of [`PeerBridgeServer`].
 impl PeerBridgeServer {
     /// Starts a concurrent background HTTP/JSON/SSE peer bridge bound to `bind_addr`.
     ///
@@ -267,6 +269,7 @@ impl PeerBridgeServer {
 
 /// Automatic graceful cleanup on drop guaranteeing zero leaked bridge sockets or threads.
 #[cfg(not(target_arch = "wasm32"))]
+/// Implements [`Drop`] for [`PeerBridgeServer`].
 impl Drop for PeerBridgeServer {
     /// Signals shutdown and joins the bridge accept thread when dropped.
     fn drop(&mut self) {
@@ -276,6 +279,7 @@ impl Drop for PeerBridgeServer {
 
 /// WebAssembly stub implementation for [`PeerBridgeServer`].
 #[cfg(target_arch = "wasm32")]
+/// Inherent implementation of [`PeerBridgeServer`].
 impl PeerBridgeServer {
     /// Returns an informative error on WebAssembly where local TCP listeners cannot be opened.
     ///
@@ -492,20 +496,21 @@ impl PeerBridgeClient {
     pub fn claim_pairing(&self) -> Result<RemotePairClaimResponse, String> {
         let url: String = self.build_target_url(PAIR_CLAIM_HTTP_PATH);
         let client: HttpClient = build_bridge_http_client(BRIDGE_CONTROL_HTTP_TIMEOUT_SECS);
-        let mut req: RequestBuilder = client.post(&url);
-        self.apply_auth_headers(&mut req);
-        let _: &mut RequestBuilder = req.body(EMPTY_JSON_OBJECT.as_bytes().to_vec());
-        let resp: HttpResponse = req
-            .send()
-            .map_err(|err: RequestError| format!("pair claim POST `{url}` failed: {err}"))?;
-        let status: usize = resp.get_status_code();
-        if status == 401 {
-            return Err(ERR_INVALID_PAIRING_TOKEN.to_string());
-        }
-        if !(200..300).contains(&status) {
-            let body_text: String = resp.text();
-            return Err(format!("pair claim failed with HTTP {status}: {body_text}"));
-        }
+        let policy: HttpRetryPolicy = HttpRetryPolicy::default_api();
+        let cancel: AtomicBool = AtomicBool::new(false);
+        let resp: HttpResponse = send_http_with_retry(&policy, &cancel, &url, || {
+            let mut req: RequestBuilder = client.post(&url);
+            self.apply_auth_headers(&mut req);
+            let _: &mut RequestBuilder = req.body(EMPTY_JSON_OBJECT.as_bytes().to_vec());
+            req.send()
+        })
+        .map_err(|err: String| {
+            if err.contains(BRIDGE_HTTP_401_MARKER) {
+                ERR_INVALID_PAIRING_TOKEN.to_string()
+            } else {
+                format!("pair claim failed: {err}")
+            }
+        })?;
         from_slice(resp.bytes())
             .map_err(|err: Error| format!("decode pair claim response failed: {err}"))
     }
@@ -529,21 +534,20 @@ impl PeerBridgeClient {
     pub fn fetch_config_export(&self) -> Result<FullConfigTransferEnvelope, String> {
         let url: String = self.build_target_url(PAIR_CONFIG_EXPORT_HTTP_PATH);
         let client: HttpClient = build_bridge_http_client(BRIDGE_CONTROL_HTTP_TIMEOUT_SECS);
-        let mut req: RequestBuilder = client.get(&url);
-        self.apply_auth_headers(&mut req);
-        let resp: HttpResponse = req
-            .send()
-            .map_err(|err: RequestError| format!("config export GET `{url}` failed: {err}"))?;
-        let status: usize = resp.get_status_code();
-        if status == 401 {
-            return Err(ERR_INVALID_PAIRING_TOKEN.to_string());
-        }
-        if !(200..300).contains(&status) {
-            let body_text: String = resp.text();
-            return Err(format!(
-                "config export failed with HTTP {status}: {body_text}"
-            ));
-        }
+        let policy: HttpRetryPolicy = HttpRetryPolicy::default_api();
+        let cancel: AtomicBool = AtomicBool::new(false);
+        let resp: HttpResponse = send_http_with_retry(&policy, &cancel, &url, || {
+            let mut req: RequestBuilder = client.get(&url);
+            self.apply_auth_headers(&mut req);
+            req.send()
+        })
+        .map_err(|err: String| {
+            if err.contains(BRIDGE_HTTP_401_MARKER) {
+                ERR_INVALID_PAIRING_TOKEN.to_string()
+            } else {
+                format!("config export failed: {err}")
+            }
+        })?;
         let parsed: FullConfigTransferEnvelope = from_slice(resp.bytes())
             .map_err(|err: Error| format!("decode config export response failed: {err}"))?;
         Ok(parsed.sanitized())
@@ -568,21 +572,20 @@ impl PeerBridgeClient {
     pub fn fetch_remote_state(&self) -> Result<RemoteHostStateSnapshot, String> {
         let url: String = self.build_target_url(PAIR_REMOTE_STATE_HTTP_PATH);
         let client: HttpClient = build_bridge_http_client(BRIDGE_CONTROL_HTTP_TIMEOUT_SECS);
-        let mut req: RequestBuilder = client.get(&url);
-        self.apply_auth_headers(&mut req);
-        let resp: HttpResponse = req
-            .send()
-            .map_err(|err: RequestError| format!("remote state GET `{url}` failed: {err}"))?;
-        let status: usize = resp.get_status_code();
-        if status == 401 {
-            return Err(ERR_INVALID_PAIRING_TOKEN.to_string());
-        }
-        if !(200..300).contains(&status) {
-            let body_text: String = resp.text();
-            return Err(format!(
-                "remote state failed with HTTP {status}: {body_text}"
-            ));
-        }
+        let policy: HttpRetryPolicy = HttpRetryPolicy::default_api();
+        let cancel: AtomicBool = AtomicBool::new(false);
+        let resp: HttpResponse = send_http_with_retry(&policy, &cancel, &url, || {
+            let mut req: RequestBuilder = client.get(&url);
+            self.apply_auth_headers(&mut req);
+            req.send()
+        })
+        .map_err(|err: String| {
+            if err.contains(BRIDGE_HTTP_401_MARKER) {
+                ERR_INVALID_PAIRING_TOKEN.to_string()
+            } else {
+                format!("remote state failed: {err}")
+            }
+        })?;
         from_slice(resp.bytes())
             .map_err(|err: Error| format!("decode remote state response failed: {err}"))
     }
@@ -615,22 +618,21 @@ impl PeerBridgeClient {
         let body: Vec<u8> = to_vec(resolve_req)
             .map_err(|err: Error| format!("encode approval resolve request failed: {err}"))?;
         let client: HttpClient = build_bridge_http_client(BRIDGE_CONTROL_HTTP_TIMEOUT_SECS);
-        let mut req: RequestBuilder = client.post(&url);
-        self.apply_auth_headers(&mut req);
-        let _: &mut RequestBuilder = req.body(body);
-        let resp: HttpResponse = req
-            .send()
-            .map_err(|err: RequestError| format!("remote approval POST `{url}` failed: {err}"))?;
-        let status: usize = resp.get_status_code();
-        if status == 401 {
-            return Err(ERR_INVALID_PAIRING_TOKEN.to_string());
-        }
-        if !(200..300).contains(&status) {
-            let body_text: String = resp.text();
-            return Err(format!(
-                "remote approval resolve failed with HTTP {status}: {body_text}"
-            ));
-        }
+        let policy: HttpRetryPolicy = HttpRetryPolicy::default_api();
+        let cancel: AtomicBool = AtomicBool::new(false);
+        let resp: HttpResponse = send_http_with_retry(&policy, &cancel, &url, || {
+            let mut req: RequestBuilder = client.post(&url);
+            self.apply_auth_headers(&mut req);
+            let _: &mut RequestBuilder = req.body(body.clone());
+            req.send()
+        })
+        .map_err(|err: String| {
+            if err.contains(BRIDGE_HTTP_401_MARKER) {
+                ERR_INVALID_PAIRING_TOKEN.to_string()
+            } else {
+                format!("remote approval resolve failed: {err}")
+            }
+        })?;
         from_slice(resp.bytes())
             .map_err(|err: Error| format!("decode remote approval response failed: {err}"))
     }
@@ -667,22 +669,21 @@ impl PeerBridgeClient {
         let body: Vec<u8> = to_vec(&RemoteChatCancelRequest::new(thread_id.to_string()))
             .map_err(|err: Error| format!("encode cancel request failed: {err}"))?;
         let client: HttpClient = build_bridge_http_client(BRIDGE_CONTROL_HTTP_TIMEOUT_SECS);
-        let mut req: RequestBuilder = client.post(&url);
-        self.apply_auth_headers(&mut req);
-        let _: &mut RequestBuilder = req.body(body);
-        let resp: HttpResponse = req
-            .send()
-            .map_err(|err: RequestError| format!("remote cancel POST `{url}` failed: {err}"))?;
-        let status: usize = resp.get_status_code();
-        if status == 401 {
-            return Err(ERR_INVALID_PAIRING_TOKEN.to_string());
-        }
-        if !(200..300).contains(&status) {
-            let body_text: String = resp.text();
-            return Err(format!(
-                "remote cancel failed with HTTP {status}: {body_text}"
-            ));
-        }
+        let policy: HttpRetryPolicy = HttpRetryPolicy::default_api();
+        let cancel: AtomicBool = AtomicBool::new(false);
+        let _: HttpResponse = send_http_with_retry(&policy, &cancel, &url, || {
+            let mut req: RequestBuilder = client.post(&url);
+            self.apply_auth_headers(&mut req);
+            let _: &mut RequestBuilder = req.body(body.clone());
+            req.send()
+        })
+        .map_err(|err: String| {
+            if err.contains(BRIDGE_HTTP_401_MARKER) {
+                ERR_INVALID_PAIRING_TOKEN.to_string()
+            } else {
+                format!("remote cancel failed: {err}")
+            }
+        })?;
         Ok(())
     }
 

@@ -20,6 +20,10 @@ pub(crate) const WEB_STORAGE_KEY_THREADS: &str = "euv_agent_threads_v1";
 #[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_STORAGE_KEY_PAIRED_PCS: &str = "euv_agent_paired_pcs_v1";
 
+/// Browser `localStorage` key persisting the [`ColdStartRecoveryBundle`] interrupted tasks and terminal checkpoints.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_STORAGE_KEY_COLD_START_RECOVERY: &str = "euv_agent_cold_start_recovery_v1";
+
 /// MIME content type assigned to Markdown browser download blobs.
 pub(crate) const WEB_EXPORT_MIME_MD: &str = "text/markdown;charset=utf-8";
 

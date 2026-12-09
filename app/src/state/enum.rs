@@ -71,6 +71,23 @@ pub enum OverlayLayer {
     ExportModal,
     /// Cross-platform Attach File picker sheet/modal with workspace file listing and native OS picker trigger.
     AttachModal,
+    /// Fullscreen 2D-scrollable live Agent Call Topology graph viewer.
+    TopologyFullscreenModal,
+    /// Unified fullscreen live data chart viewer for analytics and dynamic AI chart blocks.
+    ChartFullscreenModal,
+}
+
+/// Data chart kind currently expanded inside the unified fullscreen chart viewer.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum AnalyticsFullscreenChartKind {
+    /// Daily token and cost four-series trend chart.
+    TokenTrend,
+    /// Square 24h x 7d activity heatmap.
+    ActivityHeatmap,
+    /// Model usage and cache hit distribution chart.
+    ModelDistribution,
+    /// Sessions and cost breakdown chart.
+    SessionsBreakdown,
 }
 
 /// Active expandable drawer tab inside the slim Chat Agent Context & Trace Strip.

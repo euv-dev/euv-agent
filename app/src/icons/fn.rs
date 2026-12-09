@@ -1679,6 +1679,64 @@ fn draw_icon_volume_off(dl: &mut DisplayList, grid: (f32, f32, f32), color: Colo
     icon_seg(dl, grid, (20.5, 9.5), (15.5, 14.5), slash);
 }
 
+/// Draws a phone earpiece receiver handset silhouette (`24x24` optical grid).
+///
+/// # Arguments
+///
+/// - `&mut DisplayList` - Destination display list.
+/// - `(f32, f32, f32)` - Normalized `(origin_x, origin_y, unit_scale)` grid transform.
+/// - `Color` - Foreground stroke color.
+/// - `f32` - Normalized primary stroke width in logical pixels.
+fn draw_icon_earpiece(dl: &mut DisplayList, grid: (f32, f32, f32), color: Color, sw: f32) {
+    let tint: Color = color.multiply_alpha(ICON_DUOTONE_ALPHA);
+    let paint: (Color, f32) = (color, sw);
+    icon_rrect(dl, grid, (7.2, 3.6, 9.6, 16.8), 2.6, tint, (color, sw));
+    icon_seg(dl, grid, (10.2, 6.8), (13.8, 6.8), paint);
+    icon_circle_fill(dl, grid, (12.0, 17.4), 0.95, color);
+}
+
+/// Draws an over-ear headphones silhouette (`24x24` optical grid).
+///
+/// # Arguments
+///
+/// - `&mut DisplayList` - Destination display list.
+/// - `(f32, f32, f32)` - Normalized `(origin_x, origin_y, unit_scale)` grid transform.
+/// - `Color` - Foreground stroke color.
+/// - `f32` - Normalized primary stroke width in logical pixels.
+fn draw_icon_headphones(dl: &mut DisplayList, grid: (f32, f32, f32), color: Color, sw: f32) {
+    let tint: Color = color.multiply_alpha(ICON_DUOTONE_ALPHA);
+    let paint: (Color, f32) = (color, sw);
+    icon_arc(
+        dl,
+        grid,
+        (12.0, 12.2, 7.8, 7.8),
+        (ICON_PI, 2.0 * ICON_PI),
+        18,
+        paint,
+    );
+    icon_seg(dl, grid, (4.2, 12.2), (4.2, 16.5), paint);
+    icon_seg(dl, grid, (19.8, 12.2), (19.8, 16.5), paint);
+    icon_rrect(dl, grid, (3.4, 13.4, 3.8, 6.4), 1.6, tint, (color, sw));
+    icon_rrect(dl, grid, (16.8, 13.4, 3.8, 6.4), 1.6, tint, (color, sw));
+}
+
+/// Draws a crisp Bluetooth rune glyph (`24x24` optical grid).
+///
+/// # Arguments
+///
+/// - `&mut DisplayList` - Destination display list.
+/// - `(f32, f32, f32)` - Normalized `(origin_x, origin_y, unit_scale)` grid transform.
+/// - `Color` - Foreground stroke color.
+/// - `f32` - Normalized primary stroke width in logical pixels.
+fn draw_icon_bluetooth(dl: &mut DisplayList, grid: (f32, f32, f32), color: Color, sw: f32) {
+    let paint: (Color, f32) = (color, sw);
+    icon_seg(dl, grid, (12.0, 3.2), (12.0, 20.8), paint);
+    icon_seg(dl, grid, (12.0, 3.2), (17.2, 7.8), paint);
+    icon_seg(dl, grid, (17.2, 7.8), (6.8, 16.2), paint);
+    icon_seg(dl, grid, (6.8, 7.8), (17.2, 16.2), paint);
+    icon_seg(dl, grid, (17.2, 16.2), (12.0, 20.8), paint);
+}
+
 /// Draws crisp inward diagonal collapse arrows for minimizing a full-screen call (`24x24` optical grid).
 ///
 /// # Arguments
@@ -1789,6 +1847,9 @@ pub fn draw_exquisite_icon_by_key(key: &str, bounds: Rect, dl: &mut DisplayList,
         ICON_KEY_PHONE_OFF => draw_icon_phone_off(dl, grid, color, sw),
         ICON_KEY_MIC_OFF => draw_icon_mic_off(dl, grid, color, sw),
         ICON_KEY_VOLUME_OFF => draw_icon_volume_off(dl, grid, color, sw),
+        ICON_KEY_EARPIECE => draw_icon_earpiece(dl, grid, color, sw),
+        ICON_KEY_HEADPHONES => draw_icon_headphones(dl, grid, color, sw),
+        ICON_KEY_BLUETOOTH => draw_icon_bluetooth(dl, grid, color, sw),
         ICON_KEY_MINIMIZE_CALL => draw_icon_minimize_call(dl, grid, color, sw),
         ICON_KEY_SIDEBAR => draw_icon_sidebar(dl, grid, color, sw),
         ICON_KEY_FILES => draw_icon_files(dl, grid, color, sw),

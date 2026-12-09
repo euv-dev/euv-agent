@@ -147,38 +147,38 @@ fn mount_analytics_kpi_card(
     let pad: f32 = if is_compact { 10.0 } else { 14.0 };
     let val_size: f32 = if is_compact { 16.0 } else { 19.0 };
     let lbl_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FontSize(11.0)
+        Width::new(Length::Percent(100.0))
+        FontSize::new(11.0)
         FontWeight::Medium
-        TextColor(pal.get_muted_foreground())
+        TextColor::new(pal.get_muted_foreground())
         Overflow::Hidden
         TextOverflow::Ellipsis
     };
     let val_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FontSize(val_size)
+        Width::new(Length::Percent(100.0))
+        FontSize::new(val_size)
         FontWeight::SemiBold
-        TextColor(pal.get_foreground())
+        TextColor::new(pal.get_foreground())
         Overflow::Hidden
         TextOverflow::Ellipsis
     };
     let cap_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FontFamily::Monospace
-        FontSize(10.5)
-        TextColor(pal.get_muted_foreground())
+        FontSize::new(10.5)
+        TextColor::new(pal.get_muted_foreground())
         Overflow::Hidden
         TextOverflow::Ellipsis
     };
     let card_style: Style = style! {
-        Width(Length::Percent(100.0))
-        MinWidth(Length::Px(0.0))
+        Width::new(Length::Percent(100.0))
+        MinWidth::new(Length::Px(0.0))
         FlexDirection::Column
-        Gap(3.0)
-        Padding(Edges::all(pad))
-        Background(pal.get_card())
+        Gap::new(3.0)
+        Padding::new(Edges::all(pad))
+        Background::new(pal.get_card())
         Border::new(geo.get_border_width(), pal.get_border())
-        Radius(geo.get_radius_md())
+        Radius::new(geo.get_radius_md())
         geo.get_shadow_sm()
         Overflow::Hidden
     };
@@ -259,7 +259,7 @@ fn mount_analytics_kpi_grid(
         format_analytics_latency(snap.get_avg_latency_ms())
     );
     let model_val: String = if snap.get_top_model().is_empty() {
-        ANALYTICS_NONE_YET.to_string()
+        t(locale, I18N_KEY_ANALYTICS_NONE_YET).to_string()
     } else {
         snap.get_top_model().clone()
     };
@@ -300,10 +300,10 @@ fn mount_analytics_kpi_grid(
         tokens,
     );
     let grid_style: Style = style! {
-        GridColumns(cols)
-        Width(Length::Percent(100.0))
-        Gap(SPACE_SM)
-        FlexShrink(0.0)
+        GridColumns::new(cols)
+        Width::new(Length::Percent(100.0))
+        Gap::new(SPACE_SM)
+        FlexShrink::new(0.0)
     };
     view! {
         grid {
@@ -317,12 +317,107 @@ fn mount_analytics_kpi_grid(
     }
 }
 
+/// Computes the exact square cell edge size in logical pixels for the 7x24 activity heatmap so every tile renders as `cell_size x cell_size`.
+///
+/// # Arguments
+///
+/// - `f32` - Available canvas width in logical pixels.
+/// - `f32` - Available canvas height in logical pixels.
+/// - `f32` - Left weekday label gutter width in logical pixels.
+/// - `f32` - Top hour-axis caption height in logical pixels.
+/// - `f32` - Uniform inter-cell gap in logical pixels.
+///
+/// # Returns
+///
+/// - `f32` - Positive square tile dimension shared by both width and height.
+#[must_use]
+pub fn compute_heatmap_square_cell_size(
+    bounds_w: f32,
+    bounds_h: f32,
+    label_left: f32,
+    top_axis: f32,
+    gap: f32,
+) -> f32 {
+    let safe_w: f32 = if bounds_w.is_finite() { bounds_w } else { 0.0 };
+    let safe_h: f32 = if bounds_h.is_finite() { bounds_h } else { 0.0 };
+    let grid_w: f32 = (safe_w - label_left).max(48.0);
+    let grid_h: f32 = (safe_h - top_axis).max(42.0);
+    let cols_f: f32 = ANALYTICS_HEATMAP_HOURS as f32;
+    let rows_f: f32 = ANALYTICS_HEATMAP_DAYS as f32;
+    let max_w: f32 = (grid_w - gap * (cols_f - 1.0)) / cols_f;
+    let max_h: f32 = (grid_h - gap * (rows_f - 1.0)) / rows_f;
+    max_w.min(max_h).max(4.0)
+}
+
+/// Mounts a compact localized Fullscreen button for an analytics chart card header when `on_open_fullscreen` is wired.
+///
+/// # Arguments
+///
+/// - `AnalyticsFullscreenChartKind` - Chart kind opened when clicked.
+/// - `&str` - Localized chart card title used to build a unique accessibility label.
+/// - `Option<AnalyticsOpenFullscreenHandler>` - Optional fullscreen open callback.
+/// - `ThemeTokens` - Active design tokens.
+///
+/// # Returns
+///
+/// - `Option<NodeId>` - Mounted fullscreen button node or `None` when disabled.
+#[must_use]
+fn mount_chart_fullscreen_trigger_btn(
+    kind: AnalyticsFullscreenChartKind,
+    card_title: &str,
+    on_open_fullscreen: Option<AnalyticsOpenFullscreenHandler>,
+    tokens: ThemeTokens,
+) -> Option<NodeId> {
+    let cb: AnalyticsOpenFullscreenHandler = on_open_fullscreen?;
+    let loc: AppLocale = current_ui_locale();
+    let pal: ThemePalette = tokens.get_palette();
+    let geo: ThemeGeometry = tokens.get_geometry();
+    let btn_label: String = t(loc, I18N_KEY_CHART_FULLSCREEN).to_string();
+    let a11y_label: String = format!("{} - {card_title}", t(loc, I18N_KEY_CHART_FULLSCREEN_A11Y));
+    let btn_style: Style = style! {
+        Width::new(Length::FitContent)
+        Height::new(Length::Px(24.0))
+        FlexDirection::Row
+        AlignItems::Center
+        JustifyContent::Center
+        Padding::new(Edges::new(0.0, 8.0, 0.0, 8.0))
+        Background::new(pal.get_muted())
+        Border::new(geo.get_border_width(), pal.get_border())
+        Radius::new(RADIUS_PILL)
+        CursorIcon::Pointer
+        FlexShrink::new(0.0)
+    };
+    let txt_style: Style = style! {
+        FontSize::new(11.0)
+        FontWeight::Medium
+        TextColor::new(pal.get_foreground())
+        TextOverflow::Clip
+        PointerEvents::None
+    };
+    let node: NodeId = view! {
+        row {
+            style: btn_style
+            role: A11yRole::Button
+            a11y_label: a11y_label
+            on_click: move |_: &UiEvent| {
+                cb(kind);
+            }
+            text {
+                style: txt_style
+                { btn_label }
+            }
+        }
+    };
+    Some(node)
+}
+
 /// Mounts the Token Consumption Trend card powered by native GPU [`EuvEChart`].
 ///
 /// # Arguments
 ///
 /// - `&AnalyticsDashboardSnapshot` - Active aggregated dashboard snapshot.
 /// - `bool` - `true` on compact mobile viewports.
+/// - `Option<AnalyticsOpenFullscreenHandler>` - Optional fullscreen open callback.
 /// - `ThemeTokens` - Active design tokens.
 ///
 /// # Returns
@@ -331,18 +426,21 @@ fn mount_analytics_kpi_grid(
 fn mount_token_trend_card(
     snap: &AnalyticsDashboardSnapshot,
     is_compact: bool,
+    on_open_fullscreen: Option<AnalyticsOpenFullscreenHandler>,
     tokens: ThemeTokens,
 ) -> NodeId {
     let tokens: ThemeTokens = live_tokens_untracked(tokens);
     let pal: ThemePalette = tokens.get_palette();
     let geo: ThemeGeometry = tokens.get_geometry();
+    let loc: AppLocale = current_ui_locale();
+    let card_title: &str = t(loc, I18N_KEY_ANALYTICS_SEC_TREND);
     let option: EuvChartOption = build_token_line_chart_option(snap, tokens);
     let chart_h: f32 = if is_compact { 192.0 } else { 228.0 };
     let card_pad: f32 = if is_compact { SPACE_SM } else { SPACE_MD };
     let chart_style: Style = style! {
-        Width(Length::Percent(100.0))
-        Height(Length::Px(chart_h))
-        FlexShrink(0.0)
+        Width::new(Length::Percent(100.0))
+        Height::new(Length::Px(chart_h))
+        FlexShrink::new(0.0)
     };
     let chart_node: NodeId = view! {
         EuvEChart {
@@ -352,9 +450,9 @@ fn mount_token_trend_card(
         }
     };
     let title_style: Style = style! {
-        FontSize(13.5)
+        FontSize::new(13.5)
         FontWeight::SemiBold
-        TextColor(pal.get_foreground())
+        TextColor::new(pal.get_foreground())
     };
     let gran_badge: NodeId = view! {
         EuvBadge {
@@ -363,24 +461,36 @@ fn mount_token_trend_card(
             tokens: tokens
         }
     };
+    let fs_btn: Option<NodeId> = mount_chart_fullscreen_trigger_btn(
+        AnalyticsFullscreenChartKind::TokenTrend,
+        card_title,
+        on_open_fullscreen,
+        tokens,
+    );
+    let right_actions_style: Style = style! {
+        FlexDirection::Row
+        AlignItems::Center
+        Gap::new(6.0)
+        FlexShrink::new(0.0)
+    };
     let head_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Row
         FlexWrap::Wrap
         AlignItems::Center
         JustifyContent::SpaceBetween
-        Gap(SPACE_XS)
+        Gap::new(SPACE_XS)
     };
     let card_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Column
-        Gap(SPACE_SM)
-        Padding(Edges::all(card_pad))
-        Background(pal.get_card())
+        Gap::new(SPACE_SM)
+        Padding::new(Edges::all(card_pad))
+        Background::new(pal.get_card())
         Border::new(geo.get_border_width(), pal.get_border())
-        Radius(geo.get_radius_lg())
+        Radius::new(geo.get_radius_lg())
         geo.get_shadow_sm()
-        FlexShrink(0.0)
+        FlexShrink::new(0.0)
     };
     view! {
         column {
@@ -389,21 +499,28 @@ fn mount_token_trend_card(
                 style: head_style
                 text {
                     style: title_style
-                    { ANALYTICS_SEC_TREND_TITLE }
+                    { card_title }
                 }
-                { gran_badge }
+                row {
+                    style: right_actions_style
+                    { gran_badge }
+                    if let Some(btn) = fs_btn {
+                        { btn }
+                    }
+                }
             }
             { chart_node }
         }
     }
 }
 
-/// Mounts the 24h x 7d Token Activity Heatmap card rendered via GPU vector [`DisplayList`] tiles and theme-tokenized intensity ramps.
+/// Mounts the 24h x 7d Token Activity Heatmap card rendered via GPU vector [`DisplayList`] exact square tiles and theme-tokenized intensity ramps.
 ///
 /// # Arguments
 ///
 /// - `&AnalyticsDashboardSnapshot` - Active aggregated dashboard snapshot containing `heatmap_7x24`.
 /// - `bool` - `true` on compact mobile viewports.
+/// - `Option<AnalyticsOpenFullscreenHandler>` - Optional fullscreen open callback.
 /// - `ThemeTokens` - Active design tokens.
 ///
 /// # Returns
@@ -412,11 +529,14 @@ fn mount_token_trend_card(
 fn mount_activity_heatmap_card(
     snap: &AnalyticsDashboardSnapshot,
     is_compact: bool,
+    on_open_fullscreen: Option<AnalyticsOpenFullscreenHandler>,
     tokens: ThemeTokens,
 ) -> NodeId {
     let tokens: ThemeTokens = live_tokens_untracked(tokens);
     let pal: ThemePalette = tokens.get_palette();
     let geo: ThemeGeometry = tokens.get_geometry();
+    let loc: AppLocale = current_ui_locale();
+    let card_title: &str = t(loc, I18N_KEY_ANALYTICS_SEC_HEATMAP);
     let intensities: Vec<f32> = snap
         .get_heatmap_7x24()
         .iter()
@@ -429,24 +549,40 @@ fn mount_activity_heatmap_card(
         let label_left: f32 = if narrow { 28.0 } else { 34.0 };
         let top_axis: f32 = 16.0;
         let gap: f32 = if narrow { 1.5 } else { 3.0 };
-        let grid_w: f32 = (bounds.get_width() - label_left).max(48.0);
-        let grid_h: f32 = (bounds.get_height() - top_axis).max(42.0);
+        let cell_size: f32 = compute_heatmap_square_cell_size(
+            bounds.get_width(),
+            bounds.get_height(),
+            label_left,
+            top_axis,
+            gap,
+        );
         let cols_f: f32 = ANALYTICS_HEATMAP_HOURS as f32;
         let rows_f: f32 = ANALYTICS_HEATMAP_DAYS as f32;
-        let cell_w: f32 = ((grid_w - gap * (cols_f - 1.0)) / cols_f).max(2.5);
-        let cell_h: f32 = ((grid_h - gap * (rows_f - 1.0)) / rows_f).max(4.0);
-        let tile_radius: CornerRadius = CornerRadius::all((cell_h * 0.22).clamp(1.5, 4.0));
+        let total_grid_w: f32 = cols_f * cell_size + (cols_f - 1.0) * gap;
+        let total_grid_h: f32 = rows_f * cell_size + (rows_f - 1.0) * gap;
+        let avail_w: f32 = (bounds.get_width() - label_left).max(total_grid_w);
+        let avail_h: f32 = (bounds.get_height() - top_axis).max(total_grid_h);
+        let grid_origin_x: f32 =
+            bounds.get_x() + label_left + (avail_w - total_grid_w).max(0.0) * 0.5;
+        let grid_origin_y: f32 =
+            bounds.get_y() + top_axis + (avail_h - total_grid_h).max(0.0) * 0.5;
+        let tile_radius: CornerRadius =
+            CornerRadius::all(safe_clamp_f32(cell_size * 0.22, 1.5, 4.0));
         let mut tick_style: TextStyle = TextStyle::default();
         let _: &mut TextStyle = tick_style
             .set_font_size(if narrow { 9.0 } else { 10.0 })
             .set_color(cur_pal.get_muted_foreground());
-        let max_tick_x: f32 =
-            (bounds.get_x() + bounds.get_width() - 16.0).max(bounds.get_x() + label_left);
+        let max_tick_x: f32 = (bounds.get_x() + bounds.get_width() - 16.0).max(grid_origin_x);
         for (col_idx, caption) in ANALYTICS_HEATMAP_HOUR_TICKS.iter() {
-            let raw_x: f32 = bounds.get_x() + label_left + (*col_idx as f32) * (cell_w + gap);
+            let raw_x: f32 = grid_origin_x + (*col_idx as f32) * (cell_size + gap);
             let x_pos: f32 = raw_x.min(max_tick_x);
             dl.push(DrawCommand::TextRun {
-                rect: Rect::new(x_pos, bounds.get_y(), 16.0, 14.0),
+                rect: Rect::new(
+                    x_pos,
+                    (grid_origin_y - top_axis).max(bounds.get_y()),
+                    16.0,
+                    14.0,
+                ),
                 text: (*caption).to_string(),
                 style: tick_style,
             });
@@ -455,11 +591,11 @@ fn mount_activity_heatmap_card(
         let primary_fg: Color = cur_pal.get_primary();
         let border_col: Color = cur_pal.get_border();
         for (row_idx, day_name) in ANALYTICS_WEEKDAY_LABELS.iter().enumerate() {
-            let y_pos: f32 = bounds.get_y() + top_axis + (row_idx as f32) * (cell_h + gap);
+            let y_pos: f32 = grid_origin_y + (row_idx as f32) * (cell_size + gap);
             dl.push(DrawCommand::TextRun {
                 rect: Rect::new(
                     bounds.get_x(),
-                    y_pos + (cell_h - 12.0).max(0.0) * 0.5,
+                    y_pos + (cell_size - 12.0).max(0.0) * 0.5,
                     (label_left - 2.0).max(22.0),
                     14.0,
                 ),
@@ -472,12 +608,12 @@ fn mount_activity_heatmap_card(
                 let fill: Color = if intensity <= 0.001 {
                     muted_bg
                 } else {
-                    let quantized: f32 = 0.22 + intensity.clamp(0.0, 1.0) * 0.78;
+                    let quantized: f32 = 0.22 + safe_clamp_f32(intensity, 0.0, 1.0) * 0.78;
                     muted_bg.lerp(primary_fg, quantized)
                 };
-                let x_pos: f32 = bounds.get_x() + label_left + (col_idx as f32) * (cell_w + gap);
+                let x_pos: f32 = grid_origin_x + (col_idx as f32) * (cell_size + gap);
                 dl.push(DrawCommand::FillRoundedRect {
-                    rect: Rect::new(x_pos, y_pos, cell_w, cell_h),
+                    rect: Rect::new(x_pos, y_pos, cell_size, cell_size),
                     color: fill,
                     radius: tile_radius,
                     border: Border::new(0.5, border_col.with_alpha(90)),
@@ -485,16 +621,16 @@ fn mount_activity_heatmap_card(
             }
         }
     };
-    let canvas_h: f32 = if is_compact { 132.0 } else { 148.0 };
+    let canvas_h: f32 = if is_compact { 132.0 } else { 156.0 };
     let card_pad: f32 = if is_compact { SPACE_SM } else { SPACE_MD };
     let canvas_style: Style = style! {
-        Width(Length::Percent(100.0))
-        Height(Length::Px(canvas_h))
-        FlexShrink(0.0)
+        Width::new(Length::Percent(100.0))
+        Height::new(Length::Px(canvas_h))
+        FlexShrink::new(0.0)
     };
     let legend_lbl_style: Style = style! {
-        FontSize(10.5)
-        TextColor(pal.get_muted_foreground())
+        FontSize::new(10.5)
+        TextColor::new(pal.get_muted_foreground())
     };
     let mut swatch_nodes: Vec<NodeId> = Vec::with_capacity(ANALYTICS_HEATMAP_LEGEND_STEPS.len());
     for step in ANALYTICS_HEATMAP_LEGEND_STEPS.iter().copied() {
@@ -504,12 +640,12 @@ fn mount_activity_heatmap_card(
             pal.get_muted().lerp(pal.get_primary(), 0.22 + step * 0.78)
         };
         let swatch_style: Style = style! {
-            Width(Length::Px(10.0))
-            Height(Length::Px(10.0))
-            Background(swatch_color)
+            Width::new(Length::Px(10.0))
+            Height::new(Length::Px(10.0))
+            Background::new(swatch_color)
             Border::new(0.5, pal.get_border())
-            Radius(2.5)
-            FlexShrink(0.0)
+            Radius::new(2.5)
+            FlexShrink::new(0.0)
         };
         swatch_nodes.push(view! {
             view {
@@ -520,22 +656,22 @@ fn mount_activity_heatmap_card(
     let legend_row_style: Style = style! {
         FlexDirection::Row
         AlignItems::Center
-        Gap(4.0)
-        FlexShrink(0.0)
+        Gap::new(4.0)
+        FlexShrink::new(0.0)
     };
     let legend_row: NodeId = view! {
         row {
             style: legend_row_style
             text {
                 style: legend_lbl_style
-                { ANALYTICS_HEATMAP_LESS }
+                { t(loc, I18N_KEY_ANALYTICS_HEATMAP_LESS) }
             }
         }
     };
     let more_text: NodeId = view! {
         text {
             style: legend_lbl_style
-            { ANALYTICS_HEATMAP_MORE }
+            { t(loc, I18N_KEY_ANALYTICS_HEATMAP_MORE) }
         }
     };
     let ctx: Context = current_context();
@@ -548,29 +684,41 @@ fn mount_activity_heatmap_card(
         },
         (),
     );
+    let fs_btn: Option<NodeId> = mount_chart_fullscreen_trigger_btn(
+        AnalyticsFullscreenChartKind::ActivityHeatmap,
+        card_title,
+        on_open_fullscreen,
+        tokens,
+    );
+    let right_actions_style: Style = style! {
+        FlexDirection::Row
+        AlignItems::Center
+        Gap::new(8.0)
+        FlexShrink::new(0.0)
+    };
     let title_style: Style = style! {
-        FontSize(13.5)
+        FontSize::new(13.5)
         FontWeight::SemiBold
-        TextColor(pal.get_foreground())
+        TextColor::new(pal.get_foreground())
     };
     let head_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Row
         FlexWrap::Wrap
         AlignItems::Center
         JustifyContent::SpaceBetween
-        Gap(SPACE_XS)
+        Gap::new(SPACE_XS)
     };
     let card_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Column
-        Gap(SPACE_SM)
-        Padding(Edges::all(card_pad))
-        Background(pal.get_card())
+        Gap::new(SPACE_SM)
+        Padding::new(Edges::all(card_pad))
+        Background::new(pal.get_card())
         Border::new(geo.get_border_width(), pal.get_border())
-        Radius(geo.get_radius_lg())
+        Radius::new(geo.get_radius_lg())
         geo.get_shadow_sm()
-        FlexShrink(0.0)
+        FlexShrink::new(0.0)
     };
     view! {
         column {
@@ -579,9 +727,15 @@ fn mount_activity_heatmap_card(
                 style: head_style
                 text {
                     style: title_style
-                    { ANALYTICS_SEC_HEATMAP_TITLE }
+                    { card_title }
                 }
-                { legend_row }
+                row {
+                    style: right_actions_style
+                    { legend_row }
+                    if let Some(btn) = fs_btn {
+                        { btn }
+                    }
+                }
             }
             canvas {
                 style: canvas_style
@@ -599,6 +753,7 @@ fn mount_activity_heatmap_card(
 ///
 /// - `&AnalyticsDashboardSnapshot` - Active aggregated dashboard snapshot.
 /// - `bool` - `true` on compact mobile viewports.
+/// - `Option<AnalyticsOpenFullscreenHandler>` - Optional fullscreen open callback.
 /// - `ThemeTokens` - Active design tokens.
 ///
 /// # Returns
@@ -607,119 +762,142 @@ fn mount_activity_heatmap_card(
 fn mount_model_distribution_card(
     snap: &AnalyticsDashboardSnapshot,
     is_compact: bool,
+    on_open_fullscreen: Option<AnalyticsOpenFullscreenHandler>,
     tokens: ThemeTokens,
 ) -> NodeId {
     let tokens: ThemeTokens = live_tokens_untracked(tokens);
     let pal: ThemePalette = tokens.get_palette();
     let geo: ThemeGeometry = tokens.get_geometry();
+    let loc: AppLocale = current_ui_locale();
+    let card_title: &str = t(loc, I18N_KEY_ANALYTICS_SEC_MODELS);
     let card_pad: f32 = if is_compact { SPACE_SM } else { SPACE_MD };
     let title_style: Style = style! {
-        FontSize(13.5)
+        FontSize::new(13.5)
         FontWeight::SemiBold
-        TextColor(pal.get_foreground())
+        TextColor::new(pal.get_foreground())
     };
+    let head_style: Style = style! {
+        Width::new(Length::Percent(100.0))
+        FlexDirection::Row
+        FlexWrap::Wrap
+        AlignItems::Center
+        JustifyContent::SpaceBetween
+        Gap::new(SPACE_XS)
+    };
+    let fs_btn: Option<NodeId> = mount_chart_fullscreen_trigger_btn(
+        AnalyticsFullscreenChartKind::ModelDistribution,
+        card_title,
+        on_open_fullscreen,
+        tokens,
+    );
     let hdr_txt_style: Style = style! {
-        FontSize(11.0)
+        FontSize::new(11.0)
         FontWeight::Medium
-        TextColor(pal.get_muted_foreground())
+        TextColor::new(pal.get_muted_foreground())
     };
     let empty_style: Style = style! {
-        FontSize(12.5)
-        TextColor(pal.get_muted_foreground())
+        FontSize::new(12.5)
+        TextColor::new(pal.get_muted_foreground())
         TextOverflow::Wrap
     };
     let card_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Column
-        Gap(SPACE_SM)
-        Padding(Edges::all(card_pad))
-        Background(pal.get_card())
+        Gap::new(SPACE_SM)
+        Padding::new(Edges::all(card_pad))
+        Background::new(pal.get_card())
         Border::new(geo.get_border_width(), pal.get_border())
-        Radius(geo.get_radius_lg())
+        Radius::new(geo.get_radius_lg())
         geo.get_shadow_sm()
-        FlexShrink(0.0)
+        FlexShrink::new(0.0)
     };
     let models: &[AnalyticsModelBreakdown] = snap.get_models().as_slice();
     if models.is_empty() {
         return view! {
             column {
                 style: card_style
-                text {
-                    style: title_style
-                    { ANALYTICS_SEC_MODELS_TITLE }
+                row {
+                    style: head_style
+                    text {
+                        style: title_style
+                        { card_title }
+                    }
+                    if let Some(btn) = fs_btn {
+                        { btn }
+                    }
                 }
                 text {
                     style: empty_style
-                    { ANALYTICS_MODELS_EMPTY }
+                    { t(loc, I18N_KEY_ANALYTICS_MODELS_EMPTY) }
                 }
             }
         };
     }
     let hdr_row_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Row
         FlexWrap::Wrap
         AlignItems::Center
         JustifyContent::SpaceBetween
-        Gap(SPACE_XS)
-        Padding(Edges::new(0.0, 0.0, 2.0, 0.0))
+        Gap::new(SPACE_XS)
+        Padding::new(Edges::new(0.0, 0.0, 2.0, 0.0))
     };
     let mut rows: Vec<NodeId> = Vec::with_capacity(models.len());
     for model in models.iter() {
-        let share_pct: f32 = model.get_share_pct().clamp(0.0, 100.0);
+        let share_pct: f32 = safe_clamp_f32(model.get_share_pct(), 0.0, 100.0);
         let bar_pct: f32 = share_pct.max(2.0);
         let name_style: Style = style! {
-            FontSize(12.5)
+            FontSize::new(12.5)
             FontWeight::SemiBold
-            TextColor(pal.get_foreground())
+            TextColor::new(pal.get_foreground())
             Overflow::Hidden
             TextOverflow::Ellipsis
-            FlexGrow(1.0)
-            FlexShrink(1.0)
-            MinWidth(Length::Px(0.0))
+            FlexGrow::new(1.0)
+            FlexShrink::new(1.0)
+            MinWidth::new(Length::Px(0.0))
         };
         let meta_style: Style = style! {
             FontFamily::Monospace
-            FontSize(11.0)
-            TextColor(pal.get_muted_foreground())
-            FlexShrink(0.0)
+            FontSize::new(11.0)
+            TextColor::new(pal.get_muted_foreground())
+            FlexShrink::new(0.0)
         };
         let track_style: Style = style! {
-            Width(Length::Percent(100.0))
-            Height(Length::Px(6.0))
-            Background(pal.get_muted())
-            Radius(RADIUS_PILL)
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Px(6.0))
+            Background::new(pal.get_muted())
+            Radius::new(RADIUS_PILL)
             Overflow::Hidden
-            FlexShrink(0.0)
+            FlexShrink::new(0.0)
         };
         let fill_style: Style = style! {
-            Width(Length::Percent(bar_pct))
-            Height(Length::Percent(100.0))
-            Background(pal.get_primary())
-            Radius(RADIUS_PILL)
+            Width::new(Length::Percent(bar_pct))
+            Height::new(Length::Percent(100.0))
+            Background::new(pal.get_primary())
+            Radius::new(RADIUS_PILL)
         };
         let top_row_style: Style = style! {
-            Width(Length::Percent(100.0))
+            Width::new(Length::Percent(100.0))
             FlexDirection::Row
             FlexWrap::Wrap
             AlignItems::Center
             JustifyContent::SpaceBetween
-            Gap(SPACE_XS)
+            Gap::new(SPACE_XS)
         };
         let sub_row_style: Style = style! {
-            Width(Length::Percent(100.0))
+            Width::new(Length::Percent(100.0))
             FlexDirection::Row
             FlexWrap::Wrap
             AlignItems::Center
             JustifyContent::SpaceBetween
-            Gap(SPACE_XS)
+            Gap::new(SPACE_XS)
         };
         let item_style: Style = style! {
-            Width(Length::Percent(100.0))
+            Width::new(Length::Percent(100.0))
             FlexDirection::Column
-            Gap(4.0)
-            Padding(Edges::new(6.0, 0.0, 6.0, 0.0))
-            FlexShrink(0.0)
+            Gap::new(4.0)
+            Padding::new(Edges::new(6.0, 0.0, 6.0, 0.0))
+            FlexShrink::new(0.0)
         };
         let model_title: String =
             format!("{} · {}", model.get_model_id(), model.get_provider_name());
@@ -733,31 +911,6 @@ fn mount_model_distribution_card(
             format_analytics_tokens(model.get_prompt_tokens()),
             format_analytics_tokens(model.get_completion_tokens())
         );
-        let cache_lbl_prefix: &str = t(current_ui_locale(), I18N_KEY_ANALYTICS_MODEL_CACHE_BADGE);
-        let cache_badge_label: String = format!(
-            "{cache_lbl_prefix} {:.1}% · {}",
-            model.get_cache_hit_rate_pct(),
-            format_analytics_tokens(model.get_cache_read_tokens())
-        );
-        let cache_badge: NodeId = view! {
-            EuvBadge {
-                label: cache_badge_label
-                tone: if model.get_cache_read_tokens() > 0 {
-                    EuvTone::Success
-                } else {
-                    EuvTone::Neutral
-                }
-                tokens: tokens
-            }
-        };
-        let split_wrap_style: Style = style! {
-            FlexDirection::Row
-            FlexWrap::Wrap
-            AlignItems::Center
-            Gap(SPACE_XS)
-            FlexShrink(1.0)
-            MinWidth(Length::Px(0.0))
-        };
         let metrics_label: String = format!(
             "{}t · {} · {:.0}%",
             model.get_turn_count(),
@@ -786,13 +939,9 @@ fn mount_model_distribution_card(
                 }
                 row {
                     style: sub_row_style
-                    row {
-                        style: split_wrap_style
-                        text {
-                            style: meta_style
-                            { tok_split }
-                        }
-                        { cache_badge }
+                    text {
+                        style: meta_style
+                        { tok_split }
                     }
                     text {
                         style: meta_style
@@ -805,23 +954,29 @@ fn mount_model_distribution_card(
     let card: NodeId = view! {
         column {
             style: card_style
-            text {
-                style: title_style
-                { ANALYTICS_SEC_MODELS_TITLE }
+            row {
+                style: head_style
+                text {
+                    style: title_style
+                    { card_title }
+                }
+                if let Some(btn) = fs_btn {
+                    { btn }
+                }
             }
             row {
                 style: hdr_row_style
                 text {
                     style: hdr_txt_style
-                    { ANALYTICS_HDR_MODEL }
+                    { t(loc, I18N_KEY_ANALYTICS_HDR_MODEL) }
                 }
                 text {
                     style: hdr_txt_style
-                    { ANALYTICS_HDR_SHARE }
+                    { t(loc, I18N_KEY_ANALYTICS_HDR_SHARE) }
                 }
                 text {
                     style: hdr_txt_style
-                    { ANALYTICS_HDR_METRICS }
+                    { t(loc, I18N_KEY_ANALYTICS_HDR_METRICS) }
                 }
             }
         }
@@ -845,6 +1000,7 @@ fn mount_model_distribution_card(
 /// - `&AnalyticsDashboardSnapshot` - Active aggregated dashboard snapshot.
 /// - `Rc<dyn Fn(&str)>` - Callback invoked with the clicked `thread_id`.
 /// - `bool` - `true` on compact mobile viewports.
+/// - `Option<AnalyticsOpenFullscreenHandler>` - Optional fullscreen open callback.
 /// - `ThemeTokens` - Active design tokens.
 ///
 /// # Returns
@@ -854,45 +1010,68 @@ fn mount_sessions_breakdown_card(
     snap: &AnalyticsDashboardSnapshot,
     on_select_thread: Rc<dyn Fn(&str)>,
     is_compact: bool,
+    on_open_fullscreen: Option<AnalyticsOpenFullscreenHandler>,
     tokens: ThemeTokens,
 ) -> NodeId {
     let tokens: ThemeTokens = live_tokens_untracked(tokens);
     let pal: ThemePalette = tokens.get_palette();
     let geo: ThemeGeometry = tokens.get_geometry();
+    let loc: AppLocale = current_ui_locale();
+    let card_title: &str = t(loc, I18N_KEY_ANALYTICS_SEC_SESSIONS);
     let card_pad: f32 = if is_compact { SPACE_SM } else { SPACE_MD };
     let title_style: Style = style! {
-        FontSize(13.5)
+        FontSize::new(13.5)
         FontWeight::SemiBold
-        TextColor(pal.get_foreground())
+        TextColor::new(pal.get_foreground())
     };
+    let head_style: Style = style! {
+        Width::new(Length::Percent(100.0))
+        FlexDirection::Row
+        FlexWrap::Wrap
+        AlignItems::Center
+        JustifyContent::SpaceBetween
+        Gap::new(SPACE_XS)
+    };
+    let fs_btn: Option<NodeId> = mount_chart_fullscreen_trigger_btn(
+        AnalyticsFullscreenChartKind::SessionsBreakdown,
+        card_title,
+        on_open_fullscreen,
+        tokens,
+    );
     let empty_style: Style = style! {
-        FontSize(12.5)
-        TextColor(pal.get_muted_foreground())
+        FontSize::new(12.5)
+        TextColor::new(pal.get_muted_foreground())
         TextOverflow::Wrap
     };
     let card_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Column
-        Gap(SPACE_XS)
-        Padding(Edges::all(card_pad))
-        Background(pal.get_card())
+        Gap::new(SPACE_XS)
+        Padding::new(Edges::all(card_pad))
+        Background::new(pal.get_card())
         Border::new(geo.get_border_width(), pal.get_border())
-        Radius(geo.get_radius_lg())
+        Radius::new(geo.get_radius_lg())
         geo.get_shadow_sm()
-        FlexShrink(0.0)
+        FlexShrink::new(0.0)
     };
     let threads: &[AnalyticsThreadBreakdown] = snap.get_threads().as_slice();
     if threads.is_empty() {
         return view! {
             column {
                 style: card_style
-                text {
-                    style: title_style
-                    { ANALYTICS_SEC_SESSIONS_TITLE }
+                row {
+                    style: head_style
+                    text {
+                        style: title_style
+                        { card_title }
+                    }
+                    if let Some(btn) = fs_btn {
+                        { btn }
+                    }
                 }
                 text {
                     style: empty_style
-                    { ANALYTICS_SESSIONS_EMPTY }
+                    { t(loc, I18N_KEY_ANALYTICS_SESSIONS_EMPTY) }
                 }
             }
         };
@@ -907,33 +1086,33 @@ fn mount_sessions_breakdown_card(
             cb(th_id.as_str());
         };
         let th_title_style: Style = style! {
-            FontSize(12.5)
+            FontSize::new(12.5)
             FontWeight::Medium
-            TextColor(pal.get_foreground())
+            TextColor::new(pal.get_foreground())
             Overflow::Hidden
             TextOverflow::Ellipsis
-            FlexGrow(1.0)
-            FlexShrink(1.0)
-            MinWidth(Length::Px(0.0))
+            FlexGrow::new(1.0)
+            FlexShrink::new(1.0)
+            MinWidth::new(Length::Px(0.0))
         };
         let model_pill_style: Style = style! {
-            Width(Length::FitContent)
-            MaxWidth(Length::Px(160.0))
-            FontSize(10.5)
+            Width::new(Length::FitContent)
+            MaxWidth::new(Length::Px(160.0))
+            FontSize::new(10.5)
             FontWeight::Medium
-            TextColor(pal.get_muted_foreground())
-            Background(pal.get_muted())
-            Radius(RADIUS_PILL)
-            Padding(Edges::new(2.0, 8.0, 2.0, 8.0))
+            TextColor::new(pal.get_muted_foreground())
+            Background::new(pal.get_muted())
+            Radius::new(RADIUS_PILL)
+            Padding::new(Edges::new(2.0, 8.0, 2.0, 8.0))
             Overflow::Hidden
             TextOverflow::Ellipsis
-            FlexShrink(1.0)
+            FlexShrink::new(1.0)
         };
         let stat_style: Style = style! {
             FontFamily::Monospace
-            FontSize(11.0)
-            TextColor(pal.get_muted_foreground())
-            FlexShrink(0.0)
+            FontSize::new(11.0)
+            TextColor::new(pal.get_muted_foreground())
+            FlexShrink::new(0.0)
         };
         let title_str: String = thread.get_thread_title().clone();
         let model_str: String = thread.get_primary_model().clone();
@@ -950,20 +1129,20 @@ fn mount_sessions_breakdown_card(
                 thread.get_last_active_at()
             );
             let item_col_style: Style = style! {
-                Width(Length::Percent(100.0))
+                Width::new(Length::Percent(100.0))
                 FlexDirection::Column
-                Gap(4.0)
-                Padding(Edges::new(6.0, SPACE_XS, 6.0, SPACE_XS))
-                Radius(row_radius)
-                FlexShrink(0.0)
+                Gap::new(4.0)
+                Padding::new(Edges::new(6.0, SPACE_XS, 6.0, SPACE_XS))
+                Radius::new(row_radius)
+                FlexShrink::new(0.0)
                 CursorIcon::Pointer
             };
             let line_style: Style = style! {
-                Width(Length::Percent(100.0))
+                Width::new(Length::Percent(100.0))
                 FlexDirection::Row
                 AlignItems::Center
                 JustifyContent::SpaceBetween
-                Gap(SPACE_XS)
+                Gap::new(SPACE_XS)
             };
             view! {
                 column {
@@ -997,13 +1176,13 @@ fn mount_sessions_breakdown_card(
             }
         } else {
             let row_style: Style = style! {
-                Width(Length::Percent(100.0))
+                Width::new(Length::Percent(100.0))
                 FlexDirection::Row
                 AlignItems::Center
-                Gap(SPACE_SM)
-                Padding(Edges::new(6.0, SPACE_SM, 6.0, SPACE_SM))
-                Radius(row_radius)
-                FlexShrink(0.0)
+                Gap::new(SPACE_SM)
+                Padding::new(Edges::new(6.0, SPACE_SM, 6.0, SPACE_SM))
+                Radius::new(row_radius)
+                FlexShrink::new(0.0)
                 CursorIcon::Pointer
             };
             view! {
@@ -1028,8 +1207,8 @@ fn mount_sessions_breakdown_card(
             }
         };
         let hover_paint: PaintStyle = style! {
-            Background(pal.get_accent())
-            Radius(row_radius)
+            Background::new(pal.get_accent())
+            Radius::new(row_radius)
         }
         .get_paint();
         ctx.get_scene().with_write(
@@ -1046,9 +1225,15 @@ fn mount_sessions_breakdown_card(
     let card: NodeId = view! {
         column {
             style: card_style
-            text {
-                style: title_style
-                { ANALYTICS_SEC_SESSIONS_TITLE }
+            row {
+                style: head_style
+                text {
+                    style: title_style
+                    { card_title }
+                }
+                if let Some(btn) = fs_btn {
+                    { btn }
+                }
             }
         }
     };
@@ -1108,22 +1293,22 @@ where
         pal.get_muted()
     };
     let lbl_style: Style = style! {
-        FontSize(12.0)
+        FontSize::new(12.0)
         FontWeight::Medium
-        TextColor(fg_color)
-        FlexShrink(0.0)
+        TextColor::new(fg_color)
+        FlexShrink::new(0.0)
         PointerEvents::None
     };
     let pill_style: Style = style! {
-        Width(Length::FitContent)
-        Height(Length::Px(ANALYTICS_FILTER_PILL_HEIGHT_PX))
+        Width::new(Length::FitContent)
+        Height::new(Length::Px(ANALYTICS_FILTER_PILL_HEIGHT_PX))
         FlexDirection::Row
         AlignItems::Center
-        Padding(Edges::new(0.0, 10.0, 0.0, 10.0))
-        Background(bg_color)
+        Padding::new(Edges::new(0.0, 10.0, 0.0, 10.0))
+        Background::new(bg_color)
         Border::new(geo.get_border_width(), border_color)
-        Radius(RADIUS_PILL)
-        FlexShrink(0.0)
+        Radius::new(RADIUS_PILL)
+        FlexShrink::new(0.0)
         CursorIcon::Pointer
     };
     let owned: String = label.to_string();
@@ -1140,9 +1325,9 @@ where
         }
     };
     let hover_paint: PaintStyle = style! {
-        Background(hover_bg)
+        Background::new(hover_bg)
         Border::new(geo.get_border_width(), border_color)
-        Radius(RADIUS_PILL)
+        Radius::new(RADIUS_PILL)
     }
     .get_paint();
     let ctx: Context = current_context();
@@ -1207,8 +1392,7 @@ where
 /// - `Signal<AnalyticsGranularity>` - Reactive granularity signal.
 /// - `Signal<Option<String>>` - Reactive optional model filter signal.
 /// - `Signal<Vec<String>>` - Reactive available models signal.
-/// - `AnalyticsSelectThreadHandler` - Callback invoked when selecting a thread row.
-/// - `AnalyticsRefreshHandler` - Callback invoked when refreshing analytics.
+/// - `AnalyticsDashboardHandlers` - Dashboard action callbacks tuple `(select_thread, refresh, open_fullscreen)`.
 /// - `ThemeTokens` - Active design tokens.
 ///
 /// # Returns
@@ -1220,10 +1404,14 @@ pub(crate) fn render_analytics_dashboard_view(
     gran_sig: Signal<AnalyticsGranularity>,
     model_filter_sig: Signal<Option<String>>,
     available_models_sig: Signal<Vec<String>>,
-    select_thread_cb: AnalyticsSelectThreadHandler,
-    refresh_cb: AnalyticsRefreshHandler,
+    handlers: AnalyticsDashboardHandlers,
     tokens: ThemeTokens,
 ) -> NodeId {
+    let (select_thread_cb, refresh_cb, open_fs_cb): (
+        AnalyticsSelectThreadHandler,
+        AnalyticsRefreshHandler,
+        Option<AnalyticsOpenFullscreenHandler>,
+    ) = handlers;
     let tokens: ThemeTokens = live_tokens_untracked(tokens);
     let pal: ThemePalette = tokens.get_palette();
     let (safe_sig, _): (Signal<SafeAreaInsets>, Signal<ThemeMode>) = use_window();
@@ -1245,10 +1433,10 @@ pub(crate) fn render_analytics_dashboard_view(
         }
     };
     let gran_wrap_style: Style = style! {
-        FlexGrow(1.0)
-        FlexShrink(1.0)
-        MinWidth(Length::Px(0.0))
-        MaxWidth(Length::Px(300.0))
+        FlexGrow::new(1.0)
+        FlexShrink::new(1.0)
+        MinWidth::new(Length::Px(0.0))
+        MaxWidth::new(Length::Px(300.0))
         FlexDirection::Column
     };
     let refresh_btn: NodeId = mount_icon_action_btn(
@@ -1262,29 +1450,29 @@ pub(crate) fn render_analytics_dashboard_view(
     );
     let ctx: Context = current_context();
     let title_style: Style = style! {
-        FontSize(16.0)
+        FontSize::new(16.0)
         FontWeight::SemiBold
-        TextColor(pal.get_foreground())
-        FlexShrink(0.0)
+        TextColor::new(pal.get_foreground())
+        FlexShrink::new(0.0)
     };
     let hdr_controls_style: Style = style! {
         FlexDirection::Row
         AlignItems::Center
-        Gap(SPACE_XS)
-        FlexGrow(1.0)
-        FlexShrink(1.0)
-        MinWidth(Length::Px(0.0))
-        MaxWidth(Length::Px(340.0))
+        Gap::new(SPACE_XS)
+        FlexGrow::new(1.0)
+        FlexShrink::new(1.0)
+        MinWidth::new(Length::Px(0.0))
+        MaxWidth::new(Length::Px(340.0))
         JustifyContent::End
     };
     let header_row_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Row
         AlignItems::Center
         JustifyContent::SpaceBetween
         FlexWrap::Wrap
-        Gap(SPACE_SM)
-        FlexShrink(0.0)
+        Gap::new(SPACE_SM)
+        FlexShrink::new(0.0)
     };
     let build_model_filters = move || -> Vec<NodeId> {
         let cur_tok: ThemeTokens = use_live_tokens(tokens);
@@ -1292,8 +1480,9 @@ pub(crate) fn render_analytics_dashboard_view(
         let models: Vec<String> = available_models_sig.get();
         let mut pills: Vec<NodeId> = Vec::with_capacity(models.len() + 1);
         let all_active: bool = active_filter.is_none();
+        let all_lbl: &str = t(current_ui_locale(), I18N_KEY_ANALYTICS_FILTER_ALL);
         pills.push(mount_analytics_filter_pill(
-            ANALYTICS_FILTER_ALL_LABEL,
+            all_lbl,
             all_active,
             cur_tok,
             move |_: &UiEvent| {
@@ -1317,12 +1506,12 @@ pub(crate) fn render_analytics_dashboard_view(
         pills
     };
     let filter_row_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Row
         AlignItems::Center
         FlexWrap::Wrap
-        Gap(SPACE_XS)
-        FlexShrink(0.0)
+        Gap::new(SPACE_XS)
+        FlexShrink::new(0.0)
     };
     let select_thread_cb: Rc<dyn Fn(&str)> = Rc::clone(&select_thread_cb);
     let build_body = move || -> Vec<NodeId> {
@@ -1331,11 +1520,19 @@ pub(crate) fn render_analytics_dashboard_view(
         let vp_w: f32 = vp_sig.get().get_width();
         let is_compact: bool = vp_w < ANALYTICS_COMPACT_BP_PX;
         let kpi_node: NodeId = mount_analytics_kpi_grid(&snap, vp_w, cur_tok);
-        let trend_node: NodeId = mount_token_trend_card(&snap, is_compact, cur_tok);
-        let heatmap_node: NodeId = mount_activity_heatmap_card(&snap, is_compact, cur_tok);
-        let models_node: NodeId = mount_model_distribution_card(&snap, is_compact, cur_tok);
-        let sessions_node: NodeId =
-            mount_sessions_breakdown_card(&snap, Rc::clone(&select_thread_cb), is_compact, cur_tok);
+        let trend_node: NodeId =
+            mount_token_trend_card(&snap, is_compact, open_fs_cb.clone(), cur_tok);
+        let heatmap_node: NodeId =
+            mount_activity_heatmap_card(&snap, is_compact, open_fs_cb.clone(), cur_tok);
+        let models_node: NodeId =
+            mount_model_distribution_card(&snap, is_compact, open_fs_cb.clone(), cur_tok);
+        let sessions_node: NodeId = mount_sessions_breakdown_card(
+            &snap,
+            Rc::clone(&select_thread_cb),
+            is_compact,
+            open_fs_cb.clone(),
+            cur_tok,
+        );
         vec![
             kpi_node,
             trend_node,
@@ -1345,39 +1542,40 @@ pub(crate) fn render_analytics_dashboard_view(
         ]
     };
     let body_host_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexDirection::Column
-        Gap(SPACE_SM)
-        FlexShrink(0.0)
+        Gap::new(SPACE_SM)
+        FlexShrink::new(0.0)
     };
-    let compute_inner_pad = |safe: SafeAreaInsets, vp_w: f32| -> Edges {
-        let side: f32 = if vp_w < ANALYTICS_COMPACT_BP_PX {
-            SPACE_SM
-        } else {
-            SPACE_MD
+    let compute_inner_pad: fn(SafeAreaInsets, f32) -> Edges =
+        |safe: SafeAreaInsets, vp_w: f32| -> Edges {
+            let side: f32 = if vp_w < ANALYTICS_COMPACT_BP_PX {
+                SPACE_SM
+            } else {
+                SPACE_MD
+            };
+            Edges::new(
+                12.0,
+                side + safe.get_right().max(0.0),
+                SPACE_LG + safe.get_bottom().max(0.0),
+                side + safe.get_left().max(0.0),
+            )
         };
-        Edges::new(
-            12.0,
-            side + safe.get_right().max(0.0),
-            SPACE_LG + safe.get_bottom().max(0.0),
-            side + safe.get_left().max(0.0),
-        )
-    };
     let inner_style: Style = style! {
-        Width(Length::Percent(100.0))
-        MaxWidth(Length::Px(1040.0))
+        Width::new(Length::Percent(100.0))
+        MaxWidth::new(Length::Px(1040.0))
         AlignSelf::Center
         FlexDirection::Column
-        Gap(SPACE_SM)
-        Padding(compute_inner_pad(init_safe, init_vp.get_width()))
-        FlexShrink(0.0)
+        Gap::new(SPACE_SM)
+        Padding::new(compute_inner_pad(init_safe, init_vp.get_width()))
+        FlexShrink::new(0.0)
     };
     let scroll_style: Style = style! {
-        Width(Length::Percent(100.0))
-        Height(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
+        Height::new(Length::Percent(100.0))
         FlexDirection::Column
         Overflow::Scroll
-        Background(pal.get_background())
+        Background::new(pal.get_background())
     };
     let analytics_loc: AppLocale = current_ui_locale();
     let analytics_title: &str = t(analytics_loc, I18N_KEY_ANALYTICS_TITLE);
@@ -1452,4 +1650,306 @@ pub(crate) fn render_analytics_dashboard_view(
         (),
     );
     root
+}
+
+/// Renders the unified fullscreen live data chart viewer overlay backing [`ChartFullscreenModal`].
+///
+/// # Arguments
+///
+/// - `&AgentClientState` - Shared reactive client state.
+/// - `ThemeTokens` - Active design tokens.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted fullscreen chart overlay handle.
+#[must_use]
+pub(crate) fn render_chart_fullscreen_modal(
+    state: &AgentClientState,
+    tokens: ThemeTokens,
+) -> NodeId {
+    let chart_kind_sig: Signal<Option<AnalyticsFullscreenChartKind>> =
+        state.get_analytics_fullscreen_chart();
+    let snap_sig: Signal<AnalyticsDashboardSnapshot> = state.get_analytics_snapshot();
+    let locale_sig: Signal<AppLocale> = state.get_active_locale();
+    let st_fs: AgentClientState = state.clone();
+    let build_fs_body = move || -> Vec<NodeId> {
+        let live_tok: ThemeTokens = use_live_tokens(tokens);
+        let lp: ThemePalette = live_tok.get_palette();
+        let lg: ThemeGeometry = live_tok.get_geometry();
+        let loc: AppLocale = locale_sig.get();
+        let snap: AnalyticsDashboardSnapshot = snap_sig.get();
+        let kind: AnalyticsFullscreenChartKind = chart_kind_sig
+            .get()
+            .unwrap_or(AnalyticsFullscreenChartKind::TokenTrend);
+        let title_str: String = match kind {
+            AnalyticsFullscreenChartKind::TokenTrend => {
+                t(loc, I18N_KEY_ANALYTICS_SEC_TREND).to_string()
+            }
+            AnalyticsFullscreenChartKind::ActivityHeatmap => {
+                t(loc, I18N_KEY_ANALYTICS_SEC_HEATMAP).to_string()
+            }
+            AnalyticsFullscreenChartKind::ModelDistribution => {
+                t(loc, I18N_KEY_ANALYTICS_SEC_MODELS).to_string()
+            }
+            AnalyticsFullscreenChartKind::SessionsBreakdown => {
+                t(loc, I18N_KEY_ANALYTICS_SEC_SESSIONS).to_string()
+            }
+        };
+        let close_lbl: String = t(loc, I18N_KEY_CHART_FULLSCREEN_CLOSE).to_string();
+        let st_close: AgentClientState = st_fs.clone();
+        let close_btn: NodeId = view! {
+            EuvButton {
+                label: close_lbl
+                tokens: live_tok
+                outline()
+                small()
+                on_click: move |_: &UiEvent| {
+                    st_close.close_chart_fullscreen();
+                }
+            }
+        };
+        let gran_badge: NodeId = view! {
+            EuvBadge {
+                label: snap.get_granularity().label().to_string()
+                tone: EuvTone::Neutral
+                tokens: live_tok
+            }
+        };
+        let title_style: Style = style! {
+            FontSize::new(16.0)
+            FontWeight::SemiBold
+            TextColor::new(lp.get_foreground())
+            FlexGrow::new(1.0)
+            FlexShrink::new(1.0)
+            MinWidth::new(Length::Px(0.0))
+            Overflow::Hidden
+            TextOverflow::Ellipsis
+        };
+        let hdr_right_style: Style = style! {
+            FlexDirection::Row
+            AlignItems::Center
+            Gap::new(SPACE_XS)
+            FlexShrink::new(0.0)
+        };
+        let hdr_style: Style = style! {
+            Width::new(Length::Percent(100.0))
+            FlexDirection::Row
+            AlignItems::Center
+            JustifyContent::SpaceBetween
+            Gap::new(SPACE_SM)
+            Padding::new(Edges::new(SPACE_SM, SPACE_MD, SPACE_SM, SPACE_MD))
+            Background::new(lp.get_card())
+            FlexShrink::new(0.0)
+        };
+        let div_node: NodeId = view! {
+            EuvDivider {
+                tokens: live_tok
+            }
+        };
+        let content_node: NodeId = match kind {
+            AnalyticsFullscreenChartKind::TokenTrend => {
+                let option: EuvChartOption = build_token_line_chart_option(&snap, live_tok);
+                let chart_style: Style = style! {
+                    Width::new(Length::Percent(100.0))
+                    MinWidth::new(Length::Px(640.0))
+                    Height::new(Length::Px(420.0))
+                    FlexShrink::new(0.0)
+                };
+                view! {
+                    EuvEChart {
+                        option: option
+                        tokens: live_tok
+                        style: chart_style
+                    }
+                }
+            }
+            AnalyticsFullscreenChartKind::ActivityHeatmap => {
+                let intensities: Vec<f32> = snap
+                    .get_heatmap_7x24()
+                    .iter()
+                    .map(|cell: &AnalyticsHeatmapCell| cell.get_intensity())
+                    .collect();
+                let paint_fs_heatmap = move |bounds: Rect, dl: &mut DisplayList| {
+                    let cur_tok: ThemeTokens = live_tokens_untracked(live_tok);
+                    let cur_pal: ThemePalette = cur_tok.get_palette();
+                    let label_left: f32 = 38.0;
+                    let top_axis: f32 = 20.0;
+                    let gap: f32 = 4.0;
+                    let cell_size: f32 = compute_heatmap_square_cell_size(
+                        bounds.get_width(),
+                        bounds.get_height(),
+                        label_left,
+                        top_axis,
+                        gap,
+                    );
+                    let cols_f: f32 = ANALYTICS_HEATMAP_HOURS as f32;
+                    let rows_f: f32 = ANALYTICS_HEATMAP_DAYS as f32;
+                    let total_grid_w: f32 = cols_f * cell_size + (cols_f - 1.0) * gap;
+                    let total_grid_h: f32 = rows_f * cell_size + (rows_f - 1.0) * gap;
+                    let avail_w: f32 = (bounds.get_width() - label_left).max(total_grid_w);
+                    let avail_h: f32 = (bounds.get_height() - top_axis).max(total_grid_h);
+                    let grid_origin_x: f32 =
+                        bounds.get_x() + label_left + (avail_w - total_grid_w).max(0.0) * 0.5;
+                    let grid_origin_y: f32 =
+                        bounds.get_y() + top_axis + (avail_h - total_grid_h).max(0.0) * 0.5;
+                    let tile_radius: CornerRadius =
+                        CornerRadius::all(safe_clamp_f32(cell_size * 0.22, 2.0, 5.0));
+                    let mut tick_style: TextStyle = TextStyle::default();
+                    let _: &mut TextStyle = tick_style
+                        .set_font_size(11.0)
+                        .set_color(cur_pal.get_muted_foreground());
+                    for (col_idx, caption) in ANALYTICS_HEATMAP_HOUR_TICKS.iter() {
+                        let x_pos: f32 = grid_origin_x + (*col_idx as f32) * (cell_size + gap);
+                        dl.push(DrawCommand::TextRun {
+                            rect: Rect::new(
+                                x_pos,
+                                (grid_origin_y - top_axis).max(bounds.get_y()),
+                                20.0,
+                                16.0,
+                            ),
+                            text: (*caption).to_string(),
+                            style: tick_style,
+                        });
+                    }
+                    let muted_bg: Color = cur_pal.get_muted();
+                    let primary_fg: Color = cur_pal.get_primary();
+                    let border_col: Color = cur_pal.get_border();
+                    for (row_idx, day_name) in ANALYTICS_WEEKDAY_LABELS.iter().enumerate() {
+                        let y_pos: f32 = grid_origin_y + (row_idx as f32) * (cell_size + gap);
+                        dl.push(DrawCommand::TextRun {
+                            rect: Rect::new(
+                                bounds.get_x(),
+                                y_pos + (cell_size - 14.0).max(0.0) * 0.5,
+                                label_left - 4.0,
+                                16.0,
+                            ),
+                            text: (*day_name).to_string(),
+                            style: tick_style,
+                        });
+                        for col_idx in 0..ANALYTICS_HEATMAP_HOURS {
+                            let flat_idx: usize = row_idx * ANALYTICS_HEATMAP_HOURS + col_idx;
+                            let intensity: f32 = intensities.get(flat_idx).copied().unwrap_or(0.0);
+                            let fill: Color = if intensity <= 0.001 {
+                                muted_bg
+                            } else {
+                                let q: f32 = 0.22 + safe_clamp_f32(intensity, 0.0, 1.0) * 0.78;
+                                muted_bg.lerp(primary_fg, q)
+                            };
+                            let x_pos: f32 = grid_origin_x + (col_idx as f32) * (cell_size + gap);
+                            dl.push(DrawCommand::FillRoundedRect {
+                                rect: Rect::new(x_pos, y_pos, cell_size, cell_size),
+                                color: fill,
+                                radius: tile_radius,
+                                border: Border::new(0.5, border_col.with_alpha(90)),
+                            });
+                        }
+                    }
+                };
+                let fs_canvas_style: Style = style! {
+                    Width::new(Length::Px(740.0))
+                    Height::new(Length::Px(280.0))
+                    FlexShrink::new(0.0)
+                };
+                view! {
+                    canvas {
+                        style: fs_canvas_style
+                        role: A11yRole::Image
+                        a11y_label: ANALYTICS_A11Y_HEATMAP.to_string()
+                        painter: paint_fs_heatmap
+                    }
+                }
+            }
+            AnalyticsFullscreenChartKind::ModelDistribution => {
+                mount_model_distribution_card(&snap, false, None, live_tok)
+            }
+            AnalyticsFullscreenChartKind::SessionsBreakdown => {
+                let st_jump: AgentClientState = st_fs.clone();
+                let on_sel: Rc<dyn Fn(&str)> = Rc::new(move |tid: &str| {
+                    st_jump.close_chart_fullscreen();
+                    st_jump.select_thread(tid);
+                    st_jump.select_plugin_view(VIEW_ID_CORE_CHAT);
+                });
+                mount_sessions_breakdown_card(&snap, on_sel, false, None, live_tok)
+            }
+        };
+        let scroll_inner_style: Style = style! {
+            Width::new(Length::Percent(100.0))
+            FlexDirection::Column
+            Padding::new(Edges::all(SPACE_MD))
+            Gap::new(SPACE_MD)
+            FlexShrink::new(0.0)
+        };
+        let scroll_style: Style = style! {
+            Width::new(Length::Percent(100.0))
+            FlexGrow::new(1.0)
+            MinHeight::new(Length::Px(0.0))
+            FlexDirection::Column
+            Overflow::Scroll
+            Background::new(lp.get_background())
+        };
+        let card_wrap_style: Style = style! {
+            Width::new(Length::Percent(100.0))
+            FlexDirection::Column
+            Padding::new(Edges::all(SPACE_MD))
+            Background::new(lp.get_card())
+            Border::new(lg.get_border_width(), lp.get_border())
+            Radius::new(lg.get_radius_lg())
+            FlexShrink::new(0.0)
+        };
+        let root_col_style: Style = style! {
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Percent(100.0))
+            FlexDirection::Column
+            Background::new(lp.get_background())
+        };
+        let page: NodeId = view! {
+            column {
+                style: root_col_style
+                row {
+                    style: hdr_style
+                    text {
+                        style: title_style
+                        { title_str }
+                    }
+                    row {
+                        style: hdr_right_style
+                        { gran_badge }
+                        { close_btn }
+                    }
+                }
+                { div_node }
+                scroll {
+                    style: scroll_style
+                    column {
+                        style: scroll_inner_style
+                        column {
+                            style: card_wrap_style
+                            { content_node }
+                        }
+                    }
+                }
+            }
+        };
+        vec![page]
+    };
+    let body_style: Style = style! {
+        Width::new(Length::Percent(100.0))
+        Height::new(Length::Percent(100.0))
+        FlexDirection::Column
+    };
+    let body: NodeId = view! {
+        column {
+            style: body_style
+            bind_children: build_fs_body
+        }
+    };
+    mount_fullscreen_overlay(
+        state,
+        OverlayLayer::ChartFullscreenModal,
+        ANALYTICS_CHART_FULLSCREEN_DIALOG_A11Y,
+        ANALYTICS_CHART_FULLSCREEN_OVERLAY_NAME,
+        body,
+        true,
+        tokens,
+    )
 }

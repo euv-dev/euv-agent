@@ -304,6 +304,14 @@ pub fn create_agent_app_for_mobile_host(
                 }
             },
         );
+        register_platform_audio_output_route_hooks(
+            None,
+            Some(Arc::new(|route: AudioOutputRoute| {
+                let _: bool =
+                    dispatch_native_action(NATIVE_ACTION_SET_AUDIO_ROUTE, route.as_wire_str(), "");
+                Some(route)
+            })),
+        );
     }
     Ok((app, state))
 }
