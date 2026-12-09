@@ -84,6 +84,8 @@ pub enum ChatInspectorTab {
     Calls,
     /// Compaction-proof Mission Charter, milestones, constraints, blackboard leases/facts, and coordination savings telemetry.
     Charter,
+    /// Real-time GPU-vector directed call graph across Coordinator, Swarm workers, A2A peers, MCP servers, and tool domains.
+    Topology,
 }
 
 /// Quick category filter applied inside the Chat Execution Trace Drawer.

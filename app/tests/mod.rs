@@ -1,5 +1,6 @@
 mod a2a;
 mod chat_timeline;
+mod chat_ux_topology;
 mod chrome_auto_hide;
 mod common;
 mod config_bundle;

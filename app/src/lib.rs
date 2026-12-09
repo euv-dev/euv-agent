@@ -43,6 +43,7 @@ use std::{
     ffi::OsStr,
     fs,
     io::Read,
+    mem::take,
     path::{Path, PathBuf},
     rc::Rc,
     str::{SplitWhitespace, from_utf8},

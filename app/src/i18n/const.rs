@@ -649,6 +649,60 @@ pub const I18N_KEY_HISTORY_CANCEL_SELECT: &str = "history.cancel_select";
 /// Translation key for subtle sidebar hint telling users they can long-press to multi-select.
 pub const I18N_KEY_HISTORY_LONG_PRESS_HINT: &str = "history.long_press_hint";
 
+/// Translation key for live running tool-call burst summary bar template (`{tool}`, `{done}`, `{total}`, `{duration}`).
+pub const I18N_KEY_CHAT_CALL_BURST_RUNNING: &str = "chat.call_burst_running";
+
+/// Translation key for completed tool-call burst summary bar template (`{total}`, `{duration}`).
+pub const I18N_KEY_CHAT_CALL_BURST_COMPLETED: &str = "chat.call_burst_completed";
+
+/// Translation key for completed tool-call burst summary bar with failures (`{total}`, `{failed}`, `{duration}`).
+pub const I18N_KEY_CHAT_CALL_BURST_FAILED: &str = "chat.call_burst_failed";
+
+/// Translation key for accessible toggle label on a grouped tool-call burst drawer (`{total}`).
+pub const I18N_KEY_CHAT_CALL_BURST_EXPAND_A11Y: &str = "chat.call_burst_expand_a11y";
+
+/// Translation key for the floating capsule button jumping back to the latest streaming messages.
+pub const I18N_KEY_CHAT_JUMP_TO_LATEST: &str = "chat.jump_to_latest";
+
+/// Translation key for the accessibility label of the floating Jump to Latest button.
+pub const I18N_KEY_CHAT_JUMP_TO_LATEST_A11Y: &str = "chat.jump_to_latest_a11y";
+
+/// Translation key for the Chat Inspector Strip chip opening the live Agent Call Topology Graph.
+pub const I18N_KEY_CHAT_INSPECTOR_TOPOLOGY_CHIP: &str = "chat.inspector_topology_chip";
+
+/// Translation key for the drawer title of the live Agent Call Topology Graph.
+pub const I18N_KEY_CHAT_INSPECTOR_TOPOLOGY_TITLE: &str = "chat.inspector_topology_title";
+
+/// Translation key for the accessibility label of the Agent Call Topology chip.
+pub const I18N_KEY_CHAT_INSPECTOR_TOPOLOGY_A11Y: &str = "chat.inspector_topology_a11y";
+
+/// Translation key for the empty-state guidance inside the Agent Call Topology drawer.
+pub const I18N_KEY_CHAT_TOPOLOGY_EMPTY_HINT: &str = "chat.topology_empty_hint";
+
+/// Translation key for the live activity status badge inside the Agent Call Topology header.
+pub const I18N_KEY_CHAT_TOPOLOGY_LIVE_BADGE: &str = "chat.topology_live_badge";
+
+/// Translation key for Layer 0 (Coordinator) legend label in the Agent Call Topology Graph.
+pub const I18N_KEY_CHAT_TOPOLOGY_LEGEND_COORDINATOR: &str = "chat.topology_legend_coordinator";
+
+/// Translation key for Layer 1 (Swarm / A2A) legend label in the Agent Call Topology Graph.
+pub const I18N_KEY_CHAT_TOPOLOGY_LEGEND_PEERS: &str = "chat.topology_legend_peers";
+
+/// Translation key for Layer 2 (MCP / Tools) legend label in the Agent Call Topology Graph.
+pub const I18N_KEY_CHAT_TOPOLOGY_LEGEND_TOOLS: &str = "chat.topology_legend_tools";
+
+/// Translation key for interactive selection guidance below the Agent Call Topology canvas.
+pub const I18N_KEY_CHAT_TOPOLOGY_DETAIL_HINT: &str = "chat.topology_detail_hint";
+
+/// Translation key for selected node call-count and duration summary template (`{count}`, `{duration}`).
+pub const I18N_KEY_CHAT_TOPOLOGY_DETAIL_CALLS: &str = "chat.topology_detail_calls";
+
+/// Translation key for selected node failed-call badge template (`{failed}`).
+pub const I18N_KEY_CHAT_TOPOLOGY_DETAIL_FAILED: &str = "chat.topology_detail_failed";
+
+/// Translation key for the accessibility label of the live GPU-vector topology canvas.
+pub const I18N_KEY_CHAT_TOPOLOGY_CANVAS_A11Y: &str = "chat.topology_canvas_a11y";
+
 pub(crate) const I18N_FALLBACK_EMPTY: &str = "";
 
 pub(crate) const I18N_LANG_EN: &str = "en";

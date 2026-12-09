@@ -1,0 +1,1149 @@
+use super::*;
+
+fn make_test_call(
+    id: &str,
+    msg_id: &str,
+    category: AgentCallCategory,
+    source_label: &str,
+    name: &str,
+    status_ms: (AgentCallStatus, u64),
+    output: &str,
+) -> AgentCallRecord {
+    let (status, duration_ms): (AgentCallStatus, u64) = status_ms;
+    let mut rec: AgentCallRecord = AgentCallRecord::new(
+        id.to_string(),
+        category,
+        source_label.to_string(),
+        name.to_string(),
+        "{}".to_string(),
+        status,
+    );
+    let _: &mut AgentCallRecord = rec
+        .set_message_id(msg_id.to_string())
+        .set_duration_ms(duration_ms)
+        .set_output_text(output.to_string())
+        .set_timestamp("12:00:00".to_string());
+    rec
+}
+
+fn is_visible_in_scene(tree: &SceneTree, nid: NodeId) -> bool {
+    let mut cur: Option<NodeId> = Some(nid);
+    while let Some(id) = cur {
+        let Some(node) = tree.get_node(id) else {
+            return false;
+        };
+        if !node.get_alive() || node.style_ref().get_layout().get_display() == Display::None {
+            return false;
+        }
+        cur = node.parent_id();
+    }
+    true
+}
+
+fn find_visible_button_by_label(tree: &SceneTree, needle: &str) -> Vec<(NodeId, Rect)> {
+    let mut hits: Vec<(NodeId, Rect)> = Vec::new();
+    for (idx, node) in tree.get_nodes().iter().enumerate() {
+        if !node.get_alive() {
+            continue;
+        }
+        let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+        if !is_visible_in_scene(tree, nid) {
+            continue;
+        }
+        if node.a11y_props_ref().is_some_and(|a: &A11yProps| {
+            a.get_role() == A11yRole::Button && a.get_label().contains(needle)
+        }) && let Some(bounds) = tree.node_screen_bounds(nid)
+        {
+            hits.push((nid, bounds));
+        }
+    }
+    hits
+}
+
+fn has_visible_text(tree: &SceneTree, needle: &str) -> bool {
+    for (idx, node) in tree.get_nodes().iter().enumerate() {
+        if !node.get_alive() {
+            continue;
+        }
+        let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+        if !is_visible_in_scene(tree, nid) {
+            continue;
+        }
+        if let NodeKind::Text(txt) = node.get_kind()
+            && txt.contains(needle)
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn assert_zero_ui_anomaly_errors(app: &mut App, label: &str) {
+    let _: FrameStats = settle_app_animations(app);
+    let report: UiAnomalyReport =
+        UiAnomalyAuditor::audit_app(app, &UiAnomalyAuditConfig::default());
+    let errs: Vec<&UiAnomalyFinding> = report
+        .get_findings()
+        .iter()
+        .filter(|f: &&UiAnomalyFinding| f.get_severity() == UiAnomalySeverity::Error)
+        .collect();
+    assert!(
+        errs.is_empty(),
+        "{label}: expected 0 UI anomaly errors, got {}: {errs:#?}",
+        errs.len()
+    );
+}
+
+#[test]
+fn group_timeline_call_bursts_collapses_consecutive_runs_and_preserves_single_calls() {
+    let timeline: Vec<ChatTimelineSegment> = vec![
+        ChatTimelineSegment::Text {
+            markdown: "Intro text".to_string(),
+        },
+        ChatTimelineSegment::Call {
+            call_id: "c1".to_string(),
+        },
+        ChatTimelineSegment::Call {
+            call_id: "c2".to_string(),
+        },
+        ChatTimelineSegment::Call {
+            call_id: "c3".to_string(),
+        },
+        ChatTimelineSegment::Reasoning {
+            text: "Hidden thought".to_string(),
+        },
+        ChatTimelineSegment::Call {
+            call_id: "c4".to_string(),
+        },
+        ChatTimelineSegment::Text {
+            markdown: "Mid text".to_string(),
+        },
+        ChatTimelineSegment::Call {
+            call_id: "c5".to_string(),
+        },
+    ];
+    let avail: BTreeSet<String> = ["c1", "c2", "c3", "c4", "c5"]
+        .into_iter()
+        .map(|s: &str| s.to_string())
+        .collect();
+    let units_full: Vec<ChatTimelineRenderUnit> =
+        group_timeline_call_bursts("m1", &timeline, &avail, true, true);
+    assert_eq!(units_full.len(), 6);
+    assert_eq!(units_full[0], ChatTimelineRenderUnit::Segment(0));
+    assert_eq!(
+        units_full[1],
+        ChatTimelineRenderUnit::CallBurst {
+            group_id: "m1:burst:1".to_string(),
+            call_ids: vec!["c1".to_string(), "c2".to_string(), "c3".to_string()],
+        }
+    );
+    assert_eq!(units_full[2], ChatTimelineRenderUnit::Segment(4));
+    assert_eq!(
+        units_full[3],
+        ChatTimelineRenderUnit::SingleCall("c4".to_string())
+    );
+    assert_eq!(units_full[4], ChatTimelineRenderUnit::Segment(6));
+    assert_eq!(
+        units_full[5],
+        ChatTimelineRenderUnit::SingleCall("c5".to_string())
+    );
+    let units_no_reasoning: Vec<ChatTimelineRenderUnit> =
+        group_timeline_call_bursts("m1", &timeline, &avail, true, false);
+    assert_eq!(units_no_reasoning.len(), 4);
+    assert_eq!(
+        units_no_reasoning[1],
+        ChatTimelineRenderUnit::CallBurst {
+            group_id: "m1:burst:1".to_string(),
+            call_ids: vec![
+                "c1".to_string(),
+                "c2".to_string(),
+                "c3".to_string(),
+                "c4".to_string(),
+            ],
+        }
+    );
+    let units_ai_only: Vec<ChatTimelineRenderUnit> =
+        group_timeline_call_bursts("m1", &timeline, &avail, false, false);
+    assert_eq!(
+        units_ai_only,
+        vec![
+            ChatTimelineRenderUnit::Segment(0),
+            ChatTimelineRenderUnit::Segment(6),
+        ]
+    );
+    assert_eq!(group_trailing_call_burst("m1", Vec::new()), None);
+    assert_eq!(
+        group_trailing_call_burst("m1", vec!["t1".to_string()]),
+        Some(ChatTimelineRenderUnit::SingleCall("t1".to_string()))
+    );
+    assert_eq!(
+        group_trailing_call_burst("m1", vec!["t1".to_string(), "t2".to_string()]),
+        Some(ChatTimelineRenderUnit::CallBurst {
+            group_id: "m1:burst:tail".to_string(),
+            call_ids: vec!["t1".to_string(), "t2".to_string()],
+        })
+    );
+}
+
+#[test]
+fn resolve_smart_chat_auto_scroll_holds_turn_start_when_reply_exceeds_viewport() {
+    assert_eq!(
+        resolve_smart_chat_auto_scroll(false, 100.0, 600.0, 1400.0, Some(300.0)),
+        SmartScrollAction::UserScrolledAway
+    );
+    assert_eq!(
+        resolve_smart_chat_auto_scroll(true, 100.0, 0.0, 1400.0, Some(300.0)),
+        SmartScrollAction::FollowBottom
+    );
+    assert_eq!(
+        resolve_smart_chat_auto_scroll(true, 100.0, 600.0, 800.0, None),
+        SmartScrollAction::FollowBottom
+    );
+    assert_eq!(
+        resolve_smart_chat_auto_scroll(true, 200.0, 600.0, 800.0, Some(300.0)),
+        SmartScrollAction::FollowBottom
+    );
+    assert_eq!(
+        resolve_smart_chat_auto_scroll(true, 300.0, 600.0, 1200.0, Some(300.0)),
+        SmartScrollAction::HoldTurnStart
+    );
+    assert!(!compute_chat_has_unread_below(
+        SmartScrollAction::FollowBottom,
+        590.0,
+        600.0,
+        1200.0,
+        true
+    ));
+    assert!(compute_chat_has_unread_below(
+        SmartScrollAction::HoldTurnStart,
+        300.0,
+        600.0,
+        1200.0,
+        true
+    ));
+    assert!(!compute_chat_has_unread_below(
+        SmartScrollAction::HoldTurnStart,
+        580.0,
+        600.0,
+        1200.0,
+        true
+    ));
+    assert!(compute_chat_has_unread_below(
+        SmartScrollAction::UserScrolledAway,
+        100.0,
+        600.0,
+        1200.0,
+        true
+    ));
+}
+
+#[test]
+fn build_session_call_topology_constructs_layered_graph_and_updates_live() {
+    let empty_graph: AgentCallTopologyGraph =
+        build_session_call_topology("gpt-5", &[], &[], &SwarmBoardSnapshot::default(), &[]);
+    assert_eq!(empty_graph.get_nodes().len(), 1);
+    assert!(empty_graph.get_edges().is_empty());
+    assert!(!empty_graph.get_live_active());
+    assert_eq!(
+        empty_graph.get_nodes()[0].get_layer(),
+        TopologyNodeLayer::Coordinator
+    );
+    assert_eq!(
+        empty_graph.get_nodes()[0].get_status(),
+        TopologyNodeStatus::Idle
+    );
+    let persisted: Vec<AgentCallRecord> = vec![
+        make_test_call(
+            "p1",
+            "m1",
+            AgentCallCategory::ToolCall,
+            "builtin",
+            "read_file",
+            (AgentCallStatus::Succeeded, 45),
+            "file contents",
+        ),
+        make_test_call(
+            "p2",
+            "m1",
+            AgentCallCategory::ToolCall,
+            "builtin",
+            "run_command",
+            (AgentCallStatus::Failed, 180),
+            "exit status 1",
+        ),
+        make_test_call(
+            "p3",
+            "m1",
+            AgentCallCategory::McpCall,
+            "github-mcp",
+            "list_prs",
+            (AgentCallStatus::Succeeded, 120),
+            "[]",
+        ),
+        make_test_call(
+            "p4",
+            "m1",
+            AgentCallCategory::SkillLoad,
+            "skill",
+            "rust-standards",
+            (AgentCallStatus::Succeeded, 15),
+            "loaded",
+        ),
+        make_test_call(
+            "p5",
+            "m1",
+            AgentCallCategory::ClientControl,
+            "client",
+            "client_camera_snap",
+            (AgentCallStatus::Succeeded, 90),
+            "frame ok",
+        ),
+        make_test_call(
+            "p6",
+            "m1",
+            AgentCallCategory::ToolCall,
+            "a2a",
+            "a2a_send_task",
+            (AgentCallStatus::Succeeded, 210),
+            "delegated",
+        ),
+    ];
+    let live: Vec<AgentCallRecord> = vec![make_test_call(
+        "s1",
+        "",
+        AgentCallCategory::ToolCall,
+        "builtin",
+        "search_web",
+        (AgentCallStatus::Running, 0),
+        "",
+    )];
+    let swarm: SwarmBoardSnapshot = SwarmBoardSnapshot::new(
+        "Refactor Sprint".to_string(),
+        3,
+        vec![
+            SwarmWorkerEntry::new(
+                "architect".to_string(),
+                "Architect".to_string(),
+                SwarmWorkerState::Working,
+                "Design API".to_string(),
+                2,
+            ),
+            SwarmWorkerEntry::new(
+                "verifier".to_string(),
+                "Verifier".to_string(),
+                SwarmWorkerState::Done,
+                "Run tests".to_string(),
+                3,
+            ),
+        ],
+        vec![
+            SwarmBoardPost::new(
+                1,
+                "coordinator".to_string(),
+                "@architect draft design".to_string(),
+                "12:00:01".to_string(),
+            ),
+            SwarmBoardPost::new(
+                2,
+                "architect".to_string(),
+                "@verifier please check".to_string(),
+                "12:00:02".to_string(),
+            ),
+            SwarmBoardPost::new(
+                3,
+                "verifier".to_string(),
+                "@coordinator [done] all green".to_string(),
+                "12:00:03".to_string(),
+            ),
+        ],
+    );
+    let mut peer: A2aPeerProfile = A2aPeerProfile::default();
+    let _: &mut A2aPeerProfile = peer
+        .set_id("remote-coder".to_string())
+        .set_name("Remote Coder".to_string())
+        .set_url("https://agent.example/a2a".to_string())
+        .set_enabled(true);
+    let graph: AgentCallTopologyGraph =
+        build_session_call_topology("claude-sonnet-4", &persisted, &live, &swarm, &[peer]);
+    assert!(graph.get_live_active());
+    assert!(graph.get_nodes().len() >= 8);
+    assert!(graph.get_edges().len() >= 7);
+    let layers: BTreeSet<TopologyNodeLayer> = graph
+        .get_nodes()
+        .iter()
+        .map(|n: &AgentTopologyNode| n.get_layer())
+        .collect();
+    assert!(layers.contains(&TopologyNodeLayer::Coordinator));
+    assert!(layers.contains(&TopologyNodeLayer::AgentPeer));
+    assert!(layers.contains(&TopologyNodeLayer::ToolDomain));
+    for node in graph.get_nodes().iter() {
+        assert!(node.get_norm_x() > 0.0 && node.get_norm_x() < 1.0);
+        assert!(node.get_norm_y() > 0.0 && node.get_norm_y() < 1.0);
+    }
+    let has_worker_edge: bool = graph.get_edges().iter().any(|e: &AgentTopologyEdge| {
+        e.get_from_id() == "swarm:architect" && e.get_to_id() == "swarm:verifier"
+    });
+    assert!(has_worker_edge);
+    let has_live_web_edge: bool = graph
+        .get_edges()
+        .iter()
+        .any(|e: &AgentTopologyEdge| e.get_to_id() == "domain:web" && e.get_active_running());
+    assert!(has_live_web_edge);
+    let bounds: Rect = Rect::new(0.0, 0.0, 640.0, 240.0);
+    let coord_node: &AgentTopologyNode = &graph.get_nodes()[0];
+    let coord_rect: Rect = compute_topology_node_rect(coord_node, bounds);
+    let hit: Option<String> = hit_test_topology_node(
+        &graph,
+        bounds,
+        Point::new(
+            coord_rect.get_x() + coord_rect.get_width() * 0.5,
+            coord_rect.get_y() + coord_rect.get_height() * 0.5,
+        ),
+    );
+    assert_eq!(hit.as_deref(), Some("coordinator"));
+    assert_eq!(
+        hit_test_topology_node(&graph, bounds, Point::new(-50.0, -50.0)),
+        None
+    );
+}
+
+#[test]
+fn mounted_chat_collapses_tool_burst_expands_on_toggle_and_passes_ui_audit() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("chat-ux-burst-ws");
+    seed_sample_workspace(&ws);
+    let (mut app, state): (App, AgentClientState) = create_agent_app_with_viewport(
+        true,
+        RenderMode::Software,
+        1024,
+        760,
+        1.0,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    )
+    .unwrap();
+    let _: bool = state.get_active_locale().set(AppLocale::En);
+    let mut records: Vec<AgentCallRecord> = Vec::new();
+    let mut timeline: Vec<ChatTimelineSegment> = vec![ChatTimelineSegment::Text {
+        markdown: "ANCHOR_INTRO_LINE".to_string(),
+    }];
+    for idx in 1..=8 {
+        let cid: String = format!("burst-call-{idx}");
+        let rec: AgentCallRecord = make_test_call(
+            &cid,
+            "msg-burst-1",
+            AgentCallCategory::ToolCall,
+            "builtin",
+            "read_file",
+            (AgentCallStatus::Succeeded, 120),
+            "ok",
+        );
+        records.push(rec);
+        timeline.push(ChatTimelineSegment::Call { call_id: cid });
+    }
+    timeline.push(ChatTimelineSegment::Text {
+        markdown: "FINAL_SUMMARY_LINE".to_string(),
+    });
+    let mut msg: ChatMessageData = ChatMessageData::new(
+        "msg-burst-1".to_string(),
+        ChatRole::Assistant,
+        "Agent".to_string(),
+        "ANCHOR_INTRO_LINE\n\nFINAL_SUMMARY_LINE".to_string(),
+        "12:00:00".to_string(),
+    );
+    let _: &mut ChatMessageData = msg.set_token_usage("42 tok".to_string());
+    let _: bool = state.get_chat_messages().set(vec![msg]);
+    let _: bool = state.get_thread_call_records().set(records);
+    let mut tl_map: BTreeMap<String, Vec<ChatTimelineSegment>> = BTreeMap::new();
+    let _: Option<Vec<ChatTimelineSegment>> = tl_map.insert("msg-burst-1".to_string(), timeline);
+    let _: bool = state.get_message_timelines().set(tl_map);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let burst_btns: Vec<(NodeId, Rect)> = app.get_scene().with_read(
+        |tree: &SceneTree| find_visible_button_by_label(tree, "8 steps"),
+        Vec::new(),
+    );
+    let individual_before: Vec<(NodeId, Rect)> = app.get_scene().with_read(
+        |tree: &SceneTree| find_visible_button_by_label(tree, "read_file"),
+        Vec::new(),
+    );
+    assert_eq!(burst_btns.len(), 1);
+    assert!(
+        burst_btns[0].1.get_height() <= 46.0,
+        "collapsed burst bar must stay compact, got {}px",
+        burst_btns[0].1.get_height()
+    );
+    assert!(
+        individual_before.is_empty(),
+        "individual tool call cards must be hidden while burst is collapsed"
+    );
+    assert_zero_ui_anomaly_errors(&mut app, "collapsed-burst");
+    state.toggle_call_group_expanded("msg-burst-1:burst:1");
+    let _: FrameStats = settle_app_animations(&mut app);
+    let individual_after: Vec<(NodeId, Rect)> = app.get_scene().with_read(
+        |tree: &SceneTree| find_visible_button_by_label(tree, "read_file"),
+        Vec::new(),
+    );
+    assert_eq!(individual_after.len(), 8);
+    assert_zero_ui_anomaly_errors(&mut app, "expanded-burst");
+    state.toggle_call_group_expanded("msg-burst-1:burst:1");
+    let _: FrameStats = settle_app_animations(&mut app);
+    let individual_collapsed: Vec<(NodeId, Rect)> = app.get_scene().with_read(
+        |tree: &SceneTree| find_visible_button_by_label(tree, "read_file"),
+        Vec::new(),
+    );
+    assert!(individual_collapsed.is_empty());
+}
+
+#[test]
+fn mounted_chat_topology_inspector_renders_live_graph_and_node_details_with_zero_anomalies() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("chat-ux-topo-ws");
+    seed_sample_workspace(&ws);
+    let (mut app, state): (App, AgentClientState) = create_agent_app_with_viewport(
+        true,
+        RenderMode::Software,
+        1280,
+        800,
+        1.0,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    )
+    .unwrap();
+    let _: bool = state.get_active_locale().set(AppLocale::En);
+    let _: bool = state.get_thread_call_records().set(vec![
+        make_test_call(
+            "t1",
+            "m1",
+            AgentCallCategory::ToolCall,
+            "builtin",
+            "read_file",
+            (AgentCallStatus::Succeeded, 55),
+            "fn main() {}",
+        ),
+        make_test_call(
+            "t2",
+            "m1",
+            AgentCallCategory::McpCall,
+            "docs-mcp",
+            "query_docs",
+            (AgentCallStatus::Succeeded, 95),
+            "matched 3 docs",
+        ),
+    ]);
+    let _: bool = state
+        .get_swarm_board_snapshot()
+        .set(SwarmBoardSnapshot::new(
+            "Live Topology".to_string(),
+            1,
+            vec![SwarmWorkerEntry::new(
+                "reviewer".to_string(),
+                "Reviewer".to_string(),
+                SwarmWorkerState::Working,
+                "Audit diff".to_string(),
+                1,
+            )],
+            vec![SwarmBoardPost::new(
+                1,
+                "coordinator".to_string(),
+                "@reviewer check changes".to_string(),
+                "12:01:00".to_string(),
+            )],
+        ));
+    state.toggle_chat_inspector_tab(ChatInspectorTab::Topology);
+    assert_eq!(
+        state.get_chat_inspector_tab().get_untracked(),
+        Some(ChatInspectorTab::Topology)
+    );
+    assert_zero_ui_anomaly_errors(&mut app, "topology-desktop-open");
+    let has_title: bool = app.get_scene().with_read(
+        |tree: &SceneTree| has_visible_text(tree, "Agent Call Topology"),
+        false,
+    );
+    assert!(has_title);
+    let _: bool = state.get_streaming_call_records().set(vec![make_test_call(
+        "t-live",
+        "",
+        AgentCallCategory::ToolCall,
+        "builtin",
+        "run_command",
+        (AgentCallStatus::Running, 0),
+        "",
+    )]);
+    let _: bool = state.get_composer_streaming().set(true);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let has_live_badge: bool = app
+        .get_scene()
+        .with_read(|tree: &SceneTree| has_visible_text(tree, "LIVE"), false);
+    assert!(has_live_badge);
+    state.select_topology_node(Some("domain:fs".to_string()));
+    let _: FrameStats = settle_app_animations(&mut app);
+    let has_detail_target: bool = app.get_scene().with_read(
+        |tree: &SceneTree| has_visible_text(tree, "read_file"),
+        false,
+    );
+    assert!(has_detail_target);
+    assert_zero_ui_anomaly_errors(&mut app, "topology-desktop-selected-live");
+    let (mut mob_app, mob_state): (App, AgentClientState) = create_agent_app_with_viewport(
+        true,
+        RenderMode::Software,
+        390,
+        844,
+        1.0,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    )
+    .unwrap();
+    let _: bool = mob_state.get_active_locale().set(AppLocale::En);
+    let _: bool = mob_state.get_thread_call_records().set(vec![make_test_call(
+        "tm1",
+        "m1",
+        AgentCallCategory::ToolCall,
+        "builtin",
+        "read_file",
+        (AgentCallStatus::Succeeded, 40),
+        "ok",
+    )]);
+    mob_state.toggle_chat_inspector_tab(ChatInspectorTab::Topology);
+    assert_zero_ui_anomaly_errors(&mut mob_app, "topology-mobile-open");
+}
+
+#[test]
+fn mounted_chat_smart_scroll_holds_turn_start_and_shows_jump_to_latest_pill() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("chat-ux-scroll-ws");
+    seed_sample_workspace(&ws);
+    let (mut app, state): (App, AgentClientState) = create_agent_app_with_viewport(
+        true,
+        RenderMode::Software,
+        420,
+        620,
+        1.0,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    )
+    .unwrap();
+    let _: bool = state.get_active_locale().set(AppLocale::En);
+    let user_msg: ChatMessageData = ChatMessageData::new(
+        "u-1".to_string(),
+        ChatRole::User,
+        "You".to_string(),
+        "Explain the entire architecture in great detail.".to_string(),
+        "12:00:00".to_string(),
+    );
+    let _: bool = state.get_chat_messages().set(vec![user_msg]);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let mut long_reply: String = String::from("TURN_START_MARKER_ALPHA\n\n");
+    for line_idx in 0..45 {
+        long_reply.push_str(&format!(
+            "Paragraph {line_idx}: Detailed architecture walkthrough covering layout, reactivity, GPU rendering, and streaming.\n\n"
+        ));
+    }
+    long_reply.push_str("TURN_END_MARKER_OMEGA");
+    let _: bool = state.get_composer_streaming().set(true);
+    let _: bool = state.get_streaming_msg_content().set(long_reply);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let pill_hits: Vec<(NodeId, Rect)> = app.get_scene().with_read(
+        |tree: &SceneTree| find_visible_button_by_label(tree, "Jump to latest"),
+        Vec::new(),
+    );
+    assert_eq!(
+        pill_hits.len(),
+        1,
+        "floating Jump to Latest pill must appear when active turn exceeds viewport"
+    );
+    assert_zero_ui_anomaly_errors(&mut app, "smart-scroll-hold-with-pill");
+    let pill_rect: Rect = pill_hits[0].1;
+    let cx: f32 = pill_rect.get_x() + pill_rect.get_width() * 0.5;
+    let cy: f32 = pill_rect.get_y() + pill_rect.get_height() * 0.5;
+    let wid: WindowId = app.get_window_state().get_id();
+    let click_ev: PointerEvent = PointerEvent::mouse(cx, cy);
+    app.dispatch_window_event(WindowEvent::PointerMove(wid, click_ev));
+    app.dispatch_window_event(WindowEvent::PointerDown(wid, click_ev));
+    app.dispatch_window_event(WindowEvent::PointerUp(wid, click_ev));
+    let _: FrameStats = settle_app_animations(&mut app);
+    let pill_after_click: Vec<(NodeId, Rect)> = app.get_scene().with_read(
+        |tree: &SceneTree| find_visible_button_by_label(tree, "Jump to latest"),
+        Vec::new(),
+    );
+    assert!(
+        pill_after_click.is_empty(),
+        "clicking Jump to Latest must scroll to bottom and clear the pill"
+    );
+}
+
+#[test]
+fn topology_and_burst_cover_all_domains_statuses_and_canvas_click_selection() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let two_layer: AgentCallTopologyGraph = build_session_call_topology(
+        "",
+        &[
+            make_test_call(
+                "d1",
+                "m1",
+                AgentCallCategory::ClientControl,
+                "client",
+                "voice_speak",
+                (AgentCallStatus::AwaitingApproval, 1200),
+                "",
+            ),
+            make_test_call(
+                "d2",
+                "m1",
+                AgentCallCategory::ClientControl,
+                "client",
+                "render_euv_ui",
+                (AgentCallStatus::Cancelled, 30),
+                "cancelled",
+            ),
+            make_test_call(
+                "d3",
+                "m1",
+                AgentCallCategory::ClientControl,
+                "client",
+                "client_clipboard",
+                (AgentCallStatus::Succeeded, 10),
+                "ok",
+            ),
+            make_test_call(
+                "d4",
+                "m1",
+                AgentCallCategory::ToolCall,
+                "builtin",
+                "vision_capture",
+                (AgentCallStatus::Succeeded, 25),
+                "img",
+            ),
+            make_test_call(
+                "d5",
+                "m1",
+                AgentCallCategory::ToolCall,
+                "builtin",
+                "dynamic_ui_card",
+                (AgentCallStatus::Succeeded, 15),
+                "card",
+            ),
+            make_test_call(
+                "d6",
+                "m1",
+                AgentCallCategory::ToolCall,
+                "builtin",
+                "voice_transcribe",
+                (AgentCallStatus::Succeeded, 40),
+                "hi",
+            ),
+            make_test_call(
+                "d7",
+                "m1",
+                AgentCallCategory::ToolCall,
+                "custom-plugin",
+                "custom_op",
+                (AgentCallStatus::Succeeded, 20),
+                "done",
+            ),
+            make_test_call(
+                "d8",
+                "m1",
+                AgentCallCategory::ToolCall,
+                "builtin",
+                "misc_helper",
+                (AgentCallStatus::Succeeded, 5),
+                "ok",
+            ),
+            make_test_call(
+                "d9",
+                "m1",
+                AgentCallCategory::McpCall,
+                "",
+                "ping",
+                (AgentCallStatus::Succeeded, 12),
+                "pong",
+            ),
+        ],
+        &[],
+        &SwarmBoardSnapshot::default(),
+        &[],
+    );
+    assert!(two_layer.get_live_active());
+    assert_eq!(two_layer.get_nodes().len(), 8);
+    let mut a2a_peer: A2aPeerProfile = A2aPeerProfile::default();
+    let _: &mut A2aPeerProfile = a2a_peer
+        .set_id("qa-bot".to_string())
+        .set_name("QA Bot".to_string())
+        .set_url("https://qa.example/a2a".to_string())
+        .set_enabled(true);
+    let mut matched_a2a: AgentCallRecord = make_test_call(
+        "a1",
+        "m2",
+        AgentCallCategory::ToolCall,
+        "a2a",
+        "a2a_send_task",
+        (AgentCallStatus::Succeeded, 80),
+        "qa ok",
+    );
+    let _: &mut AgentCallRecord =
+        matched_a2a.set_arguments_json("{\"peer\":\"qa-bot\"}".to_string());
+    let swarm_call: AgentCallRecord = make_test_call(
+        "sw1",
+        "m2",
+        AgentCallCategory::ToolCall,
+        "swarm",
+        "swarm_post",
+        (AgentCallStatus::Running, 0),
+        "",
+    );
+    let worker_call: AgentCallRecord = make_test_call(
+        "wc1",
+        "m2",
+        AgentCallCategory::ToolCall,
+        "helper",
+        "read_file",
+        (AgentCallStatus::Succeeded, 35),
+        "src",
+    );
+    let swarm_snap: SwarmBoardSnapshot = SwarmBoardSnapshot::new(
+        "Broadcast".to_string(),
+        2,
+        vec![
+            SwarmWorkerEntry::new(
+                "helper".to_string(),
+                "".to_string(),
+                SwarmWorkerState::Waiting,
+                "Standby".to_string(),
+                1,
+            ),
+            SwarmWorkerEntry::new(
+                "dropped".to_string(),
+                "Runner".to_string(),
+                SwarmWorkerState::Killed,
+                "Stopped".to_string(),
+                2,
+            ),
+        ],
+        vec![SwarmBoardPost::new(
+            1,
+            "coordinator".to_string(),
+            "@all sync checkpoint".to_string(),
+            "12:00:00".to_string(),
+        )],
+    );
+    let rich: AgentCallTopologyGraph = build_session_call_topology(
+        "gpt-5",
+        &[matched_a2a, worker_call],
+        &[swarm_call],
+        &swarm_snap,
+        &[a2a_peer],
+    );
+    assert!(
+        rich.get_nodes()
+            .iter()
+            .any(|n: &AgentTopologyNode| { n.get_id() == "a2a:qa-bot" && n.get_call_count() >= 1 })
+    );
+    assert!(rich.get_edges().iter().any(|e: &AgentTopologyEdge| {
+        e.get_from_id() == "swarm:helper" && e.get_to_id() == "domain:fs"
+    }));
+    let ws: PathBuf = make_app_temp_dir("chat-ux-live-burst-ws");
+    seed_sample_workspace(&ws);
+    let (mut app, state): (App, AgentClientState) = create_agent_app_with_viewport(
+        true,
+        RenderMode::Software,
+        1024,
+        760,
+        1.0,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    )
+    .unwrap();
+    let _: bool = state.get_active_locale().set(AppLocale::En);
+    let legacy_msg: ChatMessageData = ChatMessageData::new(
+        "m-legacy".to_string(),
+        ChatRole::Assistant,
+        "Agent".to_string(),
+        "Legacy message".to_string(),
+        "12:00:00".to_string(),
+    );
+    let _: bool = state.get_chat_messages().set(vec![legacy_msg]);
+    let _: bool = state.get_thread_call_records().set(vec![
+        make_test_call(
+            "lf1",
+            "m-legacy",
+            AgentCallCategory::ToolCall,
+            "builtin",
+            "read_file",
+            (AgentCallStatus::Failed, 1500),
+            "not found",
+        ),
+        make_test_call(
+            "lf2",
+            "m-legacy",
+            AgentCallCategory::ToolCall,
+            "builtin",
+            "run_command",
+            (AgentCallStatus::Succeeded, 200),
+            "ok",
+        ),
+    ]);
+    let _: bool = state.get_composer_streaming().set(true);
+    let _: bool = state.get_streaming_call_records().set(vec![
+        make_test_call(
+            "ls1",
+            "",
+            AgentCallCategory::ToolCall,
+            "builtin",
+            "read_file",
+            (AgentCallStatus::Succeeded, 50),
+            "ok",
+        ),
+        make_test_call(
+            "ls2",
+            "",
+            AgentCallCategory::ToolCall,
+            "builtin",
+            "run_command",
+            (AgentCallStatus::Running, 0),
+            "",
+        ),
+    ]);
+    state.toggle_chat_inspector_tab(ChatInspectorTab::Topology);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let has_running_burst: bool = app.get_scene().with_read(
+        |tree: &SceneTree| has_visible_text(tree, "Running run_command"),
+        false,
+    );
+    assert!(has_running_burst);
+    let has_failed_burst: bool = app
+        .get_scene()
+        .with_read(|tree: &SceneTree| has_visible_text(tree, "1 failed"), false);
+    assert!(has_failed_burst);
+    assert_zero_ui_anomaly_errors(&mut app, "live-and-failed-bursts-with-topology");
+    let canvas_bounds_opt: Option<Rect> = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            for (idx, node) in tree.get_nodes().iter().enumerate() {
+                if !node.get_alive() {
+                    continue;
+                }
+                let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                if node
+                    .a11y_props_ref()
+                    .is_some_and(|a: &A11yProps| a.get_label().contains("topology graph"))
+                {
+                    return tree.node_screen_bounds(nid);
+                }
+            }
+            None
+        },
+        None,
+    );
+    let canvas_bounds: Rect = canvas_bounds_opt.expect("topology canvas must be mounted");
+    let wid: WindowId = app.get_window_state().get_id();
+    let coord_pt: Point = Point::new(
+        canvas_bounds.get_x() + canvas_bounds.get_width() * 0.5,
+        canvas_bounds.get_y() + canvas_bounds.get_height() * 0.24,
+    );
+    let ptr_ev: PointerEvent = PointerEvent::mouse(coord_pt.get_x(), coord_pt.get_y());
+    app.dispatch_window_event(WindowEvent::PointerMove(wid, ptr_ev));
+    app.dispatch_window_event(WindowEvent::PointerDown(wid, ptr_ev));
+    app.dispatch_window_event(WindowEvent::PointerUp(wid, ptr_ev));
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert_eq!(
+        state
+            .get_selected_topology_node_id()
+            .get_untracked()
+            .as_deref(),
+        Some("coordinator")
+    );
+}
+
+#[test]
+fn mounted_streaming_timeline_bursts_trailing_calls_and_multihop_topology_edges() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("chat-ux-multihop-ws");
+    seed_sample_workspace(&ws);
+    let (mut app, state): (App, AgentClientState) = create_agent_app_with_viewport(
+        true,
+        RenderMode::Software,
+        1024,
+        760,
+        1.0,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    )
+    .unwrap();
+    let _: bool = state.get_active_locale().set(AppLocale::En);
+    state.toggle_chat_inspector_tab(ChatInspectorTab::Topology);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let has_empty_hint: bool = app.get_scene().with_read(
+        |tree: &SceneTree| has_visible_text(tree, "watch live agent call topology"),
+        false,
+    );
+    assert!(has_empty_hint);
+    let persisted_msg: ChatMessageData = ChatMessageData::new(
+        "m-tail".to_string(),
+        ChatRole::Assistant,
+        "Agent".to_string(),
+        "Persisted with trailing calls".to_string(),
+        "12:00:00".to_string(),
+    );
+    let _: bool = state.get_chat_messages().set(vec![persisted_msg]);
+    let mut tl_map: BTreeMap<String, Vec<ChatTimelineSegment>> = BTreeMap::new();
+    let _: Option<Vec<ChatTimelineSegment>> = tl_map.insert(
+        "m-tail".to_string(),
+        vec![ChatTimelineSegment::Text {
+            markdown: "Persisted with trailing calls".to_string(),
+        }],
+    );
+    let _: bool = state.get_message_timelines().set(tl_map);
+    let _: bool = state.get_thread_call_records().set(vec![
+        make_test_call(
+            "pt1",
+            "m-tail",
+            AgentCallCategory::ToolCall,
+            "builtin",
+            "read_file",
+            (AgentCallStatus::Succeeded, 20),
+            "ok",
+        ),
+        make_test_call(
+            "pt2",
+            "m-tail",
+            AgentCallCategory::ToolCall,
+            "builtin",
+            "list_dir",
+            (AgentCallStatus::Succeeded, 15),
+            "ok",
+        ),
+    ]);
+    let _: bool = state.get_composer_streaming().set(true);
+    let _: bool = state.get_streaming_call_records().set(vec![
+        make_test_call(
+            "st1",
+            "",
+            AgentCallCategory::ToolCall,
+            "builtin",
+            "read_file",
+            (AgentCallStatus::Succeeded, 10),
+            "a",
+        ),
+        make_test_call(
+            "st2",
+            "",
+            AgentCallCategory::ToolCall,
+            "builtin",
+            "search_files",
+            (AgentCallStatus::AwaitingApproval, 0),
+            "",
+        ),
+        make_test_call(
+            "st3",
+            "",
+            AgentCallCategory::ToolCall,
+            "builtin",
+            "run_command",
+            (AgentCallStatus::Succeeded, 30),
+            "b",
+        ),
+        make_test_call(
+            "st4",
+            "",
+            AgentCallCategory::ToolCall,
+            "builtin",
+            "write_file",
+            (AgentCallStatus::Running, 0),
+            "",
+        ),
+    ]);
+    let _: bool = state.get_streaming_timeline().set(vec![
+        ChatTimelineSegment::Text {
+            markdown: "Live burst intro".to_string(),
+        },
+        ChatTimelineSegment::Call {
+            call_id: "st1".to_string(),
+        },
+        ChatTimelineSegment::Call {
+            call_id: "st2".to_string(),
+        },
+    ]);
+    let _: bool = state
+        .get_swarm_board_snapshot()
+        .set(SwarmBoardSnapshot::new(
+            "Multihop".to_string(),
+            3,
+            vec![
+                SwarmWorkerEntry::new(
+                    "alpha".to_string(),
+                    "Coder".to_string(),
+                    SwarmWorkerState::Working,
+                    "Implement".to_string(),
+                    2,
+                ),
+                SwarmWorkerEntry::new(
+                    "beta".to_string(),
+                    "Tester".to_string(),
+                    SwarmWorkerState::Done,
+                    "Verify".to_string(),
+                    3,
+                ),
+            ],
+            vec![
+                SwarmBoardPost::new(
+                    1,
+                    "coordinator".to_string(),
+                    "@alpha start".to_string(),
+                    "12:00:01".to_string(),
+                ),
+                SwarmBoardPost::new(
+                    2,
+                    "alpha".to_string(),
+                    "@beta check".to_string(),
+                    "12:00:02".to_string(),
+                ),
+                SwarmBoardPost::new(
+                    3,
+                    "beta".to_string(),
+                    "@coordinator [done] verified".to_string(),
+                    "12:00:03".to_string(),
+                ),
+            ],
+        ));
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert_zero_ui_anomaly_errors(&mut app, "multihop-live-burst-and-topology");
+    let burst_btns: Vec<(NodeId, Rect)> = app.get_scene().with_read(
+        |tree: &SceneTree| find_visible_button_by_label(tree, "2 steps"),
+        Vec::new(),
+    );
+    assert!(burst_btns.len() >= 2);
+    let wid: WindowId = app.get_window_state().get_id();
+    let b_rect: Rect = burst_btns[0].1;
+    let b_ev: PointerEvent = PointerEvent::mouse(
+        b_rect.get_x() + b_rect.get_width() * 0.5,
+        b_rect.get_y() + b_rect.get_height() * 0.5,
+    );
+    app.dispatch_window_event(WindowEvent::PointerMove(wid, b_ev));
+    app.dispatch_window_event(WindowEvent::PointerDown(wid, b_ev));
+    app.dispatch_window_event(WindowEvent::PointerUp(wid, b_ev));
+    let _: FrameStats = settle_app_animations(&mut app);
+    let alpha_chips: Vec<(NodeId, Rect)> = app.get_scene().with_read(
+        |tree: &SceneTree| find_visible_button_by_label(tree, "alpha"),
+        Vec::new(),
+    );
+    assert!(!alpha_chips.is_empty());
+    let a_rect: Rect = alpha_chips[0].1;
+    let a_ev: PointerEvent = PointerEvent::mouse(
+        a_rect.get_x() + a_rect.get_width() * 0.5,
+        a_rect.get_y() + a_rect.get_height() * 0.5,
+    );
+    app.dispatch_window_event(WindowEvent::PointerMove(wid, a_ev));
+    app.dispatch_window_event(WindowEvent::PointerDown(wid, a_ev));
+    app.dispatch_window_event(WindowEvent::PointerUp(wid, a_ev));
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert_eq!(
+        state
+            .get_selected_topology_node_id()
+            .get_untracked()
+            .as_deref(),
+        Some("swarm:alpha")
+    );
+    app.dispatch_window_event(WindowEvent::PointerDown(wid, a_ev));
+    app.dispatch_window_event(WindowEvent::PointerUp(wid, a_ev));
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert_eq!(state.get_selected_topology_node_id().get_untracked(), None);
+}

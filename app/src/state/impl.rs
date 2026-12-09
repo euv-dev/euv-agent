@@ -681,6 +681,8 @@ impl AgentClientState {
             chat_inspector_tab: Signal::new(None),
             chat_trace_filter: Signal::new(ChatTraceFilter::All),
             expanded_call_ids: Signal::new(BTreeSet::new()),
+            expanded_call_group_ids: Signal::new(BTreeSet::new()),
+            selected_topology_node_id: Signal::new(None),
             next_call_seq: Rc::new(Cell::new(1)),
             streaming_msg_content: Signal::new(String::new()),
             streaming_reasoning_content: Signal::new(String::new()),
@@ -986,6 +988,8 @@ impl AgentClientState {
         let _: bool = self.get_message_timelines().set(BTreeMap::new());
         let _: bool = self.get_thread_call_records().set(Vec::new());
         let _: bool = self.get_expanded_call_ids().set(BTreeSet::new());
+        let _: bool = self.get_expanded_call_group_ids().set(BTreeSet::new());
+        let _: bool = self.get_selected_topology_node_id().set_if_changed(None);
         let _: bool = self.get_task_charter().set(TaskCharter::default());
         let _: bool = self
             .get_coordination_metrics()
@@ -1319,6 +1323,8 @@ impl AgentClientState {
                 .get_coordination_metrics()
                 .set(target.get_coordination_metrics().clone());
             let _: bool = self.get_expanded_call_ids().set(BTreeSet::new());
+            let _: bool = self.get_expanded_call_group_ids().set(BTreeSet::new());
+            let _: bool = self.get_selected_topology_node_id().set_if_changed(None);
             let persisted_queued: Vec<String> = target.get_queued_prompts().clone();
             self.hydrate_active_thread_live_signals(&target_id);
             if !self.is_thread_running(&target_id) && !persisted_queued.is_empty() {
@@ -5195,6 +5201,28 @@ impl AgentClientState {
         let _: bool = self.get_expanded_call_ids().set(set);
     }
 
+    /// Toggles the expanded individual tool-call list for a grouped call burst drawer by group identifier.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Stable call burst group identifier to expand or collapse.
+    pub fn toggle_call_group_expanded(&self, group_id: &str) {
+        let mut set: BTreeSet<String> = self.get_expanded_call_group_ids().get_untracked();
+        if !set.remove(group_id) {
+            let _: bool = set.insert(group_id.to_string());
+        }
+        let _: bool = self.get_expanded_call_group_ids().set(set);
+    }
+
+    /// Updates or clears the currently selected node inside the live Agent Call Topology graph inspector.
+    ///
+    /// # Arguments
+    ///
+    /// - `Option<String>` - Selected topology node identifier, or `None` to clear selection.
+    pub fn select_topology_node(&self, node_id: Option<String>) {
+        let _: bool = self.get_selected_topology_node_id().set_if_changed(node_id);
+    }
+
     /// Inserts or updates one [`AgentCallRecord`] in the active thread's reactive trace list.
     ///
     /// # Arguments
@@ -7492,6 +7520,8 @@ impl AgentClientState {
                 let _: bool = self.get_message_timelines().set(BTreeMap::new());
                 let _: bool = self.get_thread_call_records().set(Vec::new());
                 let _: bool = self.get_expanded_call_ids().set(BTreeSet::new());
+                let _: bool = self.get_expanded_call_group_ids().set(BTreeSet::new());
+                let _: bool = self.get_selected_topology_node_id().set_if_changed(None);
                 let _: bool = self.get_task_charter().set(TaskCharter::default());
                 let _: bool = self
                     .get_coordination_metrics()

@@ -489,6 +489,12 @@ pub struct AgentClientState {
     /// Set of call record identifiers currently expanded to reveal full JSON input and output payloads.
     #[get(type(copy))]
     pub(crate) expanded_call_ids: Signal<BTreeSet<String>>,
+    /// Set of consecutive tool-call burst group identifiers currently expanded inside the chat timeline.
+    #[get(type(copy))]
+    pub(crate) expanded_call_group_ids: Signal<BTreeSet<String>>,
+    /// Currently selected node identifier inside the live Agent Call Topology inspector graph.
+    #[get(type(copy))]
+    pub(crate) selected_topology_node_id: Signal<Option<String>>,
     /// Monotonic counter generating unique identifiers for locally recorded skill load trace entries.
     pub(crate) next_call_seq: Rc<Cell<u64>>,
     /// Live streaming assistant Markdown buffer incrementally fed by SSE deltas for the active thread.
