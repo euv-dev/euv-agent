@@ -925,6 +925,26 @@ where
 /// - `NodeId` - Mounted Explorer tree pane handle.
 #[must_use]
 pub fn mount_code_tree_pane(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
+    view! {
+        CodeTreePane {
+            state: state.clone()
+            tokens: tokens
+        }
+    }
+}
+
+/// Renders the VS Code Explorer file tree pane backing [`CodeTreePane`].
+///
+/// # Arguments
+///
+/// - `&AgentClientState` - Shared reactive client state.
+/// - `ThemeTokens` - Active design tokens.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted file tree pane handle.
+#[must_use]
+pub(crate) fn render_code_tree_pane(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
     let theme_sig: Memo<ThemeTokens> = state.get_theme().get_tokens();
     let tree_sig: Signal<FileTreeNode> = state.get_workspace_tree();
     let git_sig: Signal<BTreeMap<String, VscodeGitStatus>> = state.get_git_statuses();
@@ -1355,6 +1375,32 @@ pub fn mount_code_editor_surface(
     tokens: ThemeTokens,
     is_mobile: bool,
 ) -> NodeId {
+    view! {
+        CodeEditorSurface {
+            state: state.clone()
+            tokens: tokens
+            is_mobile: is_mobile
+        }
+    }
+}
+
+/// Renders the code viewer and editor surface backing [`CodeEditorSurface`].
+///
+/// # Arguments
+///
+/// - `&AgentClientState` - Shared reactive client state.
+/// - `ThemeTokens` - Active design tokens.
+/// - `bool` - `true` when rendered inside a compact mobile sheet.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted code editor surface handle.
+#[must_use]
+pub(crate) fn render_code_editor_surface(
+    state: &AgentClientState,
+    tokens: ThemeTokens,
+    is_mobile: bool,
+) -> NodeId {
     let init_tok: ThemeTokens = live_tokens_untracked(tokens);
     let pal: ThemePalette = init_tok.get_palette();
     let mode_sig: Signal<CodeStageMode> = state.get_code_stage_mode();
@@ -1524,7 +1570,11 @@ pub fn mount_code_editor_surface(
             }
         }
     };
-    let bar_divider: NodeId = EuvDivider::horizontal(init_tok).mount();
+    let bar_divider: NodeId = view! {
+        EuvDivider {
+            tokens: init_tok
+        }
+    };
     let build_stage_body = move || -> Vec<NodeId> {
         let live_tok: ThemeTokens = use_live_tokens(init_tok);
         let active_mode: CodeStageMode = mode_sig.get();
@@ -1540,13 +1590,17 @@ pub fn mount_code_editor_surface(
         };
         match active_mode {
             CodeStageMode::Preview => {
-                let code_block: NodeId = EuvCodeBlock::new(preview.get_content().clone(), live_tok)
-                    .language(preview.get_language().clone())
-                    .filename(preview.get_rel_path().clone())
-                    .show_line_numbers(true)
-                    .size_mode(EuvCodeBlockSizeMode::Fixed)
-                    .fill_height(true)
-                    .mount();
+                let code_block: NodeId = view! {
+                    EuvCodeBlock {
+                        code: preview.get_content().clone()
+                        tokens: live_tok
+                        language: preview.get_language().clone()
+                        filename: preview.get_rel_path().clone()
+                        show_line_numbers: true
+                        size_mode: EuvCodeBlockSizeMode::Fixed
+                        fill_height: true
+                    }
+                };
                 vec![code_block]
             }
             CodeStageMode::Diff => {
@@ -1566,16 +1620,17 @@ pub fn mount_code_editor_surface(
                     FlexGrow(1.0)
                     MinHeight(Length::Px(0.0))
                 };
-                let viewer: NodeId = EuvDiffViewer::new(
-                    diff.get_old_text().clone(),
-                    diff.get_new_text().clone(),
-                    live_tok,
-                )
-                .old_title(format!("{DIFF_HEADER_BEFORE} ({})", diff.get_rel_path()))
-                .new_title(format!("{DIFF_HEADER_AFTER} ({})", diff.get_rel_path()))
-                .mode(DiffViewMode::Unified)
-                .style(fill_style)
-                .mount();
+                let viewer: NodeId = view! {
+                    EuvDiffViewer {
+                        old_text: diff.get_old_text().clone()
+                        new_text: diff.get_new_text().clone()
+                        tokens: live_tok
+                        old_title: format!("{DIFF_HEADER_BEFORE} ({})", diff.get_rel_path())
+                        new_title: format!("{DIFF_HEADER_AFTER} ({})", diff.get_rel_path())
+                        mode: DiffViewMode::Unified
+                        style: fill_style
+                    }
+                };
                 vec![viewer]
             }
         }
@@ -1625,6 +1680,26 @@ pub fn mount_code_editor_surface(
 /// - `NodeId` - Mounted Mobile direct full-screen code viewer portal handle.
 #[must_use]
 pub fn mount_code_viewer_modal(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
+    view! {
+        CodeViewerModal {
+            state: state.clone()
+            tokens: tokens
+        }
+    }
+}
+
+/// Renders the mobile full-screen code viewer overlay backing [`CodeViewerModal`].
+///
+/// # Arguments
+///
+/// - `&AgentClientState` - Shared reactive client state.
+/// - `ThemeTokens` - Active design tokens.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted mobile code viewer portal handle.
+#[must_use]
+pub(crate) fn render_code_viewer_modal(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
     let mut ctx: Context = current_context();
     let init_tok: ThemeTokens = live_tokens_untracked(tokens);
     let pal: ThemePalette = init_tok.get_palette();
@@ -1645,7 +1720,13 @@ pub fn mount_code_viewer_modal(state: &AgentClientState, tokens: ThemeTokens) ->
         init_bottom,
         init_safe.get_left().max(0.0),
     );
-    let surface: NodeId = mount_code_editor_surface(state, init_tok, true);
+    let surface: NodeId = view! {
+        CodeEditorSurface {
+            state: state.clone()
+            tokens: init_tok
+            is_mobile: true
+        }
+    };
     let portal_style: Style = style! {
         Position::Fixed
         Inset(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
@@ -1799,8 +1880,33 @@ pub fn mount_code_viewer_modal(state: &AgentClientState, tokens: ThemeTokens) ->
 /// - `NodeId` - Mounted canonical right slide-over drawer portal handle.
 #[must_use]
 pub fn mount_mobile_files_drawer(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
+    view! {
+        MobileFilesDrawer {
+            state: state.clone()
+            tokens: tokens
+        }
+    }
+}
+
+/// Renders the right-anchored Mobile/Tablet Files Explorer slide-over drawer backing [`MobileFilesDrawer`].
+///
+/// # Arguments
+///
+/// - `&AgentClientState` - Shared reactive client state.
+/// - `ThemeTokens` - Active design tokens.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted canonical right slide-over drawer portal handle.
+#[must_use]
+pub(crate) fn render_mobile_files_drawer(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
     let init_tok: ThemeTokens = live_tokens_untracked(tokens);
-    let tree_body: NodeId = mount_code_tree_pane(state, init_tok);
+    let tree_body: NodeId = view! {
+        CodeTreePane {
+            state: state.clone()
+            tokens: init_tok
+        }
+    };
     mount_slide_over_drawer(
         state,
         OverlayLayer::MobileFilesDrawer,

@@ -940,18 +940,50 @@ where
     FMute: Fn(&UiEvent) + 'static,
     FDl: Fn(&UiEvent) + 'static,
 {
-    let (on_min_raw, on_spk_raw, on_end_raw, on_mute_raw, on_dl_raw): (
-        FMin,
-        FSpk,
-        FEnd,
-        FMute,
-        FDl,
-    ) = actions;
-    let on_minimize: Rc<FMin> = Rc::new(on_min_raw);
-    let on_speaker: Rc<FSpk> = Rc::new(on_spk_raw);
-    let on_end: Rc<FEnd> = Rc::new(on_end_raw);
-    let on_mute: Rc<FMute> = Rc::new(on_mute_raw);
-    let on_download: Rc<FDl> = Rc::new(on_dl_raw);
+    let (on_min, on_spk, on_end, on_mute, on_dl): (FMin, FSpk, FEnd, FMute, FDl) = actions;
+    view! {
+        VoiceCallOverlay {
+            snapshot_sig: snapshot_sig
+            speaker_sig: speaker_sig
+            elapsed_sig: elapsed_sig
+            caller_title: caller_title
+            on_minimize: on_min
+            on_toggle_speaker: on_spk
+            on_end_call: on_end
+            on_toggle_mute: on_mute
+            on_download_models: on_dl
+            tokens: tokens
+            reduced_motion: reduced_motion
+        }
+    }
+}
+
+/// Renders the full-screen immersive Voice Call overlay backing [`VoiceCallOverlay`].
+///
+/// # Arguments
+///
+/// - `Signal<VoiceCallSnapshot>` - Reactive voice call snapshot signal.
+/// - `Signal<bool>` - Reactive speaker enabled signal.
+/// - `Signal<u64>` - Reactive elapsed seconds signal.
+/// - `String` - Display caller title.
+/// - `VoiceCallActionHandlers` - Action handler tuple.
+/// - `ThemeTokens` - Active design tokens.
+/// - `bool` - Whether reduced-motion mode is enabled.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted full-screen Voice Call surface handle.
+#[must_use]
+pub(crate) fn render_voice_call_overlay(
+    snapshot_sig: Signal<VoiceCallSnapshot>,
+    speaker_sig: Signal<bool>,
+    elapsed_sig: Signal<u64>,
+    caller_title: String,
+    actions: VoiceCallActionHandlers,
+    tokens: ThemeTokens,
+    reduced_motion: bool,
+) -> NodeId {
+    let (on_minimize, on_speaker, on_end, on_mute, on_download): VoiceCallActionHandlers = actions;
     let (safe_sig, _): (Signal<SafeAreaInsets>, Signal<ThemeMode>) = use_window();
     let vp_sig: Signal<Size> = use_viewport_size();
     let init_tok: ThemeTokens = live_tokens_untracked(tokens);
@@ -986,7 +1018,7 @@ where
     let init_speaker_on: bool = speaker_sig.get_untracked();
     let orb_phase: Rc<Cell<f32>> = Rc::new(Cell::new(0.0));
     let dl_clicked: Rc<Cell<bool>> = Rc::new(Cell::new(init_dl_busy));
-    let cb_min: Rc<FMin> = Rc::clone(&on_minimize);
+    let cb_min: VoiceCallActionHandler = Rc::clone(&on_minimize);
     let (minimize_btn, minimize_icon_canvas): (NodeId, NodeId) = mount_stable_circle_btn(
         VCALL_A11Y_MINIMIZE,
         (VCALL_MINIMIZE_BTN_PX, VCALL_MINIMIZE_ICON_PX),
@@ -1122,7 +1154,7 @@ where
     let dl_label_click: Rc<Cell<Option<NodeId>>> = Rc::clone(&dl_label_slot);
     let dl_clicked_cb: Rc<Cell<bool>> = Rc::clone(&dl_clicked);
     let dl_scene_click: SceneHandle = ctx.get_scene().clone();
-    let cb_download: Rc<FDl> = Rc::clone(&on_download);
+    let cb_download: VoiceCallActionHandler = Rc::clone(&on_download);
     let (download_btn, download_label_node): (NodeId, NodeId) = mount_stable_download_pill(
         init_tok,
         (!init_models_ready, init_dl_busy),
@@ -1160,7 +1192,7 @@ where
             { download_btn }
         }
     };
-    let cb_speaker: Rc<FSpk> = Rc::clone(&on_speaker);
+    let cb_speaker: VoiceCallActionHandler = Rc::clone(&on_speaker);
     let (speaker_btn, speaker_icon_canvas): (NodeId, NodeId) = mount_stable_circle_btn(
         VCALL_A11Y_SPEAKER,
         (VCALL_ACTION_BTN_PX, VCALL_ACTION_ICON_PX),
@@ -1179,7 +1211,7 @@ where
         },
         move |ev: &UiEvent| cb_speaker(ev),
     );
-    let cb_end: Rc<FEnd> = Rc::clone(&on_end);
+    let cb_end: VoiceCallActionHandler = Rc::clone(&on_end);
     let (hangup_btn, hangup_icon_canvas): (NodeId, NodeId) = mount_stable_circle_btn(
         VCALL_A11Y_END_CALL,
         (VCALL_ACTION_BTN_PX, VCALL_ACTION_ICON_PX),
@@ -1190,7 +1222,7 @@ where
         },
         move |ev: &UiEvent| cb_end(ev),
     );
-    let cb_mute: Rc<FMute> = Rc::clone(&on_mute);
+    let cb_mute: VoiceCallActionHandler = Rc::clone(&on_mute);
     let (mute_btn, mute_icon_canvas): (NodeId, NodeId) = mount_stable_circle_btn(
         VCALL_A11Y_MUTE,
         (VCALL_ACTION_BTN_PX, VCALL_ACTION_ICON_PX),
@@ -1603,6 +1635,26 @@ where
 /// - `NodeId` - Mounted floating mini-pill portal handle (hidden until `voice_call_open && voice_call_minimized`).
 #[must_use]
 pub fn mount_voice_call_mini_pill(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
+    view! {
+        VoiceCallMiniPill {
+            state: state.clone()
+            tokens: tokens
+        }
+    }
+}
+
+/// Renders the floating minimized Voice Call mini-pill backing [`VoiceCallMiniPill`].
+///
+/// # Arguments
+///
+/// - `&AgentClientState` - Shared reactive client state.
+/// - `ThemeTokens` - Active design tokens.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted floating mini-pill portal handle.
+#[must_use]
+pub(crate) fn render_voice_call_mini_pill(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
     let ctx: Context = current_context();
     let init_tok: ThemeTokens = live_tokens_untracked(tokens);
     let pal: ThemePalette = init_tok.get_palette();

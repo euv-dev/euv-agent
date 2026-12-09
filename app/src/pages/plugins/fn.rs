@@ -558,12 +558,14 @@ fn mount_plugin_kpi_strip(snapshots: &[PluginStatusSnapshot], tokens: ThemeToken
             tokens: tokens
         }
     };
-    EuvStatGrid::new()
-        .card(core_card)
-        .card(opt_card)
-        .card(imp_card)
-        .card(cap_card)
-        .mount()
+    view! {
+        EuvStatGrid {
+            { core_card }
+            { opt_card }
+            { imp_card }
+            { cap_card }
+        }
+    }
 }
 
 /// Mounts the Dynamic Plugin Import Studio card supporting 1-click sample templates, local folder import, and raw `plugin.json` manifest import.
@@ -718,13 +720,14 @@ fn mount_dynamic_import_studio(
         Width(Length::Percent(100.0))
         Height(Length::Px(PLG_TEXTAREA_HEIGHT_PX))
     };
-    let json_input: NodeId = EuvTextarea::new(
-        state.get_plugin_import_json_input(),
-        PLG_FIELD_JSON_PLACEHOLDER.to_string(),
-        tokens,
-    )
-    .style(json_area_style)
-    .mount();
+    let json_input: NodeId = view! {
+        EuvTextarea {
+            value: state.get_plugin_import_json_input()
+            placeholder: PLG_FIELD_JSON_PLACEHOLDER.to_string()
+            tokens: tokens
+            style: json_area_style
+        }
+    };
     let compact_btn_style: Style = style! {
         Width(Length::FitContent)
         FlexShrink(0.0)
@@ -891,7 +894,11 @@ fn mount_dynamic_import_studio(
         Radius(card_radius)
         geo.get_shadow_xs()
     };
-    let divider: NodeId = EuvDivider::horizontal(tokens).mount();
+    let divider: NodeId = view! {
+        EuvDivider {
+            tokens: tokens
+        }
+    };
     view! {
         column {
             style: studio_card_style
@@ -1294,6 +1301,26 @@ fn mount_plugin_card(
 /// - `NodeId` - Mounted Plugins Manager panel handle.
 #[must_use]
 pub fn mount_plugins_panel(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
+    view! {
+        PluginsPanel {
+            state: state.clone()
+            tokens: tokens
+        }
+    }
+}
+
+/// Renders the plugins center management panel backing [`PluginsPanel`].
+///
+/// # Arguments
+///
+/// - `&AgentClientState` - Shared reactive client state.
+/// - `ThemeTokens` - Active theme tokens snapshot.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted root scene node handle.
+#[must_use]
+pub(crate) fn render_plugins_panel(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
     let live_tok: ThemeTokens = live_tokens_untracked(tokens);
     let pal: ThemePalette = live_tok.get_palette();
     let geo: ThemeGeometry = live_tok.get_geometry();
@@ -1513,7 +1540,11 @@ pub fn mount_plugins_panel(state: &AgentClientState, tokens: ThemeTokens) -> Nod
         Gap(init_gap)
         Padding(init_inner_pad)
     };
-    let divider: NodeId = EuvDivider::horizontal(live_tok).mount();
+    let divider: NodeId = view! {
+        EuvDivider {
+            tokens: live_tok
+        }
+    };
     let scroll_style: Style = style! {
         Width(Length::Percent(100.0))
         FlexGrow(1.0)

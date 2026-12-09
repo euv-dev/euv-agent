@@ -77,3 +77,40 @@ pub struct AgentCallTopologyGraph {
     #[get(type(copy))]
     pub(crate) live_active: bool,
 }
+
+/// Declarative `euv` component rendering the primary Chat conversation, streaming Markdown, and composer panel with `PageRetention::Freeze` retention.
+#[component(retention = Freeze)]
+#[derive(Clone, CustomDebug, Data, Props)]
+pub struct ChatPanel {
+    /// Shared reactive agent client state backing chat turns, attachments, and inspector traces.
+    #[debug(skip)]
+    #[prop(custom)]
+    pub(crate) state: Option<AgentClientState>,
+    /// Active theme tokens snapshot for this render pass.
+    #[get(type(copy))]
+    pub(crate) tokens: ThemeTokens,
+    /// `true` when rendered inside a compact mobile viewport.
+    #[get(type(copy))]
+    pub(crate) is_compact: bool,
+    /// Logical viewport height in pixels.
+    #[get(type(copy))]
+    pub(crate) vp_height: f32,
+}
+
+/// Declarative `euv` component rendering the interactive GPU-vector Agent Call Topology graph panel.
+#[component]
+#[derive(Clone, CustomDebug, Data, Props)]
+pub struct AgentCallTopologyPanel {
+    /// Layered directed topology graph snapshot to visualize.
+    pub(crate) graph: AgentCallTopologyGraph,
+    /// Shared reactive agent client state backing topology node selection.
+    #[debug(skip)]
+    #[prop(custom)]
+    pub(crate) state: Option<AgentClientState>,
+    /// `true` when rendered inside a compact mobile viewport.
+    #[get(type(copy))]
+    pub(crate) is_compact: bool,
+    /// Active theme tokens snapshot for this render pass.
+    #[get(type(copy))]
+    pub(crate) tokens: ThemeTokens,
+}

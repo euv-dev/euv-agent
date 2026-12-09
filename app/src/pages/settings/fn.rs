@@ -178,10 +178,18 @@ fn mount_setting_switch_row(
             tokens: tokens
         }
     };
-    EuvSettingRow::new(label.to_string(), switch_node, tokens)
-        .divider(divider)
-        .style(style! { FlexShrink(0.0) })
-        .mount()
+    let no_shrink_style: Style = style! {
+        FlexShrink(0.0)
+    };
+    view! {
+        EuvSettingRow {
+            title: label.to_string()
+            control: switch_node
+            divider: divider
+            tokens: tokens
+            style: no_shrink_style
+        }
+    }
 }
 
 /// Mounts a labeled [`EuvSegmented`] selector wrapped in [`EuvField`].
@@ -328,10 +336,17 @@ fn mount_workspace_switcher_section(state: &AgentClientState, tokens: ThemeToken
         }
     };
     let loc: AppLocale = state.active_locale_untracked();
-    EuvSection::new(t(loc, I18N_KEY_SET_SEC_WORKSPACE).to_string(), tokens)
-        .style(style! { FlexShrink(0.0) })
-        .child(ws_row)
-        .mount()
+    let no_shrink_style: Style = style! {
+        FlexShrink(0.0)
+    };
+    view! {
+        EuvSection {
+            title: t(loc, I18N_KEY_SET_SEC_WORKSPACE).to_string()
+            tokens: tokens
+            style: no_shrink_style
+            { ws_row }
+        }
+    }
 }
 
 /// Mounts a single live preview swatch card for one of the 17 `euv-ui` design schemes.
@@ -793,13 +808,17 @@ fn mount_language_section(state: &AgentClientState, tokens: ThemeTokens) -> Node
             bind_children: build_lang_body
         }
     };
-    EuvSection::new(
-        t(init_loc, I18N_KEY_LOCALE_SECTION_TITLE).to_string(),
-        tokens,
-    )
-    .style(style! { FlexShrink(0.0) })
-    .child(lang_body)
-    .mount()
+    let no_shrink_style: Style = style! {
+        FlexShrink(0.0)
+    };
+    view! {
+        EuvSection {
+            title: t(init_loc, I18N_KEY_LOCALE_SECTION_TITLE).to_string()
+            tokens: tokens
+            style: no_shrink_style
+            { lang_body }
+        }
+    }
 }
 
 /// Mounts the Appearance customization tab with Interface Language selector, Light/Dark mode, Reset Defaults, and 17-Scheme live preview grid.
@@ -855,13 +874,17 @@ fn mount_appearance_tab(
             bind_children: build_mode_icons
         }
     };
-    let dark_row: NodeId = EuvSettingRow::new(
-        t(loc, I18N_KEY_SET_ROW_DARK).to_string(),
-        mode_icons_host,
-        tokens,
-    )
-    .style(style! { FlexShrink(0.0) })
-    .mount();
+    let no_shrink_style: Style = style! {
+        FlexShrink(0.0)
+    };
+    let dark_row: NodeId = view! {
+        EuvSettingRow {
+            title: t(loc, I18N_KEY_SET_ROW_DARK).to_string()
+            control: mode_icons_host
+            tokens: tokens
+            style: no_shrink_style
+        }
+    };
     let st_reset: AgentClientState = state.clone();
     let on_reset = move |_: &UiEvent| {
         st_reset.reset_preferences();
@@ -873,19 +896,30 @@ fn mount_appearance_tab(
         tokens,
         on_reset,
     );
-    let reset_row: NodeId = EuvSettingRow::new(
-        t(loc, I18N_KEY_SET_BTN_RESET).to_string(),
-        reset_icon_btn,
-        tokens,
-    )
-    .divider(false)
-    .style(style! { FlexShrink(0.0) })
-    .mount();
-    let mode_section: NodeId = EuvSection::new(t(loc, I18N_KEY_SET_SEC_THEME).to_string(), tokens)
-        .style(style! { FlexShrink(0.0) })
-        .child(dark_row)
-        .child(reset_row)
-        .mount();
+    let reset_no_shrink: Style = style! {
+        FlexShrink(0.0)
+    };
+    let reset_row: NodeId = view! {
+        EuvSettingRow {
+            title: t(loc, I18N_KEY_SET_BTN_RESET).to_string()
+            control: reset_icon_btn
+            divider: false
+            tokens: tokens
+            style: reset_no_shrink
+        }
+    };
+    let mode_no_shrink: Style = style! {
+        FlexShrink(0.0)
+    };
+    let mode_section: NodeId = view! {
+        EuvSection {
+            title: t(loc, I18N_KEY_SET_SEC_THEME).to_string()
+            tokens: tokens
+            style: mode_no_shrink
+            { dark_row }
+            { reset_row }
+        }
+    };
     let mode_sig: Signal<ThemeMode> = state.get_theme().get_mode();
     let scheme_sig: Signal<DesignScheme> = state.get_theme().get_scheme();
     let st_grid: AgentClientState = state.clone();
@@ -915,11 +949,17 @@ fn mount_appearance_tab(
             bind_children: build_swatch_grid
         }
     };
-    let schemes_section: NodeId =
-        EuvSection::new(t(loc, I18N_KEY_SET_SEC_SCHEMES).to_string(), tokens)
-            .style(style! { FlexShrink(0.0) })
-            .child(swatch_grid)
-            .mount();
+    let schemes_no_shrink: Style = style! {
+        FlexShrink(0.0)
+    };
+    let schemes_section: NodeId = view! {
+        EuvSection {
+            title: t(loc, I18N_KEY_SET_SEC_SCHEMES).to_string()
+            tokens: tokens
+            style: schemes_no_shrink
+            { swatch_grid }
+        }
+    };
     let col_style: Style = style! {
         Width(Length::Percent(100.0))
         FlexDirection::Column
@@ -1068,11 +1108,18 @@ fn mount_output_level_section(
             bind_children: build_level_guide
         }
     };
-    EuvSection::new(t(loc, I18N_KEY_SET_SEC_OUTPUT_LEVEL).to_string(), tokens)
-        .style(style! { FlexShrink(0.0) })
-        .child(seg_node)
-        .child(guide_host)
-        .mount()
+    let output_no_shrink: Style = style! {
+        FlexShrink(0.0)
+    };
+    view! {
+        EuvSection {
+            title: t(loc, I18N_KEY_SET_SEC_OUTPUT_LEVEL).to_string()
+            tokens: tokens
+            style: output_no_shrink
+            { seg_node }
+            { guide_host }
+        }
+    }
 }
 
 /// Mounts the Agent & Context tab combining Output Display Level, Workspace Directory switcher, Automatic Context Compression thresholds, and the optional `custom_system_persona` editor.
@@ -1180,25 +1227,33 @@ fn mount_persona_tab(
         tokens,
         on_compact_now,
     );
-    let compact_section: NodeId = EuvSection::new(SET_SEC_COMPACT_TITLE.to_string(), tokens)
-        .trailing_action(compact_now_btn)
-        .style(style! { FlexShrink(0.0) })
-        .child(ctx_status_host)
-        .child(auto_compact_row)
-        .child(thresh_field)
-        .child(keep_field)
-        .mount();
+    let compact_no_shrink: Style = style! {
+        FlexShrink(0.0)
+    };
+    let compact_section: NodeId = view! {
+        EuvSection {
+            title: SET_SEC_COMPACT_TITLE.to_string()
+            trailing_actions: vec![compact_now_btn]
+            tokens: tokens
+            style: compact_no_shrink
+            { ctx_status_host }
+            { auto_compact_row }
+            { thresh_field }
+            { keep_field }
+        }
+    };
     let area_style: Style = style! {
         Width(Length::Percent(100.0))
         Height(Length::Px(148.0))
     };
-    let persona_area: NodeId = EuvTextarea::new(
-        persona_draft,
-        SET_FIELD_PERSONA_PLACEHOLDER.to_string(),
-        tokens,
-    )
-    .style(area_style)
-    .mount();
+    let persona_area: NodeId = view! {
+        EuvTextarea {
+            value: persona_draft
+            placeholder: SET_FIELD_PERSONA_PLACEHOLDER.to_string()
+            tokens: tokens
+            style: area_style
+        }
+    };
     let persona_field: NodeId = view! {
         EuvField {
             label: SET_FIELD_PERSONA_LABEL.to_string()
@@ -1253,12 +1308,19 @@ fn mount_persona_tab(
         tokens,
         on_clear,
     );
-    let persona_section: NodeId = EuvSection::new(SET_SEC_PERSONA_TITLE.to_string(), tokens)
-        .trailing_action(clear_btn)
-        .style(style! { FlexShrink(0.0) })
-        .child(status_host)
-        .child(persona_field)
-        .mount();
+    let persona_no_shrink: Style = style! {
+        FlexShrink(0.0)
+    };
+    let persona_section: NodeId = view! {
+        EuvSection {
+            title: SET_SEC_PERSONA_TITLE.to_string()
+            trailing_actions: vec![clear_btn]
+            tokens: tokens
+            style: persona_no_shrink
+            { status_host }
+            { persona_field }
+        }
+    };
     let col_style: Style = style! {
         Width(Length::Percent(100.0))
         FlexDirection::Column
@@ -2273,17 +2335,24 @@ fn mount_a2a_protocol_section(
             bind_children: build_peer_cards
         }
     };
-    EuvSection::new(SET_SEC_A2A_TITLE.to_string(), tokens)
-        .style(style! { FlexShrink(0.0) })
-        .child(status_row)
-        .child(srv_fields_row)
-        .child(srv_actions_row)
-        .child(peer_fields_row)
-        .child(peer_extra_row)
-        .child(peer_actions_row)
-        .child(notice_host)
-        .child(peers_list_host)
-        .mount()
+    let a2a_no_shrink: Style = style! {
+        FlexShrink(0.0)
+    };
+    view! {
+        EuvSection {
+            title: SET_SEC_A2A_TITLE.to_string()
+            tokens: tokens
+            style: a2a_no_shrink
+            { status_row }
+            { srv_fields_row }
+            { srv_actions_row }
+            { peer_fields_row }
+            { peer_extra_row }
+            { peer_actions_row }
+            { notice_host }
+            { peers_list_host }
+        }
+    }
 }
 
 /// Paints an ISO/IEC 18004 QR code matrix into `dl` inside `bounds` with a crisp white quiet zone and dark modules for 100% camera scan reliability in both Light and Dark themes.
@@ -2809,11 +2878,18 @@ fn mount_host_pc_qr_section(state: &AgentClientState, tokens: ThemeTokens) -> No
             bind_children: build_qr_body
         }
     };
-    EuvSection::new(SET_SEC_QR_HOST_TITLE.to_string(), tokens)
-        .trailing_action(hdr_action_slot)
-        .style(style! { FlexShrink(0.0) })
-        .child(qr_body_host)
-        .mount()
+    let qr_no_shrink: Style = style! {
+        FlexShrink(0.0)
+    };
+    view! {
+        EuvSection {
+            title: SET_SEC_QR_HOST_TITLE.to_string()
+            trailing_actions: vec![hdr_action_slot]
+            tokens: tokens
+            style: qr_no_shrink
+            { qr_body_host }
+        }
+    }
 }
 
 /// Mounts the `Pair With a PC` section providing a single-row Pair URI input + `Pair` + `Scan QR` action bar and a reactive list of paired PCs with inline `28px` `New Chat` and `Remove` controls.
@@ -3108,11 +3184,18 @@ fn mount_pair_with_pc_section(state: &AgentClientState, tokens: ThemeTokens) -> 
             bind_children: build_paired_pc_cards
         }
     };
-    EuvSection::new(SET_SEC_PAIR_PC_TITLE.to_string(), tokens)
-        .style(style! { FlexShrink(0.0) })
-        .child(input_row)
-        .child(pcs_list_host)
-        .mount()
+    let pair_no_shrink: Style = style! {
+        FlexShrink(0.0)
+    };
+    view! {
+        EuvSection {
+            title: SET_SEC_PAIR_PC_TITLE.to_string()
+            tokens: tokens
+            style: pair_no_shrink
+            { input_row }
+            { pcs_list_host }
+        }
+    }
 }
 
 /// Mounts the Peer Interop & Execution Safety tab with a 3-tier Approval Policy (`Ask` / `Auto` / `YOLO`), orthogonal read-only Plan Mode toggle, Local Host Bridge, Remote Peer Connection, and A2A Protocol controls.
@@ -3189,16 +3272,31 @@ fn mount_peer_interop_tab(
             tokens: tokens
         }
     };
-    let plan_row: NodeId = EuvSettingRow::new(SET_ROW_PLAN_LABEL.to_string(), plan_switch, tokens)
-        .divider(false)
-        .style(style! { FlexShrink(0.0) })
-        .mount();
-    let perm_section: NodeId = EuvSection::new(SET_SEC_PERM_TITLE.to_string(), tokens)
-        .style(style! { FlexShrink(0.0) })
-        .child(perm_field)
-        .child(policy_hint_host)
-        .child(plan_row)
-        .mount();
+    let plan_no_shrink: Style = style! {
+        FlexShrink(0.0)
+    };
+    let plan_row: NodeId = view! {
+        EuvSettingRow {
+            title: SET_ROW_PLAN_LABEL.to_string()
+            control: plan_switch
+            divider: false
+            tokens: tokens
+            style: plan_no_shrink
+        }
+    };
+    let perm_no_shrink: Style = style! {
+        FlexShrink(0.0)
+    };
+    let perm_section: NodeId = view! {
+        EuvSection {
+            title: SET_SEC_PERM_TITLE.to_string()
+            tokens: tokens
+            style: perm_no_shrink
+            { perm_field }
+            { policy_hint_host }
+            { plan_row }
+        }
+    };
     let bind_input: NodeId = view! {
         EuvInput {
             value: state.get_host_bind_input()
@@ -3319,13 +3417,19 @@ fn mount_peer_interop_tab(
             }
         }
     };
-    let host_section: NodeId = EuvSection::new(SET_SEC_HOST_TITLE.to_string(), tokens)
-        .trailing_action(start_btn)
-        .trailing_action(stop_btn)
-        .style(style! { FlexShrink(0.0) })
-        .child(host_badge_host)
-        .child(host_fields_row)
-        .mount();
+    let host_no_shrink: Style = style! {
+        FlexShrink(0.0)
+    };
+    let host_section: NodeId = view! {
+        EuvSection {
+            title: SET_SEC_HOST_TITLE.to_string()
+            trailing_actions: vec![start_btn, stop_btn]
+            tokens: tokens
+            style: host_no_shrink
+            { host_badge_host }
+            { host_fields_row }
+        }
+    };
     let endpoint_input: NodeId = view! {
         EuvInput {
             value: state.get_peer_endpoint_input()
@@ -3405,12 +3509,18 @@ fn mount_peer_interop_tab(
         tokens,
         on_disconnect,
     );
-    let remote_section: NodeId = EuvSection::new(SET_SEC_REMOTE_TITLE.to_string(), tokens)
-        .trailing_action(sync_btn)
-        .trailing_action(disc_btn)
-        .style(style! { FlexShrink(0.0) })
-        .child(endpoint_field)
-        .mount();
+    let remote_no_shrink: Style = style! {
+        FlexShrink(0.0)
+    };
+    let remote_section: NodeId = view! {
+        EuvSection {
+            title: SET_SEC_REMOTE_TITLE.to_string()
+            trailing_actions: vec![sync_btn, disc_btn]
+            tokens: tokens
+            style: remote_no_shrink
+            { endpoint_field }
+        }
+    };
     let persistent_card: NodeId = mount_persistent_storage_card(state, tokens);
     let cfg_path_row: NodeId = mount_storage_path_row(
         SET_ROW_CONFIG_PATH_LABEL,
@@ -3428,13 +3538,20 @@ fn mount_peer_interop_tab(
         state,
         tokens,
     );
-    let storage_section: NodeId = EuvSection::new(SET_SEC_STORAGE_TITLE.to_string(), tokens)
-        .subtitle(SET_SEC_STORAGE_SUB.to_string())
-        .style(style! { FlexShrink(0.0) })
-        .child(persistent_card)
-        .child(cfg_path_row)
-        .child(sec_path_row)
-        .mount();
+    let storage_no_shrink: Style = style! {
+        FlexShrink(0.0)
+    };
+    let storage_section: NodeId = view! {
+        EuvSection {
+            title: SET_SEC_STORAGE_TITLE.to_string()
+            subtitle: SET_SEC_STORAGE_SUB.to_string()
+            tokens: tokens
+            style: storage_no_shrink
+            { persistent_card }
+            { cfg_path_row }
+            { sec_path_row }
+        }
+    };
     let a2a_section: NodeId =
         mount_a2a_protocol_section(state, tokens, pair_row_style, pair_cell_style);
     let qr_host_section: NodeId = mount_host_pc_qr_section(state, tokens);
@@ -3471,6 +3588,26 @@ fn mount_peer_interop_tab(
 /// - `NodeId` - Mounted tabbed settings studio body handle.
 #[must_use]
 pub fn mount_settings_modal_body(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
+    view! {
+        SettingsModalBody {
+            state: state.clone()
+            tokens: tokens
+        }
+    }
+}
+
+/// Renders the settings and peer interop modal body backing [`SettingsModalBody`].
+///
+/// # Arguments
+///
+/// - `&AgentClientState` - Shared reactive client state.
+/// - `ThemeTokens` - Active theme tokens snapshot.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted root scene node handle.
+#[must_use]
+pub(crate) fn render_settings_modal_body(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
     let tokens: ThemeTokens = live_tokens_untracked(tokens);
     let init_prefs: UserPreferences = state.get_user_preferences().get_untracked();
     let init_mode: ThemeMode = state.get_theme().get_mode().get_untracked();

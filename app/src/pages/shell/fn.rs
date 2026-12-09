@@ -782,7 +782,11 @@ pub(crate) fn mount_compact_config_modal(
             { close_btn }
         }
     };
-    let divider: NodeId = EuvDivider::horizontal(init_tok).mount();
+    let divider: NodeId = view! {
+        EuvDivider {
+            tokens: init_tok
+        }
+    };
     let body_wrap_style: Style = style! {
         Width(Length::Percent(100.0))
         FlexShrink(1.0)
@@ -1322,7 +1326,11 @@ pub(crate) fn mount_slide_over_drawer(
             }
         }
     };
-    let hdr_div: NodeId = EuvDivider::horizontal(init_tok).mount();
+    let hdr_div: NodeId = view! {
+        EuvDivider {
+            tokens: init_tok
+        }
+    };
     let body_wrap_style: Style = style! {
         Width(Length::Percent(100.0))
         FlexGrow(1.0)
@@ -1843,7 +1851,12 @@ pub(crate) fn mount_slide_over_drawer(
 pub(crate) fn mount_tablet_history_drawer(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
     let init_tok: ThemeTokens = live_tokens_untracked(tokens);
     let loc: AppLocale = state.active_locale_untracked();
-    let history_body: NodeId = mount_history_pane(state, init_tok);
+    let history_body: NodeId = view! {
+        HistoryPane {
+            state: state.clone()
+            tokens: init_tok
+        }
+    };
     mount_slide_over_drawer(
         state,
         OverlayLayer::TabletHistoryDrawer,
@@ -2069,7 +2082,11 @@ fn mount_new_chat_target_picker_overlay(state: &AgentClientState, tokens: ThemeT
                 { close_btn }
             }
         };
-        let top_div: NodeId = EuvDivider::horizontal(live_tok).mount();
+        let top_div: NodeId = view! {
+            EuvDivider {
+                tokens: live_tok
+            }
+        };
         let opt_radius: f32 = lg.get_radius_md();
         let opt_border_w: f32 = lg.get_border_width();
         let opt_border_col: Color = lp.get_border();
@@ -2313,7 +2330,11 @@ fn mount_new_chat_target_picker_overlay(state: &AgentClientState, tokens: ThemeT
             },
             (),
         );
-        let bot_div: NodeId = EuvDivider::horizontal(live_tok).mount();
+        let bot_div: NodeId = view! {
+            EuvDivider {
+                tokens: live_tok
+            }
+        };
         let footer_btn_style: Style = style! {
             Width(Length::Percent(100.0))
             Height(Length::Px(SHELL_PICKER_FOOTER_H_PX))
@@ -2965,7 +2986,11 @@ pub(crate) fn mount_workspace_header(
             .get_auto_hide_chrome_on_scroll()
         && hdr_view_sig.get_untracked().as_str() == VIEW_ID_CORE_CHAT
         && !hdr_kb_sig.get_untracked();
-    let bottom_divider: NodeId = EuvDivider::horizontal(init_tok).mount();
+    let bottom_divider: NodeId = view! {
+        EuvDivider {
+            tokens: init_tok
+        }
+    };
     let div_wrap_style: Style = style! {
         Width(Length::Percent(100.0))
         Padding(Edges::new(0.0, init_div_r, 0.0, init_div_l))
@@ -3126,8 +3151,15 @@ pub(crate) fn mount_center_stage(
         } else {
             live_tokens_untracked(init_tok)
         };
-        let child: NodeId =
-            mount_plugin_view(&active_vid, &st_body, live_tok, is_compact, vp_height);
+        let child: NodeId = view! {
+            PluginView {
+                view_id: active_vid.as_str()
+                state: st_body.clone()
+                tokens: live_tok
+                is_compact: is_compact
+                vp_height: vp_height
+            }
+        };
         let prev_opt: Option<String> = prev_vid.borrow_mut().replace(active_vid.clone());
         let view_switched: bool = prev_opt
             .as_deref()
@@ -3190,7 +3222,7 @@ pub(crate) fn mount_center_stage(
             Gap(SPACE_XS)
             Padding(Edges::new(4.0, SPACE_MD, 4.0, SPACE_MD))
             Background(lp.get_card())
-            Border::new(1.0, lp.get_border())
+            Border::new(SHELL_WORKSPACE_BORDER_PX, lp.get_border())
             FlexShrink(0.0)
         };
         let bar: NodeId = view! {
@@ -3420,11 +3452,13 @@ fn mount_export_modal_body(state: &AgentClientState, tokens: ThemeTokens) -> Nod
                 on_click: on_share
             }
         };
-        let actions_row: NodeId = EuvActionRow::new()
-            .child(save_btn)
-            .child(copy_btn)
-            .child(share_btn)
-            .mount();
+        let actions_row: NodeId = view! {
+            EuvActionRow {
+                { save_btn }
+                { copy_btn }
+                { share_btn }
+            }
+        };
         let body_col_style: Style = style! {
             Width(Length::Percent(100.0))
             FlexDirection::Column
@@ -4102,18 +4136,26 @@ fn mount_docked_code_split(
         FlexDirection::Column
         Overflow::Hidden
     };
-    let editor: NodeId = mount_code_editor_surface(state, tokens, false);
+    let editor: NodeId = view! {
+        CodeEditorSurface {
+            state: state.clone()
+            tokens: tokens
+            is_mobile: false
+        }
+    };
     let wrap: NodeId = view! {
         column {
             style: code_wrap_style
             { editor }
         }
     };
-    let divider: NodeId = EuvDivider::vertical(tokens).mount();
+    let divider: NodeId = view! {
+        { EuvDivider::vertical(tokens) }
+    };
     (divider, wrap)
 }
 
-/// Mounts the complete single-page Codex-style responsive workspace root adapting across Desktop, Tablet, and Mobile viewports with canonical drawers, swipe gestures, and Android IME keyboard lift.
+/// Mounts the complete single-page Codex-style responsive workspace root via declarative [`AgentWorkspaceRoot`].
 ///
 /// # Arguments
 ///
@@ -4124,12 +4166,32 @@ fn mount_docked_code_split(
 /// - `NodeId` - Root scene node handle.
 #[must_use]
 pub fn mount_agent_root(state: &AgentClientState) -> NodeId {
+    view! {
+        AgentWorkspaceRoot {
+            state: state.clone()
+        }
+    }
+}
+
+/// Renders the complete single-page Codex-style responsive workspace root adapting across Desktop, Tablet, and Mobile viewports with canonical drawers, swipe gestures, and Android IME keyboard lift.
+///
+/// # Arguments
+///
+/// - `&AgentClientState` - Shared reactive client state.
+///
+/// # Returns
+///
+/// - `NodeId` - Root scene node handle.
+#[must_use]
+pub(crate) fn render_agent_root(state: &AgentClientState) -> NodeId {
     provide_theme(state.get_theme().clone());
+    let runtime_store_sig: Signal<WorkspaceRuntimeStore> =
+        state!(global WorkspaceRuntimeStore = WorkspaceRuntimeStore::default());
     let tokens: ThemeTokens = untracked(|| state.get_theme().get_tokens().get());
     let pal: ThemePalette = tokens.get_palette();
     let root_style: Style = style! {
-        Width(Length::Percent(100.0))
-        Height(Length::Percent(100.0))
+        Width(Length::Percent(SHELL_WORKSPACE_FULL_PERCENT))
+        Height(Length::Percent(SHELL_WORKSPACE_FULL_PERCENT))
         FlexDirection::Column
         Background(pal.get_background())
     };
@@ -4198,14 +4260,21 @@ pub fn mount_agent_root(state: &AgentClientState) -> NodeId {
                         Height(Length::Percent(100.0))
                         FlexShrink(0.0)
                     };
-                    let inner: NodeId = mount_history_pane(&st_shell, live_tok);
+                    let inner: NodeId = view! {
+                        HistoryPane {
+                            state: st_shell.clone()
+                            tokens: live_tok
+                        }
+                    };
                     let wrap: NodeId = view! {
                         column {
                             style: left_wrap_style
                             { inner }
                         }
                     };
-                    let divider: NodeId = EuvDivider::vertical(live_tok).mount();
+                    let divider: NodeId = view! {
+                        { EuvDivider::vertical(live_tok) }
+                    };
                     Some((wrap, divider))
                 } else {
                     None
@@ -4223,14 +4292,21 @@ pub fn mount_agent_root(state: &AgentClientState) -> NodeId {
                         Height(Length::Percent(100.0))
                         FlexShrink(0.0)
                     };
-                    let inner: NodeId = mount_code_tree_pane(&st_shell, live_tok);
+                    let inner: NodeId = view! {
+                        CodeTreePane {
+                            state: st_shell.clone()
+                            tokens: live_tok
+                        }
+                    };
                     let wrap: NodeId = view! {
                         column {
                             style: right_wrap_style
                             { inner }
                         }
                     };
-                    let divider: NodeId = EuvDivider::vertical(live_tok).mount();
+                    let divider: NodeId = view! {
+                        { EuvDivider::vertical(live_tok) }
+                    };
                     Some((divider, wrap))
                 } else {
                     None
@@ -4296,7 +4372,12 @@ pub fn mount_agent_root(state: &AgentClientState) -> NodeId {
                     let child: NodeId = match pane {
                         MobileWorkspacePane::History => {
                             let cur_tok: ThemeTokens = live_tokens_untracked(live_tok);
-                            mount_history_pane(&st_m, cur_tok)
+                            view! {
+                                HistoryPane {
+                                    state: st_m.clone()
+                                    tokens: cur_tok
+                                }
+                            }
                         }
                         MobileWorkspacePane::Chat | MobileWorkspacePane::Tools => {
                             let vid: String = active_vid_m.get();
@@ -4305,7 +4386,15 @@ pub fn mount_agent_root(state: &AgentClientState) -> NodeId {
                             } else {
                                 live_tokens_untracked(live_tok)
                             };
-                            mount_plugin_view(&vid, &st_m, cur_tok, true, vp_h)
+                            view! {
+                                PluginView {
+                                    view_id: vid.as_str()
+                                    state: st_m.clone()
+                                    tokens: cur_tok
+                                    is_compact: true
+                                    vp_height: vp_h
+                                }
+                            }
                         }
                     };
                     vec![child]
@@ -4356,8 +4445,14 @@ pub fn mount_agent_root(state: &AgentClientState) -> NodeId {
     let exit_toast_slot: Rc<Cell<Option<(NodeId, NodeId)>>> = Rc::new(Cell::new(None));
     let ctx_back_eff: Context = ctx.clone();
     let (global_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
-        let _: Effect = Effect::new(move || {
-            let seq: u64 = sys_back_sig.get();
+        let _: Effect = on!(WorkspaceNoticeEvent => move |ev: &WorkspaceNoticeEvent| {
+            let mut next: WorkspaceRuntimeStore = runtime_store_sig.get_untracked();
+            next.set_notice_count(next.get_notice_count().saturating_add(1));
+            next.set_last_notice_source(ev.get_source().clone());
+            next.set_last_notice_message(ev.get_message().clone());
+            let _: bool = runtime_store_sig.set(next);
+        });
+        let _: Effect = watch!((sys_back_sig) => move |seq: u64| {
             if seq != last_back_seq.replace(seq) {
                 dispatch_unified_system_back(
                     &st_back,
@@ -4370,17 +4465,17 @@ pub fn mount_agent_root(state: &AgentClientState) -> NodeId {
                 );
             }
         });
-        let _: Effect = Effect::new(move || {
+        let _: Effect = watch!((vp_sig) => move |vp_sz: Size| {
             let next_mode: WorkspaceViewportMode =
-                AgentClientState::classify_viewport(vp_sig.get().get_width());
+                AgentClientState::classify_viewport(vp_sz.get_width());
             let _: bool = vp_mode_sig.set_if_changed(next_mode);
         });
-        let _: Effect = Effect::new(move || {
+        let _: Effect = watch!(move || {
             let kb_vis: bool = kb_vis_sig.get();
             let raw_kb_h: f32 = kb_h_sig.get();
-            let safe_b: f32 = safe_area_sig.get().get_bottom();
+            let safe_a: SafeAreaInsets = safe_area_sig.get();
             let next_bottom: f32 =
-                compute_workspace_keyboard_bottom_padding(kb_vis, raw_kb_h, safe_b);
+                compute_workspace_keyboard_bottom_padding(kb_vis, raw_kb_h, safe_a.get_bottom());
             handle_kb.with_write(
                 |tree: &mut SceneTree| {
                     if let Some(node) = tree.get_node_mut(workspace_shell) {
@@ -4396,22 +4491,19 @@ pub fn mount_agent_root(state: &AgentClientState) -> NodeId {
                 (),
             );
         });
-        let _: Effect = Effect::new(move || {
-            let snaps: Vec<PluginStatusSnapshot> = snaps_watch_sig.get();
+        let _: Effect = watch!((snaps_watch_sig) => move |snaps: Vec<PluginStatusSnapshot>| {
             let enabled: bool = snaps.iter().any(|s: &PluginStatusSnapshot| {
                 s.get_manifest().get_id() == PLUGIN_ID_BUILTIN_EXPLORER && s.get_enabled()
             });
             let _: bool = explorer_enabled_sig.set_if_changed(enabled);
         });
-        let _: Effect = Effect::new(move || {
-            let width_px: f32 = prefs_watch_sig.get().get_sidebar_width_px();
-            let _: bool = sidebar_w_sig.set_if_changed(width_px);
+        let _: Effect = watch!((prefs_watch_sig) => move |prefs: UserPreferences| {
+            let _: bool = sidebar_w_sig.set_if_changed(prefs.get_sidebar_width_px());
         });
-        let _: Effect = Effect::new(move || {
-            set_reduced_motion(reduced_motion_sig.get());
+        let _: Effect = watch!((reduced_motion_sig) => move |reduced: bool| {
+            set_reduced_motion(reduced);
         });
-        Effect::new(move || {
-            let tab_key: String = mobile_nav_sig.get();
+        watch!((mobile_nav_sig) => move |tab_key: String| {
             st_nav_watch.select_mobile_tab(&tab_key);
         })
     });
@@ -4419,7 +4511,12 @@ pub fn mount_agent_root(state: &AgentClientState) -> NodeId {
         state,
         state.get_settings_modal_open(),
         |st: &AgentClientState, tok: ThemeTokens| {
-            let body: NodeId = mount_settings_modal_body(st, tok);
+            let body: NodeId = view! {
+                SettingsModalBody {
+                    state: st.clone()
+                    tokens: tok
+                }
+            };
             mount_compact_config_modal(
                 st,
                 OverlayLayer::SettingsModal,
@@ -4438,15 +4535,37 @@ pub fn mount_agent_root(state: &AgentClientState) -> NodeId {
     let mobile_files_slot: NodeId = mount_lazy_overlay_slot(
         state,
         state.get_mobile_files_drawer_open(),
-        mount_mobile_files_drawer,
+        |st: &AgentClientState, tok: ThemeTokens| {
+            view! {
+                MobileFilesDrawer {
+                    state: st.clone()
+                    tokens: tok
+                }
+            }
+        },
     );
-    let code_modal_slot: NodeId =
-        mount_lazy_overlay_slot(state, state.get_code_modal_open(), mount_code_viewer_modal);
+    let code_modal_slot: NodeId = mount_lazy_overlay_slot(
+        state,
+        state.get_code_modal_open(),
+        |st: &AgentClientState, tok: ThemeTokens| {
+            view! {
+                CodeViewerModal {
+                    state: st.clone()
+                    tokens: tok
+                }
+            }
+        },
+    );
     let models_slot: NodeId = mount_lazy_overlay_slot(
         state,
         state.get_models_modal_open(),
         |st: &AgentClientState, tok: ThemeTokens| {
-            let body: NodeId = mount_models_modal_body(st, tok);
+            let body: NodeId = view! {
+                ModelsModalBody {
+                    state: st.clone()
+                    tokens: tok
+                }
+            };
             mount_compact_config_modal(
                 st,
                 OverlayLayer::ModelsModal,
@@ -4461,7 +4580,12 @@ pub fn mount_agent_root(state: &AgentClientState) -> NodeId {
         state,
         state.get_command_palette_open(),
         |st: &AgentClientState, tok: ThemeTokens| {
-            let body: NodeId = mount_command_palette_body(st, tok);
+            let body: NodeId = view! {
+                CommandPaletteBody {
+                    state: st.clone()
+                    tokens: tok
+                }
+            };
             mount_compact_config_modal(
                 st,
                 OverlayLayer::CommandPalette,
@@ -4489,28 +4613,28 @@ pub fn mount_agent_root(state: &AgentClientState) -> NodeId {
                 .map(|p: &ModelProviderProfile| p.get_name().clone())
                 .filter(|name: &String| !name.trim().is_empty())
                 .unwrap_or_else(|| VCALL_TITLE.to_string());
-            let body: NodeId = mount_voice_call_overlay(
-                st.get_voice_call_snapshot(),
-                st.get_voice_call_speaker_enabled(),
-                st.get_voice_call_elapsed_secs(),
-                caller_title,
-                (
-                    move |_: &UiEvent| st_min.minimize_voice_call(),
-                    move |_: &UiEvent| st_spk.toggle_voice_call_speaker(),
-                    move |_: &UiEvent| st_end.end_voice_call(),
-                    move |_: &UiEvent| st_mute.toggle_voice_call_mute(),
-                    move |_: &UiEvent| {
+            let body: NodeId = view! {
+                VoiceCallOverlay {
+                    snapshot_sig: st.get_voice_call_snapshot()
+                    speaker_sig: st.get_voice_call_speaker_enabled()
+                    elapsed_sig: st.get_voice_call_elapsed_secs()
+                    caller_title: caller_title
+                    on_minimize: move |_: &UiEvent| st_min.minimize_voice_call()
+                    on_toggle_speaker: move |_: &UiEvent| st_spk.toggle_voice_call_speaker()
+                    on_end_call: move |_: &UiEvent| st_end.end_voice_call()
+                    on_toggle_mute: move |_: &UiEvent| st_mute.toggle_voice_call_mute()
+                    on_download_models: move |_: &UiEvent| {
                         let mut snap: VoiceCallSnapshot =
                             st_dl.get_voice_call_snapshot().get_untracked();
                         let _: &mut VoiceCallSnapshot =
                             snap.set_status_hint(SHELL_VCALL_DOWNLOADING_HINT.to_string());
                         let _: bool = st_dl.get_voice_call_snapshot().set(snap);
                         st_dl.download_default_voice_call_models();
-                    },
-                ),
-                tok,
-                reduced,
-            );
+                    }
+                    tokens: tok
+                    reduced_motion: reduced
+                }
+            };
             mount_fullscreen_overlay(
                 st,
                 OverlayLayer::VoiceCallOverlay,
@@ -4522,7 +4646,12 @@ pub fn mount_agent_root(state: &AgentClientState) -> NodeId {
             )
         },
     );
-    let voice_call_mini_pill: NodeId = mount_voice_call_mini_pill(state, tokens);
+    let voice_call_mini_pill: NodeId = view! {
+        VoiceCallMiniPill {
+            state: state.clone()
+            tokens: tokens
+        }
+    };
     let dynamic_webview_slot: NodeId = mount_lazy_overlay_slot(
         state,
         state.get_dynamic_webview_open(),
@@ -4534,13 +4663,14 @@ pub fn mount_agent_root(state: &AgentClientState) -> NodeId {
             } else {
                 raw_title
             };
-            let sheet_root: NodeId = EuvWebViewSheet::new(
-                st.get_dynamic_webview_open(),
-                st.get_dynamic_webview_url(),
-                title,
-                live_tok,
-            )
-            .mount();
+            let sheet_root: NodeId = view! {
+                EuvWebViewSheet {
+                    open: st.get_dynamic_webview_open()
+                    url: st.get_dynamic_webview_url()
+                    title: title
+                    tokens: live_tok
+                }
+            };
             let ctx_wv: Context = current_context();
             let safe_wv_sig: Signal<SafeAreaInsets> = ctx_wv.get_safe_area();
             let vp_wv_sig: Signal<Size> = ctx_wv.get_viewport_size();

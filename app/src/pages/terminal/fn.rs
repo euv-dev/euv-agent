@@ -723,6 +723,26 @@ fn mount_expandable_log_row(
 /// - `NodeId` - Mounted terminal workbench panel handle.
 #[must_use]
 pub fn mount_terminal_panel(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
+    view! {
+        TerminalPanel {
+            state: state.clone()
+            tokens: tokens
+        }
+    }
+}
+
+/// Renders the terminal and YOLO command execution panel backing [`TerminalPanel`].
+///
+/// # Arguments
+///
+/// - `&AgentClientState` - Shared reactive client state.
+/// - `ThemeTokens` - Active theme tokens snapshot.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted root scene node handle.
+#[must_use]
+pub(crate) fn render_terminal_panel(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
     let pal: ThemePalette = tokens.get_palette();
     let geo: ThemeGeometry = tokens.get_geometry();
     let initial_mode: PermissionMode = state.get_permission_policy().get_untracked().get_mode();

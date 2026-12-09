@@ -222,6 +222,26 @@ where
 /// - `NodeId` - Mounted Command Palette body node handle.
 #[must_use]
 pub fn mount_command_palette_body(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
+    view! {
+        CommandPaletteBody {
+            state: state.clone()
+            tokens: tokens
+        }
+    }
+}
+
+/// Renders the unified command palette modal body backing [`CommandPaletteBody`].
+///
+/// # Arguments
+///
+/// - `&AgentClientState` - Shared reactive client state.
+/// - `ThemeTokens` - Active theme tokens snapshot.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted root scene node handle.
+#[must_use]
+pub(crate) fn render_command_palette_body(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
     let live_tok: ThemeTokens = live_tokens_untracked(tokens);
     let pal: ThemePalette = live_tok.get_palette();
     let geo: ThemeGeometry = live_tok.get_geometry();
@@ -287,7 +307,11 @@ pub fn mount_command_palette_body(state: &AgentClientState, tokens: ThemeTokens)
             }
         }
     };
-    let top_divider: NodeId = EuvDivider::horizontal(live_tok).mount();
+    let top_divider: NodeId = view! {
+        EuvDivider {
+            tokens: live_tok
+        }
+    };
     let snaps_sig: Signal<Vec<PluginStatusSnapshot>> = state.get_plugin_snapshots();
     let store_sig: Signal<ModelConfigStore> = state.get_model_store();
     let mode_sig: Signal<ThemeMode> = state.get_theme().get_mode();

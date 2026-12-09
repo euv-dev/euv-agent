@@ -711,6 +711,26 @@ fn build_remote_pc_thread_badge(pc_name: &str, row_eff_bg: Color, lp: ThemePalet
 /// - `NodeId` - Mounted left conversation history sidebar column handle.
 #[must_use]
 pub fn mount_history_pane(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
+    view! {
+        HistoryPane {
+            state: state.clone()
+            tokens: tokens
+        }
+    }
+}
+
+/// Renders the conversation history sidebar pane backing [`HistoryPane`].
+///
+/// # Arguments
+///
+/// - `&AgentClientState` - Shared reactive client state.
+/// - `ThemeTokens` - Active theme tokens snapshot.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted root scene node handle.
+#[must_use]
+pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
     let init_tok: ThemeTokens = live_tokens_untracked(tokens);
     let pal: ThemePalette = init_tok.get_palette();
     let st_new: AgentClientState = state.clone();
@@ -1021,7 +1041,11 @@ pub fn mount_history_pane(state: &AgentClientState, tokens: ThemeTokens) -> Node
             }
         }
     };
-    let mid_divider: NodeId = EuvDivider::horizontal(init_tok).mount();
+    let mid_divider: NodeId = view! {
+        EuvDivider {
+            tokens: init_tok
+        }
+    };
     let multi_select_sig: Signal<bool> = state.get_history_multi_select();
     let selected_ids_sig: Signal<BTreeSet<String>> = state.get_history_selected_ids();
     let locale_head_sig: Signal<AppLocale> = state.get_active_locale();
@@ -1128,33 +1152,42 @@ pub fn mount_history_pane(state: &AgentClientState, tokens: ThemeTokens) -> Node
             selected_count,
         );
         let st_cancel: AgentClientState = st_bar.clone();
-        let cancel_btn: NodeId = EuvButton::new(cancel_text, live_tok)
-            .ghost()
-            .small()
-            .on_click(move |_: &UiEvent| {
-                st_cancel.exit_history_multi_select();
-            })
-            .mount();
-        let st_all: AgentClientState = st_bar.clone();
-        let select_all_btn: NodeId = EuvButton::new(select_all_text, live_tok)
-            .outline()
-            .small()
-            .on_click(move |_: &UiEvent| {
-                st_all.toggle_history_select_all();
-            })
-            .mount();
-        let st_del: AgentClientState = st_bar.clone();
-        let delete_btn: NodeId = EuvButton::new(delete_text, live_tok)
-            .destructive()
-            .small()
-            .disabled(selected_count == 0)
-            .on_click(move |_: &UiEvent| {
-                if st_del.get_history_selected_ids().get_untracked().is_empty() {
-                    return;
+        let cancel_btn: NodeId = view! {
+            EuvButton {
+                label: cancel_text
+                tokens: live_tok
+                ghost()
+                small()
+                on_click: move |_: &UiEvent| {
+                    st_cancel.exit_history_multi_select();
                 }
-                let _: usize = st_del.delete_selected_history_threads();
-            })
-            .mount();
+            }
+        };
+        let st_all: AgentClientState = st_bar.clone();
+        let select_all_btn: NodeId = view! {
+            EuvButton {
+                label: select_all_text
+                tokens: live_tok
+                outline()
+                small()
+                on_click: move |_: &UiEvent| {
+                    st_all.toggle_history_select_all();
+                }
+            }
+        };
+        let st_del: AgentClientState = st_bar.clone();
+        let delete_btn: NodeId = view! {
+            EuvButton {
+                label: delete_text
+                tokens: live_tok
+                destructive()
+                small()
+                disabled: selected_count == 0
+                on_click: move |_: &UiEvent| {
+                    let _: usize = st_del.delete_selected_history_threads();
+                }
+            }
+        };
         let bar_bg: Color = blend_over(
             lp.get_primary().with_alpha(HIST_TOOLBAR_BG_ALPHA),
             lp.get_card(),
@@ -1619,7 +1652,11 @@ pub fn mount_history_pane(state: &AgentClientState, tokens: ThemeTokens) -> Node
             }
         }
     };
-    let footer_divider: NodeId = EuvDivider::horizontal(init_tok).mount();
+    let footer_divider: NodeId = view! {
+        EuvDivider {
+            tokens: init_tok
+        }
+    };
     let st_models: AgentClientState = state.clone();
     let on_models = move |_: &UiEvent| {
         st_models.exit_history_multi_select();

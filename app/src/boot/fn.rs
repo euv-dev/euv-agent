@@ -139,7 +139,13 @@ pub fn create_agent_app_with_viewport(
     let state: AgentClientState =
         AgentClientState::initialize(workspace_root, user_home, dev_platform, permission_mode);
     let mount_state: AgentClientState = state.clone();
-    let _: NodeId = app.mount(move || mount_agent_root(&mount_state));
+    let _: NodeId = app.mount(move || {
+        view! {
+            AgentWorkspaceRoot {
+                state: mount_state.clone()
+            }
+        }
+    });
     Ok((app, state))
 }
 
@@ -211,7 +217,13 @@ pub fn create_agent_app_for_platform_with_home(
         spec.get_permission_mode(),
     );
     let mount_state: AgentClientState = state.clone();
-    let _: NodeId = app.mount(move || mount_agent_root(&mount_state));
+    let _: NodeId = app.mount(move || {
+        view! {
+            AgentWorkspaceRoot {
+                state: mount_state.clone()
+            }
+        }
+    });
     Ok((app, state))
 }
 

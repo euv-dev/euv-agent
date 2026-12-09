@@ -299,6 +299,26 @@ fn mount_expanded_skill_files_drawer(
 /// - `NodeId` - Mounted read-only Skills & MCP inspector container handle.
 #[must_use]
 pub fn mount_progressive_panel(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
+    view! {
+        ProgressivePanel {
+            state: state.clone()
+            tokens: tokens
+        }
+    }
+}
+
+/// Renders the progressive rules and skills panel backing [`ProgressivePanel`].
+///
+/// # Arguments
+///
+/// - `&AgentClientState` - Shared reactive client state.
+/// - `ThemeTokens` - Active theme tokens snapshot.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted root scene node handle.
+#[must_use]
+pub(crate) fn render_progressive_panel(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
     let tokens: ThemeTokens = live_tokens_untracked(tokens);
     let pal: ThemePalette = tokens.get_palette();
     let geo: ThemeGeometry = tokens.get_geometry();
@@ -385,7 +405,11 @@ pub fn mount_progressive_panel(state: &AgentClientState, tokens: ThemeTokens) ->
             }
         }
     };
-    let header_div: NodeId = EuvDivider::horizontal(tokens).mount();
+    let header_div: NodeId = view! {
+        EuvDivider {
+            tokens: tokens
+        }
+    };
     let prog_sig: Signal<ProgressiveContextState> = state.get_progressive_state();
     let expanded_skills: Signal<BTreeSet<String>> = Signal::new(BTreeSet::new());
     let st_view: AgentClientState = state.clone();
@@ -570,7 +594,12 @@ pub fn mount_progressive_panel(state: &AgentClientState, tokens: ThemeTokens) ->
             }
             return nodes;
         }
-        let skills_mgr: NodeId = mount_skills_manager_section(&st_view, live_tok);
+        let skills_mgr: NodeId = view! {
+            SkillsManagerSection {
+                state: st_view.clone()
+                tokens: live_tok
+            }
+        };
         if prog.get_discovered().is_empty() {
             let empty: NodeId = view! {
                 EuvEmpty {

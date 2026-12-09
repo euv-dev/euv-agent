@@ -1156,6 +1156,29 @@ fn mount_managed_skill_card(
 /// - `NodeId` - Mounted responsive Skills Manager container ready to embed in the Skills panel.
 #[must_use]
 pub fn mount_skills_manager_section(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
+    view! {
+        SkillsManagerSection {
+            state: state.clone()
+            tokens: tokens
+        }
+    }
+}
+
+/// Renders the skills registry manager section backing [`SkillsManagerSection`].
+///
+/// # Arguments
+///
+/// - `&AgentClientState` - Shared reactive client state.
+/// - `ThemeTokens` - Active theme tokens snapshot.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted root scene node handle.
+#[must_use]
+pub(crate) fn render_skills_manager_section(
+    state: &AgentClientState,
+    tokens: ThemeTokens,
+) -> NodeId {
     let tokens: ThemeTokens = live_tokens_untracked(tokens);
     let pal: ThemePalette = tokens.get_palette();
     let geo: ThemeGeometry = tokens.get_geometry();

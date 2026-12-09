@@ -699,6 +699,26 @@ fn mount_task_detail_inspector(
 /// - `NodeId` - Mounted scrollable Scheduled Tasks panel handle.
 #[must_use]
 pub fn mount_schedules_panel(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
+    view! {
+        SchedulesPanel {
+            state: state.clone()
+            tokens: tokens
+        }
+    }
+}
+
+/// Renders the scheduled tasks management panel backing [`SchedulesPanel`].
+///
+/// # Arguments
+///
+/// - `&AgentClientState` - Shared reactive client state.
+/// - `ThemeTokens` - Active theme tokens snapshot.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted root scene node handle.
+#[must_use]
+pub(crate) fn render_schedules_panel(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
     let live_tok: ThemeTokens = live_tokens_untracked(tokens);
     let pal: ThemePalette = live_tok.get_palette();
     let geo: ThemeGeometry = live_tok.get_geometry();

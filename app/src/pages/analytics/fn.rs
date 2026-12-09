@@ -344,7 +344,13 @@ fn mount_token_trend_card(
         Height(Length::Px(chart_h))
         FlexShrink(0.0)
     };
-    let chart_node: NodeId = EuvEChart::new(option, tokens).style(chart_style).mount();
+    let chart_node: NodeId = view! {
+        EuvEChart {
+            option: option
+            tokens: tokens
+            style: chart_style
+        }
+    };
     let title_style: Style = style! {
         FontSize(13.5)
         FontWeight::SemiBold
@@ -1180,6 +1186,44 @@ where
     SelectThreadFn: Fn(&str) + 'static,
     RefreshFn: Fn() + 'static,
 {
+    view! {
+        AnalyticsDashboardView {
+            snapshot_sig: snapshot_sig
+            gran_sig: gran_sig
+            model_filter_sig: model_filter_sig
+            available_models_sig: available_models_sig
+            on_select_thread: on_select_thread
+            on_refresh: on_refresh
+            tokens: tokens
+        }
+    }
+}
+
+/// Renders the interactive analytics dashboard view backing [`AnalyticsDashboardView`].
+///
+/// # Arguments
+///
+/// - `Signal<AnalyticsDashboardSnapshot>` - Reactive analytics snapshot signal.
+/// - `Signal<AnalyticsGranularity>` - Reactive granularity signal.
+/// - `Signal<Option<String>>` - Reactive optional model filter signal.
+/// - `Signal<Vec<String>>` - Reactive available models signal.
+/// - `AnalyticsSelectThreadHandler` - Callback invoked when selecting a thread row.
+/// - `AnalyticsRefreshHandler` - Callback invoked when refreshing analytics.
+/// - `ThemeTokens` - Active design tokens.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted scrollable analytics dashboard root handle.
+#[must_use]
+pub(crate) fn render_analytics_dashboard_view(
+    snapshot_sig: Signal<AnalyticsDashboardSnapshot>,
+    gran_sig: Signal<AnalyticsGranularity>,
+    model_filter_sig: Signal<Option<String>>,
+    available_models_sig: Signal<Vec<String>>,
+    select_thread_cb: AnalyticsSelectThreadHandler,
+    refresh_cb: AnalyticsRefreshHandler,
+    tokens: ThemeTokens,
+) -> NodeId {
     let tokens: ThemeTokens = live_tokens_untracked(tokens);
     let pal: ThemePalette = tokens.get_palette();
     let (safe_sig, _): (Signal<SafeAreaInsets>, Signal<ThemeMode>) = use_window();
@@ -1207,7 +1251,6 @@ where
         MaxWidth(Length::Px(300.0))
         FlexDirection::Column
     };
-    let refresh_cb: Rc<dyn Fn()> = Rc::new(on_refresh);
     let refresh_btn: NodeId = mount_icon_action_btn(
         AppIconGlyph::Refresh,
         ANALYTICS_A11Y_REFRESH,
@@ -1281,7 +1324,7 @@ where
         Gap(SPACE_XS)
         FlexShrink(0.0)
     };
-    let select_thread_cb: Rc<dyn Fn(&str)> = Rc::new(on_select_thread);
+    let select_thread_cb: Rc<dyn Fn(&str)> = Rc::clone(&select_thread_cb);
     let build_body = move || -> Vec<NodeId> {
         let cur_tok: ThemeTokens = use_live_tokens(tokens);
         let snap: AnalyticsDashboardSnapshot = snapshot_sig.get();

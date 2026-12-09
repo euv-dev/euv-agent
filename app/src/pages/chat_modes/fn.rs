@@ -534,9 +534,41 @@ where
     FStop: Fn() + 'static,
     FExit: Fn() + 'static,
 {
-    let toggle_cb: Rc<dyn Fn()> = Rc::new(on_toggle_board);
-    let stop_cb: Rc<dyn Fn()> = Rc::new(on_stop_mode);
-    let exit_cb: Rc<dyn Fn()> = Rc::new(on_exit_plan);
+    view! {
+        ActiveChatModeBanner {
+            mode_sig: mode_sig
+            board_sig: board_sig
+            tokens: tokens
+            on_toggle_board: on_toggle_board
+            on_stop_mode: on_stop_mode
+            on_exit_plan: on_exit_plan
+        }
+    }
+}
+
+/// Renders the active chat execution mode banner backing [`ActiveChatModeBanner`].
+///
+/// # Arguments
+///
+/// - `Signal<ChatExecutionMode>` - Reactive mode signal.
+/// - `Signal<SwarmBoardSnapshot>` - Reactive Swarm board snapshot signal.
+/// - `ThemeTokens` - Active design tokens.
+/// - `ChatModeActionHandler` - Callback invoked when toggling the Swarm board.
+/// - `ChatModeActionHandler` - Callback invoked when stopping the active mode.
+/// - `ChatModeActionHandler` - Callback invoked when exiting Plan mode.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted root container handle ready to embed inside the Chat column.
+#[must_use]
+pub(crate) fn render_active_chat_mode_banner(
+    mode_sig: Signal<ChatExecutionMode>,
+    board_sig: Signal<SwarmBoardSnapshot>,
+    tokens: ThemeTokens,
+    toggle_cb: ChatModeActionHandler,
+    stop_cb: ChatModeActionHandler,
+    exit_cb: ChatModeActionHandler,
+) -> NodeId {
     let initially_active: bool = mode_sig.get_untracked().is_active();
     let mut root_style: Style = style! {
         Width(Length::Percent(100.0))

@@ -1,0 +1,37 @@
+use super::*;
+
+/// Fluent prop setters and declarative rendering for [`ModelsModalBody`].
+impl ModelsModalBody {
+    /// Binds the shared [`AgentClientState`] prop fluently for declarative `view!` mounting.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Component builder instance.
+    /// - `AgentClientState` - Shared reactive client state.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated component instance.
+    #[must_use]
+    pub fn state(mut self, value: AgentClientState) -> Self {
+        self.set_state(Some(value));
+        self
+    }
+
+    /// Renders the models configuration modal body into the ambient `euv` scene context.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Component instance reference.
+    ///
+    /// # Returns
+    ///
+    /// - `NodeId` - Mounted root scene node handle.
+    #[must_use]
+    pub fn render(&self) -> NodeId {
+        let Some(state) = self.try_get_state() else {
+            return view! { fragment {} };
+        };
+        render_models_modal_body(state, self.get_tokens())
+    }
+}

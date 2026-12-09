@@ -298,7 +298,15 @@ fn mount_plugin_output_stream(
         }
         active_blocks
             .iter()
-            .map(|blk: &DynamicUiBlock| mount_dynamic_ui_block(blk, &st_blocks, cur_tok))
+            .map(|blk: &DynamicUiBlock| {
+                view! {
+                    DynamicUiBlockView {
+                        block: blk.clone()
+                        state: st_blocks.clone()
+                        tokens: cur_tok
+                    }
+                }
+            })
             .collect()
     };
     let blocks_col_style: Style = style! {
@@ -983,7 +991,11 @@ fn mount_minimal_voice_view(state: &AgentClientState, tokens: ThemeTokens) -> No
         JustifyContent::SpaceBetween
         Gap(SPACE_SM)
     };
-    let mid_div: NodeId = EuvDivider::horizontal(live_tok).mount();
+    let mid_div: NodeId = view! {
+        EuvDivider {
+            tokens: live_tok
+        }
+    };
     let test_card_style: Style = style! {
         Width(Length::Percent(100.0))
         FlexDirection::Column
@@ -1364,7 +1376,7 @@ fn mount_minimal_deepsearch_view(
         if has_output {
             return Vec::new();
         }
-        let mut quick_row: EuvActionRow = EuvActionRow::new();
+        let mut chip_nodes: Vec<NodeId> = Vec::new();
         let sample_terms: [&str; 3] = [PUI_DS_SAMPLE_1, PUI_DS_SAMPLE_2, PUI_DS_SAMPLE_3];
         for term in sample_terms.into_iter() {
             let st_pick: AgentClientState = st_chips.clone();
@@ -1383,9 +1395,14 @@ fn mount_minimal_deepsearch_view(
                     on_click: on_pick
                 }
             };
-            quick_row = quick_row.child(chip_btn);
+            chip_nodes.push(chip_btn);
         }
-        vec![quick_row.mount()]
+        let quick_row: NodeId = view! {
+            EuvActionRow {
+                ..chip_nodes
+            }
+        };
+        vec![quick_row]
     };
     let chips_host_style: Style = style! {
         Width(Length::Percent(100.0))
@@ -1943,7 +1960,7 @@ fn mount_external_dynamic_plugin_view(
             }
         }
     } else {
-        let mut cmd_row: EuvActionRow = EuvActionRow::new();
+        let mut cmd_nodes: Vec<NodeId> = Vec::new();
         for (idx, cmd_spec) in manifest.get_commands().iter().enumerate() {
             let trigger_str: String = cmd_spec.get_trigger().clone();
             let label_str: String = cmd_spec.get_trigger().clone();
@@ -1971,9 +1988,13 @@ fn mount_external_dynamic_plugin_view(
                     }
                 }
             };
-            cmd_row = cmd_row.child(btn);
+            cmd_nodes.push(btn);
         }
-        let cmd_bar: NodeId = cmd_row.mount();
+        let cmd_bar: NodeId = view! {
+            EuvActionRow {
+                ..cmd_nodes
+            }
+        };
         view! {
             column {
                 style: cmd_card_style
@@ -2017,13 +2038,77 @@ pub fn mount_plugin_view(
     is_compact: bool,
     vp_height: f32,
 ) -> NodeId {
+    view! {
+        PluginView {
+            view_id: view_id
+            state: state.clone()
+            tokens: tokens
+            is_compact: is_compact
+            vp_height: vp_height
+        }
+    }
+}
+
+/// Renders the active center plugin view backing [`PluginView`].
+///
+/// # Arguments
+///
+/// - `&str` - Target plugin view identifier.
+/// - `&AgentClientState` - Shared reactive client state.
+/// - `ThemeTokens` - Active design tokens.
+/// - `bool` - `true` when mounted inside a compact mobile viewport.
+/// - `f32` - Current logical viewport height in pixels.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted native `euv-ui` view node handle.
+#[must_use]
+pub(crate) fn render_plugin_view(
+    view_id: &str,
+    state: &AgentClientState,
+    tokens: ThemeTokens,
+    is_compact: bool,
+    vp_height: f32,
+) -> NodeId {
     match view_id {
-        VIEW_ID_CORE_CHAT => mount_chat_panel(state, tokens, is_compact, vp_height),
-        VIEW_ID_BUILTIN_SCHEDULES => mount_schedules_panel(state, tokens),
-        VIEW_ID_BUILTIN_SKILLS => mount_progressive_panel(state, tokens),
-        VIEW_ID_BUILTIN_TERMINAL => mount_terminal_panel(state, tokens),
-        VIEW_ID_BUILTIN_SWARM => mount_swarm_panel(state, tokens),
-        VIEW_ID_CORE_PLUGINS => mount_plugins_panel(state, tokens),
+        VIEW_ID_CORE_CHAT => view! {
+            ChatPanel {
+                state: state.clone()
+                tokens: tokens
+                is_compact: is_compact
+                vp_height: vp_height
+            }
+        },
+        VIEW_ID_BUILTIN_SCHEDULES => view! {
+            SchedulesPanel {
+                state: state.clone()
+                tokens: tokens
+            }
+        },
+        VIEW_ID_BUILTIN_SKILLS => view! {
+            ProgressivePanel {
+                state: state.clone()
+                tokens: tokens
+            }
+        },
+        VIEW_ID_BUILTIN_TERMINAL => view! {
+            TerminalPanel {
+                state: state.clone()
+                tokens: tokens
+            }
+        },
+        VIEW_ID_BUILTIN_SWARM => view! {
+            SwarmPanel {
+                state: state.clone()
+                tokens: tokens
+            }
+        },
+        VIEW_ID_CORE_PLUGINS => view! {
+            PluginsPanel {
+                state: state.clone()
+                tokens: tokens
+            }
+        },
         VIEW_ID_VOICE => mount_minimal_voice_view(state, tokens),
         VIEW_ID_ANALYTICS => {
             state.refresh_analytics_snapshot();
@@ -2032,23 +2117,25 @@ pub fn mount_plugin_view(
             let st_watch: AgentClientState = state.clone();
             let st_sel: AgentClientState = state.clone();
             let st_ref: AgentClientState = state.clone();
-            let dashboard: NodeId = mount_analytics_dashboard_view(
-                state.get_analytics_snapshot(),
-                gran_sig,
-                filter_sig,
-                state.get_analytics_available_models(),
-                move |tid: &str| {
-                    st_sel.select_thread(tid);
-                    st_sel.select_plugin_view(VIEW_ID_CORE_CHAT);
-                },
-                move || {
-                    st_ref.refresh_analytics_snapshot();
-                },
-                tokens,
-            );
+            let dashboard: NodeId = view! {
+                AnalyticsDashboardView {
+                    snapshot_sig: state.get_analytics_snapshot()
+                    gran_sig: gran_sig
+                    model_filter_sig: filter_sig
+                    available_models_sig: state.get_analytics_available_models()
+                    on_select_thread: move |tid: &str| {
+                        st_sel.select_thread(tid);
+                        st_sel.select_plugin_view(VIEW_ID_CORE_CHAT);
+                    }
+                    on_refresh: move || {
+                        st_ref.refresh_analytics_snapshot();
+                    }
+                    tokens: tokens
+                }
+            };
             let ctx: Context = current_context();
             let (ana_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
-                Effect::new(move || {
+                watch!(move || {
                     let _: AnalyticsGranularity = gran_sig.get();
                     let _: Option<String> = filter_sig.get();
                     st_watch.refresh_analytics_snapshot();
@@ -2062,11 +2149,17 @@ pub fn mount_plugin_view(
             );
             dashboard
         }
-        _ => mount_dynamic_plugin_view(state, view_id, tokens),
+        _ => view! {
+            DynamicPluginView {
+                state: state.clone()
+                view_id: view_id
+                tokens: tokens
+            }
+        },
     }
 }
 
-/// Mounts a top-aligned, clutter-free native GPU plugin view for `view.voice`, `view.memory`, `view.deepsearch`, `view.replay`, and dynamically imported external plugins.
+/// Mounts a top-aligned, clutter-free native GPU plugin view via declarative [`DynamicPluginView`].
 ///
 /// # Arguments
 ///
@@ -2079,6 +2172,32 @@ pub fn mount_plugin_view(
 /// - `NodeId` - Mounted scrollable dynamic plugin view handle.
 #[must_use]
 pub fn mount_dynamic_plugin_view(
+    state: &AgentClientState,
+    view_id: &str,
+    tokens: ThemeTokens,
+) -> NodeId {
+    view! {
+        DynamicPluginView {
+            state: state.clone()
+            view_id: view_id
+            tokens: tokens
+        }
+    }
+}
+
+/// Renders a top-aligned, clutter-free native GPU plugin view backing [`DynamicPluginView`].
+///
+/// # Arguments
+///
+/// - `&AgentClientState` - Shared reactive client state.
+/// - `&str` - Target plugin view identifier.
+/// - `ThemeTokens` - Active design tokens.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted scrollable dynamic plugin view handle.
+#[must_use]
+pub(crate) fn render_dynamic_plugin_view(
     state: &AgentClientState,
     view_id: &str,
     tokens: ThemeTokens,
@@ -2099,7 +2218,14 @@ pub fn mount_dynamic_plugin_view(
             found_view.map(|view_spec: PluginViewSpec| (snap, view_spec))
         });
     let Some((snap, view_spec)) = matched else {
-        return mount_chat_panel(state, live_tok, false, PUI_FALLBACK_VP_HEIGHT_PX);
+        return view! {
+            ChatPanel {
+                state: state.clone()
+                tokens: live_tok
+                is_compact: false
+                vp_height: PUI_FALLBACK_VP_HEIGHT_PX
+            }
+        };
     };
     let plugin_id: String = snap.get_manifest().get_id().clone();
     let default_blocks: Vec<DynamicUiBlock> = view_spec.get_default_blocks().clone();

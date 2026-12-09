@@ -1,3 +1,5 @@
+use super::*;
+
 /// Accessible label for left Conversation History sidebar/drawer toggle icon button.
 pub const SHELL_BTN_HISTORY: &str = "Threads";
 
@@ -258,3 +260,8 @@ pub(crate) const SHELL_COMPACT_ICON_PX: f32 = 14.0;
 
 /// Z-index layer hosting the root double-back exit confirmation toast pill above workspace chrome.
 pub(crate) const SHELL_EXIT_TOAST_Z_INDEX: i32 = 980;
+
+var! {
+    pub(crate) const SHELL_WORKSPACE_BORDER_PX: f32 = 1.0;
+    pub(crate) const SHELL_WORKSPACE_FULL_PERCENT: f32 = 100.0;
+}

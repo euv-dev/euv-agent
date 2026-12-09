@@ -12,3 +12,58 @@ pub struct AgentEmbeddedVscodeIconsBundle {
     /// Materialization directory where lazily written `.svg` icons reside on native targets.
     pub(crate) icons_dir: PathBuf,
 }
+
+/// Declarative `euv` component rendering the right VS Code Explorer directory tree pane.
+#[component]
+#[derive(Clone, CustomDebug, Data, Props)]
+pub struct CodeTreePane {
+    /// Shared reactive agent client state backing workspace directory entries.
+    #[debug(skip)]
+    #[prop(custom)]
+    pub(crate) state: Option<AgentClientState>,
+    /// Active theme tokens snapshot for this render pass.
+    #[get(type(copy))]
+    pub(crate) tokens: ThemeTokens,
+}
+
+/// Declarative `euv` component rendering the code viewer and syntax-highlighted editor surface.
+#[component]
+#[derive(Clone, CustomDebug, Data, Props)]
+pub struct CodeEditorSurface {
+    /// Shared reactive agent client state backing open file content.
+    #[debug(skip)]
+    #[prop(custom)]
+    pub(crate) state: Option<AgentClientState>,
+    /// Active theme tokens snapshot for this render pass.
+    #[get(type(copy))]
+    pub(crate) tokens: ThemeTokens,
+    /// `true` when rendered inside a compact mobile full-screen sheet.
+    #[get(type(copy))]
+    pub(crate) is_mobile: bool,
+}
+
+/// Declarative `euv` component rendering the full-screen Mobile code viewer modal overlay.
+#[component]
+#[derive(Clone, CustomDebug, Data, Props)]
+pub struct CodeViewerModal {
+    /// Shared reactive agent client state backing the code viewer overlay.
+    #[debug(skip)]
+    #[prop(custom)]
+    pub(crate) state: Option<AgentClientState>,
+    /// Active theme tokens snapshot for this render pass.
+    #[get(type(copy))]
+    pub(crate) tokens: ThemeTokens,
+}
+
+/// Declarative `euv` component rendering the right-anchored Mobile/Tablet Files Explorer slide-over drawer.
+#[component]
+#[derive(Clone, CustomDebug, Data, Props)]
+pub struct MobileFilesDrawer {
+    /// Shared reactive agent client state backing the files drawer.
+    #[debug(skip)]
+    #[prop(custom)]
+    pub(crate) state: Option<AgentClientState>,
+    /// Active theme tokens snapshot for this render pass.
+    #[get(type(copy))]
+    pub(crate) tokens: ThemeTokens,
+}

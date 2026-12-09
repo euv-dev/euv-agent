@@ -170,7 +170,7 @@ def read_workspace_version(cargo_toml: Path) -> str:
             m = re.match(r'^version\s*=\s*"([^"]+)"', line)
             if m:
                 return m.group(1)
-    return "0.2.0"
+    return "0.3.0"
 
 
 def compute_version_code(version: str) -> int:

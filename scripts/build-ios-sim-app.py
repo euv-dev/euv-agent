@@ -85,7 +85,7 @@ def read_workspace_version(cargo_toml: Path) -> str:
             match = re.match(r'^version\s*=\s*"([^"]+)"', line)
             if match:
                 return match.group(1)
-    return "0.2.0"
+    return "0.3.0"
 
 
 def compute_build_number(version: str) -> int:

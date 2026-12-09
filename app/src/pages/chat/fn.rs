@@ -936,7 +936,7 @@ fn mount_quick_connect_card(
             on_click: on_cfg
         }
     };
-    let mut pill_row: EuvActionRow = EuvActionRow::new().child(configure_btn);
+    let mut pill_nodes: Vec<NodeId> = vec![configure_btn];
     for (preset_id, short_label) in wanted_presets.into_iter() {
         if let Some(found) = all_presets
             .iter()
@@ -957,10 +957,14 @@ fn mount_quick_connect_card(
                     on_click: on_preset
                 }
             };
-            pill_row = pill_row.child(btn);
+            pill_nodes.push(btn);
         }
     }
-    let presets_node: NodeId = pill_row.mount();
+    let presets_node: NodeId = view! {
+        EuvActionRow {
+            ..pill_nodes
+        }
+    };
     let cpu_icon_style: Style = style! {
         Width(Length::Px(16.0))
         Height(Length::Px(16.0))
@@ -3242,35 +3246,33 @@ fn mount_call_record_card(
             })
         };
         let st_copy_in: AgentClientState = state.clone();
-        let input_code_block: NodeId = EuvCodeBlock::new(pretty_args, tokens)
-            .language(in_lang)
-            .size_mode(EuvCodeBlockSizeMode::Fixed)
-            .max_height(CHAT_CALL_INPUT_MAX_HEIGHT_PX)
-            .collapsed_by_default(false)
-            .on_copy(move |raw_code: &str| {
-                let _: bool = current_context().copy_to_clipboard(raw_code);
-                st_copy_in.push_log(
-                    LogLevel::Info,
-                    CHAT_LOG_SRC_COPY,
-                    CHAT_LOG_COPIED_CALL.to_string(),
-                );
-            })
-            .mount();
+        let input_code_block: NodeId = view! {
+            EuvCodeBlock {
+                code: pretty_args
+                tokens: tokens
+                language: in_lang
+                size_mode: EuvCodeBlockSizeMode::Fixed
+                max_height: CHAT_CALL_INPUT_MAX_HEIGHT_PX
+                collapsed_by_default: false
+                on_copy: move |raw_code: &str| {
+                    handle_chat_copy_snippet(&st_copy_in, raw_code, CHAT_LOG_COPIED_CALL);
+                }
+            }
+        };
         let st_copy_out: AgentClientState = state.clone();
-        let output_code_block: NodeId = EuvCodeBlock::new(pretty_output, tokens)
-            .language(out_lang)
-            .size_mode(EuvCodeBlockSizeMode::Fixed)
-            .max_height(CHAT_CALL_OUTPUT_MAX_HEIGHT_PX)
-            .collapsed_by_default(false)
-            .on_copy(move |raw_code: &str| {
-                let _: bool = current_context().copy_to_clipboard(raw_code);
-                st_copy_out.push_log(
-                    LogLevel::Info,
-                    CHAT_LOG_SRC_COPY,
-                    CHAT_LOG_COPIED_CALL.to_string(),
-                );
-            })
-            .mount();
+        let output_code_block: NodeId = view! {
+            EuvCodeBlock {
+                code: pretty_output
+                tokens: tokens
+                language: out_lang
+                size_mode: EuvCodeBlockSizeMode::Fixed
+                max_height: CHAT_CALL_OUTPUT_MAX_HEIGHT_PX
+                collapsed_by_default: false
+                on_copy: move |raw_code: &str| {
+                    handle_chat_copy_snippet(&st_copy_out, raw_code, CHAT_LOG_COPIED_CALL);
+                }
+            }
+        };
         let detail_col_style: Style = style! {
             Width(Length::Percent(100.0))
             FlexDirection::Column
@@ -3672,31 +3674,51 @@ fn mount_primary_chat_message_bubble(
     };
     let st_copy: AgentClientState = state.clone();
     let st_regen: AgentClientState = state.clone();
-    let mut msg_widget: EuvChatMessage =
-        EuvChatMessage::new(msg.get_role(), content_sig, is_streaming_sig, tokens)
-            .message_id(msg.get_id().clone())
-            .author(msg.get_author().clone())
-            .timestamp(msg.get_timestamp().clone())
-            .attachments(msg.get_attachments().clone())
-            .tool_calls(msg.get_tool_calls().clone())
-            .token_usage(usage_str)
-            .code_blocks_collapsed_by_default(true)
-            .style(msg_item_style)
-            .on_copy(move |raw: &str| {
-                let _: bool = current_context().copy_to_clipboard(raw);
-                st_copy.push_log(
-                    LogLevel::Info,
-                    CHAT_LOG_SRC_COPY,
-                    CHAT_LOG_COPIED.to_string(),
-                );
-            })
-            .on_regenerate(move |mid: &str| {
-                let _: bool = st_regen.regenerate_message(mid);
-            });
-    if !msg.get_citations().is_empty() {
-        msg_widget = msg_widget.citations(Signal::new(msg.get_citations().clone()));
-    }
-    let mounted_msg: NodeId = msg_widget.mount();
+    let on_copy_msg = move |raw: &str| handle_chat_copy_snippet(&st_copy, raw, CHAT_LOG_COPIED);
+    let on_regen_msg = move |mid: &str| {
+        let _: bool = st_regen.regenerate_message(mid);
+    };
+    let mounted_msg: NodeId = if !msg.get_citations().is_empty() {
+        let citations_sig: Signal<Vec<CitationSource>> = Signal::new(msg.get_citations().clone());
+        view! {
+            EuvChatMessage {
+                role: msg.get_role()
+                content: content_sig
+                is_streaming: is_streaming_sig
+                tokens: tokens
+                message_id: msg.get_id().clone()
+                author: msg.get_author().clone()
+                timestamp: msg.get_timestamp().clone()
+                attachments: msg.get_attachments().clone()
+                tool_calls: msg.get_tool_calls().clone()
+                token_usage: usage_str
+                code_blocks_collapsed_by_default: true
+                style: msg_item_style
+                citations: citations_sig
+                on_copy: on_copy_msg
+                on_regenerate: on_regen_msg
+            }
+        }
+    } else {
+        view! {
+            EuvChatMessage {
+                role: msg.get_role()
+                content: content_sig
+                is_streaming: is_streaming_sig
+                tokens: tokens
+                message_id: msg.get_id().clone()
+                author: msg.get_author().clone()
+                timestamp: msg.get_timestamp().clone()
+                attachments: msg.get_attachments().clone()
+                tool_calls: msg.get_tool_calls().clone()
+                token_usage: usage_str
+                code_blocks_collapsed_by_default: true
+                style: msg_item_style
+                on_copy: on_copy_msg
+                on_regenerate: on_regen_msg
+            }
+        }
+    };
     adapt_ultra_narrow_chat_bubble(mounted_msg);
     mounted_msg
 }
@@ -3726,17 +3748,15 @@ fn mount_timeline_continuation_bubble(
     let content_sig: Signal<String> = Signal::new(markdown.to_string());
     let streaming_sig: Signal<bool> = Signal::new(is_streaming);
     let st_copy: AgentClientState = state.clone();
-    let md_node: NodeId = EuvStreamingMarkdown::new(content_sig, streaming_sig, tokens)
-        .code_blocks_collapsed_by_default(true)
-        .on_copy(move |raw: &str| {
-            let _: bool = current_context().copy_to_clipboard(raw);
-            st_copy.push_log(
-                LogLevel::Info,
-                CHAT_LOG_SRC_COPY,
-                CHAT_LOG_COPIED.to_string(),
-            );
-        })
-        .mount();
+    let md_node: NodeId = view! {
+        EuvStreamingMarkdown {
+            content: content_sig
+            is_streaming: streaming_sig
+            tokens: tokens
+            code_blocks_collapsed_by_default: true
+            on_copy: move |raw: &str| handle_chat_copy_snippet(&st_copy, raw, CHAT_LOG_COPIED)
+        }
+    };
     let bubble_style: Style = style! {
         MaxWidth(Length::Percent(92.0))
         MinWidth(Length::Px(44.0))
@@ -4727,7 +4747,7 @@ fn paint_agent_call_topology_canvas(
 ///
 /// - `NodeId` - Mounted topology graph panel container handle.
 #[must_use]
-fn mount_agent_call_topology_panel(
+pub(crate) fn render_agent_call_topology_panel(
     graph: &AgentCallTopologyGraph,
     state: &AgentClientState,
     is_compact: bool,
@@ -5718,12 +5738,14 @@ fn mount_chat_inspector_drawer_inner(
             }
         }
         ChatInspectorTab::Topology => {
-            body_items.push(mount_agent_call_topology_panel(
-                topology_graph,
-                state,
-                is_compact,
-                tokens,
-            ));
+            body_items.push(view! {
+                AgentCallTopologyPanel {
+                    graph: topology_graph.clone()
+                    state: state.clone()
+                    is_compact: is_compact
+                    tokens: tokens
+                }
+            });
         }
     }
     let filter_row_opt: Option<NodeId> = if tab == ChatInspectorTab::Calls {
@@ -5973,6 +5995,47 @@ pub fn mount_chat_panel(
     state: &AgentClientState,
     tokens: ThemeTokens,
     is_compact: bool,
+    vp_height: f32,
+) -> NodeId {
+    view! {
+        ChatPanel {
+            state: state.clone()
+            tokens: tokens
+            is_compact: is_compact
+            vp_height: vp_height
+        }
+    }
+}
+
+/// Copies a chat code or message snippet to the clipboard and records a copy audit log entry.
+///
+/// # Arguments
+///
+/// - `&AgentClientState` - Shared reactive client state.
+/// - `&str` - Raw snippet text to copy.
+/// - `&str` - Log message recording the copy action.
+fn handle_chat_copy_snippet(state: &AgentClientState, raw: &str, log_msg: &str) {
+    let _: bool = current_context().copy_to_clipboard(raw);
+    state.push_log(LogLevel::Info, CHAT_LOG_SRC_COPY, log_msg.to_string());
+}
+
+/// Renders the primary Chat panel backing [`ChatPanel`].
+///
+/// # Arguments
+///
+/// - `&AgentClientState` - Shared reactive client state.
+/// - `ThemeTokens` - Active design tokens.
+/// - `bool` - `true` on compact mobile screens.
+/// - `f32` - Active viewport logical height in pixels.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted chat stage column handle.
+#[must_use]
+pub(crate) fn render_chat_panel(
+    state: &AgentClientState,
+    tokens: ThemeTokens,
+    is_compact: bool,
     _vp_height: f32,
 ) -> NodeId {
     let init_tok: ThemeTokens = live_tokens_untracked(tokens);
@@ -6127,9 +6190,13 @@ pub fn mount_chat_panel(
                                         && rendered_block_indices.insert(*block_index)
                                         && !matches!(block, DynamicUiBlock::ApprovalGate { .. })
                                     {
-                                        nodes.push(mount_dynamic_ui_block(
-                                            block, &st_stream, live_tok,
-                                        ));
+                                        nodes.push(view! {
+                                            DynamicUiBlockView {
+                                                block: block.clone()
+                                                state: st_stream.clone()
+                                                tokens: live_tok
+                                            }
+                                        });
                                     }
                                 }
                                 ChatTimelineSegment::Call { .. } => {}
@@ -6230,7 +6297,13 @@ pub fn mount_chat_panel(
                         if rendered_block_indices.insert(blk_idx)
                             && !matches!(block, DynamicUiBlock::ApprovalGate { .. })
                         {
-                            nodes.push(mount_dynamic_ui_block(block, &st_stream, live_tok));
+                            nodes.push(view! {
+                                DynamicUiBlockView {
+                                    block: block.clone()
+                                    state: st_stream.clone()
+                                    tokens: live_tok
+                                }
+                            });
                         }
                     }
                 }
@@ -6294,7 +6367,13 @@ pub fn mount_chat_panel(
             if let Some(inline_blocks) = blocks_map.get(msg.get_id()) {
                 for block in inline_blocks.iter() {
                     if !matches!(block, DynamicUiBlock::ApprovalGate { .. }) {
-                        nodes.push(mount_dynamic_ui_block(block, &st_stream, live_tok));
+                        nodes.push(view! {
+                            DynamicUiBlockView {
+                                block: block.clone()
+                                state: st_stream.clone()
+                                tokens: live_tok
+                            }
+                        });
                     }
                 }
             }
@@ -6792,26 +6871,26 @@ pub fn mount_chat_panel(
                                             Signal::new(markdown.clone());
                                         let seg_streaming_sig: Signal<bool> =
                                             Signal::new(is_active_tail);
-                                        let live_msg: NodeId = EuvChatMessage::new(
-                                            ChatRole::Assistant,
-                                            seg_content_sig,
-                                            seg_streaming_sig,
-                                            live_tok,
-                                        )
-                                        .message_id(CHAT_STREAMING_MSG_ID)
-                                        .author(author.clone())
-                                        .timestamp(CHAT_STREAMING_TIMESTAMP)
-                                        .code_blocks_collapsed_by_default(true)
-                                        .style(live_item_style)
-                                        .on_copy(move |raw: &str| {
-                                            let _: bool = current_context().copy_to_clipboard(raw);
-                                            st_copy.push_log(
-                                                LogLevel::Info,
-                                                CHAT_LOG_SRC_COPY,
-                                                CHAT_LOG_COPIED.to_string(),
-                                            );
-                                        })
-                                        .mount();
+                                        let live_msg: NodeId = view! {
+                                            EuvChatMessage {
+                                                role: ChatRole::Assistant
+                                                content: seg_content_sig
+                                                is_streaming: seg_streaming_sig
+                                                tokens: live_tok
+                                                message_id: CHAT_STREAMING_MSG_ID
+                                                author: author.clone()
+                                                timestamp: CHAT_STREAMING_TIMESTAMP
+                                                code_blocks_collapsed_by_default: true
+                                                style: live_item_style
+                                                on_copy: move |raw: &str| {
+                                                    handle_chat_copy_snippet(
+                                                        &st_copy,
+                                                        raw,
+                                                        CHAT_LOG_COPIED,
+                                                    );
+                                                }
+                                            }
+                                        };
                                         adapt_ultra_narrow_chat_bubble(live_msg);
                                         nodes.push(live_msg);
                                     } else {
@@ -6829,11 +6908,13 @@ pub fn mount_chat_panel(
                                     && rendered_block_indices.insert(*block_index)
                                     && !matches!(blk, DynamicUiBlock::ApprovalGate { .. })
                                 {
-                                    nodes.push(mount_dynamic_ui_block(
-                                        blk,
-                                        &st_live_copy,
-                                        live_tok,
-                                    ));
+                                    nodes.push(view! {
+                                        DynamicUiBlockView {
+                                            block: blk.clone()
+                                            state: st_live_copy.clone()
+                                            tokens: live_tok
+                                        }
+                                    });
                                 }
                             }
                             ChatTimelineSegment::Call { .. } => {}
@@ -6948,7 +7029,13 @@ pub fn mount_chat_panel(
                 if rendered_block_indices.insert(blk_idx)
                     && !matches!(blk, DynamicUiBlock::ApprovalGate { .. })
                 {
-                    nodes.push(mount_dynamic_ui_block(blk, &st_live_copy, live_tok));
+                    nodes.push(view! {
+                        DynamicUiBlockView {
+                            block: blk.clone()
+                            state: st_live_copy.clone()
+                            tokens: live_tok
+                        }
+                    });
                 }
             }
             if nodes.is_empty() {
@@ -6994,7 +7081,13 @@ pub fn mount_chat_panel(
         }
         for blk in streaming_dyn_blocks.iter() {
             if !matches!(blk, DynamicUiBlock::ApprovalGate { .. }) {
-                nodes.push(mount_dynamic_ui_block(blk, &st_live_copy, live_tok));
+                nodes.push(view! {
+                    DynamicUiBlockView {
+                        block: blk.clone()
+                        state: st_live_copy.clone()
+                        tokens: live_tok
+                    }
+                });
             }
         }
         let rendered_any_calls: bool = show_calls && !live_calls.is_empty();
@@ -7003,26 +7096,22 @@ pub fn mount_chat_panel(
             let live_item_style: Style = style! {
                 FlexShrink(0.0)
             };
-            let live_msg: NodeId = EuvChatMessage::new(
-                ChatRole::Assistant,
-                stream_content_sig,
-                streaming_sig,
-                live_tok,
-            )
-            .message_id(CHAT_STREAMING_MSG_ID)
-            .author(author)
-            .timestamp(CHAT_STREAMING_TIMESTAMP)
-            .code_blocks_collapsed_by_default(true)
-            .style(live_item_style)
-            .on_copy(move |raw: &str| {
-                let _: bool = current_context().copy_to_clipboard(raw);
-                st_copy.push_log(
-                    LogLevel::Info,
-                    CHAT_LOG_SRC_COPY,
-                    CHAT_LOG_COPIED.to_string(),
-                );
-            })
-            .mount();
+            let live_msg: NodeId = view! {
+                EuvChatMessage {
+                    role: ChatRole::Assistant
+                    content: stream_content_sig
+                    is_streaming: streaming_sig
+                    tokens: live_tok
+                    message_id: CHAT_STREAMING_MSG_ID
+                    author: author
+                    timestamp: CHAT_STREAMING_TIMESTAMP
+                    code_blocks_collapsed_by_default: true
+                    style: live_item_style
+                    on_copy: move |raw: &str| {
+                        handle_chat_copy_snippet(&st_copy, raw, CHAT_LOG_COPIED);
+                    }
+                }
+            };
             adapt_ultra_narrow_chat_bubble(live_msg);
             nodes.push(live_msg);
         } else if !has_reasoning && !rendered_any_calls && streaming_dyn_blocks.is_empty() {
@@ -7858,25 +7947,26 @@ pub fn mount_chat_panel(
         let stick_send_cb: Rc<Cell<bool>> = Rc::clone(&stick_on_send);
         let hold_rel_send_cb: Rc<Cell<bool>> = Rc::clone(&hold_rel_on_send);
         let comp_loc: AppLocale = st_composer.active_locale_untracked();
-        let composer: NodeId = EuvChatComposer::new(
-            st_composer.get_composer_draft(),
-            st_composer.get_composer_streaming(),
-            live_tok,
-        )
-        .placeholder(t(comp_loc, I18N_KEY_COMPOSER_PLACEHOLDER))
-        .models(labels)
-        .selected_model(st_composer.get_selected_model_idx())
-        .status_text(filtered_telemetry_sig)
-        .on_send(move |prompt: &str| {
-            stick_send_cb.set(true);
-            hold_rel_send_cb.set(false);
-            let _: bool = has_unread_below_sig.set_if_changed(false);
-            st_send.submit_user_input(prompt);
-        })
-        .on_stop(move || {
-            st_stop.cancel_active_llm_turn();
-        })
-        .mount();
+        let composer: NodeId = view! {
+            EuvChatComposer {
+                value: st_composer.get_composer_draft()
+                is_streaming: st_composer.get_composer_streaming()
+                tokens: live_tok
+                placeholder: t(comp_loc, I18N_KEY_COMPOSER_PLACEHOLDER)
+                models: labels
+                selected_model: st_composer.get_selected_model_idx()
+                status_text: filtered_telemetry_sig
+                on_send: move |prompt: &str| {
+                    stick_send_cb.set(true);
+                    hold_rel_send_cb.set(false);
+                    let _: bool = has_unread_below_sig.set_if_changed(false);
+                    st_send.submit_user_input(prompt);
+                }
+                on_stop: move || {
+                    st_stop.cancel_active_llm_turn();
+                }
+            }
+        };
         let mut ctx_comp: Context = current_context();
         let pill_opt: Option<NodeId> = ctx_comp.get_scene().with_read(
             |tree: &SceneTree| find_composer_model_pill(tree, composer, &expected_pill_label),
@@ -8049,7 +8139,12 @@ pub fn mount_chat_panel(
     let st_approval: AgentClientState = state.clone();
     let build_approval_dock = move || -> Vec<NodeId> {
         let live_tok: ThemeTokens = use_live_tokens(tokens);
-        let dock_node: NodeId = mount_pending_approval_dock(&st_approval, live_tok);
+        let dock_node: NodeId = view! {
+            PendingApprovalDock {
+                state: st_approval.clone()
+                tokens: live_tok
+            }
+        };
         mark_chat_nodes_theme_owned(&[dock_node]);
         vec![dock_node]
     };
@@ -8067,14 +8162,16 @@ pub fn mount_chat_panel(
     let st_mode_toggle: AgentClientState = state.clone();
     let st_mode_stop: AgentClientState = state.clone();
     let st_mode_exit: AgentClientState = state.clone();
-    let mode_banner_node: NodeId = mount_active_chat_mode_banner(
-        state.get_chat_execution_mode(),
-        state.get_swarm_board_snapshot(),
-        tokens,
-        move || st_mode_toggle.toggle_swarm_board(),
-        move || st_mode_stop.stop_active_chat_mode(),
-        move || st_mode_exit.exit_plan_mode(),
-    );
+    let mode_banner_node: NodeId = view! {
+        ActiveChatModeBanner {
+            mode_sig: state.get_chat_execution_mode()
+            board_sig: state.get_swarm_board_snapshot()
+            tokens: tokens
+            on_toggle_board: move || st_mode_toggle.toggle_swarm_board()
+            on_stop_mode: move || st_mode_stop.stop_active_chat_mode()
+            on_exit_plan: move || st_mode_exit.exit_plan_mode()
+        }
+    };
     let mode_banner_host_style: Style = style! {
         Width(Length::Percent(100.0))
         FlexDirection::Column

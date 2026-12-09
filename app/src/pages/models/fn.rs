@@ -78,6 +78,26 @@ fn mount_model_text_field(
 /// - `NodeId` - Mounted scrollable custom model configuration container handle.
 #[must_use]
 pub fn mount_models_modal_body(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
+    view! {
+        ModelsModalBody {
+            state: state.clone()
+            tokens: tokens
+        }
+    }
+}
+
+/// Renders the models configuration modal body backing [`ModelsModalBody`].
+///
+/// # Arguments
+///
+/// - `&AgentClientState` - Shared reactive client state.
+/// - `ThemeTokens` - Active theme tokens snapshot.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted root scene node handle.
+#[must_use]
+pub(crate) fn render_models_modal_body(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
     let tokens: ThemeTokens = live_tokens_untracked(tokens);
     let store_sig: Signal<ModelConfigStore> = state.get_model_store();
     let st_saved: AgentClientState = state.clone();
@@ -179,10 +199,18 @@ pub fn mount_models_modal_body(state: &AgentClientState, tokens: ThemeTokens) ->
                 format_model_ctx_window(profile.get_context_window()),
                 profile.normalized_base_url()
             );
-            let row_node: NodeId = EuvSettingRow::new(title, controls, live_tok)
-                .description(desc)
-                .style(style! { FlexShrink(0.0) })
-                .mount();
+            let no_shrink_style: Style = style! {
+                FlexShrink(0.0)
+            };
+            let row_node: NodeId = view! {
+                EuvSettingRow {
+                    title: title
+                    description: desc
+                    control: controls
+                    tokens: live_tok
+                    style: no_shrink_style
+                }
+            };
             rows.push(row_node);
         }
         rows
@@ -200,10 +228,17 @@ pub fn mount_models_modal_body(state: &AgentClientState, tokens: ThemeTokens) ->
         }
     };
     let loc: AppLocale = state.active_locale_untracked();
-    let saved_section: NodeId = EuvSection::new(t(loc, I18N_KEY_MODELS_SAVED).to_string(), tokens)
-        .style(style! { FlexShrink(0.0) })
-        .child(saved_host)
-        .mount();
+    let saved_no_shrink: Style = style! {
+        FlexShrink(0.0)
+    };
+    let saved_section: NodeId = view! {
+        EuvSection {
+            title: t(loc, I18N_KEY_MODELS_SAVED).to_string()
+            tokens: tokens
+            style: saved_no_shrink
+            { saved_host }
+        }
+    };
     let id_field: NodeId = mount_model_text_field(
         MOD_FIELD_ID_LABEL,
         state.get_model_form_id(),
@@ -473,10 +508,17 @@ pub fn mount_models_modal_body(state: &AgentClientState, tokens: ThemeTokens) ->
             },
             (),
         );
-        let sec: NodeId = EuvSection::new(MOD_SEC_DISCOVERED_TITLE.to_string(), live_tok)
-            .style(style! { FlexShrink(0.0) })
-            .child(chip_row)
-            .mount();
+        let sec_no_shrink: Style = style! {
+            FlexShrink(0.0)
+        };
+        let sec: NodeId = view! {
+            EuvSection {
+                title: MOD_SEC_DISCOVERED_TITLE.to_string()
+                tokens: live_tok
+                style: sec_no_shrink
+                { chip_row }
+            }
+        };
         vec![sec]
     };
     let disc_col_style: Style = style! {
@@ -490,21 +532,25 @@ pub fn mount_models_modal_body(state: &AgentClientState, tokens: ThemeTokens) ->
             bind_children: build_discovered
         }
     };
-    let editor_section: NodeId =
-        EuvSection::new(t(loc, I18N_KEY_MODELS_EDITOR).to_string(), tokens)
-            .trailing_action(fetch_btn)
-            .trailing_action(test_btn)
-            .trailing_action(save_btn)
-            .style(style! { FlexShrink(0.0) })
-            .child(id_name_row)
-            .child(wire_row)
-            .child(url_field)
-            .child(key_field)
-            .child(model_field)
-            .child(numeric_pair_row)
-            .child(effort_row)
-            .child(notice_host)
-            .mount();
+    let editor_no_shrink: Style = style! {
+        FlexShrink(0.0)
+    };
+    let editor_section: NodeId = view! {
+        EuvSection {
+            title: t(loc, I18N_KEY_MODELS_EDITOR).to_string()
+            trailing_actions: vec![fetch_btn, test_btn, save_btn]
+            tokens: tokens
+            style: editor_no_shrink
+            { id_name_row }
+            { wire_row }
+            { url_field }
+            { key_field }
+            { model_field }
+            { numeric_pair_row }
+            { effort_row }
+            { notice_host }
+        }
+    };
     let body_style: Style = style! {
         Width(Length::Percent(100.0))
         FlexDirection::Column
