@@ -2428,18 +2428,48 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnAttachmen
         ),
         "activity ime animation insets callback",
     )
-    activity_java = replace_exact(
-        activity_java,
-        "                imm.hideSoftInputFromWindow(getWindowToken(), 0);\n            }\n        }",
-        (
-            "                imm.hideSoftInputFromWindow(getWindowToken(), 0);\n"
-            "            }\n"
-            "            postDelayed(this::requestSafeAreaRefresh, 80L);\n"
-            "            postDelayed(this::requestSafeAreaRefresh, 240L);\n"
-            "        }"
-        ),
-        "activity ime post-toggle insets sync",
+    ime_hide_legacy = "                imm.hideSoftInputFromWindow(getWindowToken(), 0);\n            }\n        }"
+    ime_hide_v64 = (
+        "                    android.os.IBinder token = getWindowToken();\n"
+        "                    if (token != null) {\n"
+        "                        imm.hideSoftInputFromWindow(token, 0);\n"
+        "                    }\n"
+        "                }\n"
+        "            } catch (Throwable ignored) {\n"
+        "            }\n"
+        "        }"
     )
+    if ime_hide_legacy in activity_java:
+        activity_java = replace_exact(
+            activity_java,
+            ime_hide_legacy,
+            (
+                "                imm.hideSoftInputFromWindow(getWindowToken(), 0);\n"
+                "            }\n"
+                "            postDelayed(this::requestSafeAreaRefresh, 80L);\n"
+                "            postDelayed(this::requestSafeAreaRefresh, 240L);\n"
+                "        }"
+            ),
+            "activity ime post-toggle insets sync",
+        )
+    else:
+        activity_java = replace_exact(
+            activity_java,
+            ime_hide_v64,
+            (
+                "                    android.os.IBinder token = getWindowToken();\n"
+                "                    if (token != null) {\n"
+                "                        imm.hideSoftInputFromWindow(token, 0);\n"
+                "                    }\n"
+                "                }\n"
+                "            } catch (Throwable ignored) {\n"
+                "            }\n"
+                "            postDelayed(this::requestSafeAreaRefresh, 80L);\n"
+                "            postDelayed(this::requestSafeAreaRefresh, 240L);\n"
+                "        }"
+            ),
+            "activity ime post-toggle insets sync",
+        )
 
     rust_dir = build_dir / "rust"
     rust_src = rust_dir / "src"
