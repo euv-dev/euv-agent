@@ -36,14 +36,6 @@ APPLE_IOS_FRAMEWORKS = (
     "Foundation",
 )
 
-APPLE_IOS_ICON_FILES = (
-    ("AppIcon60x60@2x.png", 120),
-    ("AppIcon60x60@3x.png", 180),
-    ("AppIcon76x76@2x.png", 152),
-    ("AppIcon83.5x83.5@2x.png", 167),
-    ("AppIcon.png", 1024),
-)
-
 RENDER_MODE_EXPRS = {
     "auto": "RenderMode::Auto",
     "hardware": "RenderMode::Hardware",
@@ -213,36 +205,17 @@ def render_info_plist(version: str, build_number: str, bundle_id: str) -> str:
 
 
 def write_ios_icons(app_bundle: Path, euv_root: Path) -> None:
-    icon_master = euv_root / "cli" / "assets" / "euv-icon-1024.png"
-    icon_src = icon_master if icon_master.is_file() else (euv_root / "ui" / "assets" / "euv-brand-256.png")
-    if not icon_src.is_file():
-        raise FileNotFoundError(f"Canonical Euv brand icon not found at {icon_master}")
-
-    try:
-        from PIL import Image
-    except ImportError:
-        Image = None
-
-    if Image is not None:
-        base_img = Image.open(icon_src).convert("RGBA")
-        bbox = base_img.getbbox()
-        if bbox is not None:
-            base_img = base_img.crop(bbox)
-        for icon_name, size_px in APPLE_IOS_ICON_FILES:
-            emblem_px = max(8, int(round(size_px * 0.68)))
-            emblem = base_img.resize((emblem_px, emblem_px), Image.Resampling.LANCZOS)
-            offset = ((size_px - emblem_px) // 2, (size_px - emblem_px) // 2)
-            card = Image.new("RGBA", (size_px, size_px), (255, 255, 255, 255))
-            card.alpha_composite(emblem, offset)
-            card.convert("RGB").save(app_bundle / icon_name, format="PNG")
-        return
-
-    sips_bin = shutil.which("sips")
-    for icon_name, size_px in APPLE_IOS_ICON_FILES:
-        dst = app_bundle / icon_name
-        shutil.copyfile(icon_src, dst)
-        if sips_bin is not None:
-            run_checked([sips_bin, "-z", str(size_px), str(size_px), "-s", "format", "png", str(dst), "--out", str(dst)])
+    icon_gen_script = Path(__file__).resolve().parent / "generate_euv_icons.py"
+    run_checked(
+        [
+            sys.executable,
+            str(icon_gen_script),
+            "--euv-root",
+            str(euv_root),
+            "--ios-bundle",
+            str(app_bundle),
+        ]
+    )
 
 
 def generate_ios_host_project(

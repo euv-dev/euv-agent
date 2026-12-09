@@ -66,22 +66,6 @@ DEVTOOLS_MARKERS = [
     b"euv_ai_protocol_dispatch",
 ]
 
-MIPMAP_DENSITIES = [
-    ("mipmap-mdpi", 48),
-    ("mipmap-hdpi", 72),
-    ("mipmap-xhdpi", 96),
-    ("mipmap-xxhdpi", 144),
-    ("mipmap-xxxhdpi", 192),
-]
-
-MIPMAP_ADAPTIVE_DENSITIES = [
-    ("mipmap-mdpi", 108),
-    ("mipmap-hdpi", 162),
-    ("mipmap-xhdpi", 216),
-    ("mipmap-xxhdpi", 324),
-    ("mipmap-xxxhdpi", 432),
-]
-
 STYLES_LIGHT_XML = """<?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="euv_launch_bg">#FAFAFA</color>
@@ -132,19 +116,6 @@ STYLES_NIGHT_V31_XML = """<?xml version="1.0" encoding="utf-8"?>
         <item name="android:enforceNavigationBarContrast">false</item>
     </style>
 </resources>
-"""
-
-IC_LAUNCHER_BG_XML = """<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <color name="euv_ic_launcher_bg">#FFFFFF</color>
-</resources>
-"""
-
-ADAPTIVE_LAUNCHER_XML = """<?xml version="1.0" encoding="utf-8"?>
-<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
-    <background android:drawable="@color/euv_ic_launcher_bg" />
-    <foreground android:drawable="@mipmap/ic_launcher_foreground" />
-</adaptive-icon>
 """
 
 BACKUP_RULES_XML = """<?xml version="1.0" encoding="utf-8"?>
@@ -330,23 +301,6 @@ def render_manifest_xml(version: str, version_code: int, api_level: str) -> str:
 """
 
 
-def copy_canonical_euv_icons(euv_root: Path, res_dir: Path) -> bool:
-    showcase_res = euv_root / "target" / "mobile-hosts" / "android-host" / "res"
-    required_files: list[tuple[Path, Path]] = []
-    for density, _ in MIPMAP_DENSITIES:
-        src_dir = showcase_res / density
-        dst_dir = res_dir / density
-        for filename in ("ic_launcher.png", "ic_launcher_round.png", "ic_launcher_foreground.png"):
-            src_file = src_dir / filename
-            if not src_file.is_file() or src_file.stat().st_size < 128:
-                return False
-            required_files.append((src_file, dst_dir / filename))
-    for src_file, dst_file in required_files:
-        dst_file.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(src_file, dst_file)
-    return True
-
-
 def write_resources(res_dir: Path, euv_root: Path) -> None:
     if res_dir.exists():
         shutil.rmtree(res_dir)
@@ -359,73 +313,22 @@ def write_resources(res_dir: Path, euv_root: Path) -> None:
         d = res_dir / subdir
         d.mkdir(parents=True, exist_ok=True)
         (d / "styles.xml").write_text(body, encoding="utf-8")
-    (res_dir / "values" / "ic_launcher_background.xml").write_text(IC_LAUNCHER_BG_XML, encoding="utf-8")
-    anydpi = res_dir / "mipmap-anydpi-v26"
-    anydpi.mkdir(parents=True, exist_ok=True)
-    (anydpi / "ic_launcher.xml").write_text(ADAPTIVE_LAUNCHER_XML, encoding="utf-8")
-    (anydpi / "ic_launcher_round.xml").write_text(ADAPTIVE_LAUNCHER_XML, encoding="utf-8")
     xml_dir = res_dir / "xml"
     xml_dir.mkdir(parents=True, exist_ok=True)
     (xml_dir / "backup_rules.xml").write_text(BACKUP_RULES_XML, encoding="utf-8")
     (xml_dir / "data_extraction_rules.xml").write_text(DATA_EXTRACTION_RULES_XML, encoding="utf-8")
 
-    if copy_canonical_euv_icons(euv_root, res_dir):
-        return
-
-    icon_master = euv_root / "cli" / "assets" / "euv-icon-1024.png"
-    icon_src = icon_master if icon_master.is_file() else (euv_root / "ui" / "assets" / "euv-brand-256.png")
-
-    try:
-        from PIL import Image, ImageDraw
-    except ImportError:
-        Image = None
-        ImageDraw = None
-
-    if Image is not None and icon_src.is_file():
-        base_img = Image.open(icon_src).convert("RGBA")
-        bbox = base_img.getbbox()
-        if bbox is not None:
-            base_img = base_img.crop(bbox)
-        for density, size in MIPMAP_DENSITIES:
-            out_dir = res_dir / density
-            out_dir.mkdir(parents=True, exist_ok=True)
-            emblem_px = max(8, int(round(size * 0.68)))
-            emblem = base_img.resize((emblem_px, emblem_px), Image.Resampling.LANCZOS)
-            offset = ((size - emblem_px) // 2, (size - emblem_px) // 2)
-
-            legacy = Image.new("RGBA", (size, size), (255, 255, 255, 255))
-            legacy.alpha_composite(emblem, offset)
-            legacy.save(out_dir / "ic_launcher.png", format="PNG")
-
-            round_img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-            mask = Image.new("L", (size, size), 0)
-            draw = ImageDraw.Draw(mask)
-            draw.ellipse((0, 0, size - 1, size - 1), fill=255)
-            round_img.paste(legacy, (0, 0), mask)
-            round_img.save(out_dir / "ic_launcher_round.png", format="PNG")
-
-        for density, layer_size in MIPMAP_ADAPTIVE_DENSITIES:
-            out_dir = res_dir / density
-            out_dir.mkdir(parents=True, exist_ok=True)
-            fg = Image.new("RGBA", (layer_size, layer_size), (0, 0, 0, 0))
-            emblem_px = max(8, int(round(layer_size * 0.54)))
-            emblem = base_img.resize((emblem_px, emblem_px), Image.Resampling.LANCZOS)
-            offset = ((layer_size - emblem_px) // 2, (layer_size - emblem_px) // 2)
-            fg.alpha_composite(emblem, offset)
-            safe_mask = Image.new("L", (layer_size, layer_size), 0)
-            safe_r = int(round(layer_size * (33.0 / 108.0)))
-            cx = layer_size // 2
-            ImageDraw.Draw(safe_mask).ellipse((cx - safe_r, cx - safe_r, cx + safe_r, cx + safe_r), fill=255)
-            clipped_fg = Image.new("RGBA", (layer_size, layer_size), (0, 0, 0, 0))
-            clipped_fg.paste(fg, (0, 0), safe_mask)
-            clipped_fg.save(out_dir / "ic_launcher_foreground.png", format="PNG")
-    else:
-        for density, _ in MIPMAP_DENSITIES:
-            out_dir = res_dir / density
-            out_dir.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(icon_src, out_dir / "ic_launcher.png")
-            shutil.copyfile(icon_src, out_dir / "ic_launcher_round.png")
-            shutil.copyfile(icon_src, out_dir / "ic_launcher_foreground.png")
+    icon_gen_script = Path(__file__).resolve().parent / "generate_euv_icons.py"
+    run_checked(
+        [
+            sys.executable,
+            str(icon_gen_script),
+            "--euv-root",
+            str(euv_root),
+            "--android-res",
+            str(res_dir),
+        ]
+    )
 
 
 def render_background_work_service_java() -> str:

@@ -159,6 +159,8 @@ runs:
           fi
         fi
 
+        python3 scripts/generate_euv_icons.py --euv-root ../euv --web-dir "${OUT_DIR}"
+
         python3 - <<'PY'
         import hashlib
         import json
@@ -183,6 +185,12 @@ runs:
             '404.html',
             '.nojekyll',
             'manifest.webmanifest',
+            'favicon.png',
+            'apple-touch-icon.png',
+            'icon-64.png',
+            'icon-180.png',
+            'icon-192.png',
+            'icon-512.png',
             'euv_agent_app.js',
             'euv_agent_app_bg.wasm',
         ]
