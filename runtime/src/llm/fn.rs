@@ -562,6 +562,23 @@ pub fn compose_system_context_messages(
         primary_system.push('\n');
         primary_system.push_str(BUILTIN_PLAN_READONLY_NOTE);
     }
+    let vision_perms: VisionSessionPermissions = engine.vision_permissions();
+    if vision_perms.get_screen_share_enabled() || vision_perms.get_camera_enabled() {
+        primary_system.push_str("\n\n");
+        primary_system.push_str(LIVE_VISION_SYS_HEADER);
+        if vision_perms.get_screen_share_enabled() {
+            primary_system.push('\n');
+            primary_system.push_str(LIVE_VISION_SYS_SCREEN_ACTIVE);
+        }
+        if vision_perms.get_camera_enabled() {
+            primary_system.push('\n');
+            let cam_note: &str = match vision_perms.get_camera_facing() {
+                CameraFacing::Front => LIVE_VISION_SYS_CAMERA_FRONT_ACTIVE,
+                CameraFacing::Back => LIVE_VISION_SYS_CAMERA_BACK_ACTIVE,
+            };
+            primary_system.push_str(cam_note);
+        }
+    }
     if let Some(persona) = custom_system_persona {
         let trimmed: &str = persona.trim();
         if !trimmed.is_empty() {
@@ -3899,6 +3916,214 @@ fn format_user_text_with_non_image_attachments(
     out
 }
 
+/// Strips any accidental `data:<mime>;base64,` prefix and trims whitespace from a base64 attachment string.
+///
+/// # Arguments
+///
+/// - `&str` - Raw base64 or inline data URI string from [`LlmMediaAttachment`].
+///
+/// # Returns
+///
+/// - `&str` - Clean RFC 4648 base64 payload slice without any data URI prefix.
+#[must_use]
+fn clean_attachment_base64(raw: &str) -> &str {
+    let trimmed: &str = raw.trim();
+    if trimmed.starts_with(LLM_DATA_URI_PREFIX)
+        && let Some(idx) = trimmed.find(LLM_DATA_URI_BASE64_SEP)
+    {
+        return trimmed[idx + LLM_DATA_URI_BASE64_SEP.len()..].trim();
+    }
+    trimmed
+}
+
+/// Formats a normalized single-prefix `data:<mime>;base64,<payload>` URI from `att`.
+///
+/// # Arguments
+///
+/// - `&LlmMediaAttachment` - Multimodal image attachment.
+///
+/// # Returns
+///
+/// - `String` - Clean inline base64 data URI guaranteed never to double-prefix `data:`.
+#[must_use]
+fn normalized_attachment_data_uri(att: &LlmMediaAttachment) -> String {
+    let mime: &str = att.get_mime_type().trim();
+    let payload: &str = clean_attachment_base64(att.get_base64_data());
+    format!("data:{mime};base64,{payload}")
+}
+
+/// Appends a live vision context hint onto `msg` if not already present.
+///
+/// # Arguments
+///
+/// - `&mut LlmChatMessage` - Target trailing user message.
+/// - `&str` - Context hint sentence to append.
+fn ensure_user_message_vision_hint(msg: &mut LlmChatMessage, hint: &str) {
+    if msg.get_content().contains(hint) {
+        return;
+    }
+    let next_content: String = if msg.get_content().trim().is_empty() {
+        hint.to_string()
+    } else {
+        format!("{}\n\n{hint}", msg.get_content())
+    };
+    let _: &mut LlmChatMessage = msg.set_content(next_content);
+}
+
+/// Resolves a fresh live vision frame for `source` from the engine cache or native OS capture when enabled.
+///
+/// # Arguments
+///
+/// - `&AgentRuntimeEngine` - Active runtime engine holding cached live vision frames.
+/// - `VisionCaptureSource` - Target live capture source (`Screen` or `Camera`).
+/// - `CameraFacing` - Active camera lens facing (used when `source == VisionCaptureSource::Camera`).
+/// - `bool` - When `true`, attempts a fresh native OS capture if no fresh cached frame exists.
+///
+/// # Returns
+///
+/// - `Option<LiveVisionFrame>` - Resolved fresh or cached live vision frame when available.
+#[must_use]
+fn resolve_active_vision_frame(
+    engine: &AgentRuntimeEngine,
+    source: VisionCaptureSource,
+    facing: CameraFacing,
+    allow_native_capture: bool,
+) -> Option<LiveVisionFrame> {
+    let cached: Option<LiveVisionFrame> = engine.latest_vision_frame(source);
+    let now_secs: u64 = current_vision_epoch_secs();
+    let cached_is_fresh: bool = cached.as_ref().is_some_and(|frame: &LiveVisionFrame| {
+        let facing_ok: bool = match source {
+            VisionCaptureSource::Camera => frame.try_get_facing() == Some(facing),
+            VisionCaptureSource::Screen => true,
+        };
+        let ts: u64 = frame.get_captured_at_epoch_secs();
+        let age_ok: bool =
+            ts == 0 || now_secs.saturating_sub(ts) <= VISION_FRAME_FRESH_MAX_AGE_SECS;
+        facing_ok && age_ok
+    });
+    if cached_is_fresh {
+        return cached;
+    }
+    if allow_native_capture {
+        let fresh_res: Result<LiveVisionFrame, String> = match source {
+            VisionCaptureSource::Screen => capture_live_screen_frame(),
+            VisionCaptureSource::Camera => capture_live_camera_frame(facing),
+        };
+        if let Ok(fresh) = fresh_res {
+            engine.store_live_vision_frame(fresh.clone());
+            return Some(fresh);
+        }
+    }
+    cached
+}
+
+/// Attaches a single live vision source frame onto `last_user` if not already attached, ensuring the corresponding vision context hint is present.
+///
+/// # Arguments
+///
+/// - `&AgentRuntimeEngine` - Active runtime engine supplying cached frames.
+/// - `&mut LlmChatMessage` - Trailing user message to enrich.
+/// - `VisionCaptureSource` - Vision capture source (`Screen` or `Camera`).
+/// - `CameraFacing` - Active camera lens facing.
+/// - `&str` - Lowercase attachment filename prefix identifying this source.
+/// - `&str` - Context hint sentence to append.
+/// - `bool` - When `true`, attempts a fresh native capture if cache is missing or stale.
+///
+/// # Returns
+///
+/// - `bool` - `true` when a new image attachment was appended onto `last_user`.
+fn attach_live_vision_source_if_missing(
+    engine: &AgentRuntimeEngine,
+    last_user: &mut LlmChatMessage,
+    source: VisionCaptureSource,
+    facing: CameraFacing,
+    file_prefix: &str,
+    hint: &str,
+    allow_native_capture: bool,
+) -> bool {
+    let has_att: bool = last_user
+        .get_attachments()
+        .iter()
+        .any(|att: &LlmMediaAttachment| {
+            att.is_image()
+                && att
+                    .get_filename()
+                    .to_ascii_lowercase()
+                    .starts_with(file_prefix)
+        });
+    if has_att {
+        ensure_user_message_vision_hint(last_user, hint);
+        return false;
+    }
+    let Some(frame) = resolve_active_vision_frame(engine, source, facing, allow_native_capture)
+    else {
+        return false;
+    };
+    let att: LlmMediaAttachment = frame.to_llm_media_attachment();
+    let mut next_atts: Vec<LlmMediaAttachment> = last_user.get_attachments().clone();
+    next_atts.push(att);
+    let _: &mut LlmChatMessage = last_user.set_attachments(next_atts);
+    ensure_user_message_vision_hint(last_user, hint);
+    true
+}
+
+/// Ensures the trailing user message in `convo` carries active live Screen Share and/or Camera image attachments and context hints.
+///
+/// # Arguments
+///
+/// - `&AgentRuntimeEngine` - Active runtime engine supplying live vision consent and cached frames.
+/// - `&mut [LlmChatMessage]` - Mutable conversation message slice whose trailing `User` turn will be enriched.
+/// - `bool` - When `true`, captures a fresh native frame on the current background thread if the cache is empty or stale.
+///
+/// # Returns
+///
+/// - `usize` - Number of newly attached live vision image attachments appended to the trailing user message.
+pub fn attach_active_live_vision_frames_to_convo(
+    engine: &AgentRuntimeEngine,
+    convo: &mut [LlmChatMessage],
+    allow_native_capture: bool,
+) -> usize {
+    let perms: VisionSessionPermissions = engine.vision_permissions();
+    if !perms.get_screen_share_enabled() && !perms.get_camera_enabled() {
+        return 0;
+    }
+    let Some(last_user) = convo
+        .iter_mut()
+        .rev()
+        .find(|msg: &&mut LlmChatMessage| msg.get_role() == LlmMessageRole::User)
+    else {
+        return 0;
+    };
+    let mut added: usize = 0;
+    if perms.get_screen_share_enabled()
+        && attach_live_vision_source_if_missing(
+            engine,
+            last_user,
+            VisionCaptureSource::Screen,
+            perms.get_camera_facing(),
+            LLM_VISION_FILE_PREFIX_SCREEN,
+            LIVE_SCREEN_SHARE_USER_HINT,
+            allow_native_capture,
+        )
+    {
+        added = added.saturating_add(1);
+    }
+    if perms.get_camera_enabled()
+        && attach_live_vision_source_if_missing(
+            engine,
+            last_user,
+            VisionCaptureSource::Camera,
+            perms.get_camera_facing(),
+            LLM_VISION_FILE_PREFIX_CAMERA,
+            LIVE_CAMERA_USER_HINT,
+            allow_native_capture,
+        )
+    {
+        added = added.saturating_add(1);
+    }
+    added
+}
+
 /// Attaches `"cache_control": { "type": "ephemeral" }` to the last content block of an Anthropic wire message, promoting plain string `content` to a single-block array when needed.
 ///
 /// # Arguments
@@ -3986,12 +4211,10 @@ pub fn build_provider_request_payload(
                                 ]));
                             }
                             for att in image_atts.into_iter() {
+                                let uri: String = normalized_attachment_data_uri(att);
                                 parts.push(json_obj(vec![
                                     (JKEY_TYPE, jstr(JVAL_IMAGE_URL)),
-                                    (
-                                        JKEY_IMAGE_URL,
-                                        json_obj(vec![(JKEY_URL, jstr(&att.data_uri()))]),
-                                    ),
+                                    (JKEY_IMAGE_URL, json_obj(vec![(JKEY_URL, jstr(&uri))])),
                                 ]));
                             }
                             json_obj(vec![
@@ -4087,9 +4310,10 @@ pub fn build_provider_request_payload(
                                 ]));
                             }
                             for att in image_atts.into_iter() {
+                                let uri: String = normalized_attachment_data_uri(att);
                                 parts.push(json_obj(vec![
                                     (JKEY_TYPE, jstr(JVAL_INPUT_IMAGE)),
-                                    (JKEY_IMAGE_URL, jstr(&att.data_uri())),
+                                    (JKEY_IMAGE_URL, jstr(&uri)),
                                 ]));
                             }
                             input_items.push(json_obj(vec![
@@ -4175,6 +4399,7 @@ pub fn build_provider_request_payload(
                             .collect();
                         let mut blocks: Vec<Value> = Vec::with_capacity(image_atts.len() + 1);
                         for att in image_atts.iter() {
+                            let clean_b64: &str = clean_attachment_base64(att.get_base64_data());
                             blocks.push(json_obj(vec![
                                 (JKEY_TYPE, jstr(JVAL_IMAGE)),
                                 (
@@ -4182,7 +4407,7 @@ pub fn build_provider_request_payload(
                                     json_obj(vec![
                                         (JKEY_TYPE, jstr(JVAL_BASE64)),
                                         (JKEY_MEDIA_TYPE, jstr(att.get_mime_type().trim())),
-                                        (JKEY_DATA, jstr(att.get_base64_data().trim())),
+                                        (JKEY_DATA, jstr(clean_b64)),
                                     ]),
                                 ),
                             ]));
@@ -4340,11 +4565,12 @@ pub fn build_provider_request_payload(
                             new_parts.push(json_obj(vec![(JKEY_TEXT, jstr(&combined_text))]));
                         }
                         for att in image_atts.into_iter() {
+                            let clean_b64: &str = clean_attachment_base64(att.get_base64_data());
                             new_parts.push(json_obj(vec![(
                                 JKEY_INLINE_DATA,
                                 json_obj(vec![
                                     (JKEY_MIME_TYPE_CAMEL, jstr(att.get_mime_type().trim())),
-                                    (JKEY_DATA, jstr(att.get_base64_data().trim())),
+                                    (JKEY_DATA, jstr(clean_b64)),
                                 ]),
                             )]));
                         }
@@ -5170,6 +5396,7 @@ where
         compose_system_context_messages(engine, custom_system_persona);
     convo.extend(sys_msgs);
     convo.extend(history.iter().cloned());
+    let _: usize = attach_active_live_vision_frames_to_convo(engine, &mut convo, true);
     let effective_window: u64 = effective_context_window(profile, 0).max(1);
     let mut budget_tier: BudgetTier = evaluate_budget_tier(occupancy_pct, compact_threshold_pct);
     let mut metrics: CoordinationMetrics = CoordinationMetrics::default();

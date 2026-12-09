@@ -829,6 +829,10 @@ pub struct AgentClientState {
     /// Reactive camera lens orientation (`Front` or `Back`) synchronized with runtime vision tools.
     #[get(type(copy))]
     pub(crate) camera_facing: Signal<CameraFacing>,
+    /// Monotonic camera-facing generation counter rejecting stale in-flight frames after a flip.
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) camera_facing_generation: Rc<Cell<u64>>,
     /// Reactive toggle indicating whether the user has explicitly enabled live Screen Share in Chat.
     #[get(type(copy))]
     pub(crate) screen_share_active: Signal<bool>,

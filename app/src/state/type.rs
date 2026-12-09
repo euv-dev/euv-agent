@@ -110,9 +110,9 @@ pub type AndroidVisionCaptureCallback =
 /// Optional registered host-native live vision capture callback slot.
 pub type AndroidVisionCaptureSlot = Rc<RefCell<Option<AndroidVisionCaptureCallback>>>;
 
-/// Background live vision capture completion payload carrying `(source, result)`.
+/// Background live vision capture completion payload carrying `(source, facing_generation, result)`.
 #[cfg(not(target_arch = "wasm32"))]
-pub type VisionCaptureAsyncOutcome = (VisionCaptureSource, Result<LiveVisionFrame, String>);
+pub type VisionCaptureAsyncOutcome = (VisionCaptureSource, u64, Result<LiveVisionFrame, String>);
 
 /// Non-blocking UI-thread queue of in-flight desktop live vision capture channels (`ZERO std::sync::Mutex`).
 #[cfg(not(target_arch = "wasm32"))]

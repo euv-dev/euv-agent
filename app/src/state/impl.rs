@@ -778,6 +778,7 @@ impl AgentClientState {
             android_grant_storage_cb: Rc::new(RefCell::new(None)),
             camera_active: Signal::new(false),
             camera_facing: Signal::new(CameraFacing::Front),
+            camera_facing_generation: Rc::new(Cell::new(0)),
             screen_share_active: Signal::new(false),
             live_camera_frame: Signal::new(None),
             live_screen_frame: Signal::new(None),
@@ -7586,13 +7587,33 @@ impl AgentClientState {
             let auto_vision: Vec<LlmMediaAttachment> =
                 self.collect_active_live_vision_attachments(&staged_attachments);
             staged_attachments.extend(auto_vision);
-            if !staged_attachments.is_empty()
-                && let Some(last_user) = llm_history
-                    .iter_mut()
-                    .rev()
-                    .find(|msg: &&mut LlmChatMessage| msg.get_role() == LlmMessageRole::User)
+            if let Some(last_user) = llm_history
+                .iter_mut()
+                .rev()
+                .find(|msg: &&mut LlmChatMessage| msg.get_role() == LlmMessageRole::User)
             {
-                let _: &mut LlmChatMessage = last_user.set_attachments(staged_attachments);
+                if !staged_attachments.is_empty() {
+                    let _: &mut LlmChatMessage = last_user.set_attachments(staged_attachments);
+                }
+                for (active, hint) in [
+                    (
+                        self.get_screen_share_active().get_untracked(),
+                        LIVE_SCREEN_SHARE_USER_HINT,
+                    ),
+                    (
+                        self.get_camera_active().get_untracked(),
+                        LIVE_CAMERA_USER_HINT,
+                    ),
+                ] {
+                    if active && !last_user.get_content().contains(hint) {
+                        let updated: String = if last_user.get_content().trim().is_empty() {
+                            hint.to_string()
+                        } else {
+                            format!("{}\n\n{hint}", last_user.get_content())
+                        };
+                        let _: &mut LlmChatMessage = last_user.set_content(updated);
+                    }
+                }
             }
         }
         self.spawn_llm_turn_for_thread_with_exact_history(
@@ -7951,15 +7972,9 @@ impl AgentClientState {
                 self.get_permission_policy().get_untracked().get_mode();
             let bg_occupancy: u8 = self.context_occupancy_pct();
             let bg_threshold: u8 = prefs_snap.sanitized().get_auto_compact_threshold_pct();
-            let stream_req: RemoteChatStreamRequest = RemoteChatStreamRequest::new(
-                thread_id.to_string(),
-                llm_history,
-                active_perm_mode,
-                custom_persona,
-                bg_charter,
-                bg_occupancy,
-                bg_threshold,
-            );
+            let bg_engine: AgentRuntimeEngine = self.get_engine().clone();
+            let allow_native_vision: bool = !self.has_mobile_vision_callback();
+            let thread_id_owned: String = thread_id.to_string();
             let endpoint_url: String = peer.get_endpoint_url().clone();
             let auth_token: String = peer.get_token().clone();
             self.push_log(
@@ -7968,6 +7983,21 @@ impl AgentClientState {
                 format!("[{thread_id}] Proxying streaming turn to PC `{display_pc_name}` ({endpoint_url})"),
             );
             let _: JoinHandle<()> = spawn(move || {
+                let mut outbound_history: Vec<LlmChatMessage> = llm_history;
+                let _: usize = attach_active_live_vision_frames_to_convo(
+                    &bg_engine,
+                    &mut outbound_history,
+                    allow_native_vision,
+                );
+                let stream_req: RemoteChatStreamRequest = RemoteChatStreamRequest::new(
+                    thread_id_owned,
+                    outbound_history,
+                    active_perm_mode,
+                    custom_persona,
+                    bg_charter,
+                    bg_occupancy,
+                    bg_threshold,
+                );
                 let client: PeerBridgeClient = PeerBridgeClient::new(endpoint_url, auth_token);
                 let tx_stream: Sender<LlmStreamEvent> = tx.clone();
                 let res: LlmTurnOutcome = run_guarded_llm_worker(move || {
@@ -13931,7 +13961,7 @@ impl AgentClientState {
                 LOG_SRC_VISION,
                 MSG_VISION_CAMERA_ENABLED.to_string(),
             );
-            self.capture_live_vision_frame_async(VisionCaptureSource::Camera);
+            self.capture_live_vision_frame_async_internal(VisionCaptureSource::Camera, true);
         } else {
             let _: bool = self.get_live_camera_frame().set(None);
             self.get_engine()
@@ -13961,6 +13991,35 @@ impl AgentClientState {
         next
     }
 
+    /// Returns `true` when an external mobile vision capture callback is registered.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when mobile vision capture delegates to a registered callback.
+    #[must_use]
+    fn has_mobile_vision_callback(&self) -> bool {
+        let Self {
+            android_vision_capture_cb,
+            ..
+        } = self;
+        android_vision_capture_cb.borrow().is_some()
+    }
+
+    /// Advances and returns the monotonic camera-facing generation counter.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Newly incremented camera facing generation.
+    fn bump_camera_facing_generation(&self) -> u64 {
+        let Self {
+            camera_facing_generation,
+            ..
+        } = self;
+        let next: u64 = camera_facing_generation.get().wrapping_add(1);
+        camera_facing_generation.set(next);
+        next
+    }
+
     /// Flips the active camera orientation (`Front` <-> `Back`), synchronizing runtime permissions and capturing a fresh frame when Camera is active.
     ///
     /// # Returns
@@ -13969,6 +14028,7 @@ impl AgentClientState {
     pub fn flip_camera(&self) -> CameraFacing {
         let current: CameraFacing = self.get_camera_facing().get_untracked();
         let next: CameraFacing = current.flip();
+        let _: u64 = self.bump_camera_facing_generation();
         let _: bool = self.get_camera_facing().set(next);
         let _: CameraFacing = self.get_engine().set_camera_facing(next);
         let notice: &str = match next {
@@ -13978,7 +14038,7 @@ impl AgentClientState {
         let _: bool = self.get_status_banner().set_if_changed(notice.to_string());
         self.push_log(LogLevel::Info, LOG_SRC_VISION, notice.to_string());
         if self.get_camera_active().get_untracked() {
-            self.capture_live_vision_frame_async(VisionCaptureSource::Camera);
+            self.capture_live_vision_frame_async_internal(VisionCaptureSource::Camera, true);
         }
         next
     }
@@ -14001,7 +14061,7 @@ impl AgentClientState {
                 LOG_SRC_VISION,
                 MSG_VISION_SCREEN_ENABLED.to_string(),
             );
-            self.capture_live_vision_frame_async(VisionCaptureSource::Screen);
+            self.capture_live_vision_frame_async_internal(VisionCaptureSource::Screen, true);
         } else {
             let _: bool = self.get_live_screen_frame().set(None);
             self.get_engine()
@@ -14037,7 +14097,25 @@ impl AgentClientState {
     ///
     /// - `VisionCaptureSource` - Visual capture source to refresh (`Camera` or `Screen`).
     pub fn capture_live_vision_frame_async(&self, source: VisionCaptureSource) {
+        self.capture_live_vision_frame_async_internal(source, false);
+    }
+
+    /// Triggers a non-blocking live camera or screen frame capture, allowing priority user actions (such as `flip_camera`) to bypass the background refresh throttle.
+    ///
+    /// # Arguments
+    ///
+    /// - `VisionCaptureSource` - Visual capture source to refresh (`Camera` or `Screen`).
+    /// - `bool` - When `true`, bypasses the periodic background capture queue cap so explicit flips and initial captures never drop.
+    fn capture_live_vision_frame_async_internal(
+        &self,
+        source: VisionCaptureSource,
+        force_priority: bool,
+    ) {
         let facing: CameraFacing = self.get_camera_facing().get_untracked();
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _: bool = force_priority;
+        }
         let mobile_cb: Option<AndroidVisionCaptureCallback> = {
             let Self {
                 android_vision_capture_cb,
@@ -14080,19 +14158,33 @@ impl AgentClientState {
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
+            let capture_gen: u64 = {
+                let Self {
+                    camera_facing_generation,
+                    ..
+                } = self;
+                camera_facing_generation.get()
+            };
             let Self {
                 pending_vision_captures,
                 last_vision_refresh,
                 ..
             } = self;
-            if pending_vision_captures.borrow().len() >= 2 {
+            if !force_priority && pending_vision_captures.borrow().len() >= 2 {
                 return;
             }
             let (tx, rx): (
                 Sender<VisionCaptureAsyncOutcome>,
                 Receiver<VisionCaptureAsyncOutcome>,
             ) = channel();
-            pending_vision_captures.borrow_mut().push(rx);
+            {
+                let mut list: RefMut<'_, Vec<Receiver<VisionCaptureAsyncOutcome>>> =
+                    pending_vision_captures.borrow_mut();
+                if force_priority && list.len() >= 4 {
+                    let _: Receiver<VisionCaptureAsyncOutcome> = list.remove(0);
+                }
+                list.push(rx);
+            }
             last_vision_refresh.set(Some(Instant::now()));
             let _: bool = self.get_vision_capture_busy().set_if_changed(true);
             let _: JoinHandle<()> = spawn(move || {
@@ -14101,7 +14193,7 @@ impl AgentClientState {
                     VisionCaptureSource::Screen => capture_live_screen_frame(),
                 };
                 let _: Result<(), SendError<VisionCaptureAsyncOutcome>> =
-                    tx.send((source, outcome));
+                    tx.send((source, capture_gen, outcome));
             });
         }
     }
@@ -14181,27 +14273,52 @@ impl AgentClientState {
             let _: bool = self.get_vision_capture_busy().set_if_changed(false);
             return false;
         };
-        self.apply_captured_vision_frame(frame);
+        let applied: bool = self.apply_captured_vision_frame_with_gen(frame, None);
         let _: bool = self.get_vision_capture_busy().set_if_changed(false);
-        true
+        applied
     }
 
-    /// Applies a validated [`LiveVisionFrame`] onto both reactive preview signals and [`AgentRuntimeEngine`] cache.
+    /// Applies a validated [`LiveVisionFrame`] onto reactive preview signals and [`AgentRuntimeEngine`] cache while rejecting stale frames from superseded camera facings.
     ///
     /// # Arguments
     ///
     /// - `LiveVisionFrame` - Freshly captured live vision frame.
-    fn apply_captured_vision_frame(&self, frame: LiveVisionFrame) {
+    /// - `Option<u64>` - Optional camera facing generation recorded when the async capture started.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the frame was accepted and applied, or `false` when dropped as inactive or stale.
+    fn apply_captured_vision_frame_with_gen(
+        &self,
+        frame: LiveVisionFrame,
+        frame_gen: Option<u64>,
+    ) -> bool {
         let source: VisionCaptureSource = frame.get_source();
         let active: bool = match source {
             VisionCaptureSource::Camera => self.get_camera_active().get_untracked(),
             VisionCaptureSource::Screen => self.get_screen_share_active().get_untracked(),
         };
         if !active {
-            return;
+            return false;
         }
-        if let Some(facing) = frame.try_get_facing() {
-            let _: bool = self.get_camera_facing().set_if_changed(facing);
+        if source == VisionCaptureSource::Camera {
+            let current_gen: u64 = {
+                let Self {
+                    camera_facing_generation,
+                    ..
+                } = self;
+                camera_facing_generation.get()
+            };
+            if frame_gen.is_some_and(|gen_val: u64| gen_val < current_gen) {
+                return false;
+            }
+            let current_facing: CameraFacing = self.get_camera_facing().get_untracked();
+            if frame
+                .try_get_facing()
+                .is_some_and(|frame_facing: CameraFacing| frame_facing != current_facing)
+            {
+                return false;
+            }
         }
         self.get_engine().store_live_vision_frame(frame.clone());
         match source {
@@ -14211,6 +14328,53 @@ impl AgentClientState {
             VisionCaptureSource::Screen => {
                 let _: bool = self.get_live_screen_frame().set(Some(frame));
             }
+        }
+        true
+    }
+
+    /// Resolves a fresh cached live vision frame for `source`, performing a synchronous desktop capture fallback when missing or stale.
+    ///
+    /// # Arguments
+    ///
+    /// - `VisionCaptureSource` - Target live vision source (`Camera` or `Screen`).
+    /// - `bool` - When `true`, allows a synchronous desktop capture if no fresh frame is cached.
+    /// - `u64` - Current Unix epoch seconds for staleness checks.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<LiveVisionFrame>` - Resolved fresh or fallback live vision frame.
+    fn resolve_or_capture_live_vision_frame(
+        &self,
+        source: VisionCaptureSource,
+        allow_sync_desktop_capture: bool,
+        now_secs: u64,
+    ) -> Option<LiveVisionFrame> {
+        let cached_opt: Option<LiveVisionFrame> = match source {
+            VisionCaptureSource::Camera => self.get_live_camera_frame().get_untracked(),
+            VisionCaptureSource::Screen => self.get_live_screen_frame().get_untracked(),
+        }
+        .or_else(|| self.get_engine().latest_vision_frame(source));
+        let is_fresh: bool = cached_opt.as_ref().is_some_and(|frame: &LiveVisionFrame| {
+            let ts: u64 = frame.get_captured_at_epoch_secs();
+            source == VisionCaptureSource::Camera
+                || ts == 0
+                || now_secs.saturating_sub(ts) <= VISION_FRAME_FRESH_MAX_AGE_SECS
+        });
+        if is_fresh || !allow_sync_desktop_capture {
+            return cached_opt;
+        }
+        let captured: Result<LiveVisionFrame, String> = match source {
+            VisionCaptureSource::Camera => {
+                capture_live_camera_frame(self.get_camera_facing().get_untracked())
+            }
+            VisionCaptureSource::Screen => capture_live_screen_frame(),
+        };
+        match captured {
+            Ok(fresh) => {
+                let _: bool = self.apply_captured_vision_frame_with_gen(fresh.clone(), None);
+                Some(fresh)
+            }
+            Err(_) => cached_opt,
         }
     }
 
@@ -14228,30 +14392,26 @@ impl AgentClientState {
         &self,
         existing: &[LlmMediaAttachment],
     ) -> Vec<LlmMediaAttachment> {
-        let mut out: Vec<LlmMediaAttachment> = Vec::new();
-        if self.get_camera_active().get_untracked() {
-            let frame_opt: Option<LiveVisionFrame> =
-                self.get_live_camera_frame().get_untracked().or_else(|| {
-                    self.get_engine()
-                        .latest_vision_frame(VisionCaptureSource::Camera)
-                });
-            if let Some(frame) = frame_opt {
-                let att: LlmMediaAttachment = frame.to_llm_media_attachment();
-                let dup: bool = existing
-                    .iter()
-                    .any(|item: &LlmMediaAttachment| item.get_filename() == att.get_filename());
-                if !dup {
-                    out.push(att);
-                }
-            }
+        let cam_on: bool = self.get_camera_active().get_untracked();
+        let scr_on: bool = self.get_screen_share_active().get_untracked();
+        if cam_on || scr_on {
+            let _: bool = self.poll_live_vision_capture();
         }
-        if self.get_screen_share_active().get_untracked() {
-            let frame_opt: Option<LiveVisionFrame> =
-                self.get_live_screen_frame().get_untracked().or_else(|| {
-                    self.get_engine()
-                        .latest_vision_frame(VisionCaptureSource::Screen)
-                });
-            if let Some(frame) = frame_opt {
+        let allow_sync_desktop_capture: bool = !self.has_mobile_vision_callback();
+        let now_secs: u64 = current_vision_epoch_secs();
+        let mut out: Vec<LlmMediaAttachment> = Vec::new();
+        for (active, source) in [
+            (cam_on, VisionCaptureSource::Camera),
+            (scr_on, VisionCaptureSource::Screen),
+        ] {
+            if !active {
+                continue;
+            }
+            if let Some(frame) = self.resolve_or_capture_live_vision_frame(
+                source,
+                allow_sync_desktop_capture,
+                now_secs,
+            ) {
                 let att: LlmMediaAttachment = frame.to_llm_media_attachment();
                 let dup: bool = existing
                     .iter()
@@ -14273,12 +14433,13 @@ impl AgentClientState {
         let mut changed: bool = false;
         let engine_perms: VisionSessionPermissions = self.get_engine().vision_permissions();
         if self.get_camera_facing().get_untracked() != engine_perms.get_camera_facing() {
+            let _: u64 = self.bump_camera_facing_generation();
             let _: bool = self
                 .get_camera_facing()
                 .set(engine_perms.get_camera_facing());
             changed = true;
             if self.get_camera_active().get_untracked() {
-                self.capture_live_vision_frame_async(VisionCaptureSource::Camera);
+                self.capture_live_vision_frame_async_internal(VisionCaptureSource::Camera, true);
             }
         }
         if self.get_camera_active().get_untracked()
@@ -14286,12 +14447,15 @@ impl AgentClientState {
                 .get_engine()
                 .latest_vision_frame(VisionCaptureSource::Camera)
         {
+            let active_facing: CameraFacing = self.get_camera_facing().get_untracked();
             let cur_ts: u64 = self
                 .get_live_camera_frame()
                 .get_untracked()
                 .map(|f: LiveVisionFrame| f.get_captured_at_epoch_secs())
                 .unwrap_or(0);
-            if eng_cam.get_captured_at_epoch_secs() > cur_ts {
+            if eng_cam.try_get_facing() == Some(active_facing)
+                && eng_cam.get_captured_at_epoch_secs() > cur_ts
+            {
                 let _: bool = self.get_live_camera_frame().set(Some(eng_cam));
                 changed = true;
             }
@@ -14333,11 +14497,12 @@ impl AgentClientState {
                 *list = keep;
                 done
             };
-            for (_src, res) in completed.into_iter() {
+            for (_src, frame_gen, res) in completed.into_iter() {
                 match res {
                     Ok(frame) => {
-                        self.apply_captured_vision_frame(frame);
-                        changed = true;
+                        if self.apply_captured_vision_frame_with_gen(frame, Some(frame_gen)) {
+                            changed = true;
+                        }
                     }
                     Err(err_msg) => {
                         self.push_log(LogLevel::Warn, LOG_SRC_VISION, err_msg);

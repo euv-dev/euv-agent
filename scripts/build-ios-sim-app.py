@@ -25,6 +25,7 @@ MIN_IOS_SIM_FLAG = "-mios-simulator-version-min=17.0"
 
 APPLE_IOS_FRAMEWORKS = (
     "UIKit",
+    "UniformTypeIdentifiers",
     "WebKit",
     "UserNotifications",
     "CoreMotion",
@@ -304,9 +305,180 @@ def generate_ios_host_project(
 
     main_m = replace_exact(
         main_m_tmpl,
+        "#import <UIKit/UIKit.h>",
+        (
+            "#import <UIKit/UIKit.h>\n"
+            "#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>\n"
+            "int32_t euv_agent_ios_request_attachment_picker(void);\n"
+            "int32_t euv_agent_ios_take_picked_attachment_path(char *out_buf, size_t out_cap);\n"
+            "int32_t euv_agent_ios_share_text_or_file(const char *title, const char *content, const char *file_path);"
+        ),
+        "ios main.m UTType import",
+    )
+    main_m = replace_exact(
+        main_m,
         '@"Euv Studio"',
         f'@"{APP_DISPLAY_NAME}"',
         "ios main.m fallback notification title",
+    )
+    main_m = replace_exact(
+        main_m,
+        "void euv_ios_request_frame_wakeup(void) {",
+        (
+            "static NSLock *gEuvIosPickedAttachmentLock = nil;\n"
+            "static NSString *gEuvIosPickedAttachmentPath = nil;\n\n"
+            "@interface EuvAttachmentPickerDelegate : NSObject <UIDocumentPickerDelegate>\n"
+            "@end\n\n"
+            "static EuvAttachmentPickerDelegate *gEuvIosActivePickerDelegate = nil;\n\n"
+            "static UIViewController *euv_ios_top_presenter(void) {\n"
+            "    UIViewController *vc = gEuvActiveViewController;\n"
+            "    while (vc && vc.presentedViewController && !vc.presentedViewController.isBeingDismissed) {\n"
+            "        vc = vc.presentedViewController;\n"
+            "    }\n"
+            "    return vc;\n"
+            "}\n\n"
+            "static void euv_ios_store_picked_attachment_path(NSString *path) {\n"
+            "    static dispatch_once_t onceToken;\n"
+            "    dispatch_once(&onceToken, ^{ gEuvIosPickedAttachmentLock = [[NSLock alloc] init]; });\n"
+            "    [gEuvIosPickedAttachmentLock lock];\n"
+            "    gEuvIosPickedAttachmentPath = [path copy];\n"
+            "    [gEuvIosPickedAttachmentLock unlock];\n"
+            "}\n\n"
+            "void euv_ios_request_frame_wakeup(void);\n\n"
+            "@implementation EuvAttachmentPickerDelegate\n"
+            "- (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {\n"
+            "    (void)controller;\n"
+            "    NSURL *picked = urls.firstObject;\n"
+            "    if (picked) {\n"
+            "        NSFileManager *fm = [NSFileManager defaultManager];\n"
+            "        NSArray<NSURL *> *docs = [fm URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask];\n"
+            "        NSURL *docsDir = docs.firstObject;\n"
+            '        NSURL *attachDir = [[docsDir URLByAppendingPathComponent:@"EuvAgent" isDirectory:YES] URLByAppendingPathComponent:@"attachments" isDirectory:YES];\n'
+            "        [fm createDirectoryAtURL:attachDir withIntermediateDirectories:YES attributes:nil error:nil];\n"
+            '        NSString *rawName = picked.lastPathComponent.length > 0 ? picked.lastPathComponent : @"attachment.bin";\n'
+            '        NSCharacterSet *allowed = [NSCharacterSet characterSetWithCharactersInString:@"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-"];\n'
+            '        NSString *safeName = [[rawName componentsSeparatedByCharactersInSet:[allowed invertedSet]] componentsJoinedByString:@"_"];\n'
+            '        if (safeName.length == 0 || [safeName isEqualToString:@"."] || [safeName isEqualToString:@".."]) {\n'
+            '            safeName = @"attachment.bin";\n'
+            "        }\n"
+            '        NSString *destName = [NSString stringWithFormat:@"%lld-%@", (long long)([[NSDate date] timeIntervalSince1970] * 1000.0), safeName];\n'
+            "        NSURL *destUrl = [attachDir URLByAppendingPathComponent:destName];\n"
+            "        NSError *copyErr = nil;\n"
+            "        BOOL copied = [fm copyItemAtURL:picked toURL:destUrl error:&copyErr];\n"
+            "        NSString *finalPath = copied ? destUrl.path : picked.path;\n"
+            "        if (finalPath.length > 0) {\n"
+            "            euv_ios_store_picked_attachment_path(finalPath);\n"
+            "            euv_ios_request_frame_wakeup();\n"
+            "        }\n"
+            "    }\n"
+            "    gEuvIosActivePickerDelegate = nil;\n"
+            "}\n"
+            "- (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)controller {\n"
+            "    (void)controller;\n"
+            "    gEuvIosActivePickerDelegate = nil;\n"
+            "}\n"
+            "@end\n\n"
+            "int32_t euv_agent_ios_request_attachment_picker(void) {\n"
+            "    dispatch_block_t presentBlock = ^{\n"
+            "        UIViewController *presenter = euv_ios_top_presenter();\n"
+            "        if (!presenter) {\n"
+            "            return;\n"
+            "        }\n"
+            "        NSArray<UTType *> *types = @[UTTypeItem];\n"
+            "        UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:types asCopy:YES];\n"
+            "        picker.allowsMultipleSelection = NO;\n"
+            "        EuvAttachmentPickerDelegate *delegate = [[EuvAttachmentPickerDelegate alloc] init];\n"
+            "        gEuvIosActivePickerDelegate = delegate;\n"
+            "        picker.delegate = delegate;\n"
+            "        [presenter presentViewController:picker animated:YES completion:nil];\n"
+            "    };\n"
+            "    if ([NSThread isMainThread]) {\n"
+            "        presentBlock();\n"
+            "    } else {\n"
+            "        dispatch_async(dispatch_get_main_queue(), presentBlock);\n"
+            "    }\n"
+            "    return 1;\n"
+            "}\n\n"
+            "int32_t euv_agent_ios_take_picked_attachment_path(char *out_buf, size_t out_cap) {\n"
+            "    static dispatch_once_t onceToken;\n"
+            "    dispatch_once(&onceToken, ^{ gEuvIosPickedAttachmentLock = [[NSLock alloc] init]; });\n"
+            "    NSString *taken = nil;\n"
+            "    [gEuvIosPickedAttachmentLock lock];\n"
+            "    taken = gEuvIosPickedAttachmentPath;\n"
+            "    gEuvIosPickedAttachmentPath = nil;\n"
+            "    [gEuvIosPickedAttachmentLock unlock];\n"
+            "    if (taken.length == 0) {\n"
+            "        if (out_buf && out_cap > 0) {\n"
+            "            out_buf[0] = '\\0';\n"
+            "        }\n"
+            "        return 0;\n"
+            "    }\n"
+            "    const char *utf8 = [taken UTF8String];\n"
+            "    if (!utf8) {\n"
+            "        return 0;\n"
+            "    }\n"
+            "    size_t len = strlen(utf8);\n"
+            "    if (out_buf && out_cap > 0) {\n"
+            "        size_t copyLen = len < (out_cap - 1) ? len : (out_cap - 1);\n"
+            "        memcpy(out_buf, utf8, copyLen);\n"
+            "        out_buf[copyLen] = '\\0';\n"
+            "        return (int32_t)copyLen;\n"
+            "    }\n"
+            "    return (int32_t)len;\n"
+            "}\n\n"
+            "int32_t euv_agent_ios_share_text_or_file(const char *title, const char *content, const char *file_path) {\n"
+            '    NSString *titleStr = (title && title[0] != \'\\0\') ? [NSString stringWithUTF8String:title] : @"";\n'
+            '    NSString *contentStr = (content && content[0] != \'\\0\') ? [NSString stringWithUTF8String:content] : @"";\n'
+            '    NSString *pathStr = (file_path && file_path[0] != \'\\0\') ? [NSString stringWithUTF8String:file_path] : @"";\n'
+            "    dispatch_block_t shareBlock = ^{\n"
+            "        UIViewController *presenter = euv_ios_top_presenter();\n"
+            "        if (!presenter) {\n"
+            "            return;\n"
+            "        }\n"
+            "        NSMutableArray *items = [NSMutableArray array];\n"
+            "        if (pathStr.length > 0 && [[NSFileManager defaultManager] fileExistsAtPath:pathStr]) {\n"
+            "            [items addObject:[NSURL fileURLWithPath:pathStr]];\n"
+            "        }\n"
+            "        if (contentStr.length > 0) {\n"
+            "            [items addObject:contentStr];\n"
+            "        }\n"
+            "        if (items.count == 0) {\n"
+            "            return;\n"
+            "        }\n"
+            "        UIActivityViewController *sheet = [[UIActivityViewController alloc] initWithActivityItems:items applicationActivities:nil];\n"
+            "        if (titleStr.length > 0) {\n"
+            "            sheet.title = titleStr;\n"
+            "        }\n"
+            "        UIPopoverPresentationController *pop = sheet.popoverPresentationController;\n"
+            "        if (pop) {\n"
+            "            pop.sourceView = presenter.view;\n"
+            "            pop.sourceRect = CGRectMake(CGRectGetMidX(presenter.view.bounds), CGRectGetMidY(presenter.view.bounds), 1.0, 1.0);\n"
+            "            pop.permittedArrowDirections = 0;\n"
+            "        }\n"
+            "        [presenter presentViewController:sheet animated:YES completion:nil];\n"
+            "    };\n"
+            "    if ([NSThread isMainThread]) {\n"
+            "        shareBlock();\n"
+            "    } else {\n"
+            "        dispatch_async(dispatch_get_main_queue(), shareBlock);\n"
+            "    }\n"
+            "    return 1;\n"
+            "}\n\n"
+            "void euv_ios_request_frame_wakeup(void) {"
+        ),
+        "ios main.m attachment picker and share C-ABI helpers",
+    )
+    main_m = replace_exact(
+        main_m,
+        '        } else if ([k isEqualToString:@"clipboard"]) {',
+        (
+            '        } else if ([k isEqualToString:@"pick_attachment"]) {\n'
+            "            euv_agent_ios_request_attachment_picker();\n"
+            '        } else if ([k isEqualToString:@"share_text"]) {\n'
+            "            euv_agent_ios_share_text_or_file(a1.UTF8String, a2.UTF8String, \"\");\n"
+            '        } else if ([k isEqualToString:@"clipboard"]) {'
+        ),
+        "ios main.m native action routes for attachment picker and share",
     )
     main_m = replace_exact(
         main_m,

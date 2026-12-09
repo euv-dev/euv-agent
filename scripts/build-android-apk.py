@@ -259,6 +259,7 @@ def render_manifest_xml(version: str, version_code: int, api_level: str) -> str:
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <uses-permission android:name="android.permission.NEARBY_WIFI_DEVICES" />
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
@@ -296,6 +297,10 @@ def render_manifest_xml(version: str, version_code: int, api_level: str) -> str:
             android:name=".EuvBackgroundWorkService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
+        <service
+            android:name=".EuvScreenCaptureService"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection" />
     </application>
 </manifest>
 """
@@ -444,6 +449,158 @@ public final class EuvBackgroundWorkService extends Service {{
             running = true;
         }} catch (Throwable t) {{
             Log.w(TAG, "promoteToForeground degraded gracefully: " + t.getMessage());
+            running = false;
+            try {{
+                stopSelf();
+            }} catch (Throwable ignored) {{
+            }}
+        }}
+    }}
+}}
+"""
+
+
+def render_screen_capture_service_java() -> str:
+    return f"""package {PACKAGE_ID};
+
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.Service;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.ServiceInfo;
+import android.os.Build;
+import android.os.Handler;
+import android.os.IBinder;
+import android.os.Looper;
+import android.util.Log;
+import java.util.concurrent.atomic.AtomicReference;
+
+public final class EuvScreenCaptureService extends Service {{
+    private static final String TAG = "euv-screen-service";
+    private static final String CHANNEL_ID = "euv_agent_screen_share";
+    private static final int NOTIFICATION_ID = 4102;
+    private static volatile boolean running = false;
+    private static final AtomicReference<Runnable> PENDING_READY_CALLBACK = new AtomicReference<>(null);
+
+    public static boolean isRunning() {{
+        return running;
+    }}
+
+    public static void startForProjection(Context ctx, Runnable onReady) {{
+        if (ctx == null) {{
+            return;
+        }}
+        if (running) {{
+            if (onReady != null) {{
+                new Handler(Looper.getMainLooper()).post(onReady);
+            }}
+            return;
+        }}
+        PENDING_READY_CALLBACK.set(onReady);
+        try {{
+            Context appCtx = ctx.getApplicationContext();
+            Intent intent = new Intent(appCtx, EuvScreenCaptureService.class);
+            if (Build.VERSION.SDK_INT >= 26) {{
+                appCtx.startForegroundService(intent);
+            }} else {{
+                appCtx.startService(intent);
+            }}
+        }} catch (Throwable t) {{
+            Log.w(TAG, "Screen capture foreground service start degraded: " + t.getMessage());
+            Runnable cb = PENDING_READY_CALLBACK.getAndSet(null);
+            if (cb != null) {{
+                new Handler(Looper.getMainLooper()).post(cb);
+            }}
+        }}
+    }}
+
+    public static void stopIfRunning(Context ctx) {{
+        PENDING_READY_CALLBACK.set(null);
+        running = false;
+        if (ctx == null) {{
+            return;
+        }}
+        try {{
+            Context appCtx = ctx.getApplicationContext();
+            Intent intent = new Intent(appCtx, EuvScreenCaptureService.class);
+            appCtx.stopService(intent);
+        }} catch (Throwable t) {{
+            Log.w(TAG, "Screen capture foreground service stop skipped: " + t.getMessage());
+        }}
+    }}
+
+    @Override
+    public void onCreate() {{
+        super.onCreate();
+        promoteToForeground();
+    }}
+
+    @Override
+    public int onStartCommand(Intent intent, int flags, int startId) {{
+        promoteToForeground();
+        Runnable cb = PENDING_READY_CALLBACK.getAndSet(null);
+        if (cb != null) {{
+            new Handler(Looper.getMainLooper()).post(cb);
+        }}
+        return START_NOT_STICKY;
+    }}
+
+    @Override
+    public void onDestroy() {{
+        running = false;
+        PENDING_READY_CALLBACK.set(null);
+        try {{
+            stopForeground(STOP_FOREGROUND_REMOVE);
+        }} catch (Throwable ignored) {{
+        }}
+        super.onDestroy();
+    }}
+
+    @Override
+    public IBinder onBind(Intent intent) {{
+        return null;
+    }}
+
+    private void promoteToForeground() {{
+        try {{
+            NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm != null) {{
+                NotificationChannel channel = new NotificationChannel(
+                    CHANNEL_ID,
+                    "Screen Sharing",
+                    NotificationManager.IMPORTANCE_LOW
+                );
+                channel.setDescription("Allows live screen sharing with the AI assistant");
+                channel.setShowBadge(false);
+                nm.createNotificationChannel(channel);
+            }}
+            Intent launchIntent = new Intent(this, EuvActivity.class);
+            launchIntent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            int piFlags = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
+            PendingIntent pendingIntent = PendingIntent.getActivity(this, 1, launchIntent, piFlags);
+            Notification notification = new Notification.Builder(this, CHANNEL_ID)
+                .setSmallIcon(android.R.drawable.ic_menu_view)
+                .setContentTitle("{APP_LABEL}")
+                .setContentText("Screen sharing active")
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setContentIntent(pendingIntent)
+                .build();
+            if (Build.VERSION.SDK_INT >= 29) {{
+                startForeground(
+                    NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+                );
+            }} else {{
+                startForeground(NOTIFICATION_ID, notification);
+            }}
+            running = true;
+        }} catch (Throwable t) {{
+            Log.w(TAG, "Screen capture promoteToForeground degraded: " + t.getMessage());
             running = false;
             try {{
                 stopSelf();
@@ -705,6 +862,45 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnVisionFra
             "        }\n"
             "        return false;\n"
             "    }\n\n"
+            "    public static boolean requestAndroidAttachmentPicker() {\n"
+            "        Activity act = currentHostActivity();\n"
+            "        if (act instanceof EuvActivity && !act.isFinishing() && !act.isDestroyed()) {\n"
+            "            EuvActivity host = (EuvActivity) act;\n"
+            "            host.runOnUiThread(host::launchAttachmentPicker);\n"
+            "            return true;\n"
+            "        }\n"
+            "        return false;\n"
+            "    }\n\n"
+            "    public static String pollAndroidPickedAttachmentPath() {\n"
+            "        Activity act = currentHostActivity();\n"
+            "        if (act instanceof EuvActivity && !act.isFinishing() && !act.isDestroyed()) {\n"
+            "            return ((EuvActivity) act).pollPickedAttachmentPath();\n"
+            "        }\n"
+            '        return "";\n'
+            "    }\n\n"
+            "    public static boolean shareTextOrFile(String title, String content, String filePath) {\n"
+            "        Activity act = currentHostActivity();\n"
+            "        if (act instanceof EuvActivity && !act.isFinishing() && !act.isDestroyed()) {\n"
+            "            EuvActivity host = (EuvActivity) act;\n"
+            "            host.runOnUiThread(() -> host.shareTextOrFile(title, content, filePath));\n"
+            "            return true;\n"
+            "        }\n"
+            "        return false;\n"
+            "    }\n\n"
+            "    public static boolean startAndroidMicRecording(String wavPath) {\n"
+            "        Activity act = currentHostActivity();\n"
+            "        if (act instanceof EuvActivity && !act.isFinishing() && !act.isDestroyed()) {\n"
+            "            return ((EuvActivity) act).startAndroidMicRecording(wavPath);\n"
+            "        }\n"
+            "        return false;\n"
+            "    }\n\n"
+            "    public static boolean stopAndroidMicRecording() {\n"
+            "        Activity act = currentHostActivity();\n"
+            "        if (act instanceof EuvActivity && !act.isFinishing() && !act.isDestroyed()) {\n"
+            "            return ((EuvActivity) act).stopAndroidMicRecording();\n"
+            "        }\n"
+            "        return false;\n"
+            "    }\n\n"
             "    public static boolean requestFrameWakeup() {"
         ),
         "bridge audio permission helpers",
@@ -750,6 +946,30 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnVisionFra
             "                        }\n"
             "                        break;\n"
             "                    }\n"
+            '                    case "pick_attachment": {\n'
+            "                        if (act instanceof EuvActivity) {\n"
+            "                            ((EuvActivity) act).launchAttachmentPicker();\n"
+            "                        }\n"
+            "                        break;\n"
+            "                    }\n"
+            '                    case "share_text": {\n'
+            "                        if (act instanceof EuvActivity) {\n"
+            '                            ((EuvActivity) act).shareTextOrFile(arg1, arg2, "");\n'
+            "                        }\n"
+            "                        break;\n"
+            "                    }\n"
+            '                    case "mic_record_start": {\n'
+            "                        if (act instanceof EuvActivity) {\n"
+            "                            ((EuvActivity) act).startAndroidMicRecording(arg1);\n"
+            "                        }\n"
+            "                        break;\n"
+            "                    }\n"
+            '                    case "mic_record_stop": {\n'
+            "                        if (act instanceof EuvActivity) {\n"
+            "                            ((EuvActivity) act).stopAndroidMicRecording();\n"
+            "                        }\n"
+            "                        break;\n"
+            "                    }\n"
             '                    case "permission": {'
         ),
         "bridge record_audio and pick_directory actions",
@@ -780,6 +1000,7 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnVisionFra
             "import android.Manifest;\n"
             "import android.app.AlertDialog;\n"
             "import android.content.pm.PackageManager;\n"
+            "import android.database.Cursor;\n"
             "import android.graphics.Bitmap;\n"
             "import android.graphics.ImageFormat;\n"
             "import android.hardware.camera2.CameraCaptureSession;\n"
@@ -787,15 +1008,24 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnVisionFra
             "import android.hardware.camera2.CameraDevice;\n"
             "import android.hardware.camera2.CameraManager;\n"
             "import android.hardware.camera2.CaptureRequest;\n"
+            "import android.hardware.display.DisplayManager;\n"
+            "import android.hardware.display.VirtualDisplay;\n"
+            "import android.media.AudioFormat;\n"
+            "import android.media.AudioRecord;\n"
             "import android.media.Image;\n"
             "import android.media.ImageReader;\n"
+            "import android.media.MediaRecorder;\n"
+            "import android.media.projection.MediaProjection;\n"
+            "import android.media.projection.MediaProjectionManager;\n"
             "import android.net.Uri;\n"
             "import android.os.Environment;\n"
             "import android.os.Handler;\n"
             "import android.os.HandlerThread;\n"
             "import android.provider.DocumentsContract;\n"
+            "import android.provider.OpenableColumns;\n"
             "import android.provider.Settings;\n"
             "import android.util.Base64;\n"
+            "import android.util.DisplayMetrics;\n"
             "import android.view.PixelCopy;\n"
             "import android.view.WindowInsets;\n"
             "import android.view.WindowInsetsAnimation;\n"
@@ -804,9 +1034,12 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnVisionFra
             "import java.io.File;\n"
             "import java.io.FileInputStream;\n"
             "import java.io.FileOutputStream;\n"
+            "import java.io.InputStream;\n"
+            "import java.io.RandomAccessFile;\n"
             "import java.nio.ByteBuffer;\n"
             "import java.util.Collections;\n"
-            "import java.util.concurrent.atomic.AtomicBoolean;"
+            "import java.util.concurrent.atomic.AtomicBoolean;\n"
+            "import java.util.concurrent.atomic.AtomicReference;"
         ),
         "activity window insets animation, picker and permission imports",
     )
@@ -821,8 +1054,24 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnVisionFra
             "    private static final int REQ_SCAN_QR_CODE = 206;\n"
             "    private static final int REQ_LEGACY_STORAGE_PERMISSION = 207;\n"
             "    private static final int REQ_CAMERA_FOR_VISION = 208;\n"
+            "    private static final int REQ_MEDIA_PROJECTION = 209;\n"
+            "    private static final int REQ_PICK_ATTACHMENT = 210;\n"
+            "    private static final int MAX_PICKED_ATTACHMENT_BYTES = 32 * 1024 * 1024;\n"
             '    private volatile String pendingVisionCameraFacing = "front";\n'
+            "    private volatile String queuedVisionCameraFacing = null;\n"
             "    private final AtomicBoolean visionCameraBusy = new AtomicBoolean(false);\n"
+            "    private final AtomicBoolean visionScreenBusy = new AtomicBoolean(false);\n"
+            "    private MediaProjection activeMediaProjection = null;\n"
+            "    private int mediaProjectionResultCode = 0;\n"
+            "    private Intent mediaProjectionResultData = null;\n"
+            "    private volatile boolean mediaProjectionRequestPending = false;\n"
+            "    private volatile boolean mediaProjectionDeclined = false;\n"
+            '    private final AtomicReference<String> pendingPickedAttachmentPath = new AtomicReference<>("");\n'
+            "    private final Object micRecordLock = new Object();\n"
+            "    private AudioRecord activeMicRecorder = null;\n"
+            "    private Thread activeMicThread = null;\n"
+            "    private volatile boolean micRecordingActive = false;\n"
+            "    private volatile String pendingMicWavPath = null;\n"
             "    private static final long FOREGROUND_RESUME_FOLLOWUP_MS = 80L;\n"
             "    private static final long BACKGROUND_WORK_POLL_MS = 500L;\n"
             "    private volatile boolean persistentStorageActive = false;\n\n"
@@ -1168,12 +1417,13 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnVisionFra
             "            return;\n"
             "        }\n"
             "        if (!visionCameraBusy.compareAndSet(false, true)) {\n"
+            "            queuedVisionCameraFacing = normalizedFacing;\n"
             "            return;\n"
             "        }\n"
             "        try {\n"
             "            CameraManager manager = (CameraManager) getSystemService(Context.CAMERA_SERVICE);\n"
             "            if (manager == null) {\n"
-            "                visionCameraBusy.set(false);\n"
+            "                releaseCameraBusyAndDrainQueue();\n"
             "                return;\n"
             "            }\n"
             "            int wantLens = \"back\".equals(normalizedFacing)\n"
@@ -1197,7 +1447,7 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnVisionFra
             '                resolvedFacing = (lens != null && lens == CameraCharacteristics.LENS_FACING_BACK) ? "back" : "front";\n'
             "            }\n"
             "            if (chosenId == null) {\n"
-            "                visionCameraBusy.set(false);\n"
+            "                releaseCameraBusyAndDrainQueue();\n"
             "                return;\n"
             "            }\n"
             "            final String finalFacing = resolvedFacing;\n"
@@ -1211,10 +1461,13 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnVisionFra
             "                if (!finished.compareAndSet(false, true)) {\n"
             "                    return;\n"
             "                }\n"
-            "                try { if (openDevice[0] != null) openDevice[0].close(); } catch (Throwable ignored) {}\n"
-            "                try { reader.close(); } catch (Throwable ignored) {}\n"
-            "                try { camThread.quitSafely(); } catch (Throwable ignored) {}\n"
-            "                visionCameraBusy.set(false);\n"
+            "                try {\n"
+            "                    try { if (openDevice[0] != null) openDevice[0].close(); } catch (Throwable ignored) {}\n"
+            "                    try { reader.close(); } catch (Throwable ignored) {}\n"
+            "                    try { camThread.quitSafely(); } catch (Throwable ignored) {}\n"
+            "                } finally {\n"
+            "                    releaseCameraBusyAndDrainQueue();\n"
+            "                }\n"
             "            };\n"
             "            camHandler.postDelayed(cleanup, 6000L);\n"
             "            reader.setOnImageAvailableListener(r -> {\n"
@@ -1282,11 +1535,190 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnVisionFra
             "            }, camHandler);\n"
             "        } catch (Throwable t) {\n"
             '            Log.w("euv-vision", "Camera capture failed: " + t.getMessage());\n'
-            "            visionCameraBusy.set(false);\n"
+            "            releaseCameraBusyAndDrainQueue();\n"
             "        }\n"
             "    }\n\n"
-            "    public void captureScreenFrame() {\n"
-            "        if (activityDestroyed || isDestroyed() || getWindow() == null || canvasView == null) {\n"
+            "    private void releaseCameraBusyAndDrainQueue() {\n"
+            "        visionCameraBusy.set(false);\n"
+            "        String queued = queuedVisionCameraFacing;\n"
+            "        queuedVisionCameraFacing = null;\n"
+            "        if (queued != null && !activityDestroyed && !isDestroyed()) {\n"
+            "            runOnUiThread(() -> captureCameraFrame(queued));\n"
+            "        }\n"
+            "    }\n\n"
+            "    private void encodeAndDispatchScreenBitmap(Bitmap raw) {\n"
+            "        if (raw == null || canvasView == null) {\n"
+            "            return;\n"
+            "        }\n"
+            "        int w = raw.getWidth();\n"
+            "        int h = raw.getHeight();\n"
+            "        if (w <= 0 || h <= 0) {\n"
+            "            return;\n"
+            "        }\n"
+            "        Bitmap scaled = raw;\n"
+            "        int maxDim = 1280;\n"
+            "        if (w > maxDim || h > maxDim) {\n"
+            "            float ratio = Math.min((float) maxDim / (float) w, (float) maxDim / (float) h);\n"
+            "            int sw = Math.max(1, Math.round(w * ratio));\n"
+            "            int sh = Math.max(1, Math.round(h * ratio));\n"
+            "            scaled = Bitmap.createScaledBitmap(raw, sw, sh, true);\n"
+            "        }\n"
+            "        try {\n"
+            "            ByteArrayOutputStream out = new ByteArrayOutputStream();\n"
+            "            scaled.compress(Bitmap.CompressFormat.JPEG, 76, out);\n"
+            "            byte[] jpegBytes = out.toByteArray();\n"
+            "            if (jpegBytes.length > 500 * 1024) {\n"
+            "                ByteArrayOutputStream compact = new ByteArrayOutputStream();\n"
+            "                scaled.compress(Bitmap.CompressFormat.JPEG, 56, compact);\n"
+            "                jpegBytes = compact.toByteArray();\n"
+            "            }\n"
+            "            String b64 = Base64.encodeToString(jpegBytes, Base64.NO_WRAP);\n"
+            "            if (canvasView != null && !b64.isEmpty()) {\n"
+            '                canvasView.dispatchVisionFrameCaptured("screen", "", b64);\n'
+            "            }\n"
+            "        } finally {\n"
+            "            if (scaled != raw) {\n"
+            "                scaled.recycle();\n"
+            "            }\n"
+            "        }\n"
+            "    }\n\n"
+            "    private void releaseMediaProjection() {\n"
+            "        MediaProjection proj = activeMediaProjection;\n"
+            "        activeMediaProjection = null;\n"
+            "        if (proj != null) {\n"
+            "            try { proj.stop(); } catch (Throwable ignored) {}\n"
+            "        }\n"
+            "        EuvScreenCaptureService.stopIfRunning(this);\n"
+            "    }\n\n"
+            "    private void initializeMediaProjectionFromGrant() {\n"
+            "        if (activityDestroyed || isDestroyed() || mediaProjectionResultCode != Activity.RESULT_OK || mediaProjectionResultData == null) {\n"
+            "            captureScreenFrameViaPixelCopyFallback();\n"
+            "            return;\n"
+            "        }\n"
+            "        try {\n"
+            "            MediaProjectionManager mpm = (MediaProjectionManager) getSystemService(Context.MEDIA_PROJECTION_SERVICE);\n"
+            "            if (mpm == null) {\n"
+            "                captureScreenFrameViaPixelCopyFallback();\n"
+            "                return;\n"
+            "            }\n"
+            "            MediaProjection proj = mpm.getMediaProjection(mediaProjectionResultCode, mediaProjectionResultData);\n"
+            "            if (proj == null) {\n"
+            "                captureScreenFrameViaPixelCopyFallback();\n"
+            "                return;\n"
+            "            }\n"
+            "            proj.registerCallback(new MediaProjection.Callback() {\n"
+            "                @Override\n"
+            "                public void onStop() {\n"
+            "                    activeMediaProjection = null;\n"
+            "                    EuvScreenCaptureService.stopIfRunning(EuvActivity.this);\n"
+            "                }\n"
+            "            }, new Handler(getMainLooper()));\n"
+            "            activeMediaProjection = proj;\n"
+            "            captureScreenFrameViaMediaProjection(proj);\n"
+            "        } catch (Throwable t) {\n"
+            '            Log.w("euv-vision", "MediaProjection init fell back to PixelCopy: " + t.getMessage());\n'
+            "            captureScreenFrameViaPixelCopyFallback();\n"
+            "        }\n"
+            "    }\n\n"
+            "    private void captureScreenFrameViaMediaProjection(MediaProjection proj) {\n"
+            "        if (proj == null || activityDestroyed || isDestroyed() || canvasView == null) {\n"
+            "            captureScreenFrameViaPixelCopyFallback();\n"
+            "            return;\n"
+            "        }\n"
+            "        if (!visionScreenBusy.compareAndSet(false, true)) {\n"
+            "            return;\n"
+            "        }\n"
+            "        try {\n"
+            "            DisplayMetrics metrics = getResources().getDisplayMetrics();\n"
+            "            int screenW = Math.max(1, metrics.widthPixels);\n"
+            "            int screenH = Math.max(1, metrics.heightPixels);\n"
+            "            int densityDpi = Math.max(120, metrics.densityDpi);\n"
+            "            int capW = screenW;\n"
+            "            int capH = screenH;\n"
+            "            int maxCap = 1280;\n"
+            "            if (capW > maxCap || capH > maxCap) {\n"
+            "                float ratio = Math.min((float) maxCap / (float) capW, (float) maxCap / (float) capH);\n"
+            "                capW = Math.max(2, Math.round(capW * ratio));\n"
+            "                capH = Math.max(2, Math.round(capH * ratio));\n"
+            "            }\n"
+            "            final int finalW = capW;\n"
+            "            final int finalH = capH;\n"
+            '            HandlerThread capThread = new HandlerThread("euv-vision-mp-screen");\n'
+            "            capThread.start();\n"
+            "            Handler capHandler = new Handler(capThread.getLooper());\n"
+            "            ImageReader reader = ImageReader.newInstance(finalW, finalH, PixelFormat.RGBA_8888, 2);\n"
+            "            final VirtualDisplay[] vdHolder = new VirtualDisplay[1];\n"
+            "            final AtomicBoolean finished = new AtomicBoolean(false);\n"
+            "            Runnable cleanup = () -> {\n"
+            "                if (!finished.compareAndSet(false, true)) {\n"
+            "                    return;\n"
+            "                }\n"
+            "                try { if (vdHolder[0] != null) vdHolder[0].release(); } catch (Throwable ignored) {}\n"
+            "                try { reader.close(); } catch (Throwable ignored) {}\n"
+            "                try { capThread.quitSafely(); } catch (Throwable ignored) {}\n"
+            "                visionScreenBusy.set(false);\n"
+            "            };\n"
+            "            capHandler.postDelayed(() -> {\n"
+            "                if (!finished.get()) {\n"
+            "                    cleanup.run();\n"
+            "                    runOnUiThread(this::captureScreenFrameViaPixelCopyFallback);\n"
+            "                }\n"
+            "            }, 3000L);\n"
+            "            reader.setOnImageAvailableListener(r -> {\n"
+            "                Image img = null;\n"
+            "                Bitmap fullBmp = null;\n"
+            "                Bitmap cropped = null;\n"
+            "                try {\n"
+            "                    img = r.acquireLatestImage();\n"
+            "                    if (img == null) {\n"
+            "                        return;\n"
+            "                    }\n"
+            "                    Image.Plane[] planes = img.getPlanes();\n"
+            "                    if (planes.length == 0) {\n"
+            "                        return;\n"
+            "                    }\n"
+            "                    ByteBuffer buf = planes[0].getBuffer();\n"
+            "                    int pixelStride = Math.max(4, planes[0].getPixelStride());\n"
+            "                    int rowStride = planes[0].getRowStride();\n"
+            "                    int rowPadding = Math.max(0, rowStride - pixelStride * finalW);\n"
+            "                    int bmpW = finalW + (rowPadding / pixelStride);\n"
+            "                    fullBmp = Bitmap.createBitmap(bmpW, finalH, Bitmap.Config.ARGB_8888);\n"
+            "                    fullBmp.copyPixelsFromBuffer(buf);\n"
+            "                    cropped = (bmpW == finalW) ? fullBmp : Bitmap.createBitmap(fullBmp, 0, 0, finalW, finalH);\n"
+            "                    encodeAndDispatchScreenBitmap(cropped);\n"
+            "                } catch (Throwable t) {\n"
+            '                    Log.w("euv-vision", "MediaProjection frame decode failed: " + t.getMessage());\n'
+            "                } finally {\n"
+            "                    if (cropped != null && cropped != fullBmp) {\n"
+            "                        cropped.recycle();\n"
+            "                    }\n"
+            "                    if (fullBmp != null) {\n"
+            "                        fullBmp.recycle();\n"
+            "                    }\n"
+            "                    if (img != null) {\n"
+            "                        try { img.close(); } catch (Throwable ignored) {}\n"
+            "                    }\n"
+            "                    cleanup.run();\n"
+            "                }\n"
+            "            }, capHandler);\n"
+            "            vdHolder[0] = proj.createVirtualDisplay(\n"
+            '                "euv-agent-screen-share",\n'
+            "                finalW,\n"
+            "                finalH,\n"
+            "                densityDpi,\n"
+            "                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,\n"
+            "                reader.getSurface(),\n"
+            "                null,\n"
+            "                capHandler\n"
+            "            );\n"
+            "        } catch (Throwable t) {\n"
+            '            Log.w("euv-vision", "MediaProjection capture failed, using PixelCopy fallback: " + t.getMessage());\n'
+            "            visionScreenBusy.set(false);\n"
+            "            captureScreenFrameViaPixelCopyFallback();\n"
+            "        }\n"
+            "    }\n\n"
+            "    private void captureScreenFrameViaPixelCopyFallback() {\n"
+            "        if (activityDestroyed || isDestroyed() || canvasView == null) {\n"
             "            return;\n"
             "        }\n"
             "        try {\n"
@@ -1296,26 +1728,10 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnVisionFra
             '            HandlerThread copyThread = new HandlerThread("euv-vision-screen");\n'
             "            copyThread.start();\n"
             "            Handler copyHandler = new Handler(copyThread.getLooper());\n"
-            "            PixelCopy.request(getWindow(), raw, copyResult -> {\n"
+            "            PixelCopy.OnPixelCopyFinishedListener listener = copyResult -> {\n"
             "                try {\n"
             "                    if (copyResult == PixelCopy.SUCCESS) {\n"
-            "                        Bitmap scaled = raw;\n"
-            "                        int maxDim = 960;\n"
-            "                        if (w > maxDim || h > maxDim) {\n"
-            "                            float ratio = Math.min((float) maxDim / (float) w, (float) maxDim / (float) h);\n"
-            "                            int sw = Math.max(1, Math.round(w * ratio));\n"
-            "                            int sh = Math.max(1, Math.round(h * ratio));\n"
-            "                            scaled = Bitmap.createScaledBitmap(raw, sw, sh, true);\n"
-            "                        }\n"
-            "                        ByteArrayOutputStream out = new ByteArrayOutputStream();\n"
-            "                        scaled.compress(Bitmap.CompressFormat.JPEG, 78, out);\n"
-            "                        if (scaled != raw) {\n"
-            "                            scaled.recycle();\n"
-            "                        }\n"
-            "                        String b64 = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP);\n"
-            "                        if (canvasView != null && !b64.isEmpty()) {\n"
-            '                            canvasView.dispatchVisionFrameCaptured("screen", "", b64);\n'
-            "                        }\n"
+            "                        encodeAndDispatchScreenBitmap(raw);\n"
             "                    }\n"
             "                } catch (Throwable t) {\n"
             '                    Log.w("euv-vision", "Screen frame encode failed: " + t.getMessage());\n'
@@ -1323,10 +1739,289 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnVisionFra
             "                    raw.recycle();\n"
             "                    try { copyThread.quitSafely(); } catch (Throwable ignored) {}\n"
             "                }\n"
-            "            }, copyHandler);\n"
+            "            };\n"
+            "            Surface surf = canvasView.getHolder() != null ? canvasView.getHolder().getSurface() : null;\n"
+            "            if (surf != null && surf.isValid()) {\n"
+            "                PixelCopy.request(surf, raw, listener, copyHandler);\n"
+            "            } else if (getWindow() != null) {\n"
+            "                PixelCopy.request(getWindow(), raw, listener, copyHandler);\n"
+            "            } else {\n"
+            "                raw.recycle();\n"
+            "                try { copyThread.quitSafely(); } catch (Throwable ignored) {}\n"
+            "            }\n"
             "        } catch (Throwable t) {\n"
-            '            Log.w("euv-vision", "Screen capture failed: " + t.getMessage());\n'
+            '            Log.w("euv-vision", "Screen PixelCopy fallback failed: " + t.getMessage());\n'
             "        }\n"
+            "    }\n\n"
+            "    @SuppressWarnings(\"deprecation\")\n"
+            "    public void captureScreenFrame() {\n"
+            "        if (activityDestroyed || isDestroyed() || canvasView == null) {\n"
+            "            return;\n"
+            "        }\n"
+            "        if (activeMediaProjection != null) {\n"
+            "            captureScreenFrameViaMediaProjection(activeMediaProjection);\n"
+            "            return;\n"
+            "        }\n"
+            "        if (mediaProjectionResultCode == Activity.RESULT_OK && mediaProjectionResultData != null) {\n"
+            "            EuvScreenCaptureService.startForProjection(this, this::initializeMediaProjectionFromGrant);\n"
+            "            return;\n"
+            "        }\n"
+            "        captureScreenFrameViaPixelCopyFallback();\n"
+            "        if (!mediaProjectionRequestPending && !mediaProjectionDeclined) {\n"
+            "            try {\n"
+            "                MediaProjectionManager mpm = (MediaProjectionManager) getSystemService(Context.MEDIA_PROJECTION_SERVICE);\n"
+            "                if (mpm != null) {\n"
+            "                    mediaProjectionRequestPending = true;\n"
+            "                    startActivityForResult(mpm.createScreenCaptureIntent(), REQ_MEDIA_PROJECTION);\n"
+            "                }\n"
+            "            } catch (Throwable t) {\n"
+            "                mediaProjectionRequestPending = false;\n"
+            '                Log.w("euv-vision", "MediaProjection permission prompt unavailable: " + t.getMessage());\n'
+            "            }\n"
+            "        }\n"
+            "    }\n\n"
+            "    @SuppressWarnings(\"deprecation\")\n"
+            "    public void launchAttachmentPicker() {\n"
+            "        if (activityDestroyed || isDestroyed()) {\n"
+            "            return;\n"
+            "        }\n"
+            "        try {\n"
+            "            Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);\n"
+            "            intent.addCategory(Intent.CATEGORY_OPENABLE);\n"
+            '            intent.setType("*/*");\n'
+            "            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);\n"
+            "            startActivityForResult(intent, REQ_PICK_ATTACHMENT);\n"
+            "        } catch (Throwable t) {\n"
+            '            Log.w("euv-attach", "Attachment picker launch failed: " + t.getMessage());\n'
+            "        }\n"
+            "    }\n\n"
+            "    public String pollPickedAttachmentPath() {\n"
+            '        String path = pendingPickedAttachmentPath.getAndSet("");\n'
+            '        return path != null ? path : "";\n'
+            "    }\n\n"
+            "    private String copyPickedDocumentUriToAttachments(Uri docUri) {\n"
+            "        if (docUri == null) {\n"
+            '            return "";\n'
+            "        }\n"
+            '        String displayName = "attachment.bin";\n'
+            "        Cursor cursor = null;\n"
+            "        try {\n"
+            "            cursor = getContentResolver().query(docUri, new String[] { OpenableColumns.DISPLAY_NAME }, null, null, null);\n"
+            "            if (cursor != null && cursor.moveToFirst()) {\n"
+            "                int col = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);\n"
+            "                if (col >= 0) {\n"
+            "                    String rawName = cursor.getString(col);\n"
+            "                    if (rawName != null && !rawName.trim().isEmpty()) {\n"
+            "                        displayName = rawName.trim();\n"
+            "                    }\n"
+            "                }\n"
+            "            }\n"
+            "        } catch (Throwable ignored) {\n"
+            "        } finally {\n"
+            "            if (cursor != null) {\n"
+            "                try { cursor.close(); } catch (Throwable ignored) {}\n"
+            "            }\n"
+            "        }\n"
+            '        String safeName = displayName.replaceAll("[^A-Za-z0-9._-]", "_");\n'
+            '        if (safeName.isEmpty() || ".".equals(safeName) || "..".equals(safeName)) {\n'
+            '            safeName = "attachment.bin";\n'
+            "        }\n"
+            "        File baseDir = persistentStorageActive ? canonicalPersistentRoot() : getFilesDir();\n"
+            '        File attachDir = new File(baseDir, "attachments");\n'
+            "        if (!attachDir.isDirectory() && !attachDir.mkdirs()) {\n"
+            '            attachDir = new File(getFilesDir(), "attachments");\n'
+            "            attachDir.mkdirs();\n"
+            "        }\n"
+            '        File outFile = new File(attachDir, System.currentTimeMillis() + "-" + safeName);\n'
+            "        try (InputStream in = getContentResolver().openInputStream(docUri);\n"
+            "             FileOutputStream out = new FileOutputStream(outFile)) {\n"
+            "            if (in == null) {\n"
+            '                return "";\n'
+            "            }\n"
+            "            byte[] buf = new byte[16384];\n"
+            "            int total = 0;\n"
+            "            int read;\n"
+            "            while ((read = in.read(buf)) > 0) {\n"
+            "                if (total + read > MAX_PICKED_ATTACHMENT_BYTES) {\n"
+            "                    int allow = MAX_PICKED_ATTACHMENT_BYTES - total;\n"
+            "                    if (allow > 0) {\n"
+            "                        out.write(buf, 0, allow);\n"
+            "                    }\n"
+            "                    break;\n"
+            "                }\n"
+            "                out.write(buf, 0, read);\n"
+            "                total += read;\n"
+            "            }\n"
+            "            out.flush();\n"
+            "            return outFile.getAbsolutePath();\n"
+            "        } catch (Throwable t) {\n"
+            '            Log.w("euv-attach", "Copying picked document failed: " + t.getMessage());\n'
+            "            try { outFile.delete(); } catch (Throwable ignored) {}\n"
+            '            return "";\n'
+            "        }\n"
+            "    }\n\n"
+            "    public void shareTextOrFile(String title, String content, String filePath) {\n"
+            "        if (activityDestroyed || isDestroyed()) {\n"
+            "            return;\n"
+            "        }\n"
+            "        try {\n"
+            '            String shareTitle = (title != null && !title.trim().isEmpty()) ? title.trim() : "Euv Agent Export";\n'
+            '            String body = content != null ? content : "";\n'
+            "            if (body.isEmpty() && filePath != null && !filePath.trim().isEmpty()) {\n"
+            "                File f = new File(filePath.trim());\n"
+            "                if (f.isFile() && f.length() > 0 && f.length() <= 512 * 1024) {\n"
+            "                    try (FileInputStream fis = new FileInputStream(f)) {\n"
+            "                        byte[] bytes = new byte[(int) f.length()];\n"
+            "                        int off = 0;\n"
+            "                        while (off < bytes.length) {\n"
+            "                            int r = fis.read(bytes, off, bytes.length - off);\n"
+            "                            if (r <= 0) break;\n"
+            "                            off += r;\n"
+            "                        }\n"
+            "                        body = new String(bytes, 0, off, StandardCharsets.UTF_8);\n"
+            "                    } catch (Throwable ignored) {\n"
+            "                        body = filePath.trim();\n"
+            "                    }\n"
+            "                } else {\n"
+            "                    body = filePath.trim();\n"
+            "                }\n"
+            "            }\n"
+            "            Intent send = new Intent(Intent.ACTION_SEND);\n"
+            '            send.setType("text/plain");\n'
+            "            send.putExtra(Intent.EXTRA_SUBJECT, shareTitle);\n"
+            "            send.putExtra(Intent.EXTRA_TEXT, body);\n"
+            "            Intent chooser = Intent.createChooser(send, shareTitle);\n"
+            "            startActivity(chooser);\n"
+            "        } catch (Throwable t) {\n"
+            '            Log.w("euv-share", "Share chooser failed: " + t.getMessage());\n'
+            "        }\n"
+            "    }\n\n"
+            "    private static void writeLeInt(byte[] buf, int off, int value) {\n"
+            "        buf[off] = (byte) (value & 0xFF);\n"
+            "        buf[off + 1] = (byte) ((value >> 8) & 0xFF);\n"
+            "        buf[off + 2] = (byte) ((value >> 16) & 0xFF);\n"
+            "        buf[off + 3] = (byte) ((value >> 24) & 0xFF);\n"
+            "    }\n\n"
+            "    private static void writeLeShort(byte[] buf, int off, short value) {\n"
+            "        buf[off] = (byte) (value & 0xFF);\n"
+            "        buf[off + 1] = (byte) ((value >> 8) & 0xFF);\n"
+            "    }\n\n"
+            "    private static byte[] buildPcmWavHeader(int sampleRate, int channels, int bitsPerSample, int dataBytes) {\n"
+            "        byte[] hdr = new byte[44];\n"
+            "        int byteRate = sampleRate * channels * (bitsPerSample / 8);\n"
+            "        short blockAlign = (short) (channels * (bitsPerSample / 8));\n"
+            "        hdr[0] = 'R'; hdr[1] = 'I'; hdr[2] = 'F'; hdr[3] = 'F';\n"
+            "        writeLeInt(hdr, 4, 36 + dataBytes);\n"
+            "        hdr[8] = 'W'; hdr[9] = 'A'; hdr[10] = 'V'; hdr[11] = 'E';\n"
+            "        hdr[12] = 'f'; hdr[13] = 'm'; hdr[14] = 't'; hdr[15] = ' ';\n"
+            "        writeLeInt(hdr, 16, 16);\n"
+            "        writeLeShort(hdr, 20, (short) 1);\n"
+            "        writeLeShort(hdr, 22, (short) channels);\n"
+            "        writeLeInt(hdr, 24, sampleRate);\n"
+            "        writeLeInt(hdr, 28, byteRate);\n"
+            "        writeLeShort(hdr, 32, blockAlign);\n"
+            "        writeLeShort(hdr, 34, (short) bitsPerSample);\n"
+            "        hdr[36] = 'd'; hdr[37] = 'a'; hdr[38] = 't'; hdr[39] = 'a';\n"
+            "        writeLeInt(hdr, 40, dataBytes);\n"
+            "        return hdr;\n"
+            "    }\n\n"
+            "    public boolean startAndroidMicRecording(String wavPath) {\n"
+            "        if (activityDestroyed || isDestroyed() || wavPath == null || wavPath.trim().isEmpty()) {\n"
+            "            return false;\n"
+            "        }\n"
+            "        if (!hasRecordAudioPermission()) {\n"
+            "            pendingMicWavPath = wavPath.trim();\n"
+            "            runOnUiThread(this::ensureRecordAudioPermission);\n"
+            "            return false;\n"
+            "        }\n"
+            "        stopAndroidMicRecording();\n"
+            "        final int sampleRate = 16000;\n"
+            "        final int channelCfg = AudioFormat.CHANNEL_IN_MONO;\n"
+            "        final int audioFmt = AudioFormat.ENCODING_PCM_16BIT;\n"
+            "        int minBuf = AudioRecord.getMinBufferSize(sampleRate, channelCfg, audioFmt);\n"
+            "        int bufSize = Math.max(minBuf > 0 ? minBuf * 2 : 4096, 4096);\n"
+            "        AudioRecord rec = null;\n"
+            "        try {\n"
+            "            rec = new AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, sampleRate, channelCfg, audioFmt, bufSize);\n"
+            "            if (rec.getState() != AudioRecord.STATE_INITIALIZED) {\n"
+            "                try { rec.release(); } catch (Throwable ignored) {}\n"
+            "                rec = new AudioRecord(MediaRecorder.AudioSource.MIC, sampleRate, channelCfg, audioFmt, bufSize);\n"
+            "            }\n"
+            "            if (rec.getState() != AudioRecord.STATE_INITIALIZED) {\n"
+            "                try { rec.release(); } catch (Throwable ignored) {}\n"
+            "                return false;\n"
+            "            }\n"
+            "            final AudioRecord recorder = rec;\n"
+            "            final File outFile = new File(wavPath.trim());\n"
+            "            File parent = outFile.getParentFile();\n"
+            "            if (parent != null && !parent.exists()) {\n"
+            "                parent.mkdirs();\n"
+            "            }\n"
+            "            recorder.startRecording();\n"
+            "            micRecordingActive = true;\n"
+            "            Thread worker = new Thread(() -> {\n"
+            "                int totalPcmBytes = 0;\n"
+            "                try (FileOutputStream fos = new FileOutputStream(outFile)) {\n"
+            "                    fos.write(buildPcmWavHeader(sampleRate, 1, 16, 0));\n"
+            "                    byte[] pcmBuf = new byte[bufSize];\n"
+            "                    while (micRecordingActive) {\n"
+            "                        int n = recorder.read(pcmBuf, 0, pcmBuf.length);\n"
+            "                        if (n > 0) {\n"
+            "                            fos.write(pcmBuf, 0, n);\n"
+            "                            totalPcmBytes += n;\n"
+            "                        } else if (n < 0) {\n"
+            "                            break;\n"
+            "                        }\n"
+            "                    }\n"
+            "                    fos.flush();\n"
+            "                } catch (Throwable t) {\n"
+            '                    Log.w("euv-audio", "AudioRecord capture write failed: " + t.getMessage());\n'
+            "                } finally {\n"
+            "                    try {\n"
+            "                        if (outFile.isFile() && outFile.length() >= 44) {\n"
+            '                            try (RandomAccessFile raf = new RandomAccessFile(outFile, "rw")) {\n'
+            "                                raf.seek(0);\n"
+            "                                raf.write(buildPcmWavHeader(sampleRate, 1, 16, totalPcmBytes));\n"
+            "                            }\n"
+            "                        }\n"
+            "                    } catch (Throwable ignored) {}\n"
+            "                }\n"
+            '            }, "euv-mic-wav");\n'
+            "            synchronized (micRecordLock) {\n"
+            "                activeMicRecorder = recorder;\n"
+            "                activeMicThread = worker;\n"
+            "            }\n"
+            "            worker.start();\n"
+            "            return true;\n"
+            "        } catch (Throwable t) {\n"
+            '            Log.w("euv-audio", "startAndroidMicRecording failed: " + t.getMessage());\n'
+            "            micRecordingActive = false;\n"
+            "            if (rec != null) {\n"
+            "                try { rec.release(); } catch (Throwable ignored) {}\n"
+            "            }\n"
+            "            return false;\n"
+            "        }\n"
+            "    }\n\n"
+            "    public boolean stopAndroidMicRecording() {\n"
+            "        AudioRecord rec;\n"
+            "        Thread worker;\n"
+            "        synchronized (micRecordLock) {\n"
+            "            micRecordingActive = false;\n"
+            "            rec = activeMicRecorder;\n"
+            "            worker = activeMicThread;\n"
+            "            activeMicRecorder = null;\n"
+            "            activeMicThread = null;\n"
+            "        }\n"
+            "        if (rec != null) {\n"
+            "            try { rec.stop(); } catch (Throwable ignored) {}\n"
+            "        }\n"
+            "        if (worker != null) {\n"
+            "            try { worker.join(1500L); } catch (Throwable ignored) {}\n"
+            "        }\n"
+            "        if (rec != null) {\n"
+            "            try { rec.release(); } catch (Throwable ignored) {}\n"
+            "        }\n"
+            "        return rec != null;\n"
             "    }\n\n"
             "    @Override\n"
             "    @SuppressWarnings(\"deprecation\")\n"
@@ -1351,6 +2046,32 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnVisionFra
             "                scanned = data.getDataString();\n"
             "            }\n"
             '            canvasView.dispatchQrCodeScanned(scanned != null ? scanned.trim() : "");\n'
+            "            return;\n"
+            "        }\n"
+            "        if (requestCode == REQ_MEDIA_PROJECTION) {\n"
+            "            mediaProjectionRequestPending = false;\n"
+            "            if (resultCode == Activity.RESULT_OK && data != null) {\n"
+            "                mediaProjectionResultCode = resultCode;\n"
+            "                mediaProjectionResultData = data;\n"
+            "                mediaProjectionDeclined = false;\n"
+            "                EuvScreenCaptureService.startForProjection(this, this::initializeMediaProjectionFromGrant);\n"
+            "            } else {\n"
+            "                mediaProjectionDeclined = true;\n"
+            "                captureScreenFrameViaPixelCopyFallback();\n"
+            "            }\n"
+            "            return;\n"
+            "        }\n"
+            "        if (requestCode == REQ_PICK_ATTACHMENT) {\n"
+            "            if (resultCode == Activity.RESULT_OK && data != null && data.getData() != null) {\n"
+            "                Uri docUri = data.getData();\n"
+            "                new Thread(() -> {\n"
+            "                    String copied = copyPickedDocumentUriToAttachments(docUri);\n"
+            "                    if (copied != null && !copied.isEmpty()) {\n"
+            "                        pendingPickedAttachmentPath.set(copied);\n"
+            "                        EuvNativeBridge.requestFrameWakeup();\n"
+            "                    }\n"
+            '                }, "euv-attach-copy").start();\n'
+            "            }\n"
             "            return;\n"
             "        }\n"
             "        if (requestCode != REQ_PICK_WORKSPACE_DIR) {\n"
@@ -1463,6 +2184,8 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnVisionFra
             "        }"
         ),
         (
+            "        stopAndroidMicRecording();\n"
+            "        releaseMediaProjection();\n"
             "        EuvBackgroundWorkService.stopIfRunning(this);\n"
             "        EuvNativeBridge.clearHostActivity(this, sessionGen);\n"
             "        if (canvasView != null) {\n"
@@ -1727,6 +2450,7 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnVisionFra
     (rust_src / "lib.rs").write_text(host_lib_rs, encoding="utf-8")
     (java_pkg_dir / "EuvNativeBridge.java").write_text(bridge_java, encoding="utf-8")
     (java_pkg_dir / "EuvBackgroundWorkService.java").write_text(render_background_work_service_java(), encoding="utf-8")
+    (java_pkg_dir / "EuvScreenCaptureService.java").write_text(render_screen_capture_service_java(), encoding="utf-8")
     (java_pkg_dir / "EuvActivity.java").write_text(activity_java, encoding="utf-8")
     (build_dir / "AndroidManifest.xml").write_text(render_manifest_xml(version, version_code, api_level), encoding="utf-8")
     write_resources(res_dir, euv_root)
@@ -1886,6 +2610,7 @@ def main() -> int:
             str(classes_dir),
             str(java_pkg_dir / "EuvNativeBridge.java"),
             str(java_pkg_dir / "EuvBackgroundWorkService.java"),
+            str(java_pkg_dir / "EuvScreenCaptureService.java"),
             str(java_pkg_dir / "EuvActivity.java"),
         ]
     )

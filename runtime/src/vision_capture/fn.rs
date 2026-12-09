@@ -479,6 +479,38 @@ pub fn downscale_rgba_thumbnail(
     (dst_w, dst_h, out)
 }
 
+/// Mirrors a straight-RGBA8 pixel buffer horizontally left-to-right row by row.
+///
+/// # Arguments
+///
+/// - `&[u8]` - Source straight-RGBA8 pixel buffer (`width * height * 4` bytes).
+/// - `u32` - Source image width in pixels.
+/// - `u32` - Source image height in pixels.
+///
+/// # Returns
+///
+/// - `Vec<u8>` - Horizontally mirrored straight-RGBA8 buffer (empty when source dimensions or length are invalid).
+#[must_use]
+pub fn flip_rgba_horizontal(rgba: &[u8], width: u32, height: u32) -> Vec<u8> {
+    let w: usize = width as usize;
+    let h: usize = height as usize;
+    let expected: Option<usize> = w.checked_mul(h).and_then(|px: usize| px.checked_mul(4));
+    if w == 0 || h == 0 || expected != Some(rgba.len()) {
+        return Vec::new();
+    }
+    let mut out: Vec<u8> = vec![0; rgba.len()];
+    let row_bytes: usize = w * 4;
+    for y in 0..h {
+        let row_off: usize = y * row_bytes;
+        for x in 0..w {
+            let src_idx: usize = row_off + x * 4;
+            let dst_idx: usize = row_off + (w - 1 - x) * 4;
+            out[dst_idx..dst_idx + 4].copy_from_slice(&rgba[src_idx..src_idx + 4]);
+        }
+    }
+    out
+}
+
 /// Builds a validated [`LiveVisionFrame`] from raw encoded image bytes (`JPEG`/`PNG`/`WebP`/`BMP`) and optional RGBA8 preview data.
 ///
 /// # Arguments
@@ -746,6 +778,56 @@ pub fn parse_ffmpeg_dshow_video_devices(stderr_text: &str) -> Vec<CameraDeviceDe
     devices
 }
 
+/// Resolves the camera device, horizontal mirror flag, and hardware-lens-switch flag for `desired` facing.
+///
+/// # Arguments
+///
+/// - `&[CameraDeviceDescriptor]` - Enumerated camera list.
+/// - `CameraFacing` - Desired lens facing orientation.
+///
+/// # Returns
+///
+/// - `(Option<CameraDeviceDescriptor>, bool, bool)` - Selected device, `should_mirror_horizontal` (`true` for single-camera front mode), and `hardware_lens_switched` (`true` when distinct hardware cameras exist).
+#[must_use]
+pub fn resolve_camera_capture_plan(
+    devices: &[CameraDeviceDescriptor],
+    desired: CameraFacing,
+) -> (Option<CameraDeviceDescriptor>, bool, bool) {
+    if devices.is_empty() {
+        return (None, desired == CameraFacing::Front, false);
+    }
+    if devices.len() == 1 {
+        return (
+            Some(devices[0].clone()),
+            desired == CameraFacing::Front,
+            false,
+        );
+    }
+    let exact_front: Option<usize> = devices
+        .iter()
+        .position(|dev: &CameraDeviceDescriptor| dev.get_facing() == CameraFacing::Front);
+    let exact_back: Option<usize> = devices
+        .iter()
+        .position(|dev: &CameraDeviceDescriptor| dev.get_facing() == CameraFacing::Back);
+    let chosen_idx: usize = match desired {
+        CameraFacing::Front => match exact_front {
+            Some(idx) => idx,
+            None => {
+                let back_idx: usize = exact_back.unwrap_or(0);
+                if back_idx == 0 { 1 } else { 0 }
+            }
+        },
+        CameraFacing::Back => match exact_back {
+            Some(idx) => idx,
+            None => {
+                let front_idx: usize = exact_front.unwrap_or(0);
+                if front_idx == 0 { 1 } else { 0 }
+            }
+        },
+    };
+    (Some(devices[chosen_idx].clone()), false, true)
+}
+
 /// Selects the best camera descriptor from `devices` matching `desired` facing, falling back cleanly when a single camera is present.
 ///
 /// # Arguments
@@ -761,19 +843,102 @@ pub fn select_camera_for_facing(
     devices: &[CameraDeviceDescriptor],
     desired: CameraFacing,
 ) -> Option<CameraDeviceDescriptor> {
-    if devices.is_empty() {
-        return None;
+    resolve_camera_capture_plan(devices, desired).0
+}
+
+/// Formats an actionable diagnostic when macOS `screencapture` fails or produces an empty file.
+///
+/// # Arguments
+///
+/// - `&str` - Captured stderr output from `screencapture`.
+/// - `bool` - `true` when the output file was missing or zero bytes.
+///
+/// # Returns
+///
+/// - `String` - Actionable error guiding the user to macOS Screen Recording permissions when applicable.
+#[must_use]
+pub fn format_macos_screen_capture_error(stderr_text: &str, file_missing_or_empty: bool) -> String {
+    let trimmed: &str = stderr_text.trim();
+    let lower: String = trimmed.to_ascii_lowercase();
+    let looks_permission_denied: bool = file_missing_or_empty
+        || MACOS_SCREENCAPTURE_DENIED_MARKERS
+            .iter()
+            .any(|marker: &&str| lower.contains(*marker));
+    if looks_permission_denied {
+        if trimmed.is_empty() {
+            ERR_VISION_MACOS_SCREEN_RECORDING_PERMISSION.to_string()
+        } else {
+            format!("{ERR_VISION_MACOS_SCREEN_RECORDING_PERMISSION} ({trimmed})")
+        }
+    } else {
+        format!("{ERR_VISION_SCREEN_CAPTURE_FAILED} ({trimmed})")
     }
-    if let Some(exact) = devices
-        .iter()
-        .find(|dev: &&CameraDeviceDescriptor| dev.get_facing() == desired)
-    {
-        return Some(exact.clone());
+}
+
+/// Returns the `ffmpeg` scale video filter string for live camera capture, prepending `hflip` when `mirror_horizontal` is `true`.
+///
+/// # Arguments
+///
+/// - `bool` - When `true`, horizontally mirrors the captured camera frame.
+///
+/// # Returns
+///
+/// - `&'static str` - `ffmpeg` `-vf` filter specification.
+#[must_use]
+pub fn ffmpeg_camera_scale_filter(mirror_horizontal: bool) -> &'static str {
+    if mirror_horizontal {
+        ARG_FFMPEG_HFLIP_SCALE_FILTER_1280
+    } else {
+        ARG_FFMPEG_SCALE_FILTER_1280
     }
-    if desired == CameraFacing::Back && devices.len() >= 2 {
-        return Some(devices[1].clone());
+}
+
+/// Resizes and optionally mirrors a macOS JPEG file in place via `sips`, applying a compact second pass if its byte size exceeds `max_bytes`.
+///
+/// # Arguments
+///
+/// - `&Path` - Path to the captured JPEG image on disk.
+/// - `bool` - When `true`, horizontally mirrors the image via `sips -f horizontal`.
+/// - `usize` - Target maximum byte budget before triggering the compact second pass.
+#[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
+pub fn compact_macos_jpeg_for_vision(jpg_path: &Path, mirror_horizontal: bool, max_bytes: usize) {
+    let mut cmd: Command = Command::new(BIN_SIPS);
+    if mirror_horizontal {
+        let _: &mut Command = cmd.arg("-f").arg(ARG_SIPS_HORIZONTAL);
     }
-    Some(devices[0].clone())
+    let _: Result<Output, io::Error> = cmd
+        .arg("-Z")
+        .arg(VISION_MAX_DIM_ARG)
+        .arg("-s")
+        .arg(ARG_SIPS_FORMAT)
+        .arg(ARG_SIPS_JPEG_FORMAT)
+        .arg("-s")
+        .arg(ARG_SIPS_FORMAT_OPTIONS)
+        .arg(ARG_SIPS_JPEG_QUALITY_STD)
+        .arg(jpg_path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .output();
+    let size_after_std: usize = fs::metadata(jpg_path)
+        .map(|meta: Metadata| meta.len() as usize)
+        .unwrap_or(0);
+    if size_after_std > max_bytes {
+        let _: Result<Output, io::Error> = Command::new(BIN_SIPS)
+            .arg("-Z")
+            .arg(VISION_COMPACT_DIM_ARG)
+            .arg("-s")
+            .arg(ARG_SIPS_FORMAT)
+            .arg(ARG_SIPS_JPEG_FORMAT)
+            .arg("-s")
+            .arg(ARG_SIPS_FORMAT_OPTIONS)
+            .arg(ARG_SIPS_JPEG_QUALITY_COMPACT)
+            .arg(jpg_path)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .output();
+    }
 }
 
 /// Allocates a unique temporary file path inside the OS temp directory for native capture commands.
@@ -1019,26 +1184,32 @@ pub fn capture_live_screen_frame() -> Result<LiveVisionFrame, String> {
             .arg(&jpg_path)
             .stdin(Stdio::null())
             .output();
-        let captured_ok: bool = match cap_out {
-            Ok(out) => out.status.success() && jpg_path.is_file(),
-            Err(_) => false,
+        let (captured_ok, stderr_text, file_missing_or_empty): (bool, String, bool) = match cap_out
+        {
+            Ok(out) => {
+                let err_s: String = String::from_utf8_lossy(&out.stderr).to_string();
+                let non_empty: bool = fs::metadata(&jpg_path)
+                    .map(|meta: Metadata| meta.len() > 0)
+                    .unwrap_or(false);
+                (out.status.success() && non_empty, err_s, !non_empty)
+            }
+            Err(err) => (false, err.to_string(), true),
         };
         if !captured_ok {
             cleanup_vision_temp_files(&[jpg_path.as_path()]);
-            return Err(ERR_VISION_SCREEN_CAPTURE_FAILED.to_string());
+            return Err(format_macos_screen_capture_error(
+                &stderr_text,
+                file_missing_or_empty,
+            ));
         }
-        let _: Result<Output, io::Error> = Command::new(BIN_SIPS)
-            .arg("-Z")
-            .arg(VISION_MAX_DIM_ARG)
-            .arg(&jpg_path)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .output();
+        compact_macos_jpeg_for_vision(&jpg_path, false, VISION_TARGET_MAX_LLM_BYTES);
         let preview: Option<(u32, u32, Vec<u8>)> = generate_rgba_preview_from_file(&jpg_path);
         let read_res: Result<Vec<u8>, io::Error> = fs::read(&jpg_path);
         cleanup_vision_temp_files(&[jpg_path.as_path()]);
         let bytes: Vec<u8> = read_res.map_err(|_| ERR_VISION_SCREEN_CAPTURE_FAILED.to_string())?;
+        if bytes.is_empty() {
+            return Err(format_macos_screen_capture_error("", true));
+        }
         build_live_vision_frame_from_encoded(
             VisionCaptureSource::Screen,
             None,
@@ -1114,6 +1285,35 @@ pub fn capture_live_screen_frame() -> Result<LiveVisionFrame, String> {
             cleanup_vision_temp_files(&[jpg_path.as_path()]);
             return Err(ERR_VISION_SCREEN_CAPTURE_FAILED.to_string());
         }
+        let linux_size: usize = fs::metadata(&jpg_path)
+            .map(|meta: Metadata| meta.len() as usize)
+            .unwrap_or(0);
+        if linux_size > VISION_TARGET_MAX_LLM_BYTES
+            && let Some(ffmpeg_bin) = resolve_ffmpeg_binary()
+        {
+            let compact_path: PathBuf = allocate_vision_temp_path(VISION_EXT_JPG);
+            if let Ok(out) = Command::new(ffmpeg_bin)
+                .arg(ARG_FFMPEG_LOGLEVEL)
+                .arg(ARG_FFMPEG_ERROR)
+                .arg("-y")
+                .arg("-i")
+                .arg(&jpg_path)
+                .arg(ARG_FFMPEG_VF)
+                .arg(ARG_FFMPEG_SCALE_FILTER_960)
+                .arg(ARG_FFMPEG_FRAMES_V)
+                .arg("1")
+                .arg(ARG_FFMPEG_QV)
+                .arg("6")
+                .arg(&compact_path)
+                .stdin(Stdio::null())
+                .output()
+                && out.status.success()
+                && compact_path.is_file()
+            {
+                let _: Result<(), io::Error> = fs::rename(&compact_path, &jpg_path);
+            }
+            cleanup_vision_temp_files(&[compact_path.as_path()]);
+        }
         let preview: Option<(u32, u32, Vec<u8>)> = generate_rgba_preview_from_file(&jpg_path);
         let read_res: Result<Vec<u8>, io::Error> = fs::read(&jpg_path);
         cleanup_vision_temp_files(&[jpg_path.as_path()]);
@@ -1178,6 +1378,7 @@ pub fn capture_live_screen_frame() -> Result<LiveVisionFrame, String> {
 /// - `&str` - AVFoundation input selector (for example `"0:none"`).
 /// - `Option<&str>` - Optional forced pixel format (`"uyvy422"` or `"nv12"`).
 /// - `bool` - When `true`, passes explicit `-framerate 30 -video_size 1280x720`.
+/// - `bool` - When `true`, horizontally mirrors the captured frame (`hflip`).
 /// - `&Path` - Destination JPEG output path.
 ///
 /// # Returns
@@ -1190,6 +1391,7 @@ fn try_macos_ffmpeg_camera_capture(
     input_spec: &str,
     pixel_format: Option<&str>,
     specify_hd_rate: bool,
+    mirror_horizontal: bool,
     jpg_path: &Path,
 ) -> bool {
     let mut cmd: Command = Command::new(ffmpeg_bin);
@@ -1209,11 +1411,12 @@ fn try_macos_ffmpeg_camera_capture(
     if let Some(pix_fmt) = pixel_format {
         let _: &mut Command = cmd.arg(ARG_FFMPEG_PIXEL_FORMAT).arg(pix_fmt);
     }
+    let scale_filter: &str = ffmpeg_camera_scale_filter(mirror_horizontal);
     let out_res: Result<Output, io::Error> = cmd
         .arg("-i")
         .arg(input_spec)
         .arg(ARG_FFMPEG_VF)
-        .arg(ARG_FFMPEG_SCALE_FILTER_1280)
+        .arg(scale_filter)
         .arg(ARG_FFMPEG_FRAMES_V)
         .arg("1")
         .arg(ARG_FFMPEG_QV)
@@ -1243,14 +1446,18 @@ pub fn capture_live_camera_frame(facing: CameraFacing) -> Result<LiveVisionFrame
     #[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
     {
         let devices: Vec<CameraDeviceDescriptor> = enumerate_camera_devices();
-        let selected: CameraDeviceDescriptor = select_camera_for_facing(&devices, facing)
-            .unwrap_or_else(|| {
-                CameraDeviceDescriptor::new(
-                    "0".to_string(),
-                    DEFAULT_CAMERA_FALLBACK_NAME.to_string(),
-                    facing,
-                )
-            });
+        let (selected_opt, should_mirror, hardware_lens_switched): (
+            Option<CameraDeviceDescriptor>,
+            bool,
+            bool,
+        ) = resolve_camera_capture_plan(&devices, facing);
+        let selected: CameraDeviceDescriptor = selected_opt.unwrap_or_else(|| {
+            CameraDeviceDescriptor::new(
+                "0".to_string(),
+                DEFAULT_CAMERA_FALLBACK_NAME.to_string(),
+                facing,
+            )
+        });
         let jpg_path: PathBuf = allocate_vision_temp_path(VISION_EXT_JPG);
         let mut captured: bool = false;
         if let Some(ffmpeg_bin) = resolve_ffmpeg_binary() {
@@ -1265,24 +1472,24 @@ pub fn capture_live_camera_frame(facing: CameraFacing) -> Result<LiveVisionFrame
                 "0"
             };
             let input_spec: String = format!("{device_idx}:{ARG_FFMPEG_AUDIO_NONE}");
-            if try_macos_ffmpeg_camera_capture(&ffmpeg_bin, &input_spec, None, true, &jpg_path)
-                || try_macos_ffmpeg_camera_capture(
+            let attempts: [(Option<&str>, bool); 4] = [
+                (None, true),
+                (Some(ARG_FFMPEG_UYVY422), true),
+                (Some(ARG_FFMPEG_NV12), true),
+                (None, false),
+            ];
+            for (pix_fmt, hd_rate) in attempts {
+                if try_macos_ffmpeg_camera_capture(
                     &ffmpeg_bin,
                     &input_spec,
-                    Some(ARG_FFMPEG_UYVY422),
-                    true,
+                    pix_fmt,
+                    hd_rate,
+                    should_mirror,
                     &jpg_path,
-                )
-                || try_macos_ffmpeg_camera_capture(
-                    &ffmpeg_bin,
-                    &input_spec,
-                    Some(ARG_FFMPEG_NV12),
-                    true,
-                    &jpg_path,
-                )
-                || try_macos_ffmpeg_camera_capture(&ffmpeg_bin, &input_spec, None, false, &jpg_path)
-            {
-                captured = true;
+                ) {
+                    captured = true;
+                    break;
+                }
             }
         }
         if !captured {
@@ -1297,14 +1504,11 @@ pub fn capture_live_camera_frame(facing: CameraFacing) -> Result<LiveVisionFrame
                 && out.status.success()
                 && jpg_path.is_file()
             {
-                let _: Result<Output, io::Error> = Command::new(BIN_SIPS)
-                    .arg("-Z")
-                    .arg(VISION_MAX_DIM_ARG)
-                    .arg(&jpg_path)
-                    .stdin(Stdio::null())
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .output();
+                compact_macos_jpeg_for_vision(
+                    &jpg_path,
+                    should_mirror,
+                    VISION_TARGET_MAX_LLM_BYTES,
+                );
                 captured = true;
             }
         }
@@ -1316,28 +1520,41 @@ pub fn capture_live_camera_frame(facing: CameraFacing) -> Result<LiveVisionFrame
         let read_res: Result<Vec<u8>, io::Error> = fs::read(&jpg_path);
         cleanup_vision_temp_files(&[jpg_path.as_path()]);
         let bytes: Vec<u8> = read_res.map_err(|_| ERR_VISION_CAMERA_CAPTURE_FAILED.to_string())?;
-        build_live_vision_frame_from_encoded(
+        let mut frame: LiveVisionFrame = build_live_vision_frame_from_encoded(
             VisionCaptureSource::Camera,
             Some(facing),
             VISION_MIME_JPEG,
             bytes,
             preview,
             current_vision_epoch_secs(),
-        )
+        )?;
+        let _: &mut LiveVisionFrame = frame
+            .set_mirrored(should_mirror)
+            .set_hardware_lens_switched(hardware_lens_switched);
+        Ok(frame)
     }
     #[cfg(all(not(target_arch = "wasm32"), target_os = "linux"))]
     {
         let devices: Vec<CameraDeviceDescriptor> = enumerate_camera_devices();
-        let selected: CameraDeviceDescriptor = select_camera_for_facing(&devices, facing)
-            .unwrap_or_else(|| {
-                CameraDeviceDescriptor::new(
-                    format!("{LINUX_DEV_DIR}/{LINUX_VIDEO_DEV_PREFIX}0"),
-                    DEFAULT_CAMERA_FALLBACK_NAME.to_string(),
-                    facing,
-                )
-            });
+        let (selected_opt, should_mirror, hardware_lens_switched): (
+            Option<CameraDeviceDescriptor>,
+            bool,
+            bool,
+        ) = resolve_camera_capture_plan(&devices, facing);
+        let selected: CameraDeviceDescriptor = selected_opt.unwrap_or_else(|| {
+            CameraDeviceDescriptor::new(
+                format!("{LINUX_DEV_DIR}/{LINUX_VIDEO_DEV_PREFIX}0"),
+                DEFAULT_CAMERA_FALLBACK_NAME.to_string(),
+                facing,
+            )
+        });
         let jpg_path: PathBuf = allocate_vision_temp_path(VISION_EXT_JPG);
         let mut captured: bool = false;
+        let scale_filter: &str = if should_mirror {
+            ARG_FFMPEG_HFLIP_SCALE_FILTER_1280
+        } else {
+            ARG_FFMPEG_SCALE_FILTER_1280
+        };
         if let Some(ffmpeg_bin) = resolve_ffmpeg_binary()
             && let Ok(out) = Command::new(ffmpeg_bin)
                 .arg(ARG_FFMPEG_LOGLEVEL)
@@ -1348,7 +1565,7 @@ pub fn capture_live_camera_frame(facing: CameraFacing) -> Result<LiveVisionFrame
                 .arg("-i")
                 .arg(selected.get_id())
                 .arg(ARG_FFMPEG_VF)
-                .arg(ARG_FFMPEG_SCALE_FILTER_1280)
+                .arg(scale_filter)
                 .arg(ARG_FFMPEG_FRAMES_V)
                 .arg("1")
                 .arg(ARG_FFMPEG_QV)
@@ -1382,21 +1599,28 @@ pub fn capture_live_camera_frame(facing: CameraFacing) -> Result<LiveVisionFrame
         let read_res: Result<Vec<u8>, io::Error> = fs::read(&jpg_path);
         cleanup_vision_temp_files(&[jpg_path.as_path()]);
         let bytes: Vec<u8> = read_res.map_err(|_| ERR_VISION_CAMERA_CAPTURE_FAILED.to_string())?;
-        build_live_vision_frame_from_encoded(
+        let mut frame: LiveVisionFrame = build_live_vision_frame_from_encoded(
             VisionCaptureSource::Camera,
             Some(facing),
             VISION_MIME_JPEG,
             bytes,
             preview,
             current_vision_epoch_secs(),
-        )
+        )?;
+        let _: &mut LiveVisionFrame = frame
+            .set_mirrored(should_mirror)
+            .set_hardware_lens_switched(hardware_lens_switched);
+        Ok(frame)
     }
     #[cfg(all(not(target_arch = "wasm32"), target_os = "windows"))]
     {
         let devices: Vec<CameraDeviceDescriptor> = enumerate_camera_devices();
-        let Some(selected): Option<CameraDeviceDescriptor> =
-            select_camera_for_facing(&devices, facing)
-        else {
+        let (selected_opt, should_mirror, hardware_lens_switched): (
+            Option<CameraDeviceDescriptor>,
+            bool,
+            bool,
+        ) = resolve_camera_capture_plan(&devices, facing);
+        let Some(selected): Option<CameraDeviceDescriptor> = selected_opt else {
             return Err(ERR_VISION_CAMERA_CAPTURE_FAILED.to_string());
         };
         let Some(ffmpeg_bin): Option<PathBuf> = resolve_ffmpeg_binary() else {
@@ -1404,6 +1628,11 @@ pub fn capture_live_camera_frame(facing: CameraFacing) -> Result<LiveVisionFrame
         };
         let jpg_path: PathBuf = allocate_vision_temp_path(VISION_EXT_JPG);
         let input_spec: String = format!("{ARG_FFMPEG_VIDEO_PREFIX}{}", selected.get_id());
+        let scale_filter: &str = if should_mirror {
+            ARG_FFMPEG_HFLIP_SCALE_FILTER_1280
+        } else {
+            ARG_FFMPEG_SCALE_FILTER_1280
+        };
         let captured: bool = Command::new(ffmpeg_bin)
             .arg(ARG_FFMPEG_LOGLEVEL)
             .arg(ARG_FFMPEG_ERROR)
@@ -1413,7 +1642,7 @@ pub fn capture_live_camera_frame(facing: CameraFacing) -> Result<LiveVisionFrame
             .arg("-i")
             .arg(input_spec)
             .arg(ARG_FFMPEG_VF)
-            .arg(ARG_FFMPEG_SCALE_FILTER_1280)
+            .arg(scale_filter)
             .arg(ARG_FFMPEG_FRAMES_V)
             .arg("1")
             .arg(ARG_FFMPEG_QV)
@@ -1431,14 +1660,18 @@ pub fn capture_live_camera_frame(facing: CameraFacing) -> Result<LiveVisionFrame
         let read_res: Result<Vec<u8>, io::Error> = fs::read(&jpg_path);
         cleanup_vision_temp_files(&[jpg_path.as_path()]);
         let bytes: Vec<u8> = read_res.map_err(|_| ERR_VISION_CAMERA_CAPTURE_FAILED.to_string())?;
-        build_live_vision_frame_from_encoded(
+        let mut frame: LiveVisionFrame = build_live_vision_frame_from_encoded(
             VisionCaptureSource::Camera,
             Some(facing),
             VISION_MIME_JPEG,
             bytes,
             preview,
             current_vision_epoch_secs(),
-        )
+        )?;
+        let _: &mut LiveVisionFrame = frame
+            .set_mirrored(should_mirror)
+            .set_hardware_lens_switched(hardware_lens_switched);
+        Ok(frame)
     }
     #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
     {

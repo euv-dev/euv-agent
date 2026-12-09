@@ -978,14 +978,69 @@ where
     btn
 }
 
-/// Mounts a sleek compact Live Vision Preview card showing a `SharedImage` thumbnail, active source badge, and 1-click Flip/Snap/Stop controls.
+/// Formats the live vision preview header badge text for `source` and `facing`.
+///
+/// # Arguments
+///
+/// - `VisionCaptureSource` - Visual capture source (`Camera` or `Screen`).
+/// - `AppLocale` - Active UI locale.
+/// - `CameraFacing` - Active camera lens orientation.
+///
+/// # Returns
+///
+/// - `String` - Localized live preview badge label.
+#[must_use]
+fn format_vision_card_badge_text(
+    source: VisionCaptureSource,
+    cur_loc: AppLocale,
+    cur_facing: CameraFacing,
+) -> String {
+    match source {
+        VisionCaptureSource::Camera => {
+            let facing_lbl: &str = match cur_facing {
+                CameraFacing::Front => t(cur_loc, I18N_KEY_VISION_FRONT),
+                CameraFacing::Back => t(cur_loc, I18N_KEY_VISION_BACK),
+            };
+            format!("{} · {facing_lbl}", t(cur_loc, I18N_KEY_VISION_CAMERA))
+        }
+        VisionCaptureSource::Screen => t(cur_loc, I18N_KEY_VISION_SCREEN_SHARE).to_string(),
+    }
+}
+
+/// Formats the live vision preview metadata text showing resolution, capturing status, or live hint.
+///
+/// # Arguments
+///
+/// - `AppLocale` - Active UI locale.
+/// - `Option<&LiveVisionFrame>` - Most recent captured frame when available.
+/// - `bool` - Whether a capture refresh is currently in flight.
+///
+/// # Returns
+///
+/// - `String` - Compact resolution or status string for the preview card header.
+#[must_use]
+fn format_vision_card_meta_text(
+    cur_loc: AppLocale,
+    frame_now: Option<&LiveVisionFrame>,
+    busy_now: bool,
+) -> String {
+    if let Some(f) = frame_now
+        && f.get_width() > 0
+        && f.get_height() > 0
+    {
+        format!("{}×{}", f.get_width(), f.get_height())
+    } else if busy_now {
+        t(cur_loc, I18N_KEY_VISION_CAPTURING).to_string()
+    } else {
+        t(cur_loc, I18N_KEY_VISION_LIVE_HINT).to_string()
+    }
+}
+
+/// Mounts a sleek compact Live Vision Preview card on permanent stable `NodeId`s, updating thumbnail pixels, facing badge, and capture metadata via fine-grained reactive bindings so Flip/Snap/Stop clicks never drop across capture ticks.
 ///
 /// # Arguments
 ///
 /// - `VisionCaptureSource` - Capture source represented by this card (`Camera` or `Screen`).
-/// - `CameraFacing` - Active camera lens orientation (used for `Camera` cards).
-/// - `Option<LiveVisionFrame>` - Most recent captured frame for thumbnail and dimension rendering.
-/// - `bool` - Whether a capture refresh is currently in flight.
 /// - `bool` - Compact mobile viewport mode flag.
 /// - `&AgentClientState` - Shared reactive client state.
 /// - `ThemeTokens` - Active live design tokens.
@@ -996,9 +1051,6 @@ where
 #[must_use]
 fn mount_live_vision_preview_card(
     source: VisionCaptureSource,
-    facing: CameraFacing,
-    frame_opt: Option<LiveVisionFrame>,
-    is_busy: bool,
     is_compact: bool,
     state: &AgentClientState,
     tokens: ThemeTokens,
@@ -1006,6 +1058,13 @@ fn mount_live_vision_preview_card(
     let pal: ThemePalette = tokens.get_palette();
     let geo: ThemeGeometry = tokens.get_geometry();
     let loc: AppLocale = state.active_locale_untracked();
+    let locale_sig: Signal<AppLocale> = state.get_active_locale();
+    let facing_sig: Signal<CameraFacing> = state.get_camera_facing();
+    let frame_sig: Signal<Option<LiveVisionFrame>> = match source {
+        VisionCaptureSource::Camera => state.get_live_camera_frame(),
+        VisionCaptureSource::Screen => state.get_live_screen_frame(),
+    };
+    let busy_sig: Signal<bool> = state.get_vision_capture_busy();
     let thumb_w: f32 = if is_compact {
         CHAT_VISION_THUMB_W_COMPACT_PX
     } else {
@@ -1016,16 +1075,6 @@ fn mount_live_vision_preview_card(
     } else {
         CHAT_VISION_THUMB_H_PX
     };
-    let preview_pixels: Option<(u32, u32, Arc<Vec<u8>>)> = frame_opt
-        .as_ref()
-        .filter(|f: &&LiveVisionFrame| f.has_rgba_preview())
-        .map(|f: &LiveVisionFrame| {
-            (
-                f.get_preview_width(),
-                f.get_preview_height(),
-                Arc::new(f.get_rgba_preview().clone()),
-            )
-        });
     let placeholder_icon_key: &'static str = match source {
         VisionCaptureSource::Camera => ICON_KEY_CAMERA,
         VisionCaptureSource::Screen => ICON_KEY_SCREEN_SHARE,
@@ -1037,74 +1086,16 @@ fn mount_live_vision_preview_card(
         FlexShrink(0.0)
         PointerEvents::None
     };
-    let paint_thumb = move |bounds: Rect, dl: &mut DisplayList| {
-        let cur_pal: ThemePalette = live_tokens_untracked(tokens).get_palette();
-        let radius: CornerRadius = CornerRadius::all(CHAT_VISION_THUMB_RADIUS_PX);
-        dl.push(DrawCommand::FillRoundedRect {
-            rect: bounds,
-            color: cur_pal.get_muted(),
-            radius,
-            border: Border::new(1.0, cur_pal.get_border()),
-        });
-        if let Some((pw, ph, ref pixels)) = preview_pixels {
-            dl.push(DrawCommand::SharedImage {
-                rect: bounds,
-                width: pw,
-                height: ph,
-                pixels: Arc::clone(pixels),
-                radius,
-            });
-        } else {
-            let side: f32 = CHAT_VISION_PLACEHOLDER_ICON_PX;
-            let icon_rect: Rect = Rect::new(
-                bounds.get_x() + (bounds.get_width() - side) * 0.5,
-                bounds.get_y() + (bounds.get_height() - side) * 0.5,
-                side,
-                side,
-            );
-            draw_exquisite_icon_by_key(
-                placeholder_icon_key,
-                icon_rect,
-                dl,
-                cur_pal.get_muted_foreground(),
-            );
-        }
-    };
-    let badge_text: String = match source {
-        VisionCaptureSource::Camera => {
-            let facing_lbl: &str = match facing {
-                CameraFacing::Front => t(loc, I18N_KEY_VISION_FRONT),
-                CameraFacing::Back => t(loc, I18N_KEY_VISION_BACK),
-            };
-            format!("{} · {facing_lbl}", t(loc, I18N_KEY_VISION_CAMERA))
-        }
-        VisionCaptureSource::Screen => t(loc, I18N_KEY_VISION_SCREEN_SHARE).to_string(),
-    };
-    let meta_text: String = if let Some(ref f) = frame_opt
-        && f.get_width() > 0
-        && f.get_height() > 0
-    {
-        format!("{}×{}", f.get_width(), f.get_height())
-    } else if is_busy {
-        t(loc, I18N_KEY_VISION_CAPTURING).to_string()
-    } else {
-        t(loc, I18N_KEY_VISION_LIVE_HINT).to_string()
-    };
+    let initial_badge_text: String =
+        format_vision_card_badge_text(source, loc, facing_sig.get_untracked());
+    let initial_frame: Option<LiveVisionFrame> = frame_sig.get_untracked();
+    let initial_meta_text: String =
+        format_vision_card_meta_text(loc, initial_frame.as_ref(), busy_sig.get_untracked());
     let dot_style: Style = style! {
         Width(Length::Px(CHAT_VISION_DOT_PX))
         Height(Length::Px(CHAT_VISION_DOT_PX))
         FlexShrink(0.0)
         PointerEvents::None
-    };
-    let paint_dot = move |bounds: Rect, dl: &mut DisplayList| {
-        let cur_pal: ThemePalette = live_tokens_untracked(tokens).get_palette();
-        let cx: f32 = bounds.get_x() + bounds.get_width() * 0.5;
-        let cy: f32 = bounds.get_y() + bounds.get_height() * 0.5;
-        dl.push(DrawCommand::Circle {
-            center: Point::new(cx, cy),
-            radius: 3.0,
-            color: cur_pal.get_primary(),
-        });
     };
     let badge_style: Style = style! {
         FontSize(12.0)
@@ -1208,34 +1199,144 @@ fn mount_live_vision_preview_card(
         FlexShrink(1.0)
         MinWidth(Length::Px(0.0))
     };
-    view! {
+    let thumb_node: NodeId = view! {
+        canvas {
+            style: thumb_style
+            painter: move |bounds: Rect, dl: &mut DisplayList| {
+                let cur_pal: ThemePalette = live_tokens_untracked(tokens).get_palette();
+                let radius: CornerRadius = CornerRadius::all(CHAT_VISION_THUMB_RADIUS_PX);
+                dl.push(DrawCommand::FillRoundedRect {
+                    rect: bounds,
+                    color: cur_pal.get_muted(),
+                    radius,
+                    border: Border::new(1.0, cur_pal.get_border()),
+                });
+                let preview_pixels: Option<(u32, u32, Arc<Vec<u8>>)> = frame_sig
+                    .get_untracked()
+                    .filter(|f: &LiveVisionFrame| f.has_rgba_preview())
+                    .map(|f: LiveVisionFrame| {
+                        (
+                            f.get_preview_width(),
+                            f.get_preview_height(),
+                            Arc::new(f.get_rgba_preview().clone()),
+                        )
+                    });
+                if let Some((pw, ph, pixels)) = preview_pixels {
+                    dl.push(DrawCommand::SharedImage {
+                        rect: bounds,
+                        width: pw,
+                        height: ph,
+                        pixels,
+                        radius,
+                    });
+                } else {
+                    let side: f32 = CHAT_VISION_PLACEHOLDER_ICON_PX;
+                    let icon_rect: Rect = Rect::new(
+                        bounds.get_x() + (bounds.get_width() - side) * 0.5,
+                        bounds.get_y() + (bounds.get_height() - side) * 0.5,
+                        side,
+                        side,
+                    );
+                    draw_exquisite_icon_by_key(
+                        placeholder_icon_key,
+                        icon_rect,
+                        dl,
+                        cur_pal.get_muted_foreground(),
+                    );
+                }
+            }
+        }
+    };
+    let badge_node: NodeId = view! {
+        text {
+            style: badge_style
+            { initial_badge_text }
+        }
+    };
+    let meta_node: NodeId = view! {
+        text {
+            style: meta_style
+            { initial_meta_text }
+        }
+    };
+    let card_node: NodeId = view! {
         row {
             style: card_style
-            canvas {
-                style: thumb_style
-                painter: paint_thumb
-            }
+            { thumb_node }
             column {
                 style: info_col_style
                 row {
                     style: header_row_style
                     canvas {
                         style: dot_style
-                        painter: paint_dot
+                        painter: move |bounds: Rect, dl: &mut DisplayList| {
+                            let cur_pal: ThemePalette = live_tokens_untracked(tokens).get_palette();
+                            let cx: f32 = bounds.get_x() + bounds.get_width() * 0.5;
+                            let cy: f32 = bounds.get_y() + bounds.get_height() * 0.5;
+                            dl.push(DrawCommand::Circle {
+                                center: Point::new(cx, cy),
+                                radius: 3.0,
+                                color: cur_pal.get_primary(),
+                            });
+                        }
                     }
-                    text {
-                        style: badge_style
-                        { badge_text }
-                    }
-                    text {
-                        style: meta_style
-                        { meta_text }
-                    }
+                    { badge_node }
+                    { meta_node }
                 }
                 { actions_row }
             }
         }
-    }
+    };
+    let ctx_thumb: Context = ctx.clone();
+    let _: Effect = Effect::new(move || {
+        let _: Option<LiveVisionFrame> = frame_sig.get();
+        ctx_thumb.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                if tree.get_node(thumb_node).is_some() {
+                    tree.mark_dirty(thumb_node, DIRTY_PAINT);
+                }
+            },
+            (),
+        );
+    });
+    let ctx_badge: Context = ctx.clone();
+    let _: Effect = Effect::new(move || {
+        let cur_loc: AppLocale = locale_sig.get();
+        let cur_facing: CameraFacing = facing_sig.get();
+        let next_txt: String = format_vision_card_badge_text(source, cur_loc, cur_facing);
+        ctx_badge.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                if let Some(node) = tree.get_node_mut(badge_node)
+                    && let NodeKind::Text(ref mut current_txt) = *node.get_mut_kind()
+                    && *current_txt != next_txt
+                {
+                    *current_txt = next_txt.clone();
+                    tree.mark_dirty(badge_node, DIRTY_LAYOUT | DIRTY_PAINT);
+                }
+            },
+            (),
+        );
+    });
+    let ctx_meta: Context = ctx.clone();
+    let _: Effect = Effect::new(move || {
+        let cur_loc: AppLocale = locale_sig.get();
+        let frame_now: Option<LiveVisionFrame> = frame_sig.get();
+        let busy_now: bool = busy_sig.get();
+        let next_txt: String = format_vision_card_meta_text(cur_loc, frame_now.as_ref(), busy_now);
+        ctx_meta.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                if let Some(node) = tree.get_node_mut(meta_node)
+                    && let NodeKind::Text(ref mut current_txt) = *node.get_mut_kind()
+                    && *current_txt != next_txt
+                {
+                    *current_txt = next_txt.clone();
+                    tree.mark_dirty(meta_node, DIRTY_LAYOUT | DIRTY_PAINT);
+                }
+            },
+            (),
+        );
+    });
+    card_node
 }
 
 /// Mounts a Push-to-Talk microphone button on a permanent `NodeId` whose active/busy/idle colors update via a fine-grained reactive `Effect` so pointer press and release events never drop mid-gesture.
@@ -4698,20 +4799,12 @@ pub fn mount_chat_panel(
     let voice_call_open_sig: Signal<bool> = state.get_voice_call_open();
     let queued_prompts_sig: Signal<Vec<String>> = state.get_queued_user_prompts();
     let camera_active_sig: Signal<bool> = state.get_camera_active();
-    let camera_facing_sig: Signal<CameraFacing> = state.get_camera_facing();
     let screen_share_active_sig: Signal<bool> = state.get_screen_share_active();
-    let live_camera_frame_sig: Signal<Option<LiveVisionFrame>> = state.get_live_camera_frame();
-    let live_screen_frame_sig: Signal<Option<LiveVisionFrame>> = state.get_live_screen_frame();
-    let vision_busy_sig: Signal<bool> = state.get_vision_capture_busy();
     let st_vision: AgentClientState = state.clone();
     let build_vision_preview_strip = move || -> Vec<NodeId> {
         let live_tok: ThemeTokens = use_live_tokens(tokens);
         let cam_on: bool = camera_active_sig.get();
         let scr_on: bool = screen_share_active_sig.get();
-        let facing: CameraFacing = camera_facing_sig.get();
-        let cam_frame: Option<LiveVisionFrame> = live_camera_frame_sig.get();
-        let scr_frame: Option<LiveVisionFrame> = live_screen_frame_sig.get();
-        let busy: bool = vision_busy_sig.get();
         if !cam_on && !scr_on {
             return Vec::new();
         }
@@ -4719,9 +4812,6 @@ pub fn mount_chat_panel(
         if cam_on {
             cards.push(mount_live_vision_preview_card(
                 VisionCaptureSource::Camera,
-                facing,
-                cam_frame,
-                busy,
                 is_compact,
                 &st_vision,
                 live_tok,
@@ -4730,9 +4820,6 @@ pub fn mount_chat_panel(
         if scr_on {
             cards.push(mount_live_vision_preview_card(
                 VisionCaptureSource::Screen,
-                facing,
-                scr_frame,
-                busy,
                 is_compact,
                 &st_vision,
                 live_tok,
