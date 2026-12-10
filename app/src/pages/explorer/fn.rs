@@ -703,36 +703,36 @@ where
             palette.get_row_fg()
         };
         let row_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Height::new(Length::Px(VSCODE_EXPLORER_ROW_HEIGHT))
-            FlexDirection::Row
-            AlignItems::Center
-            JustifyContent::Start
-            Padding::new(Edges::new(0.0, 6.0, 0.0, 0.0))
-            Radius::new(VSCODE_EXPLORER_ROW_RADIUS)
-            Background::new(row_bg)
-            Overflow::Hidden
-            CursorIcon::Pointer
-            TextSelectMode::None
-            FlexShrink::new(0.0)
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Number(VSCODE_EXPLORER_ROW_HEIGHT))
+            Flex::Direction(FlexDirection::Row)
+            Flex::AlignItems(AlignItems::Center)
+            Flex::JustifyContent(JustifyContent::Start)
+            Space::Padding(Edges::new(0.0, 6.0, 0.0, 0.0))
+            Paint::Radius(Length::Number(VSCODE_EXPLORER_ROW_RADIUS))
+            Paint::Background(row_bg)
+            Layout::Overflow(Overflow::Hidden)
+            Interact::Cursor(CursorIcon::Pointer)
+            Text::SelectMode(TextSelectMode::None)
+            Flex::Shrink(FlexFactor::None)
         };
         let indent_style: Style = style! {
-            Width::new(Length::Px(indent_w))
-            Height::new(Length::Px(VSCODE_EXPLORER_ROW_HEIGHT))
-            FlexShrink::new(0.0)
-            PointerEvents::None
+            Width::Size(Length::Number(indent_w))
+            Height::Size(Length::Number(VSCODE_EXPLORER_ROW_HEIGHT))
+            Flex::Shrink(FlexFactor::None)
+            Interact::PointerEvents(PointerEvents::None)
         };
         let guide_color: Color = palette.get_indent_guide();
         let paint_guides = move |bounds: Rect, dl: &mut DisplayList| {
             draw_vscode_indent_guides(depth, bounds, dl, guide_color);
         };
         let chevron_style: Style = style! {
-            Width::new(Length::Px(VSCODE_EXPLORER_ICON_SIZE))
-            Height::new(Length::Px(VSCODE_EXPLORER_ICON_SIZE))
-            Margin::new(Edges::new(0.0, VSCODE_EXPLORER_CHEVRON_GAP, 0.0, 0.0))
-            FlexShrink::new(0.0)
-            AlignSelf::Center
-            PointerEvents::None
+            Width::Size(Length::Number(VSCODE_EXPLORER_ICON_SIZE))
+            Height::Size(Length::Number(VSCODE_EXPLORER_ICON_SIZE))
+            Space::Margin(Edges::new(0.0, VSCODE_EXPLORER_CHEVRON_GAP, 0.0, 0.0))
+            Flex::Shrink(FlexFactor::None)
+            Flex::AlignSelf(AlignSelf::Center)
+            Interact::PointerEvents(PointerEvents::None)
         };
         let chevron_color: Color = if git_status.is_dimmed() {
             palette.get_git_ignored()
@@ -757,12 +757,12 @@ where
             }
         };
         let icon_style: Style = style! {
-            Width::new(Length::Px(VSCODE_EXPLORER_ICON_SIZE))
-            Height::new(Length::Px(VSCODE_EXPLORER_ICON_SIZE))
-            Margin::new(Edges::new(0.0, VSCODE_EXPLORER_ICON_GAP, 0.0, 0.0))
-            FlexShrink::new(0.0)
-            AlignSelf::Center
-            PointerEvents::None
+            Width::Size(Length::Number(VSCODE_EXPLORER_ICON_SIZE))
+            Height::Size(Length::Number(VSCODE_EXPLORER_ICON_SIZE))
+            Space::Margin(Edges::new(0.0, VSCODE_EXPLORER_ICON_GAP, 0.0, 0.0))
+            Flex::Shrink(FlexFactor::None)
+            Flex::AlignSelf(AlignSelf::Center)
+            Interact::PointerEvents(PointerEvents::None)
         };
         let icon_name: String = display_name.clone();
         let is_dimmed: bool = git_status.is_dimmed();
@@ -774,16 +774,16 @@ where
             }
         };
         let label_style: Style = style! {
-            FlexGrow::new(1.0)
-            FlexShrink::new(1.0)
-            MinWidth::new(Length::Px(0.0))
-            FontSize::new(VSCODE_EXPLORER_FONT_SIZE)
-            FontWeight::Normal
-            Overflow::Hidden
-            TextOverflow::Ellipsis
-            TextSelectMode::None
-            TextColor::new(label_fg)
-            PointerEvents::None
+            Flex::Grow(FlexFactor::One)
+            Flex::Shrink(FlexFactor::One)
+            Width::Min(Length::Number(0.0))
+            Text::Size(Length::Number(VSCODE_EXPLORER_FONT_SIZE))
+            Text::Weight(FontWeight::Normal)
+            Layout::Overflow(Overflow::Hidden)
+            Text::Overflow(TextOverflow::Ellipsis)
+            Text::SelectMode(TextSelectMode::None)
+            Text::Color(label_fg)
+            Interact::PointerEvents(PointerEvents::None)
         };
         let label_node: NodeId = view! {
             text {
@@ -795,16 +795,16 @@ where
             None
         } else {
             let parent_style: Style = style! {
-                FontSize::new(VSCODE_EXPLORER_HEADER_FONT_SIZE)
-                FontWeight::Normal
-                Overflow::Hidden
-                TextOverflow::Ellipsis
-                TextSelectMode::None
-                FlexShrink::new(1.0)
-                MinWidth::new(Length::Px(0.0))
-                Margin::new(Edges::new(0.0, 4.0, 0.0, 6.0))
-                TextColor::new(palette.get_muted_fg())
-                PointerEvents::None
+                Text::Size(Length::Number(VSCODE_EXPLORER_HEADER_FONT_SIZE))
+                Text::Weight(FontWeight::Normal)
+                Layout::Overflow(Overflow::Hidden)
+                Text::Overflow(TextOverflow::Ellipsis)
+                Text::SelectMode(TextSelectMode::None)
+                Flex::Shrink(FlexFactor::One)
+                Width::Min(Length::Number(0.0))
+                Space::Margin(Edges::new(0.0, 4.0, 0.0, 6.0))
+                Text::Color(palette.get_muted_fg())
+                Interact::PointerEvents(PointerEvents::None)
             };
             Some(view! {
                 text {
@@ -825,10 +825,10 @@ where
                 effective_row_bg,
             );
             let dot_style: Style = style! {
-                Width::new(Length::Px(VSCODE_EXPLORER_BADGE_SLOT_W))
-                Height::new(Length::Px(VSCODE_EXPLORER_ROW_HEIGHT))
-                FlexShrink::new(0.0)
-                PointerEvents::None
+                Width::Size(Length::Number(VSCODE_EXPLORER_BADGE_SLOT_W))
+                Height::Size(Length::Number(VSCODE_EXPLORER_ROW_HEIGHT))
+                Flex::Shrink(FlexFactor::None)
+                Interact::PointerEvents(PointerEvents::None)
             };
             let paint_dot = move |bounds: Rect, dl: &mut DisplayList| {
                 dl.push(DrawCommand::Circle {
@@ -850,14 +850,14 @@ where
             git_status.badge_label().map(|badge_str: &'static str| {
                 let badge_col: Color = palette.color_for_git_status(git_status);
                 let badge_style: Style = style! {
-                    MinWidth::new(Length::Px(VSCODE_EXPLORER_BADGE_SLOT_W))
-                    FontSize::new(VSCODE_EXPLORER_BADGE_FONT_SIZE)
-                    FontWeight::SemiBold
-                    TextAlign::Right
-                    TextSelectMode::None
-                    FlexShrink::new(0.0)
-                    TextColor::new(badge_col)
-                    PointerEvents::None
+                    Width::Min(Length::Number(VSCODE_EXPLORER_BADGE_SLOT_W))
+                    Text::Size(Length::Number(VSCODE_EXPLORER_BADGE_FONT_SIZE))
+                    Text::Weight(FontWeight::SemiBold)
+                    Text::Align(TextAlign::Right)
+                    Text::SelectMode(TextSelectMode::None)
+                    Flex::Shrink(FlexFactor::None)
+                    Text::Color(badge_col)
+                    Interact::PointerEvents(PointerEvents::None)
                 };
                 view! {
                     text {
@@ -871,7 +871,7 @@ where
         };
         let click_cb: OnClick = on_row_click.clone();
         let click_path: String = rel_path.clone();
-        let on_click = move |_event: &UiEvent| {
+        let on_click = move |_event: &Event| {
             click_cb(&click_path, is_dir);
         };
         let row_id: NodeId = view! {
@@ -962,7 +962,7 @@ pub(crate) fn render_code_tree_pane(state: &AgentClientState, tokens: ThemeToken
         let vsc: VscodeExplorerPalette =
             VscodeExplorerPalette::eva_defaults(mode).with_surface_bg(surface_bg, mode);
         let st_refresh: AgentClientState = st_pane.clone();
-        let on_refresh = move |_: &UiEvent| {
+        let on_refresh = move |_: &Event| {
             st_refresh.refresh_workspace_tree();
         };
         let refresh_btn: NodeId = mount_icon_action_btn(
@@ -973,26 +973,26 @@ pub(crate) fn render_code_tree_pane(state: &AgentClientState, tokens: ThemeToken
             on_refresh,
         );
         let top_title_style: Style = style! {
-            FontSize::new(VSCODE_EXPLORER_HEADER_FONT_SIZE)
-            FontWeight::SemiBold
-            TextColor::new(vsc.get_section_fg())
-            TextOverflow::Clip
+            Text::Size(Length::Number(VSCODE_EXPLORER_HEADER_FONT_SIZE))
+            Text::Weight(FontWeight::SemiBold)
+            Text::Color(vsc.get_section_fg())
+            Text::Overflow(TextOverflow::Clip)
         };
         let actions_style: Style = style! {
-            FlexDirection::Row
-            AlignItems::Center
-            Gap::new(4.0)
-            FlexShrink::new(0.0)
+            Flex::Direction(FlexDirection::Row)
+            Flex::AlignItems(AlignItems::Center)
+            Space::Gap(Length::Number(4.0))
+            Flex::Shrink(FlexFactor::None)
         };
         let top_bar_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Height::new(Length::Px(EXP_TOP_BAR_HEIGHT_PX))
-            FlexDirection::Row
-            AlignItems::Center
-            JustifyContent::SpaceBetween
-            Padding::new(Edges::new(0.0, 8.0, 0.0, 12.0))
-            Background::new(vsc.get_sidebar_bg())
-            FlexShrink::new(0.0)
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Number(EXP_TOP_BAR_HEIGHT_PX))
+            Flex::Direction(FlexDirection::Row)
+            Flex::AlignItems(AlignItems::Center)
+            Flex::JustifyContent(JustifyContent::SpaceBetween)
+            Space::Padding(Edges::new(0.0, 8.0, 0.0, 12.0))
+            Paint::Background(vsc.get_sidebar_bg())
+            Flex::Shrink(FlexFactor::None)
         };
         let exp_loc: AppLocale = st_pane.active_locale_untracked();
         let exp_title: &str = t(exp_loc, I18N_KEY_EXPLORER_TITLE);
@@ -1010,10 +1010,10 @@ pub(crate) fn render_code_tree_pane(state: &AgentClientState, tokens: ThemeToken
             }
         };
         let section_icon_style: Style = style! {
-            Width::new(Length::Px(VSCODE_EXPLORER_ICON_SIZE))
-            Height::new(Length::Px(VSCODE_EXPLORER_ICON_SIZE))
-            FlexShrink::new(0.0)
-            PointerEvents::None
+            Width::Size(Length::Number(VSCODE_EXPLORER_ICON_SIZE))
+            Height::Size(Length::Number(VSCODE_EXPLORER_ICON_SIZE))
+            Flex::Shrink(FlexFactor::None)
+            Interact::PointerEvents(PointerEvents::None)
         };
         let sec_folder_raster: Option<VscodeRasterIcon> =
             agent_embedded_vscode_folder_raster_icon("", true, true, mode, false);
@@ -1039,14 +1039,14 @@ pub(crate) fn render_code_tree_pane(state: &AgentClientState, tokens: ThemeToken
             let cur_path: String = ws_path_sig.get();
             let ws_upper: String = workspace_chip_label(&cur_path).to_ascii_uppercase();
             let section_title_style: Style = style! {
-                FontSize::new(VSCODE_EXPLORER_HEADER_FONT_SIZE)
-                FontWeight::Bold
-                TextColor::new(vsc.get_section_fg())
-                Overflow::Hidden
-                TextOverflow::Ellipsis
-                FlexShrink::new(1.0)
-                MinWidth::new(Length::Px(0.0))
-                PointerEvents::None
+                Text::Size(Length::Number(VSCODE_EXPLORER_HEADER_FONT_SIZE))
+                Text::Weight(FontWeight::Bold)
+                Text::Color(vsc.get_section_fg())
+                Layout::Overflow(Overflow::Hidden)
+                Text::Overflow(TextOverflow::Ellipsis)
+                Flex::Shrink(FlexFactor::One)
+                Width::Min(Length::Number(0.0))
+                Interact::PointerEvents(PointerEvents::None)
             };
             let title_node: NodeId = view! {
                 text {
@@ -1057,13 +1057,13 @@ pub(crate) fn render_code_tree_pane(state: &AgentClientState, tokens: ThemeToken
             vec![title_node]
         };
         let ws_name_host_style: Style = style! {
-            FlexDirection::Row
-            AlignItems::Center
-            FlexGrow::new(1.0)
-            FlexShrink::new(1.0)
-            MinWidth::new(Length::Px(0.0))
-            Overflow::Hidden
-            PointerEvents::None
+            Flex::Direction(FlexDirection::Row)
+            Flex::AlignItems(AlignItems::Center)
+            Flex::Grow(FlexFactor::One)
+            Flex::Shrink(FlexFactor::One)
+            Width::Min(Length::Number(0.0))
+            Layout::Overflow(Overflow::Hidden)
+            Interact::PointerEvents(PointerEvents::None)
         };
         let ws_name_host: NodeId = view! {
             row {
@@ -1072,44 +1072,44 @@ pub(crate) fn render_code_tree_pane(state: &AgentClientState, tokens: ThemeToken
             }
         };
         let switch_pill_style: Style = style! {
-            Width::new(Length::FitContent)
-            Height::new(Length::Px(EXP_SWITCH_PILL_H))
-            FlexDirection::Row
-            AlignItems::Center
-            Padding::new(Edges::new(0.0, 8.0, 0.0, 8.0))
-            Radius::new(RADIUS_PILL)
-            Background::new(COLOR_TRANSPARENT)
-            Border::new(lg.get_border_width(), lp.get_border())
-            FlexShrink::new(0.0)
-            PointerEvents::None
+            Width::Size(Length::FitContent)
+            Height::Size(Length::Number(EXP_SWITCH_PILL_H))
+            Flex::Direction(FlexDirection::Row)
+            Flex::AlignItems(AlignItems::Center)
+            Space::Padding(Edges::new(0.0, 8.0, 0.0, 8.0))
+            Paint::Radius(Length::Number(RADIUS_PILL))
+            Paint::Background(COLOR_TRANSPARENT)
+            Paint::Border(Border::new(lg.get_border_width(), lp.get_border()))
+            Flex::Shrink(FlexFactor::None)
+            Interact::PointerEvents(PointerEvents::None)
         };
         let switch_pill_txt_style: Style = style! {
-            FontSize::new(10.5)
-            FontWeight::Medium
-            TextColor::new(vsc.get_muted_fg())
-            TextOverflow::Clip
-            PointerEvents::None
+            Text::Size(Length::Number(10.5))
+            Text::Weight(FontWeight::Medium)
+            Text::Color(vsc.get_muted_fg())
+            Text::Overflow(TextOverflow::Clip)
+            Interact::PointerEvents(PointerEvents::None)
         };
         let st_switch: AgentClientState = st_pane.clone();
-        let on_switch_workspace = move |_: &UiEvent| {
+        let on_switch_workspace = move |_: &Event| {
             st_switch.pick_workspace_directory_native();
         };
         let section_hdr_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Height::new(Length::Px(VSCODE_EXPLORER_ROW_HEIGHT + 8.0))
-            FlexDirection::Row
-            AlignItems::Center
-            JustifyContent::SpaceBetween
-            Gap::new(6.0)
-            Padding::new(Edges::new(0.0, 8.0, 0.0, 8.0))
-            Background::new(vsc.get_section_bg())
-            Border::new(1.0, vsc.get_border())
-            CursorIcon::Pointer
-            FlexShrink::new(0.0)
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Number(VSCODE_EXPLORER_ROW_HEIGHT + 8.0))
+            Flex::Direction(FlexDirection::Row)
+            Flex::AlignItems(AlignItems::Center)
+            Flex::JustifyContent(JustifyContent::SpaceBetween)
+            Space::Gap(Length::Number(6.0))
+            Space::Padding(Edges::new(0.0, 8.0, 0.0, 8.0))
+            Paint::Background(vsc.get_section_bg())
+            Paint::Border(Border::new(1.0, vsc.get_border()))
+            Interact::Cursor(CursorIcon::Pointer)
+            Flex::Shrink(FlexFactor::None)
         };
         let section_hdr_hover: Style = style! {
-            Background::new(lp.get_accent())
-            Border::new(1.0, vsc.get_border())
+            Paint::Background(lp.get_accent())
+            Paint::Border(Border::new(1.0, vsc.get_border()))
         };
         let switch_lbl: &str = t(exp_loc, I18N_KEY_EXPLORER_SWITCH);
         let section_header: NodeId = view! {
@@ -1149,10 +1149,10 @@ pub(crate) fn render_code_tree_pane(state: &AgentClientState, tokens: ThemeToken
             }
         };
         let filter_wrap_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Padding::new(Edges::new(6.0, 8.0, 6.0, 8.0))
-            Background::new(vsc.get_sidebar_bg())
-            FlexShrink::new(0.0)
+            Width::Size(Length::Percent(100.0))
+            Space::Padding(Edges::new(6.0, 8.0, 6.0, 8.0))
+            Paint::Background(vsc.get_sidebar_bg())
+            Flex::Shrink(FlexFactor::None)
         };
         let filter_bar: NodeId = view! {
             column {
@@ -1161,10 +1161,10 @@ pub(crate) fn render_code_tree_pane(state: &AgentClientState, tokens: ThemeToken
             }
         };
         let hairline_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Height::new(Length::Px(1.0))
-            Background::new(vsc.get_border())
-            FlexShrink::new(0.0)
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Number(1.0))
+            Paint::Background(vsc.get_border())
+            Flex::Shrink(FlexFactor::None)
         };
         let top_hairline: NodeId = view! {
             view {
@@ -1192,9 +1192,9 @@ pub(crate) fn render_code_tree_pane(state: &AgentClientState, tokens: ThemeToken
                 flatten_visible_tree_rows(&root_node, &expanded, &query);
             if flat_rows.is_empty() {
                 let no_match_style: Style = style! {
-                    FontSize::new(12.0)
-                    TextColor::new(vsc.get_muted_fg())
-                    Padding::new(Edges::all(SPACE_SM))
+                    Text::Size(Length::Number(12.0))
+                    Text::Color(vsc.get_muted_fg())
+                    Space::Padding(Edges::all(SPACE_SM))
                 };
                 let no_match: NodeId = view! {
                     text {
@@ -1259,13 +1259,13 @@ pub(crate) fn render_code_tree_pane(state: &AgentClientState, tokens: ThemeToken
             }
         };
         let tree_col_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            FlexDirection::Column
-            FlexGrow::new(1.0)
-            Gap::new(0.0)
-            Padding::new(Edges::new(2.0, VSCODE_EXPLORER_ROW_INSET_X, 4.0, VSCODE_EXPLORER_ROW_INSET_X))
-            Background::new(vsc.get_sidebar_bg())
-            FlexShrink::new(0.0)
+            Width::Size(Length::Percent(100.0))
+            Flex::Direction(FlexDirection::Column)
+            Flex::Grow(FlexFactor::One)
+            Space::Gap(Length::Number(0.0))
+            Space::Padding(Edges::new(2.0, VSCODE_EXPLORER_ROW_INSET_X, 4.0, VSCODE_EXPLORER_ROW_INSET_X))
+            Paint::Background(vsc.get_sidebar_bg())
+            Flex::Shrink(FlexFactor::None)
         };
         let tree_list: NodeId = view! {
             column {
@@ -1284,11 +1284,11 @@ pub(crate) fn render_code_tree_pane(state: &AgentClientState, tokens: ThemeToken
                 .filter(|s: &String| !s.is_empty())
                 .unwrap_or_else(|| EXP_FOOTER_NO_FILE.to_string());
             let txt_style: Style = style! {
-                Width::new(Length::Percent(100.0))
-                FontSize::new(11.0)
-                TextColor::new(vsc.get_muted_fg())
-                Overflow::Hidden
-                TextOverflow::Ellipsis
+                Width::Size(Length::Percent(100.0))
+                Text::Size(Length::Number(11.0))
+                Text::Color(vsc.get_muted_fg())
+                Layout::Overflow(Overflow::Hidden)
+                Text::Overflow(TextOverflow::Ellipsis)
             };
             let node: NodeId = view! {
                 text {
@@ -1299,13 +1299,13 @@ pub(crate) fn render_code_tree_pane(state: &AgentClientState, tokens: ThemeToken
             vec![node]
         };
         let footer_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Height::new(Length::Px(24.0))
-            FlexDirection::Row
-            AlignItems::Center
-            Padding::new(Edges::new(0.0, 8.0, 0.0, 10.0))
-            Background::new(vsc.get_sidebar_bg())
-            FlexShrink::new(0.0)
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Number(24.0))
+            Flex::Direction(FlexDirection::Row)
+            Flex::AlignItems(AlignItems::Center)
+            Space::Padding(Edges::new(0.0, 8.0, 0.0, 10.0))
+            Paint::Background(vsc.get_sidebar_bg())
+            Flex::Shrink(FlexFactor::None)
         };
         let footer_bar: NodeId = view! {
             row {
@@ -1319,20 +1319,20 @@ pub(crate) fn render_code_tree_pane(state: &AgentClientState, tokens: ThemeToken
             .get_bottom()
             .max(0.0);
         let inner_col_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            MinHeight::new(Length::Percent(100.0))
-            Padding::new(Edges::new(0.0, 0.0, safe_bottom_exp, 0.0))
-            FlexDirection::Column
-            Background::new(vsc.get_sidebar_bg())
-            FlexShrink::new(0.0)
+            Width::Size(Length::Percent(100.0))
+            Height::Min(Length::Percent(100.0))
+            Space::Padding(Edges::new(0.0, 0.0, safe_bottom_exp, 0.0))
+            Flex::Direction(FlexDirection::Column)
+            Paint::Background(vsc.get_sidebar_bg())
+            Flex::Shrink(FlexFactor::None)
         };
         let inner_pane_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Height::new(Length::Percent(100.0))
-            MinHeight::new(Length::Px(0.0))
-            FlexDirection::Column
-            Background::new(vsc.get_sidebar_bg())
-            Overflow::Scroll
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Percent(100.0))
+            Height::Min(Length::Number(0.0))
+            Flex::Direction(FlexDirection::Column)
+            Paint::Background(vsc.get_sidebar_bg())
+            Layout::Overflow(Overflow::Scroll)
         };
         let inner_pane: NodeId = view! {
             scroll {
@@ -1354,11 +1354,11 @@ pub(crate) fn render_code_tree_pane(state: &AgentClientState, tokens: ThemeToken
     let init_tok: ThemeTokens = live_tokens_untracked(tokens);
     let pal: ThemePalette = init_tok.get_palette();
     let outer_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        Height::new(Length::Percent(100.0))
-        FlexDirection::Column
-        Background::new(pal.get_card())
-        Overflow::Hidden
+        Width::Size(Length::Percent(100.0))
+        Height::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Column)
+        Paint::Background(pal.get_card())
+        Layout::Overflow(Overflow::Hidden)
     };
     view! {
         column {
@@ -1427,11 +1427,11 @@ pub(crate) fn render_code_editor_surface(
         }
         let active_mode: CodeStageMode = mode_sig.get();
         let mode_btn_style: Style = style! {
-            Width::new(Length::FitContent)
-            FlexShrink::new(0.0)
+            Width::Size(Length::FitContent)
+            Flex::Shrink(FlexFactor::None)
         };
         let st_preview: AgentClientState = st_mode_btns.clone();
-        let on_preview = move |_: &UiEvent| {
+        let on_preview = move |_: &Event| {
             let _: bool = st_preview
                 .get_code_stage_mode()
                 .set_if_changed(CodeStageMode::Preview);
@@ -1459,7 +1459,7 @@ pub(crate) fn render_code_editor_surface(
             }
         };
         let st_diff: AgentClientState = st_mode_btns.clone();
-        let on_diff = move |_: &UiEvent| {
+        let on_diff = move |_: &Event| {
             st_diff.refresh_active_file_git_diff();
             let _: bool = st_diff
                 .get_code_stage_mode()
@@ -1490,10 +1490,10 @@ pub(crate) fn render_code_editor_surface(
         vec![preview_btn, diff_btn]
     };
     let mode_btns_style: Style = style! {
-        FlexDirection::Row
-        AlignItems::Center
-        Gap::new(4.0)
-        FlexShrink::new(0.0)
+        Flex::Direction(FlexDirection::Row)
+        Flex::AlignItems(AlignItems::Center)
+        Space::Gap(Length::Number(4.0))
+        Flex::Shrink(FlexFactor::None)
     };
     let mode_seg: NodeId = view! {
         row {
@@ -1502,7 +1502,7 @@ pub(crate) fn render_code_editor_surface(
         }
     };
     let st_close: AgentClientState = state.clone();
-    let on_close = move |_: &UiEvent| {
+    let on_close = move |_: &Event| {
         st_close.close_overlay(OverlayLayer::CodeViewer);
     };
     let close_btn: NodeId = mount_icon_action_btn(
@@ -1523,11 +1523,11 @@ pub(crate) fn render_code_editor_surface(
             None => EXP_EMPTY_TITLE.to_string(),
         };
         let crumb_style: Style = style! {
-            FontSize::new(12.5)
-            FontWeight::SemiBold
-            TextColor::new(lp.get_foreground())
-            Overflow::Hidden
-            TextOverflow::Ellipsis
+            Text::Size(Length::Number(12.5))
+            Text::Weight(FontWeight::SemiBold)
+            Text::Color(lp.get_foreground())
+            Layout::Overflow(Overflow::Hidden)
+            Text::Overflow(TextOverflow::Ellipsis)
         };
         let node: NodeId = view! {
             text {
@@ -1538,12 +1538,12 @@ pub(crate) fn render_code_editor_surface(
         vec![node]
     };
     let crumb_host_style: Style = style! {
-        FlexGrow::new(1.0)
-        FlexShrink::new(1.0)
-        MinWidth::new(Length::Px(0.0))
-        FlexDirection::Row
-        AlignItems::Center
-        Overflow::Hidden
+        Flex::Grow(FlexFactor::One)
+        Flex::Shrink(FlexFactor::One)
+        Width::Min(Length::Number(0.0))
+        Flex::Direction(FlexDirection::Row)
+        Flex::AlignItems(AlignItems::Center)
+        Layout::Overflow(Overflow::Hidden)
     };
     let file_crumb_host: NodeId = view! {
         row {
@@ -1552,22 +1552,22 @@ pub(crate) fn render_code_editor_surface(
         }
     };
     let right_bar_style: Style = style! {
-        FlexShrink::new(0.0)
-        FlexDirection::Row
-        AlignItems::Center
-        Gap::new(SPACE_XS)
+        Flex::Shrink(FlexFactor::None)
+        Flex::Direction(FlexDirection::Row)
+        Flex::AlignItems(AlignItems::Center)
+        Space::Gap(Length::Number(SPACE_XS))
     };
     let header_bar_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        Height::new(Length::Px(if is_mobile { EXP_CODE_HDR_MOBILE_H } else { EXP_CODE_HDR_DESKTOP_H }))
-        FlexDirection::Row
-        AlignItems::Center
-        JustifyContent::SpaceBetween
-        Gap::new(SPACE_SM)
-        Padding::new(Edges::new(0.0, SPACE_SM, 0.0, SPACE_SM))
-        Background::new(pal.get_card())
-        FlexShrink::new(0.0)
-        Overflow::Hidden
+        Width::Size(Length::Percent(100.0))
+        Height::Size(Length::Number(if is_mobile { EXP_CODE_HDR_MOBILE_H } else { EXP_CODE_HDR_DESKTOP_H }))
+        Flex::Direction(FlexDirection::Row)
+        Flex::AlignItems(AlignItems::Center)
+        Flex::JustifyContent(JustifyContent::SpaceBetween)
+        Space::Gap(Length::Number(SPACE_SM))
+        Space::Padding(Edges::new(0.0, SPACE_SM, 0.0, SPACE_SM))
+        Paint::Background(pal.get_card())
+        Flex::Shrink(FlexFactor::None)
+        Layout::Overflow(Overflow::Hidden)
     };
     let header_bar: NodeId = view! {
         row {
@@ -1625,10 +1625,10 @@ pub(crate) fn render_code_editor_surface(
                     return vec![empty];
                 };
                 let fill_style: Style = style! {
-                    Width::new(Length::Percent(100.0))
-                    Height::new(Length::Percent(100.0))
-                    FlexGrow::new(1.0)
-                    MinHeight::new(Length::Px(0.0))
+                    Width::Size(Length::Percent(100.0))
+                    Height::Size(Length::Percent(100.0))
+                    Flex::Grow(FlexFactor::One)
+                    Height::Min(Length::Number(0.0))
                 };
                 let viewer: NodeId = view! {
                     EuvDiffViewer {
@@ -1646,14 +1646,14 @@ pub(crate) fn render_code_editor_surface(
         }
     };
     let body_host_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FlexGrow::new(1.0)
-        FlexShrink::new(1.0)
-        MinHeight::new(Length::Px(0.0))
-        FlexDirection::Column
-        Padding::new(Edges::all(0.0))
-        Background::new(pal.get_background())
-        Overflow::Hidden
+        Width::Size(Length::Percent(100.0))
+        Flex::Grow(FlexFactor::One)
+        Flex::Shrink(FlexFactor::One)
+        Height::Min(Length::Number(0.0))
+        Flex::Direction(FlexDirection::Column)
+        Space::Padding(Edges::all(0.0))
+        Paint::Background(pal.get_background())
+        Layout::Overflow(Overflow::Hidden)
     };
     let body_host: NodeId = view! {
         column {
@@ -1662,11 +1662,11 @@ pub(crate) fn render_code_editor_surface(
         }
     };
     let surface_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        Height::new(Length::Percent(100.0))
-        FlexDirection::Column
-        Background::new(pal.get_background())
-        Overflow::Hidden
+        Width::Size(Length::Percent(100.0))
+        Height::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Column)
+        Paint::Background(pal.get_background())
+        Layout::Overflow(Overflow::Hidden)
     };
     view! {
         column {
@@ -1738,25 +1738,25 @@ pub(crate) fn render_code_viewer_modal(state: &AgentClientState, tokens: ThemeTo
         }
     };
     let portal_style: Style = style! {
-        Position::Fixed
-        Inset::new(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-        Width::new(Length::Percent(100.0))
-        Height::new(Length::Percent(100.0))
-        FlexDirection::Column
-        Background::new(pal.get_background())
-        Overflow::Hidden
-        PointerEvents::None
-        StopScrollPropagation::new(true)
-        ZIndex::new(Z_INDEX_MODAL + 10)
-        Display::None
+        Layout::Position(Position::Fixed)
+        Space::Inset(Inset::new(Some(0.0), Some(0.0), Some(0.0), Some(0.0)))
+        Width::Size(Length::Percent(100.0))
+        Height::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Column)
+        Paint::Background(pal.get_background())
+        Layout::Overflow(Overflow::Hidden)
+        Interact::PointerEvents(PointerEvents::None)
+        Interact::StopScroll(Toggle::On)
+        Layout::ZIndex(ZIndex::Layer(Z_INDEX_MODAL + 10))
+        Layout::Display(Display::None)
     };
     let page_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        Height::new(Length::Percent(100.0))
-        Padding::new(init_surface_pad)
-        FlexDirection::Column
-        Background::new(pal.get_background())
-        Overflow::Hidden
+        Width::Size(Length::Percent(100.0))
+        Height::Size(Length::Percent(100.0))
+        Space::Padding(init_surface_pad)
+        Flex::Direction(FlexDirection::Column)
+        Paint::Background(pal.get_background())
+        Layout::Overflow(Overflow::Hidden)
     };
     let mut page_node: NodeId = NodeId::default();
     let backdrop: NodeId = view! {

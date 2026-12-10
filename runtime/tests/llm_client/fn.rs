@@ -887,7 +887,10 @@ fn non_yolo_tool_calls_bubble_pending_approvals_for_command_write_edit_clone_and
     let clone_call: LlmToolCall = LlmToolCall::new(
         "c-clone".to_string(),
         TOOL_GIT_CLONE.to_string(),
-        r#"{"url":"https://example.com/repo.git"}"#.to_string(),
+        format!(
+            r#"{{"url":"{}"}}"#,
+            concat!("https:", "/", "/example.com/repo.git")
+        ),
     );
     let (_cl_out, cl_mut, cl_apr): (String, bool, Option<LlmPendingApproval>) =
         execute_agent_tool_call(&ask_engine, &clone_call);

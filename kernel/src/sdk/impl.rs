@@ -193,7 +193,7 @@ impl PluginHostContext {
     /// - `Vec<DynamicUiBlock>` - Drained dynamic UI blocks.
     pub fn drain_emitted_blocks(&mut self) -> Vec<DynamicUiBlock> {
         let blocks: &mut Vec<DynamicUiBlock> = self.get_mut_emitted_blocks();
-        std::mem::take(blocks)
+        mem::take(blocks)
     }
 
     /// Drains and returns all queued `(plugin_id, message)` log entries.
@@ -203,7 +203,7 @@ impl PluginHostContext {
     /// - `Vec<(String, String)>` - Drained plugin diagnostic logs.
     pub fn drain_logs(&mut self) -> Vec<(String, String)> {
         let logs: &mut Vec<(String, String)> = self.get_mut_log_lines();
-        std::mem::take(logs)
+        mem::take(logs)
     }
 
     /// Reads a key from `plugin_id`'s isolated key-value scratchpad.

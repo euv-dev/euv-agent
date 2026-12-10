@@ -679,7 +679,7 @@ pub fn looks_like_premature_plan_narration(
     {
         return false;
     }
-    let matches_prospective = |candidate: &str| -> bool {
+    let matches_prospective: fn(&str) -> bool = |candidate: &str| -> bool {
         PREMATURE_PROSPECTIVE_MARKERS
             .iter()
             .any(|marker: &&str| candidate.contains(*marker))
@@ -3359,7 +3359,7 @@ where
         if read_bytes == 0 {
             break;
         }
-        let line_cow: std::borrow::Cow<'_, str> = String::from_utf8_lossy(&raw_line);
+        let line_cow: Cow<'_, str> = String::from_utf8_lossy(&raw_line);
         parser.push_line(line_cow.as_ref(), on_chunk);
     }
     Ok(parser.finish(on_chunk))

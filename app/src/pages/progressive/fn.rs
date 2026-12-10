@@ -22,7 +22,7 @@ fn mount_skill_files_toggle_btn<F>(
     on_toggle: F,
 ) -> NodeId
 where
-    F: Fn(&UiEvent) + 'static,
+    F: Fn(&Event) + 'static,
 {
     let pal: ThemePalette = tokens.get_palette();
     let geo: ThemeGeometry = tokens.get_geometry();
@@ -45,38 +45,38 @@ where
     };
     let a11y_text: String = format!("{a11y_prefix} {skill_name}");
     let chev_style: Style = style! {
-        Width::new(Length::Px(PROG_FILES_CHEVRON_PX))
-        Height::new(Length::Px(PROG_FILES_CHEVRON_PX))
-        PointerEvents::None
-        FlexShrink::new(0.0)
+        Width::Size(Length::Number(PROG_FILES_CHEVRON_PX))
+        Height::Size(Length::Number(PROG_FILES_CHEVRON_PX))
+        Interact::PointerEvents(PointerEvents::None)
+        Flex::Shrink(FlexFactor::None)
     };
     let paint_chev = move |bounds: Rect, dl: &mut DisplayList| {
         let fg: Color = live_tokens_untracked(tokens).get_palette().get_foreground();
         draw_disclosure_chevron(is_expanded, bounds, dl, fg);
     };
     let lbl_style: Style = style! {
-        FontSize::new(12.0)
-        FontWeight::Medium
-        TextColor::new(base_fg)
-        PointerEvents::None
+        Text::Size(Length::Number(12.0))
+        Text::Weight(FontWeight::Medium)
+        Text::Color(base_fg)
+        Interact::PointerEvents(PointerEvents::None)
     };
     let btn_style: Style = style! {
-        Width::new(Length::FitContent)
-        Height::new(Length::Px(PROG_FILES_TOGGLE_HEIGHT_PX))
-        FlexDirection::Row
-        AlignItems::Center
-        Gap::new(4.0)
-        Padding::new(Edges::new(0.0, 9.0, 0.0, 7.0))
-        Background::new(idle_bg)
-        Border::new(geo.get_border_width(), pal.get_border())
-        Radius::new(RADIUS_PILL)
-        CursorIcon::Pointer
-        FlexShrink::new(0.0)
+        Width::Size(Length::FitContent)
+        Height::Size(Length::Number(PROG_FILES_TOGGLE_HEIGHT_PX))
+        Flex::Direction(FlexDirection::Row)
+        Flex::AlignItems(AlignItems::Center)
+        Space::Gap(Length::Number(4.0))
+        Space::Padding(Edges::new(0.0, 9.0, 0.0, 7.0))
+        Paint::Background(idle_bg)
+        Paint::Border(Border::new(geo.get_border_width(), pal.get_border()))
+        Paint::Radius(Length::Number(RADIUS_PILL))
+        Interact::Cursor(CursorIcon::Pointer)
+        Flex::Shrink(FlexFactor::None)
     };
     let hover_paint: PaintStyle = style! {
-        Background::new(pal.get_accent())
-        Border::new(geo.get_border_width(), pal.get_border())
-        Radius::new(RADIUS_PILL)
+        Paint::Background(pal.get_accent())
+        Paint::Border(Border::new(geo.get_border_width(), pal.get_border()))
+        Paint::Radius(Length::Number(RADIUS_PILL))
     }
     .get_paint();
     let btn: NodeId = view! {
@@ -133,17 +133,17 @@ fn mount_expanded_skill_files_drawer(
     let well_radius: f32 = concentric_radius(geo.get_radius_md(), 2.0);
     let row_radius: f32 = concentric_radius(well_radius, 2.0);
     let hdr_style: Style = style! {
-        FontSize::new(10.0)
-        FontWeight::SemiBold
-        TextColor::new(pal.get_muted_foreground())
-        Padding::new(Edges::new(2.0, 8.0, 4.0, 8.0))
+        Text::Size(Length::Number(10.0))
+        Text::Weight(FontWeight::SemiBold)
+        Text::Color(pal.get_muted_foreground())
+        Space::Padding(Edges::new(2.0, 8.0, 4.0, 8.0))
     };
     let rows_col_style: Style = style! {
-        FlexGrow::new(1.0)
-        FlexShrink::new(1.0)
-        MinWidth::new(Length::Px(0.0))
-        FlexDirection::Column
-        Gap::new(0.0)
+        Flex::Grow(FlexFactor::One)
+        Flex::Shrink(FlexFactor::One)
+        Width::Min(Length::Number(0.0))
+        Flex::Direction(FlexDirection::Column)
+        Space::Gap(Length::Number(0.0))
     };
     let rows_col: NodeId = view! {
         column {
@@ -156,14 +156,14 @@ fn mount_expanded_skill_files_drawer(
         let full_sub: String = Path::new(root_dir).join(rel).to_string_lossy().to_string();
         let display_lbl: String = format!("{skill_name}/{rel}");
         let st_sub: AgentClientState = state.clone();
-        let on_open_sub = move |_: &UiEvent| {
+        let on_open_sub = move |_: &Event| {
             st_sub.open_local_file_preview(&full_sub, &display_lbl);
         };
         let icon_style: Style = style! {
-            Width::new(Length::Px(PROG_SUB_FILE_ICON_PX))
-            Height::new(Length::Px(PROG_SUB_FILE_ICON_PX))
-            PointerEvents::None
-            FlexShrink::new(0.0)
+            Width::Size(Length::Number(PROG_SUB_FILE_ICON_PX))
+            Height::Size(Length::Number(PROG_SUB_FILE_ICON_PX))
+            Interact::PointerEvents(PointerEvents::None)
+            Flex::Shrink(FlexFactor::None)
         };
         let sub_basename: &str = Path::new(rel)
             .file_name()
@@ -188,24 +188,24 @@ fn mount_expanded_skill_files_drawer(
             }
         };
         let sub_txt_style: Style = style! {
-            FlexGrow::new(1.0)
-            FlexShrink::new(1.0)
-            MinWidth::new(Length::Px(0.0))
-            FontSize::new(12.0)
-            TextColor::new(pal.get_foreground())
-            Overflow::Hidden
-            TextOverflow::Ellipsis
-            PointerEvents::None
+            Flex::Grow(FlexFactor::One)
+            Flex::Shrink(FlexFactor::One)
+            Width::Min(Length::Number(0.0))
+            Text::Size(Length::Number(12.0))
+            Text::Color(pal.get_foreground())
+            Layout::Overflow(Overflow::Hidden)
+            Text::Overflow(TextOverflow::Ellipsis)
+            Interact::PointerEvents(PointerEvents::None)
         };
         let sub_row_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            FlexDirection::Row
-            AlignItems::Center
-            Gap::new(SPACE_SM)
-            Padding::new(Edges::new(5.0, 8.0, 5.0, 8.0))
-            Radius::new(row_radius)
-            Background::new(COLOR_TRANSPARENT)
-            CursorIcon::Pointer
+            Width::Size(Length::Percent(100.0))
+            Flex::Direction(FlexDirection::Row)
+            Flex::AlignItems(AlignItems::Center)
+            Space::Gap(Length::Number(SPACE_SM))
+            Space::Padding(Edges::new(5.0, 8.0, 5.0, 8.0))
+            Paint::Radius(Length::Number(row_radius))
+            Paint::Background(COLOR_TRANSPARENT)
+            Interact::Cursor(CursorIcon::Pointer)
         };
         let rel_owned: String = rel.clone();
         let row_node: NodeId = view! {
@@ -225,8 +225,8 @@ fn mount_expanded_skill_files_drawer(
             }
         };
         let sub_hover: PaintStyle = style! {
-            Background::new(pal.get_accent())
-            Radius::new(row_radius)
+            Paint::Background(pal.get_accent())
+            Paint::Radius(Length::Number(row_radius))
         }
         .get_paint();
         ctx.get_scene().with_write(
@@ -248,26 +248,26 @@ fn mount_expanded_skill_files_drawer(
         (),
     );
     let guide_style: Style = style! {
-        Width::new(Length::Px(PROG_GUIDE_BAR_WIDTH_PX))
-        AlignSelf::Stretch
-        FlexShrink::new(0.0)
-        Radius::new(RADIUS_PILL)
-        Background::new(pal.get_border())
+        Width::Size(Length::Number(PROG_GUIDE_BAR_WIDTH_PX))
+        Flex::AlignSelf(AlignSelf::Stretch)
+        Flex::Shrink(FlexFactor::None)
+        Paint::Radius(Length::Number(RADIUS_PILL))
+        Paint::Background(pal.get_border())
     };
     let inner_row_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FlexDirection::Row
-        AlignItems::Stretch
-        Gap::new(SPACE_XS)
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Row)
+        Flex::AlignItems(AlignItems::Stretch)
+        Space::Gap(Length::Number(SPACE_XS))
     };
     let well_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FlexDirection::Column
-        Gap::new(2.0)
-        Padding::new(Edges::new(6.0, 6.0, 6.0, 8.0))
-        Background::new(pal.get_muted())
-        Border::new(geo.get_border_width(), pal.get_border())
-        Radius::new(well_radius)
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Column)
+        Space::Gap(Length::Number(2.0))
+        Space::Padding(Edges::new(6.0, 6.0, 6.0, 8.0))
+        Paint::Background(pal.get_muted())
+        Paint::Border(Border::new(geo.get_border_width(), pal.get_border()))
+        Paint::Radius(Length::Number(well_radius))
     };
     view! {
         column {
@@ -331,7 +331,7 @@ pub(crate) fn render_progressive_panel(state: &AgentClientState, tokens: ThemeTo
         }
     };
     let st_rescan: AgentClientState = state.clone();
-    let on_rescan = move |_: &UiEvent| {
+    let on_rescan = move |_: &Event| {
         st_rescan.rescan_progressive_rules();
     };
     let rescan_btn: NodeId = mount_icon_action_btn(
@@ -349,18 +349,18 @@ pub(crate) fn render_progressive_panel(state: &AgentClientState, tokens: ThemeTo
         }
     };
     let title_style: Style = style! {
-        FontSize::new(geo.get_font_body())
-        FontWeight::SemiBold
-        TextColor::new(pal.get_foreground())
+        Text::Size(Length::Number(geo.get_font_body()))
+        Text::Weight(FontWeight::SemiBold)
+        Text::Color(pal.get_foreground())
     };
     let left_hdr_style: Style = style! {
-        FlexDirection::Row
-        AlignItems::Center
-        Gap::new(SPACE_SM)
+        Flex::Direction(FlexDirection::Row)
+        Flex::AlignItems(AlignItems::Center)
+        Space::Gap(Length::Number(SPACE_SM))
     };
     let seg_wrap_style: Style = style! {
-        Width::new(Length::Px(156.0))
-        FlexShrink::new(0.0)
+        Width::Size(Length::Number(156.0))
+        Flex::Shrink(FlexFactor::None)
     };
     let seg_wrap: NodeId = view! {
         row {
@@ -369,21 +369,21 @@ pub(crate) fn render_progressive_panel(state: &AgentClientState, tokens: ThemeTo
         }
     };
     let right_hdr_style: Style = style! {
-        FlexDirection::Row
-        AlignItems::Center
-        Gap::new(SPACE_XS)
-        FlexShrink::new(0.0)
+        Flex::Direction(FlexDirection::Row)
+        Flex::AlignItems(AlignItems::Center)
+        Space::Gap(Length::Number(SPACE_XS))
+        Flex::Shrink(FlexFactor::None)
     };
     let header_bar_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FlexDirection::Row
-        FlexWrap::Wrap
-        AlignItems::Center
-        JustifyContent::SpaceBetween
-        Gap::new(SPACE_SM)
-        Padding::new(Edges::new(SPACE_SM, SPACE_MD, SPACE_SM, SPACE_MD))
-        Background::new(pal.get_background())
-        FlexShrink::new(0.0)
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Row)
+        Flex::Wrap(FlexWrap::Wrap)
+        Flex::AlignItems(AlignItems::Center)
+        Flex::JustifyContent(JustifyContent::SpaceBetween)
+        Space::Gap(Length::Number(SPACE_SM))
+        Space::Padding(Edges::new(SPACE_SM, SPACE_MD, SPACE_SM, SPACE_MD))
+        Paint::Background(pal.get_background())
+        Flex::Shrink(FlexFactor::None)
     };
     let prog_loc: AppLocale = state.active_locale_untracked();
     let prog_title: &str = t(prog_loc, I18N_KEY_SKILLS_TITLE);
@@ -466,55 +466,55 @@ pub(crate) fn render_progressive_panel(state: &AgentClientState, tokens: ThemeTo
                     }
                 };
                 let card_style: Style = style! {
-                    Width::new(Length::Percent(100.0))
-                    FlexDirection::Column
-                    Gap::new(4.0)
-                    Padding::new(Edges::new(SPACE_SM, SPACE_MD, SPACE_SM, SPACE_MD))
-                    Background::new(lp.get_card())
-                    Border::new(lg.get_border_width(), lp.get_border())
-                    Radius::new(lg.get_radius_lg())
-                    lg.get_shadow_sm()
-                    CursorIcon::Pointer
+                    Width::Size(Length::Percent(100.0))
+                    Flex::Direction(FlexDirection::Column)
+                    Space::Gap(Length::Number(4.0))
+                    Space::Padding(Edges::new(SPACE_SM, SPACE_MD, SPACE_SM, SPACE_MD))
+                    Paint::Background(lp.get_card())
+                    Paint::Border(Border::new(lg.get_border_width(), lp.get_border()))
+                    Paint::Radius(Length::Number(lg.get_radius_lg()))
+                    Paint::Shadow(lg.get_shadow_sm())
+                    Interact::Cursor(CursorIcon::Pointer)
                 };
                 let top_row_style: Style = style! {
-                    Width::new(Length::Percent(100.0))
-                    FlexDirection::Row
-                    FlexWrap::Wrap
-                    AlignItems::Center
-                    JustifyContent::SpaceBetween
-                    Gap::new(SPACE_XS)
+                    Width::Size(Length::Percent(100.0))
+                    Flex::Direction(FlexDirection::Row)
+                    Flex::Wrap(FlexWrap::Wrap)
+                    Flex::AlignItems(AlignItems::Center)
+                    Flex::JustifyContent(JustifyContent::SpaceBetween)
+                    Space::Gap(Length::Number(SPACE_XS))
                 };
                 let badge_row_style: Style = style! {
-                    FlexDirection::Row
-                    AlignItems::Center
-                    Gap::new(SPACE_XS)
-                    FlexShrink::new(0.0)
+                    Flex::Direction(FlexDirection::Row)
+                    Flex::AlignItems(AlignItems::Center)
+                    Space::Gap(Length::Number(SPACE_XS))
+                    Flex::Shrink(FlexFactor::None)
                 };
                 let name_style: Style = style! {
-                    FontSize::new(13.0)
-                    FontWeight::SemiBold
-                    TextColor::new(lp.get_foreground())
-                    FlexShrink::new(1.0)
-                    MinWidth::new(Length::Px(0.0))
-                    Overflow::Hidden
-                    TextOverflow::Ellipsis
+                    Text::Size(Length::Number(13.0))
+                    Text::Weight(FontWeight::SemiBold)
+                    Text::Color(lp.get_foreground())
+                    Flex::Shrink(FlexFactor::One)
+                    Width::Min(Length::Number(0.0))
+                    Layout::Overflow(Overflow::Hidden)
+                    Text::Overflow(TextOverflow::Ellipsis)
                 };
                 let target_style: Style = style! {
-                    FontSize::new(12.0)
-                    TextColor::new(lp.get_foreground())
-                    Overflow::Hidden
-                    TextOverflow::Ellipsis
+                    Text::Size(Length::Number(12.0))
+                    Text::Color(lp.get_foreground())
+                    Layout::Overflow(Overflow::Hidden)
+                    Text::Overflow(TextOverflow::Ellipsis)
                 };
                 let meta_style: Style = style! {
-                    FontSize::new(11.0)
-                    TextColor::new(lp.get_muted_foreground())
-                    Overflow::Hidden
-                    TextOverflow::Ellipsis
+                    Text::Size(Length::Number(11.0))
+                    Text::Color(lp.get_muted_foreground())
+                    Layout::Overflow(Overflow::Hidden)
+                    Text::Overflow(TextOverflow::Ellipsis)
                 };
                 let src_path: String = srv.get_source_path().clone();
                 let srv_name: String = srv.get_name().clone();
                 let st_click: AgentClientState = st_view.clone();
-                let on_open_cfg = move |_: &UiEvent| {
+                let on_open_cfg = move |_: &Event| {
                     st_click.open_local_file_preview(&src_path, &srv_name);
                 };
                 let top_row: NodeId = if srv.get_disabled() {
@@ -574,9 +574,9 @@ pub(crate) fn render_progressive_panel(state: &AgentClientState, tokens: ThemeTo
                     }
                 };
                 let mcp_hov_paint: PaintStyle = style! {
-                    Background::new(lp.get_accent())
-                    Border::new(lg.get_border_width(), lp.get_border())
-                    Radius::new(lg.get_radius_lg())
+                    Paint::Background(lp.get_accent())
+                    Paint::Border(Border::new(lg.get_border_width(), lp.get_border()))
+                    Paint::Radius(Length::Number(lg.get_radius_lg()))
                 }
                 .get_paint();
                 let ctx_mcp: Context = current_context();
@@ -633,83 +633,83 @@ pub(crate) fn render_progressive_panel(state: &AgentClientState, tokens: ThemeTo
                 }
             };
             let card_style: Style = style! {
-                Width::new(Length::Percent(100.0))
-                FlexDirection::Column
-                Gap::new(SPACE_SM)
-                Padding::new(Edges::new(SPACE_SM, SPACE_MD, SPACE_SM, SPACE_MD))
-                Background::new(lp.get_card())
-                Border::new(lg.get_border_width(), lp.get_border())
-                Radius::new(lg.get_radius_lg())
-                lg.get_shadow_sm()
+                Width::Size(Length::Percent(100.0))
+                Flex::Direction(FlexDirection::Column)
+                Space::Gap(Length::Number(SPACE_SM))
+                Space::Padding(Edges::new(SPACE_SM, SPACE_MD, SPACE_SM, SPACE_MD))
+                Paint::Background(lp.get_card())
+                Paint::Border(Border::new(lg.get_border_width(), lp.get_border()))
+                Paint::Radius(Length::Number(lg.get_radius_lg()))
+                Paint::Shadow(lg.get_shadow_sm())
             };
             let top_row_style: Style = style! {
-                Width::new(Length::Percent(100.0))
-                FlexDirection::Row
-                FlexWrap::Wrap
-                AlignItems::Center
-                JustifyContent::SpaceBetween
-                Gap::new(SPACE_SM)
+                Width::Size(Length::Percent(100.0))
+                Flex::Direction(FlexDirection::Row)
+                Flex::Wrap(FlexWrap::Wrap)
+                Flex::AlignItems(AlignItems::Center)
+                Flex::JustifyContent(JustifyContent::SpaceBetween)
+                Space::Gap(Length::Number(SPACE_SM))
             };
             let badge_row_style: Style = style! {
-                FlexDirection::Row
-                FlexWrap::Wrap
-                AlignItems::Center
-                Gap::new(6.0)
-                FlexShrink::new(0.0)
+                Flex::Direction(FlexDirection::Row)
+                Flex::Wrap(FlexWrap::Wrap)
+                Flex::AlignItems(AlignItems::Center)
+                Space::Gap(Length::Number(6.0))
+                Flex::Shrink(FlexFactor::None)
             };
             let name_style: Style = style! {
-                FontSize::new(13.5)
-                FontWeight::SemiBold
-                TextColor::new(lp.get_foreground())
-                Overflow::Hidden
-                TextOverflow::Ellipsis
-                PointerEvents::None
+                Text::Size(Length::Number(13.5))
+                Text::Weight(FontWeight::SemiBold)
+                Text::Color(lp.get_foreground())
+                Layout::Overflow(Overflow::Hidden)
+                Text::Overflow(TextOverflow::Ellipsis)
+                Interact::PointerEvents(PointerEvents::None)
             };
             let desc_style: Style = style! {
-                Width::new(Length::Percent(100.0))
-                FontSize::new(12.0)
-                TextColor::new(lp.get_muted_foreground())
-                Overflow::Hidden
-                TextOverflow::Ellipsis
-                PointerEvents::None
+                Width::Size(Length::Percent(100.0))
+                Text::Size(Length::Number(12.0))
+                Text::Color(lp.get_muted_foreground())
+                Layout::Overflow(Overflow::Hidden)
+                Text::Overflow(TextOverflow::Ellipsis)
+                Interact::PointerEvents(PointerEvents::None)
             };
             let path_style: Style = style! {
-                Width::new(Length::Percent(100.0))
-                FontSize::new(11.0)
-                TextColor::new(lp.get_muted_foreground())
-                Overflow::Hidden
-                TextOverflow::Ellipsis
-                PointerEvents::None
+                Width::Size(Length::Percent(100.0))
+                Text::Size(Length::Number(11.0))
+                Text::Color(lp.get_muted_foreground())
+                Layout::Overflow(Overflow::Hidden)
+                Text::Overflow(TextOverflow::Ellipsis)
+                Interact::PointerEvents(PointerEvents::None)
             };
             let entry_path: String = meta.get_entry_path().clone();
             let skill_name: String = meta.get_name().clone();
             let st_click_entry: AgentClientState = st_view.clone();
             let entry_for_title: String = entry_path.clone();
             let name_for_title: String = skill_name.clone();
-            let on_open_title = move |_: &UiEvent| {
+            let on_open_title = move |_: &Event| {
                 st_click_entry.open_local_file_preview(&entry_for_title, &name_for_title);
             };
             let st_click_body: AgentClientState = st_view.clone();
-            let on_open_body = move |_: &UiEvent| {
+            let on_open_body = move |_: &Event| {
                 st_click_body.open_local_file_preview(&entry_path, &skill_name);
             };
             let sub_files: Vec<String> = meta.get_resource_paths().clone();
             let sub_count: usize = sub_files.len();
             let is_expanded: bool = expanded_set.contains(meta.get_id());
             let title_btn_style: Style = style! {
-                FlexGrow::new(1.0)
-                FlexShrink::new(1.0)
-                MinWidth::new(Length::Px(140.0))
-                FlexDirection::Row
-                AlignItems::Center
-                Padding::new(Edges::new(3.0, 6.0, 3.0, 6.0))
-                Radius::new(lg.get_radius_sm())
-                Background::new(COLOR_TRANSPARENT)
-                CursorIcon::Pointer
+                Flex::Grow(FlexFactor::One)
+                Flex::Shrink(FlexFactor::One)
+                Width::Min(Length::Number(140.0))
+                Flex::Direction(FlexDirection::Row)
+                Flex::AlignItems(AlignItems::Center)
+                Space::Padding(Edges::new(3.0, 6.0, 3.0, 6.0))
+                Paint::Radius(Length::Number(lg.get_radius_sm()))
+                Paint::Background(COLOR_TRANSPARENT)
+                Interact::Cursor(CursorIcon::Pointer)
             };
             let title_hover: PaintStyle = style! {
-                Background::new(lp.get_accent())
-                Radius::new(lg.get_radius_sm())
+                Paint::Background(lp.get_accent())
+                Paint::Radius(Length::Number(lg.get_radius_sm()))
             }
             .get_paint();
             let open_a11y: String = format!("{PROG_OPEN_SKILL_A11Y} {}", meta.get_name());
@@ -736,7 +736,7 @@ pub(crate) fn render_progressive_panel(state: &AgentClientState, tokens: ThemeTo
             let top_row: NodeId = if sub_count > 0 {
                 let toggle_id: String = meta.get_id().clone();
                 let exp_sig: Signal<BTreeSet<String>> = expanded_skills;
-                let on_toggle_files = move |_: &UiEvent| {
+                let on_toggle_files = move |_: &Event| {
                     let mut next: BTreeSet<String> = exp_sig.get_untracked();
                     if !next.remove(&toggle_id) {
                         let _: bool = next.insert(toggle_id.clone());
@@ -776,12 +776,12 @@ pub(crate) fn render_progressive_panel(state: &AgentClientState, tokens: ThemeTo
                 }
             };
             let body_click_style: Style = style! {
-                Width::new(Length::Percent(100.0))
-                FlexDirection::Column
-                Gap::new(2.0)
-                Padding::new(Edges::new(4.0, 6.0, 4.0, 6.0))
-                Radius::new(lg.get_radius_md())
-                CursorIcon::Pointer
+                Width::Size(Length::Percent(100.0))
+                Flex::Direction(FlexDirection::Column)
+                Space::Gap(Length::Number(2.0))
+                Space::Padding(Edges::new(4.0, 6.0, 4.0, 6.0))
+                Paint::Radius(Length::Number(lg.get_radius_md()))
+                Interact::Cursor(CursorIcon::Pointer)
             };
             let meta_body: NodeId = view! {
                 column {
@@ -800,8 +800,8 @@ pub(crate) fn render_progressive_panel(state: &AgentClientState, tokens: ThemeTo
                 }
             };
             let body_hov_paint: PaintStyle = style! {
-                Background::new(lp.get_accent())
-                Radius::new(lg.get_radius_md())
+                Paint::Background(lp.get_accent())
+                Paint::Radius(Length::Number(lg.get_radius_md()))
             }
             .get_paint();
             row_ctx.get_scene().with_write(
@@ -851,23 +851,23 @@ pub(crate) fn render_progressive_panel(state: &AgentClientState, tokens: ThemeTo
         SPACE_MD + init_safe.get_left().max(0.0),
     );
     let list_col_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FlexDirection::Column
-        Gap::new(SPACE_SM)
-        Padding::new(init_list_pad)
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Column)
+        Space::Gap(Length::Number(SPACE_SM))
+        Space::Padding(init_list_pad)
     };
     let scroll_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FlexGrow::new(1.0)
-        MinHeight::new(Length::Px(0.0))
-        FlexDirection::Column
-        Overflow::Scroll
+        Width::Size(Length::Percent(100.0))
+        Flex::Grow(FlexFactor::One)
+        Height::Min(Length::Number(0.0))
+        Flex::Direction(FlexDirection::Column)
+        Layout::Overflow(Overflow::Scroll)
     };
     let outer_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        Height::new(Length::Percent(100.0))
-        FlexDirection::Column
-        Background::new(pal.get_background())
+        Width::Size(Length::Percent(100.0))
+        Height::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Column)
+        Paint::Background(pal.get_background())
     };
     let mut list_col: NodeId = NodeId::default();
     let root: NodeId = view! {

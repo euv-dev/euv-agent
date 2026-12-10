@@ -147,40 +147,40 @@ fn mount_analytics_kpi_card(
     let pad: f32 = if is_compact { 10.0 } else { 14.0 };
     let val_size: f32 = if is_compact { 16.0 } else { 19.0 };
     let lbl_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FontSize::new(11.0)
-        FontWeight::Medium
-        TextColor::new(pal.get_muted_foreground())
-        Overflow::Hidden
-        TextOverflow::Ellipsis
+        Width::Size(Length::Percent(100.0))
+        Text::Size(Length::Number(11.0))
+        Text::Weight(FontWeight::Medium)
+        Text::Color(pal.get_muted_foreground())
+        Layout::Overflow(Overflow::Hidden)
+        Text::Overflow(TextOverflow::Ellipsis)
     };
     let val_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FontSize::new(val_size)
-        FontWeight::SemiBold
-        TextColor::new(pal.get_foreground())
-        Overflow::Hidden
-        TextOverflow::Ellipsis
+        Width::Size(Length::Percent(100.0))
+        Text::Size(Length::Number(val_size))
+        Text::Weight(FontWeight::SemiBold)
+        Text::Color(pal.get_foreground())
+        Layout::Overflow(Overflow::Hidden)
+        Text::Overflow(TextOverflow::Ellipsis)
     };
     let cap_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FontFamily::Monospace
-        FontSize::new(10.5)
-        TextColor::new(pal.get_muted_foreground())
-        Overflow::Hidden
-        TextOverflow::Ellipsis
+        Width::Size(Length::Percent(100.0))
+        Text::Family(FontFamily::Monospace)
+        Text::Size(Length::Number(10.5))
+        Text::Color(pal.get_muted_foreground())
+        Layout::Overflow(Overflow::Hidden)
+        Text::Overflow(TextOverflow::Ellipsis)
     };
     let card_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        MinWidth::new(Length::Px(0.0))
-        FlexDirection::Column
-        Gap::new(3.0)
-        Padding::new(Edges::all(pad))
-        Background::new(pal.get_card())
-        Border::new(geo.get_border_width(), pal.get_border())
-        Radius::new(geo.get_radius_md())
-        geo.get_shadow_sm()
-        Overflow::Hidden
+        Width::Size(Length::Percent(100.0))
+        Width::Min(Length::Number(0.0))
+        Flex::Direction(FlexDirection::Column)
+        Space::Gap(Length::Number(3.0))
+        Space::Padding(Edges::all(pad))
+        Paint::Background(pal.get_card())
+        Paint::Border(Border::new(geo.get_border_width(), pal.get_border()))
+        Paint::Radius(Length::Number(geo.get_radius_md()))
+        Paint::Shadow(geo.get_shadow_sm())
+        Layout::Overflow(Overflow::Hidden)
     };
     let label_owned: String = label.to_string();
     view! {
@@ -300,10 +300,10 @@ fn mount_analytics_kpi_grid(
         tokens,
     );
     let grid_style: Style = style! {
-        GridColumns::new(cols)
-        Width::new(Length::Percent(100.0))
-        Gap::new(SPACE_SM)
-        FlexShrink::new(0.0)
+        Layout::GridColumns(GridTracks::Count(cols))
+        Width::Size(Length::Percent(100.0))
+        Space::Gap(Length::Number(SPACE_SM))
+        Flex::Shrink(FlexFactor::None)
     };
     view! {
         grid {
@@ -375,31 +375,31 @@ fn mount_chart_fullscreen_trigger_btn(
     let btn_label: String = t(loc, I18N_KEY_CHART_FULLSCREEN).to_string();
     let a11y_label: String = format!("{} - {card_title}", t(loc, I18N_KEY_CHART_FULLSCREEN_A11Y));
     let btn_style: Style = style! {
-        Width::new(Length::FitContent)
-        Height::new(Length::Px(24.0))
-        FlexDirection::Row
-        AlignItems::Center
-        JustifyContent::Center
-        Padding::new(Edges::new(0.0, 8.0, 0.0, 8.0))
-        Background::new(pal.get_muted())
-        Border::new(geo.get_border_width(), pal.get_border())
-        Radius::new(RADIUS_PILL)
-        CursorIcon::Pointer
-        FlexShrink::new(0.0)
+        Width::Size(Length::FitContent)
+        Height::Size(Length::Number(24.0))
+        Flex::Direction(FlexDirection::Row)
+        Flex::AlignItems(AlignItems::Center)
+        Flex::JustifyContent(JustifyContent::Center)
+        Space::Padding(Edges::new(0.0, 8.0, 0.0, 8.0))
+        Paint::Background(pal.get_muted())
+        Paint::Border(Border::new(geo.get_border_width(), pal.get_border()))
+        Paint::Radius(Length::Number(RADIUS_PILL))
+        Interact::Cursor(CursorIcon::Pointer)
+        Flex::Shrink(FlexFactor::None)
     };
     let txt_style: Style = style! {
-        FontSize::new(11.0)
-        FontWeight::Medium
-        TextColor::new(pal.get_foreground())
-        TextOverflow::Clip
-        PointerEvents::None
+        Text::Size(Length::Number(11.0))
+        Text::Weight(FontWeight::Medium)
+        Text::Color(pal.get_foreground())
+        Text::Overflow(TextOverflow::Clip)
+        Interact::PointerEvents(PointerEvents::None)
     };
     let node: NodeId = view! {
         row {
             style: btn_style
             role: A11yRole::Button
             a11y_label: a11y_label
-            on_click: move |_: &UiEvent| {
+            on_click: move |_: &Event| {
                 cb(kind);
             }
             text {
@@ -438,9 +438,9 @@ fn mount_token_trend_card(
     let chart_h: f32 = if is_compact { 192.0 } else { 228.0 };
     let card_pad: f32 = if is_compact { SPACE_SM } else { SPACE_MD };
     let chart_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        Height::new(Length::Px(chart_h))
-        FlexShrink::new(0.0)
+        Width::Size(Length::Percent(100.0))
+        Height::Size(Length::Number(chart_h))
+        Flex::Shrink(FlexFactor::None)
     };
     let chart_node: NodeId = view! {
         EuvEChart {
@@ -450,9 +450,9 @@ fn mount_token_trend_card(
         }
     };
     let title_style: Style = style! {
-        FontSize::new(13.5)
-        FontWeight::SemiBold
-        TextColor::new(pal.get_foreground())
+        Text::Size(Length::Number(13.5))
+        Text::Weight(FontWeight::SemiBold)
+        Text::Color(pal.get_foreground())
     };
     let gran_badge: NodeId = view! {
         EuvBadge {
@@ -468,29 +468,29 @@ fn mount_token_trend_card(
         tokens,
     );
     let right_actions_style: Style = style! {
-        FlexDirection::Row
-        AlignItems::Center
-        Gap::new(6.0)
-        FlexShrink::new(0.0)
+        Flex::Direction(FlexDirection::Row)
+        Flex::AlignItems(AlignItems::Center)
+        Space::Gap(Length::Number(6.0))
+        Flex::Shrink(FlexFactor::None)
     };
     let head_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FlexDirection::Row
-        FlexWrap::Wrap
-        AlignItems::Center
-        JustifyContent::SpaceBetween
-        Gap::new(SPACE_XS)
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Row)
+        Flex::Wrap(FlexWrap::Wrap)
+        Flex::AlignItems(AlignItems::Center)
+        Flex::JustifyContent(JustifyContent::SpaceBetween)
+        Space::Gap(Length::Number(SPACE_XS))
     };
     let card_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FlexDirection::Column
-        Gap::new(SPACE_SM)
-        Padding::new(Edges::all(card_pad))
-        Background::new(pal.get_card())
-        Border::new(geo.get_border_width(), pal.get_border())
-        Radius::new(geo.get_radius_lg())
-        geo.get_shadow_sm()
-        FlexShrink::new(0.0)
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Column)
+        Space::Gap(Length::Number(SPACE_SM))
+        Space::Padding(Edges::all(card_pad))
+        Paint::Background(pal.get_card())
+        Paint::Border(Border::new(geo.get_border_width(), pal.get_border()))
+        Paint::Radius(Length::Number(geo.get_radius_lg()))
+        Paint::Shadow(geo.get_shadow_sm())
+        Flex::Shrink(FlexFactor::None)
     };
     view! {
         column {
@@ -624,13 +624,13 @@ fn mount_activity_heatmap_card(
     let canvas_h: f32 = if is_compact { 132.0 } else { 156.0 };
     let card_pad: f32 = if is_compact { SPACE_SM } else { SPACE_MD };
     let canvas_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        Height::new(Length::Px(canvas_h))
-        FlexShrink::new(0.0)
+        Width::Size(Length::Percent(100.0))
+        Height::Size(Length::Number(canvas_h))
+        Flex::Shrink(FlexFactor::None)
     };
     let legend_lbl_style: Style = style! {
-        FontSize::new(10.5)
-        TextColor::new(pal.get_muted_foreground())
+        Text::Size(Length::Number(10.5))
+        Text::Color(pal.get_muted_foreground())
     };
     let mut swatch_nodes: Vec<NodeId> = Vec::with_capacity(ANALYTICS_HEATMAP_LEGEND_STEPS.len());
     for step in ANALYTICS_HEATMAP_LEGEND_STEPS.iter().copied() {
@@ -640,12 +640,12 @@ fn mount_activity_heatmap_card(
             pal.get_muted().lerp(pal.get_primary(), 0.22 + step * 0.78)
         };
         let swatch_style: Style = style! {
-            Width::new(Length::Px(10.0))
-            Height::new(Length::Px(10.0))
-            Background::new(swatch_color)
-            Border::new(0.5, pal.get_border())
-            Radius::new(2.5)
-            FlexShrink::new(0.0)
+            Width::Size(Length::Number(10.0))
+            Height::Size(Length::Number(10.0))
+            Paint::Background(swatch_color)
+            Paint::Border(Border::new(0.5, pal.get_border()))
+            Paint::Radius(Length::Number(2.5))
+            Flex::Shrink(FlexFactor::None)
         };
         swatch_nodes.push(view! {
             view {
@@ -654,10 +654,10 @@ fn mount_activity_heatmap_card(
         });
     }
     let legend_row_style: Style = style! {
-        FlexDirection::Row
-        AlignItems::Center
-        Gap::new(4.0)
-        FlexShrink::new(0.0)
+        Flex::Direction(FlexDirection::Row)
+        Flex::AlignItems(AlignItems::Center)
+        Space::Gap(Length::Number(4.0))
+        Flex::Shrink(FlexFactor::None)
     };
     let legend_row: NodeId = view! {
         row {
@@ -691,34 +691,34 @@ fn mount_activity_heatmap_card(
         tokens,
     );
     let right_actions_style: Style = style! {
-        FlexDirection::Row
-        AlignItems::Center
-        Gap::new(8.0)
-        FlexShrink::new(0.0)
+        Flex::Direction(FlexDirection::Row)
+        Flex::AlignItems(AlignItems::Center)
+        Space::Gap(Length::Number(8.0))
+        Flex::Shrink(FlexFactor::None)
     };
     let title_style: Style = style! {
-        FontSize::new(13.5)
-        FontWeight::SemiBold
-        TextColor::new(pal.get_foreground())
+        Text::Size(Length::Number(13.5))
+        Text::Weight(FontWeight::SemiBold)
+        Text::Color(pal.get_foreground())
     };
     let head_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FlexDirection::Row
-        FlexWrap::Wrap
-        AlignItems::Center
-        JustifyContent::SpaceBetween
-        Gap::new(SPACE_XS)
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Row)
+        Flex::Wrap(FlexWrap::Wrap)
+        Flex::AlignItems(AlignItems::Center)
+        Flex::JustifyContent(JustifyContent::SpaceBetween)
+        Space::Gap(Length::Number(SPACE_XS))
     };
     let card_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FlexDirection::Column
-        Gap::new(SPACE_SM)
-        Padding::new(Edges::all(card_pad))
-        Background::new(pal.get_card())
-        Border::new(geo.get_border_width(), pal.get_border())
-        Radius::new(geo.get_radius_lg())
-        geo.get_shadow_sm()
-        FlexShrink::new(0.0)
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Column)
+        Space::Gap(Length::Number(SPACE_SM))
+        Space::Padding(Edges::all(card_pad))
+        Paint::Background(pal.get_card())
+        Paint::Border(Border::new(geo.get_border_width(), pal.get_border()))
+        Paint::Radius(Length::Number(geo.get_radius_lg()))
+        Paint::Shadow(geo.get_shadow_sm())
+        Flex::Shrink(FlexFactor::None)
     };
     view! {
         column {
@@ -772,17 +772,17 @@ fn mount_model_distribution_card(
     let card_title: &str = t(loc, I18N_KEY_ANALYTICS_SEC_MODELS);
     let card_pad: f32 = if is_compact { SPACE_SM } else { SPACE_MD };
     let title_style: Style = style! {
-        FontSize::new(13.5)
-        FontWeight::SemiBold
-        TextColor::new(pal.get_foreground())
+        Text::Size(Length::Number(13.5))
+        Text::Weight(FontWeight::SemiBold)
+        Text::Color(pal.get_foreground())
     };
     let head_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FlexDirection::Row
-        FlexWrap::Wrap
-        AlignItems::Center
-        JustifyContent::SpaceBetween
-        Gap::new(SPACE_XS)
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Row)
+        Flex::Wrap(FlexWrap::Wrap)
+        Flex::AlignItems(AlignItems::Center)
+        Flex::JustifyContent(JustifyContent::SpaceBetween)
+        Space::Gap(Length::Number(SPACE_XS))
     };
     let fs_btn: Option<NodeId> = mount_chart_fullscreen_trigger_btn(
         AnalyticsFullscreenChartKind::ModelDistribution,
@@ -791,25 +791,25 @@ fn mount_model_distribution_card(
         tokens,
     );
     let hdr_txt_style: Style = style! {
-        FontSize::new(11.0)
-        FontWeight::Medium
-        TextColor::new(pal.get_muted_foreground())
+        Text::Size(Length::Number(11.0))
+        Text::Weight(FontWeight::Medium)
+        Text::Color(pal.get_muted_foreground())
     };
     let empty_style: Style = style! {
-        FontSize::new(12.5)
-        TextColor::new(pal.get_muted_foreground())
-        TextOverflow::Wrap
+        Text::Size(Length::Number(12.5))
+        Text::Color(pal.get_muted_foreground())
+        Text::Overflow(TextOverflow::Wrap)
     };
     let card_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FlexDirection::Column
-        Gap::new(SPACE_SM)
-        Padding::new(Edges::all(card_pad))
-        Background::new(pal.get_card())
-        Border::new(geo.get_border_width(), pal.get_border())
-        Radius::new(geo.get_radius_lg())
-        geo.get_shadow_sm()
-        FlexShrink::new(0.0)
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Column)
+        Space::Gap(Length::Number(SPACE_SM))
+        Space::Padding(Edges::all(card_pad))
+        Paint::Background(pal.get_card())
+        Paint::Border(Border::new(geo.get_border_width(), pal.get_border()))
+        Paint::Radius(Length::Number(geo.get_radius_lg()))
+        Paint::Shadow(geo.get_shadow_sm())
+        Flex::Shrink(FlexFactor::None)
     };
     let models: &[AnalyticsModelBreakdown] = snap.get_models().as_slice();
     if models.is_empty() {
@@ -834,70 +834,70 @@ fn mount_model_distribution_card(
         };
     }
     let hdr_row_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FlexDirection::Row
-        FlexWrap::Wrap
-        AlignItems::Center
-        JustifyContent::SpaceBetween
-        Gap::new(SPACE_XS)
-        Padding::new(Edges::new(0.0, 0.0, 2.0, 0.0))
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Row)
+        Flex::Wrap(FlexWrap::Wrap)
+        Flex::AlignItems(AlignItems::Center)
+        Flex::JustifyContent(JustifyContent::SpaceBetween)
+        Space::Gap(Length::Number(SPACE_XS))
+        Space::Padding(Edges::new(0.0, 0.0, 2.0, 0.0))
     };
     let mut rows: Vec<NodeId> = Vec::with_capacity(models.len());
     for model in models.iter() {
         let share_pct: f32 = safe_clamp_f32(model.get_share_pct(), 0.0, 100.0);
         let bar_pct: f32 = share_pct.max(2.0);
         let name_style: Style = style! {
-            FontSize::new(12.5)
-            FontWeight::SemiBold
-            TextColor::new(pal.get_foreground())
-            Overflow::Hidden
-            TextOverflow::Ellipsis
-            FlexGrow::new(1.0)
-            FlexShrink::new(1.0)
-            MinWidth::new(Length::Px(0.0))
+            Text::Size(Length::Number(12.5))
+            Text::Weight(FontWeight::SemiBold)
+            Text::Color(pal.get_foreground())
+            Layout::Overflow(Overflow::Hidden)
+            Text::Overflow(TextOverflow::Ellipsis)
+            Flex::Grow(FlexFactor::One)
+            Flex::Shrink(FlexFactor::One)
+            Width::Min(Length::Number(0.0))
         };
         let meta_style: Style = style! {
-            FontFamily::Monospace
-            FontSize::new(11.0)
-            TextColor::new(pal.get_muted_foreground())
-            FlexShrink::new(0.0)
+            Text::Family(FontFamily::Monospace)
+            Text::Size(Length::Number(11.0))
+            Text::Color(pal.get_muted_foreground())
+            Flex::Shrink(FlexFactor::None)
         };
         let track_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Height::new(Length::Px(6.0))
-            Background::new(pal.get_muted())
-            Radius::new(RADIUS_PILL)
-            Overflow::Hidden
-            FlexShrink::new(0.0)
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Number(6.0))
+            Paint::Background(pal.get_muted())
+            Paint::Radius(Length::Number(RADIUS_PILL))
+            Layout::Overflow(Overflow::Hidden)
+            Flex::Shrink(FlexFactor::None)
         };
         let fill_style: Style = style! {
-            Width::new(Length::Percent(bar_pct))
-            Height::new(Length::Percent(100.0))
-            Background::new(pal.get_primary())
-            Radius::new(RADIUS_PILL)
+            Width::Size(Length::Percent(bar_pct))
+            Height::Size(Length::Percent(100.0))
+            Paint::Background(pal.get_primary())
+            Paint::Radius(Length::Number(RADIUS_PILL))
         };
         let top_row_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            FlexDirection::Row
-            FlexWrap::Wrap
-            AlignItems::Center
-            JustifyContent::SpaceBetween
-            Gap::new(SPACE_XS)
+            Width::Size(Length::Percent(100.0))
+            Flex::Direction(FlexDirection::Row)
+            Flex::Wrap(FlexWrap::Wrap)
+            Flex::AlignItems(AlignItems::Center)
+            Flex::JustifyContent(JustifyContent::SpaceBetween)
+            Space::Gap(Length::Number(SPACE_XS))
         };
         let sub_row_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            FlexDirection::Row
-            FlexWrap::Wrap
-            AlignItems::Center
-            JustifyContent::SpaceBetween
-            Gap::new(SPACE_XS)
+            Width::Size(Length::Percent(100.0))
+            Flex::Direction(FlexDirection::Row)
+            Flex::Wrap(FlexWrap::Wrap)
+            Flex::AlignItems(AlignItems::Center)
+            Flex::JustifyContent(JustifyContent::SpaceBetween)
+            Space::Gap(Length::Number(SPACE_XS))
         };
         let item_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            FlexDirection::Column
-            Gap::new(4.0)
-            Padding::new(Edges::new(6.0, 0.0, 6.0, 0.0))
-            FlexShrink::new(0.0)
+            Width::Size(Length::Percent(100.0))
+            Flex::Direction(FlexDirection::Column)
+            Space::Gap(Length::Number(4.0))
+            Space::Padding(Edges::new(6.0, 0.0, 6.0, 0.0))
+            Flex::Shrink(FlexFactor::None)
         };
         let model_title: String =
             format!("{} · {}", model.get_model_id(), model.get_provider_name());
@@ -1020,17 +1020,17 @@ fn mount_sessions_breakdown_card(
     let card_title: &str = t(loc, I18N_KEY_ANALYTICS_SEC_SESSIONS);
     let card_pad: f32 = if is_compact { SPACE_SM } else { SPACE_MD };
     let title_style: Style = style! {
-        FontSize::new(13.5)
-        FontWeight::SemiBold
-        TextColor::new(pal.get_foreground())
+        Text::Size(Length::Number(13.5))
+        Text::Weight(FontWeight::SemiBold)
+        Text::Color(pal.get_foreground())
     };
     let head_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FlexDirection::Row
-        FlexWrap::Wrap
-        AlignItems::Center
-        JustifyContent::SpaceBetween
-        Gap::new(SPACE_XS)
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Row)
+        Flex::Wrap(FlexWrap::Wrap)
+        Flex::AlignItems(AlignItems::Center)
+        Flex::JustifyContent(JustifyContent::SpaceBetween)
+        Space::Gap(Length::Number(SPACE_XS))
     };
     let fs_btn: Option<NodeId> = mount_chart_fullscreen_trigger_btn(
         AnalyticsFullscreenChartKind::SessionsBreakdown,
@@ -1039,20 +1039,20 @@ fn mount_sessions_breakdown_card(
         tokens,
     );
     let empty_style: Style = style! {
-        FontSize::new(12.5)
-        TextColor::new(pal.get_muted_foreground())
-        TextOverflow::Wrap
+        Text::Size(Length::Number(12.5))
+        Text::Color(pal.get_muted_foreground())
+        Text::Overflow(TextOverflow::Wrap)
     };
     let card_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FlexDirection::Column
-        Gap::new(SPACE_XS)
-        Padding::new(Edges::all(card_pad))
-        Background::new(pal.get_card())
-        Border::new(geo.get_border_width(), pal.get_border())
-        Radius::new(geo.get_radius_lg())
-        geo.get_shadow_sm()
-        FlexShrink::new(0.0)
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Column)
+        Space::Gap(Length::Number(SPACE_XS))
+        Space::Padding(Edges::all(card_pad))
+        Paint::Background(pal.get_card())
+        Paint::Border(Border::new(geo.get_border_width(), pal.get_border()))
+        Paint::Radius(Length::Number(geo.get_radius_lg()))
+        Paint::Shadow(geo.get_shadow_sm())
+        Flex::Shrink(FlexFactor::None)
     };
     let threads: &[AnalyticsThreadBreakdown] = snap.get_threads().as_slice();
     if threads.is_empty() {
@@ -1082,37 +1082,37 @@ fn mount_sessions_breakdown_card(
     for thread in threads.iter().take(20) {
         let th_id: String = thread.get_thread_id().clone();
         let cb: Rc<dyn Fn(&str)> = Rc::clone(&on_select_thread);
-        let on_click = move |_: &UiEvent| {
+        let on_click = move |_: &Event| {
             cb(th_id.as_str());
         };
         let th_title_style: Style = style! {
-            FontSize::new(12.5)
-            FontWeight::Medium
-            TextColor::new(pal.get_foreground())
-            Overflow::Hidden
-            TextOverflow::Ellipsis
-            FlexGrow::new(1.0)
-            FlexShrink::new(1.0)
-            MinWidth::new(Length::Px(0.0))
+            Text::Size(Length::Number(12.5))
+            Text::Weight(FontWeight::Medium)
+            Text::Color(pal.get_foreground())
+            Layout::Overflow(Overflow::Hidden)
+            Text::Overflow(TextOverflow::Ellipsis)
+            Flex::Grow(FlexFactor::One)
+            Flex::Shrink(FlexFactor::One)
+            Width::Min(Length::Number(0.0))
         };
         let model_pill_style: Style = style! {
-            Width::new(Length::FitContent)
-            MaxWidth::new(Length::Px(160.0))
-            FontSize::new(10.5)
-            FontWeight::Medium
-            TextColor::new(pal.get_muted_foreground())
-            Background::new(pal.get_muted())
-            Radius::new(RADIUS_PILL)
-            Padding::new(Edges::new(2.0, 8.0, 2.0, 8.0))
-            Overflow::Hidden
-            TextOverflow::Ellipsis
-            FlexShrink::new(1.0)
+            Width::Size(Length::FitContent)
+            Width::Max(Length::Number(160.0))
+            Text::Size(Length::Number(10.5))
+            Text::Weight(FontWeight::Medium)
+            Text::Color(pal.get_muted_foreground())
+            Paint::Background(pal.get_muted())
+            Paint::Radius(Length::Number(RADIUS_PILL))
+            Space::Padding(Edges::new(2.0, 8.0, 2.0, 8.0))
+            Layout::Overflow(Overflow::Hidden)
+            Text::Overflow(TextOverflow::Ellipsis)
+            Flex::Shrink(FlexFactor::One)
         };
         let stat_style: Style = style! {
-            FontFamily::Monospace
-            FontSize::new(11.0)
-            TextColor::new(pal.get_muted_foreground())
-            FlexShrink::new(0.0)
+            Text::Family(FontFamily::Monospace)
+            Text::Size(Length::Number(11.0))
+            Text::Color(pal.get_muted_foreground())
+            Flex::Shrink(FlexFactor::None)
         };
         let title_str: String = thread.get_thread_title().clone();
         let model_str: String = thread.get_primary_model().clone();
@@ -1129,20 +1129,20 @@ fn mount_sessions_breakdown_card(
                 thread.get_last_active_at()
             );
             let item_col_style: Style = style! {
-                Width::new(Length::Percent(100.0))
-                FlexDirection::Column
-                Gap::new(4.0)
-                Padding::new(Edges::new(6.0, SPACE_XS, 6.0, SPACE_XS))
-                Radius::new(row_radius)
-                FlexShrink::new(0.0)
-                CursorIcon::Pointer
+                Width::Size(Length::Percent(100.0))
+                Flex::Direction(FlexDirection::Column)
+                Space::Gap(Length::Number(4.0))
+                Space::Padding(Edges::new(6.0, SPACE_XS, 6.0, SPACE_XS))
+                Paint::Radius(Length::Number(row_radius))
+                Flex::Shrink(FlexFactor::None)
+                Interact::Cursor(CursorIcon::Pointer)
             };
             let line_style: Style = style! {
-                Width::new(Length::Percent(100.0))
-                FlexDirection::Row
-                AlignItems::Center
-                JustifyContent::SpaceBetween
-                Gap::new(SPACE_XS)
+                Width::Size(Length::Percent(100.0))
+                Flex::Direction(FlexDirection::Row)
+                Flex::AlignItems(AlignItems::Center)
+                Flex::JustifyContent(JustifyContent::SpaceBetween)
+                Space::Gap(Length::Number(SPACE_XS))
             };
             view! {
                 column {
@@ -1176,14 +1176,14 @@ fn mount_sessions_breakdown_card(
             }
         } else {
             let row_style: Style = style! {
-                Width::new(Length::Percent(100.0))
-                FlexDirection::Row
-                AlignItems::Center
-                Gap::new(SPACE_SM)
-                Padding::new(Edges::new(6.0, SPACE_SM, 6.0, SPACE_SM))
-                Radius::new(row_radius)
-                FlexShrink::new(0.0)
-                CursorIcon::Pointer
+                Width::Size(Length::Percent(100.0))
+                Flex::Direction(FlexDirection::Row)
+                Flex::AlignItems(AlignItems::Center)
+                Space::Gap(Length::Number(SPACE_SM))
+                Space::Padding(Edges::new(6.0, SPACE_SM, 6.0, SPACE_SM))
+                Paint::Radius(Length::Number(row_radius))
+                Flex::Shrink(FlexFactor::None)
+                Interact::Cursor(CursorIcon::Pointer)
             };
             view! {
                 row {
@@ -1207,8 +1207,8 @@ fn mount_sessions_breakdown_card(
             }
         };
         let hover_paint: PaintStyle = style! {
-            Background::new(pal.get_accent())
-            Radius::new(row_radius)
+            Paint::Background(pal.get_accent())
+            Paint::Radius(Length::Number(row_radius))
         }
         .get_paint();
         ctx.get_scene().with_write(
@@ -1267,7 +1267,7 @@ fn mount_analytics_filter_pill<ClickFn>(
     on_click_fn: ClickFn,
 ) -> NodeId
 where
-    ClickFn: Fn(&UiEvent) + 'static,
+    ClickFn: Fn(&Event) + 'static,
 {
     let tokens: ThemeTokens = live_tokens_untracked(tokens);
     let pal: ThemePalette = tokens.get_palette();
@@ -1293,23 +1293,23 @@ where
         pal.get_muted()
     };
     let lbl_style: Style = style! {
-        FontSize::new(12.0)
-        FontWeight::Medium
-        TextColor::new(fg_color)
-        FlexShrink::new(0.0)
-        PointerEvents::None
+        Text::Size(Length::Number(12.0))
+        Text::Weight(FontWeight::Medium)
+        Text::Color(fg_color)
+        Flex::Shrink(FlexFactor::None)
+        Interact::PointerEvents(PointerEvents::None)
     };
     let pill_style: Style = style! {
-        Width::new(Length::FitContent)
-        Height::new(Length::Px(ANALYTICS_FILTER_PILL_HEIGHT_PX))
-        FlexDirection::Row
-        AlignItems::Center
-        Padding::new(Edges::new(0.0, 10.0, 0.0, 10.0))
-        Background::new(bg_color)
-        Border::new(geo.get_border_width(), border_color)
-        Radius::new(RADIUS_PILL)
-        FlexShrink::new(0.0)
-        CursorIcon::Pointer
+        Width::Size(Length::FitContent)
+        Height::Size(Length::Number(ANALYTICS_FILTER_PILL_HEIGHT_PX))
+        Flex::Direction(FlexDirection::Row)
+        Flex::AlignItems(AlignItems::Center)
+        Space::Padding(Edges::new(0.0, 10.0, 0.0, 10.0))
+        Paint::Background(bg_color)
+        Paint::Border(Border::new(geo.get_border_width(), border_color))
+        Paint::Radius(Length::Number(RADIUS_PILL))
+        Flex::Shrink(FlexFactor::None)
+        Interact::Cursor(CursorIcon::Pointer)
     };
     let owned: String = label.to_string();
     let pill_node: NodeId = view! {
@@ -1325,9 +1325,9 @@ where
         }
     };
     let hover_paint: PaintStyle = style! {
-        Background::new(hover_bg)
-        Border::new(geo.get_border_width(), border_color)
-        Radius::new(RADIUS_PILL)
+        Paint::Background(hover_bg)
+        Paint::Border(Border::new(geo.get_border_width(), border_color))
+        Paint::Radius(Length::Number(RADIUS_PILL))
     }
     .get_paint();
     let ctx: Context = current_context();
@@ -1433,46 +1433,46 @@ pub(crate) fn render_analytics_dashboard_view(
         }
     };
     let gran_wrap_style: Style = style! {
-        FlexGrow::new(1.0)
-        FlexShrink::new(1.0)
-        MinWidth::new(Length::Px(0.0))
-        MaxWidth::new(Length::Px(300.0))
-        FlexDirection::Column
+        Flex::Grow(FlexFactor::One)
+        Flex::Shrink(FlexFactor::One)
+        Width::Min(Length::Number(0.0))
+        Width::Max(Length::Number(300.0))
+        Flex::Direction(FlexDirection::Column)
     };
     let refresh_btn: NodeId = mount_icon_action_btn(
         AppIconGlyph::Refresh,
         ANALYTICS_A11Y_REFRESH,
         SHELL_ICON_BTN_SIZE_PX,
         tokens,
-        move |_: &UiEvent| {
+        move |_: &Event| {
             refresh_cb();
         },
     );
     let ctx: Context = current_context();
     let title_style: Style = style! {
-        FontSize::new(16.0)
-        FontWeight::SemiBold
-        TextColor::new(pal.get_foreground())
-        FlexShrink::new(0.0)
+        Text::Size(Length::Number(16.0))
+        Text::Weight(FontWeight::SemiBold)
+        Text::Color(pal.get_foreground())
+        Flex::Shrink(FlexFactor::None)
     };
     let hdr_controls_style: Style = style! {
-        FlexDirection::Row
-        AlignItems::Center
-        Gap::new(SPACE_XS)
-        FlexGrow::new(1.0)
-        FlexShrink::new(1.0)
-        MinWidth::new(Length::Px(0.0))
-        MaxWidth::new(Length::Px(340.0))
-        JustifyContent::End
+        Flex::Direction(FlexDirection::Row)
+        Flex::AlignItems(AlignItems::Center)
+        Space::Gap(Length::Number(SPACE_XS))
+        Flex::Grow(FlexFactor::One)
+        Flex::Shrink(FlexFactor::One)
+        Width::Min(Length::Number(0.0))
+        Width::Max(Length::Number(340.0))
+        Flex::JustifyContent(JustifyContent::End)
     };
     let header_row_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FlexDirection::Row
-        AlignItems::Center
-        JustifyContent::SpaceBetween
-        FlexWrap::Wrap
-        Gap::new(SPACE_SM)
-        FlexShrink::new(0.0)
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Row)
+        Flex::AlignItems(AlignItems::Center)
+        Flex::JustifyContent(JustifyContent::SpaceBetween)
+        Flex::Wrap(FlexWrap::Wrap)
+        Space::Gap(Length::Number(SPACE_SM))
+        Flex::Shrink(FlexFactor::None)
     };
     let build_model_filters = move || -> Vec<NodeId> {
         let cur_tok: ThemeTokens = use_live_tokens(tokens);
@@ -1485,7 +1485,7 @@ pub(crate) fn render_analytics_dashboard_view(
             all_lbl,
             all_active,
             cur_tok,
-            move |_: &UiEvent| {
+            move |_: &Event| {
                 let _: bool = model_filter_sig.set_if_changed(None);
             },
         ));
@@ -1498,7 +1498,7 @@ pub(crate) fn render_analytics_dashboard_view(
                 &model_id,
                 is_selected,
                 cur_tok,
-                move |_: &UiEvent| {
+                move |_: &Event| {
                     let _: bool = model_filter_sig.set_if_changed(Some(target_model.clone()));
                 },
             ));
@@ -1506,12 +1506,12 @@ pub(crate) fn render_analytics_dashboard_view(
         pills
     };
     let filter_row_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FlexDirection::Row
-        AlignItems::Center
-        FlexWrap::Wrap
-        Gap::new(SPACE_XS)
-        FlexShrink::new(0.0)
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Row)
+        Flex::AlignItems(AlignItems::Center)
+        Flex::Wrap(FlexWrap::Wrap)
+        Space::Gap(Length::Number(SPACE_XS))
+        Flex::Shrink(FlexFactor::None)
     };
     let select_thread_cb: Rc<dyn Fn(&str)> = Rc::clone(&select_thread_cb);
     let build_body = move || -> Vec<NodeId> {
@@ -1542,10 +1542,10 @@ pub(crate) fn render_analytics_dashboard_view(
         ]
     };
     let body_host_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FlexDirection::Column
-        Gap::new(SPACE_SM)
-        FlexShrink::new(0.0)
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Column)
+        Space::Gap(Length::Number(SPACE_SM))
+        Flex::Shrink(FlexFactor::None)
     };
     let compute_inner_pad: fn(SafeAreaInsets, f32) -> Edges =
         |safe: SafeAreaInsets, vp_w: f32| -> Edges {
@@ -1562,20 +1562,20 @@ pub(crate) fn render_analytics_dashboard_view(
             )
         };
     let inner_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        MaxWidth::new(Length::Px(1040.0))
-        AlignSelf::Center
-        FlexDirection::Column
-        Gap::new(SPACE_SM)
-        Padding::new(compute_inner_pad(init_safe, init_vp.get_width()))
-        FlexShrink::new(0.0)
+        Width::Size(Length::Percent(100.0))
+        Width::Max(Length::Number(1040.0))
+        Flex::AlignSelf(AlignSelf::Center)
+        Flex::Direction(FlexDirection::Column)
+        Space::Gap(Length::Number(SPACE_SM))
+        Space::Padding(compute_inner_pad(init_safe, init_vp.get_width()))
+        Flex::Shrink(FlexFactor::None)
     };
     let scroll_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        Height::new(Length::Percent(100.0))
-        FlexDirection::Column
-        Overflow::Scroll
-        Background::new(pal.get_background())
+        Width::Size(Length::Percent(100.0))
+        Height::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Column)
+        Layout::Overflow(Overflow::Scroll)
+        Paint::Background(pal.get_background())
     };
     let analytics_loc: AppLocale = current_ui_locale();
     let analytics_title: &str = t(analytics_loc, I18N_KEY_ANALYTICS_TITLE);
@@ -1703,7 +1703,7 @@ pub(crate) fn render_chart_fullscreen_modal(
                 tokens: live_tok
                 outline()
                 small()
-                on_click: move |_: &UiEvent| {
+                on_click: move |_: &Event| {
                     st_close.close_chart_fullscreen();
                 }
             }
@@ -1716,30 +1716,30 @@ pub(crate) fn render_chart_fullscreen_modal(
             }
         };
         let title_style: Style = style! {
-            FontSize::new(16.0)
-            FontWeight::SemiBold
-            TextColor::new(lp.get_foreground())
-            FlexGrow::new(1.0)
-            FlexShrink::new(1.0)
-            MinWidth::new(Length::Px(0.0))
-            Overflow::Hidden
-            TextOverflow::Ellipsis
+            Text::Size(Length::Number(16.0))
+            Text::Weight(FontWeight::SemiBold)
+            Text::Color(lp.get_foreground())
+            Flex::Grow(FlexFactor::One)
+            Flex::Shrink(FlexFactor::One)
+            Width::Min(Length::Number(0.0))
+            Layout::Overflow(Overflow::Hidden)
+            Text::Overflow(TextOverflow::Ellipsis)
         };
         let hdr_right_style: Style = style! {
-            FlexDirection::Row
-            AlignItems::Center
-            Gap::new(SPACE_XS)
-            FlexShrink::new(0.0)
+            Flex::Direction(FlexDirection::Row)
+            Flex::AlignItems(AlignItems::Center)
+            Space::Gap(Length::Number(SPACE_XS))
+            Flex::Shrink(FlexFactor::None)
         };
         let hdr_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            FlexDirection::Row
-            AlignItems::Center
-            JustifyContent::SpaceBetween
-            Gap::new(SPACE_SM)
-            Padding::new(Edges::new(SPACE_SM, SPACE_MD, SPACE_SM, SPACE_MD))
-            Background::new(lp.get_card())
-            FlexShrink::new(0.0)
+            Width::Size(Length::Percent(100.0))
+            Flex::Direction(FlexDirection::Row)
+            Flex::AlignItems(AlignItems::Center)
+            Flex::JustifyContent(JustifyContent::SpaceBetween)
+            Space::Gap(Length::Number(SPACE_SM))
+            Space::Padding(Edges::new(SPACE_SM, SPACE_MD, SPACE_SM, SPACE_MD))
+            Paint::Background(lp.get_card())
+            Flex::Shrink(FlexFactor::None)
         };
         let div_node: NodeId = view! {
             EuvDivider {
@@ -1750,10 +1750,10 @@ pub(crate) fn render_chart_fullscreen_modal(
             AnalyticsFullscreenChartKind::TokenTrend => {
                 let option: EuvChartOption = build_token_line_chart_option(&snap, live_tok);
                 let chart_style: Style = style! {
-                    Width::new(Length::Percent(100.0))
-                    MinWidth::new(Length::Px(640.0))
-                    Height::new(Length::Px(420.0))
-                    FlexShrink::new(0.0)
+                    Width::Size(Length::Percent(100.0))
+                    Width::Min(Length::Number(640.0))
+                    Height::Size(Length::Number(420.0))
+                    Flex::Shrink(FlexFactor::None)
                 };
                 view! {
                     EuvEChart {
@@ -1846,9 +1846,9 @@ pub(crate) fn render_chart_fullscreen_modal(
                     }
                 };
                 let fs_canvas_style: Style = style! {
-                    Width::new(Length::Px(740.0))
-                    Height::new(Length::Px(280.0))
-                    FlexShrink::new(0.0)
+                    Width::Size(Length::Number(740.0))
+                    Height::Size(Length::Number(280.0))
+                    Flex::Shrink(FlexFactor::None)
                 };
                 view! {
                     canvas {
@@ -1873,34 +1873,34 @@ pub(crate) fn render_chart_fullscreen_modal(
             }
         };
         let scroll_inner_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            FlexDirection::Column
-            Padding::new(Edges::all(SPACE_MD))
-            Gap::new(SPACE_MD)
-            FlexShrink::new(0.0)
+            Width::Size(Length::Percent(100.0))
+            Flex::Direction(FlexDirection::Column)
+            Space::Padding(Edges::all(SPACE_MD))
+            Space::Gap(Length::Number(SPACE_MD))
+            Flex::Shrink(FlexFactor::None)
         };
         let scroll_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            FlexGrow::new(1.0)
-            MinHeight::new(Length::Px(0.0))
-            FlexDirection::Column
-            Overflow::Scroll
-            Background::new(lp.get_background())
+            Width::Size(Length::Percent(100.0))
+            Flex::Grow(FlexFactor::One)
+            Height::Min(Length::Number(0.0))
+            Flex::Direction(FlexDirection::Column)
+            Layout::Overflow(Overflow::Scroll)
+            Paint::Background(lp.get_background())
         };
         let card_wrap_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            FlexDirection::Column
-            Padding::new(Edges::all(SPACE_MD))
-            Background::new(lp.get_card())
-            Border::new(lg.get_border_width(), lp.get_border())
-            Radius::new(lg.get_radius_lg())
-            FlexShrink::new(0.0)
+            Width::Size(Length::Percent(100.0))
+            Flex::Direction(FlexDirection::Column)
+            Space::Padding(Edges::all(SPACE_MD))
+            Paint::Background(lp.get_card())
+            Paint::Border(Border::new(lg.get_border_width(), lp.get_border()))
+            Paint::Radius(Length::Number(lg.get_radius_lg()))
+            Flex::Shrink(FlexFactor::None)
         };
         let root_col_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Height::new(Length::Percent(100.0))
-            FlexDirection::Column
-            Background::new(lp.get_background())
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Percent(100.0))
+            Flex::Direction(FlexDirection::Column)
+            Paint::Background(lp.get_background())
         };
         let page: NodeId = view! {
             column {
@@ -1933,9 +1933,9 @@ pub(crate) fn render_chart_fullscreen_modal(
         vec![page]
     };
     let body_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        Height::new(Length::Percent(100.0))
-        FlexDirection::Column
+        Width::Size(Length::Percent(100.0))
+        Height::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Column)
     };
     let body: NodeId = view! {
         column {

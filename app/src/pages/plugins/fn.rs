@@ -171,20 +171,20 @@ fn mount_plugin_icon_tile(
     };
     let icon_side: f32 = (size_px * 0.5).clamp(14.0, 22.0);
     let tile_style: Style = style! {
-        Width::new(Length::Px(size_px))
-        Height::new(Length::Px(size_px))
-        FlexDirection::Row
-        AlignItems::Center
-        JustifyContent::Center
-        Background::new(pal.get_muted())
-        Border::new(geo.get_border_width(), pal.get_border())
-        Radius::new(radius_px)
-        FlexShrink::new(0.0)
+        Width::Size(Length::Number(size_px))
+        Height::Size(Length::Number(size_px))
+        Flex::Direction(FlexDirection::Row)
+        Flex::AlignItems(AlignItems::Center)
+        Flex::JustifyContent(JustifyContent::Center)
+        Paint::Background(pal.get_muted())
+        Paint::Border(Border::new(geo.get_border_width(), pal.get_border()))
+        Paint::Radius(Length::Number(radius_px))
+        Flex::Shrink(FlexFactor::None)
     };
     let icon_style: Style = style! {
-        Width::new(Length::Px(icon_side))
-        Height::new(Length::Px(icon_side))
-        PointerEvents::None
+        Width::Size(Length::Number(icon_side))
+        Height::Size(Length::Number(icon_side))
+        Interact::PointerEvents(PointerEvents::None)
     };
     let paint_icon = move |bounds: Rect, dl: &mut DisplayList| {
         let live_tok: ThemeTokens = live_tokens_untracked(tokens);
@@ -219,10 +219,10 @@ fn mount_locked_core_toggle(plugin_name: &str, tokens: ThemeTokens) -> NodeId {
     let badge_fg: Color = pal.get_primary();
     let thumb_lock_fg: Color = pal.get_primary();
     let lock_icon_style: Style = style! {
-        Width::new(Length::Px(11.0))
-        Height::new(Length::Px(11.0))
-        PointerEvents::None
-        FlexShrink::new(0.0)
+        Width::Size(Length::Number(11.0))
+        Height::Size(Length::Number(11.0))
+        Interact::PointerEvents(PointerEvents::None)
+        Flex::Shrink(FlexFactor::None)
     };
     let paint_badge_lock = move |bounds: Rect, dl: &mut DisplayList| {
         let live_tok: ThemeTokens = live_tokens_untracked(tokens);
@@ -230,20 +230,20 @@ fn mount_locked_core_toggle(plugin_name: &str, tokens: ThemeTokens) -> NodeId {
         draw_app_icon_glyph(AppIconGlyph::Lock, bounds, dl, fg);
     };
     let badge_text_style: Style = style! {
-        FontSize::new(11.0)
-        FontWeight::SemiBold
-        TextColor::new(pal.get_primary())
+        Text::Size(Length::Number(11.0))
+        Text::Weight(FontWeight::SemiBold)
+        Text::Color(pal.get_primary())
     };
     let badge_pill_style: Style = style! {
-        Width::new(Length::FitContent)
-        FlexDirection::Row
-        AlignItems::Center
-        Gap::new(4.0)
-        Padding::new(Edges::new(3.0, 8.0, 3.0, 7.0))
-        Background::new(pal.get_muted())
-        Border::new(geo.get_border_width(), pal.get_border())
-        Radius::new(RADIUS_PILL)
-        FlexShrink::new(0.0)
+        Width::Size(Length::FitContent)
+        Flex::Direction(FlexDirection::Row)
+        Flex::AlignItems(AlignItems::Center)
+        Space::Gap(Length::Number(4.0))
+        Space::Padding(Edges::new(3.0, 8.0, 3.0, 7.0))
+        Paint::Background(pal.get_muted())
+        Paint::Border(Border::new(geo.get_border_width(), pal.get_border()))
+        Paint::Radius(Length::Number(RADIUS_PILL))
+        Flex::Shrink(FlexFactor::None)
     };
     let locked_badge: NodeId = view! {
         row {
@@ -259,9 +259,9 @@ fn mount_locked_core_toggle(plugin_name: &str, tokens: ThemeTokens) -> NodeId {
         }
     };
     let thumb_icon_style: Style = style! {
-        Width::new(Length::Px(9.0))
-        Height::new(Length::Px(9.0))
-        PointerEvents::None
+        Width::Size(Length::Number(9.0))
+        Height::Size(Length::Number(9.0))
+        Interact::PointerEvents(PointerEvents::None)
     };
     let paint_thumb_lock = move |bounds: Rect, dl: &mut DisplayList| {
         let live_tok: ThemeTokens = live_tokens_untracked(tokens);
@@ -269,27 +269,27 @@ fn mount_locked_core_toggle(plugin_name: &str, tokens: ThemeTokens) -> NodeId {
         draw_app_icon_glyph(AppIconGlyph::Lock, bounds, dl, fg);
     };
     let thumb_style: Style = style! {
-        Width::new(Length::Px(PLG_SWITCH_THUMB_PX))
-        Height::new(Length::Px(PLG_SWITCH_THUMB_PX))
-        FlexDirection::Row
-        AlignItems::Center
-        JustifyContent::Center
-        Background::new(pal.get_primary_foreground())
-        Radius::new(RADIUS_PILL)
-        PointerEvents::None
+        Width::Size(Length::Number(PLG_SWITCH_THUMB_PX))
+        Height::Size(Length::Number(PLG_SWITCH_THUMB_PX))
+        Flex::Direction(FlexDirection::Row)
+        Flex::AlignItems(AlignItems::Center)
+        Flex::JustifyContent(JustifyContent::Center)
+        Paint::Background(pal.get_primary_foreground())
+        Paint::Radius(Length::Number(RADIUS_PILL))
+        Interact::PointerEvents(PointerEvents::None)
     };
     let track_style: Style = style! {
-        Width::new(Length::Px(PLG_SWITCH_WIDTH_PX))
-        Height::new(Length::Px(PLG_SWITCH_HEIGHT_PX))
-        FlexDirection::Row
-        AlignItems::Center
-        JustifyContent::End
-        Padding::new(Edges::all(3.0))
-        Background::new(pal.get_primary())
-        Radius::new(RADIUS_PILL)
-        Opacity::new(0.62)
-        PointerEvents::None
-        FlexShrink::new(0.0)
+        Width::Size(Length::Number(PLG_SWITCH_WIDTH_PX))
+        Height::Size(Length::Number(PLG_SWITCH_HEIGHT_PX))
+        Flex::Direction(FlexDirection::Row)
+        Flex::AlignItems(AlignItems::Center)
+        Flex::JustifyContent(JustifyContent::End)
+        Space::Padding(Edges::all(3.0))
+        Paint::Background(pal.get_primary())
+        Paint::Radius(Length::Number(RADIUS_PILL))
+        Paint::Opacity(Opacity::Number(0.62))
+        Interact::PointerEvents(PointerEvents::None)
+        Flex::Shrink(FlexFactor::None)
     };
     let a11y_text: String = format!("{plugin_name} {PLG_LOCKED_A11Y_SUFFIX}");
     let locked_track: NodeId = view! {
@@ -307,10 +307,10 @@ fn mount_locked_core_toggle(plugin_name: &str, tokens: ThemeTokens) -> NodeId {
         }
     };
     let wrap_style: Style = style! {
-        FlexDirection::Row
-        AlignItems::Center
-        Gap::new(SPACE_SM)
-        FlexShrink::new(0.0)
+        Flex::Direction(FlexDirection::Row)
+        Flex::AlignItems(AlignItems::Center)
+        Space::Gap(Length::Number(SPACE_SM))
+        Flex::Shrink(FlexFactor::None)
     };
     view! {
         row {
@@ -375,49 +375,49 @@ fn mount_optional_toggle_switch(
         pal.get_muted_foreground()
     };
     let status_style: Style = style! {
-        FontSize::new(11.0)
-        FontWeight::SemiBold
-        TextColor::new(status_fg)
+        Text::Size(Length::Number(11.0))
+        Text::Weight(FontWeight::SemiBold)
+        Text::Color(status_fg)
     };
     let thumb_style: Style = style! {
-        Width::new(Length::Px(PLG_SWITCH_THUMB_PX))
-        Height::new(Length::Px(PLG_SWITCH_THUMB_PX))
-        Background::new(thumb_bg)
-        Radius::new(RADIUS_PILL)
-        PointerEvents::None
+        Width::Size(Length::Number(PLG_SWITCH_THUMB_PX))
+        Height::Size(Length::Number(PLG_SWITCH_THUMB_PX))
+        Paint::Background(thumb_bg)
+        Paint::Radius(Length::Number(RADIUS_PILL))
+        Interact::PointerEvents(PointerEvents::None)
     };
     let track_style: Style = style! {
-        Width::new(Length::Px(PLG_SWITCH_WIDTH_PX))
-        Height::new(Length::Px(PLG_SWITCH_HEIGHT_PX))
-        FlexDirection::Row
-        AlignItems::Center
-        align_thumb
-        Padding::new(Edges::all(3.0))
-        Background::new(track_bg)
-        Radius::new(RADIUS_PILL)
-        PointerEvents::None
+        Width::Size(Length::Number(PLG_SWITCH_WIDTH_PX))
+        Height::Size(Length::Number(PLG_SWITCH_HEIGHT_PX))
+        Flex::Direction(FlexDirection::Row)
+        Flex::AlignItems(AlignItems::Center)
+        Flex::JustifyContent(align_thumb)
+        Space::Padding(Edges::all(3.0))
+        Paint::Background(track_bg)
+        Paint::Radius(Length::Number(RADIUS_PILL))
+        Interact::PointerEvents(PointerEvents::None)
     };
     let pill_style: Style = style! {
-        Width::new(Length::FitContent)
-        FlexDirection::Row
-        AlignItems::Center
-        Gap::new(6.0)
-        Padding::new(Edges::new(3.0, 6.0, 3.0, 8.0))
-        Background::new(COLOR_TRANSPARENT)
-        Border::new(geo.get_border_width(), pal.get_border())
-        Radius::new(RADIUS_PILL)
-        CursorIcon::Pointer
-        FlexShrink::new(0.0)
+        Width::Size(Length::FitContent)
+        Flex::Direction(FlexDirection::Row)
+        Flex::AlignItems(AlignItems::Center)
+        Space::Gap(Length::Number(6.0))
+        Space::Padding(Edges::new(3.0, 6.0, 3.0, 8.0))
+        Paint::Background(COLOR_TRANSPARENT)
+        Paint::Border(Border::new(geo.get_border_width(), pal.get_border()))
+        Paint::Radius(Length::Number(RADIUS_PILL))
+        Interact::Cursor(CursorIcon::Pointer)
+        Flex::Shrink(FlexFactor::None)
     };
     let hover_paint: PaintStyle = style! {
-        Background::new(pal.get_accent())
-        Border::new(geo.get_border_width(), pal.get_border())
-        Radius::new(RADIUS_PILL)
+        Paint::Background(pal.get_accent())
+        Paint::Border(Border::new(geo.get_border_width(), pal.get_border()))
+        Paint::Radius(Length::Number(RADIUS_PILL))
     }
     .get_paint();
     let st_toggle: AgentClientState = state.clone();
     let target_next: bool = !is_enabled;
-    let on_click = move |_: &UiEvent| {
+    let on_click = move |_: &Event| {
         let _: Result<(), PluginActionError> = st_toggle.toggle_plugin(&plugin_id, target_next);
     };
     let a11y_label: String = format!("{action_word} {plugin_name}");
@@ -466,19 +466,19 @@ fn mount_contribution_chip(label: String, tokens: ThemeTokens) -> NodeId {
     let pal: ThemePalette = tokens.get_palette();
     let geo: ThemeGeometry = tokens.get_geometry();
     let text_style: Style = style! {
-        FontSize::new(11.0)
-        FontWeight::Medium
-        TextColor::new(pal.get_muted_foreground())
+        Text::Size(Length::Number(11.0))
+        Text::Weight(FontWeight::Medium)
+        Text::Color(pal.get_muted_foreground())
     };
     let chip_style: Style = style! {
-        Width::new(Length::FitContent)
-        FlexDirection::Row
-        AlignItems::Center
-        Padding::new(Edges::new(2.0, 8.0, 2.0, 8.0))
-        Background::new(pal.get_muted())
-        Border::new(geo.get_border_width(), pal.get_border())
-        Radius::new(geo.get_radius_sm())
-        FlexShrink::new(0.0)
+        Width::Size(Length::FitContent)
+        Flex::Direction(FlexDirection::Row)
+        Flex::AlignItems(AlignItems::Center)
+        Space::Padding(Edges::new(2.0, 8.0, 2.0, 8.0))
+        Paint::Background(pal.get_muted())
+        Paint::Border(Border::new(geo.get_border_width(), pal.get_border()))
+        Paint::Radius(Length::Number(geo.get_radius_sm()))
+        Flex::Shrink(FlexFactor::None)
     };
     view! {
         row {
@@ -590,13 +590,13 @@ fn mount_dynamic_import_studio(
     let pal: ThemePalette = tokens.get_palette();
     let geo: ThemeGeometry = tokens.get_geometry();
     let equal_sample_btn_style: Style = style! {
-        FlexGrow::new(1.0)
-        FlexShrink::new(1.0)
-        FlexBasis::new(Length::Px(0.0))
-        MinWidth::new(Length::Px(0.0))
+        Flex::Grow(FlexFactor::One)
+        Flex::Shrink(FlexFactor::One)
+        Flex::Basis(Length::Number(0.0))
+        Width::Min(Length::Number(0.0))
     };
     let st_cmd: AgentClientState = state.clone();
-    let on_sample_cmd = move |_: &UiEvent| {
+    let on_sample_cmd = move |_: &Event| {
         let _: Result<DynamicImportOutcome, PluginActionError> =
             st_cmd.import_sample_plugin(SamplePluginKind::Command, true);
     };
@@ -610,7 +610,7 @@ fn mount_dynamic_import_studio(
         }
     };
     let st_cli: AgentClientState = state.clone();
-    let on_sample_cli = move |_: &UiEvent| {
+    let on_sample_cli = move |_: &Event| {
         let _: Result<DynamicImportOutcome, PluginActionError> =
             st_cli.import_sample_plugin(SamplePluginKind::CliTool, true);
     };
@@ -625,7 +625,7 @@ fn mount_dynamic_import_studio(
         }
     };
     let st_skill: AgentClientState = state.clone();
-    let on_sample_skill = move |_: &UiEvent| {
+    let on_sample_skill = move |_: &Event| {
         let _: Result<DynamicImportOutcome, PluginActionError> =
             st_skill.import_sample_plugin(SamplePluginKind::SkillPack, true);
     };
@@ -640,10 +640,10 @@ fn mount_dynamic_import_studio(
         }
     };
     let samples_row_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FlexDirection::Row
-        AlignItems::Center
-        Gap::new(SPACE_XS)
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Row)
+        Flex::AlignItems(AlignItems::Center)
+        Space::Gap(Length::Number(SPACE_XS))
     };
     let samples_row: NodeId = view! {
         row {
@@ -661,7 +661,7 @@ fn mount_dynamic_import_studio(
         }
     };
     let st_dir: AgentClientState = state.clone();
-    let on_import_dir = move |_: &UiEvent| {
+    let on_import_dir = move |_: &Event| {
         let raw_path: String = st_dir.get_plugin_import_path_input().get_untracked();
         let trimmed: &str = raw_path.trim();
         if trimmed.is_empty() {
@@ -674,8 +674,8 @@ fn mount_dynamic_import_studio(
             st_dir.import_plugin_from_directory(Path::new(trimmed));
     };
     let import_dir_btn_style: Style = style! {
-        Width::new(Length::FitContent)
-        FlexShrink::new(0.0)
+        Width::Size(Length::FitContent)
+        Flex::Shrink(FlexFactor::None)
     };
     let import_dir_btn: NodeId = view! {
         EuvButton {
@@ -687,16 +687,16 @@ fn mount_dynamic_import_studio(
         }
     };
     let path_row_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FlexDirection::Row
-        AlignItems::Center
-        Gap::new(SPACE_XS)
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Row)
+        Flex::AlignItems(AlignItems::Center)
+        Space::Gap(Length::Number(SPACE_XS))
     };
     let path_input_wrap_style: Style = style! {
-        FlexGrow::new(1.0)
-        FlexShrink::new(1.0)
-        MinWidth::new(Length::Px(0.0))
-        FlexDirection::Column
+        Flex::Grow(FlexFactor::One)
+        Flex::Shrink(FlexFactor::One)
+        Width::Min(Length::Number(0.0))
+        Flex::Direction(FlexDirection::Column)
     };
     let path_control_row: NodeId = view! {
         row {
@@ -717,8 +717,8 @@ fn mount_dynamic_import_studio(
         }
     };
     let json_area_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        Height::new(Length::Px(PLG_TEXTAREA_HEIGHT_PX))
+        Width::Size(Length::Percent(100.0))
+        Height::Size(Length::Number(PLG_TEXTAREA_HEIGHT_PX))
     };
     let json_input: NodeId = view! {
         EuvTextarea {
@@ -729,11 +729,11 @@ fn mount_dynamic_import_studio(
         }
     };
     let compact_btn_style: Style = style! {
-        Width::new(Length::FitContent)
-        FlexShrink::new(0.0)
+        Width::Size(Length::FitContent)
+        Flex::Shrink(FlexFactor::None)
     };
     let st_json: AgentClientState = state.clone();
-    let on_import_json = move |_: &UiEvent| {
+    let on_import_json = move |_: &Event| {
         let raw_json: String = st_json.get_plugin_import_json_input().get_untracked();
         if raw_json.trim().is_empty() {
             let _: bool = st_json
@@ -755,7 +755,7 @@ fn mount_dynamic_import_studio(
     };
     let json_sig_clear: Signal<String> = state.get_plugin_import_json_input();
     let notice_sig_clear: Signal<String> = state.get_plugin_status_notice();
-    let on_clear_json = move |_: &UiEvent| {
+    let on_clear_json = move |_: &Event| {
         let _: bool = json_sig_clear.set_if_changed(String::new());
         let _: bool = notice_sig_clear.set_if_changed(String::new());
     };
@@ -770,32 +770,32 @@ fn mount_dynamic_import_studio(
         }
     };
     let json_lbl_style: Style = style! {
-        FontSize::new(12.5)
-        FontWeight::Medium
-        TextColor::new(pal.get_foreground())
-        FlexGrow::new(1.0)
-        FlexShrink::new(1.0)
-        MinWidth::new(Length::Px(0.0))
-        Overflow::Hidden
-        TextOverflow::Ellipsis
+        Text::Size(Length::Number(12.5))
+        Text::Weight(FontWeight::Medium)
+        Text::Color(pal.get_foreground())
+        Flex::Grow(FlexFactor::One)
+        Flex::Shrink(FlexFactor::One)
+        Width::Min(Length::Number(0.0))
+        Layout::Overflow(Overflow::Hidden)
+        Text::Overflow(TextOverflow::Ellipsis)
     };
     let json_hdr_btns_style: Style = style! {
-        FlexDirection::Row
-        AlignItems::Center
-        Gap::new(SPACE_XS)
-        FlexShrink::new(0.0)
+        Flex::Direction(FlexDirection::Row)
+        Flex::AlignItems(AlignItems::Center)
+        Space::Gap(Length::Number(SPACE_XS))
+        Flex::Shrink(FlexFactor::None)
     };
     let json_hdr_row_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FlexDirection::Row
-        AlignItems::Center
-        JustifyContent::SpaceBetween
-        Gap::new(SPACE_XS)
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Row)
+        Flex::AlignItems(AlignItems::Center)
+        Flex::JustifyContent(JustifyContent::SpaceBetween)
+        Space::Gap(Length::Number(SPACE_XS))
     };
     let json_block_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FlexDirection::Column
-        Gap::new(6.0)
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Column)
+        Space::Gap(Length::Number(6.0))
     };
     let json_block: NodeId = view! {
         column {
@@ -838,22 +838,22 @@ fn mount_dynamic_import_studio(
         vec![alert]
     };
     let notice_host_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FlexDirection::Column
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Column)
     };
     let studio_title_style: Style = style! {
-        FontSize::new(geo.get_font_heading())
-        FontWeight::SemiBold
-        TextColor::new(pal.get_foreground())
+        Text::Size(Length::Number(geo.get_font_heading()))
+        Text::Weight(FontWeight::SemiBold)
+        Text::Color(pal.get_foreground())
     };
     let studio_sub_style: Style = style! {
-        FontSize::new((geo.get_font_body() - 2.0).max(11.0))
-        TextColor::new(pal.get_muted_foreground())
+        Text::Size(Length::Number((geo.get_font_body() - 2.0).max(11.0)))
+        Text::Color(pal.get_muted_foreground())
     };
     let samples_lbl_style: Style = style! {
-        FontSize::new(11.0)
-        FontWeight::SemiBold
-        TextColor::new(pal.get_muted_foreground())
+        Text::Size(Length::Number(11.0))
+        Text::Weight(FontWeight::SemiBold)
+        Text::Color(pal.get_muted_foreground())
     };
     let icon_tile: NodeId = mount_plugin_icon_tile(
         AppIconGlyph::Sparkles,
@@ -863,36 +863,36 @@ fn mount_dynamic_import_studio(
         tokens,
     );
     let studio_hdr_text_style: Style = style! {
-        FlexDirection::Column
-        Gap::new(2.0)
-        FlexGrow::new(1.0)
-        FlexShrink::new(1.0)
-        MinWidth::new(Length::Px(0.0))
+        Flex::Direction(FlexDirection::Column)
+        Space::Gap(Length::Number(2.0))
+        Flex::Grow(FlexFactor::One)
+        Flex::Shrink(FlexFactor::One)
+        Width::Min(Length::Number(0.0))
     };
     let studio_hdr_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FlexDirection::Row
-        AlignItems::Center
-        Gap::new(SPACE_SM)
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Row)
+        Flex::AlignItems(AlignItems::Center)
+        Space::Gap(Length::Number(SPACE_SM))
     };
     let samples_well_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FlexDirection::Column
-        Gap::new(SPACE_XS)
-        Padding::new(Edges::new(SPACE_SM, SPACE_MD, SPACE_SM, SPACE_MD))
-        Background::new(pal.get_muted())
-        Border::new(geo.get_border_width(), pal.get_border())
-        Radius::new(concentric_radius(card_radius, 4.0))
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Column)
+        Space::Gap(Length::Number(SPACE_XS))
+        Space::Padding(Edges::new(SPACE_SM, SPACE_MD, SPACE_SM, SPACE_MD))
+        Paint::Background(pal.get_muted())
+        Paint::Border(Border::new(geo.get_border_width(), pal.get_border()))
+        Paint::Radius(Length::Number(concentric_radius(card_radius, 4.0)))
     };
     let studio_card_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FlexDirection::Column
-        Gap::new(SPACE_SM)
-        Padding::new(Edges::all(card_pad))
-        Background::new(pal.get_card())
-        Border::new(geo.get_border_width(), pal.get_border())
-        Radius::new(card_radius)
-        geo.get_shadow_xs()
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Column)
+        Space::Gap(Length::Number(SPACE_SM))
+        Space::Padding(Edges::all(card_pad))
+        Paint::Background(pal.get_card())
+        Paint::Border(Border::new(geo.get_border_width(), pal.get_border()))
+        Paint::Radius(Length::Number(card_radius))
+        Paint::Shadow(geo.get_shadow_xs())
     };
     let divider: NodeId = view! {
         EuvDivider {
@@ -976,11 +976,11 @@ fn mount_plugin_card(
     let title_size: f32 = (geo.get_font_body() * font_scale).clamp(12.5, 17.0);
     let desc_size: f32 = ((geo.get_font_body() - 1.5).max(11.0) * font_scale).clamp(11.0, 15.0);
     let title_style: Style = style! {
-        FontSize::new(title_size)
-        FontWeight::SemiBold
-        TextColor::new(pal.get_foreground())
-        Overflow::Hidden
-        TextOverflow::Ellipsis
+        Text::Size(Length::Number(title_size))
+        Text::Weight(FontWeight::SemiBold)
+        Text::Color(pal.get_foreground())
+        Layout::Overflow(Overflow::Hidden)
+        Text::Overflow(TextOverflow::Ellipsis)
     };
     let ver_chip: NodeId = mount_contribution_chip(format!("v{}", manifest.get_version()), tokens);
     let cat_badge: NodeId = view! {
@@ -1017,45 +1017,45 @@ fn mount_plugin_card(
         mount_optional_toggle_switch(pid.clone(), manifest.get_name(), is_enabled, state, tokens)
     };
     let name_meta_row_style: Style = style! {
-        FlexDirection::Row
-        FlexWrap::Wrap
-        AlignItems::Center
-        Gap::new(6.0)
+        Flex::Direction(FlexDirection::Row)
+        Flex::Wrap(FlexWrap::Wrap)
+        Flex::AlignItems(AlignItems::Center)
+        Space::Gap(Length::Number(6.0))
     };
     let meta_sub_style: Style = style! {
-        FontSize::new(11.0)
-        TextColor::new(pal.get_muted_foreground())
-        Overflow::Hidden
-        TextOverflow::Ellipsis
+        Text::Size(Length::Number(11.0))
+        Text::Color(pal.get_muted_foreground())
+        Layout::Overflow(Overflow::Hidden)
+        Text::Overflow(TextOverflow::Ellipsis)
     };
     let id_author_line: String = format!("{} · {}", manifest.get_author(), manifest.get_id());
     let title_col_style: Style = style! {
-        FlexDirection::Column
-        Gap::new(3.0)
-        FlexGrow::new(1.0)
-        FlexShrink::new(1.0)
-        MinWidth::new(Length::Px(0.0))
+        Flex::Direction(FlexDirection::Column)
+        Space::Gap(Length::Number(3.0))
+        Flex::Grow(FlexFactor::One)
+        Flex::Shrink(FlexFactor::One)
+        Width::Min(Length::Number(0.0))
     };
     let left_cluster_style: Style = style! {
-        FlexDirection::Row
-        AlignItems::Center
-        Gap::new(SPACE_SM)
-        FlexGrow::new(1.0)
-        FlexShrink::new(1.0)
-        MinWidth::new(Length::Px(180.0))
+        Flex::Direction(FlexDirection::Row)
+        Flex::AlignItems(AlignItems::Center)
+        Space::Gap(Length::Number(SPACE_SM))
+        Flex::Grow(FlexFactor::One)
+        Flex::Shrink(FlexFactor::One)
+        Width::Min(Length::Number(180.0))
     };
     let top_row_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FlexDirection::Row
-        FlexWrap::Wrap
-        AlignItems::Center
-        JustifyContent::SpaceBetween
-        Gap::new(SPACE_SM)
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Row)
+        Flex::Wrap(FlexWrap::Wrap)
+        Flex::AlignItems(AlignItems::Center)
+        Flex::JustifyContent(JustifyContent::SpaceBetween)
+        Space::Gap(Length::Number(SPACE_SM))
     };
     let desc_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FontSize::new(desc_size)
-        TextColor::new(pal.get_muted_foreground())
+        Width::Size(Length::Percent(100.0))
+        Text::Size(Length::Number(desc_size))
+        Text::Color(pal.get_muted_foreground())
     };
     let mut chip_nodes: Vec<NodeId> = Vec::new();
     let view_cnt: usize = manifest.get_views().len();
@@ -1099,13 +1099,13 @@ fn mount_plugin_card(
         ));
     }
     let chips_row_style: Style = style! {
-        FlexGrow::new(1.0)
-        FlexShrink::new(1.0)
-        MinWidth::new(Length::Px(120.0))
-        FlexDirection::Row
-        FlexWrap::Wrap
-        AlignItems::Center
-        Gap::new(6.0)
+        Flex::Grow(FlexFactor::One)
+        Flex::Shrink(FlexFactor::One)
+        Width::Min(Length::Number(120.0))
+        Flex::Direction(FlexDirection::Row)
+        Flex::Wrap(FlexWrap::Wrap)
+        Flex::AlignItems(AlignItems::Center)
+        Space::Gap(Length::Number(6.0))
     };
     let chips_row: NodeId = view! {
         row {
@@ -1122,8 +1122,8 @@ fn mount_plugin_card(
         (),
     );
     let card_btn_style: Style = style! {
-        Width::new(Length::FitContent)
-        FlexShrink::new(0.0)
+        Width::Size(Length::FitContent)
+        Flex::Shrink(FlexFactor::None)
     };
     let mut action_btns: Vec<NodeId> = Vec::new();
     let first_nav_view: Option<String> = manifest
@@ -1135,7 +1135,7 @@ fn mount_plugin_card(
         .map(|v: &PluginViewSpec| v.get_id().clone());
     if is_enabled && let Some(target_view_id) = first_nav_view {
         let st_open: AgentClientState = state.clone();
-        let on_open = move |_: &UiEvent| {
+        let on_open = move |_: &Event| {
             st_open.select_plugin_view(&target_view_id);
         };
         let open_btn: NodeId = view! {
@@ -1153,7 +1153,7 @@ fn mount_plugin_card(
     if snap.get_can_reload() {
         let st_rel: AgentClientState = state.clone();
         let rel_pid: String = pid.clone();
-        let on_rel = move |_: &UiEvent| {
+        let on_rel = move |_: &Event| {
             let _: Result<PluginManifest, PluginActionError> = st_rel.reload_plugin(&rel_pid);
         };
         let rel_btn: NodeId = view! {
@@ -1171,7 +1171,7 @@ fn mount_plugin_card(
     if snap.get_can_uninstall() {
         let st_rm: AgentClientState = state.clone();
         let rm_pid: String = pid;
-        let on_rm = move |_: &UiEvent| {
+        let on_rm = move |_: &Event| {
             let _: Result<(), PluginActionError> = st_rm.uninstall_plugin(&rm_pid);
         };
         let rm_btn: NodeId = view! {
@@ -1188,31 +1188,31 @@ fn mount_plugin_card(
     }
     let card_opacity: f32 = if !is_enabled && !is_locked { 0.80 } else { 1.0 };
     let card_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FlexDirection::Column
-        Gap::new(SPACE_SM)
-        Padding::new(Edges::all(card_pad))
-        Background::new(pal.get_card())
-        Border::new(geo.get_border_width(), pal.get_border())
-        Radius::new(card_radius)
-        Opacity::new(card_opacity)
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Column)
+        Space::Gap(Length::Number(SPACE_SM))
+        Space::Padding(Edges::all(card_pad))
+        Paint::Background(pal.get_card())
+        Paint::Border(Border::new(geo.get_border_width(), pal.get_border()))
+        Paint::Radius(Length::Number(card_radius))
+        Paint::Opacity(Opacity::Number(card_opacity))
     };
     let footer_row_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FlexDirection::Row
-        FlexWrap::Wrap
-        AlignItems::Center
-        JustifyContent::SpaceBetween
-        Gap::new(SPACE_SM)
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Row)
+        Flex::Wrap(FlexWrap::Wrap)
+        Flex::AlignItems(AlignItems::Center)
+        Flex::JustifyContent(JustifyContent::SpaceBetween)
+        Space::Gap(Length::Number(SPACE_SM))
     };
     let bottom_row: NodeId = if action_btns.is_empty() {
         chips_row
     } else {
         let actions_cluster_style: Style = style! {
-            FlexDirection::Row
-            AlignItems::Center
-            Gap::new(SPACE_XS)
-            FlexShrink::new(0.0)
+            Flex::Direction(FlexDirection::Row)
+            Flex::AlignItems(AlignItems::Center)
+            Space::Gap(Length::Number(SPACE_XS))
+            Flex::Shrink(FlexFactor::None)
         };
         let actions_cluster: NodeId = view! {
             row {
@@ -1329,21 +1329,21 @@ pub(crate) fn render_plugins_panel(state: &AgentClientState, tokens: ThemeTokens
         resolve_plugin_density_metrics(init_prefs.get_density());
     let init_card_radius: f32 = resolve_plugin_card_radius(geo, init_prefs.get_corner_radius());
     let title_style: Style = style! {
-        FontSize::new(geo.get_font_title())
-        FontWeight::SemiBold
-        TextColor::new(pal.get_foreground())
+        Text::Size(Length::Number(geo.get_font_title()))
+        Text::Weight(FontWeight::SemiBold)
+        Text::Color(pal.get_foreground())
     };
     let sub_style: Style = style! {
-        FontSize::new((geo.get_font_body() - 1.5).max(11.0))
-        TextColor::new(pal.get_muted_foreground())
+        Text::Size(Length::Number((geo.get_font_body() - 1.5).max(11.0)))
+        Text::Color(pal.get_muted_foreground())
     };
     let st_refresh: AgentClientState = state.clone();
-    let on_refresh = move |_: &UiEvent| {
+    let on_refresh = move |_: &Event| {
         st_refresh.refresh_plugin_snapshots();
     };
     let refresh_btn_style: Style = style! {
-        Width::new(Length::FitContent)
-        FlexShrink::new(0.0)
+        Width::Size(Length::FitContent)
+        Flex::Shrink(FlexFactor::None)
     };
     let refresh_btn: NodeId = view! {
         EuvButton {
@@ -1363,26 +1363,26 @@ pub(crate) fn render_plugins_panel(state: &AgentClientState, tokens: ThemeTokens
         live_tok,
     );
     let hdr_left_text_style: Style = style! {
-        FlexDirection::Column
-        Gap::new(2.0)
-        FlexGrow::new(1.0)
-        FlexShrink::new(1.0)
-        MinWidth::new(Length::Px(0.0))
+        Flex::Direction(FlexDirection::Column)
+        Space::Gap(Length::Number(2.0))
+        Flex::Grow(FlexFactor::One)
+        Flex::Shrink(FlexFactor::One)
+        Width::Min(Length::Number(0.0))
     };
     let hdr_left_style: Style = style! {
-        FlexDirection::Row
-        AlignItems::Center
-        Gap::new(SPACE_SM)
-        FlexGrow::new(1.0)
-        FlexShrink::new(1.0)
-        MinWidth::new(Length::Px(0.0))
+        Flex::Direction(FlexDirection::Row)
+        Flex::AlignItems(AlignItems::Center)
+        Space::Gap(Length::Number(SPACE_SM))
+        Flex::Grow(FlexFactor::One)
+        Flex::Shrink(FlexFactor::One)
+        Width::Min(Length::Number(0.0))
     };
     let hdr_row_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FlexDirection::Row
-        AlignItems::Center
-        JustifyContent::SpaceBetween
-        Gap::new(SPACE_SM)
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Row)
+        Flex::AlignItems(AlignItems::Center)
+        Flex::JustifyContent(JustifyContent::SpaceBetween)
+        Space::Gap(Length::Number(SPACE_SM))
     };
     let plg_loc: AppLocale = state.active_locale_untracked();
     let plg_title: &str = t(plg_loc, I18N_KEY_PLUGINS_TITLE);
@@ -1415,8 +1415,8 @@ pub(crate) fn render_plugins_panel(state: &AgentClientState, tokens: ThemeTokens
         vec![mount_plugin_kpi_strip(&list, cur_tok)]
     };
     let kpi_host_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FlexDirection::Column
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Column)
     };
     let import_studio: NodeId =
         mount_dynamic_import_studio(state, init_card_pad, init_card_radius, live_tok);
@@ -1440,27 +1440,27 @@ pub(crate) fn render_plugins_panel(state: &AgentClientState, tokens: ThemeTokens
         }
     };
     let tabs_wrap_style: Style = style! {
-        FlexGrow::new(1.0)
-        FlexShrink::new(1.0)
-        FlexBasis::new(Length::Px(240.0))
-        MinWidth::new(Length::Px(0.0))
-        FlexDirection::Column
+        Flex::Grow(FlexFactor::One)
+        Flex::Shrink(FlexFactor::One)
+        Flex::Basis(Length::Number(240.0))
+        Width::Min(Length::Number(0.0))
+        Flex::Direction(FlexDirection::Column)
     };
     let search_wrap_style: Style = style! {
-        FlexGrow::new(1.0)
-        FlexShrink::new(1.0)
-        FlexBasis::new(Length::Px(180.0))
-        MinWidth::new(Length::Px(0.0))
-        MaxWidth::new(Length::Px(340.0))
-        FlexDirection::Column
+        Flex::Grow(FlexFactor::One)
+        Flex::Shrink(FlexFactor::One)
+        Flex::Basis(Length::Number(180.0))
+        Width::Min(Length::Number(0.0))
+        Width::Max(Length::Number(340.0))
+        Flex::Direction(FlexDirection::Column)
     };
     let toolbar_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FlexDirection::Row
-        FlexWrap::Wrap
-        AlignItems::Center
-        JustifyContent::SpaceBetween
-        Gap::new(SPACE_SM)
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Row)
+        Flex::Wrap(FlexWrap::Wrap)
+        Flex::AlignItems(AlignItems::Center)
+        Flex::JustifyContent(JustifyContent::SpaceBetween)
+        Space::Gap(Length::Number(SPACE_SM))
     };
     let filter_toolbar: NodeId = view! {
         row {
@@ -1524,21 +1524,21 @@ pub(crate) fn render_plugins_panel(state: &AgentClientState, tokens: ThemeTokens
         init_page_pad + init_safe.get_left().max(0.0),
     );
     let list_col_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FlexDirection::Column
-        Gap::new(init_gap)
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Column)
+        Space::Gap(Length::Number(init_gap))
     };
     let lane_max_w: Length = match init_prefs.get_reading_lane_width().max_width_px() {
-        Some(px) => Length::Px(px.max(PLG_MAX_WIDTH_DEFAULT_PX)),
+        Some(px) => Length::Number(px.max(PLG_MAX_WIDTH_DEFAULT_PX)),
         None => Length::Percent(100.0),
     };
     let inner_col_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        MaxWidth::new(lane_max_w)
-        AlignSelf::Center
-        FlexDirection::Column
-        Gap::new(init_gap)
-        Padding::new(init_inner_pad)
+        Width::Size(Length::Percent(100.0))
+        Width::Max(lane_max_w)
+        Flex::AlignSelf(AlignSelf::Center)
+        Flex::Direction(FlexDirection::Column)
+        Space::Gap(Length::Number(init_gap))
+        Space::Padding(init_inner_pad)
     };
     let divider: NodeId = view! {
         EuvDivider {
@@ -1546,18 +1546,18 @@ pub(crate) fn render_plugins_panel(state: &AgentClientState, tokens: ThemeTokens
         }
     };
     let scroll_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FlexGrow::new(1.0)
-        MinHeight::new(Length::Px(0.0))
-        FlexDirection::Column
-        Overflow::Scroll
+        Width::Size(Length::Percent(100.0))
+        Flex::Grow(FlexFactor::One)
+        Height::Min(Length::Number(0.0))
+        Flex::Direction(FlexDirection::Column)
+        Layout::Overflow(Overflow::Scroll)
     };
     let outer_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        Height::new(Length::Percent(100.0))
-        FlexDirection::Column
-        AlignItems::Center
-        Background::new(pal.get_background())
+        Width::Size(Length::Percent(100.0))
+        Height::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Column)
+        Flex::AlignItems(AlignItems::Center)
+        Paint::Background(pal.get_background())
     };
     let mut inner_col: NodeId = NodeId::default();
     let root: NodeId = view! {
@@ -1599,7 +1599,7 @@ pub(crate) fn render_plugins_panel(state: &AgentClientState, tokens: ThemeTokens
                 page_pad + safe.get_left().max(0.0),
             );
             let next_max_w: Length = match prefs.get_reading_lane_width().max_width_px() {
-                Some(px) => Length::Px(px.max(PLG_MAX_WIDTH_DEFAULT_PX)),
+                Some(px) => Length::Number(px.max(PLG_MAX_WIDTH_DEFAULT_PX)),
                 None => Length::Percent(100.0),
             };
             handle_layout.with_write(

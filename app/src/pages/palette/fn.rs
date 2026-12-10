@@ -68,12 +68,12 @@ fn palette_fuzzy_matches(haystack: &str, query: &str) -> bool {
 fn mount_palette_section_header(title: &str, tokens: ThemeTokens) -> NodeId {
     let pal: ThemePalette = tokens.get_palette();
     let hdr_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FontSize::new(10.5)
-        FontWeight::SemiBold
-        TextColor::new(pal.get_muted_foreground())
-        Padding::new(Edges::new(SPACE_XS, SPACE_SM, 2.0, SPACE_SM))
-        FlexShrink::new(0.0)
+        Width::Size(Length::Percent(100.0))
+        Text::Size(Length::Number(10.5))
+        Text::Weight(FontWeight::SemiBold)
+        Text::Color(pal.get_muted_foreground())
+        Space::Padding(Edges::new(SPACE_XS, SPACE_SM, 2.0, SPACE_SM))
+        Flex::Shrink(FlexFactor::None)
     };
     let label: String = title.to_string();
     view! {
@@ -109,37 +109,37 @@ fn mount_palette_row<F>(
     on_click: F,
 ) -> NodeId
 where
-    F: Fn(&UiEvent) + 'static,
+    F: Fn(&Event) + 'static,
 {
     let pal: ThemePalette = tokens.get_palette();
     let geo: ThemeGeometry = tokens.get_geometry();
     let base_fg: Color = pal.get_muted_foreground();
     let row_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        Height::new(Length::Px(36.0))
-        FlexDirection::Row
-        AlignItems::Center
-        JustifyContent::SpaceBetween
-        Gap::new(SPACE_SM)
-        Padding::new(Edges::new(0.0, SPACE_SM, 0.0, SPACE_SM))
-        Radius::new(geo.get_radius_sm())
-        Background::new(COLOR_TRANSPARENT)
-        CursorIcon::Pointer
-        FlexShrink::new(0.0)
+        Width::Size(Length::Percent(100.0))
+        Height::Size(Length::Number(36.0))
+        Flex::Direction(FlexDirection::Row)
+        Flex::AlignItems(AlignItems::Center)
+        Flex::JustifyContent(JustifyContent::SpaceBetween)
+        Space::Gap(Length::Number(SPACE_SM))
+        Space::Padding(Edges::new(0.0, SPACE_SM, 0.0, SPACE_SM))
+        Paint::Radius(Length::Number(geo.get_radius_sm()))
+        Paint::Background(COLOR_TRANSPARENT)
+        Interact::Cursor(CursorIcon::Pointer)
+        Flex::Shrink(FlexFactor::None)
     };
     let left_group_style: Style = style! {
-        FlexDirection::Row
-        AlignItems::Center
-        Gap::new(SPACE_SM)
-        FlexGrow::new(1.0)
-        FlexShrink::new(1.0)
-        MinWidth::new(Length::Px(0.0))
+        Flex::Direction(FlexDirection::Row)
+        Flex::AlignItems(AlignItems::Center)
+        Space::Gap(Length::Number(SPACE_SM))
+        Flex::Grow(FlexFactor::One)
+        Flex::Shrink(FlexFactor::One)
+        Width::Min(Length::Number(0.0))
     };
     let icon_style: Style = style! {
-        Width::new(Length::Px(15.0))
-        Height::new(Length::Px(15.0))
-        FlexShrink::new(0.0)
-        PointerEvents::None
+        Width::Size(Length::Number(15.0))
+        Height::Size(Length::Number(15.0))
+        Flex::Shrink(FlexFactor::None)
+        Interact::PointerEvents(PointerEvents::None)
     };
     let paint_icon = move |bounds: Rect, dl: &mut DisplayList| {
         let cur_tok: ThemeTokens = live_tokens_untracked(tokens);
@@ -147,19 +147,19 @@ where
         draw_app_icon_glyph(glyph, bounds, dl, fg);
     };
     let title_style: Style = style! {
-        FontSize::new(geo.get_font_body())
-        FontWeight::Medium
-        TextColor::new(pal.get_foreground())
-        FlexShrink::new(0.0)
+        Text::Size(Length::Number(geo.get_font_body()))
+        Text::Weight(FontWeight::Medium)
+        Text::Color(pal.get_foreground())
+        Flex::Shrink(FlexFactor::None)
     };
     let sub_style: Style = style! {
-        FontSize::new((geo.get_font_body() - 1.5).max(11.5))
-        TextColor::new(pal.get_muted_foreground())
-        Overflow::Hidden
-        TextOverflow::Ellipsis
-        FlexGrow::new(1.0)
-        FlexShrink::new(1.0)
-        MinWidth::new(Length::Px(0.0))
+        Text::Size(Length::Number((geo.get_font_body() - 1.5).max(11.5)))
+        Text::Color(pal.get_muted_foreground())
+        Layout::Overflow(Overflow::Hidden)
+        Text::Overflow(TextOverflow::Ellipsis)
+        Flex::Grow(FlexFactor::One)
+        Flex::Shrink(FlexFactor::One)
+        Width::Min(Length::Number(0.0))
     };
     let pill_node: NodeId = view! {
         EuvBadge {
@@ -194,8 +194,8 @@ where
         }
     };
     let hover_paint: PaintStyle = style! {
-        Background::new(pal.get_accent())
-        Radius::new(geo.get_radius_sm())
+        Paint::Background(pal.get_accent())
+        Paint::Radius(Length::Number(geo.get_radius_sm()))
     }
     .get_paint();
     let ctx: Context = current_context();
@@ -248,10 +248,10 @@ pub(crate) fn render_command_palette_body(state: &AgentClientState, tokens: Them
     let query_sig: Signal<String> = state.get_command_palette_query();
     let search_icon_fg: Color = pal.get_muted_foreground();
     let search_icon_style: Style = style! {
-        Width::new(Length::Px(16.0))
-        Height::new(Length::Px(16.0))
-        FlexShrink::new(0.0)
-        PointerEvents::None
+        Width::Size(Length::Number(16.0))
+        Height::Size(Length::Number(16.0))
+        Flex::Shrink(FlexFactor::None)
+        Interact::PointerEvents(PointerEvents::None)
     };
     let paint_search = move |bounds: Rect, dl: &mut DisplayList| {
         let cur_tok: ThemeTokens = live_tokens_untracked(live_tok);
@@ -267,28 +267,28 @@ pub(crate) fn render_command_palette_body(state: &AgentClientState, tokens: Them
         }
     };
     let input_wrap_style: Style = style! {
-        FlexGrow::new(1.0)
-        FlexShrink::new(1.0)
-        MinWidth::new(Length::Px(0.0))
-        FlexDirection::Column
+        Flex::Grow(FlexFactor::One)
+        Flex::Shrink(FlexFactor::One)
+        Width::Min(Length::Number(0.0))
+        Flex::Direction(FlexDirection::Column)
     };
     let esc_style: Style = style! {
-        Width::new(Length::FitContent)
-        FontSize::new(10.5)
-        FontWeight::SemiBold
-        TextColor::new(pal.get_muted_foreground())
-        Background::new(pal.get_muted())
-        Border::new(geo.get_border_width(), pal.get_border())
-        Radius::new(geo.get_radius_sm())
-        Padding::new(Edges::new(3.0, 6.0, 3.0, 6.0))
-        FlexShrink::new(0.0)
+        Width::Size(Length::FitContent)
+        Text::Size(Length::Number(10.5))
+        Text::Weight(FontWeight::SemiBold)
+        Text::Color(pal.get_muted_foreground())
+        Paint::Background(pal.get_muted())
+        Paint::Border(Border::new(geo.get_border_width(), pal.get_border()))
+        Paint::Radius(Length::Number(geo.get_radius_sm()))
+        Space::Padding(Edges::new(3.0, 6.0, 3.0, 6.0))
+        Flex::Shrink(FlexFactor::None)
     };
     let search_row_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FlexDirection::Row
-        AlignItems::Center
-        Gap::new(SPACE_SM)
-        FlexShrink::new(0.0)
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Row)
+        Flex::AlignItems(AlignItems::Center)
+        Space::Gap(Length::Number(SPACE_SM))
+        Flex::Shrink(FlexFactor::None)
     };
     let search_bar: NodeId = view! {
         row {
@@ -359,7 +359,7 @@ pub(crate) fn render_command_palette_body(state: &AgentClientState, tokens: Them
             }
             let target_vid: String = view_spec.get_id().clone();
             let st_nav: AgentClientState = st_items.clone();
-            let on_pick = move |_: &UiEvent| {
+            let on_pick = move |_: &Event| {
                 st_nav.select_plugin_view(&target_vid);
                 st_nav.close_overlay(OverlayLayer::CommandPalette);
             };
@@ -393,7 +393,7 @@ pub(crate) fn render_command_palette_body(state: &AgentClientState, tokens: Them
                 }
                 let trigger_str: String = cmd.get_trigger().clone();
                 let st_cmd: AgentClientState = st_items.clone();
-                let on_run = move |_: &UiEvent| {
+                let on_run = move |_: &Event| {
                     st_cmd.close_overlay(OverlayLayer::CommandPalette);
                     st_cmd.submit_user_input(&trigger_str);
                 };
@@ -432,7 +432,7 @@ pub(crate) fn render_command_palette_body(state: &AgentClientState, tokens: Them
             }
             let plugin_id: String = m.get_id().clone();
             let st_tog: AgentClientState = st_items.clone();
-            let on_toggle = move |_: &UiEvent| {
+            let on_toggle = move |_: &Event| {
                 let _: Result<(), PluginActionError> = st_tog.toggle_plugin(&plugin_id, !is_on);
             };
             let (pill_text, pill_tone): (&str, EuvTone) = if is_on {
@@ -466,7 +466,7 @@ pub(crate) fn render_command_palette_body(state: &AgentClientState, tokens: Them
             let pid: String = profile.get_id().clone();
             let is_active: bool = pid.as_str() == active_model_id;
             let st_mod: AgentClientState = st_items.clone();
-            let on_select = move |_: &UiEvent| {
+            let on_select = move |_: &Event| {
                 let _: bool = st_mod.select_model_profile(&pid);
                 st_mod.close_overlay(OverlayLayer::CommandPalette);
             };
@@ -494,7 +494,7 @@ pub(crate) fn render_command_palette_body(state: &AgentClientState, tokens: Them
         let hay_new: String = format!("{PAL_ACT_NEW_THREAD} {PAL_ACT_NEW_THREAD_DESC}");
         if palette_fuzzy_matches(&hay_new, &needle) {
             let st_act: AgentClientState = st_items.clone();
-            let on_new = move |_: &UiEvent| {
+            let on_new = move |_: &Event| {
                 let _: String = st_act.create_new_thread();
                 st_act.close_overlay(OverlayLayer::CommandPalette);
             };
@@ -516,7 +516,7 @@ pub(crate) fn render_command_palette_body(state: &AgentClientState, tokens: Them
             } else {
                 AppIconGlyph::Moon
             };
-            let on_theme = move |_: &UiEvent| {
+            let on_theme = move |_: &Event| {
                 st_act.toggle_theme_mode();
                 st_act.close_overlay(OverlayLayer::CommandPalette);
             };
@@ -533,7 +533,7 @@ pub(crate) fn render_command_palette_body(state: &AgentClientState, tokens: Them
         let hay_models: String = format!("{PAL_ACT_OPEN_MODELS} {PAL_ACT_OPEN_MODELS_DESC}");
         if palette_fuzzy_matches(&hay_models, &needle) {
             let st_act: AgentClientState = st_items.clone();
-            let on_models = move |_: &UiEvent| {
+            let on_models = move |_: &Event| {
                 st_act.close_overlay(OverlayLayer::CommandPalette);
                 st_act.push_overlay(OverlayLayer::ModelsModal);
             };
@@ -550,7 +550,7 @@ pub(crate) fn render_command_palette_body(state: &AgentClientState, tokens: Them
         let hay_settings: String = format!("{PAL_ACT_OPEN_SETTINGS} {PAL_ACT_OPEN_SETTINGS_DESC}");
         if palette_fuzzy_matches(&hay_settings, &needle) {
             let st_act: AgentClientState = st_items.clone();
-            let on_settings = move |_: &UiEvent| {
+            let on_settings = move |_: &Event| {
                 st_act.close_overlay(OverlayLayer::CommandPalette);
                 st_act.push_overlay(OverlayLayer::SettingsModal);
             };
@@ -567,7 +567,7 @@ pub(crate) fn render_command_palette_body(state: &AgentClientState, tokens: Them
         let hay_sample: String = format!("{PAL_ACT_IMPORT_SAMPLE} {PAL_ACT_IMPORT_SAMPLE_DESC}");
         if palette_fuzzy_matches(&hay_sample, &needle) {
             let st_act: AgentClientState = st_items.clone();
-            let on_sample = move |_: &UiEvent| {
+            let on_sample = move |_: &Event| {
                 let _: Result<DynamicImportOutcome, PluginActionError> =
                     st_act.import_sample_plugin(SamplePluginKind::Command, true);
                 st_act.select_plugin_view(VIEW_ID_CORE_PLUGINS);
@@ -591,22 +591,22 @@ pub(crate) fn render_command_palette_body(state: &AgentClientState, tokens: Them
         let _: bool = match_count_sig.set_if_changed(total_matches);
         if total_matches == 0 {
             let empty_title_style: Style = style! {
-                FontSize::new(cg.get_font_body())
-                FontWeight::Medium
-                TextColor::new(cp.get_foreground())
+                Text::Size(Length::Number(cg.get_font_body()))
+                Text::Weight(FontWeight::Medium)
+                Text::Color(cp.get_foreground())
             };
             let empty_sub_style: Style = style! {
-                FontSize::new((cg.get_font_body() - 1.5).max(11.5))
-                TextColor::new(cp.get_muted_foreground())
+                Text::Size(Length::Number((cg.get_font_body() - 1.5).max(11.5)))
+                Text::Color(cp.get_muted_foreground())
             };
             let empty_box_style: Style = style! {
-                Width::new(Length::Percent(100.0))
-                FlexDirection::Column
-                AlignItems::Center
-                Gap::new(SPACE_XS)
-                Padding::new(Edges::new(SPACE_LG, SPACE_MD, SPACE_LG, SPACE_MD))
-                Background::new(cp.get_muted())
-                Radius::new(cg.get_radius_md())
+                Width::Size(Length::Percent(100.0))
+                Flex::Direction(FlexDirection::Column)
+                Flex::AlignItems(AlignItems::Center)
+                Space::Gap(Length::Number(SPACE_XS))
+                Space::Padding(Edges::new(SPACE_LG, SPACE_MD, SPACE_LG, SPACE_MD))
+                Paint::Background(cp.get_muted())
+                Paint::Radius(Length::Number(cg.get_radius_md()))
             };
             let pal_empty_lbl: &str = t(pal_loc, I18N_KEY_PALETTE_EMPTY);
             let empty_node: NodeId = view! {
@@ -663,10 +663,10 @@ pub(crate) fn render_command_palette_body(state: &AgentClientState, tokens: Them
         sections
     };
     let list_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FlexDirection::Column
-        Gap::new(2.0)
-        FlexShrink::new(0.0)
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Column)
+        Space::Gap(Length::Number(2.0))
+        Flex::Shrink(FlexFactor::None)
     };
     let build_footer = move || -> Vec<NodeId> {
         let _mode_track: ThemeMode = mode_sig.get();
@@ -675,13 +675,13 @@ pub(crate) fn render_command_palette_body(state: &AgentClientState, tokens: Them
         let cp: ThemePalette = cur_tok.get_palette();
         let count: usize = match_count_sig.get();
         let hint_style: Style = style! {
-            FontSize::new(11.0)
-            TextColor::new(cp.get_muted_foreground())
-            Overflow::Hidden
-            TextOverflow::Ellipsis
-            FlexGrow::new(1.0)
-            FlexShrink::new(1.0)
-            MinWidth::new(Length::Px(0.0))
+            Text::Size(Length::Number(11.0))
+            Text::Color(cp.get_muted_foreground())
+            Layout::Overflow(Overflow::Hidden)
+            Text::Overflow(TextOverflow::Ellipsis)
+            Flex::Grow(FlexFactor::One)
+            Flex::Shrink(FlexFactor::One)
+            Width::Min(Length::Number(0.0))
         };
         let count_text: String = format!("{count} results");
         let count_badge: NodeId = view! {
@@ -700,21 +700,21 @@ pub(crate) fn render_command_palette_body(state: &AgentClientState, tokens: Them
         vec![hint_node, count_badge]
     };
     let footer_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FlexDirection::Row
-        AlignItems::Center
-        JustifyContent::SpaceBetween
-        Gap::new(SPACE_SM)
-        Padding::new(Edges::new(6.0, SPACE_SM, 6.0, SPACE_SM))
-        Background::new(pal.get_muted())
-        Radius::new(geo.get_radius_sm())
-        FlexShrink::new(0.0)
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Row)
+        Flex::AlignItems(AlignItems::Center)
+        Flex::JustifyContent(JustifyContent::SpaceBetween)
+        Space::Gap(Length::Number(SPACE_SM))
+        Space::Padding(Edges::new(6.0, SPACE_SM, 6.0, SPACE_SM))
+        Paint::Background(pal.get_muted())
+        Paint::Radius(Length::Number(geo.get_radius_sm()))
+        Flex::Shrink(FlexFactor::None)
     };
     let wrap_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FlexDirection::Column
-        Gap::new(SPACE_SM)
-        FlexShrink::new(0.0)
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Column)
+        Space::Gap(Length::Number(SPACE_SM))
+        Flex::Shrink(FlexFactor::None)
     };
     view! {
         column {

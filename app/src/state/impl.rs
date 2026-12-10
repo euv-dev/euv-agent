@@ -6255,14 +6255,14 @@ impl AgentClientState {
         let lang: String = match ext.as_str() {
             "rs" => "rust",
             "py" => "python",
-            "sh" | "bash" | "zsh" => "bash",
+            "sh" | "zsh" | FILE_LANG_BASH => FILE_LANG_BASH,
             "ts" | "tsx" => "typescript",
             "js" | "mjs" | "jsx" => "javascript",
-            "json" | "jsonc" => "json",
-            "toml" => "toml",
-            "yaml" | "yml" => "yaml",
+            FILE_LANG_JSON | "jsonc" => FILE_LANG_JSON,
+            FILE_LANG_TOML => FILE_LANG_TOML,
+            FILE_LANG_YAML | "yml" => FILE_LANG_YAML,
             "css" => "css",
-            "html" | "htm" => "html",
+            FILE_LANG_HTML | "htm" => FILE_LANG_HTML,
             "sql" => "sql",
             "txt" => "text",
             _ => "markdown",
@@ -8422,8 +8422,7 @@ impl AgentClientState {
                         (
                             &cancel_flag,
                             move |ev: LlmStreamEvent| {
-                                let _: Result<(), std::sync::mpsc::SendError<LlmStreamEvent>> =
-                                    tx_stream.send(ev);
+                                let _: Result<(), SendError<LlmStreamEvent>> = tx_stream.send(ev);
                             },
                             move |req: &PluginToolCallRequest| -> Option<PluginToolCallResult> {
                                 let mut guard: RwLockWriteGuard<'_, PluginRegistry> =
@@ -8433,7 +8432,7 @@ impl AgentClientState {
                         ),
                     )
                 });
-                let _: Result<(), std::sync::mpsc::SendError<LlmStreamEvent>> =
+                let _: Result<(), SendError<LlmStreamEvent>> =
                     tx.send(LlmStreamEvent::Completed(res));
             });
         }
@@ -9584,8 +9583,10 @@ impl AgentClientState {
             return true;
         }
         self.schedule_engine().sync_tasks(tasks);
-        let exec_fn = self.make_isolated_schedule_runner();
-        match self.schedule_engine().trigger_now(task_id, exec_fn) {
+        match self
+            .schedule_engine()
+            .trigger_now(task_id, self.make_isolated_schedule_runner())
+        {
             Ok(run_id) => {
                 let updated: Vec<ScheduledAgentTask> = self.schedule_engine().tasks_snapshot();
                 let _: bool = self.get_scheduled_tasks().set(updated);
@@ -9670,8 +9671,9 @@ impl AgentClientState {
         if self.schedule_engine().running_count() == 0 {
             self.schedule_engine().sync_tasks(signal_tasks);
         }
-        let runner = self.make_isolated_schedule_runner();
-        let started_ids: Vec<String> = self.schedule_engine().poll_due_tasks(now_epoch, runner);
+        let started_ids: Vec<String> = self
+            .schedule_engine()
+            .poll_due_tasks(now_epoch, self.make_isolated_schedule_runner());
         let events: Vec<ScheduleEngineEvent> = self.schedule_engine().drain_events();
         if started_ids.is_empty() && events.is_empty() {
             return false;
@@ -11316,8 +11318,11 @@ impl AgentClientState {
         }
         let idle_speaking_check: bool =
             remaining_channels == 0 && self.get_voice_is_speaking().get_untracked();
-        let needs_status_refresh: bool =
-            changed || idle_speaking_check || self.get_voice_is_recording().get_untracked();
+        let needs_status_refresh: bool = if changed {
+            true
+        } else {
+            idle_speaking_check || self.get_voice_is_recording().get_untracked()
+        };
         if needs_status_refresh {
             let prev_speaking: bool = self.get_voice_is_speaking().get_untracked();
             let prev_recording: bool = self.get_voice_is_recording().get_untracked();
@@ -13219,14 +13224,14 @@ impl AgentClientState {
                     .map(|t: &AgentConversationThread| {
                         json!({
                             "id": t.get_id(),
-                            "title": t.get_title(),
+                            TKEY_TITLE: t.get_title(),
                             "updated_at": t.get_updated_at(),
                             "message_count": t.get_messages().len(),
-                            "active": t.get_id().as_str() == active_id.as_str(),
+                            TKEY_ACTIVE: t.get_id().as_str() == active_id.as_str(),
                         })
                     })
                     .collect();
-                Ok(json!({ "ok": true, "active_thread_id": active_id, "threads": items }))
+                Ok(json!({ "ok": true, TKEY_ACTIVE_THREAD_ID: active_id, "threads": items }))
             }
             ClientControlAction::ReadThread { thread_id, last_n } => {
                 self.sync_active_thread_snapshot();
@@ -13253,8 +13258,8 @@ impl AgentClientState {
                     .collect();
                 Ok(json!({
                     "ok": true,
-                    "thread_id": target.get_id(),
-                    "title": target.get_title(),
+                    TKEY_THREAD_ID: target.get_id(),
+                    TKEY_TITLE: target.get_title(),
                     "messages": slice_json,
                 }))
             }
@@ -13280,7 +13285,7 @@ impl AgentClientState {
                 {
                     self.push_chat_turn(ChatRole::Assistant, CHAT_AUTHOR_CLIENT, note, Vec::new());
                 }
-                Ok(json!({ "ok": true, "active_thread_id": thread_id, "switched": switch_view }))
+                Ok(json!({ "ok": true, TKEY_ACTIVE_THREAD_ID: thread_id, "switched": switch_view }))
             }
             ClientControlAction::CreateThread {
                 title,
@@ -13307,7 +13312,7 @@ impl AgentClientState {
                 {
                     self.push_chat_turn(ChatRole::Assistant, CHAT_AUTHOR_CLIENT, msg, Vec::new());
                 }
-                Ok(json!({ "ok": true, "thread_id": new_id }))
+                Ok(json!({ "ok": true, TKEY_THREAD_ID: new_id }))
             }
             ClientControlAction::ScheduleList => {
                 let tasks: Vec<ScheduledAgentTask> = self.get_scheduled_tasks().get_untracked();
@@ -13325,7 +13330,7 @@ impl AgentClientState {
                     self.toggle_scheduled_task(created.get_id());
                     let _: &mut ScheduledAgentTask = created.set_enabled(false);
                 }
-                Ok(json!({ "ok": true, "task": created }))
+                Ok(json!({ "ok": true, TKEY_TASK: created }))
             }
             ClientControlAction::ScheduleUpdate {
                 task_id,
@@ -13362,18 +13367,18 @@ impl AgentClientState {
                 }
                 let updated: ScheduledAgentTask = task.clone();
                 self.commit_scheduled_tasks(tasks);
-                Ok(json!({ "ok": true, "task": updated }))
+                Ok(json!({ "ok": true, TKEY_TASK: updated }))
             }
             ClientControlAction::ScheduleDelete { task_id } => {
                 let before: usize = self.get_scheduled_tasks().get_untracked().len();
                 self.delete_scheduled_task(&task_id);
                 let after: usize = self.get_scheduled_tasks().get_untracked().len();
-                Ok(json!({ "ok": true, "deleted": after < before, "task_id": task_id }))
+                Ok(json!({ "ok": true, "deleted": after < before, TKEY_TASK_ID: task_id }))
             }
             ClientControlAction::ScheduleRunNow { task_id } => {
                 let triggered: bool = self.run_scheduled_task_now(&task_id);
                 if triggered {
-                    Ok(json!({ "ok": true, "triggered": true, "task_id": task_id }))
+                    Ok(json!({ "ok": true, "triggered": true, TKEY_TASK_ID: task_id }))
                 } else {
                     Err(format!("Scheduled task `{task_id}` could not be started."))
                 }
@@ -13445,8 +13450,8 @@ impl AgentClientState {
                     .map(|snap: &PluginStatusSnapshot| {
                         json!({
                             "id": snap.get_manifest().get_id(),
-                            "name": snap.get_manifest().get_name(),
-                            "enabled": snap.get_enabled(),
+                            TKEY_NAME: snap.get_manifest().get_name(),
+                            TKEY_ENABLED: snap.get_enabled(),
                             "locked": snap.get_locked(),
                         })
                     })
@@ -13455,7 +13460,9 @@ impl AgentClientState {
             }
             ClientControlAction::TogglePlugin { plugin_id, enabled } => {
                 match self.toggle_plugin(&plugin_id, enabled) {
-                    Ok(()) => Ok(json!({ "ok": true, "plugin_id": plugin_id, "enabled": enabled })),
+                    Ok(()) => {
+                        Ok(json!({ "ok": true, TKEY_PLUGIN_ID: plugin_id, TKEY_ENABLED: enabled }))
+                    }
                     Err(err) => Err(err.summary()),
                 }
             }
@@ -13463,7 +13470,7 @@ impl AgentClientState {
                 match self.import_plugin_from_json(&manifest_json, true) {
                     Ok(outcome) => Ok(json!({
                         "ok": true,
-                        "plugin_id": outcome.get_manifest().get_id(),
+                        TKEY_PLUGIN_ID: outcome.get_manifest().get_id(),
                         "reloaded": outcome.get_replaced_existing(),
                     })),
                     Err(err) => Err(err.summary()),
@@ -13477,9 +13484,9 @@ impl AgentClientState {
                     .map(|p: &ModelProviderProfile| {
                         json!({
                             "id": p.get_id(),
-                            "name": p.get_name(),
+                            TKEY_NAME: p.get_name(),
                             "model_id": p.get_model_id(),
-                            "active": p.get_id().as_str() == store.get_active_profile_id().as_str(),
+                            TKEY_ACTIVE: p.get_id().as_str() == store.get_active_profile_id().as_str(),
                         })
                     })
                     .collect();

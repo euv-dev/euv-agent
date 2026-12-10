@@ -220,11 +220,11 @@ fn declarative_components_render_populated_and_default_props_cleanly() {
                     speaker_sig: vc_spk
                     elapsed_sig: vc_elapsed
                     caller_title: "Agent"
-                    on_minimize: move |_: &UiEvent| {}
-                    on_toggle_speaker: move |_: &UiEvent| {}
-                    on_end_call: move |_: &UiEvent| {}
-                    on_toggle_mute: move |_: &UiEvent| {}
-                    on_download_models: move |_: &UiEvent| {}
+                    on_minimize: move |_: &Event| {}
+                    on_toggle_speaker: move |_: &Event| {}
+                    on_end_call: move |_: &Event| {}
+                    on_toggle_mute: move |_: &Event| {}
+                    on_download_models: move |_: &Event| {}
                     tokens: tokens
                     reduced_motion: true
                 }
@@ -334,9 +334,9 @@ fn declarative_components_render_populated_and_default_props_cleanly() {
         ];
         assert_eq!(default_cb_nodes.len(), 3);
         let container_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Height::new(Length::Percent(100.0))
-            FlexDirection::Column
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Percent(100.0))
+            Flex::Direction(FlexDirection::Column)
         };
         view! {
             column {
@@ -582,11 +582,11 @@ fn declarative_compat_wrappers_and_dynamic_blocks_render_cleanly() {
             st_mount.get_voice_call_elapsed_secs(),
             "Agent".to_string(),
             (
-                move |_: &UiEvent| {},
-                move |_: &UiEvent| {},
-                move |_: &UiEvent| {},
-                move |_: &UiEvent| {},
-                move |_: &UiEvent| {},
+                move |_: &Event| {},
+                move |_: &Event| {},
+                move |_: &Event| {},
+                move |_: &Event| {},
+                move |_: &Event| {},
             ),
             tokens,
             true,
@@ -614,9 +614,9 @@ fn declarative_compat_wrappers_and_dynamic_blocks_render_cleanly() {
         ));
         assert!(nodes.len() >= 30);
         let col_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Height::new(Length::Percent(100.0))
-            FlexDirection::Column
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Percent(100.0))
+            Flex::Direction(FlexDirection::Column)
         };
         view! {
             column {

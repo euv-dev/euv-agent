@@ -214,6 +214,77 @@ fn voice_activity_detector_detects_speech_spectrum_and_silence_timeout() {
     assert!(s3.get_utterance_ended());
 }
 
+fn assert_inactive_voice_action_returns_bounded(
+    operation: fn(&VoiceCallController) -> VoiceCallSnapshot,
+    multi_thread: bool,
+) -> VoiceCallSnapshot {
+    let dir: PathBuf = make_temp_dir("voice-inactive-action");
+    let worker_dir: PathBuf = dir.clone();
+    let (tx, rx): (Sender<VoiceCallSnapshot>, Receiver<VoiceCallSnapshot>) = channel();
+    let worker: JoinHandle<()> = spawn(move || {
+        let rt: Runtime = if multi_thread {
+            Builder::new_multi_thread()
+                .worker_threads(1)
+                .enable_all()
+                .build()
+                .unwrap()
+        } else {
+            Builder::new_current_thread().enable_all().build().unwrap()
+        };
+        rt.block_on(async move {
+            let engine: VoiceEngineHandle =
+                VoiceEngineHandle::new(VoiceConfig::default(), worker_dir);
+            let ctrl: VoiceCallController = VoiceCallController::new(engine);
+            let ended: VoiceCallSnapshot = ctrl.end_call();
+            assert_eq!(ended.get_state(), VoiceCallState::Inactive);
+            let snapshot: VoiceCallSnapshot = operation(&ctrl);
+            assert!(tx.send(snapshot).is_ok());
+        });
+    });
+    let snapshot: VoiceCallSnapshot = rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("inactive voice action must not deadlock");
+    worker.join().expect("voice action worker must exit");
+    let _: Result<(), io::Error> = fs::remove_dir_all(&dir);
+    snapshot
+}
+
+#[test]
+fn end_call_then_toggle_mute_returns_on_current_thread_runtime() {
+    let snapshot: VoiceCallSnapshot =
+        assert_inactive_voice_action_returns_bounded(VoiceCallController::toggle_mute, false);
+    assert_eq!(snapshot.get_state(), VoiceCallState::Inactive);
+    assert!(!snapshot.get_muted());
+}
+
+#[test]
+fn end_call_then_toggle_mute_returns_on_multi_thread_runtime() {
+    let snapshot: VoiceCallSnapshot =
+        assert_inactive_voice_action_returns_bounded(VoiceCallController::toggle_mute, true);
+    assert_eq!(snapshot.get_state(), VoiceCallState::Inactive);
+    assert!(!snapshot.get_muted());
+}
+
+#[test]
+fn end_call_then_interrupt_returns_on_current_thread_runtime() {
+    let snapshot: VoiceCallSnapshot = assert_inactive_voice_action_returns_bounded(
+        VoiceCallController::interrupt_ai_speech,
+        false,
+    );
+    assert_eq!(snapshot.get_state(), VoiceCallState::Inactive);
+    assert_eq!(snapshot.get_queued_tts_sentences(), 0);
+}
+
+#[test]
+fn end_call_then_interrupt_returns_on_multi_thread_runtime() {
+    let snapshot: VoiceCallSnapshot = assert_inactive_voice_action_returns_bounded(
+        VoiceCallController::interrupt_ai_speech,
+        true,
+    );
+    assert_eq!(snapshot.get_state(), VoiceCallState::Inactive);
+    assert_eq!(snapshot.get_queued_tts_sentences(), 0);
+}
+
 #[test]
 fn voice_call_controller_transitions_streaming_tts_barge_in_mute_and_end_cleanly() {
     let dir: PathBuf = make_temp_dir("voice-call-ctrl");
@@ -925,6 +996,54 @@ fn sherpa_tts_and_stt_cli_arg_builders_emit_exact_equals_flag_syntax_for_kokoro_
         stt_args.last().map(String::as_str),
         Some(out_wav.to_string_lossy().as_ref())
     );
+    let _: Result<(), io::Error> = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn sherpa_tts_cli_args_normalize_non_finite_rates() {
+    let dir: PathBuf = make_temp_dir("voice-cli-non-finite");
+    let piper_outer: PathBuf = dir.join(VOICE_MODEL_ID_PIPER_ZH);
+    fs::create_dir_all(&piper_outer).unwrap();
+    let piper_model: PathBuf = piper_outer.join("zh_CN-huayan-medium.onnx");
+    fs::write(&piper_model, b"piper").unwrap();
+    fs::write(piper_outer.join("tokens.txt"), b"tok").unwrap();
+    let out_wav: PathBuf = dir.join("out.wav");
+    let cases: [(f32, &str); 3] = [
+        (f32::NAN, "--vits-length-scale=2.000"),
+        (f32::INFINITY, "--vits-length-scale=0.500"),
+        (f32::NEG_INFINITY, "--vits-length-scale=2.000"),
+    ];
+    for (rate, expected) in cases {
+        let args: Vec<String> = build_sherpa_tts_cli_args(
+            VOICE_MODEL_ID_PIPER_ZH,
+            &piper_model,
+            &piper_outer,
+            rate,
+            2,
+            &out_wav,
+            "测试语音",
+        )
+        .unwrap();
+        assert!(args.iter().any(|arg: &String| arg == expected));
+    }
+    let _: Result<(), io::Error> = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn local_synthesis_reaches_safe_rate_fallback_for_non_finite_config() {
+    let dir: PathBuf = make_temp_dir("voice-local-rate-fallback");
+    let spec: BuiltInVoiceModelSpec = find_voice_model_spec(VOICE_MODEL_ID_PIPER_ZH).unwrap();
+    let weight_file: PathBuf = resolve_voice_model_path(&dir, &spec);
+    fs::create_dir_all(weight_file.parent().unwrap()).unwrap();
+    fs::write(&weight_file, b"fake-piper-weights").unwrap();
+    let mut cfg: VoiceConfig = VoiceConfig::default();
+    let _: &mut VoiceConfig = cfg
+        .set_active_tts_model_id(VOICE_MODEL_ID_PIPER_ZH.to_string())
+        .set_tts_rate(f32::NAN);
+    let output: PathBuf = dir.join("fallback.wav");
+    let result: Result<VoiceSynthesisResult, String> =
+        synthesize_to_wav_in_dir("测试语音", &cfg, &dir, &output);
+    assert!(result.is_err());
     let _: Result<(), io::Error> = fs::remove_dir_all(&dir);
 }
 

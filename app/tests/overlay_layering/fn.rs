@@ -236,7 +236,7 @@ fn unified_sidebar_scroll_and_mobile_files_bottom_sheet_geometry_and_audit() {
 fn crash_proofing_extreme_viewports_safe_clamp_reentrant_toggles_and_utf8_safety() {
     let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
     assert_eq!(safe_clamp_f32(f32::NAN, 10.0, 20.0), 10.0);
-    assert_eq!(safe_clamp_f32(f32::INFINITY, 10.0, 20.0), 10.0);
+    assert_eq!(safe_clamp_f32(f32::INFINITY, 10.0, 20.0), 20.0);
     assert_eq!(safe_clamp_f32(f32::NEG_INFINITY, 10.0, 20.0), 10.0);
     assert_eq!(safe_clamp_f32(15.0, 30.0, 10.0), 15.0);
     assert_eq!(safe_clamp_f32(5.0, 30.0, 10.0), 10.0);

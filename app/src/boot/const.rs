@@ -471,3 +471,7 @@ pub(crate) const WEB_JS_WATCH_DPR_BODY: &str = "if(typeof matchMedia!=='function
 #[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_JS_WATCH_FONTS_READY_BODY: &str =
     "if(document.fonts&&document.fonts.ready){document.fonts.ready.then(()=>{cb();});}";
+
+/// Browser DOM Event method name preventing default browser action.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_PROP_PREVENT_DEFAULT: &str = "preventDefault";

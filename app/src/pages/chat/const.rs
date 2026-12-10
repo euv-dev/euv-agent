@@ -280,6 +280,48 @@ pub const CHAT_VOICE_CALL_A11Y_BTN: &str = "Start real-time local open-source Vo
 /// Accessibility label for the unified single-row chat composer toolbar.
 pub const CHAT_COMPOSER_TOOLBAR_A11Y: &str = "Composer toolbar controls";
 
+/// Visible label for the single consolidated Chat inspector toggle.
+pub const CHAT_RUN_DETAILS_LABEL: &str = "Run Details";
+
+/// Accessibility label for expanding or collapsing the consolidated Chat inspector controls.
+pub const CHAT_RUN_DETAILS_TOGGLE_A11Y: &str = "Toggle run details inspector";
+
+/// Accessibility label for the expanded six-control Chat inspector strip.
+pub const CHAT_RUN_DETAILS_CONTROLS_A11Y: &str = "Run details controls";
+
+/// Separator between concise Run Details summary segments.
+pub const CHAT_RUN_DETAILS_SEPARATOR: &str = " · ";
+
+/// Singular call summary suffix used by the Run Details toggle.
+pub const CHAT_RUN_DETAILS_CALL_SUFFIX: &str = "call";
+
+/// Plural call summary suffix used by the Run Details toggle.
+pub const CHAT_RUN_DETAILS_CALLS_SUFFIX: &str = "calls";
+
+/// Concise active Skills summary used by the Run Details toggle.
+pub const CHAT_RUN_DETAILS_SKILLS: &str = "Skills";
+
+/// Concise active MCP summary used by the Run Details toggle.
+pub const CHAT_RUN_DETAILS_MCP: &str = "MCP";
+
+/// Concise active Calls summary used by the Run Details toggle.
+pub const CHAT_RUN_DETAILS_CALLS: &str = "Calls";
+
+/// Concise active Topology summary used by the Run Details toggle.
+pub const CHAT_RUN_DETAILS_TOPOLOGY: &str = "Topology";
+
+/// Concise active Charter summary used by the Run Details toggle.
+pub const CHAT_RUN_DETAILS_CHARTER: &str = "Charter";
+
+/// Visible label for the composer advanced-actions toggle.
+pub const CHAT_MORE_LABEL: &str = "More";
+
+/// Accessibility label for expanding or collapsing secondary composer actions.
+pub const CHAT_MORE_TOGGLE_A11Y: &str = "Toggle more composer actions";
+
+/// Accessibility label for the expanded secondary composer actions tray.
+pub const CHAT_MORE_TRAY_A11Y: &str = "More composer actions";
+
 /// Unified height in logical pixels for every chip in the chat composer toolbar.
 pub const CHAT_TOOLBAR_CHIP_HEIGHT_PX: f32 = 28.0;
 

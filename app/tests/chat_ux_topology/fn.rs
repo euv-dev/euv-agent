@@ -60,6 +60,37 @@ fn find_visible_button_by_label(tree: &SceneTree, needle: &str) -> Vec<(NodeId, 
     hits
 }
 
+fn create_isolated_topology_app(ws: &Path, height: u32) -> (App, AgentClientState) {
+    let home: PathBuf = ws.join("isolated-home");
+    fs::create_dir_all(&home).unwrap();
+    let spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1280,
+        height,
+        ws.to_path_buf(),
+        PermissionMode::AutoSafe,
+    );
+    create_agent_app_for_platform_with_home(spec, Some(home)).unwrap()
+}
+
+fn click_run_details(app: &mut App) {
+    let hits: Vec<(NodeId, Rect)> = app.get_scene().with_read(
+        |tree: &SceneTree| find_visible_button_by_label(tree, CHAT_RUN_DETAILS_TOGGLE_A11Y),
+        Vec::new(),
+    );
+    let bounds: Rect = hits.first().expect("Run Details toggle must be mounted").1;
+    let wid: WindowId = app.get_window_state().get_id();
+    let event: PointerEvent = PointerEvent::mouse(
+        bounds.get_x() + bounds.get_width() * 0.5,
+        bounds.get_y() + bounds.get_height() * 0.5,
+    );
+    app.dispatch_window_event(WindowEvent::PointerMove(wid, event));
+    app.dispatch_window_event(WindowEvent::PointerDown(wid, event));
+    app.dispatch_window_event(WindowEvent::PointerUp(wid, event));
+    let _: FrameStats = settle_app_animations(app);
+}
+
 fn has_visible_text(tree: &SceneTree, needle: &str) -> bool {
     for (idx, node) in tree.get_nodes().iter().enumerate() {
         if !node.get_alive() {
@@ -412,17 +443,9 @@ fn mounted_chat_collapses_tool_burst_expands_on_toggle_and_passes_ui_audit() {
     let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
     let ws: PathBuf = make_app_temp_dir("chat-ux-burst-ws");
     seed_sample_workspace(&ws);
-    let (mut app, state): (App, AgentClientState) = create_agent_app_with_viewport(
-        true,
-        RenderMode::Software,
-        1024,
-        760,
-        1.0,
-        ws.clone(),
-        PermissionMode::AutoSafe,
-    )
-    .unwrap();
-    let _: bool = state.get_active_locale().set(AppLocale::En);
+    let (mut app, state): (App, AgentClientState) = create_isolated_topology_app(&ws, 760);
+    state.set_ui_locale(AppLocale::En);
+    state.set_chat_output_level(ChatOutputLevel::FullProcess);
     let mut records: Vec<AgentCallRecord> = Vec::new();
     let mut timeline: Vec<ChatTimelineSegment> = vec![ChatTimelineSegment::Text {
         markdown: "ANCHOR_INTRO_LINE".to_string(),
@@ -843,17 +866,9 @@ fn topology_and_burst_cover_all_domains_statuses_and_canvas_click_selection() {
     }));
     let ws: PathBuf = make_app_temp_dir("chat-ux-live-burst-ws");
     seed_sample_workspace(&ws);
-    let (mut app, state): (App, AgentClientState) = create_agent_app_with_viewport(
-        true,
-        RenderMode::Software,
-        1024,
-        760,
-        1.0,
-        ws.clone(),
-        PermissionMode::AutoSafe,
-    )
-    .unwrap();
-    let _: bool = state.get_active_locale().set(AppLocale::En);
+    let (mut app, state): (App, AgentClientState) = create_isolated_topology_app(&ws, 760);
+    state.set_ui_locale(AppLocale::En);
+    state.set_chat_output_level(ChatOutputLevel::FullProcess);
     let legacy_msg: ChatMessageData = ChatMessageData::new(
         "m-legacy".to_string(),
         ChatRole::Assistant,
@@ -903,6 +918,7 @@ fn topology_and_burst_cover_all_domains_statuses_and_canvas_click_selection() {
             "",
         ),
     ]);
+    click_run_details(&mut app);
     state.toggle_chat_inspector_tab(ChatInspectorTab::Topology);
     let _: FrameStats = settle_app_animations(&mut app);
     let has_running_burst: bool = app.get_scene().with_read(
@@ -958,17 +974,10 @@ fn mounted_streaming_timeline_bursts_trailing_calls_and_multihop_topology_edges(
     let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
     let ws: PathBuf = make_app_temp_dir("chat-ux-multihop-ws");
     seed_sample_workspace(&ws);
-    let (mut app, state): (App, AgentClientState) = create_agent_app_with_viewport(
-        true,
-        RenderMode::Software,
-        1024,
-        760,
-        1.0,
-        ws.clone(),
-        PermissionMode::AutoSafe,
-    )
-    .unwrap();
-    let _: bool = state.get_active_locale().set(AppLocale::En);
+    let (mut app, state): (App, AgentClientState) = create_isolated_topology_app(&ws, 760);
+    state.set_ui_locale(AppLocale::En);
+    state.set_chat_output_level(ChatOutputLevel::FullProcess);
+    click_run_details(&mut app);
     state.toggle_chat_inspector_tab(ChatInspectorTab::Topology);
     let _: FrameStats = settle_app_animations(&mut app);
     let has_empty_hint: bool = app.get_scene().with_read(

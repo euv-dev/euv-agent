@@ -79,7 +79,7 @@ impl VoiceCallOverlay {
     #[must_use]
     pub fn on_minimize<ActionFn>(mut self, callback: ActionFn) -> Self
     where
-        ActionFn: Fn(&UiEvent) + 'static,
+        ActionFn: Fn(&Event) + 'static,
     {
         self.set_on_minimize(Some(Rc::new(callback)));
         self
@@ -98,7 +98,7 @@ impl VoiceCallOverlay {
     #[must_use]
     pub fn on_toggle_speaker<ActionFn>(mut self, callback: ActionFn) -> Self
     where
-        ActionFn: Fn(&UiEvent) + 'static,
+        ActionFn: Fn(&Event) + 'static,
     {
         self.set_on_toggle_speaker(Some(Rc::new(callback)));
         self
@@ -117,7 +117,7 @@ impl VoiceCallOverlay {
     #[must_use]
     pub fn on_end_call<ActionFn>(mut self, callback: ActionFn) -> Self
     where
-        ActionFn: Fn(&UiEvent) + 'static,
+        ActionFn: Fn(&Event) + 'static,
     {
         self.set_on_end_call(Some(Rc::new(callback)));
         self
@@ -136,7 +136,7 @@ impl VoiceCallOverlay {
     #[must_use]
     pub fn on_toggle_mute<ActionFn>(mut self, callback: ActionFn) -> Self
     where
-        ActionFn: Fn(&UiEvent) + 'static,
+        ActionFn: Fn(&Event) + 'static,
     {
         self.set_on_toggle_mute(Some(Rc::new(callback)));
         self
@@ -155,7 +155,7 @@ impl VoiceCallOverlay {
     #[must_use]
     pub fn on_download_models<ActionFn>(mut self, callback: ActionFn) -> Self
     where
-        ActionFn: Fn(&UiEvent) + 'static,
+        ActionFn: Fn(&Event) + 'static,
     {
         self.set_on_download_models(Some(Rc::new(callback)));
         self
@@ -179,7 +179,7 @@ impl VoiceCallOverlay {
         ) else {
             return view! { fragment {} };
         };
-        let noop: VoiceCallActionHandler = Rc::new(|_: &UiEvent| {});
+        let noop: VoiceCallActionHandler = Rc::new(|_: &Event| {});
         let on_min: VoiceCallActionHandler = self
             .try_get_on_minimize()
             .clone()

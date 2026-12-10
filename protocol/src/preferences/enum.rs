@@ -115,10 +115,10 @@ pub enum AppLocale {
 #[serde(rename_all = "snake_case")]
 pub enum ChatOutputLevel {
     /// Displays only AI replies and interactive UI blocks while preserving pending approval prompts.
+    #[default]
     AiOnly,
     /// Displays AI replies plus collapsible tool, command, MCP, and vision call cards without reasoning traces.
     ToolCalls,
     /// Displays complete agent execution including reasoning traces, tool call cards, and message token telemetry.
-    #[default]
     FullProcess,
 }

@@ -3,7 +3,7 @@ members = ["protocol", "kernel", "runtime", "plugins", "app"]
 resolver = "3"
 
 [workspace.package]
-version = "0.3.0"
+version = "0.4.0"
 readme = "README.md"
 edition = "2024"
 authors = ["vshengbro"]
@@ -13,24 +13,24 @@ exclude = ["target", "sh", ".github"]
 
 [workspace.dependencies]
 http-request = { path = "../hyperlane/request" }
-euv = { path = "../euv", version = ">=0.66.0, <0.68.0" }
-euv-agent-kernel = { path = "kernel", version = "0.3.0" }
-euv-agent-plugins = { path = "plugins", version = "0.3.0" }
-euv-agent-runtime = { path = "runtime", version = "0.3.0" }
-euv-agent-protocol = { path = "protocol", version = "0.3.0" }
-euv-ui = { path = "../euv/ui", version = ">=0.66.0, <0.68.0" }
-euv-automation = { path = "../euv/automation", version = ">=0.66.0, <0.68.0" }
+euv = { path = "../euv", version = ">=0.69.0, <0.70.0" }
+euv-agent-kernel = { path = "kernel", version = "0.4.0" }
+euv-agent-plugins = { path = "plugins", version = "0.4.0" }
+euv-agent-runtime = { path = "runtime", version = "0.4.0" }
+euv-agent-protocol = { path = "protocol", version = "0.4.0" }
+euv-ui = { path = "../euv/ui", version = ">=0.69.0, <0.70.0" }
+euv-automation = { path = "../euv/automation", version = ">=0.69.0, <0.70.0" }
 
 chrono = "0.4.45"
 flate2 = "1.1.11"
 js-sys = "0.3.107"
-serde_yaml = "0.9.33"
-serde_json = "1.0.154"
+serde_yaml = "0.9.34"
+serde_json = "1.0.157"
 lombok-macros = "11.4.0"
 wasm-bindgen = "0.2.130"
 wasm-bindgen-futures = "0.4.80"
 console_error_panic_hook = "0.1.7"
-serde = { version = "1.0.229", features = ["derive"] }
+serde = { version = "1.0.230", features = ["derive"] }
 tokio = { version = "1.54.1", default-features = false, features = ["sync"] }
 web-sys = { version = "0.3.107", features = [
     "Url",

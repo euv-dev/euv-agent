@@ -329,6 +329,39 @@ pub(crate) fn finalize_task_run(
     state_notify.notify_waiters();
 }
 
+/// Waits for the first terminal scheduler outcome while preserving wakeups that race with an empty outcome check.
+///
+/// # Arguments
+///
+/// - `&RwLock<Option<RunOutcome>>` - Shared terminal outcome slot.
+/// - `&Notify` - Completion notification shared by worker, timeout, and cancellation watchers.
+/// - `BeforeWait` - Hook invoked after an empty outcome check and before waiting.
+///
+/// # Returns
+///
+/// - `RunOutcome` - First terminal outcome observed by the scheduler.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) async fn wait_for_run_outcome<BeforeWait>(
+    outcome_slot: &RwLock<Option<RunOutcome>>,
+    done_notify: &Notify,
+    mut before_wait: BeforeWait,
+) -> RunOutcome
+where
+    BeforeWait: FnMut(),
+{
+    loop {
+        let mut notified: Pin<Box<Notified<'_>>> = Box::pin(done_notify.notified());
+        notified.as_mut().enable();
+        let mut slot: RwLockWriteGuard<'_, Option<RunOutcome>> = outcome_slot.write().await;
+        if let Some(outcome) = slot.take() {
+            break outcome;
+        }
+        drop(slot);
+        before_wait();
+        notified.await;
+    }
+}
+
 /// Runs a blocking scheduled task closure under a Tokio semaphore permit with timeout, cooperative cancel, and `catch_unwind` crash guard.
 ///
 /// # Arguments
@@ -486,15 +519,8 @@ pub(crate) async fn run_background_task_async<ExecFn>(
                         }
                     }
                 }));
-                let final_outcome: RunOutcome = loop {
-                    let mut slot: RwLockWriteGuard<'_, Option<RunOutcome>> =
-                        outcome_slot.write().await;
-                    if let Some(outcome) = slot.take() {
-                        break outcome;
-                    }
-                    drop(slot);
-                    done_notify.notified().await;
-                };
+                let final_outcome: RunOutcome =
+                    wait_for_run_outcome(&outcome_slot, &done_notify, || {}).await;
                 let duration_ms: u64 = started_instant.elapsed().as_millis() as u64;
                 finalize_task_run(&inner, &state_notify, &dispatch, duration_ms, final_outcome);
                 return;

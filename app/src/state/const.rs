@@ -871,6 +871,42 @@ pub const DEFAULT_TERMINAL_SESSION_TITLE: &str = "Terminal";
 /// Log source label recorded when restoring cold-start terminal session output lines.
 pub const LOG_SRC_RECOVERY: &str = "recovery";
 
+/// Canonical syntax-highlighting language for shell script previews.
+pub(crate) const FILE_LANG_BASH: &str = "bash";
+
+/// Canonical syntax-highlighting language for HTML document previews.
+pub(crate) const FILE_LANG_HTML: &str = "html";
+
+/// Canonical syntax-highlighting language for JSON document previews.
+pub(crate) const FILE_LANG_JSON: &str = "json";
+
+/// Canonical syntax-highlighting language for TOML document previews.
+pub(crate) const FILE_LANG_TOML: &str = "toml";
+
+/// Canonical syntax-highlighting language for YAML document previews.
+pub(crate) const FILE_LANG_YAML: &str = "yaml";
+
+/// JSON field key `active` inside client-control responses.
+pub(crate) const TKEY_ACTIVE: &str = "active";
+
+/// JSON field key `enabled` inside client-control responses.
+pub(crate) const TKEY_ENABLED: &str = "enabled";
+
+/// JSON field key `name` inside client-control responses.
+pub(crate) const TKEY_NAME: &str = "name";
+
+/// JSON field key `plugin_id` inside client-control responses.
+pub(crate) const TKEY_PLUGIN_ID: &str = "plugin_id";
+
+/// JSON field key `task` inside client-control responses.
+pub(crate) const TKEY_TASK: &str = "task";
+
+/// JSON field key `task_id` inside client-control responses.
+pub(crate) const TKEY_TASK_ID: &str = "task_id";
+
+/// JSON field key `thread_id` inside client-control responses.
+pub(crate) const TKEY_THREAD_ID: &str = "thread_id";
+
 /// JSON field key `version` inside `threads.json`.
 pub(crate) const TKEY_VERSION: &str = "version";
 

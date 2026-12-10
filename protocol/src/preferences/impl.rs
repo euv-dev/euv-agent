@@ -1,14 +1,14 @@
 use super::*;
 
-/// Default telemetry visibility enabling all compact telemetry indicators.
+/// Default telemetry visibility keeping the initial workspace free of verbose indicators.
 impl Default for TelemetryVisibility {
-    /// Creates default telemetry visibility with every indicator enabled.
+    /// Creates default telemetry visibility with every optional indicator hidden.
     ///
     /// # Returns
     ///
-    /// - `Self` - Default telemetry visibility settings.
+    /// - `Self` - Quiet default telemetry visibility settings.
     fn default() -> Self {
-        Self::new(true, true, true, true)
+        Self::new(false, false, false, false)
     }
 }
 
@@ -28,7 +28,7 @@ impl Default for UserPreferences {
             font_scale: FontScalePreset::Scale100,
             sidebar_width_px: DEFAULT_SIDEBAR_WIDTH_PX,
             default_left_pane_open: true,
-            default_right_pane_open: true,
+            default_right_pane_open: false,
             reading_lane_width: ReadingLaneWidth::Standard,
             custom_system_persona: String::new(),
             telemetry: TelemetryVisibility::default(),
@@ -39,7 +39,7 @@ impl Default for UserPreferences {
             send_dispatch_mode: SendDispatchMode::Queue,
             ui_locale: AppLocale::Auto,
             auto_hide_chrome_on_scroll: DEFAULT_AUTO_HIDE_CHROME_ON_SCROLL,
-            output_level: ChatOutputLevel::FullProcess,
+            output_level: ChatOutputLevel::AiOnly,
         }
     }
 }

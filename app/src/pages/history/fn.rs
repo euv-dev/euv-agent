@@ -38,22 +38,22 @@ fn build_history_checkbox(checked: bool, lp: ThemePalette, lg: ThemeGeometry) ->
         let pri: Color = lp.get_primary();
         let pri_fg: Color = lp.get_primary_foreground();
         let box_style: Style = style! {
-            Width::new(Length::Px(HIST_CHECKBOX_SIZE_PX))
-            Height::new(Length::Px(HIST_CHECKBOX_SIZE_PX))
-            FlexDirection::Row
-            AlignItems::Center
-            JustifyContent::Center
-            Background::new(pri)
-            Border::new(border_w, pri)
-            Radius::new(HIST_CHECKBOX_RADIUS_PX)
-            FlexShrink::new(0.0)
-            PointerEvents::None
+            Width::Size(Length::Number(HIST_CHECKBOX_SIZE_PX))
+            Height::Size(Length::Number(HIST_CHECKBOX_SIZE_PX))
+            Flex::Direction(FlexDirection::Row)
+            Flex::AlignItems(AlignItems::Center)
+            Flex::JustifyContent(JustifyContent::Center)
+            Paint::Background(pri)
+            Paint::Border(Border::new(border_w, pri))
+            Paint::Radius(Length::Number(HIST_CHECKBOX_RADIUS_PX))
+            Flex::Shrink(FlexFactor::None)
+            Interact::PointerEvents(PointerEvents::None)
         };
         let icon_style: Style = style! {
-            Width::new(Length::Px(HIST_CHECKBOX_ICON_PX))
-            Height::new(Length::Px(HIST_CHECKBOX_ICON_PX))
-            FlexShrink::new(0.0)
-            PointerEvents::None
+            Width::Size(Length::Number(HIST_CHECKBOX_ICON_PX))
+            Height::Size(Length::Number(HIST_CHECKBOX_ICON_PX))
+            Flex::Shrink(FlexFactor::None)
+            Interact::PointerEvents(PointerEvents::None)
         };
         let paint_check = move |bounds: Rect, dl: &mut DisplayList| {
             draw_exquisite_icon_by_key(ICON_KEY_CHECK, bounds, dl, pri_fg);
@@ -69,16 +69,16 @@ fn build_history_checkbox(checked: bool, lp: ThemePalette, lg: ThemeGeometry) ->
         }
     } else {
         let box_style: Style = style! {
-            Width::new(Length::Px(HIST_CHECKBOX_SIZE_PX))
-            Height::new(Length::Px(HIST_CHECKBOX_SIZE_PX))
-            FlexDirection::Row
-            AlignItems::Center
-            JustifyContent::Center
-            Background::new(COLOR_TRANSPARENT)
-            Border::new(border_w, lp.get_border())
-            Radius::new(HIST_CHECKBOX_RADIUS_PX)
-            FlexShrink::new(0.0)
-            PointerEvents::None
+            Width::Size(Length::Number(HIST_CHECKBOX_SIZE_PX))
+            Height::Size(Length::Number(HIST_CHECKBOX_SIZE_PX))
+            Flex::Direction(FlexDirection::Row)
+            Flex::AlignItems(AlignItems::Center)
+            Flex::JustifyContent(JustifyContent::Center)
+            Paint::Background(COLOR_TRANSPARENT)
+            Paint::Border(Border::new(border_w, lp.get_border()))
+            Paint::Radius(Length::Number(HIST_CHECKBOX_RADIUS_PX))
+            Flex::Shrink(FlexFactor::None)
+            Interact::PointerEvents(PointerEvents::None)
         };
         view! {
             row {
@@ -111,7 +111,7 @@ fn attach_history_thread_row_interaction(
     let press_sig: Signal<bool> = Signal::new(false);
     let down_origin: Rc<Cell<Option<Point>>> = Rc::new(Cell::new(None));
     let h_scene: SceneHandle = ctx.get_scene().clone();
-    ctx.on_pointer_enter(node_id, move |_: &UiEvent| {
+    ctx.on_pointer_enter(node_id, move |_: &Event| {
         let _: bool = hov_sig.set_if_changed(true);
     });
     let ctx_leave: Context = ctx.clone();
@@ -119,7 +119,7 @@ fn attach_history_thread_row_interaction(
     let gen_leave: Rc<Cell<u64>> = Rc::clone(&hold_gen);
     let thread_leave: Rc<RefCell<Option<String>>> = Rc::clone(&hold_thread);
     let origin_leave: Rc<Cell<Option<Point>>> = Rc::clone(&down_origin);
-    ctx.on_pointer_leave(node_id, move |_: &UiEvent| {
+    ctx.on_pointer_leave(node_id, move |_: &Event| {
         let _: bool = hov_sig.set_if_changed(false);
         let _: bool = press_sig.set_if_changed(false);
         origin_leave.set(None);
@@ -138,14 +138,14 @@ fn attach_history_thread_row_interaction(
     let thread_down: Rc<RefCell<Option<String>>> = Rc::clone(&hold_thread);
     let origin_down: Rc<Cell<Option<Point>>> = Rc::clone(&down_origin);
     let tid_down: String = thread_id;
-    ctx.on_pointer_down(node_id, move |ev: &UiEvent| {
+    ctx.on_pointer_down(node_id, move |ev: &Event| {
         consumed_down.set(false);
         let prev_tid: u64 = timer_down.replace(0);
         ctx_down.cancel_timeout(prev_tid);
         let next_gen: u64 = gen_down.get().wrapping_add(1);
         gen_down.set(next_gen);
         let _: bool = press_sig.set_if_changed(true);
-        if let UiEventKind::PointerDown(pt) = ev.get_kind() {
+        if let EventKind::PointerDown(pt) = ev.get_kind() {
             origin_down.set(Some(*pt));
         } else {
             origin_down.set(None);
@@ -182,8 +182,8 @@ fn attach_history_thread_row_interaction(
     let gen_move: Rc<Cell<u64>> = Rc::clone(&hold_gen);
     let thread_move: Rc<RefCell<Option<String>>> = Rc::clone(&hold_thread);
     let origin_move: Rc<Cell<Option<Point>>> = Rc::clone(&down_origin);
-    ctx.on_pointer_move(node_id, move |ev: &UiEvent| {
-        if let UiEventKind::PointerMove(pt) = ev.get_kind()
+    ctx.on_pointer_move(node_id, move |ev: &Event| {
+        if let EventKind::PointerMove(pt) = ev.get_kind()
             && let Some(origin) = origin_move.get()
         {
             let dx: f32 = pt.get_x() - origin.get_x();
@@ -206,7 +206,7 @@ fn attach_history_thread_row_interaction(
     let gen_up: Rc<Cell<u64>> = Rc::clone(&hold_gen);
     let thread_up: Rc<RefCell<Option<String>>> = Rc::clone(&hold_thread);
     let origin_up: Rc<Cell<Option<Point>>> = Rc::clone(&down_origin);
-    ctx.on_pointer_up(node_id, move |_: &UiEvent| {
+    ctx.on_pointer_up(node_id, move |_: &Event| {
         let _: bool = press_sig.set_if_changed(false);
         origin_up.set(None);
         let prev_tid: u64 = timer_up.replace(0);
@@ -221,7 +221,7 @@ fn attach_history_thread_row_interaction(
     let gen_cancel: Rc<Cell<u64>> = Rc::clone(&hold_gen);
     let thread_cancel: Rc<RefCell<Option<String>>> = Rc::clone(&hold_thread);
     let origin_cancel: Rc<Cell<Option<Point>>> = Rc::clone(&down_origin);
-    ctx.on_pointer_cancel(node_id, move |_: &UiEvent| {
+    ctx.on_pointer_cancel(node_id, move |_: &Event| {
         let _: bool = press_sig.set_if_changed(false);
         origin_cancel.set(None);
         let prev_tid: u64 = timer_cancel.replace(0);
@@ -258,9 +258,9 @@ fn attach_history_thread_row_interaction(
         })
     });
     let hover_paint: PaintStyle = style! {
-        Background::new(hover_bg)
-        Border::new(border.get_width(), border.get_color())
-        Radius::new(radius)
+        Paint::Background(hover_bg)
+        Paint::Border(Border::new(border.get_width(), border.get_color()))
+        Paint::Radius(Length::Number(radius))
     }
     .get_paint();
     ctx.get_scene().with_write(
@@ -297,20 +297,20 @@ fn attach_history_interactive_paint(
     let hov_sig: Signal<bool> = Signal::new(false);
     let press_sig: Signal<bool> = Signal::new(false);
     let h_scene: SceneHandle = ctx.get_scene().clone();
-    ctx.on_pointer_enter(node_id, move |_: &UiEvent| {
+    ctx.on_pointer_enter(node_id, move |_: &Event| {
         let _: bool = hov_sig.set_if_changed(true);
     });
-    ctx.on_pointer_leave(node_id, move |_: &UiEvent| {
+    ctx.on_pointer_leave(node_id, move |_: &Event| {
         let _: bool = hov_sig.set_if_changed(false);
         let _: bool = press_sig.set_if_changed(false);
     });
-    ctx.on_pointer_down(node_id, move |_: &UiEvent| {
+    ctx.on_pointer_down(node_id, move |_: &Event| {
         let _: bool = press_sig.set_if_changed(true);
     });
-    ctx.on_pointer_up(node_id, move |_: &UiEvent| {
+    ctx.on_pointer_up(node_id, move |_: &Event| {
         let _: bool = press_sig.set_if_changed(false);
     });
-    ctx.on_pointer_cancel(node_id, move |_: &UiEvent| {
+    ctx.on_pointer_cancel(node_id, move |_: &Event| {
         let _: bool = press_sig.set_if_changed(false);
     });
     let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
@@ -340,9 +340,9 @@ fn attach_history_interactive_paint(
         })
     });
     let hover_paint: PaintStyle = style! {
-        Background::new(hover_bg)
-        Border::new(border.get_width(), border.get_color())
-        Radius::new(radius)
+        Paint::Background(hover_bg)
+        Paint::Border(Border::new(border.get_width(), border.get_color()))
+        Paint::Radius(Length::Number(radius))
     }
     .get_paint();
     ctx.get_scene().with_write(
@@ -435,32 +435,32 @@ fn build_thread_status_decoration(
                 approval_lbl.to_string()
             };
             let icon_style: Style = style! {
-                Width::new(Length::Px(HIST_STATUS_ICON_PX))
-                Height::new(Length::Px(HIST_STATUS_ICON_PX))
-                FlexShrink::new(0.0)
-                PointerEvents::None
+                Width::Size(Length::Number(HIST_STATUS_ICON_PX))
+                Height::Size(Length::Number(HIST_STATUS_ICON_PX))
+                Flex::Shrink(FlexFactor::None)
+                Interact::PointerEvents(PointerEvents::None)
             };
             let paint_warn = move |bounds: Rect, dl: &mut DisplayList| {
                 draw_exquisite_icon_by_key(ICON_KEY_WARNING, bounds, dl, badge_fg);
             };
             let txt_style: Style = style! {
-                FontSize::new(10.0)
-                FontWeight::SemiBold
-                TextColor::new(badge_fg)
-                FlexShrink::new(0.0)
-                PointerEvents::None
+                Text::Size(Length::Number(10.0))
+                Text::Weight(FontWeight::SemiBold)
+                Text::Color(badge_fg)
+                Flex::Shrink(FlexFactor::None)
+                Interact::PointerEvents(PointerEvents::None)
             };
             let pill_style: Style = style! {
-                Width::new(Length::FitContent)
-                FlexDirection::Row
-                AlignItems::Center
-                Gap::new(3.0)
-                Background::new(badge_bg)
-                Border::new(1.0, warn_col)
-                Radius::new(RADIUS_PILL)
-                Padding::new(Edges::new(1.5, 6.0, 1.5, 5.0))
-                FlexShrink::new(0.0)
-                PointerEvents::None
+                Width::Size(Length::FitContent)
+                Flex::Direction(FlexDirection::Row)
+                Flex::AlignItems(AlignItems::Center)
+                Space::Gap(Length::Number(3.0))
+                Paint::Background(badge_bg)
+                Paint::Border(Border::new(1.0, warn_col))
+                Paint::Radius(Length::Number(RADIUS_PILL))
+                Space::Padding(Edges::new(1.5, 6.0, 1.5, 5.0))
+                Flex::Shrink(FlexFactor::None)
+                Interact::PointerEvents(PointerEvents::None)
             };
             let badge_node: NodeId = view! {
                 row {
@@ -488,31 +488,31 @@ fn build_thread_status_decoration(
             let badge_bg: Color = blend_over(pri_col.with_alpha(HIST_BADGE_TINT_ALPHA), row_eff_bg);
             let badge_fg: Color = lp.readable_foreground_with(pri_col, badge_bg);
             let dot_style: Style = style! {
-                Width::new(Length::Px(6.0))
-                Height::new(Length::Px(6.0))
-                Radius::new(RADIUS_PILL)
-                Background::new(pri_col)
-                FlexShrink::new(0.0)
-                PointerEvents::None
+                Width::Size(Length::Number(6.0))
+                Height::Size(Length::Number(6.0))
+                Paint::Radius(Length::Number(RADIUS_PILL))
+                Paint::Background(pri_col)
+                Flex::Shrink(FlexFactor::None)
+                Interact::PointerEvents(PointerEvents::None)
             };
             let timer_style: Style = style! {
-                FontFamily::Monospace
-                FontSize::new(10.0)
-                FontWeight::SemiBold
-                TextColor::new(badge_fg)
-                FlexShrink::new(0.0)
-                PointerEvents::None
+                Text::Family(FontFamily::Monospace)
+                Text::Size(Length::Number(10.0))
+                Text::Weight(FontWeight::SemiBold)
+                Text::Color(badge_fg)
+                Flex::Shrink(FlexFactor::None)
+                Interact::PointerEvents(PointerEvents::None)
             };
             let pill_style: Style = style! {
-                Width::new(Length::FitContent)
-                FlexDirection::Row
-                AlignItems::Center
-                Gap::new(4.0)
-                Background::new(badge_bg)
-                Radius::new(RADIUS_PILL)
-                Padding::new(Edges::new(1.5, 6.0, 1.5, 6.0))
-                FlexShrink::new(0.0)
-                PointerEvents::None
+                Width::Size(Length::FitContent)
+                Flex::Direction(FlexDirection::Row)
+                Flex::AlignItems(AlignItems::Center)
+                Space::Gap(Length::Number(4.0))
+                Paint::Background(badge_bg)
+                Paint::Radius(Length::Number(RADIUS_PILL))
+                Space::Padding(Edges::new(1.5, 6.0, 1.5, 6.0))
+                Flex::Shrink(FlexFactor::None)
+                Interact::PointerEvents(PointerEvents::None)
             };
             let timer_display: String = elapsed_text.clone();
             let badge_node: NodeId = view! {
@@ -541,33 +541,33 @@ fn build_thread_status_decoration(
             let badge_bg: Color = blend_over(ok_col.with_alpha(HIST_BADGE_TINT_ALPHA), row_eff_bg);
             let badge_fg: Color = lp.readable_foreground_with(ok_col, badge_bg);
             let icon_style: Style = style! {
-                Width::new(Length::Px(HIST_STATUS_ICON_PX))
-                Height::new(Length::Px(HIST_STATUS_ICON_PX))
-                FlexShrink::new(0.0)
-                PointerEvents::None
+                Width::Size(Length::Number(HIST_STATUS_ICON_PX))
+                Height::Size(Length::Number(HIST_STATUS_ICON_PX))
+                Flex::Shrink(FlexFactor::None)
+                Interact::PointerEvents(PointerEvents::None)
             };
             let paint_check = move |bounds: Rect, dl: &mut DisplayList| {
                 draw_exquisite_icon_by_key(ICON_KEY_CHECK, bounds, dl, badge_fg);
             };
             let pill_style: Style = style! {
-                Width::new(Length::FitContent)
-                FlexDirection::Row
-                AlignItems::Center
-                Gap::new(3.0)
-                Background::new(badge_bg)
-                Radius::new(RADIUS_PILL)
-                Padding::new(Edges::new(2.0, 6.0, 2.0, 6.0))
-                FlexShrink::new(0.0)
-                PointerEvents::None
+                Width::Size(Length::FitContent)
+                Flex::Direction(FlexDirection::Row)
+                Flex::AlignItems(AlignItems::Center)
+                Space::Gap(Length::Number(3.0))
+                Paint::Background(badge_bg)
+                Paint::Radius(Length::Number(RADIUS_PILL))
+                Space::Padding(Edges::new(2.0, 6.0, 2.0, 6.0))
+                Flex::Shrink(FlexFactor::None)
+                Interact::PointerEvents(PointerEvents::None)
             };
             let badge_node: NodeId = if elapsed_secs > 0 {
                 let timer_style: Style = style! {
-                    FontFamily::Monospace
-                    FontSize::new(10.0)
-                    FontWeight::SemiBold
-                    TextColor::new(badge_fg)
-                    FlexShrink::new(0.0)
-                    PointerEvents::None
+                    Text::Family(FontFamily::Monospace)
+                    Text::Size(Length::Number(10.0))
+                    Text::Weight(FontWeight::SemiBold)
+                    Text::Color(badge_fg)
+                    Flex::Shrink(FlexFactor::None)
+                    Interact::PointerEvents(PointerEvents::None)
                 };
                 let timer_lbl: String = elapsed_text.clone();
                 view! {
@@ -607,24 +607,24 @@ fn build_thread_status_decoration(
             let badge_bg: Color = blend_over(err_col.with_alpha(HIST_BADGE_TINT_ALPHA), row_eff_bg);
             let badge_fg: Color = lp.readable_foreground_with(err_col, badge_bg);
             let icon_style: Style = style! {
-                Width::new(Length::Px(HIST_STATUS_ICON_PX))
-                Height::new(Length::Px(HIST_STATUS_ICON_PX))
-                FlexShrink::new(0.0)
-                PointerEvents::None
+                Width::Size(Length::Number(HIST_STATUS_ICON_PX))
+                Height::Size(Length::Number(HIST_STATUS_ICON_PX))
+                Flex::Shrink(FlexFactor::None)
+                Interact::PointerEvents(PointerEvents::None)
             };
             let paint_fail = move |bounds: Rect, dl: &mut DisplayList| {
                 draw_app_icon_glyph(AppIconGlyph::Close, bounds, dl, badge_fg);
             };
             let pill_style: Style = style! {
-                Width::new(Length::FitContent)
-                FlexDirection::Row
-                AlignItems::Center
-                JustifyContent::Center
-                Background::new(badge_bg)
-                Radius::new(RADIUS_PILL)
-                Padding::new(Edges::new(2.5, 6.0, 2.5, 6.0))
-                FlexShrink::new(0.0)
-                PointerEvents::None
+                Width::Size(Length::FitContent)
+                Flex::Direction(FlexDirection::Row)
+                Flex::AlignItems(AlignItems::Center)
+                Flex::JustifyContent(JustifyContent::Center)
+                Paint::Background(badge_bg)
+                Paint::Radius(Length::Number(RADIUS_PILL))
+                Space::Padding(Edges::new(2.5, 6.0, 2.5, 6.0))
+                Flex::Shrink(FlexFactor::None)
+                Interact::PointerEvents(PointerEvents::None)
             };
             let badge_node: NodeId = view! {
                 row {
@@ -663,37 +663,37 @@ fn build_remote_pc_thread_badge(pc_name: &str, row_eff_bg: Color, lp: ThemePalet
     let badge_bg: Color = blend_over(pri_col.with_alpha(HIST_BADGE_TINT_ALPHA), row_eff_bg);
     let badge_fg: Color = lp.readable_foreground_with(pri_col, badge_bg);
     let icon_style: Style = style! {
-        Width::new(Length::Px(HIST_STATUS_ICON_PX))
-        Height::new(Length::Px(HIST_STATUS_ICON_PX))
-        FlexShrink::new(0.0)
-        PointerEvents::None
+        Width::Size(Length::Number(HIST_STATUS_ICON_PX))
+        Height::Size(Length::Number(HIST_STATUS_ICON_PX))
+        Flex::Shrink(FlexFactor::None)
+        Interact::PointerEvents(PointerEvents::None)
     };
     let paint_pc = move |bounds: Rect, dl: &mut DisplayList| {
         draw_remote_pc_monitor_icon(bounds, dl, badge_fg);
     };
     let txt_style: Style = style! {
-        FontSize::new(10.0)
-        FontWeight::SemiBold
-        TextColor::new(badge_fg)
-        FlexShrink::new(1.0)
-        MinWidth::new(Length::Px(0.0))
-        Overflow::Hidden
-        TextOverflow::Ellipsis
-        PointerEvents::None
+        Text::Size(Length::Number(10.0))
+        Text::Weight(FontWeight::SemiBold)
+        Text::Color(badge_fg)
+        Flex::Shrink(FlexFactor::One)
+        Width::Min(Length::Number(0.0))
+        Layout::Overflow(Overflow::Hidden)
+        Text::Overflow(TextOverflow::Ellipsis)
+        Interact::PointerEvents(PointerEvents::None)
     };
     let pill_style: Style = style! {
-        Width::new(Length::FitContent)
-        MaxWidth::new(Length::Px(HIST_REMOTE_BADGE_MAX_W_PX))
-        FlexDirection::Row
-        AlignItems::Center
-        Gap::new(3.0)
-        Background::new(badge_bg)
-        Border::new(1.0, pri_col.with_alpha(96))
-        Radius::new(RADIUS_PILL)
-        Padding::new(Edges::new(1.5, 6.0, 1.5, 5.0))
-        FlexShrink::new(0.0)
-        Overflow::Hidden
-        PointerEvents::None
+        Width::Size(Length::FitContent)
+        Width::Max(Length::Number(HIST_REMOTE_BADGE_MAX_W_PX))
+        Flex::Direction(FlexDirection::Row)
+        Flex::AlignItems(AlignItems::Center)
+        Space::Gap(Length::Number(3.0))
+        Paint::Background(badge_bg)
+        Paint::Border(Border::new(1.0, pri_col.with_alpha(96)))
+        Paint::Radius(Length::Number(RADIUS_PILL))
+        Space::Padding(Edges::new(1.5, 6.0, 1.5, 5.0))
+        Flex::Shrink(FlexFactor::None)
+        Layout::Overflow(Overflow::Hidden)
+        Interact::PointerEvents(PointerEvents::None)
     };
     let label_text: String = format!("{HIST_REMOTE_PC_PREFIX}{pc_name}");
     view! {
@@ -746,7 +746,7 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
     let init_tok: ThemeTokens = live_tokens_untracked(tokens);
     let pal: ThemePalette = init_tok.get_palette();
     let st_new: AgentClientState = state.clone();
-    let on_new = move |_: &UiEvent| {
+    let on_new = move |_: &Event| {
         st_new.exit_history_multi_select();
         st_new.request_new_chat_from_plus_button();
         if !st_new.get_new_chat_target_picker_open().get_untracked() {
@@ -769,32 +769,32 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
         let cg: ThemeGeometry = cur_tok.get_geometry();
         let ws_name: String = st_brand.workspace_folder_name();
         let folder_icon_style: Style = style! {
-            Width::new(Length::Px(HIST_BRAND_ICON_PX))
-            Height::new(Length::Px(HIST_BRAND_ICON_PX))
-            FlexShrink::new(0.0)
-            PointerEvents::None
+            Width::Size(Length::Number(HIST_BRAND_ICON_PX))
+            Height::Size(Length::Number(HIST_BRAND_ICON_PX))
+            Flex::Shrink(FlexFactor::None)
+            Interact::PointerEvents(PointerEvents::None)
         };
         let folder_color: Color = cp.get_primary();
         let paint_folder = move |bounds: Rect, dl: &mut DisplayList| {
             draw_exquisite_icon_by_key(ICON_KEY_FILES, bounds, dl, folder_color);
         };
         let brand_style: Style = style! {
-            FontSize::new(cg.get_font_body())
-            FontWeight::SemiBold
-            TextColor::new(cp.get_foreground())
-            Overflow::Hidden
-            TextOverflow::Ellipsis
-            FlexGrow::new(1.0)
-            FlexShrink::new(1.0)
-            MinWidth::new(Length::Px(0.0))
+            Text::Size(Length::Number(cg.get_font_body()))
+            Text::Weight(FontWeight::SemiBold)
+            Text::Color(cp.get_foreground())
+            Layout::Overflow(Overflow::Hidden)
+            Text::Overflow(TextOverflow::Ellipsis)
+            Flex::Grow(FlexFactor::One)
+            Flex::Shrink(FlexFactor::One)
+            Width::Min(Length::Number(0.0))
         };
         let brand_row_style: Style = style! {
-            FlexDirection::Row
-            AlignItems::Center
-            Gap::new(SPACE_XS)
-            FlexGrow::new(1.0)
-            FlexShrink::new(1.0)
-            MinWidth::new(Length::Px(0.0))
+            Flex::Direction(FlexDirection::Row)
+            Flex::AlignItems(AlignItems::Center)
+            Space::Gap(Length::Number(SPACE_XS))
+            Flex::Grow(FlexFactor::One)
+            Flex::Shrink(FlexFactor::One)
+            Width::Min(Length::Number(0.0))
         };
         let brand_row: NodeId = view! {
             row {
@@ -813,20 +813,20 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
         vec![brand_row]
     };
     let brand_host_style: Style = style! {
-        FlexDirection::Row
-        AlignItems::Center
-        FlexGrow::new(1.0)
-        FlexShrink::new(1.0)
-        MinWidth::new(Length::Px(0.0))
+        Flex::Direction(FlexDirection::Row)
+        Flex::AlignItems(AlignItems::Center)
+        Flex::Grow(FlexFactor::One)
+        Flex::Shrink(FlexFactor::One)
+        Width::Min(Length::Number(0.0))
     };
     let top_header_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FlexDirection::Row
-        AlignItems::Center
-        JustifyContent::SpaceBetween
-        Gap::new(SPACE_XS)
-        Padding::new(Edges::new(SPACE_SM, SPACE_SM, SPACE_SM, SPACE_SM))
-        FlexShrink::new(0.0)
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Row)
+        Flex::AlignItems(AlignItems::Center)
+        Flex::JustifyContent(JustifyContent::SpaceBetween)
+        Space::Gap(Length::Number(SPACE_XS))
+        Space::Padding(Edges::new(SPACE_SM, SPACE_SM, SPACE_SM, SPACE_SM))
+        Flex::Shrink(FlexFactor::None)
     };
     let top_header: NodeId = view! {
         row {
@@ -839,10 +839,10 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
         }
     };
     let sec_label_style: Style = style! {
-        FontSize::new(11.0)
-        FontWeight::SemiBold
-        TextColor::new(pal.get_muted_foreground())
-        Padding::new(Edges::new(SPACE_XS, SPACE_SM, 4.0, SPACE_SM))
+        Text::Size(Length::Number(11.0))
+        Text::Weight(FontWeight::SemiBold)
+        Text::Color(pal.get_muted_foreground())
+        Space::Padding(Edges::new(SPACE_XS, SPACE_SM, 4.0, SPACE_SM))
     };
     let hist_loc: AppLocale = state.active_locale_untracked();
     let sec_ws_title: &str = t(hist_loc, I18N_KEY_SIDEBAR_WORKSPACE);
@@ -907,11 +907,11 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
             }
             if let Some(group_heading) = group_heading_opt {
                 let grp_lbl_style: Style = style! {
-                    FontSize::new(10.0)
-                    FontWeight::SemiBold
-                    TextColor::new(lp.get_muted_foreground())
-                    Padding::new(Edges::new(3.0, SPACE_SM, 1.0, SPACE_SM))
-                    FlexShrink::new(0.0)
+                    Text::Size(Length::Number(10.0))
+                    Text::Weight(FontWeight::SemiBold)
+                    Text::Color(lp.get_muted_foreground())
+                    Space::Padding(Edges::new(3.0, SPACE_SM, 1.0, SPACE_SM))
+                    Flex::Shrink(FlexFactor::None)
                 };
                 let grp_lbl: String = group_heading.to_string();
                 nodes.push(view! {
@@ -948,30 +948,30 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
                     COLOR_TRANSPARENT
                 };
                 let pill_style: Style = style! {
-                    Width::new(Length::Px(3.5))
-                    Height::new(Length::Px(18.0))
-                    Radius::new(RADIUS_PILL)
-                    Background::new(pill_bg)
-                    FlexShrink::new(0.0)
-                    PointerEvents::None
+                    Width::Size(Length::Number(3.5))
+                    Height::Size(Length::Number(18.0))
+                    Paint::Radius(Length::Number(RADIUS_PILL))
+                    Paint::Background(pill_bg)
+                    Flex::Shrink(FlexFactor::None)
+                    Interact::PointerEvents(PointerEvents::None)
                 };
                 let row_style: Style = style! {
-                    Width::new(Length::Percent(100.0))
-                    Height::new(Length::Px(row_h))
-                    FlexDirection::Row
-                    AlignItems::Center
-                    Gap::new(SPACE_SM)
-                    Padding::new(Edges::new(0.0, SPACE_SM, 0.0, 4.0))
-                    Radius::new(row_r)
-                    Background::new(row_bg)
-                    FlexShrink::new(0.0)
-                    CursorIcon::Pointer
+                    Width::Size(Length::Percent(100.0))
+                    Height::Size(Length::Number(row_h))
+                    Flex::Direction(FlexDirection::Row)
+                    Flex::AlignItems(AlignItems::Center)
+                    Space::Gap(Length::Number(SPACE_SM))
+                    Space::Padding(Edges::new(0.0, SPACE_SM, 0.0, 4.0))
+                    Paint::Radius(Length::Number(row_r))
+                    Paint::Background(row_bg)
+                    Flex::Shrink(FlexFactor::None)
+                    Interact::Cursor(CursorIcon::Pointer)
                 };
                 let icon_style: Style = style! {
-                    Width::new(Length::Px(16.0))
-                    Height::new(Length::Px(16.0))
-                    FlexShrink::new(0.0)
-                    PointerEvents::None
+                    Width::Size(Length::Number(16.0))
+                    Height::Size(Length::Number(16.0))
+                    Flex::Shrink(FlexFactor::None)
+                    Interact::PointerEvents(PointerEvents::None)
                 };
                 let paint_nav_icon = move |bounds: Rect, dl: &mut DisplayList| {
                     let cur_pal: ThemePalette = live_tokens_untracked(live_tok).get_palette();
@@ -981,18 +981,18 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
                     draw_exquisite_icon_by_key(&icon_key, bounds, dl, fg);
                 };
                 let txt_style: Style = style! {
-                    FontSize::new(13.5)
-                    txt_weight
-                    TextColor::new(base_fg)
-                    FlexGrow::new(1.0)
-                    FlexShrink::new(1.0)
-                    MinWidth::new(Length::Px(0.0))
-                    Overflow::Hidden
-                    TextOverflow::Ellipsis
-                    PointerEvents::None
+                    Text::Size(Length::Number(13.5))
+                    Text::Weight(txt_weight)
+                    Text::Color(base_fg)
+                    Flex::Grow(FlexFactor::One)
+                    Flex::Shrink(FlexFactor::One)
+                    Width::Min(Length::Number(0.0))
+                    Layout::Overflow(Overflow::Hidden)
+                    Text::Overflow(TextOverflow::Ellipsis)
+                    Interact::PointerEvents(PointerEvents::None)
                 };
                 let st_click: AgentClientState = st_nav.clone();
-                let on_click = move |_: &UiEvent| {
+                let on_click = move |_: &Event| {
                     st_click.exit_history_multi_select();
                     st_click.select_plugin_view(&target_vid);
                     st_click.close_overlay(OverlayLayer::TabletHistoryDrawer);
@@ -1032,16 +1032,16 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
         nodes
     };
     let nav_list_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FlexDirection::Column
-        Gap::new(2.0)
-        Padding::new(Edges::new(0.0, 6.0, SPACE_XS, 6.0))
-        FlexShrink::new(0.0)
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Column)
+        Space::Gap(Length::Number(2.0))
+        Space::Padding(Edges::new(0.0, 6.0, SPACE_XS, 6.0))
+        Flex::Shrink(FlexFactor::None)
     };
     let nav_rows_host_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FlexDirection::Column
-        Gap::new(2.0)
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Column)
+        Space::Gap(Length::Number(2.0))
     };
     let nav_section: NodeId = view! {
         column {
@@ -1067,20 +1067,20 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
         let live_tok: ThemeTokens = use_live_tokens(tokens);
         let lp: ThemePalette = live_tok.get_palette();
         let heading_txt_style: Style = style! {
-            FontSize::new(11.0)
-            FontWeight::SemiBold
-            TextColor::new(lp.get_muted_foreground())
-            TextOverflow::Clip
-            FlexShrink::new(0.0)
+            Text::Size(Length::Number(11.0))
+            Text::Weight(FontWeight::SemiBold)
+            Text::Color(lp.get_muted_foreground())
+            Text::Overflow(TextOverflow::Clip)
+            Flex::Shrink(FlexFactor::None)
         };
         let heading_row_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            FlexDirection::Row
-            AlignItems::Center
-            JustifyContent::SpaceBetween
-            Gap::new(6.0)
-            Padding::new(Edges::new(SPACE_XS, SPACE_SM, 4.0, SPACE_SM))
-            FlexShrink::new(0.0)
+            Width::Size(Length::Percent(100.0))
+            Flex::Direction(FlexDirection::Row)
+            Flex::AlignItems(AlignItems::Center)
+            Flex::JustifyContent(JustifyContent::SpaceBetween)
+            Space::Gap(Length::Number(6.0))
+            Space::Padding(Edges::new(SPACE_XS, SPACE_SM, 4.0, SPACE_SM))
+            Flex::Shrink(FlexFactor::None)
         };
         let sec_threads_title: &str = t(head_loc, I18N_KEY_SIDEBAR_THREADS);
         let heading_row: NodeId = if is_ms {
@@ -1095,12 +1095,12 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
             }
         } else {
             let hint_txt_style: Style = style! {
-                FontSize::new(10.0)
-                TextColor::new(lp.get_muted_foreground())
-                FlexShrink::new(1.0)
-                MinWidth::new(Length::Px(0.0))
-                Overflow::Hidden
-                TextOverflow::Ellipsis
+                Text::Size(Length::Number(10.0))
+                Text::Color(lp.get_muted_foreground())
+                Flex::Shrink(FlexFactor::One)
+                Width::Min(Length::Number(0.0))
+                Layout::Overflow(Overflow::Hidden)
+                Text::Overflow(TextOverflow::Ellipsis)
             };
             let hint_lbl: &str = t(head_loc, I18N_KEY_HISTORY_LONG_PRESS_HINT);
             view! {
@@ -1121,9 +1121,9 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
         vec![heading_row]
     };
     let threads_heading_host_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FlexDirection::Column
-        FlexShrink::new(0.0)
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Column)
+        Flex::Shrink(FlexFactor::None)
     };
     let threads_heading_host: NodeId = view! {
         column {
@@ -1171,7 +1171,7 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
                 tokens: live_tok
                 ghost()
                 small()
-                on_click: move |_: &UiEvent| {
+                on_click: move |_: &Event| {
                     st_cancel.exit_history_multi_select();
                 }
             }
@@ -1183,7 +1183,7 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
                 tokens: live_tok
                 outline()
                 small()
-                on_click: move |_: &UiEvent| {
+                on_click: move |_: &Event| {
                     st_all.toggle_history_select_all();
                 }
             }
@@ -1196,7 +1196,7 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
                 destructive()
                 small()
                 disabled: selected_count == 0
-                on_click: move |_: &UiEvent| {
+                on_click: move |_: &Event| {
                     let _: usize = st_del.delete_selected_history_threads();
                 }
             }
@@ -1207,45 +1207,45 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
         );
         let count_fg: Color = lp.readable_foreground_with(lp.get_foreground(), bar_bg);
         let count_style: Style = style! {
-            FontSize::new(12.0)
-            FontWeight::SemiBold
-            TextColor::new(count_fg)
-            FlexGrow::new(1.0)
-            FlexShrink::new(1.0)
-            MinWidth::new(Length::Px(0.0))
-            Overflow::Hidden
-            TextOverflow::Ellipsis
+            Text::Size(Length::Number(12.0))
+            Text::Weight(FontWeight::SemiBold)
+            Text::Color(count_fg)
+            Flex::Grow(FlexFactor::One)
+            Flex::Shrink(FlexFactor::One)
+            Width::Min(Length::Number(0.0))
+            Layout::Overflow(Overflow::Hidden)
+            Text::Overflow(TextOverflow::Ellipsis)
         };
         let top_row_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            FlexDirection::Row
-            AlignItems::Center
-            JustifyContent::SpaceBetween
-            Gap::new(4.0)
+            Width::Size(Length::Percent(100.0))
+            Flex::Direction(FlexDirection::Row)
+            Flex::AlignItems(AlignItems::Center)
+            Flex::JustifyContent(JustifyContent::SpaceBetween)
+            Space::Gap(Length::Number(4.0))
         };
         let actions_row_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            FlexDirection::Row
-            FlexWrap::Wrap
-            AlignItems::Center
-            JustifyContent::SpaceBetween
-            Gap::new(4.0)
+            Width::Size(Length::Percent(100.0))
+            Flex::Direction(FlexDirection::Row)
+            Flex::Wrap(FlexWrap::Wrap)
+            Flex::AlignItems(AlignItems::Center)
+            Flex::JustifyContent(JustifyContent::SpaceBetween)
+            Space::Gap(Length::Number(4.0))
         };
         let bar_card_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            FlexDirection::Column
-            Gap::new(6.0)
-            Padding::new(Edges::new(6.0, SPACE_SM, 6.0, SPACE_SM))
-            Background::new(bar_bg)
-            Border::new(lg.get_border_width().max(1.0), lp.get_border())
-            Radius::new(lg.get_radius_md())
-            FlexShrink::new(0.0)
+            Width::Size(Length::Percent(100.0))
+            Flex::Direction(FlexDirection::Column)
+            Space::Gap(Length::Number(6.0))
+            Space::Padding(Edges::new(6.0, SPACE_SM, 6.0, SPACE_SM))
+            Paint::Background(bar_bg)
+            Paint::Border(Border::new(lg.get_border_width().max(1.0), lp.get_border()))
+            Paint::Radius(Length::Number(lg.get_radius_md()))
+            Flex::Shrink(FlexFactor::None)
         };
         let bar_wrap_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            FlexDirection::Column
-            Padding::new(Edges::new(0.0, 6.0, 4.0, 6.0))
-            FlexShrink::new(0.0)
+            Width::Size(Length::Percent(100.0))
+            Flex::Direction(FlexDirection::Column)
+            Space::Padding(Edges::new(0.0, 6.0, 4.0, 6.0))
+            Flex::Shrink(FlexFactor::None)
         };
         let bar_wrap: NodeId = view! {
             column {
@@ -1272,9 +1272,9 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
         vec![bar_wrap]
     };
     let multi_select_bar_host_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FlexDirection::Column
-        FlexShrink::new(0.0)
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Column)
+        Flex::Shrink(FlexFactor::None)
     };
     let multi_select_bar_host: NodeId = view! {
         column {
@@ -1308,9 +1308,9 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
         let selected_ids: BTreeSet<String> = selected_ids_sig.get();
         if threads.is_empty() {
             let empty_style: Style = style! {
-                FontSize::new(12.0)
-                TextColor::new(lp.get_muted_foreground())
-                Padding::new(Edges::all(SPACE_SM))
+                Text::Size(Length::Number(12.0))
+                Text::Color(lp.get_muted_foreground())
+                Space::Padding(Edges::all(SPACE_SM))
             };
             let empty_lbl: &str = t(list_loc, I18N_KEY_SIDEBAR_EMPTY_THREADS);
             let empty_node: NodeId = view! {
@@ -1343,22 +1343,22 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
             }
             if show_split_headers {
                 let grp_header_style: Style = style! {
-                    Width::new(Length::Percent(100.0))
-                    FlexDirection::Row
-                    AlignItems::Center
-                    JustifyContent::SpaceBetween
-                    Padding::new(Edges::new(3.0, SPACE_SM, 1.0, SPACE_SM))
-                    FlexShrink::new(0.0)
+                    Width::Size(Length::Percent(100.0))
+                    Flex::Direction(FlexDirection::Row)
+                    Flex::AlignItems(AlignItems::Center)
+                    Flex::JustifyContent(JustifyContent::SpaceBetween)
+                    Space::Padding(Edges::new(3.0, SPACE_SM, 1.0, SPACE_SM))
+                    Flex::Shrink(FlexFactor::None)
                 };
                 let grp_title_style: Style = style! {
-                    FontSize::new(10.5)
-                    FontWeight::SemiBold
-                    TextColor::new(lp.get_muted_foreground())
+                    Text::Size(Length::Number(10.5))
+                    Text::Weight(FontWeight::SemiBold)
+                    Text::Color(lp.get_muted_foreground())
                 };
                 let grp_cnt_style: Style = style! {
-                    FontFamily::Monospace
-                    FontSize::new(10.0)
-                    TextColor::new(lp.get_muted_foreground())
+                    Text::Family(FontFamily::Monospace)
+                    Text::Size(Length::Number(10.0))
+                    Text::Color(lp.get_muted_foreground())
                 };
                 let grp_title_owned: String = group_title.to_string();
                 let grp_cnt_owned: String = format!("{}", group_items.len());
@@ -1457,7 +1457,7 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
                 let st_sel: AgentClientState = st_list.clone();
                 let consumed_click: Rc<Cell<bool>> = Rc::clone(&consumed_list);
                 let thread_id_click: String = thread_id.clone();
-                let on_select = move |_: &UiEvent| {
+                let on_select = move |_: &Event| {
                     if consumed_click.replace(false) {
                         return;
                     }
@@ -1474,53 +1474,53 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
                     FontWeight::Normal
                 };
                 let row_title_style: Style = style! {
-                    FlexGrow::new(1.0)
-                    FlexShrink::new(1.0)
-                    MinWidth::new(Length::Px(0.0))
-                    FontSize::new(13.0)
-                    title_weight
-                    TextColor::new(title_fg)
-                    Overflow::Hidden
-                    TextOverflow::Ellipsis
-                    PointerEvents::None
+                    Flex::Grow(FlexFactor::One)
+                    Flex::Shrink(FlexFactor::One)
+                    Width::Min(Length::Number(0.0))
+                    Text::Size(Length::Number(13.0))
+                    Text::Weight(title_weight)
+                    Text::Color(title_fg)
+                    Layout::Overflow(Overflow::Hidden)
+                    Text::Overflow(TextOverflow::Ellipsis)
+                    Interact::PointerEvents(PointerEvents::None)
                 };
                 let title_row_style: Style = style! {
-                    Width::new(Length::Percent(100.0))
-                    FlexDirection::Row
-                    AlignItems::Center
-                    JustifyContent::SpaceBetween
-                    Gap::new(6.0)
-                    PointerEvents::None
+                    Width::Size(Length::Percent(100.0))
+                    Flex::Direction(FlexDirection::Row)
+                    Flex::AlignItems(AlignItems::Center)
+                    Flex::JustifyContent(JustifyContent::SpaceBetween)
+                    Space::Gap(Length::Number(6.0))
+                    Interact::PointerEvents(PointerEvents::None)
                 };
                 let row_meta_style: Style = style! {
-                    Width::new(Length::Percent(100.0))
-                    FontSize::new(11.0)
-                    TextColor::new(meta_fg)
-                    Overflow::Hidden
-                    TextOverflow::Ellipsis
-                    PointerEvents::None
+                    Width::Size(Length::Percent(100.0))
+                    Text::Size(Length::Number(11.0))
+                    Text::Color(meta_fg)
+                    Layout::Overflow(Overflow::Hidden)
+                    Text::Overflow(TextOverflow::Ellipsis)
+                    Interact::PointerEvents(PointerEvents::None)
                 };
                 let item_style: Style = style! {
-                    Width::new(Length::Percent(100.0))
-                    FlexDirection::Row
-                    AlignItems::Center
-                    Gap::new(8.0)
-                    Padding::new(Edges::new(6.0, SPACE_SM, 6.0, SPACE_SM))
-                    Radius::new(row_radius)
-                    Background::new(row_bg)
-                    Border::new(row_border.get_width(), row_border.get_color())
-                    Overflow::Hidden
-                    FlexShrink::new(0.0)
-                    CursorIcon::Pointer
+                    Width::Size(Length::Percent(100.0))
+                    Flex::Direction(FlexDirection::Row)
+                    Flex::AlignItems(AlignItems::Center)
+                    Space::Gap(Length::Number(8.0))
+                    Space::Padding(Edges::new(6.0, SPACE_SM, 6.0, SPACE_SM))
+                    Paint::Radius(Length::Number(row_radius))
+                    Paint::Background(row_bg)
+                    Paint::Border(Border::new(row_border.get_width(), row_border.get_color()))
+                    Layout::Overflow(Overflow::Hidden)
+                    Flex::Shrink(FlexFactor::None)
+                    Interact::Cursor(CursorIcon::Pointer)
                 };
                 let content_col_style: Style = style! {
-                    FlexGrow::new(1.0)
-                    FlexShrink::new(1.0)
-                    MinWidth::new(Length::Px(0.0))
-                    FlexDirection::Column
-                    Gap::new(2.0)
-                    Overflow::Hidden
-                    PointerEvents::None
+                    Flex::Grow(FlexFactor::One)
+                    Flex::Shrink(FlexFactor::One)
+                    Width::Min(Length::Number(0.0))
+                    Flex::Direction(FlexDirection::Column)
+                    Space::Gap(Length::Number(2.0))
+                    Layout::Overflow(Overflow::Hidden)
+                    Interact::PointerEvents(PointerEvents::None)
                 };
                 let title_text: String = entry.get_title().clone();
                 let remote_pc_name_opt: Option<&str> = entry.get_execution_target().pc_name_ref();
@@ -1533,21 +1533,21 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
                     let remote_badge: NodeId =
                         build_remote_pc_thread_badge(pc_name, row_eff_bg, lp);
                     let row_meta_flex_style: Style = style! {
-                        FlexGrow::new(1.0)
-                        FlexShrink::new(1.0)
-                        MinWidth::new(Length::Px(0.0))
-                        FontSize::new(11.0)
-                        TextColor::new(meta_fg)
-                        Overflow::Hidden
-                        TextOverflow::Ellipsis
-                        PointerEvents::None
+                        Flex::Grow(FlexFactor::One)
+                        Flex::Shrink(FlexFactor::One)
+                        Width::Min(Length::Number(0.0))
+                        Text::Size(Length::Number(11.0))
+                        Text::Color(meta_fg)
+                        Layout::Overflow(Overflow::Hidden)
+                        Text::Overflow(TextOverflow::Ellipsis)
+                        Interact::PointerEvents(PointerEvents::None)
                     };
                     let meta_row_style: Style = style! {
-                        Width::new(Length::Percent(100.0))
-                        FlexDirection::Row
-                        AlignItems::Center
-                        Gap::new(5.0)
-                        PointerEvents::None
+                        Width::Size(Length::Percent(100.0))
+                        Flex::Direction(FlexDirection::Row)
+                        Flex::AlignItems(AlignItems::Center)
+                        Space::Gap(Length::Number(5.0))
+                        Interact::PointerEvents(PointerEvents::None)
                     };
                     view! {
                         column {
@@ -1643,12 +1643,12 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
         rows
     };
     let list_col_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FlexDirection::Column
-        FlexGrow::new(1.0)
-        Gap::new(3.0)
-        Padding::new(Edges::new(2.0, 6.0, SPACE_SM, 6.0))
-        FlexShrink::new(0.0)
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Column)
+        Flex::Grow(FlexFactor::One)
+        Space::Gap(Length::Number(3.0))
+        Space::Padding(Edges::new(2.0, 6.0, SPACE_SM, 6.0))
+        Flex::Shrink(FlexFactor::None)
     };
     let thread_list_col: NodeId = view! {
         column {
@@ -1662,7 +1662,7 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
         }
     };
     let st_models: AgentClientState = state.clone();
-    let on_models = move |_: &UiEvent| {
+    let on_models = move |_: &Event| {
         st_models.exit_history_multi_select();
         st_models.close_overlay(OverlayLayer::TabletHistoryDrawer);
         st_models.push_overlay(OverlayLayer::ModelsModal);
@@ -1675,7 +1675,7 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
         on_models,
     );
     let st_settings: AgentClientState = state.clone();
-    let on_settings = move |_: &UiEvent| {
+    let on_settings = move |_: &Event| {
         st_settings.exit_history_multi_select();
         st_settings.close_overlay(OverlayLayer::TabletHistoryDrawer);
         st_settings.push_overlay(OverlayLayer::SettingsModal);
@@ -1688,13 +1688,13 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
         on_settings,
     );
     let footer_row_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FlexDirection::Row
-        AlignItems::Center
-        JustifyContent::Start
-        Gap::new(6.0)
-        Padding::new(Edges::new(6.0, SPACE_SM, 6.0, SPACE_SM))
-        FlexShrink::new(0.0)
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Row)
+        Flex::AlignItems(AlignItems::Center)
+        Flex::JustifyContent(JustifyContent::Start)
+        Space::Gap(Length::Number(6.0))
+        Space::Padding(Edges::new(6.0, SPACE_SM, 6.0, SPACE_SM))
+        Flex::Shrink(FlexFactor::None)
     };
     let utility_footer: NodeId = view! {
         row {
@@ -1707,19 +1707,19 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
     let safe_hist_sig: Signal<SafeAreaInsets> = ctx.get_safe_area();
     let init_hist_bottom: f32 = safe_hist_sig.get_untracked().get_bottom().max(0.0);
     let pane_inner_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        MinHeight::new(Length::Percent(100.0))
-        Padding::new(Edges::new(0.0, 0.0, init_hist_bottom, 0.0))
-        FlexDirection::Column
-        FlexShrink::new(0.0)
+        Width::Size(Length::Percent(100.0))
+        Height::Min(Length::Percent(100.0))
+        Space::Padding(Edges::new(0.0, 0.0, init_hist_bottom, 0.0))
+        Flex::Direction(FlexDirection::Column)
+        Flex::Shrink(FlexFactor::None)
     };
     let pane_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        Height::new(Length::Percent(100.0))
-        MinHeight::new(Length::Px(0.0))
-        FlexDirection::Column
-        Overflow::Scroll
-        Background::new(pal.get_card())
+        Width::Size(Length::Percent(100.0))
+        Height::Size(Length::Percent(100.0))
+        Height::Min(Length::Number(0.0))
+        Flex::Direction(FlexDirection::Column)
+        Layout::Overflow(Overflow::Scroll)
+        Paint::Background(pal.get_card())
     };
     let mut pane_inner_node: NodeId = NodeId::default();
     let pane_node: NodeId = view! {

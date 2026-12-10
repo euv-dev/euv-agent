@@ -1,7 +1,9 @@
 mod all_plugins_contracts;
 mod catalog;
 mod core_lock;
+mod memory;
 mod optional_toggle;
+mod replay;
 mod rich_plugins;
 
 use std::{

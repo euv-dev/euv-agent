@@ -653,7 +653,7 @@ fn parse_mcp_json_entries(
                 continue;
             };
             let command: String = entry
-                .get("command")
+                .get(MCP_CONFIG_KEY_COMMAND)
                 .and_then(|v: &Value| v.as_str())
                 .unwrap_or("")
                 .to_string();
@@ -685,7 +685,7 @@ fn parse_mcp_json_entries(
                 (MCP_TRANSPORT_UNKNOWN.to_string(), String::new())
             };
             let args: Vec<String> = entry
-                .get("args")
+                .get(MCP_CONFIG_KEY_ARGS)
                 .and_then(|v: &Value| v.as_array())
                 .map(|arr: &Vec<Value>| {
                     arr.iter()
@@ -700,11 +700,11 @@ fn parse_mcp_json_entries(
                 .unwrap_or_default();
             env_keys.sort();
             let disabled: bool = entry
-                .get("disabled")
+                .get(MCP_CONFIG_KEY_DISABLED)
                 .and_then(|v: &Value| v.as_bool())
                 .unwrap_or(false)
                 || entry
-                    .get("enabled")
+                    .get(MCP_CONFIG_KEY_ENABLED)
                     .and_then(|v: &Value| v.as_bool())
                     .map(|en: bool| !en)
                     .unwrap_or(false);
@@ -744,13 +744,15 @@ fn parse_mcp_toml_entries(
     let mut args: Vec<String> = Vec::new();
     let mut env_keys: Vec<String> = Vec::new();
     let mut disabled: bool = false;
-    let flush = |st: &mut ProgressiveContextState,
-                 name_opt: &mut Option<String>,
-                 cmd: &mut String,
-                 u: &mut String,
-                 a: &mut Vec<String>,
-                 ek: &mut Vec<String>,
-                 dis: &mut bool| {
+    let flush: McpTomlFlush = |st: &mut ProgressiveContextState,
+                               name_opt: &mut Option<String>,
+                               source_path: &str,
+                               scope: RuleScope,
+                               cmd: &mut String,
+                               u: &mut String,
+                               a: &mut Vec<String>,
+                               ek: &mut Vec<String>,
+                               dis: &mut bool| {
         if let Some(name) = name_opt.take() {
             let (transport, target): (String, String) = if !cmd.is_empty() {
                 (MCP_TRANSPORT_STDIO.to_string(), cmd.clone())
@@ -787,6 +789,8 @@ fn parse_mcp_toml_entries(
                         flush(
                             state,
                             &mut current_name,
+                            source_path,
+                            scope,
                             &mut command,
                             &mut url,
                             &mut args,
@@ -800,6 +804,8 @@ fn parse_mcp_toml_entries(
                     flush(
                         state,
                         &mut current_name,
+                        source_path,
+                        scope,
                         &mut command,
                         &mut url,
                         &mut args,
@@ -813,6 +819,8 @@ fn parse_mcp_toml_entries(
                 flush(
                     state,
                     &mut current_name,
+                    source_path,
+                    scope,
                     &mut command,
                     &mut url,
                     &mut args,
@@ -837,13 +845,15 @@ fn parse_mcp_toml_entries(
             }
             continue;
         }
-        if key == "command" {
+        if key == MCP_CONFIG_KEY_COMMAND {
             command = val.trim_matches('"').to_string();
         } else if key == "url" {
             url = val.trim_matches('"').to_string();
-        } else if (key == "enabled" && val == "false") || (key == "disabled" && val == "true") {
+        } else if (key == MCP_CONFIG_KEY_ENABLED && val == MCP_TOML_BOOL_FALSE)
+            || (key == MCP_CONFIG_KEY_DISABLED && val == MCP_TOML_BOOL_TRUE)
+        {
             disabled = true;
-        } else if key == "args" && val.starts_with('[') && val.ends_with(']') {
+        } else if key == MCP_CONFIG_KEY_ARGS && val.starts_with('[') && val.ends_with(']') {
             let inner: &str = &val[1..val.len() - 1];
             args = inner
                 .split(',')
@@ -855,6 +865,8 @@ fn parse_mcp_toml_entries(
     flush(
         state,
         &mut current_name,
+        source_path,
+        scope,
         &mut command,
         &mut url,
         &mut args,

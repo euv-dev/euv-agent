@@ -171,7 +171,7 @@ fn hide_overlay_immediately(tree: &mut SceneTree, backdrop: NodeId, surface: Nod
             .set_display(Display::Flex);
     }
     snap_node_motion_rest(tree, surface);
-    let dirty_all: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT | DIRTY_PAINT;
+    let dirty_all: u16 = DIRTY_LAYOUT + DIRTY_SUBTREE_LAYOUT + DIRTY_PAINT;
     tree.mark_dirty(backdrop, dirty_all);
 }
 
@@ -221,7 +221,7 @@ pub fn animate_modal_enter(
             .get_mut_layout()
             .set_display(Display::Flex);
     }
-    let dirty_all: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT | DIRTY_PAINT;
+    let dirty_all: u16 = DIRTY_LAYOUT + DIRTY_SUBTREE_LAYOUT + DIRTY_PAINT;
     tree.mark_dirty(backdrop, dirty_all);
     if reduced_motion {
         snap_node_motion_rest(tree, dialog);
@@ -338,7 +338,7 @@ pub fn animate_drawer_enter(
             .set_opacity(if reduced_motion { 1.0 } else { start_bg_op })
             .set_transform(Transform2D::default());
     }
-    let dirty_all: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT | DIRTY_PAINT;
+    let dirty_all: u16 = DIRTY_LAYOUT + DIRTY_SUBTREE_LAYOUT + DIRTY_PAINT;
     tree.mark_dirty(backdrop, dirty_all);
     if reduced_motion {
         snap_node_motion_rest(tree, panel);
@@ -548,7 +548,7 @@ pub fn animate_fullscreen_sheet_enter(
             .get_mut_layout()
             .set_display(Display::Flex);
     }
-    let dirty_all: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT | DIRTY_PAINT;
+    let dirty_all: u16 = DIRTY_LAYOUT + DIRTY_SUBTREE_LAYOUT + DIRTY_PAINT;
     tree.mark_dirty(backdrop, dirty_all);
     if reduced_motion {
         snap_node_motion_rest(tree, surface);

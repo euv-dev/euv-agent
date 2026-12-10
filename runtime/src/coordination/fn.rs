@@ -1038,7 +1038,7 @@ pub fn preflight_validate_tool_call(
         .unwrap_or_else(|| normalized_json.clone());
     let mut result: PreFlightValidationResult =
         PreFlightValidationResult::new(repaired.clone(), normalized_json, was_repaired, target_key);
-    let get_non_empty = |key: &str| -> Option<String> {
+    let get_non_empty: &(dyn Fn(&str) -> Option<String> + '_) = &|key: &str| -> Option<String> {
         repaired
             .get(key)
             .and_then(|v: &Value| v.as_str())

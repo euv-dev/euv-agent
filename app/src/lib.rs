@@ -24,7 +24,7 @@ pub use {
     web_runtime::*,
 };
 
-pub use {euv_agent_kernel::*, euv_agent_plugins::*};
+pub use {euv::safe_clamp_f32, euv_agent_kernel::*, euv_agent_plugins::*};
 
 #[cfg(target_arch = "wasm32")]
 use euv_automation::install_wasm_ai_protocol_bridge;
@@ -37,13 +37,15 @@ use std::borrow::Cow;
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 use std::process::{Command, Output};
 use std::{
+    any::Any,
     cell::{Cell, Ref, RefCell, RefMut},
     collections::{BTreeMap, BTreeSet, HashMap},
-    f32::consts::PI,
+    f32::consts::{PI, TAU},
     ffi::OsStr,
     fs,
     io::Read,
     mem::take,
+    panic::{AssertUnwindSafe, catch_unwind},
     path::{Path, PathBuf},
     rc::Rc,
     str::{SplitWhitespace, from_utf8},
@@ -73,9 +75,9 @@ use wasm_bindgen_futures::{JsFuture, spawn_local};
 #[cfg(target_arch = "wasm32")]
 use web_sys::{
     AbortController, Blob, BlobPropertyBag, CanvasRenderingContext2d, Clipboard, Document, DomRect,
-    Element, Event, EventTarget, FileList, FileReader, Headers, HtmlAnchorElement,
-    HtmlCanvasElement, HtmlElement, HtmlInputElement, HtmlVideoElement, ImageData, KeyboardEvent,
-    MediaQueryList, MediaStream, MediaStreamConstraints, MediaStreamTrack, Navigator, Node,
+    Element, EventTarget, FileList, FileReader, Headers, HtmlAnchorElement, HtmlCanvasElement,
+    HtmlElement, HtmlInputElement, HtmlVideoElement, ImageData, KeyboardEvent, MediaQueryList,
+    MediaStream, MediaStreamConstraints, MediaStreamTrack, Navigator, Node,
     ReadableStreamDefaultReader, Request, RequestInit, RequestMode, Response, Storage, Url,
     WheelEvent, Window, window,
 };
@@ -83,7 +85,7 @@ use {
     chrono::Local,
     euv::*,
     euv_agent_protocol::*,
-    euv_agent_runtime::*,
+    euv_agent_runtime::{safe_rwlock_read, safe_rwlock_write, *},
     euv_ui::*,
     flate2::read::ZlibDecoder,
     lombok_macros::{CustomDebug, Data, New},

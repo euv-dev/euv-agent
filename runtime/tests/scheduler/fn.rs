@@ -16,6 +16,66 @@ where
     true
 }
 
+fn assert_scheduler_wait_preserves_raced_wakeup(expected: RunOutcome) {
+    let rt: Runtime = Builder::new_current_thread().enable_time().build().unwrap();
+    rt.block_on(async {
+        let slot: Arc<RwLock<Option<RunOutcome>>> = Arc::new(RwLock::new(None));
+        let notify: Arc<Notify> = Arc::new(Notify::new());
+        let hook_slot: Arc<RwLock<Option<RunOutcome>>> = slot.clone();
+        let hook_notify: Arc<Notify> = notify.clone();
+        let mut hook_outcome: Option<RunOutcome> = Some(expected.clone());
+        let actual: RunOutcome = timeout(
+            Duration::from_millis(250),
+            scheduler::wait_for_run_outcome(&slot, &notify, move || {
+                let mut guard: RwLockWriteGuard<'_, Option<RunOutcome>> =
+                    hook_slot.try_write().unwrap();
+                *guard = hook_outcome.take();
+                drop(guard);
+                hook_notify.notify_waiters();
+            }),
+        )
+        .await
+        .expect("scheduler outcome wakeup must not be lost");
+        match (actual, expected) {
+            (RunOutcome::Succeeded(actual), RunOutcome::Succeeded(expected)) => {
+                assert_eq!(actual, expected);
+            }
+            (RunOutcome::Failed(actual), RunOutcome::Failed(expected)) => {
+                assert_eq!(actual, expected);
+            }
+            (RunOutcome::TimedOut(actual), RunOutcome::TimedOut(expected)) => {
+                assert_eq!(actual, expected);
+            }
+            (RunOutcome::Cancelled(actual), RunOutcome::Cancelled(expected)) => {
+                assert_eq!(actual, expected);
+            }
+            other => panic!("unexpected outcome pair: {other:?}"),
+        }
+    });
+}
+
+#[test]
+fn scheduler_wait_preserves_raced_success_wakeup() {
+    assert_scheduler_wait_preserves_raced_wakeup(RunOutcome::Succeeded(
+        ScheduleRunOutput::from_text("success".to_string()),
+    ));
+}
+
+#[test]
+fn scheduler_wait_preserves_raced_failure_wakeup() {
+    assert_scheduler_wait_preserves_raced_wakeup(RunOutcome::Failed("failure".to_string()));
+}
+
+#[test]
+fn scheduler_wait_preserves_raced_timeout_wakeup() {
+    assert_scheduler_wait_preserves_raced_wakeup(RunOutcome::TimedOut("timeout".to_string()));
+}
+
+#[test]
+fn scheduler_wait_preserves_raced_cancel_wakeup() {
+    assert_scheduler_wait_preserves_raced_wakeup(RunOutcome::Cancelled("cancel".to_string()));
+}
+
 fn make_armed_task(
     id: &str,
     interval_secs: u64,

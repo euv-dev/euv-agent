@@ -18,3 +18,21 @@ pub const ERR_RESOURCE_NOT_FOUND: &str = "requested Tier 2 progressive resource 
 
 /// Namespace prefix applied to Tier 0 skill identifiers contributed by enabled plugins.
 pub const PLUGIN_SKILL_ID_PREFIX: &str = "plugin:";
+
+/// JSON and TOML key selecting an MCP server command.
+pub const MCP_CONFIG_KEY_COMMAND: &str = "command";
+
+/// JSON and TOML key selecting MCP server command arguments.
+pub const MCP_CONFIG_KEY_ARGS: &str = "args";
+
+/// JSON and TOML key disabling an MCP server.
+pub const MCP_CONFIG_KEY_DISABLED: &str = "disabled";
+
+/// JSON and TOML key enabling an MCP server.
+pub const MCP_CONFIG_KEY_ENABLED: &str = "enabled";
+
+/// TOML boolean value that disables an MCP server.
+pub const MCP_TOML_BOOL_FALSE: &str = "false";
+
+/// TOML boolean value that enables an MCP server.
+pub const MCP_TOML_BOOL_TRUE: &str = "true";

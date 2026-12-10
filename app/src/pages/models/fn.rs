@@ -106,9 +106,9 @@ pub(crate) fn render_models_modal_body(state: &AgentClientState, tokens: ThemeTo
         let store: ModelConfigStore = store_sig.get();
         if store.get_profiles().is_empty() {
             let empty_style: Style = style! {
-                FontSize::new(12.0)
-                TextColor::new(live_tok.get_palette().get_muted_foreground())
-                Padding::new(Edges::new(2.0, 0.0, 2.0, 0.0))
+                Text::Size(Length::Number(12.0))
+                Text::Color(live_tok.get_palette().get_muted_foreground())
+                Space::Padding(Edges::new(2.0, 0.0, 2.0, 0.0))
             };
             let empty_hint: NodeId = view! {
                 text {
@@ -124,17 +124,17 @@ pub(crate) fn render_models_modal_body(state: &AgentClientState, tokens: ThemeTo
             let is_active: bool = profile.get_id().as_str() == active_id;
             let pid_use: String = profile.get_id().clone();
             let st_use: AgentClientState = st_saved.clone();
-            let on_use = move |_: &UiEvent| {
+            let on_use = move |_: &Event| {
                 let _: bool = st_use.select_model_profile(&pid_use);
             };
             let prof_edit: ModelProviderProfile = profile.clone();
             let st_edit: AgentClientState = st_saved.clone();
-            let on_edit = move |_: &UiEvent| {
+            let on_edit = move |_: &Event| {
                 st_edit.load_profile_into_form(&prof_edit);
             };
             let pid_del: String = profile.get_id().clone();
             let st_del: AgentClientState = st_saved.clone();
-            let on_del = move |_: &UiEvent| {
+            let on_del = move |_: &Event| {
                 st_del.delete_model_profile(&pid_del);
             };
             let use_ctrl: NodeId = if is_active {
@@ -147,8 +147,8 @@ pub(crate) fn render_models_modal_body(state: &AgentClientState, tokens: ThemeTo
                 }
             } else {
                 let use_btn_style: Style = style! {
-                    Width::new(Length::FitContent)
-                    FlexShrink::new(0.0)
+                    Width::Size(Length::FitContent)
+                    Flex::Shrink(FlexFactor::None)
                 };
                 view! {
                     EuvButton {
@@ -175,10 +175,10 @@ pub(crate) fn render_models_modal_body(state: &AgentClientState, tokens: ThemeTo
                 on_del,
             );
             let ctrl_row_style: Style = style! {
-                FlexDirection::Row
-                AlignItems::Center
-                Gap::new(SPACE_XS)
-                FlexShrink::new(0.0)
+                Flex::Direction(FlexDirection::Row)
+                Flex::AlignItems(AlignItems::Center)
+                Space::Gap(Length::Number(SPACE_XS))
+                Flex::Shrink(FlexFactor::None)
             };
             let controls: NodeId = view! {
                 row {
@@ -200,7 +200,7 @@ pub(crate) fn render_models_modal_body(state: &AgentClientState, tokens: ThemeTo
                 profile.normalized_base_url()
             );
             let no_shrink_style: Style = style! {
-                FlexShrink::new(0.0)
+                Flex::Shrink(FlexFactor::None)
             };
             let row_node: NodeId = view! {
                 EuvSettingRow {
@@ -216,10 +216,10 @@ pub(crate) fn render_models_modal_body(state: &AgentClientState, tokens: ThemeTo
         rows
     };
     let saved_col_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FlexDirection::Column
-        Gap::new(SPACE_XS)
-        FlexShrink::new(0.0)
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Column)
+        Space::Gap(Length::Number(SPACE_XS))
+        Flex::Shrink(FlexFactor::None)
     };
     let saved_host: NodeId = view! {
         column {
@@ -229,7 +229,7 @@ pub(crate) fn render_models_modal_body(state: &AgentClientState, tokens: ThemeTo
     };
     let loc: AppLocale = state.active_locale_untracked();
     let saved_no_shrink: Style = style! {
-        FlexShrink::new(0.0)
+        Flex::Shrink(FlexFactor::None)
     };
     let saved_section: NodeId = view! {
         EuvSection {
@@ -254,20 +254,20 @@ pub(crate) fn render_models_modal_body(state: &AgentClientState, tokens: ThemeTo
         tokens,
     );
     let pair_cell_style: Style = style! {
-        FlexGrow::new(1.0)
-        FlexShrink::new(1.0)
-        FlexBasis::new(Length::Px(MOD_PAIR_FIELD_MIN_PX))
-        MinWidth::new(Length::Px(MOD_PAIR_FIELD_MIN_PX))
-        MaxWidth::new(Length::Percent(100.0))
-        FlexDirection::Column
+        Flex::Grow(FlexFactor::One)
+        Flex::Shrink(FlexFactor::One)
+        Flex::Basis(Length::Number(MOD_PAIR_FIELD_MIN_PX))
+        Width::Min(Length::Number(MOD_PAIR_FIELD_MIN_PX))
+        Width::Max(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Column)
     };
     let pair_row_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FlexDirection::Row
-        FlexWrap::Wrap
-        AlignItems::Start
-        Gap::new(SPACE_SM)
-        FlexShrink::new(0.0)
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Row)
+        Flex::Wrap(FlexWrap::Wrap)
+        Flex::AlignItems(AlignItems::Start)
+        Space::Gap(Length::Number(SPACE_SM))
+        Flex::Shrink(FlexFactor::None)
     };
     let id_name_row: NodeId = view! {
         row {
@@ -382,12 +382,12 @@ pub(crate) fn render_models_modal_body(state: &AgentClientState, tokens: ThemeTo
         }
     };
     let st_save: AgentClientState = state.clone();
-    let on_save = move |_: &UiEvent| {
+    let on_save = move |_: &Event| {
         let _: Result<(), String> = st_save.save_model_form_and_activate();
     };
     let save_btn_style: Style = style! {
-        Width::new(Length::FitContent)
-        FlexShrink::new(0.0)
+        Width::Size(Length::FitContent)
+        Flex::Shrink(FlexFactor::None)
     };
     let save_btn: NodeId = view! {
         EuvButton {
@@ -399,7 +399,7 @@ pub(crate) fn render_models_modal_body(state: &AgentClientState, tokens: ThemeTo
         }
     };
     let st_fetch: AgentClientState = state.clone();
-    let on_fetch = move |_: &UiEvent| {
+    let on_fetch = move |_: &Event| {
         st_fetch.fetch_models_from_form();
     };
     let fetch_btn: NodeId = mount_icon_action_btn(
@@ -410,7 +410,7 @@ pub(crate) fn render_models_modal_body(state: &AgentClientState, tokens: ThemeTo
         on_fetch,
     );
     let st_test: AgentClientState = state.clone();
-    let on_test = move |_: &UiEvent| {
+    let on_test = move |_: &Event| {
         st_test.test_connection_from_form();
     };
     let test_btn: NodeId = mount_icon_action_btn(
@@ -446,9 +446,9 @@ pub(crate) fn render_models_modal_body(state: &AgentClientState, tokens: ThemeTo
         vec![alert]
     };
     let notice_col_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FlexDirection::Column
-        FlexShrink::new(0.0)
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Column)
+        Flex::Shrink(FlexFactor::None)
     };
     let notice_host: NodeId = view! {
         column {
@@ -465,14 +465,14 @@ pub(crate) fn render_models_modal_body(state: &AgentClientState, tokens: ThemeTo
             return Vec::new();
         }
         let chip_btn_style: Style = style! {
-            Width::new(Length::FitContent)
-            FlexShrink::new(0.0)
+            Width::Size(Length::FitContent)
+            Flex::Shrink(FlexFactor::None)
         };
         let mut chip_nodes: Vec<NodeId> = Vec::with_capacity(list.len().min(24));
         for model_name in list.into_iter().take(24) {
             let pick: String = model_name.clone();
             let target_sig: Signal<String> = model_id_sig;
-            let on_pick = move |_: &UiEvent| {
+            let on_pick = move |_: &Event| {
                 let _: bool = target_sig.set_if_changed(pick.clone());
             };
             let btn: NodeId = view! {
@@ -488,11 +488,11 @@ pub(crate) fn render_models_modal_body(state: &AgentClientState, tokens: ThemeTo
             chip_nodes.push(btn);
         }
         let chip_row_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            FlexDirection::Row
-            FlexWrap::Wrap
-            AlignItems::Center
-            Gap::new(SPACE_XS)
+            Width::Size(Length::Percent(100.0))
+            Flex::Direction(FlexDirection::Row)
+            Flex::Wrap(FlexWrap::Wrap)
+            Flex::AlignItems(AlignItems::Center)
+            Space::Gap(Length::Number(SPACE_XS))
         };
         let chip_row: NodeId = view! {
             row {
@@ -509,7 +509,7 @@ pub(crate) fn render_models_modal_body(state: &AgentClientState, tokens: ThemeTo
             (),
         );
         let sec_no_shrink: Style = style! {
-            FlexShrink::new(0.0)
+            Flex::Shrink(FlexFactor::None)
         };
         let sec: NodeId = view! {
             EuvSection {
@@ -522,9 +522,9 @@ pub(crate) fn render_models_modal_body(state: &AgentClientState, tokens: ThemeTo
         vec![sec]
     };
     let disc_col_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FlexDirection::Column
-        FlexShrink::new(0.0)
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Column)
+        Flex::Shrink(FlexFactor::None)
     };
     let discovered_host: NodeId = view! {
         column {
@@ -533,7 +533,7 @@ pub(crate) fn render_models_modal_body(state: &AgentClientState, tokens: ThemeTo
         }
     };
     let editor_no_shrink: Style = style! {
-        FlexShrink::new(0.0)
+        Flex::Shrink(FlexFactor::None)
     };
     let editor_section: NodeId = view! {
         EuvSection {
@@ -552,11 +552,11 @@ pub(crate) fn render_models_modal_body(state: &AgentClientState, tokens: ThemeTo
         }
     };
     let body_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FlexDirection::Column
-        Gap::new(SPACE_SM)
-        Padding::new(Edges::new(0.0, 0.0, SPACE_SM, 0.0))
-        FlexShrink::new(0.0)
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Column)
+        Space::Gap(Length::Number(SPACE_SM))
+        Space::Padding(Edges::new(0.0, 0.0, SPACE_SM, 0.0))
+        Flex::Shrink(FlexFactor::None)
     };
     view! {
         column {

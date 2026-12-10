@@ -86,7 +86,7 @@ fn mount_skills_pill_btn<F>(
     on_click: F,
 ) -> NodeId
 where
-    F: Fn(&UiEvent) + 'static,
+    F: Fn(&Event) + 'static,
 {
     let init_tok: ThemeTokens = live_tokens_untracked(tokens);
     let pal: ThemePalette = init_tok.get_palette();
@@ -94,49 +94,49 @@ where
     let (idle_bg, hover_bg, fg, border_col): (Color, Color, Color, Color) =
         skills_pill_colors(pal, tone);
     let lbl_style: Style = style! {
-        FontSize::new(SKILLS_PILL_FONT_PX)
-        FontWeight::Medium
-        TextColor::new(fg)
-        Overflow::Hidden
-        TextOverflow::Ellipsis
-        PointerEvents::None
+        Text::Size(Length::Number(SKILLS_PILL_FONT_PX))
+        Text::Weight(FontWeight::Medium)
+        Text::Color(fg)
+        Layout::Overflow(Overflow::Hidden)
+        Text::Overflow(TextOverflow::Ellipsis)
+        Interact::PointerEvents(PointerEvents::None)
     };
     let btn_style: Style = if fill_width {
         style! {
-            FlexGrow::new(1.0)
-            FlexShrink::new(1.0)
-            FlexBasis::new(Length::Px(0.0))
-            MinWidth::new(Length::Px(0.0))
-            Height::new(Length::Px(SKILLS_PILL_HEIGHT_PX))
-            FlexDirection::Row
-            AlignItems::Center
-            JustifyContent::Center
-            Padding::new(Edges::new(0.0, SKILLS_PILL_PAD_X_PX, 0.0, SKILLS_PILL_PAD_X_PX))
-            Background::new(idle_bg)
-            Border::new(geo.get_border_width(), border_col)
-            Radius::new(RADIUS_PILL)
-            Overflow::Hidden
-            CursorIcon::Pointer
+            Flex::Grow(FlexFactor::One)
+            Flex::Shrink(FlexFactor::One)
+            Flex::Basis(Length::Number(0.0))
+            Width::Min(Length::Number(0.0))
+            Height::Size(Length::Number(SKILLS_PILL_HEIGHT_PX))
+            Flex::Direction(FlexDirection::Row)
+            Flex::AlignItems(AlignItems::Center)
+            Flex::JustifyContent(JustifyContent::Center)
+            Space::Padding(Edges::new(0.0, SKILLS_PILL_PAD_X_PX, 0.0, SKILLS_PILL_PAD_X_PX))
+            Paint::Background(idle_bg)
+            Paint::Border(Border::new(geo.get_border_width(), border_col))
+            Paint::Radius(Length::Number(RADIUS_PILL))
+            Layout::Overflow(Overflow::Hidden)
+            Interact::Cursor(CursorIcon::Pointer)
         }
     } else {
         style! {
-            Width::new(Length::FitContent)
-            Height::new(Length::Px(SKILLS_PILL_HEIGHT_PX))
-            FlexDirection::Row
-            AlignItems::Center
-            JustifyContent::Center
-            Padding::new(Edges::new(0.0, SKILLS_PILL_PAD_X_PX, 0.0, SKILLS_PILL_PAD_X_PX))
-            Background::new(idle_bg)
-            Border::new(geo.get_border_width(), border_col)
-            Radius::new(RADIUS_PILL)
-            CursorIcon::Pointer
-            FlexShrink::new(0.0)
+            Width::Size(Length::FitContent)
+            Height::Size(Length::Number(SKILLS_PILL_HEIGHT_PX))
+            Flex::Direction(FlexDirection::Row)
+            Flex::AlignItems(AlignItems::Center)
+            Flex::JustifyContent(JustifyContent::Center)
+            Space::Padding(Edges::new(0.0, SKILLS_PILL_PAD_X_PX, 0.0, SKILLS_PILL_PAD_X_PX))
+            Paint::Background(idle_bg)
+            Paint::Border(Border::new(geo.get_border_width(), border_col))
+            Paint::Radius(Length::Number(RADIUS_PILL))
+            Interact::Cursor(CursorIcon::Pointer)
+            Flex::Shrink(FlexFactor::None)
         }
     };
     let hover_paint: PaintStyle = style! {
-        Background::new(hover_bg)
-        Border::new(geo.get_border_width(), border_col)
-        Radius::new(RADIUS_PILL)
+        Paint::Background(hover_bg)
+        Paint::Border(Border::new(geo.get_border_width(), border_col))
+        Paint::Radius(Length::Number(RADIUS_PILL))
     }
     .get_paint();
     let mut lbl_node: NodeId = NodeId::default();
@@ -167,9 +167,9 @@ where
             let (next_idle, next_hov, next_fg, next_border): (Color, Color, Color, Color) =
                 skills_pill_colors(lp, tone);
             let next_hover: PaintStyle = style! {
-                Background::new(next_hov)
-                Border::new(lg.get_border_width(), next_border)
-                Radius::new(RADIUS_PILL)
+                Paint::Background(next_hov)
+                Paint::Border(Border::new(lg.get_border_width(), next_border))
+                Paint::Radius(Length::Number(RADIUS_PILL))
             }
             .get_paint();
             handle_theme.with_write(
@@ -378,41 +378,41 @@ fn mount_conflict_side_box(
         }
     };
     let box_style: Style = style! {
-        FlexGrow::new(1.0)
-        FlexShrink::new(1.0)
-        MinWidth::new(Length::Px(140.0))
-        FlexDirection::Column
-        Gap::new(4.0)
-        Padding::new(Edges::new(SPACE_SM, SPACE_SM, SPACE_SM, SPACE_SM))
-        Background::new(pal.get_muted())
-        Border::new(geo.get_border_width(), pal.get_border())
-        Radius::new(geo.get_radius_sm())
+        Flex::Grow(FlexFactor::One)
+        Flex::Shrink(FlexFactor::One)
+        Width::Min(Length::Number(140.0))
+        Flex::Direction(FlexDirection::Column)
+        Space::Gap(Length::Number(4.0))
+        Space::Padding(Edges::new(SPACE_SM, SPACE_SM, SPACE_SM, SPACE_SM))
+        Paint::Background(pal.get_muted())
+        Paint::Border(Border::new(geo.get_border_width(), pal.get_border()))
+        Paint::Radius(Length::Number(geo.get_radius_sm()))
     };
     let hdr_row_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FlexDirection::Row
-        AlignItems::Center
-        JustifyContent::SpaceBetween
-        Gap::new(SPACE_XS)
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Row)
+        Flex::AlignItems(AlignItems::Center)
+        Flex::JustifyContent(JustifyContent::SpaceBetween)
+        Space::Gap(Length::Number(SPACE_XS))
     };
     let hdr_txt_style: Style = style! {
-        FontSize::new(11.5)
-        FontWeight::SemiBold
-        TextColor::new(pal.get_foreground())
+        Text::Size(Length::Number(11.5))
+        Text::Weight(FontWeight::SemiBold)
+        Text::Color(pal.get_foreground())
     };
     let desc_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FontSize::new(12.0)
-        TextColor::new(pal.get_foreground())
-        Overflow::Hidden
-        TextOverflow::Ellipsis
+        Width::Size(Length::Percent(100.0))
+        Text::Size(Length::Number(12.0))
+        Text::Color(pal.get_foreground())
+        Layout::Overflow(Overflow::Hidden)
+        Text::Overflow(TextOverflow::Ellipsis)
     };
     let detail_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FontSize::new(11.0)
-        TextColor::new(pal.get_muted_foreground())
-        Overflow::Hidden
-        TextOverflow::Ellipsis
+        Width::Size(Length::Percent(100.0))
+        Text::Size(Length::Number(11.0))
+        Text::Color(pal.get_muted_foreground())
+        Layout::Overflow(Overflow::Hidden)
+        Text::Overflow(TextOverflow::Ellipsis)
     };
     let heading_owned: String = heading.to_string();
     view! {
@@ -499,7 +499,7 @@ fn mount_skill_conflict_card(
     );
     let conflict_keep: SkillNameConflict = conflict.clone();
     let st_keep: AgentClientState = state.clone();
-    let on_keep = move |_: &UiEvent| {
+    let on_keep = move |_: &Event| {
         let store: DotAgentsSkillStore = skill_store_for_state(&st_keep);
         match store.resolve_conflict(&conflict_keep, SkillCollisionResolution::KeepExisting) {
             Ok(_) => {
@@ -522,7 +522,7 @@ fn mount_skill_conflict_card(
     );
     let conflict_over: SkillNameConflict = conflict.clone();
     let st_over: AgentClientState = state.clone();
-    let on_overwrite = move |_: &UiEvent| {
+    let on_overwrite = move |_: &Event| {
         let store: DotAgentsSkillStore = skill_store_for_state(&st_over);
         match store.resolve_conflict(&conflict_over, SkillCollisionResolution::OverwriteIncoming) {
             Ok(Some(item)) => {
@@ -555,7 +555,7 @@ fn mount_skill_conflict_card(
     );
     let conflict_ren: SkillNameConflict = conflict.clone();
     let st_ren: AgentClientState = state.clone();
-    let on_rename = move |_: &UiEvent| {
+    let on_rename = move |_: &Event| {
         let store: DotAgentsSkillStore = skill_store_for_state(&st_ren);
         match store.resolve_conflict(&conflict_ren, SkillCollisionResolution::AutoRename) {
             Ok(Some(item)) => {
@@ -591,44 +591,44 @@ fn mount_skill_conflict_card(
         on_rename,
     );
     let card_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FlexDirection::Column
-        Gap::new(SPACE_SM)
-        Padding::new(Edges::new(SPACE_SM, SPACE_MD, SPACE_SM, SPACE_MD))
-        Background::new(pal.get_card())
-        Border::new(geo.get_border_width(), pal.get_warning())
-        Radius::new(geo.get_radius_md())
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Column)
+        Space::Gap(Length::Number(SPACE_SM))
+        Space::Padding(Edges::new(SPACE_SM, SPACE_MD, SPACE_SM, SPACE_MD))
+        Paint::Background(pal.get_card())
+        Paint::Border(Border::new(geo.get_border_width(), pal.get_warning()))
+        Paint::Radius(Length::Number(geo.get_radius_md()))
     };
     let top_row_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FlexDirection::Row
-        FlexWrap::Wrap
-        AlignItems::Center
-        JustifyContent::SpaceBetween
-        Gap::new(SPACE_XS)
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Row)
+        Flex::Wrap(FlexWrap::Wrap)
+        Flex::AlignItems(AlignItems::Center)
+        Flex::JustifyContent(JustifyContent::SpaceBetween)
+        Space::Gap(Length::Number(SPACE_XS))
     };
     let title_style: Style = style! {
-        FontSize::new(13.0)
-        FontWeight::SemiBold
-        TextColor::new(pal.get_foreground())
+        Text::Size(Length::Number(13.0))
+        Text::Weight(FontWeight::SemiBold)
+        Text::Color(pal.get_foreground())
     };
     let sub_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FontSize::new(11.5)
-        TextColor::new(pal.get_muted_foreground())
+        Width::Size(Length::Percent(100.0))
+        Text::Size(Length::Number(11.5))
+        Text::Color(pal.get_muted_foreground())
     };
     let compare_row_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FlexDirection::Row
-        FlexWrap::Wrap
-        AlignItems::Stretch
-        Gap::new(SPACE_SM)
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Row)
+        Flex::Wrap(FlexWrap::Wrap)
+        Flex::AlignItems(AlignItems::Stretch)
+        Space::Gap(Length::Number(SPACE_SM))
     };
     let actions_row_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FlexDirection::Row
-        AlignItems::Center
-        Gap::new(6.0)
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Row)
+        Flex::AlignItems(AlignItems::Center)
+        Space::Gap(Length::Number(6.0))
     };
     let title_text: String = format!("{SKILLS_CONFLICT_TITLE}: {}", conflict.get_skill_name());
     view! {
@@ -693,7 +693,7 @@ fn mount_cross_scope_duplicate_card(
     };
     let name_ws: String = skill_name.to_string();
     let st_ws: AgentClientState = state.clone();
-    let on_keep_ws = move |_: &UiEvent| {
+    let on_keep_ws = move |_: &Event| {
         let store: DotAgentsSkillStore = skill_store_for_state(&st_ws);
         match store.resolve_cross_scope_duplicate(
             &name_ws,
@@ -722,7 +722,7 @@ fn mount_cross_scope_duplicate_card(
     );
     let name_gl: String = skill_name.to_string();
     let st_gl: AgentClientState = state.clone();
-    let on_keep_gl = move |_: &UiEvent| {
+    let on_keep_gl = move |_: &Event| {
         let store: DotAgentsSkillStore = skill_store_for_state(&st_gl);
         match store.resolve_cross_scope_duplicate(
             &name_gl,
@@ -751,7 +751,7 @@ fn mount_cross_scope_duplicate_card(
     );
     let name_ren: String = skill_name.to_string();
     let st_ren: AgentClientState = state.clone();
-    let on_rename_gl = move |_: &UiEvent| {
+    let on_rename_gl = move |_: &Event| {
         let store: DotAgentsSkillStore = skill_store_for_state(&st_ren);
         match store.resolve_cross_scope_duplicate(
             &name_ren,
@@ -779,32 +779,32 @@ fn mount_cross_scope_duplicate_card(
         on_rename_gl,
     );
     let card_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FlexDirection::Column
-        Gap::new(6.0)
-        Padding::new(Edges::new(SPACE_SM, SPACE_MD, SPACE_SM, SPACE_MD))
-        Background::new(pal.get_card())
-        Border::new(geo.get_border_width(), pal.get_warning())
-        Radius::new(geo.get_radius_md())
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Column)
+        Space::Gap(Length::Number(6.0))
+        Space::Padding(Edges::new(SPACE_SM, SPACE_MD, SPACE_SM, SPACE_MD))
+        Paint::Background(pal.get_card())
+        Paint::Border(Border::new(geo.get_border_width(), pal.get_warning()))
+        Paint::Radius(Length::Number(geo.get_radius_md()))
     };
     let top_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FlexDirection::Row
-        FlexWrap::Wrap
-        AlignItems::Center
-        JustifyContent::SpaceBetween
-        Gap::new(SPACE_XS)
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Row)
+        Flex::Wrap(FlexWrap::Wrap)
+        Flex::AlignItems(AlignItems::Center)
+        Flex::JustifyContent(JustifyContent::SpaceBetween)
+        Space::Gap(Length::Number(SPACE_XS))
     };
     let title_style: Style = style! {
-        FontSize::new(12.5)
-        FontWeight::SemiBold
-        TextColor::new(pal.get_foreground())
+        Text::Size(Length::Number(12.5))
+        Text::Weight(FontWeight::SemiBold)
+        Text::Color(pal.get_foreground())
     };
     let row_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FlexDirection::Row
-        AlignItems::Center
-        Gap::new(6.0)
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Row)
+        Flex::AlignItems(AlignItems::Center)
+        Space::Gap(Length::Number(6.0))
     };
     let title_text: String = format!("{SKILLS_DUP_TITLE}: {skill_name}");
     view! {
@@ -877,31 +877,31 @@ fn mount_managed_skill_card(
     let open_path: String = item.get_skill_md_path().clone();
     let open_name: String = item.get_name().clone();
     let st_open: AgentClientState = state.clone();
-    let on_open = move |_: &UiEvent| {
+    let on_open = move |_: &Event| {
         st_open.open_local_file_preview(&open_path, &open_name);
     };
     let name_style: Style = style! {
-        FontSize::new(13.5)
-        FontWeight::SemiBold
-        TextColor::new(pal.get_foreground())
-        Overflow::Hidden
-        TextOverflow::Ellipsis
-        PointerEvents::None
+        Text::Size(Length::Number(13.5))
+        Text::Weight(FontWeight::SemiBold)
+        Text::Color(pal.get_foreground())
+        Layout::Overflow(Overflow::Hidden)
+        Text::Overflow(TextOverflow::Ellipsis)
+        Interact::PointerEvents(PointerEvents::None)
     };
     let title_btn_style: Style = style! {
-        FlexGrow::new(1.0)
-        FlexShrink::new(1.0)
-        MinWidth::new(Length::Px(120.0))
-        FlexDirection::Row
-        AlignItems::Center
-        Padding::new(Edges::new(3.0, 6.0, 3.0, 6.0))
-        Radius::new(geo.get_radius_sm())
-        Background::new(COLOR_TRANSPARENT)
-        CursorIcon::Pointer
+        Flex::Grow(FlexFactor::One)
+        Flex::Shrink(FlexFactor::One)
+        Width::Min(Length::Number(120.0))
+        Flex::Direction(FlexDirection::Row)
+        Flex::AlignItems(AlignItems::Center)
+        Space::Padding(Edges::new(3.0, 6.0, 3.0, 6.0))
+        Paint::Radius(Length::Number(geo.get_radius_sm()))
+        Paint::Background(COLOR_TRANSPARENT)
+        Interact::Cursor(CursorIcon::Pointer)
     };
     let title_hover: PaintStyle = style! {
-        Background::new(pal.get_accent())
-        Radius::new(geo.get_radius_sm())
+        Paint::Background(pal.get_accent())
+        Paint::Radius(Length::Number(geo.get_radius_sm()))
     }
     .get_paint();
     let title_a11y: String = format!("{SKILLS_A11Y_OPEN_SKILL} {}", item.get_name());
@@ -927,11 +927,11 @@ fn mount_managed_skill_card(
         (),
     );
     let badge_row_style: Style = style! {
-        FlexDirection::Row
-        FlexWrap::Wrap
-        AlignItems::Center
-        Gap::new(4.0)
-        FlexShrink::new(0.0)
+        Flex::Direction(FlexDirection::Row)
+        Flex::Wrap(FlexWrap::Wrap)
+        Flex::AlignItems(AlignItems::Center)
+        Space::Gap(Length::Number(4.0))
+        Flex::Shrink(FlexFactor::None)
     };
     let badges_row: NodeId = view! {
         row {
@@ -971,12 +971,12 @@ fn mount_managed_skill_card(
         );
     }
     let top_row_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FlexDirection::Row
-        FlexWrap::Wrap
-        AlignItems::Center
-        JustifyContent::SpaceBetween
-        Gap::new(6.0)
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Row)
+        Flex::Wrap(FlexWrap::Wrap)
+        Flex::AlignItems(AlignItems::Center)
+        Flex::JustifyContent(JustifyContent::SpaceBetween)
+        Space::Gap(Length::Number(6.0))
     };
     let top_row: NodeId = view! {
         row {
@@ -986,11 +986,11 @@ fn mount_managed_skill_card(
         }
     };
     let desc_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FontSize::new(12.0)
-        TextColor::new(pal.get_muted_foreground())
-        Overflow::Hidden
-        TextOverflow::Ellipsis
+        Width::Size(Length::Percent(100.0))
+        Text::Size(Length::Number(12.0))
+        Text::Color(pal.get_muted_foreground())
+        Layout::Overflow(Overflow::Hidden)
+        Text::Overflow(TextOverflow::Ellipsis)
     };
     let meta_caption: String = match (item.try_get_source_url(), item.try_get_fetched_at()) {
         (Some(url), Some(ts)) if !ts.is_empty() => format!("{url} · {ts}"),
@@ -998,17 +998,17 @@ fn mount_managed_skill_card(
         (None, _) => item.get_skill_md_path().clone(),
     };
     let meta_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FontSize::new(11.0)
-        TextColor::new(pal.get_muted_foreground())
-        Overflow::Hidden
-        TextOverflow::Ellipsis
+        Width::Size(Length::Percent(100.0))
+        Text::Size(Length::Number(11.0))
+        Text::Color(pal.get_muted_foreground())
+        Layout::Overflow(Overflow::Hidden)
+        Text::Overflow(TextOverflow::Ellipsis)
     };
     let actions_row_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FlexDirection::Row
-        AlignItems::Center
-        Gap::new(6.0)
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Row)
+        Flex::AlignItems(AlignItems::Center)
+        Space::Gap(Length::Number(6.0))
     };
     let actions_row: NodeId = view! {
         row {
@@ -1018,7 +1018,7 @@ fn mount_managed_skill_card(
     let load_name: String = item.get_name().clone();
     let st_load: AgentClientState = state.clone();
     let toggle_btn: NodeId = if is_active {
-        let on_unload = move |_: &UiEvent| {
+        let on_unload = move |_: &Event| {
             st_load.unload_progressive_skill(&load_name);
         };
         mount_skills_pill_btn(
@@ -1030,7 +1030,7 @@ fn mount_managed_skill_card(
             on_unload,
         )
     } else {
-        let on_load = move |_: &UiEvent| {
+        let on_load = move |_: &Event| {
             st_load.load_progressive_skill(&load_name);
         };
         mount_skills_pill_btn(
@@ -1047,7 +1047,7 @@ fn mount_managed_skill_card(
         let refetch_name: String = item.get_name().clone();
         let refetch_scope: SkillInstallScope = item.get_scope();
         let st_refetch: AgentClientState = state.clone();
-        let on_refetch = move |_: &UiEvent| {
+        let on_refetch = move |_: &Event| {
             if !busy_sig.get_untracked().is_empty() {
                 return;
             }
@@ -1085,7 +1085,7 @@ fn mount_managed_skill_card(
     let del_name: String = item.get_name().clone();
     let del_scope: SkillInstallScope = item.get_scope();
     let st_del: AgentClientState = state.clone();
-    let on_delete = move |_: &UiEvent| {
+    let on_delete = move |_: &Event| {
         let store: DotAgentsSkillStore = skill_store_for_state(&st_del);
         match store.delete_skill(&del_name, del_scope) {
             Ok(()) => {
@@ -1119,13 +1119,13 @@ fn mount_managed_skill_card(
         (),
     );
     let card_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FlexDirection::Column
-        Gap::new(6.0)
-        Padding::new(Edges::new(SPACE_SM, SPACE_MD, SPACE_SM, SPACE_MD))
-        Background::new(pal.get_card())
-        Border::new(geo.get_border_width(), pal.get_border())
-        Radius::new(geo.get_radius_md())
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Column)
+        Space::Gap(Length::Number(6.0))
+        Space::Padding(Edges::new(SPACE_SM, SPACE_MD, SPACE_SM, SPACE_MD))
+        Paint::Background(pal.get_card())
+        Paint::Border(Border::new(geo.get_border_width(), pal.get_border()))
+        Paint::Radius(Length::Number(geo.get_radius_md()))
     };
     view! {
         column {
@@ -1198,10 +1198,10 @@ pub(crate) fn render_skills_manager_section(
         }
     };
     let input_wrap_style: Style = style! {
-        FlexGrow::new(1.0)
-        FlexShrink::new(1.0)
-        MinWidth::new(Length::Px(0.0))
-        FlexDirection::Column
+        Flex::Grow(FlexFactor::One)
+        Flex::Shrink(FlexFactor::One)
+        Width::Min(Length::Number(0.0))
+        Flex::Direction(FlexDirection::Column)
     };
     let input_wrap: NodeId = view! {
         column {
@@ -1218,7 +1218,7 @@ pub(crate) fn render_skills_manager_section(
         } else {
             SKILLS_SCOPE_BTN_WORKSPACE
         };
-        let on_toggle_scope = move |_: &UiEvent| {
+        let on_toggle_scope = move |_: &Event| {
             let next_idx: usize = if scope_idx_sig.get_untracked() == 0 {
                 1
             } else {
@@ -1235,7 +1235,7 @@ pub(crate) fn render_skills_manager_section(
             on_toggle_scope,
         );
         let st_ref: AgentClientState = st_hdr.clone();
-        let on_refresh = move |_: &UiEvent| {
+        let on_refresh = move |_: &Event| {
             refresh_managed_skills_inventory(&st_ref, refresh_rev);
         };
         let refresh_btn: NodeId = mount_skills_pill_btn(
@@ -1249,10 +1249,10 @@ pub(crate) fn render_skills_manager_section(
         vec![scope_btn, refresh_btn]
     };
     let hdr_controls_style: Style = style! {
-        FlexDirection::Row
-        AlignItems::Center
-        Gap::new(6.0)
-        FlexShrink::new(0.0)
+        Flex::Direction(FlexDirection::Row)
+        Flex::AlignItems(AlignItems::Center)
+        Space::Gap(Length::Number(6.0))
+        Flex::Shrink(FlexFactor::None)
     };
     let hdr_controls_row: NodeId = view! {
         row {
@@ -1266,7 +1266,7 @@ pub(crate) fn render_skills_manager_section(
         let busy_text: String = busy_sig.get();
         let is_busy: bool = !busy_text.is_empty();
         let st_fetch: AgentClientState = st_fetch_slot.clone();
-        let on_fetch = move |_: &UiEvent| {
+        let on_fetch = move |_: &Event| {
             if !busy_sig.get_untracked().is_empty() {
                 return;
             }
@@ -1310,8 +1310,8 @@ pub(crate) fn render_skills_manager_section(
             SKILLS_BTN_FETCH
         };
         let fetch_btn_style: Style = style! {
-            Width::new(Length::FitContent)
-            FlexShrink::new(0.0)
+            Width::Size(Length::FitContent)
+            Flex::Shrink(FlexFactor::None)
         };
         let fetch_btn: NodeId = view! {
             EuvButton {
@@ -1324,9 +1324,9 @@ pub(crate) fn render_skills_manager_section(
         vec![fetch_btn]
     };
     let fetch_slot_style: Style = style! {
-        FlexDirection::Row
-        AlignItems::Center
-        FlexShrink::new(0.0)
+        Flex::Direction(FlexDirection::Row)
+        Flex::AlignItems(AlignItems::Center)
+        Flex::Shrink(FlexFactor::None)
     };
     let fetch_slot: NodeId = view! {
         row {
@@ -1335,10 +1335,10 @@ pub(crate) fn render_skills_manager_section(
         }
     };
     let add_bar_row_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FlexDirection::Row
-        AlignItems::Center
-        Gap::new(SPACE_XS)
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Row)
+        Flex::AlignItems(AlignItems::Center)
+        Space::Gap(Length::Number(SPACE_XS))
     };
     let build_notice = move || -> Vec<NodeId> {
         let live_tok: ThemeTokens = use_live_tokens(tokens);
@@ -1362,8 +1362,8 @@ pub(crate) fn render_skills_manager_section(
         vec![alert]
     };
     let notice_host_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FlexDirection::Column
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Column)
     };
     let notice_host: NodeId = view! {
         column {
@@ -1406,9 +1406,9 @@ pub(crate) fn render_skills_manager_section(
         nodes
     };
     let conflict_host_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FlexDirection::Column
-        Gap::new(SPACE_SM)
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Column)
+        Space::Gap(Length::Number(SPACE_SM))
     };
     let conflict_host: NodeId = view! {
         column {
@@ -1449,9 +1449,9 @@ pub(crate) fn render_skills_manager_section(
         cards
     };
     let list_host_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FlexDirection::Column
-        Gap::new(SPACE_SM)
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Column)
+        Space::Gap(Length::Number(SPACE_SM))
     };
     let list_host: NodeId = view! {
         column {
@@ -1460,41 +1460,41 @@ pub(crate) fn render_skills_manager_section(
         }
     };
     let title_style: Style = style! {
-        FontSize::new(geo.get_font_body())
-        FontWeight::SemiBold
-        TextColor::new(pal.get_foreground())
-        FlexGrow::new(1.0)
-        FlexShrink::new(1.0)
-        MinWidth::new(Length::Px(0.0))
-        Overflow::Hidden
-        TextOverflow::Ellipsis
+        Text::Size(Length::Number(geo.get_font_body()))
+        Text::Weight(FontWeight::SemiBold)
+        Text::Color(pal.get_foreground())
+        Flex::Grow(FlexFactor::One)
+        Flex::Shrink(FlexFactor::One)
+        Width::Min(Length::Number(0.0))
+        Layout::Overflow(Overflow::Hidden)
+        Text::Overflow(TextOverflow::Ellipsis)
     };
     let card_hdr_row_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FlexDirection::Row
-        FlexWrap::Wrap
-        AlignItems::Center
-        JustifyContent::SpaceBetween
-        Gap::new(SPACE_XS)
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Row)
+        Flex::Wrap(FlexWrap::Wrap)
+        Flex::AlignItems(AlignItems::Center)
+        Flex::JustifyContent(JustifyContent::SpaceBetween)
+        Space::Gap(Length::Number(SPACE_XS))
     };
     let subtitle_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FontSize::new(11.5)
-        TextColor::new(pal.get_muted_foreground())
+        Width::Size(Length::Percent(100.0))
+        Text::Size(Length::Number(11.5))
+        Text::Color(pal.get_muted_foreground())
     };
     let add_card_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FlexDirection::Column
-        Gap::new(SPACE_SM)
-        Padding::new(Edges::new(SPACE_SM, SPACE_MD, SPACE_SM, SPACE_MD))
-        Background::new(pal.get_card())
-        Border::new(geo.get_border_width(), pal.get_border())
-        Radius::new(geo.get_radius_md())
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Column)
+        Space::Gap(Length::Number(SPACE_SM))
+        Space::Padding(Edges::new(SPACE_SM, SPACE_MD, SPACE_SM, SPACE_MD))
+        Paint::Background(pal.get_card())
+        Paint::Border(Border::new(geo.get_border_width(), pal.get_border()))
+        Paint::Radius(Length::Number(geo.get_radius_md()))
     };
     let root_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FlexDirection::Column
-        Gap::new(SPACE_SM)
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Column)
+        Space::Gap(Length::Number(SPACE_SM))
     };
     let skills_loc: AppLocale = state.active_locale_untracked();
     let skills_mgr_title: &str = t(skills_loc, I18N_KEY_SKILLS_MGR_TITLE);

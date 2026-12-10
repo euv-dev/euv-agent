@@ -581,7 +581,7 @@ pub(crate) fn web_pick_attachment_file(state: AgentClientState) {
     }
     let input_for_cb: HtmlInputElement = input.clone();
     let state_for_cb: AgentClientState = state.clone();
-    let on_change: Closure<dyn FnMut(Event)> = Closure::wrap(Box::new(move |_: Event| {
+    let on_change: Closure<dyn FnMut(JsValue)> = Closure::wrap(Box::new(move |_: JsValue| {
         let files_opt: Option<FileList> = input_for_cb.files();
         if let Some(files) = files_opt
             && let Some(file) = files.get(0)
@@ -591,32 +591,33 @@ pub(crate) fn web_pick_attachment_file(state: AgentClientState) {
             if let Ok(reader) = FileReader::new() {
                 let reader_done: FileReader = reader.clone();
                 let st_done: AgentClientState = state_for_cb.clone();
-                let on_load: Closure<dyn FnMut(Event)> = Closure::wrap(Box::new(move |_: Event| {
-                    if let Ok(res_val) = reader_done.result()
-                        && let Ok(buf) = res_val.dyn_into::<ArrayBuffer>()
-                    {
-                        let arr: Uint8Array = Uint8Array::new(&buf);
-                        let mut bytes: Vec<u8> = vec![0; arr.length() as usize];
-                        arr.copy_to(&mut bytes);
-                        match build_web_attachment_from_bytes(&file_name, &file_mime, &bytes) {
-                            Ok(att) => {
-                                let label: String = att.get_filename().clone();
-                                let mut staged: Vec<LlmMediaAttachment> =
-                                    st_done.get_pending_attachments().get_untracked();
-                                staged.push(att);
-                                let _: bool = st_done.get_pending_attachments().set(staged);
-                                st_done.close_overlay(OverlayLayer::AttachModal);
-                                let _: bool = st_done
-                                    .get_status_banner()
-                                    .set_if_changed(format!("Attached `{label}`."));
-                            }
-                            Err(err_msg) => {
-                                let _: bool = st_done.get_status_banner().set_if_changed(err_msg);
+                let on_load: Closure<dyn FnMut(JsValue)> =
+                    Closure::wrap(Box::new(move |_: JsValue| {
+                        if let Ok(res_val) = reader_done.result()
+                            && let Ok(buf) = res_val.dyn_into::<ArrayBuffer>()
+                        {
+                            let arr: Uint8Array = Uint8Array::new(&buf);
+                            let mut bytes: Vec<u8> = vec![0; arr.length() as usize];
+                            arr.copy_to(&mut bytes);
+                            match build_web_attachment_from_bytes(&file_name, &file_mime, &bytes) {
+                                Ok(att) => {
+                                    let label: String = att.get_filename().clone();
+                                    let mut staged: Vec<LlmMediaAttachment> =
+                                        st_done.get_pending_attachments().get_untracked();
+                                    staged.push(att);
+                                    let _: bool = st_done.get_pending_attachments().set(staged);
+                                    st_done.close_overlay(OverlayLayer::AttachModal);
+                                    let _: bool = st_done
+                                        .get_status_banner()
+                                        .set_if_changed(format!("Attached `{label}`."));
+                                }
+                                Err(err_msg) => {
+                                    let _: bool =
+                                        st_done.get_status_banner().set_if_changed(err_msg);
+                                }
                             }
                         }
-                    }
-                })
-                    as Box<dyn FnMut(Event)>);
+                    }) as Box<dyn FnMut(JsValue)>);
                 let _: Result<(), JsValue> = reader.add_event_listener_with_callback(
                     WEB_EVENT_LOADEND,
                     on_load.as_ref().unchecked_ref(),
@@ -626,7 +627,7 @@ pub(crate) fn web_pick_attachment_file(state: AgentClientState) {
             }
         }
         input_for_cb.remove();
-    }) as Box<dyn FnMut(Event)>);
+    }) as Box<dyn FnMut(JsValue)>);
     let _: Result<(), JsValue> = input.add_event_listener_with_callback(
         WEB_EVENT_INPUT_CHANGE,
         on_change.as_ref().unchecked_ref(),
@@ -1700,9 +1701,10 @@ async fn wait_for_video_ready(video: &HtmlVideoElement) {
     }
     let video_clone: HtmlVideoElement = video.clone();
     let ready_promise: Promise = Promise::new(&mut |resolve: Function, _reject: Function| {
-        let on_meta: Closure<dyn FnMut(Event)> = Closure::wrap(Box::new(move |_: Event| {
+        let on_meta: Closure<dyn FnMut(JsValue)> = Closure::wrap(Box::new(move |_: JsValue| {
             let _: Result<JsValue, JsValue> = resolve.call0(&JsValue::NULL);
-        }) as Box<dyn FnMut(Event)>);
+        })
+            as Box<dyn FnMut(JsValue)>);
         let _: Result<(), JsValue> = video_clone.add_event_listener_with_callback(
             WEB_EVENT_LOADEDMETADATA,
             on_meta.as_ref().unchecked_ref(),
