@@ -1408,3 +1408,19 @@ pub(crate) const WATCH_SCHEDULES_FILE_NAME: &str = "schedules.json";
 /// Workspace dot-directory holding project-local `.euv-agent/mcp.json` overrides.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const WATCH_WORKSPACE_DOT_DIR: &str = ".euv-agent";
+
+/// RIFF container header magic bytes for PCM WAV output.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const WAV_CHUNK_RIFF: &[u8; 4] = b"RIFF";
+
+/// WAVE format header magic bytes for PCM WAV output.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const WAV_FORMAT_WAVE: &[u8; 4] = b"WAVE";
+
+/// Format subchunk header magic bytes for PCM WAV output.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const WAV_SUBCHUNK_FMT: &[u8; 4] = b"fmt ";
+
+/// Data subchunk header magic bytes for PCM WAV output.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const WAV_SUBCHUNK_DATA: &[u8; 4] = b"data";

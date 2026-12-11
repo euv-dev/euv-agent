@@ -219,7 +219,7 @@ dependencies = [
 
 [[package]]
 name = "euv"
-version = "0.69.0"
+version = "0.70.0"
 dependencies = [
  "console_error_panic_hook",
  "euv-core",
@@ -302,7 +302,7 @@ dependencies = [
 
 [[package]]
 name = "euv-automation"
-version = "0.69.0"
+version = "0.70.0"
 dependencies = [
  "euv",
  "euv-ui",
@@ -315,7 +315,7 @@ dependencies = [
 
 [[package]]
 name = "euv-core"
-version = "0.69.0"
+version = "0.70.0"
 dependencies = [
  "js-sys",
  "lombok-macros",
@@ -328,7 +328,7 @@ dependencies = [
 
 [[package]]
 name = "euv-macros"
-version = "0.69.0"
+version = "0.70.0"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -337,7 +337,7 @@ dependencies = [
 
 [[package]]
 name = "euv-ui"
-version = "0.69.0"
+version = "0.70.0"
 dependencies = [
  "euv",
  "flate2",

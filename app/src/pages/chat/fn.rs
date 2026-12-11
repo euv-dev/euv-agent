@@ -1982,15 +1982,15 @@ fn mount_live_vision_preview_card(
                     border: Border::new(1.0, cur_pal.get_border()),
                 });
                 let preview_pixels: Option<(u32, u32, Arc<Vec<u8>>)> = frame_sig
-                    .get_untracked()
-                    .filter(|f: &LiveVisionFrame| f.has_rgba_preview())
-                    .map(|f: LiveVisionFrame| {
-                        (
-                            f.get_preview_width(),
-                            f.get_preview_height(),
-                            Arc::new(f.get_rgba_preview().clone()),
-                        )
-                    });
+                .get_untracked()
+                .filter(|f: &LiveVisionFrame| f.has_rgba_preview())
+                .map(|f: LiveVisionFrame| {
+                    (
+                        f.get_preview_width(),
+                        f.get_preview_height(),
+                        Arc::new(f.get_rgba_preview().clone()),
+                    )
+                });
                 if let Some((pw, ph, pixels)) = preview_pixels {
                     dl.push(DrawCommand::SharedImage {
                         rect: bounds,

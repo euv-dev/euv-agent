@@ -372,10 +372,10 @@ pub(crate) fn write_pcm16_mono_16k_wav(path: &Path, samples: &[i16]) -> io::Resu
     let sample_rate: u32 = 16_000;
     let byte_rate: u32 = sample_rate * 2;
     let mut header: [u8; 44] = [0u8; 44];
-    header[0..4].copy_from_slice(b"RIFF");
+    header[0..4].copy_from_slice(WAV_CHUNK_RIFF);
     header[4..8].copy_from_slice(&riff_size.to_le_bytes());
-    header[8..12].copy_from_slice(b"WAVE");
-    header[12..16].copy_from_slice(b"fmt ");
+    header[8..12].copy_from_slice(WAV_FORMAT_WAVE);
+    header[12..16].copy_from_slice(WAV_SUBCHUNK_FMT);
     header[16..20].copy_from_slice(&16u32.to_le_bytes());
     header[20..22].copy_from_slice(&1u16.to_le_bytes());
     header[22..24].copy_from_slice(&1u16.to_le_bytes());
@@ -383,7 +383,7 @@ pub(crate) fn write_pcm16_mono_16k_wav(path: &Path, samples: &[i16]) -> io::Resu
     header[28..32].copy_from_slice(&byte_rate.to_le_bytes());
     header[32..34].copy_from_slice(&2u16.to_le_bytes());
     header[34..36].copy_from_slice(&16u16.to_le_bytes());
-    header[36..40].copy_from_slice(b"data");
+    header[36..40].copy_from_slice(WAV_SUBCHUNK_DATA);
     header[40..44].copy_from_slice(&data_bytes.to_le_bytes());
     let mut file: File = File::create(path)?;
     file.write_all(&header)?;

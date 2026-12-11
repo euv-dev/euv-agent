@@ -5763,9 +5763,9 @@ pub(crate) fn render_agent_root(state: &AgentClientState) -> NodeId {
                     on_toggle_mute: move |_: &Event| st_mute.toggle_voice_call_mute()
                     on_download_models: move |_: &Event| {
                         let mut snap: VoiceCallSnapshot =
-                            st_dl.get_voice_call_snapshot().get_untracked();
+                        st_dl.get_voice_call_snapshot().get_untracked();
                         let _: &mut VoiceCallSnapshot =
-                            snap.set_status_hint(SHELL_VCALL_DOWNLOADING_HINT.to_string());
+                        snap.set_status_hint(SHELL_VCALL_DOWNLOADING_HINT.to_string());
                         let _: bool = st_dl.get_voice_call_snapshot().set(snap);
                         st_dl.download_default_voice_call_models();
                     }

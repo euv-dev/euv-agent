@@ -1,3 +1,5 @@
+use super::*;
+
 /// Built-in coordination tool name updating the thread's compaction-proof [`TaskCharter`].
 pub const TOOL_UPDATE_TASK_CHARTER: &str = "update_task_charter";
 
@@ -270,3 +272,20 @@ pub(crate) const COMPACT_WINDOW_FALLBACK_GEMINI: u64 = 1_000_000;
 
 /// Default context window budget for Claude models when profile `context_window` is `0`.
 pub(crate) const COMPACT_WINDOW_FALLBACK_CLAUDE: u64 = 200_000;
+
+/// Built-in read-only workspace inspection tools belonging to [`ToolDomain::WorkspaceRead`].
+pub(crate) const WORKSPACE_READ_TOOLS: [&str; 4] = [
+    TOOL_LIST_DIRECTORY,
+    TOOL_READ_FILE,
+    TOOL_SEARCH_FILES,
+    TOOL_CLIENT_OPEN_FILE_NAME,
+];
+
+/// Built-in mutating workspace tools belonging to [`ToolDomain::WorkspaceWrite`].
+pub(crate) const WORKSPACE_WRITE_TOOLS: [&str; 5] = [
+    TOOL_EDIT_FILE,
+    TOOL_WRITE_FILE,
+    TOOL_GIT_CLONE,
+    TOOL_DELETE_FILE,
+    TOOL_MOVE_FILE,
+];
