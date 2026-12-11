@@ -38,20 +38,47 @@ impl DynamicUiBlock {
 
 /// Recursive-descent expression evaluation methods for [`DynamicExprParser`].
 impl<'a> DynamicExprParser<'a> {
-    /// Parses and evaluates the top-level expression (`||` precedence).
+    /// Parses and evaluates the top-level expression including ternary `cond ? a : b`.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<serde_json::Value, String>` - Evaluated JSON value or syntax/runtime error.
+    pub(crate) fn parse_ternary(&mut self) -> Result<serde_json::Value, String> {
+        self.enter_depth()?;
+        let cond: serde_json::Value = self.parse_or()?;
+        let out: serde_json::Value = if matches!(self.peek(), Some(DynamicExprToken::Question)) {
+            *self.get_mut_pos() += 1;
+            let then_val: serde_json::Value = self.parse_ternary()?;
+            if !matches!(self.peek(), Some(DynamicExprToken::Colon)) {
+                self.leave_depth();
+                return Err(ERR_DYNAMIC_EXPR_SYNTAX.to_string());
+            }
+            *self.get_mut_pos() += 1;
+            let else_val: serde_json::Value = self.parse_ternary()?;
+            if value_is_truthy(&cond) {
+                then_val
+            } else {
+                else_val
+            }
+        } else {
+            cond
+        };
+        self.leave_depth();
+        Ok(out)
+    }
+
+    /// Parses logical OR expressions (`||`).
     ///
     /// # Returns
     ///
     /// - `Result<serde_json::Value, String>` - Evaluated JSON value or syntax/runtime error.
     pub(crate) fn parse_or(&mut self) -> Result<serde_json::Value, String> {
-        self.enter_depth()?;
         let mut left: serde_json::Value = self.parse_and()?;
         while matches!(self.peek(), Some(DynamicExprToken::OrOr)) {
             *self.get_mut_pos() += 1;
             let right: serde_json::Value = self.parse_and()?;
             left = serde_json::Value::Bool(value_is_truthy(&left) || value_is_truthy(&right));
         }
-        self.leave_depth();
         Ok(left)
     }
 
@@ -233,10 +260,46 @@ impl<'a> DynamicExprParser<'a> {
                 _ => {}
             }
         }
-        self.parse_primary()
+        self.parse_postfix()
     }
 
-    /// Parses literals, parenthesized groups, state identifiers, and sandboxed built-in function calls.
+    /// Parses postfix bracket indexing (`expr[idx]`) and dotted property access (`expr.field`).
+    ///
+    /// # Returns
+    ///
+    /// - `Result<serde_json::Value, String>` - Evaluated JSON value or error.
+    fn parse_postfix(&mut self) -> Result<serde_json::Value, String> {
+        let mut value: serde_json::Value = self.parse_primary()?;
+        loop {
+            if matches!(self.peek(), Some(DynamicExprToken::LBracket)) {
+                *self.get_mut_pos() += 1;
+                let key_val: serde_json::Value = self.parse_ternary()?;
+                if !matches!(self.peek(), Some(DynamicExprToken::RBracket)) {
+                    return Err(ERR_DYNAMIC_EXPR_SYNTAX.to_string());
+                }
+                *self.get_mut_pos() += 1;
+                value = index_dynamic_value(&value, &key_val);
+            } else if matches!(self.peek(), Some(DynamicExprToken::Dot)) {
+                *self.get_mut_pos() += 1;
+                let Some(DynamicExprToken::Ident(field_path)) = self.peek().cloned() else {
+                    return Err(ERR_DYNAMIC_EXPR_SYNTAX.to_string());
+                };
+                *self.get_mut_pos() += 1;
+                for seg in field_path.split('.') {
+                    if seg.is_empty() {
+                        continue;
+                    }
+                    value =
+                        index_dynamic_value(&value, &serde_json::Value::String(seg.to_string()));
+                }
+            } else {
+                break;
+            }
+        }
+        Ok(value)
+    }
+
+    /// Parses literals, array literals, parenthesized groups, state identifiers, and sandboxed built-in function calls.
     ///
     /// # Returns
     ///
@@ -265,12 +328,32 @@ impl<'a> DynamicExprParser<'a> {
             }
             DynamicExprToken::LParen => {
                 *self.get_mut_pos() += 1;
-                let inner: serde_json::Value = self.parse_or()?;
+                let inner: serde_json::Value = self.parse_ternary()?;
                 if !matches!(self.peek(), Some(DynamicExprToken::RParen)) {
                     return Err(ERR_DYNAMIC_EXPR_SYNTAX.to_string());
                 }
                 *self.get_mut_pos() += 1;
                 Ok(inner)
+            }
+            DynamicExprToken::LBracket => {
+                *self.get_mut_pos() += 1;
+                let mut items: Vec<serde_json::Value> = Vec::new();
+                if !matches!(self.peek(), Some(DynamicExprToken::RBracket)) {
+                    loop {
+                        let elem: serde_json::Value = self.parse_ternary()?;
+                        items.push(elem);
+                        if matches!(self.peek(), Some(DynamicExprToken::Comma)) {
+                            *self.get_mut_pos() += 1;
+                        } else {
+                            break;
+                        }
+                    }
+                }
+                if !matches!(self.peek(), Some(DynamicExprToken::RBracket)) {
+                    return Err(ERR_DYNAMIC_EXPR_SYNTAX.to_string());
+                }
+                *self.get_mut_pos() += 1;
+                Ok(serde_json::Value::Array(items))
             }
             DynamicExprToken::Ident(name) => {
                 *self.get_mut_pos() += 1;
@@ -279,7 +362,7 @@ impl<'a> DynamicExprParser<'a> {
                     let mut args: Vec<serde_json::Value> = Vec::new();
                     if !matches!(self.peek(), Some(DynamicExprToken::RParen)) {
                         loop {
-                            let arg_val: serde_json::Value = self.parse_or()?;
+                            let arg_val: serde_json::Value = self.parse_ternary()?;
                             args.push(arg_val);
                             if matches!(self.peek(), Some(DynamicExprToken::Comma)) {
                                 *self.get_mut_pos() += 1;

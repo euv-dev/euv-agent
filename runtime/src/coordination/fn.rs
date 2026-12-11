@@ -184,6 +184,9 @@ pub fn classify_tool_domain(tool_name: &str, plugin_tools: &[PluginToolSpec]) ->
             | TOOL_EXPAND_TOOLSET
             | TOOL_LOAD_SKILL
             | TOOL_RENDER_EUV_UI
+            | TOOL_GET_DYNAMIC_UI_STATE
+            | TOOL_GET_DYNAMIC_UI_EVENTS
+            | TOOL_RUN_DYNAMIC_LOGIC
             | TOOL_CAPTURE_CAMERA_FRAME
             | TOOL_FLIP_CAMERA
             | TOOL_CAPTURE_SCREEN_FRAME

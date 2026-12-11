@@ -211,3 +211,168 @@ fn llm_cline_parser_tool_formatters_and_analytics_from_events_cover_edge_cases()
     let _: Result<(), io::Error> = fs::remove_dir_all(&tmp_dir);
     assert!(!default_skill_sources_path().to_string_lossy().is_empty());
 }
+
+#[test]
+fn dynamic_ui_runtime_registry_telemetry_and_run_dynamic_logic_tools_work_end_to_end() {
+    let root: PathBuf = make_temp_dir("dynamic-ui-runtime");
+    let engine: AgentRuntimeEngine = AgentRuntimeEngine::create(
+        root.clone(),
+        Some(root.clone()),
+        DevicePlatform::MacOs,
+        PermissionMode::default(),
+    );
+    let schemas: Vec<Value> = build_agent_tool_schemas();
+    let web_schemas: Vec<Value> = build_web_client_safe_tool_schemas();
+    for expected in [
+        TOOL_GET_DYNAMIC_UI_STATE,
+        TOOL_GET_DYNAMIC_UI_EVENTS,
+        TOOL_RUN_DYNAMIC_LOGIC,
+    ] {
+        assert!(schemas.iter().any(|s: &Value| {
+            s.pointer("/function/name").and_then(Value::as_str) == Some(expected)
+        }));
+        assert!(web_schemas.iter().any(|s: &Value| {
+            s.pointer("/function/name").and_then(Value::as_str) == Some(expected)
+        }));
+    }
+    let run_schema: &Value = schemas
+        .iter()
+        .find(|s: &&Value| {
+            s.pointer("/function/name").and_then(Value::as_str) == Some(TOOL_RUN_DYNAMIC_LOGIC)
+        })
+        .unwrap();
+    assert_eq!(
+        run_schema
+            .pointer("/function/parameters/properties/ops/items/type")
+            .and_then(Value::as_str),
+        Some("object")
+    );
+
+    let render_call: LlmToolCall = LlmToolCall::new(
+        "call_render".to_string(),
+        TOOL_RENDER_EUV_UI.to_string(),
+        json!({
+            "type": "live_euv_app",
+            "app_id": "feed_app",
+            "title": "Live Feed",
+            "initial_state": {
+                "items": [
+                    {"id": 1, "name": "Alpha", "score": 40},
+                    {"id": 2, "name": "Beta", "score": 90},
+                    {"id": 3, "name": "Gamma", "score": 70}
+                ],
+                "selected": ""
+            },
+            "root": {
+                "type": "scroll",
+                "id": "feed_list",
+                "scroll_state_key": "feed_scroll",
+                "child": { "type": "text", "text": "Feed" }
+            },
+            "handlers": {
+                "select_top": [
+                    { "op": "sort_items", "key": "items", "by_field": "score", "descending": true },
+                    { "op": "eval_expr", "target_key": "selected", "expr": "items[0].name" },
+                    { "op": "emit_event", "event_type": "custom", "target_id": "feed_list", "payload_expr": "selected" },
+                    { "op": "return", "value_expr": "selected" }
+                ]
+            }
+        })
+        .to_string(),
+    );
+    let (render_out, _, _): (String, bool, Option<LlmPendingApproval>) =
+        execute_agent_tool_call(&engine, &render_call);
+    assert!(render_out.contains("\"mounted\":true"));
+
+    engine.update_dynamic_scroll_metrics(
+        "feed_app",
+        "Live Feed",
+        "feed_list",
+        DynamicScrollMetrics::new(0.0, 240.0, 0.0, 40.0, 400.0, 1200.0, 0.3),
+    );
+    let _: DynamicUiEventRecord = engine.record_dynamic_ui_event(
+        "feed_app",
+        "Live Feed",
+        "click",
+        "row_2",
+        "Beta",
+        json!({"item": {"id": 2, "name": "Beta"}, "index": 1}),
+    );
+
+    let state_call: LlmToolCall = LlmToolCall::new(
+        "call_state".to_string(),
+        TOOL_GET_DYNAMIC_UI_STATE.to_string(),
+        json!({"app_id": "feed_app"}).to_string(),
+    );
+    let (state_out, _, _): (String, bool, Option<LlmPendingApproval>) =
+        execute_agent_tool_call(&engine, &state_call);
+    let state_json: Value = serde_json::from_str(&state_out).unwrap();
+    assert_eq!(
+        state_json.pointer("/ok").and_then(Value::as_bool),
+        Some(true)
+    );
+    assert_eq!(
+        state_json
+            .pointer("/app/scroll_positions/feed_list/scroll_y")
+            .and_then(Value::as_f64),
+        Some(240.0)
+    );
+    assert_eq!(
+        state_json
+            .pointer("/app/last_event/target_label")
+            .and_then(Value::as_str),
+        Some("Beta")
+    );
+
+    let events_call: LlmToolCall = LlmToolCall::new(
+        "call_events".to_string(),
+        TOOL_GET_DYNAMIC_UI_EVENTS.to_string(),
+        json!({"app_id": "feed_app", "event_type": "click", "limit": 5}).to_string(),
+    );
+    let (events_out, _, _): (String, bool, Option<LlmPendingApproval>) =
+        execute_agent_tool_call(&engine, &events_call);
+    let events_json: Value = serde_json::from_str(&events_out).unwrap();
+    assert_eq!(
+        events_json.pointer("/count").and_then(Value::as_u64),
+        Some(1)
+    );
+    assert_eq!(
+        events_json
+            .pointer("/events/0/payload/item/name")
+            .and_then(Value::as_str),
+        Some("Beta")
+    );
+
+    let logic_call: LlmToolCall = LlmToolCall::new(
+        "call_logic".to_string(),
+        TOOL_RUN_DYNAMIC_LOGIC.to_string(),
+        json!({
+            "app_id": "feed_app",
+            "handler_id": "select_top",
+            "persist": true
+        })
+        .to_string(),
+    );
+    let (logic_out, _, _): (String, bool, Option<LlmPendingApproval>) =
+        execute_agent_tool_call(&engine, &logic_call);
+    let logic_json: Value = serde_json::from_str(&logic_out).unwrap();
+    assert_eq!(
+        logic_json.pointer("/ok").and_then(Value::as_bool),
+        Some(true)
+    );
+    assert_eq!(
+        logic_json.pointer("/report/result").and_then(Value::as_str),
+        Some("Beta")
+    );
+    assert_eq!(
+        engine
+            .get_dynamic_app_snapshot("feed_app")
+            .unwrap()
+            .get_state()
+            .get("selected")
+            .and_then(Value::as_str),
+        Some("Beta")
+    );
+
+    let _: Result<(), io::Error> = fs::remove_dir_all(&root);
+}

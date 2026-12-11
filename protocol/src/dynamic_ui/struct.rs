@@ -90,6 +90,118 @@ pub struct ParsedAiResponse {
     pub(crate) has_pending_ui_stream: bool,
 }
 
+/// Real-time scroll viewport metrics captured from a dynamic `Scroll` container or list.
+#[derive(Clone, Copy, Data, Debug, Default, Deserialize, New, PartialEq, Serialize)]
+pub struct DynamicScrollMetrics {
+    /// Horizontal scroll offset in logical pixels.
+    #[get(type(copy))]
+    #[serde(default)]
+    pub(crate) scroll_x: f32,
+    /// Vertical scroll offset in logical pixels.
+    #[get(type(copy))]
+    #[serde(default)]
+    pub(crate) scroll_y: f32,
+    /// Horizontal scroll wheel/pan delta in logical pixels.
+    #[get(type(copy))]
+    #[serde(default)]
+    pub(crate) delta_x: f32,
+    /// Vertical scroll wheel/pan delta in logical pixels.
+    #[get(type(copy))]
+    #[serde(default)]
+    pub(crate) delta_y: f32,
+    /// Visible scroll viewport height in logical pixels.
+    #[get(type(copy))]
+    #[serde(default)]
+    pub(crate) viewport_height: f32,
+    /// Total scrollable content height in logical pixels.
+    #[get(type(copy))]
+    #[serde(default)]
+    pub(crate) content_height: f32,
+    /// Normalized vertical scroll progress in `0.0..=1.0`.
+    #[get(type(copy))]
+    #[serde(default)]
+    pub(crate) progress: f32,
+}
+
+/// Structured user interaction or runtime telemetry event captured from a dynamic `LiveEuvApp`.
+#[derive(Clone, Data, Debug, Default, Deserialize, New, PartialEq, Serialize)]
+pub struct DynamicUiEventRecord {
+    /// Monotonic runtime event sequence identifier.
+    #[get(type(copy))]
+    #[serde(default)]
+    pub(crate) seq: u64,
+    /// Owning dynamic app identifier.
+    #[serde(default)]
+    pub(crate) app_id: String,
+    /// Event category (`click`, `scroll`, `input`, `toggle`, `slider`, `select`, `tab`, `custom`, `logic_run`).
+    #[serde(default)]
+    pub(crate) event_type: String,
+    /// Target dynamic node identifier or bound `state_key`.
+    #[serde(default)]
+    pub(crate) target_id: String,
+    /// Human-readable label or text content of the interacted element.
+    #[serde(default)]
+    pub(crate) target_label: String,
+    /// Structured JSON payload (coordinates, scroll metrics, clicked item/index, or control value).
+    #[serde(default)]
+    pub(crate) payload: serde_json::Value,
+    /// Epoch timestamp in milliseconds when the event was recorded.
+    #[get(type(copy))]
+    #[serde(default)]
+    pub(crate) timestamp_ms: u64,
+}
+
+/// Live runtime state and telemetry snapshot for one mounted `LiveEuvApp`.
+#[derive(Clone, Data, Debug, Default, Deserialize, New, PartialEq, Serialize)]
+pub struct DynamicAppRuntimeSnapshot {
+    /// Stable dynamic app identifier.
+    #[serde(default)]
+    pub(crate) app_id: String,
+    /// Display title of the dynamic app.
+    #[serde(default)]
+    pub(crate) title: String,
+    /// Current live reactive key-value state map.
+    #[serde(default)]
+    pub(crate) state: BTreeMap<String, serde_json::Value>,
+    /// Latest scroll metrics indexed by scroll container `id` or `scroll_state_key`.
+    #[serde(default)]
+    pub(crate) scroll_positions: BTreeMap<String, DynamicScrollMetrics>,
+    /// Most recent user interaction or emitted event for this app.
+    #[serde(default)]
+    pub(crate) last_event: Option<DynamicUiEventRecord>,
+    /// Bounded history of recent events for this app.
+    #[serde(default)]
+    pub(crate) recent_events: Vec<DynamicUiEventRecord>,
+    /// Epoch timestamp in milliseconds of the latest state or event update.
+    #[get(type(copy))]
+    #[serde(default)]
+    pub(crate) updated_at_ms: u64,
+}
+
+/// Outcome returned by executing a sandboxed [`DynamicLogicOp`] pipeline headlessly or via `run_dynamic_logic`.
+#[derive(Clone, Data, Debug, Default, Deserialize, New, PartialEq, Serialize)]
+pub struct DynamicLogicExecutionReport {
+    /// Resulting reactive state map after executing the pipeline.
+    #[serde(default)]
+    pub(crate) state: BTreeMap<String, serde_json::Value>,
+    /// Structured events emitted by `DynamicLogicOp::EmitEvent` during execution.
+    #[serde(default)]
+    pub(crate) emitted_events: Vec<DynamicUiEventRecord>,
+    /// Toast messages triggered by `DynamicLogicOp::Toast` during execution.
+    #[serde(default)]
+    pub(crate) toasts: Vec<String>,
+    /// Total logic operation steps executed (bounded by [`MAX_DYNAMIC_LOGIC_STEPS`]).
+    #[get(type(copy))]
+    #[serde(default)]
+    pub(crate) steps_executed: usize,
+    /// Optional explicit return value emitted by `DynamicLogicOp::Return`.
+    #[serde(default)]
+    pub(crate) result: serde_json::Value,
+    /// Optional runtime error message (for example expression syntax or step-budget exhaustion).
+    #[serde(default)]
+    pub(crate) error: Option<String>,
+}
+
 /// Cursor-based recursive-descent expression parser evaluating sandboxed [`DynamicLogicOp`] expressions.
 #[derive(Data)]
 pub(crate) struct DynamicExprParser<'a> {

@@ -1684,22 +1684,24 @@ fn build_dynamic_3d_mesh(shape: Dynamic3dShape) -> (Vec<[f32; 3]>, Vec<[usize; 3
 ///
 /// - `&mut DisplayList` - Target GPU vector display list.
 /// - `Rect` - Canvas bounds in logical pixels.
-/// - `Dynamic3dShape` - Selected 3D mesh primitive.
+/// - `&[[f32; 3]]` - Precomputed 3D mesh vertices.
+/// - `&[[usize; 3]]` - Precomputed 3D mesh triangle indices.
 /// - `f32` - Camera yaw angle in radians.
 /// - `f32` - Camera pitch angle in radians.
 /// - `Color` - Accent tint color for shaded faces and wireframe edges.
 /// - `ThemePalette` - Active theme palette for background and edge contrast.
+#[allow(clippy::too_many_arguments)]
 fn paint_dynamic_viewport_3d(
     dl: &mut DisplayList,
     bounds: Rect,
-    shape: Dynamic3dShape,
+    verts: &[[f32; 3]],
+    tris: &[[usize; 3]],
     yaw: f32,
     pitch: f32,
     accent: Color,
     pal: ThemePalette,
 ) {
     dl.push(DrawCommand::PushClip(bounds));
-    let (verts, tris): (Vec<[f32; 3]>, Vec<[usize; 3]>) = build_dynamic_3d_mesh(shape);
     let cy: f32 = yaw.cos();
     let sy: f32 = yaw.sin();
     let cp: f32 = pitch.cos();
@@ -1780,48 +1782,68 @@ fn paint_dynamic_viewport_3d(
     dl.push(DrawCommand::PopClip);
 }
 
-/// Executes a sandboxed [`DynamicLogicOp`] pipeline with explicit `initial_state` reset support and scoped `Repeat` loop variables.
-///
-/// # Arguments
-///
-/// - `&[DynamicLogicOp]` - Ordered logic operations to execute.
-/// - `Signal<BTreeMap<String, Value>>` - Reactive per-app state signal.
-/// - `Signal<String>` - Reactive per-app toast banner signal.
-/// - `&AgentClientState` - Shared client state for `OpenWebView`, `CloseWebView`, `SendPrompt`, and `HttpFetch`.
-/// - `usize` - Current recursive `If` nesting depth.
-/// - `&Rc<BTreeMap<String, Value>>` - Original `initial_state` snapshot restored by `DynamicLogicOp::ResetState`.
-/// - `&BTreeMap<String, Value>` - Scoped `Repeat` loop variables (`item`, `index`) overlaid during expression evaluation.
-pub fn execute_dynamic_logic_ops_with_context(
+/// Compares two JSON values deterministically for `DynamicLogicOp::SortItems`.
+fn compare_dynamic_json_values_ui(a: &Value, b: &Value) -> std::cmp::Ordering {
+    if let (Some(na), Some(nb)) = (a.as_f64(), b.as_f64()) {
+        return na.partial_cmp(&nb).unwrap_or(std::cmp::Ordering::Equal);
+    }
+    format_dynamic_value(a).cmp(&format_dynamic_value(b))
+}
+
+/// Core recursive sandboxed [`DynamicLogicOp`] executor supporting loops, functional transforms, subroutine calls, and live telemetry.
+#[allow(clippy::too_many_arguments)]
+fn execute_dynamic_logic_ops_inner(
     ops: &[DynamicLogicOp],
+    map: &mut BTreeMap<String, Value>,
+    dirty: &mut bool,
+    steps: &mut usize,
+    returned: &mut bool,
     app_state_sig: Signal<BTreeMap<String, Value>>,
     toast_sig: Signal<String>,
     state: &AgentClientState,
     depth: usize,
-    initial_state: &Rc<BTreeMap<String, Value>>,
+    handlers: &BTreeMap<String, Vec<DynamicLogicOp>>,
+    initial_state: &BTreeMap<String, Value>,
     repeat_locals: &BTreeMap<String, Value>,
+    app_id: &str,
+    app_title: &str,
 ) {
-    if depth > MAX_LOGIC_EXEC_DEPTH || ops.is_empty() {
+    if depth > MAX_LOGIC_EXEC_DEPTH || ops.is_empty() || *returned {
         return;
     }
-    let mut map: BTreeMap<String, Value> = app_state_sig.get_untracked();
-    let mut dirty: bool = false;
     for op in ops.iter() {
-        let eval_map: BTreeMap<String, Value> = merged_dynamic_state(&map, repeat_locals);
+        if *returned {
+            break;
+        }
+        *steps = steps.saturating_add(1);
+        if *steps > MAX_DYNAMIC_LOGIC_STEPS {
+            let _: bool = toast_sig.set(format!(
+                "{ERR_DYNAMIC_LOGIC_PREFIX}: exceeded max {MAX_DYNAMIC_LOGIC_STEPS} steps"
+            ));
+            break;
+        }
+        let eval_map: std::borrow::Cow<'_, BTreeMap<String, Value>> =
+            borrow_or_merge_dynamic_state(map, repeat_locals);
         match op {
             DynamicLogicOp::SetState { key, value } => {
                 let resolved_val: Value = match value {
                     Value::String(raw) if raw.contains("{{") => {
-                        Value::String(interpolate_dynamic_template(raw, &eval_map))
+                        Value::String(interpolate_dynamic_template(raw, eval_map.as_ref()))
                     }
                     other => other.clone(),
                 };
                 let _: Option<Value> = map.insert(key.clone(), resolved_val);
-                dirty = true;
+                *dirty = true;
+            }
+            DynamicLogicOp::SetPath { path, value_expr } => {
+                let next_val: Value = eval_dynamic_value_expr(value_expr, eval_map.as_ref());
+                set_dynamic_state_path(map, path, next_val);
+                *dirty = true;
             }
             DynamicLogicOp::ToggleState { key } => {
                 let next_flag: bool = !map.get(key).is_some_and(value_is_truthy);
                 let _: Option<Value> = map.insert(key.clone(), Value::Bool(next_flag));
-                dirty = true;
+                *dirty = true;
             }
             DynamicLogicOp::Increment { key, delta } => {
                 let cur: f64 = map
@@ -1842,13 +1864,13 @@ pub fn execute_dynamic_logic_ops_with_context(
                     Value::from(next_val)
                 };
                 let _: Option<Value> = map.insert(key.clone(), json_num);
-                dirty = true;
+                *dirty = true;
             }
             DynamicLogicOp::EvalExpr { target_key, expr } => {
-                match evaluate_dynamic_expr(expr, &eval_map) {
+                match evaluate_dynamic_expr(expr, eval_map.as_ref()) {
                     Ok(result) => {
                         let _: Option<Value> = map.insert(target_key.clone(), result);
-                        dirty = true;
+                        *dirty = true;
                     }
                     Err(err_msg) => {
                         let _: bool =
@@ -1860,20 +1882,20 @@ pub fn execute_dynamic_logic_ops_with_context(
                 url_expr,
                 title_expr,
             } => {
-                let url: String = resolve_dynamic_string_expr(url_expr, &eval_map);
-                let title: String = resolve_dynamic_string_expr(title_expr, &eval_map);
+                let url: String = resolve_dynamic_string_expr(url_expr, eval_map.as_ref());
+                let title: String = resolve_dynamic_string_expr(title_expr, eval_map.as_ref());
                 let _: bool = state.open_dynamic_webview(&url, &title);
             }
             DynamicLogicOp::CloseWebView => {
                 state.close_dynamic_webview();
             }
             DynamicLogicOp::CopyText { text_expr } => {
-                let text: String = resolve_dynamic_string_expr(text_expr, &eval_map);
+                let text: String = resolve_dynamic_string_expr(text_expr, eval_map.as_ref());
                 let _: bool = current_context().copy_to_clipboard(&text);
                 let _: bool = toast_sig.set(TOAST_COPIED_TO_CLIPBOARD.to_string());
             }
             DynamicLogicOp::SendPrompt { prompt_expr } => {
-                let prompt: String = resolve_dynamic_string_expr(prompt_expr, &eval_map);
+                let prompt: String = resolve_dynamic_string_expr(prompt_expr, eval_map.as_ref());
                 if !prompt.trim().is_empty() {
                     state.submit_user_input(&prompt);
                 }
@@ -1882,7 +1904,7 @@ pub fn execute_dynamic_logic_ops_with_context(
                 url_expr,
                 target_key,
             } => {
-                let url: String = resolve_dynamic_string_expr(url_expr, &eval_map);
+                let url: String = resolve_dynamic_string_expr(url_expr, eval_map.as_ref());
                 if is_valid_dynamic_webview_url(&url) {
                     #[cfg(not(target_arch = "wasm32"))]
                     {
@@ -1925,42 +1947,269 @@ pub fn execute_dynamic_logic_ops_with_context(
                 then_ops,
                 else_ops,
             } => {
-                if dirty {
-                    let _: bool = app_state_sig.set(map.clone());
-                    dirty = false;
-                }
-                let cond_ok: bool = evaluate_dynamic_expr(condition_expr, &eval_map)
+                let cond_ok: bool = evaluate_dynamic_expr(condition_expr, eval_map.as_ref())
                     .map(|val: Value| value_is_truthy(&val))
                     .unwrap_or(false);
-                if cond_ok {
-                    execute_dynamic_logic_ops_with_context(
-                        then_ops,
+                drop(eval_map);
+                let branch: &[DynamicLogicOp] = if cond_ok { then_ops } else { else_ops };
+                execute_dynamic_logic_ops_inner(
+                    branch,
+                    map,
+                    dirty,
+                    steps,
+                    returned,
+                    app_state_sig,
+                    toast_sig,
+                    state,
+                    depth + 1,
+                    handlers,
+                    initial_state,
+                    repeat_locals,
+                    app_id,
+                    app_title,
+                );
+            }
+            DynamicLogicOp::ForEach {
+                items_expr,
+                item_var,
+                index_var,
+                ops: body_ops,
+            } => {
+                let items_val: Value = eval_dynamic_value_expr(items_expr, eval_map.as_ref());
+                drop(eval_map);
+                if let Value::Array(items) = items_val {
+                    let iv: &str = if item_var.trim().is_empty() {
+                        DEFAULT_REPEAT_ITEM_VAR
+                    } else {
+                        item_var.trim()
+                    };
+                    let idx_v: &str = if index_var.trim().is_empty() {
+                        DEFAULT_REPEAT_INDEX_VAR
+                    } else {
+                        index_var.trim()
+                    };
+                    for (idx, item) in items.into_iter().enumerate() {
+                        if *returned || *steps > MAX_DYNAMIC_LOGIC_STEPS {
+                            break;
+                        }
+                        let mut loop_locals: BTreeMap<String, Value> = repeat_locals.clone();
+                        let _: Option<Value> = loop_locals.insert(iv.to_string(), item);
+                        let _: Option<Value> =
+                            loop_locals.insert(idx_v.to_string(), Value::from(idx as u64));
+                        execute_dynamic_logic_ops_inner(
+                            body_ops,
+                            map,
+                            dirty,
+                            steps,
+                            returned,
+                            app_state_sig,
+                            toast_sig,
+                            state,
+                            depth + 1,
+                            handlers,
+                            initial_state,
+                            &loop_locals,
+                            app_id,
+                            app_title,
+                        );
+                    }
+                }
+            }
+            DynamicLogicOp::While {
+                condition_expr,
+                max_iterations,
+                ops: body_ops,
+            } => {
+                drop(eval_map);
+                let cap: usize = (*max_iterations).clamp(1, MAX_DYNAMIC_LOGIC_STEPS);
+                let mut iter_count: usize = 0;
+                while iter_count < cap && !*returned && *steps <= MAX_DYNAMIC_LOGIC_STEPS {
+                    let cur_eval: std::borrow::Cow<'_, BTreeMap<String, Value>> =
+                        borrow_or_merge_dynamic_state(map, repeat_locals);
+                    let keep_going: bool = evaluate_dynamic_expr(condition_expr, cur_eval.as_ref())
+                        .map(|val: Value| value_is_truthy(&val))
+                        .unwrap_or(false);
+                    drop(cur_eval);
+                    if !keep_going {
+                        break;
+                    }
+                    iter_count += 1;
+                    execute_dynamic_logic_ops_inner(
+                        body_ops,
+                        map,
+                        dirty,
+                        steps,
+                        returned,
                         app_state_sig,
                         toast_sig,
                         state,
                         depth + 1,
+                        handlers,
                         initial_state,
                         repeat_locals,
-                    );
-                } else {
-                    execute_dynamic_logic_ops_with_context(
-                        else_ops,
-                        app_state_sig,
-                        toast_sig,
-                        state,
-                        depth + 1,
-                        initial_state,
-                        repeat_locals,
+                        app_id,
+                        app_title,
                     );
                 }
-                map = app_state_sig.get_untracked();
+            }
+            DynamicLogicOp::FilterItems {
+                source_key,
+                target_key,
+                item_var,
+                predicate_expr,
+            } => {
+                let src: Vec<Value> = lookup_dynamic_state_path(source_key, eval_map.as_ref())
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
+                drop(eval_map);
+                let iv: &str = if item_var.trim().is_empty() {
+                    DEFAULT_REPEAT_ITEM_VAR
+                } else {
+                    item_var.trim()
+                };
+                let mut kept: Vec<Value> = Vec::with_capacity(src.len());
+                for (idx, item) in src.into_iter().enumerate() {
+                    *steps = steps.saturating_add(1);
+                    if *steps > MAX_DYNAMIC_LOGIC_STEPS {
+                        break;
+                    }
+                    let mut loop_locals: BTreeMap<String, Value> = repeat_locals.clone();
+                    let _: Option<Value> = loop_locals.insert(iv.to_string(), item.clone());
+                    let _: Option<Value> = loop_locals.insert(
+                        DEFAULT_REPEAT_INDEX_VAR.to_string(),
+                        Value::from(idx as u64),
+                    );
+                    let cur_eval: std::borrow::Cow<'_, BTreeMap<String, Value>> =
+                        borrow_or_merge_dynamic_state(map, &loop_locals);
+                    if evaluate_dynamic_expr(predicate_expr, cur_eval.as_ref())
+                        .map(|v: Value| value_is_truthy(&v))
+                        .unwrap_or(false)
+                    {
+                        kept.push(item);
+                    }
+                }
+                let _: Option<Value> = map.insert(target_key.clone(), Value::Array(kept));
+                *dirty = true;
+            }
+            DynamicLogicOp::MapItems {
+                source_key,
+                target_key,
+                item_var,
+                index_var,
+                value_expr,
+            } => {
+                let src: Vec<Value> = lookup_dynamic_state_path(source_key, eval_map.as_ref())
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
+                drop(eval_map);
+                let iv: &str = if item_var.trim().is_empty() {
+                    DEFAULT_REPEAT_ITEM_VAR
+                } else {
+                    item_var.trim()
+                };
+                let idx_v: &str = if index_var.trim().is_empty() {
+                    DEFAULT_REPEAT_INDEX_VAR
+                } else {
+                    index_var.trim()
+                };
+                let mut mapped: Vec<Value> = Vec::with_capacity(src.len());
+                for (idx, item) in src.into_iter().enumerate() {
+                    *steps = steps.saturating_add(1);
+                    if *steps > MAX_DYNAMIC_LOGIC_STEPS {
+                        break;
+                    }
+                    let mut loop_locals: BTreeMap<String, Value> = repeat_locals.clone();
+                    let _: Option<Value> = loop_locals.insert(iv.to_string(), item);
+                    let _: Option<Value> =
+                        loop_locals.insert(idx_v.to_string(), Value::from(idx as u64));
+                    let cur_eval: std::borrow::Cow<'_, BTreeMap<String, Value>> =
+                        borrow_or_merge_dynamic_state(map, &loop_locals);
+                    mapped.push(eval_dynamic_value_expr(value_expr, cur_eval.as_ref()));
+                }
+                let _: Option<Value> = map.insert(target_key.clone(), Value::Array(mapped));
+                *dirty = true;
+            }
+            DynamicLogicOp::SortItems {
+                key,
+                by_field,
+                descending,
+            } => {
+                drop(eval_map);
+                if let Some(Value::Array(arr)) = map.get_mut(key) {
+                    let field_trimmed: &str = by_field.trim();
+                    arr.sort_by(|a: &Value, b: &Value| {
+                        let va: &Value = if field_trimmed.is_empty() {
+                            a
+                        } else {
+                            a.get(field_trimmed).unwrap_or(&Value::Null)
+                        };
+                        let vb: &Value = if field_trimmed.is_empty() {
+                            b
+                        } else {
+                            b.get(field_trimmed).unwrap_or(&Value::Null)
+                        };
+                        let ord: std::cmp::Ordering = compare_dynamic_json_values_ui(va, vb);
+                        if *descending { ord.reverse() } else { ord }
+                    });
+                    *dirty = true;
+                }
+            }
+            DynamicLogicOp::CallHandler { handler_id, args } => {
+                let mut call_locals: BTreeMap<String, Value> = repeat_locals.clone();
+                for (arg_k, arg_expr) in args.iter() {
+                    let val: Value = eval_dynamic_value_expr(arg_expr, eval_map.as_ref());
+                    let _: Option<Value> = call_locals.insert(arg_k.clone(), val);
+                }
+                drop(eval_map);
+                if let Some(sub_ops) = handlers.get(handler_id.trim()) {
+                    let mut sub_returned: bool = false;
+                    execute_dynamic_logic_ops_inner(
+                        sub_ops,
+                        map,
+                        dirty,
+                        steps,
+                        &mut sub_returned,
+                        app_state_sig,
+                        toast_sig,
+                        state,
+                        depth + 1,
+                        handlers,
+                        initial_state,
+                        &call_locals,
+                        app_id,
+                        app_title,
+                    );
+                }
+            }
+            DynamicLogicOp::EmitEvent {
+                event_type,
+                target_id,
+                payload_expr,
+            } => {
+                let et: &str = if event_type.trim().is_empty() {
+                    "custom"
+                } else {
+                    event_type.trim()
+                };
+                let payload: Value = if payload_expr.trim().is_empty() {
+                    Value::Null
+                } else {
+                    eval_dynamic_value_expr(payload_expr, eval_map.as_ref())
+                };
+                let _: DynamicUiEventRecord =
+                    state.record_dynamic_ui_event(app_id, app_title, et, target_id, "", payload);
+            }
+            DynamicLogicOp::Return { .. } => {
+                *returned = true;
             }
             DynamicLogicOp::Toast { message_expr } => {
-                let msg: String = resolve_dynamic_string_expr(message_expr, &eval_map);
+                let msg: String = resolve_dynamic_string_expr(message_expr, eval_map.as_ref());
                 let _: bool = toast_sig.set(msg);
             }
             DynamicLogicOp::AppendItem { key, value_expr } => {
-                let item_val: Value = eval_dynamic_value_expr(value_expr, &eval_map);
+                let item_val: Value = eval_dynamic_value_expr(value_expr, eval_map.as_ref());
                 let entry: &mut Value = map
                     .entry(key.clone())
                     .or_insert_with(|| Value::Array(Vec::new()));
@@ -1969,15 +2218,15 @@ pub fn execute_dynamic_logic_ops_with_context(
                 } else {
                     *entry = Value::Array(vec![item_val]);
                 }
-                dirty = true;
+                *dirty = true;
             }
             DynamicLogicOp::RemoveItem { key, index_expr } => {
-                if let Some(idx) = eval_dynamic_index_expr(index_expr, &eval_map)
+                if let Some(idx) = eval_dynamic_index_expr(index_expr, eval_map.as_ref())
                     && let Some(Value::Array(arr)) = map.get_mut(key)
                     && idx < arr.len()
                 {
                     let _: Value = arr.remove(idx);
-                    dirty = true;
+                    *dirty = true;
                 }
             }
             DynamicLogicOp::UpdateItemField {
@@ -1986,13 +2235,13 @@ pub fn execute_dynamic_logic_ops_with_context(
                 field,
                 value_expr,
             } => {
-                if let Some(idx) = eval_dynamic_index_expr(index_expr, &eval_map) {
-                    let next_val: Value = eval_dynamic_value_expr(value_expr, &eval_map);
+                if let Some(idx) = eval_dynamic_index_expr(index_expr, eval_map.as_ref()) {
+                    let next_val: Value = eval_dynamic_value_expr(value_expr, eval_map.as_ref());
                     if let Some(Value::Array(arr)) = map.get_mut(key)
                         && let Some(Value::Object(obj)) = arr.get_mut(idx)
                     {
                         let _: Option<Value> = obj.insert(field.clone(), next_val);
-                        dirty = true;
+                        *dirty = true;
                     }
                 }
             }
@@ -2001,25 +2250,197 @@ pub fn execute_dynamic_logic_ops_with_context(
                 index_expr,
                 field,
             } => {
-                if let Some(idx) = eval_dynamic_index_expr(index_expr, &eval_map)
+                if let Some(idx) = eval_dynamic_index_expr(index_expr, eval_map.as_ref())
                     && let Some(Value::Array(arr)) = map.get_mut(key)
                     && let Some(Value::Object(obj)) = arr.get_mut(idx)
                 {
                     let next_flag: bool = !obj.get(field).is_some_and(value_is_truthy);
                     let _: Option<Value> = obj.insert(field.clone(), Value::Bool(next_flag));
-                    dirty = true;
+                    *dirty = true;
                 }
             }
             DynamicLogicOp::ResetState => {
-                map = (**initial_state).clone();
+                *map = initial_state.clone();
                 let _: bool = toast_sig.set(String::new());
-                dirty = true;
+                *dirty = true;
             }
         }
     }
+}
+
+/// Executes a sandboxed [`DynamicLogicOp`] pipeline with full handler registry, app telemetry identity, and scoped locals.
+#[allow(clippy::too_many_arguments)]
+pub fn execute_dynamic_logic_ops_full(
+    ops: &[DynamicLogicOp],
+    app_state_sig: Signal<BTreeMap<String, Value>>,
+    toast_sig: Signal<String>,
+    state: &AgentClientState,
+    depth: usize,
+    handlers: &BTreeMap<String, Vec<DynamicLogicOp>>,
+    initial_state: &BTreeMap<String, Value>,
+    repeat_locals: &BTreeMap<String, Value>,
+    app_id: &str,
+    app_title: &str,
+) {
+    if depth > MAX_LOGIC_EXEC_DEPTH || ops.is_empty() {
+        return;
+    }
+    let mut map: BTreeMap<String, Value> = app_state_sig.get_untracked();
+    let mut dirty: bool = false;
+    let mut steps: usize = 0;
+    let mut returned: bool = false;
+    execute_dynamic_logic_ops_inner(
+        ops,
+        &mut map,
+        &mut dirty,
+        &mut steps,
+        &mut returned,
+        app_state_sig,
+        toast_sig,
+        state,
+        depth,
+        handlers,
+        initial_state,
+        repeat_locals,
+        app_id,
+        app_title,
+    );
     if dirty {
+        if !app_id.trim().is_empty() {
+            state.sync_dynamic_app_state(app_id, app_title, map.clone());
+        }
         let _: bool = app_state_sig.set(map);
     }
+}
+
+/// Executes a sandboxed [`DynamicLogicOp`] pipeline with scoped `Repeat` locals and `initial_state` snapshot.
+pub fn execute_dynamic_logic_ops_with_context(
+    ops: &[DynamicLogicOp],
+    app_state_sig: Signal<BTreeMap<String, Value>>,
+    toast_sig: Signal<String>,
+    state: &AgentClientState,
+    depth: usize,
+    initial_state: &Rc<BTreeMap<String, Value>>,
+    repeat_locals: &BTreeMap<String, Value>,
+) {
+    let empty_handlers: BTreeMap<String, Vec<DynamicLogicOp>> = BTreeMap::new();
+    execute_dynamic_logic_ops_full(
+        ops,
+        app_state_sig,
+        toast_sig,
+        state,
+        depth,
+        &empty_handlers,
+        initial_state.as_ref(),
+        repeat_locals,
+        "",
+        "",
+    );
+}
+
+/// Builds a rich JSON `event` object for click interactions including target identity, visible text/label, pointer coords, `Repeat` item/index, and custom payload.
+fn build_dynamic_click_event_value(
+    target_id: &str,
+    label_or_text: &str,
+    ev: &Event,
+    repeat_locals: &BTreeMap<String, Value>,
+    payload: &Value,
+) -> Value {
+    let (px, py): (f32, f32) = match ev.get_kind() {
+        EventKind::PointerDown(pt) | EventKind::PointerUp(pt) | EventKind::PointerMove(pt) => {
+            (pt.get_x(), pt.get_y())
+        }
+        _ => (0.0, 0.0),
+    };
+    let mut obj: serde_json::Map<String, Value> = serde_json::Map::new();
+    let _: Option<Value> = obj.insert("type".to_string(), Value::String("click".to_string()));
+    let _: Option<Value> = obj.insert(
+        "target_id".to_string(),
+        Value::String(target_id.to_string()),
+    );
+    let _: Option<Value> = obj.insert(
+        "label".to_string(),
+        Value::String(label_or_text.to_string()),
+    );
+    let _: Option<Value> = obj.insert("text".to_string(), Value::String(label_or_text.to_string()));
+    let _: Option<Value> = obj.insert("x".to_string(), Value::from(f64::from(px)));
+    let _: Option<Value> = obj.insert("y".to_string(), Value::from(f64::from(py)));
+    if !payload.is_null() {
+        let _: Option<Value> = obj.insert("payload".to_string(), payload.clone());
+    }
+    if let Some(item_v) = repeat_locals.get(DEFAULT_REPEAT_ITEM_VAR) {
+        let _: Option<Value> = obj.insert(DEFAULT_REPEAT_ITEM_VAR.to_string(), item_v.clone());
+    }
+    if let Some(idx_v) = repeat_locals.get(DEFAULT_REPEAT_INDEX_VAR) {
+        let _: Option<Value> = obj.insert(DEFAULT_REPEAT_INDEX_VAR.to_string(), idx_v.clone());
+    }
+    Value::Object(obj)
+}
+
+/// Attaches a click telemetry and optional handler listener to a mounted dynamic scene node.
+#[allow(clippy::too_many_arguments)]
+fn attach_dynamic_click_listener(
+    node_id: NodeId,
+    target_id: &str,
+    label_tpl: &str,
+    on_click_action: &str,
+    payload: Value,
+    signals: (Signal<BTreeMap<String, Value>>, Signal<String>),
+    ctx_maps: &DynamicNodeCtxMaps,
+    state: &AgentClientState,
+) {
+    let clean_action: String = on_click_action.trim().to_string();
+    let clean_id: String = target_id.trim().to_string();
+    if clean_action.is_empty() && clean_id.is_empty() {
+        return;
+    }
+    let (app_state_sig, toast_sig): (Signal<BTreeMap<String, Value>>, Signal<String>) = signals;
+    let handlers_c: Rc<BTreeMap<String, Vec<DynamicLogicOp>>> = Rc::clone(&ctx_maps.0);
+    let init_c: Rc<BTreeMap<String, Value>> = Rc::clone(&ctx_maps.1);
+    let locals_c: Rc<BTreeMap<String, Value>> = Rc::clone(&ctx_maps.2);
+    let app_meta_c: Rc<(String, String)> = Rc::clone(&ctx_maps.3);
+    let st_c: AgentClientState = state.clone();
+    let lbl_owned: String = label_tpl.to_string();
+    let mut ctx: Context = current_context();
+    ctx.on_click(node_id, move |ev: &Event| {
+        let cur_state: BTreeMap<String, Value> = app_state_sig.get_untracked();
+        let merged: std::borrow::Cow<'_, BTreeMap<String, Value>> =
+            borrow_or_merge_dynamic_state(&cur_state, &locals_c);
+        let resolved_label: String = if lbl_owned.contains("{{") {
+            interpolate_dynamic_template(&lbl_owned, merged.as_ref())
+        } else {
+            lbl_owned.clone()
+        };
+        let event_val: Value =
+            build_dynamic_click_event_value(&clean_id, &resolved_label, ev, &locals_c, &payload);
+        let _: DynamicUiEventRecord = st_c.record_dynamic_ui_event(
+            &app_meta_c.0,
+            &app_meta_c.1,
+            "click",
+            &clean_id,
+            &resolved_label,
+            event_val.clone(),
+        );
+        if !clean_action.is_empty()
+            && let Some(ops) = handlers_c.get(&clean_action)
+        {
+            let mut click_locals: BTreeMap<String, Value> = (*locals_c).clone();
+            let _: Option<Value> = click_locals.insert("event".to_string(), event_val.clone());
+            let _: Option<Value> = click_locals.insert("$event".to_string(), event_val);
+            execute_dynamic_logic_ops_full(
+                ops,
+                app_state_sig,
+                toast_sig,
+                &st_c,
+                0,
+                &handlers_c,
+                &init_c,
+                &click_locals,
+                &app_meta_c.0,
+                &app_meta_c.1,
+            );
+        }
+    });
 }
 
 /// Executes a sandboxed [`DynamicLogicOp`] pipeline triggered by a `LiveEuvApp` interactive control.
@@ -2127,6 +2548,13 @@ pub(crate) fn render_live_euv_app(
     } else {
         title.trim().to_string()
     };
+    let clean_app_id: String = if app_id.trim().is_empty() {
+        DEFAULT_LIVE_APP_ID.to_string()
+    } else {
+        app_id.trim().to_string()
+    };
+    state.register_dynamic_app(&clean_app_id, &display_title, initial_state, handlers);
+    let app_meta_rc: Rc<(String, String)> = Rc::new((clean_app_id.clone(), display_title.clone()));
     let badge: NodeId = view! {
         EuvBadge {
             label: BADGE_LIVE_EUV_APP.to_string()
@@ -2141,6 +2569,7 @@ pub(crate) fn render_live_euv_app(
             Rc::clone(&handlers_rc),
             Rc::clone(&init_state_rc),
             Rc::clone(&empty_locals),
+            Rc::clone(&app_meta_rc),
         ),
         state,
         init_tok,
@@ -2210,7 +2639,7 @@ pub(crate) fn render_live_euv_app(
     } else {
         format!("{LIVE_APP_CARD_A11Y}: {display_title} ({app_id})")
     };
-    view! {
+    let root_card: NodeId = view! {
         column {
             style: card_style
             role: A11yRole::Region
@@ -2233,7 +2662,23 @@ pub(crate) fn render_live_euv_app(
             }
             { body_node }
         }
-    }
+    };
+    let sync_st: AgentClientState = state.clone();
+    let sync_meta: Rc<(String, String)> = Rc::clone(&app_meta_rc);
+    let (state_sync_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        Effect::new(move || {
+            let latest: BTreeMap<String, Value> = app_state_sig.get();
+            sync_st.sync_dynamic_app_state(&sync_meta.0, &sync_meta.1, latest);
+        })
+    });
+    let ctx: Context = current_context();
+    ctx.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.attach_scope(root_card, state_sync_scope);
+        },
+        (),
+    );
+    root_card
 }
 
 /// Mounts a slice of child [`EuvDynamicNode`] specifications using shared reactive signals and context maps.
@@ -2242,7 +2687,7 @@ pub(crate) fn render_live_euv_app(
 ///
 /// - `&[EuvDynamicNode]` - Ordered child declarative specifications.
 /// - `(Signal<BTreeMap<String, Value>>, Signal<String>)` - Reactive `(app_state, toast)` signals.
-/// - `&DynamicNodeCtxMaps` - Shared `(handlers, initial_state, repeat_locals)` maps.
+/// - `&DynamicNodeCtxMaps` - Shared `(handlers, initial_state, repeat_locals, app_meta)` maps.
 /// - `&AgentClientState` - Shared client state.
 /// - `ThemeTokens` - Live resolved design tokens.
 ///
@@ -2267,6 +2712,7 @@ fn mount_euv_dynamic_children(
                     Rc::clone(&ctx_maps.0),
                     Rc::clone(&ctx_maps.1),
                     Rc::clone(&ctx_maps.2),
+                    Rc::clone(&ctx_maps.3),
                 ),
                 state,
                 tokens,
@@ -2313,7 +2759,7 @@ fn mount_euv_dynamic_node(
     tokens: ThemeTokens,
 ) -> NodeId {
     let (app_state_sig, toast_sig): (Signal<BTreeMap<String, Value>>, Signal<String>) = signals;
-    let (handlers, initial_state, repeat_locals): DynamicNodeCtxMaps = ctx_maps;
+    let (handlers, initial_state, repeat_locals, app_meta): DynamicNodeCtxMaps = ctx_maps;
     let live_tok: ThemeTokens = live_tokens_untracked(tokens);
     let pal: ThemePalette = live_tok.get_palette();
     let geo: ThemeGeometry = live_tok.get_geometry();
@@ -2321,14 +2767,22 @@ fn mount_euv_dynamic_node(
         Rc::clone(&handlers),
         Rc::clone(&initial_state),
         Rc::clone(&repeat_locals),
+        Rc::clone(&app_meta),
     );
     match node {
-        EuvDynamicNode::Column { gap, children } => {
+        EuvDynamicNode::Column {
+            id,
+            gap,
+            on_click_action,
+            children,
+        } => {
             let col_gap: f32 = gap.clamp(0.0, 32.0);
+            let clickable: bool = !on_click_action.trim().is_empty();
             let col_style: Style = style! {
                 Width::Size(Length::Percent(100.0))
                 Flex::Direction(FlexDirection::Column)
                 Space::Gap(Length::Number(col_gap))
+                if clickable { Interact::Cursor(CursorIcon::Pointer) } else { Interact::Cursor(CursorIcon::Default) }
                 Flex::Shrink(FlexFactor::None)
             };
             let mounted: Vec<NodeId> = mount_euv_dynamic_children(
@@ -2344,11 +2798,23 @@ fn mount_euv_dynamic_node(
                 }
             };
             append_dynamic_children(col_node, &mounted);
+            attach_dynamic_click_listener(
+                col_node,
+                id,
+                id,
+                on_click_action,
+                Value::Null,
+                (app_state_sig, toast_sig),
+                &shared_maps,
+                state,
+            );
             col_node
         }
         EuvDynamicNode::Row {
+            id,
             gap,
             wrap,
+            on_click_action,
             children,
         } => {
             let row_gap: f32 = gap.clamp(0.0, 32.0);
@@ -2357,12 +2823,14 @@ fn mount_euv_dynamic_node(
             } else {
                 FlexWrap::NoWrap
             };
+            let clickable: bool = !on_click_action.trim().is_empty();
             let row_style: Style = style! {
                 Width::Size(Length::Percent(100.0))
                 Flex::Direction(FlexDirection::Row)
                 Flex::Wrap(wrap_mode)
                 Flex::AlignItems(AlignItems::Center)
                 Space::Gap(Length::Number(row_gap))
+                if clickable { Interact::Cursor(CursorIcon::Pointer) } else { Interact::Cursor(CursorIcon::Default) }
                 Flex::Shrink(FlexFactor::None)
             };
             let mounted: Vec<NodeId> = mount_euv_dynamic_children(
@@ -2378,13 +2846,26 @@ fn mount_euv_dynamic_node(
                 }
             };
             append_dynamic_children(row_node, &mounted);
+            attach_dynamic_click_listener(
+                row_node,
+                id,
+                id,
+                on_click_action,
+                Value::Null,
+                (app_state_sig, toast_sig),
+                &shared_maps,
+                state,
+            );
             row_node
         }
         EuvDynamicNode::Card {
+            id,
             title,
             subtitle,
+            on_click_action,
             children,
         } => {
+            let clickable: bool = !on_click_action.trim().is_empty();
             let card_style: Style = style! {
                 Width::Size(Length::Percent(100.0))
                 Flex::Direction(FlexDirection::Column)
@@ -2393,6 +2874,7 @@ fn mount_euv_dynamic_node(
                 Paint::Background(pal.get_background())
                 Paint::Border(Border::new(geo.get_border_width(), pal.get_border()))
                 Paint::Radius(Length::Number(geo.get_radius_md()))
+                if clickable { Interact::Cursor(CursorIcon::Pointer) } else { Interact::Cursor(CursorIcon::Default) }
                 Flex::Shrink(FlexFactor::None)
             };
             let title_style: Style = style! {
@@ -2410,17 +2892,27 @@ fn mount_euv_dynamic_node(
             let sub_tpl: String = subtitle.clone();
             let has_title: bool = !title_tpl.trim().is_empty();
             let has_sub: bool = !sub_tpl.trim().is_empty();
+            let title_dynamic: bool = title_tpl.contains("{{");
+            let sub_dynamic: bool = sub_tpl.contains("{{");
             let title_locals: Rc<BTreeMap<String, Value>> = Rc::clone(&repeat_locals);
             let sub_locals: Rc<BTreeMap<String, Value>> = Rc::clone(&repeat_locals);
             let title_closure = move || -> String {
-                let merged: BTreeMap<String, Value> =
-                    merged_dynamic_state(&app_state_sig.get(), &title_locals);
-                interpolate_dynamic_template(&title_tpl, &merged)
+                if !title_dynamic {
+                    return title_tpl.clone();
+                }
+                let st_snap: BTreeMap<String, Value> = app_state_sig.get();
+                let merged: std::borrow::Cow<'_, BTreeMap<String, Value>> =
+                    borrow_or_merge_dynamic_state(&st_snap, &title_locals);
+                interpolate_dynamic_template(&title_tpl, merged.as_ref())
             };
             let sub_closure = move || -> String {
-                let merged: BTreeMap<String, Value> =
-                    merged_dynamic_state(&app_state_sig.get(), &sub_locals);
-                interpolate_dynamic_template(&sub_tpl, &merged)
+                if !sub_dynamic {
+                    return sub_tpl.clone();
+                }
+                let st_snap: BTreeMap<String, Value> = app_state_sig.get();
+                let merged: std::borrow::Cow<'_, BTreeMap<String, Value>> =
+                    borrow_or_merge_dynamic_state(&st_snap, &sub_locals);
+                interpolate_dynamic_template(&sub_tpl, merged.as_ref())
             };
             let mounted: Vec<NodeId> = mount_euv_dynamic_children(
                 children,
@@ -2447,6 +2939,17 @@ fn mount_euv_dynamic_node(
                 }
             };
             append_dynamic_children(card_node, &mounted);
+            let click_lbl: &str = if !title.trim().is_empty() { title } else { id };
+            attach_dynamic_click_listener(
+                card_node,
+                id,
+                click_lbl,
+                on_click_action,
+                Value::Null,
+                (app_state_sig, toast_sig),
+                &shared_maps,
+                state,
+            );
             card_node
         }
         EuvDynamicNode::Grid {
@@ -2526,6 +3029,7 @@ fn mount_euv_dynamic_node(
             let handlers_tabs: Rc<BTreeMap<String, Vec<DynamicLogicOp>>> = Rc::clone(&handlers);
             let init_tabs: Rc<BTreeMap<String, Value>> = Rc::clone(&initial_state);
             let locals_tabs: Rc<BTreeMap<String, Value>> = Rc::clone(&repeat_locals);
+            let meta_tabs: Rc<(String, String)> = Rc::clone(&app_meta);
             let state_tabs: AgentClientState = state.clone();
             let build_pane = move || -> Vec<NodeId> {
                 let tok_now: ThemeTokens = use_live_tokens(live_tok);
@@ -2543,6 +3047,7 @@ fn mount_euv_dynamic_node(
                                 Rc::clone(&handlers_tabs),
                                 Rc::clone(&init_tabs),
                                 Rc::clone(&locals_tabs),
+                                Rc::clone(&meta_tabs),
                             ),
                             &state_tabs,
                             tok_now,
@@ -2574,14 +3079,24 @@ fn mount_euv_dynamic_node(
             };
             if !state_key.trim().is_empty() {
                 let key_owned: String = state_key.clone();
+                let st_tab: AgentClientState = state.clone();
+                let meta_tab: Rc<(String, String)> = Rc::clone(&app_meta);
                 let (sync_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
                     Effect::new(move || {
                         let idx: usize = active_tab_sig.get();
                         let mut map: BTreeMap<String, Value> = app_state_sig.get_untracked();
                         let next_v: Value = Value::from(idx as u64);
                         if map.get(&key_owned) != Some(&next_v) {
-                            let _: Option<Value> = map.insert(key_owned.clone(), next_v);
+                            let _: Option<Value> = map.insert(key_owned.clone(), next_v.clone());
                             let _: bool = app_state_sig.set(map);
+                            let _: DynamicUiEventRecord = st_tab.record_dynamic_ui_event(
+                                &meta_tab.0,
+                                &meta_tab.1,
+                                "tab",
+                                &key_owned,
+                                &idx.to_string(),
+                                next_v,
+                            );
                         }
                     })
                 });
@@ -2601,7 +3116,10 @@ fn mount_euv_dynamic_node(
             }
         },
         EuvDynamicNode::Scroll {
+            id,
             max_height_px,
+            scroll_state_key,
+            on_scroll_action,
             children,
         } => {
             let max_h: f32 = max_height_px.clamp(80.0, 800.0);
@@ -2626,12 +3144,126 @@ fn mount_euv_dynamic_node(
                 }
             };
             append_dynamic_children(scroll_node, &mounted);
+            let target_id_owned: String = if !id.trim().is_empty() {
+                id.trim().to_string()
+            } else if !scroll_state_key.trim().is_empty() {
+                scroll_state_key.trim().to_string()
+            } else {
+                "scroll".to_string()
+            };
+            let scroll_key_owned: String = scroll_state_key.trim().to_string();
+            let scroll_action_owned: String = on_scroll_action.trim().to_string();
+            let handlers_sc: Rc<BTreeMap<String, Vec<DynamicLogicOp>>> = Rc::clone(&handlers);
+            let init_sc: Rc<BTreeMap<String, Value>> = Rc::clone(&initial_state);
+            let locals_sc: Rc<BTreeMap<String, Value>> = Rc::clone(&repeat_locals);
+            let meta_sc: Rc<(String, String)> = Rc::clone(&app_meta);
+            let st_sc: AgentClientState = state.clone();
+            let mut ctx: Context = current_context();
+            let scene_sc: SceneHandle = ctx.get_scene().clone();
+            ctx.on_scroll(scroll_node, move |ev: &Event| {
+                let (dx, dy): (f32, f32) = match ev.get_kind() {
+                    EventKind::Scroll(delta) => (delta.get_x(), delta.get_y()),
+                    _ => (0.0, 0.0),
+                };
+                let (sx, sy, vh, ch): (f32, f32, f32, f32) = scene_sc.with_read(
+                    |tree: &SceneTree| {
+                        tree.get_node(scroll_node)
+                            .map(|n: &SceneNode| {
+                                let lb: LayoutBox = n.get_layout_box();
+                                (
+                                    lb.get_scroll_offset().get_x(),
+                                    lb.get_scroll_offset().get_y(),
+                                    lb.get_bounds().get_height(),
+                                    lb.get_content_size().get_height(),
+                                )
+                            })
+                            .unwrap_or((0.0, 0.0, 0.0, 0.0))
+                    },
+                    (0.0, 0.0, 0.0, 0.0),
+                );
+                let max_scroll: f32 = (ch - vh).max(0.0);
+                let progress: f32 = if max_scroll > 0.5 {
+                    (sy / max_scroll).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                let metrics: DynamicScrollMetrics =
+                    DynamicScrollMetrics::new(sx, sy, dx, dy, vh, ch, progress);
+                st_sc.update_dynamic_scroll_metrics(
+                    &meta_sc.0,
+                    &meta_sc.1,
+                    &target_id_owned,
+                    metrics,
+                );
+                let mut payload_map: serde_json::Map<String, Value> = serde_json::Map::new();
+                let _: Option<Value> =
+                    payload_map.insert("type".to_string(), Value::String("scroll".to_string()));
+                let _: Option<Value> = payload_map.insert(
+                    "target_id".to_string(),
+                    Value::String(target_id_owned.clone()),
+                );
+                let _: Option<Value> =
+                    payload_map.insert("x".to_string(), Value::from(f64::from(sx)));
+                let _: Option<Value> =
+                    payload_map.insert("y".to_string(), Value::from(f64::from(sy)));
+                let _: Option<Value> =
+                    payload_map.insert("scroll_x".to_string(), Value::from(f64::from(sx)));
+                let _: Option<Value> =
+                    payload_map.insert("scroll_y".to_string(), Value::from(f64::from(sy)));
+                let _: Option<Value> =
+                    payload_map.insert("delta_x".to_string(), Value::from(f64::from(dx)));
+                let _: Option<Value> =
+                    payload_map.insert("delta_y".to_string(), Value::from(f64::from(dy)));
+                let _: Option<Value> =
+                    payload_map.insert("viewport_height".to_string(), Value::from(f64::from(vh)));
+                let _: Option<Value> =
+                    payload_map.insert("content_height".to_string(), Value::from(f64::from(ch)));
+                let _: Option<Value> =
+                    payload_map.insert("progress".to_string(), Value::from(f64::from(progress)));
+                let scroll_event_val: Value = Value::Object(payload_map);
+                let _: DynamicUiEventRecord = st_sc.record_dynamic_ui_event(
+                    &meta_sc.0,
+                    &meta_sc.1,
+                    "scroll",
+                    &target_id_owned,
+                    "",
+                    scroll_event_val.clone(),
+                );
+                if !scroll_key_owned.is_empty() {
+                    let mut map: BTreeMap<String, Value> = app_state_sig.get_untracked();
+                    let _: Option<Value> =
+                        map.insert(scroll_key_owned.clone(), scroll_event_val.clone());
+                    let _: bool = app_state_sig.set(map);
+                }
+                if !scroll_action_owned.is_empty()
+                    && let Some(ops) = handlers_sc.get(&scroll_action_owned)
+                {
+                    let mut sc_locals: BTreeMap<String, Value> = (*locals_sc).clone();
+                    let _: Option<Value> =
+                        sc_locals.insert("event".to_string(), scroll_event_val.clone());
+                    let _: Option<Value> = sc_locals.insert("$event".to_string(), scroll_event_val);
+                    execute_dynamic_logic_ops_full(
+                        ops,
+                        app_state_sig,
+                        toast_sig,
+                        &st_sc,
+                        0,
+                        &handlers_sc,
+                        &init_sc,
+                        &sc_locals,
+                        &meta_sc.0,
+                        &meta_sc.1,
+                    );
+                }
+            });
             scroll_node
         }
         EuvDynamicNode::Text {
+            id,
             text,
             muted,
             monospace,
+            on_click_action,
         } => {
             let fg: Color = if *muted {
                 pal.get_muted_foreground()
@@ -2643,26 +3275,50 @@ fn mount_euv_dynamic_node(
             } else {
                 FontFamily::Sans
             };
+            let clickable: bool = !on_click_action.trim().is_empty();
             let txt_style: Style = style! {
                 Width::Size(Length::Percent(100.0))
                 Text::Size(Length::Number(12.5))
                 Text::Family(fam)
                 Text::Color(fg)
+                if clickable { Interact::Cursor(CursorIcon::Pointer) } else { Interact::Cursor(CursorIcon::Default) }
                 Text::Overflow(TextOverflow::Wrap)
             };
             let tpl: String = text.clone();
+            let is_dynamic: bool = tpl.contains("{{");
             let txt_locals: Rc<BTreeMap<String, Value>> = Rc::clone(&repeat_locals);
-            let text_closure = move || -> String {
-                let merged: BTreeMap<String, Value> =
-                    merged_dynamic_state(&app_state_sig.get(), &txt_locals);
-                interpolate_dynamic_template(&tpl, &merged)
-            };
-            view! {
-                text {
-                    style: txt_style
-                    { text_closure }
+            let txt_node: NodeId = if is_dynamic {
+                let text_closure = move || -> String {
+                    let st_snap: BTreeMap<String, Value> = app_state_sig.get();
+                    let merged: std::borrow::Cow<'_, BTreeMap<String, Value>> =
+                        borrow_or_merge_dynamic_state(&st_snap, &txt_locals);
+                    interpolate_dynamic_template(&tpl, merged.as_ref())
+                };
+                view! {
+                    text {
+                        style: txt_style
+                        { text_closure }
+                    }
                 }
-            }
+            } else {
+                view! {
+                    text {
+                        style: txt_style
+                        { tpl }
+                    }
+                }
+            };
+            attach_dynamic_click_listener(
+                txt_node,
+                id,
+                text,
+                on_click_action,
+                Value::Null,
+                (app_state_sig, toast_sig),
+                &shared_maps,
+                state,
+            );
+            txt_node
         }
         EuvDynamicNode::Heading { text, level } => {
             let font_sz: f32 = match *level {
@@ -2679,21 +3335,37 @@ fn mount_euv_dynamic_node(
                 Text::Overflow(TextOverflow::Wrap)
             };
             let tpl: String = text.clone();
-            let hd_locals: Rc<BTreeMap<String, Value>> = Rc::clone(&repeat_locals);
-            let hd_closure = move || -> String {
-                let merged: BTreeMap<String, Value> =
-                    merged_dynamic_state(&app_state_sig.get(), &hd_locals);
-                interpolate_dynamic_template(&tpl, &merged)
-            };
-            view! {
-                text {
-                    style: hd_style
-                    { hd_closure }
+            if tpl.contains("{{") {
+                let hd_locals: Rc<BTreeMap<String, Value>> = Rc::clone(&repeat_locals);
+                let hd_closure = move || -> String {
+                    let st_snap: BTreeMap<String, Value> = app_state_sig.get();
+                    let merged: std::borrow::Cow<'_, BTreeMap<String, Value>> =
+                        borrow_or_merge_dynamic_state(&st_snap, &hd_locals);
+                    interpolate_dynamic_template(&tpl, merged.as_ref())
+                };
+                view! {
+                    text {
+                        style: hd_style
+                        { hd_closure }
+                    }
+                }
+            } else {
+                view! {
+                    text {
+                        style: hd_style
+                        { tpl }
+                    }
                 }
             }
         }
-        EuvDynamicNode::Badge { label, tone } => {
+        EuvDynamicNode::Badge {
+            id,
+            label,
+            tone,
+            on_click_action,
+        } => {
             let (bg, fg): (Color, Color) = map_dynamic_tone(*tone).colors(pal);
+            let clickable: bool = !on_click_action.trim().is_empty();
             let badge_style: Style = style! {
                 Width::Size(Length::FitContent)
                 Space::Padding(Edges::new(3.0, 8.0, 3.0, 8.0))
@@ -2702,21 +3374,43 @@ fn mount_euv_dynamic_node(
                 Text::Size(Length::Number(11.0))
                 Text::Weight(FontWeight::Medium)
                 Text::Color(fg)
+                if clickable { Interact::Cursor(CursorIcon::Pointer) } else { Interact::Cursor(CursorIcon::Default) }
                 Flex::Shrink(FlexFactor::None)
             };
             let tpl: String = label.clone();
-            let lbl_locals: Rc<BTreeMap<String, Value>> = Rc::clone(&repeat_locals);
-            let lbl_closure = move || -> String {
-                let merged: BTreeMap<String, Value> =
-                    merged_dynamic_state(&app_state_sig.get(), &lbl_locals);
-                interpolate_dynamic_template(&tpl, &merged)
-            };
-            view! {
-                text {
-                    style: badge_style
-                    { lbl_closure }
+            let badge_node: NodeId = if tpl.contains("{{") {
+                let lbl_locals: Rc<BTreeMap<String, Value>> = Rc::clone(&repeat_locals);
+                let lbl_closure = move || -> String {
+                    let st_snap: BTreeMap<String, Value> = app_state_sig.get();
+                    let merged: std::borrow::Cow<'_, BTreeMap<String, Value>> =
+                        borrow_or_merge_dynamic_state(&st_snap, &lbl_locals);
+                    interpolate_dynamic_template(&tpl, merged.as_ref())
+                };
+                view! {
+                    text {
+                        style: badge_style
+                        { lbl_closure }
+                    }
                 }
-            }
+            } else {
+                view! {
+                    text {
+                        style: badge_style
+                        { tpl }
+                    }
+                }
+            };
+            attach_dynamic_click_listener(
+                badge_node,
+                id,
+                label,
+                on_click_action,
+                Value::Null,
+                (app_state_sig, toast_sig),
+                &shared_maps,
+                state,
+            );
+            badge_node
         }
         EuvDynamicNode::Alert {
             title,
@@ -3097,22 +3791,33 @@ fn mount_euv_dynamic_node(
             }
         }
         EuvDynamicNode::Button {
+            id,
             label,
             variant,
             action_id,
+            payload,
         } => {
-            let init_merged: BTreeMap<String, Value> =
-                merged_dynamic_state(&app_state_sig.get_untracked(), &repeat_locals);
-            let init_label: String = interpolate_dynamic_template(label, &init_merged);
+            let init_state_snap: BTreeMap<String, Value> = app_state_sig.get_untracked();
+            let init_merged: std::borrow::Cow<'_, BTreeMap<String, Value>> =
+                borrow_or_merge_dynamic_state(&init_state_snap, &repeat_locals);
+            let init_label: String = interpolate_dynamic_template(label, init_merged.as_ref());
             let clean_label: String = if init_label.trim().is_empty() {
                 LIVE_BTN_FALLBACK_LABEL.to_string()
             } else {
                 init_label
             };
+            let btn_id_owned: String = if !id.trim().is_empty() {
+                id.trim().to_string()
+            } else {
+                action_id.trim().to_string()
+            };
+            let btn_lbl_for_ev: String = clean_label.clone();
+            let payload_owned: Value = payload.clone();
             let action_owned: String = action_id.clone();
             let handlers_btn: Rc<BTreeMap<String, Vec<DynamicLogicOp>>> = Rc::clone(&handlers);
             let init_btn: Rc<BTreeMap<String, Value>> = Rc::clone(&initial_state);
             let locals_btn: Rc<BTreeMap<String, Value>> = Rc::clone(&repeat_locals);
+            let meta_btn: Rc<(String, String)> = Rc::clone(&app_meta);
             let st_btn: AgentClientState = state.clone();
             let btn_variant: EuvButtonVariant = map_dynamic_button_variant(*variant);
             view! {
@@ -3121,16 +3826,39 @@ fn mount_euv_dynamic_node(
                     tokens: live_tok
                     variant: btn_variant
                     small()
-                    on_click: move |_: &Event| {
+                    on_click: move |ev: &Event| {
+                        let event_val: Value = build_dynamic_click_event_value(
+                            &btn_id_owned,
+                            &btn_lbl_for_ev,
+                            ev,
+                            &locals_btn,
+                            &payload_owned,
+                        );
+                        let _: DynamicUiEventRecord = st_btn.record_dynamic_ui_event(
+                            &meta_btn.0,
+                            &meta_btn.1,
+                            "click",
+                            &btn_id_owned,
+                            &btn_lbl_for_ev,
+                            event_val.clone(),
+                        );
                         if let Some(ops) = handlers_btn.get(&action_owned) {
-                            execute_dynamic_logic_ops_with_context(
+                            let mut click_locals: BTreeMap<String, Value> = (*locals_btn).clone();
+                            let _: Option<Value> =
+                                click_locals.insert("event".to_string(), event_val.clone());
+                            let _: Option<Value> =
+                                click_locals.insert("$event".to_string(), event_val);
+                            execute_dynamic_logic_ops_full(
                                 ops,
                                 app_state_sig,
                                 toast_sig,
                                 &st_btn,
                                 0,
+                                &handlers_btn,
                                 &init_btn,
-                                &locals_btn,
+                                &click_locals,
+                                &meta_btn.0,
+                                &meta_btn.1,
                             );
                         }
                     }
@@ -3156,6 +3884,8 @@ fn mount_euv_dynamic_node(
             };
             let key_to_state: String = state_key.clone();
             let key_from_state: String = state_key.clone();
+            let st_inp: AgentClientState = state.clone();
+            let meta_inp: Rc<(String, String)> = Rc::clone(&app_meta);
             let (sync_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
                 let _: Effect = Effect::new(move || {
                     let typed: String = input_sig.get();
@@ -3166,8 +3896,16 @@ fn mount_euv_dynamic_node(
                         .unwrap_or_default();
                     if prev_str != typed {
                         let _: Option<Value> =
-                            map.insert(key_to_state.clone(), Value::String(typed));
+                            map.insert(key_to_state.clone(), Value::String(typed.clone()));
                         let _: bool = app_state_sig.set(map);
+                        let _: DynamicUiEventRecord = st_inp.record_dynamic_ui_event(
+                            &meta_inp.0,
+                            &meta_inp.1,
+                            "input",
+                            &key_to_state,
+                            &typed,
+                            Value::String(typed.clone()),
+                        );
                     }
                 });
                 Effect::new(move || {
@@ -3203,6 +3941,9 @@ fn mount_euv_dynamic_node(
             };
             let key_to_state: String = state_key.clone();
             let key_from_state: String = state_key.clone();
+            let lbl_sw: String = label.clone();
+            let st_sw: AgentClientState = state.clone();
+            let meta_sw: Rc<(String, String)> = Rc::clone(&app_meta);
             let (sync_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
                 let _: Effect = Effect::new(move || {
                     let flag: bool = checked_sig.get();
@@ -3211,6 +3952,14 @@ fn mount_euv_dynamic_node(
                     if prev != flag {
                         let _: Option<Value> = map.insert(key_to_state.clone(), Value::Bool(flag));
                         let _: bool = app_state_sig.set(map);
+                        let _: DynamicUiEventRecord = st_sw.record_dynamic_ui_event(
+                            &meta_sw.0,
+                            &meta_sw.1,
+                            "toggle",
+                            &key_to_state,
+                            &lbl_sw,
+                            Value::Bool(flag),
+                        );
                     }
                 });
                 Effect::new(move || {
@@ -3262,6 +4011,8 @@ fn mount_euv_dynamic_node(
             };
             let key_to_state: String = state_key.clone();
             let key_from_state: String = state_key.clone();
+            let st_sl: AgentClientState = state.clone();
+            let meta_sl: Rc<(String, String)> = Rc::clone(&app_meta);
             let (sync_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
                 let _: Effect = Effect::new(move || {
                     let raw: f32 = slider_sig.get();
@@ -3274,9 +4025,17 @@ fn mount_euv_dynamic_node(
                         .map(|n: f64| n as f32)
                         .unwrap_or(f32::NAN);
                     if !prev.is_finite() || (prev - quantized).abs() > 1e-4 {
-                        let _: Option<Value> =
-                            map.insert(key_to_state.clone(), Value::from(f64::from(quantized)));
+                        let next_v: Value = Value::from(f64::from(quantized));
+                        let _: Option<Value> = map.insert(key_to_state.clone(), next_v.clone());
                         let _: bool = app_state_sig.set(map);
+                        let _: DynamicUiEventRecord = st_sl.record_dynamic_ui_event(
+                            &meta_sl.0,
+                            &meta_sl.1,
+                            "slider",
+                            &key_to_state,
+                            &quantized.to_string(),
+                            next_v,
+                        );
                     }
                 });
                 Effect::new(move || {
@@ -3327,6 +4086,8 @@ fn mount_euv_dynamic_node(
             let key_from_state: String = state_key.clone();
             let opts_to_state: Vec<String> = opts.clone();
             let opts_from_state: Vec<String> = opts;
+            let st_sel: AgentClientState = state.clone();
+            let meta_sel: Rc<(String, String)> = Rc::clone(&app_meta);
             let (sync_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
                 let _: Effect = Effect::new(move || {
                     let idx: usize = sel_sig.get();
@@ -3340,6 +4101,14 @@ fn mount_euv_dynamic_node(
                             let _: Option<Value> =
                                 map.insert(key_to_state.clone(), Value::String(chosen.clone()));
                             let _: bool = app_state_sig.set(map);
+                            let _: DynamicUiEventRecord = st_sel.record_dynamic_ui_event(
+                                &meta_sel.0,
+                                &meta_sel.1,
+                                "select",
+                                &key_to_state,
+                                chosen,
+                                Value::String(chosen.clone()),
+                            );
                         }
                     }
                 });
@@ -3377,14 +4146,31 @@ fn mount_euv_dynamic_node(
             let handlers_c: Rc<BTreeMap<String, Vec<DynamicLogicOp>>> = Rc::clone(&handlers);
             let init_c: Rc<BTreeMap<String, Value>> = Rc::clone(&initial_state);
             let locals_c: Rc<BTreeMap<String, Value>> = Rc::clone(&repeat_locals);
+            let meta_c: Rc<(String, String)> = Rc::clone(&app_meta);
             let st_c: AgentClientState = state.clone();
+            let init_snap: BTreeMap<String, Value> = app_state_sig.get_untracked();
+            let init_merged: std::borrow::Cow<'_, BTreeMap<String, Value>> =
+                borrow_or_merge_dynamic_state(&init_snap, &locals_c);
+            let init_ok: bool = evaluate_dynamic_expr(&cond_expr, init_merged.as_ref())
+                .map(|val: Value| value_is_truthy(&val))
+                .unwrap_or(false);
+            let branch_sig: Signal<bool> = Signal::new(init_ok);
+            let cond_expr_eff: String = cond_expr;
+            let locals_eff: Rc<BTreeMap<String, Value>> = Rc::clone(&locals_c);
+            let (cond_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+                Effect::new(move || {
+                    let st_now: BTreeMap<String, Value> = app_state_sig.get();
+                    let merged: std::borrow::Cow<'_, BTreeMap<String, Value>> =
+                        borrow_or_merge_dynamic_state(&st_now, &locals_eff);
+                    let ok: bool = evaluate_dynamic_expr(&cond_expr_eff, merged.as_ref())
+                        .map(|val: Value| value_is_truthy(&val))
+                        .unwrap_or(false);
+                    let _: bool = branch_sig.set_if_changed(ok);
+                })
+            });
             let build_branch = move || -> Vec<NodeId> {
                 let tok_now: ThemeTokens = use_live_tokens(live_tok);
-                let merged: BTreeMap<String, Value> =
-                    merged_dynamic_state(&app_state_sig.get(), &locals_c);
-                let ok: bool = evaluate_dynamic_expr(&cond_expr, &merged)
-                    .map(|val: Value| value_is_truthy(&val))
-                    .unwrap_or(false);
+                let ok: bool = branch_sig.get();
                 let active_nodes: &[EuvDynamicNode] = if ok { &then_owned } else { &else_owned };
                 active_nodes
                     .iter()
@@ -3396,6 +4182,7 @@ fn mount_euv_dynamic_node(
                                 Rc::clone(&handlers_c),
                                 Rc::clone(&init_c),
                                 Rc::clone(&locals_c),
+                                Rc::clone(&meta_c),
                             ),
                             &st_c,
                             tok_now,
@@ -3409,12 +4196,20 @@ fn mount_euv_dynamic_node(
                 Space::Gap(Length::Number(SPACE_XS))
                 Flex::Shrink(FlexFactor::None)
             };
-            view! {
+            let cond_node: NodeId = view! {
                 column {
                     style: host_style
                     bind_children: build_branch
                 }
-            }
+            };
+            let ctx: Context = current_context();
+            ctx.get_scene().with_write(
+                |tree: &mut SceneTree| {
+                    tree.attach_scope(cond_node, cond_scope);
+                },
+                (),
+            );
+            cond_node
         }
         EuvDynamicNode::Repeat {
             items_key,
@@ -3439,16 +4234,36 @@ fn mount_euv_dynamic_node(
             let handlers_r: Rc<BTreeMap<String, Vec<DynamicLogicOp>>> = Rc::clone(&handlers);
             let init_r: Rc<BTreeMap<String, Value>> = Rc::clone(&initial_state);
             let parent_locals: Rc<BTreeMap<String, Value>> = Rc::clone(&repeat_locals);
+            let meta_r: Rc<(String, String)> = Rc::clone(&app_meta);
             let st_r: AgentClientState = state.clone();
-            let build_rows = move || -> Vec<NodeId> {
-                let tok_now: ThemeTokens = use_live_tokens(live_tok);
-                let lp: ThemePalette = tok_now.get_palette();
-                let merged: BTreeMap<String, Value> =
-                    merged_dynamic_state(&app_state_sig.get(), &parent_locals);
-                let items_slice: Vec<Value> = lookup_dynamic_state_path(&key_owned, &merged)
+            let init_snap: BTreeMap<String, Value> = app_state_sig.get_untracked();
+            let init_merged: std::borrow::Cow<'_, BTreeMap<String, Value>> =
+                borrow_or_merge_dynamic_state(&init_snap, &parent_locals);
+            let init_items: Vec<Value> =
+                lookup_dynamic_state_path(&key_owned, init_merged.as_ref())
                     .and_then(|val: &Value| val.as_array())
                     .cloned()
                     .unwrap_or_default();
+            let items_sig: Signal<Vec<Value>> = Signal::new(init_items);
+            let key_eff: String = key_owned;
+            let locals_eff: Rc<BTreeMap<String, Value>> = Rc::clone(&parent_locals);
+            let (repeat_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+                Effect::new(move || {
+                    let st_now: BTreeMap<String, Value> = app_state_sig.get();
+                    let merged: std::borrow::Cow<'_, BTreeMap<String, Value>> =
+                        borrow_or_merge_dynamic_state(&st_now, &locals_eff);
+                    let next_items: Vec<Value> =
+                        lookup_dynamic_state_path(&key_eff, merged.as_ref())
+                            .and_then(|val: &Value| val.as_array())
+                            .cloned()
+                            .unwrap_or_default();
+                    let _: bool = items_sig.set_if_changed(next_items);
+                })
+            });
+            let build_rows = move || -> Vec<NodeId> {
+                let tok_now: ThemeTokens = use_live_tokens(live_tok);
+                let lp: ThemePalette = tok_now.get_palette();
+                let items_slice: Vec<Value> = items_sig.get();
                 if items_slice.is_empty() {
                     if empty_owned.trim().is_empty() {
                         return Vec::new();
@@ -3459,7 +4274,11 @@ fn mount_euv_dynamic_node(
                         Text::Color(lp.get_muted_foreground())
                         Text::Overflow(TextOverflow::Wrap)
                     };
-                    let empty_str: String = interpolate_dynamic_template(&empty_owned, &merged);
+                    let st_now: BTreeMap<String, Value> = app_state_sig.get_untracked();
+                    let merged: std::borrow::Cow<'_, BTreeMap<String, Value>> =
+                        borrow_or_merge_dynamic_state(&st_now, &parent_locals);
+                    let empty_str: String =
+                        interpolate_dynamic_template(&empty_owned, merged.as_ref());
                     return vec![view! {
                         text {
                             style: empty_style
@@ -3480,6 +4299,7 @@ fn mount_euv_dynamic_node(
                             Rc::clone(&handlers_r),
                             Rc::clone(&init_r),
                             Rc::new(row_locals),
+                            Rc::clone(&meta_r),
                         ),
                         &st_r,
                         tok_now,
@@ -3493,18 +4313,28 @@ fn mount_euv_dynamic_node(
                 Space::Gap(Length::Number(SPACE_XS))
                 Flex::Shrink(FlexFactor::None)
             };
-            view! {
+            let repeat_node: NodeId = view! {
                 column {
                     style: list_style
                     bind_children: build_rows
                 }
-            }
+            };
+            let ctx: Context = current_context();
+            ctx.get_scene().with_write(
+                |tree: &mut SceneTree| {
+                    tree.attach_scope(repeat_node, repeat_scope);
+                },
+                (),
+            );
+            repeat_node
         }
         EuvDynamicNode::Stat {
+            id,
             label,
             value,
             delta,
             tone,
+            on_click_action,
         } => {
             let lbl_tpl: String = label.clone();
             let val_tpl: String = value.clone();
@@ -3515,11 +4345,12 @@ fn mount_euv_dynamic_node(
                 let tok_now: ThemeTokens = use_live_tokens(live_tok);
                 let lp: ThemePalette = tok_now.get_palette();
                 let lg: ThemeGeometry = tok_now.get_geometry();
-                let merged: BTreeMap<String, Value> =
-                    merged_dynamic_state(&app_state_sig.get(), &locals_s);
-                let exp_lbl: String = interpolate_dynamic_template(&lbl_tpl, &merged);
-                let exp_val: String = interpolate_dynamic_template(&val_tpl, &merged);
-                let exp_delta: String = interpolate_dynamic_template(&delta_tpl, &merged);
+                let st_snap: BTreeMap<String, Value> = app_state_sig.get();
+                let merged: std::borrow::Cow<'_, BTreeMap<String, Value>> =
+                    borrow_or_merge_dynamic_state(&st_snap, &locals_s);
+                let exp_lbl: String = interpolate_dynamic_template(&lbl_tpl, merged.as_ref());
+                let exp_val: String = interpolate_dynamic_template(&val_tpl, merged.as_ref());
+                let exp_delta: String = interpolate_dynamic_template(&delta_tpl, merged.as_ref());
                 let tone_col: Color = resolve_dynamic_tone_color(stat_tone, lp);
                 let card_style: Style = style! {
                     Width::Size(Length::Percent(100.0))
@@ -3586,17 +4417,31 @@ fn mount_euv_dynamic_node(
                     }
                 }]
             };
+            let clickable: bool = !on_click_action.trim().is_empty();
             let stat_host_style: Style = style! {
                 Width::Size(Length::Percent(100.0))
                 Flex::Direction(FlexDirection::Column)
+                if clickable { Interact::Cursor(CursorIcon::Pointer) } else { Interact::Cursor(CursorIcon::Default) }
                 Flex::Shrink(FlexFactor::None)
             };
-            view! {
+            let stat_node: NodeId = view! {
                 column {
                     style: stat_host_style
                     bind_children: build_stat
                 }
-            }
+            };
+            let click_lbl: &str = if !label.trim().is_empty() { label } else { id };
+            attach_dynamic_click_listener(
+                stat_node,
+                id,
+                click_lbl,
+                on_click_action,
+                Value::Null,
+                (app_state_sig, toast_sig),
+                &shared_maps,
+                state,
+            );
+            stat_node
         }
         EuvDynamicNode::Steps { items, active_expr } => {
             let step_labels: Vec<String> = items.clone();
@@ -3948,13 +4793,16 @@ fn mount_euv_dynamic_node(
                 Interact::Cursor(CursorIcon::Grab)
                 Flex::Shrink(FlexFactor::None)
             };
+            let (mesh_verts, mesh_tris): (Vec<[f32; 3]>, Vec<[usize; 3]>) =
+                build_dynamic_3d_mesh(shape_val);
             let painter = move |bounds: Rect, dl: &mut DisplayList| {
                 let lp: ThemePalette = live_tokens_untracked(live_tok).get_palette();
                 let accent: Color = accent_override.unwrap_or_else(|| lp.get_primary());
                 paint_dynamic_viewport_3d(
                     dl,
                     bounds,
-                    shape_val,
+                    &mesh_verts,
+                    &mesh_tris,
                     yaw_sig.get_untracked(),
                     pitch_sig.get_untracked(),
                     accent,

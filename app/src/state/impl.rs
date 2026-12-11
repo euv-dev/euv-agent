@@ -17101,4 +17101,92 @@ impl AgentClientState {
             reloaded_any
         }
     }
+
+    /// Registers a mounted `LiveEuvApp` dynamic component with the runtime engine so agents can query its state and invoke handlers.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Dynamic app identifier.
+    /// - `&str` - Display title of the dynamic app.
+    /// - `&BTreeMap<String, Value>` - Initial reactive state map.
+    /// - `&BTreeMap<String, Vec<DynamicLogicOp>>` - Named sandboxed logic handlers.
+    pub fn register_dynamic_app(
+        &self,
+        app_id: &str,
+        title: &str,
+        initial_state: &BTreeMap<String, Value>,
+        handlers: &BTreeMap<String, Vec<DynamicLogicOp>>,
+    ) {
+        self.get_engine()
+            .register_dynamic_app(app_id, title, initial_state, handlers);
+    }
+
+    /// Syncs the latest reactive state snapshot of a mounted `LiveEuvApp` into the runtime engine.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Dynamic app identifier.
+    /// - `&str` - Display title.
+    /// - `BTreeMap<String, Value>` - Latest reactive state map.
+    pub fn sync_dynamic_app_state(
+        &self,
+        app_id: &str,
+        title: &str,
+        state: BTreeMap<String, Value>,
+    ) {
+        self.get_engine()
+            .upsert_dynamic_app_state(app_id, title, state);
+    }
+
+    /// Updates live scroll viewport metrics for a dynamic `Scroll` container or list inside the runtime engine.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Dynamic app identifier.
+    /// - `&str` - Display title.
+    /// - `&str` - Scroll container `id` or `scroll_state_key`.
+    /// - `DynamicScrollMetrics` - Latest scroll position, deltas, viewport/content dimensions, and progress.
+    pub fn update_dynamic_scroll_metrics(
+        &self,
+        app_id: &str,
+        title: &str,
+        target_id: &str,
+        metrics: DynamicScrollMetrics,
+    ) {
+        self.get_engine()
+            .update_dynamic_scroll_metrics(app_id, title, target_id, metrics);
+    }
+
+    /// Records a structured dynamic UI interaction or emitted runtime event into the runtime engine.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Dynamic app identifier.
+    /// - `&str` - Display title.
+    /// - `&str` - Event type (`click`, `scroll`, `input`, `toggle`, `slider`, `select`, `tab`, `custom`, `logic_run`).
+    /// - `&str` - Target element identifier or bound `state_key`.
+    /// - `&str` - Human-readable label or text content of the interacted element.
+    /// - `Value` - Structured JSON event payload.
+    ///
+    /// # Returns
+    ///
+    /// - `DynamicUiEventRecord` - Recorded event with monotonic sequence number.
+    pub fn record_dynamic_ui_event(
+        &self,
+        app_id: &str,
+        title: &str,
+        event_type: &str,
+        target_id: &str,
+        target_label: &str,
+        payload: Value,
+    ) -> DynamicUiEventRecord {
+        self.get_engine().record_dynamic_ui_event(
+            app_id,
+            title,
+            event_type,
+            target_id,
+            target_label,
+            payload,
+        )
+    }
 }

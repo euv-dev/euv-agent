@@ -10,6 +10,16 @@ pub fn current_runtime_timestamp() -> String {
     Local::now().format(RUNTIME_TS_FORMAT).to_string()
 }
 
+/// Returns the current wall-clock Unix epoch timestamp in milliseconds.
+///
+/// # Returns
+///
+/// - `u64` - Epoch milliseconds (`0` if clock precedes Unix epoch).
+#[must_use]
+pub fn current_runtime_epoch_ms() -> u64 {
+    Local::now().timestamp_millis().max(0) as u64
+}
+
 /// Detects the current host [`DevicePlatform`] at compile time.
 ///
 /// # Returns

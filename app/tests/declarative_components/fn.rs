@@ -388,7 +388,9 @@ fn declarative_compat_wrappers_and_dynamic_blocks_render_cleanly() {
         let _: Option<Value> = init_map.insert("url".to_string(), json!("https://example.com"));
         let _: Option<Value> = init_map.insert("title".to_string(), json!("Dynamic Page"));
         let live_tree: EuvDynamicNode = EuvDynamicNode::Column {
+            id: String::new(),
             gap: 6.0,
+            on_click_action: String::new(),
             children: vec![
                 EuvDynamicNode::CodeBlock {
                     filename: String::new(),
@@ -411,29 +413,39 @@ fn declarative_compat_wrappers_and_dynamic_blocks_render_cleanly() {
                     auto_open_sheet: false,
                 },
                 EuvDynamicNode::Button {
+                    id: String::new(),
                     label: "Primary".to_string(),
                     variant: DynamicButtonVariant::Primary,
                     action_id: "act".to_string(),
+                    payload: Value::Null,
                 },
                 EuvDynamicNode::Button {
+                    id: String::new(),
                     label: "Secondary".to_string(),
                     variant: DynamicButtonVariant::Secondary,
                     action_id: "act".to_string(),
+                    payload: Value::Null,
                 },
                 EuvDynamicNode::Button {
+                    id: String::new(),
                     label: "Outline".to_string(),
                     variant: DynamicButtonVariant::Outline,
                     action_id: "act".to_string(),
+                    payload: Value::Null,
                 },
                 EuvDynamicNode::Button {
+                    id: String::new(),
                     label: "Destructive".to_string(),
                     variant: DynamicButtonVariant::Destructive,
                     action_id: "act".to_string(),
+                    payload: Value::Null,
                 },
                 EuvDynamicNode::Button {
+                    id: String::new(),
                     label: "Ghost".to_string(),
                     variant: DynamicButtonVariant::Ghost,
                     action_id: "act".to_string(),
+                    payload: Value::Null,
                 },
             ],
         };
@@ -629,9 +641,11 @@ fn declarative_compat_wrappers_and_dynamic_blocks_render_cleanly() {
     let st_btn_test: AgentClientState = state.clone();
     let noop_btn_app: NodeId = app.mount(move || {
         let btn_node: EuvDynamicNode = EuvDynamicNode::Button {
+            id: String::new(),
             label: "TriggerNoop".to_string(),
             variant: DynamicButtonVariant::Primary,
             action_id: "unregistered_action".to_string(),
+            payload: Value::Null,
         };
         view! {
             LiveEuvAppView {

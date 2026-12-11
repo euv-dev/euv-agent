@@ -92,6 +92,7 @@ impl AgentRuntimeEngine {
             RuntimeInner::new(device, workspace_root, permission, progressive, swarm);
         inner.set_user_home(user_home);
         inner.set_next_event_seq(1);
+        inner.set_next_dynamic_event_seq(1);
         Self {
             inner: Arc::new(RwLock::new(inner)),
         }
@@ -1219,5 +1220,384 @@ impl AgentRuntimeEngine {
             }
         }
         outcome
+    }
+
+    /// Registers or refreshes a mounted `LiveEuvApp` including its initial state and named logic handlers.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Stable dynamic app identifier.
+    /// - `&str` - Display title of the dynamic app.
+    /// - `&BTreeMap<String, Value>` - Initial reactive key-value state map.
+    /// - `&BTreeMap<String, Vec<DynamicLogicOp>>` - Named sandboxed logic handlers.
+    pub fn register_dynamic_app(
+        &self,
+        app_id: &str,
+        title: &str,
+        initial_state: &BTreeMap<String, Value>,
+        handlers: &BTreeMap<String, Vec<DynamicLogicOp>>,
+    ) {
+        let clean_id: String = if app_id.trim().is_empty() {
+            DEFAULT_LIVE_APP_ID.to_string()
+        } else {
+            app_id.trim().to_string()
+        };
+        let now_ms: u64 = current_runtime_epoch_ms();
+        let mut guard: RwLockWriteGuard<'_, RuntimeInner> = self.write_inner();
+        let _: Option<BTreeMap<String, Vec<DynamicLogicOp>>> = guard
+            .get_mut_dynamic_app_handlers()
+            .insert(clean_id.clone(), handlers.clone());
+        let _: Option<BTreeMap<String, Value>> = guard
+            .get_mut_dynamic_app_initial_states()
+            .insert(clean_id.clone(), initial_state.clone());
+        let entry: &mut DynamicAppRuntimeSnapshot = guard
+            .get_mut_dynamic_apps()
+            .entry(clean_id.clone())
+            .or_insert_with(|| {
+                DynamicAppRuntimeSnapshot::new(
+                    clean_id,
+                    title.to_string(),
+                    initial_state.clone(),
+                    BTreeMap::new(),
+                    None,
+                    Vec::new(),
+                    now_ms,
+                )
+            });
+        if !title.trim().is_empty() {
+            entry.set_title(title.to_string());
+        }
+        if entry.get_state().is_empty() && !initial_state.is_empty() {
+            entry.set_state(initial_state.clone());
+        }
+        entry.set_updated_at_ms(now_ms);
+    }
+
+    /// Updates the live reactive state map of a mounted dynamic app in the runtime registry.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Dynamic app identifier.
+    /// - `&str` - Display title (optional when already registered).
+    /// - `BTreeMap<String, Value>` - Latest reactive state map.
+    pub fn upsert_dynamic_app_state(
+        &self,
+        app_id: &str,
+        title: &str,
+        state: BTreeMap<String, Value>,
+    ) {
+        let clean_id: String = if app_id.trim().is_empty() {
+            DEFAULT_LIVE_APP_ID.to_string()
+        } else {
+            app_id.trim().to_string()
+        };
+        let now_ms: u64 = current_runtime_epoch_ms();
+        let mut guard: RwLockWriteGuard<'_, RuntimeInner> = self.write_inner();
+        let entry: &mut DynamicAppRuntimeSnapshot = guard
+            .get_mut_dynamic_apps()
+            .entry(clean_id.clone())
+            .or_insert_with(|| {
+                DynamicAppRuntimeSnapshot::new(
+                    clean_id,
+                    title.to_string(),
+                    BTreeMap::new(),
+                    BTreeMap::new(),
+                    None,
+                    Vec::new(),
+                    now_ms,
+                )
+            });
+        if !title.trim().is_empty() {
+            entry.set_title(title.to_string());
+        }
+        entry.set_state(state);
+        entry.set_updated_at_ms(now_ms);
+    }
+
+    /// Updates the latest scroll viewport metrics for a dynamic `Scroll` container or list.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Dynamic app identifier.
+    /// - `&str` - App title.
+    /// - `&str` - Scroll container `id` or `scroll_state_key`.
+    /// - `DynamicScrollMetrics` - Latest scroll offsets, deltas, dimensions, and progress.
+    pub fn update_dynamic_scroll_metrics(
+        &self,
+        app_id: &str,
+        title: &str,
+        target_id: &str,
+        metrics: DynamicScrollMetrics,
+    ) {
+        let clean_id: String = if app_id.trim().is_empty() {
+            DEFAULT_LIVE_APP_ID.to_string()
+        } else {
+            app_id.trim().to_string()
+        };
+        let scroll_key: String = if target_id.trim().is_empty() {
+            "scroll".to_string()
+        } else {
+            target_id.trim().to_string()
+        };
+        let now_ms: u64 = current_runtime_epoch_ms();
+        let mut guard: RwLockWriteGuard<'_, RuntimeInner> = self.write_inner();
+        let entry: &mut DynamicAppRuntimeSnapshot = guard
+            .get_mut_dynamic_apps()
+            .entry(clean_id.clone())
+            .or_insert_with(|| {
+                DynamicAppRuntimeSnapshot::new(
+                    clean_id,
+                    title.to_string(),
+                    BTreeMap::new(),
+                    BTreeMap::new(),
+                    None,
+                    Vec::new(),
+                    now_ms,
+                )
+            });
+        if !title.trim().is_empty() {
+            entry.set_title(title.to_string());
+        }
+        let _: Option<DynamicScrollMetrics> =
+            entry.get_mut_scroll_positions().insert(scroll_key, metrics);
+        entry.set_updated_at_ms(now_ms);
+    }
+
+    /// Records a structured dynamic UI interaction or emitted runtime event into both app and global ring buffers.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Dynamic app identifier.
+    /// - `&str` - App title.
+    /// - `&str` - Event type (`click`, `scroll`, `input`, `toggle`, `slider`, `select`, `tab`, `custom`, `logic_run`).
+    /// - `&str` - Target element identifier or bound `state_key`.
+    /// - `&str` - Human-readable label or text content of the interacted element.
+    /// - `Value` - Structured JSON event payload.
+    ///
+    /// # Returns
+    ///
+    /// - `DynamicUiEventRecord` - Recorded event assigned a monotonic sequence number.
+    pub fn record_dynamic_ui_event(
+        &self,
+        app_id: &str,
+        title: &str,
+        event_type: &str,
+        target_id: &str,
+        target_label: &str,
+        payload: Value,
+    ) -> DynamicUiEventRecord {
+        let clean_id: String = if app_id.trim().is_empty() {
+            DEFAULT_LIVE_APP_ID.to_string()
+        } else {
+            app_id.trim().to_string()
+        };
+        let now_ms: u64 = current_runtime_epoch_ms();
+        let mut guard: RwLockWriteGuard<'_, RuntimeInner> = self.write_inner();
+        let seq: u64 = guard.get_next_dynamic_event_seq();
+        guard.set_next_dynamic_event_seq(seq.saturating_add(1));
+        let record: DynamicUiEventRecord = DynamicUiEventRecord::new(
+            seq,
+            clean_id.clone(),
+            event_type.trim().to_string(),
+            target_id.trim().to_string(),
+            target_label.to_string(),
+            payload,
+            now_ms,
+        );
+        let entry: &mut DynamicAppRuntimeSnapshot = guard
+            .get_mut_dynamic_apps()
+            .entry(clean_id)
+            .or_insert_with(|| {
+                DynamicAppRuntimeSnapshot::new(
+                    record.get_app_id().clone(),
+                    title.to_string(),
+                    BTreeMap::new(),
+                    BTreeMap::new(),
+                    None,
+                    Vec::new(),
+                    now_ms,
+                )
+            });
+        if !title.trim().is_empty() {
+            entry.set_title(title.to_string());
+        }
+        entry.set_last_event(Some(record.clone()));
+        let app_events: &mut Vec<DynamicUiEventRecord> = entry.get_mut_recent_events();
+        app_events.push(record.clone());
+        if app_events.len() > MAX_DYNAMIC_EVENTS_PER_APP {
+            let overflow: usize = app_events.len() - MAX_DYNAMIC_EVENTS_PER_APP;
+            let _: Vec<DynamicUiEventRecord> = app_events.drain(0..overflow).collect();
+        }
+        entry.set_updated_at_ms(now_ms);
+        let global_events: &mut Vec<DynamicUiEventRecord> = guard.get_mut_dynamic_ui_events();
+        global_events.push(record.clone());
+        if global_events.len() > MAX_DYNAMIC_GLOBAL_EVENTS {
+            let overflow: usize = global_events.len() - MAX_DYNAMIC_GLOBAL_EVENTS;
+            let _: Vec<DynamicUiEventRecord> = global_events.drain(0..overflow).collect();
+        }
+        record
+    }
+
+    /// Returns the live runtime snapshot of a specific dynamic app by `app_id`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Dynamic app identifier.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<DynamicAppRuntimeSnapshot>` - Cloned snapshot when registered.
+    #[must_use]
+    pub fn get_dynamic_app_snapshot(&self, app_id: &str) -> Option<DynamicAppRuntimeSnapshot> {
+        let guard: RwLockReadGuard<'_, RuntimeInner> = self.read_inner();
+        guard.get_dynamic_apps().get(app_id.trim()).cloned()
+    }
+
+    /// Lists all registered dynamic app runtime snapshots ordered by `app_id`.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<DynamicAppRuntimeSnapshot>` - All active dynamic app snapshots.
+    #[must_use]
+    pub fn list_dynamic_apps(&self) -> Vec<DynamicAppRuntimeSnapshot> {
+        let guard: RwLockReadGuard<'_, RuntimeInner> = self.read_inner();
+        guard.get_dynamic_apps().values().cloned().collect()
+    }
+
+    /// Queries recent dynamic UI interaction events filtered optionally by `app_id` and `event_type`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Option<&str>` - Optional dynamic app identifier filter.
+    /// - `Option<&str>` - Optional event type filter (`click`, `scroll`, `input`, etc.).
+    /// - `usize` - Maximum number of most recent matching events to return.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<DynamicUiEventRecord>` - Ordered matching events (oldest to newest within the tail window).
+    #[must_use]
+    pub fn query_dynamic_ui_events(
+        &self,
+        app_id: Option<&str>,
+        event_type: Option<&str>,
+        limit: usize,
+    ) -> Vec<DynamicUiEventRecord> {
+        let clean_app: Option<&str> = app_id.map(str::trim).filter(|s: &&str| !s.is_empty());
+        let clean_type: Option<&str> = event_type.map(str::trim).filter(|s: &&str| !s.is_empty());
+        let cap: usize = limit.clamp(1, MAX_DYNAMIC_GLOBAL_EVENTS);
+        let guard: RwLockReadGuard<'_, RuntimeInner> = self.read_inner();
+        let filtered: Vec<DynamicUiEventRecord> = guard
+            .get_dynamic_ui_events()
+            .iter()
+            .filter(|ev: &&DynamicUiEventRecord| {
+                clean_app.is_none_or(|id: &str| ev.get_app_id() == id)
+                    && clean_type
+                        .is_none_or(|et: &str| ev.get_event_type().eq_ignore_ascii_case(et))
+            })
+            .cloned()
+            .collect();
+        if filtered.len() > cap {
+            filtered[filtered.len() - cap..].to_vec()
+        } else {
+            filtered
+        }
+    }
+
+    /// Executes a sandboxed [`DynamicLogicOp`] pipeline (and/or named handler) against a mounted dynamic app or ad-hoc state.
+    ///
+    /// # Arguments
+    ///
+    /// - `Option<&str>` - Optional target mounted `app_id`.
+    /// - `Option<&str>` - Optional registered handler name on `app_id` to execute before `ops`.
+    /// - `&[DynamicLogicOp]` - Inline logic operations to execute.
+    /// - `Option<&BTreeMap<String, Value>>` - Optional state overlay merged before execution.
+    /// - `&BTreeMap<String, Value>` - Optional scoped locals (`event`, `$event`, parameters).
+    /// - `bool` - When `true` and `app_id` is provided, persists resulting state and emitted events to the registry.
+    ///
+    /// # Returns
+    ///
+    /// - `DynamicLogicExecutionReport` - Resulting state, emitted events, toasts, steps executed, return value, and optional error.
+    #[must_use]
+    pub fn run_dynamic_app_logic(
+        &self,
+        app_id: Option<&str>,
+        handler_id: Option<&str>,
+        ops: &[DynamicLogicOp],
+        extra_state: Option<&BTreeMap<String, Value>>,
+        locals: &BTreeMap<String, Value>,
+        persist: bool,
+    ) -> DynamicLogicExecutionReport {
+        let clean_app: String = app_id
+            .map(str::trim)
+            .filter(|s: &&str| !s.is_empty())
+            .map(str::to_string)
+            .unwrap_or_default();
+        let (mut start_state, handlers, initial_state, app_title) = {
+            let guard: RwLockReadGuard<'_, RuntimeInner> = self.read_inner();
+            let snap: Option<&DynamicAppRuntimeSnapshot> = if clean_app.is_empty() {
+                None
+            } else {
+                guard.get_dynamic_apps().get(&clean_app)
+            };
+            let st: BTreeMap<String, Value> = snap
+                .map(|s: &DynamicAppRuntimeSnapshot| s.get_state().clone())
+                .unwrap_or_default();
+            let h: BTreeMap<String, Vec<DynamicLogicOp>> = if clean_app.is_empty() {
+                BTreeMap::new()
+            } else {
+                guard
+                    .get_dynamic_app_handlers()
+                    .get(&clean_app)
+                    .cloned()
+                    .unwrap_or_default()
+            };
+            let init_st: BTreeMap<String, Value> = if clean_app.is_empty() {
+                BTreeMap::new()
+            } else {
+                guard
+                    .get_dynamic_app_initial_states()
+                    .get(&clean_app)
+                    .cloned()
+                    .unwrap_or_default()
+            };
+            let title: String = snap
+                .map(|s: &DynamicAppRuntimeSnapshot| s.get_title().clone())
+                .unwrap_or_default();
+            (st, h, init_st, title)
+        };
+        if let Some(overlay) = extra_state {
+            for (k, v) in overlay.iter() {
+                let _: Option<Value> = start_state.insert(k.clone(), v.clone());
+            }
+        }
+        let mut combined_ops: Vec<DynamicLogicOp> = Vec::new();
+        if let Some(hid) = handler_id.map(str::trim).filter(|s: &&str| !s.is_empty())
+            && let Some(handler_ops) = handlers.get(hid)
+        {
+            combined_ops.extend(handler_ops.iter().cloned());
+        }
+        combined_ops.extend(ops.iter().cloned());
+        let report: DynamicLogicExecutionReport = execute_dynamic_logic_pipeline(
+            &combined_ops,
+            &start_state,
+            &handlers,
+            &initial_state,
+            locals,
+            &clean_app,
+        );
+        if persist && !clean_app.is_empty() && report.try_get_error().is_none() {
+            self.upsert_dynamic_app_state(&clean_app, &app_title, report.get_state().clone());
+            for ev in report.get_emitted_events().iter() {
+                let _: DynamicUiEventRecord = self.record_dynamic_ui_event(
+                    &clean_app,
+                    &app_title,
+                    ev.get_event_type(),
+                    ev.get_target_id(),
+                    ev.get_target_label(),
+                    ev.get_payload().clone(),
+                );
+            }
+        }
+        report
     }
 }

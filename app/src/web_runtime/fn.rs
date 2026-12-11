@@ -1150,6 +1150,16 @@ pub(crate) fn web_spawn_direct_llm_turn(
                 {
                     match execute_render_euv_ui_tool(&parsed_args) {
                         Ok((blk, summary_json)) => {
+                            if let DynamicUiBlock::LiveEuvApp {
+                                app_id,
+                                title,
+                                initial_state,
+                                handlers,
+                                ..
+                            } = &blk
+                            {
+                                state.register_dynamic_app(app_id, title, initial_state, handlers);
+                            }
                             dynamic_blocks.push(blk.clone());
                             state.apply_web_stream_event(
                                 &thread_id,
@@ -1163,6 +1173,21 @@ pub(crate) fn web_spawn_direct_llm_turn(
                             false,
                         ),
                     }
+                } else if call.get_name() == TOOL_GET_DYNAMIC_UI_STATE {
+                    (
+                        execute_get_dynamic_ui_state_tool(state.get_engine(), &parsed_args),
+                        true,
+                    )
+                } else if call.get_name() == TOOL_GET_DYNAMIC_UI_EVENTS {
+                    (
+                        execute_get_dynamic_ui_events_tool(state.get_engine(), &parsed_args),
+                        true,
+                    )
+                } else if call.get_name() == TOOL_RUN_DYNAMIC_LOGIC {
+                    let out: String =
+                        execute_run_dynamic_logic_tool(state.get_engine(), &parsed_args);
+                    let ok: bool = !out.contains("\"ok\":false");
+                    (out, ok)
                 } else if ClientControlAction::is_client_control_tool(call.get_name()) {
                     match ClientControlAction::from_tool_call(call.get_name(), &norm_args) {
                         Ok(action) => {

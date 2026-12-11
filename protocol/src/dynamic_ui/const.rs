@@ -243,3 +243,81 @@ pub(crate) const EXPR_FN_LOWER: &str = "lower";
 pub(crate) const EXPR_FN_TRIM: &str = "trim";
 pub(crate) const EXPR_FN_STR: &str = "str";
 pub(crate) const EXPR_FN_NUM: &str = "num";
+pub(crate) const EXPR_FN_POW: &str = "pow";
+pub(crate) const EXPR_FN_SQRT: &str = "sqrt";
+pub(crate) const EXPR_FN_CLAMP: &str = "clamp";
+pub(crate) const EXPR_FN_SIN: &str = "sin";
+pub(crate) const EXPR_FN_COS: &str = "cos";
+pub(crate) const EXPR_FN_SUM: &str = "sum";
+pub(crate) const EXPR_FN_AVG: &str = "avg";
+pub(crate) const EXPR_FN_CONTAINS: &str = "contains";
+pub(crate) const EXPR_FN_STARTS_WITH: &str = "starts_with";
+pub(crate) const EXPR_FN_ENDS_WITH: &str = "ends_with";
+pub(crate) const EXPR_FN_REPLACE: &str = "replace";
+pub(crate) const EXPR_FN_SPLIT: &str = "split";
+pub(crate) const EXPR_FN_JOIN: &str = "join";
+pub(crate) const EXPR_FN_SLICE: &str = "slice";
+pub(crate) const EXPR_FN_INDEX_OF: &str = "index_of";
+pub(crate) const EXPR_FN_GET: &str = "get";
+pub(crate) const EXPR_FN_KEYS: &str = "keys";
+pub(crate) const EXPR_FN_VALUES: &str = "values";
+pub(crate) const EXPR_FN_CONCAT: &str = "concat";
+pub(crate) const EXPR_FN_REVERSE: &str = "reverse";
+pub(crate) const EXPR_FN_COALESCE: &str = "coalesce";
+pub(crate) const EXPR_FN_TYPEOF: &str = "typeof";
+pub(crate) const EXPR_FN_JSON_STRINGIFY: &str = "json_stringify";
+pub(crate) const EXPR_FN_JSON_PARSE: &str = "json_parse";
+pub(crate) const EXPR_FN_PLUCK: &str = "pluck";
+pub(crate) const EXPR_FN_COUNT_WHERE: &str = "count_where";
+pub(crate) const EXPR_FN_FILTER_EQ: &str = "filter_eq";
+
+/// Maximum sandboxed dynamic logic execution steps allowed in a single handler invocation.
+pub const MAX_DYNAMIC_LOGIC_STEPS: usize = 2000;
+
+/// Maximum per-iteration cap for a single `DynamicLogicOp::While` loop.
+pub const DEFAULT_DYNAMIC_WHILE_MAX_ITERATIONS: usize = 256;
+
+/// Maximum recent UI events retained per mounted `LiveEuvApp`.
+pub const MAX_DYNAMIC_EVENTS_PER_APP: usize = 64;
+
+/// Maximum global UI events retained in the runtime telemetry ring buffer.
+pub const MAX_DYNAMIC_GLOBAL_EVENTS: usize = 128;
+
+/// Scoped local variable exposing the active interaction event payload (`{{event.text}}`, `{{event.scroll_y}}`).
+pub const DYNAMIC_EVENT_VAR: &str = "event";
+
+/// Alternate scoped local variable exposing the active interaction event payload (`{{$event.text}}`).
+pub const DYNAMIC_EVENT_DOLLAR_VAR: &str = "$event";
+
+/// Event type recorded when a user clicks a dynamic button, card, row, or text element.
+pub const DYNAMIC_EVENT_CLICK: &str = "click";
+
+/// Event type recorded when a user scrolls a dynamic `Scroll` container or list.
+pub const DYNAMIC_EVENT_SCROLL: &str = "scroll";
+
+/// Event type recorded when a user edits a dynamic `Input` control.
+pub const DYNAMIC_EVENT_INPUT: &str = "input";
+
+/// Event type recorded when a user toggles a dynamic `Switch` control.
+pub const DYNAMIC_EVENT_TOGGLE: &str = "toggle";
+
+/// Event type recorded when a user adjusts a dynamic `Slider` control.
+pub const DYNAMIC_EVENT_SLIDER: &str = "slider";
+
+/// Event type recorded when a user picks an option in a dynamic `Select` control.
+pub const DYNAMIC_EVENT_SELECT: &str = "select";
+
+/// Event type recorded when a user switches tabs inside a dynamic `Tabs` control.
+pub const DYNAMIC_EVENT_TAB: &str = "tab";
+
+/// Event type recorded when a dynamic logic handler emits a custom telemetry event.
+pub const DYNAMIC_EVENT_CUSTOM: &str = "custom";
+
+/// Event type recorded when the Agent executes a dynamic logic pipeline via `run_dynamic_logic`.
+pub const DYNAMIC_EVENT_LOGIC_RUN: &str = "logic_run";
+
+/// Error returned when a dynamic logic pipeline exceeds [`MAX_DYNAMIC_LOGIC_STEPS`].
+pub const ERR_DYNAMIC_LOGIC_STEP_LIMIT: &str =
+    "dynamic logic execution exceeded maximum step budget";
+
+pub(crate) const PAYLOAD_KEY_OPS: &str = "ops";

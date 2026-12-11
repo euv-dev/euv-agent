@@ -110,6 +110,16 @@ pub(crate) fn default_canvas_filled() -> bool {
     true
 }
 
+/// Returns the default maximum iteration cap for `DynamicLogicOp::While`.
+///
+/// # Returns
+///
+/// - `usize` - Default maximum iterations (`256`).
+#[must_use]
+pub(crate) fn default_while_max_iterations() -> usize {
+    DEFAULT_DYNAMIC_WHILE_MAX_ITERATIONS
+}
+
 /// Returns the default canvas line stroke width in pixels for serde deserialization.
 ///
 /// # Returns
@@ -325,12 +335,18 @@ fn count_dynamic_logic_ops(ops: &[DynamicLogicOp], total: &mut usize) -> Result<
         if *total > MAX_DYNAMIC_LOGIC_OPS {
             return Err(ERR_DYNAMIC_LOGIC_LIMIT.to_string());
         }
-        if let DynamicLogicOp::If {
-            then_ops, else_ops, ..
-        } = op
-        {
-            count_dynamic_logic_ops(then_ops, total)?;
-            count_dynamic_logic_ops(else_ops, total)?;
+        match op {
+            DynamicLogicOp::If {
+                then_ops, else_ops, ..
+            } => {
+                count_dynamic_logic_ops(then_ops, total)?;
+                count_dynamic_logic_ops(else_ops, total)?;
+            }
+            DynamicLogicOp::ForEach { ops: body_ops, .. }
+            | DynamicLogicOp::While { ops: body_ops, .. } => {
+                count_dynamic_logic_ops(body_ops, total)?;
+            }
+            _ => {}
         }
     }
     Ok(())
@@ -557,6 +573,11 @@ fn normalize_dynamic_logic_op_json(op_val: &mut serde_json::Value) {
     }
     if let Some(serde_json::Value::Array(else_list)) = obj.get_mut(PAYLOAD_KEY_ELSE_OPS) {
         for item in else_list.iter_mut() {
+            normalize_dynamic_logic_op_json(item);
+        }
+    }
+    if let Some(serde_json::Value::Array(body_list)) = obj.get_mut(PAYLOAD_KEY_OPS) {
+        for item in body_list.iter_mut() {
             normalize_dynamic_logic_op_json(item);
         }
     }
@@ -1160,7 +1181,349 @@ pub(crate) fn eval_dynamic_builtin_fn(
             let val: f64 = args.first().map(dynamic_value_to_f64).unwrap_or(0.0);
             Ok(dynamic_f64_to_json(val))
         }
+        EXPR_FN_POW => {
+            let base: f64 = args.first().map(dynamic_value_to_f64).unwrap_or(0.0);
+            let exp: f64 = args.get(1).map(dynamic_value_to_f64).unwrap_or(1.0);
+            Ok(dynamic_f64_to_json(base.powf(exp)))
+        }
+        EXPR_FN_SQRT => {
+            let val: f64 = args.first().map(dynamic_value_to_f64).unwrap_or(0.0);
+            Ok(dynamic_f64_to_json(val.max(0.0).sqrt()))
+        }
+        EXPR_FN_CLAMP => {
+            let val: f64 = args.first().map(dynamic_value_to_f64).unwrap_or(0.0);
+            let lo: f64 = args.get(1).map(dynamic_value_to_f64).unwrap_or(0.0);
+            let hi: f64 = args.get(2).map(dynamic_value_to_f64).unwrap_or(lo.max(1.0));
+            Ok(dynamic_f64_to_json(val.clamp(lo.min(hi), lo.max(hi))))
+        }
+        EXPR_FN_SIN => {
+            let val: f64 = args.first().map(dynamic_value_to_f64).unwrap_or(0.0);
+            Ok(dynamic_f64_to_json(val.sin()))
+        }
+        EXPR_FN_COS => {
+            let val: f64 = args.first().map(dynamic_value_to_f64).unwrap_or(0.0);
+            Ok(dynamic_f64_to_json(val.cos()))
+        }
+        EXPR_FN_SUM => {
+            let field: Option<&str> = args.get(1).and_then(|v: &serde_json::Value| v.as_str());
+            let total: f64 = match args.first() {
+                Some(serde_json::Value::Array(arr)) => arr
+                    .iter()
+                    .map(|elem: &serde_json::Value| match field {
+                        Some(f) => elem.get(f).map(dynamic_value_to_f64).unwrap_or(0.0),
+                        None => dynamic_value_to_f64(elem),
+                    })
+                    .sum(),
+                _ => args.iter().map(dynamic_value_to_f64).sum(),
+            };
+            Ok(dynamic_f64_to_json(total))
+        }
+        EXPR_FN_AVG => {
+            let field: Option<&str> = args.get(1).and_then(|v: &serde_json::Value| v.as_str());
+            let (total, count): (f64, usize) = match args.first() {
+                Some(serde_json::Value::Array(arr)) if !arr.is_empty() => {
+                    let s: f64 = arr
+                        .iter()
+                        .map(|elem: &serde_json::Value| match field {
+                            Some(f) => elem.get(f).map(dynamic_value_to_f64).unwrap_or(0.0),
+                            None => dynamic_value_to_f64(elem),
+                        })
+                        .sum();
+                    (s, arr.len())
+                }
+                _ => (0.0, 0),
+            };
+            let avg: f64 = if count == 0 {
+                0.0
+            } else {
+                total / (count as f64)
+            };
+            Ok(dynamic_f64_to_json(avg))
+        }
+        EXPR_FN_CONTAINS => {
+            let found: bool = match (args.first(), args.get(1)) {
+                (Some(serde_json::Value::String(hay)), Some(needle)) => {
+                    hay.contains(&format_dynamic_value(needle))
+                }
+                (Some(serde_json::Value::Array(arr)), Some(needle)) => arr
+                    .iter()
+                    .any(|elem: &serde_json::Value| dynamic_values_equal(elem, needle)),
+                (Some(serde_json::Value::Object(map)), Some(key)) => {
+                    map.contains_key(&format_dynamic_value(key))
+                }
+                _ => false,
+            };
+            Ok(serde_json::Value::Bool(found))
+        }
+        EXPR_FN_STARTS_WITH => {
+            let hay: String = args.first().map(format_dynamic_value).unwrap_or_default();
+            let pre: String = args.get(1).map(format_dynamic_value).unwrap_or_default();
+            Ok(serde_json::Value::Bool(hay.starts_with(&pre)))
+        }
+        EXPR_FN_ENDS_WITH => {
+            let hay: String = args.first().map(format_dynamic_value).unwrap_or_default();
+            let suf: String = args.get(1).map(format_dynamic_value).unwrap_or_default();
+            Ok(serde_json::Value::Bool(hay.ends_with(&suf)))
+        }
+        EXPR_FN_REPLACE => {
+            let src: String = args.first().map(format_dynamic_value).unwrap_or_default();
+            let from_s: String = args.get(1).map(format_dynamic_value).unwrap_or_default();
+            let to_s: String = args.get(2).map(format_dynamic_value).unwrap_or_default();
+            Ok(serde_json::Value::String(src.replace(&from_s, &to_s)))
+        }
+        EXPR_FN_SPLIT => {
+            let src: String = args.first().map(format_dynamic_value).unwrap_or_default();
+            let sep: String = args
+                .get(1)
+                .map(format_dynamic_value)
+                .unwrap_or_else(|| ",".to_string());
+            let parts: Vec<serde_json::Value> = src
+                .split(&sep)
+                .map(|s: &str| serde_json::Value::String(s.to_string()))
+                .collect();
+            Ok(serde_json::Value::Array(parts))
+        }
+        EXPR_FN_JOIN => {
+            let sep: String = args
+                .get(1)
+                .map(format_dynamic_value)
+                .unwrap_or_else(|| ", ".to_string());
+            let joined: String = match args.first() {
+                Some(serde_json::Value::Array(arr)) => arr
+                    .iter()
+                    .map(format_dynamic_value)
+                    .collect::<Vec<String>>()
+                    .join(&sep),
+                Some(other) => format_dynamic_value(other),
+                None => String::new(),
+            };
+            Ok(serde_json::Value::String(joined))
+        }
+        EXPR_FN_SLICE => {
+            let start_i: usize = args
+                .get(1)
+                .map(dynamic_value_to_f64)
+                .map(|n: f64| n.max(0.0) as usize)
+                .unwrap_or(0);
+            match args.first() {
+                Some(serde_json::Value::Array(arr)) => {
+                    let end_i: usize = args
+                        .get(2)
+                        .map(dynamic_value_to_f64)
+                        .map(|n: f64| (n.max(0.0) as usize).min(arr.len()))
+                        .unwrap_or(arr.len());
+                    let lo: usize = start_i.min(end_i);
+                    Ok(serde_json::Value::Array(arr[lo..end_i].to_vec()))
+                }
+                Some(serde_json::Value::String(s)) => {
+                    let chars: Vec<char> = s.chars().collect();
+                    let end_i: usize = args
+                        .get(2)
+                        .map(dynamic_value_to_f64)
+                        .map(|n: f64| (n.max(0.0) as usize).min(chars.len()))
+                        .unwrap_or(chars.len());
+                    let lo: usize = start_i.min(end_i);
+                    Ok(serde_json::Value::String(chars[lo..end_i].iter().collect()))
+                }
+                _ => Ok(serde_json::Value::Null),
+            }
+        }
+        EXPR_FN_INDEX_OF => {
+            let idx_val: i64 = match (args.first(), args.get(1)) {
+                (Some(serde_json::Value::String(hay)), Some(needle)) => hay
+                    .find(&format_dynamic_value(needle))
+                    .map(|p: usize| p as i64)
+                    .unwrap_or(-1),
+                (Some(serde_json::Value::Array(arr)), Some(needle)) => arr
+                    .iter()
+                    .position(|elem: &serde_json::Value| dynamic_values_equal(elem, needle))
+                    .map(|p: usize| p as i64)
+                    .unwrap_or(-1),
+                _ => -1,
+            };
+            Ok(serde_json::Value::from(idx_val))
+        }
+        EXPR_FN_GET => {
+            let Some(container) = args.first() else {
+                return Ok(serde_json::Value::Null);
+            };
+            let key_val: serde_json::Value =
+                args.get(1).cloned().unwrap_or(serde_json::Value::Null);
+            let res: serde_json::Value = index_dynamic_value(container, &key_val);
+            if res.is_null()
+                && let Some(fallback) = args.get(2)
+            {
+                return Ok(fallback.clone());
+            }
+            Ok(res)
+        }
+        EXPR_FN_KEYS => {
+            let keys: Vec<serde_json::Value> = match args.first() {
+                Some(serde_json::Value::Object(map)) => map
+                    .keys()
+                    .map(|k: &String| serde_json::Value::String(k.clone()))
+                    .collect(),
+                _ => Vec::new(),
+            };
+            Ok(serde_json::Value::Array(keys))
+        }
+        EXPR_FN_VALUES => {
+            let vals: Vec<serde_json::Value> = match args.first() {
+                Some(serde_json::Value::Object(map)) => map.values().cloned().collect(),
+                Some(serde_json::Value::Array(arr)) => arr.clone(),
+                _ => Vec::new(),
+            };
+            Ok(serde_json::Value::Array(vals))
+        }
+        EXPR_FN_CONCAT => {
+            let mut out: Vec<serde_json::Value> = Vec::new();
+            for arg in args.iter() {
+                match arg {
+                    serde_json::Value::Array(arr) => out.extend(arr.iter().cloned()),
+                    other => out.push(other.clone()),
+                }
+            }
+            Ok(serde_json::Value::Array(out))
+        }
+        EXPR_FN_REVERSE => match args.first() {
+            Some(serde_json::Value::Array(arr)) => {
+                let mut cloned: Vec<serde_json::Value> = arr.clone();
+                cloned.reverse();
+                Ok(serde_json::Value::Array(cloned))
+            }
+            Some(serde_json::Value::String(s)) => {
+                Ok(serde_json::Value::String(s.chars().rev().collect()))
+            }
+            _ => Ok(serde_json::Value::Null),
+        },
+        EXPR_FN_COALESCE => {
+            for arg in args.iter() {
+                if !arg.is_null() {
+                    return Ok(arg.clone());
+                }
+            }
+            Ok(serde_json::Value::Null)
+        }
+        EXPR_FN_TYPEOF => {
+            let kind: &str = match args.first() {
+                None | Some(serde_json::Value::Null) => "null",
+                Some(serde_json::Value::Bool(_)) => "boolean",
+                Some(serde_json::Value::Number(_)) => "number",
+                Some(serde_json::Value::String(_)) => "string",
+                Some(serde_json::Value::Array(_)) => "array",
+                Some(serde_json::Value::Object(_)) => "object",
+            };
+            Ok(serde_json::Value::String(kind.to_string()))
+        }
+        EXPR_FN_JSON_STRINGIFY => {
+            let raw: String = args
+                .first()
+                .and_then(|v: &serde_json::Value| serde_json::to_string(v).ok())
+                .unwrap_or_default();
+            Ok(serde_json::Value::String(raw))
+        }
+        EXPR_FN_JSON_PARSE => {
+            let raw: String = args.first().map(format_dynamic_value).unwrap_or_default();
+            let parsed: serde_json::Value =
+                from_str::<serde_json::Value>(raw.trim()).unwrap_or(serde_json::Value::Null);
+            Ok(parsed)
+        }
+        EXPR_FN_PLUCK => {
+            let field: String = args.get(1).map(format_dynamic_value).unwrap_or_default();
+            let vals: Vec<serde_json::Value> = match args.first() {
+                Some(serde_json::Value::Array(arr)) => arr
+                    .iter()
+                    .map(|elem: &serde_json::Value| {
+                        elem.get(&field).cloned().unwrap_or(serde_json::Value::Null)
+                    })
+                    .collect(),
+                _ => Vec::new(),
+            };
+            Ok(serde_json::Value::Array(vals))
+        }
+        EXPR_FN_COUNT_WHERE => {
+            let field: String = args.get(1).map(format_dynamic_value).unwrap_or_default();
+            let target: Option<&serde_json::Value> = args.get(2);
+            let count: usize = match args.first() {
+                Some(serde_json::Value::Array(arr)) => arr
+                    .iter()
+                    .filter(
+                        |elem: &&serde_json::Value| match (elem.get(&field), target) {
+                            (Some(v), Some(t)) => dynamic_values_equal(v, t),
+                            (Some(v), None) => value_is_truthy(v),
+                            _ => false,
+                        },
+                    )
+                    .count(),
+                _ => 0,
+            };
+            Ok(serde_json::Value::from(count as u64))
+        }
+        EXPR_FN_FILTER_EQ => {
+            let field: String = args.get(1).map(format_dynamic_value).unwrap_or_default();
+            let target: serde_json::Value = args
+                .get(2)
+                .cloned()
+                .unwrap_or(serde_json::Value::Bool(true));
+            let out: Vec<serde_json::Value> = match args.first() {
+                Some(serde_json::Value::Array(arr)) => arr
+                    .iter()
+                    .filter(|elem: &&serde_json::Value| {
+                        elem.get(&field)
+                            .is_some_and(|v: &serde_json::Value| dynamic_values_equal(v, &target))
+                    })
+                    .cloned()
+                    .collect(),
+                _ => Vec::new(),
+            };
+            Ok(serde_json::Value::Array(out))
+        }
         _ => Err(format!("{ERR_DYNAMIC_EXPR_UNKNOWN_FN}: {name}")),
+    }
+}
+
+/// Indexes a JSON array, object, or string by numeric index or string key.
+///
+/// # Arguments
+///
+/// - `&serde_json::Value` - Container value.
+/// - `&serde_json::Value` - Index or property key.
+///
+/// # Returns
+///
+/// - `serde_json::Value` - Indexed element or `Null` when out of bounds/missing.
+#[must_use]
+pub(crate) fn index_dynamic_value(
+    container: &serde_json::Value,
+    key: &serde_json::Value,
+) -> serde_json::Value {
+    match container {
+        serde_json::Value::Array(arr) => {
+            let idx_f: f64 = dynamic_value_to_f64(key);
+            if idx_f.is_finite() && idx_f >= 0.0 {
+                arr.get(idx_f as usize)
+                    .cloned()
+                    .unwrap_or(serde_json::Value::Null)
+            } else {
+                serde_json::Value::Null
+            }
+        }
+        serde_json::Value::Object(map) => {
+            let k: String = format_dynamic_value(key);
+            map.get(&k).cloned().unwrap_or(serde_json::Value::Null)
+        }
+        serde_json::Value::String(s) => {
+            let idx_f: f64 = dynamic_value_to_f64(key);
+            if idx_f.is_finite() && idx_f >= 0.0 {
+                s.chars()
+                    .nth(idx_f as usize)
+                    .map(|c: char| serde_json::Value::String(c.to_string()))
+                    .unwrap_or(serde_json::Value::Null)
+            } else {
+                serde_json::Value::Null
+            }
+        }
+        _ => serde_json::Value::Null,
     }
 }
 
@@ -1254,11 +1617,12 @@ fn tokenize_dynamic_expr(input: &str) -> Result<Vec<DynamicExprToken>, String> {
             tokens.push(DynamicExprToken::Number(parsed));
             continue;
         }
-        if ch.is_ascii_alphabetic() || ch == '_' {
+        if ch.is_ascii_alphabetic() || ch == '_' || ch == '$' {
             let start: usize = idx;
             while idx < len
                 && (chars[idx].is_ascii_alphanumeric()
                     || chars[idx] == '_'
+                    || chars[idx] == '$'
                     || chars[idx] == '.'
                     || chars[idx] == '-')
             {
@@ -1346,6 +1710,26 @@ fn tokenize_dynamic_expr(input: &str) -> Result<Vec<DynamicExprToken>, String> {
                 tokens.push(DynamicExprToken::Bang);
                 idx += 1;
             }
+            ('?', _) => {
+                tokens.push(DynamicExprToken::Question);
+                idx += 1;
+            }
+            (':', _) => {
+                tokens.push(DynamicExprToken::Colon);
+                idx += 1;
+            }
+            ('[', _) => {
+                tokens.push(DynamicExprToken::LBracket);
+                idx += 1;
+            }
+            (']', _) => {
+                tokens.push(DynamicExprToken::RBracket);
+                idx += 1;
+            }
+            ('.', _) => {
+                tokens.push(DynamicExprToken::Dot);
+                idx += 1;
+            }
             _ => return Err(ERR_DYNAMIC_EXPR_SYNTAX.to_string()),
         }
     }
@@ -1380,7 +1764,7 @@ pub fn evaluate_dynamic_expr(
         state,
         depth: 0,
     };
-    let value: serde_json::Value = parser.parse_or()?;
+    let value: serde_json::Value = parser.parse_ternary()?;
     if !parser.is_eof() {
         return Err(ERR_DYNAMIC_EXPR_SYNTAX.to_string());
     }
@@ -1492,4 +1876,657 @@ pub fn find_auto_open_webview(block: &DynamicUiBlock) -> Option<(String, String)
         } => find_auto_open_webview_in_node(root, initial_state),
         _ => None,
     }
+}
+
+/// Parses and normalizes a JSON array of [`DynamicLogicOp`] objects emitted by an LLM tool call.
+///
+/// # Arguments
+///
+/// - `&serde_json::Value` - JSON array (or stringified JSON array) of logic operation objects.
+///
+/// # Returns
+///
+/// - `Result<Vec<DynamicLogicOp>, String>` - Validated logic operations bounded by [`MAX_DYNAMIC_LOGIC_OPS`].
+pub fn parse_dynamic_logic_ops_json(
+    raw_ops: &serde_json::Value,
+) -> Result<Vec<DynamicLogicOp>, String> {
+    let mut normalized: serde_json::Value = if let Some(s) = raw_ops.as_str() {
+        from_str::<serde_json::Value>(strip_dynamic_ui_json_fence(s))
+            .map_err(|err: Error| format!("{ERR_INVALID_DYNAMIC_UI_PAYLOAD}: {err}"))?
+    } else {
+        raw_ops.clone()
+    };
+    if let serde_json::Value::Array(ref mut list) = normalized {
+        for item in list.iter_mut() {
+            normalize_dynamic_logic_op_json(item);
+        }
+    } else {
+        return Err(ERR_INVALID_DYNAMIC_UI_PAYLOAD.to_string());
+    }
+    let ops: Vec<DynamicLogicOp> = serde_json::from_value::<Vec<DynamicLogicOp>>(normalized)
+        .map_err(|err: Error| format!("{ERR_INVALID_DYNAMIC_UI_PAYLOAD}: {err}"))?;
+    let mut total: usize = 0;
+    count_dynamic_logic_ops(&ops, &mut total)?;
+    Ok(ops)
+}
+
+/// Updates a nested dotted or indexed state path (for example `user.profile.score` or `items.0.done`) in place.
+///
+/// # Arguments
+///
+/// - `&mut BTreeMap<String, serde_json::Value>` - Mutable reactive state map.
+/// - `&str` - Dotted path (optionally prefixed with `state.`).
+/// - `serde_json::Value` - Value to write at the resolved path.
+pub fn set_dynamic_state_path(
+    state: &mut BTreeMap<String, serde_json::Value>,
+    raw_path: &str,
+    value: serde_json::Value,
+) {
+    let clean: &str = raw_path
+        .trim()
+        .strip_prefix(STATE_PREFIX)
+        .unwrap_or(raw_path.trim());
+    let segments: Vec<&str> = clean.split('.').filter(|s: &&str| !s.is_empty()).collect();
+    let Some((first, rest)) = segments.split_first() else {
+        return;
+    };
+    if rest.is_empty() {
+        let _: Option<serde_json::Value> = state.insert((*first).to_string(), value);
+        return;
+    }
+    let root_entry: &mut serde_json::Value = state
+        .entry((*first).to_string())
+        .or_insert_with(|| serde_json::Value::Object(Map::new()));
+    let mut cursor: &mut serde_json::Value = root_entry;
+    for (idx, seg) in rest.iter().enumerate() {
+        let is_last: bool = idx + 1 == rest.len();
+        if let Ok(arr_idx) = seg.parse::<usize>()
+            && let serde_json::Value::Array(arr) = cursor
+        {
+            if arr_idx >= arr.len() {
+                if arr_idx >= 1024 {
+                    return;
+                }
+                arr.resize(arr_idx + 1, serde_json::Value::Null);
+            }
+            if is_last {
+                arr[arr_idx] = value;
+                return;
+            }
+            if !arr[arr_idx].is_object() && !arr[arr_idx].is_array() {
+                arr[arr_idx] = serde_json::Value::Object(Map::new());
+            }
+            cursor = &mut arr[arr_idx];
+            continue;
+        }
+        if !cursor.is_object() {
+            *cursor = serde_json::Value::Object(Map::new());
+        }
+        if let serde_json::Value::Object(map) = cursor {
+            if is_last {
+                let _: Option<serde_json::Value> = map.insert((*seg).to_string(), value);
+                return;
+            }
+            let next_is_index: bool = rest
+                .get(idx + 1)
+                .is_some_and(|n: &&str| n.parse::<usize>().is_ok());
+            cursor = map.entry((*seg).to_string()).or_insert_with(|| {
+                if next_is_index {
+                    serde_json::Value::Array(Vec::new())
+                } else {
+                    serde_json::Value::Object(Map::new())
+                }
+            });
+        }
+    }
+}
+
+/// Evaluates a string/template/expression into a JSON [`serde_json::Value`] against `state`.
+///
+/// # Arguments
+///
+/// - `&str` - Raw JSON literal, `{{...}}` template, or sandboxed expression.
+/// - `&BTreeMap<String, serde_json::Value>` - Active state map.
+///
+/// # Returns
+///
+/// - `serde_json::Value` - Evaluated JSON value.
+#[must_use]
+pub fn eval_dynamic_value_expr_with_state(
+    raw_expr: &str,
+    state: &BTreeMap<String, serde_json::Value>,
+) -> serde_json::Value {
+    let trimmed: &str = raw_expr.trim();
+    if trimmed.is_empty() {
+        return serde_json::Value::Null;
+    }
+    if trimmed.contains(TEMPLATE_OPEN) {
+        let expanded: String = interpolate_dynamic_template(trimmed, state);
+        if let Ok(parsed) = from_str::<serde_json::Value>(expanded.trim()) {
+            return parsed;
+        }
+        if let Ok(val) = evaluate_dynamic_expr(trimmed, state) {
+            return val;
+        }
+        return serde_json::Value::String(expanded);
+    }
+    if let Ok(parsed) = from_str::<serde_json::Value>(trimmed) {
+        return parsed;
+    }
+    evaluate_dynamic_expr(trimmed, state)
+        .unwrap_or_else(|_: String| serde_json::Value::String(trimmed.to_string()))
+}
+
+/// Resolves a template or expression into a display string against `state`.
+///
+/// # Arguments
+///
+/// - `&str` - Raw template or expression string.
+/// - `&BTreeMap<String, serde_json::Value>` - Active state map.
+///
+/// # Returns
+///
+/// - `String` - Resolved display string.
+#[must_use]
+pub fn resolve_dynamic_string_expr_with_state(
+    raw_expr: &str,
+    state: &BTreeMap<String, serde_json::Value>,
+) -> String {
+    let trimmed: &str = raw_expr.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    if trimmed.contains(TEMPLATE_OPEN) {
+        return interpolate_dynamic_template(trimmed, state);
+    }
+    match evaluate_dynamic_expr(trimmed, state) {
+        Ok(val) if !val.is_null() => format_dynamic_value(&val),
+        _ => trimmed.to_string(),
+    }
+}
+
+/// Evaluates an expression into a zero-based array index when finite and non-negative.
+///
+/// # Arguments
+///
+/// - `&str` - Index expression or template.
+/// - `&BTreeMap<String, serde_json::Value>` - Active state map.
+///
+/// # Returns
+///
+/// - `Option<usize>` - Valid zero-based index.
+#[must_use]
+fn eval_dynamic_index_with_state(
+    raw_expr: &str,
+    state: &BTreeMap<String, serde_json::Value>,
+) -> Option<usize> {
+    let val: serde_json::Value = eval_dynamic_value_expr_with_state(raw_expr, state);
+    let num: f64 = dynamic_value_to_f64(&val);
+    if num.is_finite() && num >= 0.0 {
+        Some(num as usize)
+    } else {
+        None
+    }
+}
+
+/// Borrows `state` directly when `locals` is empty, otherwise overlays `locals` on a cloned map.
+///
+/// # Arguments
+///
+/// - `&'a BTreeMap<String, serde_json::Value>` - Base reactive state map.
+/// - `&BTreeMap<String, serde_json::Value>` - Optional scoped local variables (`item`, `index`, `event`).
+///
+/// # Returns
+///
+/// - `std::borrow::Cow<'a, BTreeMap<String, serde_json::Value>>` - Zero-clone borrowed map when `locals` is empty.
+#[must_use]
+pub fn borrow_or_merge_dynamic_state<'a>(
+    state: &'a BTreeMap<String, serde_json::Value>,
+    locals: &BTreeMap<String, serde_json::Value>,
+) -> std::borrow::Cow<'a, BTreeMap<String, serde_json::Value>> {
+    if locals.is_empty() {
+        std::borrow::Cow::Borrowed(state)
+    } else {
+        let mut merged: BTreeMap<String, serde_json::Value> = state.clone();
+        for (k, v) in locals.iter() {
+            let _: Option<serde_json::Value> = merged.insert(k.clone(), v.clone());
+        }
+        std::borrow::Cow::Owned(merged)
+    }
+}
+
+/// Executes a pure sandboxed [`DynamicLogicOp`] pipeline headlessly with strict step and recursion budgets.
+///
+/// # Arguments
+///
+/// - `&[DynamicLogicOp]` - Ordered logic operations to execute.
+/// - `&BTreeMap<String, serde_json::Value>` - Starting reactive state map.
+/// - `&BTreeMap<String, Vec<DynamicLogicOp>>` - Named subroutine handlers callable via `CallHandler`.
+/// - `&BTreeMap<String, serde_json::Value>` - Initial state snapshot used by `ResetState`.
+/// - `&BTreeMap<String, serde_json::Value>` - Scoped local bindings (`event`, `$event`, `item`, `index`).
+/// - `&str` - Owning `app_id` attached to any emitted [`DynamicUiEventRecord`].
+///
+/// # Returns
+///
+/// - `DynamicLogicExecutionReport` - Final state, emitted events, toasts, step count, return value, and optional error.
+#[must_use]
+pub fn execute_dynamic_logic_pipeline(
+    ops: &[DynamicLogicOp],
+    start_state: &BTreeMap<String, serde_json::Value>,
+    handlers: &BTreeMap<String, Vec<DynamicLogicOp>>,
+    initial_state: &BTreeMap<String, serde_json::Value>,
+    locals: &BTreeMap<String, serde_json::Value>,
+    app_id: &str,
+) -> DynamicLogicExecutionReport {
+    let mut state: BTreeMap<String, serde_json::Value> = start_state.clone();
+    let mut report: DynamicLogicExecutionReport = DynamicLogicExecutionReport::default();
+    let mut steps: usize = 0;
+    let err: Option<String> = execute_dynamic_logic_slice(
+        ops,
+        &mut state,
+        handlers,
+        initial_state,
+        locals,
+        app_id,
+        0,
+        &mut steps,
+        &mut report,
+    )
+    .err();
+    report.set_state(state);
+    report.set_steps_executed(steps);
+    report.set_error(err);
+    report
+}
+
+/// Internal recursive bounded executor for [`execute_dynamic_logic_pipeline`].
+#[allow(clippy::too_many_arguments)]
+fn execute_dynamic_logic_slice(
+    ops: &[DynamicLogicOp],
+    state: &mut BTreeMap<String, serde_json::Value>,
+    handlers: &BTreeMap<String, Vec<DynamicLogicOp>>,
+    initial_state: &BTreeMap<String, serde_json::Value>,
+    locals: &BTreeMap<String, serde_json::Value>,
+    app_id: &str,
+    depth: usize,
+    steps: &mut usize,
+    report: &mut DynamicLogicExecutionReport,
+) -> Result<(), String> {
+    if depth > 12 {
+        return Err(ERR_DYNAMIC_EXPR_DEPTH.to_string());
+    }
+    for op in ops.iter() {
+        *steps += 1;
+        if *steps > MAX_DYNAMIC_LOGIC_STEPS {
+            return Err(ERR_DYNAMIC_LOGIC_STEP_LIMIT.to_string());
+        }
+        let eval_map: std::borrow::Cow<'_, BTreeMap<String, serde_json::Value>> =
+            borrow_or_merge_dynamic_state(state, locals);
+        match op {
+            DynamicLogicOp::SetState { key, value } => {
+                let resolved: serde_json::Value = match value {
+                    serde_json::Value::String(raw) if raw.contains(TEMPLATE_OPEN) => {
+                        serde_json::Value::String(interpolate_dynamic_template(raw, &eval_map))
+                    }
+                    other => other.clone(),
+                };
+                let _: Option<serde_json::Value> = state.insert(key.clone(), resolved);
+            }
+            DynamicLogicOp::ToggleState { key } => {
+                let next_flag: bool = !state.get(key).is_some_and(value_is_truthy);
+                let _: Option<serde_json::Value> =
+                    state.insert(key.clone(), serde_json::Value::Bool(next_flag));
+            }
+            DynamicLogicOp::Increment { key, delta } => {
+                let cur: f64 = state.get(key).map(dynamic_value_to_f64).unwrap_or(0.0);
+                let _: Option<serde_json::Value> =
+                    state.insert(key.clone(), dynamic_f64_to_json(cur + *delta));
+            }
+            DynamicLogicOp::EvalExpr { target_key, expr } => {
+                let result: serde_json::Value = evaluate_dynamic_expr(expr, &eval_map)?;
+                let _: Option<serde_json::Value> = state.insert(target_key.clone(), result);
+            }
+            DynamicLogicOp::SetPath { path, value_expr } => {
+                let resolved: serde_json::Value =
+                    eval_dynamic_value_expr_with_state(value_expr, &eval_map);
+                set_dynamic_state_path(state, path, resolved);
+            }
+            DynamicLogicOp::If {
+                condition_expr,
+                then_ops,
+                else_ops,
+            } => {
+                let cond_ok: bool = evaluate_dynamic_expr(condition_expr, &eval_map)
+                    .map(|val: serde_json::Value| value_is_truthy(&val))
+                    .unwrap_or(false);
+                drop(eval_map);
+                let branch: &[DynamicLogicOp] = if cond_ok { then_ops } else { else_ops };
+                execute_dynamic_logic_slice(
+                    branch,
+                    state,
+                    handlers,
+                    initial_state,
+                    locals,
+                    app_id,
+                    depth + 1,
+                    steps,
+                    report,
+                )?;
+            }
+            DynamicLogicOp::ForEach {
+                items_expr,
+                item_var,
+                index_var,
+                ops: body_ops,
+            } => {
+                let items_val: serde_json::Value =
+                    eval_dynamic_value_expr_with_state(items_expr, &eval_map);
+                drop(eval_map);
+                let arr: Vec<serde_json::Value> = match items_val {
+                    serde_json::Value::Array(list) => list,
+                    _ => Vec::new(),
+                };
+                let iv: &str = if item_var.trim().is_empty() {
+                    DEFAULT_REPEAT_ITEM_VAR
+                } else {
+                    item_var.trim()
+                };
+                let idxv: &str = if index_var.trim().is_empty() {
+                    DEFAULT_REPEAT_INDEX_VAR
+                } else {
+                    index_var.trim()
+                };
+                for (idx, item) in arr.into_iter().enumerate() {
+                    let mut child_locals: BTreeMap<String, serde_json::Value> = locals.clone();
+                    let _: Option<serde_json::Value> = child_locals.insert(iv.to_string(), item);
+                    let _: Option<serde_json::Value> =
+                        child_locals.insert(idxv.to_string(), serde_json::Value::from(idx as u64));
+                    execute_dynamic_logic_slice(
+                        body_ops,
+                        state,
+                        handlers,
+                        initial_state,
+                        &child_locals,
+                        app_id,
+                        depth + 1,
+                        steps,
+                        report,
+                    )?;
+                }
+            }
+            DynamicLogicOp::While {
+                condition_expr,
+                max_iterations,
+                ops: body_ops,
+            } => {
+                drop(eval_map);
+                let cap: usize = (*max_iterations).clamp(1, MAX_DYNAMIC_LOGIC_STEPS);
+                for _ in 0..cap {
+                    let cond_ok: bool = {
+                        let loop_map: std::borrow::Cow<'_, BTreeMap<String, serde_json::Value>> =
+                            borrow_or_merge_dynamic_state(state, locals);
+                        evaluate_dynamic_expr(condition_expr, &loop_map)
+                            .map(|val: serde_json::Value| value_is_truthy(&val))
+                            .unwrap_or(false)
+                    };
+                    if !cond_ok {
+                        break;
+                    }
+                    execute_dynamic_logic_slice(
+                        body_ops,
+                        state,
+                        handlers,
+                        initial_state,
+                        locals,
+                        app_id,
+                        depth + 1,
+                        steps,
+                        report,
+                    )?;
+                }
+            }
+            DynamicLogicOp::FilterItems {
+                source_key,
+                target_key,
+                item_var,
+                predicate_expr,
+            } => {
+                let items: Vec<serde_json::Value> =
+                    lookup_dynamic_state_path(source_key, &eval_map)
+                        .and_then(|v: &serde_json::Value| v.as_array())
+                        .cloned()
+                        .unwrap_or_default();
+                drop(eval_map);
+                let iv: &str = if item_var.trim().is_empty() {
+                    DEFAULT_REPEAT_ITEM_VAR
+                } else {
+                    item_var.trim()
+                };
+                let mut filtered: Vec<serde_json::Value> = Vec::new();
+                for (idx, item) in items.into_iter().enumerate() {
+                    *steps += 1;
+                    if *steps > MAX_DYNAMIC_LOGIC_STEPS {
+                        return Err(ERR_DYNAMIC_LOGIC_STEP_LIMIT.to_string());
+                    }
+                    let mut item_locals: BTreeMap<String, serde_json::Value> = locals.clone();
+                    let _: Option<serde_json::Value> =
+                        item_locals.insert(iv.to_string(), item.clone());
+                    let _: Option<serde_json::Value> = item_locals.insert(
+                        DEFAULT_REPEAT_INDEX_VAR.to_string(),
+                        serde_json::Value::from(idx as u64),
+                    );
+                    let pred_map: std::borrow::Cow<'_, BTreeMap<String, serde_json::Value>> =
+                        borrow_or_merge_dynamic_state(state, &item_locals);
+                    if evaluate_dynamic_expr(predicate_expr, &pred_map)
+                        .map(|v: serde_json::Value| value_is_truthy(&v))
+                        .unwrap_or(false)
+                    {
+                        filtered.push(item);
+                    }
+                }
+                let _: Option<serde_json::Value> =
+                    state.insert(target_key.clone(), serde_json::Value::Array(filtered));
+            }
+            DynamicLogicOp::MapItems {
+                source_key,
+                target_key,
+                item_var,
+                index_var,
+                value_expr,
+            } => {
+                let items: Vec<serde_json::Value> =
+                    lookup_dynamic_state_path(source_key, &eval_map)
+                        .and_then(|v: &serde_json::Value| v.as_array())
+                        .cloned()
+                        .unwrap_or_default();
+                drop(eval_map);
+                let iv: &str = if item_var.trim().is_empty() {
+                    DEFAULT_REPEAT_ITEM_VAR
+                } else {
+                    item_var.trim()
+                };
+                let idxv: &str = if index_var.trim().is_empty() {
+                    DEFAULT_REPEAT_INDEX_VAR
+                } else {
+                    index_var.trim()
+                };
+                let mut mapped: Vec<serde_json::Value> = Vec::with_capacity(items.len());
+                for (idx, item) in items.into_iter().enumerate() {
+                    *steps += 1;
+                    if *steps > MAX_DYNAMIC_LOGIC_STEPS {
+                        return Err(ERR_DYNAMIC_LOGIC_STEP_LIMIT.to_string());
+                    }
+                    let mut item_locals: BTreeMap<String, serde_json::Value> = locals.clone();
+                    let _: Option<serde_json::Value> = item_locals.insert(iv.to_string(), item);
+                    let _: Option<serde_json::Value> =
+                        item_locals.insert(idxv.to_string(), serde_json::Value::from(idx as u64));
+                    let map_env: std::borrow::Cow<'_, BTreeMap<String, serde_json::Value>> =
+                        borrow_or_merge_dynamic_state(state, &item_locals);
+                    mapped.push(eval_dynamic_value_expr_with_state(value_expr, &map_env));
+                }
+                let _: Option<serde_json::Value> =
+                    state.insert(target_key.clone(), serde_json::Value::Array(mapped));
+            }
+            DynamicLogicOp::SortItems {
+                key,
+                by_field,
+                descending,
+            } => {
+                drop(eval_map);
+                if let Some(serde_json::Value::Array(arr)) = state.get_mut(key) {
+                    let field_trimmed: &str = by_field.trim();
+                    arr.sort_by(|a: &serde_json::Value, b: &serde_json::Value| {
+                        let va: &serde_json::Value = if field_trimmed.is_empty() {
+                            a
+                        } else {
+                            a.get(field_trimmed).unwrap_or(&serde_json::Value::Null)
+                        };
+                        let vb: &serde_json::Value = if field_trimmed.is_empty() {
+                            b
+                        } else {
+                            b.get(field_trimmed).unwrap_or(&serde_json::Value::Null)
+                        };
+                        let ord: i8 = dynamic_value_cmp(va, vb);
+                        let std_ord: Ordering = if ord < 0 {
+                            Ordering::Less
+                        } else if ord > 0 {
+                            Ordering::Greater
+                        } else {
+                            Ordering::Equal
+                        };
+                        if *descending {
+                            std_ord.reverse()
+                        } else {
+                            std_ord
+                        }
+                    });
+                }
+            }
+            DynamicLogicOp::AppendItem { key, value_expr } => {
+                let item_val: serde_json::Value =
+                    eval_dynamic_value_expr_with_state(value_expr, &eval_map);
+                drop(eval_map);
+                let entry: &mut serde_json::Value = state
+                    .entry(key.clone())
+                    .or_insert_with(|| serde_json::Value::Array(Vec::new()));
+                if let serde_json::Value::Array(arr) = entry {
+                    arr.push(item_val);
+                } else {
+                    *entry = serde_json::Value::Array(vec![item_val]);
+                }
+            }
+            DynamicLogicOp::RemoveItem { key, index_expr } => {
+                let idx_opt: Option<usize> = eval_dynamic_index_with_state(index_expr, &eval_map);
+                drop(eval_map);
+                if let Some(idx) = idx_opt
+                    && let Some(serde_json::Value::Array(arr)) = state.get_mut(key)
+                    && idx < arr.len()
+                {
+                    let _: serde_json::Value = arr.remove(idx);
+                }
+            }
+            DynamicLogicOp::UpdateItemField {
+                key,
+                index_expr,
+                field,
+                value_expr,
+            } => {
+                let idx_opt: Option<usize> = eval_dynamic_index_with_state(index_expr, &eval_map);
+                let next_val: serde_json::Value =
+                    eval_dynamic_value_expr_with_state(value_expr, &eval_map);
+                drop(eval_map);
+                if let Some(idx) = idx_opt
+                    && let Some(serde_json::Value::Array(arr)) = state.get_mut(key)
+                    && let Some(serde_json::Value::Object(obj)) = arr.get_mut(idx)
+                {
+                    let _: Option<serde_json::Value> = obj.insert(field.clone(), next_val);
+                }
+            }
+            DynamicLogicOp::ToggleItemField {
+                key,
+                index_expr,
+                field,
+            } => {
+                let idx_opt: Option<usize> = eval_dynamic_index_with_state(index_expr, &eval_map);
+                drop(eval_map);
+                if let Some(idx) = idx_opt
+                    && let Some(serde_json::Value::Array(arr)) = state.get_mut(key)
+                    && let Some(serde_json::Value::Object(obj)) = arr.get_mut(idx)
+                {
+                    let next_flag: bool = !obj.get(field).is_some_and(value_is_truthy);
+                    let _: Option<serde_json::Value> =
+                        obj.insert(field.clone(), serde_json::Value::Bool(next_flag));
+                }
+            }
+            DynamicLogicOp::CallHandler { handler_id, args } => {
+                let mut sub_locals: BTreeMap<String, serde_json::Value> = locals.clone();
+                for (arg_k, arg_expr) in args.iter() {
+                    let arg_val: serde_json::Value =
+                        eval_dynamic_value_expr_with_state(arg_expr, &eval_map);
+                    let _: Option<serde_json::Value> = sub_locals.insert(arg_k.clone(), arg_val);
+                }
+                drop(eval_map);
+                if let Some(sub_ops) = handlers.get(handler_id) {
+                    execute_dynamic_logic_slice(
+                        sub_ops,
+                        state,
+                        handlers,
+                        initial_state,
+                        &sub_locals,
+                        app_id,
+                        depth + 1,
+                        steps,
+                        report,
+                    )?;
+                }
+            }
+            DynamicLogicOp::EmitEvent {
+                event_type,
+                target_id,
+                payload_expr,
+            } => {
+                let ev_type: String = if event_type.trim().is_empty() {
+                    DYNAMIC_EVENT_CUSTOM.to_string()
+                } else {
+                    resolve_dynamic_string_expr_with_state(event_type, &eval_map)
+                };
+                let target: String = resolve_dynamic_string_expr_with_state(target_id, &eval_map);
+                let payload: serde_json::Value =
+                    eval_dynamic_value_expr_with_state(payload_expr, &eval_map);
+                drop(eval_map);
+                report
+                    .get_mut_emitted_events()
+                    .push(DynamicUiEventRecord::new(
+                        0,
+                        app_id.to_string(),
+                        ev_type,
+                        target,
+                        String::new(),
+                        payload,
+                        0,
+                    ));
+            }
+            DynamicLogicOp::Return { value_expr } => {
+                let ret: serde_json::Value =
+                    eval_dynamic_value_expr_with_state(value_expr, &eval_map);
+                drop(eval_map);
+                report.set_result(ret);
+            }
+            DynamicLogicOp::Toast { message_expr } => {
+                let msg: String = resolve_dynamic_string_expr_with_state(message_expr, &eval_map);
+                drop(eval_map);
+                report.get_mut_toasts().push(msg);
+            }
+            DynamicLogicOp::ResetState => {
+                drop(eval_map);
+                *state = initial_state.clone();
+            }
+            DynamicLogicOp::OpenWebView { .. }
+            | DynamicLogicOp::CloseWebView
+            | DynamicLogicOp::CopyText { .. }
+            | DynamicLogicOp::SendPrompt { .. }
+            | DynamicLogicOp::HttpFetch { .. } => {}
+        }
+    }
+    Ok(())
 }

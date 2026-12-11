@@ -366,6 +366,102 @@ pub enum DynamicLogicOp {
     },
     /// Resets the entire `LiveEuvApp` reactive state map back to its original `initial_state`.
     ResetState,
+    /// Sets a nested dotted/indexed state path (for example `user.profile.score` or `items.0.done`) to the evaluated expression result.
+    SetPath {
+        /// Dotted state path to update.
+        path: String,
+        /// Expression or template resolving to the new JSON value.
+        value_expr: String,
+    },
+    /// Iterates over an array expression, binding `item_var` and `index_var` for each element and executing `ops` within the sandboxed step budget.
+    #[serde(alias = "each")]
+    ForEach {
+        /// Expression resolving to a JSON array.
+        items_expr: String,
+        /// Loop variable name exposing the current element (defaults to `"item"`).
+        #[serde(default = "default_repeat_item_var")]
+        item_var: String,
+        /// Loop variable name exposing the current zero-based index (defaults to `"index"`).
+        #[serde(default = "default_repeat_index_var")]
+        index_var: String,
+        /// Sandboxed logic operations executed on each element.
+        #[serde(default)]
+        ops: Vec<DynamicLogicOp>,
+    },
+    /// Repeatedly executes `ops` while `condition_expr` evaluates truthy, strictly capped by `max_iterations` and `MAX_DYNAMIC_LOGIC_STEPS`.
+    While {
+        /// Boolean loop continuation condition.
+        condition_expr: String,
+        /// Maximum loop iterations (defaults to `256`).
+        #[serde(default = "default_while_max_iterations")]
+        max_iterations: usize,
+        /// Sandboxed logic operations executed on each iteration.
+        #[serde(default)]
+        ops: Vec<DynamicLogicOp>,
+    },
+    /// Filters the array at `state[source_key]` using `predicate_expr` and writes the matching elements to `state[target_key]`.
+    FilterItems {
+        /// Source reactive array state key.
+        source_key: String,
+        /// Destination reactive array state key.
+        target_key: String,
+        /// Loop variable name exposing the candidate element (defaults to `"item"`).
+        #[serde(default = "default_repeat_item_var")]
+        item_var: String,
+        /// Boolean expression returning truthy for retained items.
+        predicate_expr: String,
+    },
+    /// Maps every element of `state[source_key]` through `value_expr` and writes the transformed array to `state[target_key]`.
+    MapItems {
+        /// Source reactive array state key.
+        source_key: String,
+        /// Destination reactive array state key.
+        target_key: String,
+        /// Loop variable name exposing the current element (defaults to `"item"`).
+        #[serde(default = "default_repeat_item_var")]
+        item_var: String,
+        /// Loop variable name exposing the current zero-based index (defaults to `"index"`).
+        #[serde(default = "default_repeat_index_var")]
+        index_var: String,
+        /// Expression producing the mapped element value.
+        value_expr: String,
+    },
+    /// Sorts the array at `state[key]` in place by optional object field `by_field` (ascending or descending).
+    SortItems {
+        /// Reactive array state key to sort in place.
+        key: String,
+        /// Optional object property name to sort by (sorts raw values when empty).
+        #[serde(default)]
+        by_field: String,
+        /// Sorts descending when `true`, ascending when `false`.
+        #[serde(default)]
+        descending: bool,
+    },
+    /// Invokes another named handler in `LiveEuvApp::handlers` as a reusable subroutine with optional evaluated local arguments.
+    CallHandler {
+        /// Target handler key inside `handlers`.
+        handler_id: String,
+        /// Optional map of local argument names to expressions evaluated before calling.
+        #[serde(default)]
+        args: BTreeMap<String, String>,
+    },
+    /// Emits a structured runtime event into the Agent's live dynamic UI event stream.
+    EmitEvent {
+        /// Event category name (defaults to `"custom"`).
+        #[serde(default)]
+        event_type: String,
+        /// Optional target component identifier.
+        #[serde(default)]
+        target_id: String,
+        /// Expression or template resolving to the structured JSON event payload.
+        #[serde(default)]
+        payload_expr: String,
+    },
+    /// Sets the explicit return value for the current logic execution (surfaced by `run_dynamic_logic`).
+    Return {
+        /// Expression resolving to the return value.
+        value_expr: String,
+    },
 }
 
 /// Declarative composable native `euv-ui` node tree rendered live inside `DynamicUiBlock::LiveEuvApp`.
@@ -374,33 +470,51 @@ pub enum DynamicLogicOp {
 pub enum EuvDynamicNode {
     /// Vertical flex container stacking child nodes with uniform gap.
     Column {
+        /// Optional stable component identifier for click/event telemetry.
+        #[serde(default)]
+        id: String,
         /// Vertical gap in logical pixels.
         #[serde(default = "default_node_gap_px")]
         gap: f32,
+        /// Optional handler key invoked when the column is clicked.
+        #[serde(default)]
+        on_click_action: String,
         /// Ordered child nodes.
         #[serde(default)]
         children: Vec<EuvDynamicNode>,
     },
     /// Horizontal flex container arranging child nodes side by side.
     Row {
+        /// Optional stable component identifier for click/event telemetry.
+        #[serde(default)]
+        id: String,
         /// Horizontal gap in logical pixels.
         #[serde(default = "default_node_gap_px")]
         gap: f32,
         /// Enables flex wrapping when `true`.
         #[serde(default)]
         wrap: bool,
+        /// Optional handler key invoked when the row is clicked.
+        #[serde(default)]
+        on_click_action: String,
         /// Ordered child nodes.
         #[serde(default)]
         children: Vec<EuvDynamicNode>,
     },
     /// Canonical `EuvCard` container with optional title, subtitle, and nested children.
     Card {
+        /// Optional stable component identifier for click/event telemetry.
+        #[serde(default)]
+        id: String,
         /// Card title supporting `{{state.key}}` interpolation.
         #[serde(default)]
         title: String,
         /// Optional card subtitle supporting `{{state.key}}` interpolation.
         #[serde(default)]
         subtitle: String,
+        /// Optional handler key invoked when the card is clicked.
+        #[serde(default)]
+        on_click_action: String,
         /// Ordered child nodes mounted inside the card body.
         #[serde(default)]
         children: Vec<EuvDynamicNode>,
@@ -428,17 +542,29 @@ pub enum EuvDynamicNode {
     },
     /// Horizontal hairline separator rendered via `EuvDivider`.
     Divider,
-    /// Bounded scrollable container holding overflowing vertical content.
+    /// Bounded scrollable container holding overflowing vertical content with live scroll position telemetry.
     Scroll {
+        /// Optional stable scroll container identifier for Agent telemetry.
+        #[serde(default)]
+        id: String,
         /// Maximum logical height in pixels.
         #[serde(default = "default_scroll_max_height_px")]
         max_height_px: f32,
+        /// Optional reactive state key updated with `{x, y, delta_x, delta_y, viewport_height, content_height, progress}` on scroll.
+        #[serde(default)]
+        scroll_state_key: String,
+        /// Optional handler key invoked on scroll with `event` populated with live scroll metrics.
+        #[serde(default)]
+        on_scroll_action: String,
         /// Ordered scrollable child nodes.
         #[serde(default)]
         children: Vec<EuvDynamicNode>,
     },
     /// Reactive body or monospace text supporting `{{state.key}}` live interpolation.
     Text {
+        /// Optional stable component identifier for click/event telemetry.
+        #[serde(default)]
+        id: String,
         /// Raw or templated display text.
         text: String,
         /// Renders in muted secondary foreground color when `true`.
@@ -447,6 +573,9 @@ pub enum EuvDynamicNode {
         /// Renders in monospace font family when `true`.
         #[serde(default)]
         monospace: bool,
+        /// Optional handler key invoked when the text element is clicked.
+        #[serde(default)]
+        on_click_action: String,
     },
     /// Semantic heading (`level` `1..=4`) supporting `{{state.key}}` live interpolation.
     Heading {
@@ -458,11 +587,17 @@ pub enum EuvDynamicNode {
     },
     /// Semantic pill badge rendered via `EuvBadge` supporting live interpolation.
     Badge {
+        /// Optional stable component identifier for click/event telemetry.
+        #[serde(default)]
+        id: String,
         /// Badge label text.
         label: String,
         /// Semantic color tone.
         #[serde(default)]
         tone: DynamicTone,
+        /// Optional handler key invoked when the badge is clicked.
+        #[serde(default)]
+        on_click_action: String,
     },
     /// Semantic callout alert rendered via `EuvAlert` supporting live interpolation.
     Alert {
@@ -563,6 +698,9 @@ pub enum EuvDynamicNode {
     },
     /// Interactive button triggering a named handler inside `LiveEuvApp::handlers`.
     Button {
+        /// Optional stable component identifier for click/event telemetry.
+        #[serde(default)]
+        id: String,
         /// Visible button label supporting `{{state.key}}` interpolation.
         label: String,
         /// Button emphasis variant.
@@ -571,6 +709,9 @@ pub enum EuvDynamicNode {
         /// Key into `LiveEuvApp::handlers` executed when clicked.
         #[serde(default)]
         action_id: String,
+        /// Optional arbitrary JSON payload forwarded inside `event.payload` when clicked.
+        #[serde(default)]
+        payload: serde_json::Value,
     },
     /// Two-way bound text input rendered via `EuvInput` synchronizing with `state[state_key]`.
     Input {
@@ -641,6 +782,9 @@ pub enum EuvDynamicNode {
     },
     /// Native KPI metric stat card rendered via `EuvStatCard` with live interpolation and semantic tone.
     Stat {
+        /// Optional stable component identifier for click/event telemetry.
+        #[serde(default)]
+        id: String,
         /// Metric label caption.
         label: String,
         /// Primary displayed metric value.
@@ -651,6 +795,9 @@ pub enum EuvDynamicNode {
         /// Semantic accent tone.
         #[serde(default)]
         tone: DynamicTone,
+        /// Optional handler key invoked when the stat card is clicked.
+        #[serde(default)]
+        on_click_action: String,
     },
     /// Reactive workflow progress stepper rendered via `EuvSteps` driven by `active_expr`.
     Steps {
@@ -981,4 +1128,14 @@ pub(crate) enum DynamicExprToken {
     OrOr,
     /// Logical NOT `!`.
     Bang,
+    /// Ternary condition operator `?`.
+    Question,
+    /// Ternary branch separator `:`.
+    Colon,
+    /// Left bracket `[` for indexing or array literals.
+    LBracket,
+    /// Right bracket `]` for indexing or array literals.
+    RBracket,
+    /// Dot `.` for postfix property access on indexed expressions.
+    Dot,
 }

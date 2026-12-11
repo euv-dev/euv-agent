@@ -237,14 +237,18 @@ fn dynamic_expressions_cover_unary_null_string_ordering_and_depth_errors() {
 #[test]
 fn rejects_live_euv_app_exceeding_nesting_depth_limit() {
     let mut node: EuvDynamicNode = EuvDynamicNode::Text {
+        id: String::new(),
         text: "leaf".to_string(),
         muted: false,
         monospace: false,
+        on_click_action: String::new(),
     };
     for _ in 0..20 {
         node = EuvDynamicNode::Column {
+            id: String::new(),
             gap: 4.0,
             children: vec![node],
+            on_click_action: String::new(),
         };
     }
     let deep_app: DynamicUiBlock = DynamicUiBlock::LiveEuvApp {
@@ -423,4 +427,143 @@ fn parses_enriched_control_flow_gpu_nodes_array_ops_fences_and_aliases() {
     let encoded: String = to_string(&block).unwrap();
     let decoded: DynamicUiBlock = from_str(&encoded).unwrap();
     assert_eq!(decoded, block);
+}
+
+#[test]
+fn evaluates_ternary_indexing_array_literals_and_new_builtins() {
+    let mut state: BTreeMap<String, Value> = BTreeMap::new();
+    let _: Option<Value> = state.insert(
+        "items".to_string(),
+        from_str("[{\"name\":\"Alpha\",\"score\":10,\"ok\":true},{\"name\":\"Beta\",\"score\":25,\"ok\":false},{\"name\":\"Gamma\",\"score\":15,\"ok\":true}]").unwrap(),
+    );
+    let _: Option<Value> = state.insert("nums".to_string(), from_str("[2, 4, 6, 8]").unwrap());
+    let _: Option<Value> = state.insert("tag".to_string(), Value::from("euv-agent-runtime"));
+    assert_eq!(
+        evaluate_dynamic_expr("state.items[1].name", &state),
+        Ok(Value::from("Beta"))
+    );
+    assert_eq!(
+        evaluate_dynamic_expr("state.items[0].score > 5 ? 'high' : 'low'", &state),
+        Ok(Value::from("high"))
+    );
+    assert_eq!(
+        evaluate_dynamic_expr("sum(state.nums)", &state),
+        Ok(Value::from(20))
+    );
+    assert_eq!(
+        evaluate_dynamic_expr("avg(state.nums)", &state),
+        Ok(Value::from(5))
+    );
+    assert_eq!(
+        evaluate_dynamic_expr("contains(state.tag, 'agent')", &state),
+        Ok(Value::Bool(true))
+    );
+    assert_eq!(
+        evaluate_dynamic_expr("join(split(state.tag, '-'), '_')", &state),
+        Ok(Value::from("euv_agent_runtime"))
+    );
+    assert_eq!(
+        evaluate_dynamic_expr("pluck(state.items, 'name')", &state),
+        Ok(from_str("[\"Alpha\",\"Beta\",\"Gamma\"]").unwrap())
+    );
+    assert_eq!(
+        evaluate_dynamic_expr("count_where(state.items, 'ok', true)", &state),
+        Ok(Value::from(2))
+    );
+    assert_eq!(
+        evaluate_dynamic_expr("len(filter_eq(state.items, 'ok', true))", &state),
+        Ok(Value::from(2))
+    );
+    assert_eq!(
+        evaluate_dynamic_expr("[1, 2, 3][2]", &state),
+        Ok(Value::from(3))
+    );
+    assert_eq!(
+        evaluate_dynamic_expr("clamp(120, 0, 100)", &state),
+        Ok(Value::from(100))
+    );
+}
+
+#[test]
+fn executes_complex_dynamic_logic_pipeline_with_loops_transforms_handlers_and_events() {
+    let mut state: BTreeMap<String, Value> = BTreeMap::new();
+    let _: Option<Value> = state.insert(
+        "items".to_string(),
+        from_str("[{\"id\":1,\"title\":\"B\",\"score\":20},{\"id\":2,\"title\":\"A\",\"score\":50},{\"id\":3,\"title\":\"C\",\"score\":5}]").unwrap(),
+    );
+    let _: Option<Value> = state.insert("total".to_string(), Value::from(0));
+    let _: Option<Value> = state.insert(
+        "profile".to_string(),
+        from_str("{\"meta\":{\"clicks\":0}}").unwrap(),
+    );
+    let mut handlers: BTreeMap<String, Vec<DynamicLogicOp>> = BTreeMap::new();
+    let _: Option<Vec<DynamicLogicOp>> = handlers.insert(
+        "bump".to_string(),
+        vec![DynamicLogicOp::SetPath {
+            path: "profile.meta.clicks".to_string(),
+            value_expr: "state.profile.meta.clicks + 1".to_string(),
+        }],
+    );
+    let ops: Vec<DynamicLogicOp> = parse_dynamic_logic_ops_json(&from_str(r#"[
+        {"op":"filter_items","source_key":"items","target_key":"top_items","item_var":"it","predicate_expr":"it.score >= 10"},
+        {"op":"sort_items","key":"top_items","by_field":"score","descending":true},
+        {"op":"map_items","source_key":"top_items","target_key":"labels","item_var":"it","value_expr":"it.title + ':' + it.score"},
+        {"op":"for_each","items_expr":"state.top_items","item_var":"it","index_var":"i","ops":[
+            {"op":"eval_expr","target_key":"total","expr":"state.total + it.score"}
+        ]},
+        {"op":"call_handler","handler_id":"bump"},
+        {"op":"emit_event","event_type":"custom","target_id":"list-1","payload_expr":"$event.clicked_label"},
+        {"op":"return","value_expr":"state.total"}
+    ]"#).unwrap()).expect("valid ops");
+    let mut locals: BTreeMap<String, Value> = BTreeMap::new();
+    let ev: Value = from_str("{\"clicked_label\":\"A\"}").unwrap();
+    let _: Option<Value> = locals.insert(DYNAMIC_EVENT_VAR.to_string(), ev.clone());
+    let _: Option<Value> = locals.insert(DYNAMIC_EVENT_DOLLAR_VAR.to_string(), ev);
+    let report: DynamicLogicExecutionReport = execute_dynamic_logic_pipeline(
+        &ops,
+        &state,
+        &handlers,
+        &BTreeMap::new(),
+        &locals,
+        "demo-app",
+    );
+    assert!(
+        report.try_get_error().is_none(),
+        "{:?}",
+        report.try_get_error()
+    );
+    assert_eq!(report.get_result(), &Value::from(70));
+    assert_eq!(report.get_state().get("total"), Some(&Value::from(70)));
+    assert_eq!(
+        report.get_state().get("labels"),
+        Some(&from_str("[\"A:50\",\"B:20\"]").unwrap())
+    );
+    assert_eq!(
+        evaluate_dynamic_expr("state.profile.meta.clicks", report.get_state()),
+        Ok(Value::from(1))
+    );
+    assert_eq!(report.get_emitted_events().len(), 1);
+    assert_eq!(
+        report.get_emitted_events()[0].get_payload(),
+        &Value::from("A")
+    );
+
+    // Enforce step-budget guard on runaway while loop.
+    let infinite_ops: Vec<DynamicLogicOp> = vec![DynamicLogicOp::While {
+        condition_expr: "true".to_string(),
+        max_iterations: 5000,
+        ops: vec![DynamicLogicOp::Increment {
+            key: "total".to_string(),
+            delta: 1.0,
+        }],
+    }];
+    let err_report: DynamicLogicExecutionReport = execute_dynamic_logic_pipeline(
+        &infinite_ops,
+        &state,
+        &handlers,
+        &BTreeMap::new(),
+        &BTreeMap::new(),
+        "demo-app",
+    );
+    assert!(err_report.try_get_error().is_some());
 }

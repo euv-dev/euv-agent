@@ -50,13 +50,12 @@ fn build_tool_schema(
 ) -> Value {
     let mut prop_entries: Vec<(&str, Value)> = Vec::with_capacity(properties.len());
     for (p_name, p_type, p_desc) in properties.into_iter() {
-        prop_entries.push((
-            p_name,
-            json_obj(vec![
-                (JKEY_TYPE, jstr(p_type)),
-                (JKEY_DESCRIPTION, jstr(p_desc)),
-            ]),
-        ));
+        let mut prop_fields: Vec<(&str, Value)> =
+            vec![(JKEY_TYPE, jstr(p_type)), (JKEY_DESCRIPTION, jstr(p_desc))];
+        if p_type == JVAL_ARRAY {
+            prop_fields.push(("items", json_obj(vec![(JKEY_TYPE, jstr(JVAL_OBJECT))])));
+        }
+        prop_entries.push((p_name, json_obj(prop_fields)));
     }
     let mut param_entries: Vec<(&str, Value)> = vec![
         (JKEY_TYPE, jstr(JVAL_OBJECT)),
@@ -781,6 +780,9 @@ fn is_builtin_runtime_tool(tool_name: &str) -> bool {
             | TOOL_GIT_CLONE
             | TOOL_LOAD_SKILL
             | TOOL_RENDER_EUV_UI
+            | TOOL_GET_DYNAMIC_UI_STATE
+            | TOOL_GET_DYNAMIC_UI_EVENTS
+            | TOOL_RUN_DYNAMIC_LOGIC
             | TOOL_UPDATE_TASK_CHARTER
             | TOOL_EXPAND_TOOLSET
     ) || is_a2a_tool_name(tool_name)
@@ -1471,6 +1473,35 @@ pub fn build_agent_tool_schemas() -> Vec<Value> {
             ],
             &[JKEY_TYPE],
         ),
+        build_tool_schema(
+            TOOL_GET_DYNAMIC_UI_STATE,
+            TOOL_DESC_GET_DYNAMIC_UI_STATE,
+            vec![(JKEY_APP_ID, JVAL_STRING, PARAM_DESC_DYN_APP_ID_OPT)],
+            &[],
+        ),
+        build_tool_schema(
+            TOOL_GET_DYNAMIC_UI_EVENTS,
+            TOOL_DESC_GET_DYNAMIC_UI_EVENTS,
+            vec![
+                (JKEY_APP_ID, JVAL_STRING, PARAM_DESC_DYN_APP_ID_OPT),
+                (JKEY_EVENT_TYPE, JVAL_STRING, PARAM_DESC_DYN_EVENT_TYPE),
+                (JKEY_LIMIT, JVAL_NUMBER, PARAM_DESC_DYN_EVENT_LIMIT),
+            ],
+            &[],
+        ),
+        build_tool_schema(
+            TOOL_RUN_DYNAMIC_LOGIC,
+            TOOL_DESC_RUN_DYNAMIC_LOGIC,
+            vec![
+                (JKEY_APP_ID, JVAL_STRING, PARAM_DESC_DYN_APP_ID_OPT),
+                (JKEY_HANDLER_ID, JVAL_STRING, PARAM_DESC_DYN_HANDLER_ID),
+                (JKEY_OPS, JVAL_ARRAY, PARAM_DESC_DYN_OPS),
+                (JKEY_STATE, JVAL_OBJECT, PARAM_DESC_DYN_STATE_OVERLAY),
+                (JKEY_LOCALS, JVAL_OBJECT, PARAM_DESC_DYN_LOCALS),
+                (JKEY_PERSIST, JVAL_BOOLEAN, PARAM_DESC_DYN_PERSIST),
+            ],
+            &[],
+        ),
     ];
     schemas.extend(build_omni_tool_schemas());
     schemas.extend(build_a2a_tool_schemas());
@@ -1480,29 +1511,60 @@ pub fn build_agent_tool_schemas() -> Vec<Value> {
     schemas
 }
 
-/// Builds the browser-safe client tool schemas (`render_euv_ui`) available for direct WebAssembly LLM requests without native shell or filesystem access.
+/// Builds the browser-safe client tool schemas (`render_euv_ui` and dynamic UI telemetry/logic tools) available for direct WebAssembly LLM requests without native shell or filesystem access.
 ///
 /// # Returns
 ///
 /// - `Vec<Value>` - Ordered JSON tool definitions executable directly inside the WebAssembly browser runtime.
 #[must_use]
 pub fn build_web_client_safe_tool_schemas() -> Vec<Value> {
-    vec![build_tool_schema(
-        TOOL_RENDER_EUV_UI,
-        TOOL_DESC_RENDER_EUV_UI,
-        vec![
-            (JKEY_TYPE, JVAL_STRING, PARAM_DESC_UI_TYPE),
-            (JKEY_TITLE, JVAL_STRING, PARAM_DESC_UI_TITLE),
-            (JKEY_URL, JVAL_STRING, PARAM_DESC_UI_URL),
-            (JKEY_HEIGHT_PX, JVAL_NUMBER, PARAM_DESC_UI_HEIGHT_PX),
-            (JKEY_AUTO_OPEN_SHEET, JVAL_BOOLEAN, PARAM_DESC_UI_AUTO_OPEN),
-            (JKEY_APP_ID, JVAL_STRING, PARAM_DESC_UI_APP_ID),
-            (JKEY_INITIAL_STATE, JVAL_OBJECT, PARAM_DESC_UI_STATE),
-            (JKEY_ROOT, JVAL_OBJECT, PARAM_DESC_UI_ROOT),
-            (JKEY_HANDLERS, JVAL_OBJECT, PARAM_DESC_UI_HANDLERS),
-        ],
-        &[JKEY_TYPE],
-    )]
+    vec![
+        build_tool_schema(
+            TOOL_RENDER_EUV_UI,
+            TOOL_DESC_RENDER_EUV_UI,
+            vec![
+                (JKEY_TYPE, JVAL_STRING, PARAM_DESC_UI_TYPE),
+                (JKEY_TITLE, JVAL_STRING, PARAM_DESC_UI_TITLE),
+                (JKEY_URL, JVAL_STRING, PARAM_DESC_UI_URL),
+                (JKEY_HEIGHT_PX, JVAL_NUMBER, PARAM_DESC_UI_HEIGHT_PX),
+                (JKEY_AUTO_OPEN_SHEET, JVAL_BOOLEAN, PARAM_DESC_UI_AUTO_OPEN),
+                (JKEY_APP_ID, JVAL_STRING, PARAM_DESC_UI_APP_ID),
+                (JKEY_INITIAL_STATE, JVAL_OBJECT, PARAM_DESC_UI_STATE),
+                (JKEY_ROOT, JVAL_OBJECT, PARAM_DESC_UI_ROOT),
+                (JKEY_HANDLERS, JVAL_OBJECT, PARAM_DESC_UI_HANDLERS),
+            ],
+            &[JKEY_TYPE],
+        ),
+        build_tool_schema(
+            TOOL_GET_DYNAMIC_UI_STATE,
+            TOOL_DESC_GET_DYNAMIC_UI_STATE,
+            vec![(JKEY_APP_ID, JVAL_STRING, PARAM_DESC_DYN_APP_ID_OPT)],
+            &[],
+        ),
+        build_tool_schema(
+            TOOL_GET_DYNAMIC_UI_EVENTS,
+            TOOL_DESC_GET_DYNAMIC_UI_EVENTS,
+            vec![
+                (JKEY_APP_ID, JVAL_STRING, PARAM_DESC_DYN_APP_ID_OPT),
+                (JKEY_EVENT_TYPE, JVAL_STRING, PARAM_DESC_DYN_EVENT_TYPE),
+                (JKEY_LIMIT, JVAL_NUMBER, PARAM_DESC_DYN_EVENT_LIMIT),
+            ],
+            &[],
+        ),
+        build_tool_schema(
+            TOOL_RUN_DYNAMIC_LOGIC,
+            TOOL_DESC_RUN_DYNAMIC_LOGIC,
+            vec![
+                (JKEY_APP_ID, JVAL_STRING, PARAM_DESC_DYN_APP_ID_OPT),
+                (JKEY_HANDLER_ID, JVAL_STRING, PARAM_DESC_DYN_HANDLER_ID),
+                (JKEY_OPS, JVAL_ARRAY, PARAM_DESC_DYN_OPS),
+                (JKEY_STATE, JVAL_OBJECT, PARAM_DESC_DYN_STATE_OVERLAY),
+                (JKEY_LOCALS, JVAL_OBJECT, PARAM_DESC_DYN_LOCALS),
+                (JKEY_PERSIST, JVAL_BOOLEAN, PARAM_DESC_DYN_PERSIST),
+            ],
+            &[],
+        ),
+    ]
 }
 
 /// Formats a [`CommandExecutionOutcome`] as a flat structured JSON tool result payload for LLM consumption.
@@ -2272,6 +2334,186 @@ pub fn execute_render_euv_ui_tool(args: &Value) -> Result<(DynamicUiBlock, Strin
     Ok((block, serialized))
 }
 
+/// Registers a mounted [`DynamicUiBlock::LiveEuvApp`] in the runtime engine so agents can query its state and run handlers.
+///
+/// # Arguments
+///
+/// - `&AgentRuntimeEngine` - Active runtime engine.
+/// - `&DynamicUiBlock` - Mounted dynamic UI block.
+fn register_dynamic_ui_block_in_engine(engine: &AgentRuntimeEngine, block: &DynamicUiBlock) {
+    if let DynamicUiBlock::LiveEuvApp {
+        app_id,
+        title,
+        initial_state,
+        handlers,
+        ..
+    } = block
+    {
+        engine.register_dynamic_app(app_id, title, initial_state, handlers);
+    }
+}
+
+/// Executes the `get_dynamic_ui_state` tool returning live state, scroll metrics, and last event for one or all dynamic apps.
+///
+/// # Arguments
+///
+/// - `&AgentRuntimeEngine` - Active runtime engine.
+/// - `&Value` - Parsed JSON tool arguments.
+///
+/// # Returns
+///
+/// - `String` - Serialized JSON response.
+#[must_use]
+pub fn execute_get_dynamic_ui_state_tool(engine: &AgentRuntimeEngine, args: &Value) -> String {
+    let app_id: Option<&str> = args
+        .get(JKEY_APP_ID)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s: &&str| !s.is_empty());
+    let payload: Value = if let Some(id) = app_id {
+        if let Some(snap) = engine.get_dynamic_app_snapshot(id) {
+            json_obj(vec![
+                (JKEY_OK, Value::Bool(true)),
+                ("app", serde_json::to_value(&snap).unwrap_or(Value::Null)),
+            ])
+        } else {
+            let available: Vec<Value> = engine
+                .list_dynamic_apps()
+                .into_iter()
+                .map(|a: DynamicAppRuntimeSnapshot| Value::String(a.get_app_id().clone()))
+                .collect();
+            json_obj(vec![
+                (JKEY_OK, Value::Bool(false)),
+                (JKEY_ERROR, jstr("dynamic app not found")),
+                (JKEY_APP_ID, jstr(id)),
+                ("available_app_ids", Value::Array(available)),
+            ])
+        }
+    } else {
+        let apps: Vec<DynamicAppRuntimeSnapshot> = engine.list_dynamic_apps();
+        let count: usize = apps.len();
+        json_obj(vec![
+            (JKEY_OK, Value::Bool(true)),
+            ("count", Value::Number(count.into())),
+            ("apps", serde_json::to_value(&apps).unwrap_or(Value::Null)),
+        ])
+    };
+    to_string(&payload).unwrap_or_else(|_| EMPTY_JSON_OBJ.to_string())
+}
+
+/// Executes the `get_dynamic_ui_events` tool querying captured dynamic UI interaction and emitted runtime events.
+///
+/// # Arguments
+///
+/// - `&AgentRuntimeEngine` - Active runtime engine.
+/// - `&Value` - Parsed JSON tool arguments.
+///
+/// # Returns
+///
+/// - `String` - Serialized JSON response.
+#[must_use]
+pub fn execute_get_dynamic_ui_events_tool(engine: &AgentRuntimeEngine, args: &Value) -> String {
+    let app_id: Option<&str> = args.get(JKEY_APP_ID).and_then(Value::as_str);
+    let event_type: Option<&str> = args.get(JKEY_EVENT_TYPE).and_then(Value::as_str);
+    let limit: usize = args
+        .get(JKEY_LIMIT)
+        .and_then(Value::as_u64)
+        .map(|n: u64| n as usize)
+        .unwrap_or(20);
+    let events: Vec<DynamicUiEventRecord> =
+        engine.query_dynamic_ui_events(app_id, event_type, limit);
+    let count: usize = events.len();
+    let payload: Value = json_obj(vec![
+        (JKEY_OK, Value::Bool(true)),
+        ("count", Value::Number(count.into())),
+        (
+            "events",
+            serde_json::to_value(&events).unwrap_or(Value::Null),
+        ),
+    ]);
+    to_string(&payload).unwrap_or_else(|_| EMPTY_JSON_OBJ.to_string())
+}
+
+/// Executes the `run_dynamic_logic` tool running sandboxed [`DynamicLogicOp`] pipelines and/or named handlers.
+///
+/// # Arguments
+///
+/// - `&AgentRuntimeEngine` - Active runtime engine.
+/// - `&Value` - Parsed JSON tool arguments.
+///
+/// # Returns
+///
+/// - `String` - Serialized JSON execution report.
+#[must_use]
+pub fn execute_run_dynamic_logic_tool(engine: &AgentRuntimeEngine, args: &Value) -> String {
+    let app_id: Option<&str> = args.get(JKEY_APP_ID).and_then(Value::as_str);
+    let handler_id: Option<&str> = args
+        .get(JKEY_HANDLER_ID)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s: &&str| !s.is_empty());
+    let ops: Vec<DynamicLogicOp> = match args.get(JKEY_OPS) {
+        Some(raw) if !raw.is_null() => match serde_json::from_value(raw.clone()) {
+            Ok(parsed) => parsed,
+            Err(err) => {
+                return format_tool_error_with_hint(
+                    TOOL_RUN_DYNAMIC_LOGIC,
+                    RPC_ERR_BAD_REQUEST,
+                    &format!("invalid ops payload: {err}"),
+                    HINT_RUN_DYNAMIC_LOGIC,
+                );
+            }
+        },
+        _ => Vec::new(),
+    };
+    if handler_id.is_none() && ops.is_empty() {
+        return format_tool_error_with_hint(
+            TOOL_RUN_DYNAMIC_LOGIC,
+            RPC_ERR_BAD_REQUEST,
+            "either `ops` or `handler_id` must be provided",
+            HINT_RUN_DYNAMIC_LOGIC,
+        );
+    }
+    let extra_state: Option<BTreeMap<String, Value>> = args
+        .get(JKEY_STATE)
+        .and_then(Value::as_object)
+        .map(|obj: &Map<String, Value>| {
+            obj.iter()
+                .map(|(k, v): (&String, &Value)| (k.clone(), v.clone()))
+                .collect()
+        });
+    let locals: BTreeMap<String, Value> = args
+        .get(JKEY_LOCALS)
+        .and_then(Value::as_object)
+        .map(|obj: &Map<String, Value>| {
+            obj.iter()
+                .map(|(k, v): (&String, &Value)| (k.clone(), v.clone()))
+                .collect()
+        })
+        .unwrap_or_default();
+    let persist: bool = args
+        .get(JKEY_PERSIST)
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
+    let report: DynamicLogicExecutionReport = engine.run_dynamic_app_logic(
+        app_id,
+        handler_id,
+        &ops,
+        extra_state.as_ref(),
+        &locals,
+        persist,
+    );
+    let ok: bool = report.try_get_error().is_none();
+    let payload: Value = json_obj(vec![
+        (JKEY_OK, Value::Bool(ok)),
+        (
+            "report",
+            serde_json::to_value(&report).unwrap_or(Value::Null),
+        ),
+    ]);
+    to_string(&payload).unwrap_or_else(|_| EMPTY_JSON_OBJ.to_string())
+}
+
 /// Executes a single LLM-requested tool call against `engine` respecting active Permission/YOLO rules.
 ///
 /// # Arguments
@@ -2295,7 +2537,10 @@ pub fn execute_agent_tool_call(
     }
     if call.get_name().as_str() == TOOL_RENDER_EUV_UI {
         let out_json: String = match execute_render_euv_ui_tool(&args) {
-            Ok((_, receipt)) => receipt,
+            Ok((block, receipt)) => {
+                register_dynamic_ui_block_in_engine(engine, &block);
+                receipt
+            }
             Err(err_msg) => format_tool_error_with_hint(
                 TOOL_RENDER_EUV_UI,
                 RPC_ERR_BAD_REQUEST,
@@ -2304,6 +2549,23 @@ pub fn execute_agent_tool_call(
             ),
         };
         return (out_json, false, None);
+    }
+    if call.get_name().as_str() == TOOL_GET_DYNAMIC_UI_STATE {
+        return (
+            execute_get_dynamic_ui_state_tool(engine, &args),
+            false,
+            None,
+        );
+    }
+    if call.get_name().as_str() == TOOL_GET_DYNAMIC_UI_EVENTS {
+        return (
+            execute_get_dynamic_ui_events_tool(engine, &args),
+            false,
+            None,
+        );
+    }
+    if call.get_name().as_str() == TOOL_RUN_DYNAMIC_LOGIC {
+        return (execute_run_dynamic_logic_tool(engine, &args), false, None);
     }
     if is_vision_tool_name(call.get_name()) {
         let outcome: VisionToolExecutionOutcome =
@@ -5439,6 +5701,7 @@ where
             } else if call.get_name().as_str() == TOOL_RENDER_EUV_UI {
                 match execute_render_euv_ui_tool(preflight.get_repaired_args()) {
                     Ok((block, receipt)) => {
+                        register_dynamic_ui_block_in_engine(engine, &block);
                         on_event(LlmStreamEvent::DynamicUiMounted(block.clone()));
                         dynamic_blocks.push(block);
                         (receipt, false, None)

@@ -40,6 +40,22 @@ pub(crate) struct RuntimeInner {
     /// Most recent live screen share frame captured by desktop backend or native mobile host.
     #[new(skip)]
     pub(crate) latest_screen_frame: Option<LiveVisionFrame>,
+    /// Live reactive state, scroll metrics, and event snapshots indexed by dynamic `app_id`.
+    #[new(skip)]
+    pub(crate) dynamic_apps: BTreeMap<String, DynamicAppRuntimeSnapshot>,
+    /// Registered named logic handlers per mounted dynamic `app_id` for headless/tool invocation.
+    #[new(skip)]
+    pub(crate) dynamic_app_handlers: BTreeMap<String, BTreeMap<String, Vec<DynamicLogicOp>>>,
+    /// Initial state snapshots per mounted dynamic `app_id` supporting `ResetState`.
+    #[new(skip)]
+    pub(crate) dynamic_app_initial_states: BTreeMap<String, BTreeMap<String, Value>>,
+    /// Global bounded ring buffer of recent dynamic UI interaction and logic telemetry events.
+    #[new(skip)]
+    pub(crate) dynamic_ui_events: Vec<DynamicUiEventRecord>,
+    /// Next monotonic sequence number assigned to recorded dynamic UI events.
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) next_dynamic_event_seq: u64,
 }
 
 /// Thread-safe unified execution engine driving both local UI actions and remote PC/Mobile RPC calls.

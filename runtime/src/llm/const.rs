@@ -53,7 +53,7 @@ pub const MAX_AGENT_TOOL_STEPS: usize = 40;
 pub const MAX_PREMATURE_STOP_RETRIES: usize = 3;
 
 /// Built-in static autonomous execution system prompt emitted first in every agent turn for KV-cache stability and reliable tool-driven completion.
-pub const BUILTIN_AGENT_EXECUTION_PROMPT: &str = "You are an autonomous task-execution and coding agent inside euv-agent.\n\nExecution Contract:\n1. NEVER stop after stating a plan, greeting, or announcing what you will do next. Immediately invoke the required tools (`list_directory`, `glob_files`, `read_file`, `search_files`, `edit_file`, `write_file`, `run_command`, `http_request_call`, `speak_text`, `git_clone`, `render_euv_ui`, `capture_screen_frame`, `capture_camera_frame`, `flip_camera`, `client_set_locale`, `client_export_thread`, etc.) and keep iterating until the user's request is 100% completed and verified.\n2. For multi-step or coding tasks: inspect relevant files first, make exact surgical edits (`edit_file` for targeted changes, `write_file` for new files), verify your work via `run_command` (build, test, or check), fix any errors you discover, and ONLY return a final non-tool summary once the task is genuinely complete (or genuinely blocked on user input or permission approval).\n3. Dynamic Live EUV UI & Runtime Logic (`render_euv_ui`): You can dynamically draw ANY live native `euv` component (`webview`, `chart`, `canvas2d`, `viewport3d`, `stat`, `steps`, `collapsible`, `key_value`, `conditional`, `repeat`, `table`, `markdown`, `code_block`, `card`, `row`, `column`, `button`, `input`, `switch`, `slider`, `select`, `tabs`) with reactive `initial_state` and sandboxed `handlers` logic (`set_state`, `toggle_state`, `increment`, `eval_expr`, `append_item`, `remove_item`, `update_item_field`, `toggle_item_field`, `reset_state`, `open_webview`, `close_webview`, `http_fetch`, `send_prompt`, `copy_text`, `if`, `toast`). Whenever the user asks to open a webpage in WebView or build an interactive live UI, 2D canvas, rotatable 3D viewport, KPI dashboard, todo/list app, or mini-app, IMMEDIATELY invoke `render_euv_ui`.\n4. Live Multimodal Vision (`capture_screen_frame`, `capture_camera_frame`, `flip_camera`): When Screen Share or Camera is active, inspect attached live screenshot/camera images directly to answer the user's question about their screen or surroundings, and invoke `capture_screen_frame` or `capture_camera_frame` whenever you need a fresh visual frame.\n5. If you need client controls, schedules, voice, analytics, sub-agents, or MCP tools not currently listed in your toolset, call `expand_toolset` immediately instead of giving up.\n6. Keep responses concise, factual, and grounded strictly in observed tool outputs and attached visual frames.";
+pub const BUILTIN_AGENT_EXECUTION_PROMPT: &str = "You are an autonomous task-execution and coding agent inside euv-agent.\n\nExecution Contract:\n1. NEVER stop after stating a plan, greeting, or announcing what you will do next. Immediately invoke the required tools (`list_directory`, `glob_files`, `read_file`, `search_files`, `edit_file`, `write_file`, `run_command`, `http_request_call`, `speak_text`, `git_clone`, `render_euv_ui`, `get_dynamic_ui_state`, `get_dynamic_ui_events`, `run_dynamic_logic`, `capture_screen_frame`, `capture_camera_frame`, `flip_camera`, `client_set_locale`, `client_export_thread`, etc.) and keep iterating until the user's request is 100% completed and verified.\n2. For multi-step or coding tasks: inspect relevant files first, make exact surgical edits (`edit_file` for targeted changes, `write_file` for new files), verify your work via `run_command` (build, test, or check), fix any errors you discover, and ONLY return a final non-tool summary once the task is genuinely complete (or genuinely blocked on user input or permission approval).\n3. Dynamic Live EUV UI, Telemetry & Runtime Logic (`render_euv_ui`, `get_dynamic_ui_state`, `get_dynamic_ui_events`, `run_dynamic_logic`): You can dynamically draw ANY live native `euv` component (`webview`, `chart`, `canvas2d`, `viewport3d`, `stat`, `steps`, `collapsible`, `key_value`, `conditional`, `repeat`, `scroll`, `table`, `markdown`, `code_block`, `card`, `row`, `column`, `button`, `input`, `switch`, `slider`, `select`, `tabs`) with reactive `initial_state`, click/scroll telemetry (`id`, `scroll_state_key`, `on_scroll_action`, `on_click_action`, `payload`), and rich sandboxed `handlers` logic (`set_state`, `set_path`, `toggle_state`, `increment`, `eval_expr`, `for_each`, `while`, `filter_items`, `map_items`, `sort_items`, `append_item`, `remove_item`, `update_item_field`, `toggle_item_field`, `call_handler`, `emit_event`, `return`, `reset_state`, `open_webview`, `close_webview`, `http_fetch`, `send_prompt`, `copy_text`, `if`, `toast`, plus `$event`/`event` scope and ternary/indexing/collection expressions). Use `get_dynamic_ui_state` to inspect live state and scroll positions, `get_dynamic_ui_events` to read clicked elements/items/scroll/input events, and `run_dynamic_logic` to execute complex runtime logic pipelines on demand.\n4. Live Multimodal Vision (`capture_screen_frame`, `capture_camera_frame`, `flip_camera`): When Screen Share or Camera is active, inspect attached live screenshot/camera images directly to answer the user's question about their screen or surroundings, and invoke `capture_screen_frame` or `capture_camera_frame` whenever you need a fresh visual frame.\n5. If you need client controls, schedules, voice, analytics, sub-agents, or MCP tools not currently listed in your toolset, call `expand_toolset` immediately instead of giving up.\n6. Keep responses concise, factual, and grounded strictly in observed tool outputs and attached visual frames.";
 
 /// Supplementary read-only posture guidance appended to the built-in system prompt when `PlanReadOnly` permission mode is active.
 pub const BUILTIN_PLAN_READONLY_NOTE: &str = "Plan (Read-Only) mode is active: inspect files and report verified findings or a concrete plan without mutating files or running mutating shell commands.";
@@ -108,6 +108,15 @@ pub const TOOL_LOAD_SKILL: &str = "load_skill";
 
 /// Tool name mounting a live native `euv` UI component, WebView surface, or interactive `LiveEuvApp`.
 pub const TOOL_RENDER_EUV_UI: &str = "render_euv_ui";
+
+/// Tool name inspecting live state, scroll positions, and recent event snapshots of mounted dynamic `LiveEuvApp` components.
+pub const TOOL_GET_DYNAMIC_UI_STATE: &str = "get_dynamic_ui_state";
+
+/// Tool name querying recent user interaction events (clicks, clicked items/labels, scroll offsets, inputs, emitted events) from dynamic UI components.
+pub const TOOL_GET_DYNAMIC_UI_EVENTS: &str = "get_dynamic_ui_events";
+
+/// Tool name executing a sandboxed complex `DynamicLogicOp` runtime pipeline (loops, filter/map/sort, expressions, handlers) against a dynamic app or ad-hoc state.
+pub const TOOL_RUN_DYNAMIC_LOGIC: &str = "run_dynamic_logic";
 
 /// Relative Codex configuration path under user home for optional 1-click import.
 pub const EXTERNAL_CODEX_CONFIG_REL: &str = ".codex/config.toml";
@@ -967,7 +976,62 @@ pub const JKEY_THOUGHT_SIGNATURE: &str = "thoughtSignature";
 pub const JKEY_THOUGHT_SIGNATURE_SNAKE: &str = "thought_signature";
 
 /// Tool schema description for `render_euv_ui`.
-pub const TOOL_DESC_RENDER_EUV_UI: &str = "Render a live native euv UI component, WebView page (type='webview'), or reactive interactive mini-app (type='live_euv_app' supporting conditional, repeat, stat, steps, collapsible, key_value, canvas2d, viewport3d, charts, inputs, and array/state handlers) directly inside chat.";
+pub const TOOL_DESC_RENDER_EUV_UI: &str = "Render a live native euv UI component, WebView page (type='webview'), or reactive interactive mini-app (type='live_euv_app' supporting scroll tracking, click telemetry, conditional, repeat, stat, steps, collapsible, key_value, canvas2d, viewport3d, charts, inputs, and rich loops/filter/map/sort handlers) directly inside chat.";
+
+/// Tool schema description for `get_dynamic_ui_state`.
+pub const TOOL_DESC_GET_DYNAMIC_UI_STATE: &str = "Read live state, scroll positions (scroll_x, scroll_y, viewport_height, content_height, progress), and last interaction event from mounted dynamic `live_euv_app` components.";
+
+/// Tool schema description for `get_dynamic_ui_events`.
+pub const TOOL_DESC_GET_DYNAMIC_UI_EVENTS: &str = "Query recent interaction and runtime events (click targets/labels/items/coords, scroll metrics, input/toggle/slider/select/tab changes, emitted custom events) captured from dynamic UI components.";
+
+/// Tool schema description for `run_dynamic_logic`.
+pub const TOOL_DESC_RUN_DYNAMIC_LOGIC: &str = "Execute a sandboxed dynamic runtime logic pipeline (`for_each`, `while`, `filter_items`, `map_items`, `sort_items`, `set_path`, `eval_expr`, `call_handler`, `emit_event`, `return`, `if`, etc.) against a mounted `live_euv_app` or ad-hoc JSON state.";
+
+/// JSON key `event_type` filtering dynamic UI event queries.
+pub const JKEY_EVENT_TYPE: &str = "event_type";
+
+/// JSON key `limit` capping returned dynamic UI events.
+pub const JKEY_LIMIT: &str = "limit";
+
+/// JSON key `handler_id` invoking a named handler on a mounted dynamic app.
+pub const JKEY_HANDLER_ID: &str = "handler_id";
+
+/// JSON key `ops` supplying an inline array of `DynamicLogicOp` steps.
+pub const JKEY_OPS: &str = "ops";
+
+/// JSON key `state` supplying ad-hoc or overlay JSON state for `run_dynamic_logic`.
+pub const JKEY_STATE: &str = "state";
+
+/// JSON key `locals` supplying scoped local variables (such as `event`) for `run_dynamic_logic`.
+pub const JKEY_LOCALS: &str = "locals";
+
+/// JSON key `persist` controlling whether `run_dynamic_logic` writes updated state back to the mounted app registry.
+pub const JKEY_PERSIST: &str = "persist";
+
+/// JSON literal `array` for OpenAI tool parameter schema types.
+pub const JVAL_ARRAY: &str = "array";
+
+pub(crate) const PARAM_DESC_DYN_APP_ID_OPT: &str =
+    "Optional target dynamic app_id (omit to inspect all mounted dynamic apps or run headlessly).";
+
+pub(crate) const PARAM_DESC_DYN_EVENT_TYPE: &str = "Optional event type filter: click, scroll, input, toggle, slider, select, tab, custom, or logic_run.";
+
+pub(crate) const PARAM_DESC_DYN_EVENT_LIMIT: &str =
+    "Maximum number of most recent events to return (default 20, max 128).";
+
+pub(crate) const PARAM_DESC_DYN_HANDLER_ID: &str =
+    "Optional registered handler_id on app_id to execute before inline ops.";
+
+pub(crate) const PARAM_DESC_DYN_OPS: &str = "Array of sandboxed DynamicLogicOp objects (set_state, set_path, eval_expr, if, for_each, while, filter_items, map_items, sort_items, append_item, remove_item, update_item_field, toggle_item_field, call_handler, emit_event, return, toast, reset_state).";
+
+pub(crate) const PARAM_DESC_DYN_STATE_OVERLAY: &str =
+    "Optional JSON object of initial or override state keys merged before running logic.";
+
+pub(crate) const PARAM_DESC_DYN_LOCALS: &str = "Optional JSON object of scoped local bindings (for example event payload) visible during execution.";
+
+pub(crate) const PARAM_DESC_DYN_PERSIST: &str = "When true (default) and app_id is set, persists mutated state and emitted events back into the runtime registry.";
+
+pub(crate) const HINT_RUN_DYNAMIC_LOGIC: &str = "Pass `ops` as an array of valid DynamicLogicOp objects and/or `handler_id` referencing a mounted `app_id`.";
 
 /// JSON key `cache_control` used for explicit Anthropic prompt cache breakpoints.
 pub const JKEY_CACHE_CONTROL: &str = "cache_control";

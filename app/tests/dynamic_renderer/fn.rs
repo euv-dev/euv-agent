@@ -286,10 +286,12 @@ fn dynamic_3d_painting_emits_clipped_triangles_and_wireframes_for_every_shape() 
     ];
     for (shape, triangle_count) in shapes {
         let mut display_list: DisplayList = DisplayList::default();
+        let (verts, tris): (Vec<[f32; 3]>, Vec<[usize; 3]>) = build_dynamic_3d_mesh(shape);
         paint_dynamic_viewport_3d(
             &mut display_list,
             bounds,
-            shape,
+            &verts,
+            &tris,
             0.7,
             -0.4,
             Color::rgb(34, 197, 94),
@@ -524,4 +526,100 @@ fn state_token_estimation_handles_empty_ascii_cjk_and_mixed_text() {
             "{text:?}"
         );
     }
+}
+
+#[test]
+fn dynamic_logic_ops_full_executes_loops_transforms_handlers_and_syncs_telemetry() {
+    let dir: PathBuf = std::env::temp_dir().join("euv-agent-dyn-logic-full");
+    let _: Result<(), io::Error> = fs::create_dir_all(&dir);
+    let state: AgentClientState = AgentClientState::initialize(
+        dir.clone(),
+        Some(dir.clone()),
+        DevicePlatform::MacOs,
+        PermissionMode::default(),
+    );
+    let mut init_map: BTreeMap<String, Value> = BTreeMap::new();
+    let _: Option<Value> = init_map.insert(
+        "items".to_string(),
+        json!([
+            {"id": 1, "name": "Alpha", "score": 30},
+            {"id": 2, "name": "Beta", "score": 95},
+            {"id": 3, "name": "Gamma", "score": 60}
+        ]),
+    );
+    let _: Option<Value> = init_map.insert("total".to_string(), json!(0));
+    let mut handlers: BTreeMap<String, Vec<DynamicLogicOp>> = BTreeMap::new();
+    let _: Option<Vec<DynamicLogicOp>> = handlers.insert(
+        "sum_top".to_string(),
+        vec![
+            DynamicLogicOp::FilterItems {
+                source_key: "items".to_string(),
+                target_key: "high".to_string(),
+                item_var: "item".to_string(),
+                predicate_expr: "item.score >= 50".to_string(),
+            },
+            DynamicLogicOp::SortItems {
+                key: "high".to_string(),
+                by_field: "score".to_string(),
+                descending: true,
+            },
+            DynamicLogicOp::ForEach {
+                items_expr: "high".to_string(),
+                item_var: "row".to_string(),
+                index_var: "idx".to_string(),
+                ops: vec![DynamicLogicOp::EvalExpr {
+                    target_key: "total".to_string(),
+                    expr: "total + row.score".to_string(),
+                }],
+            },
+            DynamicLogicOp::SetPath {
+                path: "meta.top_name".to_string(),
+                value_expr: "high[0].name".to_string(),
+            },
+            DynamicLogicOp::EmitEvent {
+                event_type: "custom".to_string(),
+                target_id: "summary_btn".to_string(),
+                payload_expr: "total".to_string(),
+            },
+        ],
+    );
+    state.register_dynamic_app("perf_app", "Perf App", &init_map, &handlers);
+    let app_state_sig: Signal<BTreeMap<String, Value>> = Signal::new(init_map.clone());
+    let toast_sig: Signal<String> = Signal::new(String::new());
+    let call_ops: Vec<DynamicLogicOp> = vec![DynamicLogicOp::CallHandler {
+        handler_id: "sum_top".to_string(),
+        args: BTreeMap::new(),
+    }];
+    execute_dynamic_logic_ops_full(
+        &call_ops,
+        app_state_sig,
+        toast_sig,
+        &state,
+        0,
+        &handlers,
+        &init_map,
+        &BTreeMap::new(),
+        "perf_app",
+        "Perf App",
+    );
+    let final_state: BTreeMap<String, Value> = app_state_sig.get_untracked();
+    assert_eq!(final_state.get("total"), Some(&json!(155)));
+    assert_eq!(
+        final_state
+            .get("meta")
+            .and_then(|v: &Value| v.get("top_name")),
+        Some(&json!("Beta"))
+    );
+    let snap: DynamicAppRuntimeSnapshot = state
+        .get_engine()
+        .get_dynamic_app_snapshot("perf_app")
+        .unwrap();
+    assert_eq!(snap.get_state().get("total"), Some(&json!(155)));
+    let events: Vec<DynamicUiEventRecord> =
+        state
+            .get_engine()
+            .query_dynamic_ui_events(Some("perf_app"), Some("custom"), 5);
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].get_payload(), &json!(155));
+    let _: Result<(), io::Error> = fs::remove_dir_all(&dir);
 }
