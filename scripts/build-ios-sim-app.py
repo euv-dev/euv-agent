@@ -31,11 +31,13 @@ APPLE_IOS_FRAMEWORKS = (
     "UserNotifications",
     "CoreMotion",
     "Metal",
+    "AudioToolbox",
     "CoreGraphics",
     "QuartzCore",
     "CoreText",
     "CoreFoundation",
     "Foundation",
+    "Security",
 )
 
 RENDER_MODE_EXPRS = {
