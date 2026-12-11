@@ -2819,7 +2819,18 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnAttachmen
         f"pub const HOST_RENDER_MODE: RenderMode = {render_expr};\n"
         "pub const HOST_IS_WEAROS: bool = false;\n"
     )
-    euv_path_toml = str(euv_root.resolve()).replace("\\", "/")
+    euv_dep_line = f'euv = {{ path = "{str(euv_root.resolve()).replace(chr(92), "/")}" }}'
+    in_ws_deps = False
+    for raw_line in (repo_root / "Cargo.toml").read_text(encoding="utf-8").splitlines():
+        stripped = raw_line.strip()
+        if stripped.startswith("["):
+            in_ws_deps = stripped == "[workspace.dependencies]"
+            continue
+        if in_ws_deps and stripped.startswith("euv") and "=" in stripped:
+            dep_key, dep_val = stripped.split("=", 1)
+            if dep_key.strip() == "euv" and "path" not in dep_val:
+                euv_dep_line = f"euv = {dep_val.strip()}"
+                break
     app_path_toml = str((repo_root / "app").resolve()).replace("\\", "/")
     cargo_toml = (
         "[workspace]\n\n"
@@ -2830,7 +2841,7 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnAttachmen
         "[lib]\n"
         'crate-type = ["cdylib"]\n\n'
         "[dependencies]\n"
-        f'euv = {{ path = "{euv_path_toml}" }}\n'
+        f"{euv_dep_line}\n"
         f'euv-agent-app = {{ path = "{app_path_toml}" }}\n\n'
         "[profile.release]\n"
         "opt-level = 3\n"
