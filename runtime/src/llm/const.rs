@@ -1422,3 +1422,9 @@ pub(crate) const JKEY_OUTPUT_LEVEL: &str = "output_level";
 /// Tool parameter description for `output_level` inside `client_update_preferences`.
 pub(crate) const PARAM_DESC_OUTPUT_LEVEL: &str =
     "Chat timeline verbosity level: ai_only, tool_calls, or full_process.";
+
+/// ASCII unit separator byte folded between model ID and system prompt in cache key hashing.
+pub(crate) const CACHE_KEY_SEP_UNIT: &[u8] = b"\x1f";
+
+/// ASCII record separator byte folded between system prompt and first user prompt in cache key hashing.
+pub(crate) const CACHE_KEY_SEP_RECORD: &[u8] = b"\x1e";

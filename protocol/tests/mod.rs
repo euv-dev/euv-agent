@@ -20,6 +20,6 @@ mod skills;
 mod swarm;
 mod voice;
 
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::*;

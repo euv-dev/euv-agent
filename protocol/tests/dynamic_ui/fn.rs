@@ -65,7 +65,7 @@ fn approval_gate_validates_and_parses_even_with_empty_or_omitted_risk_summary() 
 
 #[test]
 fn parses_webview_surface_payloads_and_rejects_unsafe_urls() {
-    let raw_val: serde_json::Value = from_str(
+    let raw_val: Value = from_str(
         "{\"type\":\"webview\",\"title\":\"Example Docs\",\"url\":\"https://example.com\",\"height_px\":480,\"auto_open_sheet\":true}",
     )
     .expect("valid json");
@@ -81,7 +81,7 @@ fn parses_webview_surface_payloads_and_rejects_unsafe_urls() {
     let encoded: String = to_string(&block).expect("serialize webview");
     let decoded: DynamicUiBlock = from_str(&encoded).expect("deserialize webview");
     assert_eq!(decoded, block);
-    let wrapped_val: serde_json::Value =
+    let wrapped_val: Value =
         from_str("{\"spec\":{\"type\":\"webview\",\"url\":\"https://rust-lang.org\"}}")
             .expect("wrapped json");
     let wrapped_block: DynamicUiBlock =
@@ -94,7 +94,7 @@ fn parses_webview_surface_payloads_and_rejects_unsafe_urls() {
             ..
         } if url == "https://rust-lang.org"
     ));
-    let bad_val: serde_json::Value =
+    let bad_val: Value =
         from_str("{\"type\":\"webview\",\"url\":\"javascript:alert(1)\"}").expect("bad json");
     assert!(parse_dynamic_ui_payload(&bad_val).is_err());
     let fenced: &str = "Opening live page:\n```euv-ui\n{\"type\":\"webview\",\"title\":\"Rust\",\"url\":\"https://www.rust-lang.org\"}\n```";
@@ -173,7 +173,7 @@ fn parses_and_roundtrips_live_euv_app_with_components_and_logic() {
             ]
         }
     }"#;
-    let raw_val: serde_json::Value = from_str(spec_json).expect("valid app json");
+    let raw_val: Value = from_str(spec_json).expect("valid app json");
     let block: DynamicUiBlock = parse_dynamic_ui_payload(&raw_val).expect("parses live app");
     assert_eq!(block.component_kind(), "live_euv_app");
     let encoded: String = to_string(&block).expect("serialize live app");
@@ -183,38 +183,55 @@ fn parses_and_roundtrips_live_euv_app_with_components_and_logic() {
 
 #[test]
 fn evaluates_sandboxed_dynamic_expressions_and_templates() {
-    let mut state: BTreeMap<String, serde_json::Value> = BTreeMap::new();
-    let _: Option<serde_json::Value> =
-        state.insert("count".to_string(), serde_json::Value::from(7));
-    let _: Option<serde_json::Value> =
-        state.insert("price".to_string(), serde_json::Value::from(3.456));
-    let _: Option<serde_json::Value> =
-        state.insert("name".to_string(), serde_json::Value::from("euv-agent"));
-    let _: Option<serde_json::Value> =
-        state.insert("active".to_string(), serde_json::Value::from(true));
-    let math_res: serde_json::Value =
+    let mut state: BTreeMap<String, Value> = BTreeMap::new();
+    let _: Option<Value> = state.insert("count".to_string(), Value::from(7));
+    let _: Option<Value> = state.insert("price".to_string(), Value::from(3.456));
+    let _: Option<Value> = state.insert("name".to_string(), Value::from("euv-agent"));
+    let _: Option<Value> = state.insert("active".to_string(), Value::from(true));
+    let math_res: Value =
         evaluate_dynamic_expr("(state.count + 3) * 4 / 2 - 5 % 3", &state).expect("math expr");
-    assert_eq!(math_res, serde_json::Value::from(18));
-    let round_res: serde_json::Value =
+    assert_eq!(math_res, Value::from(18));
+    let round_res: Value =
         evaluate_dynamic_expr("round(state.price, 2)", &state).expect("round expr");
-    assert_eq!(round_res, serde_json::Value::from(3.46));
-    let len_res: serde_json::Value =
-        evaluate_dynamic_expr("len({{state.name}})", &state).expect("len expr");
-    assert_eq!(len_res, serde_json::Value::from(9));
-    let cmp_res: serde_json::Value = evaluate_dynamic_expr(
+    assert_eq!(round_res, Value::from(3.46));
+    let len_res: Value = evaluate_dynamic_expr("len({{state.name}})", &state).expect("len expr");
+    assert_eq!(len_res, Value::from(9));
+    let cmp_res: Value = evaluate_dynamic_expr(
         "state.count >= 7 && !false && (state.name == 'euv-agent')",
         &state,
     )
     .expect("bool expr");
-    assert_eq!(cmp_res, serde_json::Value::Bool(true));
-    let concat_res: serde_json::Value =
+    assert_eq!(cmp_res, Value::Bool(true));
+    let concat_res: Value =
         evaluate_dynamic_expr("'Count=' + state.count", &state).expect("concat expr");
-    assert_eq!(concat_res, serde_json::Value::from("Count=7"));
+    assert_eq!(concat_res, Value::from("Count=7"));
     let templated: String =
         interpolate_dynamic_template("App {{state.name}} has {{count}} items", &state);
     assert_eq!(templated, "App euv-agent has 7 items");
     assert!(evaluate_dynamic_expr("10 / 0", &state).is_err());
     assert!(evaluate_dynamic_expr("unknown_fn(1)", &state).is_err());
+}
+
+#[test]
+fn dynamic_expressions_cover_unary_null_string_ordering_and_depth_errors() {
+    let state: BTreeMap<String, Value> = BTreeMap::new();
+    assert_eq!(evaluate_dynamic_expr("+7", &state), Ok(Value::from(7)));
+    assert_eq!(evaluate_dynamic_expr("null", &state), Ok(Value::Null));
+    let comparisons: [(&str, bool); 3] = [
+        ("'alpha' < 'beta'", true),
+        ("'alpha' == 'alpha'", true),
+        ("'beta' > 'alpha'", true),
+    ];
+    for (expr, expected) in comparisons {
+        assert_eq!(
+            evaluate_dynamic_expr(expr, &state),
+            Ok(Value::Bool(expected)),
+            "{expr}"
+        );
+    }
+    let depth: usize = MAX_DYNAMIC_EXPR_DEPTH + 1;
+    let nested: String = format!("{}1{}", "(".repeat(depth), ")".repeat(depth));
+    assert!(evaluate_dynamic_expr(&nested, &state).is_err());
 }
 
 #[test]
@@ -349,7 +366,7 @@ fn parses_enriched_control_flow_gpu_nodes_array_ops_fences_and_aliases() {
             }
         }"##
     );
-    let string_wrapped: serde_json::Value = serde_json::Value::String(fenced_payload);
+    let string_wrapped: Value = Value::String(fenced_payload);
     let block: DynamicUiBlock =
         parse_dynamic_ui_payload(&string_wrapped).expect("parses fenced enriched app");
     assert_eq!(block.component_kind(), "live_euv_app");
@@ -396,7 +413,7 @@ fn parses_enriched_control_flow_gpu_nodes_array_ops_fences_and_aliases() {
     ));
     let shapes: [&str; 5] = ["cube", "octahedron", "sphere", "torus", "pyramid"];
     for shape_name in shapes {
-        let shape_json: serde_json::Value = from_str(&format!(
+        let shape_json: Value = from_str(&format!(
             "{{\"type\":\"live_euv_app\",\"root\":{{\"type\":\"viewport3d\",\"title\":\"Shape\",\"shape\":\"{shape_name}\",\"accent_hex\":\"#10b981\",\"auto_rotate\":false}}}}"
         ))
         .unwrap();

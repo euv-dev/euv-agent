@@ -586,7 +586,7 @@ fn full_feature_and_display_audit_across_all_views_commands_overlays_and_viewpor
         .expect("chat composer multiline input");
     app.get_scene().with_write(
         |tree: &mut SceneTree| {
-            let _ = tree.update_focus(Some(composer_input));
+            let _: Vec<(EventHandler, Event)> = tree.update_focus(Some(composer_input));
         },
         (),
     );
@@ -622,19 +622,78 @@ fn full_feature_and_display_audit_across_all_views_commands_overlays_and_viewpor
         create_agent_app_for_platform(mob_spec).unwrap();
     let mob_wid: WindowId = mob_app.get_window_state().get_id();
     let _: FrameStats = mob_app.step_frame().unwrap();
-    let has_bottom_nav: bool = mob_app.get_scene().with_read(
+    let expected_nav_labels: [&str; 5] = [
+        SHELL_MOBILE_NAV_CHAT,
+        SHELL_MOBILE_NAV_WORKSPACE,
+        SHELL_MOBILE_NAV_TASKS,
+        SHELL_MOBILE_NAV_TOOLS,
+        SHELL_MOBILE_NAV_MORE,
+    ];
+    let (navigation_count, nav_tabs): (usize, Vec<(String, f32)>) = mob_app.get_scene().with_read(
         |tree: &SceneTree| {
-            tree.get_nodes().iter().any(|n: &SceneNode| {
-                n.get_alive()
-                    && n.a11y_props_ref()
-                        .is_some_and(|a: &A11yProps| a.get_role() == A11yRole::Navigation)
-            })
+            let mut nav_count: usize = 0;
+            let mut tabs: Vec<(String, f32)> = Vec::new();
+            for (idx, node) in tree.get_nodes().iter().enumerate() {
+                if !node.get_alive() {
+                    continue;
+                }
+                let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                if node_is_hidden_by_display_none(tree, nid) {
+                    continue;
+                }
+                let Some(a11y) = node.a11y_props_ref() else {
+                    continue;
+                };
+                if a11y.get_role() == A11yRole::Navigation {
+                    nav_count += 1;
+                }
+            }
+            let nav_id: NodeId = tree
+                .get_nodes()
+                .iter()
+                .enumerate()
+                .find(|(_, node): &(usize, &SceneNode)| {
+                    node.get_alive()
+                        && node.a11y_props_ref().is_some_and(|a: &A11yProps| {
+                            a.get_role() == A11yRole::Navigation
+                                && a.get_label() == SHELL_MOBILE_NAV_A11Y
+                        })
+                })
+                .map(|(idx, node): (usize, &SceneNode)| {
+                    NodeId::new(idx as u32, node.get_generation())
+                })
+                .expect("Mobile navigation dock must mount");
+            let mut stack: Vec<NodeId> = vec![nav_id];
+            while let Some(current) = stack.pop() {
+                let node: &SceneNode = tree.get_node(current).expect("navigation node");
+                if let Some(a11y) = node.a11y_props_ref()
+                    && a11y.get_role() == A11yRole::Tab
+                    && let Some(bounds) = tree.node_screen_bounds(current)
+                {
+                    tabs.push((a11y.get_label().to_string(), bounds.get_x()));
+                }
+                for child in tree.children_vec(current) {
+                    stack.push(child);
+                }
+            }
+            tabs.sort_by(|left: &(String, f32), right: &(String, f32)| left.1.total_cmp(&right.1));
+            (nav_count, tabs)
         },
-        false,
+        (0, Vec::new()),
     );
-    assert!(
-        !has_bottom_nav,
-        "Mobile must not render a bottom navigation bar"
+    assert_eq!(
+        navigation_count, 1,
+        "Mobile must render one bottom navigation dock"
+    );
+    let nav_labels: Vec<String> = nav_tabs
+        .into_iter()
+        .map(|(label, _): (String, f32)| label)
+        .collect();
+    let expected_labels: [String; 5] = expected_nav_labels.map(|label: &str| label.to_string());
+    assert_eq!(
+        nav_labels.as_slice(),
+        expected_labels.as_slice(),
+        "Mobile bottom navigation must expose Chat Workspace Tasks Tools More in order"
     );
     let mob_composer_bottom: f32 = mob_app.get_scene().with_read(
         |tree: &SceneTree| {
@@ -1241,7 +1300,7 @@ fn send_dispatch_queue_interrupt_and_regenerate_message_work_deterministically()
         10,
         12,
     );
-    let _: Result<(), std::sync::mpsc::SendError<LlmStreamEvent>> =
+    let _: Result<(), SendError<LlmStreamEvent>> =
         tx_q.send(LlmStreamEvent::Completed(Ok(done_turn)));
     assert!(state.poll_pending_llm_turn());
     assert_eq!(
@@ -1282,7 +1341,7 @@ fn send_dispatch_queue_interrupt_and_regenerate_message_work_deterministically()
     state.submit_user_input("urgent interrupt prompt");
     assert!(cancel_old.load(Ordering::Acquire));
     assert!(state.get_active_llm_generation().get() > gen_old);
-    let _: Result<(), std::sync::mpsc::SendError<LlmStreamEvent>> =
+    let _: Result<(), SendError<LlmStreamEvent>> =
         tx_old.send(LlmStreamEvent::Delta("STALE_JUNK_TOKEN".to_string()));
     assert!(!state.poll_pending_llm_turn());
     let after_interrupt: Vec<ChatMessageData> = state.get_chat_messages().get_untracked();
@@ -1377,6 +1436,38 @@ fn composer_toolbar_controls_render_in_one_row_with_unified_visual_spec() {
         .get_queued_user_prompts()
         .set(vec!["queued test prompt".to_string()]);
     let _: FrameStats = app.step_frame().unwrap();
+    let more_tray_hidden: bool = app
+        .get_scene()
+        .with_read(
+            |tree: &SceneTree| -> Option<bool> {
+                for (idx, node) in tree.get_nodes().iter().enumerate() {
+                    if node.get_alive()
+                        && node
+                            .a11y_props_ref()
+                            .is_some_and(|a: &A11yProps| a.get_label() == CHAT_MORE_TRAY_A11Y)
+                    {
+                        let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                        return Some(node_is_hidden_by_display_none(tree, nid));
+                    }
+                }
+                None
+            },
+            None,
+        )
+        .expect("composer More tray must mount");
+    assert!(more_tray_hidden, "composer More tray must start collapsed");
+    let more_center: (f32, f32) = app
+        .get_scene()
+        .with_read(
+            |tree: &SceneTree| {
+                find_a11y_button_y_and_center(tree, CHAT_MORE_TOGGLE_A11Y)
+                    .map(|value: (f32, f32, f32)| (value.1, value.2))
+            },
+            None,
+        )
+        .expect("composer More toggle must be visible");
+    dispatch_click(&mut app, more_center.0, more_center.1);
+    let _: usize = settle_motion_frames(&mut app, 30);
     let expected_labels: [&str; 5] = [
         CHAT_VOICE_A11Y_MIC,
         CHAT_VOICE_A11Y_SPEAK,
@@ -1408,6 +1499,10 @@ fn composer_toolbar_controls_render_in_one_row_with_unified_visual_spec() {
                 }
                 let nid: NodeId =
                     matched_id.expect("expected composer toolbar chip must be mounted");
+                assert!(
+                    !node_is_hidden_by_display_none(tree, nid),
+                    "composer toolbar chip {label} must be visible after expanding More"
+                );
                 let node: &SceneNode = tree.get_node(nid).expect("mounted toolbar chip node");
                 let parent_id: NodeId = node.parent_id().expect("toolbar chip must have parent");
                 let bounds: Rect = tree.node_screen_bounds(nid).expect("chip screen bounds");
@@ -1430,19 +1525,58 @@ fn composer_toolbar_controls_render_in_one_row_with_unified_visual_spec() {
                 hover_paints.push(hover_paint);
                 text_specs.push(text_spec);
             }
-            let shared_parent: NodeId = parents[0];
-            let row_y: f32 = bounds_list[0].get_y();
+            let mut primary_min_x: f32 = f32::MAX;
+            let mut primary_max_right: f32 = 0.0;
+            for (idx, node) in tree.get_nodes().iter().enumerate() {
+                if !node.get_alive() {
+                    continue;
+                }
+                let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                if node_is_hidden_by_display_none(tree, nid) {
+                    continue;
+                }
+                if node.a11y_props_ref().is_some_and(|a: &A11yProps| {
+                    a.get_label().as_str() == CHAT_ATTACH_A11Y_BTN
+                        || a.get_label().as_str() == CHAT_VOICE_A11Y_MIC
+                        || a.get_label().as_str() == CHAT_MORE_TOGGLE_A11Y
+                }) && let Some(bounds) = tree.node_screen_bounds(nid)
+                {
+                    primary_min_x = primary_min_x.min(bounds.get_x());
+                    primary_max_right = primary_max_right.max(bounds.right());
+                }
+            }
+            let primary_toolbar_width: f32 = (primary_max_right - primary_min_x).max(0.0);
+            assert!(
+                primary_toolbar_width > 0.0 && primary_toolbar_width < 240.0,
+                "ultra-compact primary composer toolbar width {primary_toolbar_width}px must be < 240px"
+            );
+            let shared_parent: NodeId = parents[1];
+            let row_y: f32 = bounds_list[1].get_y();
             let expected_radius: CornerRadius = CornerRadius::all(RADIUS_PILL);
             for idx in 0..expected_labels.len() {
-                assert_eq!(
-                    parents[idx], shared_parent,
-                    "chip {idx} must share the exact same single-row toolbar parent"
-                );
-                assert!(
-                    (bounds_list[idx].get_y() - row_y).abs() < 0.5,
-                    "chip {idx} y={} must match row y={row_y}",
-                    bounds_list[idx].get_y()
-                );
+                if idx == 0 {
+                    assert_ne!(
+                        parents[idx], shared_parent,
+                        "primary mic chip must stay outside the secondary More tray row"
+                    );
+                    assert!(
+                        bounds_list[idx].right() <= bounds_list[1].get_x()
+                            || bounds_list[1].right() <= bounds_list[idx].get_x()
+                            || bounds_list[idx].bottom() <= bounds_list[1].get_y()
+                            || bounds_list[1].bottom() <= bounds_list[idx].get_y(),
+                        "primary mic chip must not overlap the secondary More tray row"
+                    );
+                } else {
+                    assert_eq!(
+                        parents[idx], shared_parent,
+                        "secondary chip {idx} must share the exact same single-row More tray parent"
+                    );
+                    assert!(
+                        (bounds_list[idx].get_y() - row_y).abs() < 0.5,
+                        "secondary chip {idx} y={} must match row y={row_y}",
+                        bounds_list[idx].get_y()
+                    );
+                }
                 assert!(
                     (bounds_list[idx].get_height() - CHAT_TOOLBAR_CHIP_HEIGHT_PX).abs() < 0.5,
                     "chip {idx} height={} must equal {CHAT_TOOLBAR_CHIP_HEIGHT_PX}",
@@ -1470,21 +1604,16 @@ fn composer_toolbar_controls_render_in_one_row_with_unified_visual_spec() {
                     assert!((font_px - CHAT_TOOLBAR_CHIP_FONT_PX).abs() < 0.01);
                     assert_eq!(weight, FontWeight::Medium);
                 }
-                if idx > 0 {
+                if idx > 1 {
                     assert!(
                         bounds_list[idx].get_x() > bounds_list[idx - 1].right() + 1.0,
-                        "chip {idx} x={} must sit strictly right of chip {} right={}",
+                        "secondary chip {idx} x={} must sit strictly right of chip {} right={}",
                         bounds_list[idx].get_x(),
                         idx - 1,
                         bounds_list[idx - 1].right()
                     );
                 }
             }
-            let base_toolbar_width: f32 = bounds_list[3].right() - bounds_list[0].get_x();
-            assert!(
-                base_toolbar_width < 240.0,
-                "ultra-compact base composer toolbar width {base_toolbar_width}px must be < 240px"
-            );
             for idx in 1..4 {
                 assert_eq!(
                     idle_paints[idx].background_color(),
@@ -1556,7 +1685,7 @@ fn chat_agent_context_inspector_strip_and_inline_call_cards_render_cleanly() {
     .unwrap();
     fs::write(
         ws.join(".mcp.json"),
-        r#"{"mcpServers":{"github":{"url":"https://mcp.example.com/github","type":"http"}}}"#,
+        "{\"mcpServers\":{\"github\":{\"url\":\"https://mcp.example.com/github\",\"type\":\"http\"}}}",
     )
     .unwrap();
     reset_reactive_runtime();
@@ -1583,13 +1712,57 @@ fn chat_agent_context_inspector_strip_and_inline_call_cards_render_cleanly() {
             .any(|m: &LoadedMcpSummary| m.get_name() == "github")
     );
     let _: FrameStats = app.step_frame().unwrap();
+    let collapsed_report: UiAnomalyReport =
+        UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
+    assert_eq!(
+        collapsed_report.get_error_count(),
+        0,
+        "Collapsed chat inspector UI anomaly errors: {:?}",
+        collapsed_report.get_findings()
+    );
+    let controls_hidden: bool = app
+        .get_scene()
+        .with_read(
+            |tree: &SceneTree| -> Option<bool> {
+                for (idx, node) in tree.get_nodes().iter().enumerate() {
+                    if node.get_alive()
+                        && node.a11y_props_ref().is_some_and(|a: &A11yProps| {
+                            a.get_label() == CHAT_RUN_DETAILS_CONTROLS_A11Y
+                        })
+                    {
+                        let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                        return Some(node_is_hidden_by_display_none(tree, nid));
+                    }
+                }
+                None
+            },
+            None,
+        )
+        .expect("Run Details controls must mount");
+    assert!(controls_hidden, "Run Details chips must start collapsed");
+    let run_details_center: (f32, f32) = app
+        .get_scene()
+        .with_read(
+            |tree: &SceneTree| {
+                find_a11y_button_y_and_center(tree, CHAT_RUN_DETAILS_TOGGLE_A11Y)
+                    .map(|value: (f32, f32, f32)| (value.1, value.2))
+            },
+            None,
+        )
+        .expect("Run Details toggle must be visible");
+    dispatch_click(&mut app, run_details_center.0, run_details_center.1);
+    let _: usize = settle_motion_frames(&mut app, 30);
     let mut strip_rect: Option<Rect> = None;
     let mut chip_rects: Vec<Rect> = Vec::new();
     let mut chip_radii: Vec<(CornerRadius, CornerRadius)> = Vec::new();
-    let wanted_labels: [&str; 3] = [
-        CHAT_INSPECTOR_A11Y_SKILLS,
-        CHAT_INSPECTOR_A11Y_MCP,
-        CHAT_INSPECTOR_A11Y_CALLS,
+    let inspector_locale: AppLocale = state.active_locale_untracked();
+    let wanted_labels: [String; 6] = [
+        CHAT_INSPECTOR_A11Y_SKILLS.to_string(),
+        CHAT_INSPECTOR_A11Y_MCP.to_string(),
+        CHAT_INSPECTOR_A11Y_CALLS.to_string(),
+        t(inspector_locale, I18N_KEY_CHAT_INSPECTOR_TOPOLOGY_A11Y).to_string(),
+        CHAT_INSPECTOR_A11Y_CHARTER.to_string(),
+        t(inspector_locale, I18N_KEY_CHAT_OUTPUT_LEVEL_A11Y).to_string(),
     ];
     app.get_scene().with_read(
         |tree: &SceneTree| {
@@ -1606,15 +1779,20 @@ fn chat_agent_context_inspector_strip_and_inline_call_cards_render_cleanly() {
                 }
             }
             for label in wanted_labels.iter() {
+                let matched_before: usize = chip_rects.len();
                 for (idx, node) in tree.get_nodes().iter().enumerate() {
                     if !node.get_alive() {
                         continue;
                     }
                     let is_target: bool = node.a11y_props_ref().is_some_and(|a: &A11yProps| {
-                        a.get_role() == A11yRole::Button && a.get_label() == *label
+                        a.get_role() == A11yRole::Button && a.get_label() == label.as_str()
                     });
                     if is_target {
                         let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                        assert!(
+                            !node_is_hidden_by_display_none(tree, nid),
+                            "inspector chip {label} must be visible after expanding Run Details"
+                        );
                         let bounds: Rect =
                             tree.node_screen_bounds(nid).expect("inspector chip bounds");
                         let idle_r: CornerRadius = node.paint_ref().get_radius();
@@ -1627,6 +1805,11 @@ fn chat_agent_context_inspector_strip_and_inline_call_cards_render_cleanly() {
                         break;
                     }
                 }
+                assert_eq!(
+                    chip_rects.len(),
+                    matched_before + 1,
+                    "inspector chip {label} must mount exactly once"
+                );
             }
         },
         (),
@@ -1634,10 +1817,10 @@ fn chat_agent_context_inspector_strip_and_inline_call_cards_render_cleanly() {
     let strip_r: Rect = strip_rect.expect("inspector strip must mount");
     assert!(
         strip_r.get_height() <= 34.0,
-        "collapsed inspector strip height {} exceeded 34px",
+        "expanded inspector strip height {} exceeded 34px",
         strip_r.get_height()
     );
-    assert_eq!(chip_rects.len(), 3);
+    assert_eq!(chip_rects.len(), wanted_labels.len());
     let expected_radius: CornerRadius = CornerRadius::all(RADIUS_PILL);
     for (idx, r) in chip_rects.iter().enumerate() {
         assert!((r.get_height() - CHAT_TOOLBAR_CHIP_HEIGHT_PX).abs() < 0.5);
@@ -1648,13 +1831,13 @@ fn chat_agent_context_inspector_strip_and_inline_call_cards_render_cleanly() {
             assert!(r.get_x() > chip_rects[idx - 1].right() + 1.0);
         }
     }
-    let collapsed_report: UiAnomalyReport =
+    let expanded_report: UiAnomalyReport =
         UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
     assert_eq!(
-        collapsed_report.get_error_count(),
+        expanded_report.get_error_count(),
         0,
-        "Collapsed chat inspector UI anomaly errors: {:?}",
-        collapsed_report.get_findings()
+        "Expanded chat inspector UI anomaly errors: {:?}",
+        expanded_report.get_findings()
     );
     let msg_id: String = state.push_chat_turn_with_usage_returning_id(
         ChatRole::Assistant,
@@ -2227,52 +2410,149 @@ fn wave7_ime_lift_voice_call_fullscreen_context_ring_workspace_switch_and_home_b
         28.0, 0.0, 20.0, 0.0,
     )));
     let _: usize = settle_motion_frames(&mut app, 25);
-    let (base_composer_bottom, ring_found, toolbar_w): (f32, bool, f32) =
-        app.get_scene().with_read(
-            |tree: &SceneTree| -> (f32, bool, f32) {
-                let mut input_bottom: f32 = 0.0;
-                let mut has_ring: bool = false;
-                let mut min_x: f32 = f32::MAX;
-                let mut max_right: f32 = 0.0;
-                for (idx, node) in tree.get_nodes().iter().enumerate() {
-                    if !node.get_alive() {
-                        continue;
-                    }
+    let default_prefs: UserPreferences = state.get_user_preferences().get_untracked();
+    assert_eq!(default_prefs.get_output_level(), ChatOutputLevel::AiOnly);
+    assert!(!default_prefs.get_telemetry().get_show_composer_telemetry());
+    assert!(!state.get_right_pane_open().get_untracked());
+    let mut telemetry_prefs: UserPreferences = default_prefs;
+    let _: &mut UserPreferences =
+        telemetry_prefs.set_telemetry(TelemetryVisibility::new(true, false, false, false));
+    let _: bool = state.get_user_preferences().set(telemetry_prefs);
+    let _: usize = settle_motion_frames(&mut app, 25);
+    let composer_locale: AppLocale = state.active_locale_untracked();
+    let secondary_labels: [&str; 5] = [
+        t(composer_locale, I18N_KEY_VISION_CAMERA),
+        t(composer_locale, I18N_KEY_VISION_SCREEN_SHARE),
+        CHAT_VOICE_A11Y_SPEAK,
+        CHAT_VOICE_CALL_A11Y_BTN,
+        CHAT_DISPATCH_A11Y_TOGGLE,
+    ];
+    let (more_tray_hidden, ring_hidden): (bool, bool) = app.get_scene().with_read(
+        |tree: &SceneTree| -> (bool, bool) {
+            let mut tray_hidden: bool = false;
+            for (idx, node) in tree.get_nodes().iter().enumerate() {
+                if node.get_alive()
+                    && node
+                        .a11y_props_ref()
+                        .is_some_and(|a: &A11yProps| a.get_label() == CHAT_MORE_TRAY_A11Y)
+                {
                     let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
-                    if matches!(node.get_kind(), NodeKind::Input(inp) if inp.get_multiline())
-                        && let Some(b) = tree.node_screen_bounds(nid)
-                    {
-                        input_bottom = b.bottom();
-                    }
-                    if let Some(a11y) = node.a11y_props_ref() {
-                        let lbl: &str = a11y.get_label();
-                        if lbl.starts_with(CHAT_CONTEXT_RING_A11Y) {
-                            has_ring = true;
-                        }
-                        if matches!(
-                            lbl,
-                            CHAT_VOICE_A11Y_MIC
-                                | CHAT_VOICE_A11Y_SPEAK
-                                | CHAT_VOICE_CALL_A11Y_BTN
-                                | CHAT_DISPATCH_A11Y_TOGGLE
-                        ) && let Some(b) = tree.node_screen_bounds(nid)
-                        {
-                            min_x = min_x.min(b.get_x());
-                            max_right = max_right.max(b.right());
-                        }
-                    }
+                    tray_hidden = node_is_hidden_by_display_none(tree, nid);
+                    break;
                 }
-                (input_bottom, has_ring, (max_right - min_x).max(0.0))
-            },
-            (0.0, false, 999.0),
-        );
+            }
+            (
+                tray_hidden,
+                find_a11y_button_y_and_center(tree, CHAT_CONTEXT_RING_A11Y).is_none(),
+            )
+        },
+        (false, false),
+    );
     assert!(
-        ring_found,
-        "circular context ring gauge must mount on 360px phone"
+        more_tray_hidden,
+        "360px composer More tray must start collapsed"
+    );
+    assert!(
+        ring_hidden,
+        "context ring must stay hidden while More is collapsed"
+    );
+    let more_center: (f32, f32) = app
+        .get_scene()
+        .with_read(
+            |tree: &SceneTree| {
+                find_a11y_button_y_and_center(tree, CHAT_MORE_TOGGLE_A11Y)
+                    .map(|value: (f32, f32, f32)| (value.1, value.2))
+            },
+            None,
+        )
+        .expect("360px composer More toggle must be visible");
+    dispatch_click(&mut app, more_center.0, more_center.1);
+    let _: usize = settle_motion_frames(&mut app, 30);
+    for label in secondary_labels.iter() {
+        let visible: bool = app.get_scene().with_read(
+            |tree: &SceneTree| find_a11y_button_y_and_center(tree, label).is_some(),
+            false,
+        );
+        assert!(
+            visible,
+            "secondary composer action {label} must appear after More"
+        );
+    }
+    let ring_visible: bool = app.get_scene().with_read(
+        |tree: &SceneTree| find_a11y_button_y_and_center(tree, CHAT_CONTEXT_RING_A11Y).is_some(),
+        false,
+    );
+    assert!(
+        ring_visible,
+        "circular context ring gauge must mount after expanding More on a 360px phone"
+    );
+    let collapse_center: (f32, f32) = app
+        .get_scene()
+        .with_read(
+            |tree: &SceneTree| {
+                find_a11y_button_y_and_center(tree, CHAT_MORE_TOGGLE_A11Y)
+                    .map(|value: (f32, f32, f32)| (value.1, value.2))
+            },
+            None,
+        )
+        .expect("360px composer More toggle must remain visible");
+    dispatch_click(&mut app, collapse_center.0, collapse_center.1);
+    let _: usize = settle_motion_frames(&mut app, 30);
+    let more_tray_hidden_after: bool = app.get_scene().with_read(
+        |tree: &SceneTree| -> bool {
+            for (idx, node) in tree.get_nodes().iter().enumerate() {
+                if node.get_alive()
+                    && node
+                        .a11y_props_ref()
+                        .is_some_and(|a: &A11yProps| a.get_label() == CHAT_MORE_TRAY_A11Y)
+                {
+                    let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                    return node_is_hidden_by_display_none(tree, nid);
+                }
+            }
+            false
+        },
+        false,
+    );
+    assert!(
+        more_tray_hidden_after,
+        "360px composer More tray must collapse cleanly"
+    );
+    let (base_composer_bottom, toolbar_w): (f32, f32) = app.get_scene().with_read(
+        |tree: &SceneTree| -> (f32, f32) {
+            let mut input_bottom: f32 = 0.0;
+            let mut min_x: f32 = f32::MAX;
+            let mut max_right: f32 = 0.0;
+            for (idx, node) in tree.get_nodes().iter().enumerate() {
+                if !node.get_alive() {
+                    continue;
+                }
+                let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                if node_is_hidden_by_display_none(tree, nid) {
+                    continue;
+                }
+                if matches!(node.get_kind(), NodeKind::Input(inp) if inp.get_multiline())
+                    && let Some(bounds) = tree.node_screen_bounds(nid)
+                {
+                    input_bottom = bounds.bottom();
+                }
+                if node.a11y_props_ref().is_some_and(|a: &A11yProps| {
+                    a.get_label().as_str() == CHAT_ATTACH_A11Y_BTN
+                        || a.get_label().as_str() == CHAT_VOICE_A11Y_MIC
+                        || a.get_label().as_str() == CHAT_MORE_TOGGLE_A11Y
+                }) && let Some(bounds) = tree.node_screen_bounds(nid)
+                {
+                    min_x = min_x.min(bounds.get_x());
+                    max_right = max_right.max(bounds.right());
+                }
+            }
+            (input_bottom, (max_right - min_x).max(0.0))
+        },
+        (0.0, 999.0),
     );
     assert!(
         toolbar_w > 0.0 && toolbar_w < 240.0,
-        "360px mobile composer toolbar width {toolbar_w}px must stay < 240px"
+        "360px mobile primary composer toolbar width {toolbar_w}px must stay < 240px"
     );
     app.dispatch_system_event(SystemEvent::KeyboardVisibilityChanged {
         visible: true,
@@ -2520,6 +2800,7 @@ fn wave8_chat_collapsed_code_empty_bubble_hidden_order_pretty_json_and_thinking(
             spec.set_initial_scale(1.0);
             let (mut app, state): (App, AgentClientState) =
                 create_agent_app_for_platform(spec).unwrap();
+            state.set_chat_output_level(ChatOutputLevel::FullProcess);
             if dark_mode {
                 state.toggle_theme_mode();
             }

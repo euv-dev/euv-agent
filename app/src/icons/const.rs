@@ -1,3 +1,5 @@
+use super::*;
+
 /// Icon lookup key for Analytics and metric trend views.
 pub const ICON_KEY_ANALYTICS: &str = "analytics";
 
@@ -125,10 +127,10 @@ pub(crate) const ICON_MUTED_GLYPH_ALPHA: f32 = 0.78;
 pub(crate) const ICON_DETAIL_STROKE_RATIO: f32 = 0.78;
 
 /// Single-precision Archimedes constant `pi` for arc and radial contour sampling.
-pub(crate) const ICON_PI: f32 = std::f32::consts::PI;
+pub(crate) const ICON_PI: f32 = PI;
 
 /// Single-precision full-turn constant `2 * pi` for closed circular contours.
-pub(crate) const ICON_TAU: f32 = std::f32::consts::TAU;
+pub(crate) const ICON_TAU: f32 = TAU;
 
 /// Precision gear tooth count for the smooth scalloped Settings contour.
 pub(crate) const ICON_GEAR_TEETH: f32 = 8.0;

@@ -2983,9 +2983,11 @@ pub fn build_sherpa_tts_cli_args_for_config(
 ) -> Option<Vec<String>> {
     let model_id: &str = config.get_active_tts_model_id().as_str();
     let voice_name: &str = config.get_tts_voice_name().as_str();
-    let safe_rate: f32 = config
-        .get_tts_rate()
-        .clamp(VOICE_TTS_RATE_MIN, VOICE_TTS_RATE_MAX);
+    let safe_rate: f32 = safe_clamp_f32(
+        config.get_tts_rate(),
+        VOICE_TTS_RATE_MIN,
+        VOICE_TTS_RATE_MAX,
+    );
     let length_scale: String = format!("{:.3}", 1.0 / safe_rate);
     let weight_dir: &Path = weight_file.parent().unwrap_or(outer_model_dir);
     let models_root: &Path = outer_model_dir.parent().unwrap_or(outer_model_dir);
@@ -3873,7 +3875,7 @@ fn execute_warm_sherpa_synth(
     };
     let text_cstr: CString = CString::new(req.text.as_bytes())
         .map_err(|err: NulError| format!("speech text contains NUL byte: {err}"))?;
-    let safe_speed: f32 = req.speed.clamp(VOICE_TTS_RATE_MIN, VOICE_TTS_RATE_MAX);
+    let safe_speed: f32 = safe_clamp_f32(req.speed, VOICE_TTS_RATE_MIN, VOICE_TTS_RATE_MAX);
     let audio_ptr: *const SherpaOnnxGeneratedAudio =
         unsafe { (lib.generate_tts)(tts_ptr, text_cstr.as_ptr(), req.sid, safe_speed) };
     if audio_ptr.is_null() {
@@ -4141,9 +4143,11 @@ fn synthesize_local_neural_to_wav(
     }
     let cpu_threads: usize = optimal_voice_cpu_threads();
     let threads_str: String = cpu_threads.to_string();
-    let safe_rate: f32 = config
-        .get_tts_rate()
-        .clamp(VOICE_TTS_RATE_MIN, VOICE_TTS_RATE_MAX);
+    let safe_rate: f32 = safe_clamp_f32(
+        config.get_tts_rate(),
+        VOICE_TTS_RATE_MIN,
+        VOICE_TTS_RATE_MAX,
+    );
     let length_scale: String = format!("{:.3}", 1.0 / safe_rate);
     let is_piper_model: bool = model_id == VOICE_MODEL_ID_BREEZE2_TW
         || model_id == VOICE_MODEL_ID_PIPER_ZH

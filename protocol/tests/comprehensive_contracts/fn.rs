@@ -266,12 +266,12 @@ fn parse_agent_command_covers_all_slash_branches_and_validation_errors() {
 
 #[test]
 fn dynamic_expr_evaluator_handles_arithmetic_comparisons_boolean_logic_and_errors() {
-    let mut state: BTreeMap<String, serde_json::Value> = BTreeMap::new();
-    let _: Option<serde_json::Value> = state.insert("a".to_string(), json!(10));
-    let _: Option<serde_json::Value> = state.insert("b".to_string(), json!(3));
-    let _: Option<serde_json::Value> = state.insert("flag".to_string(), json!(true));
-    let _: Option<serde_json::Value> = state.insert("name".to_string(), json!("euv-agent"));
-    let _: Option<serde_json::Value> = state.insert("items".to_string(), json!(["x", "y", "z"]));
+    let mut state: BTreeMap<String, Value> = BTreeMap::new();
+    let _: Option<Value> = state.insert("a".to_string(), json!(10));
+    let _: Option<Value> = state.insert("b".to_string(), json!(3));
+    let _: Option<Value> = state.insert("flag".to_string(), json!(true));
+    let _: Option<Value> = state.insert("name".to_string(), json!("euv-agent"));
+    let _: Option<Value> = state.insert("items".to_string(), json!(["x", "y", "z"]));
     assert_eq!(
         evaluate_dynamic_expr("a + b * 2", &state).unwrap(),
         json!(16)

@@ -43,12 +43,10 @@ fn a2a_task_state_and_part_v02_v03_compat() {
     );
     assert!(A2aTaskState::Completed.is_terminal());
     assert!(!A2aTaskState::Working.is_terminal());
-    let v02_part_json: serde_json::Value =
-        serde_json::json!({ "type": "text", "text": "hello v0.2" });
+    let v02_part_json: Value = serde_json::json!({ "type": "text", "text": "hello v0.2" });
     let part: A2aPart = A2aPart::from_json_compat(&v02_part_json).expect("v0.2 text part");
     assert_eq!(part.as_text(), Some("hello v0.2"));
-    let v03_part_json: serde_json::Value =
-        serde_json::json!({ "kind": "data", "data": { "ok": true } });
+    let v03_part_json: Value = serde_json::json!({ "kind": "data", "data": { "ok": true } });
     let data_part: A2aPart = A2aPart::from_json_compat(&v03_part_json).expect("v0.3 data part");
     assert!(matches!(data_part, A2aPart::Data { .. }));
 }

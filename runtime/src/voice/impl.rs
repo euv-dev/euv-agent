@@ -656,7 +656,7 @@ impl PersistentPiperDaemon {
         }
         Self::kill_locked(&mut guard);
         let threads_str: String = optimal_voice_cpu_threads().to_string();
-        let safe_rate: f32 = tts_rate.clamp(VOICE_TTS_RATE_MIN, VOICE_TTS_RATE_MAX);
+        let safe_rate: f32 = safe_clamp_f32(tts_rate, VOICE_TTS_RATE_MIN, VOICE_TTS_RATE_MAX);
         let length_scale: String = format!("{:.3}", 1.0 / safe_rate);
         let mut child: Child = Command::new(&piper_bin)
             .arg(VOICE_ARG_MODEL)
@@ -2940,6 +2940,7 @@ impl VoiceCallController {
         {
             let mut guard: RwLockWriteGuard<'_, VoiceCallInner> = self.write_call_inner();
             if guard.state == VoiceCallState::Inactive {
+                drop(guard);
                 return self.snapshot();
             }
             guard.muted = !guard.muted;
@@ -3272,6 +3273,7 @@ impl VoiceCallController {
         let play_chime: bool = {
             let mut guard: RwLockWriteGuard<'_, VoiceCallInner> = self.write_call_inner();
             if guard.state == VoiceCallState::Inactive {
+                drop(guard);
                 return self.snapshot();
             }
             let next_gen: u64 = guard.generation_id.saturating_add(1);

@@ -91,13 +91,26 @@ pub struct ParsedAiResponse {
 }
 
 /// Cursor-based recursive-descent expression parser evaluating sandboxed [`DynamicLogicOp`] expressions.
+#[derive(Data)]
 pub(crate) struct DynamicExprParser<'a> {
     /// Tokenized input stream.
+    #[get(pub(crate))]
+    #[get_mut(skip)]
+    #[set(skip)]
     pub(crate) tokens: &'a [DynamicExprToken],
     /// Current token index.
+    #[get(pub(crate), type(copy))]
+    #[get_mut(pub(crate))]
+    #[set(skip)]
     pub(crate) pos: usize,
     /// Active reactive app state map consulted during variable lookups.
+    #[get(pub(crate))]
+    #[get_mut(skip)]
+    #[set(skip)]
     pub(crate) state: &'a BTreeMap<String, serde_json::Value>,
     /// Current recursion depth for stack safety.
+    #[get(pub(crate), type(copy))]
+    #[get_mut(pub(crate))]
+    #[set(skip)]
     pub(crate) depth: usize,
 }

@@ -566,7 +566,7 @@ fn scroll_auto_hide_hides_top_toolbar_removes_reveal_btn_and_preserves_safe_area
         "header must be visible initially"
     );
     assert!(
-        find_text_font_size_containing(&app, "Skills").is_some(),
+        find_text_font_size_containing(&app, CHAT_RUN_DETAILS_LABEL).is_some(),
         "top chat inspector toolbar must be visible initially"
     );
     state.handle_chat_scroll(0.0, 0.0, false, false);
@@ -578,7 +578,7 @@ fn scroll_auto_hide_hides_top_toolbar_removes_reveal_btn_and_preserves_safe_area
         "shell header must hide when chrome_hidden is true"
     );
     assert!(
-        find_text_font_size_containing(&app, "Skills").is_none(),
+        find_text_font_size_containing(&app, CHAT_RUN_DETAILS_LABEL).is_none(),
         "top chat inspector toolbar must hide when chrome_hidden is true"
     );
     assert!(
@@ -620,7 +620,7 @@ fn scroll_auto_hide_hides_top_toolbar_removes_reveal_btn_and_preserves_safe_area
     assert!(!state.get_chrome_hidden().get_untracked());
     let (_, hdr_rect): (NodeId, Rect) =
         find_button_bounds_by_label(&app, SHELL_BTN_HISTORY).expect("revealed header");
-    assert!(find_text_font_size_containing(&app, "Skills").is_some());
+    assert!(find_text_font_size_containing(&app, CHAT_RUN_DETAILS_LABEL).is_some());
     let (_, comp_rect): (NodeId, Rect) =
         find_node_bounds_by_a11y(&app, "AI chat message composer").expect("revealed composer");
     let (_, revealed_scroll_rect, _, _): (NodeId, Rect, f32, f32) =

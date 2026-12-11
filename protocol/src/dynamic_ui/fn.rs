@@ -873,7 +873,7 @@ pub fn lookup_dynamic_state_path<'a>(
     if let Some(direct) = state.get(stripped) {
         return Some(direct);
     }
-    let mut parts: std::str::Split<'_, char> = stripped.split('.');
+    let mut parts: Split<'_, char> = stripped.split('.');
     let first: &str = parts.next()?;
     let mut current: &serde_json::Value = state.get(first)?;
     for segment in parts {
@@ -1048,9 +1048,9 @@ pub(crate) fn dynamic_values_equal(left: &serde_json::Value, right: &serde_json:
 pub(crate) fn dynamic_value_cmp(left: &serde_json::Value, right: &serde_json::Value) -> i8 {
     if let (serde_json::Value::String(a), serde_json::Value::String(b)) = (left, right) {
         return match a.cmp(b) {
-            std::cmp::Ordering::Less => -1,
-            std::cmp::Ordering::Equal => 0,
-            std::cmp::Ordering::Greater => 1,
+            Ordering::Less => -1,
+            Ordering::Equal => 0,
+            Ordering::Greater => 1,
         };
     }
     let a: f64 = dynamic_value_to_f64(left);
@@ -1250,7 +1250,7 @@ fn tokenize_dynamic_expr(input: &str) -> Result<Vec<DynamicExprToken>, String> {
             let raw_num: String = chars[start..idx].iter().collect();
             let parsed: f64 = raw_num
                 .parse::<f64>()
-                .map_err(|_: std::num::ParseFloatError| ERR_DYNAMIC_EXPR_SYNTAX.to_string())?;
+                .map_err(|_: ParseFloatError| ERR_DYNAMIC_EXPR_SYNTAX.to_string())?;
             tokens.push(DynamicExprToken::Number(parsed));
             continue;
         }

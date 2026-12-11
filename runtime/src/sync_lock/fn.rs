@@ -1,6 +1,43 @@
 use super::*;
 
+/// Attempts a shared read acquisition for a bounded number of immediate retries.
+///
+/// # Arguments
+///
+/// - `&RwLock<T>` - Target `tokio::sync::RwLock` to read.
+///
+/// # Returns
+///
+/// - `Option<RwLockReadGuard<'_, T>>` - Acquired guard, or `None` when contention persists.
+fn try_read_bounded<T>(lock: &RwLock<T>) -> Option<RwLockReadGuard<'_, T>> {
+    for _ in 0..SAFE_RWLOCK_MAX_TRY_ATTEMPTS {
+        if let Ok(guard) = lock.try_read() {
+            return Some(guard);
+        }
+    }
+    None
+}
+
+/// Attempts an exclusive write acquisition for a bounded number of immediate retries.
+///
+/// # Arguments
+///
+/// - `&RwLock<T>` - Target `tokio::sync::RwLock` to write.
+///
+/// # Returns
+///
+/// - `Option<RwLockWriteGuard<'_, T>>` - Acquired guard, or `None` when contention persists.
+fn try_write_bounded<T>(lock: &RwLock<T>) -> Option<RwLockWriteGuard<'_, T>> {
+    for _ in 0..SAFE_RWLOCK_MAX_TRY_ATTEMPTS {
+        if let Ok(guard) = lock.try_write() {
+            return Some(guard);
+        }
+    }
+    None
+}
+
 /// Acquires a shared read guard on `lock` without ever panicking inside a `CurrentThread` Tokio runtime (`block_in_place` is used strictly when `RuntimeFlavor::MultiThread`).
+/// WebAssembly retries are bounded before delegating to Tokio's blocking acquisition.
 ///
 /// # Arguments
 ///
@@ -34,15 +71,15 @@ pub fn safe_rwlock_read<T>(lock: &RwLock<T>) -> RwLockReadGuard<'_, T> {
     }
     #[cfg(target_arch = "wasm32")]
     {
-        loop {
-            if let Ok(guard) = lock.try_read() {
-                return guard;
-            }
+        if let Some(guard) = try_read_bounded(lock) {
+            return guard;
         }
+        lock.blocking_read()
     }
 }
 
 /// Acquires an exclusive write guard on `lock` without ever panicking inside a `CurrentThread` Tokio runtime (`block_in_place` is used strictly when `RuntimeFlavor::MultiThread`).
+/// WebAssembly retries are bounded before delegating to Tokio's blocking acquisition.
 ///
 /// # Arguments
 ///
@@ -76,15 +113,14 @@ pub fn safe_rwlock_write<T>(lock: &RwLock<T>) -> RwLockWriteGuard<'_, T> {
     }
     #[cfg(target_arch = "wasm32")]
     {
-        loop {
-            if let Ok(guard) = lock.try_write() {
-                return guard;
-            }
+        if let Some(guard) = try_write_bounded(lock) {
+            return guard;
         }
+        lock.blocking_write()
     }
 }
 
-/// Attempts to acquire a shared read guard on `lock` cleanly across both native (blocking safely on all Tokio flavors and OS threads) and WebAssembly (`try_read().ok()`, zero panics).
+/// Attempts to acquire a shared read guard on `lock` without blocking on any Tokio runtime flavor or WebAssembly.
 ///
 /// # Arguments
 ///
@@ -92,20 +128,13 @@ pub fn safe_rwlock_write<T>(lock: &RwLock<T>) -> RwLockWriteGuard<'_, T> {
 ///
 /// # Returns
 ///
-/// - `Option<RwLockReadGuard<'_, T>>` - Shared read guard (`Some` unconditionally on native; `None` only on re-entrant `wasm32` contention).
+/// - `Option<RwLockReadGuard<'_, T>>` - Shared read guard when available within bounded retries, or `None` on persistent contention.
 #[must_use]
 pub fn try_safe_rwlock_read<T>(lock: &RwLock<T>) -> Option<RwLockReadGuard<'_, T>> {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        Some(safe_rwlock_read(lock))
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        lock.try_read().ok()
-    }
+    try_read_bounded(lock)
 }
 
-/// Attempts to acquire an exclusive write guard on `lock` cleanly across both native (blocking safely on all Tokio flavors and OS threads) and WebAssembly (`try_write().ok()`, zero panics).
+/// Attempts to acquire an exclusive write guard on `lock` without blocking on any Tokio runtime flavor or WebAssembly.
 ///
 /// # Arguments
 ///
@@ -113,15 +142,38 @@ pub fn try_safe_rwlock_read<T>(lock: &RwLock<T>) -> Option<RwLockReadGuard<'_, T
 ///
 /// # Returns
 ///
-/// - `Option<RwLockWriteGuard<'_, T>>` - Exclusive write guard (`Some` unconditionally on native; `None` only on re-entrant `wasm32` contention).
+/// - `Option<RwLockWriteGuard<'_, T>>` - Exclusive write guard when available within bounded retries, or `None` on persistent contention.
 #[must_use]
 pub fn try_safe_rwlock_write<T>(lock: &RwLock<T>) -> Option<RwLockWriteGuard<'_, T>> {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        Some(safe_rwlock_write(lock))
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        lock.try_write().ok()
+    try_write_bounded(lock)
+}
+
+/// Clamps `value` between `bound_a` and `bound_b` without panicking on non-finite values or inverted bounds.
+///
+/// # Arguments
+///
+/// - `f32` - Candidate floating-point value to clamp.
+/// - `f32` - First bound, automatically ordered against the second bound.
+/// - `f32` - Second bound, automatically ordered against the first bound.
+///
+/// # Returns
+///
+/// - `f32` - Finite clamped score; non-finite bounds fall back to the remaining finite bound or zero.
+#[must_use]
+pub fn safe_clamp_f32(value: f32, bound_a: f32, bound_b: f32) -> f32 {
+    let finite_a: Option<f32> = bound_a.is_finite().then_some(bound_a);
+    let finite_b: Option<f32> = bound_b.is_finite().then_some(bound_b);
+    let (lo, hi): (f32, f32) = match (finite_a, finite_b) {
+        (Some(a), Some(b)) if a <= b => (a, b),
+        (Some(a), Some(b)) => (b, a),
+        (Some(a), None) | (None, Some(a)) => (a, a),
+        (None, None) => (0.0, 0.0),
+    };
+    if value.is_nan() {
+        lo
+    } else if value.is_infinite() {
+        if value.is_sign_positive() { hi } else { lo }
+    } else {
+        value.clamp(lo, hi)
     }
 }

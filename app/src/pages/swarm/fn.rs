@@ -60,7 +60,7 @@ fn mount_template_button(
     notice_sig: Signal<String>,
     tokens: ThemeTokens,
 ) -> NodeId {
-    let on_add_tpl = move |_: &UiEvent| {
+    let on_add_tpl = move |_: &Event| {
         let tpl: SubAgentProfile = starter_subagent_template(kind);
         let mut next: SubAgentConfigStore = profiles_sig.get_untracked();
         next.upsert_profile(tpl.clone());
@@ -147,12 +147,12 @@ fn mount_profiles_tab(
         live_tok,
     );
     let tpl_row_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FlexDirection::Row
-        FlexWrap::Wrap
-        AlignItems::Center
-        Gap::new(SPACE_XS)
-        FlexShrink::new(0.0)
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Row)
+        Flex::Wrap(FlexWrap::Wrap)
+        Flex::AlignItems(AlignItems::Center)
+        Space::Gap(Length::Number(SPACE_XS))
+        Flex::Shrink(FlexFactor::None)
     };
     let tpl_row: NodeId = view! {
         row {
@@ -184,15 +184,15 @@ fn mount_profiles_tab(
         let mut nodes: Vec<NodeId> = Vec::with_capacity(store.get_profiles().len());
         for prof in store.get_profiles().iter() {
             let name_style: Style = style! {
-                FontSize::new(geo.get_font_body())
-                FontWeight::SemiBold
-                TextColor::new(pal.get_foreground())
+                Text::Size(Length::Number(geo.get_font_body()))
+                Text::Weight(FontWeight::SemiBold)
+                Text::Color(pal.get_foreground())
             };
             let meta_style: Style = style! {
-                Width::new(Length::Percent(100.0))
-                FontSize::new(12.0)
-                TextColor::new(pal.get_muted_foreground())
-                TextOverflow::Wrap
+                Width::Size(Length::Percent(100.0))
+                Text::Size(Length::Number(12.0))
+                Text::Color(pal.get_muted_foreground())
+                Text::Overflow(TextOverflow::Wrap)
             };
             let role_badge: NodeId = view! {
                 EuvBadge {
@@ -226,7 +226,7 @@ fn mount_profiles_tab(
             let prof_for_spawn: SubAgentProfile = prof.clone();
             let st_spawn: AgentClientState = st_cards.clone();
             let sched_spawn: AsyncSubAgentScheduler = sched_cards.clone();
-            let on_spawn_prof = move |_: &UiEvent| {
+            let on_spawn_prof = move |_: &Event| {
                 let brief: String = if prof_for_spawn.get_description().is_empty() {
                     SWARM_DEFAULT_SPAWN_BRIEF.to_string()
                 } else {
@@ -267,7 +267,7 @@ fn mount_profiles_tab(
             let del_name: String = prof.get_name().clone();
             let sched_del: AsyncSubAgentScheduler = sched_cards.clone();
             let path_del: PathBuf = path_cards.clone();
-            let on_delete_prof = move |_: &UiEvent| {
+            let on_delete_prof = move |_: &Event| {
                 let mut next: SubAgentConfigStore = profiles_sig.get_untracked();
                 let _: bool = next.remove_profile(&del_name);
                 let _: bool = sched_del.remove_profile(&del_name);
@@ -285,36 +285,36 @@ fn mount_profiles_tab(
                 }
             };
             let header_left_style: Style = style! {
-                FlexDirection::Row
-                FlexWrap::Wrap
-                AlignItems::Center
-                Gap::new(SPACE_XS)
-                FlexShrink::new(0.0)
+                Flex::Direction(FlexDirection::Row)
+                Flex::Wrap(FlexWrap::Wrap)
+                Flex::AlignItems(AlignItems::Center)
+                Space::Gap(Length::Number(SPACE_XS))
+                Flex::Shrink(FlexFactor::None)
             };
             let header_right_style: Style = style! {
-                FlexDirection::Row
-                AlignItems::Center
-                Gap::new(SPACE_XS)
-                FlexShrink::new(0.0)
+                Flex::Direction(FlexDirection::Row)
+                Flex::AlignItems(AlignItems::Center)
+                Space::Gap(Length::Number(SPACE_XS))
+                Flex::Shrink(FlexFactor::None)
             };
             let header_row_style: Style = style! {
-                Width::new(Length::Percent(100.0))
-                FlexDirection::Row
-                FlexWrap::Wrap
-                AlignItems::Center
-                JustifyContent::SpaceBetween
-                Gap::new(SPACE_XS)
-                FlexShrink::new(0.0)
+                Width::Size(Length::Percent(100.0))
+                Flex::Direction(FlexDirection::Row)
+                Flex::Wrap(FlexWrap::Wrap)
+                Flex::AlignItems(AlignItems::Center)
+                Flex::JustifyContent(JustifyContent::SpaceBetween)
+                Space::Gap(Length::Number(SPACE_XS))
+                Flex::Shrink(FlexFactor::None)
             };
             let card_style: Style = style! {
-                Width::new(Length::Percent(100.0))
-                FlexDirection::Column
-                Gap::new(SPACE_XS)
-                Padding::new(Edges::all(SPACE_SM))
-                Background::new(pal.get_card())
-                Border::new(geo.get_border_width(), pal.get_border())
-                Radius::new(geo.get_radius_md())
-                FlexShrink::new(0.0)
+                Width::Size(Length::Percent(100.0))
+                Flex::Direction(FlexDirection::Column)
+                Space::Gap(Length::Number(SPACE_XS))
+                Space::Padding(Edges::all(SPACE_SM))
+                Paint::Background(pal.get_card())
+                Paint::Border(Border::new(geo.get_border_width(), pal.get_border()))
+                Paint::Radius(Length::Number(geo.get_radius_md()))
+                Flex::Shrink(FlexFactor::None)
             };
             let model_caption: String = if prof.get_model_profile_id().is_empty() {
                 SWARM_LABEL_INHERIT_MODEL.to_string()
@@ -358,10 +358,10 @@ fn mount_profiles_tab(
         nodes
     };
     let cards_col_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FlexDirection::Column
-        Gap::new(SPACE_XS)
-        FlexShrink::new(0.0)
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Column)
+        Space::Gap(Length::Number(SPACE_XS))
+        Flex::Shrink(FlexFactor::None)
     };
     let cards_host: NodeId = view! {
         column {
@@ -471,7 +471,7 @@ fn mount_profiles_tab(
         }
     };
     let ro_no_shrink: Style = style! {
-        FlexShrink::new(0.0)
+        Flex::Shrink(FlexFactor::None)
     };
     let ro_row: NodeId = view! {
         EuvSettingRow {
@@ -483,7 +483,7 @@ fn mount_profiles_tab(
             style: ro_no_shrink
         }
     };
-    let on_save_profile = move |_: &UiEvent| {
+    let on_save_profile = move |_: &Event| {
         let raw_name: String = prof_name.get_untracked();
         if raw_name.trim().is_empty() {
             let _: bool = notice_sig.set(SWARM_ERR_PROFILE_NAME_REQUIRED.to_string());
@@ -550,10 +550,10 @@ fn mount_profiles_tab(
         }
     };
     let tab_col_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FlexDirection::Column
-        Gap::new(SPACE_MD)
-        FlexShrink::new(0.0)
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Column)
+        Space::Gap(Length::Number(SPACE_MD))
+        Flex::Shrink(FlexFactor::None)
     };
     view! {
         column {
@@ -622,7 +622,7 @@ fn mount_roster_kanban_tab(
     };
     let st_collab: AgentClientState = state.clone();
     let sched_collab: AsyncSubAgentScheduler = scheduler.clone();
-    let on_collaborate = move |_: &UiEvent| {
+    let on_collaborate = move |_: &Event| {
         let goal_text: String = collab_goal.get_untracked().trim().to_string();
         if goal_text.is_empty() {
             let _: bool = notice_sig.set(SWARM_ERR_COLLAB_GOAL_REQUIRED.to_string());
@@ -737,7 +737,7 @@ fn mount_roster_kanban_tab(
         }
     };
     let sched_refresh: AsyncSubAgentScheduler = scheduler.clone();
-    let on_refresh_tasks = move |_: &UiEvent| {
+    let on_refresh_tasks = move |_: &Event| {
         let _: bool = tasks_sig.set(sched_refresh.list_tasks());
     };
     let refresh_btn: NodeId = view! {
@@ -768,15 +768,15 @@ fn mount_roster_kanban_tab(
         let mut cards: Vec<NodeId> = Vec::with_capacity(tasks.len());
         for task in tasks.iter().rev() {
             let title_style: Style = style! {
-                FontSize::new(cg.get_font_body())
-                FontWeight::SemiBold
-                TextColor::new(cp.get_foreground())
+                Text::Size(Length::Number(cg.get_font_body()))
+                Text::Weight(FontWeight::SemiBold)
+                Text::Color(cp.get_foreground())
             };
             let detail_style: Style = style! {
-                Width::new(Length::Percent(100.0))
-                FontSize::new(12.0)
-                TextColor::new(cp.get_muted_foreground())
-                TextOverflow::Wrap
+                Width::Size(Length::Percent(100.0))
+                Text::Size(Length::Number(12.0))
+                Text::Color(cp.get_muted_foreground())
+                Text::Overflow(TextOverflow::Wrap)
             };
             let state_badge: NodeId = view! {
                 EuvBadge {
@@ -793,30 +793,30 @@ fn mount_roster_kanban_tab(
                 }
             };
             let left_row_style: Style = style! {
-                FlexDirection::Row
-                FlexWrap::Wrap
-                AlignItems::Center
-                Gap::new(SPACE_XS)
-                FlexShrink::new(0.0)
+                Flex::Direction(FlexDirection::Row)
+                Flex::Wrap(FlexWrap::Wrap)
+                Flex::AlignItems(AlignItems::Center)
+                Space::Gap(Length::Number(SPACE_XS))
+                Flex::Shrink(FlexFactor::None)
             };
             let top_row_style: Style = style! {
-                Width::new(Length::Percent(100.0))
-                FlexDirection::Row
-                FlexWrap::Wrap
-                AlignItems::Center
-                JustifyContent::SpaceBetween
-                Gap::new(SPACE_XS)
-                FlexShrink::new(0.0)
+                Width::Size(Length::Percent(100.0))
+                Flex::Direction(FlexDirection::Row)
+                Flex::Wrap(FlexWrap::Wrap)
+                Flex::AlignItems(AlignItems::Center)
+                Flex::JustifyContent(JustifyContent::SpaceBetween)
+                Space::Gap(Length::Number(SPACE_XS))
+                Flex::Shrink(FlexFactor::None)
             };
             let card_style: Style = style! {
-                Width::new(Length::Percent(100.0))
-                FlexDirection::Column
-                Gap::new(SPACE_XS)
-                Padding::new(Edges::all(SPACE_SM))
-                Background::new(cp.get_card())
-                Border::new(cg.get_border_width(), cp.get_border())
-                Radius::new(cg.get_radius_md())
-                FlexShrink::new(0.0)
+                Width::Size(Length::Percent(100.0))
+                Flex::Direction(FlexDirection::Column)
+                Space::Gap(Length::Number(SPACE_XS))
+                Space::Padding(Edges::all(SPACE_SM))
+                Paint::Background(cp.get_card())
+                Paint::Border(Border::new(cg.get_border_width(), cp.get_border()))
+                Paint::Radius(Length::Number(cg.get_radius_md()))
+                Flex::Shrink(FlexFactor::None)
             };
             let preview: String = if !task.get_output().is_empty() {
                 task.get_output().clone()
@@ -830,7 +830,7 @@ fn mount_roster_kanban_tab(
             let card: NodeId = if !task.get_state().is_terminal() {
                 let tid: String = task.get_task_id().clone();
                 let sched_cancel: AsyncSubAgentScheduler = sched_tasks.clone();
-                let on_cancel = move |_: &UiEvent| {
+                let on_cancel = move |_: &Event| {
                     let _: bool = sched_cancel.cancel_task(&tid);
                     let _: bool = tasks_sig.set(sched_cancel.list_tasks());
                 };
@@ -893,10 +893,10 @@ fn mount_roster_kanban_tab(
         cards
     };
     let tasks_col_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FlexDirection::Column
-        Gap::new(SPACE_XS)
-        FlexShrink::new(0.0)
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Column)
+        Space::Gap(Length::Number(SPACE_XS))
+        Flex::Shrink(FlexFactor::None)
     };
     let tasks_host: NodeId = view! {
         column {
@@ -975,15 +975,15 @@ fn mount_roster_kanban_tab(
         }
     };
     let ws_desc_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FontSize::new(12.0)
-        TextColor::new(pal.get_muted_foreground())
+        Width::Size(Length::Percent(100.0))
+        Text::Size(Length::Number(12.0))
+        Text::Color(pal.get_muted_foreground())
     };
     let ws_col_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FlexDirection::Column
-        Gap::new(SPACE_XS)
-        FlexShrink::new(0.0)
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Column)
+        Space::Gap(Length::Number(SPACE_XS))
+        Flex::Shrink(FlexFactor::None)
     };
     let ws_control: NodeId = view! {
         column {
@@ -1004,7 +1004,7 @@ fn mount_roster_kanban_tab(
         }
     };
     let st_spawn: AgentClientState = state.clone();
-    let on_spawn = move |_: &UiEvent| {
+    let on_spawn = move |_: &Event| {
         let name: String = st_spawn.get_swarm_name_input().get_untracked();
         let brief: String = st_spawn.get_swarm_brief_input().get_untracked();
         let tasks_raw: String = st_spawn.get_swarm_tasks_input().get_untracked();
@@ -1067,10 +1067,10 @@ fn mount_roster_kanban_tab(
         }
     };
     let tab_col_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FlexDirection::Column
-        Gap::new(SPACE_MD)
-        FlexShrink::new(0.0)
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Column)
+        Space::Gap(Length::Number(SPACE_MD))
+        Flex::Shrink(FlexFactor::None)
     };
     view! {
         column {
@@ -1114,24 +1114,24 @@ fn mount_collaboration_board_tab(state: &AgentClientState, tokens: ThemeTokens) 
         let mut cards: Vec<NodeId> = Vec::with_capacity(session.get_board().len());
         for msg in session.get_board().iter() {
             let seq_style: Style = style! {
-                FontSize::new(12.0)
-                FontWeight::SemiBold
-                TextColor::new(pal.get_primary())
+                Text::Size(Length::Number(12.0))
+                Text::Weight(FontWeight::SemiBold)
+                Text::Color(pal.get_primary())
             };
             let sender_style: Style = style! {
-                FontSize::new(geo.get_font_body())
-                FontWeight::SemiBold
-                TextColor::new(pal.get_foreground())
+                Text::Size(Length::Number(geo.get_font_body()))
+                Text::Weight(FontWeight::SemiBold)
+                Text::Color(pal.get_foreground())
             };
             let ts_style: Style = style! {
-                FontSize::new(11.0)
-                TextColor::new(pal.get_muted_foreground())
+                Text::Size(Length::Number(11.0))
+                Text::Color(pal.get_muted_foreground())
             };
             let body_style: Style = style! {
-                Width::new(Length::Percent(100.0))
-                FontSize::new(geo.get_font_body())
-                TextColor::new(pal.get_foreground())
-                TextOverflow::Wrap
+                Width::Size(Length::Percent(100.0))
+                Text::Size(Length::Number(geo.get_font_body()))
+                Text::Color(pal.get_foreground())
+                Text::Overflow(TextOverflow::Wrap)
             };
             let mut mention_badges: Vec<NodeId> = Vec::new();
             if msg.get_broadcast_all() {
@@ -1160,30 +1160,30 @@ fn mount_collaboration_board_tab(state: &AgentClientState, tokens: ThemeTokens) 
                 }
             };
             let header_left_style: Style = style! {
-                FlexDirection::Row
-                FlexWrap::Wrap
-                AlignItems::Center
-                Gap::new(SPACE_XS)
-                FlexShrink::new(0.0)
+                Flex::Direction(FlexDirection::Row)
+                Flex::Wrap(FlexWrap::Wrap)
+                Flex::AlignItems(AlignItems::Center)
+                Space::Gap(Length::Number(SPACE_XS))
+                Flex::Shrink(FlexFactor::None)
             };
             let header_row_style: Style = style! {
-                Width::new(Length::Percent(100.0))
-                FlexDirection::Row
-                FlexWrap::Wrap
-                AlignItems::Center
-                JustifyContent::SpaceBetween
-                Gap::new(SPACE_XS)
-                FlexShrink::new(0.0)
+                Width::Size(Length::Percent(100.0))
+                Flex::Direction(FlexDirection::Row)
+                Flex::Wrap(FlexWrap::Wrap)
+                Flex::AlignItems(AlignItems::Center)
+                Flex::JustifyContent(JustifyContent::SpaceBetween)
+                Space::Gap(Length::Number(SPACE_XS))
+                Flex::Shrink(FlexFactor::None)
             };
             let card_style: Style = style! {
-                Width::new(Length::Percent(100.0))
-                FlexDirection::Column
-                Gap::new(SPACE_XS)
-                Padding::new(Edges::all(SPACE_SM))
-                Background::new(pal.get_card())
-                Border::new(geo.get_border_width(), pal.get_border())
-                Radius::new(geo.get_radius_md())
-                FlexShrink::new(0.0)
+                Width::Size(Length::Percent(100.0))
+                Flex::Direction(FlexDirection::Column)
+                Space::Gap(Length::Number(SPACE_XS))
+                Space::Padding(Edges::all(SPACE_SM))
+                Paint::Background(pal.get_card())
+                Paint::Border(Border::new(geo.get_border_width(), pal.get_border()))
+                Paint::Radius(Length::Number(geo.get_radius_md()))
+                Flex::Shrink(FlexFactor::None)
             };
             let card: NodeId = view! {
                 column {
@@ -1218,10 +1218,10 @@ fn mount_collaboration_board_tab(state: &AgentClientState, tokens: ThemeTokens) 
         cards
     };
     let board_col_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FlexDirection::Column
-        Gap::new(SPACE_XS)
-        FlexShrink::new(0.0)
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Column)
+        Space::Gap(Length::Number(SPACE_XS))
+        Flex::Shrink(FlexFactor::None)
     };
     let board_host: NodeId = view! {
         column {
@@ -1237,7 +1237,7 @@ fn mount_collaboration_board_tab(state: &AgentClientState, tokens: ThemeTokens) 
         }
     };
     let st_post: AgentClientState = state.clone();
-    let on_post = move |_: &UiEvent| {
+    let on_post = move |_: &Event| {
         let body: String = st_post.get_swarm_post_input().get_untracked();
         if !body.trim().is_empty() {
             st_post.dispatch_swarm_command(
@@ -1318,9 +1318,9 @@ pub(crate) fn render_swarm_panel(state: &AgentClientState, tokens: ThemeTokens) 
     let tasks_sig: Signal<Vec<AsyncSubAgentTaskRecord>> = Signal::new(Vec::new());
     let notice_sig: Signal<String> = Signal::new(String::new());
     let heading_style: Style = style! {
-        FontSize::new(geo.get_font_heading() + 1.0)
-        FontWeight::SemiBold
-        TextColor::new(pal.get_foreground())
+        Text::Size(Length::Number(geo.get_font_heading() + 1.0))
+        Text::Weight(FontWeight::SemiBold)
+        Text::Color(pal.get_foreground())
     };
     let tabs_seg: NodeId = view! {
         EuvSegmented {
@@ -1334,19 +1334,19 @@ pub(crate) fn render_swarm_panel(state: &AgentClientState, tokens: ThemeTokens) 
         }
     };
     let seg_wrap_style: Style = style! {
-        Width::new(Length::Px(SWARM_TAB_SEG_WIDTH_PX))
-        MaxWidth::new(Length::Percent(100.0))
-        FlexShrink::new(1.0)
-        FlexDirection::Column
+        Width::Size(Length::Number(SWARM_TAB_SEG_WIDTH_PX))
+        Width::Max(Length::Percent(100.0))
+        Flex::Shrink(FlexFactor::One)
+        Flex::Direction(FlexDirection::Column)
     };
     let header_row_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FlexDirection::Row
-        FlexWrap::Wrap
-        AlignItems::Center
-        JustifyContent::SpaceBetween
-        Gap::new(SPACE_SM)
-        FlexShrink::new(0.0)
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Row)
+        Flex::Wrap(FlexWrap::Wrap)
+        Flex::AlignItems(AlignItems::Center)
+        Flex::JustifyContent(JustifyContent::SpaceBetween)
+        Space::Gap(Length::Number(SPACE_SM))
+        Flex::Shrink(FlexFactor::None)
     };
     let header_row: NodeId = view! {
         row {
@@ -1369,10 +1369,10 @@ pub(crate) fn render_swarm_panel(state: &AgentClientState, tokens: ThemeTokens) 
         let cur_tok: ThemeTokens = live_tokens_untracked(tokens);
         let cp: ThemePalette = cur_tok.get_palette();
         let notice_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            FontSize::new(12.0)
-            TextColor::new(cp.get_muted_foreground())
-            FlexShrink::new(0.0)
+            Width::Size(Length::Percent(100.0))
+            Text::Size(Length::Number(12.0))
+            Text::Color(cp.get_muted_foreground())
+            Flex::Shrink(FlexFactor::None)
         };
         let node: NodeId = view! {
             text {
@@ -1383,9 +1383,9 @@ pub(crate) fn render_swarm_panel(state: &AgentClientState, tokens: ThemeTokens) 
         vec![node]
     };
     let notice_host_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FlexDirection::Column
-        FlexShrink::new(0.0)
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Column)
+        Flex::Shrink(FlexFactor::None)
     };
     let notice_host: NodeId = view! {
         column {
@@ -1422,10 +1422,10 @@ pub(crate) fn render_swarm_panel(state: &AgentClientState, tokens: ThemeTokens) 
         vec![content]
     };
     let body_host_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FlexDirection::Column
-        Gap::new(SPACE_MD)
-        FlexShrink::new(0.0)
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Column)
+        Space::Gap(Length::Number(SPACE_MD))
+        Flex::Shrink(FlexFactor::None)
     };
     let body_host: NodeId = view! {
         column {
@@ -1442,17 +1442,17 @@ pub(crate) fn render_swarm_panel(state: &AgentClientState, tokens: ThemeTokens) 
         SPACE_SM + init_safe.get_left().max(0.0),
     );
     let inner_col_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FlexDirection::Column
-        Gap::new(SPACE_SM)
-        Padding::new(init_pad)
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Column)
+        Space::Gap(Length::Number(SPACE_SM))
+        Space::Padding(init_pad)
     };
     let scroll_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FlexGrow::new(1.0)
-        MinHeight::new(Length::Px(0.0))
-        FlexDirection::Column
-        Overflow::Scroll
+        Width::Size(Length::Percent(100.0))
+        Flex::Grow(FlexFactor::One)
+        Height::Min(Length::Number(0.0))
+        Flex::Direction(FlexDirection::Column)
+        Layout::Overflow(Overflow::Scroll)
     };
     let mut inner_col: NodeId = NodeId::default();
     let root: NodeId = view! {

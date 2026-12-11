@@ -679,7 +679,7 @@ pub fn looks_like_premature_plan_narration(
     {
         return false;
     }
-    let matches_prospective = |candidate: &str| -> bool {
+    let matches_prospective: fn(&str) -> bool = |candidate: &str| -> bool {
         PREMATURE_PROSPECTIVE_MARKERS
             .iter()
             .any(|marker: &&str| candidate.contains(*marker))
@@ -3359,7 +3359,7 @@ where
         if read_bytes == 0 {
             break;
         }
-        let line_cow: std::borrow::Cow<'_, str> = String::from_utf8_lossy(&raw_line);
+        let line_cow: Cow<'_, str> = String::from_utf8_lossy(&raw_line);
         parser.push_line(line_cow.as_ref(), on_chunk);
     }
     Ok(parser.finish(on_chunk))
@@ -3572,14 +3572,14 @@ pub fn derive_prompt_cache_key(
     let mut has_seed: bool = false;
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     hash = fnv1a_update(hash, profile.get_model_id().as_bytes());
-    hash = fnv1a_update(hash, b"\x1f");
+    hash = fnv1a_update(hash, CACHE_KEY_SEP_UNIT);
     if let Some(first_sys) = messages
         .first()
         .filter(|m: &&LlmChatMessage| m.get_role() == LlmMessageRole::System)
     {
         has_seed = true;
         hash = fnv1a_update(hash, first_sys.get_content().as_bytes());
-        hash = fnv1a_update(hash, b"\x1e");
+        hash = fnv1a_update(hash, CACHE_KEY_SEP_RECORD);
     }
     if let Some(first_user) = messages
         .iter()
@@ -5321,7 +5321,11 @@ where
                         || !step_resp.get_reasoning_text().is_empty());
                 let is_premature_narration: bool =
                     looks_like_premature_plan_narration(&text, total_tools, charter);
-                if is_empty_reply || was_truncated || is_premature_narration {
+                let mut should_continue: bool = is_empty_reply || was_truncated;
+                if is_premature_narration {
+                    should_continue = true;
+                }
+                if should_continue {
                     continuation_retries = continuation_retries.saturating_add(1);
                     if !text.trim().is_empty() {
                         if !final_text.is_empty() {

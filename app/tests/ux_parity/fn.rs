@@ -12,6 +12,9 @@ fn find_node_id_and_bounds_by_a11y(app: &App, label: &str) -> Option<(NodeId, Re
                     .is_some_and(|a: &A11yProps| a.get_label() == label);
                 if matched {
                     let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                    if !tree.is_node_visible(nid) {
+                        continue;
+                    }
                     if let Some(bounds) = tree.node_screen_bounds(nid) {
                         return Some((nid, bounds));
                     }
@@ -20,6 +23,62 @@ fn find_node_id_and_bounds_by_a11y(app: &App, label: &str) -> Option<(NodeId, Re
             None
         },
         None,
+    )
+}
+
+fn find_visible_node_by_a11y_prefix(app: &App, prefix: &str) -> Option<(NodeId, Rect)> {
+    app.get_scene().with_read(
+        |tree: &SceneTree| -> Option<(NodeId, Rect)> {
+            for (idx, node) in tree.get_nodes().iter().enumerate() {
+                if !node.get_alive() {
+                    continue;
+                }
+                let matched: bool = node
+                    .a11y_props_ref()
+                    .is_some_and(|a: &A11yProps| a.get_label().starts_with(prefix));
+                if matched {
+                    let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                    if !tree.is_node_visible(nid) {
+                        continue;
+                    }
+                    if let Some(bounds) = tree.node_screen_bounds(nid)
+                        && bounds.get_width() > 0.0
+                        && bounds.get_height() > 0.0
+                    {
+                        return Some((nid, bounds));
+                    }
+                }
+            }
+            None
+        },
+        None,
+    )
+}
+
+fn count_visible_a11y_role(app: &App, role: A11yRole) -> usize {
+    app.get_scene().with_read(
+        |tree: &SceneTree| -> usize {
+            let mut count: usize = 0;
+            for (idx, node) in tree.get_nodes().iter().enumerate() {
+                if !node.get_alive() {
+                    continue;
+                }
+                let matched: bool = node
+                    .a11y_props_ref()
+                    .is_some_and(|a: &A11yProps| a.get_role() == role);
+                if matched {
+                    let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                    if let Some(bounds) = tree.node_screen_bounds(nid)
+                        && bounds.get_width() > 0.0
+                        && bounds.get_height() > 0.0
+                    {
+                        count = count.saturating_add(1);
+                    }
+                }
+            }
+            count
+        },
+        0,
     )
 }
 
@@ -34,6 +93,9 @@ fn find_visible_text_bounds(app: &App, needle: &str) -> Option<(NodeId, Rect)> {
                     && txt.contains(needle)
                 {
                     let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                    if !tree.is_node_visible(nid) {
+                        continue;
+                    }
                     if let Some(bounds) = tree.node_screen_bounds(nid)
                         && bounds.get_width() > 0.0
                         && bounds.get_height() > 0.0
@@ -224,6 +286,7 @@ fn chat_output_level_filters_timeline_and_streaming_while_preserving_approval_ga
     let _: bool = state
         .get_streaming_msg_content()
         .set("LiveStreamReplyZeta".to_string());
+    state.set_chat_output_level(ChatOutputLevel::FullProcess);
     let _: FrameStats = settle_app_animations(&mut app);
     assert!(find_visible_text_bounds(&app, "FinalReplyMarkerAlpha").is_some());
     assert!(find_visible_text_bounds(&app, "ApproveCriticalGateDelta").is_some());
@@ -242,6 +305,11 @@ fn chat_output_level_filters_timeline_and_streaming_while_preserving_approval_ga
     assert!(find_visible_text_bounds(&app, "FinalReplyMarkerAlpha").is_some());
     assert!(find_visible_text_bounds(&app, "LiveStreamReplyZeta").is_some());
     assert!(find_visible_text_bounds(&app, "ApproveCriticalGateDelta").is_some());
+    let (_, run_details_rect): (NodeId, Rect) =
+        find_node_id_and_bounds_by_a11y(&app, "Toggle run details inspector")
+            .expect("Run Details toggle must reveal the output level chip");
+    click_rect_center(&mut app, run_details_rect);
+    let _: FrameStats = settle_app_animations(&mut app);
     let loc: AppLocale = state.active_locale_untracked();
     let (_, chip_rect): (NodeId, Rect) =
         find_node_id_and_bounds_by_a11y(&app, t(loc, I18N_KEY_CHAT_OUTPUT_LEVEL_A11Y))
@@ -425,6 +493,11 @@ fn composer_permanent_nodes_attach_sheet_and_ptt_hold_threshold() {
     let (mic_id_0, mic_rect): (NodeId, Rect) =
         find_node_id_and_bounds_by_a11y(&app, CHAT_VOICE_A11Y_MIC)
             .expect("permanent mic button must be mounted");
+    let (_, more_rect): (NodeId, Rect) =
+        find_node_id_and_bounds_by_a11y(&app, "Toggle more composer actions")
+            .expect("More toggle must reveal secondary composer actions");
+    click_rect_center(&mut app, more_rect);
+    let _: FrameStats = settle_app_animations(&mut app);
     let (speak_id_0, _): (NodeId, Rect) =
         find_node_id_and_bounds_by_a11y(&app, CHAT_VOICE_A11Y_SPEAK)
             .expect("permanent speak button must be mounted");
@@ -674,7 +747,7 @@ fn approval_gate_card_and_dock_are_bounded_and_scrollable() {
                 if node.layout_ref().get_overflow() == Overflow::Scroll {
                     let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
                     if let Some(bounds) = tree.node_screen_bounds(nid)
-                        && let Length::Px(max_h) = node.layout_ref().get_max_height()
+                        && let Length::Number(max_h) = node.layout_ref().get_max_height()
                         && (160.0..=305.0).contains(&max_h)
                         && bounds.get_height() <= 305.0
                     {
@@ -1012,5 +1085,516 @@ fn composer_toolbar_hover_press_cancel_export_share_and_settings_reset() {
         let _: FrameStats = settle_app_animations(&mut app);
     }
     assert!(find_visible_text_bounds(&app, "demo-mcp").is_some());
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn chat_run_details_defaults_collapsed_and_toggles_all_six_inspector_controls() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("ux-parity-run-details-toggle");
+    seed_sample_workspace(&ws);
+    let home: PathBuf = ws.join("isolated-home");
+    fs::create_dir_all(&home).unwrap();
+    let spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1280,
+        820,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (mut app, state): (App, AgentClientState) =
+        create_agent_app_for_platform_with_home(spec, Some(home)).unwrap();
+    let _: FrameStats = settle_app_animations(&mut app);
+    let loc: AppLocale = state.active_locale_untracked();
+    let inspector_labels: [&str; 6] = [
+        CHAT_INSPECTOR_A11Y_SKILLS,
+        CHAT_INSPECTOR_A11Y_MCP,
+        CHAT_INSPECTOR_A11Y_CALLS,
+        t(loc, I18N_KEY_CHAT_INSPECTOR_TOPOLOGY_A11Y),
+        CHAT_INSPECTOR_A11Y_CHARTER,
+        t(loc, I18N_KEY_CHAT_OUTPUT_LEVEL_A11Y),
+    ];
+    let (_, toggle_rect): (NodeId, Rect) =
+        find_node_id_and_bounds_by_a11y(&app, "Toggle run details inspector")
+            .expect("single Run Details toggle must be visible by default");
+    for label in inspector_labels {
+        assert!(
+            find_node_id_and_bounds_by_a11y(&app, label).is_none(),
+            "inspector control {label} must start collapsed"
+        );
+    }
+    click_rect_center(&mut app, toggle_rect);
+    let _: FrameStats = settle_app_animations(&mut app);
+    for label in inspector_labels {
+        assert!(
+            find_node_id_and_bounds_by_a11y(&app, label).is_some(),
+            "inspector control {label} must be one click away"
+        );
+    }
+    let (_, skills_rect): (NodeId, Rect) =
+        find_node_id_and_bounds_by_a11y(&app, CHAT_INSPECTOR_A11Y_SKILLS)
+            .expect("Skills inspector control must be clickable");
+    click_rect_center(&mut app, skills_rect);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert_eq!(
+        state.get_chat_inspector_tab().get_untracked(),
+        Some(ChatInspectorTab::Skills)
+    );
+    let (_, collapse_rect): (NodeId, Rect) =
+        find_node_id_and_bounds_by_a11y(&app, "Toggle run details inspector")
+            .expect("Run Details toggle must remain mounted");
+    click_rect_center(&mut app, collapse_rect);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(state.get_chat_inspector_tab().get_untracked().is_none());
+    for label in inspector_labels {
+        assert!(
+            find_node_id_and_bounds_by_a11y(&app, label).is_none(),
+            "inspector control {label} must collapse cleanly"
+        );
+    }
+    let report: UiAnomalyReport =
+        UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
+    assert_eq!(report.get_error_count(), 0, "{:?}", report.get_findings());
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn chat_run_details_toggle_shows_concise_active_call_summary() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("ux-parity-run-details-summary");
+    seed_sample_workspace(&ws);
+    let home: PathBuf = ws.join("isolated-home");
+    fs::create_dir_all(&home).unwrap();
+    let spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1280,
+        820,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (mut app, state): (App, AgentClientState) =
+        create_agent_app_for_platform_with_home(spec, Some(home)).unwrap();
+    let record: AgentCallRecord = AgentCallRecord::new(
+        "run-details-summary-call".to_string(),
+        AgentCallCategory::ToolCall,
+        "builtin".to_string(),
+        TOOL_RUN_COMMAND.to_string(),
+        "{}".to_string(),
+        AgentCallStatus::Running,
+    );
+    let _: bool = state.get_thread_call_records().set(vec![record]);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(find_visible_text_bounds(&app, "Run Details · 1 call").is_some());
+    assert!(find_node_id_and_bounds_by_a11y(&app, "Toggle run details inspector").is_some());
+    assert_eq!(chat_run_details_label(0, None), "Run Details");
+    assert_eq!(chat_run_details_label(1, None), "Run Details · 1 call");
+    assert_eq!(chat_run_details_label(2, None), "Run Details · 2 calls");
+    let active_tabs: [(ChatInspectorTab, &str); 5] = [
+        (ChatInspectorTab::Skills, "Skills"),
+        (ChatInspectorTab::Mcp, "MCP"),
+        (ChatInspectorTab::Calls, "Calls"),
+        (ChatInspectorTab::Topology, "Topology"),
+        (ChatInspectorTab::Charter, "Charter"),
+    ];
+    for (tab, summary) in active_tabs {
+        assert_eq!(
+            chat_run_details_label(3, Some(tab)),
+            format!("Run Details · 3 calls · {summary}")
+        );
+    }
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn composer_more_tray_defaults_collapsed_and_preserves_secondary_actions() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("ux-parity-composer-more-tray");
+    seed_sample_workspace(&ws);
+    let home: PathBuf = ws.join("isolated-home");
+    fs::create_dir_all(&home).unwrap();
+    let spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1280,
+        820,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (mut app, state): (App, AgentClientState) =
+        create_agent_app_for_platform_with_home(spec, Some(home)).unwrap();
+    let mut prefs: UserPreferences = state.get_user_preferences().get_untracked();
+    let _: &mut UserPreferences =
+        prefs.set_telemetry(TelemetryVisibility::new(true, false, false, false));
+    let _: bool = state.get_user_preferences().set(prefs);
+    let _: bool = state
+        .get_queued_user_prompts()
+        .set(vec!["queued follow-up".to_string()]);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let loc: AppLocale = state.active_locale_untracked();
+    let secondary_labels: [&str; 6] = [
+        t(loc, I18N_KEY_VISION_CAMERA),
+        t(loc, I18N_KEY_VISION_SCREEN_SHARE),
+        CHAT_VOICE_A11Y_SPEAK,
+        CHAT_VOICE_CALL_A11Y_BTN,
+        CHAT_DISPATCH_A11Y_TOGGLE,
+        CHAT_DISPATCH_A11Y_CLEAR_QUEUE,
+    ];
+    let (_, more_rect): (NodeId, Rect) =
+        find_node_id_and_bounds_by_a11y(&app, "Toggle more composer actions")
+            .expect("More toggle must be visible on the primary composer bar");
+    assert!(find_node_id_and_bounds_by_a11y(&app, CHAT_ATTACH_A11Y_BTN).is_some());
+    assert!(find_node_id_and_bounds_by_a11y(&app, CHAT_VOICE_A11Y_MIC).is_some());
+    for label in secondary_labels {
+        assert!(
+            find_node_id_and_bounds_by_a11y(&app, label).is_none(),
+            "secondary composer action {label} must start collapsed"
+        );
+    }
+    assert!(find_visible_node_by_a11y_prefix(&app, CHAT_CONTEXT_RING_A11Y).is_none());
+    click_rect_center(&mut app, more_rect);
+    let _: FrameStats = settle_app_animations(&mut app);
+    for label in secondary_labels {
+        assert!(
+            find_node_id_and_bounds_by_a11y(&app, label).is_some(),
+            "secondary composer action {label} must remain available"
+        );
+    }
+    assert!(find_visible_node_by_a11y_prefix(&app, CHAT_CONTEXT_RING_A11Y).is_some());
+    let (_, mode_rect): (NodeId, Rect) =
+        find_node_id_and_bounds_by_a11y(&app, CHAT_DISPATCH_A11Y_TOGGLE)
+            .expect("dispatch mode toggle must be clickable");
+    click_rect_center(&mut app, mode_rect);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert_eq!(
+        state
+            .get_user_preferences()
+            .get_untracked()
+            .get_send_dispatch_mode(),
+        SendDispatchMode::Interrupt
+    );
+    let (_, collapse_rect): (NodeId, Rect) =
+        find_node_id_and_bounds_by_a11y(&app, "Toggle more composer actions")
+            .expect("More toggle must remain mounted");
+    click_rect_center(&mut app, collapse_rect);
+    let _: FrameStats = settle_app_animations(&mut app);
+    for label in secondary_labels {
+        assert!(
+            find_node_id_and_bounds_by_a11y(&app, label).is_none(),
+            "secondary composer action {label} must collapse cleanly"
+        );
+    }
+    assert!(find_visible_node_by_a11y_prefix(&app, CHAT_CONTEXT_RING_A11Y).is_none());
+    let report: UiAnomalyReport =
+        UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
+    assert_eq!(report.get_error_count(), 0, "{:?}", report.get_findings());
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn mobile_bottom_navigation_mounts_five_destinations_and_switches_cleanly() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("ux-parity-mobile-bottom-nav");
+    seed_sample_workspace(&ws);
+    let mut spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::Ios,
+        RenderMode::Software,
+        390,
+        844,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    spec.set_initial_scale(3.0);
+    spec.set_safe_area(SafeAreaInsets::new(47.0, 0.0, 34.0, 0.0));
+    let (mut app, state): (App, AgentClientState) =
+        create_agent_app_for_platform_with_home(spec, Some(ws.join("isolated-home"))).unwrap();
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert_eq!(count_visible_a11y_role(&app, A11yRole::Navigation), 1);
+    assert_eq!(
+        mobile_nav_route_for_view(VIEW_ID_CORE_CHAT),
+        MOBILE_TAB_CHAT
+    );
+    assert_eq!(
+        mobile_nav_route_for_view(VIEW_ID_BUILTIN_SCHEDULES),
+        SHELL_MOBILE_ROUTE_TASKS
+    );
+    assert_eq!(
+        mobile_nav_route_for_view(VIEW_ID_BUILTIN_SWARM),
+        SHELL_MOBILE_ROUTE_TASKS
+    );
+    assert_eq!(
+        mobile_nav_route_for_view(VIEW_ID_BUILTIN_SKILLS),
+        MOBILE_TAB_TOOLS
+    );
+    assert_eq!(
+        mobile_nav_route_for_view(VIEW_ID_CORE_PLUGINS),
+        MOBILE_TAB_TOOLS
+    );
+    let (_, nav_bounds): (NodeId, Rect) =
+        find_node_id_and_bounds_by_a11y(&app, SHELL_MOBILE_NAV_A11Y)
+            .expect("Mobile navigation dock must have visible bounds");
+    assert!(nav_bounds.get_x() >= -0.5);
+    assert!(nav_bounds.get_y() >= 0.0);
+    assert!(nav_bounds.right() <= 390.5);
+    assert!((nav_bounds.bottom() - 844.0).abs() <= 0.5);
+    let nav_labels: [&str; 5] = ["Chat", "Workspace", "Tasks", "Tools", "More"];
+    for label in nav_labels {
+        assert!(
+            find_node_id_and_bounds_by_a11y(&app, label).is_some(),
+            "mobile destination {label} must be visible"
+        );
+    }
+    let (_, tasks_rect): (NodeId, Rect) = find_node_id_and_bounds_by_a11y(&app, "Tasks")
+        .expect("Tasks destination must be clickable");
+    click_rect_center(&mut app, tasks_rect);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert_eq!(
+        state.get_active_plugin_view_id().get_untracked(),
+        VIEW_ID_BUILTIN_SCHEDULES
+    );
+    assert_eq!(
+        state.get_mobile_pane().get_untracked(),
+        MobileWorkspacePane::Tools
+    );
+    let (_, tools_rect): (NodeId, Rect) = find_node_id_and_bounds_by_a11y(&app, "Tools")
+        .expect("Tools destination must be clickable");
+    click_rect_center(&mut app, tools_rect);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert_eq!(
+        state.get_active_plugin_view_id().get_untracked(),
+        VIEW_ID_BUILTIN_SKILLS
+    );
+    let (_, more_rect): (NodeId, Rect) =
+        find_node_id_and_bounds_by_a11y(&app, "More").expect("More destination must be clickable");
+    click_rect_center(&mut app, more_rect);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(find_node_id_and_bounds_by_a11y(&app, "Settings").is_some());
+    assert!(find_node_id_and_bounds_by_a11y(&app, "Plugins").is_some());
+    let (_, settings_rect): (NodeId, Rect) =
+        find_node_id_and_bounds_by_a11y(&app, "Settings").expect("More menu must expose Settings");
+    click_rect_center(&mut app, settings_rect);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(state.get_settings_modal_open().get_untracked());
+    let _: bool = state.pop_top_overlay();
+    let _: FrameStats = settle_app_animations(&mut app);
+    let (_, more_again_rect): (NodeId, Rect) = find_node_id_and_bounds_by_a11y(&app, "More")
+        .expect("More destination must remain available");
+    click_rect_center(&mut app, more_again_rect);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let (_, plugins_rect): (NodeId, Rect) =
+        find_node_id_and_bounds_by_a11y(&app, "Plugins").expect("More menu must expose Plugins");
+    click_rect_center(&mut app, plugins_rect);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert_eq!(
+        state.get_active_plugin_view_id().get_untracked(),
+        VIEW_ID_CORE_PLUGINS
+    );
+    let (_, more_models_rect): (NodeId, Rect) = find_node_id_and_bounds_by_a11y(&app, "More")
+        .expect("More destination must remain available after Plugins");
+    click_rect_center(&mut app, more_models_rect);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let (_, models_rect): (NodeId, Rect) =
+        find_node_id_and_bounds_by_a11y(&app, "Models").expect("More menu must expose Models");
+    click_rect_center(&mut app, models_rect);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(state.get_models_modal_open().get_untracked());
+    let _: bool = state.pop_top_overlay();
+    let _: FrameStats = settle_app_animations(&mut app);
+    let (_, workspace_rect): (NodeId, Rect) = find_node_id_and_bounds_by_a11y(&app, "Workspace")
+        .expect("Workspace destination must be clickable");
+    click_rect_center(&mut app, workspace_rect);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(state.get_mobile_files_drawer_open().get_untracked());
+    state.close_overlay(OverlayLayer::MobileFilesDrawer);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let (_, chat_rect): (NodeId, Rect) =
+        find_node_id_and_bounds_by_a11y(&app, "Chat").expect("Chat destination must be clickable");
+    click_rect_center(&mut app, chat_rect);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert_eq!(
+        state.get_active_plugin_view_id().get_untracked(),
+        VIEW_ID_CORE_CHAT
+    );
+    assert_eq!(
+        state.get_mobile_pane().get_untracked(),
+        MobileWorkspacePane::Chat
+    );
+    let report: UiAnomalyReport =
+        UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
+    assert_eq!(report.get_error_count(), 0, "{:?}", report.get_findings());
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn narrow_desktop_keeps_sidebars_drawer_driven() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("ux-parity-narrow-desktop-drawers");
+    seed_sample_workspace(&ws);
+    let spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1100,
+        800,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (mut app, state): (App, AgentClientState) =
+        create_agent_app_for_platform_with_home(spec, Some(ws.join("isolated-home"))).unwrap();
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert_eq!(count_visible_a11y_role(&app, A11yRole::Navigation), 0);
+    assert!(!state.get_right_pane_open().get_untracked());
+    let (_, history_rect): (NodeId, Rect) =
+        find_node_id_and_bounds_by_a11y(&app, SHELL_BTN_HISTORY)
+            .expect("narrow desktop history control must use the drawer");
+    click_rect_center(&mut app, history_rect);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(state.get_tablet_history_drawer_open().get_untracked());
+    state.close_overlay(OverlayLayer::TabletHistoryDrawer);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let (_, files_rect): (NodeId, Rect) = find_node_id_and_bounds_by_a11y(&app, SHELL_BTN_FILES)
+        .expect("narrow desktop files control must use the drawer");
+    click_rect_center(&mut app, files_rect);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(state.get_mobile_files_drawer_open().get_untracked());
+    let report: UiAnomalyReport =
+        UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
+    assert_eq!(report.get_error_count(), 0, "{:?}", report.get_findings());
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn mobile_bottom_navigation_stays_bounded_on_ultra_narrow_phones() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("ux-parity-mobile-bottom-nav-320");
+    seed_sample_workspace(&ws);
+    let spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::Ios,
+        RenderMode::Software,
+        320,
+        640,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (mut app, _state): (App, AgentClientState) =
+        create_agent_app_for_platform_with_home(spec, Some(ws.join("isolated-home"))).unwrap();
+    let _: FrameStats = settle_app_animations(&mut app);
+    let (_, nav_bounds): (NodeId, Rect) =
+        find_node_id_and_bounds_by_a11y(&app, SHELL_MOBILE_NAV_A11Y)
+            .expect("ultra-narrow Mobile navigation dock must mount");
+    assert!(nav_bounds.get_x() >= -0.5);
+    assert!(nav_bounds.right() <= 320.5);
+    assert!((nav_bounds.bottom() - 640.0).abs() <= 0.5);
+    let report: UiAnomalyReport =
+        UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
+    assert_eq!(report.get_error_count(), 0, "{:?}", report.get_findings());
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn wide_desktop_hides_mobile_bottom_nav_and_keeps_explorer_collapsed() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("ux-parity-wide-desktop-nav-hidden");
+    seed_sample_workspace(&ws);
+    let spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1440,
+        900,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (mut app, state): (App, AgentClientState) =
+        create_agent_app_for_platform_with_home(spec, Some(ws.join("isolated-home"))).unwrap();
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert_eq!(count_visible_a11y_role(&app, A11yRole::Navigation), 0);
+    assert!(!state.get_right_pane_open().get_untracked());
+    let report: UiAnomalyReport =
+        UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
+    assert_eq!(report.get_error_count(), 0, "{:?}", report.get_findings());
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn schedules_view_renders_run_history_records_cleanly_without_anomalies() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("ux-parity-schedules-history");
+    seed_sample_workspace(&ws);
+    let spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1440,
+        900,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (mut app, state): (App, AgentClientState) =
+        create_agent_app_for_platform_with_home(spec, Some(ws.join("isolated-home"))).unwrap();
+    let mut rec_ok: ScheduledTaskRunRecord = ScheduledTaskRunRecord::new(
+        "run-ok-1".to_string(),
+        "sched-1".to_string(),
+        "12:00:00".to_string(),
+        "12:00:01".to_string(),
+        1200,
+        ScheduledTaskRunState::Succeeded,
+    );
+    let _: &mut ScheduledTaskRunRecord = rec_ok.set_output_preview("All checks passed".to_string());
+    let mut rec_err: ScheduledTaskRunRecord = ScheduledTaskRunRecord::new(
+        "run-err-2".to_string(),
+        "sched-1".to_string(),
+        "12:05:00".to_string(),
+        "12:05:02".to_string(),
+        2100,
+        ScheduledTaskRunState::Failed,
+    );
+    let _: &mut ScheduledTaskRunRecord = rec_err
+        .set_retry_attempt(1)
+        .set_error(Some("network timeout".to_string()));
+    let mut task: ScheduledAgentTask = ScheduledAgentTask::new(
+        "sched-1".to_string(),
+        "Nightly Audit".to_string(),
+        "Run quick workspace check".to_string(),
+        300,
+        true,
+    );
+    let _: &mut ScheduledAgentTask = task
+        .set_last_run_at("12:05:02".to_string())
+        .set_run_count(2)
+        .set_run_history(vec![rec_ok, rec_err]);
+    let _: bool = state.get_scheduled_tasks().set(vec![task]);
+    state.switch_center_view(WorkspaceCenterView::Schedules);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let report: UiAnomalyReport =
+        UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
+    assert_eq!(report.get_error_count(), 0, "{:?}", report.get_findings());
+    for (file_name, expected_lang) in [
+        ("run.sh", "bash"),
+        ("cfg.json", "json"),
+        ("Cargo.toml", "toml"),
+        ("spec.yaml", "yaml"),
+        ("index.html", "html"),
+    ] {
+        let sample_path: PathBuf = ws.join(file_name);
+        let _: Result<(), io::Error> = fs::write(&sample_path, "sample content\n");
+        let path_str: String = sample_path.to_string_lossy().to_string();
+        state.open_local_file_preview(&path_str, file_name);
+        let preview: FilePreviewPayload = state.get_file_preview().get_untracked().unwrap();
+        assert_eq!(preview.get_language(), expected_lang);
+    }
+    state.push_log(LogLevel::Error, "exec", "Build failed detail".to_string());
+    state.switch_center_view(WorkspaceCenterView::Terminal);
+    let _: FrameStats = settle_app_animations(&mut app);
+    if let Some((_, log_bounds)) = find_visible_text_bounds(&app, "Build failed detail") {
+        click_rect_center(&mut app, log_bounds);
+        let _: FrameStats = settle_app_animations(&mut app);
+        let term_report: UiAnomalyReport =
+            UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
+        assert_eq!(
+            term_report.get_error_count(),
+            0,
+            "{:?}",
+            term_report.get_findings()
+        );
+    }
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
 }

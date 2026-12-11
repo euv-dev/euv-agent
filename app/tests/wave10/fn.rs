@@ -493,7 +493,7 @@ fn wave10_live_render_euv_ui_webview_sheet_and_interactive_live_euv_app() {
             let (mut stream, _): (TcpStream, SocketAddr) = llm_listener.accept().unwrap();
             let _raw: String = read_full_http_request(&mut stream);
             let sse: String = if step == 0 {
-                let args_payload: &str = r#"{"type":"webview","title":"Example Site","url":"https://example.com","auto_open_sheet":true}"#;
+                let args_payload: &str = "{\"type\":\"webview\",\"title\":\"Example Site\",\"url\":\"https://example.com\",\"auto_open_sheet\":true}";
                 let args_escaped: String = to_string(args_payload).unwrap();
                 format!(
                     concat!(

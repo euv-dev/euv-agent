@@ -37,6 +37,36 @@ pub(crate) fn summarize_span_detail(raw: &str) -> String {
     collapsed.chars().take(DETAIL_MAX_CHARS).collect()
 }
 
+/// Clamps an evaluation score without panicking on non-finite values or inverted bounds.
+///
+/// # Arguments
+///
+/// - `f32` - Candidate score value.
+/// - `f32` - First bound, automatically ordered against the second bound.
+/// - `f32` - Second bound, automatically ordered against the first bound.
+///
+/// # Returns
+///
+/// - `f32` - Finite clamped score; non-finite bounds fall back to the remaining finite bound or zero.
+#[must_use]
+pub fn clamp_eval_score(value: f32, bound_a: f32, bound_b: f32) -> f32 {
+    let finite_a: Option<f32> = bound_a.is_finite().then_some(bound_a);
+    let finite_b: Option<f32> = bound_b.is_finite().then_some(bound_b);
+    let (lo, hi): (f32, f32) = match (finite_a, finite_b) {
+        (Some(a), Some(b)) if a <= b => (a, b),
+        (Some(a), Some(b)) => (b, a),
+        (Some(a), None) | (None, Some(a)) => (a, a),
+        (None, None) => (0.0, 0.0),
+    };
+    if value.is_nan() {
+        lo
+    } else if value.is_infinite() {
+        if value.is_sign_positive() { hi } else { lo }
+    } else {
+        value.clamp(lo, hi)
+    }
+}
+
 /// Converts recorded [`ReplaySpanRecord`] entries into normalized waterfall [`DynamicTraceSpan`] items.
 ///
 /// # Arguments

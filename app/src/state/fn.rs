@@ -317,13 +317,13 @@ pub(crate) fn align_trailing_tool_results_to_assistant(convo: &mut Vec<LlmChatMe
 ///
 /// # Arguments
 ///
-/// - `&(dyn std::any::Any + Send)` - Panic payload returned by `std::panic::catch_unwind`.
+/// - `&(dyn Any + Send)` - Panic payload returned by `catch_unwind`.
 ///
 /// # Returns
 ///
 /// - `String` - Extracted panic message or fallback label when payload is non-string.
 #[must_use]
-pub fn format_panic_payload(payload: &(dyn std::any::Any + Send)) -> String {
+pub fn format_panic_payload(payload: &(dyn Any + Send)) -> String {
     if let Some(msg) = payload.downcast_ref::<&str>() {
         (*msg).to_string()
     } else if let Some(msg) = payload.downcast_ref::<String>() {
@@ -333,7 +333,7 @@ pub fn format_panic_payload(payload: &(dyn std::any::Any + Send)) -> String {
     }
 }
 
-/// Runs a background LLM worker closure inside `std::panic::catch_unwind`, converting any unexpected panic into a structured `Err` diagnostic instead of disconnecting the worker channel.
+/// Runs a background LLM worker closure inside `catch_unwind`, converting any unexpected panic into a structured `Err` diagnostic instead of disconnecting the worker channel.
 ///
 /// # Arguments
 ///
@@ -346,7 +346,7 @@ pub fn run_guarded_llm_worker<WorkFn>(work: WorkFn) -> LlmTurnOutcome
 where
     WorkFn: FnOnce() -> LlmTurnOutcome,
 {
-    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)) {
+    match catch_unwind(AssertUnwindSafe(work)) {
         Ok(outcome) => outcome,
         Err(payload) => {
             let detail: String = format_panic_payload(payload.as_ref());
@@ -372,10 +372,10 @@ pub(crate) fn write_pcm16_mono_16k_wav(path: &Path, samples: &[i16]) -> io::Resu
     let sample_rate: u32 = 16_000;
     let byte_rate: u32 = sample_rate * 2;
     let mut header: [u8; 44] = [0u8; 44];
-    header[0..4].copy_from_slice(b"RIFF");
+    header[0..4].copy_from_slice(WAV_CHUNK_RIFF);
     header[4..8].copy_from_slice(&riff_size.to_le_bytes());
-    header[8..12].copy_from_slice(b"WAVE");
-    header[12..16].copy_from_slice(b"fmt ");
+    header[8..12].copy_from_slice(WAV_FORMAT_WAVE);
+    header[12..16].copy_from_slice(WAV_SUBCHUNK_FMT);
     header[16..20].copy_from_slice(&16u32.to_le_bytes());
     header[20..22].copy_from_slice(&1u16.to_le_bytes());
     header[22..24].copy_from_slice(&1u16.to_le_bytes());
@@ -383,7 +383,7 @@ pub(crate) fn write_pcm16_mono_16k_wav(path: &Path, samples: &[i16]) -> io::Resu
     header[28..32].copy_from_slice(&byte_rate.to_le_bytes());
     header[32..34].copy_from_slice(&2u16.to_le_bytes());
     header[34..36].copy_from_slice(&16u16.to_le_bytes());
-    header[36..40].copy_from_slice(b"data");
+    header[36..40].copy_from_slice(WAV_SUBCHUNK_DATA);
     header[40..44].copy_from_slice(&data_bytes.to_le_bytes());
     let mut file: File = File::create(path)?;
     file.write_all(&header)?;
@@ -2115,32 +2115,4 @@ pub(crate) fn format_command_call_target_label(command: &str) -> (&'static str, 
     } else {
         (CALL_SOURCE_SHELL, format!("$ {trimmed}"))
     }
-}
-
-/// Clamps `val` into the inclusive range spanned by `lo` and `hi` without ever panicking.
-///
-/// Unlike [`f32::clamp`], this helper tolerates inverted bounds (`hi < lo`, common on tiny, split-screen, foldable, or keyboard-open viewports) by swapping them, and maps non-finite inputs to the lower bound.
-///
-/// # Arguments
-///
-/// - `f32` - Value to clamp.
-/// - `f32` - First range bound (normally the minimum).
-/// - `f32` - Second range bound (normally the maximum).
-///
-/// # Returns
-///
-/// - `f32` - Finite value inside `[min(lo, hi), max(lo, hi)]`, or a finite fallback when bounds are non-finite.
-#[must_use]
-pub fn safe_clamp_f32(val: f32, lo: f32, hi: f32) -> f32 {
-    let lo_f: f32 = if lo.is_finite() { lo } else { 0.0 };
-    let hi_f: f32 = if hi.is_finite() { hi } else { lo_f };
-    let (min_b, max_b): (f32, f32) = if lo_f <= hi_f {
-        (lo_f, hi_f)
-    } else {
-        (hi_f, lo_f)
-    };
-    if !val.is_finite() {
-        return min_b;
-    }
-    val.clamp(min_b, max_b)
 }

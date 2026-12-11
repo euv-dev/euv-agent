@@ -1,6 +1,62 @@
 use super::*;
 
 #[test]
+fn safe_clamp_f32_handles_finite_normal_and_inverted_bounds() {
+    assert_eq!(safe_clamp_f32(5.0, 0.0, 10.0), 5.0);
+    assert_eq!(safe_clamp_f32(-1.0, 0.0, 10.0), 0.0);
+    assert_eq!(safe_clamp_f32(11.0, 0.0, 10.0), 10.0);
+    assert_eq!(safe_clamp_f32(5.0, 10.0, 0.0), 5.0);
+    assert_eq!(safe_clamp_f32(-1.0, 10.0, 0.0), 0.0);
+    assert_eq!(safe_clamp_f32(11.0, 10.0, 0.0), 10.0);
+}
+
+#[test]
+fn safe_clamp_f32_normalizes_non_finite_values() {
+    assert_eq!(safe_clamp_f32(f32::NAN, 0.0, 10.0), 0.0);
+    assert_eq!(safe_clamp_f32(f32::INFINITY, 0.0, 10.0), 10.0);
+    assert_eq!(safe_clamp_f32(f32::NEG_INFINITY, 0.0, 10.0), 0.0);
+    assert_eq!(safe_clamp_f32(f32::NAN, 10.0, 0.0), 0.0);
+    assert_eq!(safe_clamp_f32(f32::INFINITY, 10.0, 0.0), 10.0);
+    assert_eq!(safe_clamp_f32(f32::NEG_INFINITY, 10.0, 0.0), 0.0);
+}
+
+#[test]
+fn safe_clamp_f32_normalizes_non_finite_bounds() {
+    assert_eq!(safe_clamp_f32(5.0, f32::NAN, 10.0), 10.0);
+    assert_eq!(safe_clamp_f32(5.0, 0.0, f32::NAN), 0.0);
+    assert_eq!(safe_clamp_f32(5.0, f32::NAN, f32::NAN), 0.0);
+    assert_eq!(safe_clamp_f32(5.0, f32::INFINITY, 10.0), 10.0);
+    assert_eq!(safe_clamp_f32(5.0, 0.0, f32::NEG_INFINITY), 0.0);
+    assert_eq!(safe_clamp_f32(5.0, f32::NEG_INFINITY, f32::INFINITY), 0.0);
+}
+
+#[test]
+fn non_blocking_lock_helpers_return_none_after_bounded_contention() {
+    let lock: Arc<RwLock<u64>> = Arc::new(RwLock::new(7));
+    let holder: RwLockWriteGuard<'_, u64> = lock.try_write().unwrap();
+    let worker_lock: Arc<RwLock<u64>> = lock.clone();
+    let (tx, rx): (Sender<bool>, Receiver<bool>) = channel();
+    let worker: JoinHandle<()> = spawn(move || {
+        let read: Option<RwLockReadGuard<'_, u64>> = try_safe_rwlock_read(&worker_lock);
+        let write: Option<RwLockWriteGuard<'_, u64>> = try_safe_rwlock_write(&worker_lock);
+        assert!(tx.send(read.is_none() && write.is_none()).is_ok());
+    });
+    let bounded: bool = rx
+        .recv_timeout(Duration::from_secs(1))
+        .expect("non-blocking lock helpers must return after bounded retries");
+    assert!(bounded);
+    worker.join().expect("lock helper worker must exit");
+    drop(holder);
+    let read: RwLockReadGuard<'_, u64> = try_safe_rwlock_read(&lock).unwrap();
+    assert_eq!(*read, 7);
+    drop(read);
+    let mut write: RwLockWriteGuard<'_, u64> = try_safe_rwlock_write(&lock).unwrap();
+    *write = 9;
+    drop(write);
+    assert_eq!(*try_safe_rwlock_read(&lock).unwrap(), 9);
+}
+
+#[test]
 fn safe_rwlock_and_voice_phrase_cache_never_panic_on_contended_current_thread_tokio_runtime() {
     let lock: Arc<RwLock<u64>> = Arc::new(RwLock::new(1));
     let cache: VoicePhraseAudioCache = VoicePhraseAudioCache::new(8);

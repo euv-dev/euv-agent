@@ -59,6 +59,7 @@ use std::{
     net::{SocketAddr, TcpListener, TcpStream, UdpSocket},
     num::NonZeroUsize,
     panic::{AssertUnwindSafe, catch_unwind},
+    pin::Pin,
     process::{Child, ChildStdin, ChildStdout, Command, ExitStatus, Output, Stdio},
     ptr, slice,
     str::Lines,
@@ -114,6 +115,7 @@ use {
         runtime::{Builder, Handle, Runtime, RuntimeFlavor},
         sync::{
             Semaphore,
+            futures::Notified,
             mpsc::{UnboundedReceiver, UnboundedSender, error::SendError, unbounded_channel},
         },
         task::block_in_place,

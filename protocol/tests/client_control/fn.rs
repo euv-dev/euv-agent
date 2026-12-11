@@ -237,15 +237,12 @@ fn parses_all_client_control_tool_calls_and_executes_bridge() {
             .is_err()
     );
     let bridge: ClientControlBridge = ClientControlBridge::new(Arc::new(
-        |action: ClientControlAction| -> Result<serde_json::Value, String> {
-            Ok(serde_json::Value::String(action.tool_name().to_string()))
+        |action: ClientControlAction| -> Result<Value, String> {
+            Ok(Value::String(action.tool_name().to_string()))
         },
     ));
-    let out: serde_json::Value = bridge.execute(ClientControlAction::ListThreads).unwrap();
-    assert_eq!(
-        out,
-        serde_json::Value::String(TOOL_CLIENT_LIST_THREADS.to_string())
-    );
+    let out: Value = bridge.execute(ClientControlAction::ListThreads).unwrap();
+    assert_eq!(out, Value::String(TOOL_CLIENT_LIST_THREADS.to_string()));
 }
 
 #[test]

@@ -1,30 +1,61 @@
 use super::*;
 
-fn count_navigation_nodes(app: &App) -> usize {
-    app.get_scene().with_read(
+fn assert_mobile_navigation(app: &App) {
+    let (navigation_count, nav_tabs): (usize, Vec<(String, f32)>) = app.get_scene().with_read(
         |tree: &SceneTree| {
-            let mut count: usize = 0;
+            let mut nav_count: usize = 0;
+            let mut tabs: Vec<(String, f32)> = Vec::new();
             for (idx, node) in tree.get_nodes().iter().enumerate() {
                 if !node.get_alive() {
                     continue;
                 }
-                if node
-                    .a11y_props_ref()
-                    .is_some_and(|a: &A11yProps| a.get_role() == A11yRole::Navigation)
-                {
-                    let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
-                    if let Some(bounds) = tree.node_screen_bounds(nid)
-                        && bounds.get_width() > 0.0
-                        && bounds.get_height() > 0.0
-                    {
-                        count = count.saturating_add(1);
+                let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                if node.a11y_props_ref().is_some_and(|a: &A11yProps| {
+                    a.get_role() == A11yRole::Navigation && a.get_label() == SHELL_MOBILE_NAV_A11Y
+                }) {
+                    nav_count = nav_count.saturating_add(1);
+                    let mut stack: Vec<NodeId> = vec![nid];
+                    while let Some(current) = stack.pop() {
+                        let current_node: &SceneNode =
+                            tree.get_node(current).expect("navigation node");
+                        if let Some(a11y) = current_node.a11y_props_ref()
+                            && a11y.get_role() == A11yRole::Tab
+                            && let Some(bounds) = tree.node_screen_bounds(current)
+                        {
+                            tabs.push((a11y.get_label().to_string(), bounds.get_x()));
+                        }
+                        for child in tree.children_vec(current) {
+                            stack.push(child);
+                        }
                     }
                 }
             }
-            count
+            tabs.sort_by(|left: &(String, f32), right: &(String, f32)| left.1.total_cmp(&right.1));
+            (nav_count, tabs)
         },
-        0,
-    )
+        (0, Vec::new()),
+    );
+    assert_eq!(
+        navigation_count, 1,
+        "Mobile must render one bottom navigation dock"
+    );
+    let nav_labels: Vec<String> = nav_tabs
+        .into_iter()
+        .map(|(label, _): (String, f32)| label)
+        .collect();
+    let expected_labels: [String; 5] = [
+        SHELL_MOBILE_NAV_CHAT,
+        SHELL_MOBILE_NAV_WORKSPACE,
+        SHELL_MOBILE_NAV_TASKS,
+        SHELL_MOBILE_NAV_TOOLS,
+        SHELL_MOBILE_NAV_MORE,
+    ]
+    .map(|label: &str| label.to_string());
+    assert_eq!(
+        nav_labels.as_slice(),
+        expected_labels.as_slice(),
+        "Mobile bottom navigation must expose Chat Workspace Tasks Tools More in order"
+    );
 }
 
 fn scene_contains_a11y_label(app: &App, needle: &str) -> bool {
@@ -130,7 +161,7 @@ fn plugins_center_core_lock_mobile_no_bottom_nav_and_ui_anomalies() {
         state.select_plugin_view(VIEW_ID_CORE_PLUGINS);
         assert_zero_anomalies(&mut app, &format!("Plugins Center Light {platform:?}"));
         if is_mobile {
-            assert_eq!(count_navigation_nodes(&app), 0);
+            assert_mobile_navigation(&app);
         }
         for tab in [1_usize, 2_usize, 3_usize, 0_usize] {
             let _: bool = state.get_plugin_filter_tab().set(tab);
@@ -150,11 +181,8 @@ fn plugins_center_core_lock_mobile_no_bottom_nav_and_ui_anomalies() {
             ] {
                 state.select_plugin_view(vid);
                 let _: FrameStats = app.step_frame().unwrap();
-                assert_eq!(
-                    count_navigation_nodes(&app),
-                    0,
-                    "Mobile view {vid} must not mount a bottom navigation bar"
-                );
+                assert_zero_anomalies(&mut app, &format!("Mobile view {vid} {platform:?}"));
+                assert_mobile_navigation(&app);
             }
         }
     }

@@ -328,7 +328,7 @@ fn guarded_llm_worker_catches_panics_as_structured_diagnostics() {
     .unwrap_err();
     assert!(string_err.contains("index out of bounds: 99"));
     let non_str_err: String = run_guarded_llm_worker(|| -> LlmTurnOutcome {
-        std::panic::panic_any(404_u32);
+        panic_any(404_u32);
     })
     .unwrap_err();
     assert!(non_str_err.contains(MSG_LLM_UNKNOWN_PANIC));
@@ -353,12 +353,11 @@ fn panicked_worker_surfaces_panic_message_and_preserves_partial_stream() {
     let worker: JoinHandle<()> = spawn(move || {
         let tx_stream: Sender<LlmStreamEvent> = tx.clone();
         let outcome: LlmTurnOutcome = run_guarded_llm_worker(move || {
-            let _: Result<(), std::sync::mpsc::SendError<LlmStreamEvent>> =
+            let _: Result<(), SendError<LlmStreamEvent>> =
                 tx_stream.send(LlmStreamEvent::Delta("已生成的部分回复内容".to_string()));
             panic!("synthetic worker crash");
         });
-        let _: Result<(), std::sync::mpsc::SendError<LlmStreamEvent>> =
-            tx.send(LlmStreamEvent::Completed(outcome));
+        let _: Result<(), SendError<LlmStreamEvent>> = tx.send(LlmStreamEvent::Completed(outcome));
     });
     wait_for_llm_turn_idle(&state);
     worker.join().unwrap();

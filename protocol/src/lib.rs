@@ -36,10 +36,12 @@ pub use {
 };
 
 use std::{
+    cmp::Ordering,
     collections::BTreeMap,
     fmt::{self, Debug, Formatter},
     io::{self, Read, Write},
-    str::{Chars, SplitWhitespace},
+    num::ParseFloatError,
+    str::{Chars, Split, SplitWhitespace},
     sync::Arc,
 };
 

@@ -14,7 +14,7 @@ thread_local! {
     /// Tracks whether the hidden browser IME proxy `<input>` is currently focused.
     pub(crate) static WEB_AGENT_IME_ACTIVE: Cell<bool> = const { Cell::new(false) };
     /// Retained browser `requestAnimationFrame` callback cancelled on background and restarted on foreground.
-    pub(crate) static WEB_AGENT_RAF_CALLBACK: RefCell<Option<Closure<dyn FnMut(f64)>>> = const { RefCell::new(None) };
+    pub(crate) static WEB_AGENT_RAF_CALLBACK: RefCell<Option<WebRafCallback>> = const { RefCell::new(None) };
     /// Active browser `requestAnimationFrame` handle (`None` while idle or background-frozen so 0 frames fire).
     pub(crate) static WEB_AGENT_RAF_ID: Cell<Option<i32>> = const { Cell::new(None) };
     /// Last browser rAF timestamp in milliseconds (`0.0` on boot or resume to prevent `dt` spikes).

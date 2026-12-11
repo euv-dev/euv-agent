@@ -109,7 +109,7 @@ impl ThinkTagStreamSplitter {
             };
             let found_pos: Option<usize> = self.get_pending().find(target_tag);
             if let Some(pos) = found_pos {
-                let buf: String = std::mem::take(self.get_mut_pending());
+                let buf: String = take(self.get_mut_pending());
                 let before: &str = &buf[..pos];
                 let after: &str = &buf[pos + target_tag.len()..];
                 if currently_thinking {
@@ -128,7 +128,7 @@ impl ThinkTagStreamSplitter {
             let total_len: usize = self.get_pending().len();
             let safe_len: usize = total_len.saturating_sub(hold);
             if safe_len > 0 {
-                let buf: String = std::mem::take(self.get_mut_pending());
+                let buf: String = take(self.get_mut_pending());
                 let safe: &str = &buf[..safe_len];
                 let tail: &str = &buf[safe_len..];
                 if currently_thinking {
@@ -151,7 +151,7 @@ impl ThinkTagStreamSplitter {
     where
         ChunkFn: FnMut(bool, &str),
     {
-        let remaining: String = std::mem::take(self.get_mut_pending());
+        let remaining: String = take(self.get_mut_pending());
         if remaining.is_empty() {
             return;
         }

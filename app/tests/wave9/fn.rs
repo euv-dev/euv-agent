@@ -579,7 +579,7 @@ fn wave9_background_continuity_and_foreground_resume_ui_sync() {
     seed_sample_workspace(&ws);
     let listener: TcpListener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr: SocketAddr = listener.local_addr().unwrap();
-    let srv: std::thread::JoinHandle<()> = std::thread::spawn(move || {
+    let srv: JoinHandle<()> = spawn(move || {
         if let Ok((mut stream, _)) = listener.accept() {
             let mut buf: [u8; 4096] = [0_u8; 4096];
             let _: io::Result<usize> = stream.read(&mut buf);
@@ -652,9 +652,10 @@ fn wave9_button_layout_parity_zero_drawer_close_builtin_icons_and_native_workspa
     let ws_alt: PathBuf = make_app_temp_dir("wave9-ux-parity-alt");
     seed_sample_workspace(&ws);
     seed_sample_workspace(&ws_alt);
-    let viewports: [(PlatformKind, u32, u32); 3] = [
+    let viewports: [(PlatformKind, u32, u32); 4] = [
         (PlatformKind::Android, 360, 800),
         (PlatformKind::IpadOs, 768, 1024),
+        (PlatformKind::IpadOs, 1024, 768),
         (PlatformKind::MacOs, 1280, 820),
     ];
     for (platform, vw, vh) in viewports.into_iter() {
@@ -754,7 +755,25 @@ fn wave9_button_layout_parity_zero_drawer_close_builtin_icons_and_native_workspa
             click_at(&mut app, 8.0, 200.0);
             let _: FrameStats = settle_app_animations(&mut app);
             assert!(!state.get_mobile_files_drawer_open().get_untracked());
-        } else {
+        } else if vw >= 1280 {
+            let files_btn: NodeId = find_node_by_a11y_label(&app, SHELL_BTN_FILES)
+                .expect("Explorer Files toggle button");
+            let files_center: (f32, f32) = app
+                .get_scene()
+                .with_read(
+                    |tree: &SceneTree| {
+                        tree.node_screen_bounds(files_btn).map(|b: Rect| {
+                            (
+                                b.get_x() + b.get_width() * 0.5,
+                                b.get_y() + b.get_height() * 0.5,
+                            )
+                        })
+                    },
+                    None,
+                )
+                .expect("Files toggle bounds");
+            click_at(&mut app, files_center.0, files_center.1);
+            let _: FrameStats = settle_app_animations(&mut app);
             let picker_invoked: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
             let picker_flag: Arc<AtomicBool> = Arc::clone(&picker_invoked);
             state.register_android_folder_picker_callback(move || {

@@ -165,6 +165,45 @@ pub const SHELL_DESKTOP_FILES_SPLIT_WIDTH_PX: f32 = 248.0;
 /// Minimum Desktop viewport width required to keep both files tree and split code viewer docked simultaneously (`1180px`).
 pub const SHELL_DESKTOP_HIDE_TREE_WHEN_CODE_BELOW_PX: f32 = 1180.0;
 
+/// Minimum viewport width in logical pixels where Desktop may mount persistent sidebars (`1280px`).
+pub const SHELL_DESKTOP_DOCKED_MIN_PX: f32 = 1280.0;
+
+/// Content height in logical pixels for the responsive Mobile bottom navigation dock (`64px`).
+pub const SHELL_MOBILE_NAV_HEIGHT_PX: f32 = 64.0;
+
+/// Accessibility label for the responsive Mobile primary navigation dock.
+pub const SHELL_MOBILE_NAV_A11Y: &str = "Primary navigation";
+
+/// Mobile bottom navigation destination label for Chat.
+pub const SHELL_MOBILE_NAV_CHAT: &str = "Chat";
+
+/// Mobile bottom navigation destination label for Workspace files.
+pub const SHELL_MOBILE_NAV_WORKSPACE: &str = "Workspace";
+
+/// Mobile bottom navigation destination label for scheduled tasks and swarm work.
+pub const SHELL_MOBILE_NAV_TASKS: &str = "Tasks";
+
+/// Mobile bottom navigation destination label for skills, memory, and voice tools.
+pub const SHELL_MOBILE_NAV_TOOLS: &str = "Tools";
+
+/// Mobile bottom navigation destination label for secondary app actions.
+pub const SHELL_MOBILE_NAV_MORE: &str = "More";
+
+/// Mobile navigation route key for the Workspace files destination.
+pub const SHELL_MOBILE_ROUTE_WORKSPACE: &str = "workspace";
+
+/// Mobile navigation route key for the Tasks destination.
+pub const SHELL_MOBILE_ROUTE_TASKS: &str = "tasks";
+
+/// Mobile navigation route key for the More menu destination.
+pub const SHELL_MOBILE_ROUTE_MORE: &str = "more";
+
+/// Accessibility label for the Mobile More actions menu.
+pub const SHELL_MOBILE_MORE_MENU_A11Y: &str = "More destinations";
+
+/// Accessible label for opening the Plugins Center from the Mobile More menu.
+pub const SHELL_BTN_PLUGINS: &str = "Plugins";
+
 /// Left/right screen edge zone width in logical pixels that arms edge-swipe drawer opening (`32px`).
 pub const SHELL_SWIPE_EDGE_ZONE_PX: f32 = 32.0;
 

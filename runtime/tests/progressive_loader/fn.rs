@@ -114,6 +114,42 @@ fn local_mcp_discovery_reads_json_and_toml_without_exposing_secret_values() {
 }
 
 #[test]
+fn local_mcp_toml_flushes_server_env_and_unrelated_sections() {
+    let ws: PathBuf = make_temp_dir("mcp-toml-flush-ws");
+    let home: PathBuf = make_temp_dir("mcp-toml-flush-home");
+    fs::create_dir_all(home.join(".codex")).unwrap();
+    fs::write(
+        home.join(".codex/config.toml"),
+        "[mcp_servers.first]\ncommand = \"node\"\nargs = [\"first.js\"]\n[mcp_servers.second.env]\nTOKEN = \"secret\"\n[mcp_servers.third]\ncommand = \"python\"\ndisabled = true\n[unrelated]\nvalue = \"ignored\"\n",
+    )
+    .unwrap();
+    let state: ProgressiveContextState = scan_tier0_metadata(&ws, Some(&home));
+    assert_eq!(state.get_mcp_servers().len(), 3);
+    let second: &DiscoveredMcpServer = state
+        .get_mcp_servers()
+        .iter()
+        .find(|server: &&DiscoveredMcpServer| server.get_name() == "second")
+        .unwrap();
+    assert_eq!(second.get_env_keys(), &vec!["TOKEN".to_string()]);
+    let first: &DiscoveredMcpServer = state
+        .get_mcp_servers()
+        .iter()
+        .find(|server: &&DiscoveredMcpServer| server.get_name() == "first")
+        .unwrap();
+    assert_eq!(first.get_command_or_url(), "node");
+    assert_eq!(first.get_args(), &vec!["first.js".to_string()]);
+    let third: &DiscoveredMcpServer = state
+        .get_mcp_servers()
+        .iter()
+        .find(|server: &&DiscoveredMcpServer| server.get_name() == "third")
+        .unwrap();
+    assert_eq!(third.get_command_or_url(), "python");
+    assert!(third.get_disabled());
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&home);
+}
+
+#[test]
 fn plugin_skill_packs_register_tier0_and_load_tier1_tier2_without_builtins() {
     let root: PathBuf = make_temp_dir("plugin-skill-packs");
     let plugin_dir: PathBuf = root.join("sample-plugin");

@@ -18,6 +18,7 @@ pub use {dynamic_loader::*, event_bus::*, registry::*, sdk::*};
 use std::{
     collections::{BTreeMap, HashMap},
     ffi::OsStr,
+    mem,
     path::{Path, PathBuf},
     sync::Arc,
 };

@@ -104,19 +104,21 @@ impl MemoryPlugin {
     ///
     /// # Returns
     ///
-    /// - `MemoryEntry` - Newly stored memory entry.
-    pub fn remember_entry(&mut self, category: String, content: String) -> MemoryEntry {
+    /// - `Result<MemoryEntry, PluginActionError>` - Newly stored entry or persistence error.
+    pub fn remember_entry(
+        &mut self,
+        category: String,
+        content: String,
+    ) -> Result<MemoryEntry, PluginActionError> {
         let seq: u64 = self.get_store().get_next_seq().max(1);
         let id: String = format!("{MEMORY_ID_PREFIX}{seq}");
         let entry: MemoryEntry = MemoryEntry::new(id, category, content, current_epoch_ms(), 0);
-        {
-            let store: &mut MemoryStoreFile = self.get_mut_store();
-            let _: &mut MemoryStoreFile = store.set_next_seq(seq.saturating_add(1));
-            store.get_mut_entries().push(entry.clone());
-        }
-        let _: Result<(), PluginActionError> =
-            save_memory_store(self.get_storage_path(), self.get_store());
-        entry
+        let mut store: MemoryStoreFile = self.get_store().clone();
+        let _: &mut MemoryStoreFile = store.set_next_seq(seq.saturating_add(1));
+        store.get_mut_entries().push(entry.clone());
+        save_memory_store(self.get_storage_path(), &store)?;
+        let _: &mut MemoryPlugin = self.set_store(store);
+        Ok(entry)
     }
 
     /// Searches and ranks stored memory entries matching `query`, updating recall counts.
@@ -127,8 +129,11 @@ impl MemoryPlugin {
     ///
     /// # Returns
     ///
-    /// - `Vec<(u32, MemoryEntry)>` - Ranked `(score, entry)` pairs sorted descending by score.
-    pub fn recall_entries(&mut self, query: &str) -> Vec<(u32, MemoryEntry)> {
+    /// - `Result<Vec<(u32, MemoryEntry)>, PluginActionError>` - Ranked matches or persistence error.
+    pub fn recall_entries(
+        &mut self,
+        query: &str,
+    ) -> Result<Vec<(u32, MemoryEntry)>, PluginActionError> {
         let query_lower: String = query.trim().to_ascii_lowercase();
         let terms: Vec<String> = tokenize_memory_query(query);
         let mut matched_indices: Vec<(u32, usize)> = Vec::new();
@@ -141,19 +146,20 @@ impl MemoryPlugin {
         matched_indices.sort_by(|a: &(u32, usize), b: &(u32, usize)| {
             b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1))
         });
+        let mut store: MemoryStoreFile = self.get_store().clone();
         let mut out: Vec<(u32, MemoryEntry)> = Vec::new();
         for (score, idx) in matched_indices.iter() {
-            if let Some(entry) = self.get_mut_store().get_mut_entries().get_mut(*idx) {
+            if let Some(entry) = store.get_mut_entries().get_mut(*idx) {
                 let next_count: u64 = entry.get_recall_count().saturating_add(1);
                 let _: &mut MemoryEntry = entry.set_recall_count(next_count);
                 out.push((*score, entry.clone()));
             }
         }
         if !out.is_empty() {
-            let _: Result<(), PluginActionError> =
-                save_memory_store(self.get_storage_path(), self.get_store());
+            save_memory_store(self.get_storage_path(), &store)?;
+            let _: &mut MemoryPlugin = self.set_store(store);
         }
-        out
+        Ok(out)
     }
 
     /// Removes a memory entry matching `id` (or clears all entries when `id` equals `"all"`).
@@ -164,23 +170,24 @@ impl MemoryPlugin {
     ///
     /// # Returns
     ///
-    /// - `usize` - Number of removed memory entries.
-    pub fn forget_entry(&mut self, id: &str) -> usize {
+    /// - `Result<usize, PluginActionError>` - Removed entry count or persistence error.
+    pub fn forget_entry(&mut self, id: &str) -> Result<usize, PluginActionError> {
         let target: &str = id.trim();
         let before: usize = self.get_store().get_entries().len();
+        let mut store: MemoryStoreFile = self.get_store().clone();
         if target.eq_ignore_ascii_case(ARG_ALL) {
-            self.get_mut_store().get_mut_entries().clear();
+            store.get_mut_entries().clear();
         } else {
-            self.get_mut_store()
+            store
                 .get_mut_entries()
                 .retain(|entry: &MemoryEntry| !entry.get_id().eq_ignore_ascii_case(target));
         }
-        let removed: usize = before.saturating_sub(self.get_store().get_entries().len());
+        let removed: usize = before.saturating_sub(store.get_entries().len());
         if removed > 0 {
-            let _: Result<(), PluginActionError> =
-                save_memory_store(self.get_storage_path(), self.get_store());
+            save_memory_store(self.get_storage_path(), &store)?;
+            let _: &mut MemoryPlugin = self.set_store(store);
         }
-        removed
+        Ok(removed)
     }
 
     /// Builds a [`DynamicUiBlock::MetricGrid`] summarizing stored memory counts.
@@ -359,7 +366,20 @@ impl AgentPlugin for MemoryPlugin {
                         Some(VIEW_ID_MEMORY),
                     ));
                 }
-                let saved: MemoryEntry = self.remember_entry(category, content);
+                let saved: MemoryEntry = match self.remember_entry(category, content) {
+                    Ok(entry) => entry,
+                    Err(error) => {
+                        let summary: String = error.summary();
+                        return Some(make_callout_result(
+                            false,
+                            summary.clone(),
+                            CALLOUT_MEMORY_TITLE,
+                            summary,
+                            DynamicTone::Destructive,
+                            Some(VIEW_ID_MEMORY),
+                        ));
+                    }
+                };
                 let callout: DynamicUiBlock = DynamicUiBlock::Callout {
                     title: CALLOUT_MEMORY_TITLE.to_string(),
                     description: format!(
@@ -386,7 +406,20 @@ impl AgentPlugin for MemoryPlugin {
                 Some(res)
             }
             CMD_RECALL => {
-                let matches: Vec<(u32, MemoryEntry)> = self.recall_entries(args);
+                let matches: Vec<(u32, MemoryEntry)> = match self.recall_entries(args) {
+                    Ok(matches) => matches,
+                    Err(error) => {
+                        let summary: String = error.summary();
+                        return Some(make_callout_result(
+                            false,
+                            summary.clone(),
+                            CALLOUT_MEMORY_TITLE,
+                            summary,
+                            DynamicTone::Destructive,
+                            Some(VIEW_ID_MEMORY),
+                        ));
+                    }
+                };
                 let metrics: DynamicUiBlock = self.build_metric_block(Some(matches.len()));
                 let table: DynamicUiBlock = Self::build_recall_table(&matches);
                 let markdown: String = if matches.is_empty() {
@@ -411,7 +444,20 @@ impl AgentPlugin for MemoryPlugin {
                         Some(VIEW_ID_MEMORY),
                     ));
                 }
-                let removed: usize = self.forget_entry(args);
+                let removed: usize = match self.forget_entry(args) {
+                    Ok(removed) => removed,
+                    Err(error) => {
+                        let summary: String = error.summary();
+                        return Some(make_callout_result(
+                            false,
+                            summary.clone(),
+                            CALLOUT_MEMORY_TITLE,
+                            summary,
+                            DynamicTone::Destructive,
+                            Some(VIEW_ID_MEMORY),
+                        ));
+                    }
+                };
                 if removed == 0 {
                     return Some(make_callout_result(
                         false,
@@ -481,7 +527,10 @@ impl AgentPlugin for MemoryPlugin {
                 };
                 let category: String = extract_json_string(args_json, JSON_KEY_CATEGORY)
                     .unwrap_or_else(|| CATEGORY_FACT.to_string());
-                let saved: MemoryEntry = self.remember_entry(category, content);
+                let saved: MemoryEntry = match self.remember_entry(category, content) {
+                    Ok(entry) => entry,
+                    Err(error) => return Some(PluginToolCallResult::new(false, error.summary())),
+                };
                 let payload: String = to_string(&saved).unwrap_or_else(|_| saved.get_id().clone());
                 let mut res: PluginToolCallResult = PluginToolCallResult::new(true, payload);
                 let _: &mut PluginToolCallResult =
@@ -489,9 +538,16 @@ impl AgentPlugin for MemoryPlugin {
                 Some(res)
             }
             TOOL_MEMORY_RECALL => {
-                let query: String =
-                    extract_json_string(args_json, JSON_KEY_MEMORY_QUERY).unwrap_or_default();
-                let matches: Vec<(u32, MemoryEntry)> = self.recall_entries(&query);
+                let Some(query) = extract_json_string(args_json, JSON_KEY_MEMORY_QUERY) else {
+                    return Some(PluginToolCallResult::new(
+                        false,
+                        format!("Missing `{JSON_KEY_MEMORY_QUERY}` argument."),
+                    ));
+                };
+                let matches: Vec<(u32, MemoryEntry)> = match self.recall_entries(&query) {
+                    Ok(matches) => matches,
+                    Err(error) => return Some(PluginToolCallResult::new(false, error.summary())),
+                };
                 let entries: Vec<MemoryEntry> = matches
                     .iter()
                     .map(|(_, entry): &(u32, MemoryEntry)| entry.clone())
@@ -509,7 +565,10 @@ impl AgentPlugin for MemoryPlugin {
                         format!("Missing `{JSON_KEY_ID}` argument."),
                     ));
                 };
-                let removed: usize = self.forget_entry(&id);
+                let removed: usize = match self.forget_entry(&id) {
+                    Ok(removed) => removed,
+                    Err(error) => return Some(PluginToolCallResult::new(false, error.summary())),
+                };
                 let ok: bool = removed > 0;
                 Some(PluginToolCallResult::new(
                     ok,

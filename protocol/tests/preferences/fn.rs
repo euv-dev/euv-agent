@@ -1,6 +1,19 @@
 use super::*;
 
 #[test]
+fn clean_defaults_focus_chat_and_hide_verbose_telemetry() {
+    let defaults: UserPreferences = UserPreferences::default();
+    assert!(defaults.get_default_left_pane_open());
+    assert!(!defaults.get_default_right_pane_open());
+    assert_eq!(defaults.get_output_level(), ChatOutputLevel::AiOnly);
+    let telemetry: TelemetryVisibility = defaults.get_telemetry();
+    assert!(!telemetry.get_show_composer_telemetry());
+    assert!(!telemetry.get_show_message_tokens());
+    assert!(!telemetry.get_show_elapsed_time());
+    assert!(!telemetry.get_show_active_skills_badge());
+}
+
+#[test]
 fn user_preferences_defaults_sanitizes_and_deserializes_partial_json() {
     let defaults: UserPreferences = UserPreferences::default();
     assert_eq!(defaults.get_design_scheme(), DEFAULT_DESIGN_SCHEME);
@@ -10,7 +23,7 @@ fn user_preferences_defaults_sanitizes_and_deserializes_partial_json() {
     assert_eq!(defaults.get_font_scale(), FontScalePreset::Scale100);
     assert_eq!(defaults.get_sidebar_width_px(), DEFAULT_SIDEBAR_WIDTH_PX);
     assert!(defaults.get_custom_system_persona().is_empty());
-    assert!(defaults.get_telemetry().get_show_composer_telemetry());
+    assert!(!defaults.get_telemetry().get_show_composer_telemetry());
     assert_eq!(FontScalePreset::Scale90.factor(), FONT_SCALE_90_FACTOR);
     assert_eq!(FontScalePreset::Scale110.factor(), FONT_SCALE_110_FACTOR);
     assert_eq!(
@@ -114,7 +127,7 @@ fn app_locale_defaults_to_auto_and_roundtrips_json() {
 #[test]
 fn chat_output_level_defaults_filters_cycles_and_roundtrips_backward_compat() {
     let defaults: UserPreferences = UserPreferences::default();
-    assert_eq!(defaults.get_output_level(), ChatOutputLevel::FullProcess);
+    assert_eq!(defaults.get_output_level(), ChatOutputLevel::AiOnly);
     assert!(ChatOutputLevel::FullProcess.shows_reasoning());
     assert!(ChatOutputLevel::FullProcess.shows_tool_calls());
     assert!(ChatOutputLevel::FullProcess.shows_message_tokens());
@@ -142,11 +155,128 @@ fn chat_output_level_defaults_filters_cycles_and_roundtrips_backward_compat() {
     assert_eq!(ChatOutputLevel::AiOnly.next(), ChatOutputLevel::FullProcess);
     let legacy: UserPreferences =
         from_str::<UserPreferences>(r#"{"design_scheme":"shadcn","theme_mode":"dark"}"#).unwrap();
-    assert_eq!(legacy.get_output_level(), ChatOutputLevel::FullProcess);
+    assert_eq!(legacy.get_output_level(), ChatOutputLevel::AiOnly);
     let mut customized: UserPreferences = UserPreferences::default();
     let _: &mut UserPreferences = customized.set_output_level(ChatOutputLevel::AiOnly);
     let raw: String = to_string(&customized).unwrap();
     assert!(raw.contains("\"output_level\":\"ai_only\""));
     let roundtripped: UserPreferences = from_str::<UserPreferences>(&raw).unwrap();
     assert_eq!(roundtripped.get_output_level(), ChatOutputLevel::AiOnly);
+}
+
+#[test]
+fn preferences_defaults_and_partial_json_roundtrip_with_quiet_ux() {
+    let defaults: UserPreferences = UserPreferences::default();
+    let encoded: String = to_string(&defaults).unwrap();
+    let decoded: UserPreferences = from_str(&encoded).unwrap();
+    assert_eq!(decoded, defaults);
+    let empty: UserPreferences = from_str("{}").unwrap();
+    assert_eq!(empty, defaults);
+    assert_eq!(ChatOutputLevel::default(), ChatOutputLevel::AiOnly);
+    assert_eq!(
+        TelemetryVisibility::default(),
+        TelemetryVisibility::new(false, false, false, false)
+    );
+    let partial: UserPreferences = from_str(
+        r#"{"default_right_pane_open":true,"output_level":"full_process","telemetry":{"show_message_tokens":true}}"#,
+    )
+    .unwrap();
+    assert!(partial.get_default_right_pane_open());
+    assert_eq!(partial.get_output_level(), ChatOutputLevel::FullProcess);
+    assert!(partial.get_telemetry().get_show_message_tokens());
+    assert!(!partial.get_telemetry().get_show_composer_telemetry());
+    assert!(!partial.get_telemetry().get_show_elapsed_time());
+    assert!(!partial.get_telemetry().get_show_active_skills_badge());
+    let partial_encoded: String = to_string(&partial).unwrap();
+    let partial_decoded: UserPreferences = from_str(&partial_encoded).unwrap();
+    assert_eq!(partial_decoded, partial);
+}
+
+#[test]
+fn preferences_preserve_legacy_verbose_opt_ins_and_reject_invalid_values() {
+    let legacy: UserPreferences = from_str(
+        r#"{"default_left_pane_open":false,"default_right_pane_open":true,"output_level":"full_process","telemetry":{"show_composer_telemetry":true,"show_message_tokens":true,"show_elapsed_time":true,"show_active_skills_badge":true}}"#,
+    )
+    .unwrap();
+    assert!(!legacy.get_default_left_pane_open());
+    assert!(legacy.get_default_right_pane_open());
+    assert_eq!(legacy.get_output_level(), ChatOutputLevel::FullProcess);
+    let telemetry: TelemetryVisibility = legacy.get_telemetry();
+    assert!(telemetry.get_show_composer_telemetry());
+    assert!(telemetry.get_show_message_tokens());
+    assert!(telemetry.get_show_elapsed_time());
+    assert!(telemetry.get_show_active_skills_badge());
+    let encoded: String = to_string(&legacy).unwrap();
+    let decoded: UserPreferences = from_str(&encoded).unwrap();
+    assert_eq!(decoded, legacy);
+    let invalid: [&str; 3] = [
+        r#"{"output_level":"everything"}"#,
+        r#"{"telemetry":{"show_message_tokens":"yes"}}"#,
+        r#"{"ui_locale":"not-a-locale"}"#,
+    ];
+    for raw in invalid {
+        assert!(from_str::<UserPreferences>(raw).is_err(), "{raw}");
+    }
+}
+
+#[test]
+fn preferences_sanitize_empty_unknown_and_non_finite_values() {
+    let mut dirty: UserPreferences = UserPreferences::default();
+    let _: &mut UserPreferences = dirty
+        .set_design_scheme("  ".to_string())
+        .set_theme_mode("unknown".to_string());
+    let clean: UserPreferences = dirty.sanitized();
+    assert_eq!(clean.get_design_scheme(), DEFAULT_DESIGN_SCHEME);
+    assert_eq!(clean.get_theme_mode(), DEFAULT_THEME_MODE);
+    let widths: [(f32, f32); 4] = [
+        (f32::NAN, DEFAULT_SIDEBAR_WIDTH_PX),
+        (f32::INFINITY, DEFAULT_SIDEBAR_WIDTH_PX),
+        (MIN_SIDEBAR_WIDTH_PX - 50.0, MIN_SIDEBAR_WIDTH_PX),
+        (MAX_SIDEBAR_WIDTH_PX + 50.0, MAX_SIDEBAR_WIDTH_PX),
+    ];
+    for (raw, expected) in widths {
+        let mut candidate: UserPreferences = UserPreferences::default();
+        let _: &mut UserPreferences = candidate
+            .set_sidebar_width_px(raw)
+            .set_theme_mode("  DARK  ".to_string());
+        let sanitized: UserPreferences = candidate.sanitized();
+        assert_eq!(sanitized.get_sidebar_width_px(), expected);
+        assert!(sanitized.is_dark_mode());
+    }
+}
+
+#[test]
+fn preference_enum_helpers_cover_locale_aliases_and_layout_presets() {
+    let locales: [(&str, Option<AppLocale>); 18] = [
+        ("", None),
+        (" AUTO ", Some(AppLocale::Auto)),
+        ("EN", Some(AppLocale::En)),
+        ("zh_TW", Some(AppLocale::ZhTw)),
+        ("zh-HK", Some(AppLocale::ZhTw)),
+        ("zh-MO", Some(AppLocale::ZhTw)),
+        ("zh-Hant", Some(AppLocale::ZhTw)),
+        ("zh", Some(AppLocale::ZhCn)),
+        ("zh-CN", Some(AppLocale::ZhCn)),
+        ("zh-Hans", Some(AppLocale::ZhCn)),
+        ("ja", Some(AppLocale::Ja)),
+        ("ko", Some(AppLocale::Ko)),
+        ("es", Some(AppLocale::Es)),
+        ("fr", Some(AppLocale::Fr)),
+        ("de", Some(AppLocale::De)),
+        ("pt", Some(AppLocale::Pt)),
+        ("ru", Some(AppLocale::Ru)),
+        ("unknown", None),
+    ];
+    for (raw, expected) in locales {
+        assert_eq!(AppLocale::from_tag_loose(raw), expected, "{raw}");
+    }
+    assert_eq!(FontScalePreset::Scale100.factor(), FONT_SCALE_100_FACTOR);
+    assert_eq!(
+        ReadingLaneWidth::Standard.max_width_px(),
+        Some(READING_LANE_STANDARD_PX)
+    );
+    assert_eq!(
+        ReadingLaneWidth::Wide.max_width_px(),
+        Some(READING_LANE_WIDE_PX)
+    );
 }

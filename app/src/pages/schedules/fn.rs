@@ -146,18 +146,18 @@ fn mount_policy_selector_group(
 ) -> NodeId {
     let pal: ThemePalette = tokens.get_palette();
     let lbl_style: Style = style! {
-        FontSize::new(11.0)
-        FontWeight::Medium
-        TextColor::new(pal.get_muted_foreground())
+        Text::Size(Length::Number(11.0))
+        Text::Weight(FontWeight::Medium)
+        Text::Color(pal.get_muted_foreground())
     };
     let wrap_style: Style = style! {
-        FlexGrow::new(1.0)
-        FlexShrink::new(1.0)
-        FlexBasis::new(Length::Px(width_px))
-        MinWidth::new(Length::Px(150.0))
-        MaxWidth::new(Length::Percent(100.0))
-        FlexDirection::Column
-        Gap::new(4.0)
+        Flex::Grow(FlexFactor::One)
+        Flex::Shrink(FlexFactor::One)
+        Flex::Basis(Length::Number(width_px))
+        Width::Min(Length::Number(150.0))
+        Width::Max(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Column)
+        Space::Gap(Length::Number(4.0))
     };
     let label_text: String = label.to_string();
     view! {
@@ -219,20 +219,20 @@ fn mount_run_history_item(
         retry_suffix
     );
     let summary_style: Style = style! {
-        FontFamily::Monospace
-        FontSize::new(11.0)
-        TextColor::new(lp.get_foreground())
-        FlexGrow::new(1.0)
-        FlexShrink::new(1.0)
-        MinWidth::new(Length::Px(0.0))
-        Overflow::Hidden
-        TextOverflow::Ellipsis
+        Text::Family(FontFamily::Monospace)
+        Text::Size(Length::Number(11.0))
+        Text::Color(lp.get_foreground())
+        Flex::Grow(FlexFactor::One)
+        Flex::Shrink(FlexFactor::One)
+        Width::Min(Length::Number(0.0))
+        Layout::Overflow(Overflow::Hidden)
+        Text::Overflow(TextOverflow::Ellipsis)
     };
     let chevron_style: Style = style! {
-        Width::new(Length::Px(SCHED_CHEVRON_PX))
-        Height::new(Length::Px(SCHED_CHEVRON_PX))
-        FlexShrink::new(0.0)
-        PointerEvents::None
+        Width::Size(Length::Number(SCHED_CHEVRON_PX))
+        Height::Size(Length::Number(SCHED_CHEVRON_PX))
+        Flex::Shrink(FlexFactor::None)
+        Interact::PointerEvents(PointerEvents::None)
     };
     let init_tok: ThemeTokens = live_tokens_untracked(tokens);
     let paint_chevron = move |bounds: Rect, dl: &mut DisplayList| {
@@ -242,7 +242,7 @@ fn mount_run_history_item(
         draw_disclosure_chevron(is_expanded, bounds, dl, fg);
     };
     let rid_toggle: String = record.get_run_id().clone();
-    let on_toggle_run = move |_: &UiEvent| {
+    let on_toggle_run = move |_: &Event| {
         let mut next: BTreeSet<String> = expanded_run_ids.get_untracked();
         if next.contains(rid_toggle.as_str()) {
             let _: bool = next.remove(rid_toggle.as_str());
@@ -254,18 +254,18 @@ fn mount_run_history_item(
     let idle_bg: Color = lp.get_card();
     let hover_bg: Color = blend_over(lp.get_accent().with_alpha(52), idle_bg);
     let header_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FlexDirection::Row
-        AlignItems::Center
-        Gap::new(6.0)
-        Padding::new(Edges::new(6.0, 8.0, 6.0, 8.0))
-        Background::new(idle_bg)
-        Radius::new(row_radius)
-        CursorIcon::Pointer
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Row)
+        Flex::AlignItems(AlignItems::Center)
+        Space::Gap(Length::Number(6.0))
+        Space::Padding(Edges::new(6.0, 8.0, 6.0, 8.0))
+        Paint::Background(idle_bg)
+        Paint::Radius(Length::Number(row_radius))
+        Interact::Cursor(CursorIcon::Pointer)
     };
     let header_hover_paint: PaintStyle = style! {
-        Background::new(hover_bg)
-        Radius::new(row_radius)
+        Paint::Background(hover_bg)
+        Paint::Radius(Length::Number(row_radius))
     }
     .get_paint();
     let header_node: NodeId = view! {
@@ -299,8 +299,8 @@ fn mount_run_history_item(
             let next_idle_bg: Color = live_p.get_card();
             let next_hover_bg: Color = blend_over(live_p.get_accent().with_alpha(52), next_idle_bg);
             let next_hover_paint: PaintStyle = style! {
-                Background::new(next_hover_bg)
-                Radius::new(next_radius)
+                Paint::Background(next_hover_bg)
+                Paint::Radius(Length::Number(next_radius))
             }
             .get_paint();
             handle_hdr_theme.with_write(
@@ -329,10 +329,10 @@ fn mount_run_history_item(
         (),
     );
     let item_wrap_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FlexDirection::Column
-        Gap::new(4.0)
-        FlexShrink::new(0.0)
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Column)
+        Space::Gap(Length::Number(4.0))
+        Flex::Shrink(FlexFactor::None)
     };
     if !is_expanded {
         return view! {
@@ -344,13 +344,13 @@ fn mount_run_history_item(
     }
     let copy_payload: String = format_run_copy_payload(record);
     let rid_copy: String = record.get_run_id().clone();
-    let on_copy = move |_: &UiEvent| {
+    let on_copy = move |_: &Event| {
         let _: bool = current_context().copy_to_clipboard(copy_payload.as_str());
         let _: bool = copied_run_id.set(Some(rid_copy.clone()));
     };
     let copy_btn_style: Style = style! {
-        Width::new(Length::FitContent)
-        FlexShrink::new(0.0)
+        Width::Size(Length::FitContent)
+        Flex::Shrink(FlexFactor::None)
     };
     let copy_btn: NodeId = view! {
         EuvButton {
@@ -378,21 +378,21 @@ fn mount_run_history_item(
         record.get_retry_attempt()
     );
     let detail_meta_style: Style = style! {
-        FlexGrow::new(1.0)
-        FlexShrink::new(1.0)
-        MinWidth::new(Length::Px(0.0))
-        FontFamily::Monospace
-        FontSize::new(10.5)
-        TextColor::new(detail_muted_fg)
-        TextOverflow::Wrap
-        TextSelectMode::SelectAndCopy
+        Flex::Grow(FlexFactor::One)
+        Flex::Shrink(FlexFactor::One)
+        Width::Min(Length::Number(0.0))
+        Text::Family(FontFamily::Monospace)
+        Text::Size(Length::Number(10.5))
+        Text::Color(detail_muted_fg)
+        Text::Overflow(TextOverflow::Wrap)
+        Text::SelectMode(TextSelectMode::SelectAndCopy)
     };
     let detail_hdr_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FlexDirection::Row
-        AlignItems::Center
-        JustifyContent::SpaceBetween
-        Gap::new(6.0)
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Row)
+        Flex::AlignItems(AlignItems::Center)
+        Flex::JustifyContent(JustifyContent::SpaceBetween)
+        Space::Gap(Length::Number(6.0))
     };
     let mut detail_children: Vec<NodeId> = vec![view! {
         row {
@@ -407,19 +407,19 @@ fn mount_run_history_item(
     let output_text: &str = record.get_output_preview().trim();
     if !output_text.is_empty() {
         let out_lbl_style: Style = style! {
-            FontSize::new(10.5)
-            FontWeight::SemiBold
-            TextColor::new(detail_muted_fg)
+            Text::Size(Length::Number(10.5))
+            Text::Weight(FontWeight::SemiBold)
+            Text::Color(detail_muted_fg)
         };
         let out_body_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            MaxWidth::new(Length::Percent(100.0))
-            FontFamily::Monospace
-            FontSize::new(11.5)
-            LineHeight::new(1.45)
-            TextColor::new(detail_fg)
-            TextOverflow::Wrap
-            TextSelectMode::SelectAndCopy
+            Width::Size(Length::Percent(100.0))
+            Width::Max(Length::Percent(100.0))
+            Text::Family(FontFamily::Monospace)
+            Text::Size(Length::Number(11.5))
+            Text::LineHeight(LineHeight::Number(1.45))
+            Text::Color(detail_fg)
+            Text::Overflow(TextOverflow::Wrap)
+            Text::SelectMode(TextSelectMode::SelectAndCopy)
         };
         let out_owned: String = output_text.to_string();
         detail_children.push(view! {
@@ -439,19 +439,19 @@ fn mount_run_history_item(
         let err_trimmed: &str = err_raw.trim();
         if !err_trimmed.is_empty() {
             let err_lbl_style: Style = style! {
-                FontSize::new(10.5)
-                FontWeight::SemiBold
-                TextColor::new(lp.get_destructive())
+                Text::Size(Length::Number(10.5))
+                Text::Weight(FontWeight::SemiBold)
+                Text::Color(lp.get_destructive())
             };
             let err_body_style: Style = style! {
-                Width::new(Length::Percent(100.0))
-                MaxWidth::new(Length::Percent(100.0))
-                FontFamily::Monospace
-                FontSize::new(11.5)
-                LineHeight::new(1.45)
-                TextColor::new(lp.get_destructive())
-                TextOverflow::Wrap
-                TextSelectMode::SelectAndCopy
+                Width::Size(Length::Percent(100.0))
+                Width::Max(Length::Percent(100.0))
+                Text::Family(FontFamily::Monospace)
+                Text::Size(Length::Number(11.5))
+                Text::LineHeight(LineHeight::Number(1.45))
+                Text::Color(lp.get_destructive())
+                Text::Overflow(TextOverflow::Wrap)
+                Text::SelectMode(TextSelectMode::SelectAndCopy)
             };
             let err_owned: String = err_trimmed.to_string();
             detail_children.push(view! {
@@ -475,9 +475,9 @@ fn mount_run_history_item(
             .unwrap_or(true)
     {
         let empty_body_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            FontSize::new(11.5)
-            TextColor::new(detail_muted_fg)
+            Width::Size(Length::Percent(100.0))
+            Text::Size(Length::Number(11.5))
+            Text::Color(detail_muted_fg)
         };
         detail_children.push(view! {
             text {
@@ -487,13 +487,13 @@ fn mount_run_history_item(
         });
     }
     let detail_box_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FlexDirection::Column
-        Gap::new(4.0)
-        Padding::new(Edges::new(8.0, 10.0, 8.0, 10.0))
-        Background::new(detail_bg)
-        Border::new(lg.get_border_width(), lp.get_border())
-        Radius::new(row_radius)
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Column)
+        Space::Gap(Length::Number(4.0))
+        Space::Padding(Edges::new(8.0, 10.0, 8.0, 10.0))
+        Paint::Background(detail_bg)
+        Paint::Border(Border::new(lg.get_border_width(), lp.get_border()))
+        Paint::Radius(Length::Number(row_radius))
     };
     let detail_box: NodeId = view! {
         column {
@@ -567,27 +567,27 @@ fn mount_task_detail_inspector(
         thread_suffix
     );
     let section_lbl_style: Style = style! {
-        FontSize::new(11.0)
-        FontWeight::SemiBold
-        TextColor::new(lp.get_muted_foreground())
+        Text::Size(Length::Number(11.0))
+        Text::Weight(FontWeight::SemiBold)
+        Text::Color(lp.get_muted_foreground())
     };
     let summary_text_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FontSize::new(11.5)
-        LineHeight::new(1.4)
-        TextColor::new(lp.get_foreground())
-        TextOverflow::Wrap
-        TextSelectMode::SelectAndCopy
+        Width::Size(Length::Percent(100.0))
+        Text::Size(Length::Number(11.5))
+        Text::LineHeight(LineHeight::Number(1.4))
+        Text::Color(lp.get_foreground())
+        Text::Overflow(TextOverflow::Wrap)
+        Text::SelectMode(TextSelectMode::SelectAndCopy)
     };
     let body_text_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        MaxWidth::new(Length::Percent(100.0))
-        FontFamily::Monospace
-        FontSize::new(11.5)
-        LineHeight::new(1.45)
-        TextColor::new(lp.get_foreground())
-        TextOverflow::Wrap
-        TextSelectMode::SelectAndCopy
+        Width::Size(Length::Percent(100.0))
+        Width::Max(Length::Percent(100.0))
+        Text::Family(FontFamily::Monospace)
+        Text::Size(Length::Number(11.5))
+        Text::LineHeight(LineHeight::Number(1.45))
+        Text::Color(lp.get_foreground())
+        Text::Overflow(TextOverflow::Wrap)
+        Text::SelectMode(TextSelectMode::SelectAndCopy)
     };
     let mut children: Vec<NodeId> = vec![
         view! {
@@ -635,10 +635,10 @@ fn mount_task_detail_inspector(
     });
     if history.is_empty() {
         let empty_hist_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            FontSize::new(11.5)
-            TextColor::new(lp.get_muted_foreground())
-            TextOverflow::Wrap
+            Width::Size(Length::Percent(100.0))
+            Text::Size(Length::Number(11.5))
+            Text::Color(lp.get_muted_foreground())
+            Text::Overflow(TextOverflow::Wrap)
         };
         children.push(view! {
             text {
@@ -662,13 +662,13 @@ fn mount_task_detail_inspector(
         }
     }
     let inspector_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FlexDirection::Column
-        Gap::new(6.0)
-        Padding::new(Edges::new(8.0, 10.0, 8.0, 10.0))
-        Background::new(lp.get_muted())
-        Border::new(lg.get_border_width(), lp.get_border())
-        Radius::new(lg.get_radius_sm())
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Column)
+        Space::Gap(Length::Number(6.0))
+        Space::Padding(Edges::new(8.0, 10.0, 8.0, 10.0))
+        Paint::Background(lp.get_muted())
+        Paint::Border(Border::new(lg.get_border_width(), lp.get_border()))
+        Paint::Radius(Length::Number(lg.get_radius_sm()))
     };
     let inspector_node: NodeId = view! {
         column {
@@ -731,14 +731,14 @@ pub(crate) fn render_schedules_panel(state: &AgentClientState, tokens: ThemeToke
     let expanded_run_ids: Signal<BTreeSet<String>> = Signal::new(BTreeSet::new());
     let copied_run_id: Signal<Option<String>> = Signal::new(None);
     let heading_style: Style = style! {
-        FontSize::new(geo.get_font_heading() + 1.0)
-        FontWeight::SemiBold
-        TextColor::new(pal.get_foreground())
-        FlexGrow::new(1.0)
-        FlexShrink::new(1.0)
-        MinWidth::new(Length::Px(0.0))
-        Overflow::Hidden
-        TextOverflow::Ellipsis
+        Text::Size(Length::Number(geo.get_font_heading() + 1.0))
+        Text::Weight(FontWeight::SemiBold)
+        Text::Color(pal.get_foreground())
+        Flex::Grow(FlexFactor::One)
+        Flex::Shrink(FlexFactor::One)
+        Width::Min(Length::Number(0.0))
+        Layout::Overflow(Overflow::Hidden)
+        Text::Overflow(TextOverflow::Ellipsis)
     };
     let sched_loc: AppLocale = state.active_locale_untracked();
     let sched_close_lbl: &str = t_or(sched_loc, I18N_KEY_EXPLORER_CLOSE, SCHED_BTN_CLOSE_CREATOR);
@@ -746,12 +746,12 @@ pub(crate) fn render_schedules_panel(state: &AgentClientState, tokens: ThemeToke
     let build_new_toggle = move || -> Vec<NodeId> {
         let cur_tok: ThemeTokens = use_live_tokens(tokens);
         let is_open: bool = creator_open.get();
-        let on_toggle = move |_: &UiEvent| {
+        let on_toggle = move |_: &Event| {
             let _: bool = creator_open.set_if_changed(!is_open);
         };
         let toggle_btn_style: Style = style! {
-            Width::new(Length::FitContent)
-            FlexShrink::new(0.0)
+            Width::Size(Length::FitContent)
+            Flex::Shrink(FlexFactor::None)
         };
         let btn: NodeId = if is_open {
             view! {
@@ -778,17 +778,17 @@ pub(crate) fn render_schedules_panel(state: &AgentClientState, tokens: ThemeToke
         vec![btn]
     };
     let toggle_slot_style: Style = style! {
-        FlexDirection::Row
-        AlignItems::Center
-        FlexShrink::new(0.0)
+        Flex::Direction(FlexDirection::Row)
+        Flex::AlignItems(AlignItems::Center)
+        Flex::Shrink(FlexFactor::None)
     };
     let hdr_row_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FlexDirection::Row
-        AlignItems::Center
-        JustifyContent::SpaceBetween
-        Gap::new(SPACE_SM)
-        FlexShrink::new(0.0)
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Row)
+        Flex::AlignItems(AlignItems::Center)
+        Flex::JustifyContent(JustifyContent::SpaceBetween)
+        Space::Gap(Length::Number(SPACE_SM))
+        Flex::Shrink(FlexFactor::None)
     };
     let sched_title: &str = t(sched_loc, I18N_KEY_SCHEDULES_TITLE);
     let header_row: NodeId = view! {
@@ -896,7 +896,7 @@ pub(crate) fn render_schedules_panel(state: &AgentClientState, tokens: ThemeToke
         );
         let st_add: AgentClientState = st_creator.clone();
         let notice_add: Signal<String> = form_notice;
-        let on_add = move |_: &UiEvent| match st_add.add_scheduled_task_from_form() {
+        let on_add = move |_: &Event| match st_add.add_scheduled_task_from_form() {
             Ok(created) => {
                 let t_idx: usize = timeout_idx_sig.get_untracked();
                 let o_idx: usize = overlap_idx_sig.get_untracked();
@@ -941,9 +941,9 @@ pub(crate) fn render_schedules_panel(state: &AgentClientState, tokens: ThemeToke
             }
         };
         let add_btn_style: Style = style! {
-            Width::new(Length::FitContent)
-            Height::new(Length::Px(SCHED_SUBMIT_BTN_H))
-            FlexShrink::new(0.0)
+            Width::Size(Length::FitContent)
+            Height::Size(Length::Number(SCHED_SUBMIT_BTN_H))
+            Flex::Shrink(FlexFactor::None)
         };
         let add_btn: NodeId = view! {
             EuvButton {
@@ -955,69 +955,69 @@ pub(crate) fn render_schedules_panel(state: &AgentClientState, tokens: ThemeToke
             }
         };
         let name_wrap_style: Style = style! {
-            FlexGrow::new(1.0)
-            FlexShrink::new(1.0)
-            FlexBasis::new(Length::Px(160.0))
-            MinWidth::new(Length::Px(140.0))
-            MaxWidth::new(Length::Percent(100.0))
-            FlexDirection::Column
+            Flex::Grow(FlexFactor::One)
+            Flex::Shrink(FlexFactor::One)
+            Flex::Basis(Length::Number(160.0))
+            Width::Min(Length::Number(140.0))
+            Width::Max(Length::Percent(100.0))
+            Flex::Direction(FlexDirection::Column)
         };
         let prompt_wrap_style: Style = style! {
-            FlexGrow::new(1.6)
-            FlexShrink::new(1.0)
-            FlexBasis::new(Length::Px(200.0))
-            MinWidth::new(Length::Px(160.0))
-            MaxWidth::new(Length::Percent(100.0))
-            FlexDirection::Column
+            Flex::Grow(FlexFactor::Number(1.6))
+            Flex::Shrink(FlexFactor::One)
+            Flex::Basis(Length::Number(200.0))
+            Width::Min(Length::Number(160.0))
+            Width::Max(Length::Percent(100.0))
+            Flex::Direction(FlexDirection::Column)
         };
         let fields_row_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            FlexDirection::Row
-            FlexWrap::Wrap
-            AlignItems::Center
-            Gap::new(SPACE_SM)
+            Width::Size(Length::Percent(100.0))
+            Flex::Direction(FlexDirection::Row)
+            Flex::Wrap(FlexWrap::Wrap)
+            Flex::AlignItems(AlignItems::Center)
+            Space::Gap(Length::Number(SPACE_SM))
         };
         let policy_row_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            FlexDirection::Row
-            FlexWrap::Wrap
-            AlignItems::End
-            JustifyContent::SpaceBetween
-            Gap::new(SPACE_SM)
+            Width::Size(Length::Percent(100.0))
+            Flex::Direction(FlexDirection::Row)
+            Flex::Wrap(FlexWrap::Wrap)
+            Flex::AlignItems(AlignItems::End)
+            Flex::JustifyContent(JustifyContent::SpaceBetween)
+            Space::Gap(Length::Number(SPACE_SM))
         };
         let policy_group_row_style: Style = style! {
-            FlexDirection::Row
-            FlexWrap::Wrap
-            AlignItems::End
-            Gap::new(SPACE_SM)
-            FlexGrow::new(1.0)
-            FlexShrink::new(1.0)
-            MinWidth::new(Length::Px(0.0))
+            Flex::Direction(FlexDirection::Row)
+            Flex::Wrap(FlexWrap::Wrap)
+            Flex::AlignItems(AlignItems::End)
+            Space::Gap(Length::Number(SPACE_SM))
+            Flex::Grow(FlexFactor::One)
+            Flex::Shrink(FlexFactor::One)
+            Width::Min(Length::Number(0.0))
         };
         let footer_row_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            FlexDirection::Row
-            AlignItems::Center
-            JustifyContent::SpaceBetween
-            Gap::new(SPACE_SM)
+            Width::Size(Length::Percent(100.0))
+            Flex::Direction(FlexDirection::Row)
+            Flex::AlignItems(AlignItems::Center)
+            Flex::JustifyContent(JustifyContent::SpaceBetween)
+            Space::Gap(Length::Number(SPACE_SM))
         };
         let hint_style: Style = style! {
-            FontSize::new(11.5)
-            TextColor::new(cp.get_muted_foreground())
-            FlexGrow::new(1.0)
-            FlexShrink::new(1.0)
-            MinWidth::new(Length::Px(0.0))
-            TextOverflow::Wrap
+            Text::Size(Length::Number(11.5))
+            Text::Color(cp.get_muted_foreground())
+            Flex::Grow(FlexFactor::One)
+            Flex::Shrink(FlexFactor::One)
+            Width::Min(Length::Number(0.0))
+            Text::Overflow(TextOverflow::Wrap)
         };
         let creator_card_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            FlexDirection::Column
-            Gap::new(SPACE_SM)
-            Padding::new(Edges::all(SPACE_MD))
-            Background::new(cp.get_card())
-            Border::new(cg.get_border_width(), cp.get_border())
-            Radius::new(cg.get_radius_md())
-            FlexShrink::new(0.0)
+            Width::Size(Length::Percent(100.0))
+            Flex::Direction(FlexDirection::Column)
+            Space::Gap(Length::Number(SPACE_SM))
+            Space::Padding(Edges::all(SPACE_MD))
+            Paint::Background(cp.get_card())
+            Paint::Border(Border::new(cg.get_border_width(), cp.get_border()))
+            Paint::Radius(Length::Number(cg.get_radius_md()))
+            Flex::Shrink(FlexFactor::None)
         };
         let card: NodeId = view! {
             column {
@@ -1056,9 +1056,9 @@ pub(crate) fn render_schedules_panel(state: &AgentClientState, tokens: ThemeToke
         vec![card]
     };
     let creator_host_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FlexDirection::Column
-        FlexShrink::new(0.0)
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Column)
+        Flex::Shrink(FlexFactor::None)
     };
     let build_notice = move || -> Vec<NodeId> {
         let cur_tok: ThemeTokens = use_live_tokens(tokens);
@@ -1067,10 +1067,10 @@ pub(crate) fn render_schedules_panel(state: &AgentClientState, tokens: ThemeToke
             return Vec::new();
         }
         let notice_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            FontSize::new(12.0)
-            TextColor::new(cur_tok.get_palette().get_muted_foreground())
-            TextOverflow::Wrap
+            Width::Size(Length::Percent(100.0))
+            Text::Size(Length::Number(12.0))
+            Text::Color(cur_tok.get_palette().get_muted_foreground())
+            Text::Overflow(TextOverflow::Wrap)
         };
         let node: NodeId = view! {
             text {
@@ -1081,9 +1081,9 @@ pub(crate) fn render_schedules_panel(state: &AgentClientState, tokens: ThemeToke
         vec![node]
     };
     let notice_host_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FlexDirection::Column
-        FlexShrink::new(0.0)
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Column)
+        Flex::Shrink(FlexFactor::None)
     };
     let tasks_sig: Signal<Vec<ScheduledAgentTask>> = state.get_scheduled_tasks();
     let st_list: AgentClientState = state.clone();
@@ -1154,12 +1154,12 @@ pub(crate) fn render_schedules_panel(state: &AgentClientState, tokens: ThemeToke
             };
             let tid_run: String = task.get_id().clone();
             let st_run: AgentClientState = st_list.clone();
-            let on_run = move |_: &UiEvent| {
+            let on_run = move |_: &Event| {
                 let _: bool = st_run.run_scheduled_task_now(&tid_run);
             };
             let card_btn_style: Style = style! {
-                Width::new(Length::FitContent)
-                FlexShrink::new(0.0)
+                Width::Size(Length::FitContent)
+                Flex::Shrink(FlexFactor::None)
             };
             let run_btn: NodeId = view! {
                 EuvButton {
@@ -1172,7 +1172,7 @@ pub(crate) fn render_schedules_panel(state: &AgentClientState, tokens: ThemeToke
             };
             let tid_toggle: String = task.get_id().clone();
             let st_toggle: AgentClientState = st_list.clone();
-            let on_toggle = move |_: &UiEvent| {
+            let on_toggle = move |_: &Event| {
                 st_toggle.toggle_scheduled_task(&tid_toggle);
             };
             let toggle_btn: NodeId = view! {
@@ -1199,7 +1199,7 @@ pub(crate) fn render_schedules_panel(state: &AgentClientState, tokens: ThemeToke
             } else {
                 SCHED_BTN_DETAILS.to_string()
             };
-            let on_toggle_details = move |_: &UiEvent| {
+            let on_toggle_details = move |_: &Event| {
                 let mut next_set: BTreeSet<String> = expanded_task_ids.get_untracked();
                 if next_set.contains(tid_details.as_str()) {
                     let _: bool = next_set.remove(tid_details.as_str());
@@ -1220,7 +1220,7 @@ pub(crate) fn render_schedules_panel(state: &AgentClientState, tokens: ThemeToke
             };
             let tid_del: String = task.get_id().clone();
             let st_del: AgentClientState = st_list.clone();
-            let on_del = move |_: &UiEvent| {
+            let on_del = move |_: &Event| {
                 st_del.delete_scheduled_task(&tid_del);
             };
             let del_btn: NodeId = mount_icon_action_btn(
@@ -1231,19 +1231,19 @@ pub(crate) fn render_schedules_panel(state: &AgentClientState, tokens: ThemeToke
                 on_del,
             );
             let title_style: Style = style! {
-                FontSize::new(13.5)
-                FontWeight::SemiBold
-                TextColor::new(lp.get_foreground())
-                FlexShrink::new(1.0)
-                MinWidth::new(Length::Px(0.0))
-                Overflow::Hidden
-                TextOverflow::Ellipsis
+                Text::Size(Length::Number(13.5))
+                Text::Weight(FontWeight::SemiBold)
+                Text::Color(lp.get_foreground())
+                Flex::Shrink(FlexFactor::One)
+                Width::Min(Length::Number(0.0))
+                Layout::Overflow(Overflow::Hidden)
+                Text::Overflow(TextOverflow::Ellipsis)
             };
             let prompt_style: Style = style! {
-                Width::new(Length::Percent(100.0))
-                FontSize::new(12.5)
-                TextColor::new(lp.get_foreground())
-                TextOverflow::Wrap
+                Width::Size(Length::Percent(100.0))
+                Text::Size(Length::Number(12.5))
+                Text::Color(lp.get_foreground())
+                Text::Overflow(TextOverflow::Wrap)
             };
             let next_caption: String = if !is_enabled {
                 SCHEDULE_STATUS_PAUSED.to_string()
@@ -1277,42 +1277,42 @@ pub(crate) fn render_schedules_panel(state: &AgentClientState, tokens: ThemeToke
                 failure_segment
             );
             let meta_style: Style = style! {
-                Width::new(Length::Percent(100.0))
-                FontSize::new(11.5)
-                TextColor::new(lp.get_muted_foreground())
-                TextOverflow::Wrap
+                Width::Size(Length::Percent(100.0))
+                Text::Size(Length::Number(11.5))
+                Text::Color(lp.get_muted_foreground())
+                Text::Overflow(TextOverflow::Wrap)
             };
             let left_info_style: Style = style! {
-                FlexDirection::Row
-                FlexWrap::Wrap
-                AlignItems::Center
-                Gap::new(6.0)
-                FlexGrow::new(1.0)
-                FlexShrink::new(1.0)
-                MinWidth::new(Length::Px(120.0))
+                Flex::Direction(FlexDirection::Row)
+                Flex::Wrap(FlexWrap::Wrap)
+                Flex::AlignItems(AlignItems::Center)
+                Space::Gap(Length::Number(6.0))
+                Flex::Grow(FlexFactor::One)
+                Flex::Shrink(FlexFactor::One)
+                Width::Min(Length::Number(120.0))
             };
             let right_actions_style: Style = style! {
-                FlexDirection::Row
-                AlignItems::Center
-                Gap::new(SPACE_XS)
-                FlexShrink::new(0.0)
+                Flex::Direction(FlexDirection::Row)
+                Flex::AlignItems(AlignItems::Center)
+                Space::Gap(Length::Number(SPACE_XS))
+                Flex::Shrink(FlexFactor::None)
             };
             let top_row_style: Style = style! {
-                Width::new(Length::Percent(100.0))
-                FlexDirection::Row
-                FlexWrap::Wrap
-                AlignItems::Center
-                JustifyContent::SpaceBetween
-                Gap::new(SPACE_XS)
+                Width::Size(Length::Percent(100.0))
+                Flex::Direction(FlexDirection::Row)
+                Flex::Wrap(FlexWrap::Wrap)
+                Flex::AlignItems(AlignItems::Center)
+                Flex::JustifyContent(JustifyContent::SpaceBetween)
+                Space::Gap(Length::Number(SPACE_XS))
             };
             let mut extra_rows: Vec<NodeId> = Vec::new();
             let checkpoint_text: &str = task.get_checkpoint_summary().trim();
             if !checkpoint_text.is_empty() && !is_details_open {
                 let ckpt_style: Style = style! {
-                    Width::new(Length::Percent(100.0))
-                    FontSize::new(11.5)
-                    TextColor::new(lp.get_muted_foreground())
-                    TextOverflow::Wrap
+                    Width::Size(Length::Percent(100.0))
+                    Text::Size(Length::Number(11.5))
+                    Text::Color(lp.get_muted_foreground())
+                    Text::Overflow(TextOverflow::Wrap)
                 };
                 let ckpt_line: String = format!("Checkpoint: {checkpoint_text}");
                 let ckpt_node: NodeId = view! {
@@ -1335,19 +1335,19 @@ pub(crate) fn render_schedules_panel(state: &AgentClientState, tokens: ThemeToke
                 ));
             }
             let card_style: Style = style! {
-                Width::new(Length::Percent(100.0))
-                FlexDirection::Column
-                Gap::new(4.0)
-                Padding::new(Edges::new(10.0, SPACE_MD, 10.0, SPACE_MD))
-                Background::new(lp.get_card())
-                Border::new(lg.get_border_width(), lp.get_border())
-                Radius::new(lg.get_radius_md())
-                FlexShrink::new(0.0)
+                Width::Size(Length::Percent(100.0))
+                Flex::Direction(FlexDirection::Column)
+                Space::Gap(Length::Number(4.0))
+                Space::Padding(Edges::new(10.0, SPACE_MD, 10.0, SPACE_MD))
+                Paint::Background(lp.get_card())
+                Paint::Border(Border::new(lg.get_border_width(), lp.get_border()))
+                Paint::Radius(Length::Number(lg.get_radius_md()))
+                Flex::Shrink(FlexFactor::None)
             };
             let extra_col_style: Style = style! {
-                Width::new(Length::Percent(100.0))
-                FlexDirection::Column
-                Gap::new(4.0)
+                Width::Size(Length::Percent(100.0))
+                Flex::Direction(FlexDirection::Column)
+                Space::Gap(Length::Number(4.0))
             };
             let extra_col: NodeId = view! {
                 column {
@@ -1404,38 +1404,39 @@ pub(crate) fn render_schedules_panel(state: &AgentClientState, tokens: ThemeToke
         cards
     };
     let list_col_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FlexDirection::Column
-        Gap::new(SPACE_SM)
-        FlexShrink::new(0.0)
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Column)
+        Space::Gap(Length::Number(SPACE_SM))
+        Flex::Shrink(FlexFactor::None)
     };
     let (safe_sig, _): (Signal<SafeAreaInsets>, Signal<ThemeMode>) = use_window();
     let vp_sig: Signal<Size> = use_viewport_size();
     let init_safe: SafeAreaInsets = safe_sig.get_untracked();
     let init_vp_w: f32 = vp_sig.get_untracked().get_width();
-    let compute_pad = |safe: SafeAreaInsets, vp_w: f32| -> Edges {
-        let side: f32 = if vp_w < 600.0 { SPACE_SM } else { SPACE_MD };
-        Edges::new(
-            side,
-            side + safe.get_right().max(0.0),
-            SPACE_MD + safe.get_bottom().max(0.0),
-            side + safe.get_left().max(0.0),
-        )
-    };
+    let compute_pad: fn(SafeAreaInsets, f32) -> Edges =
+        |safe: SafeAreaInsets, vp_w: f32| -> Edges {
+            let side: f32 = if vp_w < 600.0 { SPACE_SM } else { SPACE_MD };
+            Edges::new(
+                side,
+                side + safe.get_right().max(0.0),
+                SPACE_MD + safe.get_bottom().max(0.0),
+                side + safe.get_left().max(0.0),
+            )
+        };
     let inner_col_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        MaxWidth::new(Length::Px(CENTER_READING_MAX_WIDTH_PX))
-        AlignSelf::Center
-        FlexDirection::Column
-        Gap::new(SPACE_SM)
-        Padding::new(compute_pad(init_safe, init_vp_w))
+        Width::Size(Length::Percent(100.0))
+        Width::Max(Length::Number(CENTER_READING_MAX_WIDTH_PX))
+        Flex::AlignSelf(AlignSelf::Center)
+        Flex::Direction(FlexDirection::Column)
+        Space::Gap(Length::Number(SPACE_SM))
+        Space::Padding(compute_pad(init_safe, init_vp_w))
     };
     let scroll_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        Height::new(Length::Percent(100.0))
-        FlexDirection::Column
-        Overflow::Scroll
-        Background::new(pal.get_background())
+        Width::Size(Length::Percent(100.0))
+        Height::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Column)
+        Layout::Overflow(Overflow::Scroll)
+        Paint::Background(pal.get_background())
     };
     let mut inner_col: NodeId = NodeId::default();
     let root: NodeId = view! {

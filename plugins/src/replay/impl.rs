@@ -106,7 +106,7 @@ impl ReplayPlugin {
     ///
     /// - `EvalScoreRecord` - Newly recorded evaluation entry.
     pub fn record_eval(&mut self, suite: String, score: f32, note: String) -> EvalScoreRecord {
-        let clamped: f32 = score.clamp(0.0, 100.0);
+        let clamped: f32 = clamp_eval_score(score, 0.0, 100.0);
         let passed: bool = clamped >= EVAL_PASS_THRESHOLD;
         let seq: u64 = self.get_next_eval_seq();
         let _: &mut Self = self.set_next_eval_seq(seq.saturating_add(1));

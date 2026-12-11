@@ -190,16 +190,10 @@ pub fn classify_tool_domain(tool_name: &str, plugin_tools: &[PluginToolSpec]) ->
     ) {
         return ToolDomain::Core;
     }
-    if matches!(
-        tool_name,
-        TOOL_LIST_DIRECTORY | TOOL_READ_FILE | TOOL_SEARCH_FILES | TOOL_CLIENT_OPEN_FILE_NAME
-    ) {
+    if WORKSPACE_READ_TOOLS.contains(&tool_name) {
         return ToolDomain::WorkspaceRead;
     }
-    if matches!(
-        tool_name,
-        TOOL_EDIT_FILE | TOOL_WRITE_FILE | TOOL_GIT_CLONE | TOOL_DELETE_FILE | TOOL_MOVE_FILE
-    ) {
+    if WORKSPACE_WRITE_TOOLS.contains(&tool_name) {
         return ToolDomain::WorkspaceWrite;
     }
     if tool_name == TOOL_RUN_COMMAND {
@@ -1038,7 +1032,7 @@ pub fn preflight_validate_tool_call(
         .unwrap_or_else(|| normalized_json.clone());
     let mut result: PreFlightValidationResult =
         PreFlightValidationResult::new(repaired.clone(), normalized_json, was_repaired, target_key);
-    let get_non_empty = |key: &str| -> Option<String> {
+    let get_non_empty: &(dyn Fn(&str) -> Option<String> + '_) = &|key: &str| -> Option<String> {
         repaired
             .get(key)
             .and_then(|v: &Value| v.as_str())

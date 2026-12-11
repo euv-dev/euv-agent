@@ -208,6 +208,7 @@ fn interleaved_multistep_timeline_preserves_monotonic_y_live_persisted_and_reloa
         PermissionMode::AutoSafe,
     )
     .unwrap();
+    state.set_chat_output_level(ChatOutputLevel::FullProcess);
     let _: FrameStats = settle_app_animations(&mut app);
     let (tx, rx): (Sender<LlmStreamEvent>, Receiver<LlmStreamEvent>) = channel();
     let cur_gen: u64 = state.get_active_llm_generation().get();
@@ -370,6 +371,7 @@ fn approved_command_updates_tool_call_card_in_place_without_code_preview_wall() 
         PermissionMode::AskAlways,
     )
     .unwrap();
+    state.set_chat_output_level(ChatOutputLevel::FullProcess);
     attach_mock_model(&state, &mock_url);
     state.submit_user_input("Run diagnostic command");
     wait_until_idle(&state);
@@ -474,6 +476,7 @@ fn manual_run_command_mounts_collapsible_tool_call_card_without_code_wall() {
         PermissionMode::Yolo,
     )
     .unwrap();
+    state.set_chat_output_level(ChatOutputLevel::FullProcess);
     state.push_chat_turn(
         ChatRole::Assistant,
         "assistant",
