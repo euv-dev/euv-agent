@@ -532,6 +532,27 @@ pub(crate) fn render_models_modal_body(state: &AgentClientState, tokens: ThemeTo
             bind_children: build_discovered
         }
     };
+    let adv_open: Signal<bool> = Signal::new(false);
+    let adv_body_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Column)
+        Space::Gap(Length::Number(SPACE_SM))
+    };
+    let adv_body: NodeId = view! {
+        column {
+            style: adv_body_style
+            { numeric_pair_row }
+            { effort_row }
+        }
+    };
+    let adv_section: NodeId = view! {
+        EuvCollapsible {
+            open: adv_open
+            title: MOD_ADV_TUNING_TITLE.to_string()
+            content: adv_body
+            tokens: tokens
+        }
+    };
     let editor_no_shrink: Style = style! {
         Flex::Shrink(FlexFactor::None)
     };
@@ -546,8 +567,7 @@ pub(crate) fn render_models_modal_body(state: &AgentClientState, tokens: ThemeTo
             { url_field }
             { key_field }
             { model_field }
-            { numeric_pair_row }
-            { effort_row }
+            { adv_section }
             { notice_host }
         }
     };

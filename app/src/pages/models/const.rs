@@ -123,3 +123,6 @@ pub(crate) const MOD_ICON_BTN_PX: f32 = 30.0;
 
 /// Minimum flex-basis width in logical pixels for paired inputs before wrapping into a clean 1-column mobile stack.
 pub(crate) const MOD_PAIR_FIELD_MIN_PX: f32 = 160.0;
+
+/// Disclosure title collapsing secondary numeric and reasoning model tuning controls.
+pub const MOD_ADV_TUNING_TITLE: &str = "Advanced Tuning (Context, Tokens, Temp & Reasoning)";
