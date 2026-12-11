@@ -1293,9 +1293,9 @@ fn composer_more_tray_defaults_collapsed_and_preserves_secondary_actions() {
 }
 
 #[test]
-fn mobile_bottom_navigation_mounts_five_destinations_and_switches_cleanly() {
+fn mobile_omits_bottom_navigation_and_stays_clean() {
     let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
-    let ws: PathBuf = make_app_temp_dir("ux-parity-mobile-bottom-nav");
+    let ws: PathBuf = make_app_temp_dir("ux-parity-mobile-no-bottom-nav");
     seed_sample_workspace(&ws);
     let mut spec: AgentBootSpec = AgentBootSpec::new(
         PlatformKind::Ios,
@@ -1307,119 +1307,11 @@ fn mobile_bottom_navigation_mounts_five_destinations_and_switches_cleanly() {
     );
     spec.set_initial_scale(3.0);
     spec.set_safe_area(SafeAreaInsets::new(47.0, 0.0, 34.0, 0.0));
-    let (mut app, state): (App, AgentClientState) =
+    let (mut app, _state): (App, AgentClientState) =
         create_agent_app_for_platform_with_home(spec, Some(ws.join("isolated-home"))).unwrap();
     let _: FrameStats = settle_app_animations(&mut app);
-    assert_eq!(count_visible_a11y_role(&app, A11yRole::Navigation), 1);
-    assert_eq!(
-        mobile_nav_route_for_view(VIEW_ID_CORE_CHAT),
-        MOBILE_TAB_CHAT
-    );
-    assert_eq!(
-        mobile_nav_route_for_view(VIEW_ID_BUILTIN_SCHEDULES),
-        SHELL_MOBILE_ROUTE_TASKS
-    );
-    assert_eq!(
-        mobile_nav_route_for_view(VIEW_ID_BUILTIN_SWARM),
-        SHELL_MOBILE_ROUTE_TASKS
-    );
-    assert_eq!(
-        mobile_nav_route_for_view(VIEW_ID_BUILTIN_SKILLS),
-        MOBILE_TAB_TOOLS
-    );
-    assert_eq!(
-        mobile_nav_route_for_view(VIEW_ID_CORE_PLUGINS),
-        MOBILE_TAB_TOOLS
-    );
-    let (_, nav_bounds): (NodeId, Rect) =
-        find_node_id_and_bounds_by_a11y(&app, SHELL_MOBILE_NAV_A11Y)
-            .expect("Mobile navigation dock must have visible bounds");
-    assert!(nav_bounds.get_x() >= -0.5);
-    assert!(nav_bounds.get_y() >= 0.0);
-    assert!(nav_bounds.right() <= 390.5);
-    assert!((nav_bounds.bottom() - 844.0).abs() <= 0.5);
-    let nav_labels: [&str; 5] = ["Chat", "Workspace", "Tasks", "Tools", "More"];
-    for label in nav_labels {
-        assert!(
-            find_node_id_and_bounds_by_a11y(&app, label).is_some(),
-            "mobile destination {label} must be visible"
-        );
-    }
-    let (_, tasks_rect): (NodeId, Rect) = find_node_id_and_bounds_by_a11y(&app, "Tasks")
-        .expect("Tasks destination must be clickable");
-    click_rect_center(&mut app, tasks_rect);
-    let _: FrameStats = settle_app_animations(&mut app);
-    assert_eq!(
-        state.get_active_plugin_view_id().get_untracked(),
-        VIEW_ID_BUILTIN_SCHEDULES
-    );
-    assert_eq!(
-        state.get_mobile_pane().get_untracked(),
-        MobileWorkspacePane::Tools
-    );
-    let (_, tools_rect): (NodeId, Rect) = find_node_id_and_bounds_by_a11y(&app, "Tools")
-        .expect("Tools destination must be clickable");
-    click_rect_center(&mut app, tools_rect);
-    let _: FrameStats = settle_app_animations(&mut app);
-    assert_eq!(
-        state.get_active_plugin_view_id().get_untracked(),
-        VIEW_ID_BUILTIN_SKILLS
-    );
-    let (_, more_rect): (NodeId, Rect) =
-        find_node_id_and_bounds_by_a11y(&app, "More").expect("More destination must be clickable");
-    click_rect_center(&mut app, more_rect);
-    let _: FrameStats = settle_app_animations(&mut app);
-    assert!(find_node_id_and_bounds_by_a11y(&app, "Settings").is_some());
-    assert!(find_node_id_and_bounds_by_a11y(&app, "Plugins").is_some());
-    let (_, settings_rect): (NodeId, Rect) =
-        find_node_id_and_bounds_by_a11y(&app, "Settings").expect("More menu must expose Settings");
-    click_rect_center(&mut app, settings_rect);
-    let _: FrameStats = settle_app_animations(&mut app);
-    assert!(state.get_settings_modal_open().get_untracked());
-    let _: bool = state.pop_top_overlay();
-    let _: FrameStats = settle_app_animations(&mut app);
-    let (_, more_again_rect): (NodeId, Rect) = find_node_id_and_bounds_by_a11y(&app, "More")
-        .expect("More destination must remain available");
-    click_rect_center(&mut app, more_again_rect);
-    let _: FrameStats = settle_app_animations(&mut app);
-    let (_, plugins_rect): (NodeId, Rect) =
-        find_node_id_and_bounds_by_a11y(&app, "Plugins").expect("More menu must expose Plugins");
-    click_rect_center(&mut app, plugins_rect);
-    let _: FrameStats = settle_app_animations(&mut app);
-    assert_eq!(
-        state.get_active_plugin_view_id().get_untracked(),
-        VIEW_ID_CORE_PLUGINS
-    );
-    let (_, more_models_rect): (NodeId, Rect) = find_node_id_and_bounds_by_a11y(&app, "More")
-        .expect("More destination must remain available after Plugins");
-    click_rect_center(&mut app, more_models_rect);
-    let _: FrameStats = settle_app_animations(&mut app);
-    let (_, models_rect): (NodeId, Rect) =
-        find_node_id_and_bounds_by_a11y(&app, "Models").expect("More menu must expose Models");
-    click_rect_center(&mut app, models_rect);
-    let _: FrameStats = settle_app_animations(&mut app);
-    assert!(state.get_models_modal_open().get_untracked());
-    let _: bool = state.pop_top_overlay();
-    let _: FrameStats = settle_app_animations(&mut app);
-    let (_, workspace_rect): (NodeId, Rect) = find_node_id_and_bounds_by_a11y(&app, "Workspace")
-        .expect("Workspace destination must be clickable");
-    click_rect_center(&mut app, workspace_rect);
-    let _: FrameStats = settle_app_animations(&mut app);
-    assert!(state.get_mobile_files_drawer_open().get_untracked());
-    state.close_overlay(OverlayLayer::MobileFilesDrawer);
-    let _: FrameStats = settle_app_animations(&mut app);
-    let (_, chat_rect): (NodeId, Rect) =
-        find_node_id_and_bounds_by_a11y(&app, "Chat").expect("Chat destination must be clickable");
-    click_rect_center(&mut app, chat_rect);
-    let _: FrameStats = settle_app_animations(&mut app);
-    assert_eq!(
-        state.get_active_plugin_view_id().get_untracked(),
-        VIEW_ID_CORE_CHAT
-    );
-    assert_eq!(
-        state.get_mobile_pane().get_untracked(),
-        MobileWorkspacePane::Chat
-    );
+    assert_eq!(count_visible_a11y_role(&app, A11yRole::Navigation), 0);
+    assert!(find_node_id_and_bounds_by_a11y(&app, SHELL_MOBILE_NAV_A11Y).is_none());
     let report: UiAnomalyReport =
         UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
     assert_eq!(report.get_error_count(), 0, "{:?}", report.get_findings());
@@ -1464,9 +1356,9 @@ fn narrow_desktop_keeps_sidebars_drawer_driven() {
 }
 
 #[test]
-fn mobile_bottom_navigation_stays_bounded_on_ultra_narrow_phones() {
+fn mobile_ultra_narrow_phone_omits_bottom_navigation_without_anomalies() {
     let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
-    let ws: PathBuf = make_app_temp_dir("ux-parity-mobile-bottom-nav-320");
+    let ws: PathBuf = make_app_temp_dir("ux-parity-mobile-no-bottom-nav-320");
     seed_sample_workspace(&ws);
     let spec: AgentBootSpec = AgentBootSpec::new(
         PlatformKind::Ios,
@@ -1479,15 +1371,101 @@ fn mobile_bottom_navigation_stays_bounded_on_ultra_narrow_phones() {
     let (mut app, _state): (App, AgentClientState) =
         create_agent_app_for_platform_with_home(spec, Some(ws.join("isolated-home"))).unwrap();
     let _: FrameStats = settle_app_animations(&mut app);
-    let (_, nav_bounds): (NodeId, Rect) =
-        find_node_id_and_bounds_by_a11y(&app, SHELL_MOBILE_NAV_A11Y)
-            .expect("ultra-narrow Mobile navigation dock must mount");
-    assert!(nav_bounds.get_x() >= -0.5);
-    assert!(nav_bounds.right() <= 320.5);
-    assert!((nav_bounds.bottom() - 640.0).abs() <= 0.5);
+    assert_eq!(count_visible_a11y_role(&app, A11yRole::Navigation), 0);
+    assert!(find_node_id_and_bounds_by_a11y(&app, SHELL_MOBILE_NAV_A11Y).is_none());
     let report: UiAnomalyReport =
         UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
     assert_eq!(report.get_error_count(), 0, "{:?}", report.get_findings());
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn streaming_reasoning_preserves_scroll_offset_across_continuous_updates() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("ux-parity-reasoning-scroll-preserve");
+    seed_sample_workspace(&ws);
+    let spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1280,
+        820,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (mut app, state): (App, AgentClientState) =
+        create_agent_app_for_platform_with_home(spec, Some(ws.join("isolated-home"))).unwrap();
+    let mut prefs: UserPreferences = state.get_user_preferences().get_untracked();
+    let _: &mut UserPreferences = prefs.set_output_level(ChatOutputLevel::FullProcess);
+    state.update_preferences(prefs);
+    let long_reasoning: String = (0..40)
+        .map(|i: usize| {
+            format!("Step {i}: analyzing architecture and layout constraints in detail.")
+        })
+        .collect::<Vec<String>>()
+        .join("\n");
+    let _: bool = state.get_composer_streaming().set(true);
+    let _: bool = state
+        .get_streaming_timeline()
+        .set(vec![ChatTimelineSegment::Reasoning {
+            text: long_reasoning.clone(),
+        }]);
+    let _: bool = state
+        .get_streaming_reasoning_content()
+        .set(long_reasoning.clone());
+    let _: FrameStats = settle_app_animations(&mut app);
+    let find_reasoning_scroll = |app_ref: &App| -> Option<(NodeId, f32, f32)> {
+        app_ref.get_scene().with_read(
+            |tree: &SceneTree| {
+                for (idx, node) in tree.get_nodes().iter().enumerate() {
+                    if !node.get_alive() {
+                        continue;
+                    }
+                    if node.style_ref().get_layout().get_overflow() != Overflow::Scroll {
+                        continue;
+                    }
+                    let lb: LayoutBox = node.get_layout_box();
+                    let max_y: f32 = (lb.get_content_size().get_height()
+                        - lb.get_bounds().get_height())
+                    .max(0.0);
+                    if lb.get_bounds().get_height() <= CHAT_REASONING_MAX_HEIGHT_PX + 2.0
+                        && max_y > 40.0
+                    {
+                        let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                        return Some((nid, lb.get_scroll_offset().get_y(), max_y));
+                    }
+                }
+                None
+            },
+            None,
+        )
+    };
+    let (scroll_nid, _, max_y): (NodeId, f32, f32) =
+        find_reasoning_scroll(&app).expect("streaming reasoning scroll container must exist");
+    let target_y: f32 = (max_y * 0.5).max(36.0).min(max_y);
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.set_scroll_offset(scroll_nid, Point::new(0.0, target_y));
+        },
+        (),
+    );
+    let _: FrameStats = app.step_frame().unwrap();
+    let extended_reasoning: String =
+        format!("{long_reasoning}\nStep 40: additional streaming reasoning token arrives.");
+    let _: bool = state
+        .get_streaming_timeline()
+        .set(vec![ChatTimelineSegment::Reasoning {
+            text: extended_reasoning.clone(),
+        }]);
+    let _: bool = state
+        .get_streaming_reasoning_content()
+        .set(extended_reasoning);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let (_, after_y, _): (NodeId, f32, f32) = find_reasoning_scroll(&app)
+        .expect("streaming reasoning scroll container must still exist after delta");
+    assert!(
+        (after_y - target_y).abs() <= 1.0,
+        "reasoning scroll_offset must be preserved across streaming updates: expected {target_y}, got {after_y}"
+    );
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
 }
 

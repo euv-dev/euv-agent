@@ -3429,6 +3429,8 @@ fn mount_call_record_card(
 /// # Returns
 ///
 /// - `NodeId` - Mounted collapsible reasoning card handle.
+type ReasoningScrollMap = Rc<RefCell<BTreeMap<String, (NodeId, Point)>>>;
+
 #[must_use]
 fn mount_reasoning_card<ToggleFn>(
     reasoning_text: &str,
@@ -3436,6 +3438,7 @@ fn mount_reasoning_card<ToggleFn>(
     is_expanded: bool,
     state: &AgentClientState,
     tokens: ThemeTokens,
+    scroll_state: Option<(String, ReasoningScrollMap)>,
     on_toggle: ToggleFn,
 ) -> NodeId
 where
@@ -3598,7 +3601,11 @@ where
             { header_bar }
         }
     };
-    let (copy_btn_opt, body_opt): (Option<NodeId>, Option<NodeId>) = if is_expanded {
+    let (copy_btn_opt, body_opt, scroll_node_opt): (
+        Option<NodeId>,
+        Option<NodeId>,
+        Option<NodeId>,
+    ) = if is_expanded {
         let well_bg: Color = blend_over(pal.get_muted().with_alpha(150), pal.get_card());
         let well_fg: Color = pal.readable_foreground_with(pal.get_foreground(), well_bg);
         let body_copy: String = reasoning_text.trim().to_string();
@@ -3650,10 +3657,12 @@ where
             Space::Padding(Edges::new(2.0, 10.0, 10.0, 10.0))
             Flex::Shrink(FlexFactor::None)
         };
+        let mut reasoning_scroll_node: NodeId = NodeId::default();
         let body_node: NodeId = view! {
             column {
                 style: body_wrap_style
                 scroll {
+                    node_ref: reasoning_scroll_node
                     style: scroll_well_style
                     column {
                         style: scroll_inner_style
@@ -3665,11 +3674,18 @@ where
                 }
             }
         };
-        (Some(copy_btn), Some(body_node))
+        (Some(copy_btn), Some(body_node), Some(reasoning_scroll_node))
     } else {
-        (None, None)
+        (None, None, None)
     };
-    let ctx: Context = current_context();
+    let mut ctx: Context = current_context();
+    let saved_scroll_opt: Option<Point> = match (&scroll_state, scroll_node_opt) {
+        (Some((scroll_key, scroll_map)), Some(_)) => scroll_map
+            .borrow()
+            .get(scroll_key)
+            .map(|(_, pt): &(NodeId, Point)| *pt),
+        _ => None,
+    };
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
             if let Some(node) = tree.get_node_mut(header_row) {
@@ -3681,9 +3697,35 @@ where
             if let Some(body) = body_opt {
                 tree.append_child(card_node, body);
             }
+            if let (Some(scroll_nid), Some(saved_pt)) = (scroll_node_opt, saved_scroll_opt)
+                && (saved_pt.get_x() > 0.0 || saved_pt.get_y() > 0.0)
+            {
+                tree.set_scroll_offset(scroll_nid, saved_pt);
+            }
         },
         (),
     );
+    if let (Some((scroll_key, scroll_map)), Some(scroll_nid)) = (scroll_state, scroll_node_opt) {
+        let initial_pt: Point = saved_scroll_opt.unwrap_or_default();
+        let _: Option<(NodeId, Point)> = scroll_map
+            .borrow_mut()
+            .insert(scroll_key.clone(), (scroll_nid, initial_pt));
+        let scene_for_scroll: SceneHandle = ctx.get_scene().clone();
+        let map_for_scroll: Rc<RefCell<BTreeMap<String, (NodeId, Point)>>> = Rc::clone(&scroll_map);
+        ctx.on_scroll(scroll_nid, move |_: &Event| {
+            let cur_pt: Point = scene_for_scroll.with_read(
+                |tree: &SceneTree| {
+                    tree.get_node(scroll_nid)
+                        .map(|n: &SceneNode| n.get_layout_box().get_scroll_offset())
+                        .unwrap_or_default()
+                },
+                Point::default(),
+            );
+            let _: Option<(NodeId, Point)> = map_for_scroll
+                .borrow_mut()
+                .insert(scroll_key.clone(), (scroll_nid, cur_pt));
+        });
+    }
     card_node
 }
 
@@ -6626,6 +6668,8 @@ pub(crate) fn render_chat_panel(
     let expanded_reasonings_sig: Signal<BTreeSet<String>> = Signal::new(BTreeSet::new());
     let live_reasoning_collapsed_sig: Signal<bool> = Signal::new(false);
     let live_reasoning_toggled_sig: Signal<BTreeSet<String>> = Signal::new(BTreeSet::new());
+    let live_reasoning_scrolls: Rc<RefCell<BTreeMap<String, (NodeId, Point)>>> =
+        Rc::new(RefCell::new(BTreeMap::new()));
     let prog_sig: Signal<ProgressiveContextState> = state.get_progressive_state();
     let active_target_sig: Signal<ThreadExecutionTarget> = state.get_active_thread_target();
     let paired_pcs_sig: Signal<Vec<PairedPcProfile>> = state.get_paired_pcs();
@@ -6725,6 +6769,7 @@ pub(crate) fn render_chat_panel(
                                             is_r_exp,
                                             &st_stream,
                                             live_tok,
+                                            None,
                                             on_toggle_reasoning,
                                         ));
                                     }
@@ -6890,6 +6935,7 @@ pub(crate) fn render_chat_panel(
                     is_r_exp,
                     &st_stream,
                     live_tok,
+                    None,
                     on_toggle_reasoning,
                 ));
             }
@@ -7490,9 +7536,26 @@ pub(crate) fn render_chat_panel(
         }
     };
     let st_live_copy: AgentClientState = state.clone();
+    let live_reasoning_scrolls_slot: Rc<RefCell<BTreeMap<String, (NodeId, Point)>>> =
+        Rc::clone(&live_reasoning_scrolls);
     let build_streaming_slot = move || -> Vec<NodeId> {
         if !streaming_sig.get() {
+            live_reasoning_scrolls_slot.borrow_mut().clear();
             return Vec::new();
+        }
+        {
+            let cur_scene: SceneHandle = current_context().get_scene().clone();
+            let mut map = live_reasoning_scrolls_slot.borrow_mut();
+            cur_scene.with_read(
+                |tree: &SceneTree| {
+                    for (nid, saved_pt) in map.values_mut() {
+                        if let Some(node) = tree.get_node(*nid) {
+                            *saved_pt = node.get_layout_box().get_scroll_offset();
+                        }
+                    }
+                },
+                (),
+            );
         }
         let live_tok: ThemeTokens = use_live_tokens(tokens);
         let output_level: ChatOutputLevel = prefs_sig.get().get_output_level();
@@ -7553,6 +7616,7 @@ pub(crate) fn render_chat_panel(
                                 if show_reasoning && !text.trim().is_empty() {
                                     let toggle_key: String =
                                         format!("{CHAT_TIMELINE_LIVE_REASONING_PREFIX}{seg_idx}");
+                                    let scroll_key: String = toggle_key.clone();
                                     let toggled: bool =
                                         live_reasoning_toggled.contains(&toggle_key);
                                     let is_expanded: bool =
@@ -7571,6 +7635,7 @@ pub(crate) fn render_chat_panel(
                                         is_expanded,
                                         &st_live_copy,
                                         live_tok,
+                                        Some((scroll_key, Rc::clone(&live_reasoning_scrolls_slot))),
                                         on_toggle_live_reasoning,
                                     ));
                                 }
@@ -7773,6 +7838,10 @@ pub(crate) fn render_chat_panel(
                 !live_reasoning_collapsed,
                 &st_live_copy,
                 live_tok,
+                Some((
+                    CHAT_TIMELINE_LIVE_REASONING_PREFIX.to_string(),
+                    Rc::clone(&live_reasoning_scrolls_slot),
+                )),
                 on_toggle_live_reasoning,
             ));
         }

@@ -1129,13 +1129,14 @@ fn mount_minimal_voice_view(state: &AgentClientState, tokens: ThemeTokens) -> No
             Text::Color(cp.get_foreground())
             Flex::Grow(FlexFactor::One)
             Flex::Shrink(FlexFactor::One)
-            Width::Min(Length::Number(0.0))
+            Width::Min(Length::Number(120.0))
             Layout::Overflow(Overflow::Hidden)
             Text::Overflow(TextOverflow::Ellipsis)
         };
         let rt_card_style: Style = style! {
             Width::Size(Length::Percent(100.0))
             Flex::Direction(FlexDirection::Row)
+            Flex::Wrap(FlexWrap::Wrap)
             Flex::AlignItems(AlignItems::Center)
             Flex::JustifyContent(JustifyContent::SpaceBetween)
             Space::Gap(Length::Number(SPACE_SM))
@@ -1161,8 +1162,10 @@ fn mount_minimal_voice_view(state: &AgentClientState, tokens: ThemeTokens) -> No
             };
             let rt_right_row_style: Style = style! {
                 Flex::Direction(FlexDirection::Row)
+                Flex::Wrap(FlexWrap::Wrap)
                 Flex::AlignItems(AlignItems::Center)
                 Space::Gap(Length::Number(SPACE_XS))
+                Width::Max(Length::Percent(100.0))
                 Flex::Shrink(FlexFactor::None)
             };
             view! {

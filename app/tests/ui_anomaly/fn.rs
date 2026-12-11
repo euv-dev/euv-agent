@@ -622,17 +622,9 @@ fn full_feature_and_display_audit_across_all_views_commands_overlays_and_viewpor
         create_agent_app_for_platform(mob_spec).unwrap();
     let mob_wid: WindowId = mob_app.get_window_state().get_id();
     let _: FrameStats = mob_app.step_frame().unwrap();
-    let expected_nav_labels: [&str; 5] = [
-        SHELL_MOBILE_NAV_CHAT,
-        SHELL_MOBILE_NAV_WORKSPACE,
-        SHELL_MOBILE_NAV_TASKS,
-        SHELL_MOBILE_NAV_TOOLS,
-        SHELL_MOBILE_NAV_MORE,
-    ];
-    let (navigation_count, nav_tabs): (usize, Vec<(String, f32)>) = mob_app.get_scene().with_read(
+    let navigation_count: usize = mob_app.get_scene().with_read(
         |tree: &SceneTree| {
             let mut nav_count: usize = 0;
-            let mut tabs: Vec<(String, f32)> = Vec::new();
             for (idx, node) in tree.get_nodes().iter().enumerate() {
                 if !node.get_alive() {
                     continue;
@@ -641,59 +633,20 @@ fn full_feature_and_display_audit_across_all_views_commands_overlays_and_viewpor
                 if node_is_hidden_by_display_none(tree, nid) {
                     continue;
                 }
-                let Some(a11y) = node.a11y_props_ref() else {
-                    continue;
-                };
-                if a11y.get_role() == A11yRole::Navigation {
+                if node
+                    .a11y_props_ref()
+                    .is_some_and(|a: &A11yProps| a.get_role() == A11yRole::Navigation)
+                {
                     nav_count += 1;
                 }
             }
-            let nav_id: NodeId = tree
-                .get_nodes()
-                .iter()
-                .enumerate()
-                .find(|(_, node): &(usize, &SceneNode)| {
-                    node.get_alive()
-                        && node.a11y_props_ref().is_some_and(|a: &A11yProps| {
-                            a.get_role() == A11yRole::Navigation
-                                && a.get_label() == SHELL_MOBILE_NAV_A11Y
-                        })
-                })
-                .map(|(idx, node): (usize, &SceneNode)| {
-                    NodeId::new(idx as u32, node.get_generation())
-                })
-                .expect("Mobile navigation dock must mount");
-            let mut stack: Vec<NodeId> = vec![nav_id];
-            while let Some(current) = stack.pop() {
-                let node: &SceneNode = tree.get_node(current).expect("navigation node");
-                if let Some(a11y) = node.a11y_props_ref()
-                    && a11y.get_role() == A11yRole::Tab
-                    && let Some(bounds) = tree.node_screen_bounds(current)
-                {
-                    tabs.push((a11y.get_label().to_string(), bounds.get_x()));
-                }
-                for child in tree.children_vec(current) {
-                    stack.push(child);
-                }
-            }
-            tabs.sort_by(|left: &(String, f32), right: &(String, f32)| left.1.total_cmp(&right.1));
-            (nav_count, tabs)
+            nav_count
         },
-        (0, Vec::new()),
+        0,
     );
     assert_eq!(
-        navigation_count, 1,
-        "Mobile must render one bottom navigation dock"
-    );
-    let nav_labels: Vec<String> = nav_tabs
-        .into_iter()
-        .map(|(label, _): (String, f32)| label)
-        .collect();
-    let expected_labels: [String; 5] = expected_nav_labels.map(|label: &str| label.to_string());
-    assert_eq!(
-        nav_labels.as_slice(),
-        expected_labels.as_slice(),
-        "Mobile bottom navigation must expose Chat Workspace Tasks Tools More in order"
+        navigation_count, 0,
+        "Mobile must not render a bottom navigation dock"
     );
     let mob_composer_bottom: f32 = mob_app.get_scene().with_read(
         |tree: &SceneTree| {
