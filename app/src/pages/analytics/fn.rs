@@ -299,22 +299,22 @@ fn mount_analytics_kpi_grid(
         is_compact,
         tokens,
     );
-    let grid_style: Style = style! {
-        Layout::GridColumns(GridTracks::Count(cols))
-        Width::Size(Length::Percent(100.0))
-        Space::Gap(Length::Number(SPACE_SM))
-        Flex::Shrink(FlexFactor::None)
-    };
-    view! {
-        grid {
-            style: grid_style
-            { card_tokens }
-            { card_cache }
-            { card_turns }
-            { card_tools }
-            { card_model }
-        }
-    }
+    let cols_compact: u16 = if is_compact { 2 } else { cols.clamp(1, 2) };
+    let cols_medium: u16 = cols.clamp(2, 3);
+    let cols_expanded: u16 = cols.max(2);
+    EuvResponsiveGrid::new(tokens)
+        .cols_compact(cols_compact)
+        .cols_medium(cols_medium)
+        .cols_expanded(cols_expanded)
+        .gap(SPACE_SM)
+        .children(vec![
+            card_tokens,
+            card_cache,
+            card_turns,
+            card_tools,
+            card_model,
+        ])
+        .mount()
 }
 
 /// Computes the exact square cell edge size in logical pixels for the 7x24 activity heatmap so every tile renders as `cell_size x cell_size`.

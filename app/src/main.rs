@@ -298,7 +298,7 @@ fn main() {
             Err(_) => PathBuf::from("."),
         });
     let headless: bool = args.iter().any(|arg: &String| arg == CLI_FLAG_HEADLESS);
-    let interactive: bool = args.iter().any(|arg: &String| arg == CLI_FLAG_INTERACTIVE);
+    let _explicit_interactive: bool = args.iter().any(|arg: &String| arg == CLI_FLAG_INTERACTIVE);
     let yolo: bool = args.iter().any(|arg: &String| arg == CLI_FLAG_YOLO);
     let mode: RenderMode = if args.iter().any(|arg: &String| arg == CLI_FLAG_SOFTWARE) {
         RenderMode::Software
@@ -347,16 +347,8 @@ fn main() {
                     Err(err) => eprintln!("{err}"),
                 }
             }
-            if interactive {
-                let stats: FrameStats = run_interactive_agent(&mut app, &state);
-                print_frame_stats(&stats);
-            } else if let Ok(stats) = app.run_frames(Some(1)) {
-                print_frame_stats(&stats);
-                state.sync_active_thread_snapshot();
-                state.persist_threads_store();
-                state.stop_local_peer_host();
-                state.stop_local_a2a_server();
-            }
+            let stats: FrameStats = run_interactive_agent(&mut app, &state);
+            print_frame_stats(&stats);
         }
         Err(err) => eprintln!("{err}"),
     }

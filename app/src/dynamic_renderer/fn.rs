@@ -84,6 +84,30 @@ fn map_dynamic_button_variant(variant: DynamicButtonVariant) -> EuvButtonVariant
     }
 }
 
+/// Computes a balanced column count for `MetricGrid` rows so cards share row width evenly without leaving a single orphan card wrapped onto the last row.
+fn resolve_balanced_metric_grid_columns(item_count: usize, viewport_width: f32) -> usize {
+    if item_count <= 1 {
+        return 1;
+    }
+    let max_cols: usize = if viewport_width < 480.0 {
+        2
+    } else if viewport_width < 820.0 {
+        3
+    } else {
+        4
+    };
+    let cap: usize = max_cols.min(item_count);
+    if item_count <= cap {
+        return item_count;
+    }
+    for cols in (2..=cap).rev() {
+        if item_count % cols != 1 {
+            return cols;
+        }
+    }
+    cap.max(1)
+}
+
 /// Renders a validated [`DynamicUiBlock`] backing [`DynamicUiBlockView`].
 ///
 /// # Arguments
@@ -109,21 +133,57 @@ pub(crate) fn render_dynamic_ui_block(
     };
     let inner: NodeId = match block {
         DynamicUiBlock::MetricGrid { title, items } => {
-            let mut cards: Vec<NodeId> = Vec::with_capacity(items.len());
-            for item in items.iter() {
-                let card: NodeId = view! {
-                    EuvStatCard {
-                        label: item.get_label().clone()
-                        value: item.get_value().clone()
-                        caption: item.get_delta().clone()
-                        tokens: live_tok
+            let vp_w: f32 = use_viewport_size().get_untracked().get_width();
+            let cols_per_row: usize = resolve_balanced_metric_grid_columns(items.len(), vp_w);
+            let mut row_nodes: Vec<NodeId> = Vec::new();
+            for chunk in items.chunks(cols_per_row) {
+                let mut cells: Vec<NodeId> = Vec::with_capacity(chunk.len());
+                for item in chunk.iter() {
+                    let card: NodeId = view! {
+                        EuvStatCard {
+                            label: item.get_label().clone()
+                            value: item.get_value().clone()
+                            caption: item.get_delta().clone()
+                            tokens: live_tok
+                        }
+                    };
+                    let cell_style: Style = style! {
+                        Flex::Grow(FlexFactor::One)
+                        Flex::Shrink(FlexFactor::One)
+                        Width::Min(Length::Number(0.0))
+                        Flex::Direction(FlexDirection::Column)
+                    };
+                    let cell: NodeId = view! {
+                        column {
+                            style: cell_style
+                            { card }
+                        }
+                    };
+                    cells.push(cell);
+                }
+                let row_style: Style = style! {
+                    Width::Size(Length::Percent(100.0))
+                    Flex::Direction(FlexDirection::Row)
+                    Flex::AlignItems(AlignItems::Stretch)
+                    Space::Gap(Length::Number(SPACE_SM))
+                };
+                let row_node: NodeId = view! {
+                    row {
+                        style: row_style
+                        ..cells
                     }
                 };
-                cards.push(card);
+                row_nodes.push(row_node);
             }
+            let grid_col_style: Style = style! {
+                Width::Size(Length::Percent(100.0))
+                Flex::Direction(FlexDirection::Column)
+                Space::Gap(Length::Number(SPACE_SM))
+            };
             let grid_node: NodeId = view! {
-                EuvStatGrid {
-                    ..cards
+                column {
+                    style: grid_col_style
+                    ..row_nodes
                 }
             };
             view! {
@@ -965,7 +1025,7 @@ pub(crate) fn render_pending_approval_dock(
         .any(|blk: &DynamicUiBlock| matches!(blk, DynamicUiBlock::ApprovalGate { .. }));
     let st_dock: AgentClientState = state.clone();
     let build_pending_cards = move || -> Vec<NodeId> {
-        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let live_tok: ThemeTokens = use_live_tokens(tokens);
         let pal: ThemePalette = live_tok.get_palette();
         let blocks: Vec<DynamicUiBlock> = blocks_sig.get();
         let mut pending_gates: Vec<&DynamicUiBlock> = Vec::new();

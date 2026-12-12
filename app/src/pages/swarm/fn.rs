@@ -167,7 +167,7 @@ fn mount_profiles_tab(
     let sched_cards: AsyncSubAgentScheduler = scheduler.clone();
     let path_cards: PathBuf = cfg_path.clone();
     let build_profile_cards = move || -> Vec<NodeId> {
-        let cur_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let cur_tok: ThemeTokens = use_live_tokens(tokens);
         let pal: ThemePalette = cur_tok.get_palette();
         let geo: ThemeGeometry = cur_tok.get_geometry();
         let store: SubAgentConfigStore = profiles_sig.get();
@@ -751,7 +751,7 @@ fn mount_roster_kanban_tab(
     };
     let sched_tasks: AsyncSubAgentScheduler = scheduler.clone();
     let build_async_tasks = move || -> Vec<NodeId> {
-        let cur_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let cur_tok: ThemeTokens = use_live_tokens(tokens);
         let cp: ThemePalette = cur_tok.get_palette();
         let cg: ThemeGeometry = cur_tok.get_geometry();
         let tasks: Vec<AsyncSubAgentTaskRecord> = tasks_sig.get();
@@ -1097,7 +1097,7 @@ fn mount_collaboration_board_tab(state: &AgentClientState, tokens: ThemeTokens) 
     let live_tok: ThemeTokens = live_tokens_untracked(tokens);
     let swarm_sig: Signal<SwarmSession> = state.get_swarm_session();
     let build_board_children = move || -> Vec<NodeId> {
-        let cur_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let cur_tok: ThemeTokens = use_live_tokens(tokens);
         let pal: ThemePalette = cur_tok.get_palette();
         let geo: ThemeGeometry = cur_tok.get_geometry();
         let session: SwarmSession = swarm_sig.get();
@@ -1362,11 +1362,11 @@ pub(crate) fn render_swarm_panel(state: &AgentClientState, tokens: ThemeTokens) 
         }
     };
     let build_notice = move || -> Vec<NodeId> {
+        let cur_tok: ThemeTokens = use_live_tokens(tokens);
         let msg: String = notice_sig.get();
         if msg.trim().is_empty() {
             return Vec::new();
         }
-        let cur_tok: ThemeTokens = live_tokens_untracked(tokens);
         let cp: ThemePalette = cur_tok.get_palette();
         let notice_style: Style = style! {
             Width::Size(Length::Percent(100.0))
@@ -1397,7 +1397,7 @@ pub(crate) fn render_swarm_panel(state: &AgentClientState, tokens: ThemeTokens) 
     let sched_tabs: AsyncSubAgentScheduler = scheduler.clone();
     let path_tabs: PathBuf = cfg_path.clone();
     let build_active_tab = move || -> Vec<NodeId> {
-        let cur_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let cur_tok: ThemeTokens = use_live_tokens(tokens);
         let idx: usize = active_tab.get();
         let content: NodeId = match idx {
             1 => mount_roster_kanban_tab(

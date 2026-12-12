@@ -80,59 +80,77 @@ fn scroll_to_hide_chrome_hides_topbar_and_composer_and_passes_audit_across_viewp
         let _: FrameStats = settle_app_animations(&mut app);
         assert!(!state.get_chrome_hidden().get_untracked());
 
-        state.handle_chat_scroll(0.0, 0.0, false, false);
-        state.handle_chat_scroll(64.0, 64.0, false, false);
-        assert!(
-            state.get_chrome_hidden().get_untracked(),
-            "chrome must hide on downward scroll past threshold at {width}x{height}"
-        );
-        let _: FrameStats = settle_app_animations(&mut app);
-        let hidden_report: UiAnomalyReport =
-            UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
-        assert_eq!(
-            hidden_report.get_error_count(),
-            0,
-            "hidden chrome audit failed at {width}x{height} dark={dark_mode}: {:?}",
-            hidden_report.get_findings()
-        );
+        if state.active_device_platform().is_mobile() {
+            state.handle_chat_scroll(0.0, 0.0, false, false);
+            state.handle_chat_scroll(64.0, 64.0, false, false);
+            assert!(
+                state.get_chrome_hidden().get_untracked(),
+                "chrome must hide on downward scroll past threshold on mobile at {width}x{height}"
+            );
+            let _: FrameStats = settle_app_animations(&mut app);
+            let hidden_report: UiAnomalyReport =
+                UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
+            assert_eq!(
+                hidden_report.get_error_count(),
+                0,
+                "hidden chrome audit failed at {width}x{height} dark={dark_mode}: {:?}",
+                hidden_report.get_findings()
+            );
 
-        state.handle_chat_scroll(40.0, -24.0, false, false);
-        assert!(
-            !state.get_chrome_hidden().get_untracked(),
-            "chrome must reveal on upward scroll"
-        );
-        let _: FrameStats = settle_app_animations(&mut app);
-        let visible_report: UiAnomalyReport =
-            UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
-        assert_eq!(
-            visible_report.get_error_count(),
-            0,
-            "visible chrome audit failed at {width}x{height} dark={dark_mode}: {:?}",
-            visible_report.get_findings()
-        );
+            state.handle_chat_scroll(40.0, -24.0, false, false);
+            assert!(
+                !state.get_chrome_hidden().get_untracked(),
+                "chrome must reveal on upward scroll"
+            );
+            let _: FrameStats = settle_app_animations(&mut app);
+            let visible_report: UiAnomalyReport =
+                UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
+            assert_eq!(
+                visible_report.get_error_count(),
+                0,
+                "visible chrome audit failed at {width}x{height} dark={dark_mode}: {:?}",
+                visible_report.get_findings()
+            );
 
-        state.handle_chat_scroll(96.0, 56.0, false, false);
-        assert!(state.get_chrome_hidden().get_untracked());
-        state.handle_chat_scroll(96.0, 0.0, true, false);
-        assert!(
-            !state.get_chrome_hidden().get_untracked(),
-            "keyboard open must immediately reveal chrome"
-        );
+            state.handle_chat_scroll(96.0, 56.0, false, false);
+            assert!(state.get_chrome_hidden().get_untracked());
+            state.handle_chat_scroll(96.0, 0.0, true, false);
+            assert!(
+                !state.get_chrome_hidden().get_untracked(),
+                "keyboard open must immediately reveal chrome"
+            );
 
-        state.handle_chat_scroll(140.0, 44.0, false, false);
-        assert!(state.get_chrome_hidden().get_untracked());
-        let mut prefs: UserPreferences = state.get_user_preferences().get_untracked();
-        let _: &mut UserPreferences = prefs.set_auto_hide_chrome_on_scroll(false);
-        state.update_preferences(prefs);
-        assert!(
-            !state.get_chrome_hidden().get_untracked(),
-            "disabling auto_hide_chrome_on_scroll must reveal chrome"
-        );
-        state.handle_chat_scroll(200.0, 60.0, false, false);
-        assert!(
-            !state.get_chrome_hidden().get_untracked(),
-            "chrome must remain visible when preference is off"
-        );
+            state.handle_chat_scroll(140.0, 44.0, false, false);
+            assert!(state.get_chrome_hidden().get_untracked());
+            let mut prefs: UserPreferences = state.get_user_preferences().get_untracked();
+            let _: &mut UserPreferences = prefs.set_auto_hide_chrome_on_scroll(false);
+            state.update_preferences(prefs);
+            assert!(
+                !state.get_chrome_hidden().get_untracked(),
+                "disabling auto_hide_chrome_on_scroll must reveal chrome"
+            );
+            state.handle_chat_scroll(200.0, 60.0, false, false);
+            assert!(
+                !state.get_chrome_hidden().get_untracked(),
+                "chrome must remain visible when preference is off"
+            );
+        } else {
+            state.handle_chat_scroll(0.0, 0.0, false, false);
+            state.handle_chat_scroll(64.0, 64.0, false, false);
+            assert!(
+                !state.get_chrome_hidden().get_untracked(),
+                "non-mobile platforms must keep topbar and composer always visible at {width}x{height}"
+            );
+            let _: FrameStats = settle_app_animations(&mut app);
+            let desktop_report: UiAnomalyReport =
+                UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
+            assert_eq!(
+                desktop_report.get_error_count(),
+                0,
+                "desktop always-visible chrome audit failed at {width}x{height} dark={dark_mode}: {:?}",
+                desktop_report.get_findings()
+            );
+        }
     }
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
     let _: Result<(), io::Error> = fs::remove_dir_all(&home);
@@ -305,6 +323,50 @@ fn chat_floating_chrome_zero_jump_symmetric_spacers_detached_popovers_and_jump_t
             "Jump-to-Latest click must scroll directly to bottom: final_y={final_y} max_y={max_y}"
         );
     }
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn explorer_file_preview_guards_binary_files_and_multibyte_escape_boundaries() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let home: PathBuf = make_app_temp_dir("preview-utf8-home");
+    let ws: PathBuf = make_app_temp_dir("preview-utf8-ws");
+    seed_sample_workspace(&ws);
+    fs::write(ws.join("tricky.txt"), "plain line\n\"unterminated\\Լ\n").unwrap();
+    fs::write(
+        ws.join("sample.bin"),
+        [0x7F, b'E', b'L', b'F', 0x00, 0xD4, 0xBC],
+    )
+    .unwrap();
+    reset_reactive_runtime();
+    let spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1280,
+        800,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (mut app, state): (App, AgentClientState) =
+        create_agent_app_for_platform_with_home(spec, Some(home.clone())).unwrap();
+    let _: FrameStats = settle_app_animations(&mut app);
+
+    state.open_file_preview("tricky.txt");
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert_eq!(
+        state.get_selected_file_path().get_untracked().as_deref(),
+        Some("tricky.txt")
+    );
+
+    state.open_file_preview("sample.bin");
+    let _: FrameStats = settle_app_animations(&mut app);
+    let bin_preview: FilePreviewPayload = state
+        .get_file_preview()
+        .get_untracked()
+        .expect("binary file preview placeholder must be populated");
+    assert!(bin_preview.get_content().contains("Binary file"));
+
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
     let _: Result<(), io::Error> = fs::remove_dir_all(&home);
 }

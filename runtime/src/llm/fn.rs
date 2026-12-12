@@ -4156,9 +4156,27 @@ pub fn build_provider_request_payload(
     let cache_key: String = derive_prompt_cache_key(profile, messages);
     let (url, mut payload): (String, Value) = match profile.get_wire_api() {
         ProviderWireApi::OpenAiChat => {
-            let wire_msgs: Vec<Value> = messages
-                .iter()
-                .map(|m: &LlmChatMessage| match m.get_role() {
+            let mut leading_sys_parts: Vec<&str> = Vec::new();
+            let mut non_leading_start: usize = 0;
+            while non_leading_start < messages.len()
+                && messages[non_leading_start].get_role() == LlmMessageRole::System
+            {
+                let content: &str = messages[non_leading_start].get_content().as_str();
+                if !content.trim().is_empty() {
+                    leading_sys_parts.push(content);
+                }
+                non_leading_start += 1;
+            }
+            let mut wire_msgs: Vec<Value> = Vec::with_capacity(messages.len());
+            if !leading_sys_parts.is_empty() {
+                let merged_sys: String = leading_sys_parts.join("\n\n");
+                wire_msgs.push(json_obj(vec![
+                    (JKEY_ROLE, jstr(JVAL_SYSTEM)),
+                    (JKEY_CONTENT, jstr(&merged_sys)),
+                ]));
+            }
+            for m in messages[non_leading_start..].iter() {
+                let encoded: Value = match m.get_role() {
                     LlmMessageRole::System => json_obj(vec![
                         (JKEY_ROLE, jstr(JVAL_SYSTEM)),
                         (JKEY_CONTENT, jstr(m.get_content())),
@@ -4234,8 +4252,9 @@ pub fn build_provider_request_payload(
                         (JKEY_TOOL_CALL_ID, jstr(m.get_tool_call_id())),
                         (JKEY_CONTENT, jstr(m.get_content())),
                     ]),
-                })
-                .collect();
+                };
+                wire_msgs.push(encoded);
+            }
             let mut body_entries: Vec<(&str, Value)> = vec![
                 (JKEY_MODEL, jstr(profile.get_model_id())),
                 (JKEY_MESSAGES, Value::Array(wire_msgs)),
@@ -4512,16 +4531,21 @@ pub fn build_provider_request_payload(
                 let mut sys_blocks: Vec<Value> = vec![json_obj(vec![
                     (JKEY_TYPE, jstr(JVAL_TEXT)),
                     (JKEY_TEXT, jstr(&sys_parts[0])),
-                    (JKEY_CACHE_CONTROL, ephemeral_cache_control()),
                 ])];
                 if sys_parts.len() > 1 {
-                    let volatile_text: String = sys_parts[1..].join("\n\n");
-                    if !volatile_text.trim().is_empty() {
+                    let extra_sys_text: String = sys_parts[1..].join("\n\n");
+                    if !extra_sys_text.trim().is_empty() {
                         sys_blocks.push(json_obj(vec![
                             (JKEY_TYPE, jstr(JVAL_TEXT)),
-                            (JKEY_TEXT, jstr(&volatile_text)),
+                            (JKEY_TEXT, jstr(&extra_sys_text)),
                         ]));
                     }
+                }
+                if let Some(last_sys) = sys_blocks.last_mut()
+                    && let Some(obj) = last_sys.as_object_mut()
+                {
+                    let _: Option<Value> =
+                        obj.insert(JKEY_CACHE_CONTROL.to_string(), ephemeral_cache_control());
                 }
                 body_entries.push((JKEY_SYSTEM, Value::Array(sys_blocks)));
             }
@@ -5376,7 +5400,15 @@ where
         .map(|m: &LlmChatMessage| m.get_content().clone())
         .unwrap_or_default();
     let _: bool = charter.init_goal_if_empty(&latest_prompt);
-    let mut expanded_domains: Vec<ToolDomain> = Vec::new();
+    let mut expanded_domains: Vec<ToolDomain> = vec![
+        ToolDomain::ClientControl,
+        ToolDomain::Schedule,
+        ToolDomain::Voice,
+        ToolDomain::Analytics,
+        ToolDomain::SubAgent,
+        ToolDomain::Mcp,
+        ToolDomain::A2a,
+    ];
     let mut convo: Vec<LlmChatMessage> = Vec::with_capacity(history.len() + 8);
     let sys_msgs: Vec<LlmChatMessage> =
         compose_system_context_messages(engine, custom_system_persona);

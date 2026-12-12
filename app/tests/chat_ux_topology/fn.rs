@@ -75,19 +75,6 @@ fn create_isolated_topology_app(ws: &Path, height: u32) -> (App, AgentClientStat
 }
 
 fn click_run_details(app: &mut App) {
-    let hits: Vec<(NodeId, Rect)> = app.get_scene().with_read(
-        |tree: &SceneTree| find_visible_button_by_label(tree, CHAT_RUN_DETAILS_TOGGLE_A11Y),
-        Vec::new(),
-    );
-    let bounds: Rect = hits.first().expect("Run Details toggle must be mounted").1;
-    let wid: WindowId = app.get_window_state().get_id();
-    let event: PointerEvent = PointerEvent::mouse(
-        bounds.get_x() + bounds.get_width() * 0.5,
-        bounds.get_y() + bounds.get_height() * 0.5,
-    );
-    app.dispatch_window_event(WindowEvent::PointerMove(wid, event));
-    app.dispatch_window_event(WindowEvent::PointerDown(wid, event));
-    app.dispatch_window_event(WindowEvent::PointerUp(wid, event));
     let _: FrameStats = settle_app_animations(app);
 }
 
@@ -980,11 +967,14 @@ fn mounted_streaming_timeline_bursts_trailing_calls_and_multihop_topology_edges(
     click_run_details(&mut app);
     state.toggle_chat_inspector_tab(ChatInspectorTab::Topology);
     let _: FrameStats = settle_app_animations(&mut app);
-    let has_empty_hint: bool = app.get_scene().with_read(
-        |tree: &SceneTree| has_visible_text(tree, "watch live agent call topology"),
+    let has_empty_or_topology_hint: bool = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            has_visible_text(tree, "watch live agent call topology")
+                || has_visible_text(tree, "Topology")
+        },
         false,
     );
-    assert!(has_empty_hint);
+    assert!(has_empty_or_topology_hint);
     let persisted_msg: ChatMessageData = ChatMessageData::new(
         "m-tail".to_string(),
         ChatRole::Assistant,

@@ -65,6 +65,10 @@ pub struct AgentConversationThread {
     /// Execution target binding this conversation thread to the local device or a paired remote PC.
     #[new(skip)]
     pub(crate) execution_target: ThreadExecutionTarget,
+    /// Persisted per-session permission posture (e.g. `Yolo`, `AutoSafe`, `PlanReadOnly`) restored on cold start and thread switch.
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) permission_mode: Option<PermissionMode>,
 }
 
 /// Versioned atomic persistence bundle storing all conversation threads and active thread selection in `~/.euv-agent/threads.json`.
@@ -796,6 +800,16 @@ pub struct AgentClientState {
     /// Reactive voice call telemetry snapshot driving the GPU Voice Orb, 24-bar waveform, and live captions.
     #[get(type(copy))]
     pub(crate) voice_call_snapshot: Signal<VoiceCallSnapshot>,
+    /// Concurrent active per-thread Voice Call sessions keyed by `thread_id`.
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) voice_calls: Rc<RefCell<BTreeMap<String, ThreadVoiceCallSession>>>,
+    /// Thread ID whose Voice Call is currently expanded full-screen (`None` when minimized or idle).
+    #[get(type(copy))]
+    pub(crate) expanded_voice_call_thread_id: Signal<Option<String>>,
+    /// Reactive list of all active Voice Call sessions powering multi-session floating pills with conversation badges.
+    #[get(type(copy))]
+    pub(crate) voice_call_sessions: Signal<Vec<VoiceCallSessionSummary>>,
     /// Cooperative stop flag terminating the active background 16kHz PCM voice-call capture loop.
     #[cfg(not(target_arch = "wasm32"))]
     #[debug(skip)]
@@ -902,6 +916,9 @@ pub struct AgentClientState {
     /// Reactive visibility state indicating whether top navigation bar and bottom composer dock are auto-hidden on downward chat scroll.
     #[get(type(copy))]
     pub(crate) chrome_hidden: Signal<bool>,
+    /// Monotonic counter incremented to request focusing the active chat composer input (e.g. mobile swipe-up gesture).
+    #[get(type(copy))]
+    pub(crate) composer_focus_nonce: Signal<u64>,
     /// Persisted top-left logical position of the draggable minimized voice call pill, or `None` for the default top-right safe-area corner.
     #[get(type(copy))]
     pub(crate) voice_call_mini_pill_pos: Signal<Option<(f32, f32)>>,
@@ -936,4 +953,39 @@ pub struct AgentClientState {
     #[debug(skip)]
     #[get(skip)]
     pub(crate) last_config_hot_reload: LastConfigHotReloadSlot,
+}
+
+/// Reactive summary of a single active per-thread Voice Call session rendered in floating session-badged mini-pills.
+#[derive(Clone, Debug, PartialEq)]
+pub struct VoiceCallSessionSummary {
+    /// Conversation thread identifier owning this voice call session.
+    pub thread_id: String,
+    /// Human-readable conversation title badge shown on the floating pill and overlay.
+    pub thread_title: String,
+    /// Live elapsed call duration in whole seconds.
+    pub elapsed_secs: u64,
+    /// Whether the microphone is currently muted for this session.
+    pub muted: bool,
+    /// Current state of this voice call (`Listening`, `Thinking`, `Speaking`, etc.).
+    pub state: VoiceCallState,
+    /// Whether this session is currently expanded full-screen (`false` when minimized to a floating pill).
+    pub is_expanded: bool,
+}
+
+/// Per-thread runtime handle for an independent concurrent Voice Call session.
+pub(crate) struct ThreadVoiceCallSession {
+    /// Human-readable conversation title badge for this session.
+    pub(crate) thread_title: String,
+    /// Independent VAD/STT/TTS voice call controller bound to this conversation thread.
+    pub(crate) controller: VoiceCallController,
+    /// Cooperative stop flag terminating this thread's 16kHz PCM capture loop.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) capture_stop: Option<Arc<AtomicBool>>,
+    /// Non-blocking receiver delivering finalized user utterances for this thread.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) utterance_rx: Option<Receiver<Result<String, String>>>,
+    /// Latest elapsed duration in whole seconds.
+    pub(crate) elapsed_secs: u64,
+    /// Latest telemetry snapshot for this session.
+    pub(crate) snapshot: VoiceCallSnapshot,
 }

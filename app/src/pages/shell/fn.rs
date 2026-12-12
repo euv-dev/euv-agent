@@ -2533,7 +2533,7 @@ pub(crate) fn mount_responsive_files_drawer(
                         if render_open {
                             animate_fullscreen_sheet_enter(tree, backdrop, panel, reduced);
                         } else {
-                            animate_fullscreen_sheet_exit(tree, backdrop, panel, reduced);
+                            animate_fullscreen_sheet_exit(tree, backdrop, panel, true);
                         }
                     } else if render_open {
                         animate_drawer_enter(tree, backdrop, panel, offscreen_x, reduced);
@@ -3337,7 +3337,7 @@ pub(crate) fn mount_workspace_header(
     let active_thread_sig: Signal<String> = state.get_active_thread_id();
     let threads_sig: Signal<Vec<AgentConversationThread>> = state.get_threads();
     let build_context_title = move || -> Vec<NodeId> {
-        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let live_tok: ThemeTokens = use_live_tokens(tokens);
         let lp: ThemePalette = live_tok.get_palette();
         let _active_tid: String = active_thread_sig.get();
         let _threads: Vec<AgentConversationThread> = threads_sig.get();
@@ -3521,7 +3521,7 @@ pub(crate) fn mount_workspace_header(
     );
     let perm_sig: Signal<PermissionPolicy> = state.get_permission_policy();
     let build_yolo_indicator = move || -> Vec<NodeId> {
-        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let live_tok: ThemeTokens = use_live_tokens(tokens);
         if !perm_sig.get().get_mode().is_yolo() {
             return Vec::new();
         }
@@ -3566,7 +3566,7 @@ pub(crate) fn mount_workspace_header(
     let snaps_hdr_sig: Signal<Vec<PluginStatusSnapshot>> = state.get_plugin_snapshots();
     let st_hdr_plugins: AgentClientState = state.clone();
     let build_plugin_header_btns = move || -> Vec<NodeId> {
-        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let live_tok: ThemeTokens = use_live_tokens(tokens);
         let snaps: Vec<PluginStatusSnapshot> = snaps_hdr_sig.get();
         let mut btns: Vec<NodeId> = Vec::new();
         let palette_on: bool = snaps.iter().any(|s: &PluginStatusSnapshot| {
@@ -3708,11 +3708,13 @@ pub(crate) fn mount_workspace_header(
     let handle_hdr_safe: SceneHandle = ctx_hdr.get_scene().clone();
     let handle_hdr_theme: SceneHandle = ctx_hdr.get_scene().clone();
     let handle_hdr_vis: SceneHandle = ctx_hdr.get_scene().clone();
+    let is_mobile_platform: bool = state.active_device_platform().is_mobile();
     let chrome_hidden_sig: Signal<bool> = state.get_chrome_hidden();
     let hdr_prefs_sig: Signal<UserPreferences> = state.get_user_preferences();
     let hdr_view_sig: Signal<String> = state.get_active_plugin_view_id();
     let hdr_kb_sig: Signal<bool> = ctx_hdr.get_keyboard_visible();
-    let init_hdr_hidden: bool = chrome_hidden_sig.get_untracked()
+    let init_hdr_hidden: bool = is_mobile_platform
+        && chrome_hidden_sig.get_untracked()
         && hdr_prefs_sig
             .get_untracked()
             .get_auto_hide_chrome_on_scroll()
@@ -3815,7 +3817,8 @@ pub(crate) fn mount_workspace_header(
             let has_overlay: bool =
                 !hdr_overlay_sig.get().is_empty() || hdr_webview_sig.get() || hdr_picker_sig.get();
             let should_hide: bool = has_overlay
-                || (chrome_hidden_sig.get()
+                || (is_mobile_platform
+                    && chrome_hidden_sig.get()
                     && hdr_prefs_sig.get().get_auto_hide_chrome_on_scroll()
                     && hdr_view_sig.get().as_str() == VIEW_ID_CORE_CHAT
                     && !hdr_kb_sig.get());
@@ -3884,14 +3887,15 @@ pub(crate) fn mount_center_stage(
     let is_compact: bool = vp_mode == WorkspaceViewportMode::Mobile;
     let st_body: AgentClientState = state.clone();
     let ctx: Context = current_context();
+    let ctx_center: Context = ctx.clone();
     let stage_scene: SceneHandle = ctx.get_scene().clone();
     let prev_vid: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
     let build_center_body = move || -> Vec<NodeId> {
         let active_vid: String = active_vid_sig.get();
-        let live_tok: ThemeTokens = if active_vid == VIEW_ID_BUILTIN_TERMINAL {
-            use_live_tokens(init_tok)
-        } else {
+        let live_tok: ThemeTokens = if active_vid == VIEW_ID_CORE_CHAT {
             live_tokens_untracked(init_tok)
+        } else {
+            use_live_tokens(init_tok)
         };
         let child: NodeId = view! {
             PluginView {
@@ -3911,9 +3915,22 @@ pub(crate) fn mount_center_stage(
             .is_some_and(|old_vid: &str| old_vid != active_vid.as_str());
         if view_switched {
             let reduced: bool = is_app_reduced_motion(&st_body);
+            let is_mobile_platform: bool = st_body.active_device_platform().is_mobile();
+            let slide_dir: f32 = if prev_opt.as_deref() == Some(VIEW_ID_CORE_CHAT) {
+                1.0
+            } else if active_vid.as_str() == VIEW_ID_CORE_CHAT {
+                -1.0
+            } else {
+                1.0
+            };
+            let vp_w: f32 = ctx_center.get_viewport_size().get_untracked().get_width();
             stage_scene.with_write(
                 |tree: &mut SceneTree| {
-                    animate_center_view_enter(tree, child, reduced);
+                    if is_mobile_platform {
+                        animate_mobile_page_slide_enter(tree, child, slide_dir, vp_w, reduced);
+                    } else {
+                        animate_center_view_enter(tree, child, reduced);
+                    }
                 },
                 (),
             );
@@ -4130,15 +4147,9 @@ fn mount_export_modal_body(state: &AgentClientState, tokens: ThemeTokens) -> Nod
             match st_preview.build_sanitized_export_payload(format) {
                 Ok(payload) => {
                     let raw: String = payload.as_str().to_string();
-                    let truncated: String = if raw.chars().count() > 2400 {
-                        let head: String = raw.chars().take(2400).collect();
-                        format!("{head}\n...")
-                    } else {
-                        raw.clone()
-                    };
                     (
                         format!("0 secrets leaked · {}", payload.stats().summary_text()),
-                        truncated,
+                        raw.clone(),
                         raw,
                     )
                 }
@@ -4186,8 +4197,7 @@ fn mount_export_modal_body(state: &AgentClientState, tokens: ThemeTokens) -> Nod
                 tokens: live_tok
                 language: code_lang
                 filename: export_filename
-                max_height: 220.0
-                size_mode: EuvCodeBlockSizeMode::Fixed
+                size_mode: EuvCodeBlockSizeMode::AutoExpandHeight
             }
         };
         let st_copy: AgentClientState = st_preview.clone();
@@ -4266,12 +4276,12 @@ fn mount_export_modal_body(state: &AgentClientState, tokens: ThemeTokens) -> Nod
                     }
                     { badge }
                 }
+                { actions_row }
                 text {
                     style: preview_lbl_style
                     { t(cur_loc, I18N_KEY_EXPORT_PREVIEW_LABEL) }
                 }
                 { preview_code_block }
-                { actions_row }
             }
         };
         vec![col]
@@ -4778,73 +4788,161 @@ fn attach_edge_swipe_open_gestures(
     vp_sig: Signal<Size>,
 ) {
     let armed_edge: Rc<Cell<Option<DrawerSide>>> = Rc::new(Cell::new(None));
+    let mobile_armed: Rc<Cell<bool>> = Rc::new(Cell::new(false));
     let start_x: Rc<Cell<f32>> = Rc::new(Cell::new(0.0));
     let start_y: Rc<Cell<f32>> = Rc::new(Cell::new(0.0));
+    let kb_sig: Signal<bool> = ctx.get_keyboard_visible();
     let edge_down: Rc<Cell<Option<DrawerSide>>> = Rc::clone(&armed_edge);
+    let mob_down: Rc<Cell<bool>> = Rc::clone(&mobile_armed);
     let sx_down: Rc<Cell<f32>> = Rc::clone(&start_x);
     let sy_down: Rc<Cell<f32>> = Rc::clone(&start_y);
     let st_down: AgentClientState = state.clone();
     ctx.on_pointer_down(workspace_shell, move |ev: &Event| {
         if !st_down.get_overlay_stack().get_untracked().is_empty() {
             edge_down.set(None);
+            mob_down.set(false);
             return;
         }
         if let EventKind::PointerDown(pt) = ev.get_kind() {
             let vp_w: f32 = vp_sig.get_untracked().get_width();
+            let is_mobile_vp: bool =
+                AgentClientState::classify_viewport(vp_w) == WorkspaceViewportMode::Mobile;
             let edge: Option<DrawerSide> = classify_edge_swipe_start(pt.get_x(), vp_w);
             edge_down.set(edge);
+            mob_down.set(is_mobile_vp);
             sx_down.set(pt.get_x());
             sy_down.set(pt.get_y());
         }
     });
     let edge_move: Rc<Cell<Option<DrawerSide>>> = Rc::clone(&armed_edge);
+    let mob_move: Rc<Cell<bool>> = Rc::clone(&mobile_armed);
     let sx_move: Rc<Cell<f32>> = Rc::clone(&start_x);
     let sy_move: Rc<Cell<f32>> = Rc::clone(&start_y);
     let st_move: AgentClientState = state.clone();
+    let scene_move: SceneHandle = ctx.get_scene().clone();
     ctx.on_pointer_move(workspace_shell, move |ev: &Event| {
-        let Some(edge) = edge_move.get() else {
+        let edge_opt: Option<DrawerSide> = edge_move.get();
+        let is_mob: bool = mob_move.get();
+        if edge_opt.is_none() && !is_mob {
             return;
-        };
+        }
         if let EventKind::PointerMove(pt) = ev.get_kind() {
             let dx: f32 = pt.get_x() - sx_move.get();
             let dy: f32 = pt.get_y() - sy_move.get();
-            if dy.abs() >= SHELL_SWIPE_VERTICAL_LOCK_PX && dy.abs() > dx.abs() {
-                edge_move.set(None);
-                return;
+            let vp: Size = vp_sig.get_untracked();
+            if is_mob {
+                if dx.abs() >= SHELL_SWIPE_TRIGGER_PX
+                    && dx.abs() > dy.abs() * SHELL_SWIPE_DIR_RATIO
+                {
+                    mob_move.set(false);
+                    edge_move.set(None);
+                    let side: DrawerSide = if dx > 0.0 {
+                        DrawerSide::Left
+                    } else {
+                        DrawerSide::Right
+                    };
+                    open_drawer_from_edge_swipe(&st_move, side, vp.get_width());
+                    return;
+                }
+                if dy.abs() >= 48.0 && dy.abs() > dx.abs() * 1.4 {
+                    let kb_vis: bool = kb_sig.get_untracked();
+                    if dy >= 48.0 && kb_vis {
+                        mob_move.set(false);
+                        edge_move.set(None);
+                        scene_move.with_write(
+                            |tree: &mut SceneTree| {
+                                tree.update_focus(None);
+                            },
+                            (),
+                        );
+                        return;
+                    }
+                    if dy <= -48.0 && !kb_vis && sy_move.get() >= vp.get_height() * 0.65 {
+                        mob_move.set(false);
+                        edge_move.set(None);
+                        st_move.request_composer_focus();
+                        return;
+                    }
+                }
             }
-            let expected_sign: f32 = match edge {
-                DrawerSide::Left => 1.0,
-                DrawerSide::Right => -1.0,
-            };
-            if is_horizontal_swipe_trigger(dx, dy, expected_sign) {
-                edge_move.set(None);
-                open_drawer_from_edge_swipe(&st_move, edge, vp_sig.get_untracked().get_width());
+            if let Some(edge) = edge_opt {
+                if dy.abs() >= SHELL_SWIPE_VERTICAL_LOCK_PX && dy.abs() > dx.abs() {
+                    edge_move.set(None);
+                    return;
+                }
+                let expected_sign: f32 = match edge {
+                    DrawerSide::Left => 1.0,
+                    DrawerSide::Right => -1.0,
+                };
+                if is_horizontal_swipe_trigger(dx, dy, expected_sign) {
+                    edge_move.set(None);
+                    mob_move.set(false);
+                    open_drawer_from_edge_swipe(&st_move, edge, vp.get_width());
+                }
             }
         }
     });
     let edge_up: Rc<Cell<Option<DrawerSide>>> = Rc::clone(&armed_edge);
+    let mob_up: Rc<Cell<bool>> = Rc::clone(&mobile_armed);
     let sx_up: Rc<Cell<f32>> = Rc::clone(&start_x);
     let sy_up: Rc<Cell<f32>> = Rc::clone(&start_y);
     let st_up: AgentClientState = state.clone();
+    let scene_up: SceneHandle = ctx.get_scene().clone();
     ctx.on_pointer_up(workspace_shell, move |ev: &Event| {
-        let Some(edge) = edge_up.replace(None) else {
+        let edge_opt: Option<DrawerSide> = edge_up.replace(None);
+        let is_mob: bool = mob_up.replace(false);
+        if edge_opt.is_none() && !is_mob {
             return;
-        };
+        }
         if let EventKind::PointerUp(pt) = ev.get_kind() {
             let dx: f32 = pt.get_x() - sx_up.get();
             let dy: f32 = pt.get_y() - sy_up.get();
-            let expected_sign: f32 = match edge {
-                DrawerSide::Left => 1.0,
-                DrawerSide::Right => -1.0,
-            };
-            if is_horizontal_swipe_trigger(dx, dy, expected_sign) {
-                open_drawer_from_edge_swipe(&st_up, edge, vp_sig.get_untracked().get_width());
+            let vp: Size = vp_sig.get_untracked();
+            if is_mob {
+                if dx.abs() >= SHELL_SWIPE_TRIGGER_PX
+                    && dx.abs() > dy.abs() * SHELL_SWIPE_DIR_RATIO
+                {
+                    let side: DrawerSide = if dx > 0.0 {
+                        DrawerSide::Left
+                    } else {
+                        DrawerSide::Right
+                    };
+                    open_drawer_from_edge_swipe(&st_up, side, vp.get_width());
+                    return;
+                }
+                if dy.abs() >= 48.0 && dy.abs() > dx.abs() * 1.4 {
+                    let kb_vis: bool = kb_sig.get_untracked();
+                    if dy >= 48.0 && kb_vis {
+                        scene_up.with_write(
+                            |tree: &mut SceneTree| {
+                                tree.update_focus(None);
+                            },
+                            (),
+                        );
+                        return;
+                    }
+                    if dy <= -48.0 && !kb_vis && sy_up.get() >= vp.get_height() * 0.65 {
+                        st_up.request_composer_focus();
+                        return;
+                    }
+                }
+            }
+            if let Some(edge) = edge_opt {
+                let expected_sign: f32 = match edge {
+                    DrawerSide::Left => 1.0,
+                    DrawerSide::Right => -1.0,
+                };
+                if is_horizontal_swipe_trigger(dx, dy, expected_sign) {
+                    open_drawer_from_edge_swipe(&st_up, edge, vp.get_width());
+                }
             }
         }
     });
     let edge_cancel: Rc<Cell<Option<DrawerSide>>> = armed_edge;
+    let mob_cancel: Rc<Cell<bool>> = mobile_armed;
     ctx.on_pointer_cancel(workspace_shell, move |_: &Event| {
         edge_cancel.set(None);
+        mob_cancel.set(false);
     });
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
@@ -5207,6 +5305,9 @@ pub(crate) fn render_agent_root(state: &AgentClientState) -> NodeId {
                 let vp_h: f32 = vp.get_height();
                 let st_m: AgentClientState = st_shell.clone();
                 let active_vid_m: Signal<String> = st_shell.get_active_plugin_view_id();
+                let mob_scene: SceneHandle = current_context().get_scene().clone();
+                let prev_mob_key: Rc<RefCell<Option<(MobileWorkspacePane, String)>>> =
+                    Rc::new(RefCell::new(None));
                 let (mob_hdr_h, _, _, _): (f32, Edges, f32, f32) =
                     compute_workspace_header_geometry(
                         vp,
@@ -5216,7 +5317,7 @@ pub(crate) fn render_agent_root(state: &AgentClientState) -> NodeId {
                     );
                 let build_mobile_body = move || -> Vec<NodeId> {
                     let pane: MobileWorkspacePane = mobile_pane_sig.get();
-                    let child: NodeId = match pane {
+                    let (cur_vid, child): (String, NodeId) = match pane {
                         MobileWorkspacePane::History => {
                             let cur_tok: ThemeTokens = live_tokens_untracked(live_tok);
                             let hist_wrap_style: Style = style! {
@@ -5231,12 +5332,15 @@ pub(crate) fn render_agent_root(state: &AgentClientState) -> NodeId {
                                     tokens: cur_tok
                                 }
                             };
-                            view! {
-                                column {
-                                    style: hist_wrap_style
-                                    { inner }
-                                }
-                            }
+                            (
+                                String::new(),
+                                view! {
+                                    column {
+                                        style: hist_wrap_style
+                                        { inner }
+                                    }
+                                },
+                            )
                         }
                         MobileWorkspacePane::Chat | MobileWorkspacePane::Tools => {
                             let vid: String = active_vid_m.get();
@@ -5254,7 +5358,7 @@ pub(crate) fn render_agent_root(state: &AgentClientState) -> NodeId {
                                     vp_height: vp_h
                                 }
                             };
-                            if vid.as_str() == VIEW_ID_CORE_CHAT {
+                            let wrapped: NodeId = if vid.as_str() == VIEW_ID_CORE_CHAT {
                                 inner
                             } else {
                                 let non_chat_style: Style = style! {
@@ -5269,9 +5373,48 @@ pub(crate) fn render_agent_root(state: &AgentClientState) -> NodeId {
                                         { inner }
                                     }
                                 }
-                            }
+                            };
+                            (vid, wrapped)
                         }
                     };
+                    let cur_key: (MobileWorkspacePane, String) = (pane, cur_vid);
+                    let prev_opt: Option<(MobileWorkspacePane, String)> =
+                        prev_mob_key.try_borrow_mut().ok().and_then(
+                            |mut slot: RefMut<'_, Option<(MobileWorkspacePane, String)>>| {
+                                slot.replace(cur_key.clone())
+                            },
+                        );
+                    if let Some(prev_key) = prev_opt
+                        && prev_key != cur_key
+                    {
+                        let rank = |(p, v): &(MobileWorkspacePane, String)| -> u8 {
+                            match p {
+                                MobileWorkspacePane::History => 0,
+                                MobileWorkspacePane::Chat if v.as_str() == VIEW_ID_CORE_CHAT => 1,
+                                _ => 2,
+                            }
+                        };
+                        let slide_dir: f32 = if rank(&cur_key) < rank(&prev_key) {
+                            -1.0
+                        } else {
+                            1.0
+                        };
+                        let reduced: bool = is_app_reduced_motion(&st_m);
+                        let is_mobile_platform: bool = st_m.active_device_platform().is_mobile();
+                        let vp_w: f32 = vp_sig.get_untracked().get_width();
+                        mob_scene.with_write(
+                            |tree: &mut SceneTree| {
+                                if is_mobile_platform {
+                                    animate_mobile_page_slide_enter(
+                                        tree, child, slide_dir, vp_w, reduced,
+                                    );
+                                } else {
+                                    animate_center_view_enter(tree, child, reduced);
+                                }
+                            },
+                            (),
+                        );
+                    }
                     vec![child]
                 };
                 let mobile_body_style: Style = style! {
@@ -5484,11 +5627,17 @@ pub(crate) fn render_agent_root(state: &AgentClientState) -> NodeId {
             let st_dl: AgentClientState = st.clone();
             let reduced: bool = is_app_reduced_motion(st);
             let caller_title: String = st
-                .get_model_store()
+                .get_expanded_voice_call_thread_id()
                 .get_untracked()
-                .active_profile()
-                .map(|p: &ModelProviderProfile| p.get_name().clone())
+                .map(|tid: String| st.resolve_voice_call_thread_title(&tid))
                 .filter(|name: &String| !name.trim().is_empty())
+                .or_else(|| {
+                    st.get_model_store()
+                        .get_untracked()
+                        .active_profile()
+                        .map(|p: &ModelProviderProfile| p.get_name().clone())
+                        .filter(|name: &String| !name.trim().is_empty())
+                })
                 .unwrap_or_else(|| VCALL_TITLE.to_string());
             let body: NodeId = view! {
                 VoiceCallOverlay {
