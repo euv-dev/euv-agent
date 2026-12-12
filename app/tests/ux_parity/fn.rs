@@ -305,11 +305,6 @@ fn chat_output_level_filters_timeline_and_streaming_while_preserving_approval_ga
     assert!(find_visible_text_bounds(&app, "FinalReplyMarkerAlpha").is_some());
     assert!(find_visible_text_bounds(&app, "LiveStreamReplyZeta").is_some());
     assert!(find_visible_text_bounds(&app, "ApproveCriticalGateDelta").is_some());
-    let (_, run_details_rect): (NodeId, Rect) =
-        find_node_id_and_bounds_by_a11y(&app, "Toggle run details inspector")
-            .expect("Run Details toggle must reveal the output level chip");
-    click_rect_center(&mut app, run_details_rect);
-    let _: FrameStats = settle_app_animations(&mut app);
     let loc: AppLocale = state.active_locale_untracked();
     let (_, chip_rect): (NodeId, Rect) =
         find_node_id_and_bounds_by_a11y(&app, t(loc, I18N_KEY_CHAT_OUTPUT_LEVEL_A11Y))
@@ -493,11 +488,6 @@ fn composer_permanent_nodes_attach_sheet_and_ptt_hold_threshold() {
     let (mic_id_0, mic_rect): (NodeId, Rect) =
         find_node_id_and_bounds_by_a11y(&app, CHAT_VOICE_A11Y_MIC)
             .expect("permanent mic button must be mounted");
-    let (_, more_rect): (NodeId, Rect) =
-        find_node_id_and_bounds_by_a11y(&app, "Toggle more composer actions")
-            .expect("More toggle must reveal secondary composer actions");
-    click_rect_center(&mut app, more_rect);
-    let _: FrameStats = settle_app_animations(&mut app);
     let (speak_id_0, _): (NodeId, Rect) =
         find_node_id_and_bounds_by_a11y(&app, CHAT_VOICE_A11Y_SPEAK)
             .expect("permanent speak button must be mounted");
@@ -1115,21 +1105,14 @@ fn chat_run_details_defaults_collapsed_and_toggles_all_six_inspector_controls() 
         CHAT_INSPECTOR_A11Y_CHARTER,
         t(loc, I18N_KEY_CHAT_OUTPUT_LEVEL_A11Y),
     ];
-    let (_, toggle_rect): (NodeId, Rect) =
-        find_node_id_and_bounds_by_a11y(&app, "Toggle run details inspector")
-            .expect("single Run Details toggle must be visible by default");
-    for label in inspector_labels {
-        assert!(
-            find_node_id_and_bounds_by_a11y(&app, label).is_none(),
-            "inspector control {label} must start collapsed"
-        );
-    }
-    click_rect_center(&mut app, toggle_rect);
-    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(
+        find_node_id_and_bounds_by_a11y(&app, "Toggle run details inspector").is_none(),
+        "Run Details toggle must be removed so inspector controls are directly visible"
+    );
     for label in inspector_labels {
         assert!(
             find_node_id_and_bounds_by_a11y(&app, label).is_some(),
-            "inspector control {label} must be one click away"
+            "inspector control {label} must be directly visible"
         );
     }
     let (_, skills_rect): (NodeId, Rect) =
@@ -1141,18 +1124,6 @@ fn chat_run_details_defaults_collapsed_and_toggles_all_six_inspector_controls() 
         state.get_chat_inspector_tab().get_untracked(),
         Some(ChatInspectorTab::Skills)
     );
-    let (_, collapse_rect): (NodeId, Rect) =
-        find_node_id_and_bounds_by_a11y(&app, "Toggle run details inspector")
-            .expect("Run Details toggle must remain mounted");
-    click_rect_center(&mut app, collapse_rect);
-    let _: FrameStats = settle_app_animations(&mut app);
-    assert!(state.get_chat_inspector_tab().get_untracked().is_none());
-    for label in inspector_labels {
-        assert!(
-            find_node_id_and_bounds_by_a11y(&app, label).is_none(),
-            "inspector control {label} must collapse cleanly"
-        );
-    }
     let report: UiAnomalyReport =
         UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
     assert_eq!(report.get_error_count(), 0, "{:?}", report.get_findings());
@@ -1186,8 +1157,8 @@ fn chat_run_details_toggle_shows_concise_active_call_summary() {
     );
     let _: bool = state.get_thread_call_records().set(vec![record]);
     let _: FrameStats = settle_app_animations(&mut app);
-    assert!(find_visible_text_bounds(&app, "Run Details · 1 call").is_some());
-    assert!(find_node_id_and_bounds_by_a11y(&app, "Toggle run details inspector").is_some());
+    assert!(find_visible_text_bounds(&app, "Calls 1").is_some());
+    assert!(find_node_id_and_bounds_by_a11y(&app, "Toggle run details inspector").is_none());
     assert_eq!(chat_run_details_label(0, None), "Run Details");
     assert_eq!(chat_run_details_label(1, None), "Run Details · 1 call");
     assert_eq!(chat_run_details_label(2, None), "Run Details · 2 calls");
@@ -1241,24 +1212,16 @@ fn composer_more_tray_defaults_collapsed_and_preserves_secondary_actions() {
         CHAT_DISPATCH_A11Y_TOGGLE,
         CHAT_DISPATCH_A11Y_CLEAR_QUEUE,
     ];
-    let (_, more_rect): (NodeId, Rect) =
-        find_node_id_and_bounds_by_a11y(&app, "Toggle more composer actions")
-            .expect("More toggle must be visible on the primary composer bar");
+    assert!(
+        find_node_id_and_bounds_by_a11y(&app, "Toggle more composer actions").is_none(),
+        "More toggle must be removed so all composer actions are spread out directly"
+    );
     assert!(find_node_id_and_bounds_by_a11y(&app, CHAT_ATTACH_A11Y_BTN).is_some());
     assert!(find_node_id_and_bounds_by_a11y(&app, CHAT_VOICE_A11Y_MIC).is_some());
     for label in secondary_labels {
         assert!(
-            find_node_id_and_bounds_by_a11y(&app, label).is_none(),
-            "secondary composer action {label} must start collapsed"
-        );
-    }
-    assert!(find_visible_node_by_a11y_prefix(&app, CHAT_CONTEXT_RING_A11Y).is_none());
-    click_rect_center(&mut app, more_rect);
-    let _: FrameStats = settle_app_animations(&mut app);
-    for label in secondary_labels {
-        assert!(
             find_node_id_and_bounds_by_a11y(&app, label).is_some(),
-            "secondary composer action {label} must remain available"
+            "composer action {label} must be directly visible"
         );
     }
     assert!(find_visible_node_by_a11y_prefix(&app, CHAT_CONTEXT_RING_A11Y).is_some());
@@ -1274,18 +1237,6 @@ fn composer_more_tray_defaults_collapsed_and_preserves_secondary_actions() {
             .get_send_dispatch_mode(),
         SendDispatchMode::Interrupt
     );
-    let (_, collapse_rect): (NodeId, Rect) =
-        find_node_id_and_bounds_by_a11y(&app, "Toggle more composer actions")
-            .expect("More toggle must remain mounted");
-    click_rect_center(&mut app, collapse_rect);
-    let _: FrameStats = settle_app_animations(&mut app);
-    for label in secondary_labels {
-        assert!(
-            find_node_id_and_bounds_by_a11y(&app, label).is_none(),
-            "secondary composer action {label} must collapse cleanly"
-        );
-    }
-    assert!(find_visible_node_by_a11y_prefix(&app, CHAT_CONTEXT_RING_A11Y).is_none());
     let report: UiAnomalyReport =
         UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
     assert_eq!(report.get_error_count(), 0, "{:?}", report.get_findings());

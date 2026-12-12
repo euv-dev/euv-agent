@@ -89,17 +89,9 @@ pub fn convert_file_tree_to_euv_node(node: &FileTreeNode) -> EuvTreeNode {
 ///
 /// - `BTreeSet<String>` - Initial set of expanded relative directory paths.
 #[must_use]
-pub fn collect_default_expanded_dirs(root: &FileTreeNode) -> BTreeSet<String> {
+pub fn collect_default_expanded_dirs(_root: &FileTreeNode) -> BTreeSet<String> {
     let mut expanded: BTreeSet<String> = BTreeSet::new();
     let _: bool = expanded.insert(String::new());
-    for child in root.get_children().iter() {
-        if child.get_is_dir()
-            && !child.get_rel_path().is_empty()
-            && !child.get_children().is_empty()
-        {
-            let _: bool = expanded.insert(child.get_rel_path().clone());
-        }
-    }
     expanded
 }
 
@@ -1122,6 +1114,7 @@ fn thread_to_json_value(thread: &AgentConversationThread) -> Value {
         TKEY_LAST_RUN_DURATION_SECS: thread.get_last_run_duration_secs(),
         TKEY_QUEUED_PROMPTS: thread.get_queued_prompts(),
         TKEY_EXECUTION_TARGET: thread.get_execution_target(),
+        TKEY_PERMISSION_MODE: thread.get_permission_mode(),
     })
 }
 
@@ -1214,6 +1207,10 @@ fn thread_from_json_value(val: &Value) -> Option<AgentConversationThread> {
         .get(TKEY_EXECUTION_TARGET)
         .and_then(|v: &Value| from_str::<ThreadExecutionTarget>(&v.to_string()).ok())
         .unwrap_or_default();
+    let permission_mode: Option<PermissionMode> = obj
+        .get(TKEY_PERMISSION_MODE)
+        .and_then(|v: &Value| from_str::<Option<PermissionMode>>(&v.to_string()).ok())
+        .flatten();
     let mut thread: AgentConversationThread =
         AgentConversationThread::new(id, title, updated_at, messages, dynamic_blocks);
     let _: &mut AgentConversationThread = thread
@@ -1227,7 +1224,8 @@ fn thread_from_json_value(val: &Value) -> Option<AgentConversationThread> {
         .set_last_run_status(last_run_status)
         .set_last_run_duration_secs(last_run_duration_secs)
         .set_queued_prompts(queued_prompts)
-        .set_execution_target(execution_target);
+        .set_execution_target(execution_target)
+        .set_permission_mode(permission_mode);
     Some(thread)
 }
 

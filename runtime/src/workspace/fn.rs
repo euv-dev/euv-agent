@@ -219,13 +219,27 @@ pub fn read_workspace_file(
     } else {
         raw_bytes.as_slice()
     };
+    let norm_rel: String = rel_path.trim().replace('\\', "/");
+    if slice.contains(&0) {
+        let placeholder: String = format!(
+            "[Binary file — {} bytes, text preview unavailable]",
+            meta.len()
+        );
+        return Ok(FilePreviewPayload::new(
+            norm_rel,
+            LANG_TEXT.to_string(),
+            placeholder,
+            1,
+            meta.len(),
+            truncated,
+        ));
+    }
     let content: String = String::from_utf8_lossy(slice).to_string();
     let line_count: usize = if content.is_empty() {
         0
     } else {
         content.lines().count()
     };
-    let norm_rel: String = rel_path.trim().replace('\\', "/");
     let language: String = detect_code_language(&norm_rel).to_string();
     Ok(FilePreviewPayload::new(
         norm_rel,

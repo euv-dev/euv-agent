@@ -3009,13 +3009,13 @@ fn prompt_cache_99_anthropic_four_breakpoint_rolling_cache_and_separate_volatile
             .and_then(|v: &Value| v.as_str()),
         Some("Immutable Block 0")
     );
+    assert!(sys_blocks_a[0].get(JKEY_CACHE_CONTROL).is_none());
     assert_eq!(
-        sys_blocks_a[0]
+        sys_blocks_a[1]
             .pointer("/cache_control/type")
             .and_then(|v: &Value| v.as_str()),
         Some(JVAL_EPHEMERAL)
     );
-    assert!(sys_blocks_a[1].get(JKEY_CACHE_CONTROL).is_none());
 
     let msgs_a: &[Value] = body_a
         .get(JKEY_MESSAGES)

@@ -758,14 +758,45 @@ impl AgentRuntimeEngine {
                 .set_workspace_root(next_ws.trim().to_string());
         }
         let ws: PathBuf = guard.get_workspace_root().clone();
-        let scanned: ProgressiveContextState = scan_tier0_metadata(&ws, guard.user_home_path());
+        let prev_resources: HashMap<String, HashMap<String, String>> = guard
+            .get_progressive()
+            .get_active_skills()
+            .iter()
+            .map(|(id, skill): (&String, &LoadedSkill)| {
+                (
+                    id.clone(),
+                    skill
+                        .get_loaded_resources()
+                        .iter()
+                        .map(|(k, v): (&String, &String)| (k.clone(), v.clone()))
+                        .collect(),
+                )
+            })
+            .collect();
+        let mut scanned: ProgressiveContextState = scan_tier0_metadata(&ws, guard.user_home_path());
+        let mut discovered_ids: Vec<String> = scanned
+            .get_discovered()
+            .iter()
+            .map(|meta: &SkillMetadata| meta.get_id().clone())
+            .collect();
+        discovered_ids.sort();
+        for skill_id in discovered_ids.iter() {
+            let _: Result<(), String> = load_tier1_skill(&mut scanned, skill_id);
+            if let Some(res_map) = prev_resources.get(skill_id) {
+                for (rel_path, content) in res_map.iter() {
+                    let _: Result<(), String> =
+                        scanned.attach_tier2_resource(skill_id, rel_path.clone(), content.clone());
+                }
+            }
+        }
         let count: usize = scanned.get_discovered().len();
+        let active_count: usize = scanned.get_active_skills().len();
         guard.set_progressive(scanned.clone());
         let dev_id: String = guard.get_device().get_device_id().clone();
         guard.push_event(
             &dev_id,
             PeerSyncEventKind::RuleLoaded,
-            format!("Scanned {count} Tier 0 rules/skills (0 built-ins)"),
+            format!("Scanned {count} skills and auto-loaded {active_count} active skills"),
             String::new(),
         );
         AgentRpcResponse::ProgressiveState(scanned)

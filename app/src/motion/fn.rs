@@ -84,6 +84,56 @@ pub fn animate_center_view_enter(tree: &mut SceneTree, container: NodeId, reduce
     tree.start_transition(transition);
 }
 
+/// Plays a horizontal edge-to-edge slide entrance aligned 1-to-1 with `euv` showcase mobile route transitions.
+///
+/// # Arguments
+///
+/// - `&mut SceneTree` - Mutable retained scene tree.
+/// - `NodeId` - Incoming mobile view container node.
+/// - `f32` - Slide direction (`+1.0` entering from right edge, `-1.0` entering from left edge).
+/// - `f32` - Viewport logical width in pixels (clamped to `>= 320.0`).
+/// - `bool` - When `true`, snaps immediately (`0ms`) with zero active animations.
+pub fn animate_mobile_page_slide_enter(
+    tree: &mut SceneTree,
+    container: NodeId,
+    direction: f32,
+    viewport_width: f32,
+    reduced_motion: bool,
+) {
+    if reduced_motion {
+        snap_node_motion_rest(tree, container);
+        return;
+    }
+    let dir: f32 = if direction < 0.0 { -1.0 } else { 1.0 };
+    let slide_w: f32 = viewport_width.max(320.0);
+    let start_x: f32 = dir * slide_w;
+    let dur: f32 = motion_duration(MOTION_EMPHASIZED_SECS);
+    tree.cancel_node_transitions(container);
+    if dur <= 0.0 {
+        snap_node_motion_rest(tree, container);
+        return;
+    }
+    if let Some(node) = tree.get_node_mut(container) {
+        let _: &mut PaintStyle = node
+            .get_mut_style()
+            .get_mut_paint()
+            .set_opacity(1.0)
+            .set_transform(Transform2D::new(start_x, 0.0, 1.0, 1.0, 0.0));
+        tree.mark_dirty(container, DIRTY_PAINT);
+    }
+    let transition: NodeTransition = NodeTransition::slide_fade(
+        container,
+        Point::new(start_x, 0.0),
+        Point::new(0.0, 0.0),
+        1.0,
+        1.0,
+        dur,
+        false,
+    )
+    .with_easing(MOTION_EASE_EXIT);
+    tree.start_transition(transition);
+}
+
 /// Reads the current paint opacity of `node` clamped to `[0.0, 1.0]`, returning `fallback` when missing.
 ///
 /// # Arguments

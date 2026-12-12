@@ -1220,6 +1220,9 @@ pub(crate) const OS_SCRIPT_PS_PICK_FILE: &str = "Add-Type -AssemblyName System.W
 /// JSON field key `execution_target` inside `threads.json`.
 pub(crate) const TKEY_EXECUTION_TARGET: &str = "execution_target";
 
+/// JSON field key `permission_mode` inside `threads.json`.
+pub(crate) const TKEY_PERMISSION_MODE: &str = "permission_mode";
+
 /// Filename for persistent paired PC profiles stored alongside `config.json`.
 pub(crate) const PAIRED_PCS_STORE_FILE_NAME: &str = "paired_pcs.json";
 

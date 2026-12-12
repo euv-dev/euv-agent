@@ -1394,6 +1394,38 @@ pub fn mount_code_editor_surface(
     }
 }
 
+/// Appends a single trailing ASCII space to lines containing `\` and ending with a multi-byte UTF-8 character so `euv-ui` 0.72.0 never slices mid-character in unterminated string escapes.
+///
+/// # Arguments
+///
+/// - `&str` - Raw preview source text.
+///
+/// # Returns
+///
+/// - `String` - Preview text safe for `EuvCodeBlock` syntax highlighting.
+#[must_use]
+pub fn sanitize_code_preview_utf8_boundaries(raw: &str) -> String {
+    if !raw.contains('\\') || raw.is_ascii() {
+        return raw.to_string();
+    }
+    raw.split('\n')
+        .map(|line: &str| {
+            let trimmed: &str = line.trim_end_matches('\r');
+            if trimmed.contains('\\')
+                && trimmed
+                    .chars()
+                    .next_back()
+                    .is_some_and(|ch: char| ch.len_utf8() > 1)
+            {
+                format!("{trimmed} ")
+            } else {
+                line.to_string()
+            }
+        })
+        .collect::<Vec<String>>()
+        .join("\n")
+}
+
 /// Renders the code viewer and editor surface backing [`CodeEditorSurface`].
 ///
 /// # Arguments
@@ -1600,9 +1632,11 @@ pub(crate) fn render_code_editor_surface(
         };
         match active_mode {
             CodeStageMode::Preview => {
+                let safe_code: String =
+                    sanitize_code_preview_utf8_boundaries(preview.get_content());
                 let code_block: NodeId = view! {
                     EuvCodeBlock {
-                        code: preview.get_content().clone()
+                        code: safe_code
                         tokens: live_tok
                         language: preview.get_language().clone()
                         filename: preview.get_rel_path().clone()

@@ -826,6 +826,26 @@ fn find_composer_model_pill(
     None
 }
 
+/// Finds the first focusable text-input node inside a mounted `EuvChatComposer` subtree.
+#[must_use]
+fn find_composer_text_input(tree: &SceneTree, root: NodeId) -> Option<NodeId> {
+    let mut stack: Vec<NodeId> = vec![root];
+    while let Some(nid) = stack.pop() {
+        if let Some(node) = tree.get_node(nid) {
+            let is_text_input: bool = node
+                .a11y_props_ref()
+                .is_some_and(|a: &A11yProps| a.get_role() == A11yRole::TextInput);
+            if is_text_input {
+                return Some(nid);
+            }
+        }
+        for child in tree.children_iter(nid) {
+            stack.push(child);
+        }
+    }
+    None
+}
+
 /// Marks every node subtree in `nodes` as reactively theme-owned inside the current scene tree.
 ///
 /// # Arguments
@@ -1384,18 +1404,18 @@ fn resolve_composer_chip_colors(
             let active_hover: Color = blend_over(pal.get_foreground().with_alpha(24), active_bg);
             (active_bg, active_fg, active_bg, active_hover)
         }
-        ComposerChipTone::WarningActive => (
-            pal.get_warning().with_alpha(28),
-            pal.get_foreground(),
-            pal.get_warning().with_alpha(140),
-            pal.get_warning().with_alpha(44),
-        ),
-        ComposerChipTone::AccentQueue => (
-            pal.get_primary().with_alpha(24),
-            pal.get_primary(),
-            pal.get_primary().with_alpha(120),
-            pal.get_primary().with_alpha(44),
-        ),
+        ComposerChipTone::WarningActive => {
+            let bg: Color = blend_over(pal.get_warning().with_alpha(32), pal.get_card());
+            let fg: Color = pal.readable_foreground_with(pal.get_foreground(), bg);
+            let hover: Color = blend_over(pal.get_warning().with_alpha(52), pal.get_card());
+            (bg, fg, pal.get_warning().with_alpha(140), hover)
+        }
+        ComposerChipTone::AccentQueue => {
+            let bg: Color = blend_over(pal.get_primary().with_alpha(28), pal.get_card());
+            let fg: Color = pal.readable_foreground_with(pal.get_primary(), bg);
+            let hover: Color = blend_over(pal.get_primary().with_alpha(48), pal.get_card());
+            (bg, fg, pal.get_primary().with_alpha(120), hover)
+        }
     }
 }
 
@@ -2644,8 +2664,9 @@ fn mount_composer_toolbar_chip_padded<ClickFn>(
 where
     ClickFn: Fn(&Event) + 'static,
 {
-    let pal: ThemePalette = tokens.get_palette();
-    let geo: ThemeGeometry = tokens.get_geometry();
+    let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let pal: ThemePalette = live_tok.get_palette();
+    let geo: ThemeGeometry = live_tok.get_geometry();
     let (bg_color, fg_color, border_color, hover_bg): (Color, Color, Color, Color) =
         resolve_composer_chip_colors(tone, pal);
     let icon_style: Style = style! {
@@ -6992,7 +7013,6 @@ pub(crate) fn render_chat_panel(
     let (init_lane_pad, init_msg_gap, _): (f32, f32, f32) =
         chat_density_metrics(init_prefs.get_density(), is_compact);
     let st_inspector: AgentClientState = state.clone();
-    let inspector_expanded_sig: Signal<bool> = Signal::new(false);
     let build_agent_inspector = move || -> Vec<NodeId> {
         let live_tok: ThemeTokens = use_live_tokens(tokens);
         let active_target: ThreadExecutionTarget = active_target_sig.get();
@@ -7000,7 +7020,6 @@ pub(crate) fn render_chat_panel(
         let _prog: ProgressiveContextState = prog_sig.get();
         let _snaps: Vec<PluginStatusSnapshot> = snaps_sig.get();
         let active_tab: Option<ChatInspectorTab> = inspector_tab_sig.get();
-        let inspector_expanded: bool = inspector_expanded_sig.get() || active_tab.is_some();
         let records: Vec<AgentCallRecord> = call_records_sig.get();
         let live_stream_calls: Vec<AgentCallRecord> = stream_calls_sig.get();
         let _is_live_stream: bool = streaming_sig.get();
@@ -7214,89 +7233,19 @@ pub(crate) fn render_chat_panel(
                 { output_level_chip }
             }
         };
-        let run_details_label: String = chat_run_details_label(
-            records.len().saturating_add(live_stream_calls.len()),
-            active_tab,
-        );
-        let run_details_tone: ComposerChipTone = if inspector_expanded {
-            ComposerChipTone::PrimaryActive
-        } else if has_live_call {
-            ComposerChipTone::WarningActive
-        } else {
-            ComposerChipTone::Neutral
-        };
-        let st_run_details: AgentClientState = st_inspector.clone();
-        let run_details_chip: NodeId = mount_composer_toolbar_chip_padded(
-            ICON_KEY_TERMINAL,
-            &run_details_label,
-            CHAT_RUN_DETAILS_TOGGLE_A11Y,
-            run_details_tone,
-            chip_pad_x,
-            live_tok,
-            move |_: &Event| {
-                let is_open: bool = inspector_expanded_sig.get_untracked()
-                    || st_run_details
-                        .get_chat_inspector_tab()
-                        .get_untracked()
-                        .is_some();
-                if is_open {
-                    let _: bool = inspector_expanded_sig.set_if_changed(false);
-                    let _: bool = st_run_details.get_chat_inspector_tab().set_if_changed(None);
-                } else {
-                    let _: bool = inspector_expanded_sig.set_if_changed(true);
-                }
-            },
-        );
-        let toggle_row: NodeId = view! {
-            row {
-                style: strip_row_style
-                { run_details_chip }
-            }
-        };
-        let controls_display: Display = if inspector_expanded {
-            Display::Flex
-        } else {
-            Display::None
-        };
-        let controls_host_style: Style = style! {
-            Width::Size(Length::Percent(100.0))
-            Flex::Direction(FlexDirection::Column)
-            Layout::Display(controls_display)
-            Flex::Shrink(FlexFactor::None)
-        };
-        let controls_host: NodeId = view! {
-            column {
-                style: controls_host_style
-                role: A11yRole::Group
-                a11y_label: CHAT_RUN_DETAILS_CONTROLS_A11Y.to_string()
-                { strip_row }
-            }
-        };
-        if inspector_expanded {
-            let ctx_reveal: Context = current_context();
-            ctx_reveal.get_scene().with_write(
-                |tree: &mut SceneTree| {
-                    animate_reveal_section(
-                        tree,
-                        controls_host,
-                        is_app_reduced_motion(&st_inspector),
-                    );
-                },
-                (),
-            );
-        }
+        let _has_live_call: bool = has_live_call;
         if let Some(pc_name) = active_target.pc_name_ref() {
             let remote_pill: NodeId =
                 mount_remote_pc_strip_badge(pc_name, chip_pad_x, live_tok, &st_inspector);
             let ctx_rp: Context = current_context();
             ctx_rp.get_scene().with_write(
                 |tree: &mut SceneTree| {
-                    tree.append_child(toggle_row, remote_pill);
+                    tree.append_child(strip_row, remote_pill);
                 },
                 (),
             );
         }
-        let mut out: Vec<NodeId> = Vec::with_capacity(4);
+        let mut out: Vec<NodeId> = Vec::with_capacity(3);
         if let ThreadExecutionTarget::RemotePc {
             ref pc_id,
             ref pc_name,
@@ -7402,8 +7351,7 @@ pub(crate) fn render_chat_panel(
             };
             out.push(remote_bar);
         }
-        out.push(toggle_row);
-        out.push(controls_host);
+        out.push(strip_row);
         mark_chat_nodes_theme_owned(&out);
         out
     };
@@ -8177,7 +8125,6 @@ pub(crate) fn render_chat_panel(
         }
     };
     let tb_loc_init: AppLocale = state.active_locale_untracked();
-    let composer_more_expanded_sig: Signal<bool> = Signal::new(false);
     let st_attach: AgentClientState = state.clone();
     let attach_btn: NodeId = mount_permanent_composer_icon_btn(
         ICON_KEY_PLUS,
@@ -8232,43 +8179,6 @@ pub(crate) fn render_chat_panel(
     );
     let mic_btn: NodeId =
         mount_push_to_talk_mic_btn(state, tokens, voice_recording_sig, voice_busy_sig);
-    let build_composer_more_toggle = move || -> Vec<NodeId> {
-        let expanded: bool = composer_more_expanded_sig.get();
-        let tone: ComposerChipTone = if expanded {
-            ComposerChipTone::PrimaryActive
-        } else {
-            ComposerChipTone::Neutral
-        };
-        let toggle: NodeId = mount_composer_toolbar_chip_padded(
-            ICON_KEY_MENU,
-            CHAT_MORE_LABEL,
-            CHAT_MORE_TOGGLE_A11Y,
-            tone,
-            if is_compact {
-                CHAT_TOOLBAR_CHIP_PAD_X_COMPACT_PX
-            } else {
-                CHAT_TOOLBAR_CHIP_PAD_X_PX
-            },
-            tokens,
-            move |_: &Event| {
-                let next: bool = !composer_more_expanded_sig.get_untracked();
-                let _: bool = composer_more_expanded_sig.set_if_changed(next);
-            },
-        );
-        mark_chat_nodes_theme_owned(&[toggle]);
-        vec![toggle]
-    };
-    let more_toggle_host_style: Style = style! {
-        Flex::Direction(FlexDirection::Row)
-        Flex::AlignItems(AlignItems::Center)
-        Flex::Shrink(FlexFactor::None)
-    };
-    let more_toggle_host: NodeId = view! {
-        row {
-            style: more_toggle_host_style
-            bind_children: build_composer_more_toggle
-        }
-    };
     let st_speak: AgentClientState = state.clone();
     let speak_btn: NodeId = mount_permanent_composer_icon_btn(
         ICON_KEY_VOLUME,
@@ -8519,7 +8429,7 @@ pub(crate) fn render_chat_panel(
     let queue_init_tok: ThemeTokens = live_tokens_untracked(tokens);
     let queue_init_pal: ThemePalette = queue_init_tok.get_palette();
     let queue_init_geo: ThemeGeometry = queue_init_tok.get_geometry();
-    let (queue_init_bg, queue_init_hov, queue_init_border, queue_init_fg): (
+    let (queue_init_bg, queue_init_fg, queue_init_border, queue_init_hov): (
         Color,
         Color,
         Color,
@@ -8564,13 +8474,13 @@ pub(crate) fn render_chat_panel(
     };
     let queue_paint_icon = move |bounds: Rect, dl: &mut DisplayList| {
         let lp: ThemePalette = live_tokens_untracked(tokens).get_palette();
-        let (_, _, _, fg): (Color, Color, Color, Color) =
+        let (_, fg, _, _): (Color, Color, Color, Color) =
             resolve_composer_chip_colors(ComposerChipTone::AccentQueue, lp);
         draw_exquisite_icon_by_key(ICON_KEY_CLOCK, bounds, dl, fg);
     };
     let queue_paint_close = move |bounds: Rect, dl: &mut DisplayList| {
         let lp: ThemePalette = live_tokens_untracked(tokens).get_palette();
-        let (_, _, _, fg): (Color, Color, Color, Color) =
+        let (_, fg, _, _): (Color, Color, Color, Color) =
             resolve_composer_chip_colors(ComposerChipTone::AccentQueue, lp);
         draw_exquisite_icon_by_key(ICON_KEY_CLOSE, bounds, dl, fg);
     };
@@ -8613,7 +8523,7 @@ pub(crate) fn render_chat_panel(
             let lp: ThemePalette = live_tok.get_palette();
             let lg: ThemeGeometry = live_tok.get_geometry();
             let qlen: usize = queued_prompts_sig.get().len();
-            let (bg, hov, border, fg): (Color, Color, Color, Color) =
+            let (bg, fg, border, hov): (Color, Color, Color, Color) =
                 resolve_composer_chip_colors(ComposerChipTone::AccentQueue, lp);
             let next_disp: Display = if qlen > 0 {
                 Display::Flex
@@ -8736,81 +8646,12 @@ pub(crate) fn render_chat_panel(
             bind_children: build_composer_dynamic_chips
         }
     };
-    let more_tray_style: Style = style! {
-        Width::Size(Length::Percent(100.0))
-        Flex::Direction(FlexDirection::Column)
-        Space::Gap(Length::Number(tb_gap))
-        Space::Padding(Edges::new(4.0, 8.0, 4.0, 8.0))
-        Paint::Background(pal.get_card().with_alpha(220))
-        Paint::Border(Border::new(
-            init_tok.get_geometry().get_border_width(),
-            pal.get_border(),
-        ))
-        Paint::Radius(Length::Number(init_tok.get_geometry().get_radius_md()))
-        Layout::Display(Display::None)
-        Flex::Shrink(FlexFactor::None)
-    };
-    let more_tray: NodeId = view! {
-        column {
-            style: more_tray_style
-            role: A11yRole::Group
-            a11y_label: CHAT_MORE_TRAY_A11Y.to_string()
-            row {
-                style: dynamic_chips_row_style
-                { cam_btn }
-                { scr_btn }
-                { speak_btn }
-                { call_btn }
-                { mode_chip }
-                { queue_chip }
-            }
-            row {
-                style: dynamic_chips_row_style
-                bind_children: build_composer_context_chip
-            }
+    let context_chip_row: NodeId = view! {
+        row {
+            style: dynamic_chips_row_style
+            bind_children: build_composer_context_chip
         }
     };
-    let st_more_motion: AgentClientState = state.clone();
-    let ctx_more: Context = current_context();
-    let scene_more: SceneHandle = ctx_more.get_scene().clone();
-    let (more_tray_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
-        Effect::new(move || {
-            let expanded: bool = composer_more_expanded_sig.get();
-            let next_display: Display = if expanded {
-                Display::Flex
-            } else {
-                Display::None
-            };
-            scene_more.with_write(
-                |tree: &mut SceneTree| {
-                    if let Some(node) = tree.get_node_mut(more_tray) {
-                        let _: &mut LayoutStyle = node
-                            .get_mut_style()
-                            .get_mut_layout()
-                            .set_display(next_display);
-                        tree.mark_dirty(more_tray, DIRTY_LAYOUT | DIRTY_PAINT);
-                    }
-                    if expanded {
-                        animate_reveal_section(
-                            tree,
-                            more_tray,
-                            is_app_reduced_motion(&st_more_motion),
-                        );
-                    } else {
-                        snap_node_motion_rest(tree, more_tray);
-                    }
-                },
-                (),
-            );
-        })
-    });
-    ctx_more.get_scene().with_write(
-        |tree: &mut SceneTree| {
-            mark_chat_nodes_theme_owned(&[more_tray]);
-            tree.attach_scope(more_tray, more_tray_scope);
-        },
-        (),
-    );
     let composer_toolbar_host_style: Style = style! {
         Width::Size(Length::Percent(100.0))
         Flex::Direction(FlexDirection::Row)
@@ -8825,8 +8666,14 @@ pub(crate) fn render_chat_panel(
             role: A11yRole::Group
             a11y_label: CHAT_COMPOSER_TOOLBAR_A11Y.to_string()
             { attach_btn }
+            { cam_btn }
+            { scr_btn }
             { mic_btn }
-            { more_toggle_host }
+            { speak_btn }
+            { call_btn }
+            { mode_chip }
+            { queue_chip }
+            { context_chip_row }
             { dynamic_chips_row }
             { voice_notice_node }
         }
@@ -8894,6 +8741,79 @@ pub(crate) fn render_chat_panel(
                 }
             });
         }
+        let focus_nonce_sig: Signal<u64> = st_composer.get_composer_focus_nonce();
+        let scene_focus_comp: SceneHandle = ctx_comp.get_scene().clone();
+        let (focus_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+            Effect::new(move || {
+                let nonce: u64 = focus_nonce_sig.get();
+                if nonce == 0 {
+                    return;
+                }
+                scene_focus_comp.with_write(
+                    |tree: &mut SceneTree| {
+                        if let Some(input_id) = find_composer_text_input(tree, composer) {
+                            tree.update_focus(Some(input_id));
+                        }
+                    },
+                    (),
+                );
+            })
+        });
+        ctx_comp.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                tree.attach_scope(composer, focus_scope);
+            },
+            (),
+        );
+        let draft_sig_btn: Signal<String> = st_composer.get_composer_draft();
+        let stream_sig_btn: Signal<bool> = st_composer.get_composer_streaming();
+        let scene_send_btn: SceneHandle = ctx_comp.get_scene().clone();
+        let (send_btn_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+            Effect::new(move || {
+                let cur_tok: ThemeTokens = use_live_tokens(tokens);
+                let is_streaming_now: bool = stream_sig_btn.get();
+                let has_text: bool = !draft_sig_btn.get().trim().is_empty();
+                if is_streaming_now {
+                    return;
+                }
+                let cur_pal: ThemePalette = cur_tok.get_palette();
+                let enabled_bg: Color = cur_pal.surface(SurfaceRole::Primary).get_bg();
+                let disabled_bg: Color = cur_pal.get_muted();
+                scene_send_btn.with_write(
+                    |tree: &mut SceneTree| {
+                        if let Some(btn_id) = find_composer_model_pill(tree, composer, "Send")
+                            && let Some(btn_node) = tree.get_node_mut(btn_id)
+                        {
+                            let paint: &mut PaintStyle = btn_node.get_mut_style().get_mut_paint();
+                            if has_text {
+                                let _: &mut PaintStyle = paint
+                                    .set_background(Some(enabled_bg))
+                                    .set_opacity(1.0)
+                                    .set_cursor(CursorIcon::Pointer)
+                                    .set_pointer_events(PointerEvents::Auto);
+                            } else {
+                                let _: &mut PaintStyle = paint
+                                    .set_background(Some(disabled_bg))
+                                    .set_opacity(0.45)
+                                    .set_cursor(CursorIcon::Default)
+                                    .set_pointer_events(PointerEvents::None);
+                            }
+                            if let Some(a11y) = btn_node.get_mut_a11y().as_mut() {
+                                let _: &mut A11yProps = a11y.set_disabled(!has_text);
+                            }
+                            tree.mark_dirty(btn_id, DIRTY_PAINT);
+                        }
+                    },
+                    (),
+                );
+            })
+        });
+        ctx_comp.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                tree.attach_scope(composer, send_btn_scope);
+            },
+            (),
+        );
         mark_chat_nodes_theme_owned(&[composer]);
         vec![composer]
     };
@@ -9326,7 +9246,6 @@ pub(crate) fn render_chat_panel(
                     { approval_dock }
                     { slash_host }
                     { vision_preview_host }
-                    { more_tray }
                     { composer_toolbar_host }
                     { composer_host }
                 }
@@ -9473,11 +9392,12 @@ pub(crate) fn render_chat_panel(
                 .get()
                 .iter()
                 .any(|blk: &DynamicUiBlock| matches!(blk, DynamicUiBlock::ApprovalGate { .. }));
-            let has_slash: bool = {
-                let d: String = draft_sig.get();
-                let tr: &str = d.trim_start();
-                tr.starts_with('/') && !tr.contains('\n')
-            };
+            let has_slash: bool = draft_sig
+                .with(|d: &String| {
+                    let tr: &str = d.trim_start();
+                    tr.starts_with('/') && !tr.contains('\n')
+                })
+                .unwrap_or(false);
             let has_vision: bool = cam_active_sig.get() || scr_active_sig.get();
             let has_recovery: bool = !recovered_tasks_sig.get().is_empty();
             let has_popover: bool = inspector_tab_sig.get().is_some();
@@ -9531,7 +9451,8 @@ pub(crate) fn render_chat_panel(
                 .iter()
                 .any(|blk: &DynamicUiBlock| matches!(blk, DynamicUiBlock::ApprovalGate { .. }));
             let has_inspector_drawer: bool = inspector_tab_sig.get().is_some();
-            let allow_hide: bool = prefs_sig.get().get_auto_hide_chrome_on_scroll();
+            let allow_hide: bool = st_chrome_guard.active_device_platform().is_mobile()
+                && prefs_sig.get().get_auto_hide_chrome_on_scroll();
             let keep_visible: bool = [
                 kb_open,
                 is_live,

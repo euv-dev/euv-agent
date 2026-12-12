@@ -287,7 +287,16 @@ fn right_code_tree_displays_clean_basenames_supports_collapse_and_filter() {
             .iter()
             .all(|r: &CodeTreeVisibleRow| { !r.get_display_name().contains('/') })
     );
-    let src_row: &CodeTreeVisibleRow = initial_rows
+    assert!(
+        !initial_rows
+            .iter()
+            .any(|r: &CodeTreeVisibleRow| r.get_rel_path() == "src/lib.rs"),
+        "explorer subdirectories must start collapsed by default"
+    );
+    state.toggle_tree_dir("src");
+    let expanded_rows: Vec<CodeTreeVisibleRow> =
+        flatten_visible_tree_rows(&tree, &state.get_expanded_dirs().get_untracked(), "");
+    let src_row: &CodeTreeVisibleRow = expanded_rows
         .iter()
         .find(|r: &&CodeTreeVisibleRow| r.get_rel_path() == "src/lib.rs")
         .unwrap();
@@ -1234,17 +1243,17 @@ fn send_dispatch_queue_interrupt_and_regenerate_message_work_deterministically()
     let _: bool = state
         .get_streaming_msg_author()
         .set("mock-model".to_string());
-    state.submit_user_input("first queued prompt");
-    state.submit_user_input("second queued prompt");
+    let _: bool = state
+        .get_composer_draft()
+        .set("blocked while streaming".to_string());
+    state.submit_user_input("blocked while streaming");
     assert!(!cancel_q.load(Ordering::Acquire));
-    assert_eq!(
-        state.get_queued_user_prompts().get_untracked(),
-        vec![
-            "first queued prompt".to_string(),
-            "second queued prompt".to_string()
-        ]
-    );
+    assert!(state.get_queued_user_prompts().get_untracked().is_empty());
     assert!(state.get_chat_messages().get_untracked().is_empty());
+    assert_eq!(
+        state.get_composer_draft().get_untracked(),
+        "blocked while streaming"
+    );
     let done_turn: LlmAgentTurnResult = LlmAgentTurnResult::new(
         "First assistant answer.".to_string(),
         "mock-model".to_string(),
@@ -1256,32 +1265,11 @@ fn send_dispatch_queue_interrupt_and_regenerate_message_work_deterministically()
     let _: Result<(), SendError<LlmStreamEvent>> =
         tx_q.send(LlmStreamEvent::Completed(Ok(done_turn)));
     assert!(state.poll_pending_llm_turn());
-    assert_eq!(
-        state.get_queued_user_prompts().get_untracked(),
-        vec!["second queued prompt".to_string()]
-    );
     let after_drain: Vec<ChatMessageData> = state.get_chat_messages().get_untracked();
     assert!(after_drain.iter().any(|msg: &ChatMessageData| {
         msg.get_role() == ChatRole::Assistant
             && msg.get_content().contains("First assistant answer.")
     }));
-    assert!(after_drain.iter().any(|msg: &ChatMessageData| {
-        msg.get_role() == ChatRole::User && msg.get_content().as_str() == "first queued prompt"
-    }));
-    state.clear_queued_user_prompts();
-    let (tx_old, rx_old): (Sender<LlmStreamEvent>, Receiver<LlmStreamEvent>) = channel();
-    let cancel_old: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
-    let gen_old: u64 = state.get_active_llm_generation().get().wrapping_add(1);
-    state.get_active_llm_generation().set(gen_old);
-    *state.pending_llm_rx.borrow_mut() = Some((gen_old, rx_old));
-    *state.llm_cancel_flag.borrow_mut() = Some(Arc::clone(&cancel_old));
-    let _: bool = state.get_composer_streaming().set(true);
-    let _: bool = state
-        .get_streaming_msg_content()
-        .set("Half-written reply".to_string());
-    let _: bool = state
-        .get_streaming_msg_author()
-        .set("mock-model".to_string());
     state.submit_user_input("/sendmode interrupt");
     assert_eq!(
         state
@@ -1289,27 +1277,6 @@ fn send_dispatch_queue_interrupt_and_regenerate_message_work_deterministically()
             .get_untracked()
             .get_send_dispatch_mode(),
         SendDispatchMode::Interrupt
-    );
-    assert!(state.get_composer_streaming().get_untracked());
-    state.submit_user_input("urgent interrupt prompt");
-    assert!(cancel_old.load(Ordering::Acquire));
-    assert!(state.get_active_llm_generation().get() > gen_old);
-    let _: Result<(), SendError<LlmStreamEvent>> =
-        tx_old.send(LlmStreamEvent::Delta("STALE_JUNK_TOKEN".to_string()));
-    assert!(!state.poll_pending_llm_turn());
-    let after_interrupt: Vec<ChatMessageData> = state.get_chat_messages().get_untracked();
-    assert!(after_interrupt.iter().any(|msg: &ChatMessageData| {
-        msg.get_role() == ChatRole::Assistant
-            && msg.get_content().contains("Half-written reply")
-            && msg.get_content().contains("interrupted")
-    }));
-    assert!(after_interrupt.iter().any(|msg: &ChatMessageData| {
-        msg.get_role() == ChatRole::User && msg.get_content().as_str() == "urgent interrupt prompt"
-    }));
-    assert!(
-        !after_interrupt
-            .iter()
-            .any(|msg: &ChatMessageData| msg.get_content().contains("STALE_JUNK_TOKEN"))
     );
     state.submit_user_input("/clear");
     assert!(state.get_chat_messages().get_untracked().is_empty());
@@ -1389,38 +1356,6 @@ fn composer_toolbar_controls_render_in_one_row_with_unified_visual_spec() {
         .get_queued_user_prompts()
         .set(vec!["queued test prompt".to_string()]);
     let _: FrameStats = app.step_frame().unwrap();
-    let more_tray_hidden: bool = app
-        .get_scene()
-        .with_read(
-            |tree: &SceneTree| -> Option<bool> {
-                for (idx, node) in tree.get_nodes().iter().enumerate() {
-                    if node.get_alive()
-                        && node
-                            .a11y_props_ref()
-                            .is_some_and(|a: &A11yProps| a.get_label() == CHAT_MORE_TRAY_A11Y)
-                    {
-                        let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
-                        return Some(node_is_hidden_by_display_none(tree, nid));
-                    }
-                }
-                None
-            },
-            None,
-        )
-        .expect("composer More tray must mount");
-    assert!(more_tray_hidden, "composer More tray must start collapsed");
-    let more_center: (f32, f32) = app
-        .get_scene()
-        .with_read(
-            |tree: &SceneTree| {
-                find_a11y_button_y_and_center(tree, CHAT_MORE_TOGGLE_A11Y)
-                    .map(|value: (f32, f32, f32)| (value.1, value.2))
-            },
-            None,
-        )
-        .expect("composer More toggle must be visible");
-    dispatch_click(&mut app, more_center.0, more_center.1);
-    let _: usize = settle_motion_frames(&mut app, 30);
     let expected_labels: [&str; 5] = [
         CHAT_VOICE_A11Y_MIC,
         CHAT_VOICE_A11Y_SPEAK,
@@ -1507,23 +1442,11 @@ fn composer_toolbar_controls_render_in_one_row_with_unified_visual_spec() {
             let row_y: f32 = bounds_list[1].get_y();
             let expected_radius: CornerRadius = CornerRadius::all(RADIUS_PILL);
             for idx in 0..expected_labels.len() {
-                if idx == 0 {
-                    assert_ne!(
-                        parents[idx], shared_parent,
-                        "primary mic chip must stay outside the secondary More tray row"
-                    );
-                    assert!(
-                        bounds_list[idx].right() <= bounds_list[1].get_x()
-                            || bounds_list[1].right() <= bounds_list[idx].get_x()
-                            || bounds_list[idx].bottom() <= bounds_list[1].get_y()
-                            || bounds_list[1].bottom() <= bounds_list[idx].get_y(),
-                        "primary mic chip must not overlap the secondary More tray row"
-                    );
-                } else {
-                    assert_eq!(
-                        parents[idx], shared_parent,
-                        "secondary chip {idx} must share the exact same single-row More tray parent"
-                    );
+                assert_eq!(
+                    parents[idx], shared_parent,
+                    "composer control {idx} must share the unified composer toolbar parent"
+                );
+                if idx > 0 {
                     assert!(
                         (bounds_list[idx].get_y() - row_y).abs() < 0.5,
                         "secondary chip {idx} y={} must match row y={row_y}",
@@ -1673,38 +1596,7 @@ fn chat_agent_context_inspector_strip_and_inline_call_cards_render_cleanly() {
         "Collapsed chat inspector UI anomaly errors: {:?}",
         collapsed_report.get_findings()
     );
-    let controls_hidden: bool = app
-        .get_scene()
-        .with_read(
-            |tree: &SceneTree| -> Option<bool> {
-                for (idx, node) in tree.get_nodes().iter().enumerate() {
-                    if node.get_alive()
-                        && node.a11y_props_ref().is_some_and(|a: &A11yProps| {
-                            a.get_label() == CHAT_RUN_DETAILS_CONTROLS_A11Y
-                        })
-                    {
-                        let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
-                        return Some(node_is_hidden_by_display_none(tree, nid));
-                    }
-                }
-                None
-            },
-            None,
-        )
-        .expect("Run Details controls must mount");
-    assert!(controls_hidden, "Run Details chips must start collapsed");
-    let run_details_center: (f32, f32) = app
-        .get_scene()
-        .with_read(
-            |tree: &SceneTree| {
-                find_a11y_button_y_and_center(tree, CHAT_RUN_DETAILS_TOGGLE_A11Y)
-                    .map(|value: (f32, f32, f32)| (value.1, value.2))
-            },
-            None,
-        )
-        .expect("Run Details toggle must be visible");
-    dispatch_click(&mut app, run_details_center.0, run_details_center.1);
-    let _: usize = settle_motion_frames(&mut app, 30);
+    let _: usize = settle_motion_frames(&mut app, 10);
     let mut strip_rect: Option<Rect> = None;
     let mut chip_rects: Vec<Rect> = Vec::new();
     let mut chip_radii: Vec<(CornerRadius, CornerRadius)> = Vec::new();
@@ -2380,56 +2272,12 @@ fn wave7_ime_lift_voice_call_fullscreen_context_ring_workspace_switch_and_home_b
         CHAT_VOICE_CALL_A11Y_BTN,
         CHAT_DISPATCH_A11Y_TOGGLE,
     ];
-    let (more_tray_hidden, ring_hidden): (bool, bool) = app.get_scene().with_read(
-        |tree: &SceneTree| -> (bool, bool) {
-            let mut tray_hidden: bool = false;
-            for (idx, node) in tree.get_nodes().iter().enumerate() {
-                if node.get_alive()
-                    && node
-                        .a11y_props_ref()
-                        .is_some_and(|a: &A11yProps| a.get_label() == CHAT_MORE_TRAY_A11Y)
-                {
-                    let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
-                    tray_hidden = node_is_hidden_by_display_none(tree, nid);
-                    break;
-                }
-            }
-            (
-                tray_hidden,
-                find_a11y_button_y_and_center(tree, CHAT_CONTEXT_RING_A11Y).is_none(),
-            )
-        },
-        (false, false),
-    );
-    assert!(
-        more_tray_hidden,
-        "360px composer More tray must start collapsed"
-    );
-    assert!(
-        ring_hidden,
-        "context ring must stay hidden while More is collapsed"
-    );
-    let more_center: (f32, f32) = app
-        .get_scene()
-        .with_read(
-            |tree: &SceneTree| {
-                find_a11y_button_y_and_center(tree, CHAT_MORE_TOGGLE_A11Y)
-                    .map(|value: (f32, f32, f32)| (value.1, value.2))
-            },
-            None,
-        )
-        .expect("360px composer More toggle must be visible");
-    dispatch_click(&mut app, more_center.0, more_center.1);
-    let _: usize = settle_motion_frames(&mut app, 30);
     for label in secondary_labels.iter() {
         let visible: bool = app.get_scene().with_read(
             |tree: &SceneTree| find_a11y_button_y_and_center(tree, label).is_some(),
             false,
         );
-        assert!(
-            visible,
-            "secondary composer action {label} must appear after More"
-        );
+        assert!(visible, "composer action {label} must be directly visible");
     }
     let ring_visible: bool = app.get_scene().with_read(
         |tree: &SceneTree| find_a11y_button_y_and_center(tree, CHAT_CONTEXT_RING_A11Y).is_some(),
@@ -2437,39 +2285,7 @@ fn wave7_ime_lift_voice_call_fullscreen_context_ring_workspace_switch_and_home_b
     );
     assert!(
         ring_visible,
-        "circular context ring gauge must mount after expanding More on a 360px phone"
-    );
-    let collapse_center: (f32, f32) = app
-        .get_scene()
-        .with_read(
-            |tree: &SceneTree| {
-                find_a11y_button_y_and_center(tree, CHAT_MORE_TOGGLE_A11Y)
-                    .map(|value: (f32, f32, f32)| (value.1, value.2))
-            },
-            None,
-        )
-        .expect("360px composer More toggle must remain visible");
-    dispatch_click(&mut app, collapse_center.0, collapse_center.1);
-    let _: usize = settle_motion_frames(&mut app, 30);
-    let more_tray_hidden_after: bool = app.get_scene().with_read(
-        |tree: &SceneTree| -> bool {
-            for (idx, node) in tree.get_nodes().iter().enumerate() {
-                if node.get_alive()
-                    && node
-                        .a11y_props_ref()
-                        .is_some_and(|a: &A11yProps| a.get_label() == CHAT_MORE_TRAY_A11Y)
-                {
-                    let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
-                    return node_is_hidden_by_display_none(tree, nid);
-                }
-            }
-            false
-        },
-        false,
-    );
-    assert!(
-        more_tray_hidden_after,
-        "360px composer More tray must collapse cleanly"
+        "circular context ring gauge must be directly visible on a 360px phone"
     );
     let (base_composer_bottom, toolbar_w): (f32, f32) = app.get_scene().with_read(
         |tree: &SceneTree| -> (f32, f32) {

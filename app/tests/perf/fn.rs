@@ -126,7 +126,10 @@ fn benchmark_dynamic_ui_parser_progressive_economy_and_peer_rpc_rtt() {
     let prog_t0: ProgressiveContextState = pc.get_progressive_state().get_untracked();
     assert!(prog_t0.get_builtin_skills().is_empty());
     assert!(prog_t0.get_builtin_prompts().is_empty());
-    assert!(prog_t0.get_active_skills().is_empty());
+    assert_eq!(
+        prog_t0.get_active_skills().len(),
+        prog_t0.get_discovered().len()
+    );
     let skill_id: String = prog_t0
         .get_discovered()
         .iter()
