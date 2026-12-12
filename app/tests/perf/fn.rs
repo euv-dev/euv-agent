@@ -435,6 +435,179 @@ fn benchmark_mounted_chat_long_session_topology_and_call_index() {
 }
 
 #[test]
+fn benchmark_mounted_terminal_filtered_log_render_allocations() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let mut measurements: Vec<(usize, usize, Vec<String>, Vec<String>)> = Vec::new();
+    for history_len in [4_usize, 2_000] {
+        reset_reactive_runtime();
+        let ws: PathBuf = make_app_temp_dir("perf-mounted-terminal-logs");
+        seed_sample_workspace(&ws);
+        let spec: AgentBootSpec = AgentBootSpec::new(
+            PlatformKind::MacOs,
+            RenderMode::Software,
+            1280,
+            900,
+            ws.clone(),
+            PermissionMode::Yolo,
+        );
+        let (mut app, state): (App, AgentClientState) =
+            create_agent_app_for_platform(spec).unwrap();
+        let mut entries: Vec<LogEntry> = Vec::with_capacity(history_len);
+        for index in 0..history_len.saturating_sub(4) {
+            entries.push(LogEntry::new(
+                (index + 4) as u64,
+                "12:00:00".to_string(),
+                LogLevel::Info,
+                "perf".to_string(),
+                format!("older-info-{index}"),
+            ));
+        }
+        for offset in 0..4 {
+            entries.push(LogEntry::new(
+                offset as u64,
+                "12:00:01".to_string(),
+                LogLevel::Warn,
+                "perf".to_string(),
+                format!("visible-warning-{offset}"),
+            ));
+        }
+        let _: bool = state.get_log_entries().set(entries);
+        let mount_state: AgentClientState = state.clone();
+        let tokens: ThemeTokens = untracked(|| state.get_theme().get_tokens().get());
+        let root: NodeId = app.mount(move || mount_terminal_panel(&mount_state, tokens));
+        let _: FrameStats = settle_app_animations(&mut app);
+        assert_ne!(root, NodeId::default());
+        let warn: (NodeId, Rect) =
+            find_terminal_a11y_bounds(&app, "Warn").expect("terminal Warn filter must be visible");
+        click_terminal_rect(&mut app, warn.1);
+        let _: FrameStats = settle_app_animations(&mut app);
+        let first_row: (NodeId, Rect) = find_terminal_a11y_prefix_bounds(&app, "Expand log entry")
+            .expect("filtered terminal warning row must be visible");
+        begin_test_allocations();
+        click_terminal_rect(&mut app, first_row.1);
+        let _: FrameStats = settle_app_animations(&mut app);
+        let allocations: usize = end_test_allocations();
+        let mut labels: Vec<String> = Vec::new();
+        let mut texts: Vec<String> = Vec::new();
+        app.get_scene().with_read(
+            |tree: &SceneTree| {
+                for (idx, node) in tree.get_nodes().iter().enumerate() {
+                    if !node.get_alive() {
+                        continue;
+                    }
+                    let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                    if !tree.is_node_visible(nid) {
+                        continue;
+                    }
+                    if let Some(a11y) = node.a11y_props_ref()
+                        && a11y.get_label().starts_with("Collapse log entry")
+                    {
+                        labels.push(a11y.get_label().to_string());
+                    }
+                    if let NodeKind::Text(text) = node.get_kind()
+                        && text.starts_with("visible-warning-")
+                    {
+                        texts.push(text.clone());
+                    }
+                }
+            },
+            (),
+        );
+        measurements.push((history_len, allocations, labels, texts));
+        reset_reactive_runtime();
+        let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+    }
+    let small: &(usize, usize, Vec<String>, Vec<String>) = &measurements[0];
+    let large: &(usize, usize, Vec<String>, Vec<String>) = &measurements[1];
+    println!(
+        "PERF terminal_filtered_log_render_allocations small_rows={} small_allocations={} large_rows={} large_allocations={} delta={}",
+        small.0,
+        small.1,
+        large.0,
+        large.1,
+        large.1.saturating_sub(small.1)
+    );
+    assert_eq!(
+        small.2, large.2,
+        "filtered row accessibility output changed"
+    );
+    assert_eq!(small.3, large.3, "filtered visible log output changed");
+    assert_eq!(
+        small.3.len(),
+        5,
+        "four previews plus one expanded body must render"
+    );
+    assert!(
+        large.1.saturating_sub(small.1) <= 512,
+        "full-history clones still scale with hidden log rows: small={} large={}",
+        small.1,
+        large.1
+    );
+}
+
+fn find_terminal_a11y_bounds(app: &App, label: &str) -> Option<(NodeId, Rect)> {
+    app.get_scene().with_read(
+        |tree: &SceneTree| -> Option<(NodeId, Rect)> {
+            for (idx, node) in tree.get_nodes().iter().enumerate() {
+                if !node.get_alive() {
+                    continue;
+                }
+                let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                if !tree.is_node_visible(nid) {
+                    continue;
+                }
+                if node
+                    .a11y_props_ref()
+                    .is_some_and(|a: &A11yProps| a.get_label() == label)
+                {
+                    return tree
+                        .node_screen_bounds(nid)
+                        .map(|bounds: Rect| (nid, bounds));
+                }
+            }
+            None
+        },
+        None,
+    )
+}
+
+fn find_terminal_a11y_prefix_bounds(app: &App, prefix: &str) -> Option<(NodeId, Rect)> {
+    app.get_scene().with_read(
+        |tree: &SceneTree| -> Option<(NodeId, Rect)> {
+            for (idx, node) in tree.get_nodes().iter().enumerate() {
+                if !node.get_alive() {
+                    continue;
+                }
+                let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                if !tree.is_node_visible(nid) {
+                    continue;
+                }
+                if node
+                    .a11y_props_ref()
+                    .is_some_and(|a: &A11yProps| a.get_label().starts_with(prefix))
+                {
+                    return tree
+                        .node_screen_bounds(nid)
+                        .map(|bounds: Rect| (nid, bounds));
+                }
+            }
+            None
+        },
+        None,
+    )
+}
+
+fn click_terminal_rect(app: &mut App, rect: Rect) {
+    let wid: WindowId = app.get_window_state().get_id();
+    let cx: f32 = rect.get_x() + rect.get_width() * 0.5;
+    let cy: f32 = rect.get_y() + rect.get_height() * 0.5;
+    let ev: PointerEvent = PointerEvent::mouse(cx, cy);
+    app.dispatch_window_event(WindowEvent::PointerMove(wid, ev));
+    app.dispatch_window_event(WindowEvent::PointerDown(wid, ev));
+    app.dispatch_window_event(WindowEvent::PointerUp(wid, ev));
+}
+
+#[test]
 fn streaming_call_events_publish_one_batched_snapshot_per_poll() {
     let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
     reset_reactive_runtime();

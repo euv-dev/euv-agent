@@ -38,6 +38,11 @@ jobs:
           path: euv-agent
           fetch-depth: 0
 
+      - name: checkout sibling workspace dependencies
+        uses: ./euv-agent/.github/actions/checkout-siblings
+        with:
+          token: ${{ secrets.SIBLING_REPO_TOKEN }}
+
       - name: Setup Python
         uses: actions/setup-python@v5
         with:
@@ -49,24 +54,21 @@ jobs:
           BRANCH_NAME: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          python3 - <<'PY' >> "$GITHUB_OUTPUT"
-          import os
-          from pathlib import Path
-          import tomllib
-
-          cargo_toml = tomllib.loads(Path('Cargo.toml').read_text(encoding='utf-8'))
-          version = cargo_toml['workspace']['package']['version']
-          package_name = 'euv-agent'
-          branch_name = os.environ['BRANCH_NAME']
-          if branch_name == 'master':
-              tag = f'v{version}'
-          else:
-              tag = f'v{version}-{branch_name}'
-          print(f'version={version}')
-          print(f'tag={tag}')
-          print(f'package_name={package_name}')
-          print(f'branch_name={branch_name}')
-          PY
+          VERSION="$(python3 -B scripts/package_version.py)"
+          PACKAGE_NAME="euv-agent"
+          if [ -z "$VERSION" ] || [ -z "$PACKAGE_NAME" ]; then
+            echo "Failed to read package info from Cargo.toml"
+            exit 1
+          fi
+          if [ "$BRANCH_NAME" = "master" ]; then
+            TAG="v$VERSION"
+          else
+            TAG="v$VERSION-$BRANCH_NAME"
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "package_name=$PACKAGE_NAME" >> "$GITHUB_OUTPUT"
+          echo "branch_name=$BRANCH_NAME" >> "$GITHUB_OUTPUT"
 
   check:
     runs-on: ubuntu-latest
@@ -79,8 +81,6 @@ jobs:
       - name: checkout sibling workspace dependencies
         uses: ./euv-agent/.github/actions/checkout-siblings
         with:
-          euv-ref: master
-          hyperlane-ref: ${{ vars.HYPERLANE_REF || 'master' }}
           token: ${{ secrets.SIBLING_REPO_TOKEN }}
 
       - name: setup python
@@ -111,8 +111,6 @@ jobs:
       - name: checkout sibling workspace dependencies
         uses: ./euv-agent/.github/actions/checkout-siblings
         with:
-          euv-ref: master
-          hyperlane-ref: ${{ vars.HYPERLANE_REF || 'master' }}
           token: ${{ secrets.SIBLING_REPO_TOKEN }}
 
       - name: setup python
@@ -169,8 +167,6 @@ jobs:
       - name: checkout sibling workspace dependencies
         uses: ./euv-agent/.github/actions/checkout-siblings
         with:
-          euv-ref: master
-          hyperlane-ref: ${{ vars.HYPERLANE_REF || 'master' }}
           token: ${{ secrets.SIBLING_REPO_TOKEN }}
 
       - name: setup rust
@@ -247,8 +243,6 @@ jobs:
       - name: checkout sibling workspace dependencies
         uses: ./euv-agent/.github/actions/checkout-siblings
         with:
-          euv-ref: master
-          hyperlane-ref: ${{ vars.HYPERLANE_REF || 'master' }}
           token: ${{ secrets.SIBLING_REPO_TOKEN }}
 
       - name: setup rust with clippy
@@ -281,8 +275,6 @@ jobs:
       - name: checkout sibling workspace dependencies
         uses: ./euv-agent/.github/actions/checkout-siblings
         with:
-          euv-ref: master
-          hyperlane-ref: ${{ vars.HYPERLANE_REF || 'master' }}
           token: ${{ secrets.SIBLING_REPO_TOKEN }}
 
       - name: setup rust android targets
@@ -351,8 +343,6 @@ jobs:
       - name: checkout sibling workspace dependencies
         uses: ./euv-agent/.github/actions/checkout-siblings
         with:
-          euv-ref: master
-          hyperlane-ref: ${{ vars.HYPERLANE_REF || 'master' }}
           token: ${{ secrets.SIBLING_REPO_TOKEN }}
 
       - name: setup rust webassembly target
@@ -380,14 +370,12 @@ jobs:
       - name: Checkout euv-agent
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.ref }}
+          ref: ${{ github.sha }}
           path: euv-agent
 
       - name: Checkout sibling workspace dependencies
         uses: ./euv-agent/.github/actions/checkout-siblings
         with:
-          euv-ref: master
-          hyperlane-ref: ${{ vars.HYPERLANE_REF || 'master' }}
           token: ${{ secrets.SIBLING_REPO_TOKEN }}
 
       - name: Setup Python
@@ -460,14 +448,12 @@ jobs:
       - name: Checkout euv-agent
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.ref }}
+          ref: ${{ github.sha }}
           path: euv-agent
 
       - name: Checkout sibling workspace dependencies
         uses: ./euv-agent/.github/actions/checkout-siblings
         with:
-          euv-ref: master
-          hyperlane-ref: ${{ vars.HYPERLANE_REF || 'master' }}
           token: ${{ secrets.SIBLING_REPO_TOKEN }}
 
       - name: Install Rust toolchain
@@ -514,14 +500,12 @@ jobs:
       - name: Checkout euv-agent
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.ref }}
+          ref: ${{ github.sha }}
           path: euv-agent
 
       - name: Checkout sibling workspace dependencies
         uses: ./euv-agent/.github/actions/checkout-siblings
         with:
-          euv-ref: master
-          hyperlane-ref: ${{ vars.HYPERLANE_REF || 'master' }}
           token: ${{ secrets.SIBLING_REPO_TOKEN }}
 
       - name: Setup Python
@@ -565,14 +549,12 @@ jobs:
       - name: Checkout euv-agent
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.ref }}
+          ref: ${{ github.sha }}
           path: euv-agent
 
       - name: Checkout sibling workspace dependencies
         uses: ./euv-agent/.github/actions/checkout-siblings
         with:
-          euv-ref: master
-          hyperlane-ref: ${{ vars.HYPERLANE_REF || 'master' }}
           token: ${{ secrets.SIBLING_REPO_TOKEN }}
 
       - name: Setup Python
@@ -629,7 +611,7 @@ jobs:
       - name: Checkout euv-agent
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.ref }}
+          ref: ${{ github.sha }}
           path: euv-agent
           fetch-depth: 0
 
@@ -649,7 +631,7 @@ jobs:
           git archive --format=tar.gz --prefix="${REPO_NAME}-${VERSION}/" HEAD > "release-assets/${REPO_NAME}-${VERSION}.tar.gz"
           ls -lh release-assets/
 
-      - name: Create or update release with multi-platform installers
+      - name: create release with multi-platform installers
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -676,10 +658,11 @@ jobs:
           )
           UPLOAD_PATHS=()
           for asset in "${EXPECTED_ASSETS[@]}"; do
-            test -f "release-assets/${asset}"
+            test -s "release-assets/${asset}"
             UPLOAD_PATHS+=("release-assets/${asset}")
           done
           NOTES_FILE="$(mktemp)"
+          trap 'rm -f "$NOTES_FILE"' EXIT
           {
             printf '## Release %s\n\n' "$TAG"
             printf '### Multi-Platform Installers & Client Packages\n\n'
@@ -693,25 +676,7 @@ jobs:
             printf '| WebAssembly (`wasm32`) | `%s` | [Download Web WASM](%s/%s) |\n' "$WASM_ASSET" "$BASE_URL" "$WASM_ASSET"
             printf '| Source Archive | `%s` | [Download Source](%s/%s) |\n' "$SRC_ASSET" "$BASE_URL" "$SRC_ASSET"
           } > "$NOTES_FILE"
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            EXISTING_ASSETS="$(gh release view "$TAG" --json assets --jq '.assets[].name')"
-            while IFS= read -r existing; do
-              [ -n "$existing" ] || continue
-              keep=false
-              for expected in "${EXPECTED_ASSETS[@]}"; do
-                if [ "$existing" = "$expected" ]; then
-                  keep=true
-                  break
-                fi
-              done
-              if [ "$keep" = "false" ]; then
-                echo "Pruning stale release asset: ${existing}"
-                gh release delete-asset "$TAG" "$existing" --yes
-              fi
-            done <<< "$EXISTING_ASSETS"
-            gh release upload "$TAG" "${UPLOAD_PATHS[@]}" --clobber
-            gh release edit "$TAG" --notes-file "$NOTES_FILE"
-          else
-            gh release create "$TAG" --title "$TAG" --notes-file "$NOTES_FILE" --latest "${UPLOAD_PATHS[@]}"
-          fi
-          rm -f "$NOTES_FILE"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$TAG" = "v$VERSION"
+          git push --no-follow-tags origin "$GITHUB_SHA:refs/tags/$TAG"
+          gh release create "$TAG" --verify-tag --title "$TAG" --notes-file "$NOTES_FILE" --latest "${UPLOAD_PATHS[@]}"

@@ -5,11 +5,27 @@ from __future__ import annotations
 import json
 import re
 import subprocess
+import tomllib
 from pathlib import Path
 
 
+def _require_declared_versions(metadata: dict) -> None:
+    """Reject Cargo's synthesized 0.0.0 for manifests without a version."""
+    workspace_manifest = Path(metadata["workspace_root"]) / "Cargo.toml"
+    workspace = tomllib.loads(workspace_manifest.read_text(encoding="utf-8")).get("workspace", {})
+    workspace_version = workspace.get("package", {}).get("version")
+    for package in metadata["packages"]:
+        package_manifest = Path(package["manifest_path"])
+        declared = tomllib.loads(package_manifest.read_text(encoding="utf-8")).get("package", {}).get("version")
+        if isinstance(declared, dict) and declared.get("workspace") is True:
+            if not isinstance(workspace_version, str) or not workspace_version:
+                raise ValueError(f"Expected one numeric project version, missing {workspace_manifest}")
+        elif not isinstance(declared, str) or not declared:
+            raise ValueError(f"Expected one numeric project version, missing {package_manifest}")
+
+
 def read_workspace_version(manifest: Path, expected: str | None = None) -> str:
-    """Reject mixed versions, missing inheritance and stale build arguments."""
+    """Reject mixed versions, missing declarations and stale build arguments."""
     result = subprocess.run(
         ["cargo", "metadata", "--no-deps", "--format-version", "1", "--manifest-path", str(manifest)],
         capture_output=True, encoding="utf-8", check=False,
@@ -17,11 +33,12 @@ def read_workspace_version(manifest: Path, expected: str | None = None) -> str:
     if result.returncode:
         raise ValueError(f"Cannot read {manifest}: {result.stderr.strip()}")
     metadata = json.loads(result.stdout)
+    _require_declared_versions(metadata)
     packages = {pkg["name"]: pkg["version"] for pkg in metadata["packages"]}
     version = packages.get("euv-agent-app", "")
     if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version) or set(packages.values()) != {version}:
         raise ValueError(f"Expected one numeric project version, got {packages}")
-    if expected and expected.strip() != version:
+    if expected is not None and expected.strip() != version:
         raise ValueError(f"Package version {expected!r} does not match {version}")
     return version
 

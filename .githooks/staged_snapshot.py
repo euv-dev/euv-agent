@@ -2,7 +2,7 @@
 """Create stable, isolated checkouts of the exact staged Git tree.
 
 The snapshot directory is reused between hook runs so Cargo can retain its
-incremental state. Reuse never implies a cached verdict: every run rebuilds and
+compiled dependencies. Reuse never implies a cached verdict: every run rebuilds and
 verifies the complete tree while holding an exclusive operating-system lock.
 """
 from __future__ import annotations
@@ -34,6 +34,7 @@ class SnapshotBusy(SnapshotError):
 _HEX_OBJECT_ID = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
 _FLAVOR = re.compile(r"[A-Za-z0-9_-]+\Z")
 _SIBLING_NAMES = ("euv", "hyperlane")
+_PIN_PATH = ".github/actions/checkout-siblings/revisions.lock"
 _INCOMING_PREFIX = ".incoming-"
 
 
@@ -342,6 +343,18 @@ def _tree_root_names(repo: Path, env: dict[str, str], tree: str) -> set[str]:
     return {os.fsdecode(name) for name in raw.split(b"\0") if name}
 
 
+def sibling_pins(repo: Path, env: dict[str, str], tree: str) -> dict[str, str]:
+    """Resolve the same two immutable commits from the index tree or CI checkout."""
+    entry = _git(repo, env, "ls-tree", tree, "--", _PIN_PATH).stdout
+    if not entry.startswith(b"100644 blob "):
+        raise SnapshotError(f"missing or unsafe sibling revision file: {_PIN_PATH}")
+    data = _git(repo, env, "cat-file", "blob", f"{tree}:{_PIN_PATH}").stdout
+    match = re.fullmatch(rb"euv=([0-9a-f]{40})\r?\nhyperlane=([0-9a-f]{40})(?:\r?\n)?", data)
+    if match is None:
+        raise SnapshotError(f"invalid sibling revisions: {_PIN_PATH}")
+    return {name: value.decode("ascii") for name, value in zip(_SIBLING_NAMES, match.groups())}
+
+
 def _sibling_revision(repo: Path, env: dict[str, str]) -> tuple[str, str]:
     for candidate, label in (("origin/master", "origin/master"), ("HEAD", "HEAD")):
         result = _git(repo, env, "rev-parse", "--verify", "--quiet", f"{candidate}^{{commit}}", check=False)
@@ -357,6 +370,7 @@ def _refresh_siblings(
     env: dict[str, str],
     flavor: str,
     protected: set[str],
+    pins: dict[str, str] | None,
 ) -> None:
     active: dict[str, Path] = {}
     if flavor == "euv-agent":
@@ -366,6 +380,8 @@ def _refresh_siblings(
                 if name in protected:
                     raise SnapshotError(f"staged path conflicts with sibling checkout: {name}")
                 active[name] = sibling.resolve(strict=True)
+            elif pins is not None:
+                raise SnapshotError(f"missing direct sibling repository: {name}")
 
     for name in _SIBLING_NAMES:
         destination = root / name
@@ -375,7 +391,12 @@ def _refresh_siblings(
         if sibling is None:
             _remove_path(destination)
             continue
-        revision, source = _sibling_revision(sibling, env)
+        if pins is None:
+            revision, source = _sibling_revision(sibling, env)
+        else:
+            revision, source = pins[name], _PIN_PATH
+            if _git(sibling, env, "cat-file", "-t", revision, check=False).stdout != b"commit\n":
+                raise SnapshotError(f"missing sibling commit {name}@{revision}; fetch it in {sibling}")
         tree = _object_id(sibling, env, revision, "tree")
         generation: Path | None = None
         try:
@@ -393,6 +414,8 @@ def create_snapshot(
     tree: str,
     head: str,
     flavor: str,
+    *,
+    pins: dict[str, str] | None = None,
 ) -> tuple[SnapshotOwner | tempfile.TemporaryDirectory, Path]:
     """Return a lock owner and a stable snapshot of ``tree``.
 
@@ -416,7 +439,7 @@ def create_snapshot(
         owner = tempfile.TemporaryDirectory(prefix=f"{flavor}-githook-", dir=temporary_base)
         try:
             generation = _build_generation(Path(owner.name), repo, clean, tree_id, head_id)
-            _refresh_siblings(generation, repo, clean, flavor, protected)
+            _refresh_siblings(generation, repo, clean, flavor, protected, pins)
             return owner, generation / "repo"
         except BaseException:
             owner.cleanup()
@@ -430,7 +453,7 @@ def create_snapshot(
         generation = _build_generation(root, repo, clean, tree_id, head_id)
         snapshot = root / "repo"
         _install_generation(generation, snapshot, _snapshot_env(clean), tree_id)
-        _refresh_siblings(root, repo, clean, flavor, protected)
+        _refresh_siblings(root, repo, clean, flavor, protected, pins)
         _remove_path(generation)
         generation = None
         return SnapshotOwner(root, snapshot, descriptor), snapshot
@@ -442,3 +465,8 @@ def create_snapshot(
                 pass
         _release_lock(descriptor)
         raise
+
+
+if __name__ == "__main__":
+    for sibling, commit in sibling_pins(Path.cwd(), _clean_env(dict(os.environ)), "HEAD").items():
+        print(f"{sibling}={commit}")

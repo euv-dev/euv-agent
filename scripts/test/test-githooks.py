@@ -9,7 +9,9 @@ import runpy
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
+import tomllib
 import unittest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -131,6 +133,7 @@ class AgentGitHooksTests(unittest.TestCase):
             "if os.environ.get('FAIL_PATTERN') == 'package_version.py':\n"
             "    sys.exit(1)\n",
         )
+        self.pins = {}
         for sibling in ("euv", "hyperlane"):
             sibling_root = self.root / sibling
             self.git("-C", str(sibling_root), "init", "--quiet", "--initial-branch=master")
@@ -144,6 +147,9 @@ class AgentGitHooksTests(unittest.TestCase):
                 input_text=f"chore: {sibling} fixture baseline\n",
             )
             self.git("-C", str(sibling_root), "update-ref", "HEAD", sibling_commit)
+            self.pins[sibling] = sibling_commit
+        self.pin_path = ".github/actions/checkout-siblings/revisions.lock"
+        self.write(self.pin_path, self.pin_text())
         self.write("../euv/scripts/test/coverage_runner.py", "raise SystemExit('live euv coverage runner must not run')\n")
         self.write("../euv/scripts/test/ui_verify.py", "raise SystemExit('live euv UI runner must not run')\n")
         self.write("../euv/scripts/test/sibling-fixture.txt", "euv dirty tracked\n")
@@ -259,6 +265,126 @@ class AgentGitHooksTests(unittest.TestCase):
         )
         self.git("update-ref", "HEAD", commit)
 
+    def test_distribution_jobs_bind_to_the_verified_commit(self) -> None:
+        workflow = RUST_WORKFLOW.read_text(encoding="utf-8")
+        for name in ("package-android", "package-native", "package-web-wasm", "package-ios-sim", "release"):
+            job = re.split(r"^  [a-z0-9-]+:$", workflow.split(f"\n  {name}:\n", 1)[1], maxsplit=1, flags=re.MULTILINE)[0]
+            self.assertIn("ref: ${{ github.sha }}", job, name)
+            self.assertNotIn("ref: ${{ github.ref }}", job, name)
+
+    def test_release_never_replaces_an_existing_version(self) -> None:
+        repo = "euv-agent"
+        remote = str(self.root / "upstream.git")
+        self.git("init", "--bare", remote)
+        self.git("remote", "add", "origin", remote)
+        head = self.git("rev-parse", "HEAD")
+        assets = [
+            "EuvAgent-1.2.3-android-arm64.apk", "EuvAgent-1.2.3-ios-sim.tar.gz",
+            f"{repo}-1.2.3-macos-arm64.tar.gz", f"{repo}-1.2.3-windows-x86_64.zip",
+            f"{repo}-1.2.3-linux-x86_64.tar.gz", f"{repo}-1.2.3-web-wasm.tar.gz", f"{repo}-1.2.3.tar.gz",
+        ]
+        for asset in assets:
+            self.write(f"release-assets/{asset}", "fixture")
+        release = RUST_WORKFLOW.read_text(encoding="utf-8").split("\n  release:\n", 1)[1]
+        script = release.rsplit("        run: |\n", 1)[1]
+        script = "\n".join(line.removeprefix("          ") for line in script.splitlines())
+        script = script.replace("${{ github.event.repository.name }}", repo).replace("${{ github.repository }}", f"test/{repo}")
+        script = script.replace("${{ needs.setup.outputs.version }}", "1.2.3").replace("${{ needs.setup.outputs.tag }}", "v1.2.3")
+        make_executable(self.bin_dir / "gh", '#!/bin/sh\nprintf "%s\\n" "$*" >> "$STUB_LOG"\n')
+
+        def publish(sha: str) -> subprocess.CompletedProcess[str]:
+            self.log_file.unlink(missing_ok=True)
+            env = dict(self.env, GITHUB_SHA=sha, GIT_ALLOW_PROTOCOL="file")
+            return subprocess.run(["bash", "-c", script], cwd=self.repo, env=env, capture_output=True, text=True, timeout=10)
+
+        missing = self.repo / "release-assets" / assets[0]
+        missing.unlink()
+        self.assertNotEqual(publish(head).returncode, 0)
+        self.assertEqual(self.git("ls-remote", "origin", "refs/tags/v1.2.3"), "")
+        self.assertEqual(self.logged_commands(), [])
+        missing.write_text("fixture", encoding="utf-8")
+        result = publish(head)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.git("ls-remote", "origin", "refs/tags/v1.2.3"), f"{head}\trefs/tags/v1.2.3")
+        commands = self.logged_commands()
+        self.assertEqual(len(commands), 1)
+        self.assertTrue(commands[0].startswith("release create v1.2.3 "))
+        self.assertIn("--verify-tag", commands[0].split())
+        self.assertCountEqual([arg for arg in commands[0].split() if arg.startswith("release-assets/")],
+                              [f"release-assets/{asset}" for asset in assets])
+        self.commit_fixture()
+        for sha in (head, self.git("rev-parse", "HEAD")):
+            with self.subTest(sha=sha):
+                self.assertNotEqual(publish(sha).returncode, 0)
+                self.assertEqual(self.logged_commands(), [])
+                self.assertEqual(self.git("ls-remote", "origin", "refs/tags/v1.2.3"), f"{head}\trefs/tags/v1.2.3")
+
+    def pin_text(self) -> str:
+        return "".join(f"{name}={revision}\n" for name, revision in self.pins.items())
+
+    def test_staged_pins_override_moving_remote_branches_and_dirty_files(self) -> None:
+        self.write("app/src/lib.rs", "//! staged\n")
+        self.git("add", "app/src/lib.rs")
+        upstream = str(self.root / "euv")
+        self.git("-C", upstream, "add", "scripts/test/ui_verify.py")
+        newer = self.git(
+            "-C", upstream, "-c", "user.name=Fixture Bot", "-c", "user.email=fixture@example.invalid",
+            "commit-tree", self.git("-C", upstream, "write-tree"), "-p", "HEAD",
+            input_text="test: moving upstream\n",
+        )
+        self.git("-C", upstream, "update-ref", "refs/remotes/origin/master", newer)
+        self.write(self.pin_path, self.pin_text().replace(self.pins["euv"], newer))
+        result = self.run_pre_commit()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        for name, revision in self.pins.items():
+            self.assertIn(f"pinned sibling {name} at {revision}", result.stdout)
+        self.git("add", self.pin_path)
+        changed = self.run_pre_commit()
+        self.assertNotEqual(changed.returncode, 0)
+        self.assertIn("live euv UI runner must not run", changed.stdout + changed.stderr)
+
+    def test_commit_rejects_missing_malformed_or_unavailable_sibling_pins(self) -> None:
+        for content in (None, "euv=master\n", self.pin_text() * 2, self.pin_text().replace(self.pins["euv"], "a" * 40)):
+            with self.subTest(content=content):
+                if content is None:
+                    (self.repo / self.pin_path).unlink()
+                else:
+                    self.write(self.pin_path, content)
+                self.git("add", "--", self.pin_path)
+                result = self.run_pre_commit()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("sibling", (result.stdout + result.stderr).lower())
+                self.assertEqual(self.logged_commands(), [])
+
+    def test_missing_pinned_sibling_cannot_reuse_a_warm_checkout(self) -> None:
+        self.write("app/src/lib.rs", "//! pinned change\n")
+        self.git("add", "app/src/lib.rs")
+        first = self.run_pre_commit()
+        self.assertEqual(first.returncode, 0, first.stderr)
+        (self.root / "euv").rename(self.root / "unavailable-euv")
+        self.write("euv/marker", "not a sibling repository\n")
+        self.git("add", "euv/marker")
+        result = self.run_pre_commit()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("sibling", result.stderr.lower())
+        self.assertEqual(self.logged_commands(), [])
+
+    def test_checkout_action_reads_committed_pins_and_verifies_both_heads(self) -> None:
+        action = (REPO_ROOT / self.pin_path).with_name("action.yml").read_text(encoding="utf-8")
+        for workflow in RUST_WORKFLOW.parent.glob("*.yml"):
+            body = workflow.read_text(encoding="utf-8")
+            self.assertNotIn("euv-ref:", body)
+            self.assertNotIn("hyperlane-ref:", body)
+        reader = REPO_ROOT / ".githooks" / "staged_snapshot.py"
+        self.write(self.pin_path, "euv=uncommitted\n")
+        result = subprocess.run([sys.executable, "-B", str(reader)], cwd=self.repo, env=self.env, check=True, capture_output=True, text=True)
+        self.assertEqual(result.stdout, self.pin_text())
+        self.assertIn(".githooks/staged_snapshot.py", action)
+        for name in self.pins:
+            ref = "${{ steps.pins.outputs." + name + " }}"
+            self.assertIn("ref: " + ref, action)
+            self.assertIn(f'git -C {name} rev-parse HEAD', action)
+
     def hook_sources(self) -> str:
         return "\n".join(
             path.read_text(encoding="utf-8")
@@ -299,13 +425,22 @@ class AgentGitHooksTests(unittest.TestCase):
             return []
         return self.log_file.read_text(encoding="utf-8").splitlines()
 
+    def test_workspace_profiles_explicitly_disable_incremental_compilation(self) -> None:
+        with (REPO_ROOT / "Cargo.toml").open("rb") as manifest:
+            profiles = tomllib.load(manifest)["profile"]
+        required = {"dev", "release", "test", "bench", "coverage", "fast"}
+        self.assertFalse(required.difference(profiles))
+        for name, profile in profiles.items():
+            with self.subTest(profile=name):
+                self.assertIs(profile.get("incremental"), False)
+
     def test_pre_commit_disables_incremental_even_when_shell_forces_it(self) -> None:
         self.write("app/src/lib.rs", "//! changed module\n")
         self.git("add", "app/src/lib.rs")
         result = self.run_pre_commit({"CARGO_INCREMENTAL": "1", "CHECK_INCREMENTAL": "1"})
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertTrue(any(cmd.startswith("cargo ") for cmd in self.logged_commands()))
-        for name in ("rust.yml", "build-apk.yml", "build-clients.yml"):
+        for name in ("rust.yml", "build-apk.yml", "build-clients.yml", "pages.yml"):
             with self.subTest(workflow=name):
                 header = (RUST_WORKFLOW.parent / name).read_text(encoding="utf-8").split("\njobs:", 1)[0]
                 self.assertRegex(header, r"(?m)^  CARGO_INCREMENTAL: (['\"])0\1$")
@@ -485,6 +620,9 @@ class AgentGitHooksTests(unittest.TestCase):
             input_text="test: publish unsupported 32-bit constant\n",
         )
         self.git("-C", sibling, "update-ref", "refs/remotes/origin/master", revision)
+        self.pins["hyperlane"] = revision
+        self.write(self.pin_path, self.pin_text())
+        self.git("add", self.pin_path)
         self.git("-C", sibling, "restore", "--source=HEAD", "--staged", "--worktree", "constant/src/common/const.rs")
         blocked = self.run_pre_commit()
         self.assertNotEqual(blocked.returncode, 0)
@@ -547,7 +685,7 @@ class AgentGitHooksTests(unittest.TestCase):
         poisoned = dict(clean)
         poisoned.update({"GIT_DIR": str(parent / ".git"), "GIT_INDEX_FILE": str(parent / ".git" / "index"), "GIT_WORK_TREE": str(parent)})
         res = subprocess.run(
-            ["python3", str(REPO_ROOT / "scripts/test/test-githooks.py"), "AgentGitHooksTests.test_commit_msg_enforces_english_conventional_commits"],
+            [sys.executable, str(REPO_ROOT / "scripts/test/test-githooks.py"), "AgentGitHooksTests.test_commit_msg_enforces_english_conventional_commits"],
             cwd=REPO_ROOT,
             env=poisoned,
             text=True,

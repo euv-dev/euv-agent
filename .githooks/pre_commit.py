@@ -316,11 +316,12 @@ def main() -> int:
     configure_android_linkers(env, flavor)
     require_targets(env)
 
-    from staged_snapshot import SnapshotError, create_snapshot
+    from staged_snapshot import SnapshotError, create_snapshot, sibling_pins
 
     checkout_started = time.monotonic_ns()
     try:
-        temporary, snapshot = create_snapshot(root, env, original_tree, head, flavor)
+        pins = sibling_pins(root, env, original_tree)
+        temporary, snapshot = create_snapshot(root, env, original_tree, head, flavor, pins=pins)
     except (OSError, SnapshotError) as exc:
         raise GateFailure(f"cannot isolate staged sources: {exc}") from exc
     print(f"gate-time snapshot {(time.monotonic_ns() - checkout_started) // 1_000_000}ms exit=0", flush=True)

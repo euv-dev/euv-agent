@@ -70,8 +70,6 @@ jobs:
       - name: Checkout sibling workspace dependencies
         uses: ./euv-agent/.github/actions/checkout-siblings
         with:
-          euv-ref: master
-          hyperlane-ref: ${{ vars.HYPERLANE_REF || 'master' }}
           token: ${{ secrets.SIBLING_REPO_TOKEN }}
 
       - name: setup python
@@ -129,8 +127,6 @@ jobs:
       - name: Checkout sibling workspace dependencies
         uses: ./euv-agent/.github/actions/checkout-siblings
         with:
-          euv-ref: master
-          hyperlane-ref: ${{ vars.HYPERLANE_REF || 'master' }}
           token: ${{ secrets.SIBLING_REPO_TOKEN }}
 
       - name: Setup Python
@@ -177,8 +173,6 @@ jobs:
       - name: Checkout sibling workspace dependencies
         uses: ./euv-agent/.github/actions/checkout-siblings
         with:
-          euv-ref: master
-          hyperlane-ref: ${{ vars.HYPERLANE_REF || 'master' }}
           token: ${{ secrets.SIBLING_REPO_TOKEN }}
 
       - name: Setup Python
@@ -240,9 +234,12 @@ jobs:
       - name: Checkout sibling workspace dependencies
         uses: ./euv-agent/.github/actions/checkout-siblings
         with:
-          euv-ref: master
-          hyperlane-ref: ${{ vars.HYPERLANE_REF || 'master' }}
           token: ${{ secrets.SIBLING_REPO_TOKEN }}
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
 
       - name: Install Rust iOS target
         uses: dtolnay/rust-toolchain@stable
