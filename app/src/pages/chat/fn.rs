@@ -2023,6 +2023,7 @@ fn mount_live_vision_preview_card(
                 if let Some((pw, ph, pixels)) = preview_pixels {
                     dl.push(DrawCommand::SharedImage {
                         rect: bounds,
+                        opacity: 1.0,
                         width: pw,
                         height: ph,
                         pixels,
@@ -3372,6 +3373,14 @@ fn mount_call_record_card(
                     pal.get_muted_foreground()
             })
         };
+        let section_row_style: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Flex::AlignItems(AlignItems::Center)
+            Flex::JustifyContent(JustifyContent::SpaceBetween)
+            Space::Gap(Length::Number(SPACE_SM))
+        };
+        let input_format: String = in_lang.to_ascii_uppercase();
+        let output_format: String = out_lang.to_ascii_uppercase();
         let st_copy_in: AgentClientState = state.clone();
         let input_code_block: NodeId = view! {
             EuvCodeBlock {
@@ -3414,14 +3423,28 @@ fn mount_call_record_card(
                     style: meta_style
                     { meta_caption }
                 }
-                text {
-                    style: sec_lbl_style
-                    { CHAT_CALL_INPUT_LABEL }
+                row {
+                    style: section_row_style
+                    text {
+                        style: sec_lbl_style
+                        { CHAT_CALL_INPUT_LABEL }
+                    }
+                    text {
+                        style: sec_lbl_style
+                        { input_format }
+                    }
                 }
                 { input_code_block }
-                text {
-                    style: sec_lbl_style_out
-                    { out_heading }
+                row {
+                    style: section_row_style
+                    text {
+                        style: sec_lbl_style_out
+                        { out_heading }
+                    }
+                    text {
+                        style: sec_lbl_style
+                        { output_format }
+                    }
                 }
                 { output_code_block }
             }

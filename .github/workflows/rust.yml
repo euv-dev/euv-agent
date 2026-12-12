@@ -123,6 +123,10 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: stable
+      - name: reuse cargo dependencies
+        uses: ./euv-agent/.github/actions/cache-cargo
+        with:
+          lane: ci-tests
 
       - name: run hook and packaging fixtures
         run: |
@@ -130,10 +134,14 @@ jobs:
           bash -n .githooks/pre-commit
           bash -n .githooks/commit-msg
           python3 scripts/test/test-githooks.py
+          python3 -B scripts/test/test-cache-cargo.py
+          python3 -B scripts/test/test-staged-snapshot.py
+          python3 -B scripts/test/test-workspace-tests.py
           python3 -B scripts/test/test-package-version.py
           python3 -B scripts/test/test-android-cargo.py
       - name: verify agent ui and interaction scenarios
-        run: python3 -B ../euv/scripts/test/ui_verify.py agent --agent-root . --suite quick --json-out target/ui/quick.json
+        timeout-minutes: 20
+        run: python3 -B ../euv/scripts/test/ui_verify.py agent --agent-root . --suite quick --json-out target/ui/quick.json --timeout 900
       - name: upload ui verification report
         if: always()
         uses: actions/upload-artifact@v4
@@ -144,7 +152,7 @@ jobs:
       - name: run workspace tests and headless smoke
         run: |
           set -euo pipefail
-          cargo test --profile fast --workspace --lib -- --test-threads=1
+          python3 -B scripts/test/workspace_tests.py fast
           cargo run --profile fast -p euv-agent-app -- --headless --software --workspace .
 
   coverage:
@@ -174,6 +182,10 @@ jobs:
         with:
           toolchain: nightly
           components: llvm-tools-preview
+      - name: reuse cargo dependencies
+        uses: ./euv-agent/.github/actions/cache-cargo
+        with:
+          lane: ci-coverage
 
       - name: install cargo-llvm-cov
         uses: taiki-e/install-action@cargo-llvm-cov
@@ -203,7 +215,7 @@ jobs:
             BASE_REF="HEAD"
           fi
           mkdir -p dist/coverage
-          crate coverage \
+          python3 -B ../euv/scripts/test/coverage_runner.py crate coverage \
             --profile coverage \
             --line-threshold 78 \
             --branch-threshold 58 \
@@ -243,11 +255,20 @@ jobs:
         with:
           toolchain: stable
           components: clippy
+      - name: reuse cargo dependencies
+        uses: ./euv-agent/.github/actions/cache-cargo
+        with:
+          lane: ci-clippy
 
       - name: run clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
 
-  build:
+  android-check:
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          [aarch64-linux-android, armv7-linux-androideabi, x86_64-linux-android]
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
@@ -267,7 +288,11 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: stable
-          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+          targets: ${{ matrix.target }}
+      - name: reuse cargo dependencies
+        uses: ./euv-agent/.github/actions/cache-cargo
+        with:
+          lane: ci-android-${{ matrix.target }}
 
       - name: configure android ndk toolchain
         uses: ./euv-agent/.github/actions/setup-android-ndk
@@ -295,12 +320,23 @@ jobs:
             } >> "$GITHUB_ENV"
           done
 
-      - name: check all android abis with warnings denied
+      - name: check android abi with warnings denied
+        env:
+          target: ${{ matrix.target }}
         run: |
           set -euo pipefail
-          for target in aarch64-linux-android armv7-linux-androideabi x86_64-linux-android; do
-            RUSTFLAGS="-D warnings" python3 -B scripts/android_cargo.py --target "$target"
-          done
+          RUSTFLAGS="-D warnings" python3 -B scripts/android_cargo.py --target "$target"
+
+  build:
+    if: always()
+    needs: android-check
+    runs-on: ubuntu-latest
+    steps:
+      - name: require every android abi to succeed
+        working-directory: .
+        env:
+          ANDROID: ${{ needs.android-check.result }}
+        run: test "$ANDROID" = success
 
   wasm-check:
     runs-on: ubuntu-latest
@@ -323,6 +359,10 @@ jobs:
         with:
           toolchain: stable
           targets: wasm32-unknown-unknown
+      - name: reuse cargo dependencies
+        uses: ./euv-agent/.github/actions/cache-cargo
+        with:
+          lane: ci-wasm
 
       - name: check workspace for wasm32-unknown-unknown with warnings denied
         run: |

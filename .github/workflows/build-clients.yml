@@ -82,6 +82,11 @@ jobs:
           toolchain: stable
           targets: ${{ matrix.target }}
 
+      - name: Cache Rust dependencies
+        uses: ./euv-agent/.github/actions/cache-cargo
+        with:
+          lane: clients-native-${{ matrix.target }}-release
+
       - name: Build release native client
         id: package
         shell: bash
@@ -136,6 +141,14 @@ jobs:
           toolchain: stable
           targets: wasm32-unknown-unknown
 
+      - name: Cache Rust dependencies
+        uses: ./euv-agent/.github/actions/cache-cargo
+        env:
+          RUSTFLAGS: '-C target-feature=+bulk-memory -C target-feature=+simd128 --cfg getrandom_backend="wasm_js"'
+          CARGO_PROFILE_RELEASE_PANIC: abort
+        with:
+          lane: clients-web-wasm32-unknown-unknown-release
+
       - name: Build release Web WASM bundle
         id: package
         uses: ./euv-agent/.github/actions/build-web-bundle
@@ -175,6 +188,11 @@ jobs:
         with:
           toolchain: stable
           targets: aarch64-apple-ios-sim
+
+      - name: Cache Rust dependencies
+        uses: ./euv-agent/.github/actions/cache-cargo
+        with:
+          lane: clients-ios-sim-aarch64-apple-ios-sim-release
 
       - name: Build signed release EuvAgent.app bundle
         id: package
@@ -228,6 +246,11 @@ jobs:
         with:
           toolchain: stable
           targets: ${{ matrix.target }}
+
+      - name: Cache Rust dependencies
+        uses: ./euv-agent/.github/actions/cache-cargo
+        with:
+          lane: clients-ios-${{ matrix.label }}-${{ matrix.target }}-release
 
       - name: Build release iOS app library
         id: package

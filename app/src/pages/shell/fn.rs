@@ -4199,6 +4199,7 @@ fn mount_export_modal_body(state: &AgentClientState, tokens: ThemeTokens) -> Nod
             Text::Size(Length::Number(12.0))
             Text::Weight(FontWeight::Medium)
             Text::Color(lp.get_muted_foreground())
+            Text::Overflow(TextOverflow::Wrap)
             Flex::Shrink(FlexFactor::None)
         };
         let code_lang: EuvCodeLanguage = match format {
@@ -4209,6 +4210,11 @@ fn mount_export_modal_body(state: &AgentClientState, tokens: ThemeTokens) -> Nod
             ExportFormat::Markdown => SHELL_EXPORT_PREVIEW_MD_FILE.to_string(),
             ExportFormat::Json => SHELL_EXPORT_PREVIEW_JSON_FILE.to_string(),
         };
+        let preview_heading: String = format!(
+            "{} · {}",
+            t(cur_loc, I18N_KEY_EXPORT_PREVIEW_LABEL),
+            export_filename
+        );
         let preview_code_block: NodeId = view! {
             EuvCodeBlock {
                 code: preview_text
@@ -4297,7 +4303,7 @@ fn mount_export_modal_body(state: &AgentClientState, tokens: ThemeTokens) -> Nod
                 { actions_row }
                 text {
                     style: preview_lbl_style
-                    { t(cur_loc, I18N_KEY_EXPORT_PREVIEW_LABEL) }
+                    { preview_heading }
                 }
                 { preview_code_block }
             }

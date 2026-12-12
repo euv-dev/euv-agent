@@ -7,7 +7,7 @@ from pathlib import Path
 import shlex
 import subprocess
 import sys
-import tempfile
+import time
 
 ANDROID_TARGETS = (
     "aarch64-linux-android",
@@ -63,7 +63,10 @@ def git_paths(repo: Path, env: dict[str, str], *args: str) -> list[str]:
 
 def run_gate(label: str, argv: list[str], cwd: Path, env: dict[str, str]) -> None:
     print(f"pre-commit ({label}): {shlex.join(argv)}", flush=True)
+    started = time.monotonic_ns()
     result = subprocess.run(argv, cwd=str(cwd), env=env, check=False)
+    elapsed_ms = (time.monotonic_ns() - started) // 1_000_000
+    print(f"gate-time {label} {elapsed_ms}ms exit={result.returncode}", flush=True)
     if result.returncode != 0:
         raise GateFailure(f"gate failed: {label}", result.returncode)
 
@@ -102,35 +105,6 @@ def index_modes(repo: Path, env: dict[str, str]) -> dict[str, str]:
         mode = header.split()[0].decode()
         modes[os.fsdecode(path)] = mode
     return modes
-
-
-def make_snapshot(repo: Path, env: dict[str, str], tree: str, head: str, flavor: str) -> tuple[tempfile.TemporaryDirectory[str], Path]:
-    temporary = tempfile.TemporaryDirectory(prefix=f"{flavor}-githook-")
-    snapshot = Path(temporary.name) / "repo"
-    snapshot.mkdir()
-    subprocess.run(
-        ["git", "init", "--quiet", "--template="],
-        cwd=str(snapshot),
-        env=env,
-        check=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-    )
-    objects = Path(os.fsdecode(git(repo, env, "rev-parse", "--git-path", "objects").stdout).strip())
-    if not objects.is_absolute():
-        objects = repo / objects
-    alternates = snapshot / ".git" / "objects" / "info" / "alternates"
-    alternates.parent.mkdir(parents=True, exist_ok=True)
-    alternates.write_text(str(objects.resolve()) + "\n", encoding="utf-8")
-    git(snapshot, env, "update-ref", "HEAD", head)
-    git(snapshot, env, "read-tree", tree)
-    git(snapshot, env, "checkout-index", "--all", f"--prefix={snapshot}{os.sep}")
-    if flavor == "euv-agent":
-        for name in ("euv", "hyperlane"):
-            sibling = repo.parent / name
-            if sibling.is_dir() and sibling.resolve() != repo.resolve():
-                (Path(temporary.name) / name).symlink_to(sibling.resolve(), target_is_directory=True)
-    return temporary, snapshot
 
 
 def format_and_stage(repo: Path, snapshot: Path, env: dict[str, str], staged: list[str], dirty: set[str], original_tree: str, index_env: dict[str, str]) -> str:
@@ -267,12 +241,14 @@ def run_agent_gates(snapshot: Path, env: dict[str, str], base: str, artifacts: P
     test_env = dict(env)
     test_env["EUV_GITHOOKS_SELF_TEST_ACTIVE"] = "1"
     run_gate("hook fixtures", [sys.executable, "-B", "scripts/test/test-githooks.py"], snapshot, test_env)
+    for fixture in ("test-cache-cargo.py", "test-staged-snapshot.py", "test-workspace-tests.py"):
+        python_gate(fixture, f"scripts/test/{fixture}", snapshot, test_env)
     python_gate("package-version fixtures", "scripts/test/test-package-version.py", snapshot, test_env)
     python_gate("android fixtures", "scripts/test/test-android-cargo.py", snapshot, test_env)
     run_gate(
         "UI interactions",
         [sys.executable, "-B", "../euv/scripts/test/ui_verify.py", "agent", "--agent-root", ".",
-         "--suite", "quick", "--json-out", str(artifacts / "quick.json")],
+         "--suite", "quick", "--json-out", str(artifacts / "quick.json"), "--timeout", "900"],
         snapshot, env,
     )
 
@@ -280,7 +256,7 @@ def run_agent_gates(snapshot: Path, env: dict[str, str], base: str, artifacts: P
     run_gate("ci clippy", ["cargo", "clippy", "--workspace", "--all-targets", "--", "-D", "warnings"], snapshot, env)
 
     print("pre-commit (euv-agent): [ci tests] running workspace tests and headless smoke ...", flush=True)
-    run_gate("ci tests", ["cargo", "test", "--profile", "fast", "--workspace", "--lib", "--", "--test-threads=1"], snapshot, env)
+    run_gate("ci tests", [sys.executable, "-B", "scripts/test/workspace_tests.py", "fast"], snapshot, env)
     run_gate("ci smoke", ["cargo", "run", "--profile", "fast", "-p", "euv-agent-app", "--", "--headless", "--software", "--workspace", "."], snapshot, env)
 
     print(f"pre-commit (euv-agent): [ci coverage] running crate coverage (base: {base}) ...", flush=True)
@@ -289,6 +265,7 @@ def run_agent_gates(snapshot: Path, env: dict[str, str], base: str, artifacts: P
     run_gate(
         "ci coverage",
         [
+            sys.executable, "-B", "../euv/scripts/test/coverage_runner.py",
             "crate", "coverage", "--profile", "coverage",
             *[argument for threshold in COVERAGE_THRESHOLDS for argument in shlex.split(threshold)],
             "--base-ref", base, "--json-out", str(artifacts / "coverage.json"),
@@ -312,6 +289,7 @@ def run_agent_gates(snapshot: Path, env: dict[str, str], base: str, artifacts: P
 
 def main() -> int:
     flavor = "euv-agent"
+    started = time.monotonic_ns()
     env = clean_env()
     root = Path(git_text(Path.cwd(), env, "rev-parse", "--show-toplevel")).resolve()
     # git commit --only and -a can use a temporary index. Never export it
@@ -338,7 +316,14 @@ def main() -> int:
     configure_android_linkers(env, flavor)
     require_targets(env)
 
-    temporary, snapshot = make_snapshot(root, env, original_tree, head, flavor)
+    from staged_snapshot import SnapshotError, create_snapshot
+
+    checkout_started = time.monotonic_ns()
+    try:
+        temporary, snapshot = create_snapshot(root, env, original_tree, head, flavor)
+    except (OSError, SnapshotError) as exc:
+        raise GateFailure(f"cannot isolate staged sources: {exc}") from exc
+    print(f"gate-time snapshot {(time.monotonic_ns() - checkout_started) // 1_000_000}ms exit=0", flush=True)
     try:
         artifacts = Path(temporary.name) / "artifacts"
         artifacts.mkdir()
@@ -350,7 +335,8 @@ def main() -> int:
             raise GateFailure("the index changed during validation; rerun the commit")
     finally:
         temporary.cleanup()
-    print(f"pre-commit ({flavor}): all staged CI gates passed", flush=True)
+    elapsed_ms = (time.monotonic_ns() - started) // 1_000_000
+    print(f"pre-commit ({flavor}): all staged CI gates passed in {elapsed_ms}ms", flush=True)
     return 0
 
 

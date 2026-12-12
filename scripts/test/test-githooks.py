@@ -55,6 +55,7 @@ class AgentGitHooksTests(unittest.TestCase):
         )
         self.env["STUB_LOG"] = str(self.log_file)
         self.env["HOME"] = str(self.root / "home")
+        self.env["TMPDIR"] = str(self.root)
         Path(self.env["HOME"]).mkdir()
         self.env["GLOBAL_PRE_COMMIT_ACTIVE"] = "1"
         for key in (
@@ -73,16 +74,33 @@ class AgentGitHooksTests(unittest.TestCase):
         self._install_cargo_stub()
         self._install_rustup_stub()
         self.git("init", "--initial-branch=master")
-        self.write("Cargo.toml", '[workspace]\nmembers = ["app"]\n')
+        self.write("Cargo.toml", '[workspace]\nmembers = ["app"]\n[profile.fast]\ninherits = "dev"\n')
+        shutil.copyfile(REPO_ROOT / "scripts/test/workspace_tests.py", self.write("scripts/test/workspace_tests.py", ""))
         self.write("app/Cargo.toml", '[package]\nname = "euv-agent-app"\nversion = "0.6.0"\n')
         self.write("app/src/lib.rs", "//! agent fixture\n")
         self.write("README.md", "# Agent Fixture\n")
         self.write(".github/workflows/rust.yml", "name: rust\n")
         self.write(
+            "../euv/scripts/test/coverage_runner.py",
+            "import os, sys\n"
+            "assert sys.argv[1:3] == ['crate', 'coverage']\n"
+            "with open(os.environ['STUB_LOG'], 'a', encoding='utf-8') as fh:\n"
+            "    fh.write('coverage_runner.py\\n')\n"
+            "os.execvp(sys.argv[1], sys.argv[1:])\n",
+        )
+        self.write(
             "../euv/scripts/test/ui_verify.py",
             "from pathlib import Path\nimport os, sys\n"
+            "root = Path(__file__).resolve().parents[3]\n"
+            "assert (root / 'euv/scripts/test/sibling-fixture.txt').read_text() == 'euv committed\\n'\n"
+            "assert (root / 'hyperlane/constant/src/common/sibling-fixture.txt').read_text() == 'hyperlane committed\\n'\n"
+            "assert not (root / 'euv/scripts/test/untracked.txt').exists()\n"
+            "assert not (root / 'euv/ignored/bleed.txt').exists()\n"
+            "assert not (root / 'hyperlane/constant/src/common/untracked.txt').exists()\n"
+            "assert not (root / 'hyperlane/ignored/bleed.txt').exists()\n"
             "assert sys.argv[1:7] == ['agent', '--agent-root', '.', '--suite', 'quick', '--json-out']\n"
             "assert Path(sys.argv[7]).suffix == '.json'\n"
+            "assert sys.argv[8:] == ['--timeout', '900']\n"
             "assert Path('app/Cargo.toml').is_file()\n"
             "with open(os.environ['STUB_LOG'], 'a', encoding='utf-8') as fh:\n"
             "    fh.write('ui_verify.py agent --agent-root . --suite quick\\n')\n"
@@ -90,8 +108,12 @@ class AgentGitHooksTests(unittest.TestCase):
             "    sys.exit(1)\n",
         )
         shutil.copyfile(REPO_ROOT / "scripts/android_cargo.py", self.write("scripts/android_cargo.py", ""))
+        self.write("../euv/.gitignore", "ignored/\n")
+        self.write("../euv/scripts/test/sibling-fixture.txt", "euv committed\n")
+        self.write("../hyperlane/.gitignore", "ignored/\n")
         self.write("../hyperlane/constant/src/common/const.rs", "pub const GB_4: u64 = 4294967296;\n")
-        for script in ("scripts/test/test-githooks.py", "scripts/test/test-package-version.py", "scripts/test/test-android-cargo.py"):
+        self.write("../hyperlane/constant/src/common/sibling-fixture.txt", "hyperlane committed\n")
+        for script in ("scripts/test/test-githooks.py", "scripts/test/test-package-version.py", "scripts/test/test-android-cargo.py", "scripts/test/test-cache-cargo.py", "scripts/test/test-staged-snapshot.py", "scripts/test/test-workspace-tests.py"):
             name = Path(script).name
             self.write(
                 script,
@@ -109,6 +131,27 @@ class AgentGitHooksTests(unittest.TestCase):
             "if os.environ.get('FAIL_PATTERN') == 'package_version.py':\n"
             "    sys.exit(1)\n",
         )
+        for sibling in ("euv", "hyperlane"):
+            sibling_root = self.root / sibling
+            self.git("-C", str(sibling_root), "init", "--quiet", "--initial-branch=master")
+            self.git("-C", str(sibling_root), "add", ".")
+            sibling_tree = self.git("-C", str(sibling_root), "write-tree")
+            sibling_commit = self.git(
+                "-C", str(sibling_root),
+                "-c", "user.name=Fixture Bot",
+                "-c", "user.email=fixture@example.invalid",
+                "commit-tree", sibling_tree,
+                input_text=f"chore: {sibling} fixture baseline\n",
+            )
+            self.git("-C", str(sibling_root), "update-ref", "HEAD", sibling_commit)
+        self.write("../euv/scripts/test/coverage_runner.py", "raise SystemExit('live euv coverage runner must not run')\n")
+        self.write("../euv/scripts/test/ui_verify.py", "raise SystemExit('live euv UI runner must not run')\n")
+        self.write("../euv/scripts/test/sibling-fixture.txt", "euv dirty tracked\n")
+        self.write("../euv/scripts/test/untracked.txt", "euv untracked\n")
+        self.write("../euv/ignored/bleed.txt", "euv ignored\n")
+        self.write("../hyperlane/constant/src/common/sibling-fixture.txt", "hyperlane dirty tracked\n")
+        self.write("../hyperlane/constant/src/common/untracked.txt", "hyperlane untracked\n")
+        self.write("../hyperlane/ignored/bleed.txt", "hyperlane ignored\n")
         self.git("add", ".")
         tree = self.git("write-tree")
         commit = self.git(
@@ -260,6 +303,8 @@ class AgentGitHooksTests(unittest.TestCase):
         res = self.run_pre_commit()
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         cmds = self.logged_commands()
+        self.assertIn("coverage_runner.py", cmds)
+        self.assertIn("python3 -B ../euv/scripts/test/coverage_runner.py crate coverage", RUST_WORKFLOW.read_text(encoding="utf-8"))
         expected = (
             "cargo fmt --all -- --check",
             "package_version.py",
@@ -268,7 +313,9 @@ class AgentGitHooksTests(unittest.TestCase):
             "test-android-cargo.py",
             "ui_verify.py agent --agent-root . --suite quick",
             "cargo clippy --workspace --all-targets -- -D warnings",
-            "cargo test --profile fast --workspace --lib -- --test-threads=1",
+            "cargo test --profile fast -p euv-agent-app --lib -- --nocapture --test-threads=1",
+            "cargo test --profile fast -p euv-agent-runtime --lib -- --nocapture --test-threads=1",
+            "cargo test --profile fast --workspace --exclude euv-agent-app --exclude euv-agent-runtime --lib",
             "cargo run --profile fast -p euv-agent-app -- --headless --software --workspace .",
             "crate coverage",
             "--line-threshold 78",
@@ -297,7 +344,9 @@ class AgentGitHooksTests(unittest.TestCase):
             "test-android-cargo.py",
             "ui_verify.py agent --agent-root . --suite quick",
             "cargo clippy --workspace --all-targets",
-            "cargo test --profile fast --workspace --lib",
+            "cargo test --profile fast -p euv-agent-app --lib",
+            "cargo test --profile fast -p euv-agent-runtime --lib",
+            "cargo test --profile fast --workspace --exclude euv-agent-app --exclude euv-agent-runtime --lib",
             "cargo run --profile fast -p euv-agent-app",
             "crate coverage",
             "cargo check --workspace --lib --target aarch64-linux-android",
@@ -413,6 +462,17 @@ class AgentGitHooksTests(unittest.TestCase):
         self.write("../hyperlane/constant/src/common/const.rs", "pub const GB_4: usize = 4294967296;\n")
         self.write("app/src/lib.rs", "//! agent targets\n")
         self.git("add", "app/src/lib.rs")
+        clean = self.run_pre_commit()
+        self.assertEqual(clean.returncode, 0, clean.stdout + clean.stderr)
+        sibling = str(self.root / "hyperlane")
+        self.git("-C", sibling, "add", "constant/src/common/const.rs")
+        revision = self.git(
+            "-C", sibling, "-c", "user.name=Fixture Bot", "-c", "user.email=fixture@example.invalid",
+            "commit-tree", self.git("-C", sibling, "write-tree"), "-p", "HEAD",
+            input_text="test: publish unsupported 32-bit constant\n",
+        )
+        self.git("-C", sibling, "update-ref", "refs/remotes/origin/master", revision)
+        self.git("-C", sibling, "restore", "--source=HEAD", "--staged", "--worktree", "constant/src/common/const.rs")
         blocked = self.run_pre_commit()
         self.assertNotEqual(blocked.returncode, 0)
         self.assertIn("unrecognized http-constant", blocked.stdout + blocked.stderr)
@@ -514,7 +574,7 @@ class AgentGitHooksTests(unittest.TestCase):
             "python3 scripts/test/test-githooks.py",
             "python3 -B scripts/test/test-package-version.py",
             "cargo clippy --workspace --all-targets -- -D warnings",
-            "cargo test --profile fast --workspace --lib -- --test-threads=1",
+            "python3 -B scripts/test/workspace_tests.py fast",
             "cargo run --profile fast -p euv-agent-app -- --headless --software --workspace .",
             "crate coverage",
             "--line-threshold 78",
@@ -523,7 +583,8 @@ class AgentGitHooksTests(unittest.TestCase):
             "--inc-branch-threshold 70",
             "-- --test-threads=1",
             "python3 -B scripts/test/test-android-cargo.py",
-            "python3 -B ../euv/scripts/test/ui_verify.py agent --agent-root . --suite quick --json-out target/ui/quick.json",
+            "timeout-minutes: 20\n        run: python3 -B ../euv/scripts/test/ui_verify.py agent",
+            "python3 -B ../euv/scripts/test/ui_verify.py agent --agent-root . --suite quick --json-out target/ui/quick.json --timeout 900",
             "path: euv-agent/target/ui/quick.json",
             'RUSTFLAGS="-D warnings" python3 -B scripts/android_cargo.py --target "$target"',
             "armv7-linux-androideabi",
@@ -538,9 +599,9 @@ class AgentGitHooksTests(unittest.TestCase):
         self.assertIn("cargo install --force crate-cli", workflow)
         self.assertNotIn("cache crate-cli", workflow.lower())
         self.assertIn("\n  build:\n", workflow)
-        self.assertIn('targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android', workflow)
+        self.assertIn('target:\n          [aarch64-linux-android, armv7-linux-androideabi, x86_64-linux-android]', workflow)
         self.assertTrue(workflow.startswith("name: rust\n"))
-        allowed_jobs = {"check", "tests", "coverage", "clippy", "build", "wasm-check"}
+        allowed_jobs = {"check", "tests", "coverage", "clippy", "build", "wasm-check", "android-check"}
         current_job = None
         for lineno, line in enumerate(workflow.splitlines(), 1):
             job_match = re.match(r"^  ([a-z0-9-]+):\s*$", line)
@@ -553,6 +614,86 @@ class AgentGitHooksTests(unittest.TestCase):
             if match:
                 value = match.group(1).strip()
                 self.assertEqual(value, value.lower(), f"uppercase job/step name at {lineno}: {value}")
+
+    def test_timings_report_the_first_failure_without_hiding_its_status(self) -> None:
+        self.write("app/src/lib.rs", "//! measure checks\n")
+        self.git("add", "app/src/lib.rs")
+        result = self.run_pre_commit({"FAIL_PATTERN": "package_version.py"})
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertRegex(result.stdout, r"gate-time ci check [0-9]+ms exit=0")
+        self.assertRegex(result.stdout, r"gate-time package versions [0-9]+ms exit=1")
+        self.assertNotIn("all staged CI gates passed", result.stdout)
+        self.assertNotIn("gate-time ci coverage", result.stdout)
+
+    def test_speed_gates_never_reuse_verdicts_or_omit_fixtures(self) -> None:
+        workflow = RUST_WORKFLOW.read_text(encoding="utf-8")
+        self.write("app/src/lib.rs", "//! gate change\n")
+        self.git("add", "app/src/lib.rs")
+        for fixture in ("test-cache-cargo.py", "test-staged-snapshot.py", "test-workspace-tests.py"):
+            with self.subTest(fixture=fixture):
+                self.assertIn(f"python3 -B scripts/test/{fixture}", workflow)
+                failed = self.run_pre_commit({"FAIL_PATTERN": fixture})
+                self.assertNotEqual(failed.returncode, 0, fixture)
+                self.assertIn(fixture, self.logged_commands())
+
+    def test_repeated_commits_reuse_the_source_path_but_not_a_pass(self) -> None:
+        self.write("app/src/lib.rs", "//! revision one\n")
+        self.git("add", "app/src/lib.rs")
+        probe = self.repo / "scripts/package_version.py"
+        probe.write_text(
+            "from pathlib import Path\nimport os\n"
+            "with open(os.environ['STUB_LOG'], 'a', encoding='utf-8') as fh:\n"
+            "    fh.write('snapshot=' + str(Path.cwd()) + '\\n')\n"
+            "assert 'unwanted' not in Path('app/src/lib.rs').read_text()\n"
+            "assert not Path('old-local-output').exists()\n"
+            "Path('old-local-output').write_text('remove before reuse')\n",
+            encoding="utf-8",
+        )
+        self.git("add", "scripts/package_version.py")
+        first = self.run_pre_commit()
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        snapshots = [row for row in self.logged_commands() if row.startswith("snapshot=")]
+        self.write("app/src/lib.rs", "//! revision two\n")
+        self.git("add", "app/src/lib.rs")
+        self.write("app/src/lib.rs", "//! unwanted local edit\n")
+        second = self.run_pre_commit({"FAIL_PATTERN": "crate coverage"})
+        self.assertNotEqual(second.returncode, 0)
+        snapshots.extend(row for row in self.logged_commands() if row.startswith("snapshot="))
+        self.assertTrue(any(cmd.startswith("crate coverage") for cmd in self.logged_commands()), second.stderr)
+        self.assertEqual(len(snapshots), 2, first.stdout + second.stdout)
+        self.assertEqual(snapshots[0], snapshots[1])
+        self.assertEqual(self.git("show", ":app/src/lib.rs"), "//! revision two")
+        self.assertIn("unwanted", (self.repo / "app/src/lib.rs").read_text())
+        self.assertFalse((self.repo / "old-local-output").exists())
+
+    def test_rust_build_cache_is_scoped_and_not_used_to_skip_checks(self) -> None:
+        workflow = RUST_WORKFLOW.read_text(encoding="utf-8")
+        lanes = {'tests': 'ci-tests', 'coverage': 'ci-coverage', 'clippy': 'ci-clippy', 'android-check': 'ci-android-${{ matrix.target }}', 'wasm-check': 'ci-wasm'}
+        for key, lane in lanes.items():
+            section = workflow.split(f"\n  {key}:\n", 1)[1]
+            job = re.split(r"^  [a-z0-9-]+:$", section, maxsplit=1, flags=re.MULTILINE)[0]
+            marker = "uses: ./euv-agent/.github/actions/cache-cargo"
+            self.assertEqual(job.count(marker), 1, key)
+            self.assertLess(job.index("rust-toolchain@"), job.index(marker))
+            self.assertIn(f"lane: {lane}", job)
+            self.assertNotIn("cache-hit", job)
+        self.assertNotIn("~/.cargo/bin", workflow)
+        self.assertIn("cargo install --force crate-cli", workflow)
+
+    def test_android_matrix_runs_each_abi_with_a_required_aggregate(self) -> None:
+        workflow = RUST_WORKFLOW.read_text(encoding="utf-8")
+        self.assertIn("\n  android-check:\n", workflow)
+        matrix = workflow.split("\n  android-check:\n", 1)[1].split("\n  build:\n", 1)[0]
+        self.assertIn("fail-fast: false", matrix)
+        self.assertIn("target:\n          [aarch64-linux-android, armv7-linux-androideabi, x86_64-linux-android]", matrix)
+        self.assertIn("targets: ${{ matrix.target }}", matrix)
+        self.assertIn("target: ${{ matrix.target }}", matrix)
+        self.assertIn('RUSTFLAGS="-D warnings" python3 -B scripts/android_cargo.py --target "$target"', matrix)
+        aggregate = workflow.split("\n  build:\n", 1)[1].split("\n  wasm-check:", 1)[0]
+        self.assertIn("needs: android-check", aggregate)
+        self.assertIn("if: always()", aggregate)
+        self.assertIn("needs.android-check.result", aggregate)
+        self.assertIn("needs.build.result == 'success'", workflow)
 
     def test_release_requires_the_build_job(self) -> None:
         release = RUST_WORKFLOW.read_text(encoding="utf-8").split("\n  release:", 1)[1]

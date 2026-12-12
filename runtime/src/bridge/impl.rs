@@ -496,7 +496,7 @@ impl PeerBridgeClient {
     pub fn claim_pairing(&self) -> Result<RemotePairClaimResponse, String> {
         let url: String = self.build_target_url(PAIR_CLAIM_HTTP_PATH);
         let client: HttpClient = build_bridge_http_client(BRIDGE_CONTROL_HTTP_TIMEOUT_SECS);
-        let policy: HttpRetryPolicy = HttpRetryPolicy::default_api();
+        let policy: HttpRetryPolicy = bridge_control_retry_policy();
         let cancel: AtomicBool = AtomicBool::new(false);
         let resp: HttpResponse = send_http_with_retry(&policy, &cancel, &url, || {
             let mut req: RequestBuilder = client.post(&url);
@@ -534,7 +534,7 @@ impl PeerBridgeClient {
     pub fn fetch_config_export(&self) -> Result<FullConfigTransferEnvelope, String> {
         let url: String = self.build_target_url(PAIR_CONFIG_EXPORT_HTTP_PATH);
         let client: HttpClient = build_bridge_http_client(BRIDGE_CONTROL_HTTP_TIMEOUT_SECS);
-        let policy: HttpRetryPolicy = HttpRetryPolicy::default_api();
+        let policy: HttpRetryPolicy = bridge_control_retry_policy();
         let cancel: AtomicBool = AtomicBool::new(false);
         let resp: HttpResponse = send_http_with_retry(&policy, &cancel, &url, || {
             let mut req: RequestBuilder = client.get(&url);
@@ -572,7 +572,7 @@ impl PeerBridgeClient {
     pub fn fetch_remote_state(&self) -> Result<RemoteHostStateSnapshot, String> {
         let url: String = self.build_target_url(PAIR_REMOTE_STATE_HTTP_PATH);
         let client: HttpClient = build_bridge_http_client(BRIDGE_CONTROL_HTTP_TIMEOUT_SECS);
-        let policy: HttpRetryPolicy = HttpRetryPolicy::default_api();
+        let policy: HttpRetryPolicy = bridge_control_retry_policy();
         let cancel: AtomicBool = AtomicBool::new(false);
         let resp: HttpResponse = send_http_with_retry(&policy, &cancel, &url, || {
             let mut req: RequestBuilder = client.get(&url);
@@ -618,7 +618,7 @@ impl PeerBridgeClient {
         let body: Vec<u8> = to_vec(resolve_req)
             .map_err(|err: Error| format!("encode approval resolve request failed: {err}"))?;
         let client: HttpClient = build_bridge_http_client(BRIDGE_CONTROL_HTTP_TIMEOUT_SECS);
-        let policy: HttpRetryPolicy = HttpRetryPolicy::default_api();
+        let policy: HttpRetryPolicy = bridge_control_retry_policy();
         let cancel: AtomicBool = AtomicBool::new(false);
         let resp: HttpResponse = send_http_with_retry(&policy, &cancel, &url, || {
             let mut req: RequestBuilder = client.post(&url);
@@ -669,7 +669,7 @@ impl PeerBridgeClient {
         let body: Vec<u8> = to_vec(&RemoteChatCancelRequest::new(thread_id.to_string()))
             .map_err(|err: Error| format!("encode cancel request failed: {err}"))?;
         let client: HttpClient = build_bridge_http_client(BRIDGE_CONTROL_HTTP_TIMEOUT_SECS);
-        let policy: HttpRetryPolicy = HttpRetryPolicy::default_api();
+        let policy: HttpRetryPolicy = bridge_control_retry_policy();
         let cancel: AtomicBool = AtomicBool::new(false);
         let _: HttpResponse = send_http_with_retry(&policy, &cancel, &url, || {
             let mut req: RequestBuilder = client.post(&url);

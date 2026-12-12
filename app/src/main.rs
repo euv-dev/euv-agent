@@ -1,3 +1,7 @@
+#[cfg(test)]
+#[path = "../tests/binary/mod.rs"]
+mod tests;
+
 use std::{
     env,
     path::PathBuf,
@@ -287,10 +291,34 @@ fn find_flag_value(args: &[String], flag: &str) -> Option<String> {
         .cloned()
 }
 
+/// Resolves a standalone version query without opening a window or a workspace.
+///
+/// # Arguments
+///
+/// - `&[String]` - Process arguments, including the executable path.
+///
+/// # Returns
+///
+/// - `Option<&'static str>` - Cargo binary name and package version for an explicit query.
+fn binary_version(args: &[String]) -> Option<&'static str> {
+    match args {
+        [_, flag] if flag == "--version" => Some(concat!(
+            env!("CARGO_BIN_NAME"),
+            " ",
+            env!("CARGO_PKG_VERSION")
+        )),
+        _ => None,
+    }
+}
+
 /// Entry point for the cross-platform `euv-agent` native client binary.
 fn main() {
     install_panic_forensics_hook();
     let args: Vec<String> = env::args().collect();
+    if let Some(version) = binary_version(&args) {
+        println!("{version}");
+        return;
+    }
     let workspace_root: PathBuf = find_flag_value(&args, CLI_FLAG_WORKSPACE)
         .map(PathBuf::from)
         .unwrap_or_else(|| match env::current_dir() {

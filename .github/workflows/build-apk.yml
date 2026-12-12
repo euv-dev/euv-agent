@@ -120,6 +120,11 @@ jobs:
           echo "${SDK_ROOT}/platform-tools" >> "$GITHUB_PATH"
           echo "${SDK_ROOT}/build-tools/${BUILD_TOOLS}" >> "$GITHUB_PATH"
 
+      - name: Cache Rust dependencies
+        uses: ./euv-agent/.github/actions/cache-cargo
+        with:
+          lane: android-${{ matrix.abi }}-${{ matrix.target }}-check-deny-warnings-release
+
       - name: Verify Android NDK target compilation and build signed release APK
         id: package
         run: |
