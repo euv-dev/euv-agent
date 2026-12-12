@@ -170,6 +170,7 @@ class AgentGitHooksTests(unittest.TestCase):
             "#!/usr/bin/env bash\n"
             "set -euo pipefail\n"
             "CMD=\"crate $*\"\n"
+            'if [[ "${CHECK_INCREMENTAL:-}" == 1 && "${CARGO_INCREMENTAL:-}" != 0 ]]; then echo "incremental compilation enabled" >&2; exit 91; fi\n'
             "printf '%s\\n' \"$CMD\" >> \"$STUB_LOG\"\n"
             "if [[ -n \"${FAIL_PATTERN:-}\" && \"$CMD\" == *\"${FAIL_PATTERN}\"* ]]; then exit 1; fi\n"
             "if [[ \"$CMD\" == crate\\ coverage* && \"${RUSTUP_TOOLCHAIN:-}\" != \"nightly\" ]]; then exit 1; fi\n"
@@ -189,6 +190,7 @@ class AgentGitHooksTests(unittest.TestCase):
             "#!/usr/bin/env bash\n"
             "set -euo pipefail\n"
             "CMD=\"cargo $*\"\n"
+            'if [[ "${CHECK_INCREMENTAL:-}" == 1 && "${CARGO_INCREMENTAL:-}" != 0 ]]; then echo "incremental compilation enabled" >&2; exit 91; fi\n'
             "printf '%s\\n' \"$CMD\" >> \"$STUB_LOG\"\n"
             "if [[ -n \"${FAIL_PATTERN:-}\" && \"$CMD\" == *\"${FAIL_PATTERN}\"* ]]; then exit 1; fi\n"
             "if [[ \"${RUSTUP_TOOLCHAIN:-}\" != \"stable\" ]]; then exit 1; fi\n"
@@ -296,6 +298,17 @@ class AgentGitHooksTests(unittest.TestCase):
         if not self.log_file.exists():
             return []
         return self.log_file.read_text(encoding="utf-8").splitlines()
+
+    def test_pre_commit_disables_incremental_even_when_shell_forces_it(self) -> None:
+        self.write("app/src/lib.rs", "//! changed module\n")
+        self.git("add", "app/src/lib.rs")
+        result = self.run_pre_commit({"CARGO_INCREMENTAL": "1", "CHECK_INCREMENTAL": "1"})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertTrue(any(cmd.startswith("cargo ") for cmd in self.logged_commands()))
+        for name in ("rust.yml", "build-apk.yml", "build-clients.yml"):
+            with self.subTest(workflow=name):
+                header = (RUST_WORKFLOW.parent / name).read_text(encoding="utf-8").split("\njobs:", 1)[0]
+                self.assertRegex(header, r"(?m)^  CARGO_INCREMENTAL: (['\"])0\1$")
 
     def test_pre_commit_executes_every_rust_ci_gate(self) -> None:
         self.write("app/src/lib.rs", "//! agent updated\n")

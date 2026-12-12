@@ -19,6 +19,9 @@ defaults:
   run:
     working-directory: euv-agent
 
+env:
+  CARGO_INCREMENTAL: '0'
+
 jobs:
   build-native:
     name: build-${{ matrix.platform }}

@@ -2,12 +2,16 @@
 """Verify the mobile builders use the project's Cargo version, not the UI library's."""
 from __future__ import annotations
 
+import os
 import plistlib
 import runpy
+import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
+from unittest import mock
 from xml.etree import ElementTree
 
 SCRIPTS = Path(__file__).resolve().parents[1]
@@ -47,6 +51,103 @@ class PackageVersionTests(unittest.TestCase):
         ).encode())
         self.assertEqual(plist["CFBundleShortVersionString"], "2.7.9")
         self.assertEqual(plist["CFBundleVersion"], "20709")
+
+    def test_generated_mobile_profiles_disable_incremental_compilation(self):
+        euv_root = SCRIPTS.parent.parent / "euv"
+        build_root = self.manifest.parent / "mobile-hosts"
+        android_manifest = build_root / "android" / "rust" / "Cargo.toml"
+        ios_manifest = build_root / "ios" / "Cargo.toml"
+        with mock.patch.dict(
+            ANDROID["generate_host_project"].__globals__,
+            {"run_checked": lambda *args, **kwargs: None},
+        ):
+            ANDROID["generate_host_project"](
+                self.manifest.parent, euv_root, build_root / "android", "2.7.9", 20709, "35", "auto"
+            )
+        with mock.patch.dict(
+            APPLE["generate_ios_host_project"].__globals__,
+            {"write_ios_icons": lambda *args: None},
+        ):
+            APPLE["generate_ios_host_project"](
+                repo_root=self.manifest.parent,
+                euv_root=euv_root,
+                build_dir=build_root / "ios",
+                app_bundle=build_root / "ios" / "EuvAgent.app",
+                version="2.7.9",
+                build_number="20709",
+                bundle_id="dev.euv.agent",
+                render_mode="hardware",
+            )
+
+        for manifest_path in (android_manifest, ios_manifest):
+            with self.subTest(manifest=str(manifest_path.relative_to(build_root))):
+                manifest = tomllib.loads(manifest_path.read_text(encoding="utf-8"))
+                self.assertIs(manifest["profile"].get("dev", {}).get("incremental"), False)
+                self.assertIs(manifest["profile"].get("release", {}).get("incremental"), False)
+
+    def test_host_cargo_builds_force_incremental_off_and_preserve_environment(self):
+        class CargoBuildStarted(Exception):
+            pass
+
+        def capture_cargo_env(builder, arguments, replacements):
+            captured = {}
+
+            def fake_run(cmd, **kwargs):
+                if cmd[:2] != ["cargo", "build"]:
+                    raise AssertionError(f"Unexpected command before Cargo build: {cmd}")
+                captured.update(kwargs["env"])
+                raise CargoBuildStarted
+
+            with (
+                mock.patch.dict(os.environ, {"CARGO_INCREMENTAL": "1", "EUV_PACKAGE_TEST_KEEP": "kept"}),
+                mock.patch.dict(builder["main"].__globals__, replacements),
+                mock.patch.object(subprocess, "run", side_effect=fake_run),
+                mock.patch.object(sys, "argv", [builder["__file__"], *arguments]),
+            ):
+                with self.assertRaises(CargoBuildStarted):
+                    builder["main"]()
+            return captured
+
+        sdk_root = self.manifest.parent / "sdk"
+        for relative in (
+            "platforms/android-35/android.jar",
+            "build-tools/35.0.0/aapt2",
+            "build-tools/35.0.0/d8",
+            "build-tools/35.0.0/zipalign",
+            "build-tools/35.0.0/apksigner",
+        ):
+            path = sdk_root / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.touch()
+        android_env = capture_cargo_env(
+            ANDROID,
+            ["--abi", "arm64-v8a"],
+            {
+                "detect_android_sdk": lambda: sdk_root,
+                "detect_android_ndk": lambda sdk: self.manifest.parent / "ndk",
+                "detect_host_tag": lambda: "test-host",
+                "resolve_ndk_linker": lambda *args: Path("/test/linker"),
+                "generate_host_project": lambda *args, **kwargs: None,
+                "read_workspace_version": lambda *args: "2.7.9",
+            },
+        )
+        ios_env = capture_cargo_env(
+            APPLE,
+            [],
+            {
+                "platform": mock.Mock(system=mock.Mock(return_value="Darwin")),
+                "generate_ios_host_project": lambda *args, **kwargs: None,
+                "read_workspace_version": lambda *args: "2.7.9",
+            },
+        )
+
+        for name, cargo_env in (("android", android_env), ("ios", ios_env)):
+            with self.subTest(builder=name):
+                self.assertEqual(cargo_env["CARGO_INCREMENTAL"], "0")
+                self.assertEqual(cargo_env["EUV_PACKAGE_TEST_KEEP"], "kept")
+        self.assertEqual(android_env["CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER"], "/test/linker")
+        self.assertEqual(android_env["CC_aarch64_linux_android"], "/test/linker")
+        self.assertEqual(android_env["AR_aarch64_linux_android"], str(self.manifest.parent / "ndk/toolchains/llvm/prebuilt/test-host/bin/llvm-ar"))
 
     def test_missing_version_fails_instead_of_publishing_a_fallback(self):
         self.manifest.write_text("[workspace]\nmembers = ['app']\n", encoding="utf-8")

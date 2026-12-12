@@ -633,7 +633,10 @@ def generate_ios_host_project(
         "[dependencies]\n"
         f"{euv_dep_line}\n"
         f'euv-agent-app = {{ path = "{app_path_toml}" }}\n\n'
+        "[profile.dev]\n"
+        "incremental = false\n\n"
         "[profile.release]\n"
+        "incremental = false\n"
         "opt-level = 3\n"
         'lto = "thin"\n'
         "codegen-units = 1\n"
@@ -762,7 +765,7 @@ def main() -> int:
         cargo_cmd.append("--release")
     if args.offline:
         cargo_cmd.append("--offline")
-    run_checked(cargo_cmd, cwd=build_dir)
+    run_checked(cargo_cmd, cwd=build_dir, env={"CARGO_INCREMENTAL": "0"})
 
     profile_dir = "release" if release else "debug"
     static_lib = build_dir / "target" / RUST_TRIPLE_IOS_SIM / profile_dir / HOST_STATICLIB_NAME

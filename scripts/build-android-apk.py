@@ -2831,7 +2831,10 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnAttachmen
         "[dependencies]\n"
         f"{euv_dep_line}\n"
         f'euv-agent-app = {{ path = "{app_path_toml}" }}\n\n'
+        "[profile.dev]\n"
+        "incremental = false\n\n"
         "[profile.release]\n"
+        "incremental = false\n"
         "opt-level = 3\n"
         'lto = "thin"\n'
         "codegen-units = 1\n"
@@ -2981,6 +2984,7 @@ def main() -> int:
         if args.offline:
             cargo_cmd.append("--offline")
         cargo_env = {
+            "CARGO_INCREMENTAL": "0",
             spec["linker_env"]: str(linker),
             f"CC_{spec['env_triple']}": str(linker),
             f"AR_{spec['env_triple']}": str(llvm_ar),

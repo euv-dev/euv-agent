@@ -618,6 +618,202 @@ fn mounted_chat_topology_inspector_renders_live_graph_and_node_details_with_zero
 }
 
 #[test]
+fn mounted_topology_wide_unicode_card_text_fits_single_line_and_preserves_hit_regions() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    reset_reactive_runtime();
+    let ws: PathBuf = make_app_temp_dir("chat-ux-wide-topology-ws");
+    seed_sample_workspace(&ws);
+    let (mut app, state): (App, AgentClientState) = create_isolated_topology_app(&ws, 920);
+    state.set_ui_locale(AppLocale::En);
+    state.set_chat_output_level(ChatOutputLevel::FullProcess);
+    state.toggle_chat_inspector_tab(ChatInspectorTab::Topology);
+    let wide_schedule: &str = "调度日程安排WWWWWWWW👨‍💻";
+    let wide_worker: &str = "调度代理WWWWWWWW👨‍💻";
+    let wide_role: &str = "调度评审WWWWWWWW👨‍💻";
+    let wide_peer: &str = "远程评审调度WWWWWWWWWW👨‍💻";
+    let wide_mcp: &str = "MCP文档服务调度WWWWWWWWWW👨‍💻";
+    let _: bool = state.get_scheduled_tasks().set(vec![
+        ScheduledAgentTask::new(
+            "wide-schedule".to_string(),
+            wide_schedule.to_string(),
+            "wide schedule prompt".to_string(),
+            300,
+            true,
+        ),
+        ScheduledAgentTask::new(
+            "daily".to_string(),
+            "Daily".to_string(),
+            "normal schedule prompt".to_string(),
+            600,
+            true,
+        ),
+    ]);
+    let worker: SwarmWorkerEntry = SwarmWorkerEntry::new(
+        wide_worker.to_string(),
+        wide_role.to_string(),
+        SwarmWorkerState::Working,
+        "wide worker brief".to_string(),
+        1,
+    );
+    let _: bool = state
+        .get_swarm_board_snapshot()
+        .set(SwarmBoardSnapshot::new(
+            "Wide Swarm".to_string(),
+            1,
+            vec![worker],
+            Vec::new(),
+        ));
+    let mut peer: A2aPeerProfile = A2aPeerProfile::default();
+    let _: &mut A2aPeerProfile = peer
+        .set_id("wide-peer".to_string())
+        .set_name(wide_peer.to_string())
+        .set_url("https://agent.example/wide".to_string())
+        .set_enabled(true);
+    let _: bool = state.get_a2a_peers().set(vec![peer]);
+    let _: bool = state.get_thread_call_records().set(vec![make_test_call(
+        "wide-mcp-call",
+        "m1",
+        AgentCallCategory::McpCall,
+        wide_mcp,
+        "query_docs",
+        (AgentCallStatus::Succeeded, 12),
+        "wide mcp output",
+    )]);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let graph: AgentCallTopologyGraph = build_session_call_topology_for_state(&state);
+    let wide_worker_id: String = format!("swarm:{wide_worker}");
+    assert_eq!(
+        topology_node(&graph, "sched:wide-schedule").get_label(),
+        wide_schedule
+    );
+    assert_eq!(
+        topology_node(&graph, wide_worker_id.as_str()).get_label(),
+        wide_worker
+    );
+    assert_eq!(
+        topology_node(&graph, wide_worker_id.as_str()).get_role_badge(),
+        wide_role
+    );
+    assert_eq!(
+        topology_node(&graph, "a2a:wide-peer").get_label(),
+        wide_peer
+    );
+    let mcp_node: &AgentTopologyNode = graph
+        .get_nodes()
+        .iter()
+        .find(|node: &&AgentTopologyNode| node.get_label() == wide_mcp)
+        .unwrap_or_else(|| panic!("missing wide MCP topology node: {graph:#?}"));
+    assert_eq!(mcp_node.get_label(), wide_mcp);
+    let (canvas_bounds, painter): (Rect, CanvasDrawCallback) = app
+        .get_scene()
+        .with_read(
+            |tree: &SceneTree| {
+                for (idx, node) in tree.get_nodes().iter().enumerate() {
+                    let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                    if !matches!(node.get_kind(), NodeKind::Canvas(_))
+                        || !is_visible_in_scene(tree, nid)
+                    {
+                        continue;
+                    }
+                    let Some(props) = node.a11y_props_ref() else {
+                        continue;
+                    };
+                    if props.get_label() != "Live agent call topology graph" {
+                        continue;
+                    }
+                    if let Some(bounds) = tree.node_screen_bounds(nid)
+                        && let Some(callback) = node.canvas_callback()
+                    {
+                        return Some((bounds, callback));
+                    }
+                }
+                None
+            },
+            None,
+        )
+        .expect("mounted topology canvas");
+    let viewport: Size = Size::new(1280.0, 920.0);
+    let tolerance: f32 = UiAnomalyAuditConfig::default().get_painted_text_overlap_tolerance();
+    for scale in [1.0_f32, 2.0] {
+        let mut topology_dl: DisplayList = DisplayList::default();
+        topology_dl.reset(viewport, scale);
+        let _: () = with_native_text_metrics(true, scale, || {
+            painter.borrow_mut()(canvas_bounds, &mut topology_dl);
+        });
+        for use_native in [true, false] {
+            let findings: Vec<UiAnomalyFinding> =
+                UiAnomalyAuditor::audit_painted_text_overlaps_with_mode(
+                    &topology_dl,
+                    Rect::new(0.0, 0.0, viewport.get_width(), viewport.get_height()),
+                    scale,
+                    tolerance,
+                    use_native,
+                );
+            assert!(
+                findings.is_empty(),
+                "scale={scale}, native={use_native}: {findings:#?}"
+            );
+        }
+        let mut text_run_count: usize = 0;
+        for command in topology_dl.get_commands() {
+            if let DrawCommand::TextRun { rect, text, style } = command {
+                text_run_count += 1;
+                assert!(!text.contains('\n') && !text.contains('\r'), "{text:?}");
+                for use_native in [true, false] {
+                    let layout: TextLayoutResult =
+                        with_native_text_metrics(use_native, scale, || {
+                            DeterministicTextMeasurer.measure(text, *style, Some(rect.get_width()))
+                        });
+                    assert_eq!(
+                        layout.get_lines().len(),
+                        1,
+                        "scale={scale}, native={use_native}, text={text:?}, rect={rect:?}"
+                    );
+                    assert!(
+                        layout.get_size().get_width() <= rect.get_width(),
+                        "scale={scale}, native={use_native}, text={text:?}, width={} > {}",
+                        layout.get_size().get_width(),
+                        rect.get_width()
+                    );
+                }
+            }
+        }
+        assert_eq!(
+            text_run_count,
+            graph.get_nodes().len() * 2,
+            "expected one title and one meta run per topology card"
+        );
+        assert!(topology_dl.get_commands().iter().any(
+            |command: &DrawCommand| matches!(command, DrawCommand::TextRun { text, .. } if text == "Daily")
+        ));
+        for original in [wide_schedule, wide_worker, wide_role, wide_peer, wide_mcp] {
+            assert!(topology_dl.get_commands().iter().any(
+                |command: &DrawCommand| matches!(command, DrawCommand::TextRun { text, style, .. }
+                    if text.starts_with(original) && style.get_overflow() == TextOverflow::Ellipsis)
+            ), "lost source label before font selection: {original}");
+        }
+    }
+    let layout: BTreeMap<String, Rect> = compute_topology_dag_layout(&graph, canvas_bounds);
+    for node in graph.get_nodes() {
+        let rect: Rect = *layout
+            .get(node.get_id().as_str())
+            .expect("topology card rectangle");
+        let hit: Option<String> = hit_test_topology_node(
+            &graph,
+            canvas_bounds,
+            Point::new(
+                rect.get_x() + rect.get_width() * 0.5,
+                rect.get_y() + rect.get_height() * 0.5,
+            ),
+        );
+        assert_eq!(hit.as_deref(), Some(node.get_id().as_str()));
+    }
+    assert_zero_ui_anomaly_errors(&mut app, "wide-unicode-topology-cards");
+    reset_reactive_runtime();
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
+
+#[test]
 fn mounted_chat_smart_scroll_holds_turn_start_and_shows_jump_to_latest_pill() {
     let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
     let ws: PathBuf = make_app_temp_dir("chat-ux-scroll-ws");

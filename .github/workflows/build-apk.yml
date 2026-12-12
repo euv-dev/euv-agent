@@ -19,6 +19,9 @@ defaults:
   run:
     working-directory: euv-agent
 
+env:
+  CARGO_INCREMENTAL: '0'
+
 jobs:
   android-native-apk:
     name: build-android-apk-${{ matrix.abi }}

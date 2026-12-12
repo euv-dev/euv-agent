@@ -5345,29 +5345,36 @@ fn paint_agent_call_topology_canvas(
         });
         let text_x: f32 = card_r.get_x() + 19.0;
         let text_w: f32 = (card_r.get_width() - 24.0).max(20.0);
-        let max_title_chars: usize = ((text_w / 6.4).floor() as usize).clamp(4, 18);
-        let title_str: String = truncate_topology_text(node.get_label(), max_title_chars);
         let mut title_style: TextStyle = TextStyle::default();
         let _: &mut TextStyle = title_style
             .set_font_size(10.5)
             .set_weight(FontWeight::SemiBold)
-            .set_color(pal.get_foreground());
+            .set_color(pal.get_foreground())
+            .set_overflow(TextOverflow::Ellipsis);
         dl.push(DrawCommand::TextRun {
             rect: Rect::new(text_x, card_r.get_y() + 4.0, text_w, 13.0),
-            text: title_str,
+            text: node
+                .get_label()
+                .trim()
+                .replace(['\r', '\n'], CHAT_VOICE_NOTICE_LINE_SEP),
             style: title_style,
         });
+        let role: &str = node.get_role_badge().trim();
         let meta_raw: String = if node.get_call_count() > 0 {
-            format!("{} ({})", node.get_role_badge(), node.get_call_count())
+            format!("{} ({})", role, node.get_call_count())
         } else {
-            node.get_role_badge().clone()
+            role.to_owned()
         };
-        let max_meta_chars: usize = ((text_w / 5.8).floor() as usize).clamp(4, 20);
-        let meta_str: String = truncate_topology_text(&meta_raw, max_meta_chars);
+        let meta_str: String = if meta_raw.contains(['\r', '\n']) {
+            meta_raw.replace(['\r', '\n'], CHAT_VOICE_NOTICE_LINE_SEP)
+        } else {
+            meta_raw
+        };
         let mut meta_style: TextStyle = TextStyle::default();
         let _: &mut TextStyle = meta_style
             .set_font_size(9.0)
-            .set_color(pal.get_muted_foreground());
+            .set_color(pal.get_muted_foreground())
+            .set_overflow(TextOverflow::Ellipsis);
         dl.push(DrawCommand::TextRun {
             rect: Rect::new(text_x, card_r.get_y() + 20.0, text_w, 12.0),
             text: meta_str,
