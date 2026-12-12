@@ -24,19 +24,19 @@ default = []
 devtools = ["euv/devtools", "euv-automation/devtools"]
 
 [dependencies]
-euv = { workspace = true }
-euv-ui = { workspace = true }
-euv-automation = { workspace = true }
 euv-agent-kernel = { workspace = true }
 euv-agent-plugins = { workspace = true }
 euv-agent-runtime = { workspace = true }
 euv-agent-protocol = { workspace = true }
 
+euv = { workspace = true }
 tokio = { workspace = true }
 chrono = { workspace = true }
+euv-ui = { workspace = true }
 flate2 = { workspace = true }
 serde_json = { workspace = true }
 lombok-macros = { workspace = true }
+euv-automation = { workspace = true }
 
 [target.'cfg(target_arch="wasm32")'.dependencies]
 js-sys = { workspace = true }

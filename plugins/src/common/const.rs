@@ -86,26 +86,17 @@ pub(crate) const ENV_HOME: &str = "HOME";
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const ENV_USERPROFILE: &str = "USERPROFILE";
-
 pub(crate) const KEY_WORKSPACE: &str = "Workspace";
-
 pub(crate) const KEY_PERMISSION_MODE: &str = "Permission Mode";
-
 pub(crate) const KEY_ACTIVE_FILE: &str = "Active File";
-
 pub(crate) const VALUE_NONE: &str = "None";
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const TMP_FILE_SUFFIX: &str = ".tmp";
-
 pub(crate) const PERM_LABEL_ASK_ALWAYS: &str = "ask_always";
-
 pub(crate) const PERM_LABEL_PLAN_READ_ONLY: &str = "plan_read_only";
-
 pub(crate) const PERM_LABEL_ACCEPT_EDITS: &str = "accept_edits";
-
 pub(crate) const PERM_LABEL_AUTO_SAFE: &str = "auto_safe";
-
 pub(crate) const PERM_LABEL_YOLO: &str = "yolo";
 
 #[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]

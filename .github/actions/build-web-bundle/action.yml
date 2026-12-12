@@ -7,7 +7,7 @@ inputs:
     required: false
     default: dist/web
   version:
-    description: Optional explicit semantic version override
+    description: Expected project version (must match Cargo)
     required: false
     default: ''
 
@@ -35,10 +35,9 @@ runs:
         import os
         from pathlib import Path
         import subprocess
-        import tomllib
+        from scripts.package_version import read_workspace_version
 
-        cargo_toml = tomllib.loads(Path('Cargo.toml').read_text(encoding='utf-8'))
-        workspace_version = (os.environ.get('VERSION_OVERRIDE') or '').strip() or cargo_toml['workspace']['package']['version']
+        workspace_version = read_workspace_version(Path('Cargo.toml'), os.environ.get('VERSION_OVERRIDE'))
         meta = json.loads(
             subprocess.check_output(
                 [

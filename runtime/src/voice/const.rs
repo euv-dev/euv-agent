@@ -78,58 +78,32 @@ pub(crate) const VOICE_WAV_EXT: &str = "wav";
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const VOICE_MP3_EXT: &str = "mp3";
-
 pub(crate) const VOICE_LANG_ZH_CN: &str = "zh-CN";
-
 pub(crate) const VOICE_LANG_ZH_TW: &str = "zh-TW";
-
 pub(crate) const VOICE_LANG_EN_US: &str = "en-US";
-
 pub(crate) const VOICE_LANG_JA_JP: &str = "ja-JP";
-
 pub(crate) const VOICE_LANG_YUE: &str = "yue";
-
 pub(crate) const VOICE_LANG_AUTO: &str = "auto";
-
 pub(crate) const VOICE_TAG_THINK_OPEN: &str = "<think>";
-
 pub(crate) const VOICE_TAG_THINK_CLOSE: &str = "</think>";
-
 pub(crate) const VOICE_FENCE_BACKTICK: &str = "```";
-
 pub(crate) const VOICE_FENCE_TILDE: &str = "~~~";
-
 pub(crate) const VOICE_HIDDEN_FENCE_LANGS: [&str; 4] =
     ["euv-ui", "euv_ui", "subagent", "agent-spawn"];
-
 pub(crate) const VOICE_CODE_ONLY_FALLBACK_ZH: &str = "代码内容已展示在屏幕上。";
-
 pub(crate) const VOICE_CODE_ONLY_FALLBACK_EN: &str = "Code snippet displayed on screen.";
-
 pub(crate) const VOICE_SIZE_CLOUD_API: &str = "Cloud API";
-
 pub(crate) const VOICE_SIZE_BREEZE2_TW: &str = "118 MB";
-
 pub(crate) const VOICE_SIZE_KOKORO_V1: &str = "326 MB";
-
 pub(crate) const VOICE_SIZE_PIPER_ZH: &str = "63 MB";
-
 pub(crate) const VOICE_SIZE_PIPER_EN: &str = "63 MB";
-
 pub(crate) const VOICE_SIZE_MATCHA_ZH_EN: &str = "88 MB";
-
 pub(crate) const VOICE_SIZE_SENSEVOICE_SMALL: &str = "228 MB";
-
 pub(crate) const VOICE_SIZE_WHISPER_TINY: &str = "75 MB";
-
 pub(crate) const VOICE_SIZE_WHISPER_BASE: &str = "142 MB";
-
 pub(crate) const VOICE_SIZE_WHISPER_SMALL: &str = "466 MB";
-
 pub(crate) const VOICE_NAME_BREEZE2_TW: &str = "Breeze2 Taiwan Female ONNX (zh-TW)";
-
 pub(crate) const VOICE_DESC_BREEZE2_TW: &str = "Default authentic Taiwanese female Mandarin (zh-TW) neural VITS TTS distilled from BreezyVoice with Bopomofo phonemes, supporting both Traditional and Simplified Chinese via persistent warm sherpa-onnx.";
-
 pub(crate) const VOICE_URL_BREEZE2_MODEL: &str =
     "https://huggingface.co/MediaTek-Research/Breeze2-VITS-onnx/resolve/main/breeze2-vits.onnx";
 
@@ -140,7 +114,6 @@ pub(crate) const VOICE_URL_BREEZE2_LEXICON: &str =
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const VOICE_URL_BREEZE2_TOKENS: &str =
     "https://huggingface.co/MediaTek-Research/Breeze2-VITS-onnx/resolve/main/tokens.txt";
-
 pub(crate) const VOICE_FILE_BREEZE2_MODEL: &str = "breeze2-vits.onnx";
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -155,35 +128,20 @@ pub(crate) const VOICE_CPPJIEBA_DICT_FILES: [&str; 5] = [
     "idf.utf8",
     "stop_words.utf8",
 ];
-
 pub(crate) const VOICE_NAME_KOKORO_V1: &str = "Kokoro-82M Multi-Lang ONNX";
-
 pub(crate) const VOICE_DESC_KOKORO_V1: &str = "Open-source Apache-2.0 bilingual Chinese + English studio neural TTS executed locally via warm sherpa-onnx across macOS, Linux, and Windows.";
-
 pub(crate) const VOICE_URL_KOKORO_V1: &str = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-multi-lang-v1_0.tar.bz2";
-
 pub(crate) const VOICE_FILE_KOKORO_V1: &str = "kokoro-v1.0-multi.onnx";
-
 pub(crate) const VOICE_NAME_PIPER_ZH: &str = "Piper Chinese Huayan ONNX";
-
 pub(crate) const VOICE_DESC_PIPER_ZH: &str = "Ultra-fast MIT-licensed lightweight CPU Chinese neural TTS (zh_CN-huayan-medium) executed locally via sherpa-onnx-offline-tts or piper.";
-
 pub(crate) const VOICE_URL_PIPER_ZH: &str = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-zh_CN-huayan-medium.tar.bz2";
-
 pub(crate) const VOICE_FILE_PIPER_ZH: &str = "zh_CN-huayan-medium.onnx";
-
 pub(crate) const VOICE_NAME_PIPER_EN: &str = "Piper English Lessac ONNX";
-
 pub(crate) const VOICE_DESC_PIPER_EN: &str = "Ultra-fast MIT-licensed lightweight CPU English neural TTS (en_US-lessac-medium) executed locally via sherpa-onnx-offline-tts or piper.";
-
 pub(crate) const VOICE_URL_PIPER_EN: &str = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-en_US-lessac-medium.tar.bz2";
-
 pub(crate) const VOICE_FILE_PIPER_EN: &str = "en_US-lessac-medium.onnx";
-
 pub(crate) const VOICE_NAME_MATCHA_ZH_EN: &str = "Matcha-Icefall ZH+EN ONNX";
-
 pub(crate) const VOICE_DESC_MATCHA_ZH_EN: &str = "Compact Apache-2.0 Chinese+English neural flow-matching TTS executed locally via sherpa-onnx-offline-tts.";
-
 pub(crate) const VOICE_URL_MATCHA_ZH_EN: &str = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/matcha-icefall-zh-en.tar.bz2";
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -192,68 +150,38 @@ pub(crate) const VOICE_URL_MATCHA_VOCODER: &str =
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const VOICE_FILE_MATCHA_VOCODER: &str = "vocos-22khz-univ.onnx";
-
 pub(crate) const VOICE_FILE_MATCHA_ZH_EN: &str = "matcha-zh-en.onnx";
-
 pub(crate) const VOICE_NAME_API_TTS: &str = "OpenAI-Compatible Audio Speech";
-
 pub(crate) const VOICE_DESC_API_TTS: &str = "Optional OpenAI-compatible /v1/audio/speech endpoint (supports self-hosted Kokoro/OpenAI-Edge servers or cloud APIs).";
-
 pub(crate) const VOICE_NAME_SENSEVOICE_SMALL: &str = "SenseVoice-Small int8 ONNX";
-
 pub(crate) const VOICE_DESC_SENSEVOICE_SMALL: &str = "Default open-source Apache-2.0 FunASR SenseVoice-Small int8 ONNX real-time bilingual ZH/EN/JA/YUE CPU STT via sherpa-onnx-offline.";
-
 pub(crate) const VOICE_URL_SENSEVOICE_SMALL: &str = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17.tar.bz2";
-
 pub(crate) const VOICE_FILE_SENSEVOICE_SMALL: &str = "sensevoice-small.int8.onnx";
-
 pub(crate) const VOICE_NAME_WHISPER_TINY: &str = "Whisper Tiny (Local GGML)";
-
 pub(crate) const VOICE_DESC_WHISPER_TINY: &str = "Ultra-fast 75 MB MIT-licensed multilingual Whisper Tiny GGML weights executed locally via whisper-cli / whisper.cpp.";
-
 pub(crate) const VOICE_URL_WHISPER_TINY: &str =
     "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin";
-
 pub(crate) const VOICE_FILE_WHISPER_TINY: &str = "ggml-tiny.bin";
-
 pub(crate) const VOICE_NAME_WHISPER_BASE: &str = "Whisper Base (Local GGML)";
-
 pub(crate) const VOICE_DESC_WHISPER_BASE: &str = "Balanced 142 MB MIT-licensed multilingual Whisper Base GGML weights executed locally via whisper-cli / whisper.cpp.";
-
 pub(crate) const VOICE_URL_WHISPER_BASE: &str =
     "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin";
-
 pub(crate) const VOICE_FILE_WHISPER_BASE: &str = "ggml-base.bin";
-
 pub(crate) const VOICE_NAME_WHISPER_SMALL: &str = "Whisper Small (Local GGML)";
-
 pub(crate) const VOICE_DESC_WHISPER_SMALL: &str = "High-accuracy 466 MB MIT-licensed multilingual Whisper Small GGML weights for technical Chinese and English dictation.";
-
 pub(crate) const VOICE_URL_WHISPER_SMALL: &str =
     "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.bin";
-
 pub(crate) const VOICE_FILE_WHISPER_SMALL: &str = "ggml-small.bin";
-
 pub(crate) const VOICE_NAME_API_STT: &str = "OpenAI-Compatible Transcriptions";
-
 pub(crate) const VOICE_DESC_API_STT: &str = "Optional OpenAI-compatible /v1/audio/transcriptions endpoint (supports self-hosted Whisper/SenseVoice servers or cloud APIs).";
-
 pub(crate) const VOICE_OPENAI_DEFAULT_VOICE: &str = "alloy";
-
 pub(crate) const VOICE_OPENAI_FORMAT_MP3: &str = "mp3";
-
 pub(crate) const VOICE_OPENAI_FORMAT_WAV: &str = "wav";
-
 pub(crate) const VOICE_JSON_FIELD_MODEL: &str = "model";
-
 pub(crate) const VOICE_JSON_FIELD_INPUT: &str = "input";
-
 pub(crate) const VOICE_JSON_FIELD_VOICE: &str = "voice";
-
 pub(crate) const VOICE_JSON_FIELD_SPEED: &str = "speed";
-
 pub(crate) const VOICE_JSON_FIELD_RESPONSE_FORMAT: &str = "response_format";
-
 pub(crate) const VOICE_JSON_FIELD_TEXT: &str = "text";
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -285,11 +213,8 @@ pub(crate) const VOICE_BACKEND_OPENAI_TTS: &str = "OpenAI-Compatible /v1/audio/s
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const VOICE_BACKEND_OPENAI_STT: &str = "OpenAI-Compatible /v1/audio/transcriptions";
-
 pub(crate) const VOICE_MACOS_BASE_WPM: f32 = 180.0;
-
 pub(crate) const VOICE_MACOS_MIN_WPM: u32 = 90;
-
 pub(crate) const VOICE_MACOS_MAX_WPM: u32 = 360;
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -521,7 +446,6 @@ pub(crate) const ERR_VOICE_WASM_UNSUPPORTED: &str =
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const ERR_VOICE_NO_DOWNLOAD_URL: &str =
     "selected voice model does not have a downloadable local weight file";
-
 pub(crate) const ERR_VOICE_MODEL_NOT_FOUND: &str = "voice model id not found in built-in catalog";
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -556,60 +480,33 @@ pub(crate) const ERR_VOICE_INVALID_WAV_HEADER: &str =
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const ERR_VOICE_PIPER_UNAVAILABLE: &str =
     "persistent piper streaming daemon unavailable for active TTS model";
-
 pub(crate) const VOICE_CALL_HINT_READY: &str =
     "Open-source local STT & TTS ready — speak naturally.";
-
 pub(crate) const VOICE_CALL_HINT_MISSING_MODELS: &str = "Download local open-source STT/TTS weights (~/.euv-agent/models/voice/) to enable offline voice call.";
-
 pub(crate) const VOICE_CALL_HINT_MUTED: &str = "Microphone muted.";
-
 pub(crate) const VOICE_CALL_HINT_TRANSCRIBING: &str = "Transcribing locally...";
-
 pub(crate) const VOICE_CALL_HINT_THINKING: &str = "Waiting for model response...";
-
 pub(crate) const VOICE_CALL_HINT_SPEAKING: &str = "Streaming open-source TTS aloud...";
-
 pub(crate) const VOICE_CALL_HINT_INTERRUPTED: &str = "Interrupted AI speech — listening.";
-
 pub(crate) const VOICE_CALL_HINT_BARGE_IN: &str = "Auto barge-in detected — listening.";
-
 pub(crate) const VOICE_VAD_DEFAULT_SAMPLE_RATE: u32 = 16_000;
-
 pub(crate) const VOICE_VAD_MIN_CJK_SENTENCE_CHARS: usize = 2;
-
 pub(crate) const VOICE_VAD_NOISE_FLOOR_INIT: f32 = 0.005;
-
 pub(crate) const VOICE_VAD_NOISE_FLOOR_ALPHA: f32 = 0.06;
-
 pub(crate) const VOICE_VAD_NOISE_FLOOR_MIN: f32 = 0.001;
-
 pub(crate) const VOICE_VAD_NOISE_FLOOR_MAX: f32 = 0.08;
-
 pub(crate) const VOICE_VAD_ONSET_FLOOR_MULT: f32 = 2.8;
-
 pub(crate) const VOICE_VAD_RELEASE_FLOOR_MULT: f32 = 1.8;
-
 pub(crate) const VOICE_VAD_BARGE_IN_FLOOR_MULT: f32 = 1.45;
-
 pub(crate) const VOICE_VAD_BARGE_IN_MIN_RMS: f32 = 0.065;
-
 pub(crate) const VOICE_VAD_CLICK_CREST_MIN: f32 = 7.5;
-
 pub(crate) const VOICE_VAD_CLICK_ZCR_MIN: f32 = 0.55;
-
 pub(crate) const VOICE_EARCON_AMPLITUDE: f32 = 0.18;
-
 pub(crate) const VOICE_URL_PREFIX_HTTPS: &str = "https://";
-
 pub(crate) const VOICE_URL_PREFIX_HTTP: &str = "http://";
-
 pub(crate) const VOICE_WAV_RIFF_MAGIC: &[u8; 4] = b"RIFF";
-
 pub(crate) const VOICE_WAV_WAVE_MAGIC: &[u8; 4] = b"WAVE";
-
 pub(crate) const VOICE_WAV_FMT_MAGIC: &[u8; 4] = b"fmt ";
-
 pub(crate) const VOICE_WAV_DATA_MAGIC: &[u8; 4] = b"data";
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -791,15 +688,10 @@ pub(crate) const VOICE_ASSET_LEXICON_US_EN: &str = "lexicon-us-en.txt";
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const VOICE_ASSET_LEXICON_ZH: &str = "lexicon-zh.txt";
-
 pub(crate) const VOICE_ASSET_MODEL_ONNX: &str = "model.onnx";
-
 pub(crate) const VOICE_ASSET_MODEL_INT8_ONNX: &str = "model.int8.onnx";
-
 pub(crate) const VOICE_ASSET_EXT_ONNX: &str = "onnx";
-
 pub(crate) const VOICE_ASSET_EXT_BIN: &str = "bin";
-
 pub(crate) const VOICE_ASSET_VOCODER_PREFIX: &str = "vocos";
 
 #[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
@@ -866,21 +758,13 @@ pub(crate) const VOICE_STAGE_BREEZE2_DICT: &str = "Downloading Chinese segmentat
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const VOICE_SHERPA_ARG_SID: &str = "--sid";
-
 pub(crate) const VOICE_KOKORO_VOICE_XIAOBEI: &str = "zf_xiaobei";
-
 pub(crate) const VOICE_KOKORO_VOICE_XIAONI: &str = "zf_xiaoni";
-
 pub(crate) const VOICE_KOKORO_VOICE_XIAOXIAO: &str = "zf_xiaoxiao";
-
 pub(crate) const VOICE_KOKORO_VOICE_XIAOYI: &str = "zf_xiaoyi";
-
 pub(crate) const VOICE_KOKORO_SID_XIAOBEI: i32 = 45;
-
 pub(crate) const VOICE_KOKORO_SID_XIAONI: i32 = 46;
-
 pub(crate) const VOICE_KOKORO_SID_XIAOXIAO: i32 = 47;
-
 pub(crate) const VOICE_KOKORO_SID_XIAOYI: i32 = 48;
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -952,18 +836,12 @@ pub(crate) const VOICE_MIN_REAL_ONNX_BYTES: u64 = 4_096;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const VOICE_WARM_SHERPA_MAX_CACHED_MODELS: usize = 2;
-
 pub(crate) const VOICE_PCM_NORM_MIN_PEAK: f32 = 0.002;
-
 pub(crate) const VOICE_PCM_NORM_TRIGGER_PEAK: f32 = 0.45;
-
 pub(crate) const VOICE_PCM_NORM_TARGET_PEAK: f32 = 0.78;
-
 pub(crate) const VOICE_PCM_NORM_MAX_GAIN: f32 = 12.0;
-
 pub(crate) const VOICE_TW_DIGITS: [char; 10] =
     ['零', '一', '二', '三', '四', '五', '六', '七', '八', '九'];
-
 pub(crate) const VOICE_TW_DECIMAL_CHAR: char = '點';
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -977,7 +855,6 @@ pub(crate) const ERR_VOICE_WARM_SHERPA_UNAVAILABLE: &str =
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const ERR_VOICE_WARM_SHERPA_EMPTY_AUDIO: &str =
     "warm sherpa-onnx C-API returned empty audio buffer";
-
 pub(crate) const AUDIO_ROUTE_BLUETOOTH_KEYWORDS: [&str; 10] = [
     "bluetooth",
     "airpods",
@@ -990,7 +867,6 @@ pub(crate) const AUDIO_ROUTE_BLUETOOTH_KEYWORDS: [&str; 10] = [
     "beats",
     "sony wh",
 ];
-
 pub(crate) const AUDIO_ROUTE_HEADPHONES_KEYWORDS: [&str; 8] = [
     "headphone",
     "headset",
@@ -1001,7 +877,6 @@ pub(crate) const AUDIO_ROUTE_HEADPHONES_KEYWORDS: [&str; 8] = [
     "usb-c",
     "line out",
 ];
-
 pub(crate) const AUDIO_ROUTE_EARPIECE_KEYWORDS: [&str; 3] = ["earpiece", "receiver", "handset"];
 
 #[cfg(target_os = "macos")]

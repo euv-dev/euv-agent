@@ -1,5 +1,75 @@
 use super::*;
 
+/// Starts one tracked voice-model download operation and returns its generation.
+///
+/// # Returns
+///
+/// - `u64` - Unique generation used to ignore stale worker completions.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+pub(crate) fn voice_model_download_begin() -> u64 {
+    let state: &AtomicU64 = VOICE_MODEL_DOWNLOAD_STATE.get_or_init(|| AtomicU64::new(0));
+    loop {
+        let updated: Result<u64, u64> =
+            state.try_update(Ordering::AcqRel, Ordering::Acquire, |packed: u64| {
+                let active: u64 = packed & VOICE_MODEL_DOWNLOAD_COUNT_MASK;
+                if active == 0 {
+                    let generation: u64 = packed >> VOICE_MODEL_DOWNLOAD_COUNT_BITS;
+                    Some((generation.saturating_add(1) << VOICE_MODEL_DOWNLOAD_COUNT_BITS) | 1)
+                } else {
+                    packed.checked_add(1)
+                }
+            });
+        match updated {
+            Ok(previous) => {
+                let active: u64 = previous & VOICE_MODEL_DOWNLOAD_COUNT_MASK;
+                let generation: u64 = previous >> VOICE_MODEL_DOWNLOAD_COUNT_BITS;
+                return if active == 0 {
+                    generation.saturating_add(1)
+                } else {
+                    generation
+                };
+            }
+            Err(_) => continue,
+        }
+    }
+}
+
+/// Marks one worker in the matching voice-model download generation complete.
+///
+/// # Arguments
+///
+/// - `u64` - Generation returned when the operation started.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn voice_model_download_finish(generation: u64) {
+    let state: &AtomicU64 = VOICE_MODEL_DOWNLOAD_STATE.get_or_init(|| AtomicU64::new(0));
+    let _: Result<u64, u64> =
+        state.try_update(Ordering::AcqRel, Ordering::Acquire, |packed: u64| {
+            let current: u64 = packed >> VOICE_MODEL_DOWNLOAD_COUNT_BITS;
+            let active: u64 = packed & VOICE_MODEL_DOWNLOAD_COUNT_MASK;
+            if current == generation && active > 0 {
+                Some(packed - 1)
+            } else {
+                None
+            }
+        });
+}
+
+/// Reports the actual tracked voice-model download operation status.
+///
+/// # Returns
+///
+/// - `(u64, bool)` - Current generation and whether any worker remains active.
+#[must_use]
+pub(crate) fn voice_model_download_status() -> (u64, bool) {
+    let packed: u64 = VOICE_MODEL_DOWNLOAD_STATE
+        .get_or_init(|| AtomicU64::new(0))
+        .load(Ordering::Acquire);
+    let generation: u64 = packed >> VOICE_MODEL_DOWNLOAD_COUNT_BITS;
+    let active: bool = packed & VOICE_MODEL_DOWNLOAD_COUNT_MASK > 0;
+    (generation, active)
+}
+
 /// Resolves the vector icon key and localized single-line label for an active [`AudioOutputRoute`].
 ///
 /// # Arguments
@@ -640,23 +710,27 @@ fn resolve_circle_btn_icon_color(pal: ThemePalette, emphasis: (bool, bool)) -> C
 /// - `ThemeTokens` - Active design tokens.
 /// - `f32` - Outer square card size in logical pixels.
 /// - `f32` - Rounded-squircle corner radius in logical pixels.
+/// - `f32` - Card size used to rasterize the retained HD logo source.
 /// - `&str` - Accessibility label attached to the logo container.
 ///
 /// # Returns
 ///
-/// - `NodeId` - Mounted non-interactive HD app logo badge handle.
+/// - `(NodeId, NodeId)` - Tuple of `(logo_badge_id, logo_image_id)`.
 #[must_use]
 fn mount_voice_call_hd_logo(
     tokens: ThemeTokens,
     card_px: f32,
     radius_px: f32,
+    source_card_px: f32,
     a11y_label: &str,
-) -> NodeId {
+) -> (NodeId, NodeId) {
     let pal: ThemePalette = tokens.get_palette();
     let geo: ThemeGeometry = tokens.get_geometry();
     let optical_inset: f32 = (card_px * 0.11).round().max(2.0);
     let inner_px: f32 = (card_px - optical_inset * 2.0).max(12.0);
-    let hd_logo: ImageBuffer = euv_brand_logo_image_for_scale(inner_px, 3.0);
+    let source_inset: f32 = (source_card_px * 0.11).round().max(2.0);
+    let source_inner_px: f32 = (source_card_px - source_inset * 2.0).max(12.0);
+    let hd_logo: ImageBuffer = euv_brand_logo_image_for_scale(source_inner_px, 3.0);
     let card_style: Style = style! {
         Width::Size(Length::Number(card_px))
         Height::Size(Length::Number(card_px))
@@ -677,17 +751,21 @@ fn mount_voice_call_hd_logo(
         Interact::PointerEvents(PointerEvents::None)
     };
     let a11y_owned: String = a11y_label.to_string();
-    view! {
+    let image_node: NodeId = view! {
+        image {
+            source: hd_logo
+            style: img_style
+        }
+    };
+    let badge_node: NodeId = view! {
         row {
             style: card_style
             role: A11yRole::Image
             a11y_label: a11y_owned
-            image {
-                source: hd_logo
-                style: img_style
-            }
+            { image_node }
         }
-    }
+    };
+    (badge_node, image_node)
 }
 
 /// Applies idle and hover paint styles (`RADIUS_PILL` invariant) to an already-mounted circular call button node.
@@ -1104,7 +1182,8 @@ pub(crate) fn render_voice_call_overlay(
         });
     let init_route_active: bool = init_route != AudioOutputRoute::Earpiece;
     let orb_phase: Rc<Cell<f32>> = Rc::new(Cell::new(0.0));
-    let dl_clicked: Rc<Cell<bool>> = Rc::new(Cell::new(init_dl_busy));
+    let dl_clicked: Rc<Cell<u64>> = Rc::new(Cell::new(0));
+    let dl_label_busy: Rc<Cell<bool>> = Rc::new(Cell::new(init_dl_busy));
     let cb_min: VoiceCallActionHandler = Rc::clone(&on_minimize);
     let (minimize_btn, minimize_icon_canvas): (NodeId, NodeId) = mount_stable_circle_btn(
         VCALL_A11Y_MINIMIZE,
@@ -1140,10 +1219,19 @@ pub(crate) fn render_voice_call_overlay(
             }
         }
     };
-    let hd_logo_badge: NodeId = mount_voice_call_hd_logo(
+    let (hd_logo_badge, hd_logo_image): (NodeId, NodeId) = mount_voice_call_hd_logo(
         init_tok,
+        if init_short {
+            VCALL_LOGO_CARD_COMPACT_PX
+        } else {
+            VCALL_LOGO_CARD_PX
+        },
+        if init_short {
+            VCALL_LOGO_CARD_COMPACT_RADIUS_PX
+        } else {
+            VCALL_LOGO_CARD_RADIUS_PX
+        },
         VCALL_LOGO_CARD_PX,
-        VCALL_LOGO_CARD_RADIUS_PX,
         VCALL_A11Y_APP_LOGO,
     );
     let resolved_title: String = if caller_title.trim().is_empty() {
@@ -1258,14 +1346,24 @@ pub(crate) fn render_voice_call_overlay(
     let ctx: Context = current_context();
     let dl_label_slot: Rc<Cell<Option<NodeId>>> = Rc::new(Cell::new(None));
     let dl_label_click: Rc<Cell<Option<NodeId>>> = Rc::clone(&dl_label_slot);
-    let dl_clicked_cb: Rc<Cell<bool>> = Rc::clone(&dl_clicked);
+    let dl_clicked_cb: Rc<Cell<u64>> = Rc::clone(&dl_clicked);
+    let dl_label_busy_cb: Rc<Cell<bool>> = Rc::clone(&dl_label_busy);
     let dl_scene_click: SceneHandle = ctx.get_scene().clone();
     let cb_download: VoiceCallActionHandler = Rc::clone(&on_download);
     let (download_btn, download_label_node): (NodeId, NodeId) = mount_stable_download_pill(
         init_tok,
         (!init_models_ready, init_dl_busy),
         move |ev: &Event| {
-            dl_clicked_cb.set(true);
+            let (_, operation_busy): (u64, bool) = voice_model_download_status();
+            let snap_now: VoiceCallSnapshot = snapshot_sig.get_untracked();
+            let hint_busy: bool = !snap_now.get_models_ready()
+                && snap_now
+                    .get_status_hint()
+                    .to_ascii_lowercase()
+                    .contains(VCALL_HINT_DOWNLOADING_LC);
+            if operation_busy || (dl_clicked_cb.get() == 0 && hint_busy) {
+                return;
+            }
             if let Some(lbl_id) = dl_label_click.get() {
                 dl_scene_click.with_write(
                     |tree: &mut SceneTree| {
@@ -1276,6 +1374,13 @@ pub(crate) fn render_voice_call_overlay(
                 );
             }
             cb_download(ev);
+            let (generation, started): (u64, bool) = voice_model_download_status();
+            if started {
+                dl_clicked_cb.set(generation);
+                dl_label_busy_cb.set(true);
+            } else {
+                dl_label_busy_cb.set(false);
+            }
         },
     );
     dl_label_slot.set(Some(download_label_node));
@@ -1460,11 +1565,11 @@ pub(crate) fn render_voice_call_overlay(
     let prev_caption: RefCell<String> = RefCell::new(init_caption);
     let prev_caption_muted: Cell<bool> = Cell::new(init_caption_muted);
     let prev_models_ready: Cell<bool> = Cell::new(init_models_ready);
-    let prev_dl_label_busy: Cell<bool> = Cell::new(init_dl_busy);
     let prev_muted: Cell<bool> = Cell::new(init_muted);
     let prev_route: Cell<AudioOutputRoute> = Cell::new(init_route);
     let orb_phase_effect: Rc<Cell<f32>> = Rc::clone(&orb_phase);
-    let dl_clicked_effect: Rc<Cell<bool>> = Rc::clone(&dl_clicked);
+    let dl_clicked_effect: Rc<Cell<u64>> = Rc::clone(&dl_clicked);
+    let dl_label_busy_effect: Rc<Cell<bool>> = Rc::clone(&dl_label_busy);
     let (overlay_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         let _: Effect = Effect::new(move || {
             let snap: VoiceCallSnapshot = snapshot_sig.get();
@@ -1492,16 +1597,20 @@ pub(crate) fn render_voice_call_overlay(
             let caption_tone_changed: bool =
                 prev_caption_muted.replace(next_caption_muted) != next_caption_muted;
             let models_ready: bool = snap.get_models_ready();
-            if models_ready {
-                dl_clicked_effect.set(false);
+            let (download_generation, operation_busy): (u64, bool) = voice_model_download_status();
+            if operation_busy {
+                dl_clicked_effect.set(download_generation);
+            } else if dl_clicked_effect.get() == download_generation {
+                dl_clicked_effect.set(0);
             }
             let models_vis_changed: bool = prev_models_ready.replace(models_ready) != models_ready;
             let hint_downloading: bool = snap
                 .get_status_hint()
                 .to_ascii_lowercase()
                 .contains(VCALL_HINT_DOWNLOADING_LC);
-            let dl_busy_now: bool = !models_ready && (dl_clicked_effect.get() || hint_downloading);
-            let dl_label_changed: bool = prev_dl_label_busy.replace(dl_busy_now) != dl_busy_now;
+            let dl_busy_now: bool = !models_ready
+                && (operation_busy || (dl_clicked_effect.get() == 0 && hint_downloading));
+            let dl_label_changed: bool = dl_label_busy_effect.replace(dl_busy_now) != dl_busy_now;
             let is_muted: bool = snap.get_muted();
             let muted_changed: bool = prev_muted.replace(is_muted) != is_muted;
             handle_snap.with_write(
@@ -1701,6 +1810,18 @@ pub(crate) fn render_voice_call_overlay(
             } else {
                 VCALL_ORB_STAGE_PX
             };
+            let logo_edge: f32 = if is_short {
+                VCALL_LOGO_CARD_COMPACT_PX
+            } else {
+                VCALL_LOGO_CARD_PX
+            };
+            let logo_radius: f32 = if is_short {
+                VCALL_LOGO_CARD_COMPACT_RADIUS_PX
+            } else {
+                VCALL_LOGO_CARD_RADIUS_PX
+            };
+            let logo_inset: f32 = (logo_edge * 0.11).round().max(2.0);
+            let logo_inner: f32 = (logo_edge - logo_inset * 2.0).max(12.0);
             handle_vp.with_write(
                 |tree: &mut SceneTree| {
                     if let Some(node) = tree.get_node_mut(orb_canvas) {
@@ -1708,6 +1829,22 @@ pub(crate) fn render_voice_call_overlay(
                         let _: &mut LayoutStyle = layout.set_width(Length::Number(orb_edge));
                         let _: &mut LayoutStyle = layout.set_height(Length::Number(orb_edge));
                         tree.mark_dirty(orb_canvas, DIRTY_LAYOUT | DIRTY_PAINT);
+                    }
+                    if let Some(node) = tree.get_node_mut(hd_logo_badge) {
+                        let style: &mut Style = node.get_mut_style();
+                        let layout: &mut LayoutStyle = style.get_mut_layout();
+                        let _: &mut LayoutStyle = layout.set_width(Length::Number(logo_edge));
+                        let _: &mut LayoutStyle = layout.set_height(Length::Number(logo_edge));
+                        let _: &mut PaintStyle = style
+                            .get_mut_paint()
+                            .set_radius(CornerRadius::all(logo_radius));
+                        tree.mark_dirty(hd_logo_badge, DIRTY_LAYOUT | DIRTY_PAINT);
+                    }
+                    if let Some(node) = tree.get_node_mut(hd_logo_image) {
+                        let layout: &mut LayoutStyle = node.get_mut_style().get_mut_layout();
+                        let _: &mut LayoutStyle = layout.set_width(Length::Number(logo_inner));
+                        let _: &mut LayoutStyle = layout.set_height(Length::Number(logo_inner));
+                        tree.mark_dirty(hd_logo_image, DIRTY_LAYOUT | DIRTY_PAINT);
                     }
                 },
                 (),
@@ -1740,6 +1877,7 @@ pub(crate) fn render_voice_call_overlay(
                     minimize_btn,
                     minimize_icon_canvas,
                     hd_logo_badge,
+                    hd_logo_image,
                     title_node,
                     timer_node,
                     orb_canvas,
@@ -1813,12 +1951,16 @@ pub(crate) fn render_voice_call_mini_pill(state: &AgentClientState, tokens: Them
             Size::new(VCALL_MINI_FALLBACK_W_PX, VCALL_MINI_FALLBACK_H_PX),
         )
     });
+    let minimized_ids: fn(&Vec<VoiceCallSessionSummary>) -> Vec<String> =
+        |list: &Vec<VoiceCallSessionSummary>| {
+            list.iter()
+                .filter(|s: &&VoiceCallSessionSummary| !s.get_is_expanded())
+                .map(|s: &VoiceCallSessionSummary| s.get_thread_id().clone())
+                .collect()
+        };
     let init_minimized_ids: Vec<String> = sessions_sig
-        .get_untracked()
-        .into_iter()
-        .filter(|s: &VoiceCallSessionSummary| !s.is_expanded)
-        .map(|s: VoiceCallSessionSummary| s.thread_id)
-        .collect();
+        .try_with_ref_untracked(minimized_ids)
+        .unwrap_or_default();
     let init_visible: bool = !init_minimized_ids.is_empty();
     let minimized_ids_sig: Signal<Vec<String>> = Signal::new(init_minimized_ids);
     let drag_armed: Rc<Cell<bool>> = Rc::new(Cell::new(false));
@@ -1826,9 +1968,13 @@ pub(crate) fn render_voice_call_mini_pill(state: &AgentClientState, tokens: Them
     let suppress_restore_click: Rc<Cell<bool>> = Rc::new(Cell::new(false));
     let drag_start_pt: Rc<Cell<(f32, f32)>> = Rc::new(Cell::new((0.0, 0.0)));
     let drag_start_origin: Rc<Cell<(f32, f32)>> = Rc::new(Cell::new((0.0, 0.0)));
-    let pill_w: f32 = VCALL_MINI_FALLBACK_W_PX
-        .max(244.0)
-        .min((init_vp.get_width() - init_safe.get_left().max(0.0) - init_safe.get_right().max(0.0) - 24.0).max(180.0));
+    let pill_w: f32 = VCALL_MINI_FALLBACK_W_PX.max(244.0).min(
+        (init_vp.get_width()
+            - init_safe.get_left().max(0.0)
+            - init_safe.get_right().max(0.0)
+            - 24.0)
+            .max(180.0),
+    );
     let mut stack_style: Style = style! {
         Layout::Position(Position::Fixed)
         Space::Inset(Inset::new(Some(init_top), Some(init_right), None, None))
@@ -1872,27 +2018,35 @@ pub(crate) fn render_voice_call_mini_pill(state: &AgentClientState, tokens: Them
             let geo: ThemeGeometry = cur_tok.get_geometry();
             let thread_id: String = tid;
             let init_summary: Option<VoiceCallSessionSummary> = sessions_sig
-                .get_untracked()
-                .into_iter()
-                .find(|s: &VoiceCallSessionSummary| s.thread_id == thread_id);
+                .try_with_ref_untracked(|list: &Vec<VoiceCallSessionSummary>| {
+                    list.iter()
+                        .find(|s: &&VoiceCallSessionSummary| s.get_thread_id() == &thread_id)
+                        .cloned()
+                })
+                .flatten();
             let init_title: String = format_session_badge_label(
                 init_summary
                     .as_ref()
-                    .map(|s: &VoiceCallSessionSummary| s.thread_title.as_str())
-                    .unwrap_or("Session"),
+                    .map(|s: &VoiceCallSessionSummary| s.get_thread_title().as_str())
+                    .unwrap_or(VCALL_SESSION_FALLBACK),
             );
             let init_timer: String = format_voice_call_elapsed(
                 init_summary
                     .as_ref()
-                    .map(|s: &VoiceCallSessionSummary| s.elapsed_secs)
+                    .map(VoiceCallSessionSummary::get_elapsed_secs)
                     .unwrap_or(0),
             );
             let init_muted: bool = init_summary
                 .as_ref()
-                .map(|s: &VoiceCallSessionSummary| s.muted)
+                .map(VoiceCallSessionSummary::get_muted)
                 .unwrap_or(false);
-            let mini_logo: NodeId =
-                mount_voice_call_hd_logo(cur_tok, VCALL_MINI_LOGO_PX, 7.0, VCALL_A11Y_APP_LOGO);
+            let (mini_logo, _): (NodeId, NodeId) = mount_voice_call_hd_logo(
+                cur_tok,
+                VCALL_MINI_LOGO_PX,
+                7.0,
+                VCALL_MINI_LOGO_PX,
+                VCALL_A11Y_APP_LOGO,
+            );
             let dot_style: Style = style! {
                 Width::Size(Length::Number(8.0))
                 Height::Size(Length::Number(8.0))
@@ -2052,12 +2206,8 @@ pub(crate) fn render_voice_call_mini_pill(state: &AgentClientState, tokens: Them
                             },
                             Size::new(VCALL_MINI_FALLBACK_W_PX, VCALL_MINI_FALLBACK_H_PX),
                         );
-                        let next_pos: (f32, f32) = clamp_mini_pill_position(
-                            (ox + dx, oy + dy),
-                            vp_now,
-                            safe_now,
-                            pill_sz,
-                        );
+                        let next_pos: (f32, f32) =
+                            clamp_mini_pill_position((ox + dx, oy + dy), vp_now, safe_now, pill_sz);
                         let _: bool = pos_sig.set_if_changed(Some(next_pos));
                         h_move.with_write(
                             |tree: &mut SceneTree| {
@@ -2132,10 +2282,11 @@ pub(crate) fn render_voice_call_mini_pill(state: &AgentClientState, tokens: Them
                 move |bounds: Rect, dl: &mut DisplayList| {
                     let lp: ThemePalette = live_tokens_untracked(init_tok).get_palette();
                     let muted_now: bool = sessions_sig
-                        .get_untracked()
-                        .iter()
-                        .find(|s: &&VoiceCallSessionSummary| s.thread_id == tid_mute_draw)
-                        .map(|s: &VoiceCallSessionSummary| s.muted)
+                        .try_with_ref_untracked(|list: &Vec<VoiceCallSessionSummary>| {
+                            list.iter().any(|s: &VoiceCallSessionSummary| {
+                                s.get_thread_id() == &tid_mute_draw && s.get_muted()
+                            })
+                        })
                         .unwrap_or(false);
                     let icon_key: &'static str = if muted_now {
                         ICON_KEY_MIC_OFF
@@ -2193,15 +2344,21 @@ pub(crate) fn render_voice_call_mini_pill(state: &AgentClientState, tokens: Them
             let tid_theme_watch: String = thread_id;
             let (item_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
                 let _: Effect = Effect::new(move || {
-                    let list: Vec<VoiceCallSessionSummary> = sessions_sig.get();
-                    let Some(sess) = list
-                        .iter()
-                        .find(|s: &&VoiceCallSessionSummary| s.thread_id == tid_watch)
-                    else {
+                    let item: Option<(String, String, bool)> =
+                        sessions_sig.with_ref(|list: &Vec<VoiceCallSessionSummary>| {
+                            let session: &VoiceCallSessionSummary =
+                                list.iter().find(|s: &&VoiceCallSessionSummary| {
+                                    s.get_thread_id() == &tid_watch
+                                })?;
+                            Some((
+                                format_voice_call_elapsed(session.get_elapsed_secs()),
+                                format_session_badge_label(session.get_thread_title()),
+                                session.get_muted(),
+                            ))
+                        });
+                    let Some((next_timer, next_title, muted_val)) = item else {
                         return;
                     };
-                    let next_timer: String = format_voice_call_elapsed(sess.elapsed_secs);
-                    let next_title: String = format_session_badge_label(&sess.thread_title);
                     let timer_changed: bool = prev_timer.borrow().as_str() != next_timer;
                     if timer_changed {
                         let _: String = prev_timer.replace(next_timer.clone());
@@ -2210,12 +2367,11 @@ pub(crate) fn render_voice_call_mini_pill(state: &AgentClientState, tokens: Them
                     if title_changed {
                         let _: String = prev_title.replace(next_title.clone());
                     }
-                    let mute_changed: bool = prev_muted.replace(sess.muted) != sess.muted;
+                    let mute_changed: bool = prev_muted.replace(muted_val) != muted_val;
                     if !timer_changed && !title_changed && !mute_changed {
                         return;
                     }
                     let live_tok: ThemeTokens = live_tokens_untracked(init_tok);
-                    let muted_val: bool = sess.muted;
                     handle_item.with_write(
                         |tree: &mut SceneTree| {
                             if timer_changed {
@@ -2245,10 +2401,11 @@ pub(crate) fn render_voice_call_mini_pill(state: &AgentClientState, tokens: Them
                     let lp: ThemePalette = live_tok.get_palette();
                     let lg: ThemeGeometry = live_tok.get_geometry();
                     let muted_now: bool = sessions_sig
-                        .get_untracked()
-                        .iter()
-                        .find(|s: &&VoiceCallSessionSummary| s.thread_id == tid_theme_watch)
-                        .map(|s: &VoiceCallSessionSummary| s.muted)
+                        .try_with_ref_untracked(|list: &Vec<VoiceCallSessionSummary>| {
+                            list.iter().any(|s: &VoiceCallSessionSummary| {
+                                s.get_thread_id() == &tid_theme_watch && s.get_muted()
+                            })
+                        })
                         .unwrap_or(false);
                     handle_item_theme.with_write(
                         |tree: &mut SceneTree| {
@@ -2257,7 +2414,10 @@ pub(crate) fn render_voice_call_mini_pill(state: &AgentClientState, tokens: Them
                                     .get_mut_style()
                                     .get_mut_paint()
                                     .set_background(Some(lp.get_card()))
-                                    .set_border(Border::new(lg.get_border_width(), lp.get_border()));
+                                    .set_border(Border::new(
+                                        lg.get_border_width(),
+                                        lp.get_border(),
+                                    ));
                                 tree.mark_dirty(item_row, DIRTY_PAINT);
                             }
                             if let Some(node) = tree.get_node_mut(badge_pill) {
@@ -2454,12 +2614,7 @@ pub(crate) fn render_voice_call_mini_pill(state: &AgentClientState, tokens: Them
     let prev_vis: Cell<bool> = Cell::new(init_visible);
     let (pill_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         let _: Effect = Effect::new(move || {
-            let next_ids: Vec<String> = sessions_sig
-                .get()
-                .into_iter()
-                .filter(|s: &VoiceCallSessionSummary| !s.is_expanded)
-                .map(|s: VoiceCallSessionSummary| s.thread_id)
-                .collect();
+            let next_ids: Vec<String> = sessions_sig.with_ref(minimized_ids);
             let show: bool = !next_ids.is_empty();
             let _: bool = minimized_ids_sig.set_if_changed(next_ids);
             if prev_vis.replace(show) == show {
@@ -2530,13 +2685,21 @@ pub(crate) fn render_voice_call_mini_pill(state: &AgentClientState, tokens: Them
 }
 
 /// Truncates a conversation title into a compact floating pill session badge label.
+///
+/// # Arguments
+///
+/// - `&str` - Conversation title.
+///
+/// # Returns
+///
+/// - `String` - Compact label for the active call.
 #[must_use]
 fn format_session_badge_label(raw: &str) -> String {
     let trimmed: &str = raw.trim();
     if trimmed.is_empty() {
-        return "Session".to_string();
+        return VCALL_SESSION_FALLBACK.to_string();
     }
-    let mut chars = trimmed.chars();
+    let mut chars: Chars<'_> = trimmed.chars();
     let prefix: String = chars.by_ref().take(12).collect();
     if chars.next().is_some() {
         format!("{prefix}…")

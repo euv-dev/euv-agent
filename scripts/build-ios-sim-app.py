@@ -12,6 +12,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from package_version import read_workspace_version
+
 BUNDLE_NAME = "EuvAgent.app"
 EXEC_NAME = "EuvAgent"
 APP_DISPLAY_NAME = "Euv Agent"
@@ -75,20 +77,6 @@ def run_checked(
             f"Command failed ({proc.returncode}): {' '.join(cmd)}\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
         )
     return proc
-
-
-def read_workspace_version(cargo_toml: Path) -> str:
-    in_ws_pkg = False
-    for raw_line in cargo_toml.read_text(encoding="utf-8").splitlines():
-        line = raw_line.strip()
-        if line.startswith("[") and line.endswith("]"):
-            in_ws_pkg = line == "[workspace.package]"
-            continue
-        if in_ws_pkg:
-            match = re.match(r'^version\s*=\s*"([^"]+)"', line)
-            if match:
-                return match.group(1)
-    return "0.3.0"
 
 
 def compute_build_number(version: str) -> int:
@@ -722,7 +710,7 @@ def main() -> int:
         default="hardware",
         help="iOS render mode (default: hardware).",
     )
-    parser.add_argument("--version", help="Explicit semantic version override.")
+    parser.add_argument("--version", help="Require this version to match the workspace.")
     parser.add_argument("--bundle-id", default=DEFAULT_BUNDLE_ID, help="CFBundleIdentifier override.")
     parser.add_argument("--out-dir", type=Path, help="Output directory containing EuvAgent.app (default: dist/ios).")
     parser.add_argument("--archive", type=Path, help="Optional destination .tar.gz archive path.")
@@ -748,7 +736,7 @@ def main() -> int:
     if not (euv_root / "cli" / "src" / "builder" / "apple" / "ios_host_lib.rs.tmpl").is_file():
         raise FileNotFoundError(f"Sibling euv checkout not found at {euv_root}")
 
-    version = args.version.strip() if args.version and args.version.strip() else read_workspace_version(repo_root / "Cargo.toml")
+    version = read_workspace_version(repo_root / "Cargo.toml", args.version)
     build_number = str(compute_build_number(version))
 
     build_dir = repo_root / "target" / "mobile-hosts" / "ios-host"

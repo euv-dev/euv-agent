@@ -441,6 +441,7 @@ pub fn on_mobile_attachment_picked(state: &AgentClientState, path: &str) -> bool
 }
 
 /// Runs a deterministic single-frame headless render smoke check of the agent client.
+/// The synthetic blank thread uses a fixed display timestamp so repeated boots of the same workspace produce identical frame input.
 ///
 /// # Arguments
 ///
@@ -454,7 +455,7 @@ pub fn run_headless_agent_smoke(
     mode: RenderMode,
     workspace_root: PathBuf,
 ) -> Result<FrameStats, PlatformError> {
-    let (mut app, _): (App, AgentClientState) = create_agent_app_with_viewport(
+    let (mut app, state): (App, AgentClientState) = create_agent_app_with_viewport(
         true,
         mode,
         APP_DEFAULT_WIDTH,
@@ -463,6 +464,13 @@ pub fn run_headless_agent_smoke(
         workspace_root,
         PermissionMode::AutoSafe,
     )?;
+    let mut threads: Vec<AgentConversationThread> = state.get_threads().get_untracked();
+    for thread in threads.iter_mut() {
+        let _: &mut AgentConversationThread = thread
+            .set_created_at(HEADLESS_SMOKE_TIMESTAMP.to_string())
+            .set_updated_at(HEADLESS_SMOKE_TIMESTAMP.to_string());
+    }
+    let _: bool = state.get_threads().set(threads);
     app.step_frame()
 }
 

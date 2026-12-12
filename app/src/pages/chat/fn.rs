@@ -827,6 +827,15 @@ fn find_composer_model_pill(
 }
 
 /// Finds the first focusable text-input node inside a mounted `EuvChatComposer` subtree.
+///
+/// # Arguments
+///
+/// - `&SceneTree` - Retained composer scene.
+/// - `NodeId` - Composer subtree root.
+///
+/// # Returns
+///
+/// - `Option<NodeId>` - First text field found, or `None`.
 #[must_use]
 fn find_composer_text_input(tree: &SceneTree, root: NodeId) -> Option<NodeId> {
     let mut stack: Vec<NodeId> = vec![root];
@@ -3445,13 +3454,12 @@ fn mount_call_record_card(
 /// - `bool` - `true` when the scrollable reasoning body is expanded.
 /// - `&AgentClientState` - Shared reactive client state for clipboard logging.
 /// - `ThemeTokens` - Active live design tokens.
+/// - `Option<(String, ReasoningScrollMap)>` - Per-message scroll restoration state.
 /// - `ToggleFn` - Click callback toggling expanded/collapsed visibility.
 ///
 /// # Returns
 ///
 /// - `NodeId` - Mounted collapsible reasoning card handle.
-type ReasoningScrollMap = Rc<RefCell<BTreeMap<String, (NodeId, Point)>>>;
-
 #[must_use]
 fn mount_reasoning_card<ToggleFn>(
     reasoning_text: &str,
@@ -4341,6 +4349,36 @@ pub fn build_session_call_topology(
     swarm_snapshot: &SwarmBoardSnapshot,
     a2a_peers: &[A2aPeerProfile],
 ) -> AgentCallTopologyGraph {
+    let (node_map, edge_map, live_active): TopologyParts = build_session_call_topology_parts(
+        active_model,
+        persisted_calls,
+        streaming_calls,
+        swarm_snapshot,
+        a2a_peers,
+    );
+    position_topology_graph(node_map, edge_map, live_active)
+}
+
+/// Builds the unpositioned topology node and edge maps shared by the public graph builder and the live state builder.
+///
+/// # Arguments
+///
+/// - `&str` - Active model or coordinator display label.
+/// - `&[AgentCallRecord]` - Persisted call records for the active thread.
+/// - `&[AgentCallRecord]` - Live streaming call records for the currently running turn.
+/// - `&SwarmBoardSnapshot` - Live inline Swarm worker roster and board messages.
+/// - `&[A2aPeerProfile]` - Registered remote A2A peer profiles.
+///
+/// # Returns
+///
+/// - `TopologyParts` - Unpositioned nodes, edges, and live-active flag.
+fn build_session_call_topology_parts(
+    active_model: &str,
+    persisted_calls: &[AgentCallRecord],
+    streaming_calls: &[AgentCallRecord],
+    swarm_snapshot: &SwarmBoardSnapshot,
+    a2a_peers: &[A2aPeerProfile],
+) -> TopologyParts {
     let mut node_map: BTreeMap<String, AgentTopologyNode> = BTreeMap::new();
     let mut edge_map: BTreeMap<(String, String), AgentTopologyEdge> = BTreeMap::new();
     let coord_label: String = if active_model.trim().is_empty() {
@@ -4495,12 +4533,7 @@ pub fn build_session_call_topology(
     let mut merged_calls: Vec<&AgentCallRecord> =
         Vec::with_capacity(persisted_calls.len() + streaming_calls.len());
     let mut call_index_by_id: BTreeMap<&str, usize> = BTreeMap::new();
-    for rec in persisted_calls.iter() {
-        let idx: usize = merged_calls.len();
-        merged_calls.push(rec);
-        let _: Option<usize> = call_index_by_id.insert(rec.get_id().as_str(), idx);
-    }
-    for rec in streaming_calls.iter() {
+    for rec in persisted_calls.iter().chain(streaming_calls.iter()) {
         if let Some(existing_idx) = call_index_by_id.get(rec.get_id().as_str()).copied() {
             merged_calls[existing_idx] = rec;
         } else {
@@ -4595,6 +4628,25 @@ pub fn build_session_call_topology(
                 .set_latest_preview(preview);
         }
     }
+    (node_map, edge_map, live_active)
+}
+
+/// Positions topology nodes into deterministic non-overlapping layers and materializes the final graph.
+///
+/// # Arguments
+///
+/// - `BTreeMap<String, AgentTopologyNode>` - Unpositioned topology nodes keyed by stable identifier.
+/// - `BTreeMap<(String, String), AgentTopologyEdge>` - Directed topology edges keyed by endpoint pair.
+/// - `bool` - Whether any node or edge is currently active.
+///
+/// # Returns
+///
+/// - `AgentCallTopologyGraph` - Layered graph with normalized coordinates and ordered edges.
+fn position_topology_graph(
+    node_map: BTreeMap<String, AgentTopologyNode>,
+    edge_map: BTreeMap<(String, String), AgentTopologyEdge>,
+    live_active: bool,
+) -> AgentCallTopologyGraph {
     let mut layer0: Vec<AgentTopologyNode> = Vec::new();
     let mut layer1: Vec<AgentTopologyNode> = Vec::new();
     let mut layer2: Vec<AgentTopologyNode> = Vec::new();
@@ -4655,321 +4707,297 @@ pub fn build_session_call_topology(
 /// - `AgentCallTopologyGraph` - Complete layered directed session topology graph.
 #[must_use]
 pub fn build_session_call_topology_for_state(state: &AgentClientState) -> AgentCallTopologyGraph {
-    let records: Vec<AgentCallRecord> = state.get_thread_call_records().get();
-    let live_calls: Vec<AgentCallRecord> = state.get_streaming_call_records().get();
-    let swarm_snap: SwarmBoardSnapshot = state.get_swarm_board_snapshot().get();
-    let a2a_peers: Vec<A2aPeerProfile> = state.get_a2a_peers().get();
-    let model_store: ModelConfigStore = state.get_model_store().get();
+    let records_sig: Signal<Vec<AgentCallRecord>> = state.get_thread_call_records();
+    let live_calls_sig: Signal<Vec<AgentCallRecord>> = state.get_streaming_call_records();
+    let swarm_sig: Signal<SwarmBoardSnapshot> = state.get_swarm_board_snapshot();
+    let a2a_sig: Signal<Vec<A2aPeerProfile>> = state.get_a2a_peers();
+    let active_model: String = state
+        .get_model_store()
+        .with_ref(|store: &ModelConfigStore| {
+            store
+                .active_profile()
+                .map(|p: &ModelProviderProfile| p.get_model_id().clone())
+                .unwrap_or_default()
+        });
     let active_target: ThreadExecutionTarget = state.get_active_thread_target().get();
-    let schedules: Vec<ScheduledAgentTask> = state.get_scheduled_tasks().get();
-    let plugins: Vec<PluginStatusSnapshot> = state.get_plugin_snapshots().get();
-    let active_model: String = model_store
-        .active_profile()
-        .map(|p: &ModelProviderProfile| p.get_model_id().clone())
-        .unwrap_or_default();
-    let base: AgentCallTopologyGraph = build_session_call_topology(
-        &active_model,
-        &records,
-        &live_calls,
-        &swarm_snap,
-        &a2a_peers,
-    );
-    let mut node_map: BTreeMap<String, AgentTopologyNode> = BTreeMap::new();
-    for node in base.get_nodes().iter().cloned() {
-        let _: Option<AgentTopologyNode> = node_map.insert(node.get_id().clone(), node);
-    }
-    let mut edge_map: BTreeMap<(String, String), AgentTopologyEdge> = BTreeMap::new();
-    for edge in base.get_edges().iter().cloned() {
-        let key: (String, String) = (edge.get_from_id().clone(), edge.get_to_id().clone());
-        let _: Option<AgentTopologyEdge> = edge_map.insert(key, edge);
-    }
-    let mut live_active: bool = base.get_live_active();
-    for sub in state.list_subagent_tasks().into_iter() {
-        let raw_name: String = if sub.get_agent_name().trim().is_empty() {
-            sub.get_task_id().clone()
-        } else {
-            sub.get_agent_name().trim().to_string()
-        };
-        let nid: String = format!(
-            "{CHAT_TOPOLOGY_PREFIX_SUBAGENT}{}",
-            sanitize_topology_slug(&raw_name)
-        );
-        let st: TopologyNodeStatus = match sub.get_state() {
-            AsyncSubAgentTaskState::Running | AsyncSubAgentTaskState::Queued => {
-                live_active = true;
-                TopologyNodeStatus::Running
-            }
-            AsyncSubAgentTaskState::Waiting => TopologyNodeStatus::AwaitingApproval,
-            AsyncSubAgentTaskState::Completed => TopologyNodeStatus::Succeeded,
-            AsyncSubAgentTaskState::Failed
-            | AsyncSubAgentTaskState::TimedOut
-            | AsyncSubAgentTaskState::Cancelled => TopologyNodeStatus::Failed,
-        };
-        let role_badge: String = if sub.get_role().trim().is_empty() {
-            CHAT_TOPOLOGY_ROLE_SUBAGENT.to_string()
-        } else {
-            sub.get_role().trim().to_string()
-        };
-        let is_failed: bool = st == TopologyNodeStatus::Failed;
-        let preview_src: &str = if !sub.get_error().trim().is_empty() {
-            sub.get_error().as_str()
-        } else if !sub.get_output().trim().is_empty() {
-            sub.get_output().as_str()
-        } else {
-            sub.get_brief().as_str()
-        };
-        let preview: String = truncate_topology_text(preview_src, CHAT_TOPOLOGY_PREVIEW_MAX_CHARS);
-        if let Some(existing) = node_map.get_mut(&nid) {
-            let next_calls: usize = existing.get_call_count().saturating_add(1);
-            let next_failed: usize = existing
-                .get_failed_count()
-                .saturating_add(usize::from(is_failed));
-            let next_dur: u64 = existing
-                .get_total_duration_ms()
-                .saturating_add(sub.get_duration_ms());
-            let next_st: TopologyNodeStatus = merge_topology_status(existing.get_status(), st);
-            let _: &mut AgentTopologyNode = existing
-                .set_status(next_st)
-                .set_call_count(next_calls)
-                .set_failed_count(next_failed)
-                .set_total_duration_ms(next_dur)
-                .set_latest_target(sub.get_task_id().clone())
-                .set_latest_preview(preview);
-        } else {
-            let mut node: AgentTopologyNode = AgentTopologyNode::new(
-                nid.clone(),
-                raw_name,
-                role_badge.clone(),
-                TopologyNodeLayer::AgentPeer,
-                st,
-            );
-            let _: &mut AgentTopologyNode = node
-                .set_call_count(1)
-                .set_failed_count(usize::from(is_failed))
-                .set_total_duration_ms(sub.get_duration_ms())
-                .set_latest_target(sub.get_task_id().clone())
-                .set_latest_preview(preview);
-            let _: Option<AgentTopologyNode> = node_map.insert(nid.clone(), node);
-        }
-        upsert_topology_edge(
-            &mut edge_map,
-            CHAT_TOPOLOGY_NODE_COORDINATOR,
-            &nid,
-            st == TopologyNodeStatus::Running,
-            is_failed,
-            sub.get_duration_ms(),
-            &role_badge,
-        );
-    }
-    if let ThreadExecutionTarget::RemotePc { pc_id, pc_name } = active_target {
-        let nid: String = format!(
-            "{CHAT_TOPOLOGY_PREFIX_REMOTE}{}",
-            sanitize_topology_slug(&pc_id)
-        );
-        let label: String = if pc_name.trim().is_empty() {
-            pc_id.clone()
-        } else {
-            pc_name.trim().to_string()
-        };
-        if !node_map.contains_key(&nid) {
-            let mut node: AgentTopologyNode = AgentTopologyNode::new(
-                nid.clone(),
-                label,
-                CHAT_TOPOLOGY_ROLE_REMOTE_PC.to_string(),
-                TopologyNodeLayer::AgentPeer,
-                TopologyNodeStatus::Succeeded,
-            );
-            let _: &mut AgentTopologyNode = node.set_call_count(1).set_latest_target(pc_id);
-            let _: Option<AgentTopologyNode> = node_map.insert(nid.clone(), node);
-        }
-        upsert_topology_edge(
-            &mut edge_map,
-            CHAT_TOPOLOGY_NODE_COORDINATOR,
-            &nid,
-            false,
-            false,
-            0,
-            CHAT_TOPOLOGY_ROLE_REMOTE_PC,
-        );
-    }
-    for task in schedules
-        .iter()
-        .filter(|t: &&ScheduledAgentTask| t.get_enabled())
-    {
-        let nid: String = format!(
-            "{CHAT_TOPOLOGY_PREFIX_SCHEDULE}{}",
-            sanitize_topology_slug(task.get_id())
-        );
-        let label: String = if task.get_name().trim().is_empty() {
-            task.get_id().clone()
-        } else {
-            task.get_name().trim().to_string()
-        };
-        let st: TopologyNodeStatus = if task.get_run_count() > 0 {
-            TopologyNodeStatus::Succeeded
-        } else {
-            TopologyNodeStatus::Idle
-        };
-        if !node_map.contains_key(&nid) {
-            let mut node: AgentTopologyNode = AgentTopologyNode::new(
-                nid.clone(),
-                label,
-                CHAT_TOPOLOGY_ROLE_SCHEDULE.to_string(),
-                TopologyNodeLayer::AgentPeer,
-                st,
-            );
-            let _: &mut AgentTopologyNode = node
-                .set_call_count(task.get_run_count() as usize)
-                .set_latest_target(format!("every {}s", task.get_interval_secs()))
-                .set_latest_preview(truncate_topology_text(
-                    task.get_prompt(),
-                    CHAT_TOPOLOGY_PREVIEW_MAX_CHARS,
-                ));
-            let _: Option<AgentTopologyNode> = node_map.insert(nid.clone(), node);
-        }
-        let edge_lbl: String = format!("{}s", task.get_interval_secs());
-        upsert_topology_edge(
-            &mut edge_map,
-            CHAT_TOPOLOGY_NODE_COORDINATOR,
-            &nid,
-            false,
-            false,
-            0,
-            &edge_lbl,
-        );
-    }
-    for mcp in state.loaded_mcp_summaries().into_iter().take(6) {
-        let slug: String = sanitize_topology_slug(mcp.get_name());
-        let nid: String = format!("{CHAT_TOPOLOGY_PREFIX_MCP}{slug}");
-        if !node_map.contains_key(&nid) {
-            let mut node: AgentTopologyNode = AgentTopologyNode::new(
-                nid.clone(),
-                mcp.get_name().clone(),
-                CHAT_TOPOLOGY_ROLE_MCP.to_string(),
-                TopologyNodeLayer::ToolDomain,
-                TopologyNodeStatus::Idle,
-            );
-            let _: &mut AgentTopologyNode = node.set_latest_target(mcp.get_endpoint().clone());
-            let _: Option<AgentTopologyNode> = node_map.insert(nid.clone(), node);
-            upsert_topology_edge(
-                &mut edge_map,
-                CHAT_TOPOLOGY_NODE_COORDINATOR,
-                &nid,
-                false,
-                false,
-                0,
-                CHAT_TOPOLOGY_ROLE_MCP,
-            );
-        }
-    }
-    for skill in state
-        .loaded_skill_summaries()
-        .into_iter()
-        .filter(|s: &LoadedSkillSummary| s.get_active())
-        .take(6)
-    {
-        let slug: String = sanitize_topology_slug(skill.get_name());
-        let nid: String = format!("{CHAT_TOPOLOGY_PREFIX_SKILL}{slug}");
-        if !node_map.contains_key(&nid) {
-            let mut node: AgentTopologyNode = AgentTopologyNode::new(
-                nid.clone(),
-                skill.get_name().clone(),
-                CHAT_TOPOLOGY_ROLE_SKILL.to_string(),
-                TopologyNodeLayer::ToolDomain,
-                TopologyNodeStatus::Succeeded,
-            );
-            let _: &mut AgentTopologyNode = node.set_latest_preview(truncate_topology_text(
-                skill.get_description(),
-                CHAT_TOPOLOGY_PREVIEW_MAX_CHARS,
-            ));
-            let _: Option<AgentTopologyNode> = node_map.insert(nid.clone(), node);
-            upsert_topology_edge(
-                &mut edge_map,
-                CHAT_TOPOLOGY_NODE_COORDINATOR,
-                &nid,
-                false,
-                false,
-                0,
-                CHAT_TOPOLOGY_ROLE_SKILL,
-            );
-        }
-    }
-    for plug in plugins
-        .iter()
-        .filter(|p: &&PluginStatusSnapshot| p.get_enabled() && p.get_can_uninstall())
-        .take(6)
-    {
-        let plug_id: &str = plug.get_manifest().get_id().as_str();
-        let slug: String = sanitize_topology_slug(plug_id);
-        let nid: String = format!("{CHAT_TOPOLOGY_PREFIX_PLUGIN}{slug}");
-        if !node_map.contains_key(&nid) {
-            let mut node: AgentTopologyNode = AgentTopologyNode::new(
-                nid.clone(),
-                plug.get_manifest().get_name().clone(),
-                CHAT_TOPOLOGY_ROLE_PLUGIN.to_string(),
-                TopologyNodeLayer::ToolDomain,
-                TopologyNodeStatus::Idle,
-            );
-            let _: &mut AgentTopologyNode = node.set_latest_target(plug_id.to_string());
-            let _: Option<AgentTopologyNode> = node_map.insert(nid.clone(), node);
-            upsert_topology_edge(
-                &mut edge_map,
-                CHAT_TOPOLOGY_NODE_COORDINATOR,
-                &nid,
-                false,
-                false,
-                0,
-                CHAT_TOPOLOGY_ROLE_PLUGIN,
-            );
-        }
-    }
-    let mut layer0: Vec<AgentTopologyNode> = Vec::new();
-    let mut layer1: Vec<AgentTopologyNode> = Vec::new();
-    let mut layer2: Vec<AgentTopologyNode> = Vec::new();
-    for (_, node) in node_map.into_iter() {
-        match node.get_layer() {
-            TopologyNodeLayer::Coordinator => layer0.push(node),
-            TopologyNodeLayer::AgentPeer => layer1.push(node),
-            TopologyNodeLayer::ToolDomain => layer2.push(node),
-        }
-    }
-    let mut active_layers: Vec<Vec<AgentTopologyNode>> = Vec::with_capacity(3);
-    if !layer0.is_empty() {
-        active_layers.push(layer0);
-    }
-    if !layer1.is_empty() {
-        active_layers.push(layer1);
-    }
-    if !layer2.is_empty() {
-        active_layers.push(layer2);
-    }
-    let layer_count: usize = active_layers.len();
-    let mut positioned_nodes: Vec<AgentTopologyNode> = Vec::new();
-    for (layer_idx, mut band) in active_layers.into_iter().enumerate() {
-        let norm_y: f32 = match layer_count {
-            1 => 0.50,
-            2 => {
-                if layer_idx == 0 {
-                    0.24
-                } else {
-                    0.76
-                }
-            }
-            _ => match layer_idx {
-                0 => 0.17,
-                1 => 0.50,
-                _ => 0.83,
-            },
-        };
-        let band_len: usize = band.len().max(1);
-        for (item_idx, node) in band.iter_mut().enumerate() {
-            let norm_x: f32 = ((item_idx as f32) + 0.5) / (band_len as f32);
-            let _: &mut AgentTopologyNode = node.set_norm_x(norm_x).set_norm_y(norm_y);
-        }
-        positioned_nodes.extend(band);
-    }
-    let edges: Vec<AgentTopologyEdge> = edge_map.into_values().collect();
-    AgentCallTopologyGraph::new(positioned_nodes, edges, live_active)
+    state.get_progressive_state().track();
+    records_sig.with_ref(|records: &Vec<AgentCallRecord>| {
+        live_calls_sig.with_ref(|live_calls: &Vec<AgentCallRecord>| {
+            swarm_sig.with_ref(|swarm_snap: &SwarmBoardSnapshot| {
+                a2a_sig.with_ref(|a2a_peers: &Vec<A2aPeerProfile>| {
+                    let (mut node_map, mut edge_map, mut live_active): TopologyParts =
+                        build_session_call_topology_parts(
+                            &active_model,
+                            records,
+                            live_calls,
+                            swarm_snap,
+                            a2a_peers,
+                        );
+                    for sub in state.list_subagent_tasks().into_iter() {
+                        let raw_name: String = if sub.get_agent_name().trim().is_empty() {
+                            sub.get_task_id().clone()
+                        } else {
+                            sub.get_agent_name().trim().to_string()
+                        };
+                        let nid: String = format!(
+                            "{CHAT_TOPOLOGY_PREFIX_SUBAGENT}{}",
+                            sanitize_topology_slug(&raw_name)
+                        );
+                        let st: TopologyNodeStatus = match sub.get_state() {
+                            AsyncSubAgentTaskState::Running | AsyncSubAgentTaskState::Queued => {
+                                live_active = true;
+                                TopologyNodeStatus::Running
+                            }
+                            AsyncSubAgentTaskState::Waiting => TopologyNodeStatus::AwaitingApproval,
+                            AsyncSubAgentTaskState::Completed => TopologyNodeStatus::Succeeded,
+                            AsyncSubAgentTaskState::Failed
+                            | AsyncSubAgentTaskState::TimedOut
+                            | AsyncSubAgentTaskState::Cancelled => TopologyNodeStatus::Failed,
+                        };
+                        let role_badge: String = if sub.get_role().trim().is_empty() {
+                            CHAT_TOPOLOGY_ROLE_SUBAGENT.to_string()
+                        } else {
+                            sub.get_role().trim().to_string()
+                        };
+                        let is_failed: bool = st == TopologyNodeStatus::Failed;
+                        let preview_src: &str = if !sub.get_error().trim().is_empty() {
+                            sub.get_error().as_str()
+                        } else if !sub.get_output().trim().is_empty() {
+                            sub.get_output().as_str()
+                        } else {
+                            sub.get_brief().as_str()
+                        };
+                        let preview: String =
+                            truncate_topology_text(preview_src, CHAT_TOPOLOGY_PREVIEW_MAX_CHARS);
+                        if let Some(existing) = node_map.get_mut(&nid) {
+                            let next_calls: usize = existing.get_call_count().saturating_add(1);
+                            let next_failed: usize = existing
+                                .get_failed_count()
+                                .saturating_add(usize::from(is_failed));
+                            let next_dur: u64 = existing
+                                .get_total_duration_ms()
+                                .saturating_add(sub.get_duration_ms());
+                            let next_st: TopologyNodeStatus =
+                                merge_topology_status(existing.get_status(), st);
+                            let _: &mut AgentTopologyNode = existing
+                                .set_status(next_st)
+                                .set_call_count(next_calls)
+                                .set_failed_count(next_failed)
+                                .set_total_duration_ms(next_dur)
+                                .set_latest_target(sub.get_task_id().clone())
+                                .set_latest_preview(preview);
+                        } else {
+                            let mut node: AgentTopologyNode = AgentTopologyNode::new(
+                                nid.clone(),
+                                raw_name,
+                                role_badge.clone(),
+                                TopologyNodeLayer::AgentPeer,
+                                st,
+                            );
+                            let _: &mut AgentTopologyNode = node
+                                .set_call_count(1)
+                                .set_failed_count(usize::from(is_failed))
+                                .set_total_duration_ms(sub.get_duration_ms())
+                                .set_latest_target(sub.get_task_id().clone())
+                                .set_latest_preview(preview);
+                            let _: Option<AgentTopologyNode> = node_map.insert(nid.clone(), node);
+                        }
+                        upsert_topology_edge(
+                            &mut edge_map,
+                            CHAT_TOPOLOGY_NODE_COORDINATOR,
+                            &nid,
+                            st == TopologyNodeStatus::Running,
+                            is_failed,
+                            sub.get_duration_ms(),
+                            &role_badge,
+                        );
+                    }
+                    if let ThreadExecutionTarget::RemotePc { pc_id, pc_name } = active_target {
+                        let nid: String = format!(
+                            "{CHAT_TOPOLOGY_PREFIX_REMOTE}{}",
+                            sanitize_topology_slug(&pc_id)
+                        );
+                        let label: String = if pc_name.trim().is_empty() {
+                            pc_id.clone()
+                        } else {
+                            pc_name.trim().to_string()
+                        };
+                        if !node_map.contains_key(&nid) {
+                            let mut node: AgentTopologyNode = AgentTopologyNode::new(
+                                nid.clone(),
+                                label,
+                                CHAT_TOPOLOGY_ROLE_REMOTE_PC.to_string(),
+                                TopologyNodeLayer::AgentPeer,
+                                TopologyNodeStatus::Succeeded,
+                            );
+                            let _: &mut AgentTopologyNode =
+                                node.set_call_count(1).set_latest_target(pc_id);
+                            let _: Option<AgentTopologyNode> = node_map.insert(nid.clone(), node);
+                        }
+                        upsert_topology_edge(
+                            &mut edge_map,
+                            CHAT_TOPOLOGY_NODE_COORDINATOR,
+                            &nid,
+                            false,
+                            false,
+                            0,
+                            CHAT_TOPOLOGY_ROLE_REMOTE_PC,
+                        );
+                    }
+                    state
+                        .get_scheduled_tasks()
+                        .with_ref(|schedules: &Vec<ScheduledAgentTask>| {
+                            for task in schedules
+                                .iter()
+                                .filter(|t: &&ScheduledAgentTask| t.get_enabled())
+                            {
+                                let nid: String = format!(
+                                    "{CHAT_TOPOLOGY_PREFIX_SCHEDULE}{}",
+                                    sanitize_topology_slug(task.get_id())
+                                );
+                                let label: String = if task.get_name().trim().is_empty() {
+                                    task.get_id().clone()
+                                } else {
+                                    task.get_name().trim().to_string()
+                                };
+                                let st: TopologyNodeStatus = if task.get_run_count() > 0 {
+                                    TopologyNodeStatus::Succeeded
+                                } else {
+                                    TopologyNodeStatus::Idle
+                                };
+                                if !node_map.contains_key(&nid) {
+                                    let mut node: AgentTopologyNode = AgentTopologyNode::new(
+                                        nid.clone(),
+                                        label,
+                                        CHAT_TOPOLOGY_ROLE_SCHEDULE.to_string(),
+                                        TopologyNodeLayer::AgentPeer,
+                                        st,
+                                    );
+                                    let _: &mut AgentTopologyNode = node
+                                        .set_call_count(task.get_run_count() as usize)
+                                        .set_latest_target(format!(
+                                            "every {}s",
+                                            task.get_interval_secs()
+                                        ))
+                                        .set_latest_preview(truncate_topology_text(
+                                            task.get_prompt(),
+                                            CHAT_TOPOLOGY_PREVIEW_MAX_CHARS,
+                                        ));
+                                    let _: Option<AgentTopologyNode> =
+                                        node_map.insert(nid.clone(), node);
+                                }
+                                let edge_lbl: String = format!("{}s", task.get_interval_secs());
+                                upsert_topology_edge(
+                                    &mut edge_map,
+                                    CHAT_TOPOLOGY_NODE_COORDINATOR,
+                                    &nid,
+                                    false,
+                                    false,
+                                    0,
+                                    &edge_lbl,
+                                );
+                            }
+                        });
+                    for mcp in state.loaded_mcp_summaries().into_iter().take(6) {
+                        let slug: String = sanitize_topology_slug(mcp.get_name());
+                        let nid: String = format!("{CHAT_TOPOLOGY_PREFIX_MCP}{slug}");
+                        if !node_map.contains_key(&nid) {
+                            let mut node: AgentTopologyNode = AgentTopologyNode::new(
+                                nid.clone(),
+                                mcp.get_name().clone(),
+                                CHAT_TOPOLOGY_ROLE_MCP.to_string(),
+                                TopologyNodeLayer::ToolDomain,
+                                TopologyNodeStatus::Idle,
+                            );
+                            let _: &mut AgentTopologyNode =
+                                node.set_latest_target(mcp.get_endpoint().clone());
+                            let _: Option<AgentTopologyNode> = node_map.insert(nid.clone(), node);
+                            upsert_topology_edge(
+                                &mut edge_map,
+                                CHAT_TOPOLOGY_NODE_COORDINATOR,
+                                &nid,
+                                false,
+                                false,
+                                0,
+                                CHAT_TOPOLOGY_ROLE_MCP,
+                            );
+                        }
+                    }
+                    for skill in state
+                        .loaded_skill_summaries()
+                        .into_iter()
+                        .filter(|s: &LoadedSkillSummary| s.get_active())
+                        .take(6)
+                    {
+                        let slug: String = sanitize_topology_slug(skill.get_name());
+                        let nid: String = format!("{CHAT_TOPOLOGY_PREFIX_SKILL}{slug}");
+                        if !node_map.contains_key(&nid) {
+                            let mut node: AgentTopologyNode = AgentTopologyNode::new(
+                                nid.clone(),
+                                skill.get_name().clone(),
+                                CHAT_TOPOLOGY_ROLE_SKILL.to_string(),
+                                TopologyNodeLayer::ToolDomain,
+                                TopologyNodeStatus::Succeeded,
+                            );
+                            let _: &mut AgentTopologyNode =
+                                node.set_latest_preview(truncate_topology_text(
+                                    skill.get_description(),
+                                    CHAT_TOPOLOGY_PREVIEW_MAX_CHARS,
+                                ));
+                            let _: Option<AgentTopologyNode> = node_map.insert(nid.clone(), node);
+                            upsert_topology_edge(
+                                &mut edge_map,
+                                CHAT_TOPOLOGY_NODE_COORDINATOR,
+                                &nid,
+                                false,
+                                false,
+                                0,
+                                CHAT_TOPOLOGY_ROLE_SKILL,
+                            );
+                        }
+                    }
+                    state
+                        .get_plugin_snapshots()
+                        .with_ref(|plugins: &Vec<PluginStatusSnapshot>| {
+                            for plug in plugins
+                                .iter()
+                                .filter(|p: &&PluginStatusSnapshot| {
+                                    p.get_enabled() && p.get_can_uninstall()
+                                })
+                                .take(6)
+                            {
+                                let plug_id: &str = plug.get_manifest().get_id().as_str();
+                                let slug: String = sanitize_topology_slug(plug_id);
+                                let nid: String = format!("{CHAT_TOPOLOGY_PREFIX_PLUGIN}{slug}");
+                                if !node_map.contains_key(&nid) {
+                                    let mut node: AgentTopologyNode = AgentTopologyNode::new(
+                                        nid.clone(),
+                                        plug.get_manifest().get_name().clone(),
+                                        CHAT_TOPOLOGY_ROLE_PLUGIN.to_string(),
+                                        TopologyNodeLayer::ToolDomain,
+                                        TopologyNodeStatus::Idle,
+                                    );
+                                    let _: &mut AgentTopologyNode =
+                                        node.set_latest_target(plug_id.to_string());
+                                    let _: Option<AgentTopologyNode> =
+                                        node_map.insert(nid.clone(), node);
+                                    upsert_topology_edge(
+                                        &mut edge_map,
+                                        CHAT_TOPOLOGY_NODE_COORDINATOR,
+                                        &nid,
+                                        false,
+                                        false,
+                                        0,
+                                        CHAT_TOPOLOGY_ROLE_PLUGIN,
+                                    );
+                                }
+                            }
+                        });
+                    position_topology_graph(node_map, edge_map, live_active)
+                })
+            })
+        })
+    })
 }
 
 /// Computes the exact minimum 2D canvas size in logical pixels required to render all layered DAG topology cards with guaranteed non-overlapping gaps (`CHAT_TOPOLOGY_H_GAP_PX >= 24px`, `CHAT_TOPOLOGY_V_GAP_PX >= 36px`).
@@ -6714,6 +6742,9 @@ pub(crate) fn render_chat_panel(
         init_prefs.get_telemetry(),
     ));
     let st_stream: AgentClientState = state.clone();
+    let st_topology: AgentClientState = state.clone();
+    let topology_memo: Memo<AgentCallTopologyGraph> =
+        Memo::new(move || build_session_call_topology_for_state(&st_topology));
     let build_message_stream = move || -> Vec<NodeId> {
         let live_tok: ThemeTokens = use_live_tokens(tokens);
         let messages: Vec<ChatMessageData> = messages_sig.get();
@@ -6721,6 +6752,14 @@ pub(crate) fn render_chat_panel(
         let reasonings_map: BTreeMap<String, String> = msg_reasonings_sig.get();
         let timelines_map: BTreeMap<String, Vec<ChatTimelineSegment>> = msg_timelines_sig.get();
         let all_calls: Vec<AgentCallRecord> = call_records_sig.get();
+        let call_index: BTreeMap<&str, &AgentCallRecord> = all_calls
+            .iter()
+            .map(|rec: &AgentCallRecord| (rec.get_id().as_str(), rec))
+            .collect();
+        let avail_call_ids: BTreeSet<String> = call_index
+            .keys()
+            .map(|call_id: &&str| (*call_id).to_string())
+            .collect();
         let expanded_ids: BTreeSet<String> = expanded_calls_sig.get();
         let expanded_group_ids: BTreeSet<String> = expanded_call_groups_sig.get();
         let expanded_reasonings: BTreeSet<String> = expanded_reasonings_sig.get();
@@ -6750,10 +6789,6 @@ pub(crate) fn render_chat_panel(
                 let first_text_idx: Option<usize> = timeline.iter().position(|seg: &ChatTimelineSegment| {
                     matches!(seg, ChatTimelineSegment::Text { markdown } if !markdown.trim().is_empty())
                 });
-                let avail_call_ids: BTreeSet<String> = all_calls
-                    .iter()
-                    .map(|r: &AgentCallRecord| r.get_id().clone())
-                    .collect();
                 let render_units: Vec<ChatTimelineRenderUnit> = group_timeline_call_bursts(
                     msg.get_id(),
                     timeline,
@@ -6831,9 +6866,8 @@ pub(crate) fn render_chat_panel(
                             }
                         }
                         ChatTimelineRenderUnit::SingleCall(call_id) => {
-                            if let Some(rec) = all_calls.iter().find(|r: &&AgentCallRecord| {
-                                r.get_id().as_str() == call_id.as_str()
-                            }) && rendered_call_ids.insert(rec.get_id().as_str())
+                            if let Some(rec) = call_index.get(call_id.as_str()).copied()
+                                && rendered_call_ids.insert(rec.get_id().as_str())
                             {
                                 let is_exp: bool = expanded_ids.contains(rec.get_id());
                                 nodes.push(mount_call_record_card(
@@ -6845,9 +6879,8 @@ pub(crate) fn render_chat_panel(
                             let mut burst_recs: Vec<&AgentCallRecord> =
                                 Vec::with_capacity(call_ids.len());
                             for cid in call_ids.iter() {
-                                if let Some(rec) = all_calls.iter().find(|r: &&AgentCallRecord| {
-                                    r.get_id().as_str() == cid.as_str()
-                                }) && rendered_call_ids.insert(rec.get_id().as_str())
+                                if let Some(rec) = call_index.get(cid.as_str()).copied()
+                                    && rendered_call_ids.insert(rec.get_id().as_str())
                                 {
                                     burst_recs.push(rec);
                                 }
@@ -6884,9 +6917,7 @@ pub(crate) fn render_chat_panel(
                     if let Some(tail_unit) = group_trailing_call_burst(msg.get_id(), trailing_ids) {
                         match tail_unit {
                             ChatTimelineRenderUnit::SingleCall(cid) => {
-                                if let Some(rec) = all_calls.iter().find(|r: &&AgentCallRecord| {
-                                    r.get_id().as_str() == cid.as_str()
-                                }) {
+                                if let Some(rec) = call_index.get(cid.as_str()).copied() {
                                     let is_exp: bool = expanded_ids.contains(rec.get_id());
                                     nodes.push(mount_call_record_card(
                                         rec, is_exp, &st_stream, live_tok,
@@ -6897,11 +6928,7 @@ pub(crate) fn render_chat_panel(
                                 let mut burst_recs: Vec<&AgentCallRecord> =
                                     Vec::with_capacity(call_ids.len());
                                 for cid in call_ids.iter() {
-                                    if let Some(rec) =
-                                        all_calls.iter().find(|r: &&AgentCallRecord| {
-                                            r.get_id().as_str() == cid.as_str()
-                                        })
-                                    {
+                                    if let Some(rec) = call_index.get(cid.as_str()).copied() {
                                         burst_recs.push(rec);
                                     }
                                 }
@@ -7035,8 +7062,14 @@ pub(crate) fn render_chat_panel(
         let _swarm_workers: usize = swarm_snap.get_workers().len();
         let _a2a_len: usize = a2a_peers.len();
         let _model_count: usize = model_store.get_profiles().len();
-        let topology_graph: AgentCallTopologyGraph =
-            build_session_call_topology_for_state(&st_inspector);
+        let (topo_node_count, topo_live, topo_has_edges): (usize, bool, bool) = topology_memo
+            .with_ref(|graph: &AgentCallTopologyGraph| {
+                (
+                    graph.get_nodes().len(),
+                    graph.get_live_active(),
+                    !graph.get_edges().is_empty(),
+                )
+            });
         let skills: Vec<LoadedSkillSummary> = st_inspector.loaded_skill_summaries();
         let mcps: Vec<LoadedMcpSummary> = st_inspector.loaded_mcp_summaries();
         let active_skills_count: usize = skills
@@ -7168,12 +7201,12 @@ pub(crate) fn render_chat_panel(
         let cur_out_level: ChatOutputLevel = prefs_sig.get().get_output_level();
         let insp_loc: AppLocale = st_inspector.active_locale_untracked();
         let topo_chip_prefix: &str = t(insp_loc, I18N_KEY_CHAT_INSPECTOR_TOPOLOGY_CHIP);
-        let topo_label: String = format!("{topo_chip_prefix} {}", topology_graph.get_nodes().len());
+        let topo_label: String = format!("{topo_chip_prefix} {topo_node_count}");
         let topo_tone: ComposerChipTone = if active_tab == Some(ChatInspectorTab::Topology) {
             ComposerChipTone::PrimaryActive
-        } else if topology_graph.get_live_active() {
+        } else if topo_live {
             ComposerChipTone::WarningActive
-        } else if !topology_graph.get_edges().is_empty() {
+        } else if topo_has_edges {
             ComposerChipTone::AccentQueue
         } else {
             ComposerChipTone::Neutral
@@ -7386,17 +7419,17 @@ pub(crate) fn render_chat_panel(
         let _swarm_w: usize = swarm_snap.get_workers().len();
         let _a2a_n: usize = a2a_list.len();
         let _mdl_n: usize = model_store.get_profiles().len();
-        let topology_graph: AgentCallTopologyGraph =
-            build_session_call_topology_for_state(&st_popover);
-        let drawer: NodeId = mount_chat_inspector_drawer_inner(
-            tab,
-            &st_popover,
-            &skills,
-            &mcps,
-            &topology_graph,
-            is_compact,
-            live_tok,
-        );
+        let drawer: NodeId = topology_memo.with_ref(|graph: &AgentCallTopologyGraph| {
+            mount_chat_inspector_drawer_inner(
+                tab,
+                &st_popover,
+                &skills,
+                &mcps,
+                graph,
+                is_compact,
+                live_tok,
+            )
+        });
         let pop_card_style: Style = style! {
             Width::Size(Length::Percent(100.0))
             Flex::Direction(FlexDirection::Column)
@@ -7493,7 +7526,8 @@ pub(crate) fn render_chat_panel(
         }
         {
             let cur_scene: SceneHandle = current_context().get_scene().clone();
-            let mut map = live_reasoning_scrolls_slot.borrow_mut();
+            let mut map: RefMut<'_, BTreeMap<String, (NodeId, Point)>> =
+                live_reasoning_scrolls_slot.borrow_mut();
             cur_scene.with_read(
                 |tree: &SceneTree| {
                     for (nid, saved_pt) in map.values_mut() {
@@ -8613,10 +8647,11 @@ pub(crate) fn render_chat_panel(
         for (att_idx, att) in staged_attachments.iter().enumerate() {
             let st_rm: AgentClientState = st_toolbar.clone();
             let short_name: String = att.get_filename().chars().take(18).collect();
+            let remove_label: String = format!("{CHAT_ATTACH_A11Y_REMOVE}: {}", att.get_filename());
             let att_chip: NodeId = mount_dismissible_composer_chip(
                 ICON_KEY_FILES,
                 &short_name,
-                CHAT_ATTACH_A11Y_REMOVE,
+                &remove_label,
                 ComposerChipTone::AccentQueue,
                 live_tok,
                 move |_: &Event| {
