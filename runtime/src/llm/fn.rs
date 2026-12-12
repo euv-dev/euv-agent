@@ -2394,7 +2394,7 @@ pub fn execute_get_dynamic_ui_state_tool(engine: &AgentRuntimeEngine, args: &Val
         let count: usize = apps.len();
         json_obj(vec![
             (JKEY_OK, Value::Bool(true)),
-            ("count", Value::Number(count.into())),
+            (JKEY_RESULT_COUNT, Value::Number(count.into())),
             ("apps", serde_json::to_value(&apps).unwrap_or(Value::Null)),
         ])
     };
@@ -2425,7 +2425,7 @@ pub fn execute_get_dynamic_ui_events_tool(engine: &AgentRuntimeEngine, args: &Va
     let count: usize = events.len();
     let payload: Value = json_obj(vec![
         (JKEY_OK, Value::Bool(true)),
-        ("count", Value::Number(count.into())),
+        (JKEY_RESULT_COUNT, Value::Number(count.into())),
         (
             "events",
             serde_json::to_value(&events).unwrap_or(Value::Null),

@@ -33,7 +33,9 @@ mod web_runtime_parity;
 use std::os::unix::fs::PermissionsExt;
 
 use std::{
+    alloc::{GlobalAlloc, Layout, System},
     any::Any,
+    cell::Cell,
     env, fs,
     io::{self, Read, Write},
     net::{SocketAddr, TcpListener, TcpStream},
@@ -62,3 +64,50 @@ use common::r#fn::{
     init_test_git_repo, lock_ui_runtime, make_app_temp_dir, seed_sample_workspace,
     settle_app_animations,
 };
+
+thread_local! {
+    static TEST_ALLOCATIONS: Cell<Option<usize>> = const { Cell::new(None) };
+}
+
+struct TestCountingAllocator;
+
+unsafe impl GlobalAlloc for TestCountingAllocator {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        record_test_allocation();
+        unsafe { System.alloc(layout) }
+    }
+
+    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        record_test_allocation();
+        unsafe { System.alloc_zeroed(layout) }
+    }
+
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        unsafe { System.dealloc(ptr, layout) };
+    }
+
+    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        record_test_allocation();
+        unsafe { System.realloc(ptr, layout, new_size) }
+    }
+}
+
+#[global_allocator]
+static TEST_ALLOCATOR: TestCountingAllocator = TestCountingAllocator;
+
+fn record_test_allocation() {
+    TEST_ALLOCATIONS.with(|count: &Cell<Option<usize>>| {
+        if let Some(value) = count.get() {
+            let value: usize = value;
+            count.set(Some(value.saturating_add(1)));
+        }
+    });
+}
+
+fn begin_test_allocations() {
+    TEST_ALLOCATIONS.with(|count: &Cell<Option<usize>>| count.set(Some(0)));
+}
+
+fn end_test_allocations() -> usize {
+    TEST_ALLOCATIONS.with(|count: &Cell<Option<usize>>| count.replace(None).unwrap_or(0))
+}

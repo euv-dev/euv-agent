@@ -62,25 +62,15 @@ pub const PLUGIN_ID_BUILTIN_COMMAND_PALETTE: &str = "builtin.command_palette";
 pub const PLUGIN_ID_BUILTIN_VOICE: &str = "builtin.voice";
 
 pub(crate) const SLASH_PREFIX: &str = "/";
-
 pub(crate) const PARENT_DIR_SEGMENT: &str = "..";
-
 pub(crate) const WINDOWS_DRIVE_MARKER: &str = ":";
-
 pub(crate) const ERR_MSG_PLUGIN_ID_LEN: &str =
     "plugin id length must be between 3 and 64 characters";
-
 pub(crate) const ERR_MSG_PLUGIN_ID_CHARS: &str = "plugin id must start with ASCII lowercase alphanumeric and contain only a-z, 0-9, '.', '-', '_'";
-
 pub(crate) const ERR_MSG_PLUGIN_NAME_EMPTY: &str = "plugin manifest name must not be empty";
-
 pub(crate) const ERR_MSG_PLUGIN_VERSION_EMPTY: &str = "plugin manifest version must not be empty";
-
 pub(crate) const ERR_MSG_PLUGIN_TRIGGER_EMPTY: &str = "plugin command trigger must not be empty";
-
 pub(crate) const ERR_MSG_PLUGIN_VIEW_ID_EMPTY: &str = "plugin view id must not be empty";
-
 pub(crate) const ERR_MSG_PLUGIN_TOOL_NAME_EMPTY: &str = "plugin tool name must not be empty";
-
 pub(crate) const ERR_MSG_PLUGIN_REL_PATH_INVALID: &str =
     "plugin relative path must be non-empty and must not traverse parent or absolute directories";

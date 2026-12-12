@@ -324,6 +324,31 @@ fn tool_call_requiring_approval_pauses_immediately_with_clean_suspended_convo() 
     )
     .unwrap();
     assert_eq!(recorded.blocking_read().len(), 1);
+    let first_req: Value = from_str(&recorded.blocking_read()[0]).unwrap();
+    let first_tools: &[Value] = first_req
+        .get(JKEY_TOOLS)
+        .and_then(|v: &Value| v.as_array())
+        .unwrap();
+    assert!(first_tools.iter().any(|tool: &Value| {
+        tool.pointer(JPTR_FUNCTION_NAME)
+            .and_then(|v: &Value| v.as_str())
+            == Some(TOOL_RUN_COMMAND)
+    }));
+    let first_system_msgs: Vec<&Value> = first_req
+        .get(JKEY_MESSAGES)
+        .and_then(|v: &Value| v.as_array())
+        .unwrap()
+        .iter()
+        .filter(|m: &&Value| m.get(JKEY_ROLE).and_then(|v: &Value| v.as_str()) == Some(JVAL_SYSTEM))
+        .collect();
+    assert_eq!(first_system_msgs.len(), 1);
+    let first_system_content: &str = first_system_msgs[0]
+        .get(JKEY_CONTENT)
+        .and_then(|v: &Value| v.as_str())
+        .unwrap();
+    assert!(first_system_content.starts_with(BUILTIN_AGENT_EXECUTION_PROMPT));
+    assert!(first_system_content.contains("Be concise."));
+    assert!(first_system_content.contains(PermissionMode::AskAlways.display_label()));
     assert_eq!(turn.get_tool_calls_executed(), 0);
     assert_eq!(turn.get_pending_approvals().len(), 1);
     let apr: &LlmPendingApproval = &turn.get_pending_approvals()[0];
@@ -346,6 +371,22 @@ fn tool_call_requiring_approval_pauses_immediately_with_clean_suspended_convo() 
         suspended
             .iter()
             .all(|m: &LlmChatMessage| m.get_role() != LlmMessageRole::Tool)
+    );
+    let approval_spans: &[DynamicTraceSpan] = turn.get_trace_spans();
+    assert_eq!(approval_spans.len(), 2);
+    assert_eq!(approval_spans[0].get_name(), "llm.step.1 (step-5)");
+    assert_eq!(approval_spans[0].get_tone(), DynamicTone::Primary);
+    assert_eq!(
+        approval_spans[1].get_name(),
+        "tool.run_command (awaiting approval)"
+    );
+    assert_eq!(approval_spans[1].get_tone(), DynamicTone::Warning);
+    let approval_records: &[AgentCallRecord] = turn.get_call_records();
+    assert_eq!(approval_records.len(), 1);
+    assert_eq!(approval_records[0].get_name(), TOOL_RUN_COMMAND);
+    assert_eq!(
+        approval_records[0].get_status(),
+        AgentCallStatus::AwaitingApproval
     );
     let rpc_resp: AgentRpcResponse = engine.dispatch_rpc(AgentRpcRequest::ResolveApproval {
         approval_id: apr.get_approval_id().clone(),
@@ -382,13 +423,26 @@ fn tool_call_requiring_approval_pauses_immediately_with_clean_suspended_convo() 
     assert!(resumed_turn.get_pending_approvals().is_empty());
     let reqs: Vec<String> = recorded.blocking_read().clone();
     assert_eq!(reqs.len(), 2);
+    let req1: Value = from_str::<Value>(&reqs[0]).unwrap();
     let req2: Value = from_str::<Value>(&reqs[1]).unwrap();
+    assert_eq!(
+        to_string(req2.get(JKEY_TOOLS).unwrap()).unwrap(),
+        to_string(req1.get(JKEY_TOOLS).unwrap()).unwrap()
+    );
     let msgs2: &[Value] = req2.get("messages").unwrap().as_array().unwrap();
-    let sys_count: usize = msgs2
+    let system_msgs2: Vec<&Value> = msgs2
         .iter()
         .filter(|m: &&Value| m.get("role").and_then(|v: &Value| v.as_str()) == Some("system"))
-        .count();
-    assert_eq!(sys_count, 2);
+        .collect();
+    assert_eq!(system_msgs2.len(), 1);
+    assert_eq!(system_msgs2[0], &msgs2[0]);
+    let merged_system_content: &str = system_msgs2[0]
+        .get(JKEY_CONTENT)
+        .and_then(|v: &Value| v.as_str())
+        .unwrap();
+    assert!(merged_system_content.starts_with(BUILTIN_AGENT_EXECUTION_PROMPT));
+    assert!(merged_system_content.contains("Be concise."));
+    assert!(merged_system_content.contains(PermissionMode::AskAlways.display_label()));
     let tool_entry: &Value = msgs2
         .iter()
         .find(|m: &&Value| m.get("role").and_then(|v: &Value| v.as_str()) == Some("tool"))
@@ -2442,8 +2496,7 @@ fn anthropic_payload_emits_exact_three_point_ephemeral_cache_control_and_openai_
 }
 
 #[test]
-fn six_step_tool_loop_under_normal_budget_keeps_tools_and_prefix_byte_identical_and_appends_expanded_tools()
- {
+fn six_step_tool_loop_under_normal_budget_keeps_preseeded_tools_and_prefix_byte_identical() {
     let root: PathBuf = make_temp_dir("kv-cache-6-step");
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(root.join("src/a.rs"), "pub fn a() -> u32 { 1 }\n").unwrap();
@@ -2502,28 +2555,21 @@ fn six_step_tool_loop_under_normal_budget_keeps_tools_and_prefix_byte_identical_
         .and_then(|v: &Value| v.as_array())
         .expect("step 0 tools");
     let base_tools_json: String = to_string(base_tools).unwrap();
-    let base_sys: String = to_string(&reqs[0]["messages"][0]).unwrap();
-    for req_item in reqs.iter().take(4).skip(1) {
+    for required_tool in [TOOL_CLIENT_SCHEDULE_CREATE, TOOL_A2A_DISCOVER_AGENT] {
+        assert!(base_tools.iter().any(|tool: &Value| {
+            tool.pointer(JPTR_FUNCTION_NAME)
+                .and_then(|v: &Value| v.as_str())
+                == Some(required_tool)
+        }));
+    }
+    for req_item in reqs.iter().skip(1) {
         let cur_tools: &[Value] = req_item
             .get(JKEY_TOOLS)
             .and_then(|v: &Value| v.as_array())
             .expect("step tools");
         assert_eq!(to_string(cur_tools).unwrap(), base_tools_json);
     }
-    let expanded_tools: &[Value] = reqs[4]
-        .get(JKEY_TOOLS)
-        .and_then(|v: &Value| v.as_array())
-        .expect("step 4 expanded tools");
-    assert!(expanded_tools.len() > base_tools.len());
-    assert_eq!(
-        to_string(&expanded_tools[..base_tools.len()]).unwrap(),
-        base_tools_json
-    );
-    assert!(expanded_tools[base_tools.len()..].iter().any(|t: &Value| {
-        t.pointer(JPTR_FUNCTION_NAME)
-            .and_then(|v: &Value| v.as_str())
-            == Some(TOOL_CLIENT_SCHEDULE_CREATE)
-    }));
+    let base_sys: String = to_string(&reqs[0]["messages"][0]).unwrap();
     for step_i in 1..reqs.len() {
         assert_eq!(to_string(&reqs[step_i]["messages"][0]).unwrap(), base_sys);
         let prev_msgs: &[Value] = reqs[step_i - 1]["messages"].as_array().unwrap();
@@ -2535,6 +2581,11 @@ fn six_step_tool_loop_under_normal_budget_keeps_tools_and_prefix_byte_identical_
         );
     }
     let metrics: &CoordinationMetrics = turn.get_coordination_metrics();
+    assert_eq!(metrics.get_schema_tokens_saved(), 0);
+    assert_eq!(
+        metrics.get_active_tool_count(),
+        metrics.get_total_tool_count()
+    );
     assert_eq!(metrics.get_folded_tokens_saved(), 0);
     assert_eq!(metrics.get_total_prompt_tokens(), 9000);
     assert_eq!(metrics.get_cache_read_tokens(), 6800);

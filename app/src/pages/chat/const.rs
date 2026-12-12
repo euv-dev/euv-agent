@@ -422,7 +422,7 @@ pub const CHAT_TRACE_FILTER_TOOLS: &str = "Tools";
 pub const CHAT_TRACE_FILTER_SKILLS: &str = "Skills";
 
 /// Section label for the JSON input payload inside an expanded call record card.
-pub const CHAT_CALL_INPUT_LABEL: &str = "Input (JSON)";
+pub const CHAT_CALL_INPUT_LABEL: &str = "Input";
 
 /// Section label for the succeeded or pending output payload inside an expanded call record card.
 pub const CHAT_CALL_OUTPUT_LABEL: &str = "Result / Output";

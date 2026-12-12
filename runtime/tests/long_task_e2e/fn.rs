@@ -168,6 +168,14 @@ fn assert_valid_wire_alternation(step_num: usize, payload: &Value, expected_syst
         msgs.len() >= 2,
         "step {step_num} must have system + conversation messages"
     );
+    let system_count: usize = msgs
+        .iter()
+        .filter(|m: &&Value| m.get("role").and_then(|v: &Value| v.as_str()) == Some("system"))
+        .count();
+    assert_eq!(
+        system_count, 1,
+        "step {step_num} must merge leading system messages into one static prefix"
+    );
     assert_eq!(
         msgs[0].get("role").and_then(|v: &Value| v.as_str()),
         Some("system"),
@@ -622,8 +630,17 @@ fn live_15_step_long_running_autonomous_agent_task_over_sse_with_compaction_a2a_
         step10_compact_msg.contains("m-1") && step10_compact_msg.contains("m-4"),
         "TaskCharter milestones must survive compaction 100%"
     );
-    let step11_tools: Vec<String> = reqs[10]["tools"]
-        .as_array()
+    let base_tools_json: String = to_string(reqs[0].get(JKEY_TOOLS).unwrap()).unwrap();
+    for req_payload in reqs.iter().skip(1) {
+        assert_eq!(
+            to_string(req_payload.get(JKEY_TOOLS).unwrap()).unwrap(),
+            base_tools_json,
+            "preseeded tool schemas must remain byte-identical across the long-running trace"
+        );
+    }
+    let base_tool_names: Vec<String> = reqs[0]
+        .get(JKEY_TOOLS)
+        .and_then(|v: &Value| v.as_array())
         .unwrap()
         .iter()
         .filter_map(|t: &Value| {
@@ -632,21 +649,16 @@ fn live_15_step_long_running_autonomous_agent_task_over_sse_with_compaction_a2a_
                 .map(str::to_string)
         })
         .collect();
-    assert!(
-        step11_tools
-            .iter()
-            .any(|n: &String| n == TOOL_A2A_DISCOVER_AGENT)
-    );
-    assert!(
-        step11_tools
-            .iter()
-            .any(|n: &String| n == TOOL_A2A_SEND_TASK)
-    );
-    assert!(
-        step11_tools
-            .iter()
-            .any(|n: &String| n == TOOL_CLIENT_SCHEDULE_CREATE)
-    );
+    for required_tool in [
+        TOOL_A2A_DISCOVER_AGENT,
+        TOOL_A2A_SEND_TASK,
+        TOOL_CLIENT_SCHEDULE_CREATE,
+    ] {
+        assert!(
+            base_tool_names.iter().any(|n: &String| n == required_tool),
+            "first request must preseed {required_tool}"
+        );
+    }
     let metrics: &CoordinationMetrics = turn.get_coordination_metrics();
     assert!(
         charter.get_compaction_count() >= 1,
@@ -656,9 +668,15 @@ fn live_15_step_long_running_autonomous_agent_task_over_sse_with_compaction_a2a_
         metrics.get_compaction_tokens_saved() > 0,
         "compaction_tokens_saved must be > 0"
     );
-    assert!(
-        metrics.get_schema_tokens_saved() > 0,
-        "schema_tokens_saved must be > 0"
+    assert_eq!(
+        metrics.get_schema_tokens_saved(),
+        0,
+        "fully preseeded schemas leave no deferred schema tokens to save"
+    );
+    assert_eq!(
+        metrics.get_active_tool_count(),
+        metrics.get_total_tool_count(),
+        "all authorized schemas must be emitted from the first request"
     );
     assert!(
         metrics.get_folded_tokens_saved() > 0,
@@ -710,6 +728,49 @@ fn live_15_step_long_running_autonomous_agent_task_over_sse_with_compaction_a2a_
     );
     let records: &Vec<AgentCallRecord> = turn.get_call_records();
     assert_eq!(records.len(), 19);
+    assert_eq!(
+        records
+            .iter()
+            .filter(|r: &&AgentCallRecord| r.get_status() == AgentCallStatus::Succeeded)
+            .count(),
+        18
+    );
+    assert_eq!(
+        records
+            .iter()
+            .filter(|r: &&AgentCallRecord| r.get_status() == AgentCallStatus::Failed)
+            .count(),
+        1
+    );
+    let trace_spans: &[DynamicTraceSpan] = turn.get_trace_spans();
+    assert_eq!(trace_spans.len(), 34);
+    assert_eq!(
+        trace_spans
+            .iter()
+            .filter(|span: &&DynamicTraceSpan| span.get_name().starts_with("llm.step."))
+            .count(),
+        15
+    );
+    assert_eq!(
+        trace_spans
+            .iter()
+            .filter(|span: &&DynamicTraceSpan| span.get_name().starts_with("tool."))
+            .count(),
+        19
+    );
+    assert!(trace_spans.iter().any(|span: &DynamicTraceSpan| {
+        span.get_name() == "tool.edit_file" && span.get_tone() == DynamicTone::Warning
+    }));
+    let mut previous_offset: f32 = 0.0;
+    for span in trace_spans.iter() {
+        assert!(span.get_duration_ms().is_finite() && span.get_duration_ms() >= 0.0);
+        assert!(span.get_offset_frac().is_finite());
+        assert!(span.get_width_frac().is_finite());
+        assert!((0.0..=1.0).contains(&span.get_offset_frac()));
+        assert!((0.0..=1.0).contains(&span.get_width_frac()));
+        assert!(span.get_offset_frac() >= previous_offset);
+        previous_offset = span.get_offset_frac();
+    }
     assert!(records.iter().any(|r: &AgentCallRecord| {
         r.get_category() == AgentCallCategory::ToolCall
             && r.get_source_label() == CALL_SOURCE_BUILTIN

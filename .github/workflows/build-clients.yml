@@ -28,18 +28,36 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - platform: linux
+          - platform: linux-x86_64
             os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
             ext: ''
-          - platform: macos
+            smoke: 'true'
+          - platform: linux-aarch64
+            os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            ext: ''
+            smoke: 'true'
+          - platform: macos-aarch64
             os: macos-latest
             target: aarch64-apple-darwin
             ext: ''
-          - platform: windows
+            smoke: 'true'
+          - platform: macos-x86_64
+            os: macos-latest
+            target: x86_64-apple-darwin
+            ext: ''
+            smoke: 'false'
+          - platform: windows-x86_64
             os: windows-latest
             target: x86_64-pc-windows-msvc
             ext: '.exe'
+            smoke: 'true'
+          - platform: windows-aarch64
+            os: windows-latest
+            target: aarch64-pc-windows-msvc
+            ext: '.exe'
+            smoke: 'false'
     steps:
       - name: Checkout euv-agent
         uses: actions/checkout@v4
@@ -53,30 +71,46 @@ jobs:
           hyperlane-ref: ${{ vars.HYPERLANE_REF || 'master' }}
           token: ${{ secrets.SIBLING_REPO_TOKEN }}
 
+      - name: setup python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: stable
           targets: ${{ matrix.target }}
 
+      - name: Cache Rust dependencies
+        uses: ./euv-agent/.github/actions/cache-cargo
+        with:
+          lane: clients-native-${{ matrix.target }}-release
+
       - name: Build release native client
+        id: package
         shell: bash
         run: |
           set -euo pipefail
+          VERSION="$(python -B scripts/package_version.py)"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           cargo build --release --target "${{ matrix.target }}" -p euv-agent-app --bin euv-agent
           BIN_PATH="target/${{ matrix.target }}/release/euv-agent${{ matrix.ext }}"
           test -f "${BIN_PATH}"
-          "${BIN_PATH}" --headless --software --workspace .
+          if [ "${{ matrix.smoke }}" = "true" ]; then
+            "${BIN_PATH}" --headless --software --workspace .
+          fi
           OUT_DIR="dist/client-${{ matrix.platform }}"
           mkdir -p "${OUT_DIR}"
           cp "${BIN_PATH}" "${OUT_DIR}/euv-agent${{ matrix.ext }}"
           cp README.md "${OUT_DIR}/README.md"
+          printf '%s' "$VERSION" > "${OUT_DIR}/VERSION"
           ls -lh "${OUT_DIR}"
 
       - name: Upload ${{ matrix.platform }} client artifact
         uses: actions/upload-artifact@v4
         with:
-          name: euv-agent-client-${{ matrix.platform }}
+          name: euv-agent-${{ steps.package.outputs.version }}-client-${{ matrix.platform }}
           path: euv-agent/dist/client-${{ matrix.platform }}
           if-no-files-found: error
 
@@ -107,7 +141,16 @@ jobs:
           toolchain: stable
           targets: wasm32-unknown-unknown
 
+      - name: Cache Rust dependencies
+        uses: ./euv-agent/.github/actions/cache-cargo
+        env:
+          RUSTFLAGS: '-C target-feature=+bulk-memory -C target-feature=+simd128 --cfg getrandom_backend="wasm_js"'
+          CARGO_PROFILE_RELEASE_PANIC: abort
+        with:
+          lane: clients-web-wasm32-unknown-unknown-release
+
       - name: Build release Web WASM bundle
+        id: package
         uses: ./euv-agent/.github/actions/build-web-bundle
         with:
           out-dir: dist/web
@@ -115,7 +158,7 @@ jobs:
       - name: Upload Web WASM client artifact
         uses: actions/upload-artifact@v4
         with:
-          name: euv-agent-client-web-wasm
+          name: euv-agent-${{ steps.package.outputs.workspace-version }}-client-web-wasm
           path: euv-agent/dist/web
           if-no-files-found: error
 
@@ -146,19 +189,85 @@ jobs:
           toolchain: stable
           targets: aarch64-apple-ios-sim
 
+      - name: Cache Rust dependencies
+        uses: ./euv-agent/.github/actions/cache-cargo
+        with:
+          lane: clients-ios-sim-aarch64-apple-ios-sim-release
+
       - name: Build signed release EuvAgent.app bundle
+        id: package
         run: |
           set -euo pipefail
+          VERSION="$(python3 -B scripts/package_version.py)"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           python3 scripts/build-ios-sim-app.py \
             --render hardware \
             --release \
+            --version "$VERSION" \
             --no-launch \
-            --archive dist/ios/EuvAgent-ios-sim.tar.gz
-          ls -lh dist/ios/EuvAgent-ios-sim.tar.gz
+            --archive dist/ios/EuvAgent-${VERSION}-ios-sim-arm64.tar.gz
+          test "$(tar -xOzf "dist/ios/EuvAgent-${VERSION}-ios-sim-arm64.tar.gz" EuvAgent.app/Info.plist | plutil -extract CFBundleShortVersionString raw -o - -)" = "$VERSION"
+          ls -lh dist/ios/EuvAgent-${VERSION}-ios-sim-arm64.tar.gz
 
       - name: Upload iOS Simulator client artifact
         uses: actions/upload-artifact@v4
         with:
-          name: euv-agent-client-ios-sim
-          path: euv-agent/dist/ios/EuvAgent-ios-sim.tar.gz
+          name: euv-agent-${{ steps.package.outputs.version }}-client-ios-sim-arm64
+          path: euv-agent/dist/ios/EuvAgent-${{ steps.package.outputs.version }}-ios-sim-arm64.tar.gz
+          if-no-files-found: error
+
+  build-ios-targets:
+    name: build-${{ matrix.label }}
+    runs-on: macos-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: ios-arm64
+            target: aarch64-apple-ios
+          - label: ios-sim-x86_64
+            target: x86_64-apple-ios
+    steps:
+      - name: Checkout euv-agent
+        uses: actions/checkout@v4
+        with:
+          path: euv-agent
+
+      - name: Checkout sibling workspace dependencies
+        uses: ./euv-agent/.github/actions/checkout-siblings
+        with:
+          euv-ref: master
+          hyperlane-ref: ${{ vars.HYPERLANE_REF || 'master' }}
+          token: ${{ secrets.SIBLING_REPO_TOKEN }}
+
+      - name: Install Rust iOS target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable
+          targets: ${{ matrix.target }}
+
+      - name: Cache Rust dependencies
+        uses: ./euv-agent/.github/actions/cache-cargo
+        with:
+          lane: clients-ios-${{ matrix.label }}-${{ matrix.target }}-release
+
+      - name: Build release iOS app library
+        id: package
+        run: |
+          set -euo pipefail
+          VERSION="$(python3 -B scripts/package_version.py)"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          cargo build --release --target "${{ matrix.target }}" -p euv-agent-app --lib
+          OUT_DIR="dist/ios-${{ matrix.label }}"
+          mkdir -p "${OUT_DIR}"
+          cp "target/${{ matrix.target }}/release/libeuv_agent_app.rlib" "${OUT_DIR}/"
+          printf '%s' "$VERSION" > "${OUT_DIR}/VERSION"
+          ls -lh "${OUT_DIR}"
+
+      - name: Upload ${{ matrix.label }} artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: euv-agent-${{ steps.package.outputs.version }}-client-${{ matrix.label }}
+          path: euv-agent/dist/ios-${{ matrix.label }}
           if-no-files-found: error

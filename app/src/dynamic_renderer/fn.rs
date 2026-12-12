@@ -85,6 +85,15 @@ fn map_dynamic_button_variant(variant: DynamicButtonVariant) -> EuvButtonVariant
 }
 
 /// Computes a balanced column count for `MetricGrid` rows so cards share row width evenly without leaving a single orphan card wrapped onto the last row.
+///
+/// # Arguments
+///
+/// - `usize` - Number of metric cards in the grid.
+/// - `f32` - Available viewport width in logical pixels.
+///
+/// # Returns
+///
+/// - `usize` - Balanced column count for the grid.
 fn resolve_balanced_metric_grid_columns(item_count: usize, viewport_width: f32) -> usize {
     if item_count <= 1 {
         return 1;
@@ -1746,21 +1755,19 @@ fn build_dynamic_3d_mesh(shape: Dynamic3dShape) -> (Vec<[f32; 3]>, Vec<[usize; 3
 /// - `Rect` - Canvas bounds in logical pixels.
 /// - `&[[f32; 3]]` - Precomputed 3D mesh vertices.
 /// - `&[[usize; 3]]` - Precomputed 3D mesh triangle indices.
-/// - `f32` - Camera yaw angle in radians.
-/// - `f32` - Camera pitch angle in radians.
+/// - `(f32, f32)` - Camera yaw and pitch in radians.
 /// - `Color` - Accent tint color for shaded faces and wireframe edges.
 /// - `ThemePalette` - Active theme palette for background and edge contrast.
-#[allow(clippy::too_many_arguments)]
 fn paint_dynamic_viewport_3d(
     dl: &mut DisplayList,
     bounds: Rect,
     verts: &[[f32; 3]],
     tris: &[[usize; 3]],
-    yaw: f32,
-    pitch: f32,
+    camera: (f32, f32),
     accent: Color,
     pal: ThemePalette,
 ) {
+    let (yaw, pitch): (f32, f32) = camera;
     dl.push(DrawCommand::PushClip(bounds));
     let cy: f32 = yaw.cos();
     let sy: f32 = yaw.sin();
@@ -1843,31 +1850,47 @@ fn paint_dynamic_viewport_3d(
 }
 
 /// Compares two JSON values deterministically for `DynamicLogicOp::SortItems`.
-fn compare_dynamic_json_values_ui(a: &Value, b: &Value) -> std::cmp::Ordering {
+///
+/// # Arguments
+///
+/// - `&Value` - First JSON value to compare.
+/// - `&Value` - Second JSON value to compare.
+///
+/// # Returns
+///
+/// - `cmp::Ordering` - Deterministic ascending ordering.
+fn compare_dynamic_json_values_ui(a: &Value, b: &Value) -> cmp::Ordering {
     if let (Some(na), Some(nb)) = (a.as_f64(), b.as_f64()) {
-        return na.partial_cmp(&nb).unwrap_or(std::cmp::Ordering::Equal);
+        return na.partial_cmp(&nb).unwrap_or(cmp::Ordering::Equal);
     }
     format_dynamic_value(a).cmp(&format_dynamic_value(b))
 }
 
 /// Core recursive sandboxed [`DynamicLogicOp`] executor supporting loops, functional transforms, subroutine calls, and live telemetry.
-#[allow(clippy::too_many_arguments)]
+///
+/// # Arguments
+///
+/// - `&[DynamicLogicOp]` - Ordered logic operations to execute.
+/// - `&mut BTreeMap<String, Value>` - Mutable dynamic application state.
+/// - `(&mut bool, &mut usize, &mut bool)` - Mutable dirty, step-count, and return flags.
+/// - `(Signal<BTreeMap<String, Value>>, Signal<String>)` - Reactive state and toast signals.
+/// - `&AgentClientState` - Shared client state for external effects.
+/// - `usize` - Current recursive nesting depth.
+/// - `DynamicLogicExecutionContext<'_>` - Borrowed handlers, initial state, locals, and app identity.
 fn execute_dynamic_logic_ops_inner(
     ops: &[DynamicLogicOp],
     map: &mut BTreeMap<String, Value>,
-    dirty: &mut bool,
-    steps: &mut usize,
-    returned: &mut bool,
-    app_state_sig: Signal<BTreeMap<String, Value>>,
-    toast_sig: Signal<String>,
+    counters: (&mut bool, &mut usize, &mut bool),
+    signals: (Signal<BTreeMap<String, Value>>, Signal<String>),
     state: &AgentClientState,
     depth: usize,
-    handlers: &BTreeMap<String, Vec<DynamicLogicOp>>,
-    initial_state: &BTreeMap<String, Value>,
-    repeat_locals: &BTreeMap<String, Value>,
-    app_id: &str,
-    app_title: &str,
+    context: DynamicLogicExecutionContext<'_>,
 ) {
+    let (dirty, steps, returned): (&mut bool, &mut usize, &mut bool) = counters;
+    let (app_state_sig, toast_sig): (Signal<BTreeMap<String, Value>>, Signal<String>) = signals;
+    let (handlers, initial_state, repeat_locals, app_id, app_title): DynamicLogicExecutionContext<
+        '_,
+    > = context;
     if depth > MAX_LOGIC_EXEC_DEPTH || ops.is_empty() || *returned {
         return;
     }
@@ -1882,7 +1905,7 @@ fn execute_dynamic_logic_ops_inner(
             ));
             break;
         }
-        let eval_map: std::borrow::Cow<'_, BTreeMap<String, Value>> =
+        let eval_map: Cow<'_, BTreeMap<String, Value>> =
             borrow_or_merge_dynamic_state(map, repeat_locals);
         match op {
             DynamicLogicOp::SetState { key, value } => {
@@ -2015,18 +2038,11 @@ fn execute_dynamic_logic_ops_inner(
                 execute_dynamic_logic_ops_inner(
                     branch,
                     map,
-                    dirty,
-                    steps,
-                    returned,
-                    app_state_sig,
-                    toast_sig,
+                    (&mut *dirty, &mut *steps, &mut *returned),
+                    (app_state_sig, toast_sig),
                     state,
                     depth + 1,
-                    handlers,
-                    initial_state,
-                    repeat_locals,
-                    app_id,
-                    app_title,
+                    (handlers, initial_state, repeat_locals, app_id, app_title),
                 );
             }
             DynamicLogicOp::ForEach {
@@ -2059,18 +2075,11 @@ fn execute_dynamic_logic_ops_inner(
                         execute_dynamic_logic_ops_inner(
                             body_ops,
                             map,
-                            dirty,
-                            steps,
-                            returned,
-                            app_state_sig,
-                            toast_sig,
+                            (&mut *dirty, &mut *steps, &mut *returned),
+                            (app_state_sig, toast_sig),
                             state,
                             depth + 1,
-                            handlers,
-                            initial_state,
-                            &loop_locals,
-                            app_id,
-                            app_title,
+                            (handlers, initial_state, &loop_locals, app_id, app_title),
                         );
                     }
                 }
@@ -2084,7 +2093,7 @@ fn execute_dynamic_logic_ops_inner(
                 let cap: usize = (*max_iterations).clamp(1, MAX_DYNAMIC_LOGIC_STEPS);
                 let mut iter_count: usize = 0;
                 while iter_count < cap && !*returned && *steps <= MAX_DYNAMIC_LOGIC_STEPS {
-                    let cur_eval: std::borrow::Cow<'_, BTreeMap<String, Value>> =
+                    let cur_eval: Cow<'_, BTreeMap<String, Value>> =
                         borrow_or_merge_dynamic_state(map, repeat_locals);
                     let keep_going: bool = evaluate_dynamic_expr(condition_expr, cur_eval.as_ref())
                         .map(|val: Value| value_is_truthy(&val))
@@ -2097,18 +2106,11 @@ fn execute_dynamic_logic_ops_inner(
                     execute_dynamic_logic_ops_inner(
                         body_ops,
                         map,
-                        dirty,
-                        steps,
-                        returned,
-                        app_state_sig,
-                        toast_sig,
+                        (&mut *dirty, &mut *steps, &mut *returned),
+                        (app_state_sig, toast_sig),
                         state,
                         depth + 1,
-                        handlers,
-                        initial_state,
-                        repeat_locals,
-                        app_id,
-                        app_title,
+                        (handlers, initial_state, repeat_locals, app_id, app_title),
                     );
                 }
             }
@@ -2140,7 +2142,7 @@ fn execute_dynamic_logic_ops_inner(
                         DEFAULT_REPEAT_INDEX_VAR.to_string(),
                         Value::from(idx as u64),
                     );
-                    let cur_eval: std::borrow::Cow<'_, BTreeMap<String, Value>> =
+                    let cur_eval: Cow<'_, BTreeMap<String, Value>> =
                         borrow_or_merge_dynamic_state(map, &loop_locals);
                     if evaluate_dynamic_expr(predicate_expr, cur_eval.as_ref())
                         .map(|v: Value| value_is_truthy(&v))
@@ -2184,7 +2186,7 @@ fn execute_dynamic_logic_ops_inner(
                     let _: Option<Value> = loop_locals.insert(iv.to_string(), item);
                     let _: Option<Value> =
                         loop_locals.insert(idx_v.to_string(), Value::from(idx as u64));
-                    let cur_eval: std::borrow::Cow<'_, BTreeMap<String, Value>> =
+                    let cur_eval: Cow<'_, BTreeMap<String, Value>> =
                         borrow_or_merge_dynamic_state(map, &loop_locals);
                     mapped.push(eval_dynamic_value_expr(value_expr, cur_eval.as_ref()));
                 }
@@ -2210,7 +2212,7 @@ fn execute_dynamic_logic_ops_inner(
                         } else {
                             b.get(field_trimmed).unwrap_or(&Value::Null)
                         };
-                        let ord: std::cmp::Ordering = compare_dynamic_json_values_ui(va, vb);
+                        let ord: cmp::Ordering = compare_dynamic_json_values_ui(va, vb);
                         if *descending { ord.reverse() } else { ord }
                     });
                     *dirty = true;
@@ -2228,18 +2230,11 @@ fn execute_dynamic_logic_ops_inner(
                     execute_dynamic_logic_ops_inner(
                         sub_ops,
                         map,
-                        dirty,
-                        steps,
-                        &mut sub_returned,
-                        app_state_sig,
-                        toast_sig,
+                        (&mut *dirty, &mut *steps, &mut sub_returned),
+                        (app_state_sig, toast_sig),
                         state,
                         depth + 1,
-                        handlers,
-                        initial_state,
-                        &call_locals,
-                        app_id,
-                        app_title,
+                        (handlers, initial_state, &call_locals, app_id, app_title),
                     );
                 }
             }
@@ -2329,19 +2324,24 @@ fn execute_dynamic_logic_ops_inner(
 }
 
 /// Executes a sandboxed [`DynamicLogicOp`] pipeline with full handler registry, app telemetry identity, and scoped locals.
-#[allow(clippy::too_many_arguments)]
+///
+/// # Arguments
+///
+/// - `&[DynamicLogicOp]` - Ordered logic operations to execute.
+/// - `Signal<BTreeMap<String, Value>>` - Reactive per-app state signal.
+/// - `Signal<String>` - Reactive per-app toast banner signal.
+/// - `&AgentClientState` - Shared client state for external effects.
+/// - `usize` - Current recursive nesting depth.
+/// - `DynamicLogicExecutionContext<'_>` - Handler registry, initial state, repeat locals, application ID and title.
 pub fn execute_dynamic_logic_ops_full(
     ops: &[DynamicLogicOp],
     app_state_sig: Signal<BTreeMap<String, Value>>,
     toast_sig: Signal<String>,
     state: &AgentClientState,
     depth: usize,
-    handlers: &BTreeMap<String, Vec<DynamicLogicOp>>,
-    initial_state: &BTreeMap<String, Value>,
-    repeat_locals: &BTreeMap<String, Value>,
-    app_id: &str,
-    app_title: &str,
+    context: DynamicLogicExecutionContext<'_>,
 ) {
+    let (_, _, _, app_id, app_title): DynamicLogicExecutionContext<'_> = context;
     if depth > MAX_LOGIC_EXEC_DEPTH || ops.is_empty() {
         return;
     }
@@ -2352,18 +2352,11 @@ pub fn execute_dynamic_logic_ops_full(
     execute_dynamic_logic_ops_inner(
         ops,
         &mut map,
-        &mut dirty,
-        &mut steps,
-        &mut returned,
-        app_state_sig,
-        toast_sig,
+        (&mut dirty, &mut steps, &mut returned),
+        (app_state_sig, toast_sig),
         state,
         depth,
-        handlers,
-        initial_state,
-        repeat_locals,
-        app_id,
-        app_title,
+        context,
     );
     if dirty {
         if !app_id.trim().is_empty() {
@@ -2374,6 +2367,16 @@ pub fn execute_dynamic_logic_ops_full(
 }
 
 /// Executes a sandboxed [`DynamicLogicOp`] pipeline with scoped `Repeat` locals and `initial_state` snapshot.
+///
+/// # Arguments
+///
+/// - `&[DynamicLogicOp]` - Ordered logic operations to execute.
+/// - `Signal<BTreeMap<String, Value>>` - Reactive per-app state signal.
+/// - `Signal<String>` - Reactive per-app toast banner signal.
+/// - `&AgentClientState` - Shared client state for external effects.
+/// - `usize` - Current recursive nesting depth.
+/// - `&Rc<BTreeMap<String, Value>>` - Shared initial state snapshot.
+/// - `&BTreeMap<String, Value>` - Scoped repeat locals.
 pub fn execute_dynamic_logic_ops_with_context(
     ops: &[DynamicLogicOp],
     app_state_sig: Signal<BTreeMap<String, Value>>,
@@ -2390,15 +2393,29 @@ pub fn execute_dynamic_logic_ops_with_context(
         toast_sig,
         state,
         depth,
-        &empty_handlers,
-        initial_state.as_ref(),
-        repeat_locals,
-        "",
-        "",
+        (
+            &empty_handlers,
+            initial_state.as_ref(),
+            repeat_locals,
+            "",
+            "",
+        ),
     );
 }
 
 /// Builds a rich JSON `event` object for click interactions including target identity, visible text/label, pointer coords, `Repeat` item/index, and custom payload.
+///
+/// # Arguments
+///
+/// - `&str` - Stable target identifier.
+/// - `&str` - Resolved visible label or text.
+/// - `&Event` - Native pointer event.
+/// - `&BTreeMap<String, Value>` - Scoped repeat locals.
+/// - `&Value` - Custom interaction payload.
+///
+/// # Returns
+///
+/// - `Value` - JSON click event payload.
 fn build_dynamic_click_event_value(
     target_id: &str,
     label_or_text: &str,
@@ -2412,21 +2429,27 @@ fn build_dynamic_click_event_value(
         }
         _ => (0.0, 0.0),
     };
-    let mut obj: serde_json::Map<String, Value> = serde_json::Map::new();
-    let _: Option<Value> = obj.insert("type".to_string(), Value::String("click".to_string()));
+    let mut obj: Map<String, Value> = Map::new();
     let _: Option<Value> = obj.insert(
-        "target_id".to_string(),
+        DYNAMIC_PAYLOAD_TYPE.to_string(),
+        Value::String(DYNAMIC_EVENT_CLICK.to_string()),
+    );
+    let _: Option<Value> = obj.insert(
+        DYNAMIC_PAYLOAD_TARGET_ID.to_string(),
         Value::String(target_id.to_string()),
     );
     let _: Option<Value> = obj.insert(
-        "label".to_string(),
+        DYNAMIC_PAYLOAD_LABEL.to_string(),
         Value::String(label_or_text.to_string()),
     );
-    let _: Option<Value> = obj.insert("text".to_string(), Value::String(label_or_text.to_string()));
-    let _: Option<Value> = obj.insert("x".to_string(), Value::from(f64::from(px)));
-    let _: Option<Value> = obj.insert("y".to_string(), Value::from(f64::from(py)));
+    let _: Option<Value> = obj.insert(
+        DYNAMIC_PAYLOAD_TEXT.to_string(),
+        Value::String(label_or_text.to_string()),
+    );
+    let _: Option<Value> = obj.insert(DYNAMIC_PAYLOAD_X.to_string(), Value::from(f64::from(px)));
+    let _: Option<Value> = obj.insert(DYNAMIC_PAYLOAD_Y.to_string(), Value::from(f64::from(py)));
     if !payload.is_null() {
-        let _: Option<Value> = obj.insert("payload".to_string(), payload.clone());
+        let _: Option<Value> = obj.insert(DYNAMIC_PAYLOAD_PAYLOAD.to_string(), payload.clone());
     }
     if let Some(item_v) = repeat_locals.get(DEFAULT_REPEAT_ITEM_VAR) {
         let _: Option<Value> = obj.insert(DEFAULT_REPEAT_ITEM_VAR.to_string(), item_v.clone());
@@ -2438,17 +2461,22 @@ fn build_dynamic_click_event_value(
 }
 
 /// Attaches a click telemetry and optional handler listener to a mounted dynamic scene node.
-#[allow(clippy::too_many_arguments)]
+///
+/// # Arguments
+///
+/// - `NodeId` - Mounted scene node receiving the listener.
+/// - `(&str, &str, &str, Value)` - Target identifier, label template, action, and payload.
+/// - `(Signal<BTreeMap<String, Value>>, Signal<String>)` - Reactive state and toast signals.
+/// - `&DynamicNodeCtxMaps` - Shared handler, initial-state, local, and identity maps.
+/// - `&AgentClientState` - Shared client state for telemetry and effects.
 fn attach_dynamic_click_listener(
     node_id: NodeId,
-    target_id: &str,
-    label_tpl: &str,
-    on_click_action: &str,
-    payload: Value,
+    interaction: (&str, &str, &str, Value),
     signals: (Signal<BTreeMap<String, Value>>, Signal<String>),
     ctx_maps: &DynamicNodeCtxMaps,
     state: &AgentClientState,
 ) {
+    let (target_id, label_tpl, on_click_action, payload): (&str, &str, &str, Value) = interaction;
     let clean_action: String = on_click_action.trim().to_string();
     let clean_id: String = target_id.trim().to_string();
     if clean_action.is_empty() && clean_id.is_empty() {
@@ -2464,7 +2492,7 @@ fn attach_dynamic_click_listener(
     let mut ctx: Context = current_context();
     ctx.on_click(node_id, move |ev: &Event| {
         let cur_state: BTreeMap<String, Value> = app_state_sig.get_untracked();
-        let merged: std::borrow::Cow<'_, BTreeMap<String, Value>> =
+        let merged: Cow<'_, BTreeMap<String, Value>> =
             borrow_or_merge_dynamic_state(&cur_state, &locals_c);
         let resolved_label: String = if lbl_owned.contains("{{") {
             interpolate_dynamic_template(&lbl_owned, merged.as_ref())
@@ -2476,7 +2504,7 @@ fn attach_dynamic_click_listener(
         let _: DynamicUiEventRecord = st_c.record_dynamic_ui_event(
             &app_meta_c.0,
             &app_meta_c.1,
-            "click",
+            DYNAMIC_EVENT_CLICK,
             &clean_id,
             &resolved_label,
             event_val.clone(),
@@ -2485,19 +2513,23 @@ fn attach_dynamic_click_listener(
             && let Some(ops) = handlers_c.get(&clean_action)
         {
             let mut click_locals: BTreeMap<String, Value> = (*locals_c).clone();
-            let _: Option<Value> = click_locals.insert("event".to_string(), event_val.clone());
-            let _: Option<Value> = click_locals.insert("$event".to_string(), event_val);
+            let _: Option<Value> =
+                click_locals.insert(DYNAMIC_EVENT_VAR.to_string(), event_val.clone());
+            let _: Option<Value> =
+                click_locals.insert(DYNAMIC_EVENT_DOLLAR_VAR.to_string(), event_val);
             execute_dynamic_logic_ops_full(
                 ops,
                 app_state_sig,
                 toast_sig,
                 &st_c,
                 0,
-                &handlers_c,
-                &init_c,
-                &click_locals,
-                &app_meta_c.0,
-                &app_meta_c.1,
+                (
+                    &handlers_c,
+                    &init_c,
+                    &click_locals,
+                    &app_meta_c.0,
+                    &app_meta_c.1,
+                ),
             );
         }
     });
@@ -2860,10 +2892,7 @@ fn mount_euv_dynamic_node(
             append_dynamic_children(col_node, &mounted);
             attach_dynamic_click_listener(
                 col_node,
-                id,
-                id,
-                on_click_action,
-                Value::Null,
+                (id, id, on_click_action, Value::Null),
                 (app_state_sig, toast_sig),
                 &shared_maps,
                 state,
@@ -2908,10 +2937,7 @@ fn mount_euv_dynamic_node(
             append_dynamic_children(row_node, &mounted);
             attach_dynamic_click_listener(
                 row_node,
-                id,
-                id,
-                on_click_action,
-                Value::Null,
+                (id, id, on_click_action, Value::Null),
                 (app_state_sig, toast_sig),
                 &shared_maps,
                 state,
@@ -2961,7 +2987,7 @@ fn mount_euv_dynamic_node(
                     return title_tpl.clone();
                 }
                 let st_snap: BTreeMap<String, Value> = app_state_sig.get();
-                let merged: std::borrow::Cow<'_, BTreeMap<String, Value>> =
+                let merged: Cow<'_, BTreeMap<String, Value>> =
                     borrow_or_merge_dynamic_state(&st_snap, &title_locals);
                 interpolate_dynamic_template(&title_tpl, merged.as_ref())
             };
@@ -2970,7 +2996,7 @@ fn mount_euv_dynamic_node(
                     return sub_tpl.clone();
                 }
                 let st_snap: BTreeMap<String, Value> = app_state_sig.get();
-                let merged: std::borrow::Cow<'_, BTreeMap<String, Value>> =
+                let merged: Cow<'_, BTreeMap<String, Value>> =
                     borrow_or_merge_dynamic_state(&st_snap, &sub_locals);
                 interpolate_dynamic_template(&sub_tpl, merged.as_ref())
             };
@@ -3002,10 +3028,7 @@ fn mount_euv_dynamic_node(
             let click_lbl: &str = if !title.trim().is_empty() { title } else { id };
             attach_dynamic_click_listener(
                 card_node,
-                id,
-                click_lbl,
-                on_click_action,
-                Value::Null,
+                (id, click_lbl, on_click_action, Value::Null),
                 (app_state_sig, toast_sig),
                 &shared_maps,
                 state,
@@ -3209,7 +3232,7 @@ fn mount_euv_dynamic_node(
             } else if !scroll_state_key.trim().is_empty() {
                 scroll_state_key.trim().to_string()
             } else {
-                "scroll".to_string()
+                DYNAMIC_EVENT_SCROLL.to_string()
             };
             let scroll_key_owned: String = scroll_state_key.trim().to_string();
             let scroll_action_owned: String = on_scroll_action.trim().to_string();
@@ -3255,9 +3278,11 @@ fn mount_euv_dynamic_node(
                     &target_id_owned,
                     metrics,
                 );
-                let mut payload_map: serde_json::Map<String, Value> = serde_json::Map::new();
-                let _: Option<Value> =
-                    payload_map.insert("type".to_string(), Value::String("scroll".to_string()));
+                let mut payload_map: Map<String, Value> = Map::new();
+                let _: Option<Value> = payload_map.insert(
+                    "type".to_string(),
+                    Value::String(DYNAMIC_EVENT_SCROLL.to_string()),
+                );
                 let _: Option<Value> = payload_map.insert(
                     "target_id".to_string(),
                     Value::String(target_id_owned.clone()),
@@ -3284,7 +3309,7 @@ fn mount_euv_dynamic_node(
                 let _: DynamicUiEventRecord = st_sc.record_dynamic_ui_event(
                     &meta_sc.0,
                     &meta_sc.1,
-                    "scroll",
+                    DYNAMIC_EVENT_SCROLL,
                     &target_id_owned,
                     "",
                     scroll_event_val.clone(),
@@ -3300,19 +3325,16 @@ fn mount_euv_dynamic_node(
                 {
                     let mut sc_locals: BTreeMap<String, Value> = (*locals_sc).clone();
                     let _: Option<Value> =
-                        sc_locals.insert("event".to_string(), scroll_event_val.clone());
-                    let _: Option<Value> = sc_locals.insert("$event".to_string(), scroll_event_val);
+                        sc_locals.insert(DYNAMIC_EVENT_VAR.to_string(), scroll_event_val.clone());
+                    let _: Option<Value> =
+                        sc_locals.insert(DYNAMIC_EVENT_DOLLAR_VAR.to_string(), scroll_event_val);
                     execute_dynamic_logic_ops_full(
                         ops,
                         app_state_sig,
                         toast_sig,
                         &st_sc,
                         0,
-                        &handlers_sc,
-                        &init_sc,
-                        &sc_locals,
-                        &meta_sc.0,
-                        &meta_sc.1,
+                        (&handlers_sc, &init_sc, &sc_locals, &meta_sc.0, &meta_sc.1),
                     );
                 }
             });
@@ -3350,7 +3372,7 @@ fn mount_euv_dynamic_node(
             let txt_node: NodeId = if is_dynamic {
                 let text_closure = move || -> String {
                     let st_snap: BTreeMap<String, Value> = app_state_sig.get();
-                    let merged: std::borrow::Cow<'_, BTreeMap<String, Value>> =
+                    let merged: Cow<'_, BTreeMap<String, Value>> =
                         borrow_or_merge_dynamic_state(&st_snap, &txt_locals);
                     interpolate_dynamic_template(&tpl, merged.as_ref())
                 };
@@ -3370,10 +3392,7 @@ fn mount_euv_dynamic_node(
             };
             attach_dynamic_click_listener(
                 txt_node,
-                id,
-                text,
-                on_click_action,
-                Value::Null,
+                (id, text, on_click_action, Value::Null),
                 (app_state_sig, toast_sig),
                 &shared_maps,
                 state,
@@ -3399,7 +3418,7 @@ fn mount_euv_dynamic_node(
                 let hd_locals: Rc<BTreeMap<String, Value>> = Rc::clone(&repeat_locals);
                 let hd_closure = move || -> String {
                     let st_snap: BTreeMap<String, Value> = app_state_sig.get();
-                    let merged: std::borrow::Cow<'_, BTreeMap<String, Value>> =
+                    let merged: Cow<'_, BTreeMap<String, Value>> =
                         borrow_or_merge_dynamic_state(&st_snap, &hd_locals);
                     interpolate_dynamic_template(&tpl, merged.as_ref())
                 };
@@ -3442,7 +3461,7 @@ fn mount_euv_dynamic_node(
                 let lbl_locals: Rc<BTreeMap<String, Value>> = Rc::clone(&repeat_locals);
                 let lbl_closure = move || -> String {
                     let st_snap: BTreeMap<String, Value> = app_state_sig.get();
-                    let merged: std::borrow::Cow<'_, BTreeMap<String, Value>> =
+                    let merged: Cow<'_, BTreeMap<String, Value>> =
                         borrow_or_merge_dynamic_state(&st_snap, &lbl_locals);
                     interpolate_dynamic_template(&tpl, merged.as_ref())
                 };
@@ -3462,10 +3481,7 @@ fn mount_euv_dynamic_node(
             };
             attach_dynamic_click_listener(
                 badge_node,
-                id,
-                label,
-                on_click_action,
-                Value::Null,
+                (id, label, on_click_action, Value::Null),
                 (app_state_sig, toast_sig),
                 &shared_maps,
                 state,
@@ -3858,7 +3874,7 @@ fn mount_euv_dynamic_node(
             payload,
         } => {
             let init_state_snap: BTreeMap<String, Value> = app_state_sig.get_untracked();
-            let init_merged: std::borrow::Cow<'_, BTreeMap<String, Value>> =
+            let init_merged: Cow<'_, BTreeMap<String, Value>> =
                 borrow_or_merge_dynamic_state(&init_state_snap, &repeat_locals);
             let init_label: String = interpolate_dynamic_template(label, init_merged.as_ref());
             let clean_label: String = if init_label.trim().is_empty() {
@@ -3905,20 +3921,16 @@ fn mount_euv_dynamic_node(
                         if let Some(ops) = handlers_btn.get(&action_owned) {
                             let mut click_locals: BTreeMap<String, Value> = (*locals_btn).clone();
                             let _: Option<Value> =
-                                click_locals.insert("event".to_string(), event_val.clone());
+                            click_locals.insert(DYNAMIC_EVENT_VAR.to_string(), event_val.clone());
                             let _: Option<Value> =
-                                click_locals.insert("$event".to_string(), event_val);
+                            click_locals.insert(DYNAMIC_EVENT_DOLLAR_VAR.to_string(), event_val);
                             execute_dynamic_logic_ops_full(
                                 ops,
                                 app_state_sig,
                                 toast_sig,
                                 &st_btn,
                                 0,
-                                &handlers_btn,
-                                &init_btn,
-                                &click_locals,
-                                &meta_btn.0,
-                                &meta_btn.1,
+                                (&handlers_btn, &init_btn, &click_locals, &meta_btn.0, &meta_btn.1),
                             );
                         }
                     }
@@ -4209,7 +4221,7 @@ fn mount_euv_dynamic_node(
             let meta_c: Rc<(String, String)> = Rc::clone(&app_meta);
             let st_c: AgentClientState = state.clone();
             let init_snap: BTreeMap<String, Value> = app_state_sig.get_untracked();
-            let init_merged: std::borrow::Cow<'_, BTreeMap<String, Value>> =
+            let init_merged: Cow<'_, BTreeMap<String, Value>> =
                 borrow_or_merge_dynamic_state(&init_snap, &locals_c);
             let init_ok: bool = evaluate_dynamic_expr(&cond_expr, init_merged.as_ref())
                 .map(|val: Value| value_is_truthy(&val))
@@ -4220,7 +4232,7 @@ fn mount_euv_dynamic_node(
             let (cond_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
                 Effect::new(move || {
                     let st_now: BTreeMap<String, Value> = app_state_sig.get();
-                    let merged: std::borrow::Cow<'_, BTreeMap<String, Value>> =
+                    let merged: Cow<'_, BTreeMap<String, Value>> =
                         borrow_or_merge_dynamic_state(&st_now, &locals_eff);
                     let ok: bool = evaluate_dynamic_expr(&cond_expr_eff, merged.as_ref())
                         .map(|val: Value| value_is_truthy(&val))
@@ -4297,7 +4309,7 @@ fn mount_euv_dynamic_node(
             let meta_r: Rc<(String, String)> = Rc::clone(&app_meta);
             let st_r: AgentClientState = state.clone();
             let init_snap: BTreeMap<String, Value> = app_state_sig.get_untracked();
-            let init_merged: std::borrow::Cow<'_, BTreeMap<String, Value>> =
+            let init_merged: Cow<'_, BTreeMap<String, Value>> =
                 borrow_or_merge_dynamic_state(&init_snap, &parent_locals);
             let init_items: Vec<Value> =
                 lookup_dynamic_state_path(&key_owned, init_merged.as_ref())
@@ -4310,7 +4322,7 @@ fn mount_euv_dynamic_node(
             let (repeat_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
                 Effect::new(move || {
                     let st_now: BTreeMap<String, Value> = app_state_sig.get();
-                    let merged: std::borrow::Cow<'_, BTreeMap<String, Value>> =
+                    let merged: Cow<'_, BTreeMap<String, Value>> =
                         borrow_or_merge_dynamic_state(&st_now, &locals_eff);
                     let next_items: Vec<Value> =
                         lookup_dynamic_state_path(&key_eff, merged.as_ref())
@@ -4335,7 +4347,7 @@ fn mount_euv_dynamic_node(
                         Text::Overflow(TextOverflow::Wrap)
                     };
                     let st_now: BTreeMap<String, Value> = app_state_sig.get_untracked();
-                    let merged: std::borrow::Cow<'_, BTreeMap<String, Value>> =
+                    let merged: Cow<'_, BTreeMap<String, Value>> =
                         borrow_or_merge_dynamic_state(&st_now, &parent_locals);
                     let empty_str: String =
                         interpolate_dynamic_template(&empty_owned, merged.as_ref());
@@ -4406,7 +4418,7 @@ fn mount_euv_dynamic_node(
                 let lp: ThemePalette = tok_now.get_palette();
                 let lg: ThemeGeometry = tok_now.get_geometry();
                 let st_snap: BTreeMap<String, Value> = app_state_sig.get();
-                let merged: std::borrow::Cow<'_, BTreeMap<String, Value>> =
+                let merged: Cow<'_, BTreeMap<String, Value>> =
                     borrow_or_merge_dynamic_state(&st_snap, &locals_s);
                 let exp_lbl: String = interpolate_dynamic_template(&lbl_tpl, merged.as_ref());
                 let exp_val: String = interpolate_dynamic_template(&val_tpl, merged.as_ref());
@@ -4493,10 +4505,7 @@ fn mount_euv_dynamic_node(
             let click_lbl: &str = if !label.trim().is_empty() { label } else { id };
             attach_dynamic_click_listener(
                 stat_node,
-                id,
-                click_lbl,
-                on_click_action,
-                Value::Null,
+                (id, click_lbl, on_click_action, Value::Null),
                 (app_state_sig, toast_sig),
                 &shared_maps,
                 state,
@@ -4863,8 +4872,7 @@ fn mount_euv_dynamic_node(
                     bounds,
                     &mesh_verts,
                     &mesh_tris,
-                    yaw_sig.get_untracked(),
-                    pitch_sig.get_untracked(),
+                    (yaw_sig.get_untracked(), pitch_sig.get_untracked()),
                     accent,
                     lp,
                 );

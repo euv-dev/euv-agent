@@ -2078,20 +2078,20 @@ fn eval_dynamic_index_with_state(
 ///
 /// # Returns
 ///
-/// - `std::borrow::Cow<'a, BTreeMap<String, serde_json::Value>>` - Zero-clone borrowed map when `locals` is empty.
+/// - `Cow<'a, BTreeMap<String, serde_json::Value>>` - Zero-clone borrowed map when `locals` is empty.
 #[must_use]
 pub fn borrow_or_merge_dynamic_state<'a>(
     state: &'a BTreeMap<String, serde_json::Value>,
     locals: &BTreeMap<String, serde_json::Value>,
-) -> std::borrow::Cow<'a, BTreeMap<String, serde_json::Value>> {
+) -> Cow<'a, BTreeMap<String, serde_json::Value>> {
     if locals.is_empty() {
-        std::borrow::Cow::Borrowed(state)
+        Cow::Borrowed(state)
     } else {
         let mut merged: BTreeMap<String, serde_json::Value> = state.clone();
         for (k, v) in locals.iter() {
             let _: Option<serde_json::Value> = merged.insert(k.clone(), v.clone());
         }
-        std::borrow::Cow::Owned(merged)
+        Cow::Owned(merged)
     }
 }
 
@@ -2124,10 +2124,7 @@ pub fn execute_dynamic_logic_pipeline(
     let err: Option<String> = execute_dynamic_logic_slice(
         ops,
         &mut state,
-        handlers,
-        initial_state,
-        locals,
-        app_id,
+        (handlers, initial_state, locals, app_id),
         0,
         &mut steps,
         &mut report,
@@ -2140,18 +2137,15 @@ pub fn execute_dynamic_logic_pipeline(
 }
 
 /// Internal recursive bounded executor for [`execute_dynamic_logic_pipeline`].
-#[allow(clippy::too_many_arguments)]
 fn execute_dynamic_logic_slice(
     ops: &[DynamicLogicOp],
     state: &mut BTreeMap<String, serde_json::Value>,
-    handlers: &BTreeMap<String, Vec<DynamicLogicOp>>,
-    initial_state: &BTreeMap<String, serde_json::Value>,
-    locals: &BTreeMap<String, serde_json::Value>,
-    app_id: &str,
+    context: DynamicLogicExecutionContext<'_>,
     depth: usize,
     steps: &mut usize,
     report: &mut DynamicLogicExecutionReport,
 ) -> Result<(), String> {
+    let (handlers, initial_state, locals, app_id): DynamicLogicExecutionContext<'_> = context;
     if depth > 12 {
         return Err(ERR_DYNAMIC_EXPR_DEPTH.to_string());
     }
@@ -2160,7 +2154,7 @@ fn execute_dynamic_logic_slice(
         if *steps > MAX_DYNAMIC_LOGIC_STEPS {
             return Err(ERR_DYNAMIC_LOGIC_STEP_LIMIT.to_string());
         }
-        let eval_map: std::borrow::Cow<'_, BTreeMap<String, serde_json::Value>> =
+        let eval_map: Cow<'_, BTreeMap<String, serde_json::Value>> =
             borrow_or_merge_dynamic_state(state, locals);
         match op {
             DynamicLogicOp::SetState { key, value } => {
@@ -2204,10 +2198,7 @@ fn execute_dynamic_logic_slice(
                 execute_dynamic_logic_slice(
                     branch,
                     state,
-                    handlers,
-                    initial_state,
-                    locals,
-                    app_id,
+                    (handlers, initial_state, locals, app_id),
                     depth + 1,
                     steps,
                     report,
@@ -2244,10 +2235,7 @@ fn execute_dynamic_logic_slice(
                     execute_dynamic_logic_slice(
                         body_ops,
                         state,
-                        handlers,
-                        initial_state,
-                        &child_locals,
-                        app_id,
+                        (handlers, initial_state, &child_locals, app_id),
                         depth + 1,
                         steps,
                         report,
@@ -2263,7 +2251,7 @@ fn execute_dynamic_logic_slice(
                 let cap: usize = (*max_iterations).clamp(1, MAX_DYNAMIC_LOGIC_STEPS);
                 for _ in 0..cap {
                     let cond_ok: bool = {
-                        let loop_map: std::borrow::Cow<'_, BTreeMap<String, serde_json::Value>> =
+                        let loop_map: Cow<'_, BTreeMap<String, serde_json::Value>> =
                             borrow_or_merge_dynamic_state(state, locals);
                         evaluate_dynamic_expr(condition_expr, &loop_map)
                             .map(|val: serde_json::Value| value_is_truthy(&val))
@@ -2275,10 +2263,7 @@ fn execute_dynamic_logic_slice(
                     execute_dynamic_logic_slice(
                         body_ops,
                         state,
-                        handlers,
-                        initial_state,
-                        locals,
-                        app_id,
+                        (handlers, initial_state, locals, app_id),
                         depth + 1,
                         steps,
                         report,
@@ -2315,7 +2300,7 @@ fn execute_dynamic_logic_slice(
                         DEFAULT_REPEAT_INDEX_VAR.to_string(),
                         serde_json::Value::from(idx as u64),
                     );
-                    let pred_map: std::borrow::Cow<'_, BTreeMap<String, serde_json::Value>> =
+                    let pred_map: Cow<'_, BTreeMap<String, serde_json::Value>> =
                         borrow_or_merge_dynamic_state(state, &item_locals);
                     if evaluate_dynamic_expr(predicate_expr, &pred_map)
                         .map(|v: serde_json::Value| value_is_truthy(&v))
@@ -2360,7 +2345,7 @@ fn execute_dynamic_logic_slice(
                     let _: Option<serde_json::Value> = item_locals.insert(iv.to_string(), item);
                     let _: Option<serde_json::Value> =
                         item_locals.insert(idxv.to_string(), serde_json::Value::from(idx as u64));
-                    let map_env: std::borrow::Cow<'_, BTreeMap<String, serde_json::Value>> =
+                    let map_env: Cow<'_, BTreeMap<String, serde_json::Value>> =
                         borrow_or_merge_dynamic_state(state, &item_locals);
                     mapped.push(eval_dynamic_value_expr_with_state(value_expr, &map_env));
                 }
@@ -2470,10 +2455,7 @@ fn execute_dynamic_logic_slice(
                     execute_dynamic_logic_slice(
                         sub_ops,
                         state,
-                        handlers,
-                        initial_state,
-                        &sub_locals,
-                        app_id,
+                        (handlers, initial_state, &sub_locals, app_id),
                         depth + 1,
                         steps,
                         report,

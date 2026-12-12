@@ -2390,13 +2390,22 @@ impl AgentClientState {
     /// - `&str` - Conversation thread identifier.
     /// - `ThreadSidebarRuntime` - Next sidebar runtime status snapshot.
     fn set_thread_run_state(&self, thread_id: &str, runtime: ThreadSidebarRuntime) {
+        let next_status: ThreadRunStatus = runtime.get_status();
+        let next_secs: u64 = runtime.get_elapsed_secs();
+        let unchanged_active: bool = next_status.is_active()
+            && self.get_thread_run_states().with_ref(
+                |states: &BTreeMap<String, ThreadSidebarRuntime>| {
+                    states.get(thread_id) == Some(&runtime)
+                },
+            );
+        if unchanged_active {
+            return;
+        }
         let mut states: BTreeMap<String, ThreadSidebarRuntime> =
             self.get_thread_run_states().get_untracked();
         let prev_status: Option<ThreadRunStatus> = states
             .get(thread_id)
             .map(|item: &ThreadSidebarRuntime| item.get_status());
-        let next_status: ThreadRunStatus = runtime.get_status();
-        let next_secs: u64 = runtime.get_elapsed_secs();
         let _: Option<ThreadSidebarRuntime> = states.insert(thread_id.to_string(), runtime);
         let _: bool = self.get_thread_run_states().set_if_changed(states);
         if prev_status != Some(next_status) || !next_status.is_active() {
@@ -2450,27 +2459,35 @@ impl AgentClientState {
             if snapshots.is_empty() {
                 return false;
             }
+            let any_changed: bool = self.get_thread_run_states().with_ref(
+                |states: &BTreeMap<String, ThreadSidebarRuntime>| {
+                    snapshots
+                        .iter()
+                        .any(|(tid, elapsed_secs, hint): &(String, u64, String)| {
+                            states.get(tid).is_none_or(|cur: &ThreadSidebarRuntime| {
+                                cur.get_status() != ThreadRunStatus::Running
+                                    || cur.get_elapsed_secs() != *elapsed_secs
+                                    || cur.get_pending_approval_count() != 0
+                                    || cur.get_active_tool_hint().as_str() != hint.as_str()
+                            })
+                        })
+                },
+            );
+            if !any_changed {
+                return false;
+            }
             let mut states: BTreeMap<String, ThreadSidebarRuntime> =
                 self.get_thread_run_states().get_untracked();
-            let mut any_changed: bool = false;
             for (tid, elapsed_secs, hint) in snapshots.into_iter() {
                 let next_rt: ThreadSidebarRuntime =
                     ThreadSidebarRuntime::new(ThreadRunStatus::Running, elapsed_secs, 0, hint);
-                let differs: bool = states
-                    .get(&tid)
-                    .is_none_or(|cur: &ThreadSidebarRuntime| cur != &next_rt);
-                if differs {
-                    let _: Option<ThreadSidebarRuntime> = states.insert(tid, next_rt);
-                    any_changed = true;
-                }
+                let _: Option<ThreadSidebarRuntime> = states.insert(tid, next_rt);
             }
-            if any_changed {
-                let _: bool = self.get_thread_run_states().set_if_changed(states);
-                if self.get_composer_streaming().get_untracked() {
-                    self.refresh_composer_telemetry();
-                }
+            let _: bool = self.get_thread_run_states().set_if_changed(states);
+            if self.get_composer_streaming().get_untracked() {
+                self.refresh_composer_telemetry();
             }
-            any_changed
+            true
         }
     }
 
@@ -3137,9 +3154,7 @@ impl AgentClientState {
         );
         #[cfg(not(target_arch = "wasm32"))]
         self.dispatch_remote_chat_cancel_async(&active_id);
-        if voice_call_bound
-            && let Some(ctrl) = self.voice_call_controller_for_thread(&active_id)
-        {
+        if voice_call_bound && let Some(ctrl) = self.voice_call_controller_for_thread(&active_id) {
             let _: VoiceCallSnapshot = ctrl.interrupt_ai_speech();
             self.sync_voice_call_snapshot();
         }
@@ -3247,6 +3262,7 @@ impl AgentClientState {
         {
             self.adopt_legacy_test_llm_slot();
             let cc_handled: bool = self.poll_client_control_requests();
+            let active_id: String = self.get_active_thread_id().get_untracked();
             let mut live_ticks: Vec<LiveThreadTick> = Vec::new();
             let mut finished_turns: Vec<FinishedThreadTurn> = Vec::new();
             {
@@ -3348,25 +3364,79 @@ impl AgentClientState {
                                 }
                             }
                         }
+                        let has_delta: bool = !delta_chunk.is_empty();
+                        let has_reasoning: bool = !reasoning_chunk.is_empty();
+                        let has_calls: bool = !call_events.is_empty();
+                        let has_blocks: bool = !newly_mounted_blocks.is_empty();
+                        let timeline_changed: bool =
+                            (has_delta || has_reasoning) || (has_calls || has_blocks);
+                        let had_events: bool = timeline_changed
+                            || live_charter_update.is_some()
+                            || live_metrics_update.is_some()
+                            || tool_notice.is_some();
+                        let elapsed_secs: u64 = run.get_started_at().elapsed().as_secs();
+                        let runtime_changed: bool = self.get_thread_run_states().with_ref(
+                            |states: &BTreeMap<String, ThreadSidebarRuntime>| {
+                                states.get(&tid).is_none_or(|cur: &ThreadSidebarRuntime| {
+                                    cur.get_status() != ThreadRunStatus::Running
+                                        || cur.get_elapsed_secs() != elapsed_secs
+                                        || cur.get_pending_approval_count() != 0
+                                        || cur.get_active_tool_hint()
+                                            != run.get_active_tool_hint().as_str()
+                                })
+                            },
+                        );
+                        if completed_outcome.is_none() && !had_events && !runtime_changed {
+                            continue;
+                        }
                         if completed_outcome.is_none() {
+                            let is_foreground: bool = tid.as_str() == active_id.as_str();
+                            let streaming_text_snap: String =
+                                if is_foreground && (has_delta || has_calls) {
+                                    run.get_streaming_text().clone()
+                                } else {
+                                    String::new()
+                                };
+                            let streaming_reasoning_snap: String = if is_foreground && has_reasoning
+                            {
+                                run.get_streaming_reasoning().clone()
+                            } else {
+                                String::new()
+                            };
+                            let live_calls_snap: Vec<AgentCallRecord> =
+                                if is_foreground && has_calls {
+                                    run.get_live_call_records().clone()
+                                } else {
+                                    Vec::new()
+                                };
+                            let streaming_dynamic_blocks_snap: Vec<DynamicUiBlock> =
+                                if is_foreground && has_blocks {
+                                    run.get_streaming_dynamic_blocks().clone()
+                                } else {
+                                    Vec::new()
+                                };
+                            let live_timeline_snap: Vec<ChatTimelineSegment> =
+                                if is_foreground && timeline_changed {
+                                    run.get_live_timeline().clone()
+                                } else {
+                                    Vec::new()
+                                };
                             live_tick_opt = Some(LiveThreadTick {
                                 thread_id: tid.clone(),
-                                delta_chunk: delta_chunk.clone(),
-                                reasoning_chunk: reasoning_chunk.clone(),
-                                tool_notice,
-                                call_events: call_events.clone(),
-                                live_charter_update: live_charter_update.clone(),
-                                live_metrics_update: live_metrics_update.clone(),
-                                newly_mounted_blocks: newly_mounted_blocks.clone(),
-                                streaming_text_snap: run.get_streaming_text().clone(),
-                                streaming_reasoning_snap: run.get_streaming_reasoning().clone(),
-                                live_calls_snap: run.get_live_call_records().clone(),
-                                streaming_dynamic_blocks_snap: run
-                                    .get_streaming_dynamic_blocks()
-                                    .clone(),
-                                live_timeline_snap: run.get_live_timeline().clone(),
+                                delta_chunk: take(&mut delta_chunk),
+                                reasoning_chunk: take(&mut reasoning_chunk),
+                                tool_notice: tool_notice.take(),
+                                call_events: take(&mut call_events),
+                                live_charter_update: live_charter_update.take(),
+                                live_metrics_update: live_metrics_update.take(),
+                                newly_mounted_blocks: take(&mut newly_mounted_blocks),
+                                streaming_text_snap,
+                                streaming_reasoning_snap,
+                                live_calls_snap,
+                                streaming_dynamic_blocks_snap,
+                                live_timeline_snap,
                                 active_tool_hint: run.get_active_tool_hint().clone(),
-                                elapsed_secs: run.get_started_at().elapsed().as_secs(),
+                                elapsed_secs,
                                 voice_call_bound: run.get_voice_call_bound(),
                             });
                         }
@@ -3400,7 +3470,6 @@ impl AgentClientState {
                 }
             }
             let mut changed: bool = cc_handled;
-            let active_id: String = self.get_active_thread_id().get_untracked();
             for tick in live_ticks.into_iter() {
                 let LiveThreadTick {
                     thread_id,
@@ -3449,12 +3518,16 @@ impl AgentClientState {
                     ),
                 );
                 let has_call_events: bool = !call_events.is_empty();
-                let mut refresh_prog_needed: bool = false;
-                for (finished_call, rec) in call_events.into_iter() {
-                    if finished_call && rec.get_category() == AgentCallCategory::SkillLoad {
-                        refresh_prog_needed = true;
-                    }
-                    self.upsert_call_record_for_thread(&thread_id, rec);
+                let refresh_prog_needed: bool =
+                    call_events
+                        .iter()
+                        .any(|(finished_call, rec): &(bool, AgentCallRecord)| {
+                            *finished_call && rec.get_category() == AgentCallCategory::SkillLoad
+                        });
+                if has_call_events
+                    && self.upsert_call_records_for_thread_deferred(&thread_id, call_events)
+                {
+                    self.sync_active_thread_snapshot();
                 }
                 if refresh_prog_needed {
                     self.rescan_progressive_rules();
@@ -3488,7 +3561,11 @@ impl AgentClientState {
                         || !reasoning_chunk.is_empty()
                         || has_call_events
                         || has_new_dynamic_blocks;
-                    let text_for_cp: String = streaming_text_snap.clone();
+                    let text_for_cp: String = if has_call_events {
+                        streaming_text_snap.clone()
+                    } else {
+                        String::new()
+                    };
                     let calls_count_for_cp: usize = live_calls_snap.len();
                     if !delta_chunk.is_empty() {
                         let _: bool = self.get_streaming_msg_content().set(streaming_text_snap);
@@ -4685,19 +4762,25 @@ impl AgentClientState {
 
     /// Recomputes and updates `composer_telemetry` displayed directly to the left of the Send button.
     pub fn refresh_composer_telemetry(&self) {
-        let messages: Vec<ChatMessageData> = self.get_chat_messages().get_untracked();
         let streaming: bool = self.get_composer_streaming().get_untracked();
-        let stream_buf: String = self.get_streaming_msg_content().get_untracked();
         let stream_est: u64 = if streaming {
-            Self::estimate_text_tokens(stream_buf.as_str())
+            self.get_streaming_msg_content()
+                .with_ref(|stream_buf: &String| Self::estimate_text_tokens(stream_buf.as_str()))
         } else {
             0
         };
-        let est_ctx: u64 = messages
-            .iter()
-            .map(|m: &ChatMessageData| Self::estimate_text_tokens(m.get_content().as_str()))
-            .sum::<u64>()
-            .saturating_add(stream_est);
+        let (est_ctx, messages_empty): (u64, bool) =
+            self.get_chat_messages()
+                .with_ref(|messages: &Vec<ChatMessageData>| {
+                    let estimated: u64 = messages
+                        .iter()
+                        .map(|m: &ChatMessageData| {
+                            Self::estimate_text_tokens(m.get_content().as_str())
+                        })
+                        .sum::<u64>()
+                        .saturating_add(stream_est);
+                    (estimated, messages.is_empty())
+                });
         let last_ctx: u64 = self.get_last_context_tokens().get();
         let ctx_tokens: u64 = last_ctx.max(est_ctx);
         let total_tokens: u64 = self
@@ -4710,7 +4793,7 @@ impl AgentClientState {
         } else {
             self.get_last_turn_elapsed_ms().get()
         };
-        if !streaming && messages.is_empty() && total_tokens == 0 && elapsed_ms == 0 {
+        if !streaming && messages_empty && total_tokens == 0 && elapsed_ms == 0 {
             let _: bool = self.get_composer_telemetry().set_if_changed(String::new());
             return;
         }
@@ -5425,10 +5508,19 @@ impl AgentClientState {
     ///
     /// - `AgentCallRecord` - Live or completed execution trace record.
     pub fn upsert_call_record(&self, record: AgentCallRecord) {
+        self.upsert_call_record_deferred(record);
+        self.sync_active_thread_snapshot();
+    }
+
+    /// Updates the active reactive call trace without synchronizing or persisting the whole thread snapshot.
+    ///
+    /// # Arguments
+    ///
+    /// - `AgentCallRecord` - Live or completed execution trace record.
+    fn upsert_call_record_deferred(&self, record: AgentCallRecord) {
         let mut records: Vec<AgentCallRecord> = self.get_thread_call_records().get_untracked();
         upsert_call_record_in_vec(&mut records, record);
         let _: bool = self.get_thread_call_records().set(records);
-        self.sync_active_thread_snapshot();
     }
 
     /// Inserts or updates one [`AgentCallRecord`] on `thread_id`, updating foreground reactive signals when visible or mutating the background thread directly.
@@ -5438,10 +5530,30 @@ impl AgentClientState {
     /// - `&str` - Target conversation thread identifier.
     /// - `AgentCallRecord` - Live or completed execution trace record.
     pub fn upsert_call_record_for_thread(&self, thread_id: &str, record: AgentCallRecord) {
+        if self.upsert_call_record_for_thread_deferred(thread_id, record) {
+            self.sync_active_thread_snapshot();
+        }
+    }
+
+    /// Updates one thread's call records without synchronizing or persisting the whole thread snapshot.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Target conversation thread identifier.
+    /// - `AgentCallRecord` - Live or completed execution trace record.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Whether the active foreground thread was updated.
+    fn upsert_call_record_for_thread_deferred(
+        &self,
+        thread_id: &str,
+        record: AgentCallRecord,
+    ) -> bool {
         let active_id: String = self.get_active_thread_id().get_untracked();
         if thread_id == active_id.as_str() {
-            self.upsert_call_record(record);
-            return;
+            self.upsert_call_record_deferred(record);
+            return true;
         }
         let mut threads: Vec<AgentConversationThread> = self.get_threads().get_untracked();
         if let Some(entry) = threads
@@ -5451,6 +5563,45 @@ impl AgentClientState {
             upsert_call_record_in_vec(entry.get_mut_call_records(), record);
         }
         let _: bool = self.get_threads().set(threads);
+        false
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    /// Updates a batch of call records with one reactive publish per target thread.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Target conversation thread identifier.
+    /// - `Vec<(bool, AgentCallRecord)>` - Ordered finished flags and call records drained in one poll.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Whether the active foreground thread was updated.
+    fn upsert_call_records_for_thread_deferred(
+        &self,
+        thread_id: &str,
+        call_events: Vec<(bool, AgentCallRecord)>,
+    ) -> bool {
+        let active_id: String = self.get_active_thread_id().get_untracked();
+        if thread_id == active_id.as_str() {
+            let mut records: Vec<AgentCallRecord> = self.get_thread_call_records().get_untracked();
+            for (_, record) in call_events.into_iter() {
+                upsert_call_record_in_vec(&mut records, record);
+            }
+            let _: bool = self.get_thread_call_records().set(records);
+            return true;
+        }
+        let mut threads: Vec<AgentConversationThread> = self.get_threads().get_untracked();
+        if let Some(entry) = threads
+            .iter_mut()
+            .find(|item: &&mut AgentConversationThread| item.get_id().as_str() == thread_id)
+        {
+            for (_, record) in call_events.into_iter() {
+                upsert_call_record_in_vec(entry.get_mut_call_records(), record);
+            }
+        }
+        let _: bool = self.get_threads().set(threads);
+        false
     }
 
     /// Binds all completed and in-flight call records from an assistant turn to `message_id` on the active thread.
@@ -8429,8 +8580,7 @@ impl AgentClientState {
                 .collect();
             let prefs_snap: UserPreferences = self.get_user_preferences().get_untracked();
             let persona_trimmed: String = prefs_snap.get_custom_system_persona().trim().to_string();
-            if voice_call_live
-                && let Some(ctrl) = self.voice_call_controller_for_thread(thread_id)
+            if voice_call_live && let Some(ctrl) = self.voice_call_controller_for_thread(thread_id)
             {
                 ctrl.mark_llm_request_sent();
             }
@@ -8721,8 +8871,7 @@ impl AgentClientState {
             }
             let prefs_snap: UserPreferences = self.get_user_preferences().get_untracked();
             let persona_trimmed: String = prefs_snap.get_custom_system_persona().trim().to_string();
-            if voice_call_live
-                && let Some(ctrl) = self.voice_call_controller_for_thread(thread_id)
+            if voice_call_live && let Some(ctrl) = self.voice_call_controller_for_thread(thread_id)
             {
                 ctrl.mark_llm_request_sent();
             }
@@ -10974,6 +11123,7 @@ impl AgentClientState {
             .set_if_changed(start_msg.clone());
         let _: bool = self.get_voice_studio_notice().set(start_msg);
         self.sync_voice_call_snapshot();
+        let worker: VoiceDownloadWorker = VoiceDownloadWorker::new(voice_model_download_begin());
         let _: JoinHandle<()> = spawn(move || {
             let model_for_cb: String = owned_id.clone();
             let tx_prog: Sender<VoiceAsyncEvent> = tx.clone();
@@ -10988,6 +11138,7 @@ impl AgentClientState {
                     });
                 },
             );
+            drop(worker);
             let _: Result<(), _> = tx.send(VoiceAsyncEvent::ModelDownloadFinished {
                 model_id: owned_id,
                 outcome,
@@ -13725,11 +13876,23 @@ impl AgentClientState {
     ///
     /// Requests focusing the active chat composer input (e.g. mobile swipe-up gesture to summon the soft keyboard).
     pub fn request_composer_focus(&self) {
-        let next: u64 = self.get_composer_focus_nonce().get_untracked().wrapping_add(1).max(1);
+        let next: u64 = self
+            .get_composer_focus_nonce()
+            .get_untracked()
+            .wrapping_add(1)
+            .max(1);
         let _: bool = self.get_composer_focus_nonce().set(next);
     }
 
     /// Returns whether `thread_id` currently owns an active concurrent Voice Call session.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Conversation thread identifier.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Whether this thread has an active call.
     #[must_use]
     pub fn has_voice_call_for_thread(&self, thread_id: &str) -> bool {
         let Self { voice_calls, .. } = self;
@@ -13737,6 +13900,10 @@ impl AgentClientState {
     }
 
     /// Returns whether any conversation thread currently has an active Voice Call session.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Whether at least one call is active.
     #[must_use]
     pub fn has_any_voice_call(&self) -> bool {
         let Self { voice_calls, .. } = self;
@@ -13744,6 +13911,14 @@ impl AgentClientState {
     }
 
     /// Returns the dedicated [`VoiceCallController`] bound to `thread_id`, if a call is active on that thread.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Conversation thread identifier.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<VoiceCallController>` - Controller handle when the session is active.
     #[must_use]
     pub fn voice_call_controller_for_thread(&self, thread_id: &str) -> Option<VoiceCallController> {
         let Self { voice_calls, .. } = self;
@@ -13754,6 +13929,10 @@ impl AgentClientState {
     }
 
     /// Resolves the thread ID currently targeted by voice-call overlay actions (expanded thread, or active thread if calling, or first active call).
+    ///
+    /// # Returns
+    ///
+    /// - `Option<String>` - Target thread, or `None` when all calls are idle.
     #[must_use]
     pub fn active_voice_call_thread_id(&self) -> Option<String> {
         if let Some(exp) = self.get_expanded_voice_call_thread_id().get_untracked()
@@ -13770,6 +13949,14 @@ impl AgentClientState {
     }
 
     /// Resolves a concise human-readable conversation title badge for `thread_id`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Conversation thread identifier.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Toolbar label for the session.
     #[must_use]
     pub fn resolve_voice_call_thread_title(&self, thread_id: &str) -> String {
         let threads: Vec<AgentConversationThread> = self.get_threads().get_untracked();
@@ -13809,11 +13996,20 @@ impl AgentClientState {
                 }
             })
             .collect();
-        let has_minimized: bool = summaries.iter().any(|s: &VoiceCallSessionSummary| !s.is_expanded);
-        let _: bool = self.get_voice_call_minimized().set_if_changed(has_minimized && expanded_tid.is_none());
+        let has_minimized: bool = summaries
+            .iter()
+            .any(|s: &VoiceCallSessionSummary| !s.is_expanded);
+        let _: bool = self
+            .get_voice_call_minimized()
+            .set_if_changed(has_minimized && expanded_tid.is_none());
         let _: bool = self.get_voice_call_sessions().set_if_changed(summaries);
     }
 
+    /// Selects the controller for the current voice overlay.
+    ///
+    /// # Returns
+    ///
+    /// - `VoiceCallController` - Active controller or the default when idle.
     #[must_use]
     pub fn voice_call_controller(&self) -> VoiceCallController {
         if let Some(tid) = self.active_voice_call_thread_id()
@@ -13951,6 +14147,10 @@ impl AgentClientState {
     }
 
     /// Switches to `thread_id` and restores its active Voice Call back to the full-screen overlay.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Conversation thread identifier.
     pub fn restore_voice_call_for_thread(&self, thread_id: &str) {
         if !self.has_voice_call_for_thread(thread_id) {
             return;
@@ -14048,6 +14248,10 @@ impl AgentClientState {
     }
 
     /// Terminates strictly the Voice Call session belonging to `thread_id`, leaving any other concurrent calls active.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Conversation thread identifier.
     pub fn end_voice_call_for_thread(&self, thread_id: &str) {
         let removed: Option<ThreadVoiceCallSession> = {
             let Self { voice_calls, .. } = self;
@@ -14058,15 +14262,16 @@ impl AgentClientState {
             .get_untracked()
             .as_deref()
             == Some(thread_id);
-        if let Some(mut sess) = removed {
+        if let Some(sess) = removed {
+            let snap: VoiceCallSnapshot = sess.controller.end_call();
             #[cfg(not(target_arch = "wasm32"))]
             {
+                let mut sess: ThreadVoiceCallSession = sess;
                 if let Some(flag) = sess.capture_stop.take() {
                     flag.store(true, Ordering::Release);
                 }
                 sess.utterance_rx = None;
             }
-            let snap: VoiceCallSnapshot = sess.controller.end_call();
             if was_expanded {
                 let _: bool = self.get_voice_call_elapsed_secs().set_if_changed(0);
                 let _: bool = self.get_voice_call_snapshot().set(snap);
@@ -14103,6 +14308,10 @@ impl AgentClientState {
     }
 
     /// Toggles microphone mute state strictly for `thread_id`'s voice call session.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Conversation thread identifier.
     pub fn toggle_voice_call_mute_for_thread(&self, thread_id: &str) {
         if let Some(ctrl) = self.voice_call_controller_for_thread(thread_id) {
             let snap: VoiceCallSnapshot = ctrl.toggle_mute();
@@ -14208,14 +14417,22 @@ impl AgentClientState {
         }
         let mut changed: bool = false;
         let mut barge_in_tids: Vec<String> = Vec::new();
-        let mut pending_utterances: Vec<(String, VoiceCallController, Result<String, String>)> =
+        #[cfg(not(target_arch = "wasm32"))]
+        let mut pending_utterances: Vec<(
+            String,
+            VoiceCallController,
+            Result<String, String>,
+        )> = Vec::new();
+        #[cfg(target_arch = "wasm32")]
+        let pending_utterances: Vec<(String, VoiceCallController, Result<String, String>)> =
             Vec::new();
         let expanded_tid: Option<String> = self.get_expanded_voice_call_thread_id().get_untracked();
         let mut expanded_snap: Option<VoiceCallSnapshot> = None;
         let mut summaries: Vec<VoiceCallSessionSummary> = Vec::new();
         {
             let Self { voice_calls, .. } = self;
-            let mut map_guard = voice_calls.borrow_mut();
+            let mut map_guard: RefMut<'_, BTreeMap<String, ThreadVoiceCallSession>> =
+                voice_calls.borrow_mut();
             for (tid, sess) in map_guard.iter_mut() {
                 if sess.controller.take_barge_in_signal() {
                     barge_in_tids.push(tid.clone());
@@ -14306,6 +14523,11 @@ impl AgentClientState {
     }
 
     /// Spawns a zero-buffering cross-platform open-source `ffmpeg` 16 kHz mono PCM capture thread bound strictly to `thread_id`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Conversation thread identifier.
+    /// - `VoiceCallController` - Controller that receives captured audio.
     #[cfg(not(target_arch = "wasm32"))]
     fn start_voice_call_capture_thread_for(
         &self,

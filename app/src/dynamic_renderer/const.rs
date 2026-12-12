@@ -62,6 +62,27 @@ pub const TOAST_COPIED_TO_CLIPBOARD: &str = "Copied to clipboard";
 #[cfg(target_arch = "wasm32")]
 pub const ERR_HTTP_FETCH_WASM: &str = "http_fetch is unavailable on WebAssembly";
 
+/// JSON object key identifying a dynamic click event.
+pub(crate) const DYNAMIC_PAYLOAD_TYPE: &str = "type";
+
+/// JSON object key identifying a click target.
+pub(crate) const DYNAMIC_PAYLOAD_TARGET_ID: &str = "target_id";
+
+/// JSON object key identifying a dynamic interaction label.
+pub(crate) const DYNAMIC_PAYLOAD_LABEL: &str = "label";
+
+/// JSON object key identifying visible dynamic text.
+pub(crate) const DYNAMIC_PAYLOAD_TEXT: &str = "text";
+
+/// JSON object key identifying horizontal pointer coordinates.
+pub(crate) const DYNAMIC_PAYLOAD_X: &str = "x";
+
+/// JSON object key identifying vertical pointer coordinates.
+pub(crate) const DYNAMIC_PAYLOAD_Y: &str = "y";
+
+/// JSON object key carrying custom interaction payload data.
+pub(crate) const DYNAMIC_PAYLOAD_PAYLOAD: &str = "payload";
+
 /// High-visibility warning badge label shown on every `ApprovalGate` card.
 pub(crate) const GATE_BADGE_REQUIRED: &str = "Permission Required";
 
@@ -86,6 +107,9 @@ pub(crate) const GATE_ACCENT_RAIL_PX: f32 = 3.0;
 
 /// Maximum simultaneous `ApprovalGate` cards materialized inside the sticky composer dock.
 pub(crate) const GATE_DOCK_MAX_VISIBLE: usize = 2;
+
+/// Click event type emitted by dynamic interactive controls.
+pub(crate) const DYNAMIC_EVENT_CLICK: &str = "click";
 
 /// Maximum nested `DynamicLogicOp::If` execution depth inside `execute_dynamic_logic_ops`.
 pub(crate) const MAX_LOGIC_EXEC_DEPTH: usize = 16;

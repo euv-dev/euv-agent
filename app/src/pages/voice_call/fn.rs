@@ -1,5 +1,75 @@
 use super::*;
 
+/// Starts one tracked voice-model download operation and returns its generation.
+///
+/// # Returns
+///
+/// - `u64` - Unique generation used to ignore stale worker completions.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+pub(crate) fn voice_model_download_begin() -> u64 {
+    let state: &AtomicU64 = VOICE_MODEL_DOWNLOAD_STATE.get_or_init(|| AtomicU64::new(0));
+    loop {
+        let updated: Result<u64, u64> =
+            state.try_update(Ordering::AcqRel, Ordering::Acquire, |packed: u64| {
+                let active: u64 = packed & VOICE_MODEL_DOWNLOAD_COUNT_MASK;
+                if active == 0 {
+                    let generation: u64 = packed >> VOICE_MODEL_DOWNLOAD_COUNT_BITS;
+                    Some((generation.saturating_add(1) << VOICE_MODEL_DOWNLOAD_COUNT_BITS) | 1)
+                } else {
+                    packed.checked_add(1)
+                }
+            });
+        match updated {
+            Ok(previous) => {
+                let active: u64 = previous & VOICE_MODEL_DOWNLOAD_COUNT_MASK;
+                let generation: u64 = previous >> VOICE_MODEL_DOWNLOAD_COUNT_BITS;
+                return if active == 0 {
+                    generation.saturating_add(1)
+                } else {
+                    generation
+                };
+            }
+            Err(_) => continue,
+        }
+    }
+}
+
+/// Marks one worker in the matching voice-model download generation complete.
+///
+/// # Arguments
+///
+/// - `u64` - Generation returned when the operation started.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn voice_model_download_finish(generation: u64) {
+    let state: &AtomicU64 = VOICE_MODEL_DOWNLOAD_STATE.get_or_init(|| AtomicU64::new(0));
+    let _: Result<u64, u64> =
+        state.try_update(Ordering::AcqRel, Ordering::Acquire, |packed: u64| {
+            let current: u64 = packed >> VOICE_MODEL_DOWNLOAD_COUNT_BITS;
+            let active: u64 = packed & VOICE_MODEL_DOWNLOAD_COUNT_MASK;
+            if current == generation && active > 0 {
+                Some(packed - 1)
+            } else {
+                None
+            }
+        });
+}
+
+/// Reports the actual tracked voice-model download operation status.
+///
+/// # Returns
+///
+/// - `(u64, bool)` - Current generation and whether any worker remains active.
+#[must_use]
+pub(crate) fn voice_model_download_status() -> (u64, bool) {
+    let packed: u64 = VOICE_MODEL_DOWNLOAD_STATE
+        .get_or_init(|| AtomicU64::new(0))
+        .load(Ordering::Acquire);
+    let generation: u64 = packed >> VOICE_MODEL_DOWNLOAD_COUNT_BITS;
+    let active: bool = packed & VOICE_MODEL_DOWNLOAD_COUNT_MASK > 0;
+    (generation, active)
+}
+
 /// Resolves the vector icon key and localized single-line label for an active [`AudioOutputRoute`].
 ///
 /// # Arguments
@@ -640,23 +710,27 @@ fn resolve_circle_btn_icon_color(pal: ThemePalette, emphasis: (bool, bool)) -> C
 /// - `ThemeTokens` - Active design tokens.
 /// - `f32` - Outer square card size in logical pixels.
 /// - `f32` - Rounded-squircle corner radius in logical pixels.
+/// - `f32` - Card size used to rasterize the retained HD logo source.
 /// - `&str` - Accessibility label attached to the logo container.
 ///
 /// # Returns
 ///
-/// - `NodeId` - Mounted non-interactive HD app logo badge handle.
+/// - `(NodeId, NodeId)` - Tuple of `(logo_badge_id, logo_image_id)`.
 #[must_use]
 fn mount_voice_call_hd_logo(
     tokens: ThemeTokens,
     card_px: f32,
     radius_px: f32,
+    source_card_px: f32,
     a11y_label: &str,
-) -> NodeId {
+) -> (NodeId, NodeId) {
     let pal: ThemePalette = tokens.get_palette();
     let geo: ThemeGeometry = tokens.get_geometry();
     let optical_inset: f32 = (card_px * 0.11).round().max(2.0);
     let inner_px: f32 = (card_px - optical_inset * 2.0).max(12.0);
-    let hd_logo: ImageBuffer = euv_brand_logo_image_for_scale(inner_px, 3.0);
+    let source_inset: f32 = (source_card_px * 0.11).round().max(2.0);
+    let source_inner_px: f32 = (source_card_px - source_inset * 2.0).max(12.0);
+    let hd_logo: ImageBuffer = euv_brand_logo_image_for_scale(source_inner_px, 3.0);
     let card_style: Style = style! {
         Width::Size(Length::Number(card_px))
         Height::Size(Length::Number(card_px))
@@ -677,17 +751,21 @@ fn mount_voice_call_hd_logo(
         Interact::PointerEvents(PointerEvents::None)
     };
     let a11y_owned: String = a11y_label.to_string();
-    view! {
+    let image_node: NodeId = view! {
+        image {
+            source: hd_logo
+            style: img_style
+        }
+    };
+    let badge_node: NodeId = view! {
         row {
             style: card_style
             role: A11yRole::Image
             a11y_label: a11y_owned
-            image {
-                source: hd_logo
-                style: img_style
-            }
+            { image_node }
         }
-    }
+    };
+    (badge_node, image_node)
 }
 
 /// Applies idle and hover paint styles (`RADIUS_PILL` invariant) to an already-mounted circular call button node.
@@ -1104,7 +1182,8 @@ pub(crate) fn render_voice_call_overlay(
         });
     let init_route_active: bool = init_route != AudioOutputRoute::Earpiece;
     let orb_phase: Rc<Cell<f32>> = Rc::new(Cell::new(0.0));
-    let dl_clicked: Rc<Cell<bool>> = Rc::new(Cell::new(init_dl_busy));
+    let dl_clicked: Rc<Cell<u64>> = Rc::new(Cell::new(0));
+    let dl_label_busy: Rc<Cell<bool>> = Rc::new(Cell::new(init_dl_busy));
     let cb_min: VoiceCallActionHandler = Rc::clone(&on_minimize);
     let (minimize_btn, minimize_icon_canvas): (NodeId, NodeId) = mount_stable_circle_btn(
         VCALL_A11Y_MINIMIZE,
@@ -1140,10 +1219,19 @@ pub(crate) fn render_voice_call_overlay(
             }
         }
     };
-    let hd_logo_badge: NodeId = mount_voice_call_hd_logo(
+    let (hd_logo_badge, hd_logo_image): (NodeId, NodeId) = mount_voice_call_hd_logo(
         init_tok,
+        if init_short {
+            VCALL_LOGO_CARD_COMPACT_PX
+        } else {
+            VCALL_LOGO_CARD_PX
+        },
+        if init_short {
+            VCALL_LOGO_CARD_COMPACT_RADIUS_PX
+        } else {
+            VCALL_LOGO_CARD_RADIUS_PX
+        },
         VCALL_LOGO_CARD_PX,
-        VCALL_LOGO_CARD_RADIUS_PX,
         VCALL_A11Y_APP_LOGO,
     );
     let resolved_title: String = if caller_title.trim().is_empty() {
@@ -1258,14 +1346,24 @@ pub(crate) fn render_voice_call_overlay(
     let ctx: Context = current_context();
     let dl_label_slot: Rc<Cell<Option<NodeId>>> = Rc::new(Cell::new(None));
     let dl_label_click: Rc<Cell<Option<NodeId>>> = Rc::clone(&dl_label_slot);
-    let dl_clicked_cb: Rc<Cell<bool>> = Rc::clone(&dl_clicked);
+    let dl_clicked_cb: Rc<Cell<u64>> = Rc::clone(&dl_clicked);
+    let dl_label_busy_cb: Rc<Cell<bool>> = Rc::clone(&dl_label_busy);
     let dl_scene_click: SceneHandle = ctx.get_scene().clone();
     let cb_download: VoiceCallActionHandler = Rc::clone(&on_download);
     let (download_btn, download_label_node): (NodeId, NodeId) = mount_stable_download_pill(
         init_tok,
         (!init_models_ready, init_dl_busy),
         move |ev: &Event| {
-            dl_clicked_cb.set(true);
+            let (_, operation_busy): (u64, bool) = voice_model_download_status();
+            let snap_now: VoiceCallSnapshot = snapshot_sig.get_untracked();
+            let hint_busy: bool = !snap_now.get_models_ready()
+                && snap_now
+                    .get_status_hint()
+                    .to_ascii_lowercase()
+                    .contains(VCALL_HINT_DOWNLOADING_LC);
+            if operation_busy || (dl_clicked_cb.get() == 0 && hint_busy) {
+                return;
+            }
             if let Some(lbl_id) = dl_label_click.get() {
                 dl_scene_click.with_write(
                     |tree: &mut SceneTree| {
@@ -1276,6 +1374,13 @@ pub(crate) fn render_voice_call_overlay(
                 );
             }
             cb_download(ev);
+            let (generation, started): (u64, bool) = voice_model_download_status();
+            if started {
+                dl_clicked_cb.set(generation);
+                dl_label_busy_cb.set(true);
+            } else {
+                dl_label_busy_cb.set(false);
+            }
         },
     );
     dl_label_slot.set(Some(download_label_node));
@@ -1460,11 +1565,11 @@ pub(crate) fn render_voice_call_overlay(
     let prev_caption: RefCell<String> = RefCell::new(init_caption);
     let prev_caption_muted: Cell<bool> = Cell::new(init_caption_muted);
     let prev_models_ready: Cell<bool> = Cell::new(init_models_ready);
-    let prev_dl_label_busy: Cell<bool> = Cell::new(init_dl_busy);
     let prev_muted: Cell<bool> = Cell::new(init_muted);
     let prev_route: Cell<AudioOutputRoute> = Cell::new(init_route);
     let orb_phase_effect: Rc<Cell<f32>> = Rc::clone(&orb_phase);
-    let dl_clicked_effect: Rc<Cell<bool>> = Rc::clone(&dl_clicked);
+    let dl_clicked_effect: Rc<Cell<u64>> = Rc::clone(&dl_clicked);
+    let dl_label_busy_effect: Rc<Cell<bool>> = Rc::clone(&dl_label_busy);
     let (overlay_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         let _: Effect = Effect::new(move || {
             let snap: VoiceCallSnapshot = snapshot_sig.get();
@@ -1492,16 +1597,20 @@ pub(crate) fn render_voice_call_overlay(
             let caption_tone_changed: bool =
                 prev_caption_muted.replace(next_caption_muted) != next_caption_muted;
             let models_ready: bool = snap.get_models_ready();
-            if models_ready {
-                dl_clicked_effect.set(false);
+            let (download_generation, operation_busy): (u64, bool) = voice_model_download_status();
+            if operation_busy {
+                dl_clicked_effect.set(download_generation);
+            } else if dl_clicked_effect.get() == download_generation {
+                dl_clicked_effect.set(0);
             }
             let models_vis_changed: bool = prev_models_ready.replace(models_ready) != models_ready;
             let hint_downloading: bool = snap
                 .get_status_hint()
                 .to_ascii_lowercase()
                 .contains(VCALL_HINT_DOWNLOADING_LC);
-            let dl_busy_now: bool = !models_ready && (dl_clicked_effect.get() || hint_downloading);
-            let dl_label_changed: bool = prev_dl_label_busy.replace(dl_busy_now) != dl_busy_now;
+            let dl_busy_now: bool = !models_ready
+                && (operation_busy || (dl_clicked_effect.get() == 0 && hint_downloading));
+            let dl_label_changed: bool = dl_label_busy_effect.replace(dl_busy_now) != dl_busy_now;
             let is_muted: bool = snap.get_muted();
             let muted_changed: bool = prev_muted.replace(is_muted) != is_muted;
             handle_snap.with_write(
@@ -1701,6 +1810,18 @@ pub(crate) fn render_voice_call_overlay(
             } else {
                 VCALL_ORB_STAGE_PX
             };
+            let logo_edge: f32 = if is_short {
+                VCALL_LOGO_CARD_COMPACT_PX
+            } else {
+                VCALL_LOGO_CARD_PX
+            };
+            let logo_radius: f32 = if is_short {
+                VCALL_LOGO_CARD_COMPACT_RADIUS_PX
+            } else {
+                VCALL_LOGO_CARD_RADIUS_PX
+            };
+            let logo_inset: f32 = (logo_edge * 0.11).round().max(2.0);
+            let logo_inner: f32 = (logo_edge - logo_inset * 2.0).max(12.0);
             handle_vp.with_write(
                 |tree: &mut SceneTree| {
                     if let Some(node) = tree.get_node_mut(orb_canvas) {
@@ -1708,6 +1829,22 @@ pub(crate) fn render_voice_call_overlay(
                         let _: &mut LayoutStyle = layout.set_width(Length::Number(orb_edge));
                         let _: &mut LayoutStyle = layout.set_height(Length::Number(orb_edge));
                         tree.mark_dirty(orb_canvas, DIRTY_LAYOUT | DIRTY_PAINT);
+                    }
+                    if let Some(node) = tree.get_node_mut(hd_logo_badge) {
+                        let style: &mut Style = node.get_mut_style();
+                        let layout: &mut LayoutStyle = style.get_mut_layout();
+                        let _: &mut LayoutStyle = layout.set_width(Length::Number(logo_edge));
+                        let _: &mut LayoutStyle = layout.set_height(Length::Number(logo_edge));
+                        let _: &mut PaintStyle = style
+                            .get_mut_paint()
+                            .set_radius(CornerRadius::all(logo_radius));
+                        tree.mark_dirty(hd_logo_badge, DIRTY_LAYOUT | DIRTY_PAINT);
+                    }
+                    if let Some(node) = tree.get_node_mut(hd_logo_image) {
+                        let layout: &mut LayoutStyle = node.get_mut_style().get_mut_layout();
+                        let _: &mut LayoutStyle = layout.set_width(Length::Number(logo_inner));
+                        let _: &mut LayoutStyle = layout.set_height(Length::Number(logo_inner));
+                        tree.mark_dirty(hd_logo_image, DIRTY_LAYOUT | DIRTY_PAINT);
                     }
                 },
                 (),
@@ -1740,6 +1877,7 @@ pub(crate) fn render_voice_call_overlay(
                     minimize_btn,
                     minimize_icon_canvas,
                     hd_logo_badge,
+                    hd_logo_image,
                     title_node,
                     timer_node,
                     orb_canvas,
@@ -1798,12 +1936,7 @@ pub fn mount_voice_call_mini_pill(state: &AgentClientState, tokens: ThemeTokens)
 pub(crate) fn render_voice_call_mini_pill(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
     let mut ctx: Context = current_context();
     let init_tok: ThemeTokens = live_tokens_untracked(tokens);
-    let pal: ThemePalette = init_tok.get_palette();
-    let geo: ThemeGeometry = init_tok.get_geometry();
-    let open_sig: Signal<bool> = state.get_voice_call_open();
-    let min_sig: Signal<bool> = state.get_voice_call_minimized();
-    let elapsed_sig: Signal<u64> = state.get_voice_call_elapsed_secs();
-    let snap_sig: Signal<VoiceCallSnapshot> = state.get_voice_call_snapshot();
+    let sessions_sig: Signal<Vec<VoiceCallSessionSummary>> = state.get_voice_call_sessions();
     let pos_sig: Signal<Option<(f32, f32)>> = state.get_voice_call_mini_pill_pos();
     let safe_sig: Signal<SafeAreaInsets> = ctx.get_safe_area();
     let vp_sig: Signal<Size> = ctx.get_viewport_size();
@@ -1818,133 +1951,44 @@ pub(crate) fn render_voice_call_mini_pill(state: &AgentClientState, tokens: Them
             Size::new(VCALL_MINI_FALLBACK_W_PX, VCALL_MINI_FALLBACK_H_PX),
         )
     });
-    let init_visible: bool = open_sig.get_untracked() && min_sig.get_untracked();
-    let init_timer: String = format_voice_call_elapsed(elapsed_sig.get_untracked());
+    let minimized_ids: fn(&Vec<VoiceCallSessionSummary>) -> Vec<String> =
+        |list: &Vec<VoiceCallSessionSummary>| {
+            list.iter()
+                .filter(|s: &&VoiceCallSessionSummary| !s.get_is_expanded())
+                .map(|s: &VoiceCallSessionSummary| s.get_thread_id().clone())
+                .collect()
+        };
+    let init_minimized_ids: Vec<String> = sessions_sig
+        .try_with_ref_untracked(minimized_ids)
+        .unwrap_or_default();
+    let init_visible: bool = !init_minimized_ids.is_empty();
+    let minimized_ids_sig: Signal<Vec<String>> = Signal::new(init_minimized_ids);
     let drag_armed: Rc<Cell<bool>> = Rc::new(Cell::new(false));
     let drag_active: Rc<Cell<bool>> = Rc::new(Cell::new(false));
     let suppress_restore_click: Rc<Cell<bool>> = Rc::new(Cell::new(false));
     let drag_start_pt: Rc<Cell<(f32, f32)>> = Rc::new(Cell::new((0.0, 0.0)));
     let drag_start_origin: Rc<Cell<(f32, f32)>> = Rc::new(Cell::new((0.0, 0.0)));
-    let mini_logo: NodeId =
-        mount_voice_call_hd_logo(init_tok, VCALL_MINI_LOGO_PX, 7.0, VCALL_A11Y_APP_LOGO);
-    let dot_style: Style = style! {
-        Width::Size(Length::Number(8.0))
-        Height::Size(Length::Number(8.0))
-        Paint::Radius(Length::Number(RADIUS_PILL))
-        Paint::Background(VCALL_LIVE_GREEN)
-        Flex::Shrink(FlexFactor::None)
-        Interact::PointerEvents(PointerEvents::None)
-    };
-    let timer_style: Style = style! {
-        Text::Family(FontFamily::Monospace)
-        Text::Size(Length::Number(13.0))
-        Text::Weight(FontWeight::SemiBold)
-        Text::Color(pal.get_foreground())
-        Flex::Shrink(FlexFactor::None)
-        Interact::PointerEvents(PointerEvents::None)
-    };
-    let timer_node: NodeId = view! {
-        text {
-            style: timer_style
-            { init_timer.clone() }
-        }
-    };
-    let restore_btn_style: Style = style! {
-        Flex::Direction(FlexDirection::Row)
-        Flex::AlignItems(AlignItems::Center)
-        Space::Gap(Length::Number(6.0))
-        Space::Padding(Edges::new(2.0, 6.0, 2.0, 2.0))
-        Paint::Radius(Length::Number(RADIUS_PILL))
-        Interact::Cursor(CursorIcon::Pointer)
-        Flex::Shrink(FlexFactor::None)
-    };
-    let st_restore: AgentClientState = state.clone();
-    let suppress_click_cb: Rc<Cell<bool>> = Rc::clone(&suppress_restore_click);
-    let restore_btn: NodeId = view! {
-        row {
-            style: restore_btn_style
-            role: A11yRole::Button
-            a11y_label: VCALL_A11Y_MINI_PILL.to_string()
-            on_click: move |_: &Event| {
-                if suppress_click_cb.replace(false) {
-                    return;
-                }
-                st_restore.restore_voice_call();
-            }
-            { mini_logo }
-            view {
-                style: dot_style
-            }
-            { timer_node }
-        }
-    };
-    let restore_hov_paint: PaintStyle = style! {
-        Paint::Background(pal.get_accent())
-        Paint::Radius(Length::Number(RADIUS_PILL))
-    }
-    .get_paint();
-    ctx.get_scene().with_write(
-        |tree: &mut SceneTree| {
-            if let Some(node) = tree.get_node_mut(restore_btn) {
-                let _: &mut SceneNode = node.set_hover_style(Some(restore_hov_paint));
-                let _: &mut InteractionState = node.get_mut_interaction().set_focusable(true);
-            }
-        },
-        (),
+    let pill_w: f32 = VCALL_MINI_FALLBACK_W_PX.max(244.0).min(
+        (init_vp.get_width()
+            - init_safe.get_left().max(0.0)
+            - init_safe.get_right().max(0.0)
+            - 24.0)
+            .max(180.0),
     );
-    let init_muted: bool = snap_sig.get_untracked().get_muted();
-    let st_mute: AgentClientState = state.clone();
-    let (mini_mute_btn, mini_mute_canvas): (NodeId, NodeId) = mount_stable_circle_btn(
-        VCALL_A11Y_MINI_MUTE,
-        (VCALL_MINI_BTN_PX, VCALL_MINI_ICON_PX),
-        (false, init_muted),
-        init_tok,
-        move |bounds: Rect, dl: &mut DisplayList| {
-            let lp: ThemePalette = live_tokens_untracked(init_tok).get_palette();
-            let muted_now: bool = snap_sig.get_untracked().get_muted();
-            let icon_key: &'static str = if muted_now {
-                ICON_KEY_MIC_OFF
-            } else {
-                ICON_KEY_VOICE
-            };
-            let mapped: Color = resolve_circle_btn_icon_color(lp, (false, muted_now));
-            draw_exquisite_icon_by_key(icon_key, bounds, dl, mapped);
-        },
-        move |_: &Event| {
-            st_mute.toggle_voice_call_mute();
-        },
-    );
-    let st_end: AgentClientState = state.clone();
-    let (mini_end_btn, mini_end_canvas): (NodeId, NodeId) = mount_stable_circle_btn(
-        VCALL_A11Y_MINI_END,
-        (VCALL_MINI_BTN_PX, VCALL_MINI_ICON_PX),
-        (true, false),
-        init_tok,
-        move |bounds: Rect, dl: &mut DisplayList| {
-            draw_exquisite_icon_by_key(ICON_KEY_PHONE_OFF, bounds, dl, VCALL_PURE_WHITE);
-        },
-        move |_: &Event| {
-            st_end.end_voice_call();
-        },
-    );
-    let mut pill_style: Style = style! {
+    let mut stack_style: Style = style! {
         Layout::Position(Position::Fixed)
         Space::Inset(Inset::new(Some(init_top), Some(init_right), None, None))
-        Width::Size(Length::FitContent)
-        Flex::Direction(FlexDirection::Row)
-        Flex::AlignItems(AlignItems::Center)
-        Space::Gap(Length::Number(6.0))
-        Space::Padding(Edges::new(5.0, 8.0, 5.0, 6.0))
-        Paint::Radius(Length::Number(RADIUS_PILL))
-        Paint::Background(pal.get_card())
-        Paint::Border(Border::new(geo.get_border_width(), pal.get_border()))
+        Width::Size(Length::Number(pill_w))
+        Height::Size(Length::Auto)
+        Flex::Direction(FlexDirection::Column)
+        Flex::AlignItems(AlignItems::Stretch)
+        Space::Gap(Length::Number(8.0))
         Layout::ZIndex(ZIndex::Layer(Z_INDEX_MODAL + 5))
-        Paint::Shadow(geo.get_shadow_lg())
         if init_visible { Layout::Display(Display::Flex) } else { Layout::Display(Display::None) }
         if init_visible { Interact::PointerEvents(PointerEvents::Auto) } else { Interact::PointerEvents(PointerEvents::None) }
     };
     if let Some((saved_left, saved_top)) = init_saved_pos {
-        let _: &mut LayoutStyle = pill_style
+        let _: &mut LayoutStyle = stack_style
             .get_mut_layout()
             .set_left(Some(saved_left))
             .set_top(Some(saved_top))
@@ -1952,75 +1996,604 @@ pub(crate) fn render_voice_call_mini_pill(state: &AgentClientState, tokens: Them
     }
     let pill: NodeId = view! {
         portal {
-            style: pill_style
+            style: stack_style
             role: A11yRole::Group
             a11y_label: VCALL_A11Y_MINI_PILL.to_string()
-            { restore_btn }
-            { mini_mute_btn }
-            { mini_end_btn }
         }
     };
-    for &drag_target in [pill, restore_btn].iter() {
-        let armed_down: Rc<Cell<bool>> = Rc::clone(&drag_armed);
-        let active_down: Rc<Cell<bool>> = Rc::clone(&drag_active);
-        let suppress_down: Rc<Cell<bool>> = Rc::clone(&suppress_restore_click);
-        let start_pt_down: Rc<Cell<(f32, f32)>> = Rc::clone(&drag_start_pt);
-        let start_org_down: Rc<Cell<(f32, f32)>> = Rc::clone(&drag_start_origin);
-        let h_down: SceneHandle = ctx.get_scene().clone();
-        ctx.on_pointer_down(drag_target, move |ev: &Event| {
-            if let EventKind::PointerDown(pt) = ev.get_kind() {
-                armed_down.set(true);
-                active_down.set(false);
-                suppress_down.set(false);
-                start_pt_down.set((pt.get_x(), pt.get_y()));
-                let vp_now: Size = vp_sig.get_untracked();
-                let safe_now: SafeAreaInsets = safe_sig.get_untracked();
-                let origin: (f32, f32) = h_down
-                    .with_read(
-                        |tree: &SceneTree| {
-                            tree.node_screen_bounds(pill)
-                                .map(|r: Rect| (r.get_x(), r.get_y()))
-                        },
-                        None,
-                    )
-                    .or_else(|| pos_sig.get_untracked())
-                    .unwrap_or_else(|| {
-                        let (def_top, def_right): (f32, f32) =
-                            compute_voice_call_mini_anchor(vp_now, safe_now);
-                        (
-                            (vp_now.get_width() - def_right - VCALL_MINI_FALLBACK_W_PX).max(0.0),
-                            def_top,
-                        )
-                    });
-                start_org_down.set(origin);
-            }
-        });
-        let armed_move: Rc<Cell<bool>> = Rc::clone(&drag_armed);
-        let active_move: Rc<Cell<bool>> = Rc::clone(&drag_active);
-        let suppress_move: Rc<Cell<bool>> = Rc::clone(&suppress_restore_click);
-        let start_pt_move: Rc<Cell<(f32, f32)>> = Rc::clone(&drag_start_pt);
-        let start_org_move: Rc<Cell<(f32, f32)>> = Rc::clone(&drag_start_origin);
-        let h_move: SceneHandle = ctx.get_scene().clone();
-        ctx.on_pointer_move(drag_target, move |ev: &Event| {
-            if !armed_move.get() {
-                return;
-            }
-            if let EventKind::PointerMove(pt) = ev.get_kind() {
-                let (sx, sy): (f32, f32) = start_pt_move.get();
-                let dx: f32 = pt.get_x() - sx;
-                let dy: f32 = pt.get_y() - sy;
-                let dist: f32 = (dx * dx + dy * dy).sqrt();
-                if !active_move.get() {
-                    if dist < VCALL_MINI_DRAG_THRESHOLD_PX {
+    let st_items: AgentClientState = state.clone();
+    let suppress_items: Rc<Cell<bool>> = Rc::clone(&suppress_restore_click);
+    let drag_armed_items: Rc<Cell<bool>> = Rc::clone(&drag_armed);
+    let drag_active_items: Rc<Cell<bool>> = Rc::clone(&drag_active);
+    let drag_start_pt_items: Rc<Cell<(f32, f32)>> = Rc::clone(&drag_start_pt);
+    let drag_start_origin_items: Rc<Cell<(f32, f32)>> = Rc::clone(&drag_start_origin);
+    ctx.bind_children_keyed(
+        pill,
+        move || minimized_ids_sig.get(),
+        |tid: &String| tid.clone(),
+        move |tid: String| -> NodeId {
+            let item_ctx: Context = current_context();
+            let cur_tok: ThemeTokens = live_tokens_untracked(init_tok);
+            let pal: ThemePalette = cur_tok.get_palette();
+            let geo: ThemeGeometry = cur_tok.get_geometry();
+            let thread_id: String = tid;
+            let init_summary: Option<VoiceCallSessionSummary> = sessions_sig
+                .try_with_ref_untracked(|list: &Vec<VoiceCallSessionSummary>| {
+                    list.iter()
+                        .find(|s: &&VoiceCallSessionSummary| s.get_thread_id() == &thread_id)
+                        .cloned()
+                })
+                .flatten();
+            let init_title: String = format_session_badge_label(
+                init_summary
+                    .as_ref()
+                    .map(|s: &VoiceCallSessionSummary| s.get_thread_title().as_str())
+                    .unwrap_or(VCALL_SESSION_FALLBACK),
+            );
+            let init_timer: String = format_voice_call_elapsed(
+                init_summary
+                    .as_ref()
+                    .map(VoiceCallSessionSummary::get_elapsed_secs)
+                    .unwrap_or(0),
+            );
+            let init_muted: bool = init_summary
+                .as_ref()
+                .map(VoiceCallSessionSummary::get_muted)
+                .unwrap_or(false);
+            let (mini_logo, _): (NodeId, NodeId) = mount_voice_call_hd_logo(
+                cur_tok,
+                VCALL_MINI_LOGO_PX,
+                7.0,
+                VCALL_MINI_LOGO_PX,
+                VCALL_A11Y_APP_LOGO,
+            );
+            let dot_style: Style = style! {
+                Width::Size(Length::Number(8.0))
+                Height::Size(Length::Number(8.0))
+                Paint::Radius(Length::Number(RADIUS_PILL))
+                Paint::Background(VCALL_LIVE_GREEN)
+                Flex::Shrink(FlexFactor::None)
+                Interact::PointerEvents(PointerEvents::None)
+            };
+            let badge_text_style: Style = style! {
+                Text::Size(Length::Number(11.0))
+                Text::Weight(FontWeight::SemiBold)
+                Text::Color(pal.get_foreground())
+                Flex::Shrink(FlexFactor::None)
+                Interact::PointerEvents(PointerEvents::None)
+            };
+            let badge_text_node: NodeId = view! {
+                text {
+                    style: badge_text_style
+                    { init_title.clone() }
+                }
+            };
+            let badge_pill_style: Style = style! {
+                Flex::Direction(FlexDirection::Row)
+                Flex::AlignItems(AlignItems::Center)
+                Space::Padding(Edges::new(2.0, 7.0, 2.0, 7.0))
+                Paint::Radius(Length::Number(RADIUS_PILL))
+                Paint::Background(pal.get_accent())
+                Flex::Shrink(FlexFactor::None)
+                Interact::PointerEvents(PointerEvents::None)
+            };
+            let badge_pill: NodeId = view! {
+                row {
+                    style: badge_pill_style
+                    { badge_text_node }
+                }
+            };
+            let timer_style: Style = style! {
+                Text::Family(FontFamily::Monospace)
+                Text::Size(Length::Number(13.0))
+                Text::Weight(FontWeight::SemiBold)
+                Text::Color(pal.get_foreground())
+                Flex::Shrink(FlexFactor::None)
+                Interact::PointerEvents(PointerEvents::None)
+            };
+            let timer_node: NodeId = view! {
+                text {
+                    style: timer_style
+                    { init_timer.clone() }
+                }
+            };
+            let restore_btn_style: Style = style! {
+                Flex::Direction(FlexDirection::Row)
+                Flex::AlignItems(AlignItems::Center)
+                Flex::Grow(FlexFactor::One)
+                Flex::Shrink(FlexFactor::One)
+                Width::Min(Length::Number(0.0))
+                Layout::Overflow(Overflow::Hidden)
+                Space::Gap(Length::Number(6.0))
+                Space::Padding(Edges::new(2.0, 6.0, 2.0, 2.0))
+                Paint::Radius(Length::Number(RADIUS_PILL))
+                Interact::Cursor(CursorIcon::Pointer)
+            };
+            let st_restore: AgentClientState = st_items.clone();
+            let tid_restore: String = thread_id.clone();
+            let suppress_click_cb: Rc<Cell<bool>> = Rc::clone(&suppress_items);
+            let restore_btn: NodeId = view! {
+                row {
+                    style: restore_btn_style
+                    role: A11yRole::Button
+                    a11y_label: VCALL_A11Y_MINI_PILL.to_string()
+                    on_click: move |_: &Event| {
+                        if suppress_click_cb.replace(false) {
+                            return;
+                        }
+                        st_restore.restore_voice_call_for_thread(&tid_restore);
+                    }
+                    { mini_logo }
+                    view {
+                        style: dot_style
+                    }
+                    { badge_pill }
+                    { timer_node }
+                }
+            };
+            {
+                let mut drag_ctx: Context = current_context();
+                let armed_down: Rc<Cell<bool>> = Rc::clone(&drag_armed_items);
+                let active_down: Rc<Cell<bool>> = Rc::clone(&drag_active_items);
+                let suppress_down: Rc<Cell<bool>> = Rc::clone(&suppress_items);
+                let start_pt_down: Rc<Cell<(f32, f32)>> = Rc::clone(&drag_start_pt_items);
+                let start_org_down: Rc<Cell<(f32, f32)>> = Rc::clone(&drag_start_origin_items);
+                let h_down: SceneHandle = drag_ctx.get_scene().clone();
+                drag_ctx.on_pointer_down(restore_btn, move |ev: &Event| {
+                    if let EventKind::PointerDown(pt) = ev.get_kind() {
+                        armed_down.set(true);
+                        active_down.set(false);
+                        suppress_down.set(false);
+                        start_pt_down.set((pt.get_x(), pt.get_y()));
+                        let vp_now: Size = vp_sig.get_untracked();
+                        let safe_now: SafeAreaInsets = safe_sig.get_untracked();
+                        let origin: (f32, f32) = h_down
+                            .with_read(
+                                |tree: &SceneTree| {
+                                    tree.node_screen_bounds(pill)
+                                        .map(|r: Rect| (r.get_x(), r.get_y()))
+                                },
+                                None,
+                            )
+                            .or_else(|| pos_sig.get_untracked())
+                            .unwrap_or_else(|| {
+                                let (def_top, def_right): (f32, f32) =
+                                    compute_voice_call_mini_anchor(vp_now, safe_now);
+                                (
+                                    (vp_now.get_width() - def_right - VCALL_MINI_FALLBACK_W_PX)
+                                        .max(0.0),
+                                    def_top,
+                                )
+                            });
+                        start_org_down.set(origin);
+                    }
+                });
+                let armed_move: Rc<Cell<bool>> = Rc::clone(&drag_armed_items);
+                let active_move: Rc<Cell<bool>> = Rc::clone(&drag_active_items);
+                let suppress_move: Rc<Cell<bool>> = Rc::clone(&suppress_items);
+                let start_pt_move: Rc<Cell<(f32, f32)>> = Rc::clone(&drag_start_pt_items);
+                let start_org_move: Rc<Cell<(f32, f32)>> = Rc::clone(&drag_start_origin_items);
+                let h_move: SceneHandle = drag_ctx.get_scene().clone();
+                drag_ctx.on_pointer_move(restore_btn, move |ev: &Event| {
+                    if !armed_move.get() {
                         return;
                     }
-                    active_move.set(true);
-                    suppress_move.set(true);
+                    if let EventKind::PointerMove(pt) = ev.get_kind() {
+                        let (sx, sy): (f32, f32) = start_pt_move.get();
+                        let dx: f32 = pt.get_x() - sx;
+                        let dy: f32 = pt.get_y() - sy;
+                        let dist: f32 = (dx * dx + dy * dy).sqrt();
+                        if !active_move.get() {
+                            if dist < VCALL_MINI_DRAG_THRESHOLD_PX {
+                                return;
+                            }
+                            active_move.set(true);
+                            suppress_move.set(true);
+                        }
+                        let (ox, oy): (f32, f32) = start_org_move.get();
+                        let vp_now: Size = vp_sig.get_untracked();
+                        let safe_now: SafeAreaInsets = safe_sig.get_untracked();
+                        let pill_sz: Size = h_move.with_read(
+                            |tree: &SceneTree| {
+                                tree.node_screen_bounds(pill)
+                                    .map(|r: Rect| Size::new(r.get_width(), r.get_height()))
+                                    .unwrap_or_else(|| {
+                                        Size::new(
+                                            VCALL_MINI_FALLBACK_W_PX,
+                                            VCALL_MINI_FALLBACK_H_PX,
+                                        )
+                                    })
+                            },
+                            Size::new(VCALL_MINI_FALLBACK_W_PX, VCALL_MINI_FALLBACK_H_PX),
+                        );
+                        let next_pos: (f32, f32) =
+                            clamp_mini_pill_position((ox + dx, oy + dy), vp_now, safe_now, pill_sz);
+                        let _: bool = pos_sig.set_if_changed(Some(next_pos));
+                        h_move.with_write(
+                            |tree: &mut SceneTree| {
+                                if let Some(node) = tree.get_node_mut(pill) {
+                                    let layout: &mut LayoutStyle =
+                                        node.get_mut_style().get_mut_layout();
+                                    let _: &mut LayoutStyle = layout
+                                        .set_left(Some(next_pos.0))
+                                        .set_top(Some(next_pos.1))
+                                        .set_right(None);
+                                    tree.mark_dirty(pill, DIRTY_LAYOUT | DIRTY_PAINT);
+                                }
+                            },
+                            (),
+                        );
+                    }
+                });
+                let armed_up: Rc<Cell<bool>> = Rc::clone(&drag_armed_items);
+                let active_up: Rc<Cell<bool>> = Rc::clone(&drag_active_items);
+                let suppress_up: Rc<Cell<bool>> = Rc::clone(&suppress_items);
+                let start_pt_up: Rc<Cell<(f32, f32)>> = Rc::clone(&drag_start_pt_items);
+                let start_org_up: Rc<Cell<(f32, f32)>> = Rc::clone(&drag_start_origin_items);
+                let h_up: SceneHandle = drag_ctx.get_scene().clone();
+                drag_ctx.on_pointer_up(restore_btn, move |ev: &Event| {
+                    let was_armed: bool = armed_up.replace(false);
+                    let was_dragging: bool = active_up.replace(false);
+                    if !was_armed {
+                        return;
+                    }
+                    if let EventKind::PointerUp(pt) = ev.get_kind() {
+                        let (sx, sy): (f32, f32) = start_pt_up.get();
+                        let dx: f32 = pt.get_x() - sx;
+                        let dy: f32 = pt.get_y() - sy;
+                        let dist: f32 = (dx * dx + dy * dy).sqrt();
+                        if was_dragging || dist >= VCALL_MINI_DRAG_THRESHOLD_PX {
+                            suppress_up.set(true);
+                            let (ox, oy): (f32, f32) = start_org_up.get();
+                            let vp_now: Size = vp_sig.get_untracked();
+                            let safe_now: SafeAreaInsets = safe_sig.get_untracked();
+                            let pill_sz: Size = h_up.with_read(
+                                |tree: &SceneTree| {
+                                    tree.node_screen_bounds(pill)
+                                        .map(|r: Rect| Size::new(r.get_width(), r.get_height()))
+                                        .unwrap_or_else(|| {
+                                            Size::new(
+                                                VCALL_MINI_FALLBACK_W_PX,
+                                                VCALL_MINI_FALLBACK_H_PX,
+                                            )
+                                        })
+                                },
+                                Size::new(VCALL_MINI_FALLBACK_W_PX, VCALL_MINI_FALLBACK_H_PX),
+                            );
+                            let final_pos: (f32, f32) = clamp_mini_pill_position(
+                                (ox + dx, oy + dy),
+                                vp_now,
+                                safe_now,
+                                pill_sz,
+                            );
+                            let _: bool = pos_sig.set_if_changed(Some(final_pos));
+                        }
+                    }
+                });
+            }
+            let tid_mute_draw: String = thread_id.clone();
+            let tid_mute_click: String = thread_id.clone();
+            let st_mute: AgentClientState = st_items.clone();
+            let (mini_mute_btn, mini_mute_canvas): (NodeId, NodeId) = mount_stable_circle_btn(
+                VCALL_A11Y_MINI_MUTE,
+                (VCALL_MINI_BTN_PX, VCALL_MINI_ICON_PX),
+                (false, init_muted),
+                cur_tok,
+                move |bounds: Rect, dl: &mut DisplayList| {
+                    let lp: ThemePalette = live_tokens_untracked(init_tok).get_palette();
+                    let muted_now: bool = sessions_sig
+                        .try_with_ref_untracked(|list: &Vec<VoiceCallSessionSummary>| {
+                            list.iter().any(|s: &VoiceCallSessionSummary| {
+                                s.get_thread_id() == &tid_mute_draw && s.get_muted()
+                            })
+                        })
+                        .unwrap_or(false);
+                    let icon_key: &'static str = if muted_now {
+                        ICON_KEY_MIC_OFF
+                    } else {
+                        ICON_KEY_VOICE
+                    };
+                    let mapped: Color = resolve_circle_btn_icon_color(lp, (false, muted_now));
+                    draw_exquisite_icon_by_key(icon_key, bounds, dl, mapped);
+                },
+                move |_: &Event| {
+                    st_mute.toggle_voice_call_mute_for_thread(&tid_mute_click);
+                },
+            );
+            let tid_end_click: String = thread_id.clone();
+            let st_end: AgentClientState = st_items.clone();
+            let (mini_end_btn, mini_end_canvas): (NodeId, NodeId) = mount_stable_circle_btn(
+                VCALL_A11Y_MINI_END,
+                (VCALL_MINI_BTN_PX, VCALL_MINI_ICON_PX),
+                (true, false),
+                cur_tok,
+                move |bounds: Rect, dl: &mut DisplayList| {
+                    draw_exquisite_icon_by_key(ICON_KEY_PHONE_OFF, bounds, dl, VCALL_PURE_WHITE);
+                },
+                move |_: &Event| {
+                    st_end.end_voice_call_for_thread(&tid_end_click);
+                },
+            );
+            let item_pill_style: Style = style! {
+                Width::Size(Length::Percent(100.0))
+                Flex::Direction(FlexDirection::Row)
+                Flex::AlignItems(AlignItems::Center)
+                Flex::JustifyContent(JustifyContent::SpaceBetween)
+                Space::Gap(Length::Number(6.0))
+                Space::Padding(Edges::new(5.0, 8.0, 5.0, 6.0))
+                Paint::Radius(Length::Number(RADIUS_PILL))
+                Paint::Background(pal.get_card())
+                Paint::Border(Border::new(geo.get_border_width(), pal.get_border()))
+                Paint::Shadow(geo.get_shadow_lg())
+            };
+            let item_row: NodeId = view! {
+                row {
+                    style: item_pill_style
+                    { restore_btn }
+                    { mini_mute_btn }
+                    { mini_end_btn }
                 }
-                let (ox, oy): (f32, f32) = start_org_move.get();
+            };
+            let handle_item: SceneHandle = item_ctx.get_scene().clone();
+            let handle_item_theme: SceneHandle = item_ctx.get_scene().clone();
+            let prev_timer: RefCell<String> = RefCell::new(init_timer);
+            let prev_title: RefCell<String> = RefCell::new(init_title);
+            let prev_muted: Cell<bool> = Cell::new(init_muted);
+            let prev_item_theme: Cell<ThemeKey> = Cell::new(cur_tok.key());
+            let tid_watch: String = thread_id.clone();
+            let tid_theme_watch: String = thread_id;
+            let (item_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+                let _: Effect = Effect::new(move || {
+                    let item: Option<(String, String, bool)> =
+                        sessions_sig.with_ref(|list: &Vec<VoiceCallSessionSummary>| {
+                            let session: &VoiceCallSessionSummary =
+                                list.iter().find(|s: &&VoiceCallSessionSummary| {
+                                    s.get_thread_id() == &tid_watch
+                                })?;
+                            Some((
+                                format_voice_call_elapsed(session.get_elapsed_secs()),
+                                format_session_badge_label(session.get_thread_title()),
+                                session.get_muted(),
+                            ))
+                        });
+                    let Some((next_timer, next_title, muted_val)) = item else {
+                        return;
+                    };
+                    let timer_changed: bool = prev_timer.borrow().as_str() != next_timer;
+                    if timer_changed {
+                        let _: String = prev_timer.replace(next_timer.clone());
+                    }
+                    let title_changed: bool = prev_title.borrow().as_str() != next_title;
+                    if title_changed {
+                        let _: String = prev_title.replace(next_title.clone());
+                    }
+                    let mute_changed: bool = prev_muted.replace(muted_val) != muted_val;
+                    if !timer_changed && !title_changed && !mute_changed {
+                        return;
+                    }
+                    let live_tok: ThemeTokens = live_tokens_untracked(init_tok);
+                    handle_item.with_write(
+                        |tree: &mut SceneTree| {
+                            if timer_changed {
+                                tree.set_text(timer_node, next_timer);
+                            }
+                            if title_changed {
+                                tree.set_text(badge_text_node, next_title);
+                            }
+                            if mute_changed {
+                                apply_circle_btn_theme(
+                                    tree,
+                                    mini_mute_btn,
+                                    mini_mute_canvas,
+                                    live_tok,
+                                    (false, muted_val),
+                                );
+                            }
+                        },
+                        (),
+                    );
+                });
+                Effect::new(move || {
+                    let live_tok: ThemeTokens = use_live_tokens(init_tok);
+                    if prev_item_theme.replace(live_tok.key()) == live_tok.key() {
+                        return;
+                    }
+                    let lp: ThemePalette = live_tok.get_palette();
+                    let lg: ThemeGeometry = live_tok.get_geometry();
+                    let muted_now: bool = sessions_sig
+                        .try_with_ref_untracked(|list: &Vec<VoiceCallSessionSummary>| {
+                            list.iter().any(|s: &VoiceCallSessionSummary| {
+                                s.get_thread_id() == &tid_theme_watch && s.get_muted()
+                            })
+                        })
+                        .unwrap_or(false);
+                    handle_item_theme.with_write(
+                        |tree: &mut SceneTree| {
+                            if let Some(node) = tree.get_node_mut(item_row) {
+                                let _: &mut PaintStyle = node
+                                    .get_mut_style()
+                                    .get_mut_paint()
+                                    .set_background(Some(lp.get_card()))
+                                    .set_border(Border::new(
+                                        lg.get_border_width(),
+                                        lp.get_border(),
+                                    ));
+                                tree.mark_dirty(item_row, DIRTY_PAINT);
+                            }
+                            if let Some(node) = tree.get_node_mut(badge_pill) {
+                                let _: &mut PaintStyle = node
+                                    .get_mut_style()
+                                    .get_mut_paint()
+                                    .set_background(Some(lp.get_accent()));
+                                tree.mark_dirty(badge_pill, DIRTY_PAINT);
+                            }
+                            if let Some(node) = tree.get_node_mut(badge_text_node) {
+                                let _: &mut TextStyle = node
+                                    .get_mut_style()
+                                    .get_mut_text()
+                                    .set_color(lp.get_foreground());
+                                tree.mark_dirty(badge_text_node, DIRTY_PAINT);
+                            }
+                            if let Some(node) = tree.get_node_mut(timer_node) {
+                                let _: &mut TextStyle = node
+                                    .get_mut_style()
+                                    .get_mut_text()
+                                    .set_color(lp.get_foreground());
+                                tree.mark_dirty(timer_node, DIRTY_PAINT);
+                            }
+                            apply_circle_btn_theme(
+                                tree,
+                                mini_mute_btn,
+                                mini_mute_canvas,
+                                live_tok,
+                                (false, muted_now),
+                            );
+                            apply_circle_btn_theme(
+                                tree,
+                                mini_end_btn,
+                                mini_end_canvas,
+                                live_tok,
+                                (true, false),
+                            );
+                        },
+                        (),
+                    );
+                })
+            });
+            item_ctx.get_scene().with_write(
+                |tree: &mut SceneTree| {
+                    mark_theme_owned(
+                        tree,
+                        &[
+                            item_row,
+                            restore_btn,
+                            mini_logo,
+                            badge_pill,
+                            badge_text_node,
+                            timer_node,
+                            mini_mute_btn,
+                            mini_mute_canvas,
+                            mini_end_btn,
+                            mini_end_canvas,
+                        ],
+                    );
+                    tree.attach_scope(item_row, item_scope);
+                },
+                (),
+            );
+            item_row
+        },
+    );
+    let armed_down: Rc<Cell<bool>> = Rc::clone(&drag_armed);
+    let active_down: Rc<Cell<bool>> = Rc::clone(&drag_active);
+    let suppress_down: Rc<Cell<bool>> = Rc::clone(&suppress_restore_click);
+    let start_pt_down: Rc<Cell<(f32, f32)>> = Rc::clone(&drag_start_pt);
+    let start_org_down: Rc<Cell<(f32, f32)>> = Rc::clone(&drag_start_origin);
+    let h_down: SceneHandle = ctx.get_scene().clone();
+    ctx.on_pointer_down(pill, move |ev: &Event| {
+        if let EventKind::PointerDown(pt) = ev.get_kind() {
+            armed_down.set(true);
+            active_down.set(false);
+            suppress_down.set(false);
+            start_pt_down.set((pt.get_x(), pt.get_y()));
+            let vp_now: Size = vp_sig.get_untracked();
+            let safe_now: SafeAreaInsets = safe_sig.get_untracked();
+            let origin: (f32, f32) = h_down
+                .with_read(
+                    |tree: &SceneTree| {
+                        tree.node_screen_bounds(pill)
+                            .map(|r: Rect| (r.get_x(), r.get_y()))
+                    },
+                    None,
+                )
+                .or_else(|| pos_sig.get_untracked())
+                .unwrap_or_else(|| {
+                    let (def_top, def_right): (f32, f32) =
+                        compute_voice_call_mini_anchor(vp_now, safe_now);
+                    (
+                        (vp_now.get_width() - def_right - VCALL_MINI_FALLBACK_W_PX).max(0.0),
+                        def_top,
+                    )
+                });
+            start_org_down.set(origin);
+        }
+    });
+    let armed_move: Rc<Cell<bool>> = Rc::clone(&drag_armed);
+    let active_move: Rc<Cell<bool>> = Rc::clone(&drag_active);
+    let suppress_move: Rc<Cell<bool>> = Rc::clone(&suppress_restore_click);
+    let start_pt_move: Rc<Cell<(f32, f32)>> = Rc::clone(&drag_start_pt);
+    let start_org_move: Rc<Cell<(f32, f32)>> = Rc::clone(&drag_start_origin);
+    let h_move: SceneHandle = ctx.get_scene().clone();
+    ctx.on_pointer_move(pill, move |ev: &Event| {
+        if !armed_move.get() {
+            return;
+        }
+        if let EventKind::PointerMove(pt) = ev.get_kind() {
+            let (sx, sy): (f32, f32) = start_pt_move.get();
+            let dx: f32 = pt.get_x() - sx;
+            let dy: f32 = pt.get_y() - sy;
+            let dist: f32 = (dx * dx + dy * dy).sqrt();
+            if !active_move.get() {
+                if dist < VCALL_MINI_DRAG_THRESHOLD_PX {
+                    return;
+                }
+                active_move.set(true);
+                suppress_move.set(true);
+            }
+            let (ox, oy): (f32, f32) = start_org_move.get();
+            let vp_now: Size = vp_sig.get_untracked();
+            let safe_now: SafeAreaInsets = safe_sig.get_untracked();
+            let pill_sz: Size = h_move.with_read(
+                |tree: &SceneTree| {
+                    tree.node_screen_bounds(pill)
+                        .map(|r: Rect| Size::new(r.get_width(), r.get_height()))
+                        .unwrap_or_else(|| {
+                            Size::new(VCALL_MINI_FALLBACK_W_PX, VCALL_MINI_FALLBACK_H_PX)
+                        })
+                },
+                Size::new(VCALL_MINI_FALLBACK_W_PX, VCALL_MINI_FALLBACK_H_PX),
+            );
+            let next_pos: (f32, f32) =
+                clamp_mini_pill_position((ox + dx, oy + dy), vp_now, safe_now, pill_sz);
+            let _: bool = pos_sig.set_if_changed(Some(next_pos));
+            h_move.with_write(
+                |tree: &mut SceneTree| {
+                    if let Some(node) = tree.get_node_mut(pill) {
+                        let layout: &mut LayoutStyle = node.get_mut_style().get_mut_layout();
+                        let _: &mut LayoutStyle = layout
+                            .set_left(Some(next_pos.0))
+                            .set_top(Some(next_pos.1))
+                            .set_right(None);
+                        tree.mark_dirty(pill, DIRTY_LAYOUT | DIRTY_PAINT);
+                    }
+                },
+                (),
+            );
+        }
+    });
+    let armed_up: Rc<Cell<bool>> = drag_armed;
+    let active_up: Rc<Cell<bool>> = drag_active;
+    let suppress_up: Rc<Cell<bool>> = suppress_restore_click;
+    let start_pt_up: Rc<Cell<(f32, f32)>> = drag_start_pt;
+    let start_org_up: Rc<Cell<(f32, f32)>> = drag_start_origin;
+    let h_up: SceneHandle = ctx.get_scene().clone();
+    ctx.on_pointer_up(pill, move |ev: &Event| {
+        let was_armed: bool = armed_up.replace(false);
+        let was_dragging: bool = active_up.replace(false);
+        if !was_armed {
+            return;
+        }
+        if let EventKind::PointerUp(pt) = ev.get_kind() {
+            let (sx, sy): (f32, f32) = start_pt_up.get();
+            let dx: f32 = pt.get_x() - sx;
+            let dy: f32 = pt.get_y() - sy;
+            let dist: f32 = (dx * dx + dy * dy).sqrt();
+            if was_dragging || dist >= VCALL_MINI_DRAG_THRESHOLD_PX {
+                suppress_up.set(true);
+                let (ox, oy): (f32, f32) = start_org_up.get();
                 let vp_now: Size = vp_sig.get_untracked();
                 let safe_now: SafeAreaInsets = safe_sig.get_untracked();
-                let pill_sz: Size = h_move.with_read(
+                let pill_sz: Size = h_up.with_read(
                     |tree: &SceneTree| {
                         tree.node_screen_bounds(pill)
                             .map(|r: Rect| Size::new(r.get_width(), r.get_height()))
@@ -2030,74 +2603,20 @@ pub(crate) fn render_voice_call_mini_pill(state: &AgentClientState, tokens: Them
                     },
                     Size::new(VCALL_MINI_FALLBACK_W_PX, VCALL_MINI_FALLBACK_H_PX),
                 );
-                let next_pos: (f32, f32) =
+                let final_pos: (f32, f32) =
                     clamp_mini_pill_position((ox + dx, oy + dy), vp_now, safe_now, pill_sz);
-                let _: bool = pos_sig.set_if_changed(Some(next_pos));
-                h_move.with_write(
-                    |tree: &mut SceneTree| {
-                        if let Some(node) = tree.get_node_mut(pill) {
-                            let layout: &mut LayoutStyle = node.get_mut_style().get_mut_layout();
-                            let _: &mut LayoutStyle = layout
-                                .set_left(Some(next_pos.0))
-                                .set_top(Some(next_pos.1))
-                                .set_right(None);
-                            tree.mark_dirty(pill, DIRTY_LAYOUT | DIRTY_PAINT);
-                        }
-                    },
-                    (),
-                );
+                let _: bool = pos_sig.set_if_changed(Some(final_pos));
             }
-        });
-        let armed_up: Rc<Cell<bool>> = Rc::clone(&drag_armed);
-        let active_up: Rc<Cell<bool>> = Rc::clone(&drag_active);
-        let suppress_up: Rc<Cell<bool>> = Rc::clone(&suppress_restore_click);
-        let start_pt_up: Rc<Cell<(f32, f32)>> = Rc::clone(&drag_start_pt);
-        let start_org_up: Rc<Cell<(f32, f32)>> = Rc::clone(&drag_start_origin);
-        let h_up: SceneHandle = ctx.get_scene().clone();
-        ctx.on_pointer_up(drag_target, move |ev: &Event| {
-            let was_armed: bool = armed_up.replace(false);
-            let was_dragging: bool = active_up.replace(false);
-            if !was_armed {
-                return;
-            }
-            if let EventKind::PointerUp(pt) = ev.get_kind() {
-                let (sx, sy): (f32, f32) = start_pt_up.get();
-                let dx: f32 = pt.get_x() - sx;
-                let dy: f32 = pt.get_y() - sy;
-                let dist: f32 = (dx * dx + dy * dy).sqrt();
-                if was_dragging || dist >= VCALL_MINI_DRAG_THRESHOLD_PX {
-                    suppress_up.set(true);
-                    let (ox, oy): (f32, f32) = start_org_up.get();
-                    let vp_now: Size = vp_sig.get_untracked();
-                    let safe_now: SafeAreaInsets = safe_sig.get_untracked();
-                    let pill_sz: Size = h_up.with_read(
-                        |tree: &SceneTree| {
-                            tree.node_screen_bounds(pill)
-                                .map(|r: Rect| Size::new(r.get_width(), r.get_height()))
-                                .unwrap_or_else(|| {
-                                    Size::new(VCALL_MINI_FALLBACK_W_PX, VCALL_MINI_FALLBACK_H_PX)
-                                })
-                        },
-                        Size::new(VCALL_MINI_FALLBACK_W_PX, VCALL_MINI_FALLBACK_H_PX),
-                    );
-                    let final_pos: (f32, f32) =
-                        clamp_mini_pill_position((ox + dx, oy + dy), vp_now, safe_now, pill_sz);
-                    let _: bool = pos_sig.set_if_changed(Some(final_pos));
-                }
-            }
-        });
-    }
+        }
+    });
     let handle_vis: SceneHandle = ctx.get_scene().clone();
-    let handle_timer: SceneHandle = ctx.get_scene().clone();
     let handle_anchor: SceneHandle = ctx.get_scene().clone();
-    let handle_theme: SceneHandle = ctx.get_scene().clone();
     let prev_vis: Cell<bool> = Cell::new(init_visible);
-    let prev_timer: RefCell<String> = RefCell::new(init_timer);
-    let prev_muted: Cell<bool> = Cell::new(init_muted);
-    let prev_theme: Cell<ThemeKey> = Cell::new(init_tok.key());
     let (pill_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         let _: Effect = Effect::new(move || {
-            let show: bool = open_sig.get() && min_sig.get();
+            let next_ids: Vec<String> = sessions_sig.with_ref(minimized_ids);
+            let show: bool = !next_ids.is_empty();
+            let _: bool = minimized_ids_sig.set_if_changed(next_ids);
             if prev_vis.replace(show) == show {
                 return;
             }
@@ -2120,39 +2639,7 @@ pub(crate) fn render_voice_call_mini_pill(state: &AgentClientState, tokens: Them
                 (),
             );
         });
-        let _: Effect = Effect::new(move || {
-            let snap: VoiceCallSnapshot = snap_sig.get();
-            let secs: u64 = elapsed_sig.get().max(snap.get_elapsed_secs());
-            let next_timer: String = format_voice_call_elapsed(secs);
-            let timer_changed: bool = prev_timer.borrow().as_str() != next_timer;
-            if timer_changed {
-                let _: String = prev_timer.replace(next_timer.clone());
-            }
-            let muted_now: bool = snap.get_muted();
-            let mute_changed: bool = prev_muted.replace(muted_now) != muted_now;
-            if !timer_changed && !mute_changed {
-                return;
-            }
-            let live_tok: ThemeTokens = live_tokens_untracked(init_tok);
-            handle_timer.with_write(
-                |tree: &mut SceneTree| {
-                    if timer_changed {
-                        tree.set_text(timer_node, next_timer);
-                    }
-                    if mute_changed {
-                        apply_circle_btn_theme(
-                            tree,
-                            mini_mute_btn,
-                            mini_mute_canvas,
-                            live_tok,
-                            (false, muted_now),
-                        );
-                    }
-                },
-                (),
-            );
-        });
-        let _: Effect = Effect::new(move || {
+        Effect::new(move || {
             let vp_now: Size = vp_sig.get();
             let safe_now: SafeAreaInsets = safe_sig.get();
             let custom_pos: Option<(f32, f32)> = pos_sig.get();
@@ -2186,69 +2673,37 @@ pub(crate) fn render_voice_call_mini_pill(state: &AgentClientState, tokens: Them
                 },
                 (),
             );
-        });
-        Effect::new(move || {
-            let live_tok: ThemeTokens = use_live_tokens(init_tok);
-            if prev_theme.replace(live_tok.key()) == live_tok.key() {
-                return;
-            }
-            let lp: ThemePalette = live_tok.get_palette();
-            let lg: ThemeGeometry = live_tok.get_geometry();
-            let muted_now: bool = snap_sig.get_untracked().get_muted();
-            handle_theme.with_write(
-                |tree: &mut SceneTree| {
-                    if let Some(node) = tree.get_node_mut(pill) {
-                        let _: &mut PaintStyle = node
-                            .get_mut_style()
-                            .get_mut_paint()
-                            .set_background(Some(lp.get_card()))
-                            .set_border(Border::new(lg.get_border_width(), lp.get_border()));
-                        tree.mark_dirty(pill, DIRTY_PAINT);
-                    }
-                    if let Some(node) = tree.get_node_mut(timer_node) {
-                        let _: &mut TextStyle = node
-                            .get_mut_style()
-                            .get_mut_text()
-                            .set_color(lp.get_foreground());
-                        tree.mark_dirty(timer_node, DIRTY_PAINT);
-                    }
-                    apply_circle_btn_theme(
-                        tree,
-                        mini_mute_btn,
-                        mini_mute_canvas,
-                        live_tok,
-                        (false, muted_now),
-                    );
-                    apply_circle_btn_theme(
-                        tree,
-                        mini_end_btn,
-                        mini_end_canvas,
-                        live_tok,
-                        (true, false),
-                    );
-                },
-                (),
-            );
         })
     });
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
-            mark_theme_owned(
-                tree,
-                &[
-                    pill,
-                    restore_btn,
-                    mini_logo,
-                    timer_node,
-                    mini_mute_btn,
-                    mini_mute_canvas,
-                    mini_end_btn,
-                    mini_end_canvas,
-                ],
-            );
             tree.attach_scope(pill, pill_scope);
         },
         (),
     );
     pill
+}
+
+/// Truncates a conversation title into a compact floating pill session badge label.
+///
+/// # Arguments
+///
+/// - `&str` - Conversation title.
+///
+/// # Returns
+///
+/// - `String` - Compact label for the active call.
+#[must_use]
+fn format_session_badge_label(raw: &str) -> String {
+    let trimmed: &str = raw.trim();
+    if trimmed.is_empty() {
+        return VCALL_SESSION_FALLBACK.to_string();
+    }
+    let mut chars: Chars<'_> = trimmed.chars();
+    let prefix: String = chars.by_ref().take(12).collect();
+    if chars.next().is_some() {
+        format!("{prefix}…")
+    } else {
+        prefix
+    }
 }

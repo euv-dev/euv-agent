@@ -96,6 +96,18 @@ pub(crate) fn build_bridge_http_client(timeout_secs: u64) -> HttpClient {
         .build()
 }
 
+/// Builds the retry policy for bridge control calls whose cancellation flag is private and never signalled.
+///
+/// # Returns
+///
+/// - `HttpRetryPolicy` - Default API retries with one sleep slice per bounded backoff.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn bridge_control_retry_policy() -> HttpRetryPolicy {
+    let mut policy: HttpRetryPolicy = HttpRetryPolicy::default_api();
+    let _: &mut HttpRetryPolicy = policy.set_cancel_poll_ms(u64::MAX);
+    policy
+}
+
 /// Extracts the pairing token from either `Authorization: Bearer <token>` or `X-Agent-Token`.
 ///
 /// # Arguments

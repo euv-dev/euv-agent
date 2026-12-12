@@ -1,4 +1,4 @@
-name: Rust
+name: rust
 
 on:
   push:
@@ -70,86 +70,127 @@ jobs:
   check:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout euv-agent
+      - name: checkout euv-agent
         uses: actions/checkout@v4
         with:
           path: euv-agent
 
-      - name: Checkout sibling workspace dependencies
+      - name: checkout sibling workspace dependencies
         uses: ./euv-agent/.github/actions/checkout-siblings
         with:
           euv-ref: master
           hyperlane-ref: ${{ vars.HYPERLANE_REF || 'master' }}
           token: ${{ secrets.SIBLING_REPO_TOKEN }}
 
-      - name: Setup Rust
+      - name: setup python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+
+      - name: setup rust
         uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: stable
           components: rustfmt
 
-      - name: Format check
-        run: cargo fmt --all -- --check
+      - name: format and package version check
+        run: |
+          cargo fmt --all -- --check
+          python3 -B scripts/package_version.py
 
   tests:
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
-      - name: Checkout euv-agent
+      - name: checkout euv-agent
         uses: actions/checkout@v4
         with:
           path: euv-agent
 
-      - name: Checkout sibling workspace dependencies
+      - name: checkout sibling workspace dependencies
         uses: ./euv-agent/.github/actions/checkout-siblings
         with:
           euv-ref: master
           hyperlane-ref: ${{ vars.HYPERLANE_REF || 'master' }}
           token: ${{ secrets.SIBLING_REPO_TOKEN }}
 
-      - name: Setup Rust
+      - name: setup python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+
+      - name: setup rust
         uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: stable
+      - name: reuse cargo dependencies
+        uses: ./euv-agent/.github/actions/cache-cargo
+        with:
+          lane: ci-tests
 
-      - name: Run workspace unit tests and headless render smoke
+      - name: run hook and packaging fixtures
         run: |
           set -euo pipefail
-          cargo test --profile fast --workspace --lib -- --test-threads=1
+          bash -n .githooks/pre-commit
+          bash -n .githooks/commit-msg
+          python3 scripts/test/test-githooks.py
+          python3 -B scripts/test/test-cache-cargo.py
+          python3 -B scripts/test/test-staged-snapshot.py
+          python3 -B scripts/test/test-workspace-tests.py
+          python3 -B scripts/test/test-package-version.py
+          python3 -B scripts/test/test-android-cargo.py
+      - name: verify agent ui and interaction scenarios
+        timeout-minutes: 20
+        run: python3 -B ../euv/scripts/test/ui_verify.py agent --agent-root . --suite quick --json-out target/ui/quick.json --timeout 900
+      - name: upload ui verification report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: euv-agent-ui-quick
+          path: euv-agent/target/ui/quick.json
+          if-no-files-found: error
+      - name: run workspace tests and headless smoke
+        run: |
+          set -euo pipefail
+          python3 -B scripts/test/workspace_tests.py fast
           cargo run --profile fast -p euv-agent-app -- --headless --software --workspace .
 
   coverage:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
-      - name: Checkout euv-agent
+      - name: checkout euv-agent
         uses: actions/checkout@v4
         with:
           path: euv-agent
           fetch-depth: 0
 
-      - name: Checkout sibling workspace dependencies
+      - name: checkout sibling workspace dependencies
         uses: ./euv-agent/.github/actions/checkout-siblings
         with:
           euv-ref: master
           hyperlane-ref: ${{ vars.HYPERLANE_REF || 'master' }}
           token: ${{ secrets.SIBLING_REPO_TOKEN }}
 
-      - name: Setup Rust
+      - name: setup rust
         uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: stable
 
-      - name: Setup nightly Rust with llvm-tools-preview
+      - name: setup nightly rust with llvm-tools-preview
         uses: dtolnay/rust-toolchain@nightly
         with:
           toolchain: nightly
           components: llvm-tools-preview
+      - name: reuse cargo dependencies
+        uses: ./euv-agent/.github/actions/cache-cargo
+        with:
+          lane: ci-coverage
 
-      - name: Install cargo-llvm-cov
+      - name: install cargo-llvm-cov
         uses: taiki-e/install-action@cargo-llvm-cov
 
-      - name: Install crate-cli
+      - name: install crate-cli
         run: |
           set -euo pipefail
           installed=false
@@ -162,7 +203,7 @@ jobs:
           done
           [ "$installed" = "true" ]
 
-      - name: Enforce full and incremental line and branch coverage gate
+      - name: enforce full and incremental line and branch coverage gate
         run: |
           set -euo pipefail
           if [ "${{ github.event_name }}" = "pull_request" ]; then
@@ -174,7 +215,7 @@ jobs:
             BASE_REF="HEAD"
           fi
           mkdir -p dist/coverage
-          crate coverage \
+          python3 -B ../euv/scripts/test/coverage_runner.py crate coverage \
             --profile coverage \
             --line-threshold 78 \
             --branch-threshold 58 \
@@ -185,7 +226,7 @@ jobs:
             --show-missed \
             -- --test-threads=1
 
-      - name: Upload coverage report artifact
+      - name: upload coverage report artifact
         if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -197,50 +238,133 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
-      - name: Checkout euv-agent
+      - name: checkout euv-agent
         uses: actions/checkout@v4
         with:
           path: euv-agent
 
-      - name: Checkout sibling workspace dependencies
+      - name: checkout sibling workspace dependencies
         uses: ./euv-agent/.github/actions/checkout-siblings
         with:
           euv-ref: master
           hyperlane-ref: ${{ vars.HYPERLANE_REF || 'master' }}
           token: ${{ secrets.SIBLING_REPO_TOKEN }}
 
-      - name: Setup Rust with clippy
+      - name: setup rust with clippy
         uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: stable
           components: clippy
+      - name: reuse cargo dependencies
+        uses: ./euv-agent/.github/actions/cache-cargo
+        with:
+          lane: ci-clippy
 
-      - name: Run clippy
+      - name: run clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
+
+  android-check:
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          [aarch64-linux-android, armv7-linux-androideabi, x86_64-linux-android]
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - name: checkout euv-agent
+        uses: actions/checkout@v4
+        with:
+          path: euv-agent
+
+      - name: checkout sibling workspace dependencies
+        uses: ./euv-agent/.github/actions/checkout-siblings
+        with:
+          euv-ref: master
+          hyperlane-ref: ${{ vars.HYPERLANE_REF || 'master' }}
+          token: ${{ secrets.SIBLING_REPO_TOKEN }}
+
+      - name: setup rust android targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable
+          targets: ${{ matrix.target }}
+      - name: reuse cargo dependencies
+        uses: ./euv-agent/.github/actions/cache-cargo
+        with:
+          lane: ci-android-${{ matrix.target }}
+
+      - name: configure android ndk toolchain
+        uses: ./euv-agent/.github/actions/setup-android-ndk
+
+      - name: configure all android abi linkers
+        run: |
+          set -euo pipefail
+          NDK_LLVM_BIN="${ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          API_LEVEL="${ANDROID_API_LEVEL:-35}"
+          for entry in \
+            "aarch64-linux-android:aarch64-linux-android:aarch64_linux_android:CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER" \
+            "armv7-linux-androideabi:armv7a-linux-androideabi:armv7_linux_androideabi:CARGO_TARGET_ARMV7_LINUX_ANDROIDEABI_LINKER" \
+            "x86_64-linux-android:x86_64-linux-android:x86_64_linux_android:CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER"; do
+            IFS=: read -r target prefix env_triple linker_env <<< "$entry"
+            LINKER="${NDK_LLVM_BIN}/${prefix}${API_LEVEL}-clang"
+            if [ ! -x "$LINKER" ]; then
+              LINKER="$(find "${NDK_LLVM_BIN}" -maxdepth 1 -name "${prefix}*-clang" | sort -V | tail -n 1)"
+            fi
+            test -x "$LINKER"
+            {
+              echo "${linker_env}=${LINKER}"
+              echo "CC_${env_triple}=${LINKER}"
+              echo "AR_${env_triple}=${NDK_LLVM_BIN}/llvm-ar"
+              echo "RANLIB_${env_triple}=${NDK_LLVM_BIN}/llvm-ranlib"
+            } >> "$GITHUB_ENV"
+          done
+
+      - name: check android abi with warnings denied
+        env:
+          target: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          RUSTFLAGS="-D warnings" python3 -B scripts/android_cargo.py --target "$target"
+
+  build:
+    if: always()
+    needs: android-check
+    runs-on: ubuntu-latest
+    steps:
+      - name: require every android abi to succeed
+        working-directory: .
+        env:
+          ANDROID: ${{ needs.android-check.result }}
+        run: test "$ANDROID" = success
 
   wasm-check:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - name: Checkout euv-agent
+      - name: checkout euv-agent
         uses: actions/checkout@v4
         with:
           path: euv-agent
 
-      - name: Checkout sibling workspace dependencies
+      - name: checkout sibling workspace dependencies
         uses: ./euv-agent/.github/actions/checkout-siblings
         with:
           euv-ref: master
           hyperlane-ref: ${{ vars.HYPERLANE_REF || 'master' }}
           token: ${{ secrets.SIBLING_REPO_TOKEN }}
 
-      - name: Setup Rust WebAssembly target
+      - name: setup rust webassembly target
         uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: stable
           targets: wasm32-unknown-unknown
+      - name: reuse cargo dependencies
+        uses: ./euv-agent/.github/actions/cache-cargo
+        with:
+          lane: ci-wasm
 
-      - name: Check workspace for wasm32-unknown-unknown with warnings denied
+      - name: check workspace for wasm32-unknown-unknown with warnings denied
         run: |
           set -euo pipefail
           RUSTFLAGS='-D warnings -C target-feature=+bulk-memory --cfg getrandom_backend="wasm_js"' \
@@ -293,6 +417,7 @@ jobs:
             --release \
             --version "${VERSION}" \
             --out-file "dist/release-assets/EuvAgent-${VERSION}-android-arm64.apk"
+          aapt2 dump badging "dist/release-assets/EuvAgent-${VERSION}-android-arm64.apk" | grep -F "versionName='$VERSION'"
           ls -lh dist/release-assets
 
       - name: Upload Android release asset
@@ -364,6 +489,7 @@ jobs:
           mkdir -p "${STAGE_DIR}" dist/release-assets
           cp "${BIN_PATH}" "${STAGE_DIR}/euv-agent${{ matrix.ext }}"
           cp README.md "${STAGE_DIR}/README.md"
+          printf '%s' "$VERSION" > "${STAGE_DIR}/VERSION"
           if [ "${{ matrix.archive_ext }}" = "zip" ]; then
             powershell -NoProfile -Command "Compress-Archive -Path '${STAGE_DIR}/*' -DestinationPath 'dist/release-assets/${ASSET_NAME}' -Force"
           else
@@ -469,6 +595,7 @@ jobs:
             --no-launch \
             --version "${VERSION}" \
             --archive "dist/release-assets/EuvAgent-${VERSION}-ios-sim.tar.gz"
+          test "$(tar -xOzf "dist/release-assets/EuvAgent-${VERSION}-ios-sim.tar.gz" EuvAgent.app/Info.plist | plutil -extract CFBundleShortVersionString raw -o - -)" = "$VERSION"
           ls -lh "dist/release-assets/EuvAgent-${VERSION}-ios-sim.tar.gz"
 
       - name: Upload iOS Simulator release asset
@@ -486,6 +613,7 @@ jobs:
         tests,
         coverage,
         clippy,
+        build,
         wasm-check,
         package-android,
         package-native,
@@ -494,7 +622,7 @@ jobs:
       ]
     permissions:
       contents: write
-    if: always() && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref_name == 'master' && needs.setup.outputs.tag != '' && needs.check.result == 'success' && needs.tests.result == 'success' && needs.coverage.result == 'success' && needs.clippy.result == 'success' && needs.wasm-check.result == 'success' && needs.package-android.result == 'success' && needs.package-native.result == 'success' && needs.package-web-wasm.result == 'success' && needs.package-ios-sim.result == 'success'
+    if: always() && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref_name == 'master' && needs.setup.outputs.tag != '' && needs.check.result == 'success' && needs.tests.result == 'success' && needs.coverage.result == 'success' && needs.clippy.result == 'success' && needs.build.result == 'success' && needs.wasm-check.result == 'success' && needs.package-android.result == 'success' && needs.package-native.result == 'success' && needs.package-web-wasm.result == 'success' && needs.package-ios-sim.result == 'success'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout euv-agent

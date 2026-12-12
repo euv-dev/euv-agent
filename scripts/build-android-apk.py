@@ -6,12 +6,14 @@ from __future__ import annotations
 import argparse
 import os
 import platform
-import re
 import shutil
 import subprocess
 import sys
 import zipfile
 from pathlib import Path
+
+from android_cargo import android_config
+from package_version import read_workspace_version
 
 PACKAGE_ID = "dev.euv.agent"
 APP_LABEL = "Euv Agent"
@@ -157,20 +159,6 @@ def version_sort_key(raw: str) -> tuple[int, ...]:
         if part.isdigit():
             nums.append(int(part))
     return tuple(nums)
-
-
-def read_workspace_version(cargo_toml: Path) -> str:
-    in_ws_pkg = False
-    for raw_line in cargo_toml.read_text(encoding="utf-8").splitlines():
-        line = raw_line.strip()
-        if line.startswith("[") and line.endswith("]"):
-            in_ws_pkg = line == "[workspace.package]"
-            continue
-        if in_ws_pkg:
-            m = re.match(r'^version\s*=\s*"([^"]+)"', line)
-            if m:
-                return m.group(1)
-    return "0.3.0"
 
 
 def compute_version_code(version: str) -> int:
@@ -2929,7 +2917,7 @@ def main() -> int:
     parser.add_argument("--abi", action="append", choices=tuple(ABI_SPECS.keys()), help="Target Android ABI(s).")
     parser.add_argument("--api-level", default=os.environ.get("ANDROID_API_LEVEL", DEFAULT_API_LEVEL))
     parser.add_argument("--build-tools", default=os.environ.get("ANDROID_BUILD_TOOLS", DEFAULT_BUILD_TOOLS))
-    parser.add_argument("--version", help="Explicit semantic version override.")
+    parser.add_argument("--version", help="Require this version to match the workspace.")
     parser.add_argument(
         "--package-id",
         default=PACKAGE_ID,
@@ -2953,11 +2941,7 @@ def main() -> int:
     if not (euv_root / "cli" / "src" / "builder" / "android" / "host_lib.rs.tmpl").is_file():
         raise FileNotFoundError(f"Sibling euv checkout not found at {euv_root}")
 
-    version = (
-        args.version.strip()
-        if args.version and args.version.strip()
-        else read_workspace_version(repo_root / "Cargo.toml")
-    )
+    version = read_workspace_version(repo_root / "Cargo.toml", args.version)
     version_code = compute_version_code(version)
 
     sdk_root = detect_android_sdk()
@@ -3001,7 +2985,8 @@ def main() -> int:
             f"CC_{spec['env_triple']}": str(linker),
             f"AR_{spec['env_triple']}": str(llvm_ar),
         }
-        run_checked(cargo_cmd, cwd=rust_dir, env=cargo_env)
+        with android_config(spec["rust_triple"]) as config:
+            run_checked([*cargo_cmd, *config], cwd=rust_dir, env=cargo_env)
         profile_dir = "release" if release else "debug"
         so_path = rust_dir / "target" / spec["rust_triple"] / profile_dir / HOST_SO_NAME
         if release:

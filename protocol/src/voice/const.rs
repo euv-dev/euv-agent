@@ -146,67 +146,35 @@ pub const VOICE_PIPELINE_LABEL_PREFETCH: &str = "Parallel Prefetch";
 pub const VOICE_PIPELINE_LABEL_API: &str = "Cloud API Stream";
 
 pub(crate) const VOICE_ENDPOINTING_LABEL_TURBO: &str = "turbo";
-
 pub(crate) const VOICE_ENDPOINTING_LABEL_BALANCED: &str = "balanced";
-
 pub(crate) const VOICE_ENDPOINTING_LABEL_RELAXED: &str = "relaxed";
-
 pub(crate) const VOICE_ENDPOINTING_DISPLAY_TURBO: &str = "Turbo";
-
 pub(crate) const VOICE_ENDPOINTING_DISPLAY_BALANCED: &str = "Balanced";
-
 pub(crate) const VOICE_ENDPOINTING_DISPLAY_RELAXED: &str = "Relaxed";
-
 pub(crate) const VOICE_LEGACY_WHISPER_TINY: &str = "local-whisper-tiny";
-
 pub(crate) const VOICE_LEGACY_WHISPER_BASE: &str = "local-whisper-base";
-
 pub(crate) const VOICE_LEGACY_WHISPER_SMALL: &str = "local-whisper-small";
-
 pub(crate) const VOICE_KIND_LABEL_TTS: &str = "tts";
-
 pub(crate) const VOICE_KIND_LABEL_STT: &str = "stt";
-
 pub(crate) const VOICE_BACKEND_LABEL_BUILTIN_OS: &str = "builtin-os";
-
 pub(crate) const VOICE_BACKEND_LABEL_LOCAL_NEURAL: &str = "local-neural";
-
 pub(crate) const VOICE_BACKEND_LABEL_APPLE_SPEECH: &str = "builtin-apple-speech";
-
 pub(crate) const VOICE_BACKEND_LABEL_LOCAL_ONNX: &str = "local-onnx";
-
 pub(crate) const VOICE_BACKEND_LABEL_LOCAL_WHISPER: &str = "local-whisper";
-
 pub(crate) const VOICE_BACKEND_LABEL_OPENAI_COMPAT: &str = "openai-compatible";
-
 pub(crate) const VOICE_CALL_STATE_INACTIVE: &str = "inactive";
-
 pub(crate) const VOICE_CALL_STATE_CONNECTING: &str = "connecting";
-
 pub(crate) const VOICE_CALL_STATE_LISTENING: &str = "listening";
-
 pub(crate) const VOICE_CALL_STATE_TRANSCRIBING: &str = "transcribing";
-
 pub(crate) const VOICE_CALL_STATE_THINKING: &str = "thinking";
-
 pub(crate) const VOICE_CALL_STATE_SPEAKING: &str = "speaking";
-
 pub(crate) const VOICE_CALL_STATE_MUTED: &str = "muted";
-
 pub(crate) const VOICE_CALL_STATE_ERROR: &str = "error";
-
 pub(crate) const VOICE_CALL_DISPLAY_INACTIVE: &str = "Ended";
-
 pub(crate) const VOICE_CALL_DISPLAY_CONNECTING: &str = "Connecting";
-
 pub(crate) const VOICE_CALL_DISPLAY_LISTENING: &str = "Listening";
-
 pub(crate) const VOICE_CALL_DISPLAY_TRANSCRIBING: &str = "Transcribing";
-
 pub(crate) const VOICE_CALL_DISPLAY_THINKING: &str = "Thinking";
-
 pub(crate) const VOICE_CALL_DISPLAY_SPEAKING: &str = "Speaking";
-
 pub(crate) const VOICE_CALL_DISPLAY_MUTED: &str = "Muted";
-
 pub(crate) const VOICE_CALL_DISPLAY_ERROR: &str = "Error";
