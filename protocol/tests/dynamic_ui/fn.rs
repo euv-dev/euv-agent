@@ -548,7 +548,6 @@ fn executes_complex_dynamic_logic_pipeline_with_loops_transforms_handlers_and_ev
         &Value::from("A")
     );
 
-    // Enforce step-budget guard on runaway while loop.
     let infinite_ops: Vec<DynamicLogicOp> = vec![DynamicLogicOp::While {
         condition_expr: "true".to_string(),
         max_iterations: 5000,

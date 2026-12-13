@@ -292,8 +292,7 @@ fn dynamic_3d_painting_emits_clipped_triangles_and_wireframes_for_every_shape() 
             bounds,
             &verts,
             &tris,
-            0.7,
-            -0.4,
+            (0.7, -0.4),
             Color::rgb(34, 197, 94),
             palette,
         );
@@ -530,7 +529,7 @@ fn state_token_estimation_handles_empty_ascii_cjk_and_mixed_text() {
 
 #[test]
 fn dynamic_logic_ops_full_executes_loops_transforms_handlers_and_syncs_telemetry() {
-    let dir: PathBuf = std::env::temp_dir().join("euv-agent-dyn-logic-full");
+    let dir: PathBuf = env::temp_dir().join("euv-agent-dyn-logic-full");
     let _: Result<(), io::Error> = fs::create_dir_all(&dir);
     let state: AgentClientState = AgentClientState::initialize(
         dir.clone(),
@@ -596,11 +595,13 @@ fn dynamic_logic_ops_full_executes_loops_transforms_handlers_and_syncs_telemetry
         toast_sig,
         &state,
         0,
-        &handlers,
-        &init_map,
-        &BTreeMap::new(),
-        "perf_app",
-        "Perf App",
+        (
+            &handlers,
+            &init_map,
+            &BTreeMap::new(),
+            "perf_app",
+            "Perf App",
+        ),
     );
     let final_state: BTreeMap<String, Value> = app_state_sig.get_untracked();
     assert_eq!(final_state.get("total"), Some(&json!(155)));

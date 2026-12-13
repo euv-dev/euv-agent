@@ -956,20 +956,23 @@ pub struct AgentClientState {
 }
 
 /// Reactive summary of a single active per-thread Voice Call session rendered in floating session-badged mini-pills.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Data, Debug, New, PartialEq)]
 pub struct VoiceCallSessionSummary {
     /// Conversation thread identifier owning this voice call session.
-    pub thread_id: String,
+    pub(crate) thread_id: String,
     /// Human-readable conversation title badge shown on the floating pill and overlay.
-    pub thread_title: String,
+    pub(crate) thread_title: String,
     /// Live elapsed call duration in whole seconds.
-    pub elapsed_secs: u64,
+    #[get(type(copy))]
+    pub(crate) elapsed_secs: u64,
     /// Whether the microphone is currently muted for this session.
-    pub muted: bool,
+    #[get(type(copy))]
+    pub(crate) muted: bool,
     /// Current state of this voice call (`Listening`, `Thinking`, `Speaking`, etc.).
-    pub state: VoiceCallState,
+    pub(crate) state: VoiceCallState,
     /// Whether this session is currently expanded full-screen (`false` when minimized to a floating pill).
-    pub is_expanded: bool,
+    #[get(type(copy))]
+    pub(crate) is_expanded: bool,
 }
 
 /// Per-thread runtime handle for an independent concurrent Voice Call session.

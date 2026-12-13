@@ -109,6 +109,9 @@ pub const MOD_SEC_DISCOVERED_SUB: &str = "Pick a model ID";
 /// Alert heading for model configuration status feedback.
 pub const MOD_STATUS_TITLE: &str = "Status";
 
+/// Disclosure title collapsing secondary numeric and reasoning model tuning controls.
+pub const MOD_ADV_TUNING_TITLE: &str = "Advanced Tuning (Context, Tokens, Temp & Reasoning)";
+
 /// Error substring token detecting failed probe/fetch messages.
 pub(crate) const MOD_ERR_TOK_FAILED: &str = "failed";
 
@@ -123,6 +126,3 @@ pub(crate) const MOD_ICON_BTN_PX: f32 = 30.0;
 
 /// Minimum flex-basis width in logical pixels for paired inputs before wrapping into a clean 1-column mobile stack.
 pub(crate) const MOD_PAIR_FIELD_MIN_PX: f32 = 160.0;
-
-/// Disclosure title collapsing secondary numeric and reasoning model tuning controls.
-pub const MOD_ADV_TUNING_TITLE: &str = "Advanced Tuning (Context, Tokens, Temp & Reasoning)";

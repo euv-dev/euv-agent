@@ -76,6 +76,51 @@ fn term_level_matches_filter(level: LogLevel, filter_idx: usize) -> bool {
     }
 }
 
+/// Checks whether text contains a lowercased needle while retaining Unicode lowercasing semantics.
+///
+/// # Arguments
+///
+/// - `&str` - Text to search.
+/// - `&str` - Non-empty lowercased trimmed search query.
+///
+/// # Returns
+///
+/// - `bool` - `true` when the original Unicode-aware lowercase text contains the needle.
+#[must_use]
+fn term_contains_needle(text: &str, needle_lower: &str) -> bool {
+    if text.is_ascii() {
+        return needle_lower.is_empty()
+            || text
+                .as_bytes()
+                .windows(needle_lower.len())
+                .any(|window: &[u8]| window.eq_ignore_ascii_case(needle_lower.as_bytes()));
+    }
+    text.to_lowercase().contains(needle_lower)
+}
+
+/// Checks whether the formatted entry ID contains the lowercased search needle.
+///
+/// # Arguments
+///
+/// - `u64` - Monotonic entry identifier.
+/// - `&str` - Non-empty lowercased trimmed search query.
+///
+/// # Returns
+///
+/// - `bool` - `true` when `#id` contains the needle.
+#[must_use]
+fn term_id_matches_query(id: u64, needle_lower: &str) -> bool {
+    if needle_lower == "#" {
+        return true;
+    }
+    let digits: &str = needle_lower.strip_prefix('#').unwrap_or(needle_lower);
+    if digits.is_empty() || !digits.bytes().all(|byte: u8| byte.is_ascii_digit()) {
+        return false;
+    }
+    let id_text: String = format!("#{id}");
+    id_text.contains(needle_lower)
+}
+
 /// Checks whether a [`LogEntry`] matches the active case-insensitive substring filter across message, source, timestamp, and entry ID.
 ///
 /// # Arguments
@@ -91,11 +136,73 @@ fn term_entry_matches_query(entry: &LogEntry, needle_lower: &str) -> bool {
     if needle_lower.is_empty() {
         return true;
     }
-    let id_text: String = format!("#{}", entry.get_id());
-    entry.get_message().to_lowercase().contains(needle_lower)
-        || entry.get_source().to_lowercase().contains(needle_lower)
-        || entry.get_timestamp().to_lowercase().contains(needle_lower)
-        || id_text.contains(needle_lower)
+    term_contains_needle(entry.get_message(), needle_lower)
+        || term_contains_needle(entry.get_source(), needle_lower)
+        || term_contains_needle(entry.get_timestamp(), needle_lower)
+        || term_id_matches_query(entry.get_id(), needle_lower)
+}
+
+/// Counts capped matching log rows without cloning the history.
+///
+/// # Arguments
+///
+/// - `Signal<Vec<LogEntry>>` - Tracked structured log history.
+/// - `usize` - Active level filter index.
+/// - `&str` - Lowercased trimmed search query.
+///
+/// # Returns
+///
+/// - `(usize, usize)` - Visible capped count and total history length.
+#[must_use]
+fn term_log_summary(
+    logs_sig: Signal<Vec<LogEntry>>,
+    active_filter: usize,
+    needle_lower: &str,
+) -> (usize, usize) {
+    logs_sig.with_ref(|entries: &Vec<LogEntry>| {
+        let shown_count: usize = entries
+            .iter()
+            .rev()
+            .filter(|entry: &&LogEntry| {
+                term_level_matches_filter(entry.get_level(), active_filter)
+                    && term_entry_matches_query(entry, needle_lower)
+            })
+            .take(TERM_MAX_RENDERED_LOGS)
+            .count();
+        (shown_count, entries.len())
+    })
+}
+
+/// Clones only the newest capped matching log rows for node construction.
+///
+/// # Arguments
+///
+/// - `Signal<Vec<LogEntry>>` - Tracked structured log history.
+/// - `usize` - Active level filter index.
+/// - `&str` - Lowercased trimmed search query.
+///
+/// # Returns
+///
+/// - `(usize, Vec<LogEntry>)` - Total history length and newest-first visible rows.
+#[must_use]
+fn term_visible_log_rows(
+    logs_sig: Signal<Vec<LogEntry>>,
+    active_filter: usize,
+    needle_lower: &str,
+) -> (usize, Vec<LogEntry>) {
+    logs_sig.with_ref(|entries: &Vec<LogEntry>| {
+        let rows: Vec<LogEntry> = entries
+            .iter()
+            .rev()
+            .filter(|entry: &&LogEntry| {
+                term_level_matches_filter(entry.get_level(), active_filter)
+                    && term_entry_matches_query(entry, needle_lower)
+            })
+            .take(TERM_MAX_RENDERED_LOGS)
+            .cloned()
+            .collect();
+        (entries.len(), rows)
+    })
 }
 
 /// Collapses embedded newlines and tabs into spaces for crisp single-line collapsed log previews.
@@ -993,27 +1100,14 @@ pub(crate) fn render_terminal_panel(state: &AgentClientState, tokens: ThemeToken
         }
     };
     let build_stream_actions = move || -> Vec<NodeId> {
-        let entries: Vec<LogEntry> = logs_sig.get();
         let active_filter: usize = level_filter.get();
         let query_raw: String = search_query.get();
         let expanded: BTreeSet<u64> = expanded_log_ids.get();
         let live_tok: ThemeTokens = use_live_tokens(tokens);
         let live_pal: ThemePalette = live_tok.get_palette();
         let needle_lower: String = query_raw.trim().to_lowercase();
-        let mut shown_count: usize = 0;
-        for entry in entries.iter().rev() {
-            if !term_level_matches_filter(entry.get_level(), active_filter) {
-                continue;
-            }
-            if !term_entry_matches_query(entry, needle_lower.as_str()) {
-                continue;
-            }
-            shown_count += 1;
-            if shown_count >= TERM_MAX_RENDERED_LOGS {
-                break;
-            }
-        }
-        let total_count: usize = entries.len();
+        let (shown_count, total_count): (usize, usize) =
+            term_log_summary(logs_sig, active_filter, needle_lower.as_str());
         let count_unit: &str = if shown_count == 1 {
             TERM_COUNT_SINGULAR
         } else {
@@ -1107,7 +1201,6 @@ pub(crate) fn render_terminal_panel(state: &AgentClientState, tokens: ThemeToken
     let (safe_sig, _): (Signal<SafeAreaInsets>, Signal<ThemeMode>) = use_window();
     let initial_safe: SafeAreaInsets = safe_sig.get_untracked();
     let build_log_rows = move || -> Vec<NodeId> {
-        let entries: Vec<LogEntry> = logs_sig.get();
         let active_filter: usize = level_filter.get();
         let query_raw: String = search_query.get();
         let expanded: BTreeSet<u64> = expanded_log_ids.get();
@@ -1115,21 +1208,9 @@ pub(crate) fn render_terminal_panel(state: &AgentClientState, tokens: ThemeToken
         let live_tok: ThemeTokens = use_live_tokens(tokens);
         let live_pal: ThemePalette = live_tok.get_palette();
         let needle_lower: String = query_raw.trim().to_lowercase();
-        let mut matched_indices: Vec<usize> = Vec::with_capacity(entries.len().min(256));
-        for (idx, entry) in entries.iter().enumerate().rev() {
-            if !term_level_matches_filter(entry.get_level(), active_filter) {
-                continue;
-            }
-            if !term_entry_matches_query(entry, needle_lower.as_str()) {
-                continue;
-            }
-            matched_indices.push(idx);
-            if matched_indices.len() >= TERM_MAX_RENDERED_LOGS {
-                break;
-            }
-        }
-        let total_count: usize = entries.len();
-        if matched_indices.is_empty() {
+        let (total_count, entries): (usize, Vec<LogEntry>) =
+            term_visible_log_rows(logs_sig, active_filter, needle_lower.as_str());
+        if entries.is_empty() {
             let empty_msg: &str = if total_count == 0 {
                 TERM_EMPTY_NO_LOGS
             } else {
@@ -1159,22 +1240,20 @@ pub(crate) fn render_terminal_panel(state: &AgentClientState, tokens: ThemeToken
             };
             return vec![empty_node];
         }
-        let mut row_nodes: Vec<NodeId> = Vec::with_capacity(matched_indices.len());
-        for (vis_idx, entry_idx) in matched_indices.iter().enumerate() {
-            if let Some(entry) = entries.get(*entry_idx) {
-                let is_exp: bool = expanded.contains(&entry.get_id());
-                let is_cp: bool = copied == Some(entry.get_id());
-                let row_node: NodeId = mount_expandable_log_row(
-                    vis_idx,
-                    entry,
-                    is_exp,
-                    is_cp,
-                    expanded_log_ids,
-                    copied_log_id,
-                    live_tok,
-                );
-                row_nodes.push(row_node);
-            }
+        let mut row_nodes: Vec<NodeId> = Vec::with_capacity(entries.len());
+        for (vis_idx, entry) in entries.iter().enumerate() {
+            let is_exp: bool = expanded.contains(&entry.get_id());
+            let is_cp: bool = copied == Some(entry.get_id());
+            let row_node: NodeId = mount_expandable_log_row(
+                vis_idx,
+                entry,
+                is_exp,
+                is_cp,
+                expanded_log_ids,
+                copied_log_id,
+                live_tok,
+            );
+            row_nodes.push(row_node);
         }
         row_nodes
     };

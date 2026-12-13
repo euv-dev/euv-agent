@@ -1092,6 +1092,9 @@ fn chat_message_from_json_value(val: &Value) -> Option<ChatMessageData> {
 /// - `Value` - Structured JSON representation of the complete thread.
 #[must_use]
 fn thread_to_json_value(thread: &AgentConversationThread) -> Value {
+    let AgentConversationThread {
+        permission_mode, ..
+    } = thread;
     let messages: Vec<Value> = thread
         .get_messages()
         .iter()
@@ -1114,7 +1117,7 @@ fn thread_to_json_value(thread: &AgentConversationThread) -> Value {
         TKEY_LAST_RUN_DURATION_SECS: thread.get_last_run_duration_secs(),
         TKEY_QUEUED_PROMPTS: thread.get_queued_prompts(),
         TKEY_EXECUTION_TARGET: thread.get_execution_target(),
-        TKEY_PERMISSION_MODE: thread.get_permission_mode(),
+        TKEY_PERMISSION_MODE: permission_mode,
     })
 }
 
@@ -1290,7 +1293,7 @@ pub fn serialize_threads_bundle_json(bundle: &PersistedThreadsBundle) -> Result<
         TKEY_ACTIVE_THREAD_ID: bundle.get_active_thread_id(),
         TKEY_THREADS: encoded_threads,
     });
-    to_string_pretty(&payload).map_err(|err: serde_json::Error| err.to_string())
+    to_string_pretty(&payload).map_err(|err: Error| err.to_string())
 }
 
 /// Deserializes a [`PersistedThreadsBundle`] from raw JSON text with safe defaults for missing fields.
@@ -1303,7 +1306,7 @@ pub fn serialize_threads_bundle_json(bundle: &PersistedThreadsBundle) -> Result<
 ///
 /// - `Result<PersistedThreadsBundle, String>` - Parsed thread bundle or diagnostic error.
 pub fn deserialize_threads_bundle_json(raw: &str) -> Result<PersistedThreadsBundle, String> {
-    let root: Value = from_str::<Value>(raw).map_err(|err: serde_json::Error| err.to_string())?;
+    let root: Value = from_str::<Value>(raw).map_err(|err: Error| err.to_string())?;
     let Some(obj) = root.as_object() else {
         return Ok(PersistedThreadsBundle::new(
             THREADS_BUNDLE_VERSION,

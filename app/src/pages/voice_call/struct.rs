@@ -1,5 +1,13 @@
 use super::*;
 
+/// Owns one native model-download slot until completion or worker teardown.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Debug, New)]
+pub(crate) struct VoiceDownloadWorker {
+    /// Operation generation shared by the workers in a download batch.
+    pub(crate) generation: u64,
+}
+
 /// Declarative `euv` component rendering the full-screen immersive Voice Call overlay.
 #[component]
 #[derive(Clone, CustomDebug, Data, Props)]

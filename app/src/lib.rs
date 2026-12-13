@@ -31,14 +31,14 @@ use euv_automation::install_wasm_ai_protocol_bridge;
 #[cfg(target_arch = "wasm32")]
 use js_sys::{Array, ArrayBuffer, Function, Object, Promise, Reflect, Uint8Array};
 #[cfg(target_arch = "wasm32")]
-use serde_json::{Error, to_string};
-#[cfg(target_arch = "wasm32")]
-use std::borrow::Cow;
+use serde_json::to_string;
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 use std::process::{Command, Output};
 use std::{
     any::Any,
+    borrow::Cow,
     cell::{Cell, Ref, RefCell, RefMut},
+    cmp,
     collections::{BTreeMap, BTreeSet, HashMap},
     f32::consts::{PI, TAU},
     ffi::OsStr,
@@ -48,10 +48,10 @@ use std::{
     panic::{AssertUnwindSafe, catch_unwind},
     path::{Path, PathBuf},
     rc::Rc,
-    str::{SplitWhitespace, from_utf8},
+    str::{Chars, SplitWhitespace, from_utf8},
     sync::{
         Arc, OnceLock,
-        atomic::{AtomicU8, Ordering},
+        atomic::{AtomicU8, AtomicU64, Ordering},
     },
 };
 #[cfg(not(target_arch = "wasm32"))]
@@ -62,7 +62,7 @@ use std::{
     io::{self, BufReader, Write},
     process::{self, Child, ChildStdout, ExitStatus},
     sync::{
-        atomic::{AtomicBool, AtomicU64},
+        atomic::AtomicBool,
         mpsc::{Receiver, RecvTimeoutError, SendError, Sender, TryRecvError, channel},
     },
     thread::{JoinHandle, spawn},
@@ -89,6 +89,6 @@ use {
     euv_ui::*,
     flate2::read::ZlibDecoder,
     lombok_macros::{CustomDebug, Data, New},
-    serde_json::{Map, Value, from_str, json, to_string_pretty},
+    serde_json::{Error, Map, Value, from_str, json, to_string_pretty},
     tokio::sync::{RwLock, RwLockReadGuard, RwLockWriteGuard},
 };

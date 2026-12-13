@@ -289,3 +289,68 @@ fn bridge_serves_authenticated_config_export_remote_approvals_and_remote_state()
     assert!(dead_client.resolve_remote_approval(&bad_resolve).is_err());
     let _: Result<(), io::Error> = fs::remove_dir_all(&pc_ws);
 }
+
+#[test]
+fn bridge_serves_authenticated_control_retries_without_fine_grained_sleep_polling() {
+    let listener: TcpListener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr: SocketAddr = listener.local_addr().unwrap();
+    let success_body: String =
+        serde_json::to_string(&FullConfigTransferEnvelope::default()).unwrap();
+    let server: JoinHandle<()> = spawn(move || {
+        for attempt in 0..4 {
+            let (mut stream, _): (TcpStream, SocketAddr) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let (method, path, headers, _): ParsedHttpRequest =
+                read_http_request(&mut stream).unwrap();
+            assert_eq!(method, "GET");
+            assert_eq!(path, PAIR_CONFIG_EXPORT_HTTP_PATH);
+            let expected: String = format!("Bearer {}", "retry-token");
+            assert_eq!(headers.get("authorization"), Some(&expected));
+            assert_eq!(
+                headers.get("x-agent-token").map(String::as_str),
+                Some("retry-token")
+            );
+            let (status, extra_headers, body): (&str, &str, &str) = if attempt < 3 {
+                ("HTTP/1.1 503 Service Unavailable", "Retry-After: 1\r\n", "")
+            } else {
+                ("HTTP/1.1 200 OK", "", success_body.as_str())
+            };
+            let response: String = format!(
+                "{status}\r\n{extra_headers}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(response.as_bytes()).unwrap();
+        }
+    });
+    let client: PeerBridgeClient =
+        PeerBridgeClient::new(format!("http://{addr}"), "retry-token".to_string());
+    let started: Instant = Instant::now();
+    let exported: FullConfigTransferEnvelope = client.fetch_config_export().unwrap();
+    let elapsed: Duration = started.elapsed();
+    server.join().unwrap();
+    assert_eq!(
+        exported.get_source_device(),
+        FullConfigTransferEnvelope::default().get_source_device()
+    );
+    assert!(elapsed >= Duration::from_secs(3));
+    assert!(
+        elapsed < Duration::from_secs(6),
+        "bridge control retries took {elapsed:?}"
+    );
+}
+
+#[test]
+fn private_bridge_retries_cover_the_whole_policy_delay_in_one_sleep() {
+    let policy: HttpRetryPolicy = bridge_control_retry_policy();
+    let api: HttpRetryPolicy = HttpRetryPolicy::default_api();
+    assert_eq!(policy.get_max_retries(), api.get_max_retries());
+    for attempt in 0..policy.get_max_retries() {
+        for retry_after in [None, Some(1), Some(u64::MAX)] {
+            let delay: u64 = policy.compute_backoff_ms(attempt, retry_after);
+            assert_eq!(delay, api.compute_backoff_ms(attempt, retry_after));
+            assert!(delay <= policy.get_cancel_poll_ms());
+        }
+    }
+}

@@ -47,7 +47,6 @@ pub const ERR_SUBAGENT_PROFILE_NOT_FOUND: &str = "sub-agent profile not found";
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const SUBAGENTS_TMP_EXT: &str = "tmp";
-
 pub(crate) const FENCE_TRIPLE_BACKTICK: &str = "```";
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -55,14 +54,10 @@ pub(crate) const SCHEDULER_WORKER_THREADS: usize = 2;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const SCHEDULER_THREAD_NAME: &str = "euv-subagent";
-
 pub(crate) const COLLAB_READONLY_RULE: &str =
     "Execution policy: READ-ONLY. Never modify workspace files or run mutating commands.";
-
 pub(crate) const COLLAB_HANDOFF_RULE: &str = "Collaboration protocol: Address peer sub-agents via @name (or @coordinator when reporting final deliverables).";
-
 pub(crate) const COLLAB_BOARD_EMPTY: &str = "(no unread board messages)";
-
 pub(crate) const DEFAULT_DYNAMIC_ROLE: &str = "Specialist";
 
 #[cfg(target_arch = "wasm32")]

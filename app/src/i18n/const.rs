@@ -860,39 +860,22 @@ pub const I18N_KEY_CHAT_REMOTE_BAR_ISOLATED: &str = "chat.remote_bar_isolated";
 pub const I18N_KEY_CHAT_REMOTE_RETURN_LOCAL: &str = "chat.remote_return_local";
 
 pub(crate) const I18N_FALLBACK_EMPTY: &str = "";
-
 pub(crate) const I18N_LANG_EN: &str = "en";
-
 pub(crate) const I18N_LANG_ZH: &str = "zh";
-
 pub(crate) const I18N_LANG_JA: &str = "ja";
-
 pub(crate) const I18N_LANG_KO: &str = "ko";
-
 pub(crate) const I18N_LANG_ES: &str = "es";
-
 pub(crate) const I18N_LANG_FR: &str = "fr";
-
 pub(crate) const I18N_LANG_DE: &str = "de";
-
 pub(crate) const I18N_LANG_PT: &str = "pt";
-
 pub(crate) const I18N_LANG_RU: &str = "ru";
-
 pub(crate) const I18N_LANG_AR: &str = "ar";
-
 pub(crate) const I18N_SCRIPT_HANT: &str = "hant";
-
 pub(crate) const I18N_REGION_TW: &str = "tw";
-
 pub(crate) const I18N_REGION_HK: &str = "hk";
-
 pub(crate) const I18N_REGION_MO: &str = "mo";
-
 pub(crate) const I18N_TAG_CHT: &str = "cht";
-
 pub(crate) const I18N_LOCALE_C: &str = "c";
-
 pub(crate) const I18N_LOCALE_POSIX: &str = "posix";
 
 #[cfg(target_os = "macos")]

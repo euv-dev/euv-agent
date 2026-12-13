@@ -1,0 +1,77 @@
+#!/usr/bin/env python3
+"""Exercise the ARMv7 dependency override without altering a sibling checkout."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import re
+import subprocess
+import runpy
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[2]
+HELPERS = runpy.run_path(str(ROOT / "scripts/android_cargo.py"))
+android_config = HELPERS["android_config"]
+widen_capacities = HELPERS["widen_capacities"]
+
+
+class AndroidCargoTests(unittest.TestCase):
+    def test_only_out_of_range_capacity_literals_change_type(self):
+        source = "pub const GB_3: usize = 3221225472;\npub const GB_4: usize = 4294967296;\npub const PB_1024: usize = 1152921504606846976;\n"
+        fixed = widen_capacities(source)
+        self.assertEqual(fixed, "pub const GB_3: usize = 3221225472;\npub const GB_4: u64 = 4294967296;\npub const PB_1024: u64 = 1152921504606846976;\n")
+        self.assertEqual(widen_capacities(fixed), fixed)
+        self.assertEqual(widen_capacities("pub const OTHER: usize = 4294967296;"), "pub const OTHER: usize = 4294967296;")
+
+    def test_wide_targets_require_no_override(self):
+        for target in ("aarch64-linux-android", "x86_64-linux-android"):
+            with android_config(target, ROOT / "missing") as args:
+                self.assertEqual(args, [])
+
+    def test_fixed_upstream_passes_through_and_unknown_overflow_is_rejected(self):
+        with tempfile.TemporaryDirectory() as temp:
+            sibling = Path(temp)
+            path = sibling / "constant/src/common/const.rs"
+            path.parent.mkdir(parents=True)
+            path.write_text("pub const GB_4: u64 = 4294967296;", encoding="utf-8")
+            with android_config("armv7-linux-androideabi", sibling) as args:
+                self.assertEqual(args, [])
+            path.write_text("pub const GB_4: usize = 4294967296;", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "unrecognized"):
+                with android_config("armv7-linux-androideabi", sibling):
+                    self.fail("unknown source was overridden")
+
+    def test_cargo_resolves_the_real_dependency_and_cleans_up_on_failure(self):
+        sibling = ROOT.parent / "hyperlane"
+        path = sibling / "constant/src/common/const.rs"
+        original = path.read_bytes()
+        target = "armv7-linux-androideabi"
+        overridden = None
+        with self.assertRaisesRegex(RuntimeError, "test cleanup"):
+            with android_config(target, sibling) as args:
+                resolved = subprocess.check_output(
+                    ["cargo", "tree", "--target", target, "-i", "http-constant", "--depth", "1", *args],
+                    text=True, cwd=ROOT,
+                )
+                if args:
+                    self.assertEqual(args[0], "--config")
+                    overridden = Path(json.loads(args[1].split("=", 1)[1])[0])
+                    self.assertIn(str(overridden.resolve()), resolved)
+                    self.assertNotEqual(overridden.resolve(), (sibling / "constant").resolve())
+                    fixed = (overridden / "src/common/const.rs").read_text(encoding="utf-8")
+                    self.assertIn("pub const GB_3: usize = 3221225472;", fixed)
+                    self.assertIn("pub const GB_4: u64 = 4294967296;", fixed)
+                    self.assertIn("pub const PB_1024: u64 = 1152921504606846976;", fixed)
+                    self.assertEqual(len(re.findall(r"pub const (?:GB|TB|PB)_\d+: u64 = ", fixed)), 3069)
+                else:
+                    self.assertIn(str((sibling / "constant").resolve()), resolved)
+                    self.assertNotIn(b"GB_4: usize = 4294967296;", original)
+                raise RuntimeError("test cleanup")
+        if overridden is not None:
+            self.assertFalse(overridden.exists())
+        self.assertEqual(path.read_bytes(), original)
+
+
+if __name__ == "__main__":
+    unittest.main()

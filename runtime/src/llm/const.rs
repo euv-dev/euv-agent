@@ -1011,28 +1011,6 @@ pub const JKEY_PERSIST: &str = "persist";
 /// JSON literal `array` for OpenAI tool parameter schema types.
 pub const JVAL_ARRAY: &str = "array";
 
-pub(crate) const PARAM_DESC_DYN_APP_ID_OPT: &str =
-    "Optional target dynamic app_id (omit to inspect all mounted dynamic apps or run headlessly).";
-
-pub(crate) const PARAM_DESC_DYN_EVENT_TYPE: &str = "Optional event type filter: click, scroll, input, toggle, slider, select, tab, custom, or logic_run.";
-
-pub(crate) const PARAM_DESC_DYN_EVENT_LIMIT: &str =
-    "Maximum number of most recent events to return (default 20, max 128).";
-
-pub(crate) const PARAM_DESC_DYN_HANDLER_ID: &str =
-    "Optional registered handler_id on app_id to execute before inline ops.";
-
-pub(crate) const PARAM_DESC_DYN_OPS: &str = "Array of sandboxed DynamicLogicOp objects (set_state, set_path, eval_expr, if, for_each, while, filter_items, map_items, sort_items, append_item, remove_item, update_item_field, toggle_item_field, call_handler, emit_event, return, toast, reset_state).";
-
-pub(crate) const PARAM_DESC_DYN_STATE_OVERLAY: &str =
-    "Optional JSON object of initial or override state keys merged before running logic.";
-
-pub(crate) const PARAM_DESC_DYN_LOCALS: &str = "Optional JSON object of scoped local bindings (for example event payload) visible during execution.";
-
-pub(crate) const PARAM_DESC_DYN_PERSIST: &str = "When true (default) and app_id is set, persists mutated state and emitted events back into the runtime registry.";
-
-pub(crate) const HINT_RUN_DYNAMIC_LOGIC: &str = "Pass `ops` as an array of valid DynamicLogicOp objects and/or `handler_id` referencing a mounted `app_id`.";
-
 /// JSON key `cache_control` used for explicit Anthropic prompt cache breakpoints.
 pub const JKEY_CACHE_CONTROL: &str = "cache_control";
 
@@ -1121,178 +1099,122 @@ pub const DYNAMIC_UI_HTTP_MAX_BYTES: usize = 262_144;
 pub const ERR_DYNAMIC_UI_URL_SCHEME: &str =
     "dynamic UI HTTP fetch requires an http:// or https:// URL";
 
+pub(crate) const PARAM_DESC_DYN_APP_ID_OPT: &str =
+    "Optional target dynamic app_id (omit to inspect all mounted dynamic apps or run headlessly).";
+pub(crate) const PARAM_DESC_DYN_EVENT_TYPE: &str = "Optional event type filter: click, scroll, input, toggle, slider, select, tab, custom, or logic_run.";
+pub(crate) const PARAM_DESC_DYN_EVENT_LIMIT: &str =
+    "Maximum number of most recent events to return (default 20, max 128).";
+pub(crate) const PARAM_DESC_DYN_HANDLER_ID: &str =
+    "Optional registered handler_id on app_id to execute before inline ops.";
+pub(crate) const PARAM_DESC_DYN_OPS: &str = "Array of sandboxed DynamicLogicOp objects (set_state, set_path, eval_expr, if, for_each, while, filter_items, map_items, sort_items, append_item, remove_item, update_item_field, toggle_item_field, call_handler, emit_event, return, toast, reset_state).";
+pub(crate) const PARAM_DESC_DYN_STATE_OVERLAY: &str =
+    "Optional JSON object of initial or override state keys merged before running logic.";
+pub(crate) const PARAM_DESC_DYN_LOCALS: &str = "Optional JSON object of scoped local bindings (for example event payload) visible during execution.";
+pub(crate) const PARAM_DESC_DYN_PERSIST: &str = "When true (default) and app_id is set, persists mutated state and emitted events back into the runtime registry.";
+pub(crate) const HINT_RUN_DYNAMIC_LOGIC: &str = "Pass `ops` as an array of valid DynamicLogicOp objects and/or `handler_id` referencing a mounted `app_id`.";
 pub(crate) const PARAM_DESC_UI_TYPE: &str = "Dynamic UI type: 'webview' / 'webview_surface' (live WebView), 'live_euv_app' (interactive reactive app), or any DynamicUiBlock component name.";
-
 pub(crate) const PARAM_DESC_UI_TITLE: &str =
     "Optional heading title for the live UI surface or app.";
-
 pub(crate) const PARAM_DESC_UI_URL: &str =
     "Target HTTP(S) URL when rendering a live WebView surface.";
-
 pub(crate) const PARAM_DESC_UI_HEIGHT_PX: &str =
     "Optional preview height in logical pixels for WebView surfaces (default 420).";
-
 pub(crate) const PARAM_DESC_UI_AUTO_OPEN: &str =
     "When true (default), opens the live native EuvWebViewSheet overlay immediately.";
-
 pub(crate) const PARAM_DESC_UI_APP_ID: &str =
     "Optional stable identifier for a live_euv_app instance.";
-
 pub(crate) const PARAM_DESC_UI_STATE: &str =
     "Initial reactive key-value JSON state map for live_euv_app.";
-
 pub(crate) const PARAM_DESC_UI_ROOT: &str = "Root declarative EuvDynamicNode JSON tree (column, row, card, conditional, repeat, stat, steps, collapsible, key_value, canvas2d, viewport3d, webview, chart, table, markdown, code_block, button, input, switch, slider, select, tabs).";
-
 pub(crate) const PARAM_DESC_UI_HANDLERS: &str = "Map of action_id -> array of sandboxed DynamicLogicOp steps (set_state, toggle_state, increment, eval_expr, append_item, remove_item, update_item_field, toggle_item_field, reset_state, open_webview, close_webview, http_fetch, send_prompt, copy_text, if, toast).";
-
 pub(crate) const PARAM_DESC_LOCALE: &str =
     "Target UI locale tag: auto, en, zh-CN, zh-TW, ja, ko, es, fr, de, pt, ru, or ar.";
-
 pub(crate) const PARAM_DESC_EXPORT_FORMAT: &str =
     "Transcript export format: 'md' (default) or 'json'.";
-
 pub(crate) const HINT_RENDER_EUV_UI: &str = "Pass a valid JSON object with `type: \"webview\"` and `url`, or `type: \"live_euv_app\"` with `root`, `initial_state`, and `handlers`.";
-
 pub(crate) const PARAM_DESC_THREAD_ID: &str = "Target conversation thread identifier.";
-
 pub(crate) const PARAM_DESC_LAST_N: &str = "Optional maximum number of trailing messages to read.";
-
 pub(crate) const PARAM_DESC_HANDOFF_MESSAGE: &str =
     "Optional handoff note posted into the target thread on takeover.";
-
 pub(crate) const PARAM_DESC_SWITCH_VIEW: &str =
     "Whether to switch the active view to chat (default true).";
-
 pub(crate) const PARAM_DESC_THREAD_TITLE: &str =
     "Optional display title for the new conversation thread.";
-
 pub(crate) const PARAM_DESC_INITIAL_MESSAGE: &str =
     "Optional initial message posted into the new thread.";
-
 pub(crate) const PARAM_DESC_TASK_ID: &str = "Target agent-managed scheduled task identifier.";
-
 pub(crate) const PARAM_DESC_TASK_NAME: &str = "Human-readable name for the scheduled task.";
-
 pub(crate) const PARAM_DESC_TASK_PROMPT: &str =
     "Prompt or slash command executed whenever the scheduled task triggers.";
-
 pub(crate) const PARAM_DESC_INTERVAL_SECS: &str =
     "Recurrence interval in seconds (minimum 60 recommended).";
-
 pub(crate) const PARAM_DESC_ENABLED: &str = "Whether the item should be enabled.";
-
 pub(crate) const PARAM_DESC_THEME_SCHEME: &str = "Design scheme name across all 17 built-in DesignSchemes (e.g. shadcn, linear, catppuccin, nord, tokyo_night).";
-
 pub(crate) const PARAM_DESC_THEME_MODE: &str = "Appearance mode: light, dark, or toggle.";
-
 pub(crate) const PARAM_DESC_DENSITY: &str = "UI density preset: compact, comfortable, or spacious.";
-
 pub(crate) const PARAM_DESC_CORNER_RADIUS: &str =
     "Corner radius preset: sharp, balanced, or rounded.";
-
 pub(crate) const PARAM_DESC_FONT_SCALE: &str =
     "Typography scale preset: scale90, scale100, or scale110.";
-
 pub(crate) const PARAM_DESC_READING_LANE_WIDTH: &str =
     "Reading lane max width: narrow, standard, wide, or full.";
-
 pub(crate) const PARAM_DESC_SIDEBAR_WIDTH_PX: &str =
     "Desktop left sidebar width in logical pixels (220..=340).";
-
 pub(crate) const PARAM_DESC_AUTO_COMPACT_ENABLED: &str =
     "Enable or disable automatic context compaction.";
-
 pub(crate) const PARAM_DESC_AUTO_COMPACT_THRESHOLD_PCT: &str =
     "Occupancy percentage (30..=95) triggering auto-compaction.";
-
 pub(crate) const PARAM_DESC_AUTO_COMPACT_KEEP_RECENT: &str =
     "Recent turns preserved verbatim during compaction (2..=40).";
-
 pub(crate) const PARAM_DESC_CUSTOM_PERSONA: &str = "User-authored custom system persona text.";
-
 pub(crate) const PARAM_DESC_VIEW_ID: &str = "Target center view ID (core.chat, builtin.schedules, view.memory, view.deepsearch, view.replay, view.voice, builtin.skills, builtin.terminal, builtin.swarm, core.plugins).";
-
 pub(crate) const PARAM_DESC_FILE_OPEN_MODE: &str =
     "Display mode in Code Explorer: preview or diff (default preview).";
-
 pub(crate) const PARAM_DESC_PANE: &str = "Side pane target: left or right.";
-
 pub(crate) const PARAM_DESC_PANE_OPEN: &str = "True to open the pane, false to collapse it.";
-
 pub(crate) const PARAM_DESC_PLUGIN_ID: &str = "Target plugin identifier.";
-
 pub(crate) const PARAM_DESC_MANIFEST_JSON: &str = "Raw plugin.json manifest JSON string.";
-
 pub(crate) const PARAM_DESC_PROFILE_ID: &str = "Configured LLM model profile identifier.";
-
 pub(crate) const PARAM_DESC_PERMISSION_MODE: &str =
     "Execution permission posture: ask, auto, yolo, plan, or accept-edits.";
-
 pub(crate) const PARAM_DESC_KEEP_RECENT_TURNS: &str =
     "Optional number of latest turns to retain verbatim.";
-
 pub(crate) const PARAM_DESC_VOICE_TEXT: &str = "Plain text to speak aloud.";
-
 pub(crate) const PARAM_DESC_TTS_MODEL_ID: &str =
     "Active TTS model identifier from the voice catalog.";
-
 pub(crate) const PARAM_DESC_STT_MODEL_ID: &str =
     "Active STT model identifier from the voice catalog.";
-
 pub(crate) const PARAM_DESC_TTS_RATE: &str = "Speech playback rate multiplier (0.5..=2.0).";
-
 pub(crate) const PARAM_DESC_STT_LANGUAGE: &str =
     "Speech recognition language tag (zh-CN, en-US, or auto).";
-
 pub(crate) const PARAM_DESC_AUTO_SPEAK: &str =
     "Automatically speak completed assistant replies aloud.";
-
 pub(crate) const PARAM_DESC_AUTO_SUBMIT_DICTATION: &str =
     "Automatically submit dictated transcripts to chat.";
-
 pub(crate) const ALIAS_PATH_KEYS: [&str; 3] = ["file_path", "filepath", "file"];
-
 pub(crate) const ALIAS_COMMAND_KEYS: [&str; 2] = ["cmd", "shell_command"];
-
 pub(crate) const ALIAS_CONTENT_KEYS: [&str; 2] = ["text", "body"];
-
 pub(crate) const ALIAS_QUERY_KEYS: [&str; 2] = ["pattern", "q"];
-
 pub(crate) const ALIAS_OLD_TEXT_KEYS: [&str; 2] = ["old_str", "target"];
-
 pub(crate) const ALIAS_NEW_TEXT_KEYS: [&str; 2] = ["new_str", "replacement"];
-
 pub(crate) const FENCE_JSON_PREFIX: &str = "```";
-
 pub(crate) const PLUGIN_STATUS_REQUIRES_APPROVAL: &str = "requires_approval";
-
 pub(crate) const RPC_ERR_KEY_VARIANT: &str = "Error";
-
 pub(crate) const ERR_CLIENT_CONTROL_UNAVAILABLE: &str =
     "client control bridge is not attached in this runtime session";
-
 pub(crate) const ERR_EDIT_FILE_EMPTY_PATH: &str = "edit_file requires a non-empty `path`";
-
 pub(crate) const ERR_EDIT_FILE_EMPTY_OLD_TEXT: &str =
     "edit_file requires a non-empty `old_text` target string";
-
 pub(crate) const HINT_CLIENT_CONTROL_UNAVAILABLE: &str = "This runtime turn has no active client UI bridge; inform the user or retry from the interactive client.";
-
 pub(crate) const HINT_CLIENT_CONTROL_ARGS: &str =
     "Check required parameter names and types in the tool schema before retrying.";
-
 pub(crate) const HINT_CLIENT_CONTROL_EXEC: &str = "Inspect current client state (e.g. via client_list_threads, client_schedule_list, client_list_models, or client_list_plugins) before retrying.";
-
 pub(crate) const HINT_EDIT_READ_FIRST: &str =
     "Call `read_file` to verify the file path and exact current contents before editing.";
-
 pub(crate) const HINT_EDIT_NOT_FOUND: &str = "Call `read_file` to inspect exact whitespace/indentation and pass the verbatim substring in `old_text`.";
-
 pub(crate) const HINT_EDIT_AMBIGUOUS: &str = "Include more surrounding lines in `old_text` so it matches uniquely, or set `replace_all: true` if every match should be updated.";
-
 pub(crate) const HINT_UNKNOWN_TOOL: &str =
     "Verify the exact tool name from the declared tool schema list and retry.";
-
 pub(crate) const HINT_RUNTIME_RPC_ERROR: &str =
     "Inspect workspace paths with `list_directory` or `read_file` and verify tool arguments.";
 
@@ -1305,11 +1227,8 @@ pub(crate) const RETRYABLE_HTTP_MARKERS: [&str; 6] = [
     "Upstream HTTP 504",
     "HTTP POST `",
 ];
-
 pub(crate) const MCP_TOOL_PREFIX_DOUBLE: &str = "mcp__";
-
 pub(crate) const MCP_TOOL_PREFIX_SINGLE: &str = "mcp_";
-
 pub(crate) const MCP_SOURCE_FALLBACK_LABEL: &str = "mcp";
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -1317,9 +1236,7 @@ pub(crate) const CALL_TRACE_TIME_FORMAT: &str = "%H:%M:%S";
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const MAX_CALL_RECORD_OUTPUT_CHARS: usize = 32_768;
-
 pub(crate) const PREMATURE_NARRATION_MAX_CHARS: usize = 480;
-
 pub(crate) const PREMATURE_PROSPECTIVE_MARKERS: [&str; 43] = [
     "我先来",
     "我先",
@@ -1365,7 +1282,6 @@ pub(crate) const PREMATURE_PROSPECTIVE_MARKERS: [&str; 43] = [
     "first, i will ",
     "now let me ",
 ];
-
 pub(crate) const PREMATURE_COMPLETION_MARKERS: [&str; 16] = [
     "已完成",
     "修改完成",
@@ -1384,7 +1300,6 @@ pub(crate) const PREMATURE_COMPLETION_MARKERS: [&str; 16] = [
     "has been fixed",
     "done.",
 ];
-
 pub(crate) const PREMATURE_BLOCKER_MARKERS: [&str; 15] = [
     "请告诉我",
     "请问",
@@ -1402,7 +1317,6 @@ pub(crate) const PREMATURE_BLOCKER_MARKERS: [&str; 15] = [
     "permission denied",
     "blocked by",
 ];
-
 pub(crate) const PREMATURE_POLITE_CLOSING_MARKERS: [&str; 5] = [
     "let me know",
     "feel free to",
@@ -1410,9 +1324,7 @@ pub(crate) const PREMATURE_POLITE_CLOSING_MARKERS: [&str; 5] = [
     "如有需要",
     "如需",
 ];
-
 pub(crate) const PREMATURE_MIDTASK_MAX_CHARS: usize = 240;
-
 pub(crate) const PREMATURE_MIDTASK_MARKERS: [&str; 17] = [
     "接下来我将",
     "接下来我来",
@@ -1492,3 +1404,4 @@ pub(crate) const CACHE_KEY_SEP_UNIT: &[u8] = b"\x1f";
 
 /// ASCII record separator byte folded between system prompt and first user prompt in cache key hashing.
 pub(crate) const CACHE_KEY_SEP_RECORD: &[u8] = b"\x1e";
+pub(crate) const JKEY_RESULT_COUNT: &str = "count";

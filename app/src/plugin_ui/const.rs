@@ -153,78 +153,43 @@ pub const PUI_VOICE_BTN_DISMISS: &str = "Dismiss voice notice";
 pub const PUI_VOICE_RUNTIME_MISSING: &str = "Auto-installs on Download";
 
 pub(crate) const PUI_CMD_REMEMBER_PREFIX: &str = "/remember ";
-
 pub(crate) const PUI_CMD_RECALL_PREFIX: &str = "/recall ";
-
 pub(crate) const PUI_CMD_MEMORY_LIST: &str = "/memory";
-
 pub(crate) const PUI_CMD_FORGET_PREFIX: &str = "/forget ";
-
 pub(crate) const PUI_VOICE_DEFAULT_TEST_TEXT: &str =
     "你好，这是本地开源语音合成测试。Open-source local TTS is working cleanly.";
-
 pub(crate) const PUI_VOICE_STT_EMPTY_HINT: &str =
     "Enter a local audio file path (.wav/.mp3/.m4a) or click Record Mic to dictate.";
-
 pub(crate) const PUI_VOICE_RUNNER_SHERPA_TTS: &str = "sherpa-onnx-offline-tts";
-
 pub(crate) const PUI_VOICE_RUNNER_PIPER: &str = "piper";
-
 pub(crate) const PUI_VOICE_RUNNER_KOKORO: &str = "kokoro-tts";
-
 pub(crate) const PUI_CMD_DEEPSEARCH_PREFIX: &str = "/deepsearch ";
-
 pub(crate) const PUI_CMD_REPLAY_SHOW: &str = "/replay";
-
 pub(crate) const PUI_CMD_EVALS_SHOW: &str = "/evals";
-
 pub(crate) const PUI_CMD_EVALS_ADD_PREFIX: &str = "/evals add ";
-
 pub(crate) const PUI_DS_SAMPLE_1: &str = "PluginRegistry";
-
 pub(crate) const PUI_DS_SAMPLE_2: &str = "UserPreferences";
-
 pub(crate) const PUI_DS_SAMPLE_3: &str = "DynamicUiBlock";
-
 pub(crate) const PUI_DS_EMPTY_HINT: &str =
     "Enter a query or pick an example chip above to search across workspace files.";
-
 pub(crate) const PUI_MEM_EMPTY_HINT: &str =
     "Save a fact above or click Refresh to list persisted memories.";
-
 pub(crate) const PUI_RPL_EMPTY_HINT: &str =
     "Click Refresh to inspect execution spans or Evals to view the scorecard.";
-
 pub(crate) const PUI_RPL_BTN_SAVE_EVAL: &str = "Save";
-
 pub(crate) const PUI_RPL_BTN_CLOSE_RECORD: &str = "Close";
-
 pub(crate) const PUI_RPL_DEFAULT_SCORE: &str = "95";
-
 pub(crate) const PUI_VOICE_RATE_OPTIONS: [&str; 4] = ["0.75x", "1.0x", "1.25x", "1.5x"];
-
 pub(crate) const PUI_VOICE_RATE_VALUES: [f32; 4] = [0.75, 1.0, 1.25, 1.5];
-
 pub(crate) const PUI_VOICE_LANG_OPTIONS: [&str; 3] = ["zh-CN", "en-US", "auto"];
-
 pub(crate) const PUI_VOICE_STATE_ON: &str = "ON";
-
 pub(crate) const PUI_VOICE_STATE_OFF: &str = "OFF";
-
 pub(crate) const PUI_VOICE_ERR_FAILED: &str = "failed";
-
 pub(crate) const PUI_VOICE_ERR_ERROR: &str = "error";
-
 pub(crate) const PUI_VOICE_ERR_DENIED: &str = "denied";
-
 pub(crate) const PUI_VOICE_ERR_UNAVAILABLE: &str = "unavailable";
-
 pub(crate) const PUI_VOICE_ERR_NOT_FOUND: &str = "not found";
-
 pub(crate) const PUI_VOICE_RATE_SEG_WIDTH_PX: f32 = 212.0;
-
 pub(crate) const PUI_VOICE_LANG_SEG_WIDTH_PX: f32 = 186.0;
-
 pub(crate) const PUI_MAX_WIDTH_DEFAULT_PX: f32 = 960.0;
-
 pub(crate) const PUI_FALLBACK_VP_HEIGHT_PX: f32 = 720.0;

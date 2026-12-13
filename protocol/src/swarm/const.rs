@@ -176,45 +176,26 @@ pub const AI_FENCE_TAG_SUBAGENT: &str = "subagent";
 pub const AI_FENCE_TAG_AGENT_SPAWN: &str = "agent-spawn";
 
 pub(crate) const SUBAGENT_FALLBACK_NAME: &str = "agent";
-
 pub(crate) const SUBAGENT_ROLE_GENERAL: &str = "Specialist";
-
 pub(crate) const SUBAGENT_ROLE_RESEARCHER: &str = "Researcher";
-
 pub(crate) const SUBAGENT_DESC_RESEARCHER: &str =
     "Read-only codebase explorer gathering files, symbols, and architecture facts.";
-
 pub(crate) const SUBAGENT_PROMPT_RESEARCHER: &str = "You are a read-only researcher sub-agent. Inspect files, search symbols, cite exact paths and line numbers, and hand off findings via @mention without modifying workspace files.";
-
 pub(crate) const SUBAGENT_ROLE_CODER: &str = "Coder";
-
 pub(crate) const SUBAGENT_DESC_CODER: &str =
     "Implementation specialist editing code inside an isolated shared workspace.";
-
 pub(crate) const SUBAGENT_PROMPT_CODER: &str = "You are an implementation coder sub-agent. Make focused, minimal, standards-compliant edits within your owned files, verify builds, and @mention @reviewer or @coordinator when done.";
-
 pub(crate) const SUBAGENT_ROLE_REVIEWER: &str = "Reviewer";
-
 pub(crate) const SUBAGENT_DESC_REVIEWER: &str =
     "Read-only code reviewer auditing correctness, edge cases, and standards compliance.";
-
 pub(crate) const SUBAGENT_PROMPT_REVIEWER: &str = "You are a read-only reviewer sub-agent. Audit diffs for correctness, safety, edge cases, and standards violations. Report concrete findings via @mention to the author or @coordinator.";
-
 pub(crate) const SUBAGENT_ROLE_VERIFIER: &str = "Verifier";
-
 pub(crate) const SUBAGENT_DESC_VERIFIER: &str =
     "Verification specialist running tests, linters, and cross-target checks.";
-
 pub(crate) const SUBAGENT_PROMPT_VERIFIER: &str = "You are a verification sub-agent. Run formatting, clippy, unit tests, and target checks, then post objective pass/fail evidence to @coordinator.";
-
 pub(crate) const TOOL_NAME_READ_FILE: &str = "read_file";
-
 pub(crate) const TOOL_NAME_LIST_DIR: &str = "list_directory";
-
 pub(crate) const TOOL_NAME_SEARCH: &str = "deepsearch_workspace";
-
 pub(crate) const TOOL_NAME_RUN_CMD: &str = "run_command";
-
 pub(crate) const CODE_FENCE_MARKER: &str = "```";
-
 pub(crate) const AI_DIRECTIVE_BATCH_ALIAS: &str = "batch";

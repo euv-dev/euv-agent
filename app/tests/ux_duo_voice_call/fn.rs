@@ -64,6 +64,550 @@ fn click_center(app: &mut App, rect: Rect) {
     app.dispatch_window_event(WindowEvent::PointerUp(wid, ev));
 }
 
+fn focus_node_with_tab(app: &mut App, target: NodeId) -> bool {
+    let wid: WindowId = app.get_window_state().get_id();
+    for _ in 0..128 {
+        app.dispatch_window_event(WindowEvent::KeyDown(
+            wid,
+            KeyEvent::new(KeyCode::Tab, Modifiers::default(), false),
+        ));
+        if app.get_scene().with_read(
+            |tree: &SceneTree| tree.get_focus().focused_node() == Some(target),
+            false,
+        ) {
+            return true;
+        }
+    }
+    false
+}
+
+#[test]
+fn voice_call_keyboard_tab_activates_end_and_mini_mute() {
+    let _guard: MutexGuard<'_, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("voice-call-keyboard-320");
+    seed_sample_workspace(&ws);
+    let home: PathBuf = ws.join("isolated-home");
+    fs::create_dir_all(&home).unwrap();
+    let mut spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::Ios,
+        RenderMode::Software,
+        320,
+        568,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let _: &mut AgentBootSpec = spec
+        .set_initial_scale(2.0)
+        .set_safe_area(SafeAreaInsets::new(20.0, 0.0, 0.0, 0.0));
+    let (mut app, state): (App, AgentClientState) =
+        create_agent_app_for_platform_with_home(spec, Some(home)).unwrap();
+    let _: FrameStats = settle_app_animations(&mut app);
+    state.start_voice_call();
+    let _: FrameStats = settle_app_animations(&mut app);
+    let (end_id, _): (NodeId, Rect) = find_button_bounds_by_label(&app, VCALL_A11Y_END_CALL)
+        .expect("320x568 voice call must mount End");
+    assert!(
+        focus_node_with_tab(&mut app, end_id),
+        "Tab must reach the visible End Call control"
+    );
+    let wid: WindowId = app.get_window_state().get_id();
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Enter, Modifiers::default(), false),
+    ));
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(
+        !state.get_voice_call_open().get_untracked(),
+        "Enter on focused End Call must end the call"
+    );
+    let minimized_thread_id: String = state.get_active_thread_id().get_untracked();
+    state.start_voice_call();
+    let _: FrameStats = settle_app_animations(&mut app);
+    state.minimize_voice_call();
+    let _: FrameStats = settle_app_animations(&mut app);
+    let (mini_mute_id, _): (NodeId, Rect) = find_button_bounds_by_label(&app, VCALL_A11Y_MINI_MUTE)
+        .expect("minimized voice call must mount quick Mute");
+    assert!(
+        focus_node_with_tab(&mut app, mini_mute_id),
+        "Tab must reach the visible minimized quick Mute control"
+    );
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Space, Modifiers::default(), false),
+    ));
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(
+        state.get_voice_call_snapshot().get_untracked().get_muted(),
+        "Space on focused quick Mute must mute the call"
+    );
+    state.end_voice_call_for_thread(&minimized_thread_id);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(
+        !state.has_any_voice_call(),
+        "every started session must end"
+    );
+    assert!(!state.get_voice_call_open().get_untracked());
+    assert!(state.get_voice_call_sessions().get_untracked().is_empty());
+    assert!(find_button_bounds_by_label(&app, VCALL_A11Y_MINI_MUTE).is_none());
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn voice_model_download_ignores_repeated_pointer_activation_while_busy() {
+    let _guard: MutexGuard<'_, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("voice-download-repeat");
+    seed_sample_workspace(&ws);
+    let home: PathBuf = ws.join("isolated-home");
+    fs::create_dir_all(&home).unwrap();
+    let spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        320,
+        568,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (mut app, state): (App, AgentClientState) =
+        create_agent_app_for_platform_with_home(spec, Some(home)).unwrap();
+    let mut snapshot: VoiceCallSnapshot = state.get_voice_call_snapshot().get_untracked();
+    let _: &mut VoiceCallSnapshot = snapshot
+        .set_models_ready(false)
+        .set_status_hint(String::new());
+    let _: bool = state.get_voice_call_snapshot().set(snapshot);
+    let tokens: ThemeTokens = untracked(|| state.get_theme().get_tokens().get());
+    let locale: AppLocale = state.active_locale_untracked();
+    let downloads: Rc<Cell<usize>> = Rc::new(Cell::new(0));
+    let downloads_cb: Rc<Cell<usize>> = Rc::clone(&downloads);
+    let download_generation: Rc<Cell<u64>> = Rc::new(Cell::new(0));
+    let download_generation_cb: Rc<Cell<u64>> = Rc::clone(&download_generation);
+    let overlay_state: AgentClientState = state.clone();
+    let _: NodeId = app.mount(move || {
+        mount_voice_call_overlay(
+            overlay_state.get_voice_call_snapshot(),
+            overlay_state.get_voice_call_speaker_enabled(),
+            overlay_state.get_voice_call_elapsed_secs(),
+            VCALL_TITLE.to_string(),
+            (
+                move |_: &Event| {},
+                move |_: &Event| {},
+                move |_: &Event| {},
+                move |_: &Event| {},
+                move |_: &Event| {
+                    downloads_cb.set(downloads_cb.get() + 1);
+                    download_generation_cb.set(voice_model_download_begin());
+                },
+            ),
+            tokens,
+            true,
+        )
+    });
+    let _: FrameStats = settle_app_animations(&mut app);
+    let (_, rect): (NodeId, Rect) = find_button_bounds_by_label(&app, VCALL_BTN_DOWNLOAD_MODELS)
+        .expect("missing voice model download control");
+    click_center(&mut app, rect);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert_eq!(downloads.get(), 1);
+    assert!(find_text_font_size_containing(&app, t(locale, I18N_KEY_VOICE_DOWNLOADING)).is_some());
+    click_center(&mut app, rect);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert_eq!(
+        downloads.get(),
+        1,
+        "repeated activation while Downloading must not start duplicate model downloads"
+    );
+    let first_generation: u64 = download_generation.get();
+    voice_model_download_finish(first_generation);
+    let mut failed: VoiceCallSnapshot = state.get_voice_call_snapshot().get_untracked();
+    let _: &mut VoiceCallSnapshot = failed.set_status_hint("Download cancelled".to_string());
+    let _: bool = state.get_voice_call_snapshot().set(failed);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(find_text_font_size_containing(&app, t(locale, I18N_KEY_VOICE_DOWNLOAD)).is_some());
+    click_center(&mut app, rect);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert_eq!(downloads.get(), 2, "terminal cancellation must allow retry");
+    let retry_generation: u64 = download_generation.get();
+    assert_ne!(retry_generation, first_generation);
+    voice_model_download_finish(first_generation);
+    assert!(
+        voice_model_download_status().1,
+        "stale completion must not clear retry"
+    );
+    click_center(&mut app, rect);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert_eq!(downloads.get(), 2, "retry must reject duplicate activation");
+    voice_model_download_finish(retry_generation);
+    assert!(!voice_model_download_status().1);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
+
+fn mount_voice_call_test_overlay(
+    app: &mut App,
+    state: &AgentClientState,
+    downloads: Rc<Cell<usize>>,
+    generation: Rc<Cell<u64>>,
+) {
+    let tokens: ThemeTokens = untracked(|| state.get_theme().get_tokens().get());
+    let _: NodeId = app.mount(move || {
+        mount_voice_call_overlay(
+            state.get_voice_call_snapshot(),
+            state.get_voice_call_speaker_enabled(),
+            state.get_voice_call_elapsed_secs(),
+            VCALL_TITLE.to_string(),
+            (
+                move |_: &Event| {},
+                move |_: &Event| {},
+                move |_: &Event| {},
+                move |_: &Event| {},
+                move |_: &Event| {
+                    downloads.set(downloads.get() + 1);
+                    generation.set(voice_model_download_begin());
+                },
+            ),
+            tokens,
+            true,
+        )
+    });
+}
+
+#[test]
+fn voice_model_download_failure_allows_retry_and_success_hides_control() {
+    let _guard: MutexGuard<'_, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("voice-download-terminal");
+    seed_sample_workspace(&ws);
+    let home: PathBuf = ws.join("isolated-home");
+    fs::create_dir_all(&home).unwrap();
+    let spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        390,
+        844,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (mut app, state): (App, AgentClientState) =
+        create_agent_app_for_platform_with_home(spec, Some(home)).unwrap();
+    let mut snapshot: VoiceCallSnapshot = state.get_voice_call_snapshot().get_untracked();
+    let _: &mut VoiceCallSnapshot = snapshot
+        .set_models_ready(false)
+        .set_status_hint(String::new());
+    let _: bool = state.get_voice_call_snapshot().set(snapshot);
+    let downloads: Rc<Cell<usize>> = Rc::new(Cell::new(0));
+    let generation: Rc<Cell<u64>> = Rc::new(Cell::new(0));
+    mount_voice_call_test_overlay(
+        &mut app,
+        &state,
+        Rc::clone(&downloads),
+        Rc::clone(&generation),
+    );
+    let _: FrameStats = settle_app_animations(&mut app);
+    let locale: AppLocale = state.active_locale_untracked();
+    let (_, rect): (NodeId, Rect) = find_button_bounds_by_label(&app, VCALL_BTN_DOWNLOAD_MODELS)
+        .expect("missing voice model download control");
+    click_center(&mut app, rect);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let failed_generation: u64 = generation.get();
+    voice_model_download_finish(failed_generation);
+    let mut failed: VoiceCallSnapshot = state.get_voice_call_snapshot().get_untracked();
+    let _: &mut VoiceCallSnapshot = failed.set_status_hint("Download failed".to_string());
+    let _: bool = state.get_voice_call_snapshot().set(failed);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(find_text_font_size_containing(&app, t(locale, I18N_KEY_VOICE_DOWNLOAD)).is_some());
+    click_center(&mut app, rect);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert_eq!(downloads.get(), 2);
+    let successful_generation: u64 = generation.get();
+    voice_model_download_finish(successful_generation);
+    let mut ready: VoiceCallSnapshot = state.get_voice_call_snapshot().get_untracked();
+    let _: &mut VoiceCallSnapshot = ready.set_models_ready(true).set_status_hint(String::new());
+    let _: bool = state.get_voice_call_snapshot().set(ready);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(find_button_bounds_by_label(&app, VCALL_BTN_DOWNLOAD_MODELS).is_none());
+    assert!(!voice_model_download_status().1);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn dropped_voice_download_worker_releases_busy_and_preserves_other_workers() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    assert!(!voice_model_download_status().1);
+    let first: VoiceDownloadWorker = VoiceDownloadWorker::new(voice_model_download_begin());
+    let second: VoiceDownloadWorker = VoiceDownloadWorker::new(voice_model_download_begin());
+    drop(first);
+    assert!(voice_model_download_status().1);
+    drop(second);
+    assert!(!voice_model_download_status().1);
+}
+
+#[test]
+fn voice_model_download_batch_waits_for_every_worker_and_ignores_stale_generation() {
+    let first: u64 = voice_model_download_begin();
+    let second: u64 = voice_model_download_begin();
+    assert_eq!(first, second, "one user operation must share a generation");
+    voice_model_download_finish(first);
+    assert!(
+        voice_model_download_status().1,
+        "one finished model must not unlock the other model"
+    );
+    voice_model_download_finish(second);
+    assert!(!voice_model_download_status().1);
+    let retry: u64 = voice_model_download_begin();
+    assert_ne!(retry, first);
+    voice_model_download_finish(first);
+    assert!(
+        voice_model_download_status().1,
+        "stale worker must not unlock retry"
+    );
+    voice_model_download_finish(retry);
+    assert!(!voice_model_download_status().1);
+}
+
+#[test]
+fn voice_call_logo_and_orb_follow_compact_normal_compact_resize() {
+    let _guard: MutexGuard<'_, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("voice-call-responsive-logo");
+    seed_sample_workspace(&ws);
+    let home: PathBuf = ws.join("isolated-home");
+    fs::create_dir_all(&home).unwrap();
+    let spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::Ios,
+        RenderMode::Software,
+        390,
+        844,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (mut app, state): (App, AgentClientState) =
+        create_agent_app_for_platform_with_home(spec, Some(home)).unwrap();
+    let _: NodeId = app.mount(move || {
+        mount_voice_call_overlay(
+            state.get_voice_call_snapshot(),
+            state.get_voice_call_speaker_enabled(),
+            state.get_voice_call_elapsed_secs(),
+            VCALL_TITLE.to_string(),
+            (
+                move |_: &Event| {},
+                move |_: &Event| {},
+                move |_: &Event| {},
+                move |_: &Event| {},
+                move |_: &Event| {},
+            ),
+            untracked(|| state.get_theme().get_tokens().get()),
+            true,
+        )
+    });
+    let _: FrameStats = settle_app_animations(&mut app);
+    let (minimize_id, _): (NodeId, Rect) =
+        find_button_bounds_by_label(&app, VCALL_A11Y_MINIMIZE).unwrap();
+    assert!(focus_node_with_tab(&mut app, minimize_id));
+    let wid: WindowId = app.get_window_state().get_id();
+    for (height, logo_edge, radius, orb_edge) in [
+        (
+            844.0_f32,
+            VCALL_LOGO_CARD_PX,
+            VCALL_LOGO_CARD_RADIUS_PX,
+            VCALL_ORB_STAGE_PX,
+        ),
+        (
+            640.0_f32,
+            VCALL_LOGO_CARD_COMPACT_PX,
+            VCALL_LOGO_CARD_COMPACT_RADIUS_PX,
+            VCALL_ORB_STAGE_COMPACT_PX,
+        ),
+        (
+            844.0_f32,
+            VCALL_LOGO_CARD_PX,
+            VCALL_LOGO_CARD_RADIUS_PX,
+            VCALL_ORB_STAGE_PX,
+        ),
+        (
+            640.0_f32,
+            VCALL_LOGO_CARD_COMPACT_PX,
+            VCALL_LOGO_CARD_COMPACT_RADIUS_PX,
+            VCALL_ORB_STAGE_COMPACT_PX,
+        ),
+    ] {
+        app.dispatch_window_event(WindowEvent::Resized(wid, 390, height as u32, 1.0));
+        let _: FrameStats = settle_app_animations(&mut app);
+        let (logo_id, logo_rect): (NodeId, Rect) =
+            find_node_bounds_by_a11y(&app, VCALL_A11Y_APP_LOGO).unwrap();
+        assert!(
+            (logo_rect.get_width() - logo_edge).abs() < 0.5,
+            "{logo_rect:?}"
+        );
+        assert!(
+            (logo_rect.get_height() - logo_edge).abs() < 0.5,
+            "{logo_rect:?}"
+        );
+        let actual_radius: f32 = app.get_scene().with_read(
+            |tree: &SceneTree| {
+                tree.get_nodes()[logo_id.get_index() as usize]
+                    .paint_ref()
+                    .get_radius()
+                    .max_radius()
+            },
+            -1.0,
+        );
+        assert!(
+            (actual_radius - radius).abs() < 0.01,
+            "{actual_radius} != {radius}"
+        );
+        let (_, orb_rect): (NodeId, Rect) = find_node_bounds_by_a11y(&app, VCALL_A11Y_ORB).unwrap();
+        assert!(
+            (orb_rect.get_width() - orb_edge).abs() < 0.5,
+            "{orb_rect:?}"
+        );
+        assert!(
+            (orb_rect.get_height() - orb_edge).abs() < 0.5,
+            "{orb_rect:?}"
+        );
+        let (_, overlay_rect): (NodeId, Rect) =
+            find_node_bounds_by_a11y(&app, VCALL_OVERLAY_A11Y).unwrap();
+        assert!((overlay_rect.get_width() - 390.0).abs() < 0.5);
+        assert!((overlay_rect.get_height() - height).abs() < 0.5);
+        assert!(app.get_scene().with_read(
+            |tree: &SceneTree| tree.get_focus().focused_node() == Some(minimize_id),
+            false,
+        ));
+    }
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn narrow_voice_call_long_cjk_caption_and_controls_remain_clean_at_2x_and_3x() {
+    let _guard: MutexGuard<'_, ()> = lock_ui_runtime();
+    for scale in [2.0_f32, 3.0_f32] {
+        let ws: PathBuf = make_app_temp_dir(&format!("voice-call-narrow-{scale}"));
+        seed_sample_workspace(&ws);
+        let home: PathBuf = ws.join("isolated-home");
+        fs::create_dir_all(&home).unwrap();
+        let mut spec: AgentBootSpec = AgentBootSpec::new(
+            PlatformKind::Ios,
+            RenderMode::Software,
+            320,
+            568,
+            ws.clone(),
+            PermissionMode::AutoSafe,
+        );
+        let _: &mut AgentBootSpec = spec
+            .set_initial_scale(scale)
+            .set_safe_area(SafeAreaInsets::new(20.0, 0.0, 0.0, 0.0));
+        let (mut app, state): (App, AgentClientState) =
+            create_agent_app_for_platform_with_home(spec, Some(home)).unwrap();
+        let _: FrameStats = settle_app_animations(&mut app);
+        for expected_mode in [ThemeMode::Light, ThemeMode::Dark] {
+            if state.get_theme().get_mode().get_untracked() != expected_mode {
+                state.toggle_theme_mode();
+            }
+            state.start_voice_call();
+            let mut snapshot: VoiceCallSnapshot = state.get_voice_call_snapshot().get_untracked();
+            let _: &mut VoiceCallSnapshot = snapshot
+                .set_state(VoiceCallState::Speaking)
+                .set_ai_transcript("中文语音字幕🚀".repeat(30));
+            let _: bool = state.get_voice_call_snapshot().set(snapshot);
+            let _: FrameStats = settle_app_animations(&mut app);
+            let mut rects: Vec<Rect> = Vec::new();
+            for label in [
+                VCALL_A11Y_MINIMIZE,
+                VCALL_A11Y_SPEAKER,
+                VCALL_A11Y_END_CALL,
+                VCALL_A11Y_MUTE,
+            ] {
+                let (_, rect): (NodeId, Rect) = find_button_bounds_by_label(&app, label)
+                    .unwrap_or_else(|| {
+                        panic!("missing {label} at 320x568 {scale}x {expected_mode:?}")
+                    });
+                assert!(rect.get_x() >= -0.5 && rect.get_y() >= -0.5);
+                assert!(rect.get_x() + rect.get_width() <= 320.5);
+                assert!(rect.get_y() + rect.get_height() <= 568.5);
+                rects.push(rect);
+            }
+            let (_, download_rect): (NodeId, Rect) =
+                find_button_bounds_by_label(&app, VCALL_BTN_DOWNLOAD_MODELS)
+                    .expect("missing voice model download control");
+            assert!(
+                download_rect.get_y() + download_rect.get_height() <= rects[1].get_y() + 0.5,
+                "download control must clear bottom voice actions at 320x568 {scale}x {expected_mode:?}: {download_rect:?} {:?}",
+                rects[1]
+            );
+            for pair in rects[1..].windows(2) {
+                assert!(
+                    pair[0].get_x() + pair[0].get_width() <= pair[1].get_x() + 0.5,
+                    "voice actions overlap at 320x568 {scale}x {expected_mode:?}: {pair:?}"
+                );
+            }
+            let report: UiAnomalyReport =
+                UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
+            let errors: Vec<&UiAnomalyFinding> = report
+                .get_findings()
+                .iter()
+                .filter(|finding: &&UiAnomalyFinding| {
+                    finding.get_severity() == UiAnomalySeverity::Error
+                })
+                .collect();
+            assert!(
+                errors.is_empty(),
+                "320x568 {scale}x {expected_mode:?} voice anomalies: {errors:#?}"
+            );
+            state.end_voice_call();
+            let _: FrameStats = settle_app_animations(&mut app);
+        }
+        let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+    }
+}
+
+#[test]
+fn staged_attachment_remove_controls_are_named_and_keyboard_operable() {
+    let _guard: MutexGuard<'_, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("attachment-keyboard-320");
+    seed_sample_workspace(&ws);
+    let home: PathBuf = ws.join("isolated-home");
+    fs::create_dir_all(&home).unwrap();
+    let mut spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        320,
+        568,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let _: &mut AgentBootSpec = spec.set_initial_scale(2.0);
+    let (mut app, state): (App, AgentClientState) =
+        create_agent_app_for_platform_with_home(spec, Some(home)).unwrap();
+    let _: FrameStats = settle_app_animations(&mut app);
+    let first_name: String = "需求说明🚀.txt".to_string();
+    let second_name: String = "notes.txt".to_string();
+    let first_path: PathBuf = ws.join(&first_name);
+    let second_path: PathBuf = ws.join(&second_name);
+    fs::write(&first_path, "真实附件内容一").unwrap();
+    fs::write(&second_path, "real attachment two").unwrap();
+    state.submit_user_input(&format!("/attach {}", first_path.display()));
+    state.submit_user_input(&format!("/attach {}", second_path.display()));
+    let _: FrameStats = settle_app_animations(&mut app);
+    let first_label: String = format!("{CHAT_ATTACH_A11Y_REMOVE}: {first_name}");
+    let second_label: String = format!("{CHAT_ATTACH_A11Y_REMOVE}: {second_name}");
+    let (_, first_rect): (NodeId, Rect) = find_button_bounds_by_label(&app, &first_label)
+        .unwrap_or_else(|| panic!("missing named attachment remove control {first_label}"));
+    let (second_id, _): (NodeId, Rect) = find_button_bounds_by_label(&app, &second_label)
+        .unwrap_or_else(|| panic!("missing named attachment remove control {second_label}"));
+    assert!(
+        focus_node_with_tab(&mut app, second_id),
+        "Tab must reach the selected attachment remove control"
+    );
+    let wid: WindowId = app.get_window_state().get_id();
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Enter, Modifiers::default(), false),
+    ));
+    let _: FrameStats = settle_app_animations(&mut app);
+    let remaining: Vec<LlmMediaAttachment> = state.get_pending_attachments().get_untracked();
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0].get_filename(), &first_name);
+    click_center(&mut app, first_rect);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(state.get_pending_attachments().get_untracked().is_empty());
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
+
 #[test]
 fn composer_configure_model_first_click_opens_models_modal_and_cycles_when_multiple() {
     let _guard: MutexGuard<'_, ()> = lock_ui_runtime();
@@ -1068,5 +1612,486 @@ fn voice_call_mini_pill_drag_clamps_to_safe_area_suppresses_restore_and_persists
         state.get_voice_call_mini_pill_pos().get_untracked(),
         Some(saved_pos)
     );
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
+
+fn find_bounds_by_label_and_role(app: &App, label: &str, role: A11yRole) -> Vec<(NodeId, Rect)> {
+    let mut found: Vec<(NodeId, Rect)> = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut matches: Vec<(NodeId, Rect)> = Vec::new();
+            for (idx, node) in tree.get_nodes().iter().enumerate() {
+                if !node.get_alive() {
+                    continue;
+                }
+                let matched: bool = node
+                    .a11y_props_ref()
+                    .is_some_and(|a: &A11yProps| a.get_role() == role && a.get_label() == label);
+                if !matched {
+                    continue;
+                }
+                let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                if let Some(rect) = tree.node_screen_bounds(nid)
+                    && rect.get_width() > 2.0
+                    && rect.get_height() > 2.0
+                {
+                    matches.push((nid, rect));
+                }
+            }
+            matches
+        },
+        Vec::new(),
+    );
+    found.sort_by(|a: &(NodeId, Rect), b: &(NodeId, Rect)| a.1.get_y().total_cmp(&b.1.get_y()));
+    found
+}
+
+fn find_text_node_containing(app: &App, needle: &str) -> Option<NodeId> {
+    find_text_node_containing_in_subtree(app, needle, None)
+}
+
+fn find_text_node_containing_in_subtree(
+    app: &App,
+    needle: &str,
+    root: Option<NodeId>,
+) -> Option<NodeId> {
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            for (idx, node) in tree.get_nodes().iter().enumerate() {
+                if !node.get_alive() {
+                    continue;
+                }
+                let matches_txt: bool = match node.get_kind() {
+                    NodeKind::Text(txt) => txt.contains(needle),
+                    _ => false,
+                };
+                if !matches_txt {
+                    continue;
+                }
+                let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                let in_scope: bool = root.is_none_or(|scope: NodeId| {
+                    let mut cursor: Option<NodeId> = Some(nid);
+                    while let Some(current) = cursor {
+                        let current_id: NodeId = current;
+                        if current_id == scope {
+                            return true;
+                        }
+                        cursor = tree.get_node(current_id).and_then(SceneNode::parent_id);
+                    }
+                    false
+                });
+                if in_scope && tree.node_screen_bounds(nid).is_some() {
+                    return Some(nid);
+                }
+            }
+            None
+        },
+        None,
+    )
+}
+
+fn find_ancestor_with_background(app: &App, node: NodeId) -> Option<NodeId> {
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut cursor: Option<NodeId> = Some(node);
+            while let Some(current) = cursor {
+                let current_id: NodeId = current;
+                let entry: &SceneNode = tree.get_node(current_id)?;
+                if entry.paint_ref().background_color().is_some() {
+                    return Some(current_id);
+                }
+                cursor = entry.parent_id();
+            }
+            None
+        },
+        None,
+    )
+}
+
+fn node_background(app: &App, node: NodeId) -> Option<Color> {
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(node)
+                .and_then(|n: &SceneNode| n.paint_ref().background_color())
+        },
+        None,
+    )
+}
+
+fn node_hover_background(app: &App, node: NodeId) -> Option<Color> {
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(node)
+                .and_then(SceneNode::hover_paint)
+                .and_then(|paint: PaintStyle| paint.background_color())
+        },
+        None,
+    )
+}
+
+fn node_text_color(app: &App, node: NodeId) -> Option<Color> {
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(node)
+                .map(|n: &SceneNode| n.style_ref().get_text().get_color())
+        },
+        None,
+    )
+}
+
+fn node_hovered(app: &App, node: NodeId) -> bool {
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(node)
+                .is_some_and(|n: &SceneNode| n.get_interaction().get_hovered())
+        },
+        false,
+    )
+}
+
+fn dispatch_pointer_move(app: &mut App, x: f32, y: f32) {
+    let wid: WindowId = app.get_window_state().get_id();
+    app.dispatch_window_event(WindowEvent::PointerMove(wid, PointerEvent::mouse(x, y)));
+}
+
+fn dispatch_pointer_down(app: &mut App, x: f32, y: f32) {
+    let wid: WindowId = app.get_window_state().get_id();
+    app.dispatch_window_event(WindowEvent::PointerDown(wid, PointerEvent::mouse(x, y)));
+}
+
+fn dispatch_pointer_up(app: &mut App, x: f32, y: f32) {
+    let wid: WindowId = app.get_window_state().get_id();
+    app.dispatch_window_event(WindowEvent::PointerUp(wid, PointerEvent::mouse(x, y)));
+}
+
+fn clone_node_handler(app: &App, node: NodeId, kind: &EventKind) -> Option<EventHandler> {
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(node)
+                .and_then(|n: &SceneNode| n.get_handlers().handler_for(kind))
+        },
+        None,
+    )
+}
+
+#[test]
+fn concurrent_mini_pills_hover_isolate_actions_drag_and_follow_live_theme_and_title() {
+    let _guard: MutexGuard<'_, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("voice-concurrent-mini-pills");
+    seed_sample_workspace(&ws);
+    let home: PathBuf = ws.join("isolated-home");
+    fs::create_dir_all(&home).unwrap();
+    let mut spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::Ios,
+        RenderMode::Software,
+        430,
+        844,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let _: &mut AgentBootSpec = spec
+        .set_initial_scale(3.0)
+        .set_safe_area(SafeAreaInsets::new(59.0, 0.0, 34.0, 0.0));
+    let (mut app, state): (App, AgentClientState) =
+        create_agent_app_for_platform_with_home(spec, Some(home)).unwrap();
+    let _: FrameStats = settle_app_animations(&mut app);
+    let first_id: String = state.get_active_thread_id().get_untracked();
+    assert!(state.rename_thread(&first_id, "First concurrent call"));
+    state.start_voice_call();
+    let _: FrameStats = settle_app_animations(&mut app);
+    state.minimize_voice_call();
+    let _: FrameStats = settle_app_animations(&mut app);
+    let second_id: String = state.create_new_thread();
+    assert!(state.rename_thread(&second_id, "Second concurrent call"));
+    state.start_voice_call();
+    let _: FrameStats = settle_app_animations(&mut app);
+    state.minimize_voice_call();
+    let _: FrameStats = settle_app_animations(&mut app);
+    let sessions: Vec<VoiceCallSessionSummary> = state.get_voice_call_sessions().get_untracked();
+    assert_eq!(sessions.len(), 2);
+    assert!(
+        sessions
+            .iter()
+            .all(|s: &VoiceCallSessionSummary| !s.get_is_expanded())
+    );
+    let restores: Vec<(NodeId, Rect)> =
+        find_bounds_by_label_and_role(&app, VCALL_A11Y_MINI_PILL, A11yRole::Button);
+    let mutes: Vec<(NodeId, Rect)> =
+        find_bounds_by_label_and_role(&app, VCALL_A11Y_MINI_MUTE, A11yRole::Button);
+    let ends: Vec<(NodeId, Rect)> =
+        find_bounds_by_label_and_role(&app, VCALL_A11Y_MINI_END, A11yRole::Button);
+    assert_eq!(restores.len(), 2);
+    assert_eq!(mutes.len(), 2);
+    assert_eq!(ends.len(), 2);
+    assert!(restores[0].1.get_y() + restores[0].1.get_height() < restores[1].1.get_y());
+    for (idx, (mute_id, mute_rect)) in mutes.iter().enumerate() {
+        assert!(node_hover_background(&app, *mute_id).is_some());
+        let cx: f32 = mute_rect.get_x() + mute_rect.get_width() * 0.5;
+        let cy: f32 = mute_rect.get_y() + mute_rect.get_height() * 0.5;
+        dispatch_pointer_move(&mut app, cx, cy);
+        let _: FrameStats = settle_app_animations(&mut app);
+        assert!(node_hovered(&app, *mute_id), "mini mute {idx} must hover");
+        assert!(node_hover_background(&app, ends[idx].0).is_some());
+        dispatch_pointer_move(&mut app, 1.0, 1.0);
+        let _: FrameStats = settle_app_animations(&mut app);
+        assert!(
+            !node_hovered(&app, *mute_id),
+            "mini mute {idx} must unhover"
+        );
+    }
+    let first_restore: Rect = restores[0].1;
+    let first_cx: f32 = first_restore.get_x() + first_restore.get_width() * 0.5;
+    let first_cy: f32 = first_restore.get_y() + first_restore.get_height() * 0.5;
+    dispatch_pointer_up(&mut app, first_cx, first_cy);
+    dispatch_pointer_down(&mut app, first_cx, first_cy);
+    dispatch_pointer_move(&mut app, first_cx + 2.0, first_cy + 1.0);
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!(
+        state
+            .get_voice_call_mini_pill_pos()
+            .get_untracked()
+            .is_none()
+    );
+    dispatch_pointer_move(&mut app, first_cx - 36.0, first_cy + 28.0);
+    let _: FrameStats = app.step_frame().unwrap();
+    dispatch_pointer_up(&mut app, first_cx - 36.0, first_cy + 28.0);
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!(state.get_voice_call_minimized().get_untracked());
+    assert!(
+        state
+            .get_voice_call_mini_pill_pos()
+            .get_untracked()
+            .is_some()
+    );
+    let groups: Vec<(NodeId, Rect)> =
+        find_bounds_by_label_and_role(&app, VCALL_A11Y_MINI_PILL, A11yRole::Group);
+    assert_eq!(groups.len(), 1);
+    let group_rect: Rect = groups[0].1;
+    let current_restores: Vec<(NodeId, Rect)> =
+        find_bounds_by_label_and_role(&app, VCALL_A11Y_MINI_PILL, A11yRole::Button);
+    let gap_x: f32 = group_rect.get_x() + group_rect.get_width() * 0.5;
+    let gap_y: f32 = (current_restores[0].1.get_y()
+        + current_restores[0].1.get_height()
+        + current_restores[1].1.get_y())
+        * 0.5;
+    dispatch_pointer_move(&mut app, gap_x, gap_y);
+    dispatch_pointer_up(&mut app, gap_x, gap_y);
+    dispatch_pointer_down(&mut app, gap_x, gap_y);
+    dispatch_pointer_up(&mut app, gap_x, gap_y);
+    let before_group_drag: (f32, f32) = state
+        .get_voice_call_mini_pill_pos()
+        .get_untracked()
+        .expect("inner pill drag must persist a position");
+    dispatch_pointer_down(&mut app, gap_x, gap_y);
+    dispatch_pointer_move(&mut app, gap_x + 2.0, gap_y + 1.0);
+    dispatch_pointer_move(&mut app, gap_x - 30.0, gap_y + 24.0);
+    let _: FrameStats = app.step_frame().unwrap();
+    dispatch_pointer_up(&mut app, gap_x - 30.0, gap_y + 24.0);
+    let _: FrameStats = app.step_frame().unwrap();
+    let after_group_drag: (f32, f32) = state
+        .get_voice_call_mini_pill_pos()
+        .get_untracked()
+        .expect("outer pill drag must persist a position");
+    assert_ne!(before_group_drag, after_group_drag);
+    assert!(state.get_voice_call_minimized().get_untracked());
+    let second_title_node: NodeId =
+        find_text_node_containing_in_subtree(&app, "Second con", Some(groups[0].0))
+            .expect("second session badge inside mini pill");
+    let item_row: NodeId = find_ancestor_with_background(&app, current_restores[1].0)
+        .expect("mini pill item row background");
+    let badge_row: NodeId = find_ancestor_with_background(&app, second_title_node)
+        .expect("mini pill session badge background");
+    let item_bg_before: Option<Color> = node_background(&app, item_row);
+    let badge_bg_before: Option<Color> = node_background(&app, badge_row);
+    let title_color_before: Option<Color> = node_text_color(&app, second_title_node);
+    let mute_hover_before: Option<Color> = node_hover_background(&app, mutes[1].0);
+    let end_hover_before: Option<Color> = node_hover_background(&app, ends[1].0);
+    assert!(item_bg_before.is_some() && badge_bg_before.is_some());
+    assert!(
+        title_color_before.is_some() && mute_hover_before.is_some() && end_hover_before.is_some()
+    );
+    state.toggle_theme_mode();
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert_ne!(item_bg_before, node_background(&app, item_row));
+    assert_ne!(badge_bg_before, node_background(&app, badge_row));
+    assert_ne!(title_color_before, node_text_color(&app, second_title_node));
+    assert_ne!(mute_hover_before, node_hover_background(&app, mutes[1].0));
+    assert_eq!(end_hover_before, node_hover_background(&app, ends[1].0));
+    let mut renamed_sessions: Vec<VoiceCallSessionSummary> =
+        state.get_voice_call_sessions().get_untracked();
+    let second_summary: &mut VoiceCallSessionSummary = renamed_sessions
+        .iter_mut()
+        .find(|s: &&mut VoiceCallSessionSummary| s.get_thread_id() == &second_id)
+        .expect("second session summary");
+    let _: &mut VoiceCallSessionSummary =
+        second_summary.set_thread_title("Renamed live call".to_string());
+    let _: bool = state.get_voice_call_sessions().set(renamed_sessions);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(
+        find_text_node_containing_in_subtree(&app, "Renamed live", Some(groups[0].0)).is_some()
+    );
+    let current_mutes: Vec<(NodeId, Rect)> =
+        find_bounds_by_label_and_role(&app, VCALL_A11Y_MINI_MUTE, A11yRole::Button);
+    click_center(&mut app, current_mutes[1].1);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let muted_sessions: Vec<VoiceCallSessionSummary> =
+        state.get_voice_call_sessions().get_untracked();
+    assert!(
+        !muted_sessions
+            .iter()
+            .find(|s: &&VoiceCallSessionSummary| s.get_thread_id() == &first_id)
+            .expect("first session")
+            .get_muted()
+    );
+    assert!(
+        muted_sessions
+            .iter()
+            .find(|s: &&VoiceCallSessionSummary| s.get_thread_id() == &second_id)
+            .expect("second session")
+            .get_muted()
+    );
+    let current_ends: Vec<(NodeId, Rect)> =
+        find_bounds_by_label_and_role(&app, VCALL_A11Y_MINI_END, A11yRole::Button);
+    click_center(&mut app, current_ends[0].1);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(!state.has_voice_call_for_thread(&first_id));
+    assert!(state.has_voice_call_for_thread(&second_id));
+    assert_eq!(state.get_voice_call_sessions().get_untracked().len(), 1);
+    let remaining_restore: Rect =
+        find_bounds_by_label_and_role(&app, VCALL_A11Y_MINI_PILL, A11yRole::Button)[0].1;
+    click_center(&mut app, remaining_restore);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(!state.get_voice_call_minimized().get_untracked());
+    assert_eq!(state.get_active_thread_id().get_untracked(), second_id);
+    assert!(find_bounds_by_label_and_role(&app, VCALL_A11Y_MINI_PILL, A11yRole::Group).is_empty());
+    state.end_voice_call();
+    let _: FrameStats = settle_app_animations(&mut app);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn mini_pill_remount_restores_saved_position_and_empty_badge_uses_fallback() {
+    let _guard: MutexGuard<'_, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("voice-mini-pill-remount");
+    seed_sample_workspace(&ws);
+    let home: PathBuf = ws.join("isolated-home");
+    fs::create_dir_all(&home).unwrap();
+    let mut spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::Ios,
+        RenderMode::Software,
+        430,
+        844,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let _: &mut AgentBootSpec = spec
+        .set_initial_scale(3.0)
+        .set_safe_area(SafeAreaInsets::new(59.0, 0.0, 34.0, 0.0));
+    let (mut app, state): (App, AgentClientState) =
+        create_agent_app_for_platform_with_home(spec, Some(home)).unwrap();
+    let _: FrameStats = settle_app_animations(&mut app);
+    state.start_voice_call();
+    let _: FrameStats = settle_app_animations(&mut app);
+    state.minimize_voice_call();
+    let _: FrameStats = settle_app_animations(&mut app);
+    let mut fallback_sessions: Vec<VoiceCallSessionSummary> =
+        state.get_voice_call_sessions().get_untracked();
+    let _: &mut VoiceCallSessionSummary =
+        fallback_sessions[0].set_thread_title(" \t\n ".to_string());
+    let _: bool = state.get_voice_call_sessions().set(fallback_sessions);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(find_text_node_containing(&app, VCALL_SESSION_FALLBACK).is_some());
+    let _: bool = state
+        .get_voice_call_mini_pill_pos()
+        .set(Some((250.0, 500.0)));
+    let mount_state: AgentClientState = state.clone();
+    let _: NodeId = app.mount(move || {
+        view! {
+            AgentWorkspaceRoot {
+                state: mount_state.clone()
+            }
+        }
+    });
+    let _: FrameStats = settle_app_animations(&mut app);
+    let groups: Vec<(NodeId, Rect)> =
+        find_bounds_by_label_and_role(&app, VCALL_A11Y_MINI_PILL, A11yRole::Group);
+    assert_eq!(groups.len(), 1);
+    assert!(
+        (groups[0].1.get_x() - 236.0).abs() <= 0.5,
+        "remounted pill x={}",
+        groups[0].1.get_x()
+    );
+    assert!((groups[0].1.get_y() - 500.0).abs() <= 0.5);
+    let wid: WindowId = app.get_window_state().get_id();
+    app.dispatch_window_event(WindowEvent::Resized(wid, 320, 568, 3.0));
+    let _: FrameStats = settle_app_animations(&mut app);
+    let clamped_groups: Vec<(NodeId, Rect)> =
+        find_bounds_by_label_and_role(&app, VCALL_A11Y_MINI_PILL, A11yRole::Group);
+    assert_eq!(clamped_groups.len(), 1);
+    assert!((clamped_groups[0].1.get_x() - 68.0).abs() <= 0.5);
+    assert!(clamped_groups[0].1.get_y() + clamped_groups[0].1.get_height() <= 568.0 - 34.0 + 0.5);
+    state.end_voice_call();
+    let _: FrameStats = settle_app_animations(&mut app);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn disposed_mini_pill_drag_callbacks_use_finite_safe_fallback_geometry() {
+    let _guard: MutexGuard<'_, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("voice-mini-pill-stale-drag");
+    seed_sample_workspace(&ws);
+    let home: PathBuf = ws.join("isolated-home");
+    fs::create_dir_all(&home).unwrap();
+    let mut spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::Ios,
+        RenderMode::Software,
+        430,
+        844,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let _: &mut AgentBootSpec = spec
+        .set_initial_scale(3.0)
+        .set_safe_area(SafeAreaInsets::new(59.0, 0.0, 34.0, 0.0));
+    let (mut app, state): (App, AgentClientState) =
+        create_agent_app_for_platform_with_home(spec, Some(home)).unwrap();
+    let _: FrameStats = settle_app_animations(&mut app);
+    state.start_voice_call();
+    let _: FrameStats = settle_app_animations(&mut app);
+    state.minimize_voice_call();
+    let _: FrameStats = settle_app_animations(&mut app);
+    let group: NodeId =
+        find_bounds_by_label_and_role(&app, VCALL_A11Y_MINI_PILL, A11yRole::Group)[0].0;
+    let restore: NodeId =
+        find_bounds_by_label_and_role(&app, VCALL_A11Y_MINI_PILL, A11yRole::Button)[0].0;
+    let down_handler: Option<EventHandler> =
+        clone_node_handler(&app, restore, &EventKind::PointerDown(Point::default()));
+    let move_handler: Option<EventHandler> =
+        clone_node_handler(&app, restore, &EventKind::PointerMove(Point::default()));
+    let up_handler: Option<EventHandler> =
+        clone_node_handler(&app, restore, &EventKind::PointerUp(Point::default()));
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.dispose_subtree(group);
+        },
+        (),
+    );
+    let down: EventHandler = down_handler.expect("restore pointer-down handler");
+    let move_cb: EventHandler = move_handler.expect("restore pointer-move handler");
+    let up: EventHandler = up_handler.expect("restore pointer-up handler");
+    let down_event: Event = Event::new(restore, EventKind::PointerDown(Point::new(100.0, 100.0)));
+    let move_event: Event = Event::new(restore, EventKind::PointerMove(Point::new(140.0, 160.0)));
+    let up_event: Event = Event::new(restore, EventKind::PointerUp(Point::new(140.0, 160.0)));
+    down.borrow_mut()(&down_event);
+    move_cb.borrow_mut()(&move_event);
+    up.borrow_mut()(&up_event);
+    let saved: (f32, f32) = state
+        .get_voice_call_mini_pill_pos()
+        .get_untracked()
+        .expect("stale drag must still persist fallback position");
+    assert!(saved.0.is_finite() && saved.1.is_finite());
+    assert!(saved.0 >= VCALL_MINI_EDGE_MARGIN_PX && saved.1 >= 67.0);
+    assert!(saved.0 <= 430.0 - VCALL_MINI_FALLBACK_W_PX - VCALL_MINI_EDGE_MARGIN_PX);
+    assert!(saved.1 <= 844.0 - 34.0 - VCALL_MINI_FALLBACK_H_PX - VCALL_MINI_EDGE_MARGIN_PX);
+    state.end_voice_call();
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
 }

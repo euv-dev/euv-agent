@@ -36,6 +36,7 @@ pub use {
 };
 
 use std::{
+    borrow::Cow,
     cmp::Ordering,
     collections::BTreeMap,
     fmt::{self, Debug, Formatter},

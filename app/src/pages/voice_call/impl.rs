@@ -1,5 +1,15 @@
 use super::*;
 
+/// Releases a model worker even if the worker returns early or unwinds.
+#[cfg(not(target_arch = "wasm32"))]
+impl Drop for VoiceDownloadWorker {
+    /// Returns one slot to the generation that started this worker.
+    fn drop(&mut self) {
+        let Self { generation } = self;
+        voice_model_download_finish(*generation);
+    }
+}
+
 /// Fluent prop setters and declarative rendering for [`VoiceCallOverlay`].
 impl VoiceCallOverlay {
     /// Binds the reactive voice call snapshot signal fluently.

@@ -8,6 +8,13 @@ fn end_to_end_pc_mobile_interop_progressive_yolo_clone_edit_and_swarm() {
     let bare_repo: PathBuf = make_app_temp_dir("e2e-git");
     seed_sample_workspace(&pc_ws);
     seed_sample_workspace(&mobile_ws);
+    let metadata: ProgressiveContextState = scan_tier0_metadata(&pc_ws, None);
+    assert_eq!(metadata.get_total_loaded_tokens(), 0);
+    assert!(metadata.get_active_skills().is_empty());
+    assert_eq!(
+        metadata.disclosure_tier_of("code-audit"),
+        Some(DisclosureTier::Tier0Metadata)
+    );
     init_test_git_repo(&bare_repo);
     let pc_state: AgentClientState = AgentClientState::initialize(
         pc_ws.clone(),
@@ -33,13 +40,36 @@ fn end_to_end_pc_mobile_interop_progressive_yolo_clone_edit_and_swarm() {
             .get_untracked()
             .has_zero_builtins()
     );
-    assert_eq!(
-        pc_state
-            .get_progressive_state()
-            .get_untracked()
-            .get_total_loaded_tokens(),
-        0
-    );
+    let project_tokens: usize = "# Project Rules\nKeep modules clean and tested.\n"
+        .chars()
+        .count()
+        .div_ceil(4);
+    let audit_tokens: usize = "# Code Audit\nCheck types and tests.\n"
+        .chars()
+        .count()
+        .div_ceil(4);
+    for client in [&pc_state, &mobile_state] {
+        let initial: ProgressiveContextState = client.get_progressive_state().get_untracked();
+        assert_eq!(initial.get_active_skills().len(), 2);
+        assert_eq!(
+            initial.disclosure_tier_of("code-audit"),
+            Some(DisclosureTier::Tier1Body)
+        );
+        assert_eq!(
+            initial.get_total_loaded_tokens(),
+            project_tokens + audit_tokens
+        );
+        let instructions: String = initial.compose_active_instructions();
+        assert!(instructions.contains("Keep modules clean and tested."));
+        assert!(instructions.contains("Check types and tests."));
+        assert!(!instructions.contains("All tests green"));
+        assert!(
+            initial
+                .get_active_skills()
+                .values()
+                .all(|skill: &LoadedSkill| skill.get_loaded_resources().is_empty())
+        );
+    }
     let pc_url: String = pc_state
         .start_local_peer_host("127.0.0.1:0", "e2e-token".to_string())
         .unwrap();
@@ -58,7 +88,23 @@ fn end_to_end_pc_mobile_interop_progressive_yolo_clone_edit_and_swarm() {
             .get_mode()
             .is_yolo()
     );
+    mobile_state.unload_progressive_skill("code-audit");
+    let unloaded: ProgressiveContextState = mobile_state.get_progressive_state().get_untracked();
+    assert_eq!(
+        unloaded.disclosure_tier_of("code-audit"),
+        Some(DisclosureTier::Tier0Metadata)
+    );
+    assert_eq!(unloaded.get_total_loaded_tokens(), project_tokens);
     mobile_state.submit_user_input("/skill load code-audit");
+    let reloaded: ProgressiveContextState = mobile_state.get_progressive_state().get_untracked();
+    assert_eq!(
+        reloaded.disclosure_tier_of("code-audit"),
+        Some(DisclosureTier::Tier1Body)
+    );
+    assert_eq!(
+        reloaded.get_total_loaded_tokens(),
+        project_tokens + audit_tokens
+    );
     assert!(
         mobile_state
             .get_progressive_state()

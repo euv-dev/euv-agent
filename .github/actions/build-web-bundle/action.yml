@@ -7,7 +7,7 @@ inputs:
     required: false
     default: dist/web
   version:
-    description: Optional explicit semantic version override
+    description: Expected project version (must match Cargo)
     required: false
     default: ''
 
@@ -35,15 +35,15 @@ runs:
         import os
         from pathlib import Path
         import subprocess
-        import tomllib
+        from scripts.package_version import read_workspace_version
 
-        cargo_toml = tomllib.loads(Path('Cargo.toml').read_text(encoding='utf-8'))
-        workspace_version = (os.environ.get('VERSION_OVERRIDE') or '').strip() or cargo_toml['workspace']['package']['version']
+        workspace_version = read_workspace_version(Path('Cargo.toml'), os.environ.get('VERSION_OVERRIDE') or None)
         meta = json.loads(
             subprocess.check_output(
                 [
                     'cargo',
                     'metadata',
+                    '--locked',
                     '--format-version',
                     '1',
                     '--manifest-path',
@@ -127,7 +127,7 @@ runs:
 
         RUSTFLAGS='-C target-feature=+bulk-memory -C target-feature=+simd128 --cfg getrandom_backend="wasm_js"' \
         CARGO_PROFILE_RELEASE_PANIC=abort \
-          cargo build --release --target wasm32-unknown-unknown --lib -p euv-agent-app
+          cargo build --locked --release --target wasm32-unknown-unknown --lib -p euv-agent-app
 
         WASM_INPUT="target/wasm32-unknown-unknown/release/euv_agent_app.wasm"
         test -f "${WASM_INPUT}"

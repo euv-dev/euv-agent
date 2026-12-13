@@ -860,6 +860,24 @@ pub(crate) fn mount_compact_config_modal(
             st_dismiss.close_overlay(layer);
         }
     });
+    let st_backdrop_dismiss: AgentClientState = state.clone();
+    ctx.on_pointer_down(backdrop, move |ui_event: &Event| {
+        if ui_event.get_target() == backdrop {
+            st_backdrop_dismiss.close_overlay(layer);
+        }
+    });
+    ctx.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            if let Some(node) = tree.get_node_mut(backdrop) {
+                let _: &mut PaintStyle = node
+                    .get_mut_style()
+                    .get_mut_paint()
+                    .set_cursor(CursorIcon::Default);
+                tree.mark_dirty(backdrop, DIRTY_PAINT);
+            }
+        },
+        (),
+    );
     attach_overlay_escape_handlers(&mut ctx, &[dialog], state, layer);
     let prev_modal_open: Cell<bool> = Cell::new(false);
     let prev_modal_theme: Cell<ThemeKey> = Cell::new(init_tok.key());
@@ -4181,6 +4199,7 @@ fn mount_export_modal_body(state: &AgentClientState, tokens: ThemeTokens) -> Nod
             Text::Size(Length::Number(12.0))
             Text::Weight(FontWeight::Medium)
             Text::Color(lp.get_muted_foreground())
+            Text::Overflow(TextOverflow::Wrap)
             Flex::Shrink(FlexFactor::None)
         };
         let code_lang: EuvCodeLanguage = match format {
@@ -4191,6 +4210,11 @@ fn mount_export_modal_body(state: &AgentClientState, tokens: ThemeTokens) -> Nod
             ExportFormat::Markdown => SHELL_EXPORT_PREVIEW_MD_FILE.to_string(),
             ExportFormat::Json => SHELL_EXPORT_PREVIEW_JSON_FILE.to_string(),
         };
+        let preview_heading: String = format!(
+            "{} · {}",
+            t(cur_loc, I18N_KEY_EXPORT_PREVIEW_LABEL),
+            export_filename
+        );
         let preview_code_block: NodeId = view! {
             EuvCodeBlock {
                 code: preview_text
@@ -4279,7 +4303,7 @@ fn mount_export_modal_body(state: &AgentClientState, tokens: ThemeTokens) -> Nod
                 { actions_row }
                 text {
                     style: preview_lbl_style
-                    { t(cur_loc, I18N_KEY_EXPORT_PREVIEW_LABEL) }
+                    { preview_heading }
                 }
                 { preview_code_block }
             }
@@ -4831,8 +4855,7 @@ fn attach_edge_swipe_open_gestures(
             let dy: f32 = pt.get_y() - sy_move.get();
             let vp: Size = vp_sig.get_untracked();
             if is_mob {
-                if dx.abs() >= SHELL_SWIPE_TRIGGER_PX
-                    && dx.abs() > dy.abs() * SHELL_SWIPE_DIR_RATIO
+                if dx.abs() >= SHELL_SWIPE_TRIGGER_PX && dx.abs() > dy.abs() * SHELL_SWIPE_DIR_RATIO
                 {
                     mob_move.set(false);
                     edge_move.set(None);
@@ -4899,8 +4922,7 @@ fn attach_edge_swipe_open_gestures(
             let dy: f32 = pt.get_y() - sy_up.get();
             let vp: Size = vp_sig.get_untracked();
             if is_mob {
-                if dx.abs() >= SHELL_SWIPE_TRIGGER_PX
-                    && dx.abs() > dy.abs() * SHELL_SWIPE_DIR_RATIO
+                if dx.abs() >= SHELL_SWIPE_TRIGGER_PX && dx.abs() > dy.abs() * SHELL_SWIPE_DIR_RATIO
                 {
                     let side: DrawerSide = if dx > 0.0 {
                         DrawerSide::Left
@@ -5125,9 +5147,16 @@ pub(crate) fn render_agent_root(state: &AgentClientState) -> NodeId {
     let prefs_watch_sig: Signal<UserPreferences> = state.get_user_preferences();
     let st_nav_watch: AgentClientState = state.clone();
     let st_back: AgentClientState = state.clone();
-    let vp_mode_sig: Signal<WorkspaceViewportMode> = Signal::new(
-        AgentClientState::classify_viewport(vp_sig.get_untracked().get_width()),
-    );
+    let effective_layout_mode: fn(f32) -> WorkspaceViewportMode = |width: f32| {
+        let requested: WorkspaceViewportMode = AgentClientState::classify_viewport(width);
+        if requested == WorkspaceViewportMode::Desktop && width < SHELL_DESKTOP_DOCKED_MIN_PX {
+            WorkspaceViewportMode::Tablet
+        } else {
+            requested
+        }
+    };
+    let vp_mode_sig: Signal<WorkspaceViewportMode> =
+        Signal::new(effective_layout_mode(vp_sig.get_untracked().get_width()));
     let explorer_enabled_sig: Signal<bool> =
         Signal::new(state.is_plugin_enabled(PLUGIN_ID_BUILTIN_EXPLORER));
     let sidebar_w_sig: Signal<f32> = Signal::new(
@@ -5145,15 +5174,8 @@ pub(crate) fn render_agent_root(state: &AgentClientState) -> NodeId {
     let build_responsive_workspace = move || -> Vec<NodeId> {
         let _active_locale: AppLocale = locale_sig.get();
         let live_tok: ThemeTokens = live_tokens_untracked(tokens);
-        let requested_mode: WorkspaceViewportMode = vp_mode_sig.get();
+        let vp_mode: WorkspaceViewportMode = vp_mode_sig.get();
         let vp: Size = vp_sig.get_untracked();
-        let vp_mode: WorkspaceViewportMode = if requested_mode == WorkspaceViewportMode::Desktop
-            && vp.get_width() < SHELL_DESKTOP_DOCKED_MIN_PX
-        {
-            WorkspaceViewportMode::Tablet
-        } else {
-            requested_mode
-        };
         let safe: SafeAreaInsets = safe_area_sig.get_untracked();
         let header: NodeId = mount_workspace_header(&st_shell, live_tok, vp_mode, vp, safe);
         let init_stage_pad: Edges = compute_workspace_stage_insets(vp, safe, false);
@@ -5387,13 +5409,18 @@ pub(crate) fn render_agent_root(state: &AgentClientState) -> NodeId {
                     if let Some(prev_key) = prev_opt
                         && prev_key != cur_key
                     {
-                        let rank = |(p, v): &(MobileWorkspacePane, String)| -> u8 {
-                            match p {
-                                MobileWorkspacePane::History => 0,
-                                MobileWorkspacePane::Chat if v.as_str() == VIEW_ID_CORE_CHAT => 1,
-                                _ => 2,
-                            }
-                        };
+                        let rank: fn(&(MobileWorkspacePane, String)) -> u8 =
+                            |(p, v): &(MobileWorkspacePane, String)| -> u8 {
+                                match p {
+                                    MobileWorkspacePane::History => 0,
+                                    MobileWorkspacePane::Chat
+                                        if v.as_str() == VIEW_ID_CORE_CHAT =>
+                                    {
+                                        1
+                                    }
+                                    _ => 2,
+                                }
+                            };
                         let slide_dir: f32 = if rank(&cur_key) < rank(&prev_key) {
                             -1.0
                         } else {
@@ -5485,9 +5512,7 @@ pub(crate) fn render_agent_root(state: &AgentClientState) -> NodeId {
             }
         });
         let _: Effect = watch!((vp_sig) => move |vp_sz: Size| {
-            let next_mode: WorkspaceViewportMode =
-                AgentClientState::classify_viewport(vp_sz.get_width());
-            let _: bool = vp_mode_sig.set_if_changed(next_mode);
+            let _: bool = vp_mode_sig.set_if_changed(effective_layout_mode(vp_sz.get_width()));
         });
         let _: Effect = watch!(move || {
             let kb_vis: bool = kb_vis_sig.get();

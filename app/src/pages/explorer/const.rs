@@ -125,23 +125,14 @@ pub(crate) const EXP_SPECIAL_CONFIG_NAMES: [&str; 4] =
 
 #[cfg(target_arch = "wasm32")]
 pub(crate) const EXP_SPECIAL_DOC_NAMES: [&str; 3] = ["readme", "license", "changelog"];
-
 pub(crate) const EXP_TOP_BAR_HEIGHT_PX: f32 = 36.0;
-
 pub(crate) const EXP_CODE_HDR_DESKTOP_H: f32 = 36.0;
-
 pub(crate) const EXP_CODE_HDR_MOBILE_H: f32 = 40.0;
-
 pub(crate) const EXP_SWITCH_PILL_H: f32 = 20.0;
-
 pub(crate) const VSCODE_ICONS_BUNDLE_HEADER_LEN: usize = 8;
-
 pub(crate) const VSCODE_ICONS_MANIFEST_DIST_DIR: &str = "dist";
-
 pub(crate) const VSCODE_ICONS_MANIFEST_SRC_DIR: &str = "src";
-
 pub(crate) const VSCODE_ICONS_SUBDIR_NAME: &str = "icons";
-
 pub(crate) const VSCODE_ICONS_CACHE_THEME_DIR: &str = "vscode-icons-13.0.0";
 
 #[cfg(not(target_arch = "wasm32"))]

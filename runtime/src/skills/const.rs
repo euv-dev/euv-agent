@@ -79,27 +79,16 @@ pub const ERR_SKILL_RENAME_EXHAUSTED: &str =
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const SKILL_HTTP_REDIRECT_STATUSES: [usize; 5] = [301, 302, 303, 307, 308];
-
 pub(crate) const SKILL_HTTP_SCHEME_PREFIX: &str = "http://";
-
 pub(crate) const SKILL_HTTPS_SCHEME_PREFIX: &str = "https://";
-
 pub(crate) const GITHUB_HOST_PREFIX_HTTPS: &str = "https://github.com/";
-
 pub(crate) const GITHUB_HOST_PREFIX_HTTP: &str = "http://github.com/";
-
 pub(crate) const GITHUB_RAW_HOST_PREFIX: &str = "https://raw.githubusercontent.com/";
-
 pub(crate) const GITHUB_SEGMENT_BLOB: &str = "blob";
-
 pub(crate) const GITHUB_SEGMENT_TREE: &str = "tree";
-
 pub(crate) const GITHUB_DEFAULT_BRANCH_MAIN: &str = "main";
-
 pub(crate) const GITHUB_DEFAULT_BRANCH_MASTER: &str = "master";
-
 pub(crate) const GIT_SUFFIX: &str = ".git";
-
 pub(crate) const MD_EXTENSION_SUFFIX: &str = ".md";
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -116,19 +105,12 @@ pub(crate) const SKILL_FETCH_ACCEPT: &str = "text/markdown, text/plain;q=0.9, */
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const CONTENT_TYPE_HTML_MARKER: &str = "text/html";
-
 pub(crate) const HTML_MARKER_DOCTYPE: &str = "<!doctype html";
-
 pub(crate) const HTML_MARKER_OPEN_HTML: &str = "<html";
-
 pub(crate) const HTML_MARKER_OPEN_HEAD: &str = "<head";
-
 pub(crate) const HTML_MARKER_OPEN_BODY: &str = "<body";
-
 pub(crate) const HTML_MARKER_NOT_FOUND: &str = "404: not found";
-
 pub(crate) const SKILL_TIMESTAMP_FORMAT: &str = "%Y-%m-%d %H:%M:%S";
-
 pub(crate) const SKILL_FRONTMATTER_NAME_PREFIX: &str = "name:";
 
 #[cfg(not(target_arch = "wasm32"))]

@@ -55,7 +55,13 @@ pub(crate) const VCALL_HINT_DOWNLOADING_LC: &str = "downloading";
 pub(crate) const VCALL_ORB_STAGE_PX: f32 = 216.0;
 
 /// Edge dimension in logical pixels for the fluid GPU Voice Orb canvas on compact mobile heights.
-pub(crate) const VCALL_ORB_STAGE_COMPACT_PX: f32 = 156.0;
+pub(crate) const VCALL_ORB_STAGE_COMPACT_PX: f32 = 120.0;
+
+/// Square logical dimension for the top-center HD app logo card on compact mobile heights.
+pub(crate) const VCALL_LOGO_CARD_COMPACT_PX: f32 = 56.0;
+
+/// Corner radius in logical pixels for the compact top-center HD app logo rounded squircle.
+pub(crate) const VCALL_LOGO_CARD_COMPACT_RADIUS_PX: f32 = 14.0;
 
 /// Maximum logical width of the borderless live caption text under the Voice Orb.
 pub(crate) const VCALL_CAPTION_MAX_WIDTH_PX: f32 = 420.0;
@@ -155,3 +161,6 @@ pub(crate) const VCALL_ORB_SPEC_ARC_STEPS: usize = 12;
 
 /// Minimum RGB channel spread identifying a chromatic theme primary versus an achromatic neutral primary.
 pub(crate) const VCALL_ORB_CHROMA_THRESHOLD: u8 = 28;
+pub(crate) const VCALL_SESSION_FALLBACK: &str = "Session";
+pub(crate) const VOICE_MODEL_DOWNLOAD_COUNT_BITS: u32 = 32;
+pub(crate) const VOICE_MODEL_DOWNLOAD_COUNT_MASK: u64 = u32::MAX as u64;

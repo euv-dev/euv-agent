@@ -2,14 +2,6 @@ name: Checkout sibling workspace dependencies
 description: Check out sibling euv and hyperlane repositories beside euv-agent for Cargo path dependencies.
 
 inputs:
-  euv-ref:
-    description: Git ref (branch, tag, or SHA) of euv-dev/euv to check out
-    required: false
-    default: master
-  hyperlane-ref:
-    description: Git ref (branch, tag, or SHA) of hyperlane-dev/hyperlane to check out
-    required: false
-    default: master
   token:
     description: GitHub token for checking out sibling repositories
     required: false
@@ -18,11 +10,22 @@ inputs:
 runs:
   using: composite
   steps:
+    - name: Read pinned sibling revisions
+      id: pins
+      shell: bash
+      working-directory: euv-agent
+      run: |
+        set -euo pipefail
+        interpreter=python3
+        if [ "$RUNNER_OS" = Windows ]; then interpreter=python; fi
+        "$interpreter" -B .githooks/staged_snapshot.py >> "$GITHUB_OUTPUT"
+
     - name: Checkout sibling euv repository
       uses: actions/checkout@v4
       with:
         repository: euv-dev/euv
-        ref: ${{ inputs.euv-ref }}
+        ref: ${{ steps.pins.outputs.euv }}
+        persist-credentials: false
         path: euv
         token: ${{ inputs.token || github.token }}
 
@@ -30,7 +33,8 @@ runs:
       uses: actions/checkout@v4
       with:
         repository: hyperlane-dev/hyperlane
-        ref: ${{ inputs.hyperlane-ref }}
+        ref: ${{ steps.pins.outputs.hyperlane }}
+        persist-credentials: false
         path: hyperlane
         token: ${{ inputs.token || github.token }}
 
@@ -38,6 +42,8 @@ runs:
       shell: bash
       run: |
         set -euo pipefail
+        test "$(git -C euv rev-parse HEAD)" = "${{ steps.pins.outputs.euv }}"
+        test "$(git -C hyperlane rev-parse HEAD)" = "${{ steps.pins.outputs.hyperlane }}"
         test -f euv-agent/Cargo.toml
         test -f euv/Cargo.toml
         test -f euv/ui/Cargo.toml

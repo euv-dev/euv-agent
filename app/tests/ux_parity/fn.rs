@@ -130,6 +130,234 @@ fn fire_system_back(app: &mut App) {
     let _: FrameStats = settle_app_animations(app);
 }
 
+fn collect_visible_a11y_prefix(app: &App, prefix: &str) -> Vec<String> {
+    app.get_scene().with_read(
+        |tree: &SceneTree| -> Vec<String> {
+            let mut labels: Vec<String> = Vec::new();
+            for (idx, node) in tree.get_nodes().iter().enumerate() {
+                if !node.get_alive() {
+                    continue;
+                }
+                let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                if !tree.is_node_visible(nid) {
+                    continue;
+                }
+                if let Some(a11y) = node.a11y_props_ref()
+                    && a11y.get_label().starts_with(prefix)
+                {
+                    labels.push(a11y.get_label().to_string());
+                }
+            }
+            labels
+        },
+        Vec::new(),
+    )
+}
+
+fn enter_terminal_search(app: &mut App, query: &str) {
+    let input: (NodeId, Rect) = find_node_id_and_bounds_by_a11y(app, "Filter logs...")
+        .expect("terminal search input must be visible");
+    click_rect_center(app, input.1);
+    let wid: WindowId = app.get_window_state().get_id();
+    app.dispatch_window_event(WindowEvent::TextInput(wid, query.to_string()));
+    let _: FrameStats = settle_app_animations(app);
+}
+
+#[test]
+fn terminal_log_rows_keep_newest_250_order_and_expand_collapse_interactions() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("ux-parity-terminal-log-order");
+    seed_sample_workspace(&ws);
+    let spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1280,
+        900,
+        ws.clone(),
+        PermissionMode::Yolo,
+    );
+    let (mut app, state): (App, AgentClientState) = create_agent_app_for_platform(spec).unwrap();
+    let mut entries: Vec<LogEntry> = Vec::with_capacity(260);
+    for index in 0..260 {
+        entries.push(LogEntry::new(
+            index,
+            "12:00:00".to_string(),
+            LogLevel::Info,
+            "test".to_string(),
+            format!("ordered-log-{index}"),
+        ));
+    }
+    let _: bool = state.get_log_entries().set(entries);
+    let mount_state: AgentClientState = state.clone();
+    let tokens: ThemeTokens = untracked(|| state.get_theme().get_tokens().get());
+    let _: NodeId = app.mount(move || mount_terminal_panel(&mount_state, tokens));
+    let _: FrameStats = settle_app_animations(&mut app);
+    let labels: Vec<String> = collect_visible_a11y_prefix(&app, "Expand log entry #");
+    assert_eq!(labels.len(), 250);
+    assert_eq!(
+        labels.first().map(String::as_str),
+        Some("Expand log entry #259")
+    );
+    assert_eq!(
+        labels.last().map(String::as_str),
+        Some("Expand log entry #10")
+    );
+    assert!(find_visible_text_bounds(&app, "250 entries").is_some());
+    let newest: (NodeId, Rect) = find_node_id_and_bounds_by_a11y(&app, "Expand log entry #259")
+        .expect("newest log row must be visible");
+    click_rect_center(&mut app, newest.1);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(find_visible_text_bounds(&app, "Collapse All").is_some());
+    assert!(find_node_id_and_bounds_by_a11y(&app, "Collapse log entry #259").is_some());
+    let collapse: (NodeId, Rect) = find_node_id_and_bounds_by_a11y(&app, "Collapse All")
+        .expect("collapse-all action must be visible");
+    click_rect_center(&mut app, collapse.1);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(collect_visible_a11y_prefix(&app, "Collapse log entry #").is_empty());
+    assert_eq!(
+        collect_visible_a11y_prefix(&app, "Expand log entry #").len(),
+        250
+    );
+    reset_reactive_runtime();
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn terminal_log_search_preserves_case_insensitive_fields_and_id_matches() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("ux-parity-terminal-log-case");
+    seed_sample_workspace(&ws);
+    for query in [
+        "  netWORK timeout  ",
+        "workerABC",
+        "12:34:56",
+        "#42",
+        "42",
+        "#",
+    ] {
+        reset_reactive_runtime();
+        let spec: AgentBootSpec = AgentBootSpec::new(
+            PlatformKind::MacOs,
+            RenderMode::Software,
+            1280,
+            900,
+            ws.clone(),
+            PermissionMode::Yolo,
+        );
+        let (mut app, state): (App, AgentClientState) =
+            create_agent_app_for_platform(spec).unwrap();
+        let entry: LogEntry = LogEntry::new(
+            42,
+            "12:34:56".to_string(),
+            LogLevel::Warn,
+            "WorkerAbC".to_string(),
+            "NETWORK Timeout".to_string(),
+        );
+        let _: bool = state.get_log_entries().set(vec![entry]);
+        let tokens: ThemeTokens = untracked(|| state.get_theme().get_tokens().get());
+        let _: NodeId = app.mount(move || mount_terminal_panel(&state, tokens));
+        let _: FrameStats = settle_app_animations(&mut app);
+        enter_terminal_search(&mut app, query);
+        assert_eq!(
+            collect_visible_a11y_prefix(&app, "Expand log entry #"),
+            vec!["Expand log entry #42".to_string()],
+            "query {query:?} must find the original formatted log entry"
+        );
+        assert!(find_visible_text_bounds(&app, "NETWORK Timeout").is_some());
+    }
+    reset_reactive_runtime();
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn terminal_log_level_unicode_search_empty_and_clear_stay_consistent() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("ux-parity-terminal-log-search");
+    seed_sample_workspace(&ws);
+    let spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1280,
+        900,
+        ws.clone(),
+        PermissionMode::Yolo,
+    );
+    let (mut app, state): (App, AgentClientState) = create_agent_app_for_platform(spec).unwrap();
+    let entries: Vec<LogEntry> = vec![
+        LogEntry::new(
+            0,
+            "12:00:00".to_string(),
+            LogLevel::Info,
+            "test".to_string(),
+            "plain info".to_string(),
+        ),
+        LogEntry::new(
+            1,
+            "12:00:01".to_string(),
+            LogLevel::Warn,
+            "test".to_string(),
+            "plain warning".to_string(),
+        ),
+        LogEntry::new(
+            2,
+            "12:00:02".to_string(),
+            LogLevel::Error,
+            "test".to_string(),
+            "Unicode Straße completed".to_string(),
+        ),
+    ];
+    let _: bool = state.get_log_entries().set(entries);
+    let mount_state: AgentClientState = state.clone();
+    let tokens: ThemeTokens = untracked(|| state.get_theme().get_tokens().get());
+    let _: NodeId = app.mount(move || mount_terminal_panel(&mount_state, tokens));
+    let _: FrameStats = settle_app_animations(&mut app);
+    let error: (NodeId, Rect) = find_node_id_and_bounds_by_a11y(&app, "Error")
+        .expect("terminal Error filter must be visible");
+    click_rect_center(&mut app, error.1);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert_eq!(
+        collect_visible_a11y_prefix(&app, "Expand log entry #"),
+        vec!["Expand log entry #2".to_string()]
+    );
+    let all: (NodeId, Rect) =
+        find_node_id_and_bounds_by_a11y(&app, "All").expect("terminal All filter must be visible");
+    click_rect_center(&mut app, all.1);
+    let _: FrameStats = settle_app_animations(&mut app);
+    enter_terminal_search(&mut app, "straße");
+    assert_eq!(
+        collect_visible_a11y_prefix(&app, "Expand log entry #"),
+        vec!["Expand log entry #2".to_string()]
+    );
+    assert!(find_visible_text_bounds(&app, "Unicode Straße completed").is_some());
+    assert!(find_visible_text_bounds(&app, "plain warning").is_none());
+    enter_terminal_search(&mut app, "no-such-log");
+    assert!(
+        find_visible_text_bounds(
+            &app,
+            "No log entries match the active level or search filter."
+        )
+        .is_some()
+    );
+    let clear: (NodeId, Rect) = find_node_id_and_bounds_by_a11y(&app, "Clear")
+        .expect("terminal Clear action must be visible");
+    click_rect_center(&mut app, clear.1);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(state.get_log_entries().get_untracked().is_empty());
+    assert!(collect_visible_a11y_prefix(&app, "Expand log entry #").is_empty());
+    assert!(
+        find_visible_text_bounds(
+            &app,
+            "No execution logs yet. Run a command above — click any entry to expand full output."
+        )
+        .is_some()
+    );
+    let report: UiAnomalyReport =
+        UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
+    assert_eq!(report.get_error_count(), 0, "{:?}", report.get_findings());
+    reset_reactive_runtime();
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
+
 #[test]
 fn settings_decluttered_three_tabs_and_output_level_persisted() {
     let _guard: MutexGuard<'static, ()> = lock_ui_runtime();

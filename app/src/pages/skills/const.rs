@@ -86,32 +86,20 @@ pub const SKILLS_ERR_WASM_FETCH: &str =
 pub const SKILLS_PILL_HEIGHT_PX: f32 = 28.0;
 
 pub(crate) const SKILLS_PILL_PAD_X_PX: f32 = 10.0;
-
 pub(crate) const SKILLS_PILL_FONT_PX: f32 = 12.0;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const SKILLS_POLL_INTERVAL_MS: u64 = 40;
-
 pub(crate) const SKILLS_A11Y_TOGGLE_SCOPE: &str = "Toggle target .agents install scope";
-
 pub(crate) const SKILLS_A11Y_REFRESH: &str = "Refresh managed .agents skills";
-
 pub(crate) const SKILLS_A11Y_OPEN_SKILL: &str = "Open managed skill markdown";
-
 pub(crate) const SKILLS_A11Y_KEEP_EXISTING: &str = "Keep existing skill and discard incoming";
-
 pub(crate) const SKILLS_A11Y_OVERWRITE: &str = "Overwrite existing skill with incoming";
-
 pub(crate) const SKILLS_A11Y_AUTORENAME: &str = "Install incoming skill with automatic rename";
-
 pub(crate) const SKILLS_A11Y_REFETCH: &str = "Re-fetch and overwrite skill from source URL";
-
 pub(crate) const SKILLS_A11Y_DELETE: &str = "Delete managed skill";
-
 pub(crate) const SKILLS_A11Y_LOAD: &str = "Load skill into active context";
-
 pub(crate) const SKILLS_A11Y_UNLOAD: &str = "Unload skill from active context";
-
 pub(crate) const SKILLS_MSG_KEPT_EXISTING: &str = "Kept existing skill untouched.";
 
 #[cfg(not(target_arch = "wasm32"))]

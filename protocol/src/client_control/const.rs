@@ -101,159 +101,82 @@ pub const CLIENT_FILE_MODE_PREVIEW: &str = "preview";
 pub const CLIENT_FILE_MODE_DIFF: &str = "diff";
 
 pub(crate) const CC_KEY_THREAD_ID: &str = "thread_id";
-
 pub(crate) const CC_KEY_LAST_N: &str = "last_n";
-
 pub(crate) const CC_KEY_HANDOFF_MESSAGE: &str = "handoff_message";
-
 pub(crate) const CC_KEY_SWITCH_VIEW: &str = "switch_view";
-
 pub(crate) const CC_KEY_TITLE: &str = "title";
-
 pub(crate) const CC_KEY_INITIAL_MESSAGE: &str = "initial_message";
-
 pub(crate) const CC_KEY_TASK_ID: &str = "task_id";
-
 pub(crate) const CC_KEY_NAME: &str = "name";
-
 pub(crate) const CC_KEY_PROMPT: &str = "prompt";
-
 pub(crate) const CC_KEY_INTERVAL_SECS: &str = "interval_secs";
-
 pub(crate) const CC_KEY_ENABLED: &str = "enabled";
-
 pub(crate) const CC_KEY_SCHEME: &str = "scheme";
-
 pub(crate) const CC_KEY_MODE: &str = "mode";
-
 pub(crate) const CC_KEY_DENSITY: &str = "density";
-
 pub(crate) const CC_KEY_CORNER_RADIUS: &str = "corner_radius";
-
 pub(crate) const CC_KEY_FONT_SCALE: &str = "font_scale";
-
 pub(crate) const CC_KEY_READING_LANE_WIDTH: &str = "reading_lane_width";
-
 pub(crate) const CC_KEY_SIDEBAR_WIDTH_PX: &str = "sidebar_width_px";
-
 pub(crate) const CC_KEY_AUTO_COMPACT_ENABLED: &str = "auto_compact_enabled";
-
 pub(crate) const CC_KEY_AUTO_COMPACT_THRESHOLD_PCT: &str = "auto_compact_threshold_pct";
-
 pub(crate) const CC_KEY_AUTO_COMPACT_KEEP_RECENT_TURNS: &str = "auto_compact_keep_recent_turns";
-
 pub(crate) const CC_KEY_CUSTOM_SYSTEM_PERSONA: &str = "custom_system_persona";
-
 pub(crate) const CC_KEY_VIEW_ID: &str = "view_id";
-
 pub(crate) const CC_KEY_PATH: &str = "path";
-
 pub(crate) const CC_KEY_PANE: &str = "pane";
-
 pub(crate) const CC_KEY_OPEN: &str = "open";
-
 pub(crate) const CC_KEY_PLUGIN_ID: &str = "plugin_id";
-
 pub(crate) const CC_KEY_MANIFEST_JSON: &str = "manifest_json";
-
 pub(crate) const CC_KEY_PROFILE_ID: &str = "profile_id";
-
 pub(crate) const CC_KEY_KEEP_RECENT_TURNS: &str = "keep_recent_turns";
-
 pub(crate) const CC_KEY_TEXT: &str = "text";
-
 pub(crate) const CC_KEY_ACTIVE_TTS_MODEL_ID: &str = "active_tts_model_id";
-
 pub(crate) const CC_KEY_ACTIVE_STT_MODEL_ID: &str = "active_stt_model_id";
-
 pub(crate) const CC_KEY_TTS_RATE: &str = "tts_rate";
-
 pub(crate) const CC_KEY_STT_LANGUAGE: &str = "stt_language";
-
 pub(crate) const CC_KEY_AUTO_SPEAK_REPLIES: &str = "auto_speak_replies";
-
 pub(crate) const CC_KEY_AUTO_SUBMIT_DICTATION: &str = "auto_submit_dictation";
-
 pub(crate) const CC_KEY_LOCALE: &str = "locale";
-
 pub(crate) const CC_KEY_FORMAT: &str = "format";
-
 pub(crate) const CC_KEY_AUTO_HIDE_CHROME_ON_SCROLL: &str = "auto_hide_chrome_on_scroll";
-
 pub(crate) const CC_KEY_DESIGN_SCHEME: &str = "design_scheme";
-
 pub(crate) const CC_KEY_THEME_MODE: &str = "theme_mode";
-
 pub(crate) const CC_KEY_UI_LOCALE: &str = "ui_locale";
-
 pub(crate) const CC_KEY_OUTPUT_LEVEL: &str = "output_level";
-
 pub(crate) const CC_OUTPUT_LEVEL_AI_ONLY: &str = "ai_only";
-
 pub(crate) const CC_OUTPUT_LEVEL_AI_ONLY_DASH: &str = "ai-only";
-
 pub(crate) const CC_OUTPUT_LEVEL_TOOL_CALLS: &str = "tool_calls";
-
 pub(crate) const CC_OUTPUT_LEVEL_TOOL_CALLS_DASH: &str = "tool-calls";
-
 pub(crate) const CC_OUTPUT_LEVEL_FULL_PROCESS: &str = "full_process";
-
 pub(crate) const CC_OUTPUT_LEVEL_FULL_PROCESS_DASH: &str = "full-process";
-
 pub(crate) const CC_OUTPUT_LEVEL_FULL: &str = "full";
-
 pub(crate) const CC_DENSITY_COMPACT: &str = "compact";
-
 pub(crate) const CC_DENSITY_COMFORTABLE: &str = "comfortable";
-
 pub(crate) const CC_DENSITY_SPACIOUS: &str = "spacious";
-
 pub(crate) const CC_RADIUS_SHARP: &str = "sharp";
-
 pub(crate) const CC_RADIUS_BALANCED: &str = "balanced";
-
 pub(crate) const CC_RADIUS_ROUNDED: &str = "rounded";
-
 pub(crate) const CC_FONT_SCALE_90: &str = "scale90";
-
 pub(crate) const CC_FONT_SCALE_90_SNAKE: &str = "scale_90";
-
 pub(crate) const CC_FONT_SCALE_90_NUM: &str = "90";
-
 pub(crate) const CC_FONT_SCALE_90_FACTOR: &str = "0.9";
-
 pub(crate) const CC_FONT_SCALE_100: &str = "scale100";
-
 pub(crate) const CC_FONT_SCALE_100_SNAKE: &str = "scale_100";
-
 pub(crate) const CC_FONT_SCALE_100_NUM: &str = "100";
-
 pub(crate) const CC_FONT_SCALE_100_FACTOR: &str = "1.0";
-
 pub(crate) const CC_FONT_SCALE_110: &str = "scale110";
-
 pub(crate) const CC_FONT_SCALE_110_SNAKE: &str = "scale_110";
-
 pub(crate) const CC_FONT_SCALE_110_NUM: &str = "110";
-
 pub(crate) const CC_FONT_SCALE_110_FACTOR: &str = "1.1";
-
 pub(crate) const CC_LANE_NARROW: &str = "narrow";
-
 pub(crate) const CC_LANE_STANDARD: &str = "standard";
-
 pub(crate) const CC_LANE_WIDE: &str = "wide";
-
 pub(crate) const CC_LANE_FULL: &str = "full";
-
 pub(crate) const CC_ERR_INVALID_JSON_OBJECT: &str =
     "client control tool arguments must be a JSON object";
-
 pub(crate) const CC_ERR_THEME_EMPTY: &str =
     "client_set_theme requires at least one of `scheme` or `mode`";
-
 pub(crate) const CC_ERR_INTERVAL_POSITIVE: &str = "interval_secs must be a positive integer (>= 1)";
-
 pub(crate) const CC_ERR_INVALID_TTS_RATE: &str = "tts_rate must be a finite positive number";
-
 pub(crate) const CC_BRIDGE_DEBUG_LABEL: &str = "ClientControlBridge";

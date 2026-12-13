@@ -10,6 +10,8 @@ Cross-platform native Agent Client built on `euv` and `euv-ui` for Desktop (macO
 
 ## Build and Verification
 
+With the sibling `euv` checkout, run `python3 -B ../euv/scripts/test/ui_verify.py agent` for a fast UI and interaction check, or replace `agent` with `both --suite matrix` to include the framework showcase and expanded scenarios. Add `--json-out target/ui-check.json` for a report. The complete library suite remains required before release.
+
 ```sh
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings

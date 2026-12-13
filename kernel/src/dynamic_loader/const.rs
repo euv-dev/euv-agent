@@ -27,7 +27,6 @@ pub const SAMPLE_PLUGIN_ID_SKILL_PACK: &str = "sample.rust-review-pack";
 
 #[cfg(target_arch = "wasm32")]
 pub(crate) const FEATURE_NAME_DIR_IMPORT: &str = "local_directory_import";
-
 pub(crate) const SAMPLE_COMMAND_MANIFEST_JSON: &str = r#"{
   "schema_version": 1,
   "id": "sample.hello-wave",
@@ -112,7 +111,6 @@ pub(crate) const SAMPLE_COMMAND_MANIFEST_JSON: &str = r#"{
     }
   ]
 }"#;
-
 pub(crate) const SAMPLE_CLI_TOOL_MANIFEST_JSON: &str = r#"{
   "schema_version": 1,
   "id": "sample.sysinfo-bridge",
@@ -157,7 +155,6 @@ pub(crate) const SAMPLE_CLI_TOOL_MANIFEST_JSON: &str = r#"{
     }
   ]
 }"#;
-
 pub(crate) const SAMPLE_SKILL_PACK_MANIFEST_JSON: &str = r#"{
   "schema_version": 1,
   "id": "sample.rust-review-pack",

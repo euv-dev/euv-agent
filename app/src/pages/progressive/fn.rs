@@ -175,6 +175,7 @@ fn mount_expanded_skill_files_drawer(
             if let Some(icon) = &sub_raster_icon {
                 dl.push(DrawCommand::SharedImage {
                     rect: bounds,
+                    opacity: 1.0,
                     width: icon.get_width(),
                     height: icon.get_height(),
                     pixels: icon.get_pixels().clone(),

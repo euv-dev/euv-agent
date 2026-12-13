@@ -1021,6 +1021,7 @@ pub(crate) fn render_code_tree_pane(state: &AgentClientState, tokens: ThemeToken
             if let Some(icon) = &sec_folder_raster {
                 dl.push(DrawCommand::SharedImage {
                     rect: bounds,
+                    opacity: 1.0,
                     width: icon.get_width(),
                     height: icon.get_height(),
                     pixels: icon.get_pixels().clone(),

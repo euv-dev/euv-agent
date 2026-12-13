@@ -631,10 +631,26 @@ fn wave11_all_viewports_pair_ui_light_dark_consistency_audit() {
         (PlatformKind::Windows, 1440, 900, SafeAreaInsets::default()),
         (PlatformKind::Linux, 1920, 1080, SafeAreaInsets::default()),
     ];
+    let remote_ws: PathBuf = make_app_temp_dir("wave11-ui-remote");
+    fs::write(remote_ws.join("remote-only.txt"), "remote tree").unwrap();
+    let remote_engine: AgentRuntimeEngine = AgentRuntimeEngine::create(
+        remote_ws.clone(),
+        None,
+        DevicePlatform::MacOs,
+        PermissionMode::AskAlways,
+    );
+    let mut studio: PeerBridgeServer = PeerBridgeServer::start(
+        "127.0.0.1:0",
+        "tok-studio-1".to_string(),
+        remote_engine.clone(),
+    )
+    .unwrap();
+    let mut work: PeerBridgeServer =
+        PeerBridgeServer::start("127.0.0.1:0", "tok-work-2".to_string(), remote_engine).unwrap();
     let mut peer_a: PairedPcProfile = PairedPcProfile::new(
         "pc-studio-mac".to_string(),
         "Studio Mac".to_string(),
-        "http://192.168.1.42:47890".to_string(),
+        studio.endpoint_url(),
         "tok-studio-1".to_string(),
         "euv-agent".to_string(),
         "claude-sonnet-4-5".to_string(),
@@ -643,12 +659,18 @@ fn wave11_all_viewports_pair_ui_light_dark_consistency_audit() {
     let mut peer_b: PairedPcProfile = PairedPcProfile::new(
         "pc-work-linux".to_string(),
         "Work Linux".to_string(),
-        "http://192.168.1.88:47891".to_string(),
+        work.endpoint_url(),
         "tok-work-2".to_string(),
         "backend-monorepo".to_string(),
         "gpt-4.1".to_string(),
     );
     let _: &mut PairedPcProfile = peer_b.set_online(true);
+    for peer in [&peer_a, &peer_b] {
+        assert!(
+            peer.get_endpoint_url().starts_with("http://127.0.0.1:"),
+            "pair UI must not contact LAN peers"
+        );
+    }
     let mut all_violations: Vec<String> = Vec::new();
     for (platform, vw, vh, safe_area) in viewports.into_iter() {
         reset_reactive_runtime();
@@ -678,6 +700,19 @@ fn wave11_all_viewports_pair_ui_light_dark_consistency_audit() {
                 pc_name: peer_a.get_name().clone(),
             });
         assert!(!remote_tid.is_empty());
+        let tree: FileTreeNode = state.get_workspace_tree().get_untracked();
+        assert!(
+            tree.get_children()
+                .iter()
+                .any(|node: &FileTreeNode| node.get_name() == "remote-only.txt"),
+            "{platform:?}: remote tree must load before the UI audit"
+        );
+        assert!(
+            !tree
+                .get_children()
+                .iter()
+                .any(|node: &FileTreeNode| node.get_name() == "AGENTS.md")
+        );
         state.push_chat_turn(
             ChatRole::User,
             "You",
@@ -761,6 +796,9 @@ fn wave11_all_viewports_pair_ui_light_dark_consistency_audit() {
         }
         state.stop_local_pc_bridge();
     }
+    studio.stop();
+    work.stop();
+    fs::remove_dir_all(&remote_ws).unwrap();
     assert!(
         all_violations.is_empty(),
         "Wave 11 8-viewport x Pair UI x light/dark audit found {} violation(s):\n{}",

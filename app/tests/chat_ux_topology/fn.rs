@@ -618,6 +618,202 @@ fn mounted_chat_topology_inspector_renders_live_graph_and_node_details_with_zero
 }
 
 #[test]
+fn mounted_topology_wide_unicode_card_text_fits_single_line_and_preserves_hit_regions() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    reset_reactive_runtime();
+    let ws: PathBuf = make_app_temp_dir("chat-ux-wide-topology-ws");
+    seed_sample_workspace(&ws);
+    let (mut app, state): (App, AgentClientState) = create_isolated_topology_app(&ws, 920);
+    state.set_ui_locale(AppLocale::En);
+    state.set_chat_output_level(ChatOutputLevel::FullProcess);
+    state.toggle_chat_inspector_tab(ChatInspectorTab::Topology);
+    let wide_schedule: &str = "调度日程安排WWWWWWWW👨‍💻";
+    let wide_worker: &str = "调度代理WWWWWWWW👨‍💻";
+    let wide_role: &str = "调度评审WWWWWWWW👨‍💻";
+    let wide_peer: &str = "远程评审调度WWWWWWWWWW👨‍💻";
+    let wide_mcp: &str = "MCP文档服务调度WWWWWWWWWW👨‍💻";
+    let _: bool = state.get_scheduled_tasks().set(vec![
+        ScheduledAgentTask::new(
+            "wide-schedule".to_string(),
+            wide_schedule.to_string(),
+            "wide schedule prompt".to_string(),
+            300,
+            true,
+        ),
+        ScheduledAgentTask::new(
+            "daily".to_string(),
+            "Daily".to_string(),
+            "normal schedule prompt".to_string(),
+            600,
+            true,
+        ),
+    ]);
+    let worker: SwarmWorkerEntry = SwarmWorkerEntry::new(
+        wide_worker.to_string(),
+        wide_role.to_string(),
+        SwarmWorkerState::Working,
+        "wide worker brief".to_string(),
+        1,
+    );
+    let _: bool = state
+        .get_swarm_board_snapshot()
+        .set(SwarmBoardSnapshot::new(
+            "Wide Swarm".to_string(),
+            1,
+            vec![worker],
+            Vec::new(),
+        ));
+    let mut peer: A2aPeerProfile = A2aPeerProfile::default();
+    let _: &mut A2aPeerProfile = peer
+        .set_id("wide-peer".to_string())
+        .set_name(wide_peer.to_string())
+        .set_url("https://agent.example/wide".to_string())
+        .set_enabled(true);
+    let _: bool = state.get_a2a_peers().set(vec![peer]);
+    let _: bool = state.get_thread_call_records().set(vec![make_test_call(
+        "wide-mcp-call",
+        "m1",
+        AgentCallCategory::McpCall,
+        wide_mcp,
+        "query_docs",
+        (AgentCallStatus::Succeeded, 12),
+        "wide mcp output",
+    )]);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let graph: AgentCallTopologyGraph = build_session_call_topology_for_state(&state);
+    let wide_worker_id: String = format!("swarm:{wide_worker}");
+    assert_eq!(
+        topology_node(&graph, "sched:wide-schedule").get_label(),
+        wide_schedule
+    );
+    assert_eq!(
+        topology_node(&graph, wide_worker_id.as_str()).get_label(),
+        wide_worker
+    );
+    assert_eq!(
+        topology_node(&graph, wide_worker_id.as_str()).get_role_badge(),
+        wide_role
+    );
+    assert_eq!(
+        topology_node(&graph, "a2a:wide-peer").get_label(),
+        wide_peer
+    );
+    let mcp_node: &AgentTopologyNode = graph
+        .get_nodes()
+        .iter()
+        .find(|node: &&AgentTopologyNode| node.get_label() == wide_mcp)
+        .unwrap_or_else(|| panic!("missing wide MCP topology node: {graph:#?}"));
+    assert_eq!(mcp_node.get_label(), wide_mcp);
+    let (canvas_bounds, painter): (Rect, CanvasDrawCallback) = app
+        .get_scene()
+        .with_read(
+            |tree: &SceneTree| {
+                for (idx, node) in tree.get_nodes().iter().enumerate() {
+                    let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                    if !matches!(node.get_kind(), NodeKind::Canvas(_))
+                        || !is_visible_in_scene(tree, nid)
+                    {
+                        continue;
+                    }
+                    let Some(props) = node.a11y_props_ref() else {
+                        continue;
+                    };
+                    if props.get_label() != "Live agent call topology graph" {
+                        continue;
+                    }
+                    if let Some(bounds) = tree.node_screen_bounds(nid)
+                        && let Some(callback) = node.canvas_callback()
+                    {
+                        return Some((bounds, callback));
+                    }
+                }
+                None
+            },
+            None,
+        )
+        .expect("mounted topology canvas");
+    let viewport: Size = Size::new(1280.0, 920.0);
+    let tolerance: f32 = UiAnomalyAuditConfig::default().get_painted_text_overlap_tolerance();
+    for scale in [1.0_f32, 2.0] {
+        let mut topology_dl: DisplayList = DisplayList::default();
+        topology_dl.reset(viewport, scale);
+        let _: () = with_native_text_metrics(true, scale, || {
+            painter.borrow_mut()(canvas_bounds, &mut topology_dl);
+        });
+        for use_native in [true, false] {
+            let findings: Vec<UiAnomalyFinding> =
+                UiAnomalyAuditor::audit_painted_text_overlaps_with_mode(
+                    &topology_dl,
+                    Rect::new(0.0, 0.0, viewport.get_width(), viewport.get_height()),
+                    scale,
+                    tolerance,
+                    use_native,
+                );
+            assert!(
+                findings.is_empty(),
+                "scale={scale}, native={use_native}: {findings:#?}"
+            );
+        }
+        let mut text_run_count: usize = 0;
+        for command in topology_dl.get_commands() {
+            if let DrawCommand::TextRun { rect, text, style } = command {
+                text_run_count += 1;
+                assert!(!text.contains('\n') && !text.contains('\r'), "{text:?}");
+                for use_native in [true, false] {
+                    let layout: TextLayoutResult =
+                        with_native_text_metrics(use_native, scale, || {
+                            DeterministicTextMeasurer.measure(text, *style, Some(rect.get_width()))
+                        });
+                    assert_eq!(
+                        layout.get_lines().len(),
+                        1,
+                        "scale={scale}, native={use_native}, text={text:?}, rect={rect:?}"
+                    );
+                    assert!(
+                        layout.get_size().get_width() <= rect.get_width(),
+                        "scale={scale}, native={use_native}, text={text:?}, width={} > {}",
+                        layout.get_size().get_width(),
+                        rect.get_width()
+                    );
+                }
+            }
+        }
+        assert_eq!(
+            text_run_count,
+            graph.get_nodes().len() * 2,
+            "expected one title and one meta run per topology card"
+        );
+        assert!(topology_dl.get_commands().iter().any(
+            |command: &DrawCommand| matches!(command, DrawCommand::TextRun { text, .. } if text == "Daily")
+        ));
+        for original in [wide_schedule, wide_worker, wide_role, wide_peer, wide_mcp] {
+            assert!(topology_dl.get_commands().iter().any(
+                |command: &DrawCommand| matches!(command, DrawCommand::TextRun { text, style, .. }
+                    if text.starts_with(original) && style.get_overflow() == TextOverflow::Ellipsis)
+            ), "lost source label before font selection: {original}");
+        }
+    }
+    let layout: BTreeMap<String, Rect> = compute_topology_dag_layout(&graph, canvas_bounds);
+    for node in graph.get_nodes() {
+        let rect: Rect = *layout
+            .get(node.get_id().as_str())
+            .expect("topology card rectangle");
+        let hit: Option<String> = hit_test_topology_node(
+            &graph,
+            canvas_bounds,
+            Point::new(
+                rect.get_x() + rect.get_width() * 0.5,
+                rect.get_y() + rect.get_height() * 0.5,
+            ),
+        );
+        assert_eq!(hit.as_deref(), Some(node.get_id().as_str()));
+    }
+    assert_zero_ui_anomaly_errors(&mut app, "wide-unicode-topology-cards");
+    reset_reactive_runtime();
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
+
+#[test]
 fn mounted_chat_smart_scroll_holds_turn_start_and_shows_jump_to_latest_pill() {
     let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
     let ws: PathBuf = make_app_temp_dir("chat-ux-scroll-ws");
@@ -679,6 +875,79 @@ fn mounted_chat_smart_scroll_holds_turn_start_and_shows_jump_to_latest_pill() {
         pill_after_click.is_empty(),
         "clicking Jump to Latest must scroll to bottom and clear the pill"
     );
+}
+
+#[test]
+fn duplicate_call_ids_use_latest_record_for_persisted_and_live_topology() {
+    let stale: AgentCallRecord = make_test_call(
+        "duplicate-call",
+        "m-duplicate",
+        AgentCallCategory::ToolCall,
+        "builtin",
+        "read_file",
+        (AgentCallStatus::Running, 0),
+        "stale",
+    );
+    let mut latest: AgentCallRecord = stale.clone();
+    let _: &mut AgentCallRecord = latest
+        .set_status(AgentCallStatus::Succeeded)
+        .set_duration_ms(7)
+        .set_output_text("latest".to_string());
+    let swarm: SwarmBoardSnapshot = SwarmBoardSnapshot::default();
+    let persisted: AgentCallTopologyGraph =
+        build_session_call_topology("", &[stale.clone(), latest.clone()], &[], &swarm, &[]);
+    let live: AgentCallTopologyGraph =
+        build_session_call_topology("", &[], &[stale, latest], &swarm, &[]);
+    assert_eq!(persisted, live);
+    let domain: &AgentTopologyNode = persisted
+        .get_nodes()
+        .iter()
+        .find(|node: &&AgentTopologyNode| node.get_id() == "domain:fs")
+        .unwrap();
+    assert_eq!(domain.get_call_count(), 1);
+    assert_eq!(domain.get_status(), TopologyNodeStatus::Succeeded);
+    assert_eq!(domain.get_latest_preview(), "latest");
+}
+
+#[test]
+fn state_topology_tracks_active_target_and_progressive_inputs() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    reset_reactive_runtime();
+    let ws: PathBuf = make_app_temp_dir("topology-reactive-inputs");
+    let state: AgentClientState = AgentClientState::initialize(
+        ws.clone(),
+        None,
+        DevicePlatform::MacOs,
+        PermissionMode::Yolo,
+    );
+    let builds: Rc<Cell<usize>> = Rc::new(Cell::new(0));
+    let effect_state: AgentClientState = state.clone();
+    let builds_in_effect: Rc<Cell<usize>> = Rc::clone(&builds);
+    let _effect: Effect = Effect::new(move || {
+        let _: AgentCallTopologyGraph = build_session_call_topology_for_state(&effect_state);
+        builds_in_effect.set(builds_in_effect.get().saturating_add(1));
+    });
+    builds.set(0);
+    let _: bool = state
+        .get_active_thread_target()
+        .set(ThreadExecutionTarget::RemotePc {
+            pc_id: "mac-studio".to_string(),
+            pc_name: "Mac Studio".to_string(),
+        });
+    assert_eq!(builds.get(), 1);
+    let _: bool = state
+        .get_progressive_state()
+        .set(ProgressiveContextState::default());
+    assert_eq!(builds.get(), 2);
+    let graph: AgentCallTopologyGraph = build_session_call_topology_for_state(&state);
+    assert!(
+        graph
+            .get_nodes()
+            .iter()
+            .any(|node: &AgentTopologyNode| node.get_label() == "Mac Studio")
+    );
+    reset_reactive_runtime();
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
 }
 
 #[test]
@@ -1490,5 +1759,621 @@ fn topology_dag_zero_overlap_full_session_actors_and_fullscreen_modal() {
     assert!(!state.get_topology_fullscreen_open().get_untracked());
     state.close_topology_fullscreen();
     state.close_chart_fullscreen();
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
+
+fn topology_node<'a>(graph: &'a AgentCallTopologyGraph, node_id: &str) -> &'a AgentTopologyNode {
+    graph
+        .get_nodes()
+        .iter()
+        .find(|node: &&AgentTopologyNode| node.get_id() == node_id)
+        .unwrap_or_else(|| panic!("missing topology node {node_id}"))
+}
+
+fn spawn_gated_subagent(
+    scheduler: &AsyncSubAgentScheduler,
+    name: &str,
+    role: &str,
+    brief: &str,
+    outcome: Result<&'static str, &'static str>,
+) -> (AsyncSubAgentTaskRecord, Sender<()>) {
+    let (gate_tx, gate_rx): (Sender<()>, Receiver<()>) = channel();
+    let request: SubAgentDispatchRequest = SubAgentDispatchRequest::new(
+        name.to_string(),
+        role.to_string(),
+        brief.to_string(),
+        SwarmWorkspaceMode::Inherit,
+        false,
+        "coordinator".to_string(),
+    );
+    let record: AsyncSubAgentTaskRecord = scheduler.spawn_async(
+        request,
+        move |_request: SubAgentDispatchRequest, _cancel: Arc<AtomicBool>| {
+            let _: Result<(), RecvTimeoutError> = gate_rx.recv_timeout(Duration::from_secs(10));
+            match outcome {
+                Ok(output) => Ok(output.to_string()),
+                Err(error) => Err(error.to_string()),
+            }
+        },
+    );
+    (record, gate_tx)
+}
+
+fn wait_for_running_subagent_count(scheduler: &AsyncSubAgentScheduler, expected: usize) {
+    let deadline: Instant = Instant::now() + Duration::from_secs(5);
+    loop {
+        let running: usize = scheduler
+            .list_tasks()
+            .iter()
+            .filter(|task: &&AsyncSubAgentTaskRecord| {
+                task.get_state() == AsyncSubAgentTaskState::Running
+            })
+            .count();
+        if running >= expected {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "expected {expected} running subagents, observed {running}"
+        );
+        sleep(Duration::from_millis(5));
+    }
+}
+
+fn wait_for_subagent_state(
+    scheduler: &AsyncSubAgentScheduler,
+    task_id: &str,
+    expected: AsyncSubAgentTaskState,
+) -> AsyncSubAgentTaskRecord {
+    let deadline: Instant = Instant::now() + Duration::from_secs(5);
+    loop {
+        let tasks: Vec<AsyncSubAgentTaskRecord> = scheduler.list_tasks();
+        if let Some(record) = tasks
+            .into_iter()
+            .find(|task: &AsyncSubAgentTaskRecord| task.get_task_id() == task_id)
+            && record.get_state() == expected
+        {
+            return record;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "subagent {task_id} did not reach {expected:?}"
+        );
+        sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn mounted_topology_tracks_real_subagent_streams_swarm_a2a_and_trailing_calls() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    reset_reactive_runtime();
+    let ws: PathBuf = make_app_temp_dir("chat-ux-real-subagent-ws");
+    seed_sample_workspace(&ws);
+    let (mut app, state): (App, AgentClientState) = create_isolated_topology_app(&ws, 920);
+    state.set_ui_locale(AppLocale::En);
+    state.set_chat_output_level(ChatOutputLevel::FullProcess);
+    state.toggle_chat_inspector_tab(ChatInspectorTab::Topology);
+    let _: bool = state
+        .get_active_thread_target()
+        .set(ThreadExecutionTarget::RemotePc {
+            pc_id: "studio-node".to_string(),
+            pc_name: "   ".to_string(),
+        });
+    let _: bool = state
+        .get_scheduled_tasks()
+        .set(vec![ScheduledAgentTask::new(
+            "sched-empty-name".to_string(),
+            "   ".to_string(),
+            "Nightly topology audit".to_string(),
+            300,
+            true,
+        )]);
+    let mut peer: A2aPeerProfile = A2aPeerProfile::default();
+    let _: &mut A2aPeerProfile = peer
+        .set_id("remote-coder".to_string())
+        .set_name("Remote Coder".to_string())
+        .set_url("https://agent.example/a2a".to_string())
+        .set_enabled(true);
+    let _: bool = state.get_a2a_peers().set(vec![peer]);
+    let _: bool = state
+        .get_swarm_board_snapshot()
+        .set(SwarmBoardSnapshot::new(
+            "Real Swarm".to_string(),
+            1,
+            vec![SwarmWorkerEntry::new(
+                "reviewer".to_string(),
+                "Reviewer".to_string(),
+                SwarmWorkerState::Working,
+                "Review streaming topology".to_string(),
+                1,
+            )],
+            vec![SwarmBoardPost::new(
+                1,
+                "coordinator".to_string(),
+                "@reviewer inspect the live graph".to_string(),
+                "12:00:00".to_string(),
+            )],
+        ));
+    let _: bool = state.get_composer_streaming().set(true);
+    let _: bool = state
+        .get_streaming_msg_author()
+        .set("topology-model".to_string());
+    let (tx, rx): (Sender<LlmStreamEvent>, Receiver<LlmStreamEvent>) = channel();
+    let generation: u64 = state.get_active_llm_generation().get();
+    *state.pending_llm_rx.borrow_mut() = Some((generation, rx));
+    let mut a2a_started: AgentCallRecord = make_test_call(
+        "stream-a2a",
+        "",
+        AgentCallCategory::ToolCall,
+        "a2a",
+        "a2a_send_task",
+        (AgentCallStatus::Running, 0),
+        "",
+    );
+    let _: &mut AgentCallRecord =
+        a2a_started.set_arguments_json("{\"peer\":\"remote-coder\"}".to_string());
+    let mut a2a_finished: AgentCallRecord = a2a_started.clone();
+    let _: &mut AgentCallRecord = a2a_finished
+        .set_status(AgentCallStatus::Succeeded)
+        .set_duration_ms(80)
+        .set_output_text("remote reviewer approved".to_string());
+    let swarm_live: AgentCallRecord = make_test_call(
+        "stream-swarm",
+        "",
+        AgentCallCategory::ToolCall,
+        "swarm",
+        "swarm_post",
+        (AgentCallStatus::Running, 0),
+        "",
+    );
+    let events: Vec<LlmStreamEvent> = vec![
+        LlmStreamEvent::Delta("STREAM_TOPOLOGY_INTRO".to_string()),
+        LlmStreamEvent::CallStarted(a2a_started),
+        LlmStreamEvent::CallFinished(a2a_finished.clone()),
+        LlmStreamEvent::CallStarted(swarm_live.clone()),
+    ];
+    for event in events.into_iter() {
+        let _: Result<(), SendError<LlmStreamEvent>> = tx.send(event);
+    }
+    assert!(state.poll_pending_llm_turn());
+    let streaming_calls: Vec<AgentCallRecord> = state.get_streaming_call_records().get_untracked();
+    assert_eq!(streaming_calls.len(), 2);
+    assert!(streaming_calls.iter().any(|record: &AgentCallRecord| {
+        record.get_id() == "stream-a2a" && record.get_status() == AgentCallStatus::Succeeded
+    }));
+    assert!(streaming_calls.iter().any(|record: &AgentCallRecord| {
+        record.get_id() == "stream-swarm" && record.get_status() == AgentCallStatus::Running
+    }));
+    let streaming_timeline: Vec<ChatTimelineSegment> =
+        state.get_streaming_timeline().get_untracked();
+    assert!(
+        streaming_timeline
+            .iter()
+            .any(|segment: &ChatTimelineSegment| {
+                matches!(segment, ChatTimelineSegment::Call { call_id } if call_id == "stream-a2a")
+            })
+    );
+    let persisted_message: ChatMessageData = ChatMessageData::new(
+        "persisted-tail".to_string(),
+        ChatRole::Assistant,
+        "Agent".to_string(),
+        "Persisted trailing call".to_string(),
+        "12:00:00".to_string(),
+    );
+    let _: bool = state.get_chat_messages().set(vec![persisted_message]);
+    let mut records: Vec<AgentCallRecord> = state.get_thread_call_records().get_untracked();
+    records.push(make_test_call(
+        "persisted-tail-call",
+        "persisted-tail",
+        AgentCallCategory::ToolCall,
+        "builtin",
+        "list_dir",
+        (AgentCallStatus::Succeeded, 12),
+        "persisted-tail-output",
+    ));
+    let _: bool = state.get_thread_call_records().set(records);
+    let mut timelines: BTreeMap<String, Vec<ChatTimelineSegment>> = BTreeMap::new();
+    let _: Option<Vec<ChatTimelineSegment>> = timelines.insert(
+        "persisted-tail".to_string(),
+        vec![ChatTimelineSegment::Text {
+            markdown: "Persisted trailing call".to_string(),
+        }],
+    );
+    let _: bool = state.get_message_timelines().set(timelines);
+    let scheduler: AsyncSubAgentScheduler = state.subagent_scheduler();
+    let (audit_first, audit_first_gate) = spawn_gated_subagent(
+        &scheduler,
+        "auditor",
+        "Security Auditor",
+        "First audit brief",
+        Ok("AUDIT_OUTPUT_READY"),
+    );
+    let (audit_second, audit_second_gate) = spawn_gated_subagent(
+        &scheduler,
+        "auditor",
+        "Security Auditor",
+        "Second audit brief",
+        Err("AUDIT_ERROR_FOUND"),
+    );
+    let (failed_worker, failed_gate) = spawn_gated_subagent(
+        &scheduler,
+        "failed-worker",
+        "Failure Analyst",
+        "Fail the controlled task",
+        Err("CONTROLLED_WORKER_FAILURE"),
+    );
+    let (cancelled_worker, cancelled_gate) = spawn_gated_subagent(
+        &scheduler,
+        "cancel-worker",
+        "Cancellation Runner",
+        "Cancellation brief",
+        Ok("unused"),
+    );
+    let (queued_worker, queued_gate) = spawn_gated_subagent(
+        &scheduler,
+        "queued-worker",
+        "Queue Worker",
+        "Queued brief fallback",
+        Ok("QUEUED_OUTPUT_READY"),
+    );
+    wait_for_running_subagent_count(&scheduler, 4);
+    let live_graph: AgentCallTopologyGraph = build_session_call_topology_for_state(&state);
+    assert!(live_graph.get_live_active());
+    let live_auditor: &AgentTopologyNode = topology_node(&live_graph, "subagent:auditor");
+    assert_eq!(live_auditor.get_call_count(), 2);
+    assert_eq!(live_auditor.get_status(), TopologyNodeStatus::Running);
+    assert_eq!(live_auditor.get_role_badge(), "Security Auditor");
+    assert_eq!(live_auditor.get_latest_target(), audit_second.get_task_id());
+    assert_eq!(live_auditor.get_latest_preview(), "Second audit brief");
+    assert_eq!(
+        topology_node(&live_graph, "subagent:queued-worker").get_latest_preview(),
+        "Queued brief fallback"
+    );
+    assert!(
+        live_graph
+            .get_edges()
+            .iter()
+            .any(|edge: &AgentTopologyEdge| {
+                edge.get_from_id() == "coordinator"
+                    && edge.get_to_id() == "subagent:auditor"
+                    && edge.get_active_running()
+            })
+    );
+    assert_eq!(
+        topology_node(&live_graph, "a2a:remote-coder").get_call_count(),
+        1
+    );
+    assert_eq!(
+        topology_node(&live_graph, "a2a:remote-coder").get_latest_preview(),
+        "remote reviewer approved"
+    );
+    assert_eq!(
+        topology_node(&live_graph, "remote:studio-node").get_label(),
+        "studio-node"
+    );
+    assert_eq!(
+        topology_node(&live_graph, "sched:sched-empty-name").get_label(),
+        "sched-empty-name"
+    );
+    assert_eq!(
+        topology_node(&live_graph, "sched:sched-empty-name").get_status(),
+        TopologyNodeStatus::Idle
+    );
+    assert!(
+        live_graph
+            .get_nodes()
+            .iter()
+            .any(|node: &AgentTopologyNode| {
+                node.get_id() == "swarm:reviewer"
+                    && node.get_status() == TopologyNodeStatus::Running
+            })
+    );
+    state.upsert_call_record(make_test_call(
+        "topology-live-refresh",
+        "",
+        AgentCallCategory::ToolCall,
+        "builtin",
+        "search_files",
+        (AgentCallStatus::Running, 0),
+        "",
+    ));
+    state.select_topology_node(Some("subagent:auditor".to_string()));
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(
+        !app.get_scene()
+            .with_read(
+                |tree: &SceneTree| find_visible_button_by_label(tree, "auditor (2)"),
+                Vec::new()
+            )
+            .is_empty()
+    );
+    assert!(app.get_scene().with_read(
+        |tree: &SceneTree| {
+            has_visible_text(tree, "LIVE")
+                && has_visible_text(tree, "Second audit brief")
+                && has_visible_text(tree, "Remote Coder")
+                && has_visible_text(tree, "studio-node")
+                && has_visible_text(tree, "sched-empty-name")
+        },
+        false
+    ));
+    assert!(
+        !app.get_scene()
+            .with_read(
+                |tree: &SceneTree| find_visible_button_by_label(tree, "list_dir"),
+                Vec::new()
+            )
+            .is_empty()
+    );
+    assert_zero_ui_anomaly_errors(&mut app, "real-subagent-stream-topology");
+    let _: Result<(), SendError<()>> = audit_first_gate.send(());
+    let audit_first_done: AsyncSubAgentTaskRecord = wait_for_subagent_state(
+        &scheduler,
+        audit_first.get_task_id(),
+        AsyncSubAgentTaskState::Completed,
+    );
+    assert_eq!(audit_first_done.get_output(), "AUDIT_OUTPUT_READY");
+    let _: AsyncSubAgentTaskRecord = wait_for_subagent_state(
+        &scheduler,
+        queued_worker.get_task_id(),
+        AsyncSubAgentTaskState::Running,
+    );
+    let _: Result<(), SendError<()>> = queued_gate.send(());
+    let queued_done: AsyncSubAgentTaskRecord = wait_for_subagent_state(
+        &scheduler,
+        queued_worker.get_task_id(),
+        AsyncSubAgentTaskState::Completed,
+    );
+    let _: Result<(), SendError<()>> = audit_second_gate.send(());
+    let audit_second_done: AsyncSubAgentTaskRecord = wait_for_subagent_state(
+        &scheduler,
+        audit_second.get_task_id(),
+        AsyncSubAgentTaskState::Failed,
+    );
+    assert!(scheduler.cancel_task(cancelled_worker.get_task_id()));
+    let _: Result<(), SendError<()>> = failed_gate.send(());
+    let _: Result<(), SendError<()>> = cancelled_gate.send(());
+    let failed_done: AsyncSubAgentTaskRecord = wait_for_subagent_state(
+        &scheduler,
+        failed_worker.get_task_id(),
+        AsyncSubAgentTaskState::Failed,
+    );
+    let cancelled_done: AsyncSubAgentTaskRecord = wait_for_subagent_state(
+        &scheduler,
+        cancelled_worker.get_task_id(),
+        AsyncSubAgentTaskState::Cancelled,
+    );
+    let final_graph: AgentCallTopologyGraph = build_session_call_topology_for_state(&state);
+    let final_auditor: &AgentTopologyNode = topology_node(&final_graph, "subagent:auditor");
+    assert_eq!(final_auditor.get_call_count(), 2);
+    assert_eq!(final_auditor.get_failed_count(), 1);
+    assert_eq!(final_auditor.get_status(), TopologyNodeStatus::Failed);
+    assert_eq!(
+        final_auditor.get_latest_target(),
+        audit_second.get_task_id()
+    );
+    assert_eq!(final_auditor.get_latest_preview(), "AUDIT_ERROR_FOUND");
+    assert_eq!(
+        final_auditor.get_total_duration_ms(),
+        audit_first_done
+            .get_duration_ms()
+            .saturating_add(audit_second_done.get_duration_ms())
+    );
+    assert_eq!(
+        topology_node(&final_graph, "subagent:failed-worker").get_latest_preview(),
+        failed_done.get_error()
+    );
+    assert_eq!(
+        topology_node(&final_graph, "subagent:cancel-worker").get_latest_preview(),
+        cancelled_done.get_error()
+    );
+    assert_eq!(
+        topology_node(&final_graph, "subagent:queued-worker").get_status(),
+        TopologyNodeStatus::Succeeded
+    );
+    assert_eq!(
+        topology_node(&final_graph, "subagent:queued-worker").get_latest_preview(),
+        queued_done.get_output()
+    );
+    assert!(
+        final_graph
+            .get_edges()
+            .iter()
+            .any(|edge: &AgentTopologyEdge| {
+                edge.get_from_id() == "coordinator"
+                    && edge.get_to_id() == "subagent:auditor"
+                    && edge.get_failed_count() == 1
+            })
+    );
+    state.upsert_call_record(make_test_call(
+        "topology-refresh",
+        "",
+        AgentCallCategory::ToolCall,
+        "builtin",
+        "search_web",
+        (AgentCallStatus::Running, 0),
+        "",
+    ));
+    state.select_topology_node(Some("subagent:auditor".to_string()));
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(app.get_scene().with_read(
+        |tree: &SceneTree| {
+            has_visible_text(tree, "AUDIT_ERROR_FOUND") && has_visible_text(tree, "1 failed")
+        },
+        false
+    ));
+    assert_zero_ui_anomaly_errors(&mut app, "real-subagent-terminal-topology");
+    let mut turn: LlmAgentTurnResult = LlmAgentTurnResult::new(
+        "STREAM_TOPOLOGY_FINAL".to_string(),
+        "topology-model".to_string(),
+        2,
+        40,
+        80,
+        40,
+    );
+    let _: &mut LlmAgentTurnResult = turn
+        .set_call_records(vec![a2a_finished, swarm_live])
+        .set_elapsed_ms(40);
+    let _: Result<(), SendError<LlmStreamEvent>> = tx.send(LlmStreamEvent::Completed(Ok(turn)));
+    assert!(state.poll_pending_llm_turn());
+    assert!(!state.get_composer_streaming().get_untracked());
+    assert!(
+        state
+            .get_streaming_call_records()
+            .get_untracked()
+            .is_empty()
+    );
+    let task_ids: Vec<String> = vec![
+        audit_first.get_task_id().clone(),
+        audit_second.get_task_id().clone(),
+        failed_worker.get_task_id().clone(),
+        cancelled_worker.get_task_id().clone(),
+        queued_worker.get_task_id().clone(),
+    ];
+    let waited: AsyncSubAgentWaitResult = scheduler.wait_tasks(
+        &task_ids,
+        AsyncSubAgentWaitMode::All,
+        Duration::from_secs(5),
+    );
+    assert!(!waited.get_timed_out());
+    reset_reactive_runtime();
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn background_stream_call_batches_stay_isolated_and_composer_focus_nonce_advances() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    reset_reactive_runtime();
+    let ws: PathBuf = make_app_temp_dir("chat-ux-background-batch-ws");
+    seed_sample_workspace(&ws);
+    let state: AgentClientState = AgentClientState::initialize(
+        ws.clone(),
+        None,
+        DevicePlatform::MacOs,
+        PermissionMode::Yolo,
+    );
+    let background_id: String = state.create_new_thread();
+    let (tx, rx): (Sender<LlmStreamEvent>, Receiver<LlmStreamEvent>) = channel();
+    let generation: u64 = state.get_active_llm_generation().get();
+    *state.pending_llm_rx.borrow_mut() = Some((generation, rx));
+    let _: bool = state.poll_pending_llm_turn();
+    assert!(state.is_thread_running(&background_id));
+    let foreground_id: String = state.create_new_thread();
+    assert_ne!(foreground_id, background_id);
+    assert_eq!(state.get_active_thread_id().get_untracked(), foreground_id);
+    let mut started: AgentCallRecord = make_test_call(
+        "background-call",
+        "",
+        AgentCallCategory::ToolCall,
+        "builtin",
+        "run_command",
+        (AgentCallStatus::Running, 0),
+        "",
+    );
+    let _: &mut AgentCallRecord =
+        started.set_arguments_json("{\"command\":\"cargo test\"}".to_string());
+    let mut finished: AgentCallRecord = started.clone();
+    let _: &mut AgentCallRecord = finished
+        .set_status(AgentCallStatus::Succeeded)
+        .set_duration_ms(25)
+        .set_output_text("background command ok".to_string());
+    let second: AgentCallRecord = make_test_call(
+        "background-call-2",
+        "",
+        AgentCallCategory::McpCall,
+        "docs-mcp",
+        "query_docs",
+        (AgentCallStatus::Running, 0),
+        "",
+    );
+    let events: Vec<LlmStreamEvent> = vec![
+        LlmStreamEvent::Delta("background stream text".to_string()),
+        LlmStreamEvent::CallStarted(started),
+        LlmStreamEvent::CallFinished(finished.clone()),
+        LlmStreamEvent::CallStarted(second.clone()),
+    ];
+    for event in events.into_iter() {
+        let _: Result<(), SendError<LlmStreamEvent>> = tx.send(event);
+    }
+    assert!(state.poll_pending_llm_turn());
+    assert!(state.get_thread_call_records().get_untracked().is_empty());
+    assert!(
+        state
+            .get_streaming_call_records()
+            .get_untracked()
+            .is_empty()
+    );
+    let threads: Vec<AgentConversationThread> = state.get_threads().get_untracked();
+    let background: &AgentConversationThread = threads
+        .iter()
+        .find(|thread: &&AgentConversationThread| thread.get_id() == &background_id)
+        .expect("background thread must remain stored");
+    let foreground: &AgentConversationThread = threads
+        .iter()
+        .find(|thread: &&AgentConversationThread| thread.get_id() == &foreground_id)
+        .expect("foreground thread must remain stored");
+    assert_eq!(background.get_call_records().len(), 2);
+    assert!(foreground.get_call_records().is_empty());
+    assert!(
+        background
+            .get_call_records()
+            .iter()
+            .any(|record: &AgentCallRecord| {
+                record.get_id() == "background-call"
+                    && record.get_status() == AgentCallStatus::Succeeded
+                    && record.get_output_text() == "background command ok"
+            })
+    );
+    assert!(
+        background
+            .get_call_records()
+            .iter()
+            .any(|record: &AgentCallRecord| {
+                record.get_id() == "background-call-2"
+                    && record.get_status() == AgentCallStatus::Running
+            })
+    );
+    let run_states: BTreeMap<String, ThreadSidebarRuntime> =
+        state.get_thread_run_states().get_untracked();
+    assert_eq!(
+        run_states
+            .get(&background_id)
+            .map(|runtime: &ThreadSidebarRuntime| runtime.get_status()),
+        Some(ThreadRunStatus::Running)
+    );
+    assert_eq!(state.get_composer_focus_nonce().get_untracked(), 0);
+    state.request_composer_focus();
+    assert_eq!(state.get_composer_focus_nonce().get_untracked(), 1);
+    state.request_composer_focus();
+    assert_eq!(state.get_composer_focus_nonce().get_untracked(), 2);
+    let _: bool = state.get_composer_focus_nonce().set(u64::MAX);
+    state.request_composer_focus();
+    assert_eq!(state.get_composer_focus_nonce().get_untracked(), 1);
+    let mut turn: LlmAgentTurnResult = LlmAgentTurnResult::new(
+        "background final".to_string(),
+        "background-model".to_string(),
+        2,
+        30,
+        60,
+        30,
+    );
+    let _: &mut LlmAgentTurnResult = turn.set_call_records(vec![finished, second]);
+    let _: Result<(), SendError<LlmStreamEvent>> = tx.send(LlmStreamEvent::Completed(Ok(turn)));
+    assert!(state.poll_pending_llm_turn());
+    assert!(!state.is_thread_running(&background_id));
+    assert_eq!(state.get_active_thread_id().get_untracked(), foreground_id);
+    let finalized_threads: Vec<AgentConversationThread> = state.get_threads().get_untracked();
+    let finalized_background: &AgentConversationThread = finalized_threads
+        .iter()
+        .find(|thread: &&AgentConversationThread| thread.get_id() == &background_id)
+        .expect("finalized background thread must remain stored");
+    assert_eq!(finalized_background.get_call_records().len(), 2);
+    assert!(
+        finalized_background
+            .get_messages()
+            .iter()
+            .any(|message: &ChatMessageData| { message.get_content() == "background final" })
+    );
+    reset_reactive_runtime();
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
 }
