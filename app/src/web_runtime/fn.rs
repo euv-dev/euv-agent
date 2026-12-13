@@ -2031,3 +2031,1096 @@ pub(crate) fn web_poll_live_vision_refresh(state: &AgentClientState) -> bool {
     }
     changed
 }
+
+/// Computes a smooth organic multi-formant speech cadence [`WebAudioMeterSample`] for browser `window.speechSynthesis` playback where raw PCM samples are not exposed by the Web Speech API.
+///
+/// # Arguments
+///
+/// - `f64` - Elapsed milliseconds since the active utterance started.
+/// - `u64` - Deterministic utterance seed derived from the spoken text.
+///
+/// # Returns
+///
+/// - `WebAudioMeterSample` - Clamped RMS and 8-band speech cadence envelope tagged as `VoiceAudioMeterSource::Tts`.
+#[must_use]
+pub fn compute_synthetic_tts_cadence_sample(elapsed_ms: f64, seed: u64) -> WebAudioMeterSample {
+    let safe_ms: f64 = if elapsed_ms.is_finite() && elapsed_ms >= 0.0 {
+        elapsed_ms
+    } else {
+        0.0
+    };
+    let t: f32 = (safe_ms * 0.001) as f32;
+    let seed_phase: f32 = ((seed % 1_024) as f32) * 0.013;
+    let syllable: f32 = 0.5 + 0.5 * (t * TAU * 3.8 + seed_phase).sin();
+    let cadence: f32 = 0.5 + 0.5 * (t * TAU * 1.45 + seed_phase * 0.7).sin();
+    let phrase: f32 = 0.35 + 0.65 * (0.5 + 0.5 * (t * TAU * 0.42 + seed_phase * 0.3).sin());
+    let attack: f32 = safe_clamp_f32(t * 5.0, 0.0, 1.0);
+    let rms: f32 = safe_clamp_f32(
+        attack * phrase * (0.20 + 0.36 * syllable + 0.22 * cadence),
+        0.0,
+        1.0,
+    );
+    let mut bands: [f32; VOICE_AUDIO_METER_BANDS] = [0.0; VOICE_AUDIO_METER_BANDS];
+    for (idx, &weight) in WEB_TTS_CADENCE_BAND_WEIGHTS.iter().enumerate() {
+        let idx_f: f32 = idx as f32;
+        let harmonic: f32 =
+            0.55 + 0.45 * (t * TAU * (2.6 + idx_f * 0.85) + seed_phase + idx_f * 1.13).sin();
+        let val: f32 = rms * weight * (0.62 + 0.68 * harmonic);
+        bands[idx] = safe_clamp_f32(val, 0.0, 1.0);
+    }
+    WebAudioMeterSample::new(rms, bands, VoiceAudioMeterSource::Tts)
+}
+
+/// Computes a deterministic lightweight hash seed from spoken text for natural synthetic TTS cadence modulation.
+///
+/// # Arguments
+///
+/// - `&str` - Spoken text string.
+///
+/// # Returns
+///
+/// - `u64` - Deterministic 64-bit cadence seed.
+#[cfg(target_arch = "wasm32")]
+#[must_use]
+fn hash_web_tts_cadence_seed(text: &str) -> u64 {
+    let mut acc: u64 = 1_469_598_103_934_665_603;
+    for byte in text.as_bytes() {
+        acc ^= u64::from(*byte);
+        acc = acc.wrapping_mul(1_099_511_628_211);
+    }
+    acc
+}
+
+/// Returns current browser monotonic timestamp in milliseconds via `window.performance.now()`.
+///
+/// # Returns
+///
+/// - `f64` - High-resolution browser timestamp in milliseconds.
+#[cfg(target_arch = "wasm32")]
+#[must_use]
+fn web_perf_now_ms() -> f64 {
+    window()
+        .and_then(|win: Window| win.performance())
+        .map(|perf: Performance| perf.now())
+        .unwrap_or(0.0)
+}
+
+/// Creates or resumes the shared browser Web Audio `AudioContext` so audio decoding and microphone analysis run cleanly after a user gesture.
+///
+/// # Returns
+///
+/// - `Result<AudioContext, String>` - Active browser `AudioContext` handle or error diagnostic.
+#[cfg(target_arch = "wasm32")]
+fn web_ensure_audio_context() -> Result<AudioContext, String> {
+    let existing: Option<AudioContext> =
+        WEB_AUDIO_CONTEXT.with(|slot: &RefCell<Option<AudioContext>>| {
+            slot.try_borrow()
+                .ok()
+                .and_then(|guard: Ref<'_, Option<AudioContext>>| guard.clone())
+        });
+    let ctx: AudioContext = if let Some(ctx) = existing {
+        ctx
+    } else {
+        let created: AudioContext = AudioContext::new().map_err(|err: JsValue| {
+            format!(
+                "{ERR_WEB_AUDIO_CONTEXT_UNAVAILABLE} ({})",
+                js_error_to_string(&err)
+            )
+        })?;
+        WEB_AUDIO_CONTEXT.with(|slot: &RefCell<Option<AudioContext>>| {
+            if let Ok(mut guard) = slot.try_borrow_mut() {
+                *guard = Some(created.clone());
+            }
+        });
+        created
+    };
+    if ctx.state() != AudioContextState::Running {
+        let _: Result<Promise, JsValue> = ctx.resume();
+    }
+    Ok(ctx)
+}
+
+/// Plays a 1-sample silent `AudioBuffer` through `ctx.destination()` synchronously inside a user gesture to unlock iOS Safari and mobile Chrome audio hardware.
+///
+/// # Arguments
+///
+/// - `&AudioContext` - Browser Web Audio context to prime.
+#[cfg(target_arch = "wasm32")]
+fn web_prime_audio_context_silent_buffer(ctx: &AudioContext) {
+    if let Ok(buffer) = ctx.create_buffer(1, 1, WEB_AUDIO_UNLOCK_SAMPLE_RATE)
+        && let Ok(source) = ctx.create_buffer_source()
+    {
+        source.set_buffer(Some(&buffer));
+        let dest: AudioDestinationNode = ctx.destination();
+        let dest_node: &AudioNode = dest.as_ref();
+        if source.connect_with_audio_node(dest_node).is_ok() {
+            let _: Result<(), JsValue> = source.start();
+        }
+    }
+}
+
+/// Primes browser `window.speechSynthesis` inside a user gesture with a zero-volume silent utterance when idle so asynchronous replies (`auto_speak_replies` and Voice Call) speak on the very first attempt.
+#[cfg(target_arch = "wasm32")]
+fn web_prime_speech_synthesis_gesture() {
+    let Some(win) = window() else {
+        return;
+    };
+    let Ok(synth) = win.speech_synthesis() else {
+        return;
+    };
+    let _: Array = synth.get_voices();
+    if synth.paused() {
+        synth.resume();
+    }
+    if !synth.speaking()
+        && !synth.pending()
+        && let Ok(utterance) = SpeechSynthesisUtterance::new_with_text("")
+    {
+        utterance.set_volume(0.0);
+        synth.speak(&utterance);
+    }
+}
+
+/// Configures a fresh browser Web Audio `AnalyserNode` (`fftSize = 256`, `smoothingTimeConstant = 0.72`).
+///
+/// # Arguments
+///
+/// - `&AudioContext` - Shared browser `AudioContext`.
+///
+/// # Returns
+///
+/// - `Result<AnalyserNode, String>` - Configured analyser node or browser creation error.
+#[cfg(target_arch = "wasm32")]
+fn web_create_analyser_node(ctx: &AudioContext) -> Result<AnalyserNode, String> {
+    let analyser: AnalyserNode = ctx
+        .create_analyser()
+        .map_err(|err: JsValue| js_error_to_string(&err))?;
+    analyser.set_fft_size(WEB_AUDIO_ANALYSER_FFT_SIZE);
+    analyser.set_smoothing_time_constant(WEB_AUDIO_ANALYSER_SMOOTHING);
+    Ok(analyser)
+}
+
+/// Samples real-time RMS energy and 8 log-spaced frequency bands from a browser Web Audio `AnalyserNode`.
+///
+/// # Arguments
+///
+/// - `&AnalyserNode` - Live browser analyser node attached to a mic or TTS playback graph.
+/// - `WebAudioMeterSource` - Audio source tag (`Mic` or `Tts`).
+///
+/// # Returns
+///
+/// - `WebAudioMeterSample` - Normalized RMS and 8-band spectrum sample.
+#[cfg(target_arch = "wasm32")]
+#[must_use]
+fn web_read_analyser_sample(
+    analyser: &AnalyserNode,
+    source: WebAudioMeterSource,
+) -> WebAudioMeterSample {
+    let mut time_buf: [u8; 256] = [128; 256];
+    analyser.get_byte_time_domain_data(&mut time_buf);
+    let mut sq_sum: f64 = 0.0;
+    for &byte in time_buf.iter() {
+        let centered: f64 = (f64::from(byte) - 128.0) / 128.0;
+        sq_sum += centered * centered;
+    }
+    let rms_raw: f32 = (sq_sum / (time_buf.len() as f64)).sqrt() as f32;
+    let rms: f32 = safe_clamp_f32(rms_raw * 2.25, 0.0, 1.0);
+    let mut freq_buf: [u8; 128] = [0; 128];
+    analyser.get_byte_frequency_data(&mut freq_buf);
+    let mut bands: [f32; VOICE_AUDIO_METER_BANDS] = [0.0; VOICE_AUDIO_METER_BANDS];
+    for (idx, &(start, end)) in WEB_AUDIO_BAND_RANGES.iter().enumerate() {
+        let hi: usize = end.min(freq_buf.len());
+        let lo: usize = start.min(hi);
+        let span: usize = hi.saturating_sub(lo).max(1);
+        let mut sum: u32 = 0;
+        for &bin in &freq_buf[lo..hi] {
+            sum = sum.saturating_add(u32::from(bin));
+        }
+        let avg: f32 = (sum as f32) / ((span as f32) * 255.0);
+        bands[idx] = safe_clamp_f32((avg * 1.35).sqrt(), 0.0, 1.0);
+    }
+    WebAudioMeterSample::new(rms, bands, source)
+}
+
+/// Selects the best matching browser `SpeechSynthesisVoice` for `text` and optional user-configured `preferred_voice`.
+///
+/// # Arguments
+///
+/// - `&SpeechSynthesis` - Browser `window.speechSynthesis` controller.
+/// - `&str` - Spoken text inspected for CJK vs Latin locale selection.
+/// - `&str` - Optional user-configured voice name from `VoiceConfig`.
+///
+/// # Returns
+///
+/// - `Option<SpeechSynthesisVoice>` - Best available browser voice when populated.
+#[cfg(target_arch = "wasm32")]
+#[must_use]
+fn web_select_speech_voice(
+    synth: &SpeechSynthesis,
+    text: &str,
+    preferred_voice: &str,
+) -> Option<SpeechSynthesisVoice> {
+    let voices_arr: Array = synth.get_voices();
+    let count: u32 = voices_arr.length();
+    if count == 0 {
+        return None;
+    }
+    let want_cjk: bool = text_contains_cjk(text);
+    let target_prefix: &str = if want_cjk {
+        WEB_TTS_PREFIX_ZH
+    } else {
+        WEB_TTS_PREFIX_EN
+    };
+    let pref_trimmed: &str = preferred_voice.trim();
+    let use_pref: bool = !pref_trimmed.is_empty()
+        && pref_trimmed != VOICE_DEFAULT_TW_VOICE
+        && !pref_trimmed.starts_with("zf_")
+        && !pref_trimmed.starts_with("af_");
+    let pref_lower: String = pref_trimmed.to_ascii_lowercase();
+    let mut best_voice: Option<SpeechSynthesisVoice> = None;
+    let mut best_score: i32 = -1;
+    for idx in 0..count {
+        let Ok(voice) = voices_arr.get(idx).dyn_into::<SpeechSynthesisVoice>() else {
+            continue;
+        };
+        let name_lower: String = voice.name().to_ascii_lowercase();
+        let lang_lower: String = voice.lang().to_ascii_lowercase();
+        let mut score: i32 = 0;
+        if use_pref && name_lower == pref_lower {
+            score += 100;
+        } else if use_pref && name_lower.contains(&pref_lower) {
+            score += 70;
+        }
+        if lang_lower.starts_with(target_prefix) {
+            score += 40;
+            if want_cjk && lang_lower.contains("cn") {
+                score += 6;
+            }
+        }
+        if voice.local_service() {
+            score += 4;
+        }
+        if voice.default() {
+            score += 2;
+        }
+        if score > best_score {
+            best_score = score;
+            best_voice = Some(voice);
+        }
+    }
+    if best_score > 0 { best_voice } else { None }
+}
+
+/// Unlocks and primes only the shared browser Web Audio `AudioContext` (`resume()` + 1-sample silent buffer) with an O(1) fast-path once running.
+#[cfg(target_arch = "wasm32")]
+fn web_unlock_audio_context_only() {
+    let already_audio_primed: bool =
+        WEB_AUDIO_UNLOCK_STATE.with(|slot: &RefCell<WebAudioGestureUnlockState>| {
+            slot.try_borrow()
+                .map(|guard: Ref<'_, WebAudioGestureUnlockState>| guard.audio_primed)
+                .unwrap_or(false)
+        });
+    let ctx_running: bool = WEB_AUDIO_CONTEXT.with(|slot: &RefCell<Option<AudioContext>>| {
+        slot.try_borrow()
+            .ok()
+            .and_then(|guard: Ref<'_, Option<AudioContext>>| {
+                guard
+                    .as_ref()
+                    .map(|ctx: &AudioContext| ctx.state() == AudioContextState::Running)
+            })
+            .unwrap_or(false)
+    });
+    if already_audio_primed && ctx_running {
+        return;
+    }
+    if let Ok(ctx) = web_ensure_audio_context() {
+        if !already_audio_primed || ctx.state() != AudioContextState::Running {
+            web_prime_audio_context_silent_buffer(&ctx);
+        }
+        WEB_AUDIO_UNLOCK_STATE.with(|slot: &RefCell<WebAudioGestureUnlockState>| {
+            if let Ok(mut guard) = slot.try_borrow_mut() {
+                guard.audio_primed = true;
+            }
+        });
+    }
+}
+
+/// Unlocks browser Web Audio (`AudioContext.resume()` + silent buffer prime, handling both `"suspended"` and iOS Safari `"interrupted"` states) and primes `window.speechSynthesis` synchronously inside a user gesture handler with an O(1) fast-path once running.
+#[cfg(target_arch = "wasm32")]
+pub fn web_tts_unlock_audio() {
+    web_unlock_audio_context_only();
+    let already_speech_primed: bool =
+        WEB_AUDIO_UNLOCK_STATE.with(|slot: &RefCell<WebAudioGestureUnlockState>| {
+            slot.try_borrow()
+                .map(|guard: Ref<'_, WebAudioGestureUnlockState>| guard.speech_primed)
+                .unwrap_or(false)
+        });
+    if !already_speech_primed {
+        web_prime_speech_synthesis_gesture();
+        WEB_AUDIO_UNLOCK_STATE.with(|slot: &RefCell<WebAudioGestureUnlockState>| {
+            if let Ok(mut guard) = slot.try_borrow_mut() {
+                guard.speech_primed = true;
+            }
+        });
+    } else if let Some(win) = window()
+        && let Ok(synth) = win.speech_synthesis()
+        && synth.paused()
+    {
+        synth.resume();
+    }
+}
+
+/// Native no-op counterpart of `web_tts_unlock_audio`.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn web_tts_unlock_audio() {}
+
+/// Installs idempotent global browser `pointerdown`, `touchstart`, and `keydown` listeners that unlock Web Audio (`AudioContext`) and Web Speech (`speechSynthesis`) automatically on the user's first interaction.
+#[cfg(target_arch = "wasm32")]
+pub fn web_audio_install_gesture_unlock() {
+    let already_installed: bool =
+        WEB_AUDIO_UNLOCK_STATE.with(|slot: &RefCell<WebAudioGestureUnlockState>| {
+            slot.try_borrow()
+                .map(|guard: Ref<'_, WebAudioGestureUnlockState>| guard.listeners_installed)
+                .unwrap_or(false)
+        });
+    if already_installed {
+        return;
+    }
+    let Some(win) = window() else {
+        return;
+    };
+    let cb: Closure<dyn FnMut(JsValue)> = Closure::wrap(Box::new(move |_: JsValue| {
+        web_tts_unlock_audio();
+    }) as Box<dyn FnMut(JsValue)>);
+    let target: &EventTarget = win.as_ref();
+    let mut attached: bool = false;
+    for evt_name in WEB_AUDIO_UNLOCK_EVENTS {
+        if target
+            .add_event_listener_with_callback(evt_name, cb.as_ref().unchecked_ref())
+            .is_ok()
+        {
+            attached = true;
+        }
+    }
+    if attached {
+        WEB_AUDIO_UNLOCK_STATE.with(|slot: &RefCell<WebAudioGestureUnlockState>| {
+            if let Ok(mut guard) = slot.try_borrow_mut() {
+                guard.listeners_installed = true;
+                guard.gesture_cb = Some(cb);
+            }
+        });
+    }
+}
+
+/// Native no-op counterpart of `web_audio_install_gesture_unlock`.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn web_audio_install_gesture_unlock() {}
+
+/// Immediately stops any active browser TTS playback (`speechSynthesis.cancel()`, in-flight OpenAI `fetch()` abort, and active Web Audio `AudioBufferSourceNode`).
+#[cfg(target_arch = "wasm32")]
+pub fn web_tts_stop() {
+    if let Some(win) = window()
+        && let Ok(synth) = win.speech_synthesis()
+        && (synth.speaking() || synth.pending() || synth.paused())
+    {
+        synth.cancel();
+    }
+    WEB_TTS_STATE.with(|slot: &RefCell<WebTtsRuntimeState>| {
+        if let Ok(mut guard) = slot.try_borrow_mut() {
+            guard.generation = guard.generation.saturating_add(1);
+            guard.speaking = false;
+            guard.synth_mode_active = false;
+            guard.synth_started_ms = 0.0;
+            if let Some(ctrl) = guard.abort_controller.take() {
+                ctrl.abort();
+            }
+            if let Some(src) = guard.active_source.take() {
+                let sched: &AudioScheduledSourceNode = src.as_ref();
+                sched.set_onended(None);
+                let _: Result<(), JsValue> = sched.stop();
+                let _: Result<(), JsValue> = src.disconnect();
+            }
+            if let Some(analyser) = guard.tts_analyser.take() {
+                let _: Result<(), JsValue> = analyser.disconnect();
+            }
+            guard.on_start_cb = None;
+            guard.on_end_cb = None;
+            guard.on_error_cb = None;
+            guard.audio_end_cb = None;
+        }
+    });
+}
+
+/// Native no-op counterpart of `web_tts_stop`.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn web_tts_stop() {}
+
+/// Returns `true` while browser TTS (`window.speechSynthesis` or Web Audio cloud speech) is actively speaking.
+///
+/// # Returns
+///
+/// - `bool` - Live browser TTS speaking flag.
+#[cfg(target_arch = "wasm32")]
+#[must_use]
+pub fn web_tts_is_speaking() -> bool {
+    WEB_TTS_STATE.with(|slot: &RefCell<WebTtsRuntimeState>| {
+        slot.try_borrow()
+            .map(|guard: Ref<'_, WebTtsRuntimeState>| guard.speaking)
+            .unwrap_or(false)
+    })
+}
+
+/// Native no-op counterpart of `web_tts_is_speaking`.
+///
+/// # Returns
+///
+/// - `bool` - Always `false` on non-WebAssembly targets.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+pub fn web_tts_is_speaking() -> bool {
+    false
+}
+
+/// Speaks `spoken` immediately through browser `window.speechSynthesis` with locale-aware voice selection, speech rate, leak-free callbacks, and synthetic orb cadence activation.
+///
+/// # Arguments
+///
+/// - `&str` - Sanitized non-empty spoken text.
+/// - `&VoiceConfig` - Active voice configuration providing speech rate and preferred voice name.
+/// - `u64` - Active monotonic TTS generation token guarding against stale callbacks.
+/// - `Rc<F>` - Shared state callback invoked with `(is_speaking, optional_notice)`.
+/// - `Option<String>` - Optional override notice shown when starting speech.
+#[cfg(target_arch = "wasm32")]
+fn web_speak_via_speech_synthesis<F>(
+    spoken: &str,
+    config: &VoiceConfig,
+    gen_id: u64,
+    on_state: Rc<F>,
+    start_notice: Option<String>,
+) where
+    F: Fn(bool, Option<String>) + 'static,
+{
+    let Some(win) = window() else {
+        on_state(false, Some(ERR_WEB_NO_WINDOW.to_string()));
+        return;
+    };
+    let Ok(synth) = win.speech_synthesis() else {
+        on_state(false, Some(ERR_WEB_TTS_SYNTH_UNAVAILABLE.to_string()));
+        return;
+    };
+    if synth.speaking() || synth.pending() {
+        synth.cancel();
+    }
+    if synth.paused() {
+        synth.resume();
+    }
+    let Ok(utterance) = SpeechSynthesisUtterance::new_with_text(spoken) else {
+        on_state(false, Some(ERR_WEB_TTS_SYNTH_UNAVAILABLE.to_string()));
+        return;
+    };
+    let lang: &str = if text_contains_cjk(spoken) {
+        WEB_TTS_LANG_ZH_CN
+    } else {
+        WEB_TTS_LANG_EN_US
+    };
+    utterance.set_lang(lang);
+    let safe_rate: f32 = safe_clamp_f32(
+        config.get_tts_rate(),
+        VOICE_TTS_RATE_MIN,
+        VOICE_TTS_RATE_MAX,
+    );
+    utterance.set_rate(safe_rate);
+    if let Some(voice) =
+        web_select_speech_voice(&synth, spoken, config.get_tts_voice_name().as_str())
+    {
+        utterance.set_voice(Some(&voice));
+    }
+    let cb_start: Rc<F> = Rc::clone(&on_state);
+    let on_start: Closure<dyn FnMut(JsValue)> = Closure::wrap(Box::new(move |_: JsValue| {
+        let is_current: bool = WEB_TTS_STATE.with(|slot: &RefCell<WebTtsRuntimeState>| {
+            if let Ok(mut guard) = slot.try_borrow_mut()
+                && guard.generation == gen_id
+            {
+                guard.speaking = true;
+                guard.synth_mode_active = true;
+                guard.synth_started_ms = web_perf_now_ms();
+                return true;
+            }
+            false
+        });
+        if is_current {
+            cb_start(true, None);
+        }
+    }) as Box<dyn FnMut(JsValue)>);
+    let cb_end: Rc<F> = Rc::clone(&on_state);
+    let on_end: Closure<dyn FnMut(JsValue)> = Closure::wrap(Box::new(move |_: JsValue| {
+        let is_current: bool = WEB_TTS_STATE.with(|slot: &RefCell<WebTtsRuntimeState>| {
+            if let Ok(mut guard) = slot.try_borrow_mut()
+                && guard.generation == gen_id
+            {
+                guard.speaking = false;
+                guard.synth_mode_active = false;
+                return true;
+            }
+            false
+        });
+        if is_current {
+            cb_end(false, None);
+        }
+    }) as Box<dyn FnMut(JsValue)>);
+    let cb_err: Rc<F> = Rc::clone(&on_state);
+    let on_err: Closure<dyn FnMut(JsValue)> = Closure::wrap(Box::new(move |evt: JsValue| {
+        let is_current: bool = WEB_TTS_STATE.with(|slot: &RefCell<WebTtsRuntimeState>| {
+            if let Ok(mut guard) = slot.try_borrow_mut()
+                && guard.generation == gen_id
+            {
+                guard.speaking = false;
+                guard.synth_mode_active = false;
+                return true;
+            }
+            false
+        });
+        if is_current {
+            let err_label: String = Reflect::get(&evt, &JsValue::from_str(WEB_PROP_ERROR))
+                .ok()
+                .and_then(|v: JsValue| v.as_string())
+                .unwrap_or_else(|| js_error_to_string(&evt));
+            if err_label == WEB_TTS_ERR_CANCELED || err_label == WEB_TTS_ERR_INTERRUPTED {
+                cb_err(false, None);
+            } else {
+                cb_err(false, Some(format!("Browser speech error: {err_label}")));
+            }
+        }
+    }) as Box<dyn FnMut(JsValue)>);
+    utterance.set_onstart(Some(on_start.as_ref().unchecked_ref()));
+    utterance.set_onend(Some(on_end.as_ref().unchecked_ref()));
+    utterance.set_onerror(Some(on_err.as_ref().unchecked_ref()));
+    let seed: u64 = hash_web_tts_cadence_seed(spoken);
+    let now_ms: f64 = web_perf_now_ms();
+    WEB_TTS_STATE.with(|slot: &RefCell<WebTtsRuntimeState>| {
+        if let Ok(mut guard) = slot.try_borrow_mut()
+            && guard.generation == gen_id
+        {
+            guard.speaking = true;
+            guard.synth_mode_active = true;
+            guard.synth_started_ms = now_ms;
+            guard.synth_cadence_seed = seed;
+            guard.on_start_cb = Some(on_start);
+            guard.on_end_cb = Some(on_end);
+            guard.on_error_cb = Some(on_err);
+        }
+    });
+    synth.speak(&utterance);
+    let notice: String = start_notice.unwrap_or_else(|| MSG_WEB_TTS_BROWSER_SPEAKING.to_string());
+    on_state(true, Some(notice));
+}
+
+/// Speaks `text` in the browser using either Cloud OpenAI-compatible `/audio/speech` + Web Audio `AnalyserNode` playback (when `api-openai-tts` is selected with a resolved API key) or instant browser `window.speechSynthesis` with organic orb cadence metering.
+///
+/// # Arguments
+///
+/// - `&str` - UTF-8 text to speak aloud.
+/// - `&VoiceConfig` - Active voice configuration selecting backend, voice, rate, and API settings.
+/// - `&str` - Optional fallback OpenAI-compatible API base URL from the active LLM profile.
+/// - `&str` - Optional fallback OpenAI-compatible API key from the active LLM profile.
+/// - `F` - State callback invoked with `(is_speaking, optional_notice_or_error)`.
+#[cfg(target_arch = "wasm32")]
+pub fn web_tts_speak<F>(
+    text: &str,
+    config: &VoiceConfig,
+    fallback_api_base_url: &str,
+    fallback_api_key: &str,
+    on_state: F,
+) where
+    F: Fn(bool, Option<String>) + 'static,
+{
+    let spoken: String = prepare_spoken_response_text(text);
+    if spoken.is_empty() {
+        on_state(false, Some(ERR_WEB_TTS_EMPTY.to_string()));
+        return;
+    }
+    web_tts_stop();
+    let gen_id: u64 = WEB_TTS_STATE.with(|slot: &RefCell<WebTtsRuntimeState>| {
+        slot.try_borrow()
+            .map(|guard: Ref<'_, WebTtsRuntimeState>| guard.generation)
+            .unwrap_or(0)
+    });
+    let cb: Rc<F> = Rc::new(on_state);
+    let clean: VoiceConfig = config.sanitized();
+    let want_cloud: bool = clean.get_active_tts_model_id().as_str() == VOICE_MODEL_ID_API_TTS;
+    let fb_url_opt: Option<&str> = if fallback_api_base_url.trim().is_empty() {
+        None
+    } else {
+        Some(fallback_api_base_url)
+    };
+    let fb_key_opt: Option<&str> = if fallback_api_key.trim().is_empty() {
+        None
+    } else {
+        Some(fallback_api_key)
+    };
+    let api_key: String = resolve_voice_api_key_with_fallback(&clean, fb_key_opt);
+    if !want_cloud || api_key.is_empty() {
+        web_unlock_audio_context_only();
+        WEB_AUDIO_UNLOCK_STATE.with(|slot: &RefCell<WebAudioGestureUnlockState>| {
+            if let Ok(mut guard) = slot.try_borrow_mut() {
+                guard.speech_primed = true;
+            }
+        });
+        let notice: Option<String> = if want_cloud && api_key.is_empty() {
+            Some(MSG_WEB_TTS_NO_KEY_FALLBACK.to_string())
+        } else {
+            None
+        };
+        web_speak_via_speech_synthesis(&spoken, &clean, gen_id, cb, notice);
+        return;
+    }
+    web_tts_unlock_audio();
+    let base_url: String = resolve_voice_api_base_url(&clean, fb_url_opt);
+    let endpoint: String = format!("{base_url}{WEB_TTS_SPEECH_PATH}");
+    let payload: Value = build_openai_tts_payload(&clean, &spoken, false);
+    let Ok(body_json) = to_string(&payload) else {
+        web_speak_via_speech_synthesis(&spoken, &clean, gen_id, cb, None);
+        return;
+    };
+    let abort_ctrl: Option<AbortController> = AbortController::new().ok();
+    WEB_TTS_STATE.with(|slot: &RefCell<WebTtsRuntimeState>| {
+        if let Ok(mut guard) = slot.try_borrow_mut()
+            && guard.generation == gen_id
+        {
+            guard.speaking = true;
+            guard.synth_mode_active = false;
+            guard.abort_controller = abort_ctrl.clone();
+        }
+    });
+    cb(true, Some(MSG_WEB_TTS_CLOUD_LOADING.to_string()));
+    spawn_local(async move {
+        let headers: Vec<(String, String)> = vec![
+            (
+                WEB_HEADER_CONTENT_TYPE.to_string(),
+                WEB_CONTENT_TYPE_JSON.to_string(),
+            ),
+            (
+                WEB_HEADER_AUTHORIZATION.to_string(),
+                format!("Bearer {api_key}"),
+            ),
+        ];
+        let fetch_res: Result<Response, String> = web_fetch_response_with_retry(
+            WEB_HTTP_POST,
+            &endpoint,
+            &headers,
+            Some(&body_json),
+            abort_ctrl.as_ref(),
+            None,
+        )
+        .await;
+        let still_current: bool = WEB_TTS_STATE.with(|slot: &RefCell<WebTtsRuntimeState>| {
+            slot.try_borrow()
+                .map(|guard: Ref<'_, WebTtsRuntimeState>| guard.generation == gen_id)
+                .unwrap_or(false)
+        });
+        if !still_current {
+            return;
+        }
+        let resp: Response = match fetch_res {
+            Ok(r) => r,
+            Err(err) => {
+                web_speak_via_speech_synthesis(
+                    &spoken,
+                    &clean,
+                    gen_id,
+                    cb,
+                    Some(format!("Cloud TTS failed ({err}); using Browser Speech.")),
+                );
+                return;
+            }
+        };
+        let ab_res: Result<ArrayBuffer, String> = async {
+            let promise: Promise = resp
+                .array_buffer()
+                .map_err(|err: JsValue| js_error_to_string(&err))?;
+            let val: JsValue = JsFuture::from(promise)
+                .await
+                .map_err(|err: JsValue| js_error_to_string(&err))?;
+            val.dyn_into::<ArrayBuffer>()
+                .map_err(|err: JsValue| js_error_to_string(&err))
+        }
+        .await;
+        let array_buf: ArrayBuffer = match ab_res {
+            Ok(ab) => ab,
+            Err(err) => {
+                web_speak_via_speech_synthesis(
+                    &spoken,
+                    &clean,
+                    gen_id,
+                    cb,
+                    Some(format!(
+                        "Cloud TTS read failed ({err}); using Browser Speech."
+                    )),
+                );
+                return;
+            }
+        };
+        let ctx: AudioContext = match web_ensure_audio_context() {
+            Ok(c) => c,
+            Err(err) => {
+                web_speak_via_speech_synthesis(
+                    &spoken,
+                    &clean,
+                    gen_id,
+                    cb,
+                    Some(format!("{err} Falling back to Browser Speech.")),
+                );
+                return;
+            }
+        };
+        if ctx.state() != AudioContextState::Running
+            && let Ok(resume_promise) = ctx.resume()
+        {
+            let _: Result<JsValue, JsValue> = JsFuture::from(resume_promise).await;
+        }
+        let decode_res: Result<AudioBuffer, String> = async {
+            let decode_promise: Promise = ctx
+                .decode_audio_data(&array_buf)
+                .map_err(|err: JsValue| js_error_to_string(&err))?;
+            let val: JsValue = JsFuture::from(decode_promise)
+                .await
+                .map_err(|err: JsValue| js_error_to_string(&err))?;
+            val.dyn_into::<AudioBuffer>()
+                .map_err(|err: JsValue| js_error_to_string(&err))
+        }
+        .await;
+        let still_current_after_decode: bool =
+            WEB_TTS_STATE.with(|slot: &RefCell<WebTtsRuntimeState>| {
+                slot.try_borrow()
+                    .map(|guard: Ref<'_, WebTtsRuntimeState>| guard.generation == gen_id)
+                    .unwrap_or(false)
+            });
+        if !still_current_after_decode {
+            return;
+        }
+        let audio_buf: AudioBuffer = match decode_res {
+            Ok(b) => b,
+            Err(err) => {
+                web_speak_via_speech_synthesis(
+                    &spoken,
+                    &clean,
+                    gen_id,
+                    cb,
+                    Some(format!(
+                        "Cloud TTS decode failed ({err}); using Browser Speech."
+                    )),
+                );
+                return;
+            }
+        };
+        let play_setup: Result<(AudioBufferSourceNode, AnalyserNode), String> = (|| {
+            let source: AudioBufferSourceNode = ctx
+                .create_buffer_source()
+                .map_err(|err: JsValue| js_error_to_string(&err))?;
+            source.set_buffer(Some(&audio_buf));
+            let analyser: AnalyserNode = web_create_analyser_node(&ctx)?;
+            let analyser_node: &AudioNode = analyser.as_ref();
+            let _: AudioNode = source
+                .connect_with_audio_node(analyser_node)
+                .map_err(|err: JsValue| js_error_to_string(&err))?;
+            let dest: AudioDestinationNode = ctx.destination();
+            let dest_node: &AudioNode = dest.as_ref();
+            let _: AudioNode = analyser
+                .connect_with_audio_node(dest_node)
+                .map_err(|err: JsValue| js_error_to_string(&err))?;
+            Ok((source, analyser))
+        })();
+        let (source, analyser): (AudioBufferSourceNode, AnalyserNode) = match play_setup {
+            Ok(pair) => pair,
+            Err(err) => {
+                web_speak_via_speech_synthesis(
+                    &spoken,
+                    &clean,
+                    gen_id,
+                    cb,
+                    Some(format!(
+                        "Web Audio playback setup failed ({err}); using Browser Speech."
+                    )),
+                );
+                return;
+            }
+        };
+        let cb_done: Rc<F> = Rc::clone(&cb);
+        let on_ended: Closure<dyn FnMut(JsValue)> = Closure::wrap(Box::new(move |_: JsValue| {
+            let is_current: bool = WEB_TTS_STATE.with(|slot: &RefCell<WebTtsRuntimeState>| {
+                if let Ok(mut guard) = slot.try_borrow_mut()
+                    && guard.generation == gen_id
+                {
+                    guard.speaking = false;
+                    guard.active_source = None;
+                    guard.tts_analyser = None;
+                    return true;
+                }
+                false
+            });
+            if is_current {
+                cb_done(false, None);
+            }
+        })
+            as Box<dyn FnMut(JsValue)>);
+        let sched: &AudioScheduledSourceNode = source.as_ref();
+        sched.set_onended(Some(on_ended.as_ref().unchecked_ref()));
+        if let Err(err) = source.start() {
+            sched.set_onended(None);
+            web_speak_via_speech_synthesis(
+                &spoken,
+                &clean,
+                gen_id,
+                cb,
+                Some(format!(
+                    "Web Audio start failed ({}); using Browser Speech.",
+                    js_error_to_string(&err)
+                )),
+            );
+            return;
+        }
+        WEB_TTS_STATE.with(|slot: &RefCell<WebTtsRuntimeState>| {
+            if let Ok(mut guard) = slot.try_borrow_mut()
+                && guard.generation == gen_id
+            {
+                guard.speaking = true;
+                guard.synth_mode_active = false;
+                guard.abort_controller = None;
+                guard.active_source = Some(source);
+                guard.tts_analyser = Some(analyser);
+                guard.audio_end_cb = Some(on_ended);
+            }
+        });
+        cb(true, Some(MSG_WEB_TTS_CLOUD_SPEAKING.to_string()));
+    });
+}
+
+/// Native no-op counterpart of `web_tts_speak`.
+///
+/// # Arguments
+///
+/// - `&str` - Ignored text on non-WebAssembly targets.
+/// - `&VoiceConfig` - Ignored voice config on non-WebAssembly targets.
+/// - `&str` - Ignored fallback API base URL on non-WebAssembly targets.
+/// - `&str` - Ignored fallback API key on non-WebAssembly targets.
+/// - `F` - State callback invoked with `(false, Some(ERR_WEB_TTS_NATIVE_NOOP))`.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn web_tts_speak<F>(
+    text: &str,
+    config: &VoiceConfig,
+    fallback_api_base_url: &str,
+    fallback_api_key: &str,
+    on_state: F,
+) where
+    F: Fn(bool, Option<String>) + 'static,
+{
+    let _: (&str, &VoiceConfig, &str, &str) =
+        (text, config, fallback_api_base_url, fallback_api_key);
+    on_state(false, Some(ERR_WEB_TTS_NATIVE_NOOP.to_string()));
+}
+
+/// Starts live browser microphone metering via `navigator.mediaDevices.getUserMedia({ audio: true })` connected to a dedicated `AnalyserNode` (without routing to speakers).
+///
+/// # Arguments
+///
+/// - `F` - Completion callback invoked with `Ok(())` when live mic metering is active or `Err(String)` on permission/device failure.
+#[cfg(target_arch = "wasm32")]
+pub fn web_audio_start_mic_meter<F>(on_ready: F)
+where
+    F: Fn(Result<(), String>) + 'static,
+{
+    web_audio_stop_mic_meter();
+    web_tts_unlock_audio();
+    let gen_id: u64 = WEB_MIC_METER_STATE.with(|slot: &RefCell<WebMicMeterState>| {
+        slot.try_borrow()
+            .map(|guard: Ref<'_, WebMicMeterState>| guard.generation)
+            .unwrap_or(0)
+    });
+    spawn_local(async move {
+        let Some(win) = window() else {
+            on_ready(Err(ERR_WEB_NO_WINDOW.to_string()));
+            return;
+        };
+        let nav: Navigator = win.navigator();
+        let Ok(devices): Result<MediaDevices, JsValue> = nav.media_devices() else {
+            on_ready(Err(ERR_WEB_MIC_UNAVAILABLE.to_string()));
+            return;
+        };
+        let constraints: MediaStreamConstraints = MediaStreamConstraints::new();
+        constraints.set_audio(&JsValue::TRUE);
+        constraints.set_video(&JsValue::FALSE);
+        let promise: Promise = match devices.get_user_media_with_constraints(&constraints) {
+            Ok(p) => p,
+            Err(err) => {
+                on_ready(Err(format!(
+                    "{ERR_WEB_MIC_UNAVAILABLE} ({})",
+                    js_error_to_string(&err)
+                )));
+                return;
+            }
+        };
+        let stream_val: JsValue = match JsFuture::from(promise).await {
+            Ok(v) => v,
+            Err(err) => {
+                on_ready(Err(format!(
+                    "{ERR_WEB_MIC_UNAVAILABLE} ({})",
+                    js_error_to_string(&err)
+                )));
+                return;
+            }
+        };
+        let Ok(stream): Result<MediaStream, JsValue> = stream_val.dyn_into::<MediaStream>() else {
+            on_ready(Err(ERR_WEB_MIC_UNAVAILABLE.to_string()));
+            return;
+        };
+        let still_current: bool = WEB_MIC_METER_STATE.with(|slot: &RefCell<WebMicMeterState>| {
+            slot.try_borrow()
+                .map(|guard: Ref<'_, WebMicMeterState>| guard.generation == gen_id)
+                .unwrap_or(false)
+        });
+        if !still_current {
+            stop_browser_media_stream(&stream);
+            return;
+        }
+        let ctx: AudioContext = match web_ensure_audio_context() {
+            Ok(c) => c,
+            Err(err) => {
+                stop_browser_media_stream(&stream);
+                on_ready(Err(err));
+                return;
+            }
+        };
+        let graph_res: Result<(MediaStreamAudioSourceNode, AnalyserNode), String> = (|| {
+            let source: MediaStreamAudioSourceNode = ctx
+                .create_media_stream_source(&stream)
+                .map_err(|err: JsValue| js_error_to_string(&err))?;
+            let analyser: AnalyserNode = web_create_analyser_node(&ctx)?;
+            let analyser_node: &AudioNode = analyser.as_ref();
+            let _: AudioNode = source
+                .connect_with_audio_node(analyser_node)
+                .map_err(|err: JsValue| js_error_to_string(&err))?;
+            Ok((source, analyser))
+        })();
+        match graph_res {
+            Ok((source, analyser)) => {
+                WEB_MIC_METER_STATE.with(|slot: &RefCell<WebMicMeterState>| {
+                    if let Ok(mut guard) = slot.try_borrow_mut()
+                        && guard.generation == gen_id
+                    {
+                        guard.stream = Some(stream);
+                        guard.source = Some(source);
+                        guard.analyser = Some(analyser);
+                    }
+                });
+                on_ready(Ok(()));
+            }
+            Err(err) => {
+                stop_browser_media_stream(&stream);
+                on_ready(Err(err));
+            }
+        }
+    });
+}
+
+/// Native no-op counterpart of `web_audio_start_mic_meter`.
+///
+/// # Arguments
+///
+/// - `F` - Callback invoked immediately with `Ok(())`.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn web_audio_start_mic_meter<F>(on_ready: F)
+where
+    F: Fn(Result<(), String>) + 'static,
+{
+    on_ready(Ok(()));
+}
+
+/// Stops the active browser microphone metering stream and disconnects its Web Audio nodes immediately.
+#[cfg(target_arch = "wasm32")]
+pub fn web_audio_stop_mic_meter() {
+    WEB_MIC_METER_STATE.with(|slot: &RefCell<WebMicMeterState>| {
+        if let Ok(mut guard) = slot.try_borrow_mut() {
+            guard.generation = guard.generation.saturating_add(1);
+            if let Some(src) = guard.source.take() {
+                let _: Result<(), JsValue> = src.disconnect();
+            }
+            if let Some(analyser) = guard.analyser.take() {
+                let _: Result<(), JsValue> = analyser.disconnect();
+            }
+            if let Some(stream) = guard.stream.take() {
+                stop_browser_media_stream(&stream);
+            }
+        }
+    });
+}
+
+/// Native no-op counterpart of `web_audio_stop_mic_meter`.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn web_audio_stop_mic_meter() {}
+
+/// Polls the live 60fps browser audio meter (`rms`, 8 bands, and active source), prioritizing active TTS output (Web Audio `AnalyserNode` or `speechSynthesis` cadence) over microphone input so mic silence never overwrites TTS metering.
+///
+/// # Returns
+///
+/// - `WebAudioMeterSample` - Live RMS energy, 8-band spectrum, and source tag (`Tts`, `Mic`, or `Silent`).
+#[cfg(target_arch = "wasm32")]
+#[must_use]
+pub fn web_audio_poll_meter() -> WebAudioMeterSample {
+    let tts_sample: Option<WebAudioMeterSample> =
+        WEB_TTS_STATE.with(|slot: &RefCell<WebTtsRuntimeState>| {
+            let Ok(mut guard) = slot.try_borrow_mut() else {
+                return None;
+            };
+            if !guard.speaking {
+                return None;
+            }
+            if let Some(analyser) = guard.tts_analyser.as_ref() {
+                return Some(web_read_analyser_sample(
+                    analyser,
+                    VoiceAudioMeterSource::Tts,
+                ));
+            }
+            if guard.synth_mode_active {
+                let elapsed_ms: f64 = (web_perf_now_ms() - guard.synth_started_ms).max(0.0);
+                if elapsed_ms > WEB_TTS_SYNTH_GRACE_MS
+                    && let Some(win) = window()
+                    && let Ok(synth) = win.speech_synthesis()
+                    && !synth.speaking()
+                    && !synth.pending()
+                {
+                    guard.speaking = false;
+                    guard.synth_mode_active = false;
+                    return None;
+                }
+                return Some(compute_synthetic_tts_cadence_sample(
+                    elapsed_ms,
+                    guard.synth_cadence_seed,
+                ));
+            }
+            None
+        });
+    if let Some(sample) = tts_sample {
+        return sample;
+    }
+    WEB_MIC_METER_STATE.with(|slot: &RefCell<WebMicMeterState>| {
+        let Ok(guard) = slot.try_borrow() else {
+            return WebAudioMeterSample::default();
+        };
+        if let Some(analyser) = guard.analyser.as_ref() {
+            web_read_analyser_sample(analyser, VoiceAudioMeterSource::Mic)
+        } else {
+            WebAudioMeterSample::default()
+        }
+    })
+}
+
+/// Native no-op counterpart of `web_audio_poll_meter`.
+///
+/// # Returns
+///
+/// - `WebAudioMeterSample` - Silent default meter sample on non-WebAssembly targets.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+pub fn web_audio_poll_meter() -> WebAudioMeterSample {
+    WebAudioMeterSample::default()
+}

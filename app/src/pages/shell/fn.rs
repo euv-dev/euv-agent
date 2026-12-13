@@ -188,16 +188,34 @@ pub fn compute_workspace_header_geometry(
     vp_mode: WorkspaceViewportMode,
     chrome_hidden: bool,
 ) -> (f32, Edges, f32, f32) {
-    let chrome: ResolvedChromeLayout = resolve_workspace_chrome_layout(vp, safe, chrome_hidden);
     let top_inset: f32 = safe.get_top().max(0.0);
     let left_inset: f32 = safe.get_left().max(0.0);
     let right_inset: f32 = safe.get_right().max(0.0);
+    let header_safe: SafeAreaInsets = if top_inset <= 0.5 && left_inset <= 0.5 && right_inset <= 0.5
+    {
+        SafeAreaInsets::default()
+    } else {
+        safe
+    };
+    let chrome: ResolvedChromeLayout =
+        resolve_workspace_chrome_layout(vp, header_safe, chrome_hidden);
     let mobile_bar_h: f32 = chrome.get_mobile_header_height();
     let mobile_bar_pad: Edges = chrome.get_mobile_header_padding();
     let div_l: f32 = chrome.get_top_divider_left_inset();
     let div_r: f32 = chrome.get_top_divider_right_inset();
     if vp_mode != WorkspaceViewportMode::Desktop || chrome.get_top_bar_in_safe_area() {
-        return (mobile_bar_h, mobile_bar_pad, div_l, div_r);
+        let min_mobile_h: f32 = if vp_mode == WorkspaceViewportMode::Mobile
+            && !chrome_hidden
+            && !chrome.get_top_bar_in_safe_area()
+        {
+            mobile_bar_pad.get_top()
+                + mobile_bar_pad.get_bottom()
+                + SHELL_MOBILE_TOUCH_TARGET_PX
+                + 4.0
+        } else {
+            mobile_bar_h
+        };
+        return (mobile_bar_h.max(min_mobile_h), mobile_bar_pad, div_l, div_r);
     }
     let desktop_corner_top: f32 = if top_inset <= 0.0 && mobile_bar_pad.get_top() > 0.0 {
         mobile_bar_pad.get_top()
@@ -270,7 +288,8 @@ fn attach_stage_safe_insets(
                         let layout: &mut LayoutStyle = node.get_mut_style().get_mut_layout();
                         if layout.get_padding() != next_pad {
                             let _: &mut LayoutStyle = layout.set_padding(next_pad);
-                            tree.mark_dirty(stage_node, DIRTY_LAYOUT | DIRTY_PAINT);
+                            let dirty_sub: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                            tree.mark_dirty(stage_node, dirty_sub | DIRTY_PAINT);
                         }
                     }
                 },
@@ -432,29 +451,87 @@ fn resolve_icon_action_btn_paint(
     (btn_bg, border, live_g.get_radius_md())
 }
 
-/// Mounts a square vector-icon action button with reactive `OutlineSurface` hover/press feedback, keyboard focusability, and a dynamic glyph resolver.
+/// Resolves the square logical button edge size for primary top-bar actions (`>= 44px` on Mobile, `32px` on Desktop/Tablet).
 ///
 /// # Arguments
 ///
-/// - `G` - Dynamic glyph resolver closure called during canvas painting (enables zero-remount Light/Dark Sun/Moon toggles).
+/// - `WorkspaceViewportMode` - Active responsive breakpoint tier.
+///
+/// # Returns
+///
+/// - `f32` - Square action button edge size in logical pixels.
+#[must_use]
+fn shell_action_btn_size_px(vp_mode: WorkspaceViewportMode) -> f32 {
+    if vp_mode == WorkspaceViewportMode::Mobile {
+        SHELL_MOBILE_TOUCH_TARGET_PX
+    } else {
+        SHELL_ICON_BTN_SIZE_PX
+    }
+}
+
+/// Resolves the square logical button edge size for modal and banner close buttons (`>= 44px` on compact `< 640px` viewports, `30px` on wider screens).
+///
+/// # Arguments
+///
+/// - `f32` - Active viewport logical width in pixels.
+///
+/// # Returns
+///
+/// - `f32` - Square close button edge size in logical pixels.
+#[must_use]
+fn shell_modal_close_btn_size_px(vp_width: f32) -> f32 {
+    if vp_width.is_finite() && vp_width < SHELL_MOBILE_SHEET_BREAKPOINT_PX {
+        SHELL_MOBILE_TOUCH_TARGET_PX
+    } else {
+        SHELL_ICON_BTN_SM_PX
+    }
+}
+
+/// Draws a crisp three-dot horizontal overflow glyph (`⋯`) centered inside `bounds`.
+///
+/// # Arguments
+///
+/// - `Rect` - Target logical bounding rectangle.
+/// - `&mut DisplayList` - Destination vector display list.
+/// - `Color` - Foreground dot fill color.
+fn draw_overflow_dots_glyph(bounds: Rect, dl: &mut DisplayList, color: Color) {
+    let min_side: f32 = bounds.get_width().min(bounds.get_height()).max(1.0);
+    let cx: f32 = bounds.get_x() + bounds.get_width() * 0.5;
+    let cy: f32 = bounds.get_y() + bounds.get_height() * 0.5;
+    let radius: f32 = (min_side * 0.11).clamp(1.25, 2.2);
+    let step: f32 = (min_side * 0.30).max(radius * 2.4);
+    for offset in [-step, 0.0, step].into_iter() {
+        dl.push(DrawCommand::Circle {
+            center: Point::new(cx + offset, cy),
+            radius,
+            color,
+        });
+    }
+}
+
+/// Mounts a persistent square vector action button whose painter resolves live theme colors without remounting.
+///
+/// # Arguments
+///
+/// - `P` - Custom painter closure receiving `(bounds, display_list, live_tokens)`.
 /// - `&str` - Accessible button label for screen readers and UI automation.
-/// - `f32` - Square button edge size in logical pixels (`32px` topbar / `30px` compact).
-/// - `ThemeTokens` - Active design tokens.
+/// - `f32` - Square button edge size in logical pixels.
+/// - `ThemeTokens` - Initial design tokens.
 /// - `F` - Click event handler closure.
 ///
 /// # Returns
 ///
-/// - `NodeId` - Mounted persistent square icon button handle.
+/// - `NodeId` - Mounted persistent square action button handle.
 #[must_use]
-fn mount_icon_action_btn_dynamic<G, F>(
-    glyph_fn: G,
+fn mount_custom_painted_action_btn<P, F>(
+    paint_fn: P,
     a11y_label: &str,
     size_px: f32,
     tokens: ThemeTokens,
     on_click: F,
 ) -> NodeId
 where
-    G: Fn(ThemeTokens) -> AppIconGlyph + 'static,
+    P: Fn(Rect, &mut DisplayList, ThemeTokens) + 'static,
     F: Fn(&Event) + 'static,
 {
     let init_tok: ThemeTokens = live_tokens_untracked(tokens);
@@ -491,9 +568,7 @@ where
     };
     let paint_glyph = move |bounds: Rect, dl: &mut DisplayList| {
         let live_tok: ThemeTokens = live_tokens_untracked(init_tok);
-        let fg: Color = live_tok.get_palette().get_foreground();
-        let glyph: AppIconGlyph = glyph_fn(live_tok);
-        draw_app_icon_glyph(glyph, bounds, dl, fg);
+        paint_fn(bounds, dl, live_tok);
     };
     let label_str: String = a11y_label.to_string();
     let mut ctx: Context = current_context();
@@ -592,6 +667,78 @@ where
         (),
     );
     btn_node
+}
+
+/// Mounts a persistent square vector-icon action button whose glyph and `OutlineSurface` paint update cleanly in place on theme switches with zero remounting.
+///
+/// # Arguments
+///
+/// - `G` - Closure resolving the active [`AppIconGlyph`] from live [`ThemeTokens`].
+/// - `&str` - Accessible button label for screen readers and UI automation.
+/// - `f32` - Square button edge size in logical pixels.
+/// - `ThemeTokens` - Initial design tokens.
+/// - `F` - Click event handler closure.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted persistent square icon button handle.
+#[must_use]
+fn mount_icon_action_btn_dynamic<G, F>(
+    glyph_fn: G,
+    a11y_label: &str,
+    size_px: f32,
+    tokens: ThemeTokens,
+    on_click: F,
+) -> NodeId
+where
+    G: Fn(ThemeTokens) -> AppIconGlyph + 'static,
+    F: Fn(&Event) + 'static,
+{
+    mount_custom_painted_action_btn(
+        move |bounds: Rect, dl: &mut DisplayList, live_tok: ThemeTokens| {
+            let fg: Color = live_tok.get_palette().get_foreground();
+            let glyph: AppIconGlyph = glyph_fn(live_tok);
+            draw_app_icon_glyph(glyph, bounds, dl, fg);
+        },
+        a11y_label,
+        size_px,
+        tokens,
+        on_click,
+    )
+}
+
+/// Mounts a persistent square header overflow (`⋯`) button with identical `OutlineSurface` hover, press, and theme transitions.
+///
+/// # Arguments
+///
+/// - `&str` - Accessible button label for screen readers and UI automation.
+/// - `f32` - Square button edge size in logical pixels.
+/// - `ThemeTokens` - Initial design tokens.
+/// - `F` - Click event handler closure.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted overflow button handle.
+#[must_use]
+fn mount_overflow_action_btn<F>(
+    a11y_label: &str,
+    size_px: f32,
+    tokens: ThemeTokens,
+    on_click: F,
+) -> NodeId
+where
+    F: Fn(&Event) + 'static,
+{
+    mount_custom_painted_action_btn(
+        |bounds: Rect, dl: &mut DisplayList, live_tok: ThemeTokens| {
+            let fg: Color = live_tok.get_palette().get_foreground();
+            draw_overflow_dots_glyph(bounds, dl, fg);
+        },
+        a11y_label,
+        size_px,
+        tokens,
+        on_click,
+    )
 }
 
 /// Mounts a compact square vector-icon action button with `OutlineSurface` hover/press feedback and accessible label.
@@ -715,20 +862,28 @@ pub(crate) fn mount_compact_config_modal(
     let pal: ThemePalette = init_tok.get_palette();
     let geo: ThemeGeometry = init_tok.get_geometry();
     let open: Signal<bool> = state.overlay_signal(layer);
+    let vp_sig: Signal<Size> = ctx.get_viewport_size();
     let safe_sig: Signal<SafeAreaInsets> = ctx.get_safe_area();
     let kb_vis_sig: Signal<bool> = ctx.get_keyboard_visible();
     let kb_h_sig: Signal<f32> = ctx.get_keyboard_height();
+    let init_vp_w: f32 = vp_sig.get_untracked().get_width();
+    let init_mobile_sheet: bool = init_vp_w < SHELL_MOBILE_SHEET_BREAKPOINT_PX;
     let init_safe: SafeAreaInsets = safe_sig.get_untracked();
     let init_bottom: f32 = effective_bottom_clearance(
         init_safe,
         kb_vis_sig.get_untracked(),
         kb_h_sig.get_untracked(),
     );
+    let init_pad_edge: f32 = if init_mobile_sheet {
+        SPACE_XS
+    } else {
+        SPACE_MD
+    };
     let init_safe_pad: Edges = Edges::new(
-        init_safe.get_top().max(0.0) + SPACE_MD,
-        init_safe.get_right().max(0.0) + SPACE_MD,
-        init_bottom + SPACE_MD,
-        init_safe.get_left().max(0.0) + SPACE_MD,
+        init_safe.get_top().max(0.0) + init_pad_edge,
+        init_safe.get_right().max(0.0) + init_pad_edge,
+        init_bottom + init_pad_edge,
+        init_safe.get_left().max(0.0) + init_pad_edge,
     );
     let st_close: AgentClientState = state.clone();
     let on_close = move |_: &Event| {
@@ -737,7 +892,7 @@ pub(crate) fn mount_compact_config_modal(
     let close_btn: NodeId = mount_icon_action_btn(
         AppIconGlyph::Close,
         EXP_BTN_CLOSE_MODAL,
-        SHELL_ICON_BTN_SM_PX,
+        shell_modal_close_btn_size_px(init_vp_w),
         init_tok,
         on_close,
     );
@@ -760,13 +915,18 @@ pub(crate) fn mount_compact_config_modal(
         _ => title.to_string(),
     };
     let title_text: String = title.to_string();
+    let init_hdr_h_pad: f32 = if init_mobile_sheet {
+        SPACE_MD
+    } else {
+        SPACE_LG
+    };
     let header_style: Style = style! {
         Width::Size(Length::Percent(100.0))
         Flex::Direction(FlexDirection::Row)
         Flex::AlignItems(AlignItems::Center)
         Flex::JustifyContent(JustifyContent::SpaceBetween)
         Space::Gap(Length::Number(SPACE_SM))
-        Space::Padding(Edges::new(SPACE_SM, SPACE_LG, SPACE_SM, SPACE_LG))
+        Space::Padding(Edges::new(SPACE_SM, init_hdr_h_pad, SPACE_SM, init_hdr_h_pad))
         Paint::Background(pal.get_card())
         Flex::Shrink(FlexFactor::None)
     };
@@ -787,12 +947,17 @@ pub(crate) fn mount_compact_config_modal(
             tokens: init_tok
         }
     };
+    let init_body_pad: f32 = if init_mobile_sheet {
+        SPACE_MD
+    } else {
+        SPACE_LG
+    };
     let body_wrap_style: Style = style! {
         Width::Size(Length::Percent(100.0))
         Flex::Shrink(FlexFactor::One)
         Height::Min(Length::Number(0.0))
         Flex::Direction(FlexDirection::Column)
-        Space::Padding(Edges::all(SPACE_LG))
+        Space::Padding(Edges::all(init_body_pad))
         Paint::Background(pal.get_card())
         Layout::Overflow(Overflow::Scroll)
     };
@@ -823,14 +988,34 @@ pub(crate) fn mount_compact_config_modal(
         Flex::JustifyContent(JustifyContent::Center)
         Flex::AlignItems(AlignItems::Center)
     };
+    let init_dialog_w: Length = if init_mobile_sheet {
+        Length::Percent(SHELL_MOBILE_SHEET_WIDTH_PERCENT)
+    } else {
+        Length::Percent(92.0)
+    };
+    let init_dialog_max_w: Length = if init_mobile_sheet {
+        Length::Percent(100.0)
+    } else {
+        Length::Number(SHELL_CONFIG_MODAL_MAX_WIDTH_PX)
+    };
+    let init_dialog_max_h: Length = if init_mobile_sheet {
+        Length::Percent(SHELL_MOBILE_SHEET_MAX_H_PERCENT)
+    } else {
+        Length::Percent(84.0)
+    };
+    let init_dialog_radius: f32 = if init_mobile_sheet {
+        geo.get_radius_lg()
+    } else {
+        geo.get_radius_xl()
+    };
     let dialog_style: Style = style! {
-        Width::Size(Length::Percent(92.0))
-        Width::Max(Length::Number(SHELL_CONFIG_MODAL_MAX_WIDTH_PX))
-        Height::Max(Length::Percent(84.0))
+        Width::Size(init_dialog_w)
+        Width::Max(init_dialog_max_w)
+        Height::Max(init_dialog_max_h)
         Flex::Direction(FlexDirection::Column)
         Paint::Background(pal.get_card())
         Paint::Border(Border::new(geo.get_border_width(), pal.get_border()))
-        Paint::Radius(Length::Number(geo.get_radius_xl()))
+        Paint::Radius(Length::Number(init_dialog_radius))
         Layout::Overflow(Overflow::Hidden)
         Paint::Shadow(geo.get_shadow_lg())
     };
@@ -955,19 +1140,91 @@ pub(crate) fn mount_compact_config_modal(
         });
         let _: Effect = Effect::new(move || {
             let safe: SafeAreaInsets = safe_sig.get();
+            let live_vp_w: f32 = vp_sig.get().get_width();
+            let is_mobile_sheet: bool = live_vp_w < SHELL_MOBILE_SHEET_BREAKPOINT_PX;
             let bottom: f32 = effective_bottom_clearance(safe, kb_vis_sig.get(), kb_h_sig.get());
+            let pad_edge: f32 = if is_mobile_sheet { SPACE_XS } else { SPACE_MD };
             let next_pad: Edges = Edges::new(
-                safe.get_top().max(0.0) + SPACE_MD,
-                safe.get_right().max(0.0) + SPACE_MD,
-                bottom + SPACE_MD,
-                safe.get_left().max(0.0) + SPACE_MD,
+                safe.get_top().max(0.0) + pad_edge,
+                safe.get_right().max(0.0) + pad_edge,
+                bottom + pad_edge,
+                safe.get_left().max(0.0) + pad_edge,
             );
+            let next_dialog_w: Length = if is_mobile_sheet {
+                Length::Percent(SHELL_MOBILE_SHEET_WIDTH_PERCENT)
+            } else {
+                Length::Percent(92.0)
+            };
+            let next_dialog_max_w: Length = if is_mobile_sheet {
+                Length::Percent(100.0)
+            } else {
+                Length::Number(SHELL_CONFIG_MODAL_MAX_WIDTH_PX)
+            };
+            let next_dialog_max_h: Length = if is_mobile_sheet {
+                Length::Percent(SHELL_MOBILE_SHEET_MAX_H_PERCENT)
+            } else {
+                Length::Percent(84.0)
+            };
+            let next_hdr_h_pad: f32 = if is_mobile_sheet { SPACE_MD } else { SPACE_LG };
+            let next_hdr_pad: Edges =
+                Edges::new(SPACE_SM, next_hdr_h_pad, SPACE_SM, next_hdr_h_pad);
+            let next_body_pad: Edges = Edges::all(next_hdr_h_pad);
+            let next_close_sz: Length = Length::Number(shell_modal_close_btn_size_px(live_vp_w));
+            let live_geo: ThemeGeometry = live_tokens_untracked(init_tok).get_geometry();
+            let next_radius: f32 = if is_mobile_sheet {
+                live_geo.get_radius_lg()
+            } else {
+                live_geo.get_radius_xl()
+            };
             handle_safe.with_write(
                 |tree: &mut SceneTree| {
                     if let Some(node) = tree.get_node_mut(backdrop) {
-                        let _: &mut LayoutStyle =
-                            node.get_mut_style().get_mut_layout().set_padding(next_pad);
-                        tree.mark_dirty(backdrop, DIRTY_LAYOUT | DIRTY_PAINT);
+                        let layout: &mut LayoutStyle = node.get_mut_style().get_mut_layout();
+                        if layout.get_padding() != next_pad {
+                            let _: &mut LayoutStyle = layout.set_padding(next_pad);
+                            tree.mark_dirty(backdrop, DIRTY_LAYOUT | DIRTY_PAINT);
+                        }
+                    }
+                    if let Some(node) = tree.get_node_mut(dialog) {
+                        let layout: &mut LayoutStyle = node.get_mut_style().get_mut_layout();
+                        if layout.get_width() != next_dialog_w
+                            || layout.get_max_width() != next_dialog_max_w
+                            || layout.get_max_height() != next_dialog_max_h
+                        {
+                            let _: &mut LayoutStyle = layout
+                                .set_width(next_dialog_w)
+                                .set_max_width(next_dialog_max_w)
+                                .set_max_height(next_dialog_max_h);
+                            let _: &mut PaintStyle = node
+                                .get_mut_style()
+                                .get_mut_paint()
+                                .set_radius(CornerRadius::all(next_radius));
+                            tree.mark_dirty(dialog, DIRTY_LAYOUT | DIRTY_PAINT);
+                        }
+                    }
+                    if let Some(node) = tree.get_node_mut(header_row) {
+                        let layout: &mut LayoutStyle = node.get_mut_style().get_mut_layout();
+                        if layout.get_padding() != next_hdr_pad {
+                            let _: &mut LayoutStyle = layout.set_padding(next_hdr_pad);
+                            tree.mark_dirty(header_row, DIRTY_LAYOUT | DIRTY_PAINT);
+                        }
+                    }
+                    if let Some(node) = tree.get_node_mut(body_wrap) {
+                        let layout: &mut LayoutStyle = node.get_mut_style().get_mut_layout();
+                        if layout.get_padding() != next_body_pad {
+                            let _: &mut LayoutStyle = layout.set_padding(next_body_pad);
+                            tree.mark_dirty(body_wrap, DIRTY_LAYOUT | DIRTY_PAINT);
+                        }
+                    }
+                    if let Some(node) = tree.get_node_mut(close_btn) {
+                        let layout: &mut LayoutStyle = node.get_mut_style().get_mut_layout();
+                        if layout.get_width() != next_close_sz
+                            || layout.get_height() != next_close_sz
+                        {
+                            let _: &mut LayoutStyle =
+                                layout.set_width(next_close_sz).set_height(next_close_sz);
+                            tree.mark_dirty(close_btn, DIRTY_LAYOUT | DIRTY_PAINT);
+                        }
                     }
                 },
                 (),
@@ -2790,11 +3047,17 @@ fn mount_new_chat_target_picker_overlay(state: &AgentClientState, tokens: ThemeT
         let lp: ThemePalette = live_tok.get_palette();
         let lg: ThemeGeometry = live_tok.get_geometry();
         let pcs: Vec<PairedPcProfile> = paired_sig.get();
+        let picker_close_sz: f32 = shell_modal_close_btn_size_px(
+            current_context()
+                .get_viewport_size()
+                .get_untracked()
+                .get_width(),
+        );
         let st_close: AgentClientState = st_build.clone();
         let close_btn: NodeId = mount_icon_action_btn(
             AppIconGlyph::Close,
             SHELL_PICKER_CLOSE_A11Y,
-            SHELL_ICON_BTN_SM_PX,
+            picker_close_sz,
             live_tok,
             move |_: &Event| {
                 let _: bool = st_close
@@ -3325,19 +3588,373 @@ fn mount_new_chat_target_picker_overlay(state: &AgentClientState, tokens: ThemeT
     backdrop
 }
 
-/// Mounts the unified Codex-style top header bar adapting cleanly to `Desktop`, `Tablet`, `Mobile`, and iPhone Duo postures via `EuvChromeLayoutPolicy`, with the Euv brand mark and clickable title returning to Chat home.
+/// Mounts one interactive action row inside the top header overflow (`⋯`) popover menu.
+///
+/// # Arguments
+///
+/// - `AppIconGlyph` - Leading vector icon glyph for the action.
+/// - `&str` - Visible row label text.
+/// - `&str` - Accessible button label matching the action constant.
+/// - `ThemeTokens` - Active design tokens.
+/// - `F` - Click handler closure executed when the row is activated.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted overflow menu item row handle.
+#[must_use]
+fn mount_header_overflow_item<F>(
+    glyph: AppIconGlyph,
+    label_text: &str,
+    a11y_label: &str,
+    tokens: ThemeTokens,
+    on_click: F,
+) -> NodeId
+where
+    F: Fn(&Event) + 'static,
+{
+    let pal: ThemePalette = tokens.get_palette();
+    let geo: ThemeGeometry = tokens.get_geometry();
+    let idle: SurfaceColors =
+        pal.interaction_colors(InteractionRole::GhostSurface, false, false, false);
+    let hov: SurfaceColors =
+        pal.interaction_colors(InteractionRole::GhostSurface, false, true, false);
+    let icon_fg: Color = pal.get_foreground();
+    let icon_style: Style = style! {
+        Width::Size(Length::Number(SHELL_TOPBAR_ICON_PX))
+        Height::Size(Length::Number(SHELL_TOPBAR_ICON_PX))
+        Flex::Shrink(FlexFactor::None)
+        Interact::PointerEvents(PointerEvents::None)
+    };
+    let text_style: Style = style! {
+        Text::Size(Length::Number(geo.get_font_body()))
+        Text::Weight(FontWeight::Medium)
+        Text::Color(pal.get_foreground())
+        Flex::Grow(FlexFactor::One)
+        Flex::Shrink(FlexFactor::One)
+        Width::Min(Length::Number(0.0))
+        Layout::Overflow(Overflow::Hidden)
+        Text::Overflow(TextOverflow::Ellipsis)
+        Interact::PointerEvents(PointerEvents::None)
+    };
+    let row_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Height::Size(Length::Number(SHELL_OVERFLOW_MENU_ITEM_H_PX))
+        Flex::Direction(FlexDirection::Row)
+        Flex::AlignItems(AlignItems::Center)
+        Space::Gap(Length::Number(SPACE_SM))
+        Space::Padding(Edges::new(0.0, SPACE_MD, 0.0, SPACE_MD))
+        Paint::Radius(Length::Number(geo.get_radius_md()))
+        Paint::Background(idle.get_bg())
+        Interact::Cursor(CursorIcon::Pointer)
+        Flex::Shrink(FlexFactor::None)
+    };
+    let hover_paint: PaintStyle = style! {
+        Paint::Radius(Length::Number(geo.get_radius_md()))
+        Paint::Background(hov.get_bg())
+    }
+    .get_paint();
+    let paint_icon = move |bounds: Rect, dl: &mut DisplayList| {
+        draw_app_icon_glyph(glyph, bounds, dl, icon_fg);
+    };
+    let label_owned: String = label_text.to_string();
+    let a11y_owned: String = a11y_label.to_string();
+    let item_node: NodeId = view! {
+        row {
+            style: row_style
+            role: A11yRole::Button
+            a11y_label: a11y_owned
+            on_click: on_click
+            canvas {
+                style: icon_style
+                painter: paint_icon
+            }
+            text {
+                style: text_style
+                { label_owned }
+            }
+        }
+    };
+    let ctx: Context = current_context();
+    ctx.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            if let Some(node) = tree.get_node_mut(item_node) {
+                let _: &mut SceneNode = node.set_hover_style(Some(hover_paint));
+                let _: &mut InteractionState = node.get_mut_interaction().set_focusable(true);
+            }
+        },
+        (),
+    );
+    item_node
+}
+
+/// Mounts the compact top-right header overflow (`⋯`) popover housing secondary actions (`Export`, `Command Palette`, `Theme`, and `Files` on Mobile) with click-outside and `Escape` dismissal.
+///
+/// # Arguments
+///
+/// - `&AgentClientState` - Shared reactive client state.
+/// - `Signal<bool>` - Reactive open/closed flag for the overflow popover.
+/// - `WorkspaceViewportMode` - Active responsive breakpoint tier.
+/// - `ThemeTokens` - Initial design tokens.
+/// - `Signal<Size>` - Reactive viewport size signal.
+/// - `Signal<SafeAreaInsets>` - Reactive safe-area inset signal.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted fixed-position popover portal handle.
+#[must_use]
+fn mount_header_overflow_popover(
+    state: &AgentClientState,
+    open_sig: Signal<bool>,
+    vp_mode: WorkspaceViewportMode,
+    tokens: ThemeTokens,
+    vp_sig: Signal<Size>,
+    safe_sig: Signal<SafeAreaInsets>,
+) -> NodeId {
+    let mut ctx: Context = current_context();
+    let init_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let pal: ThemePalette = init_tok.get_palette();
+    let geo: ThemeGeometry = init_tok.get_geometry();
+    let init_vp: Size = vp_sig.get_untracked();
+    let init_safe: SafeAreaInsets = safe_sig.get_untracked();
+    let (init_hdr_h, _, _, _): (f32, Edges, f32, f32) =
+        compute_workspace_header_geometry(init_vp, init_safe, vp_mode, false);
+    let init_top: f32 = init_hdr_h + 6.0;
+    let init_right: f32 = init_safe.get_right().max(0.0) + SPACE_SM;
+    let snaps_sig: Signal<Vec<PluginStatusSnapshot>> = state.get_plugin_snapshots();
+    let st_menu: AgentClientState = state.clone();
+    let build_items = move || -> Vec<NodeId> {
+        if !open_sig.get() {
+            return Vec::new();
+        }
+        let live_tok: ThemeTokens = use_live_tokens(init_tok);
+        let snaps: Vec<PluginStatusSnapshot> = snaps_sig.get();
+        let mut items: Vec<NodeId> = Vec::with_capacity(4);
+        let explorer_on: bool = snaps.iter().any(|s: &PluginStatusSnapshot| {
+            s.get_manifest().get_id() == PLUGIN_ID_BUILTIN_EXPLORER && s.get_enabled()
+        });
+        if vp_mode == WorkspaceViewportMode::Mobile && explorer_on {
+            let st_files: AgentClientState = st_menu.clone();
+            let item: NodeId = mount_header_overflow_item(
+                AppIconGlyph::Files,
+                SHELL_BTN_FILES,
+                SHELL_BTN_FILES,
+                live_tok,
+                move |_: &Event| {
+                    let _: bool = open_sig.set_if_changed(false);
+                    st_files.toggle_overlay(OverlayLayer::MobileFilesDrawer);
+                },
+            );
+            items.push(item);
+        }
+        let st_export: AgentClientState = st_menu.clone();
+        let export_item: NodeId = mount_header_overflow_item(
+            AppIconGlyph::Export,
+            SHELL_BTN_EXPORT,
+            SHELL_BTN_EXPORT,
+            live_tok,
+            move |_: &Event| {
+                let _: bool = open_sig.set_if_changed(false);
+                st_export.push_overlay(OverlayLayer::ExportModal);
+            },
+        );
+        items.push(export_item);
+        let palette_on: bool = snaps.iter().any(|s: &PluginStatusSnapshot| {
+            s.get_manifest().get_id() == PLUGIN_ID_BUILTIN_COMMAND_PALETTE && s.get_enabled()
+        });
+        if palette_on {
+            let st_pal: AgentClientState = st_menu.clone();
+            let pal_item: NodeId = mount_header_overflow_item(
+                AppIconGlyph::Palette,
+                SHELL_BTN_PALETTE,
+                SHELL_BTN_PALETTE,
+                live_tok,
+                move |_: &Event| {
+                    let _: bool = open_sig.set_if_changed(false);
+                    st_pal.toggle_overlay(OverlayLayer::CommandPalette);
+                },
+            );
+            items.push(pal_item);
+        }
+        let is_dark: bool = live_tok.get_mode() == ThemeMode::Dark;
+        let theme_glyph: AppIconGlyph = if is_dark {
+            AppIconGlyph::Sun
+        } else {
+            AppIconGlyph::Moon
+        };
+        let theme_label: &str = if is_dark {
+            SHELL_OVERFLOW_THEME_LIGHT
+        } else {
+            SHELL_OVERFLOW_THEME_DARK
+        };
+        let st_theme: AgentClientState = st_menu.clone();
+        let theme_item: NodeId = mount_header_overflow_item(
+            theme_glyph,
+            theme_label,
+            SHELL_BTN_THEME,
+            live_tok,
+            move |_: &Event| {
+                let _: bool = open_sig.set_if_changed(false);
+                st_theme.toggle_theme_mode();
+            },
+        );
+        items.push(theme_item);
+        items
+    };
+    let card_style: Style = style! {
+        Layout::Position(Position::Absolute)
+        Space::Inset(Inset::new(Some(init_top), Some(init_right), None, None))
+        Width::Size(Length::Number(SHELL_OVERFLOW_MENU_WIDTH_PX))
+        Flex::Direction(FlexDirection::Column)
+        Space::Gap(Length::Number(2.0))
+        Space::Padding(Edges::all(SPACE_XS))
+        Paint::Background(pal.get_card())
+        Paint::Border(Border::new(geo.get_border_width(), pal.get_border()))
+        Paint::Radius(Length::Number(geo.get_radius_lg()))
+        Paint::Shadow(geo.get_shadow_lg())
+    };
+    let portal_style: Style = style! {
+        Layout::Position(Position::Fixed)
+        Space::Inset(Inset::new(Some(0.0), Some(0.0), Some(0.0), Some(0.0)))
+        Width::Size(Length::Percent(100.0))
+        Height::Size(Length::Percent(100.0))
+        Layout::ZIndex(ZIndex::Layer(SHELL_OVERFLOW_MENU_Z_INDEX))
+        Layout::Display(Display::None)
+        Interact::PointerEvents(PointerEvents::None)
+        Interact::StopScroll(Toggle::On)
+    };
+    let mut card_node: NodeId = NodeId::default();
+    let backdrop: NodeId = view! {
+        portal {
+            style: portal_style
+            column {
+                node_ref: card_node
+                style: card_style
+                role: A11yRole::Group
+                a11y_label: SHELL_OVERFLOW_MENU_A11Y.to_string()
+                bind_children: build_items
+            }
+        }
+    };
+    ctx.on_pointer_down(backdrop, move |ev: &Event| {
+        if ev.get_target() == backdrop {
+            let _: bool = open_sig.set_if_changed(false);
+        }
+    });
+    ctx.on_key(card_node, move |ev: &Event| {
+        if matches!(
+            ev.get_kind(),
+            EventKind::KeyDown(KeyCode::Escape | KeyCode::Back, _)
+        ) && open_sig.get_untracked()
+        {
+            let _: bool = open_sig.set_if_changed(false);
+        }
+    });
+    let h_open: SceneHandle = ctx.get_scene().clone();
+    let h_pos: SceneHandle = ctx.get_scene().clone();
+    let h_theme: SceneHandle = ctx.get_scene().clone();
+    let (pop_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        let _: Effect = Effect::new(move || {
+            let is_open: bool = open_sig.get();
+            let desired_display: Display = if is_open {
+                Display::Flex
+            } else {
+                Display::None
+            };
+            let desired_ptr: PointerEvents = if is_open {
+                PointerEvents::Auto
+            } else {
+                PointerEvents::None
+            };
+            h_open.with_write(
+                |tree: &mut SceneTree| {
+                    if let Some(node) = tree.get_node_mut(backdrop) {
+                        let layout_changed: bool =
+                            node.style_ref().get_layout().get_display() != desired_display;
+                        let ptr_changed: bool =
+                            node.style_ref().get_paint().get_pointer_events() != desired_ptr;
+                        if layout_changed || ptr_changed {
+                            let _: &mut LayoutStyle = node
+                                .get_mut_style()
+                                .get_mut_layout()
+                                .set_display(desired_display);
+                            let _: &mut PaintStyle = node
+                                .get_mut_style()
+                                .get_mut_paint()
+                                .set_pointer_events(desired_ptr);
+                            let dirty_sub: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                            tree.mark_dirty(backdrop, dirty_sub | DIRTY_PAINT);
+                        }
+                    }
+                    if !is_open {
+                        tree.clear_subtree_hover(backdrop);
+                    }
+                },
+                (),
+            );
+        });
+        let _: Effect = Effect::new(move || {
+            let live_vp: Size = vp_sig.get();
+            let live_safe: SafeAreaInsets = safe_sig.get();
+            let (hdr_h, _, _, _): (f32, Edges, f32, f32) =
+                compute_workspace_header_geometry(live_vp, live_safe, vp_mode, false);
+            let next_top: f32 = hdr_h + 6.0;
+            let next_right: f32 = live_safe.get_right().max(0.0) + SPACE_SM;
+            h_pos.with_write(
+                |tree: &mut SceneTree| {
+                    if let Some(node) = tree.get_node_mut(card_node) {
+                        let layout: &mut LayoutStyle = node.get_mut_style().get_mut_layout();
+                        let _: &mut LayoutStyle =
+                            layout.set_top(Some(next_top)).set_right(Some(next_right));
+                        tree.mark_dirty(card_node, DIRTY_LAYOUT | DIRTY_PAINT);
+                    }
+                },
+                (),
+            );
+        });
+        Effect::new(move || {
+            let live_tok: ThemeTokens = use_live_tokens(init_tok);
+            let lp: ThemePalette = live_tok.get_palette();
+            let lg: ThemeGeometry = live_tok.get_geometry();
+            h_theme.with_write(
+                |tree: &mut SceneTree| {
+                    if let Some(node) = tree.get_node_mut(card_node) {
+                        let _: &mut PaintStyle = node
+                            .get_mut_style()
+                            .get_mut_paint()
+                            .set_background(Some(lp.get_card()))
+                            .set_border(Border::new(lg.get_border_width(), lp.get_border()))
+                            .set_radius(CornerRadius::all(lg.get_radius_lg()))
+                            .set_shadow(Some(lg.get_shadow_lg()));
+                        tree.mark_dirty(card_node, DIRTY_PAINT);
+                    }
+                },
+                (),
+            );
+        })
+    });
+    ctx.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            mark_theme_owned(tree, &[card_node]);
+            tree.attach_scope(backdrop, pop_scope);
+        },
+        (),
+    );
+    backdrop
+}
+
+/// Mounts the calm icon-first top workspace header aligned 1:1 with `euv-example`, with reactive safe-area insets and at most 3 right-side actions (`New Chat`, `Files` on Desktop/Tablet, and compact Overflow `⋯` menu).
 ///
 /// # Arguments
 ///
 /// - `&AgentClientState` - Shared reactive client state.
 /// - `ThemeTokens` - Active design tokens.
 /// - `WorkspaceViewportMode` - Active responsive breakpoint tier.
-/// - `Size` - Active logical viewport size in dp.
-/// - `SafeAreaInsets` - Active hardware safe-area insets.
+/// - `Size` - Initial logical viewport size in dp.
+/// - `SafeAreaInsets` - Initial hardware safe-area insets.
 ///
 /// # Returns
 ///
-/// - `NodeId` - Mounted header bar handle.
+/// - `(NodeId, NodeId)` - Pair `(header_bar_portal, overflow_menu_portal)` mounted as siblings so the overflow popover stacks above workspace chrome.
 #[must_use]
 pub(crate) fn mount_workspace_header(
     state: &AgentClientState,
@@ -3345,25 +3962,22 @@ pub(crate) fn mount_workspace_header(
     vp_mode: WorkspaceViewportMode,
     init_vp: Size,
     init_safe: SafeAreaInsets,
-) -> NodeId {
+) -> (NodeId, NodeId) {
     let init_tok: ThemeTokens = live_tokens_untracked(tokens);
     let pal: ThemePalette = init_tok.get_palette();
     let geo: ThemeGeometry = init_tok.get_geometry();
-    let st_ctx: AgentClientState = state.clone();
+    let action_btn_sz: f32 = shell_action_btn_size_px(vp_mode);
     let active_vid_sig: Signal<String> = state.get_active_plugin_view_id();
     let snaps_title_sig: Signal<Vec<PluginStatusSnapshot>> = state.get_plugin_snapshots();
-    let active_thread_sig: Signal<String> = state.get_active_thread_id();
-    let threads_sig: Signal<Vec<AgentConversationThread>> = state.get_threads();
+    let active_thread_title_sig: Signal<String> = state.get_active_thread_title();
     let build_context_title = move || -> Vec<NodeId> {
         let live_tok: ThemeTokens = use_live_tokens(tokens);
         let lp: ThemePalette = live_tok.get_palette();
-        let _active_tid: String = active_thread_sig.get();
-        let _threads: Vec<AgentConversationThread> = threads_sig.get();
         let active_vid: String = active_vid_sig.get();
-        let snaps: Vec<PluginStatusSnapshot> = snaps_title_sig.get();
         let context_label: String = if active_vid == VIEW_ID_CORE_CHAT {
-            st_ctx.active_thread_title()
+            active_thread_title_sig.get()
         } else {
+            let snaps: Vec<PluginStatusSnapshot> = snaps_title_sig.get();
             snaps
                 .iter()
                 .find_map(|snap: &PluginStatusSnapshot| {
@@ -3403,6 +4017,11 @@ pub(crate) fn mount_workspace_header(
     } else {
         SHELL_BRAND_BADGE_SIZE_PX
     };
+    let brand_target_h: f32 = if vp_mode == WorkspaceViewportMode::Mobile {
+        SHELL_MOBILE_TOUCH_TARGET_PX
+    } else {
+        SHELL_BRAND_TARGET_H_PX
+    };
     let brand_badge: NodeId = mount_brand_logo_badge(tokens, brand_badge_px);
     let title_host_style: Style = style! {
         Flex::Direction(FlexDirection::Row)
@@ -3422,7 +4041,7 @@ pub(crate) fn mount_workspace_header(
     let home_hov: SurfaceColors =
         pal.interaction_colors(InteractionRole::GhostSurface, false, true, false);
     let home_btn_style: Style = style! {
-        Height::Size(Length::Number(SHELL_BRAND_TARGET_H_PX))
+        Height::Size(Length::Number(brand_target_h))
         Flex::Direction(FlexDirection::Row)
         Flex::AlignItems(AlignItems::Center)
         Space::Gap(Length::Number(SPACE_SM))
@@ -3533,7 +4152,7 @@ pub(crate) fn mount_workspace_header(
     let history_btn: NodeId = mount_icon_action_btn(
         left_glyph,
         SHELL_BTN_HISTORY,
-        SHELL_ICON_BTN_SIZE_PX,
+        action_btn_sz,
         tokens,
         on_left_toggle,
     );
@@ -3563,53 +4182,41 @@ pub(crate) fn mount_workspace_header(
             bind_children: build_yolo_indicator
         }
     };
-    let st_theme: AgentClientState = state.clone();
-    let on_theme = move |_: &Event| {
-        st_theme.toggle_theme_mode();
+    let overflow_open_sig: Signal<bool> = Signal::new(false);
+    let st_new_top: AgentClientState = state.clone();
+    let on_new_top = move |_: &Event| {
+        let _: bool = overflow_open_sig.set_if_changed(false);
+        st_new_top.request_new_chat_from_plus_button();
+        if !st_new_top.get_new_chat_target_picker_open().get_untracked() {
+            navigate_home_to_chat(&st_new_top);
+        }
     };
-    let theme_btn: NodeId = mount_icon_action_btn_dynamic(
-        |live_tok: ThemeTokens| {
-            if live_tok.get_mode() == ThemeMode::Dark {
-                AppIconGlyph::Sun
-            } else {
-                AppIconGlyph::Moon
-            }
-        },
-        SHELL_BTN_THEME,
-        SHELL_ICON_BTN_SIZE_PX,
+    let new_chat_btn: NodeId = mount_icon_action_btn(
+        AppIconGlyph::Plus,
+        SHELL_BTN_NEW_CHAT,
+        action_btn_sz,
         init_tok,
-        on_theme,
+        on_new_top,
     );
     let right_open_sig: Signal<bool> = state.get_right_pane_open();
     let snaps_hdr_sig: Signal<Vec<PluginStatusSnapshot>> = state.get_plugin_snapshots();
     let st_hdr_plugins: AgentClientState = state.clone();
-    let build_plugin_header_btns = move || -> Vec<NodeId> {
+    let build_files_header_btn = move || -> Vec<NodeId> {
+        if vp_mode == WorkspaceViewportMode::Mobile {
+            return Vec::new();
+        }
         let live_tok: ThemeTokens = use_live_tokens(tokens);
         let snaps: Vec<PluginStatusSnapshot> = snaps_hdr_sig.get();
-        let mut btns: Vec<NodeId> = Vec::new();
-        let palette_on: bool = snaps.iter().any(|s: &PluginStatusSnapshot| {
-            s.get_manifest().get_id() == PLUGIN_ID_BUILTIN_COMMAND_PALETTE && s.get_enabled()
-        });
-        if palette_on {
-            let st_pal: AgentClientState = st_hdr_plugins.clone();
-            let on_palette = move |_: &Event| {
-                st_pal.toggle_overlay(OverlayLayer::CommandPalette);
-            };
-            let pal_btn: NodeId = mount_icon_action_btn(
-                AppIconGlyph::Palette,
-                SHELL_BTN_PALETTE,
-                SHELL_ICON_BTN_SIZE_PX,
-                live_tok,
-                on_palette,
-            );
-            btns.push(pal_btn);
-        }
         let explorer_on: bool = snaps.iter().any(|s: &PluginStatusSnapshot| {
             s.get_manifest().get_id() == PLUGIN_ID_BUILTIN_EXPLORER && s.get_enabled()
         });
-        if explorer_on {
-            let st_right_toggle: AgentClientState = st_hdr_plugins.clone();
-            let on_right_toggle = move |_: &Event| match vp_mode {
+        if !explorer_on {
+            return Vec::new();
+        }
+        let st_right_toggle: AgentClientState = st_hdr_plugins.clone();
+        let on_right_toggle = move |_: &Event| {
+            let _: bool = overflow_open_sig.set_if_changed(false);
+            match vp_mode {
                 WorkspaceViewportMode::Desktop => {
                     let cur: bool = right_open_sig.get_untracked();
                     let _: bool = right_open_sig.set_if_changed(!cur);
@@ -3617,29 +4224,38 @@ pub(crate) fn mount_workspace_header(
                 WorkspaceViewportMode::Tablet | WorkspaceViewportMode::Mobile => {
                     st_right_toggle.toggle_overlay(OverlayLayer::MobileFilesDrawer);
                 }
-            };
-            let files_btn: NodeId = mount_icon_action_btn(
-                AppIconGlyph::Files,
-                SHELL_BTN_FILES,
-                SHELL_ICON_BTN_SIZE_PX,
-                live_tok,
-                on_right_toggle,
-            );
-            btns.push(files_btn);
-        }
-        btns
+            }
+        };
+        let files_btn: NodeId = mount_icon_action_btn(
+            AppIconGlyph::Files,
+            SHELL_BTN_FILES,
+            action_btn_sz,
+            live_tok,
+            on_right_toggle,
+        );
+        vec![files_btn]
     };
-    let plugin_hdr_slot_style: Style = style! {
+    let files_hdr_slot_style: Style = style! {
         Flex::Direction(FlexDirection::Row)
         Flex::AlignItems(AlignItems::Center)
         Space::Gap(Length::Number(SPACE_XS))
     };
-    let plugin_hdr_slot: NodeId = view! {
+    let files_hdr_slot: NodeId = view! {
         row {
-            style: plugin_hdr_slot_style
-            bind_children: build_plugin_header_btns
+            style: files_hdr_slot_style
+            bind_children: build_files_header_btn
         }
     };
+    let on_overflow_toggle = move |_: &Event| {
+        let cur: bool = overflow_open_sig.get_untracked();
+        let _: bool = overflow_open_sig.set_if_changed(!cur);
+    };
+    let overflow_btn: NodeId = mount_overflow_action_btn(
+        SHELL_BTN_MORE_ACTIONS,
+        action_btn_sz,
+        init_tok,
+        on_overflow_toggle,
+    );
     let left_group_style: Style = style! {
         Flex::Direction(FlexDirection::Row)
         Flex::AlignItems(AlignItems::Center)
@@ -3669,18 +4285,6 @@ pub(crate) fn mount_workspace_header(
         Paint::Background(pal.get_card())
         Flex::Shrink(FlexFactor::None)
     };
-    let st_export: AgentClientState = state.clone();
-    let on_export_click = move |_: &Event| {
-        st_export.push_overlay(OverlayLayer::ExportModal);
-    };
-    let export_btn: NodeId = mount_icon_action_btn(
-        AppIconGlyph::Export,
-        SHELL_BTN_EXPORT,
-        SHELL_ICON_BTN_SIZE_PX,
-        init_tok,
-        on_export_click,
-    );
-    let mut right_group_node: NodeId = NodeId::default();
     let header_row: NodeId = view! {
         row {
             style: header_style
@@ -3690,38 +4294,22 @@ pub(crate) fn mount_workspace_header(
                 { brand_node }
             }
             row {
-                node_ref: right_group_node
                 style: right_group_style
                 { yolo_slot }
-                { export_btn }
-                { theme_btn }
-                { plugin_hdr_slot }
+                { new_chat_btn }
+                { files_hdr_slot }
+                { overflow_btn }
             }
         }
     };
-    if vp_mode != WorkspaceViewportMode::Desktop {
-        let st_new_top: AgentClientState = state.clone();
-        let on_new_top = move |_: &Event| {
-            st_new_top.request_new_chat_from_plus_button();
-            if !st_new_top.get_new_chat_target_picker_open().get_untracked() {
-                navigate_home_to_chat(&st_new_top);
-            }
-        };
-        let top_plus_btn: NodeId = mount_icon_action_btn(
-            AppIconGlyph::Plus,
-            SHELL_BTN_NEW_CHAT,
-            SHELL_ICON_BTN_SIZE_PX,
-            init_tok,
-            on_new_top,
-        );
-        let ctx_plus: Context = current_context();
-        ctx_plus.get_scene().with_write(
-            |tree: &mut SceneTree| {
-                tree.append_child(right_group_node, top_plus_btn);
-            },
-            (),
-        );
-    }
+    let overflow_popover: NodeId = mount_header_overflow_popover(
+        state,
+        overflow_open_sig,
+        vp_mode,
+        init_tok,
+        vp_hdr_sig,
+        safe_sig,
+    );
     let ctx_hdr: Context = current_context();
     let handle_hdr_safe: SceneHandle = ctx_hdr.get_scene().clone();
     let handle_hdr_theme: SceneHandle = ctx_hdr.get_scene().clone();
@@ -3813,20 +4401,23 @@ pub(crate) fn mount_workspace_header(
             let next_div_pad: Edges = Edges::new(0.0, next_div_r, 0.0, next_div_l);
             handle_hdr_safe.with_write(
                 |tree: &mut SceneTree| {
+                    let dirty_sub: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                    let dirty_all: u16 = dirty_sub | DIRTY_PAINT;
                     if let Some(node) = tree.get_node_mut(header_row) {
                         let layout: &mut LayoutStyle = node.get_mut_style().get_mut_layout();
                         let _: &mut LayoutStyle = layout
                             .set_height(Length::Number(next_h))
                             .set_padding(next_pad);
-                        tree.mark_dirty(header_row, DIRTY_LAYOUT | DIRTY_PAINT);
+                        tree.mark_dirty(header_row, dirty_all);
                     }
                     if let Some(node) = tree.get_node_mut(div_wrap) {
                         let _: &mut LayoutStyle = node
                             .get_mut_style()
                             .get_mut_layout()
                             .set_padding(next_div_pad);
-                        tree.mark_dirty(div_wrap, DIRTY_LAYOUT | DIRTY_PAINT);
+                        tree.mark_dirty(div_wrap, dirty_all);
                     }
+                    tree.mark_dirty(header_wrap, dirty_all);
                 },
                 (),
             );
@@ -3840,6 +4431,9 @@ pub(crate) fn mount_workspace_header(
                     && hdr_prefs_sig.get().get_auto_hide_chrome_on_scroll()
                     && hdr_view_sig.get().as_str() == VIEW_ID_CORE_CHAT
                     && !hdr_kb_sig.get());
+            if should_hide {
+                let _: bool = overflow_open_sig.set_if_changed(false);
+            }
             let desired_display: Display = if should_hide {
                 Display::None
             } else {
@@ -3877,7 +4471,7 @@ pub(crate) fn mount_workspace_header(
         },
         (),
     );
-    header_wrap
+    (header_wrap, overflow_popover)
 }
 
 /// Mounts the unified Center Stage combining Chat, Code Viewer/Editor, Terminal/YOLO, Swarm, and Progressive Rules inside one page.
@@ -3988,10 +4582,15 @@ pub(crate) fn mount_center_stage(
         let on_dismiss = move |_: &Event| {
             st_dismiss.dismiss_export_notice();
         };
+        let dismiss_sz: f32 = if is_compact {
+            SHELL_MOBILE_TOUCH_TARGET_PX
+        } else {
+            SHELL_ICON_BTN_SM_PX
+        };
         let close_btn: NodeId = mount_icon_action_btn(
             AppIconGlyph::Close,
             SHELL_BTN_DISMISS_EXPORT,
-            SHELL_ICON_BTN_SM_PX,
+            dismiss_sz,
             live_tok,
             on_dismiss,
         );
@@ -4046,6 +4645,10 @@ pub(crate) fn mount_center_stage(
     };
     let safe_stage_sig: Signal<SafeAreaInsets> = ctx.get_safe_area();
     let vp_stage_sig: Signal<Size> = ctx.get_viewport_size();
+    let stage_chrome_sig: Signal<bool> = state.get_chrome_hidden();
+    let stage_prefs_sig: Signal<UserPreferences> = state.get_user_preferences();
+    let stage_kb_sig: Signal<bool> = ctx.get_keyboard_visible();
+    let stage_is_mobile_platform: bool = state.active_device_platform().is_mobile();
     let init_stage_vid: String = active_vid_sig.get_untracked();
     let (init_stage_hdr_h, _, _, _): (f32, Edges, f32, f32) = compute_workspace_header_geometry(
         vp_stage_sig.get_untracked(),
@@ -4080,8 +4683,13 @@ pub(crate) fn mount_center_stage(
             let vid_now: String = active_vid_sig.get();
             let vp_now: Size = vp_stage_sig.get();
             let safe_now: SafeAreaInsets = safe_stage_sig.get();
+            let chrome_hidden_now: bool = stage_is_mobile_platform
+                && stage_chrome_sig.get()
+                && stage_prefs_sig.get().get_auto_hide_chrome_on_scroll()
+                && vid_now.as_str() == VIEW_ID_CORE_CHAT
+                && !stage_kb_sig.get();
             let (hdr_h_now, _, _, _): (f32, Edges, f32, f32) =
-                compute_workspace_header_geometry(vp_now, safe_now, vp_mode, false);
+                compute_workspace_header_geometry(vp_now, safe_now, vp_mode, chrome_hidden_now);
             let next_top: f32 = if vid_now.as_str() == VIEW_ID_CORE_CHAT {
                 0.0
             } else {
@@ -4094,7 +4702,8 @@ pub(crate) fn mount_center_stage(
                         let layout: &mut LayoutStyle = node.get_mut_style().get_mut_layout();
                         if layout.get_padding() != next_pad {
                             let _: &mut LayoutStyle = layout.set_padding(next_pad);
-                            tree.mark_dirty(stage_node, DIRTY_LAYOUT | DIRTY_PAINT);
+                            let dirty_sub: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                            tree.mark_dirty(stage_node, dirty_sub | DIRTY_PAINT);
                         }
                     }
                 },
@@ -5025,6 +5634,116 @@ fn mount_pane_body_row(state: &AgentClientState, initial_padding: Edges) -> Node
     row_node
 }
 
+/// Mutates a workspace pane node's `Display`, optional logical width, and top clearance padding in place without remounting its subtree.
+///
+/// # Arguments
+///
+/// - `&mut SceneTree` - Active mutable scene tree.
+/// - `NodeId` - Target pane or divider node handle.
+/// - `bool` - Whether the node should be visible (`Display::Flex`) or collapsed (`Display::None`).
+/// - `Option<f32>` - Optional logical width override in pixels (`None` keeps existing width).
+/// - `Option<f32>` - Optional top clearance padding override in pixels (`None` keeps existing padding).
+fn sync_pane_node_layout(
+    tree: &mut SceneTree,
+    node_id: NodeId,
+    visible: bool,
+    width_px: Option<f32>,
+    top_pad_px: Option<f32>,
+) {
+    let desired_display: Display = if visible {
+        Display::Flex
+    } else {
+        Display::None
+    };
+    if let Some(node) = tree.get_node_mut(node_id) {
+        let layout: &mut LayoutStyle = node.get_mut_style().get_mut_layout();
+        let mut changed: bool = false;
+        if layout.get_display() != desired_display {
+            let _: &mut LayoutStyle = layout.set_display(desired_display);
+            changed = true;
+        }
+        if let Some(w_px) = width_px {
+            let next_w: Length = Length::Number(w_px);
+            if layout.get_width() != next_w {
+                let _: &mut LayoutStyle = layout.set_width(next_w);
+                changed = true;
+            }
+        }
+        if let Some(top_px) = top_pad_px {
+            let next_pad: Edges = Edges::new(top_px.max(0.0), 0.0, 0.0, 0.0);
+            if layout.get_padding() != next_pad {
+                let _: &mut LayoutStyle = layout.set_padding(next_pad);
+                changed = true;
+            }
+        }
+        if changed {
+            let dirty_sub: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+            tree.mark_dirty(node_id, dirty_sub | DIRTY_PAINT);
+        }
+    }
+}
+
+/// Attaches a reactive top-padding scope onto a mobile workspace wrapper so its header offset stays synchronized across orientation changes, safe-area updates, and scroll-to-hide chrome transitions.
+///
+/// # Arguments
+///
+/// - `NodeId` - Mobile pane wrapper node receiving top header clearance padding.
+/// - `&AgentClientState` - Shared reactive client state supplying scroll-hide chrome and active view signals.
+/// - `Signal<Size>` - Reactive viewport size signal.
+/// - `Signal<SafeAreaInsets>` - Reactive safe-area inset signal.
+/// - `Signal<bool>` - Soft keyboard visibility signal.
+fn attach_reactive_mobile_top_padding(
+    target_node: NodeId,
+    state: &AgentClientState,
+    vp_sig: Signal<Size>,
+    safe_sig: Signal<SafeAreaInsets>,
+    kb_vis_sig: Signal<bool>,
+) {
+    let chrome_hidden_sig: Signal<bool> = state.get_chrome_hidden();
+    let prefs_sig: Signal<UserPreferences> = state.get_user_preferences();
+    let active_vid_sig: Signal<String> = state.get_active_plugin_view_id();
+    let is_mobile_platform: bool = state.active_device_platform().is_mobile();
+    let ctx: Context = current_context();
+    let handle: SceneHandle = ctx.get_scene().clone();
+    let (pad_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        Effect::new(move || {
+            let vp_now: Size = vp_sig.get();
+            let safe_now: SafeAreaInsets = safe_sig.get();
+            let chrome_hidden_now: bool = is_mobile_platform
+                && chrome_hidden_sig.get()
+                && prefs_sig.get().get_auto_hide_chrome_on_scroll()
+                && active_vid_sig.get().as_str() == VIEW_ID_CORE_CHAT
+                && !kb_vis_sig.get();
+            let (hdr_h_now, _, _, _): (f32, Edges, f32, f32) = compute_workspace_header_geometry(
+                vp_now,
+                safe_now,
+                WorkspaceViewportMode::Mobile,
+                chrome_hidden_now,
+            );
+            let next_pad: Edges = Edges::new(hdr_h_now.max(0.0), 0.0, 0.0, 0.0);
+            handle.with_write(
+                |tree: &mut SceneTree| {
+                    if let Some(node) = tree.get_node_mut(target_node) {
+                        let layout: &mut LayoutStyle = node.get_mut_style().get_mut_layout();
+                        if layout.get_padding() != next_pad {
+                            let _: &mut LayoutStyle = layout.set_padding(next_pad);
+                            let dirty_sub: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                            tree.mark_dirty(target_node, dirty_sub | DIRTY_PAINT);
+                        }
+                    }
+                },
+                (),
+            );
+        })
+    });
+    ctx.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.attach_scope(target_node, pad_scope);
+        },
+        (),
+    );
+}
+
 /// Mounts a docked split read-only code viewer column and its leading vertical divider for Desktop and Tablet layouts.
 ///
 /// # Arguments
@@ -5177,151 +5896,232 @@ pub(crate) fn render_agent_root(state: &AgentClientState) -> NodeId {
         let vp_mode: WorkspaceViewportMode = vp_mode_sig.get();
         let vp: Size = vp_sig.get_untracked();
         let safe: SafeAreaInsets = safe_area_sig.get_untracked();
-        let header: NodeId = mount_workspace_header(&st_shell, live_tok, vp_mode, vp, safe);
+        let (header, header_overflow): (NodeId, NodeId) =
+            mount_workspace_header(&st_shell, live_tok, vp_mode, vp, safe);
         let init_stage_pad: Edges = compute_workspace_stage_insets(vp, safe, false);
         match vp_mode {
             WorkspaceViewportMode::Desktop => {
-                let show_left: bool = left_open_sig.get();
-                let show_code: bool = code_open_sig.get() && explorer_enabled_sig.get();
-                let allow_tree_with_code: bool =
-                    !show_code || vp.get_width() >= SHELL_DESKTOP_HIDE_TREE_WHEN_CODE_BELOW_PX;
-                let show_right: bool =
-                    right_open_sig.get() && explorer_enabled_sig.get() && allow_tree_with_code;
+                let init_explorer_on: bool = explorer_enabled_sig.get_untracked();
+                let init_show_left: bool = left_open_sig.get_untracked();
+                let init_show_code: bool = code_open_sig.get_untracked() && init_explorer_on;
+                let init_allow_tree: bool =
+                    !init_show_code || vp.get_width() >= SHELL_DESKTOP_HIDE_TREE_WHEN_CODE_BELOW_PX;
+                let init_show_right: bool =
+                    right_open_sig.get_untracked() && init_explorer_on && init_allow_tree;
                 let body_row: NodeId = mount_pane_body_row(&st_shell, init_stage_pad);
                 attach_stage_safe_insets(body_row, vp_sig, safe_area_sig);
-                let left_w: f32 = if show_code {
+                let init_left_w: f32 = if init_show_code {
                     SHELL_DESKTOP_SIDEBAR_MIN_PX
                 } else {
                     sidebar_w_sig
-                        .get()
+                        .get_untracked()
                         .clamp(SHELL_DESKTOP_SIDEBAR_MIN_PX, SHELL_DESKTOP_SIDEBAR_MAX_PX)
                 };
-                let (desk_hdr_h, _, _, _): (f32, Edges, f32, f32) =
-                    compute_workspace_header_geometry(
-                        vp,
-                        safe_area_sig.get_untracked(),
-                        vp_mode,
-                        false,
-                    );
-                let left_nodes: Option<(NodeId, NodeId)> = if show_left {
-                    let left_wrap_style: Style = style! {
-                        Width::Size(Length::Number(left_w))
-                        Height::Size(Length::Percent(100.0))
-                        Space::Padding(Edges::new(desk_hdr_h, 0.0, 0.0, 0.0))
-                        Flex::Shrink(FlexFactor::None)
-                    };
-                    let inner: NodeId = view! {
-                        HistoryPane {
-                            state: st_shell.clone()
-                            tokens: live_tok
-                        }
-                    };
-                    let wrap: NodeId = view! {
-                        column {
-                            style: left_wrap_style
-                            { inner }
-                        }
-                    };
-                    let divider: NodeId = view! {
-                        { EuvDivider::vertical(live_tok) }
-                    };
-                    Some((wrap, divider))
-                } else {
-                    None
+                let (init_desk_hdr_h, _, _, _): (f32, Edges, f32, f32) =
+                    compute_workspace_header_geometry(vp, safe, vp_mode, false);
+                let left_wrap_style: Style = style! {
+                    if init_show_left { Layout::Display(Display::Flex) } else { Layout::Display(Display::None) }
+                    Width::Size(Length::Number(init_left_w))
+                    Height::Size(Length::Percent(100.0))
+                    Space::Padding(Edges::new(init_desk_hdr_h, 0.0, 0.0, 0.0))
+                    Flex::Shrink(FlexFactor::None)
+                };
+                let left_inner: NodeId = view! {
+                    HistoryPane {
+                        state: st_shell.clone()
+                        tokens: live_tok
+                    }
+                };
+                let left_wrap: NodeId = view! {
+                    column {
+                        style: left_wrap_style
+                        { left_inner }
+                    }
+                };
+                let left_div: NodeId = view! {
+                    { EuvDivider::vertical(live_tok) }
                 };
                 let center_node: NodeId =
                     mount_center_stage(&st_shell, live_tok, vp_mode, vp.get_height());
-                let tree_w: f32 = if show_code {
+                let init_tree_w: f32 = if init_show_code {
                     SHELL_DESKTOP_FILES_SPLIT_WIDTH_PX
                 } else {
                     SHELL_DESKTOP_FILES_WIDTH_PX
                 };
-                let right_nodes: Option<(NodeId, NodeId)> = if show_right {
-                    let right_wrap_style: Style = style! {
-                        Width::Size(Length::Number(tree_w))
-                        Height::Size(Length::Percent(100.0))
-                        Space::Padding(Edges::new(desk_hdr_h, 0.0, 0.0, 0.0))
-                        Flex::Shrink(FlexFactor::None)
-                    };
-                    let inner: NodeId = view! {
-                        CodeTreePane {
-                            state: st_shell.clone()
-                            tokens: live_tok
-                        }
-                    };
-                    let wrap: NodeId = view! {
-                        column {
-                            style: right_wrap_style
-                            { inner }
-                        }
-                    };
-                    let divider: NodeId = view! {
-                        { EuvDivider::vertical(live_tok) }
-                    };
-                    Some((divider, wrap))
-                } else {
-                    None
+                let right_wrap_style: Style = style! {
+                    if init_show_right { Layout::Display(Display::Flex) } else { Layout::Display(Display::None) }
+                    Width::Size(Length::Number(init_tree_w))
+                    Height::Size(Length::Percent(100.0))
+                    Space::Padding(Edges::new(init_desk_hdr_h, 0.0, 0.0, 0.0))
+                    Flex::Shrink(FlexFactor::None)
                 };
-                let code_nodes: Option<(NodeId, NodeId)> = if show_code {
-                    Some(mount_docked_code_split(
-                        &st_shell, live_tok, 1.15, desk_hdr_h,
-                    ))
-                } else {
-                    None
+                let right_inner: NodeId = view! {
+                    CodeTreePane {
+                        state: st_shell.clone()
+                        tokens: live_tok
+                    }
                 };
+                let right_wrap: NodeId = view! {
+                    column {
+                        style: right_wrap_style
+                        { right_inner }
+                    }
+                };
+                let right_div: NodeId = view! {
+                    { EuvDivider::vertical(live_tok) }
+                };
+                let (code_div, code_wrap): (NodeId, NodeId) =
+                    mount_docked_code_split(&st_shell, live_tok, 1.15, init_desk_hdr_h);
                 let mut cur_ctx: Context = current_context();
+                let desk_scene: SceneHandle = cur_ctx.get_scene().clone();
                 cur_ctx.get_scene().with_write(
                     |tree: &mut SceneTree| {
-                        if let Some((left_n, left_div)) = left_nodes {
-                            tree.append_child(body_row, left_n);
-                            tree.append_child(body_row, left_div);
-                        }
-                        tree.append_child(body_row, center_node);
-                        if let Some((right_div, right_n)) = right_nodes {
-                            tree.append_child(body_row, right_div);
-                            tree.append_child(body_row, right_n);
-                        }
-                        if let Some((code_div, code_n)) = code_nodes {
-                            tree.append_child(body_row, code_div);
-                            tree.append_child(body_row, code_n);
-                        }
+                        sync_pane_node_layout(tree, left_div, init_show_left, None, None);
+                        sync_pane_node_layout(tree, right_div, init_show_right, None, None);
+                        sync_pane_node_layout(tree, code_div, init_show_code, None, None);
+                        sync_pane_node_layout(
+                            tree,
+                            code_wrap,
+                            init_show_code,
+                            None,
+                            Some(init_desk_hdr_h),
+                        );
+                        tree.append_children(
+                            body_row,
+                            &[
+                                left_wrap,
+                                left_div,
+                                center_node,
+                                right_div,
+                                right_wrap,
+                                code_div,
+                                code_wrap,
+                            ],
+                        );
+                    },
+                    (),
+                );
+                let (desk_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+                    Effect::new(move || {
+                        let exp_on: bool = explorer_enabled_sig.get();
+                        let show_left: bool = left_open_sig.get();
+                        let show_code: bool = code_open_sig.get() && exp_on;
+                        let vp_now: Size = vp_sig.get();
+                        let safe_now: SafeAreaInsets = safe_area_sig.get();
+                        let allow_tree: bool = !show_code
+                            || vp_now.get_width() >= SHELL_DESKTOP_HIDE_TREE_WHEN_CODE_BELOW_PX;
+                        let show_right: bool = right_open_sig.get() && exp_on && allow_tree;
+                        let left_w: f32 = if show_code {
+                            SHELL_DESKTOP_SIDEBAR_MIN_PX
+                        } else {
+                            sidebar_w_sig
+                                .get()
+                                .clamp(SHELL_DESKTOP_SIDEBAR_MIN_PX, SHELL_DESKTOP_SIDEBAR_MAX_PX)
+                        };
+                        let tree_w: f32 = if show_code {
+                            SHELL_DESKTOP_FILES_SPLIT_WIDTH_PX
+                        } else {
+                            SHELL_DESKTOP_FILES_WIDTH_PX
+                        };
+                        let (hdr_h_now, _, _, _): (f32, Edges, f32, f32) =
+                            compute_workspace_header_geometry(vp_now, safe_now, vp_mode, false);
+                        desk_scene.with_write(
+                            |tree: &mut SceneTree| {
+                                sync_pane_node_layout(
+                                    tree,
+                                    left_wrap,
+                                    show_left,
+                                    Some(left_w),
+                                    Some(hdr_h_now),
+                                );
+                                sync_pane_node_layout(tree, left_div, show_left, None, None);
+                                sync_pane_node_layout(tree, right_div, show_right, None, None);
+                                sync_pane_node_layout(
+                                    tree,
+                                    right_wrap,
+                                    show_right,
+                                    Some(tree_w),
+                                    Some(hdr_h_now),
+                                );
+                                sync_pane_node_layout(tree, code_div, show_code, None, None);
+                                sync_pane_node_layout(
+                                    tree,
+                                    code_wrap,
+                                    show_code,
+                                    None,
+                                    Some(hdr_h_now),
+                                );
+                            },
+                            (),
+                        );
+                    })
+                });
+                cur_ctx.get_scene().with_write(
+                    |tree: &mut SceneTree| {
+                        tree.attach_scope(body_row, desk_scope);
                     },
                     (),
                 );
                 attach_edge_swipe_open_gestures(&mut cur_ctx, body_row, &st_shell, vp_sig);
-                vec![body_row, header]
+                vec![body_row, header, header_overflow]
             }
             WorkspaceViewportMode::Tablet => {
-                let show_code: bool = code_open_sig.get() && explorer_enabled_sig.get();
+                let init_show_code: bool =
+                    code_open_sig.get_untracked() && explorer_enabled_sig.get_untracked();
                 let body_row: NodeId = mount_pane_body_row(&st_shell, init_stage_pad);
                 attach_stage_safe_insets(body_row, vp_sig, safe_area_sig);
                 let center_node: NodeId =
                     mount_center_stage(&st_shell, live_tok, vp_mode, vp.get_height());
-                let (tab_hdr_h, _, _, _): (f32, Edges, f32, f32) =
-                    compute_workspace_header_geometry(
-                        vp,
-                        safe_area_sig.get_untracked(),
-                        vp_mode,
-                        false,
-                    );
-                let code_nodes: Option<(NodeId, NodeId)> = if show_code {
-                    Some(mount_docked_code_split(&st_shell, live_tok, 1.0, tab_hdr_h))
-                } else {
-                    None
-                };
+                let (init_tab_hdr_h, _, _, _): (f32, Edges, f32, f32) =
+                    compute_workspace_header_geometry(vp, safe, vp_mode, false);
+                let (code_div, code_wrap): (NodeId, NodeId) =
+                    mount_docked_code_split(&st_shell, live_tok, 1.0, init_tab_hdr_h);
                 let mut cur_ctx: Context = current_context();
+                let tab_scene: SceneHandle = cur_ctx.get_scene().clone();
                 cur_ctx.get_scene().with_write(
                     |tree: &mut SceneTree| {
-                        tree.append_child(body_row, center_node);
-                        if let Some((code_div, code_n)) = code_nodes {
-                            tree.append_child(body_row, code_div);
-                            tree.append_child(body_row, code_n);
-                        }
+                        sync_pane_node_layout(tree, code_div, init_show_code, None, None);
+                        sync_pane_node_layout(
+                            tree,
+                            code_wrap,
+                            init_show_code,
+                            None,
+                            Some(init_tab_hdr_h),
+                        );
+                        tree.append_children(body_row, &[center_node, code_div, code_wrap]);
+                    },
+                    (),
+                );
+                let (tab_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+                    Effect::new(move || {
+                        let show_code: bool = code_open_sig.get() && explorer_enabled_sig.get();
+                        let vp_now: Size = vp_sig.get();
+                        let safe_now: SafeAreaInsets = safe_area_sig.get();
+                        let (hdr_h_now, _, _, _): (f32, Edges, f32, f32) =
+                            compute_workspace_header_geometry(vp_now, safe_now, vp_mode, false);
+                        tab_scene.with_write(
+                            |tree: &mut SceneTree| {
+                                sync_pane_node_layout(tree, code_div, show_code, None, None);
+                                sync_pane_node_layout(
+                                    tree,
+                                    code_wrap,
+                                    show_code,
+                                    None,
+                                    Some(hdr_h_now),
+                                );
+                            },
+                            (),
+                        );
+                    })
+                });
+                cur_ctx.get_scene().with_write(
+                    |tree: &mut SceneTree| {
+                        tree.attach_scope(body_row, tab_scope);
                     },
                     (),
                 );
                 attach_edge_swipe_open_gestures(&mut cur_ctx, body_row, &st_shell, vp_sig);
-                vec![body_row, header]
+                vec![body_row, header, header_overflow]
             }
             WorkspaceViewportMode::Mobile => {
                 let vp_h: f32 = vp.get_height();
@@ -5330,22 +6130,19 @@ pub(crate) fn render_agent_root(state: &AgentClientState) -> NodeId {
                 let mob_scene: SceneHandle = current_context().get_scene().clone();
                 let prev_mob_key: Rc<RefCell<Option<(MobileWorkspacePane, String)>>> =
                     Rc::new(RefCell::new(None));
-                let (mob_hdr_h, _, _, _): (f32, Edges, f32, f32) =
-                    compute_workspace_header_geometry(
-                        vp,
-                        safe_area_sig.get_untracked(),
-                        vp_mode,
-                        false,
-                    );
                 let build_mobile_body = move || -> Vec<NodeId> {
                     let pane: MobileWorkspacePane = mobile_pane_sig.get();
+                    let cur_vp: Size = vp_sig.get_untracked();
+                    let cur_safe: SafeAreaInsets = safe_area_sig.get_untracked();
+                    let (init_mob_hdr_h, _, _, _): (f32, Edges, f32, f32) =
+                        compute_workspace_header_geometry(cur_vp, cur_safe, vp_mode, false);
                     let (cur_vid, child): (String, NodeId) = match pane {
                         MobileWorkspacePane::History => {
                             let cur_tok: ThemeTokens = live_tokens_untracked(live_tok);
                             let hist_wrap_style: Style = style! {
                                 Width::Size(Length::Percent(100.0))
                                 Height::Size(Length::Percent(100.0))
-                                Space::Padding(Edges::new(mob_hdr_h, 0.0, 0.0, 0.0))
+                                Space::Padding(Edges::new(init_mob_hdr_h, 0.0, 0.0, 0.0))
                                 Flex::Direction(FlexDirection::Column)
                             };
                             let inner: NodeId = view! {
@@ -5354,15 +6151,20 @@ pub(crate) fn render_agent_root(state: &AgentClientState) -> NodeId {
                                     tokens: cur_tok
                                 }
                             };
-                            (
-                                String::new(),
-                                view! {
-                                    column {
-                                        style: hist_wrap_style
-                                        { inner }
-                                    }
-                                },
-                            )
+                            let hist_wrap: NodeId = view! {
+                                column {
+                                    style: hist_wrap_style
+                                    { inner }
+                                }
+                            };
+                            attach_reactive_mobile_top_padding(
+                                hist_wrap,
+                                &st_m,
+                                vp_sig,
+                                safe_area_sig,
+                                kb_vis_sig,
+                            );
+                            (String::new(), hist_wrap)
                         }
                         MobileWorkspacePane::Chat | MobileWorkspacePane::Tools => {
                             let vid: String = active_vid_m.get();
@@ -5386,15 +6188,23 @@ pub(crate) fn render_agent_root(state: &AgentClientState) -> NodeId {
                                 let non_chat_style: Style = style! {
                                     Width::Size(Length::Percent(100.0))
                                     Height::Size(Length::Percent(100.0))
-                                    Space::Padding(Edges::new(mob_hdr_h, 0.0, 0.0, 0.0))
+                                    Space::Padding(Edges::new(init_mob_hdr_h, 0.0, 0.0, 0.0))
                                     Flex::Direction(FlexDirection::Column)
                                 };
-                                view! {
+                                let non_chat_wrap: NodeId = view! {
                                     column {
                                         style: non_chat_style
                                         { inner }
                                     }
-                                }
+                                };
+                                attach_reactive_mobile_top_padding(
+                                    non_chat_wrap,
+                                    &st_m,
+                                    vp_sig,
+                                    safe_area_sig,
+                                    kb_vis_sig,
+                                );
+                                non_chat_wrap
                             };
                             (vid, wrapped)
                         }
@@ -5460,7 +6270,7 @@ pub(crate) fn render_agent_root(state: &AgentClientState) -> NodeId {
                 attach_stage_safe_insets(mobile_body, vp_sig, safe_area_sig);
                 let mut cur_ctx: Context = current_context();
                 attach_edge_swipe_open_gestures(&mut cur_ctx, mobile_body, &st_shell, vp_sig);
-                vec![mobile_body, header]
+                vec![mobile_body, header, header_overflow]
             }
         }
     };
@@ -5666,6 +6476,7 @@ pub(crate) fn render_agent_root(state: &AgentClientState) -> NodeId {
                 .unwrap_or_else(|| VCALL_TITLE.to_string());
             let body: NodeId = view! {
                 VoiceCallOverlay {
+                    state: st.clone()
                     snapshot_sig: st.get_voice_call_snapshot()
                     speaker_sig: st.get_voice_call_speaker_enabled()
                     audio_route_sig: st.get_voice_call_audio_route()

@@ -45,6 +45,15 @@ pub const VCALL_A11Y_MINI_MUTE: &str = "Quick toggle call mute";
 /// Accessible label for the floating mini-pill quick red End Call button.
 pub const VCALL_A11Y_MINI_END: &str = "Quick end active voice call";
 
+/// Accessible label for the live voice call status indicator pill.
+pub const VCALL_A11Y_STATUS_BADGE: &str = "Voice call status";
+
+/// Number of logarithmic audio spectrum bands driving directional orb modulation.
+pub const VCALL_ORB_BAND_COUNT: usize = 8;
+
+/// High-resolution angular perimeter point count per smooth anti-aliased orb contour (`>= 128`).
+pub const VCALL_ORB_PERIMETER_POINTS: usize = 128;
+
 /// Accessible label for the animated GPU Voice Orb canvas.
 pub(crate) const VCALL_A11Y_ORB: &str = "Live voice energy orb";
 
@@ -147,20 +156,190 @@ pub(crate) const VCALL_CAPTION_MAX_CHARS: usize = 160;
 /// Full circle angle in radians (`2 * PI`) for organic harmonic orb wave geometry.
 pub(crate) const VCALL_TAU: f32 = 6.283_185_5;
 
-/// Number of smoothly stepped concentric atmospheric glow layers preventing radial banding.
-pub(crate) const VCALL_ORB_GLOW_LAYERS: usize = 14;
+/// Minimum clamped physics step delta in seconds preventing degenerate zero-step divisions.
+pub(crate) const VCALL_ORB_MIN_DT_SECS: f32 = 0.000_1;
 
-/// Number of angular perimeter samples per closed organic harmonic fluid contour.
-pub(crate) const VCALL_ORB_WAVE_SEGMENTS: usize = 64;
+/// Maximum clamped physics step delta in seconds preventing huge jumps after tab/app resume.
+pub(crate) const VCALL_ORB_MAX_DT_SECS: f32 = 0.05;
+
+/// Reference animation cadence in frames per second for dt-normalized spring damping.
+pub(crate) const VCALL_ORB_FRAME_HZ: f32 = 60.0;
+
+/// Fast RMS energy attack smoothing factor at 60fps (`~0.35`).
+pub(crate) const VCALL_ORB_ATTACK_COEFF: f32 = 0.35;
+
+/// Smooth fluid RMS energy release smoothing factor at 60fps (`~0.09`).
+pub(crate) const VCALL_ORB_RELEASE_COEFF: f32 = 0.09;
+
+/// Fast per-band spectrum attack smoothing factor at 60fps (`~0.38`).
+pub(crate) const VCALL_ORB_BAND_ATTACK_COEFF: f32 = 0.38;
+
+/// Smooth per-band spectrum release smoothing factor at 60fps (`~0.11`).
+pub(crate) const VCALL_ORB_BAND_RELEASE_COEFF: f32 = 0.11;
+
+/// Smooth state transition crossfade speed (`~220ms` full morph between call states).
+pub(crate) const VCALL_ORB_STATE_BLEND_RATE: f32 = 4.6;
+
+/// Smooth exponential damping factor for state personality weights (`speaking`, `thinking`, `muted`).
+pub(crate) const VCALL_ORB_MODE_DAMP_COEFF: f32 = 0.14;
+
+/// Resting core sphere radius fraction of available orb stage radius (`48%`).
+pub(crate) const VCALL_ORB_BASE_RADIUS_RATIO: f32 = 0.48;
+
+/// Dynamic core radius gain during active user speech (`+28%` relative sphere growth at full RMS).
+pub(crate) const VCALL_ORB_SCALE_BOOST_MIC: f32 = 0.135;
+
+/// Dynamic core radius gain during active AI TTS speech (`+38%` relative sphere growth at full RMS).
+pub(crate) const VCALL_ORB_SCALE_BOOST_TTS: f32 = 0.182;
+
+/// Minimum clamped core sphere radius fraction of available stage radius.
+pub(crate) const VCALL_ORB_MIN_CORE_RATIO: f32 = 0.44;
+
+/// Maximum clamped core sphere radius fraction ensuring outer harmonic waves never clip bounds.
+pub(crate) const VCALL_ORB_MAX_CORE_RATIO: f32 = 0.70;
 
 /// Crisp glass core rim highlight stroke width in logical pixels.
-pub(crate) const VCALL_ORB_RIM_STROKE_PX: f32 = 1.2;
+pub(crate) const VCALL_ORB_RIM_STROKE_PX: f32 = 1.4;
 
-/// Number of subdivided arc segments along the upper-left glass specular rim catchlight.
-pub(crate) const VCALL_ORB_SPEC_ARC_STEPS: usize = 12;
+/// Number of subdivided arc segments along the tapered specular rim catchlight and thinking comet.
+pub(crate) const VCALL_ORB_SPEC_ARC_STEPS: usize = 32;
 
-/// Minimum RGB channel spread identifying a chromatic theme primary versus an achromatic neutral primary.
-pub(crate) const VCALL_ORB_CHROMA_THRESHOLD: u8 = 28;
+/// Fixed logical height of the top-bar live voice call status pill preventing layout jitter.
+pub(crate) const VCALL_STATUS_PILL_HEIGHT_PX: f32 = 28.0;
+
+/// Circular diameter of the live colored state indicator dot inside the top-bar status pill.
+pub(crate) const VCALL_STATUS_DOT_PX: f32 = 7.0;
+
+/// Deep ocean sapphire base for `Listening` mode on dark surfaces.
+pub(crate) const VCALL_ORB_LISTEN_DEEP_DARK: Color = Color::rgb(3, 83, 164);
+
+/// Vivid ocean blue base for `Listening` mode on light surfaces.
+pub(crate) const VCALL_ORB_LISTEN_DEEP_LIGHT: Color = Color::rgb(2, 103, 193);
+
+/// Vivid sky azure midtone for `Listening` mode.
+pub(crate) const VCALL_ORB_LISTEN_MID: Color = Color::rgb(14, 165, 233);
+
+/// Luminous sky-cyan highlight for `Listening` mode.
+pub(crate) const VCALL_ORB_LISTEN_BRIGHT: Color = Color::rgb(125, 211, 252);
+
+/// Primary flowing cloud ribbon tint for `Listening` mode.
+pub(crate) const VCALL_ORB_LISTEN_RIBBON_A: Color = Color::rgb(56, 189, 248);
+
+/// Secondary oceanic cloud ribbon tint for `Listening` mode.
+pub(crate) const VCALL_ORB_LISTEN_RIBBON_B: Color = Color::rgb(2, 132, 199);
+
+/// Crisp glacier-white specular highlight for `Listening` mode.
+pub(crate) const VCALL_ORB_LISTEN_SPEC: Color = Color::rgb(240, 249, 255);
+
+/// Rich cobalt-cyan base for `Speaking` mode.
+pub(crate) const VCALL_ORB_SPEAK_DEEP: Color = Color::rgb(2, 132, 199);
+
+/// Electric cyan midtone for `Speaking` mode.
+pub(crate) const VCALL_ORB_SPEAK_MID: Color = Color::rgb(6, 182, 212);
+
+/// Radiant cyan-ice highlight for `Speaking` mode.
+pub(crate) const VCALL_ORB_SPEAK_BRIGHT: Color = Color::rgb(103, 232, 249);
+
+/// Primary luminous cyan wave tint for `Speaking` mode.
+pub(crate) const VCALL_ORB_SPEAK_RIBBON_A: Color = Color::rgb(34, 211, 238);
+
+/// Secondary sky-white fluid wave tint for `Speaking` mode.
+pub(crate) const VCALL_ORB_SPEAK_RIBBON_B: Color = Color::rgb(186, 230, 253);
+
+/// Midnight indigo base for `Thinking` and `Transcribing` modes.
+pub(crate) const VCALL_ORB_THINK_DEEP: Color = Color::rgb(49, 46, 129);
+
+/// Electric indigo midtone for `Thinking` and `Transcribing` modes.
+pub(crate) const VCALL_ORB_THINK_MID: Color = Color::rgb(99, 102, 241);
+
+/// Luminous lavender-violet highlight for `Thinking` and `Transcribing` modes.
+pub(crate) const VCALL_ORB_THINK_BRIGHT: Color = Color::rgb(167, 139, 250);
+
+/// Primary orbital wave tint for `Thinking` mode.
+pub(crate) const VCALL_ORB_THINK_RIBBON_A: Color = Color::rgb(129, 140, 248);
+
+/// Secondary periwinkle shimmer tint for `Thinking` mode.
+pub(crate) const VCALL_ORB_THINK_RIBBON_B: Color = Color::rgb(196, 181, 253);
+
+/// Crisp violet-white specular core for `Thinking` mode.
+pub(crate) const VCALL_ORB_THINK_SPEC: Color = Color::rgb(238, 242, 255);
+
+/// Calm marine blue base for `Connecting` and `Inactive` idle breathing modes.
+pub(crate) const VCALL_ORB_IDLE_DEEP: Color = Color::rgb(30, 64, 175);
+
+/// Calm mist-sky midtone for `Connecting` and `Inactive` idle breathing modes.
+pub(crate) const VCALL_ORB_IDLE_MID: Color = Color::rgb(56, 189, 248);
+
+/// Soft ice-blue highlight for `Connecting` and `Inactive` modes.
+pub(crate) const VCALL_ORB_IDLE_BRIGHT: Color = Color::rgb(186, 230, 253);
+
+/// Secondary gentle sky ribbon for `Connecting` and `Inactive` modes.
+pub(crate) const VCALL_ORB_IDLE_RIBBON_B: Color = Color::rgb(147, 197, 253);
+
+/// Serene slate base for `Muted` mode.
+pub(crate) const VCALL_ORB_MUTE_DEEP: Color = Color::rgb(51, 65, 85);
+
+/// Calm slate midtone for `Muted` mode.
+pub(crate) const VCALL_ORB_MUTE_MID: Color = Color::rgb(100, 116, 139);
+
+/// Soft silver-slate highlight for `Muted` mode.
+pub(crate) const VCALL_ORB_MUTE_BRIGHT: Color = Color::rgb(148, 163, 184);
+
+/// Secondary silver mist ribbon for `Muted` mode.
+pub(crate) const VCALL_ORB_MUTE_RIBBON_B: Color = Color::rgb(203, 213, 225);
+
+/// Subtle slate specular tint for `Muted` mode.
+pub(crate) const VCALL_ORB_MUTE_SPEC: Color = Color::rgb(226, 232, 240);
+
+/// English status badge text when actively listening to microphone input.
+pub(crate) const VCALL_STATUS_LISTENING: &str = "Listening";
+
+/// English status badge text when AI TTS voice is speaking.
+pub(crate) const VCALL_STATUS_SPEAKING: &str = "Speaking";
+
+/// English status badge text when assistant is generating a response.
+pub(crate) const VCALL_STATUS_THINKING: &str = "Thinking";
+
+/// English status badge text when transcribing user speech.
+pub(crate) const VCALL_STATUS_TRANSCRIBING: &str = "Transcribing";
+
+/// English status badge text while connecting the call session.
+pub(crate) const VCALL_STATUS_CONNECTING: &str = "Connecting";
+
+/// English status badge text while the microphone is muted.
+pub(crate) const VCALL_STATUS_MUTED: &str = "Muted";
+
+/// English status badge text when a recoverable voice error occurs.
+pub(crate) const VCALL_STATUS_ERROR: &str = "Attention";
+
+/// English status badge text when the voice call is idle/ready.
+pub(crate) const VCALL_STATUS_READY: &str = "Ready";
+
+/// Simplified Chinese status badge text when listening.
+pub(crate) const VCALL_STATUS_ZH_LISTENING: &str = "聆听中";
+
+/// Simplified Chinese status badge text when speaking.
+pub(crate) const VCALL_STATUS_ZH_SPEAKING: &str = "播报中";
+
+/// Simplified Chinese status badge text when thinking.
+pub(crate) const VCALL_STATUS_ZH_THINKING: &str = "思考中";
+
+/// Simplified Chinese status badge text when transcribing.
+pub(crate) const VCALL_STATUS_ZH_TRANSCRIBING: &str = "识别中";
+
+/// Simplified Chinese status badge text when connecting.
+pub(crate) const VCALL_STATUS_ZH_CONNECTING: &str = "连接中";
+
+/// Simplified Chinese status badge text when muted.
+pub(crate) const VCALL_STATUS_ZH_MUTED: &str = "已静音";
+
+/// Simplified Chinese status badge text on recoverable error.
+pub(crate) const VCALL_STATUS_ZH_ERROR: &str = "异常提示";
+
+/// Simplified Chinese status badge text when ready.
+pub(crate) const VCALL_STATUS_ZH_READY: &str = "就绪";
+
+/// Fallback thread title label used in minimized voice call pills.
 pub(crate) const VCALL_SESSION_FALLBACK: &str = "Session";
 pub(crate) const VOICE_MODEL_DOWNLOAD_COUNT_BITS: u32 = 32;
 pub(crate) const VOICE_MODEL_DOWNLOAD_COUNT_MASK: u64 = u32::MAX as u64;

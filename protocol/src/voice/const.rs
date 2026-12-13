@@ -34,6 +34,9 @@ pub const VOICE_MODEL_ID_PIPER_EN: &str = "piper-en-lessac";
 /// Open-source Matcha-Icefall Chinese+English ONNX TTS model via `sherpa-onnx` (Apache-2.0).
 pub const VOICE_MODEL_ID_MATCHA_ZH_EN: &str = "matcha-zh-en";
 
+/// Instant zero-download Browser / OS native Text-to-Speech model identifier (`speechSynthesis` / `say` / SAPI / `espeak-ng`).
+pub const VOICE_MODEL_ID_SYSTEM_NATIVE: &str = "system-native-tts";
+
 /// OpenAI-compatible `/v1/audio/speech` TTS model identifier (cloud or self-hosted server).
 pub const VOICE_MODEL_ID_API_TTS: &str = "api-openai-tts";
 
@@ -87,6 +90,9 @@ pub const VOICE_DEFAULT_EN_VOICE: &str = "Samantha";
 
 /// Number of real-time audio spectrum bars rendered in the custom GPU Voice Call overlay.
 pub const VOICE_CALL_WAVEFORM_BARS: usize = 24;
+
+/// Number of log-spaced audio meter frequency bands published for 60fps Voice Call orb animation.
+pub const VOICE_AUDIO_METER_BANDS: usize = 8;
 
 /// Default silence timeout in milliseconds before VAD concludes an utterance.
 pub const VOICE_VAD_DEFAULT_SILENCE_MS: u64 = 280;

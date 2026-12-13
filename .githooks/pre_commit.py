@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import shlex
+import shutil
 import subprocess
 import sys
 import time
@@ -304,6 +305,8 @@ def main() -> int:
     ]
     if not staged:
         return 0
+    if shutil.which("crate", path=env["PATH"]) is None:
+        raise GateFailure("'crate' not found on PATH. Install with: cargo install --force crate-cli")
 
     original_tree = git_text(root, index_env, "write-tree")
     head = git_text(root, env, "rev-parse", "--verify", "HEAD")

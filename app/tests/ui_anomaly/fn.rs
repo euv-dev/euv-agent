@@ -543,7 +543,7 @@ fn full_feature_and_display_audit_across_all_views_commands_overlays_and_viewpor
     let _: usize = settle_motion_frames(&mut app, 25);
     assert!(!state.get_models_modal_open().get_untracked());
     state.switch_center_view(WorkspaceCenterView::Skills);
-    let _: FrameStats = app.step_frame().unwrap();
+    let _: usize = settle_motion_frames(&mut app, 25);
     assert!(
         state
             .get_progressive_state()
@@ -564,7 +564,7 @@ fn full_feature_and_display_audit_across_all_views_commands_overlays_and_viewpor
             .as_ref(),
         "demo-skill/references/guide.rs",
     );
-    let _: FrameStats = app.step_frame().unwrap();
+    let _: usize = settle_motion_frames(&mut app, 25);
     assert!(state.get_code_modal_open().get_untracked());
     let skill_report: UiAnomalyReport =
         UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
@@ -960,9 +960,21 @@ fn scheduled_tasks_sidebar_view_and_automatic_periodic_agent_wakeup() {
     spec.set_initial_scale(2.0);
     let (mut app, state): (App, AgentClientState) = create_agent_app_for_platform(spec).unwrap();
     let _: FrameStats = app.step_frame().unwrap();
+    let tools_pos: (f32, f32) = app
+        .get_scene()
+        .with_read(
+            |tree: &SceneTree| {
+                find_a11y_button_y_and_center(tree, HIST_TOOLS_TOGGLE_A11Y)
+                    .map(|(_, cx, cy): (f32, f32, f32)| (cx, cy))
+            },
+            None,
+        )
+        .expect("Tools sidebar group toggle must appear in sidebar");
+    dispatch_click(&mut app, tools_pos.0, tools_pos.1);
+    let _: FrameStats = app.step_frame().unwrap();
     let sched_nav_lbl: &str = t(state.active_locale_untracked(), I18N_KEY_NAV_SCHEDULES);
     let sched_nav_pos: (f32, f32) = find_text_node_center(&app, sched_nav_lbl)
-        .expect("Scheduled Tasks sidebar nav item must appear under Chat");
+        .expect("Scheduled Tasks sidebar nav item must appear after expanding Tools");
     dispatch_click(&mut app, sched_nav_pos.0, sched_nav_pos.1);
     let _: FrameStats = app.step_frame().unwrap();
     assert_eq!(
@@ -1076,12 +1088,12 @@ fn hovering_overlay_tabs_and_surfaces_keeps_backdrop_mask_pixels_invariant() {
     let backdrop_probes: [(u32, u32); 4] = [(40, 40), (1240, 40), (40, 780), (1240, 780)];
     let baseline: Vec<[u8; 4]> = sample_backdrop_pixels(&app, &backdrop_probes);
     let loc: AppLocale = state.active_locale_untracked();
-    let appearance_tab: (f32, f32) =
-        find_text_node_center(&app, t(loc, I18N_KEY_SET_TAB_THEME)).expect("Theme tab must exist");
-    let context_tab: (f32, f32) = find_text_node_center(&app, t(loc, I18N_KEY_SET_TAB_CONTEXT))
-        .expect("Context tab must exist");
-    let peer_tab: (f32, f32) = find_text_node_center(&app, t(loc, I18N_KEY_SET_TAB_PEER))
-        .expect("System & Pairing tab must exist");
+    let general_tab: (f32, f32) =
+        find_text_node_center(&app, SET_TAB_GENERAL).expect("General tab must exist");
+    let agent_tab: (f32, f32) =
+        find_text_node_center(&app, SET_TAB_AGENT).expect("Agent & Safety tab must exist");
+    let ext_tab: (f32, f32) =
+        find_text_node_center(&app, SET_TAB_EXTENSIONS).expect("Extensions & Sync tab must exist");
     let header_title: (f32, f32) =
         find_text_node_center(&app, t(loc, I18N_KEY_SHELL_MODAL_SETTINGS))
             .expect("Settings modal title must exist");
@@ -1091,11 +1103,11 @@ fn hovering_overlay_tabs_and_surfaces_keeps_backdrop_mask_pixels_invariant() {
             header_title.0,
             header_title.1,
         ),
-        ("tab-context", context_tab.0, context_tab.1),
-        ("tab-peer", peer_tab.0, peer_tab.1),
-        ("tab-appearance-active", appearance_tab.0, appearance_tab.1),
+        ("tab-agent", agent_tab.0, agent_tab.1),
+        ("tab-extensions", ext_tab.0, ext_tab.1),
+        ("tab-general-active", general_tab.0, general_tab.1),
         ("backdrop-outer-mask", 40.0, 400.0),
-        ("tab-context-again", context_tab.0, context_tab.1),
+        ("tab-agent-again", agent_tab.0, agent_tab.1),
     ];
     for (label, hx, hy) in hover_targets.into_iter() {
         app.dispatch_window_event(WindowEvent::PointerMove(wid, PointerEvent::mouse(hx, hy)));
@@ -1357,8 +1369,8 @@ fn composer_toolbar_controls_render_in_one_row_with_unified_visual_spec() {
         .set(vec!["queued test prompt".to_string()]);
     let _: FrameStats = app.step_frame().unwrap();
     let expected_labels: [&str; 5] = [
+        CHAT_ATTACH_A11Y_BTN,
         CHAT_VOICE_A11Y_MIC,
-        CHAT_VOICE_A11Y_SPEAK,
         CHAT_VOICE_CALL_A11Y_BTN,
         CHAT_DISPATCH_A11Y_TOGGLE,
         CHAT_DISPATCH_A11Y_CLEAR_QUEUE,
@@ -1426,7 +1438,7 @@ fn composer_toolbar_controls_render_in_one_row_with_unified_visual_spec() {
                 if node.a11y_props_ref().is_some_and(|a: &A11yProps| {
                     a.get_label().as_str() == CHAT_ATTACH_A11Y_BTN
                         || a.get_label().as_str() == CHAT_VOICE_A11Y_MIC
-                        || a.get_label().as_str() == CHAT_MORE_TOGGLE_A11Y
+                        || a.get_label().as_str() == CHAT_VOICE_CALL_A11Y_BTN
                 }) && let Some(bounds) = tree.node_screen_bounds(nid)
                 {
                     primary_min_x = primary_min_x.min(bounds.get_x());
@@ -1596,6 +1608,18 @@ fn chat_agent_context_inspector_strip_and_inline_call_cards_render_cleanly() {
         "Collapsed chat inspector UI anomaly errors: {:?}",
         collapsed_report.get_findings()
     );
+    let _: usize = settle_motion_frames(&mut app, 10);
+    let run_details_pos: (f32, f32) = app
+        .get_scene()
+        .with_read(
+            |tree: &SceneTree| {
+                find_a11y_button_y_and_center(tree, CHAT_RUN_DETAILS_TOGGLE_A11Y)
+                    .map(|(_, cx, cy): (f32, f32, f32)| (cx, cy))
+            },
+            None,
+        )
+        .expect("Run Details toggle must mount when idle");
+    dispatch_click(&mut app, run_details_pos.0, run_details_pos.1);
     let _: usize = settle_motion_frames(&mut app, 10);
     let mut strip_rect: Option<Rect> = None;
     let mut chip_rects: Vec<Rect> = Vec::new();
@@ -2265,27 +2289,59 @@ fn wave7_ime_lift_voice_call_fullscreen_context_ring_workspace_switch_and_home_b
     let _: bool = state.get_user_preferences().set(telemetry_prefs);
     let _: usize = settle_motion_frames(&mut app, 25);
     let composer_locale: AppLocale = state.active_locale_untracked();
-    let secondary_labels: [&str; 5] = [
-        t(composer_locale, I18N_KEY_VISION_CAMERA),
-        t(composer_locale, I18N_KEY_VISION_SCREEN_SHARE),
-        CHAT_VOICE_A11Y_SPEAK,
+    let primary_labels: [&str; 3] = [
+        CHAT_ATTACH_A11Y_BTN,
+        CHAT_VOICE_A11Y_MIC,
         CHAT_VOICE_CALL_A11Y_BTN,
-        CHAT_DISPATCH_A11Y_TOGGLE,
     ];
-    for label in secondary_labels.iter() {
+    for label in primary_labels.iter() {
         let visible: bool = app.get_scene().with_read(
             |tree: &SceneTree| find_a11y_button_y_and_center(tree, label).is_some(),
             false,
         );
-        assert!(visible, "composer action {label} must be directly visible");
+        assert!(visible, "primary composer action {label} must be visible");
     }
+    let more_pos: (f32, f32) = app
+        .get_scene()
+        .with_read(
+            |tree: &SceneTree| {
+                find_a11y_button_y_and_center(tree, CHAT_ATTACH_A11Y_BTN)
+                    .map(|(_, cx, cy): (f32, f32, f32)| (cx, cy))
+            },
+            None,
+        )
+        .expect("composer + popover toggle must be clickable");
+    dispatch_click(&mut app, more_pos.0, more_pos.1);
+    let _: usize = settle_motion_frames(&mut app, 10);
+    for label in [
+        CHAT_PLUS_ACTION_ATTACH_A11Y,
+        t(composer_locale, I18N_KEY_VISION_CAMERA),
+        t(composer_locale, I18N_KEY_VISION_SCREEN_SHARE),
+    ]
+    .iter()
+    {
+        let visible: bool = app.get_scene().with_read(
+            |tree: &SceneTree| find_a11y_button_y_and_center(tree, label).is_some(),
+            false,
+        );
+        assert!(
+            visible,
+            "composer + popover action {label} must be visible when opened"
+        );
+    }
+    dispatch_click(&mut app, more_pos.0, more_pos.1);
+    let _: usize = settle_motion_frames(&mut app, 10);
+    let high_ctx_tokens: u64 = state.active_context_window_tokens() * 65 / 100;
+    state.get_last_context_tokens().set(high_ctx_tokens);
+    let _: bool = state.get_composer_telemetry().set("ctx 65%".to_string());
+    let _: usize = settle_motion_frames(&mut app, 10);
     let ring_visible: bool = app.get_scene().with_read(
         |tree: &SceneTree| find_a11y_button_y_and_center(tree, CHAT_CONTEXT_RING_A11Y).is_some(),
         false,
     );
     assert!(
         ring_visible,
-        "circular context ring gauge must be directly visible on a 360px phone"
+        "circular context ring gauge must be visible on a 360px phone when context > 50%"
     );
     let (base_composer_bottom, toolbar_w): (f32, f32) = app.get_scene().with_read(
         |tree: &SceneTree| -> (f32, f32) {
@@ -2308,7 +2364,7 @@ fn wave7_ime_lift_voice_call_fullscreen_context_ring_workspace_switch_and_home_b
                 if node.a11y_props_ref().is_some_and(|a: &A11yProps| {
                     a.get_label().as_str() == CHAT_ATTACH_A11Y_BTN
                         || a.get_label().as_str() == CHAT_VOICE_A11Y_MIC
-                        || a.get_label().as_str() == CHAT_MORE_TOGGLE_A11Y
+                        || a.get_label().as_str() == CHAT_VOICE_CALL_A11Y_BTN
                 }) && let Some(bounds) = tree.node_screen_bounds(nid)
                 {
                     min_x = min_x.min(bounds.get_x());

@@ -74,12 +74,15 @@ use wasm_bindgen::{JsCast, JsValue, closure::Closure, prelude::wasm_bindgen};
 use wasm_bindgen_futures::{JsFuture, spawn_local};
 #[cfg(target_arch = "wasm32")]
 use web_sys::{
-    AbortController, Blob, BlobPropertyBag, CanvasRenderingContext2d, Clipboard, Document, DomRect,
-    Element, EventTarget, FileList, FileReader, Headers, HtmlAnchorElement, HtmlCanvasElement,
-    HtmlElement, HtmlInputElement, HtmlVideoElement, ImageData, KeyboardEvent, MediaQueryList,
-    MediaStream, MediaStreamConstraints, MediaStreamTrack, Navigator, Node,
-    ReadableStreamDefaultReader, Request, RequestInit, RequestMode, Response, Storage, Url,
-    WheelEvent, Window, window,
+    AbortController, AnalyserNode, AudioBuffer, AudioBufferSourceNode, AudioContext,
+    AudioContextState, AudioDestinationNode, AudioNode, AudioScheduledSourceNode, Blob,
+    BlobPropertyBag, CanvasRenderingContext2d, Clipboard, Document, DomRect, Element, EventTarget,
+    FileList, FileReader, Headers, HtmlAnchorElement, HtmlCanvasElement, HtmlElement,
+    HtmlInputElement, HtmlVideoElement, ImageData, KeyboardEvent, MediaDevices, MediaQueryList,
+    MediaStream, MediaStreamAudioSourceNode, MediaStreamConstraints, MediaStreamTrack, Navigator,
+    Node, Performance, ReadableStreamDefaultReader, Request, RequestInit, RequestMode, Response,
+    SpeechSynthesis, SpeechSynthesisUtterance, SpeechSynthesisVoice, Storage, Url, WheelEvent,
+    Window, window,
 };
 use {
     chrono::Local,

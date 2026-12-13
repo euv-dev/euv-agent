@@ -1,10 +1,26 @@
 use super::*;
 
-/// Page title for Peer Interop, Permission, and Appearance Settings.
-pub const SET_PAGE_TITLE: &str = "Peer Interop & Settings";
+/// Page title for the unified Settings modal.
+pub const SET_PAGE_TITLE: &str = "Settings";
 
-/// Page subtitle describing bidirectional PC-Mobile bridge pairing, themes, and runtime toggles.
-pub const SET_PAGE_SUBTITLE: &str = "Host a local peer bridge or connect to a paired PC/Mobile device, manage YOLO permissions, and select any of 17 euv-ui themes";
+/// Page subtitle describing unified general, model, voice, agent, and sync settings.
+pub const SET_PAGE_SUBTITLE: &str =
+    "Configure appearance, models, voice synthesis, safety policy, and sync in one place";
+
+/// Settings category label for General preferences (Language, Theme, Output, Workspace).
+pub const SET_TAB_GENERAL: &str = "General";
+
+/// Settings category label for LLM Models & Providers configuration.
+pub const SET_TAB_MODELS: &str = "Models";
+
+/// Settings category label for Voice & Audio TTS/STT configuration.
+pub const SET_TAB_VOICE: &str = "Voice & Audio";
+
+/// Settings category label for Agent & Safety (Permissions, Persona, Compaction).
+pub const SET_TAB_AGENT: &str = "Agent & Safety";
+
+/// Settings category label for Extensions & Sync (Plugins, MCP/A2A, Pairing, Storage).
+pub const SET_TAB_EXTENSIONS: &str = "Extensions & Sync";
 
 /// Page eyebrow text.
 pub const SET_PAGE_EYEBROW: &str = "INTEROP & APPEARANCE";
@@ -568,6 +584,158 @@ pub const SET_QR_CANVAS_A11Y: &str = "Scannable PC Pairing QR Code";
 /// Accessible label for the Pair URI text input field.
 pub const SET_PAIR_URI_A11Y: &str = "PC Pair URI";
 
+/// Collapsible title for the compact 17-scheme palette picker inside General settings.
+pub const SET_SCHEMES_COLLAPSE_TITLE: &str = "Color Palette (17 Schemes)";
+
+/// Section title for selecting the Text-to-Speech engine inside Voice & Audio settings.
+pub const SET_SEC_VOICE_ENGINE_TITLE: &str = "TTS Engine";
+
+/// Segmented option label for Browser/OS Native instant default TTS.
+pub const SET_VOICE_ENG_NATIVE: &str = "Native";
+
+/// Segmented option label for OpenAI-compatible HTTP TTS API.
+pub const SET_VOICE_ENG_API: &str = "OpenAI API";
+
+/// Segmented option label for local offline neural ONNX TTS.
+pub const SET_VOICE_ENG_LOCAL: &str = "Local ONNX";
+
+/// Guidance caption shown when Browser/OS Native TTS is selected.
+pub const SET_VOICE_HINT_NATIVE: &str =
+    "Browser / OS native speech — instant default with zero downloads";
+
+/// Guidance caption shown when OpenAI-compatible API TTS is selected.
+pub const SET_VOICE_HINT_API: &str =
+    "OpenAI-compatible /v1/audio/speech — inherits active LLM provider when blank";
+
+/// Guidance caption shown when local neural ONNX TTS is selected.
+pub const SET_VOICE_HINT_LOCAL: &str =
+    "Offline neural ONNX speech — download and manage local voices in Voice Studio";
+
+/// Section title for OpenAI-compatible speech API credentials and voice selection.
+pub const SET_SEC_VOICE_API_TITLE: &str = "Speech API & Voice";
+
+/// Field label for the OpenAI-compatible audio API base URL input.
+pub const SET_VOICE_FIELD_BASE_URL: &str = "API Base URL";
+
+/// Placeholder for the audio API base URL input explaining active LLM inheritance.
+pub const SET_VOICE_PLACEHOLDER_BASE_URL: &str = "Leave blank to inherit active LLM provider";
+
+/// Field label for the OpenAI-compatible audio API key input.
+pub const SET_VOICE_FIELD_API_KEY: &str = "API Key";
+
+/// Placeholder for the audio API key input explaining active LLM inheritance.
+pub const SET_VOICE_PLACEHOLDER_API_KEY: &str = "Leave blank to inherit active LLM provider";
+
+/// Field label for the remote TTS model name input.
+pub const SET_VOICE_FIELD_TTS_MODEL: &str = "TTS Model";
+
+/// Placeholder for the remote TTS model name input.
+pub const SET_VOICE_PLACEHOLDER_TTS_MODEL: &str = "tts-1";
+
+/// Field label for the preferred TTS voice/speaker identifier input.
+pub const SET_VOICE_FIELD_VOICE_NAME: &str = "Voice Name";
+
+/// Placeholder for the preferred TTS voice/speaker identifier input.
+pub const SET_VOICE_PLACEHOLDER_VOICE_NAME: &str = "alloy / Tingting / Samantha";
+
+/// Helper hint explaining blank API credential inheritance from the active LLM provider.
+pub const SET_VOICE_API_INHERIT_HINT: &str =
+    "Leave API Base URL or API Key blank to automatically inherit your active LLM provider.";
+
+/// Button label committing edited Voice API URL, key, model, and voice name drafts.
+pub const SET_VOICE_BTN_SAVE_API: &str = "Save";
+
+/// Confirmation notice shown after saving Voice API URL, key, model, and voice name fields.
+pub const SET_VOICE_API_SAVED_OK: &str = "Voice speech API settings saved.";
+
+/// Section title for speech playback rate, auto-read toggle, and STT language.
+pub const SET_SEC_VOICE_PLAYBACK_TITLE: &str = "Playback & Recognition";
+
+/// Field label for the TTS playback speed multiplier selector.
+pub const SET_VOICE_FIELD_RATE: &str = "Speech Rate";
+
+/// Setting row title toggling automatic speech playback of completed assistant replies.
+pub const SET_VOICE_ROW_AUTO_READ: &str = "Auto-read replies";
+
+/// Field label for the speech-to-text recognition language selector.
+pub const SET_VOICE_FIELD_STT_LANG: &str = "STT Language";
+
+/// Section title for live TTS speech testing and error diagnostics.
+pub const SET_SEC_VOICE_TEST_TITLE: &str = "Test Speech";
+
+/// Placeholder for the quick TTS test input inside Settings.
+pub const SET_VOICE_TEST_PLACEHOLDER: &str = "Type text to test speech output...";
+
+/// Primary action button triggering live TTS synthesis playback from Settings.
+pub const SET_VOICE_BTN_TEST_SPEAK: &str = "Test Speak";
+
+/// Action button halting active TTS playback from Settings.
+pub const SET_VOICE_BTN_STOP_SPEAK: &str = "Stop";
+
+/// Default bilingual test phrase spoken when clicking Test Speak with an empty input box.
+pub const SET_VOICE_TEST_SAMPLE: &str =
+    "Hello, text-to-speech playback is ready. 你好，文字转语音播报正常。";
+
+/// Alert heading displayed for live Voice & Audio progress or diagnostic errors.
+pub const SET_VOICE_STATUS_TITLE: &str = "Voice Status";
+
+/// Section title for toggling registered optional plugins inside Extensions & Sync.
+pub const SET_SEC_PLUGINS_TITLE: &str = "Plugins";
+
+/// Empty caption shown when no toggleable plugins are available.
+pub const SET_PLUGINS_EMPTY: &str = "No optional plugins registered.";
+
+/// Secondary action button opening the full Plugins Center view.
+pub const SET_PLUGINS_BTN_OPEN_CENTER: &str = "Plugins Center";
+
+/// Collapsible section title housing MCP servers and A2A protocol peers.
+pub const SET_SEC_MCP_A2A_TITLE: &str = "MCP Servers & A2A Peers";
+
+/// Subsection label listing loaded MCP servers.
+pub const SET_MCP_SUBTITLE: &str = "Loaded MCP Servers";
+
+/// Empty caption displayed when no MCP servers are loaded.
+pub const SET_MCP_EMPTY: &str = "No MCP servers configured yet.";
+
+/// Button label importing local MCP and agent configs from disk.
+pub const SET_MCP_BTN_IMPORT: &str = "Import Local Configs";
+
+/// Status badge for an enabled MCP server.
+pub const SET_MCP_BADGE_ENABLED: &str = "Enabled";
+
+/// Status badge for a disabled MCP server.
+pub const SET_MCP_BADGE_DISABLED: &str = "Disabled";
+
+/// Collapsible section title housing PC-Mobile QR pairing and peer bridge settings.
+pub const SET_SEC_PAIRING_TITLE: &str = "PC-Mobile Pairing & Bridge";
+
+/// Collapsible section title housing persistent storage paths and JSON export/import.
+pub const SET_SEC_STORAGE_SYNC_TITLE: &str = "Storage Export & Import";
+
+/// Field label for the unified configuration JSON export/import textarea.
+pub const SET_STORAGE_TRANSFER_LABEL: &str = "Config Bundle JSON";
+
+/// Placeholder for the unified configuration JSON export/import textarea.
+pub const SET_STORAGE_TRANSFER_PLACEHOLDER: &str =
+    "Click Export JSON or paste an exported config bundle JSON to import...";
+
+/// Button label exporting the unified configuration bundle JSON.
+pub const SET_STORAGE_BTN_EXPORT: &str = "Export JSON";
+
+/// Button label importing a pasted unified configuration bundle JSON.
+pub const SET_STORAGE_BTN_IMPORT: &str = "Import JSON";
+
+/// Notice displayed after exporting the unified config bundle JSON.
+pub const SET_STORAGE_EXPORT_OK: &str =
+    "Exported unified config bundle JSON (copied to clipboard).";
+
+/// Notice displayed after successfully importing a unified config bundle JSON.
+pub const SET_STORAGE_IMPORT_OK: &str = "Imported unified config bundle successfully.";
+
+/// Error notice displayed when attempting to import an empty JSON textarea.
+pub const SET_STORAGE_IMPORT_EMPTY: &str =
+    "Paste a valid exported config bundle JSON before importing.";
+
 /// Accessible label for the Light theme icon toggle button.
 pub(crate) const SET_MODE_LIGHT_A11Y: &str = "Switch to Light mode";
 
@@ -627,3 +795,42 @@ pub(crate) const SET_LOCALE_PILL_PAD_X_PX: f32 = 10.0;
 
 /// Label font size in logical pixels inside each language picker pill.
 pub(crate) const SET_LOCALE_PILL_FONT_PX: f32 = 12.0;
+
+/// Desktop left navigation rail width in logical pixels inside the unified Settings modal.
+pub(crate) const SET_RAIL_WIDTH_PX: f32 = 148.0;
+
+/// Settings category navigation button height in logical pixels on desktop.
+pub(crate) const SET_NAV_PILL_H_PX: f32 = 38.0;
+
+/// Settings category navigation pill height in logical pixels on compact mobile.
+pub(crate) const SET_NAV_PILL_MOBILE_H_PX: f32 = 42.0;
+
+/// Preset speech playback rate labels rendered in Voice & Audio settings.
+pub(crate) const SET_VOICE_RATE_OPTIONS: [&str; 4] = ["0.75x", "1.0x", "1.25x", "1.5x"];
+
+/// Preset speech playback rate multipliers matching [`SET_VOICE_RATE_OPTIONS`].
+pub(crate) const SET_VOICE_RATE_VALUES: [f32; 4] = [0.75, 1.0, 1.25, 1.5];
+
+/// Preset speech-to-text BCP-47 language tags rendered in Voice & Audio settings.
+pub(crate) const SET_VOICE_LANG_OPTIONS: [&str; 3] = ["zh-CN", "en-US", "auto"];
+
+/// Lowercase diagnostic marker matching failed voice operations.
+pub(crate) const SET_VOICE_ERR_FAILED: &str = "failed";
+
+/// Lowercase diagnostic marker matching voice runtime errors.
+pub(crate) const SET_VOICE_ERR_ERROR: &str = "error";
+
+/// Lowercase diagnostic marker matching denied microphone/playback permissions.
+pub(crate) const SET_VOICE_ERR_DENIED: &str = "denied";
+
+/// Lowercase diagnostic marker matching unavailable voice backends.
+pub(crate) const SET_VOICE_ERR_UNAVAILABLE: &str = "unavailable";
+
+/// Lowercase diagnostic marker matching missing credentials or runners.
+pub(crate) const SET_VOICE_ERR_MISSING: &str = "missing";
+
+/// Lowercase diagnostic marker matching unsupported voice actions.
+pub(crate) const SET_VOICE_ERR_UNSUPPORTED: &str = "unsupported";
+
+/// Lowercase diagnostic marker matching invalid voice configuration inputs.
+pub(crate) const SET_VOICE_ERR_INVALID: &str = "invalid";

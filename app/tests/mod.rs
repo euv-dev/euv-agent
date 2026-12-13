@@ -22,6 +22,7 @@ mod ui_anomaly;
 mod ux_duo_voice_call;
 mod ux_parity;
 mod vision_live;
+mod voice_call;
 mod vscode_icons;
 mod wave10;
 mod wave11;
@@ -30,7 +31,7 @@ mod web_boot;
 mod web_runtime_parity;
 
 #[cfg(unix)]
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{PermissionsExt, symlink};
 
 use std::{
     alloc::{GlobalAlloc, Layout, System},

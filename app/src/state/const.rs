@@ -389,7 +389,6 @@ pub const MSG_VOICE_STOPPED: &str = "Stopped voice playback.";
 pub const MSG_VOICE_NO_REPLY_TO_SPEAK: &str = "No assistant response available to speak yet.";
 
 /// Status notice displayed immediately while TTS speech synthesis is starting.
-#[cfg(not(target_arch = "wasm32"))]
 pub const MSG_VOICE_SPEAKING_STARTING: &str = "Starting voice playback…";
 
 /// Status notice displayed when native voice features are invoked on WebAssembly.
@@ -848,6 +847,21 @@ pub const NATIVE_ACTION_MIC_RECORD_STOP: &str = "mic_record_stop";
 
 /// Live filesystem configuration hot-reload polling cadence in milliseconds (`500ms`).
 pub const LIVE_CONFIG_HOT_RELOAD_INTERVAL_MS: u64 = 500;
+
+/// Minimum debounce interval in milliseconds between background `threads.json` disk flushes.
+pub const THREADS_PERSIST_DEBOUNCE_MS: u64 = 500;
+
+/// Minimum clamped frame delta in seconds for 60fps Voice Call orb telemetry ticks.
+pub const ORB_FRAME_DT_MIN_SECS: f32 = 0.001;
+
+/// Maximum clamped frame delta in seconds for 60fps Voice Call orb telemetry ticks.
+pub const ORB_FRAME_DT_MAX_SECS: f32 = 0.100;
+
+/// Default fallback frame delta in seconds (`1 / 60`) when a non-finite or non-positive delta is supplied.
+pub const ORB_FRAME_DT_DEFAULT_SECS: f32 = 1.0 / 60.0;
+
+/// Minimum RMS audio energy threshold required to classify the orb telemetry source as active.
+pub const ORB_AUDIO_ACTIVE_RMS_THRESHOLD: f32 = 0.015;
 
 /// QR generator mode index for Cross-Device Remote Control (`euv-agent://pair?...`).
 pub const QR_GEN_MODE_CONTROL: usize = 0;
@@ -1388,9 +1402,8 @@ pub(crate) const CHROME_AUTO_HIDE_UP_THRESHOLD: f32 = 12.0;
 /// Number of residual downward scroll momentum samples suppressed immediately after programmatic chrome reveal.
 pub(crate) const CHROME_AUTO_HIDE_SUPPRESS_TICKS: u8 = 2;
 
-/// Legacy standalone preferences filename watched for external live hot-reload edits.
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) const WATCH_PREFERENCES_FILE_NAME: &str = "preferences.json";
+/// Diagnostic prefix emitted when live Voice Call microphone capture fails to start.
+pub(crate) const MSG_VOICE_CALL_MIC_ERROR_PREFIX: &str = "Microphone unavailable: ";
 
 /// Standalone MCP configuration filename watched for external live hot-reload edits.
 #[cfg(not(target_arch = "wasm32"))]
@@ -1411,6 +1424,18 @@ pub(crate) const WATCH_SCHEDULES_FILE_NAME: &str = "schedules.json";
 /// Workspace dot-directory holding project-local `.euv-agent/mcp.json` overrides.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const WATCH_WORKSPACE_DOT_DIR: &str = ".euv-agent";
+
+/// Git metadata directory name used to avoid subprocesses outside repositories.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const WORKSPACE_GIT_DIR_NAME: &str = ".git";
+
+/// Git environment variable that explicitly selects a repository metadata directory.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const GIT_DIR_ENV_NAME: &str = "GIT_DIR";
+
+/// Git environment variable that explicitly selects a working tree.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const GIT_WORK_TREE_ENV_NAME: &str = "GIT_WORK_TREE";
 
 /// RIFF container header magic bytes for PCM WAV output.
 #[cfg(not(target_arch = "wasm32"))]

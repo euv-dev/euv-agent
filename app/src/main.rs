@@ -78,6 +78,21 @@ fn run_interactive_agent(app: &mut App, state: &AgentClientState) -> FrameStats 
         let vision_active: bool = state.get_camera_active().get_untracked()
             || state.get_screen_share_active().get_untracked();
         let voice_call_active: bool = state.get_voice_call_open().get_untracked();
+        let voice_call_orb_visible: bool =
+            voice_call_active && !state.get_voice_call_minimized().get_untracked();
+        let orb_frame_dirty: bool = if voice_call_orb_visible && cur_pumping {
+            let orb_dt: f32 = Instant::now()
+                .duration_since(prev_tick)
+                .as_secs_f32()
+                .clamp(AGENT_MIN_FRAME_DT_SECS, 0.05);
+            let dirty: bool = state.tick_voice_call_audio_frame(orb_dt);
+            if dirty {
+                notify_frame_needed();
+            }
+            dirty
+        } else {
+            false
+        };
         let voice_active: bool = state.get_voice_busy().get_untracked()
             || state.get_voice_is_recording().get_untracked()
             || state.get_voice_is_speaking().get_untracked();
@@ -122,6 +137,7 @@ fn run_interactive_agent(app: &mut App, state: &AgentClientState) -> FrameStats 
         }
         let idle_sleep: bool = rendered_initial
             && !force_resume_frame
+            && !orb_frame_dirty
             && !app.has_pending_work()
             && !bridge_requires_poll;
         if idle_sleep {
@@ -235,7 +251,10 @@ fn run_interactive_agent(app: &mut App, state: &AgentClientState) -> FrameStats 
             }
         }
         let _: usize = dev_bridge.poll(app);
-        if let Some(fps_cap) = app.fps_limit() {
+        let effective_fps_cap: Option<u32> = app
+            .fps_limit()
+            .or_else(|| voice_call_orb_visible.then_some(60));
+        if let Some(fps_cap) = effective_fps_cap {
             let target_hz: f64 = f64::from(fps_cap.max(1));
             let target: Duration = Duration::from_secs_f64(1.0 / target_hz);
             next_deadline = next_deadline.checked_add(target).unwrap_or(frame_start);

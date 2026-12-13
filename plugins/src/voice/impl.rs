@@ -219,7 +219,7 @@ impl AgentPlugin for VoicePlugin {
                         Some(VIEW_ID_VOICE),
                     ));
                 }
-                match self.engine().speak_text(args) {
+                match self.engine().speak_text_async(args) {
                     Ok(outcome) => {
                         let msg: String = format!(
                             "Speaking with `{}` ({}, {}).",

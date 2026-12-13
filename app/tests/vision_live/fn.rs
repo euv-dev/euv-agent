@@ -194,13 +194,51 @@ fn chat_live_vision_preview_strip_renders_cleanly_light_dark_and_mobile() {
         settle_app_animations(&mut app);
 
         let before_labels: Vec<String> = collect_scene_text_and_a11y(&app);
-        assert!(before_labels.iter().any(|s: &String| s == "Camera"));
-        assert!(before_labels.iter().any(|s: &String| s == "Screen Share"));
+        assert!(
+            before_labels
+                .iter()
+                .any(|s: &String| s == CHAT_ATTACH_A11Y_BTN)
+        );
         assert!(
             !before_labels
                 .iter()
                 .any(|s: &String| s == CHAT_VISION_STRIP_A11Y)
         );
+        let more_pos: Option<(f32, f32)> = app.get_scene().with_read(
+            |tree: &SceneTree| {
+                for (idx, node) in tree.get_nodes().iter().enumerate() {
+                    if !node.get_alive() {
+                        continue;
+                    }
+                    if node.a11y_props_ref().is_some_and(|a: &A11yProps| {
+                        a.get_role() == A11yRole::Button && a.get_label() == CHAT_ATTACH_A11Y_BTN
+                    }) {
+                        let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                        if let Some(bounds) = tree.node_screen_bounds(nid) {
+                            return Some((
+                                bounds.get_x() + bounds.get_width() * 0.5,
+                                bounds.get_y() + bounds.get_height() * 0.5,
+                            ));
+                        }
+                    }
+                }
+                None
+            },
+            None,
+        );
+        let (mx, my): (f32, f32) = more_pos.expect("composer + popover toggle must be visible");
+        let wid: WindowId = app.get_window_state().get_id();
+        let ev: PointerEvent = PointerEvent::mouse(mx, my);
+        app.dispatch_window_event(WindowEvent::PointerMove(wid, ev));
+        app.dispatch_window_event(WindowEvent::PointerDown(wid, ev));
+        app.dispatch_window_event(WindowEvent::PointerUp(wid, ev));
+        settle_app_animations(&mut app);
+        let popover_labels: Vec<String> = collect_scene_text_and_a11y(&app);
+        assert!(popover_labels.iter().any(|s: &String| s == "Camera"));
+        assert!(popover_labels.iter().any(|s: &String| s == "Screen Share"));
+        app.dispatch_window_event(WindowEvent::PointerDown(wid, ev));
+        app.dispatch_window_event(WindowEvent::PointerUp(wid, ev));
+        settle_app_animations(&mut app);
 
         assert!(state.toggle_camera());
         let cam_jpeg: Vec<u8> =

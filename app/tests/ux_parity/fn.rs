@@ -379,21 +379,18 @@ fn settings_decluttered_three_tabs_and_output_level_persisted() {
     state.push_overlay(OverlayLayer::SettingsModal);
     let _: FrameStats = settle_app_animations(&mut app);
     let loc: AppLocale = state.active_locale_untracked();
-    assert!(find_visible_text_bounds(&app, t(loc, I18N_KEY_SET_TAB_THEME)).is_some());
-    assert!(find_visible_text_bounds(&app, t(loc, I18N_KEY_SET_TAB_CONTEXT)).is_some());
-    assert!(find_visible_text_bounds(&app, t(loc, I18N_KEY_SET_TAB_PEER)).is_some());
+    assert!(find_visible_text_bounds(&app, SET_TAB_GENERAL).is_some());
+    assert!(find_visible_text_bounds(&app, SET_TAB_MODELS).is_some());
+    assert!(find_visible_text_bounds(&app, SET_TAB_VOICE).is_some());
+    assert!(find_visible_text_bounds(&app, SET_TAB_AGENT).is_some());
+    assert!(find_visible_text_bounds(&app, SET_TAB_EXTENSIONS).is_some());
     assert!(find_visible_text_bounds(&app, "Layout").is_none());
     assert!(find_visible_text_bounds(&app, "110%").is_none());
     assert!(find_visible_text_bounds(&app, "Reduced Motion").is_none());
     assert!(find_visible_text_bounds(&app, "Auto-Hide").is_none());
-    let (_, ctx_tab_rect): (NodeId, Rect) =
-        find_visible_text_bounds(&app, t(loc, I18N_KEY_SET_TAB_CONTEXT))
-            .expect("Agent & Context tab must be mounted");
-    click_rect_center(&mut app, ctx_tab_rect);
-    let _: FrameStats = settle_app_animations(&mut app);
     assert!(
         find_visible_text_bounds(&app, t(loc, I18N_KEY_SET_SEC_OUTPUT_LEVEL)).is_some(),
-        "Output Display Level section must be visible in Agent & Context tab"
+        "Output Display Level section must be visible in General tab"
     );
     assert!(find_visible_text_bounds(&app, t(loc, I18N_KEY_SET_OUTPUT_AI_ONLY_DESC)).is_some());
     assert!(find_visible_text_bounds(&app, t(loc, I18N_KEY_SET_OUTPUT_TOOL_CALLS_DESC)).is_some());
@@ -534,6 +531,11 @@ fn chat_output_level_filters_timeline_and_streaming_while_preserving_approval_ga
     assert!(find_visible_text_bounds(&app, "LiveStreamReplyZeta").is_some());
     assert!(find_visible_text_bounds(&app, "ApproveCriticalGateDelta").is_some());
     let loc: AppLocale = state.active_locale_untracked();
+    let (_, toggle_rect): (NodeId, Rect) =
+        find_node_id_and_bounds_by_a11y(&app, CHAT_RUN_DETAILS_TOGGLE_A11Y)
+            .expect("Run Details toggle must be mounted in inspector strip");
+    click_rect_center(&mut app, toggle_rect);
+    let _: FrameStats = settle_app_animations(&mut app);
     let (_, chip_rect): (NodeId, Rect) =
         find_node_id_and_bounds_by_a11y(&app, t(loc, I18N_KEY_CHAT_OUTPUT_LEVEL_A11Y))
             .expect("Output Display Level quick-cycle chip must be mounted in inspector strip");
@@ -650,8 +652,13 @@ fn export_modal_format_switch_copy_save_fallback_and_share() {
         Vec::new(),
     );
     let _: FrameStats = settle_app_animations(&mut app);
+    let (_, more_btn_rect): (NodeId, Rect) =
+        find_node_id_and_bounds_by_a11y(&app, SHELL_BTN_MORE_ACTIONS)
+            .expect("topbar More Actions button must be mounted");
+    click_rect_center(&mut app, more_btn_rect);
+    let _: FrameStats = settle_app_animations(&mut app);
     let (_, exp_btn_rect): (NodeId, Rect) = find_node_id_and_bounds_by_a11y(&app, SHELL_BTN_EXPORT)
-        .expect("topbar Export button must be mounted");
+        .expect("Export button must be visible inside header overflow menu");
     click_rect_center(&mut app, exp_btn_rect);
     let _: FrameStats = settle_app_animations(&mut app);
     assert!(state.get_export_modal_open().get_untracked());
@@ -710,37 +717,31 @@ fn composer_permanent_nodes_attach_sheet_and_ptt_hold_threshold() {
     let (mut app, state): (App, AgentClientState) =
         create_agent_app_for_platform_with_home(spec, Some(home)).unwrap();
     let _: FrameStats = settle_app_animations(&mut app);
-    let (attach_id_0, _): (NodeId, Rect) =
+    let (more_id_0, _): (NodeId, Rect) =
         find_node_id_and_bounds_by_a11y(&app, CHAT_ATTACH_A11Y_BTN)
-            .expect("permanent attach button must be mounted");
+            .expect("permanent composer plus menu button must be mounted");
     let (mic_id_0, mic_rect): (NodeId, Rect) =
         find_node_id_and_bounds_by_a11y(&app, CHAT_VOICE_A11Y_MIC)
             .expect("permanent mic button must be mounted");
-    let (speak_id_0, _): (NodeId, Rect) =
-        find_node_id_and_bounds_by_a11y(&app, CHAT_VOICE_A11Y_SPEAK)
-            .expect("permanent speak button must be mounted");
     let (call_id_0, _): (NodeId, Rect) =
         find_node_id_and_bounds_by_a11y(&app, CHAT_VOICE_CALL_A11Y_BTN)
             .expect("permanent call button must be mounted");
-    let (mode_id_0, _): (NodeId, Rect) =
-        find_node_id_and_bounds_by_a11y(&app, CHAT_DISPATCH_A11Y_TOGGLE)
-            .expect("permanent send mode chip must be mounted");
     let _: bool = state
         .get_queued_user_prompts()
         .set(vec!["queued stability check".to_string()]);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let (mode_id_0, _): (NodeId, Rect) =
+        find_node_id_and_bounds_by_a11y(&app, CHAT_DISPATCH_A11Y_TOGGLE)
+            .expect("send mode chip must be visible while prompts are queued");
     state.toggle_send_dispatch_mode();
     let _: FrameStats = settle_app_animations(&mut app);
     assert_eq!(
         find_node_id_and_bounds_by_a11y(&app, CHAT_ATTACH_A11Y_BTN).map(|v: (NodeId, Rect)| v.0),
-        Some(attach_id_0)
+        Some(more_id_0)
     );
     assert_eq!(
         find_node_id_and_bounds_by_a11y(&app, CHAT_VOICE_A11Y_MIC).map(|v: (NodeId, Rect)| v.0),
         Some(mic_id_0)
-    );
-    assert_eq!(
-        find_node_id_and_bounds_by_a11y(&app, CHAT_VOICE_A11Y_SPEAK).map(|v: (NodeId, Rect)| v.0),
-        Some(speak_id_0)
     );
     assert_eq!(
         find_node_id_and_bounds_by_a11y(&app, CHAT_VOICE_CALL_A11Y_BTN)
@@ -893,19 +894,26 @@ fn topbar_icon_buttons_and_theme_toggle_zero_remount_parity() {
     let (mut app, state): (App, AgentClientState) =
         create_agent_app_for_platform_with_home(spec, Some(home)).unwrap();
     let _: FrameStats = settle_app_animations(&mut app);
-    let (theme_id_0, theme_rect): (NodeId, Rect) =
-        find_node_id_and_bounds_by_a11y(&app, SHELL_BTN_THEME)
-            .expect("topbar Theme toggle button must be mounted");
-    assert!((theme_rect.get_width() - SHELL_ICON_BTN_SIZE_PX).abs() <= 0.5);
-    assert!((theme_rect.get_height() - SHELL_ICON_BTN_SIZE_PX).abs() <= 0.5);
+    let (new_chat_id_0, _): (NodeId, Rect) =
+        find_node_id_and_bounds_by_a11y(&app, SHELL_BTN_NEW_CHAT)
+            .expect("topbar New Chat button must be mounted");
+    let (more_id_0, more_rect): (NodeId, Rect) =
+        find_node_id_and_bounds_by_a11y(&app, SHELL_BTN_MORE_ACTIONS)
+            .expect("topbar More Actions button must be mounted");
+    assert!((more_rect.get_width() - SHELL_ICON_BTN_SIZE_PX).abs() <= 0.5);
+    assert!((more_rect.get_height() - SHELL_ICON_BTN_SIZE_PX).abs() <= 0.5);
     let is_focusable: bool = app.get_scene().with_read(
         |tree: &SceneTree| -> bool {
-            tree.get_node(theme_id_0)
+            tree.get_node(more_id_0)
                 .is_some_and(|n: &SceneNode| n.get_interaction().get_focusable())
         },
         false,
     );
     assert!(is_focusable);
+    click_rect_center(&mut app, more_rect);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let (_, theme_rect): (NodeId, Rect) = find_node_id_and_bounds_by_a11y(&app, SHELL_BTN_THEME)
+        .expect("Theme toggle button must be visible inside overflow popover");
     let dark_before: bool = state.get_user_preferences().get_untracked().is_dark_mode();
     click_rect_center(&mut app, theme_rect);
     let _: FrameStats = settle_app_animations(&mut app);
@@ -913,11 +921,19 @@ fn topbar_icon_buttons_and_theme_toggle_zero_remount_parity() {
         state.get_user_preferences().get_untracked().is_dark_mode(),
         dark_before
     );
-    let (theme_id_1, _): (NodeId, Rect) = find_node_id_and_bounds_by_a11y(&app, SHELL_BTN_THEME)
-        .expect("topbar Theme toggle button must remain mounted after toggle");
+    let (more_id_1, _): (NodeId, Rect) =
+        find_node_id_and_bounds_by_a11y(&app, SHELL_BTN_MORE_ACTIONS)
+            .expect("topbar More Actions button must remain mounted after toggle");
     assert_eq!(
-        theme_id_1, theme_id_0,
-        "Theme toggle button must dynamically repaint in place with zero remounting"
+        more_id_1, more_id_0,
+        "More Actions button must dynamically repaint in place with zero remounting"
+    );
+    let (new_chat_id_1, _): (NodeId, Rect) =
+        find_node_id_and_bounds_by_a11y(&app, SHELL_BTN_NEW_CHAT)
+            .expect("topbar New Chat button must remain mounted after theme toggle");
+    assert_eq!(
+        new_chat_id_1, new_chat_id_0,
+        "New Chat button must dynamically repaint in place with zero remounting"
     );
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
 }
@@ -1333,14 +1349,21 @@ fn chat_run_details_defaults_collapsed_and_toggles_all_six_inspector_controls() 
         CHAT_INSPECTOR_A11Y_CHARTER,
         t(loc, I18N_KEY_CHAT_OUTPUT_LEVEL_A11Y),
     ];
-    assert!(
-        find_node_id_and_bounds_by_a11y(&app, "Toggle run details inspector").is_none(),
-        "Run Details toggle must be removed so inspector controls are directly visible"
-    );
+    let (_, toggle_rect): (NodeId, Rect) =
+        find_node_id_and_bounds_by_a11y(&app, CHAT_RUN_DETAILS_TOGGLE_A11Y)
+            .expect("Run Details toggle must be visible when thread has zero calls");
+    for label in inspector_labels {
+        assert!(
+            find_node_id_and_bounds_by_a11y(&app, label).is_none(),
+            "inspector control {label} must default collapsed when idle"
+        );
+    }
+    click_rect_center(&mut app, toggle_rect);
+    let _: FrameStats = settle_app_animations(&mut app);
     for label in inspector_labels {
         assert!(
             find_node_id_and_bounds_by_a11y(&app, label).is_some(),
-            "inspector control {label} must be directly visible"
+            "inspector control {label} must be visible after expanding Run Details"
         );
     }
     let (_, skills_rect): (NodeId, Rect) =
@@ -1385,8 +1408,13 @@ fn chat_run_details_toggle_shows_concise_active_call_summary() {
     );
     let _: bool = state.get_thread_call_records().set(vec![record]);
     let _: FrameStats = settle_app_animations(&mut app);
+    assert!(find_visible_text_bounds(&app, "Run Details · 1 call").is_some());
+    let (_, toggle_rect): (NodeId, Rect) =
+        find_node_id_and_bounds_by_a11y(&app, CHAT_RUN_DETAILS_TOGGLE_A11Y)
+            .expect("Run Details toggle must mount with concise call summary");
+    click_rect_center(&mut app, toggle_rect);
+    let _: FrameStats = settle_app_animations(&mut app);
     assert!(find_visible_text_bounds(&app, "Calls 1").is_some());
-    assert!(find_node_id_and_bounds_by_a11y(&app, "Toggle run details inspector").is_none());
     assert_eq!(chat_run_details_label(0, None), "Run Details");
     assert_eq!(chat_run_details_label(1, None), "Run Details · 1 call");
     assert_eq!(chat_run_details_label(2, None), "Run Details · 2 calls");
@@ -1432,27 +1460,40 @@ fn composer_more_tray_defaults_collapsed_and_preserves_secondary_actions() {
         .set(vec!["queued follow-up".to_string()]);
     let _: FrameStats = settle_app_animations(&mut app);
     let loc: AppLocale = state.active_locale_untracked();
-    let secondary_labels: [&str; 6] = [
+    let popover_labels: [&str; 3] = [
+        CHAT_PLUS_ACTION_ATTACH_A11Y,
         t(loc, I18N_KEY_VISION_CAMERA),
         t(loc, I18N_KEY_VISION_SCREEN_SHARE),
-        CHAT_VOICE_A11Y_SPEAK,
-        CHAT_VOICE_CALL_A11Y_BTN,
-        CHAT_DISPATCH_A11Y_TOGGLE,
-        CHAT_DISPATCH_A11Y_CLEAR_QUEUE,
     ];
-    assert!(
-        find_node_id_and_bounds_by_a11y(&app, "Toggle more composer actions").is_none(),
-        "More toggle must be removed so all composer actions are spread out directly"
-    );
-    assert!(find_node_id_and_bounds_by_a11y(&app, CHAT_ATTACH_A11Y_BTN).is_some());
-    assert!(find_node_id_and_bounds_by_a11y(&app, CHAT_VOICE_A11Y_MIC).is_some());
-    for label in secondary_labels {
+    let (_, more_rect): (NodeId, Rect) =
+        find_node_id_and_bounds_by_a11y(&app, CHAT_ATTACH_A11Y_BTN)
+            .expect("composer + popover toggle must be mounted");
+    for label in popover_labels {
         assert!(
-            find_node_id_and_bounds_by_a11y(&app, label).is_some(),
-            "composer action {label} must be directly visible"
+            find_node_id_and_bounds_by_a11y(&app, label).is_none(),
+            "composer popover action {label} must default collapsed"
         );
     }
+    assert!(find_node_id_and_bounds_by_a11y(&app, CHAT_VOICE_A11Y_MIC).is_some());
+    assert!(find_node_id_and_bounds_by_a11y(&app, CHAT_VOICE_CALL_A11Y_BTN).is_some());
+    assert!(find_node_id_and_bounds_by_a11y(&app, CHAT_DISPATCH_A11Y_TOGGLE).is_some());
+    assert!(find_node_id_and_bounds_by_a11y(&app, CHAT_DISPATCH_A11Y_CLEAR_QUEUE).is_some());
+    assert!(find_visible_node_by_a11y_prefix(&app, CHAT_CONTEXT_RING_A11Y).is_none());
+    let high_ctx_tokens: u64 = state.active_context_window_tokens() * 65 / 100;
+    state.get_last_context_tokens().set(high_ctx_tokens);
+    let _: bool = state.get_composer_telemetry().set("ctx 65%".to_string());
+    let _: FrameStats = settle_app_animations(&mut app);
     assert!(find_visible_node_by_a11y_prefix(&app, CHAT_CONTEXT_RING_A11Y).is_some());
+    click_rect_center(&mut app, more_rect);
+    let _: FrameStats = settle_app_animations(&mut app);
+    for label in popover_labels {
+        assert!(
+            find_node_id_and_bounds_by_a11y(&app, label).is_some(),
+            "composer popover action {label} must be visible after expanding + menu"
+        );
+    }
+    click_rect_center(&mut app, more_rect);
+    let _: FrameStats = settle_app_animations(&mut app);
     let (_, mode_rect): (NodeId, Rect) =
         find_node_id_and_bounds_by_a11y(&app, CHAT_DISPATCH_A11Y_TOGGLE)
             .expect("dispatch mode toggle must be clickable");

@@ -182,3 +182,17 @@ pub struct VoiceCallSnapshot {
     /// Live speculative partial STT preview captured while the user is still speaking an utterance.
     pub(crate) interim_transcript: String,
 }
+
+/// Real-time audio envelope snapshot (`rms`, 8 frequency bands, and active audio source) driving 60fps Voice Call orb animation.
+#[derive(Clone, Copy, Data, Debug, Default, Deserialize, New, PartialEq, Serialize)]
+pub struct VoiceAudioMeterSample {
+    /// Normalized scalar audio RMS energy in `0.0..=1.0`.
+    #[get(type(copy))]
+    pub(crate) rms: f32,
+    /// Normalized 8-band frequency envelope in `0.0..=1.0`.
+    #[get(type(copy))]
+    pub(crate) bands: [f32; VOICE_AUDIO_METER_BANDS],
+    /// Active signal source (`Silent`, `Mic`, or `Tts`).
+    #[get(type(copy))]
+    pub(crate) source: VoiceAudioMeterSource,
+}

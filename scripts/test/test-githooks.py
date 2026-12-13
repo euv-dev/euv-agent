@@ -641,9 +641,17 @@ class AgentGitHooksTests(unittest.TestCase):
         self.write("app/src/lib.rs", "//! agent tool\n")
         self.git("add", "app/src/lib.rs")
         (self.bin_dir / "crate").unlink()
-        blocked = self.run_pre_commit()
+        for tool in ("bash", "dirname", "git", "grep", "cat"):
+            resolved = shutil.which(tool)
+            if resolved is None:
+                self.fail(f"missing fixture dependency: {tool}")
+            (self.bin_dir / tool).symlink_to(resolved)
+        self.assertIsNone(shutil.which("crate", path=str(self.bin_dir)))
+        blocked = self.run_pre_commit({"PATH": str(self.bin_dir), "EUV_HOOK_PYTHON": sys.executable})
         self.assertNotEqual(blocked.returncode, 0)
-        self.assertIn("crate", blocked.stdout + blocked.stderr)
+        self.assertIn("'crate' not found on PATH", blocked.stdout + blocked.stderr)
+        self.assertIn("cargo install --force crate-cli", blocked.stdout + blocked.stderr)
+        self.assertNotIn("gate-time snapshot", blocked.stdout + blocked.stderr)
 
     def test_pre_commit_scopes_docs_and_triggers_workflows(self) -> None:
         self.write("README.md", "# docs only\n")

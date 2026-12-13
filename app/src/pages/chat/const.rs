@@ -577,6 +577,51 @@ pub const CHAT_TOPOLOGY_V_GAP_PX: f32 = 44.0;
 /// Uniform logical width in pixels for layered DAG topology node cards ensuring deterministic non-overlapping bounds.
 pub const CHAT_TOPOLOGY_CARD_W_PX: f32 = 136.0;
 
+/// Default number of most-recent historical messages rendered eagerly before showing the windowed load-earlier button.
+pub const CHAT_MESSAGE_WINDOW_INITIAL: usize = 30;
+
+/// Number of additional older messages revealed per click on the windowed load-earlier control.
+pub const CHAT_MESSAGE_WINDOW_STEP: usize = 30;
+
+/// Visible button prefix for loading earlier historical messages in a long conversation thread.
+pub const CHAT_LOAD_EARLIER_LABEL: &str = "Load earlier messages";
+
+/// Accessibility label for the button revealing earlier historical messages in a windowed thread.
+pub const CHAT_LOAD_EARLIER_A11Y: &str = "Load earlier messages in this conversation";
+
+/// Minimum mobile touch target dimension in logical pixels for primary composer and chat controls.
+pub const CHAT_TOOLBAR_TOUCH_TARGET_MOBILE_PX: f32 = 44.0;
+
+/// Vector icon edge size in logical pixels inside mobile 44px circular composer action buttons.
+pub const CHAT_TOOLBAR_ICON_MOBILE_PX: f32 = 18.0;
+
+/// Minimum context occupancy percentage (`> 50%`) required before displaying the compact context ring pill in the composer.
+pub const CHAT_CONTEXT_VISIBLE_THRESHOLD_PCT: u8 = 50;
+
+/// Accessibility label for the `+` media and attachment popover menu above the chat composer.
+pub const CHAT_PLUS_MENU_A11Y: &str = "Add attachment or media menu";
+
+/// Visible label for the Attach File action inside the `+` composer popover menu.
+pub const CHAT_PLUS_ACTION_ATTACH: &str = "Attach File";
+
+/// Accessibility label for the Attach File action inside the `+` composer popover menu.
+pub const CHAT_PLUS_ACTION_ATTACH_A11Y: &str = "Attach file or image to prompt";
+
+/// Visible button label on assistant message bubbles for starting text-to-speech playback.
+pub const CHAT_MSG_READ_ALOUD_LABEL: &str = "Read Aloud";
+
+/// Visible button label on assistant message bubbles while text-to-speech playback is active.
+pub const CHAT_MSG_STOP_READING_LABEL: &str = "Stop";
+
+/// Accessibility label for the per-message assistant Read Aloud action button.
+pub const CHAT_MSG_READ_ALOUD_A11Y: &str = "Read assistant message aloud";
+
+/// Accessibility label for stopping active per-message assistant Read Aloud playback.
+pub const CHAT_MSG_STOP_READING_A11Y: &str = "Stop reading assistant message aloud";
+
+/// Accessibility label for dismissing the transient voice or TTS status/error notice banner.
+pub const CHAT_VOICE_NOTICE_DISMISS_A11Y: &str = "Dismiss voice status notice";
+
 /// Angular tessellation segment count for smooth annular ring progress arc sweeps.
 pub(crate) const CHAT_CONTEXT_RING_SEGMENTS: usize = 36;
 
@@ -894,3 +939,56 @@ pub(crate) const CHAT_TASK_RECOVERY_BANNER_A11Y: &str = "Interrupted task recove
 
 /// Template placeholder replaced with the completed step count in the Chat cold-start recovery banner.
 pub(crate) const CHAT_RECOVERY_TPL_STEPS: &str = "{steps}";
+
+/// Suffix appended to the hidden message count in the windowed Load Earlier button.
+pub(crate) const CHAT_LOAD_EARLIER_HIDDEN_SUFFIX: &str = "earlier";
+
+/// Short live indicator suffix appended to the Topology inspector chip while active.
+pub(crate) const CHAT_INSPECTOR_LIVE_SUFFIX: &str = "Live";
+
+/// Short active status badge rendered beside enabled media controls in the `+` composer popover.
+pub(crate) const CHAT_PLUS_ACTIVE_SUFFIX: &str = "Active";
+
+/// Structural fingerprint marker for the streaming working placeholder.
+pub(crate) const CHAT_STREAM_STRUCT_WORKING: &str = "W";
+
+/// Structural fingerprint prefix for a streaming Markdown text segment.
+pub(crate) const CHAT_STREAM_STRUCT_TEXT: &str = "T";
+
+/// Structural fingerprint prefix for a streaming reasoning segment.
+pub(crate) const CHAT_STREAM_STRUCT_REASONING: &str = "R";
+
+/// Structural fingerprint prefix for a streaming tool-call segment.
+pub(crate) const CHAT_STREAM_STRUCT_CALL: &str = "C";
+
+/// Structural fingerprint prefix for a streaming dynamic UI block segment.
+pub(crate) const CHAT_STREAM_STRUCT_BLOCK: &str = "D";
+
+/// Structural fingerprint prefix for legacy flat streaming fallback segments.
+pub(crate) const CHAT_STREAM_STRUCT_FLAT: &str = "F";
+
+/// Error classification keywords identifying voice or TTS failure notices for warning/error banner styling.
+pub(crate) const CHAT_VOICE_ERROR_KEYWORDS: [&str; 7] = [
+    "fail",
+    "error",
+    "unavail",
+    "missing",
+    "denied",
+    "unsupport",
+    "api key",
+];
+
+/// Logical height in pixels for the per-message Read Aloud action pill on desktop viewports.
+pub(crate) const CHAT_MSG_ACTION_HEIGHT_DESKTOP_PX: f32 = 26.0;
+
+/// Logical height in pixels for the per-message Read Aloud action pill on compact mobile viewports.
+pub(crate) const CHAT_MSG_ACTION_HEIGHT_MOBILE_PX: f32 = 44.0;
+
+/// Logical height in pixels for action rows inside the `+` composer popover on desktop viewports.
+pub(crate) const CHAT_PLUS_MENU_ROW_DESKTOP_PX: f32 = 34.0;
+
+/// Logical height in pixels for action rows inside the `+` composer popover on compact mobile viewports.
+pub(crate) const CHAT_PLUS_MENU_ROW_MOBILE_PX: f32 = 44.0;
+
+/// Logical height in pixels for the collapsible inspector status pill on compact mobile viewports.
+pub(crate) const CHAT_INSPECTOR_PILL_MOBILE_H_PX: f32 = 36.0;

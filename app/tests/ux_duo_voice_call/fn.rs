@@ -585,7 +585,7 @@ fn staged_attachment_remove_controls_are_named_and_keyboard_operable() {
     let _: FrameStats = settle_app_animations(&mut app);
     let first_label: String = format!("{CHAT_ATTACH_A11Y_REMOVE}: {first_name}");
     let second_label: String = format!("{CHAT_ATTACH_A11Y_REMOVE}: {second_name}");
-    let (_, first_rect): (NodeId, Rect) = find_button_bounds_by_label(&app, &first_label)
+    let (_, _): (NodeId, Rect) = find_button_bounds_by_label(&app, &first_label)
         .unwrap_or_else(|| panic!("missing named attachment remove control {first_label}"));
     let (second_id, _): (NodeId, Rect) = find_button_bounds_by_label(&app, &second_label)
         .unwrap_or_else(|| panic!("missing named attachment remove control {second_label}"));
@@ -602,7 +602,9 @@ fn staged_attachment_remove_controls_are_named_and_keyboard_operable() {
     let remaining: Vec<LlmMediaAttachment> = state.get_pending_attachments().get_untracked();
     assert_eq!(remaining.len(), 1);
     assert_eq!(remaining[0].get_filename(), &first_name);
-    click_center(&mut app, first_rect);
+    let (_, first_rect_after): (NodeId, Rect) = find_button_bounds_by_label(&app, &first_label)
+        .unwrap_or_else(|| panic!("missing remaining attachment remove control {first_label}"));
+    click_center(&mut app, first_rect_after);
     let _: FrameStats = settle_app_animations(&mut app);
     assert!(state.get_pending_attachments().get_untracked().is_empty());
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
@@ -760,9 +762,8 @@ fn iphone_duo_portrait_landscape_and_unfolded_safe_area_have_zero_clipping() {
         for btn_label in [
             SHELL_BTN_HISTORY,
             SHELL_BTN_HOME_CHAT,
-            SHELL_BTN_EXPORT,
-            SHELL_BTN_THEME,
             SHELL_BTN_NEW_CHAT,
+            SHELL_BTN_MORE_ACTIONS,
         ]
         .into_iter()
         {
@@ -1110,8 +1111,8 @@ fn scroll_auto_hide_hides_top_toolbar_removes_reveal_btn_and_preserves_safe_area
         "header must be visible initially"
     );
     assert!(
-        find_text_font_size_containing(&app, CHAT_RUN_DETAILS_SKILLS).is_some(),
-        "top chat inspector toolbar must be visible initially"
+        find_button_bounds_by_label(&app, CHAT_RUN_DETAILS_TOGGLE_A11Y).is_some(),
+        "top chat inspector toggle must be visible initially"
     );
     state.handle_chat_scroll(0.0, 0.0, false, false);
     state.handle_chat_scroll(72.0, 72.0, false, false);
@@ -1122,7 +1123,7 @@ fn scroll_auto_hide_hides_top_toolbar_removes_reveal_btn_and_preserves_safe_area
         "shell header must hide when chrome_hidden is true"
     );
     assert!(
-        find_text_font_size_containing(&app, CHAT_RUN_DETAILS_SKILLS).is_none(),
+        find_button_bounds_by_label(&app, CHAT_RUN_DETAILS_TOGGLE_A11Y).is_none(),
         "top chat inspector toolbar must hide when chrome_hidden is true"
     );
     assert!(
@@ -1164,7 +1165,7 @@ fn scroll_auto_hide_hides_top_toolbar_removes_reveal_btn_and_preserves_safe_area
     assert!(!state.get_chrome_hidden().get_untracked());
     let (_, hdr_rect): (NodeId, Rect) =
         find_button_bounds_by_label(&app, SHELL_BTN_HISTORY).expect("revealed header");
-    assert!(find_text_font_size_containing(&app, CHAT_RUN_DETAILS_SKILLS).is_some());
+    assert!(find_button_bounds_by_label(&app, CHAT_RUN_DETAILS_TOGGLE_A11Y).is_some());
     let (_, comp_rect): (NodeId, Rect) =
         find_node_bounds_by_a11y(&app, "AI chat message composer").expect("revealed composer");
     let (_, revealed_scroll_rect, _, _): (NodeId, Rect, f32, f32) =
@@ -2093,5 +2094,124 @@ fn disposed_mini_pill_drag_callbacks_use_finite_safe_fallback_geometry() {
     assert!(saved.0 <= 430.0 - VCALL_MINI_FALLBACK_W_PX - VCALL_MINI_EDGE_MARGIN_PX);
     assert!(saved.1 <= 844.0 - 34.0 - VCALL_MINI_FALLBACK_H_PX - VCALL_MINI_EDGE_MARGIN_PX);
     state.end_voice_call();
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn mobile_web_bottom_only_safe_area_keeps_top_header_flush_at_zero() {
+    let _guard: MutexGuard<'_, ()> = lock_ui_runtime();
+    let bottom_only_safe: SafeAreaInsets = SafeAreaInsets::new(0.0, 0.0, 34.0, 0.0);
+    let (mob_h, mob_pad, mob_div_l, mob_div_r): (f32, Edges, f32, f32) =
+        compute_workspace_header_geometry(
+            Size::new(390.0, 750.0),
+            bottom_only_safe,
+            WorkspaceViewportMode::Mobile,
+            false,
+        );
+    assert!(
+        mob_pad.get_top().abs() <= 0.01,
+        "bottom-only mobile web safe area must have 0 top padding, got {:?}",
+        mob_pad
+    );
+    assert!(
+        mob_pad.get_bottom().abs() <= 0.01,
+        "bottom-only mobile web safe area must have 0 bottom padding, got {:?}",
+        mob_pad
+    );
+    assert!(
+        (mob_pad.get_left() - SPACE_SM).abs() <= 0.01
+            && (mob_pad.get_right() - SPACE_SM).abs() <= 0.01,
+        "bottom-only mobile web safe area must keep SPACE_SM side padding, got {:?}",
+        mob_pad
+    );
+    assert!(mob_div_l.abs() <= 0.01 && mob_div_r.abs() <= 0.01);
+    assert!(
+        (mob_h - (SHELL_MOBILE_TOUCH_TARGET_PX + 4.0)).abs() <= 0.5,
+        "bottom-only mobile web header height must stay compact without top gap, got {mob_h}"
+    );
+    let (desk_h, desk_pad, _, _): (f32, Edges, f32, f32) = compute_workspace_header_geometry(
+        Size::new(1280.0, 800.0),
+        bottom_only_safe,
+        WorkspaceViewportMode::Desktop,
+        false,
+    );
+    assert!(desk_pad.get_top().abs() <= 0.01);
+    assert!((desk_h - SHELL_DESKTOP_HEADER_HEIGHT).abs() <= 0.5);
+    let (notch_h, notch_pad, _, _): (f32, Edges, f32, f32) = compute_workspace_header_geometry(
+        Size::new(390.0, 844.0),
+        SafeAreaInsets::new(47.0, 0.0, 34.0, 0.0),
+        WorkspaceViewportMode::Mobile,
+        false,
+    );
+    assert!(
+        notch_pad.get_top() >= 47.0 && notch_h >= 47.0 + SHELL_MOBILE_TOUCH_TARGET_PX,
+        "real top notch safe area must remain protected: h={notch_h}, pad={notch_pad:?}"
+    );
+    let (_, land_pad, _, _): (f32, Edges, f32, f32) = compute_workspace_header_geometry(
+        Size::new(844.0, 390.0),
+        SafeAreaInsets::new(0.0, 44.0, 21.0, 44.0),
+        WorkspaceViewportMode::Tablet,
+        false,
+    );
+    assert!(
+        land_pad.get_top() > 0.0 && land_pad.get_left() >= 44.0 && land_pad.get_right() >= 44.0,
+        "real landscape side safe area must preserve corner and side clearance: {land_pad:?}"
+    );
+    let ws: PathBuf = make_app_temp_dir("mobile-web-flush-top-header");
+    seed_sample_workspace(&ws);
+    let home: PathBuf = ws.join("isolated-home");
+    fs::create_dir_all(&home).unwrap();
+    let mut spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::Web,
+        RenderMode::Software,
+        390,
+        750,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let _: &mut AgentBootSpec = spec.set_initial_scale(3.0).set_safe_area(bottom_only_safe);
+    let (mut app, _state): (App, AgentClientState) =
+        create_agent_app_for_platform_with_home(spec, Some(home)).unwrap();
+    let _: FrameStats = settle_app_animations(&mut app);
+    let audit_cfg: UiAnomalyAuditConfig = UiAnomalyAuditConfig::default();
+    let report: UiAnomalyReport = UiAnomalyAuditor::audit_app(&app, &audit_cfg);
+    let errors: Vec<String> = report
+        .get_findings()
+        .iter()
+        .filter(|f: &&UiAnomalyFinding| f.get_severity() == UiAnomalySeverity::Error)
+        .map(|f: &UiAnomalyFinding| format!("{f:?}"))
+        .collect();
+    assert!(
+        errors.is_empty(),
+        "mobile web layout anomalies: {errors:#?}"
+    );
+    for btn_label in [
+        SHELL_BTN_HISTORY,
+        SHELL_BTN_HOME_CHAT,
+        SHELL_BTN_NEW_CHAT,
+        SHELL_BTN_MORE_ACTIONS,
+    ]
+    .into_iter()
+    {
+        let (_, rect): (NodeId, Rect) = find_button_bounds_by_label(&app, btn_label)
+            .unwrap_or_else(|| panic!("missing mobile web header button {btn_label}"));
+        assert!(
+            rect.get_y() <= 4.5,
+            "mobile web header button {btn_label} must sit flush near y=0 without blank top gap, got y={}",
+            rect.get_y()
+        );
+        assert!(
+            rect.get_y() + rect.get_height() <= mob_h + 0.5,
+            "mobile web header button {btn_label} bottom {} exceeds header height {mob_h}",
+            rect.get_y() + rect.get_height()
+        );
+    }
+    let (_, hist_rect): (NodeId, Rect) =
+        find_button_bounds_by_label(&app, SHELL_BTN_HISTORY).expect("mobile web history button");
+    assert!(
+        hist_rect.get_x() <= SPACE_SM + 1.0,
+        "mobile web history button must not receive curved-bezel side inset, got x={}",
+        hist_rect.get_x()
+    );
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
 }

@@ -340,5 +340,10 @@ fn analytics_and_swarm_plugin_tools_cover_metrics_filtering_and_subagent_lifecyc
     assert!(!cancel_missing.get_ok());
     let speak_empty: PluginCommandResult = dispatch_cmd(&mut registry, "/speak", "");
     assert!(!speak_empty.get_ok());
+    let speak_async: PluginCommandResult = dispatch_cmd(&mut registry, "/speak", "hello async tts");
+    assert!(speak_async.get_ok());
+    assert!(!speak_async.get_blocks().is_empty());
+    let tts_alias: PluginCommandResult = dispatch_cmd(&mut registry, "/tts", "alias async test");
+    assert!(tts_alias.get_ok());
     let _: Result<(), io::Error> = fs::remove_dir_all(&root);
 }

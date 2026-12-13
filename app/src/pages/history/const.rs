@@ -25,8 +25,14 @@ pub const HIST_NAV_RULES: &str = "Skills & MCP";
 /// Footer button label opening the Custom Models & Providers modal.
 pub const HIST_BTN_MODELS: &str = "Models";
 
-/// Footer button label opening the Peer Interop & 17-Scheme Settings modal.
+/// Footer button label opening the unified Settings modal.
 pub const HIST_BTN_SETTINGS: &str = "Settings";
+
+/// Collapsible sidebar group label housing secondary power tools.
+pub const HIST_TOOLS_GROUP_LABEL: &str = "Tools";
+
+/// Accessible label for the collapsible secondary Tools section toggle button.
+pub const HIST_TOOLS_TOGGLE_A11Y: &str = "Toggle secondary tools";
 
 /// Empty-state text when no conversation threads exist.
 pub const HIST_EMPTY_LABEL: &str = "No threads yet";
@@ -114,3 +120,15 @@ pub(crate) const HIST_SELECTED_BORDER_PX: f32 = 1.0;
 
 /// Subtle accent tint alpha applied to the multi-select action toolbar surface.
 pub(crate) const HIST_TOOLBAR_BG_ALPHA: u8 = 24;
+
+/// Collapsed disclosure chevron rendered beside the collapsible Tools group heading.
+pub(crate) const HIST_GLYPH_COLLAPSED: &str = "▸";
+
+/// Expanded disclosure chevron rendered beside the collapsible Tools group heading.
+pub(crate) const HIST_GLYPH_EXPANDED: &str = "▾";
+
+/// Accessible minimum height in logical pixels (`44px`) for primary sidebar footer and touch targets.
+pub(crate) const HIST_TOUCH_TARGET_PX: f32 = 44.0;
+
+/// Vector icon size in logical pixels inside the prominent sidebar footer action buttons.
+pub(crate) const HIST_FOOTER_ICON_PX: f32 = 16.0;

@@ -35,6 +35,9 @@ pub struct ClientConfigBundle {
     pub(crate) peer: PeerClientConfig,
     /// Configured sub-agent profiles and multi-agent collaboration concurrency/handoff limits.
     pub(crate) subagents: SubAgentConfigStore,
+    /// Active local execution permission posture (`AskAlways`, `AutoSafe`, `Yolo`, `PlanReadOnly`, `AcceptEdits`).
+    #[get(type(copy))]
+    pub(crate) permission_mode: PermissionMode,
 }
 
 /// Separate local secrets vault (`~/.euv-agent/secrets.json`, `0600` on Unix) holding actual API keys and tokens indexed by `{secret:<key_id>}`.

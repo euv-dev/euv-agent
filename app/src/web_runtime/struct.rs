@@ -58,3 +58,41 @@ pub(crate) struct WebLiveMediaHandle {
     /// Epoch millisecond timestamp of the most recently captured frame.
     pub(crate) last_frame_ms: u64,
 }
+
+/// Active browser TTS runtime state holding Web Speech synthesis callbacks, cloud `fetch()` abort handle, and Web Audio playback/analyser nodes.
+#[cfg(target_arch = "wasm32")]
+#[derive(Default)]
+pub(crate) struct WebTtsRuntimeState {
+    pub(crate) generation: u64,
+    pub(crate) speaking: bool,
+    pub(crate) synth_mode_active: bool,
+    pub(crate) synth_started_ms: f64,
+    pub(crate) synth_cadence_seed: u64,
+    pub(crate) abort_controller: Option<AbortController>,
+    pub(crate) active_source: Option<AudioBufferSourceNode>,
+    pub(crate) tts_analyser: Option<AnalyserNode>,
+    pub(crate) on_start_cb: Option<Closure<dyn FnMut(JsValue)>>,
+    pub(crate) on_end_cb: Option<Closure<dyn FnMut(JsValue)>>,
+    pub(crate) on_error_cb: Option<Closure<dyn FnMut(JsValue)>>,
+    pub(crate) audio_end_cb: Option<Closure<dyn FnMut(JsValue)>>,
+}
+
+/// Active browser microphone `MediaStream` and Web Audio `AnalyserNode` state for 60fps Voice Call metering.
+#[cfg(target_arch = "wasm32")]
+#[derive(Default)]
+pub(crate) struct WebMicMeterState {
+    pub(crate) generation: u64,
+    pub(crate) stream: Option<MediaStream>,
+    pub(crate) source: Option<MediaStreamAudioSourceNode>,
+    pub(crate) analyser: Option<AnalyserNode>,
+}
+
+/// Retained browser user-gesture unlock state keeping `AudioContext` and `speechSynthesis` primed without leaks.
+#[cfg(target_arch = "wasm32")]
+#[derive(Default)]
+pub(crate) struct WebAudioGestureUnlockState {
+    pub(crate) listeners_installed: bool,
+    pub(crate) audio_primed: bool,
+    pub(crate) speech_primed: bool,
+    pub(crate) gesture_cb: Option<Closure<dyn FnMut(JsValue)>>,
+}

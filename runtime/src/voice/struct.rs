@@ -7,6 +7,21 @@ pub(crate) struct AudioOutputRouteHooks {
     pub(crate) set_hook: Option<AudioRouteSetHook>,
 }
 
+/// Pluggable mobile/host native audio playback and speech synthesis hooks for Android and iOS bridges.
+#[derive(Default)]
+pub(crate) struct NativeVoiceBridgeHooks {
+    pub(crate) playback_hook: Option<NativeAudioPlaybackHook>,
+    pub(crate) speak_hook: Option<NativeTtsSpeakHook>,
+    pub(crate) stop_hook: Option<NativeTtsStopHook>,
+}
+
+/// Lock-free atomic real-time audio meter shared across microphone capture, TTS playback, and 60fps UI polling.
+pub(crate) struct VoiceAudioMeterAtomic {
+    pub(crate) rms_q: AtomicU8,
+    pub(crate) bands_q: [AtomicU8; VOICE_AUDIO_METER_BANDS],
+    pub(crate) source_tag: AtomicU8,
+}
+
 /// Cached raw 16-bit little-endian PCM synthesis output retained in RAM for 0ms instant replay.
 #[derive(Clone, Data, Debug, Eq, New, PartialEq)]
 pub struct CachedPcmAudio {
@@ -48,6 +63,8 @@ pub(crate) struct PersistentRawPcmSinkInner {
     pub(crate) stdin: Option<ChildStdin>,
     pub(crate) sample_rate_hz: u32,
     #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) generation: u64,
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) playing_until: Option<Instant>,
 }
 
@@ -68,6 +85,8 @@ pub(crate) struct PersistentPiperDaemonInner {
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) rate_bucket: u16,
     pub(crate) sample_rate_hz: u32,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) generation: u64,
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) pump_stop: Option<Arc<AtomicBool>>,
 }
@@ -124,6 +143,8 @@ pub struct OrderedPcmPlaybackQueue {
 pub(crate) struct VoiceEngineInner {
     pub(crate) config: VoiceConfig,
     pub(crate) models_dir: PathBuf,
+    pub(crate) fallback_api_base_url: String,
+    pub(crate) fallback_api_key: String,
     pub(crate) last_error: Option<String>,
     pub(crate) cached_runners: Vec<String>,
     #[cfg(not(target_arch = "wasm32"))]
@@ -140,6 +161,10 @@ pub(crate) struct VoiceEngineInner {
     pub(crate) record_started_at: Option<Instant>,
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) record_kind: u8,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) speaking_async_active: Arc<AtomicBool>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) meter_cancel: Arc<AtomicBool>,
     pub(crate) phrase_cache: VoicePhraseAudioCache,
     pub(crate) pcm_player: PersistentRawPcmPlayer,
     pub(crate) piper_daemon: PersistentPiperDaemon,
@@ -149,6 +174,7 @@ pub(crate) struct VoiceEngineInner {
 #[derive(Clone)]
 pub struct VoiceEngineHandle {
     pub(crate) inner: Arc<RwLock<VoiceEngineInner>>,
+    pub(crate) audio_meter: Arc<VoiceAudioMeterAtomic>,
 }
 
 /// Pure-Rust adaptive noise-floor Voice Activity Detector with hysteresis release, ZCR click rejection, 200ms pre-roll ring buffer, configurable endpointing profiles, and automatic barge-in detection.

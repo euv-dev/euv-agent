@@ -7,6 +7,15 @@ pub type AudioRouteQueryHook = Arc<dyn Fn() -> Option<AudioOutputRoute> + Send +
 pub type AudioRouteSetHook =
     Arc<dyn Fn(AudioOutputRoute) -> Option<AudioOutputRoute> + Send + Sync>;
 
+/// Pluggable mobile/host callback playing a synthesized audio file on platforms without CLI players (Android/iOS).
+pub type NativeAudioPlaybackHook = Arc<dyn Fn(&Path) -> Result<(), String> + Send + Sync>;
+
+/// Pluggable mobile/host callback speaking UTF-8 text natively (`(text, voice_name, rate)` on Android/iOS).
+pub type NativeTtsSpeakHook = Arc<dyn Fn(&str, &str, f32) -> Result<(), String> + Send + Sync>;
+
+/// Pluggable mobile/host callback immediately stopping native mobile TTS or audio playback.
+pub type NativeTtsStopHook = Arc<dyn Fn() + Send + Sync>;
+
 /// C-ABI function pointer signature for `SherpaOnnxCreateOfflineTts`.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) type SherpaCreateOfflineTtsFn =

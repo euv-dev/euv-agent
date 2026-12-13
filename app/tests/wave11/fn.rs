@@ -200,6 +200,64 @@ fn scene_visible_text_contains_w11(app: &App, needle: &str) -> bool {
     )
 }
 
+fn scroll_text_into_view_and_click_w11(app: &mut App, label: &str) {
+    let found: Option<(NodeId, Rect)> = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut result: Option<(NodeId, Rect)> = None;
+            for (idx, node) in tree.get_nodes().iter().enumerate() {
+                if !node.get_alive() {
+                    continue;
+                }
+                if let NodeKind::Text(ref txt) = *node.get_kind()
+                    && txt == label
+                {
+                    let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                    if let Some(bounds) = tree.node_screen_bounds(nid)
+                        && bounds.get_width() > 0.0
+                        && bounds.get_height() > 0.0
+                    {
+                        result = Some((nid, bounds));
+                    }
+                }
+            }
+            result
+        },
+        None,
+    );
+    let Some((nid, target_bounds)) = found else {
+        return;
+    };
+    let scroll_opt: Option<Rect> = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut cur: Option<NodeId> = Some(nid);
+            while let Some(id) = cur {
+                let n: &SceneNode = tree.get_node(id)?;
+                if matches!(n.get_kind(), NodeKind::ScrollView) {
+                    return tree.node_screen_bounds(id);
+                }
+                cur = n.parent_id();
+            }
+            None
+        },
+        None,
+    );
+    if let Some(sb) = scroll_opt {
+        let sx: f32 = sb.get_x() + sb.get_width() * 0.5;
+        let sy: f32 = sb.get_y() + sb.get_height() * 0.5;
+        let dy: f32 = target_bounds.get_y() + target_bounds.get_height() * 0.5 - sy;
+        if dy.abs() > 4.0 {
+            let wid: WindowId = app.get_window_state().get_id();
+            app.dispatch_window_event(WindowEvent::PointerMove(wid, PointerEvent::mouse(sx, sy)));
+            app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, dy)));
+            let _: FrameStats = settle_app_animations(app);
+        }
+    }
+    if let Some((_, cx, cy)) = find_visible_text_center_w11(app, label) {
+        click_point_w11(app, cx, cy);
+        let _: FrameStats = settle_app_animations(app);
+    }
+}
+
 fn click_point_w11(app: &mut App, x: f32, y: f32) {
     let wid: WindowId = app.get_window_state().get_id();
     let ev: PointerEvent = PointerEvent::mouse(x, y);
@@ -596,6 +654,122 @@ fn wave11_real_two_instance_pc_mobile_qr_pair_proxy_approval_and_cold_restart() 
     let _: Result<(), io::Error> = fs::remove_dir_all(&temp_mobile_home);
 }
 
+#[cfg(unix)]
+#[test]
+fn non_git_workspace_initialization_and_refresh_skip_git_subprocess() {
+    if let Some(root) = env::var_os("EUV_PAIR_NON_GIT_PROBE") {
+        let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+        let state: AgentClientState = AgentClientState::initialize(
+            PathBuf::from(root),
+            None,
+            DevicePlatform::MacOs,
+            PermissionMode::AutoSafe,
+        );
+        state.refresh_workspace_tree();
+        return;
+    }
+    let ws: PathBuf = make_app_temp_dir("non-git-workspace");
+    seed_sample_workspace(&ws);
+    let fake_bin: PathBuf = make_app_temp_dir("non-git-fake-bin");
+    let marker: PathBuf = fake_bin.join("git-invoked");
+    let fake_git: PathBuf = fake_bin.join("git");
+    fs::write(
+        &fake_git,
+        "#!/bin/sh\nprintf invoked > \"$EUV_PAIR_GIT_MARKER\"\nexit 1\n",
+    )
+    .unwrap();
+    fs::set_permissions(&fake_git, fs::Permissions::from_mode(0o755)).unwrap();
+    let result: Output = Command::new(env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "tests::wave11::r#fn::non_git_workspace_initialization_and_refresh_skip_git_subprocess",
+            "--test-threads=1",
+        ])
+        .env("EUV_PAIR_NON_GIT_PROBE", &ws)
+        .env("EUV_PAIR_GIT_MARKER", &marker)
+        .env("PATH", &fake_bin)
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .output()
+        .unwrap();
+    let git_invoked: bool = marker.exists();
+    let _: Result<(), io::Error> = fs::remove_dir_all(&fake_bin);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+    assert!(result.status.success(), "{result:?}");
+    assert!(
+        String::from_utf8_lossy(&result.stdout).contains("1 passed"),
+        "{result:?}"
+    );
+    assert!(
+        !git_invoked,
+        "non-Git workspace initialization and refresh must not spawn git"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn symlinked_workspace_uses_the_physical_git_parent() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let parent: PathBuf = make_app_temp_dir("git-real-parent");
+    let repository: PathBuf = parent.join("repository");
+    fs::create_dir_all(&repository).unwrap();
+    init_test_git_repo(&repository);
+    let nested: PathBuf = repository.join("nested");
+    fs::create_dir_all(&nested).unwrap();
+    fs::write(repository.join("dirty.txt"), "dirty\n").unwrap();
+    let alias: PathBuf = parent.join("external-link");
+    symlink(&nested, &alias).unwrap();
+    let state: AgentClientState =
+        AgentClientState::initialize(alias, None, DevicePlatform::MacOs, PermissionMode::AutoSafe);
+    assert!(
+        state
+            .get_git_statuses()
+            .get_untracked()
+            .contains_key("dirty.txt")
+    );
+    state.refresh_workspace_tree();
+    assert!(
+        state
+            .get_git_statuses()
+            .get_untracked()
+            .contains_key("dirty.txt")
+    );
+    let _: Result<(), io::Error> = fs::remove_dir_all(&parent);
+}
+
+#[test]
+fn git_workspace_statuses_survive_fast_path_for_root_and_nested_workspace() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let repo_root: PathBuf = make_app_temp_dir("git-status-workspace");
+    init_test_git_repo(&repo_root);
+    let nested_workspace: PathBuf = repo_root.join("nested");
+    fs::create_dir_all(&nested_workspace).unwrap();
+    fs::write(repo_root.join("dirty.txt"), "dirty\n").unwrap();
+    for workspace in [repo_root.clone(), nested_workspace] {
+        reset_reactive_runtime();
+        let state: AgentClientState = AgentClientState::initialize(
+            workspace,
+            None,
+            DevicePlatform::MacOs,
+            PermissionMode::AutoSafe,
+        );
+        assert!(
+            state
+                .get_git_statuses()
+                .get_untracked()
+                .contains_key("dirty.txt")
+        );
+        state.refresh_workspace_tree();
+        assert!(
+            state
+                .get_git_statuses()
+                .get_untracked()
+                .contains_key("dirty.txt")
+        );
+    }
+    let _: Result<(), io::Error> = fs::remove_dir_all(&repo_root);
+}
+
 #[test]
 fn wave11_all_viewports_pair_ui_light_dark_consistency_audit() {
     let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
@@ -768,19 +942,15 @@ fn wave11_all_viewports_pair_ui_light_dark_consistency_audit() {
             let _: FrameStats = settle_app_animations(&mut app);
             state.push_overlay(OverlayLayer::SettingsModal);
             let _: FrameStats = settle_app_animations(&mut app);
-            if let Some((_, px, py)) =
-                find_visible_text_center_w11(&app, t(loc, I18N_KEY_SET_TAB_PEER))
-            {
-                click_point_w11(&mut app, px, py);
-                let _: FrameStats = settle_app_animations(&mut app);
-            }
+            scroll_text_into_view_and_click_w11(&mut app, SET_TAB_EXTENSIONS);
+            scroll_text_into_view_and_click_w11(&mut app, SET_SEC_PAIRING_TITLE);
             assert!(
                 scene_visible_text_contains_w11(&app, SET_SEC_QR_HOST_TITLE),
-                "[{tag}] Host This PC section must render in Settings Peer tab"
+                "[{tag}] Host This PC section must render in Settings Extensions & Sync tab"
             );
             assert!(
                 scene_visible_text_contains_w11(&app, SET_SEC_PAIR_PC_TITLE),
-                "[{tag}] Pair With a PC section must render in Settings Peer tab"
+                "[{tag}] Pair With a PC section must render in Settings Extensions & Sync tab"
             );
             let qr_bounds: Option<Rect> = find_visible_a11y_bounds_w11(&app, SET_QR_CANVAS_A11Y);
             assert!(
@@ -805,5 +975,401 @@ fn wave11_all_viewports_pair_ui_light_dark_consistency_audit() {
         all_violations.len(),
         all_violations.join("\n")
     );
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn state_deferred_init_debounced_threads_and_active_title_sync() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    reset_reactive_runtime();
+    let root: PathBuf = make_app_temp_dir("state-deferred-init");
+    let ws: PathBuf = root.join("ws");
+    let home: PathBuf = root.join("home");
+    fs::create_dir_all(&ws).unwrap();
+    fs::create_dir_all(&home).unwrap();
+    init_test_git_repo(&ws);
+    fs::write(ws.join("dirty.txt"), "changed\n").unwrap();
+    fs::write(ws.join("AGENTS.md"), "# Rules\nKeep state clean.\n").unwrap();
+    let headless_state: AgentClientState = AgentClientState::initialize_deferred(
+        ws.clone(),
+        None,
+        DevicePlatform::MacOs,
+        PermissionMode::AutoSafe,
+    );
+    assert!(headless_state.get_git_statuses().get_untracked().is_empty());
+    assert!(
+        headless_state
+            .get_progressive_state()
+            .get_untracked()
+            .get_discovered()
+            .is_empty()
+    );
+    headless_state.schedule_persist_threads_store();
+    headless_state.flush_debounced_threads_store();
+    headless_state.run_deferred_post_frame1_init();
+    assert!(
+        headless_state
+            .get_git_statuses()
+            .get_untracked()
+            .contains_key("dirty.txt")
+    );
+    assert!(
+        !headless_state
+            .get_progressive_state()
+            .get_untracked()
+            .get_discovered()
+            .is_empty()
+    );
+    headless_state.run_deferred_post_frame1_init();
+    reset_reactive_runtime();
+    let state: AgentClientState = AgentClientState::initialize_deferred(
+        ws.clone(),
+        Some(home.clone()),
+        DevicePlatform::MacOs,
+        PermissionMode::AutoSafe,
+    );
+    assert!(state.get_git_statuses().get_untracked().is_empty());
+    state.run_deferred_post_frame1_init();
+    assert!(
+        state
+            .get_git_statuses()
+            .get_untracked()
+            .contains_key("dirty.txt")
+    );
+    state.flush_debounced_threads_store();
+    let first_tid: String = state.get_active_thread_id().get_untracked();
+    assert_eq!(
+        state.get_active_thread_title().get_untracked(),
+        DEFAULT_THREAD_TITLE
+    );
+    state.schedule_persist_threads_store();
+    assert!(state.active_threads_store_path().is_file());
+    state.schedule_persist_threads_store();
+    state.flush_debounced_threads_store();
+    sleep(Duration::from_millis(THREADS_PERSIST_DEBOUNCE_MS + 40));
+    state.flush_debounced_threads_store();
+    sleep(Duration::from_millis(THREADS_PERSIST_DEBOUNCE_MS + 40));
+    state.schedule_persist_threads_store();
+    let second_tid: String = state.create_new_thread();
+    assert_eq!(
+        state.get_active_thread_title().get_untracked(),
+        DEFAULT_THREAD_TITLE
+    );
+    let bg_msg_id: String = state.append_message_to_thread_returning_id(
+        &first_tid,
+        ChatRole::User,
+        CHAT_AUTHOR_USER,
+        ("Background thread title seed".to_string(), String::new()),
+        Vec::new(),
+        None,
+    );
+    assert!(!bg_msg_id.is_empty());
+    assert!(state.rename_thread(&second_tid, "Active Renamed Title"));
+    assert_eq!(
+        state.get_active_thread_title().get_untracked(),
+        "Active Renamed Title"
+    );
+    assert!(state.rename_thread(&first_tid, "Background Renamed Title"));
+    assert_eq!(
+        state.get_active_thread_title().get_untracked(),
+        "Active Renamed Title"
+    );
+    state.select_thread(&first_tid);
+    assert_eq!(
+        state.get_active_thread_title().get_untracked(),
+        "Background Renamed Title"
+    );
+    state.set_permission_mode(PermissionMode::Yolo);
+    let mut sub_store: SubAgentConfigStore = state.subagent_config_store_snapshot();
+    let _: &mut SubAgentConfigStore = sub_store.set_max_concurrent_agents(4);
+    state.save_subagent_config_store(sub_store);
+    assert_eq!(
+        state
+            .subagent_config_store_snapshot()
+            .get_max_concurrent_agents(),
+        4
+    );
+    reset_reactive_runtime();
+    let reloaded: AgentClientState = AgentClientState::initialize_deferred(
+        ws.clone(),
+        Some(home.clone()),
+        DevicePlatform::MacOs,
+        PermissionMode::AutoSafe,
+    );
+    assert_eq!(
+        reloaded.get_permission_policy().get_untracked().get_mode(),
+        PermissionMode::Yolo
+    );
+    let _: Result<(), io::Error> = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn state_voice_config_setters_secret_resolution_read_aloud_and_events() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    reset_reactive_runtime();
+    let root: PathBuf = make_app_temp_dir("state-voice-setters");
+    let ws: PathBuf = root.join("ws");
+    let home: PathBuf = root.join("home");
+    fs::create_dir_all(&ws).unwrap();
+    fs::create_dir_all(&home).unwrap();
+    let state: AgentClientState = AgentClientState::initialize(
+        ws.clone(),
+        Some(home.clone()),
+        DevicePlatform::MacOs,
+        PermissionMode::AutoSafe,
+    );
+    state.speak_latest_assistant_reply();
+    assert_eq!(
+        state.get_voice_notice().get_untracked(),
+        MSG_VOICE_NO_REPLY_TO_SPEAK
+    );
+    assert_eq!(
+        state.get_voice_studio_notice().get_untracked(),
+        MSG_VOICE_NO_REPLY_TO_SPEAK
+    );
+    state.speak_text_now("   ");
+    assert!(state.get_speaking_message_id().get_untracked().is_none());
+    state.speak_message_now("   ", "   ");
+    assert!(state.get_speaking_message_id().get_untracked().is_none());
+    state.select_tts_model("   ");
+    state.select_stt_model("   ");
+    state.set_voice_api_base_url("http://127.0.0.1:1/v1");
+    state.set_voice_api_key("sk-voice-secret-test-key");
+    state.set_voice_api_tts_model("gpt-4o-mini-tts");
+    state.set_voice_api_stt_model("whisper-1");
+    state.set_voice_tts_voice_name("nova");
+    state.set_voice_tts_rate(1.35);
+    state.set_voice_tts_rate(f32::NAN);
+    state.set_voice_tts_rate(1.25);
+    state.set_voice_auto_speak_replies(true);
+    state.set_voice_stt_language("en-US");
+    state.select_tts_model(VOICE_MODEL_ID_API_TTS);
+    state.select_stt_model(VOICE_MODEL_ID_API_STT);
+    let voice_cfg: VoiceConfig = state.get_voice_config().get_untracked();
+    assert_eq!(voice_cfg.get_api_base_url(), "http://127.0.0.1:1/v1");
+    assert_eq!(voice_cfg.get_api_tts_model(), "gpt-4o-mini-tts");
+    assert_eq!(voice_cfg.get_api_stt_model(), "whisper-1");
+    assert_eq!(voice_cfg.get_tts_voice_name(), "nova");
+    assert!((voice_cfg.get_tts_rate() - 1.25).abs() < 0.01);
+    assert!(voice_cfg.get_auto_speak_replies());
+    assert_eq!(voice_cfg.get_stt_language(), "en-US");
+    assert_eq!(voice_cfg.get_active_tts_model_id(), VOICE_MODEL_ID_API_TTS);
+    assert_eq!(voice_cfg.get_active_stt_model_id(), VOICE_MODEL_ID_API_STT);
+    assert_eq!(
+        state.get_voice_notice().get_untracked(),
+        state.get_voice_studio_notice().get_untracked()
+    );
+    let presets: Vec<ProviderPresetSpec> = default_provider_presets();
+    state.apply_provider_preset(&presets[0]);
+    let _: bool = state
+        .get_model_form_base_url()
+        .set("http://127.0.0.1:1/v1".to_string());
+    let _: bool = state
+        .get_model_form_api_key()
+        .set("sk-fallback-llm-key".to_string());
+    state.save_model_form_and_activate().unwrap();
+    state.push_chat_turn(
+        ChatRole::Assistant,
+        "Assistant",
+        "Testing live speech synthesis fallback path.".to_string(),
+        Vec::new(),
+    );
+    state.toggle_speak_message("turn-1", "Hello from read aloud.");
+    assert_eq!(
+        state.get_speaking_message_id().get_untracked().as_deref(),
+        Some("turn-1")
+    );
+    state.toggle_speak_message("turn-1", "Hello from read aloud.");
+    assert!(state.get_speaking_message_id().get_untracked().is_none());
+    assert!(!state.get_voice_is_speaking().get_untracked());
+    assert_eq!(state.get_voice_notice().get_untracked(), MSG_VOICE_STOPPED);
+    assert_eq!(
+        state.get_voice_studio_notice().get_untracked(),
+        MSG_VOICE_STOPPED
+    );
+    state.speak_latest_assistant_reply();
+    let deadline: Instant = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < deadline {
+        let _: bool = state.poll_voice_events();
+        if !state.get_voice_busy().get_untracked() {
+            break;
+        }
+        sleep(Duration::from_millis(20));
+    }
+    assert_eq!(
+        state.get_voice_notice().get_untracked(),
+        state.get_voice_studio_notice().get_untracked()
+    );
+    let (tx, rx): (Sender<VoiceAsyncEvent>, Receiver<VoiceAsyncEvent>) = channel();
+    {
+        let AgentClientState {
+            pending_voice_rxs, ..
+        } = &state;
+        pending_voice_rxs.borrow_mut().push(rx);
+    }
+    let _: Result<(), SendError<VoiceAsyncEvent>> = tx.send(VoiceAsyncEvent::DownloadProgress {
+        model_id: VOICE_RUNTIME_DOWNLOAD_KEY.to_string(),
+        message: "50%".to_string(),
+    });
+    let _: Result<(), SendError<VoiceAsyncEvent>> = tx.send(VoiceAsyncEvent::DownloadProgress {
+        model_id: VOICE_MODEL_ID_KOKORO_V1.to_string(),
+        message: "75%".to_string(),
+    });
+    let _: Result<(), SendError<VoiceAsyncEvent>> = tx.send(
+        VoiceAsyncEvent::RuntimeInstallFinished(Ok(ws.join("sherpa"))),
+    );
+    let _: Result<(), SendError<VoiceAsyncEvent>> = tx.send(
+        VoiceAsyncEvent::RuntimeInstallFinished(Err("runtime err".to_string())),
+    );
+    let _: Result<(), SendError<VoiceAsyncEvent>> = tx.send(VoiceAsyncEvent::SynthesisFinished(
+        Ok(VoiceSynthesisResult::new(
+            VOICE_MODEL_ID_SYSTEM_NATIVE.to_string(),
+            "default".to_string(),
+            String::new(),
+            12,
+            "os-native".to_string(),
+            true,
+        )),
+    ));
+    let _: Result<(), SendError<VoiceAsyncEvent>> = tx.send(VoiceAsyncEvent::SynthesisFinished(
+        Err("tts err".to_string()),
+    ));
+    let _: Result<(), SendError<VoiceAsyncEvent>> =
+        tx.send(VoiceAsyncEvent::TranscriptionFinished {
+            outcome: Ok(VoiceTranscriptionResult::new(
+                VOICE_MODEL_ID_API_STT.to_string(),
+                "en-US".to_string(),
+                "dictated first".to_string(),
+                45,
+                "api-stt".to_string(),
+            )),
+            apply_to_composer: true,
+        });
+    let _: Result<(), SendError<VoiceAsyncEvent>> =
+        tx.send(VoiceAsyncEvent::TranscriptionFinished {
+            outcome: Ok(VoiceTranscriptionResult::new(
+                VOICE_MODEL_ID_API_STT.to_string(),
+                "en-US".to_string(),
+                "dictated second".to_string(),
+                30,
+                "api-stt".to_string(),
+            )),
+            apply_to_composer: true,
+        });
+    let _: Result<(), SendError<VoiceAsyncEvent>> =
+        tx.send(VoiceAsyncEvent::TranscriptionFinished {
+            outcome: Err("stt err".to_string()),
+            apply_to_composer: false,
+        });
+    let _: Result<(), SendError<VoiceAsyncEvent>> =
+        tx.send(VoiceAsyncEvent::ModelDownloadFinished {
+            model_id: VOICE_MODEL_ID_KOKORO_V1.to_string(),
+            outcome: Ok(ws.join("kokoro.onnx")),
+        });
+    let _: Result<(), SendError<VoiceAsyncEvent>> =
+        tx.send(VoiceAsyncEvent::ModelDownloadFinished {
+            model_id: VOICE_MODEL_ID_KOKORO_V1.to_string(),
+            outcome: Err("download err".to_string()),
+        });
+    drop(tx);
+    assert!(state.poll_voice_events());
+    assert_eq!(
+        state.get_composer_draft().get_untracked(),
+        "dictated first dictated second"
+    );
+    assert!(
+        state
+            .get_voice_notice()
+            .get_untracked()
+            .contains("Download")
+    );
+    assert_eq!(
+        state.get_voice_notice().get_untracked(),
+        state.get_voice_studio_notice().get_untracked()
+    );
+    let _: Result<(), io::Error> = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn state_voice_call_orb_telemetry_and_mic_error_surfacing() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    reset_reactive_runtime();
+    let ws: PathBuf = make_app_temp_dir("state-orb-telemetry");
+    let state: AgentClientState = AgentClientState::initialize(
+        ws.clone(),
+        None,
+        DevicePlatform::MacOs,
+        PermissionMode::AutoSafe,
+    );
+    assert!(!state.tick_voice_call_audio_frame(f32::NAN));
+    assert!((state.orb_last_dt_secs() - ORB_FRAME_DT_DEFAULT_SECS).abs() < 1e-4);
+    assert!(!state.tick_voice_call_audio_frame(5.0));
+    assert!((state.orb_last_dt_secs() - ORB_FRAME_DT_MAX_SECS).abs() < 1e-4);
+    assert!(!state.tick_voice_call_audio_frame(0.0));
+    assert_eq!(
+        state.get_orb_audio_source().get_untracked(),
+        OrbAudioSource::Silent
+    );
+    state.start_voice_call();
+    let tid: String = state.get_active_thread_id().get_untracked();
+    assert!(state.tick_voice_call_audio_frame(1.0 / 60.0));
+    let loud_pcm: Vec<i16> = (0..320)
+        .map(|idx: usize| {
+            let phase: f32 = (idx as f32) * 0.25;
+            (phase.sin() * 24_000.0) as i16
+        })
+        .collect();
+    state
+        .voice_engine()
+        .publish_audio_meter_pcm(&loud_pcm, VoiceAudioMeterSource::Mic);
+    assert!(state.tick_voice_call_audio_frame(1.0 / 60.0));
+    assert!(state.get_orb_audio_rms().get_untracked() > 0.0);
+    assert_eq!(
+        state.get_orb_audio_source().get_untracked(),
+        OrbAudioSource::Mic
+    );
+    state
+        .voice_engine()
+        .publish_audio_meter_pcm(&loud_pcm, VoiceAudioMeterSource::Tts);
+    assert!(state.tick_voice_call_audio_frame(1.0 / 60.0));
+    assert_eq!(
+        state.get_orb_audio_source().get_untracked(),
+        OrbAudioSource::Tts
+    );
+    state.voice_engine().reset_audio_meter();
+    assert!(state.tick_voice_call_audio_frame(1.0 / 60.0));
+    assert_eq!(
+        state.get_orb_audio_source().get_untracked(),
+        OrbAudioSource::Silent
+    );
+    let (err_tx, err_rx): VoiceCallUtteranceChannel = channel();
+    {
+        let AgentClientState { voice_calls, .. } = &state;
+        if let Some(sess) = voice_calls.borrow_mut().get_mut(&tid) {
+            sess.utterance_rx = Some(err_rx);
+        }
+    }
+    let _: Result<(), SendError<Result<String, String>>> =
+        err_tx.send(Err("Microphone unavailable: denied".to_string()));
+    drop(err_tx);
+    assert!(state.poll_voice_call());
+    assert!(
+        state
+            .get_voice_notice()
+            .get_untracked()
+            .contains("Microphone unavailable")
+    );
+    assert_eq!(
+        state.get_voice_notice().get_untracked(),
+        state.get_voice_studio_notice().get_untracked()
+    );
+    state.end_voice_call();
+    assert_eq!(state.get_orb_audio_rms().get_untracked(), 0.0);
+    assert_eq!(state.get_orb_audio_bands().get_untracked(), [0.0; 8]);
+    assert_eq!(
+        state.get_orb_audio_source().get_untracked(),
+        OrbAudioSource::Silent
+    );
+    assert!(!state.tick_voice_call_audio_frame(1.0 / 60.0));
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
 }

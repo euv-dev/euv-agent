@@ -29,6 +29,64 @@ fn find_text_center_in_app(app: &App, label: &str) -> Option<(f32, f32)> {
     )
 }
 
+fn scroll_text_into_view_and_click_a2a(app: &mut App, label: &str) {
+    let found: Option<(NodeId, Rect)> = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut result: Option<(NodeId, Rect)> = None;
+            for (idx, node) in tree.get_nodes().iter().enumerate() {
+                if !node.get_alive() {
+                    continue;
+                }
+                if let NodeKind::Text(ref txt) = *node.get_kind()
+                    && txt == label
+                {
+                    let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                    if let Some(bounds) = tree.node_screen_bounds(nid)
+                        && bounds.get_width() > 0.0
+                        && bounds.get_height() > 0.0
+                    {
+                        result = Some((nid, bounds));
+                    }
+                }
+            }
+            result
+        },
+        None,
+    );
+    let Some((nid, target_bounds)) = found else {
+        return;
+    };
+    let scroll_opt: Option<Rect> = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut cur: Option<NodeId> = Some(nid);
+            while let Some(id) = cur {
+                let n: &SceneNode = tree.get_node(id)?;
+                if matches!(n.get_kind(), NodeKind::ScrollView) {
+                    return tree.node_screen_bounds(id);
+                }
+                cur = n.parent_id();
+            }
+            None
+        },
+        None,
+    );
+    if let Some(sb) = scroll_opt {
+        let sx: f32 = sb.get_x() + sb.get_width() * 0.5;
+        let sy: f32 = sb.get_y() + sb.get_height() * 0.5;
+        let dy: f32 = target_bounds.get_y() + target_bounds.get_height() * 0.5 - sy;
+        if dy.abs() > 4.0 {
+            let wid: WindowId = app.get_window_state().get_id();
+            app.dispatch_window_event(WindowEvent::PointerMove(wid, PointerEvent::mouse(sx, sy)));
+            app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, dy)));
+            let _: FrameStats = settle_app_animations(app);
+        }
+    }
+    if let Some((cx, cy)) = find_text_center_in_app(app, label) {
+        click_point_in_app(app, cx, cy);
+        let _: FrameStats = settle_app_animations(app);
+    }
+}
+
 fn click_point_in_app(app: &mut App, x: f32, y: f32) {
     let wid: WindowId = app.get_window_state().get_id();
     let ev: PointerEvent = PointerEvent::mouse(x, y);
@@ -120,14 +178,11 @@ fn settings_peer_tab_a2a_section_renders_with_zero_ui_anomalies_on_mobile_and_de
             .expect("add peer");
         state.push_overlay(OverlayLayer::SettingsModal);
         let _: FrameStats = settle_app_animations(&mut app);
-        let peer_tab_lbl: &str = t(state.active_locale_untracked(), I18N_KEY_SET_TAB_PEER);
-        if let Some((px, py)) = find_text_center_in_app(&app, peer_tab_lbl) {
-            click_point_in_app(&mut app, px, py);
-            let _: FrameStats = settle_app_animations(&mut app);
-        }
+        scroll_text_into_view_and_click_a2a(&mut app, SET_TAB_EXTENSIONS);
+        scroll_text_into_view_and_click_a2a(&mut app, SET_SEC_MCP_A2A_TITLE);
         assert!(
             find_text_center_in_app(&app, SET_SEC_A2A_TITLE).is_some(),
-            "A2A Protocol section must render inside Settings Peer tab at {vw}x{vh}"
+            "A2A Protocol section must render inside Settings Extensions & Sync tab at {vw}x{vh}"
         );
         let report: UiAnomalyReport =
             UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());

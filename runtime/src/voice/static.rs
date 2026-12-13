@@ -16,3 +16,6 @@ pub(crate) static AUDIO_ROUTE_LAST_PROBE_MS: AtomicU64 = AtomicU64::new(0);
 pub(crate) static AUDIO_ROUTE_PROBE_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
 
 pub(crate) static AUDIO_ROUTE_HOOKS: OnceLock<RwLock<AudioOutputRouteHooks>> = OnceLock::new();
+
+pub(crate) static NATIVE_VOICE_BRIDGE_HOOKS: OnceLock<RwLock<NativeVoiceBridgeHooks>> =
+    OnceLock::new();

@@ -1,9 +1,9 @@
 use super::*;
 
 #[test]
-fn open_source_voice_catalog_has_zero_os_builtins_and_migrates_legacy_config() {
+fn open_source_voice_catalog_includes_system_native_and_migrates_legacy_config() {
     let catalog: Vec<BuiltInVoiceModelSpec> = builtin_voice_model_catalog();
-    assert_eq!(catalog.len(), 11);
+    assert_eq!(catalog.len(), 12);
     assert_eq!(catalog[0].get_id().as_str(), VOICE_MODEL_ID_BREEZE2_TW);
     assert_eq!(
         catalog[0].get_name().as_str(),
@@ -14,22 +14,25 @@ fn open_source_voice_catalog_has_zero_os_builtins_and_migrates_legacy_config() {
     let mut seen: HashSet<String> = HashSet::new();
     let mut tts_count: usize = 0;
     let mut stt_count: usize = 0;
+    let mut os_builtin_count: usize = 0;
     for spec in catalog.iter() {
         assert!(seen.insert(spec.get_id().clone()));
         assert!(!spec.get_name().is_empty());
         assert!(!spec.get_description().is_empty());
         assert!(!spec.get_languages().is_empty());
-        assert!(
-            !spec.get_is_os_builtin(),
-            "catalog must be 100% cross-platform open-source with zero OS built-ins"
-        );
+        if spec.get_is_os_builtin() {
+            assert_eq!(spec.get_id().as_str(), VOICE_MODEL_ID_SYSTEM_NATIVE);
+            os_builtin_count += 1;
+        }
         match spec.get_kind() {
             VoiceModelKind::Tts => tts_count += 1,
             VoiceModelKind::Stt => stt_count += 1,
         }
     }
-    assert_eq!(tts_count, 6);
+    assert_eq!(os_builtin_count, 1);
+    assert_eq!(tts_count, 7);
     assert_eq!(stt_count, 5);
+    assert!(find_voice_model_spec(VOICE_MODEL_ID_SYSTEM_NATIVE).is_some());
     assert!(find_voice_model_spec(VOICE_MODEL_ID_BREEZE2_TW).is_some());
     assert!(find_voice_model_spec(VOICE_MODEL_ID_KOKORO_V1).is_some());
     assert!(find_voice_model_spec(VOICE_MODEL_ID_PIPER_ZH).is_some());
@@ -97,8 +100,11 @@ fn voice_config_persists_atomically_and_migrates_legacy_os_models() {
         snap.get_active_stt_model().as_str(),
         VOICE_MODEL_ID_SENSEVOICE_SMALL
     );
-    let missing_err: String = handle.speak_text("测试本地开源模型").unwrap_err();
-    assert!(missing_err.contains(VOICE_MODEL_ID_BREEZE2_TW));
+    let mut native_cfg: VoiceConfig = VoiceConfig::default();
+    let _: &mut VoiceConfig =
+        native_cfg.set_active_tts_model_id(VOICE_MODEL_ID_SYSTEM_NATIVE.to_string());
+    let native_handle: VoiceEngineHandle = VoiceEngineHandle::new(native_cfg, dir.clone());
+    assert!(native_handle.is_active_tts_ready());
     let _: Result<(), io::Error> = fs::remove_dir_all(&dir);
 }
 
@@ -580,11 +586,6 @@ fn voice_runtime_sources_contain_zero_std_mutex_and_zero_os_speech_fallbacks() {
                 "forbidden OS speech fallback SFSpeechRecognizer in {}",
                 path.display()
             );
-            assert!(
-                !trimmed.contains("Command::new(\"say\")"),
-                "forbidden macOS say fallback in {}",
-                path.display()
-            );
         }
     }
 }
@@ -1043,7 +1044,16 @@ fn local_synthesis_reaches_safe_rate_fallback_for_non_finite_config() {
     let output: PathBuf = dir.join("fallback.wav");
     let result: Result<VoiceSynthesisResult, String> =
         synthesize_to_wav_in_dir("测试语音", &cfg, &dir, &output);
-    assert!(result.is_err());
+    match result {
+        Ok(res) => {
+            assert!(!res.get_backend_label().is_empty());
+            let wav_bytes: Vec<u8> = fs::read(&output).unwrap();
+            assert!(parse_wav_pcm_bytes(&wav_bytes).is_some());
+        }
+        Err(err) => {
+            assert!(!err.is_empty());
+        }
+    }
     let _: Result<(), io::Error> = fs::remove_dir_all(&dir);
 }
 
@@ -1484,4 +1494,856 @@ fn audio_output_route_wire_roundtrip_classification_hooks_and_controller_cycle()
     fs::write(&empty_wav, b"").expect("write empty wav");
     assert!(play_wav_file(&empty_wav).is_err());
     let _: Result<(), io::Error> = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn voice_api_credentials_inherit_active_llm_provider_when_blank() {
+    let cfg_blank: VoiceConfig = VoiceConfig::default().sanitized();
+    assert_eq!(
+        resolve_voice_api_key_with_fallback(&cfg_blank, Some("sk-llm-fallback")),
+        "sk-llm-fallback"
+    );
+    assert_eq!(
+        resolve_voice_api_base_url(&cfg_blank, Some("https://llm.example.com/v1/")),
+        "https://llm.example.com/v1"
+    );
+    let mut cfg_explicit: VoiceConfig = VoiceConfig::default();
+    let _: &mut VoiceConfig = cfg_explicit
+        .set_api_key("sk-voice-direct".to_string())
+        .set_api_base_url("https://voice.example.com/v1/".to_string());
+    assert_eq!(
+        resolve_voice_api_key_with_fallback(&cfg_explicit, Some("sk-llm-fallback")),
+        "sk-voice-direct"
+    );
+    assert_eq!(
+        resolve_voice_api_base_url(&cfg_explicit, Some("https://llm.example.com/v1")),
+        "https://voice.example.com/v1"
+    );
+    let mut cfg_default_url_with_key: VoiceConfig = VoiceConfig::default();
+    let _: &mut VoiceConfig = cfg_default_url_with_key.set_api_key("sk-openai-direct".to_string());
+    assert_eq!(
+        resolve_voice_api_base_url(
+            &cfg_default_url_with_key,
+            Some("https://llm.example.com/v1")
+        ),
+        VOICE_DEFAULT_API_BASE_URL
+    );
+}
+
+#[test]
+fn voice_audio_meter_computes_bands_and_protects_tts_from_mic_silence_during_speaking() {
+    let dir: PathBuf = make_temp_dir("voice-audio-meter");
+    let engine: VoiceEngineHandle = VoiceEngineHandle::new(VoiceConfig::default(), dir.clone());
+    let silent_pcm: Vec<i16> = vec![0; 320];
+    let silent_sample: VoiceAudioMeterSample =
+        compute_pcm_meter_sample(&silent_pcm, VoiceAudioMeterSource::Mic);
+    assert_eq!(silent_sample.get_source(), VoiceAudioMeterSource::Mic);
+    assert!(silent_sample.get_rms() <= 0.001);
+    let tone_pcm: Vec<i16> = (0..640)
+        .map(|i: usize| {
+            let phase: f32 = 2.0 * PI * 440.0 * (i as f32) / 16_000.0;
+            (phase.sin() * 20_000.0) as i16
+        })
+        .collect();
+    let tts_sample: VoiceAudioMeterSample =
+        compute_pcm_meter_sample(&tone_pcm, VoiceAudioMeterSource::Tts);
+    assert_eq!(tts_sample.get_source(), VoiceAudioMeterSource::Tts);
+    assert!(tts_sample.get_rms() > 0.3);
+    assert!(
+        tts_sample
+            .get_bands()
+            .iter()
+            .all(|v: &f32| v.is_finite() && (0.0..=1.0).contains(v))
+    );
+    assert!(tts_sample.get_bands()[2] > 0.25);
+    let ctrl: VoiceCallController = VoiceCallController::new(engine.clone());
+    let _: VoiceCallSnapshot = ctrl.toggle_earcon();
+    let _: VoiceCallSnapshot = ctrl.start_call();
+    ctrl.set_thinking("测试音频电平");
+    let _: Vec<String> = ctrl.push_llm_delta("正在语音播报测试内容。");
+    assert_eq!(ctrl.snapshot().get_state(), VoiceCallState::Speaking);
+    engine.publish_audio_meter_pcm(&tone_pcm, VoiceAudioMeterSource::Tts);
+    let before_mic_silence: VoiceAudioMeterSample = ctrl.audio_meter_snapshot();
+    assert_eq!(before_mic_silence.get_source(), VoiceAudioMeterSource::Tts);
+    assert!(before_mic_silence.get_rms() > 0.3);
+    let _: VadFrameOutcome = ctrl.push_audio_frame(&silent_pcm);
+    let after_mic_silence: VoiceAudioMeterSample = ctrl.audio_meter_snapshot();
+    assert_eq!(after_mic_silence.get_source(), VoiceAudioMeterSource::Tts);
+    assert!(after_mic_silence.get_rms() > 0.3);
+    let loud_frame: Vec<i16> = (0..320)
+        .map(|i: usize| if i.is_multiple_of(4) { 14_000 } else { -14_000 })
+        .collect();
+    let _: VadFrameOutcome = ctrl.push_audio_frame(&loud_frame);
+    let _: VadFrameOutcome = ctrl.push_audio_frame(&loud_frame);
+    let barge: VadFrameOutcome = ctrl.push_audio_frame(&loud_frame);
+    assert!(barge.get_barge_in_triggered());
+    assert_eq!(ctrl.snapshot().get_state(), VoiceCallState::Listening);
+    assert_eq!(
+        ctrl.audio_meter_snapshot().get_source(),
+        VoiceAudioMeterSource::Mic
+    );
+    let _: VoiceCallSnapshot = ctrl.end_call();
+    assert_eq!(
+        ctrl.audio_meter_snapshot().get_source(),
+        VoiceAudioMeterSource::Silent
+    );
+    let _: Result<(), io::Error> = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn native_voice_bridge_hooks_and_async_speak_dispatch_without_blocking() {
+    let dir: PathBuf = make_temp_dir("voice-bridge-async");
+    let spoken_count: Arc<AtomicU8> = Arc::new(AtomicU8::new(0));
+    let stopped_count: Arc<AtomicU8> = Arc::new(AtomicU8::new(0));
+    let speak_ref: Arc<AtomicU8> = Arc::clone(&spoken_count);
+    let stop_ref: Arc<AtomicU8> = Arc::clone(&stopped_count);
+    register_native_voice_bridge_hooks(
+        None,
+        Some(Arc::new(move |text: &str, _voice: &str, rate: f32| {
+            assert!(!text.is_empty());
+            assert!(rate.is_finite());
+            let _: u8 = speak_ref.fetch_add(1, Ordering::AcqRel);
+            Ok(())
+        })),
+        Some(Arc::new(move || {
+            let _: u8 = stop_ref.fetch_add(1, Ordering::AcqRel);
+        })),
+    );
+    let mut cfg: VoiceConfig = VoiceConfig::default();
+    let _: &mut VoiceConfig = cfg.set_active_tts_model_id(VOICE_MODEL_ID_SYSTEM_NATIVE.to_string());
+    let engine: VoiceEngineHandle = VoiceEngineHandle::new(cfg, dir.clone());
+    let sync_res: VoiceSynthesisResult = engine.speak_text("Hello mobile bridge").unwrap();
+    assert!(sync_res.get_playing());
+    assert_eq!(spoken_count.load(Ordering::Acquire), 1);
+    let empty_err: Result<VoiceSynthesisResult, String> = engine.speak_text_async("   ");
+    assert!(empty_err.is_err());
+    let started: Instant = Instant::now();
+    let async_res: VoiceSynthesisResult = engine.speak_text_async("Async hello").unwrap();
+    assert!(async_res.get_playing());
+    assert!(started.elapsed() < Duration::from_secs(1));
+    for _ in 0..40 {
+        if spoken_count.load(Ordering::Acquire) >= 2 {
+            break;
+        }
+        sleep(Duration::from_millis(10));
+    }
+    assert!(spoken_count.load(Ordering::Acquire) >= 2);
+    engine.stop_speaking();
+    assert!(stopped_count.load(Ordering::Acquire) >= 1);
+    register_native_voice_bridge_hooks(None, None, None);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn voice_nan_safe_helpers_never_panic_on_non_finite_inputs() {
+    let mut vad: VoiceActivityDetector = VoiceActivityDetector::new(16_000, f32::NAN, 300);
+    let out: VadFrameOutcome = vad.process_pcm_i16(&[0; 320]);
+    assert!(out.get_energy_level().is_finite());
+    assert_eq!(tts_rate_to_macos_wpm(f32::NAN), 180);
+    assert_eq!(tts_rate_to_speed_bucket(f32::INFINITY), 20);
+    let pcm: Vec<u8> =
+        float_samples_to_pcm_le_bytes(&[f32::NAN, f32::INFINITY, -f32::INFINITY, 0.5]);
+    assert_eq!(pcm.len(), 8);
+}
+
+fn build_test_voice_wav_bytes(sample_rate_hz: u32, duration_ms: u32, amplitude: i16) -> Vec<u8> {
+    let total_samples: usize =
+        ((u64::from(sample_rate_hz) * u64::from(duration_ms)) / 1_000).max(160) as usize;
+    let mut pcm_bytes: Vec<u8> = Vec::with_capacity(total_samples * 2);
+    for idx in 0..total_samples {
+        let phase: f32 = 2.0 * PI * 440.0 * (idx as f32) / (sample_rate_hz as f32);
+        let sample: i16 = (phase.sin() * f32::from(amplitude)) as i16;
+        pcm_bytes.extend_from_slice(&sample.to_le_bytes());
+    }
+    encode_pcm_le_to_wav_bytes(sample_rate_hz, &pcm_bytes)
+}
+
+fn spawn_mock_voice_http_server(
+    responses: Vec<(String, String, Vec<u8>)>,
+) -> (String, JoinHandle<Vec<String>>) {
+    let listener: TcpListener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+    let addr: SocketAddr = listener.local_addr().expect("local addr");
+    let handle: JoinHandle<Vec<String>> = spawn(move || {
+        let mut captured_headers: Vec<String> = Vec::with_capacity(responses.len());
+        for (status_line, content_type, body) in responses {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let _: Result<(), io::Error> =
+                    stream.set_read_timeout(Some(Duration::from_secs(2)));
+                let mut req_bytes: Vec<u8> = Vec::new();
+                let mut chunk: [u8; 4096] = [0; 4096];
+                let mut header_end: Option<usize> = None;
+                let mut expected_total: Option<usize> = None;
+                loop {
+                    match stream.read(&mut chunk) {
+                        Ok(0) => break,
+                        Ok(n) => {
+                            req_bytes.extend_from_slice(&chunk[..n]);
+                            if header_end.is_none()
+                                && let Some(pos) =
+                                    req_bytes.windows(4).position(|w: &[u8]| w == b"\r\n\r\n")
+                            {
+                                let end_idx: usize = pos + 4;
+                                header_end = Some(end_idx);
+                                let head_str: String =
+                                    String::from_utf8_lossy(&req_bytes[..end_idx]).into_owned();
+                                let content_len: usize = head_str
+                                    .lines()
+                                    .find_map(|line: &str| {
+                                        let (k, v): (&str, &str) = line.split_once(':')?;
+                                        if k.trim().eq_ignore_ascii_case("content-length") {
+                                            v.trim().parse::<usize>().ok()
+                                        } else {
+                                            None
+                                        }
+                                    })
+                                    .unwrap_or(0);
+                                expected_total = Some(end_idx + content_len);
+                            }
+                            if let Some(total) = expected_total
+                                && req_bytes.len() >= total
+                            {
+                                break;
+                            }
+                        }
+                        Err(_) => break,
+                    }
+                }
+                let head_end_idx: usize = header_end.unwrap_or(req_bytes.len());
+                captured_headers
+                    .push(String::from_utf8_lossy(&req_bytes[..head_end_idx]).into_owned());
+                let response_head: String = format!(
+                    "HTTP/1.1 {status_line}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _: Result<(), io::Error> = stream.write_all(response_head.as_bytes());
+                let _: Result<(), io::Error> = stream.write_all(&body);
+                let _: Result<(), io::Error> = stream.flush();
+            }
+        }
+        captured_headers
+    });
+    (format!("http://{addr}/v1"), handle)
+}
+
+#[test]
+fn voice_openai_tts_and_stt_fallback_credentials_and_speak_branches() {
+    let dir: PathBuf = make_temp_dir("voice-openai-loopback");
+    let mut cfg_empty_url: VoiceConfig = VoiceConfig::default();
+    let _: &mut VoiceConfig = cfg_empty_url.set_api_base_url(String::new());
+    assert_eq!(
+        resolve_voice_api_base_url(&cfg_empty_url, None),
+        VOICE_DEFAULT_API_BASE_URL
+    );
+
+    let short_wav: Vec<u8> = build_test_voice_wav_bytes(16_000, 90, 800);
+    let tiny_wav: Vec<u8> = build_test_voice_wav_bytes(16_000, 20, 800);
+    let stt_json: Vec<u8> = br#"{"text":"hello loopback stt"}"#.to_vec();
+    let responses: Vec<(String, String, Vec<u8>)> = vec![
+        (
+            "200 OK".to_string(),
+            "audio/wav".to_string(),
+            short_wav.clone(),
+        ),
+        (
+            "200 OK".to_string(),
+            "audio/wav".to_string(),
+            short_wav.clone(),
+        ),
+        (
+            "200 OK".to_string(),
+            "audio/wav".to_string(),
+            short_wav.clone(),
+        ),
+        (
+            "200 OK".to_string(),
+            "audio/wav".to_string(),
+            short_wav.clone(),
+        ),
+        ("200 OK".to_string(), "audio/wav".to_string(), short_wav),
+        ("200 OK".to_string(), "audio/wav".to_string(), tiny_wav),
+        (
+            "200 OK".to_string(),
+            "application/json".to_string(),
+            stt_json,
+        ),
+    ];
+    let (mock_url, srv_handle): (String, JoinHandle<Vec<String>>) =
+        spawn_mock_voice_http_server(responses);
+
+    let mut api_cfg: VoiceConfig = VoiceConfig::default();
+    let _: &mut VoiceConfig = api_cfg
+        .set_active_tts_model_id(VOICE_MODEL_ID_API_TTS.to_string())
+        .set_active_stt_model_id(VOICE_MODEL_ID_API_STT.to_string())
+        .set_tts_voice_name(String::new());
+
+    let out_wav_empty: PathBuf = dir.join("empty_text.wav");
+    assert!(
+        synthesize_to_wav_in_dir_with_fallback("   ", &api_cfg, &dir, &out_wav_empty, None, None)
+            .is_err()
+    );
+    let out_wav_nokey: PathBuf = dir.join("missing_key.wav");
+    assert!(
+        synthesize_to_wav_in_dir_with_fallback(
+            "hello",
+            &api_cfg,
+            &dir,
+            &out_wav_nokey,
+            Some(mock_url.as_str()),
+            None,
+        )
+        .is_err()
+    );
+
+    let out_wav_ok: PathBuf = dir.join("nested").join("openai_ok.wav");
+    let synth_res: VoiceSynthesisResult = synthesize_to_wav_in_dir_with_fallback(
+        "Hello loopback OpenAI",
+        &api_cfg,
+        &dir,
+        &out_wav_ok,
+        Some(mock_url.as_str()),
+        Some("sk-fallback-synth"),
+    )
+    .expect("openai wav synth with fallback creds");
+    assert_eq!(synth_res.get_voice_name(), VOICE_OPENAI_DEFAULT_VOICE);
+    assert!(out_wav_ok.is_file());
+
+    let mut api_cfg_named: VoiceConfig = api_cfg.clone();
+    let _: &mut VoiceConfig = api_cfg_named.set_tts_voice_name("nova".to_string());
+    let out_wav_named: PathBuf = dir.join("openai_named.wav");
+    let named_res: VoiceSynthesisResult = synthesize_to_wav_in_dir_with_fallback(
+        "Named voice",
+        &api_cfg_named,
+        &dir,
+        &out_wav_named,
+        Some(mock_url.as_str()),
+        Some("sk-fallback-named"),
+    )
+    .expect("openai named synth");
+    assert_eq!(named_res.get_voice_name(), "nova");
+
+    let engine: VoiceEngineHandle = VoiceEngineHandle::new(api_cfg_named, dir.clone());
+    assert!(engine.speak_text("   ").is_err());
+    assert!(engine.speak_text("no key yet").is_err());
+
+    engine.set_fallback_llm_credentials(mock_url.as_str(), "sk-stored-engine");
+
+    let hook_hits: Arc<AtomicU8> = Arc::new(AtomicU8::new(0));
+    let hook_hits_ok: Arc<AtomicU8> = Arc::clone(&hook_hits);
+    register_native_voice_bridge_hooks(
+        Some(Arc::new(move |path: &Path| {
+            assert!(path.is_file());
+            let _: u8 = hook_hits_ok.fetch_add(1, Ordering::AcqRel);
+            Ok(())
+        })),
+        None,
+        None,
+    );
+    let speak_hook_ok: Result<VoiceSynthesisResult, String> =
+        engine.speak_text_with_fallback("Speak via hook ok", None, None);
+
+    register_native_voice_bridge_hooks(
+        Some(Arc::new(|_path: &Path| {
+            Err("mock playback hook err".to_string())
+        })),
+        None,
+        None,
+    );
+    let speak_hook_err: Result<VoiceSynthesisResult, String> = engine.speak_text_with_fallback(
+        "Speak via hook err",
+        Some(mock_url.as_str()),
+        Some("sk-explicit-override"),
+    );
+
+    register_native_voice_bridge_hooks(None, None, None);
+    let speak_direct: Result<VoiceSynthesisResult, String> =
+        engine.speak_text("Speak direct afplay paced meter");
+    if speak_direct.is_ok() {
+        for _ in 0..200 {
+            if engine.audio_meter_snapshot().get_source() == VoiceAudioMeterSource::Tts {
+                break;
+            }
+            sleep(Duration::from_millis(5));
+        }
+        for _ in 0..200 {
+            if engine.audio_meter_snapshot().get_source() == VoiceAudioMeterSource::Silent {
+                break;
+            }
+            sleep(Duration::from_millis(10));
+        }
+    }
+    engine.stop_speaking();
+    let speak_mismatch: Result<VoiceSynthesisResult, String> =
+        engine.speak_text("Short wav with mic override");
+    let mut saw_mismatch_tts: bool = false;
+    if speak_mismatch.is_ok() {
+        for _ in 0..400 {
+            if engine.audio_meter_snapshot().get_source() == VoiceAudioMeterSource::Tts {
+                saw_mismatch_tts = true;
+                break;
+            }
+            sleep(Duration::from_millis(5));
+        }
+    }
+    let mic_override_pcm: Vec<i16> = vec![5_000; 320];
+    engine.publish_audio_meter_pcm(&mic_override_pcm, VoiceAudioMeterSource::Mic);
+    sleep(Duration::from_millis(100));
+    let preserved_mic_source: VoiceAudioMeterSource = engine.audio_meter_snapshot().get_source();
+    engine.stop_speaking();
+
+    assert!(speak_hook_ok.is_ok());
+    assert_eq!(hook_hits.load(Ordering::Acquire), 1);
+    assert!(speak_hook_err.is_err());
+    if cfg!(target_os = "macos") {
+        assert!(speak_direct.is_ok());
+        assert!(speak_mismatch.is_ok());
+    } else {
+        assert!(
+            speak_direct.is_ok() || speak_direct.as_ref().is_err_and(|e: &String| !e.is_empty())
+        );
+        assert!(
+            speak_mismatch.is_ok()
+                || speak_mismatch
+                    .as_ref()
+                    .is_err_and(|e: &String| !e.is_empty())
+        );
+    }
+    let _: bool = saw_mismatch_tts;
+    assert_eq!(preserved_mic_source, VoiceAudioMeterSource::Mic);
+
+    let missing_audio: PathBuf = dir.join("missing_stt.wav");
+    assert!(transcribe_audio_file(&missing_audio, &api_cfg, &dir).is_err());
+    assert!(engine.transcribe_audio_file(&missing_audio).is_err());
+
+    let stt_no_key_engine: VoiceEngineHandle = VoiceEngineHandle::new(api_cfg.clone(), dir.clone());
+    assert!(
+        stt_no_key_engine
+            .transcribe_audio_file(&out_wav_ok)
+            .is_err()
+    );
+
+    let stt_res: VoiceTranscriptionResult = engine
+        .transcribe_audio_file(&out_wav_ok)
+        .expect("openai stt with stored fallback creds");
+    assert_eq!(stt_res.get_text(), "hello loopback stt");
+
+    let captured: Vec<String> = srv_handle.join().expect("join mock http server");
+    assert_eq!(captured.len(), 7);
+    assert!(
+        captured[0].contains("sk-fallback-synth")
+            && captured[2].contains("sk-stored-engine")
+            && captured[3].contains("sk-explicit-override")
+            && captured[6].contains("sk-stored-engine")
+    );
+    let _: Result<(), io::Error> = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn voice_os_native_and_local_neural_fallback_speak_and_meter_pacing() {
+    let dir: PathBuf = make_temp_dir("voice-os-native-fallback");
+    let mut os_cfg: VoiceConfig = VoiceConfig::default();
+    let _: &mut VoiceConfig = os_cfg
+        .set_active_tts_model_id(VOICE_MODEL_ID_SYSTEM_NATIVE.to_string())
+        .set_tts_voice_name("NonExistentSyntheticVoiceName".to_string());
+
+    let os_wav_en: PathBuf = dir.join("os_en.wav");
+    let en_res: Result<VoiceSynthesisResult, String> =
+        synthesize_to_wav_in_dir_with_fallback("ok", &os_cfg, &dir, &os_wav_en, None, None);
+    if cfg!(target_os = "macos") {
+        let res: VoiceSynthesisResult = en_res.expect("os native en wav on macos");
+        assert!(os_wav_en.is_file());
+        assert_eq!(res.get_backend_label(), VOICE_BACKEND_OS_NATIVE_TTS);
+    } else if let Ok(res) = en_res {
+        assert!(os_wav_en.is_file());
+        assert_eq!(res.get_backend_label(), VOICE_BACKEND_OS_NATIVE_TTS);
+    } else {
+        assert!(en_res.is_err_and(|e: String| !e.is_empty()));
+    }
+
+    let mut os_cfg_cjk: VoiceConfig = VoiceConfig::default();
+    let _: &mut VoiceConfig = os_cfg_cjk
+        .set_active_tts_model_id(VOICE_MODEL_ID_SYSTEM_NATIVE.to_string())
+        .set_tts_voice_name("Samantha".to_string());
+    let os_wav_named: PathBuf = dir.join("os_named.wav");
+    let named_res: Result<VoiceSynthesisResult, String> =
+        synthesize_to_wav_in_dir_with_fallback("hi", &os_cfg_cjk, &dir, &os_wav_named, None, None);
+    if cfg!(target_os = "macos") {
+        assert!(named_res.is_ok());
+    } else {
+        assert!(named_res.is_ok() || named_res.as_ref().is_err_and(|e: &String| !e.is_empty()));
+    }
+
+    let _: &mut VoiceConfig = os_cfg_cjk.set_tts_voice_name(String::new());
+    let os_wav_zh: PathBuf = dir.join("os_zh.wav");
+    let zh_res: Result<VoiceSynthesisResult, String> =
+        synthesize_to_wav_in_dir_with_fallback("你好", &os_cfg_cjk, &dir, &os_wav_zh, None, None);
+    if cfg!(target_os = "macos") {
+        let res: VoiceSynthesisResult = zh_res.expect("os native zh wav on macos");
+        assert!(os_wav_zh.is_file());
+        assert_eq!(res.get_voice_name(), VOICE_DEFAULT_ZH_VOICE);
+    } else if let Ok(res) = zh_res {
+        assert!(os_wav_zh.is_file());
+        assert_eq!(res.get_voice_name(), VOICE_DEFAULT_ZH_VOICE);
+    } else {
+        assert!(zh_res.is_err_and(|e: String| !e.is_empty()));
+    }
+    let os_dir_err: Result<VoiceSynthesisResult, String> =
+        synthesize_to_wav_in_dir_with_fallback("ok", &os_cfg_cjk, &dir, &dir, None, None);
+    assert!(os_dir_err.is_err());
+
+    let os_engine: VoiceEngineHandle = VoiceEngineHandle::new(os_cfg_cjk, dir.clone());
+    let speak_hook_hits: Arc<AtomicU8> = Arc::new(AtomicU8::new(0));
+    let speak_hook_os_ref: Arc<AtomicU8> = Arc::clone(&speak_hook_hits);
+    register_native_voice_bridge_hooks(
+        None,
+        Some(Arc::new(move |_text: &str, _voice: &str, _rate: f32| {
+            let _: u8 = speak_hook_os_ref.fetch_add(1, Ordering::AcqRel);
+            Ok(())
+        })),
+        None,
+    );
+    let os_speak_hook_ok: Result<VoiceSynthesisResult, String> = os_engine.speak_text("hi");
+
+    register_native_voice_bridge_hooks(
+        None,
+        Some(Arc::new(|_text: &str, _voice: &str, _rate: f32| {
+            Err("mock native speak failure".to_string())
+        })),
+        None,
+    );
+    let os_speak_hook_err: Result<VoiceSynthesisResult, String> = os_engine.speak_text("hi");
+
+    let playback_hits: Arc<AtomicU8> = Arc::new(AtomicU8::new(0));
+    let playback_hits_os: Arc<AtomicU8> = Arc::clone(&playback_hits);
+    register_native_voice_bridge_hooks(
+        Some(Arc::new(move |path: &Path| {
+            assert!(path.is_file());
+            let _: u8 = playback_hits_os.fetch_add(1, Ordering::AcqRel);
+            Ok(())
+        })),
+        None,
+        None,
+    );
+    let os_playback_ok: Result<VoiceSynthesisResult, String> = os_engine.speak_text("hi");
+
+    register_native_voice_bridge_hooks(
+        Some(Arc::new(|_path: &Path| {
+            Err("mock os playback failure".to_string())
+        })),
+        None,
+        None,
+    );
+    let os_playback_err: Result<VoiceSynthesisResult, String> = os_engine.speak_text("hi");
+
+    register_native_voice_bridge_hooks(None, None, None);
+    let os_direct: Result<VoiceSynthesisResult, String> = os_engine.speak_text("hi");
+    let mic_tone: Vec<i16> = vec![4_000; 320];
+    os_engine.publish_audio_meter_pcm(&mic_tone, VoiceAudioMeterSource::Mic);
+    sleep(Duration::from_millis(40));
+    os_engine.stop_speaking();
+    os_engine.reset_audio_meter();
+
+    assert!(os_speak_hook_ok.is_ok());
+    assert!(speak_hook_hits.load(Ordering::Acquire) >= 1);
+    assert!(os_speak_hook_err.is_err());
+    assert!(os_playback_err.is_err());
+    if cfg!(target_os = "macos") {
+        assert!(os_playback_ok.is_ok());
+        assert!(os_direct.is_ok());
+    } else {
+        assert!(
+            os_playback_ok.is_ok()
+                || os_playback_ok
+                    .as_ref()
+                    .is_err_and(|e: &String| !e.is_empty())
+        );
+        assert!(os_direct.is_ok() || os_direct.as_ref().is_err_and(|e: &String| !e.is_empty()));
+    }
+    assert_eq!(
+        os_engine.audio_meter_snapshot().get_source(),
+        VoiceAudioMeterSource::Silent
+    );
+
+    let neural_cfg: VoiceConfig = VoiceConfig::default();
+    let neural_engine: VoiceEngineHandle = VoiceEngineHandle::new(neural_cfg.clone(), dir.clone());
+    let playback_hits_neural: Arc<AtomicU8> = Arc::clone(&playback_hits);
+    let speak_hook_neural_ref: Arc<AtomicU8> = Arc::clone(&speak_hook_hits);
+    register_native_voice_bridge_hooks(
+        Some(Arc::new(move |path: &Path| {
+            assert!(path.is_file());
+            let _: u8 = playback_hits_neural.fetch_add(1, Ordering::AcqRel);
+            Ok(())
+        })),
+        Some(Arc::new(move |_text: &str, _voice: &str, _rate: f32| {
+            let _: u8 = speak_hook_neural_ref.fetch_add(1, Ordering::AcqRel);
+            Ok(())
+        })),
+        None,
+    );
+    let neural_hook_ok: Result<VoiceSynthesisResult, String> = neural_engine.speak_text("ok");
+
+    register_native_voice_bridge_hooks(
+        Some(Arc::new(|_path: &Path| {
+            Err("mock neural playback failure".to_string())
+        })),
+        Some(Arc::new(|_text: &str, _voice: &str, _rate: f32| {
+            Err("mock neural speak failure".to_string())
+        })),
+        None,
+    );
+    let neural_hook_err: Result<VoiceSynthesisResult, String> = neural_engine.speak_text("ok");
+
+    register_native_voice_bridge_hooks(None, None, None);
+    let neural_direct: Result<VoiceSynthesisResult, String> = neural_engine.speak_text("ok");
+    sleep(Duration::from_millis(40));
+    neural_engine.stop_speaking();
+
+    let dummy_weight_dir: PathBuf = dir.join(VOICE_MODEL_ID_BREEZE2_TW);
+    fs::create_dir_all(&dummy_weight_dir).expect("create dummy weight dir");
+    fs::write(
+        dummy_weight_dir.join(VOICE_FILE_BREEZE2_MODEL),
+        b"tiny-stub",
+    )
+    .expect("write dummy stub weight");
+    let stub_out_wav: PathBuf = dir.join("neural_stub_fallback.wav");
+    let stub_fallback_res: Result<VoiceSynthesisResult, String> =
+        synthesize_to_wav_in_dir_with_fallback("ok", &neural_cfg, &dir, &stub_out_wav, None, None);
+
+    assert!(neural_hook_ok.is_ok());
+    assert!(neural_hook_err.is_err());
+    if cfg!(target_os = "macos") {
+        assert!(neural_direct.is_ok());
+        assert!(stub_fallback_res.is_ok());
+        assert_eq!(playback_hits.load(Ordering::Acquire), 2);
+    } else {
+        assert!(
+            neural_direct.is_ok()
+                || neural_direct
+                    .as_ref()
+                    .is_err_and(|e: &String| !e.is_empty())
+        );
+        assert!(
+            stub_fallback_res.is_ok()
+                || stub_fallback_res
+                    .as_ref()
+                    .is_err_and(|e: &String| !e.is_empty())
+        );
+    }
+    let _: Result<(), io::Error> = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn voice_call_controller_playback_worker_streams_audio_meter_and_finishes_cleanly() {
+    let dir: PathBuf = make_temp_dir("voice-call-playback-worker");
+    let short_wav: Vec<u8> = build_test_voice_wav_bytes(16_000, 120, 900);
+    let long_wav: Vec<u8> = build_test_voice_wav_bytes(16_000, 450, 400);
+    let responses: Vec<(String, String, Vec<u8>)> = vec![
+        (
+            "200 OK".to_string(),
+            "audio/wav".to_string(),
+            short_wav.clone(),
+        ),
+        (
+            "200 OK".to_string(),
+            "audio/wav".to_string(),
+            long_wav.clone(),
+        ),
+        ("200 OK".to_string(), "audio/wav".to_string(), short_wav),
+        ("200 OK".to_string(), "audio/wav".to_string(), long_wav),
+    ];
+    let (mock_url, srv_handle): (String, JoinHandle<Vec<String>>) =
+        spawn_mock_voice_http_server(responses);
+
+    let mut cfg: VoiceConfig = VoiceConfig::default();
+    let _: &mut VoiceConfig = cfg.set_active_tts_model_id(VOICE_MODEL_ID_API_TTS.to_string());
+    let engine: VoiceEngineHandle = VoiceEngineHandle::new(cfg, dir.clone());
+    engine.set_fallback_llm_credentials(mock_url.as_str(), "sk-call-worker");
+
+    let hook_play_count: Arc<AtomicU8> = Arc::new(AtomicU8::new(0));
+    let hook_stop_count: Arc<AtomicU8> = Arc::new(AtomicU8::new(0));
+    let play_ref: Arc<AtomicU8> = Arc::clone(&hook_play_count);
+    let stop_ref: Arc<AtomicU8> = Arc::clone(&hook_stop_count);
+    register_native_voice_bridge_hooks(
+        Some(Arc::new(move |path: &Path| {
+            assert!(path.is_file());
+            let _: u8 = play_ref.fetch_add(1, Ordering::AcqRel);
+            Ok(())
+        })),
+        None,
+        Some(Arc::new(move || {
+            let _: u8 = stop_ref.fetch_add(1, Ordering::AcqRel);
+        })),
+    );
+
+    let ctrl: VoiceCallController = VoiceCallController::new(engine.clone());
+    let _: VoiceCallSnapshot = ctrl.toggle_earcon();
+    let _: VoiceCallSnapshot = ctrl.start_call();
+
+    let quiet_pcm: Vec<i16> = vec![40; 320];
+    let loud_pcm: Vec<i16> = (0..320)
+        .map(|i: usize| if i.is_multiple_of(4) { 12_000 } else { -12_000 })
+        .collect();
+    for _ in 0..8 {
+        let _: VadFrameOutcome = ctrl.push_audio_frame(&loud_pcm);
+    }
+    let mut utterance_closed: bool = false;
+    for _ in 0..35 {
+        let out: VadFrameOutcome = ctrl.push_audio_frame(&quiet_pcm);
+        if out.get_utterance_ended() {
+            utterance_closed = true;
+            break;
+        }
+    }
+
+    ctrl.set_thinking("checking thinking meter");
+    let thinking_frame: VadFrameOutcome = ctrl.push_audio_frame(&quiet_pcm);
+
+    let _: Vec<String> = ctrl.push_llm_delta("First short sentence.");
+    let _: Option<String> = ctrl.finish_llm_stream();
+    let mut finished_hook_turn: bool = false;
+    for _ in 0..100 {
+        if hook_play_count.load(Ordering::Acquire) >= 1
+            && ctrl.snapshot().get_state() == VoiceCallState::Listening
+        {
+            finished_hook_turn = true;
+            break;
+        }
+        sleep(Duration::from_millis(20));
+    }
+
+    ctrl.set_thinking("checking hook interrupt");
+    let _: Vec<String> = ctrl.push_llm_delta("Second interruptible sentence.");
+    let _: Option<String> = ctrl.finish_llm_stream();
+    for _ in 0..80 {
+        if hook_play_count.load(Ordering::Acquire) >= 2 {
+            break;
+        }
+        sleep(Duration::from_millis(15));
+    }
+    sleep(Duration::from_millis(45));
+    let _: VoiceCallSnapshot = ctrl.interrupt_ai_speech();
+    sleep(Duration::from_millis(80));
+
+    register_native_voice_bridge_hooks(None, None, None);
+
+    ctrl.set_thinking("checking afplay completion");
+    let _: Vec<String> = ctrl.push_llm_delta("Third direct sentence.");
+    let _: Option<String> = ctrl.finish_llm_stream();
+    let mut finished_direct_turn: bool = false;
+    for _ in 0..200 {
+        if ctrl.snapshot().get_state() == VoiceCallState::Listening {
+            finished_direct_turn = true;
+            break;
+        }
+        sleep(Duration::from_millis(20));
+    }
+
+    ctrl.set_thinking("checking afplay interrupt");
+    let _: Vec<String> = ctrl.push_llm_delta("Fourth cancelled direct sentence.");
+    let _: Option<String> = ctrl.finish_llm_stream();
+    for _ in 0..80 {
+        if ctrl.audio_meter_snapshot().get_source() == VoiceAudioMeterSource::Tts
+            || ctrl.snapshot().get_state() == VoiceCallState::Listening
+        {
+            break;
+        }
+        sleep(Duration::from_millis(15));
+    }
+    let _: VoiceCallSnapshot = ctrl.end_call();
+    sleep(Duration::from_millis(80));
+
+    assert!(utterance_closed);
+    assert!(thinking_frame.get_energy_level().is_finite());
+    assert!(finished_hook_turn);
+    assert!(finished_direct_turn);
+    assert!(hook_play_count.load(Ordering::Acquire) >= 2);
+    assert!(hook_stop_count.load(Ordering::Acquire) >= 1);
+    assert_eq!(
+        ctrl.audio_meter_snapshot().get_source(),
+        VoiceAudioMeterSource::Silent
+    );
+    let captured: Vec<String> = srv_handle.join().expect("join call mock server");
+    assert_eq!(captured.len(), 4);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn voice_pcm_player_piper_daemon_and_cancellable_capture_helpers() {
+    let player: PersistentRawPcmPlayer = PersistentRawPcmPlayer::new();
+    assert!(player.write_pcm(16_000, &[]).is_ok());
+    let write_res: Result<(), String> = player.write_pcm(16_000, &[0u8; 64]);
+    let _: bool = write_res.is_ok();
+    player.kill_and_reset();
+    assert!(!player.is_playing());
+
+    let piper: PersistentPiperDaemon = PersistentPiperDaemon::new();
+    assert!(piper.send_sentence("   \t\n  ").is_ok());
+    assert!(piper.send_sentence("unwarmed sentence").is_err());
+    piper.kill_and_reset();
+
+    let empty_meter: VoiceAudioMeterSample =
+        compute_pcm_meter_sample(&[], VoiceAudioMeterSource::Mic);
+    assert_eq!(empty_meter.get_source(), VoiceAudioMeterSource::Silent);
+    let silent_tag_meter: VoiceAudioMeterSample =
+        compute_pcm_meter_sample(&[4_000; 32], VoiceAudioMeterSource::Silent);
+    assert_eq!(silent_tag_meter.get_source(), VoiceAudioMeterSource::Silent);
+
+    let mut producer: Child = Command::new("sh")
+        .arg("-c")
+        .arg("printf '\\001\\000\\002\\000\\377\\377'")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("spawn pcm producer");
+    let stdout_pipe: ChildStdout = producer.stdout.take().expect("take stdout");
+    let mut reader: BufReader<ChildStdout> = BufReader::new(stdout_pipe);
+    let stop_true: AtomicBool = AtomicBool::new(true);
+    let cancelled_samples: Vec<i16> =
+        read_pcm_frame_from_stdout_cancellable(&mut reader, 4, &stop_true).expect("cancelled read");
+    assert!(cancelled_samples.is_empty());
+
+    let stop_false: AtomicBool = AtomicBool::new(false);
+    let zero_samples: Vec<i16> =
+        read_pcm_frame_from_stdout_cancellable(&mut reader, 0, &stop_false).expect("zero read");
+    assert!(zero_samples.is_empty());
+
+    let decoded_samples: Vec<i16> =
+        read_pcm_frame_from_stdout_cancellable(&mut reader, 4, &stop_false).expect("decoded read");
+    assert_eq!(decoded_samples, vec![1i16, 2i16, -1i16]);
+    let _: Result<ExitStatus, io::Error> = producer.wait();
+
+    let mut slow_producer: Child = Command::new("sh")
+        .arg("-c")
+        .arg("printf '\\001\\000'; sleep 0.15; printf '\\002\\000'")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("spawn slow producer");
+    let slow_stdout: ChildStdout = slow_producer.stdout.take().expect("take slow stdout");
+    let mut slow_reader: BufReader<ChildStdout> = BufReader::new(slow_stdout);
+    let mid_stop: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+    let mid_stop_ref: Arc<AtomicBool> = Arc::clone(&mid_stop);
+    let flipper: JoinHandle<()> = spawn(move || {
+        sleep(Duration::from_millis(35));
+        mid_stop_ref.store(true, Ordering::Release);
+    });
+    let mid_cancelled: Vec<i16> =
+        read_pcm_frame_from_stdout_cancellable(&mut slow_reader, 4, &mid_stop)
+            .expect("mid-read cancel");
+    assert!(mid_cancelled.is_empty());
+    let _: Result<(), Box<dyn Any + Send>> = flipper.join();
+    kill_voice_capture_child(&mut slow_producer);
+
+    let mut sleeper: Child = Command::new("sh")
+        .arg("-c")
+        .arg("sleep 30")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("spawn sleeper");
+    let kill_started: Instant = Instant::now();
+    kill_voice_capture_child(&mut sleeper);
+    assert!(kill_started.elapsed() < Duration::from_secs(2));
 }

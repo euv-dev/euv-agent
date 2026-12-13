@@ -5,4 +5,12 @@ thread_local! {
     pub(crate) static WEB_CAMERA_HANDLE: RefCell<Option<WebLiveMediaHandle>> = const { RefCell::new(None) };
     /// Active browser screen-share `MediaStream` and offscreen `<video>` capture handle.
     pub(crate) static WEB_SCREEN_HANDLE: RefCell<Option<WebLiveMediaHandle>> = const { RefCell::new(None) };
+    /// Shared browser Web Audio `AudioContext` unlocked on user gesture for cloud TTS playback and mic metering.
+    pub(crate) static WEB_AUDIO_CONTEXT: RefCell<Option<AudioContext>> = const { RefCell::new(None) };
+    /// Active browser TTS playback and Web Speech synthesis callback state.
+    pub(crate) static WEB_TTS_STATE: RefCell<WebTtsRuntimeState> = RefCell::new(WebTtsRuntimeState::default());
+    /// Active browser microphone live audio metering stream and `AnalyserNode` state.
+    pub(crate) static WEB_MIC_METER_STATE: RefCell<WebMicMeterState> = RefCell::new(WebMicMeterState::default());
+    /// Retained browser user-gesture unlock listeners and prime flags for Web Audio and Web Speech.
+    pub(crate) static WEB_AUDIO_UNLOCK_STATE: RefCell<WebAudioGestureUnlockState> = RefCell::new(WebAudioGestureUnlockState::default());
 }

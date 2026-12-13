@@ -198,3 +198,15 @@ pub enum QrScanDispatchOutcome {
     /// Applied an inline or LAN [`FullConfigTransferEnvelope`] overwriting all local configs live.
     FullConfigOverwritten,
 }
+
+/// Active audio energy source driving the real-time 60fps Voice Call orb visualizer.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub enum OrbAudioSource {
+    /// No active audio energy above noise floor.
+    #[default]
+    Silent,
+    /// Live user microphone input energy.
+    Mic,
+    /// Live AI TTS voice output energy.
+    Tts,
+}

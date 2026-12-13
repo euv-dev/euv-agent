@@ -218,6 +218,14 @@ pub(crate) const WEB_EVENT_POINTER_CANCEL: &str = "pointercancel";
 #[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_EVENT_LOST_POINTER_CAPTURE: &str = "lostpointercapture";
 
+/// DOM event name for touch start user-activation gestures on mobile browsers.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_EVENT_TOUCH_START: &str = "touchstart";
+
+/// DOM event name for touch end user-activation gestures on iOS Safari.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_EVENT_TOUCH_END: &str = "touchend";
+
 /// DOM event name for touch cancellation.
 #[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_EVENT_TOUCH_CANCEL: &str = "touchcancel";
@@ -249,6 +257,10 @@ pub(crate) const WEB_EVENT_PASTE: &str = "paste";
 /// DOM event name for window or visualViewport resize.
 #[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_EVENT_RESIZE: &str = "resize";
+
+/// DOM event name for visualViewport scroll shifts (iOS Safari soft keyboard pan).
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_EVENT_SCROLL: &str = "scroll";
 
 /// DOM event name for document visibility changes.
 #[cfg(target_arch = "wasm32")]
@@ -317,6 +329,30 @@ pub(crate) const WEB_PROP_WIDTH: &str = "width";
 /// JavaScript property name for `visualViewport.height`.
 #[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_PROP_HEIGHT: &str = "height";
+
+/// JavaScript property name for `visualViewport.offsetLeft`.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_PROP_OFFSET_LEFT: &str = "offsetLeft";
+
+/// JavaScript property name for `visualViewport.offsetTop`.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_PROP_OFFSET_TOP: &str = "offsetTop";
+
+/// CSS style property name for horizontal canvas offset.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_CSS_PROP_LEFT: &str = "left";
+
+/// CSS style property name for vertical canvas offset.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_CSS_PROP_TOP: &str = "top";
+
+/// CSS style property name for canvas CSS width.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_CSS_PROP_WIDTH: &str = "width";
+
+/// CSS style property name for canvas CSS height.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_CSS_PROP_HEIGHT: &str = "height";
 
 /// JavaScript property name for `ClipboardEvent.clipboardData`.
 #[cfg(target_arch = "wasm32")]
