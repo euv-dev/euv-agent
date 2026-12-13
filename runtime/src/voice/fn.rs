@@ -84,6 +84,21 @@ pub fn builtin_voice_model_catalog() -> Vec<BuiltInVoiceModelSpec> {
         VOICE_SIZE_CLOUD_API.to_string(),
         VOICE_DESC_API_TTS.to_string(),
     );
+    let mut system_native_tts: BuiltInVoiceModelSpec = BuiltInVoiceModelSpec::new(
+        VOICE_MODEL_ID_SYSTEM_NATIVE.to_string(),
+        VOICE_NAME_SYSTEM_NATIVE.to_string(),
+        VoiceModelKind::Tts,
+        VoiceBackendKind::Tts(TtsBackendKind::BuiltInOs),
+        vec![
+            VOICE_LANG_AUTO.to_string(),
+            VOICE_LANG_ZH_CN.to_string(),
+            VOICE_LANG_ZH_TW.to_string(),
+            VOICE_LANG_EN_US.to_string(),
+        ],
+        VOICE_SIZE_SYSTEM_NATIVE.to_string(),
+        VOICE_DESC_SYSTEM_NATIVE.to_string(),
+    );
+    let _: &mut BuiltInVoiceModelSpec = system_native_tts.set_is_os_builtin(true);
     let mut sensevoice: BuiltInVoiceModelSpec = BuiltInVoiceModelSpec::new(
         VOICE_MODEL_ID_SENSEVOICE_SMALL.to_string(),
         VOICE_NAME_SENSEVOICE_SMALL.to_string(),
@@ -169,6 +184,7 @@ pub fn builtin_voice_model_catalog() -> Vec<BuiltInVoiceModelSpec> {
         piper_en,
         matcha,
         api_tts,
+        system_native_tts,
         sensevoice,
         whisper_tiny,
         whisper_base,
@@ -1873,7 +1889,7 @@ pub fn text_contains_cjk(text: &str) -> bool {
 #[must_use]
 pub fn tts_rate_to_macos_wpm(tts_rate: f32) -> u32 {
     let safe_rate: f32 = if tts_rate.is_finite() {
-        tts_rate.clamp(VOICE_TTS_RATE_MIN, VOICE_TTS_RATE_MAX)
+        safe_clamp_f32(tts_rate, VOICE_TTS_RATE_MIN, VOICE_TTS_RATE_MAX)
     } else {
         VOICE_TTS_RATE_DEFAULT
     };
@@ -2102,7 +2118,7 @@ pub fn optimal_voice_cpu_threads() -> usize {
 #[must_use]
 pub fn tts_rate_to_speed_bucket(tts_rate: f32) -> u16 {
     let clamped: f32 = if tts_rate.is_finite() {
-        tts_rate.clamp(VOICE_TTS_RATE_MIN, VOICE_TTS_RATE_MAX)
+        safe_clamp_f32(tts_rate, VOICE_TTS_RATE_MIN, VOICE_TTS_RATE_MAX)
     } else {
         VOICE_TTS_RATE_DEFAULT
     };
@@ -2158,7 +2174,7 @@ pub fn generate_earcon_pcm_i16(kind: VoiceEarconKind, sample_rate_hz: u32) -> Ve
         phase += 2.0 * PI * freq / sr_f;
         let hann: f32 = 0.5 * (1.0 - (2.0 * PI * progress).cos());
         let sample_f: f32 = phase.sin() * hann * VOICE_EARCON_AMPLITUDE * 32_767.0;
-        let sample_i16: i16 = sample_f.round().clamp(-32_767.0, 32_767.0) as i16;
+        let sample_i16: i16 = safe_clamp_f32(sample_f.round(), -32_767.0, 32_767.0) as i16;
         out.push(sample_i16);
     }
     out
@@ -2361,11 +2377,11 @@ pub fn float_samples_to_pcm_le_bytes(samples: &[f32]) -> Vec<u8> {
     let mut bytes: Vec<u8> = Vec::with_capacity(samples.len().saturating_mul(2));
     for &sample in samples.iter() {
         let clean: f32 = if sample.is_finite() {
-            (sample * gain).clamp(-1.0, 1.0)
+            safe_clamp_f32(sample * gain, -1.0, 1.0)
         } else {
             0.0
         };
-        let quant: i16 = (clean * 32_767.0).round().clamp(-32_767.0, 32_767.0) as i16;
+        let quant: i16 = safe_clamp_f32((clean * 32_767.0).round(), -32_767.0, 32_767.0) as i16;
         bytes.extend_from_slice(&quant.to_le_bytes());
     }
     bytes
@@ -2733,6 +2749,32 @@ pub fn synthesize_to_wav_in_dir(
     models_dir: &Path,
     output_path: &Path,
 ) -> Result<VoiceSynthesisResult, String> {
+    synthesize_to_wav_in_dir_with_fallback(text, config, models_dir, output_path, None, None)
+}
+
+/// Synthesizes `text` into `output_path` resolving local TTS weights from `models_dir`, inheriting active LLM credentials when `VoiceConfig` API fields are blank and falling back to OS-native speech synthesis when local ONNX weights or runners are unavailable.
+///
+/// # Arguments
+///
+/// - `&str` - Non-empty text to synthesize.
+/// - `&VoiceConfig` - Active voice configuration selecting TTS model and rate.
+/// - `&Path` - Root voice models directory containing downloaded weights.
+/// - `&Path` - Destination `.wav` file path.
+/// - `Option<&str>` - Optional fallback OpenAI-compatible API base URL from the active LLM profile.
+/// - `Option<&str>` - Optional fallback OpenAI-compatible API key from the active LLM profile.
+///
+/// # Returns
+///
+/// - `Result<VoiceSynthesisResult, String>` - Synthesis metadata or actionable error diagnostic.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn synthesize_to_wav_in_dir_with_fallback(
+    text: &str,
+    config: &VoiceConfig,
+    models_dir: &Path,
+    output_path: &Path,
+    fallback_base_url: Option<&str>,
+    fallback_api_key: Option<&str>,
+) -> Result<VoiceSynthesisResult, String> {
     let spoken: String = prepare_spoken_response_text(text);
     if spoken.is_empty() {
         return Err(ERR_VOICE_EMPTY_TEXT.to_string());
@@ -2755,19 +2797,27 @@ pub fn synthesize_to_wav_in_dir(
         _ => TtsBackendKind::LocalNeuralModel,
     };
     match backend {
-        TtsBackendKind::OpenAiCompatible => {
-            synthesize_openai_to_file(&spoken, &clean, output_path, true, started)
+        TtsBackendKind::OpenAiCompatible => synthesize_openai_to_file_with_fallback(
+            &spoken,
+            &clean,
+            output_path,
+            true,
+            started,
+            fallback_base_url,
+            fallback_api_key,
+        ),
+        TtsBackendKind::BuiltInOs => {
+            synthesize_os_native_to_wav(&spoken, &clean, output_path, false, started)
         }
-        TtsBackendKind::LocalNeuralModel | TtsBackendKind::BuiltInOs => {
-            synthesize_local_neural_to_wav(
-                &spoken,
-                &clean,
-                spec.as_ref(),
-                models_dir,
-                output_path,
-                started,
-            )
-        }
+        TtsBackendKind::LocalNeuralModel => synthesize_local_neural_to_wav(
+            &spoken,
+            &clean,
+            spec.as_ref(),
+            models_dir,
+            output_path,
+            started,
+            (fallback_base_url, fallback_api_key),
+        ),
     }
 }
 
@@ -2809,6 +2859,30 @@ pub fn transcribe_audio_file(
     config: &VoiceConfig,
     models_dir: &Path,
 ) -> Result<VoiceTranscriptionResult, String> {
+    transcribe_audio_file_with_fallback(audio_path, config, models_dir, None, None)
+}
+
+/// Transcribes a local 16 kHz audio file at `audio_path` with optional fallback OpenAI-compatible credentials inherited from the active LLM profile.
+///
+/// # Arguments
+///
+/// - `&Path` - Source audio file path (`.wav`, `.m4a`, `.mp3`).
+/// - `&VoiceConfig` - Active voice configuration selecting STT model and language.
+/// - `&Path` - Local voice models directory containing downloaded ONNX/GGML weights.
+/// - `Option<&str>` - Optional fallback OpenAI-compatible API base URL.
+/// - `Option<&str>` - Optional fallback OpenAI-compatible API key.
+///
+/// # Returns
+///
+/// - `Result<VoiceTranscriptionResult, String>` - Transcribed UTF-8 text and timing telemetry.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn transcribe_audio_file_with_fallback(
+    audio_path: &Path,
+    config: &VoiceConfig,
+    models_dir: &Path,
+    fallback_base_url: Option<&str>,
+    fallback_api_key: Option<&str>,
+) -> Result<VoiceTranscriptionResult, String> {
     if !audio_path.is_file() {
         return Err(ERR_VOICE_AUDIO_MISSING.to_string());
     }
@@ -2830,7 +2904,13 @@ pub fn transcribe_audio_file(
         SttBackendKind::LocalWhisperModel => {
             transcribe_local_whisper(audio_path, &clean, spec.as_ref(), models_dir, started)
         }
-        SttBackendKind::OpenAiCompatible => transcribe_openai_audio(audio_path, &clean, started),
+        SttBackendKind::OpenAiCompatible => transcribe_openai_audio_with_fallback(
+            audio_path,
+            &clean,
+            started,
+            fallback_base_url,
+            fallback_api_key,
+        ),
     }
 }
 
@@ -2880,18 +2960,57 @@ pub(crate) fn build_voice_http_client(timeout_secs: u64) -> HttpClient {
         .build()
 }
 
-/// Resolves the API key string for `config`, expanding `{secret:<key_id>}`, `{env:VAR}`, or `$VAR` references safely.
+/// Resolves the API key string for `config`, falling back to `fallback_api_key` (e.g. from the active LLM `ModelProviderProfile`) when `VoiceConfig::api_key` is blank, and expanding `{secret:<key_id>}`, `{env:VAR}`, or `$VAR` references safely.
 ///
 /// # Arguments
 ///
 /// - `&VoiceConfig` - Active voice configuration.
+/// - `Option<&str>` - Optional fallback API key or secret reference from the active LLM profile.
 ///
 /// # Returns
 ///
 /// - `String` - Resolved bearer token or empty string when unset.
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn resolve_voice_api_key(config: &VoiceConfig) -> String {
-    resolve_secret_value_default(config.get_api_key())
+#[must_use]
+pub fn resolve_voice_api_key_with_fallback(
+    config: &VoiceConfig,
+    fallback_api_key: Option<&str>,
+) -> String {
+    let direct: String = resolve_secret_value_default(config.get_api_key());
+    if !direct.is_empty() {
+        return direct;
+    }
+    fallback_api_key
+        .map(resolve_secret_value_default)
+        .unwrap_or_default()
+}
+
+/// Resolves the OpenAI-compatible audio API base URL for `config`, inheriting `fallback_base_url` from the active LLM `ModelProviderProfile` whenever `VoiceConfig` leaves its own credentials blank or uses the default placeholder URL without a dedicated voice API key.
+///
+/// # Arguments
+///
+/// - `&VoiceConfig` - Active voice configuration.
+/// - `Option<&str>` - Optional fallback API base URL from the active LLM profile.
+///
+/// # Returns
+///
+/// - `String` - Effective trimmed base URL without trailing slash.
+#[must_use]
+pub fn resolve_voice_api_base_url(config: &VoiceConfig, fallback_base_url: Option<&str>) -> String {
+    let direct_url: &str = config.get_api_base_url().trim().trim_end_matches('/');
+    let direct_key: &str = config.get_api_key().trim();
+    let fallback_trimmed: &str = fallback_base_url
+        .map(|u: &str| u.trim().trim_end_matches('/'))
+        .unwrap_or("");
+    let should_inherit: bool = !fallback_trimmed.is_empty()
+        && (direct_url.is_empty()
+            || (direct_key.is_empty() && direct_url == VOICE_DEFAULT_API_BASE_URL));
+    if should_inherit {
+        return fallback_trimmed.to_string();
+    }
+    if !direct_url.is_empty() {
+        return direct_url.to_string();
+    }
+    VOICE_DEFAULT_API_BASE_URL.to_string()
 }
 
 /// Generates a unique temporary file path inside the system temp directory for transient voice audio.
@@ -3883,14 +4002,17 @@ fn execute_warm_sherpa_synth(
     }
     let result: Result<(u32, Vec<u8>), String> = unsafe {
         let audio: &SherpaOnnxGeneratedAudio = &*audio_ptr;
-        let out: Result<(u32, Vec<u8>), String> =
-            if audio.samples.is_null() || audio.n <= 0 || audio.sample_rate < 8_000 {
-                Err(ERR_VOICE_WARM_SHERPA_EMPTY_AUDIO.to_string())
-            } else {
-                let sample_slice: &[f32] = slice::from_raw_parts(audio.samples, audio.n as usize);
-                let pcm_le: Vec<u8> = float_samples_to_pcm_le_bytes(sample_slice);
-                Ok((audio.sample_rate as u32, pcm_le))
-            };
+        let out: Result<(u32, Vec<u8>), String> = if audio.samples.is_null()
+            || audio.n <= 0
+            || audio.n > VOICE_SHERPA_MAX_SAMPLES
+            || audio.sample_rate < 8_000
+        {
+            Err(ERR_VOICE_WARM_SHERPA_EMPTY_AUDIO.to_string())
+        } else {
+            let sample_slice: &[f32] = slice::from_raw_parts(audio.samples, audio.n as usize);
+            let pcm_le: Vec<u8> = float_samples_to_pcm_le_bytes(sample_slice);
+            Ok((audio.sample_rate as u32, pcm_le))
+        };
         (lib.destroy_audio)(audio_ptr);
         out
     };
@@ -3917,13 +4039,23 @@ fn warm_sherpa_worker_loop(mut rx: UnboundedReceiver<WarmSherpaTtsCommand>) {
     while let Some(cmd) = rx.blocking_recv() {
         match cmd {
             WarmSherpaTtsCommand::Warmup { request, reply } => {
-                let outcome: Result<(), String> = ensure_warm_sherpa_loaded(&mut state, &request)
-                    .map(|_: (*const c_void, bool)| ());
+                let outcome: Result<(), String> = match catch_unwind(AssertUnwindSafe(|| {
+                    ensure_warm_sherpa_loaded(&mut state, &request)
+                        .map(|_: (*const c_void, bool)| ())
+                })) {
+                    Ok(res) => res,
+                    Err(_) => Err(ERR_VOICE_SHERPA_PANIC.to_string()),
+                };
                 let _: Result<(), _> = reply.send(outcome);
             }
             WarmSherpaTtsCommand::Synthesize { request, reply } => {
                 let outcome: Result<WarmSherpaPcmOutput, String> =
-                    execute_warm_sherpa_synth(&mut state, &request);
+                    match catch_unwind(AssertUnwindSafe(|| {
+                        execute_warm_sherpa_synth(&mut state, &request)
+                    })) {
+                        Ok(res) => res,
+                        Err(_) => Err(ERR_VOICE_SHERPA_PANIC.to_string()),
+                    };
                 let _: Result<(), _> = reply.send(outcome);
             }
         }
@@ -4019,9 +4151,10 @@ pub fn warmup_warm_sherpa_tts(config: &VoiceConfig, models_dir: &Path) -> Result
     .map_err(|_: SendError<WarmSherpaTtsCommand>| {
         ERR_VOICE_WARM_SHERPA_CHANNEL_CLOSED.to_string()
     })?;
-    reply_rx
-        .recv()
-        .map_err(|_: RecvError| ERR_VOICE_WARM_SHERPA_CHANNEL_CLOSED.to_string())?
+    match reply_rx.recv_timeout(Duration::from_secs(VOICE_SHERPA_WORKER_TIMEOUT_SECS)) {
+        Ok(res) => res,
+        Err(_) => Err(ERR_VOICE_SHERPA_TIMEOUT.to_string()),
+    }
 }
 
 /// Synthesizes `text` directly into in-memory mono `s16le` PCM bytes via the persistent resident `libsherpa-onnx-c-api` engine (zero subprocess spawn and zero ONNX weight reload after warmup).
@@ -4076,12 +4209,275 @@ pub fn synthesize_warm_sherpa_pcm(
     .map_err(|_: SendError<WarmSherpaTtsCommand>| {
         ERR_VOICE_WARM_SHERPA_CHANNEL_CLOSED.to_string()
     })?;
-    reply_rx
-        .recv()
-        .map_err(|_: RecvError| ERR_VOICE_WARM_SHERPA_CHANNEL_CLOSED.to_string())?
+    match reply_rx.recv_timeout(Duration::from_secs(VOICE_SHERPA_WORKER_TIMEOUT_SECS)) {
+        Ok(res) => res,
+        Err(_) => Err(ERR_VOICE_SHERPA_TIMEOUT.to_string()),
+    }
 }
 
-/// Synthesizes `text` using the persistent warm in-process `libsherpa-onnx-c-api` engine first, falling back gracefully to cross-platform open-source local ONNX CLI runners (`sherpa-onnx-offline-tts`, `kokoro-tts`, or `piper`), NEVER falling back to OS speech APIs.
+/// Synthesizes `text` into a 16-bit PCM WAV file using safe OS-native speech synthesis (`macOS say`, Windows PowerShell SAPI, or Linux `espeak-ng`/`espeak`) so TTS works reliably out-of-the-box without requiring downloaded ONNX weights.
+///
+/// # Arguments
+///
+/// - `&str` - Non-empty sanitized spoken text.
+/// - `&VoiceConfig` - Sanitized voice configuration providing rate and optional voice name.
+/// - `&Path` - Destination `.wav` file path.
+/// - `bool` - Whether this invocation is an automatic fallback after local neural TTS failed.
+/// - `Instant` - Start timestamp for latency reporting.
+///
+/// # Returns
+///
+/// - `Result<VoiceSynthesisResult, String>` - Synthesis metadata or actionable error when OS speech is unavailable.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn synthesize_os_native_to_wav(
+    text: &str,
+    config: &VoiceConfig,
+    output_path: &Path,
+    is_fallback: bool,
+    started: Instant,
+) -> Result<VoiceSynthesisResult, String> {
+    let backend_label: &str = if is_fallback {
+        VOICE_BACKEND_OS_NATIVE_FALLBACK
+    } else {
+        VOICE_BACKEND_OS_NATIVE_TTS
+    };
+    let model_id: String = if is_fallback {
+        VOICE_MODEL_ID_SYSTEM_NATIVE.to_string()
+    } else {
+        config.get_active_tts_model_id().clone()
+    };
+    let wpm: u32 = tts_rate_to_macos_wpm(config.get_tts_rate());
+    let wpm_str: String = wpm.to_string();
+    #[cfg(target_os = "macos")]
+    {
+        if let Some(say_bin) = resolve_voice_runner_binary(&[VOICE_CMD_SAY]) {
+            let preferred_voice: &str = config.get_tts_voice_name().trim();
+            let try_custom_voice: bool = !preferred_voice.is_empty()
+                && preferred_voice != VOICE_DEFAULT_TW_VOICE
+                && !preferred_voice.starts_with("zf_")
+                && !preferred_voice.starts_with("af_");
+            if try_custom_voice {
+                let mut cmd: Command = Command::new(&say_bin);
+                let _: &mut Command = cmd
+                    .arg("-v")
+                    .arg(preferred_voice)
+                    .arg("-r")
+                    .arg(&wpm_str)
+                    .arg(VOICE_SAY_ARG_FILE_FORMAT)
+                    .arg(VOICE_SAY_ARG_DATA_FORMAT)
+                    .arg("-o")
+                    .arg(output_path)
+                    .arg(text)
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::piped());
+                if let Ok(out) = cmd.output()
+                    && out.status.success()
+                    && fs::metadata(output_path)
+                        .map(|m: Metadata| m.is_file() && m.len() > 44)
+                        .unwrap_or(false)
+                {
+                    return Ok(VoiceSynthesisResult::new(
+                        model_id,
+                        preferred_voice.to_string(),
+                        output_path.to_string_lossy().into_owned(),
+                        started.elapsed().as_millis() as u64,
+                        backend_label.to_string(),
+                        false,
+                    ));
+                }
+            }
+            let default_voice: &str = if text_contains_cjk(text) {
+                VOICE_DEFAULT_ZH_VOICE
+            } else {
+                VOICE_DEFAULT_EN_VOICE
+            };
+            let mut default_cmd: Command = Command::new(&say_bin);
+            let _: &mut Command = default_cmd
+                .arg("-r")
+                .arg(&wpm_str)
+                .arg(VOICE_SAY_ARG_FILE_FORMAT)
+                .arg(VOICE_SAY_ARG_DATA_FORMAT)
+                .arg("-o")
+                .arg(output_path)
+                .arg(text)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::piped());
+            let output: Output = default_cmd
+                .output()
+                .map_err(|err: io::Error| format_runner_spawn_error(VOICE_CMD_SAY, &err))?;
+            if output.status.success()
+                && fs::metadata(output_path)
+                    .map(|m: Metadata| m.is_file() && m.len() > 44)
+                    .unwrap_or(false)
+            {
+                return Ok(VoiceSynthesisResult::new(
+                    model_id,
+                    default_voice.to_string(),
+                    output_path.to_string_lossy().into_owned(),
+                    started.elapsed().as_millis() as u64,
+                    backend_label.to_string(),
+                    false,
+                ));
+            }
+            let stderr: String = String::from_utf8_lossy(&output.stderr).trim().to_string();
+            return Err(format!("macOS say synthesis failed: {stderr}"));
+        }
+    }
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(ps_bin) = resolve_voice_runner_binary(&[VOICE_CMD_POWERSHELL]) {
+            let safe_rate: f32 = safe_clamp_f32(
+                config.get_tts_rate(),
+                VOICE_TTS_RATE_MIN,
+                VOICE_TTS_RATE_MAX,
+            );
+            let sapi_rate: i32 = safe_clamp_f32((safe_rate - 1.0) * 6.0, -6.0, 6.0).round() as i32;
+            let escaped_out: String = output_path.to_string_lossy().replace('\'', "''");
+            let escaped_text: String = text.replace('\'', "''");
+            let script: String = format!(
+                "Add-Type -AssemblyName System.Speech; $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; $s.Rate = {sapi_rate}; $s.SetOutputToWaveFile('{escaped_out}'); $s.Speak('{escaped_text}'); $s.Dispose()"
+            );
+            let output: Output = Command::new(&ps_bin)
+                .arg(VOICE_PS_ARG_NO_PROFILE)
+                .arg(VOICE_PS_ARG_COMMAND)
+                .arg(&script)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::piped())
+                .output()
+                .map_err(|err: io::Error| format_runner_spawn_error(VOICE_CMD_POWERSHELL, &err))?;
+            if output.status.success()
+                && fs::metadata(output_path)
+                    .map(|m: Metadata| m.is_file() && m.len() > 44)
+                    .unwrap_or(false)
+            {
+                return Ok(VoiceSynthesisResult::new(
+                    model_id,
+                    config.get_tts_voice_name().clone(),
+                    output_path.to_string_lossy().into_owned(),
+                    started.elapsed().as_millis() as u64,
+                    backend_label.to_string(),
+                    false,
+                ));
+            }
+            let stderr: String = String::from_utf8_lossy(&output.stderr).trim().to_string();
+            return Err(format!("Windows SAPI synthesis failed: {stderr}"));
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        if let Some(espeak_bin) =
+            resolve_voice_runner_binary(&[VOICE_CMD_ESPEAK_NG, VOICE_CMD_ESPEAK])
+        {
+            let voice_tag: &str = if text_contains_cjk(text) {
+                VOICE_ESPEAK_VOICE_ZH
+            } else {
+                VOICE_ESPEAK_VOICE_EN
+            };
+            let output: Output = Command::new(&espeak_bin)
+                .arg("-v")
+                .arg(voice_tag)
+                .arg("-s")
+                .arg(&wpm_str)
+                .arg("-w")
+                .arg(output_path)
+                .arg(text)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::piped())
+                .output()
+                .map_err(|err: io::Error| format_runner_spawn_error(VOICE_CMD_ESPEAK_NG, &err))?;
+            if output.status.success()
+                && fs::metadata(output_path)
+                    .map(|m: Metadata| m.is_file() && m.len() > 44)
+                    .unwrap_or(false)
+            {
+                return Ok(VoiceSynthesisResult::new(
+                    model_id,
+                    voice_tag.to_string(),
+                    output_path.to_string_lossy().into_owned(),
+                    started.elapsed().as_millis() as u64,
+                    backend_label.to_string(),
+                    false,
+                ));
+            }
+            let stderr: String = String::from_utf8_lossy(&output.stderr).trim().to_string();
+            return Err(format!("Linux espeak synthesis failed: {stderr}"));
+        }
+    }
+    let _: (&str, &str, &str, &Path, &str, Instant) = (
+        text,
+        &model_id,
+        &wpm_str,
+        output_path,
+        backend_label,
+        started,
+    );
+    Err(ERR_VOICE_OS_TTS_UNAVAILABLE.to_string())
+}
+
+/// Spawns direct OS-native speech playback when WAV synthesis is unavailable (such as Linux `spd-say`), returning the tracked child handle.
+///
+/// # Arguments
+///
+/// - `&str` - Non-empty sanitized spoken text.
+/// - `&VoiceConfig` - Sanitized voice configuration providing rate and optional voice name.
+/// - `bool` - Whether this invocation is an automatic fallback after local neural TTS failed.
+/// - `Instant` - Start timestamp for latency reporting.
+///
+/// # Returns
+///
+/// - `Result<(VoiceSynthesisResult, Child), String>` - Playback metadata and running child handle.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn spawn_os_native_direct_speech(
+    text: &str,
+    config: &VoiceConfig,
+    is_fallback: bool,
+    started: Instant,
+) -> Result<(VoiceSynthesisResult, Child), String> {
+    let backend_label: &str = if is_fallback {
+        VOICE_BACKEND_OS_NATIVE_FALLBACK
+    } else {
+        VOICE_BACKEND_OS_NATIVE_TTS
+    };
+    #[cfg(target_os = "linux")]
+    {
+        if let Some(spd_bin) = resolve_voice_runner_binary(&[VOICE_CMD_SPD_SAY]) {
+            let safe_rate: f32 = safe_clamp_f32(
+                config.get_tts_rate(),
+                VOICE_TTS_RATE_MIN,
+                VOICE_TTS_RATE_MAX,
+            );
+            let pct_rate: i32 =
+                safe_clamp_f32((safe_rate - 1.0) * 80.0, -50.0, 80.0).round() as i32;
+            let rate_str: String = pct_rate.to_string();
+            let child: Child = Command::new(&spd_bin)
+                .arg("-r")
+                .arg(&rate_str)
+                .arg(text)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .map_err(|err: io::Error| format_runner_spawn_error(VOICE_CMD_SPD_SAY, &err))?;
+            let res: VoiceSynthesisResult = VoiceSynthesisResult::new(
+                VOICE_MODEL_ID_SYSTEM_NATIVE.to_string(),
+                config.get_tts_voice_name().clone(),
+                String::new(),
+                started.elapsed().as_millis() as u64,
+                backend_label.to_string(),
+                true,
+            );
+            return Ok((res, child));
+        }
+    }
+    let _: (&str, &VoiceConfig, Instant, &str) = (text, config, started, backend_label);
+    Err(ERR_VOICE_OS_TTS_UNAVAILABLE.to_string())
+}
+
+/// Synthesizes `text` using the persistent warm in-process `libsherpa-onnx-c-api` engine first, falling back to local ONNX CLI runners (`sherpa-onnx-offline-tts`, `kokoro-tts`, `piper`), and finally falling back to safe OS-native speech synthesis whenever local ONNX weights or runners are unavailable.
 ///
 /// # Arguments
 ///
@@ -4091,6 +4487,7 @@ pub fn synthesize_warm_sherpa_pcm(
 /// - `&Path` - Local voice models directory.
 /// - `&Path` - Destination `.wav` file path.
 /// - `Instant` - Start timestamp for latency reporting.
+/// - `(Option<&str>, Option<&str>)` - Optional fallback `(api_base_url, api_key)` inherited from the active LLM profile.
 ///
 /// # Returns
 ///
@@ -4103,7 +4500,9 @@ fn synthesize_local_neural_to_wav(
     models_dir: &Path,
     output_path: &Path,
     started: Instant,
+    fallback_creds: (Option<&str>, Option<&str>),
 ) -> Result<VoiceSynthesisResult, String> {
+    let (fallback_base_url, fallback_api_key): (Option<&str>, Option<&str>) = fallback_creds;
     let model_id: &str = config.get_active_tts_model_id().as_str();
     let weight_file: PathBuf = spec
         .map(|s: &BuiltInVoiceModelSpec| resolve_voice_model_path(models_dir, s))
@@ -4114,8 +4513,19 @@ fn synthesize_local_neural_to_wav(
         });
     if !weight_file.is_file() {
         #[cfg(target_os = "android")]
-        if !resolve_voice_api_key(config).is_empty() {
-            return synthesize_openai_to_file(text, config, output_path, true, started);
+        if !resolve_voice_api_key_with_fallback(config, fallback_api_key).is_empty() {
+            return synthesize_openai_to_file_with_fallback(
+                text,
+                config,
+                output_path,
+                true,
+                started,
+                fallback_base_url,
+                fallback_api_key,
+            );
+        }
+        if let Ok(os_res) = synthesize_os_native_to_wav(text, config, output_path, true, started) {
+            return Ok(os_res);
         }
         let dl_hint: &str = spec
             .map(|s: &BuiltInVoiceModelSpec| s.get_download_url().as_str())
@@ -4172,9 +4582,17 @@ fn synthesize_local_neural_to_wav(
             Err(err) => {
                 #[cfg(target_os = "android")]
                 if (err.kind() == io::ErrorKind::PermissionDenied || err.raw_os_error() == Some(13))
-                    && !resolve_voice_api_key(config).is_empty()
+                    && !resolve_voice_api_key_with_fallback(config, fallback_api_key).is_empty()
                 {
-                    return synthesize_openai_to_file(text, config, output_path, true, started);
+                    return synthesize_openai_to_file_with_fallback(
+                        text,
+                        config,
+                        output_path,
+                        true,
+                        started,
+                        fallback_base_url,
+                        fallback_api_key,
+                    );
                 }
                 return Err(format_runner_spawn_error(VOICE_CMD_SHERPA_TTS, &err));
             }
@@ -4221,9 +4639,17 @@ fn synthesize_local_neural_to_wav(
             Err(err) => {
                 #[cfg(target_os = "android")]
                 if (err.kind() == io::ErrorKind::PermissionDenied || err.raw_os_error() == Some(13))
-                    && !resolve_voice_api_key(config).is_empty()
+                    && !resolve_voice_api_key_with_fallback(config, fallback_api_key).is_empty()
                 {
-                    return synthesize_openai_to_file(text, config, output_path, true, started);
+                    return synthesize_openai_to_file_with_fallback(
+                        text,
+                        config,
+                        output_path,
+                        true,
+                        started,
+                        fallback_base_url,
+                        fallback_api_key,
+                    );
                 }
                 return Err(format_runner_spawn_error(VOICE_CMD_KOKORO_TTS, &err));
             }
@@ -4261,9 +4687,17 @@ fn synthesize_local_neural_to_wav(
             Err(err) => {
                 #[cfg(target_os = "android")]
                 if (err.kind() == io::ErrorKind::PermissionDenied || err.raw_os_error() == Some(13))
-                    && !resolve_voice_api_key(config).is_empty()
+                    && !resolve_voice_api_key_with_fallback(config, fallback_api_key).is_empty()
                 {
-                    return synthesize_openai_to_file(text, config, output_path, true, started);
+                    return synthesize_openai_to_file_with_fallback(
+                        text,
+                        config,
+                        output_path,
+                        true,
+                        started,
+                        fallback_base_url,
+                        fallback_api_key,
+                    );
                 }
                 return Err(format_runner_spawn_error(VOICE_CMD_PIPER, &err));
             }
@@ -4288,8 +4722,21 @@ fn synthesize_local_neural_to_wav(
         ));
     }
     #[cfg(target_os = "android")]
-    if !resolve_voice_api_key(config).is_empty() {
-        return synthesize_openai_to_file(text, config, output_path, true, started);
+    if !resolve_voice_api_key_with_fallback(config, fallback_api_key).is_empty() {
+        return synthesize_openai_to_file_with_fallback(
+            text,
+            config,
+            output_path,
+            true,
+            started,
+            fallback_base_url,
+            fallback_api_key,
+        );
+    }
+    #[cfg(not(target_os = "android"))]
+    let _: (Option<&str>, Option<&str>) = (fallback_base_url, fallback_api_key);
+    if let Ok(os_res) = synthesize_os_native_to_wav(text, config, output_path, true, started) {
+        return Ok(os_res);
     }
     #[cfg(target_os = "android")]
     {
@@ -4304,7 +4751,7 @@ fn synthesize_local_neural_to_wav(
     }
 }
 
-/// Calls an OpenAI-compatible `POST /v1/audio/speech` endpoint via `http-request` and writes returned audio bytes to `output_path`.
+/// Calls an OpenAI-compatible `POST /v1/audio/speech` endpoint via `http-request`, falling back to active LLM credentials when `VoiceConfig` leaves its own credentials blank.
 ///
 /// # Arguments
 ///
@@ -4313,26 +4760,28 @@ fn synthesize_local_neural_to_wav(
 /// - `&Path` - Destination audio file path.
 /// - `bool` - Whether to request `wav` (`true`) or `mp3` (`false`).
 /// - `Instant` - Start timestamp for latency reporting.
+/// - `Option<&str>` - Optional fallback API base URL from the active LLM profile.
+/// - `Option<&str>` - Optional fallback API key from the active LLM profile.
 ///
 /// # Returns
 ///
 /// - `Result<VoiceSynthesisResult, String>` - Synthesis outcome or error diagnostic.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn synthesize_openai_to_file(
+pub(crate) fn synthesize_openai_to_file_with_fallback(
     text: &str,
     config: &VoiceConfig,
     output_path: &Path,
     prefer_wav: bool,
     started: Instant,
+    fallback_base_url: Option<&str>,
+    fallback_api_key: Option<&str>,
 ) -> Result<VoiceSynthesisResult, String> {
-    let api_key: String = resolve_voice_api_key(config);
+    let api_key: String = resolve_voice_api_key_with_fallback(config, fallback_api_key);
     if api_key.is_empty() {
         return Err(ERR_VOICE_API_KEY_MISSING.to_string());
     }
-    let endpoint: String = format!(
-        "{}{VOICE_OPENAI_SPEECH_PATH}",
-        config.get_api_base_url().trim_end_matches('/')
-    );
+    let base_url: String = resolve_voice_api_base_url(config, fallback_base_url);
+    let endpoint: String = format!("{base_url}{VOICE_OPENAI_SPEECH_PATH}");
     let payload: Value = build_openai_tts_payload(config, text, prefer_wav);
     let body_bytes: Vec<u8> =
         to_vec(&payload).map_err(|err: Error| format!("encode TTS JSON payload failed: {err}"))?;
@@ -4403,8 +4852,8 @@ fn transcribe_local_onnx(
         });
     if !model_path.is_file() {
         #[cfg(target_os = "android")]
-        if !resolve_voice_api_key(config).is_empty() {
-            return transcribe_openai_audio(audio_path, config, started);
+        if !resolve_voice_api_key_with_fallback(config, None).is_empty() {
+            return transcribe_openai_audio_with_fallback(audio_path, config, started, None, None);
         }
         let dl_hint: &str = spec
             .map(|s: &BuiltInVoiceModelSpec| s.get_download_url().as_str())
@@ -4416,8 +4865,8 @@ fn transcribe_local_onnx(
     }
     let Some(sherpa_bin) = resolve_voice_runner_binary(&[VOICE_CMD_SHERPA_STT]) else {
         #[cfg(target_os = "android")]
-        if !resolve_voice_api_key(config).is_empty() {
-            return transcribe_openai_audio(audio_path, config, started);
+        if !resolve_voice_api_key_with_fallback(config, None).is_empty() {
+            return transcribe_openai_audio_with_fallback(audio_path, config, started, None, None);
         }
         #[cfg(target_os = "android")]
         {
@@ -4448,9 +4897,11 @@ fn transcribe_local_onnx(
         Err(err) => {
             #[cfg(target_os = "android")]
             if (err.kind() == io::ErrorKind::PermissionDenied || err.raw_os_error() == Some(13))
-                && !resolve_voice_api_key(config).is_empty()
+                && !resolve_voice_api_key_with_fallback(config, None).is_empty()
             {
-                return transcribe_openai_audio(audio_path, config, started);
+                return transcribe_openai_audio_with_fallback(
+                    audio_path, config, started, None, None,
+                );
             }
             return Err(format_runner_spawn_error(VOICE_CMD_SHERPA_STT, &err));
         }
@@ -4504,8 +4955,8 @@ fn transcribe_local_whisper(
         });
     if !model_path.is_file() {
         #[cfg(target_os = "android")]
-        if !resolve_voice_api_key(config).is_empty() {
-            return transcribe_openai_audio(audio_path, config, started);
+        if !resolve_voice_api_key_with_fallback(config, None).is_empty() {
+            return transcribe_openai_audio_with_fallback(audio_path, config, started, None, None);
         }
         let dl_hint: &str = spec
             .map(|s: &BuiltInVoiceModelSpec| s.get_download_url().as_str())
@@ -4519,8 +4970,8 @@ fn transcribe_local_whisper(
         resolve_voice_runner_binary(&[VOICE_CMD_WHISPER_CLI, VOICE_CMD_WHISPER_CPP])
     else {
         #[cfg(target_os = "android")]
-        if !resolve_voice_api_key(config).is_empty() {
-            return transcribe_openai_audio(audio_path, config, started);
+        if !resolve_voice_api_key_with_fallback(config, None).is_empty() {
+            return transcribe_openai_audio_with_fallback(audio_path, config, started, None, None);
         }
         #[cfg(target_os = "android")]
         {
@@ -4557,9 +5008,11 @@ fn transcribe_local_whisper(
         Err(err) => {
             #[cfg(target_os = "android")]
             if (err.kind() == io::ErrorKind::PermissionDenied || err.raw_os_error() == Some(13))
-                && !resolve_voice_api_key(config).is_empty()
+                && !resolve_voice_api_key_with_fallback(config, None).is_empty()
             {
-                return transcribe_openai_audio(audio_path, config, started);
+                return transcribe_openai_audio_with_fallback(
+                    audio_path, config, started, None, None,
+                );
             }
             return Err(format_runner_spawn_error(VOICE_CMD_WHISPER_CLI, &err));
         }
@@ -4581,24 +5034,28 @@ fn transcribe_local_whisper(
     ))
 }
 
-/// Calls an OpenAI-compatible `POST /v1/audio/transcriptions` multipart endpoint via `http-request`.
+/// Calls an OpenAI-compatible `POST /v1/audio/transcriptions` multipart endpoint via `http-request`, falling back to active LLM credentials when `VoiceConfig` leaves its own credentials blank.
 ///
 /// # Arguments
 ///
 /// - `&Path` - Source audio file path.
 /// - `&VoiceConfig` - Sanitized voice configuration.
 /// - `Instant` - Start timestamp for latency reporting.
+/// - `Option<&str>` - Optional fallback API base URL from the active LLM profile.
+/// - `Option<&str>` - Optional fallback API key from the active LLM profile.
 ///
 /// # Returns
 ///
 /// - `Result<VoiceTranscriptionResult, String>` - Transcribed UTF-8 text or error diagnostic.
 #[cfg(not(target_arch = "wasm32"))]
-fn transcribe_openai_audio(
+fn transcribe_openai_audio_with_fallback(
     audio_path: &Path,
     config: &VoiceConfig,
     started: Instant,
+    fallback_base_url: Option<&str>,
+    fallback_api_key: Option<&str>,
 ) -> Result<VoiceTranscriptionResult, String> {
-    let api_key: String = resolve_voice_api_key(config);
+    let api_key: String = resolve_voice_api_key_with_fallback(config, fallback_api_key);
     if api_key.is_empty() {
         return Err(ERR_VOICE_API_KEY_MISSING.to_string());
     }
@@ -4618,10 +5075,8 @@ fn transcribe_openai_audio(
         config.get_api_stt_model().as_str(),
         config.get_stt_language().as_str(),
     );
-    let endpoint: String = format!(
-        "{}{VOICE_OPENAI_TRANSCRIPTIONS_PATH}",
-        config.get_api_base_url().trim_end_matches('/')
-    );
+    let base_url: String = resolve_voice_api_base_url(config, fallback_base_url);
+    let endpoint: String = format!("{base_url}{VOICE_OPENAI_TRANSCRIPTIONS_PATH}");
     let content_type: String = format!("multipart/form-data; boundary={boundary}");
     let client: HttpClient = build_voice_http_client(VOICE_HTTP_TIMEOUT_SECS);
     let policy: HttpRetryPolicy = HttpRetryPolicy::default_api();
@@ -4837,7 +5292,11 @@ pub(crate) fn spawn_mic_recorder(
     {
         return Err(ERR_VOICE_ANDROID_MIC_UNAVAILABLE.to_string());
     }
-    #[cfg(not(target_os = "android"))]
+    #[cfg(target_os = "ios")]
+    {
+        return Err(ERR_VOICE_IOS_MIC_UNAVAILABLE.to_string());
+    }
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     Err(ERR_VOICE_FFMPEG_MISSING.to_string())
 }
 
@@ -4964,7 +5423,11 @@ pub fn spawn_low_latency_ffmpeg_pcm_stream() -> Result<Child, String> {
     {
         return Err(ERR_VOICE_ANDROID_MIC_UNAVAILABLE.to_string());
     }
-    #[cfg(not(target_os = "android"))]
+    #[cfg(target_os = "ios")]
+    {
+        return Err(ERR_VOICE_IOS_MIC_UNAVAILABLE.to_string());
+    }
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     Err(ERR_VOICE_FFMPEG_MISSING.to_string())
 }
 
@@ -5011,24 +5474,30 @@ pub(crate) fn spawn_persistent_ffplay_raw_pcm_sink(sample_rate_hz: u32) -> Resul
         .map_err(|err: io::Error| format_runner_spawn_error(VOICE_CMD_FFPLAY, &err))
 }
 
-/// Synthesizes `text` into an in-memory `(sample_rate_hz, raw_s16le_pcm_bytes, duration_ms)` tuple using local open-source neural runners or OpenAI-compatible WAV endpoints, immediately removing any transient file.
+/// Synthesizes `text` into in-memory raw `s16le` PCM bytes with optional active-LLM fallback credentials and safe OS-native speech fallback.
 ///
 /// # Arguments
 ///
-/// - `&str` - Non-empty text to synthesize.
+/// - `&str` - Spoken text to synthesize.
 /// - `&VoiceConfig` - Active voice configuration.
 /// - `&Path` - Root local voice models directory.
+/// - `Option<&str>` - Optional fallback OpenAI-compatible API base URL.
+/// - `Option<&str>` - Optional fallback OpenAI-compatible API key.
 ///
 /// # Returns
 ///
 /// - `Result<(u32, Vec<u8>, u64), String>` - Sample rate, raw `s16le` PCM bytes, and elapsed synthesis ms.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn synthesize_to_pcm_in_dir(
+pub(crate) fn synthesize_to_pcm_in_dir_with_fallback(
     text: &str,
     config: &VoiceConfig,
     models_dir: &Path,
+    fallback_base_url: Option<&str>,
+    fallback_api_key: Option<&str>,
 ) -> Result<(u32, Vec<u8>, u64), String> {
-    if config.get_active_tts_model_id().as_str() != VOICE_MODEL_ID_API_TTS
+    let active_id: &str = config.get_active_tts_model_id().as_str();
+    if active_id != VOICE_MODEL_ID_API_TTS
+        && active_id != VOICE_MODEL_ID_SYSTEM_NATIVE
         && let Ok(warm_pcm) = synthesize_warm_sherpa_pcm(text, config, models_dir)
     {
         return Ok((
@@ -5038,8 +5507,14 @@ pub(crate) fn synthesize_to_pcm_in_dir(
         ));
     }
     let tmp_wav: PathBuf = make_voice_temp_path(VOICE_STEM_NEURAL_TTS, VOICE_WAV_EXT);
-    let synth_res: VoiceSynthesisResult =
-        synthesize_to_wav_in_dir(text, config, models_dir, &tmp_wav)?;
+    let synth_res: VoiceSynthesisResult = synthesize_to_wav_in_dir_with_fallback(
+        text,
+        config,
+        models_dir,
+        &tmp_wav,
+        fallback_base_url,
+        fallback_api_key,
+    )?;
     let wav_bytes: Vec<u8> = fs::read(&tmp_wav).map_err(|err: io::Error| {
         let _: Result<(), io::Error> = fs::remove_file(&tmp_wav);
         format!("read synthesized wav failed: {err}")
@@ -5048,6 +5523,62 @@ pub(crate) fn synthesize_to_pcm_in_dir(
     let (sample_rate_hz, pcm_bytes): (u32, Vec<u8>) =
         parse_wav_pcm_bytes(&wav_bytes).ok_or_else(|| ERR_VOICE_INVALID_WAV_HEADER.to_string())?;
     Ok((sample_rate_hz, pcm_bytes, synth_res.get_duration_ms()))
+}
+
+/// Reads one mono 16-bit little-endian PCM frame from a live `ffmpeg` stdout pipe while polling `stop_flag` between reads so capture cancels cleanly.
+///
+/// # Arguments
+///
+/// - `&mut BufReader<ChildStdout>` - Buffered stdout reader attached to a live PCM capture stream.
+/// - `usize` - Number of 16-bit PCM samples to read.
+/// - `&AtomicBool` - Cooperative cancellation flag checked before and between blocking reads.
+///
+/// # Returns
+///
+/// - `io::Result<Vec<i16>>` - Decoded signed 16-bit PCM samples (`empty` when cancelled or on EOF).
+#[cfg(not(target_arch = "wasm32"))]
+pub fn read_pcm_frame_from_stdout_cancellable(
+    reader: &mut BufReader<ChildStdout>,
+    frame_samples: usize,
+    stop_flag: &AtomicBool,
+) -> io::Result<Vec<i16>> {
+    if stop_flag.load(Ordering::Acquire) {
+        return Ok(Vec::new());
+    }
+    let byte_len: usize = frame_samples.saturating_mul(2);
+    if byte_len == 0 {
+        return Ok(Vec::new());
+    }
+    let mut raw: Vec<u8> = vec![0u8; byte_len];
+    let mut filled: usize = 0;
+    while filled < byte_len {
+        if stop_flag.load(Ordering::Acquire) {
+            return Ok(Vec::new());
+        }
+        let n: usize = reader.read(&mut raw[filled..])?;
+        if n == 0 {
+            break;
+        }
+        filled += n;
+    }
+    let sample_count: usize = filled / 2;
+    let mut out: Vec<i16> = Vec::with_capacity(sample_count);
+    let (pairs, _): (&[[u8; 2]], &[u8]) = raw[..sample_count * 2].as_chunks::<2>();
+    for pair in pairs.iter() {
+        out.push(i16::from_le_bytes(*pair));
+    }
+    Ok(out)
+}
+
+/// Terminates and reaps an active microphone capture child process cleanly so blocked stdout readers unblock immediately.
+///
+/// # Arguments
+///
+/// - `&mut Child` - Running capture child process to terminate.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn kill_voice_capture_child(child: &mut Child) {
+    let _: Result<(), io::Error> = child.kill();
+    let _: Result<ExitStatus, io::Error> = child.wait();
 }
 
 /// Reads one mono 16-bit little-endian PCM frame (`frame_samples` samples) from a live `ffmpeg` stdout pipe for real-time VAD analysis.
@@ -5207,8 +5738,167 @@ pub(crate) fn spawn_audio_file_playback(audio_path: &Path) -> Result<Child, Stri
             audio_path.display()
         ));
     }
-    #[cfg(not(target_os = "android"))]
+    #[cfg(target_os = "ios")]
+    {
+        return Err(format!(
+            "{ERR_VOICE_IOS_AUDIO_PLAYBACK} ({})",
+            audio_path.display()
+        ));
+    }
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     Err(ERR_VOICE_NO_PLAYER.to_string())
+}
+
+/// Registers pluggable native audio playback and speech synthesis bridge hooks for mobile hosts (Android JNI `AudioTrack`/`TextToSpeech`, iOS `AVAudioPlayer`/`AVSpeechSynthesizer`).
+///
+/// # Arguments
+///
+/// - `Option<NativeAudioPlaybackHook>` - Optional callback playing a local audio file natively.
+/// - `Option<NativeTtsSpeakHook>` - Optional callback speaking UTF-8 text natively.
+/// - `Option<NativeTtsStopHook>` - Optional callback stopping native playback or speech immediately.
+pub fn register_native_voice_bridge_hooks(
+    playback_hook: Option<NativeAudioPlaybackHook>,
+    speak_hook: Option<NativeTtsSpeakHook>,
+    stop_hook: Option<NativeTtsStopHook>,
+) {
+    let lock: &RwLock<NativeVoiceBridgeHooks> =
+        NATIVE_VOICE_BRIDGE_HOOKS.get_or_init(|| RwLock::new(NativeVoiceBridgeHooks::default()));
+    if let Some(mut guard) = try_safe_rwlock_write(lock) {
+        guard.playback_hook = playback_hook;
+        guard.speak_hook = speak_hook;
+        guard.stop_hook = stop_hook;
+    }
+}
+
+/// Invokes a registered native mobile/host audio playback hook if installed.
+///
+/// # Arguments
+///
+/// - `&Path` - Local synthesized audio file path to play.
+///
+/// # Returns
+///
+/// - `Option<Result<(), String>>` - `Some(res)` when a bridge hook handled playback, `None` when unregistered.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn invoke_native_playback_hook(audio_path: &Path) -> Option<Result<(), String>> {
+    let hook: NativeAudioPlaybackHook = NATIVE_VOICE_BRIDGE_HOOKS
+        .get()
+        .and_then(|lock: &RwLock<NativeVoiceBridgeHooks>| lock.try_read().ok())
+        .and_then(|guard: RwLockReadGuard<'_, NativeVoiceBridgeHooks>| {
+            guard.playback_hook.clone()
+        })?;
+    Some(hook(audio_path))
+}
+
+/// Invokes a registered native mobile/host direct speech synthesis hook if installed.
+///
+/// # Arguments
+///
+/// - `&str` - Spoken UTF-8 text.
+/// - `&str` - Preferred speaker/voice identifier.
+/// - `f32` - Clamped speech playback rate multiplier.
+///
+/// # Returns
+///
+/// - `Option<Result<(), String>>` - `Some(res)` when a bridge hook handled speech, `None` when unregistered.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn invoke_native_tts_speak_hook(
+    text: &str,
+    voice_name: &str,
+    rate: f32,
+) -> Option<Result<(), String>> {
+    let hook: NativeTtsSpeakHook = NATIVE_VOICE_BRIDGE_HOOKS
+        .get()
+        .and_then(|lock: &RwLock<NativeVoiceBridgeHooks>| lock.try_read().ok())
+        .and_then(|guard: RwLockReadGuard<'_, NativeVoiceBridgeHooks>| guard.speak_hook.clone())?;
+    Some(hook(text, voice_name, rate))
+}
+
+/// Invokes a registered native mobile/host stop hook if installed.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn invoke_native_tts_stop_hook() {
+    let hook_opt: Option<NativeTtsStopHook> = NATIVE_VOICE_BRIDGE_HOOKS
+        .get()
+        .and_then(|lock: &RwLock<NativeVoiceBridgeHooks>| lock.try_read().ok())
+        .and_then(|guard: RwLockReadGuard<'_, NativeVoiceBridgeHooks>| guard.stop_hook.clone());
+    if let Some(hook) = hook_opt {
+        hook();
+    }
+}
+
+/// Computes a real-time normalized [`VoiceAudioMeterSample`] (`rms` + 8 log-spaced Goertzel voice formant bands) from 16 kHz mono signed 16-bit PCM samples.
+///
+/// # Arguments
+///
+/// - `&[i16]` - Mono 16-bit PCM sample slice.
+/// - `VoiceAudioMeterSource` - Audio source tag (`Silent`, `Mic`, or `Tts`).
+///
+/// # Returns
+///
+/// - `VoiceAudioMeterSample` - Clamped real-time RMS and 8-band spectrum sample.
+#[must_use]
+pub fn compute_pcm_meter_sample(
+    pcm_i16: &[i16],
+    source: VoiceAudioMeterSource,
+) -> VoiceAudioMeterSample {
+    compute_pcm_meter_sample_at_rate(pcm_i16, VOICE_VAD_DEFAULT_SAMPLE_RATE, source)
+}
+
+/// Computes a real-time normalized [`VoiceAudioMeterSample`] (`rms` + 8 log-spaced Goertzel voice formant bands) from mono signed 16-bit PCM samples at `sample_rate_hz`.
+///
+/// # Arguments
+///
+/// - `&[i16]` - Mono 16-bit PCM sample slice.
+/// - `u32` - Sample rate in Hz (e.g. `16_000` or `22_050`).
+/// - `VoiceAudioMeterSource` - Audio source tag (`Silent`, `Mic`, or `Tts`).
+///
+/// # Returns
+///
+/// - `VoiceAudioMeterSample` - Clamped real-time RMS and 8-band spectrum sample.
+#[must_use]
+pub(crate) fn compute_pcm_meter_sample_at_rate(
+    pcm_i16: &[i16],
+    sample_rate_hz: u32,
+    source: VoiceAudioMeterSource,
+) -> VoiceAudioMeterSample {
+    if pcm_i16.is_empty() || source == VoiceAudioMeterSource::Silent {
+        return VoiceAudioMeterSample::default();
+    }
+    let inv_max: f32 = 1.0 / 32_768.0;
+    let sr_f: f32 = sample_rate_hz.max(8_000) as f32;
+    let sample_count: usize = pcm_i16.len().min(1_024);
+    let step: usize = (pcm_i16.len() / sample_count).max(1);
+    let mut sq_sum: f64 = 0.0;
+    let mut used: usize = 0;
+    for &sample in pcm_i16.iter().step_by(step) {
+        let norm: f64 = f64::from(sample) * f64::from(inv_max);
+        sq_sum += norm * norm;
+        used += 1;
+    }
+    let rms_raw: f32 = (sq_sum / (used.max(1) as f64)).sqrt() as f32;
+    let rms: f32 = safe_clamp_f32(rms_raw * 1.85, 0.0, 1.0);
+    let eff_sr: f32 = (sr_f / (step as f32)).max(4_000.0);
+    let nyquist: f32 = eff_sr * 0.48;
+    let mut bands: [f32; VOICE_AUDIO_METER_BANDS] = [0.0; VOICE_AUDIO_METER_BANDS];
+    let n_f: f32 = used.max(1) as f32;
+    for (band_idx, &center_hz) in VOICE_METER_BAND_CENTERS_HZ.iter().enumerate() {
+        let freq: f32 = center_hz.min(nyquist);
+        let omega: f32 = 2.0 * PI * freq / eff_sr;
+        let coeff: f32 = 2.0 * omega.cos();
+        let mut s_prev: f32 = 0.0;
+        let mut s_prev2: f32 = 0.0;
+        for &sample in pcm_i16.iter().step_by(step) {
+            let x: f32 = f32::from(sample) * inv_max;
+            let s_cur: f32 = x + coeff * s_prev - s_prev2;
+            s_prev2 = s_prev;
+            s_prev = s_cur;
+        }
+        let power: f32 = (s_prev2 * s_prev2 + s_prev * s_prev - coeff * s_prev * s_prev2).max(0.0);
+        let mag: f32 = (power.sqrt() / (n_f * 0.35)).max(0.0);
+        let shaped: f32 = (mag * 1.65).sqrt();
+        bands[band_idx] = safe_clamp_f32(shaped, 0.0, 1.0);
+    }
+    VoiceAudioMeterSample::new(rms, bands, source)
 }
 
 /// Classifies a human-readable OS audio output device name into a canonical [`AudioOutputRoute`].

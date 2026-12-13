@@ -711,7 +711,240 @@ fn build_remote_pc_thread_badge(pc_name: &str, row_eff_bg: Color, lp: ThemePalet
     }
 }
 
-/// Mounts the left Codex-style sidebar with `+ New thread`, clean workspace navigation rows, scrollable conversation threads with live status timers and amber approval alerts, and minimal footer.
+/// Mounts a single interactive sidebar navigation row for a plugin view specification.
+///
+/// # Arguments
+///
+/// - `&PluginViewSpec` - Plugin view metadata rendered by this row.
+/// - `AppLocale` - Active UI locale for resolving localized view titles.
+/// - `bool` - Whether this view is currently active.
+/// - `bool` - Whether compact touch sizing (`>= 44px`) should be applied.
+/// - `ThemeTokens` - Active design tokens.
+/// - `&AgentClientState` - Shared reactive client state.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted interactive navigation row node handle.
+#[must_use]
+fn mount_sidebar_nav_item(
+    view_spec: &PluginViewSpec,
+    nav_loc: AppLocale,
+    is_active: bool,
+    is_compact: bool,
+    live_tok: ThemeTokens,
+    state: &AgentClientState,
+) -> NodeId {
+    let lp: ThemePalette = live_tok.get_palette();
+    let lg: ThemeGeometry = live_tok.get_geometry();
+    let target_vid: String = view_spec.get_id().clone();
+    let icon_key: String = view_spec.get_icon().clone();
+    let label_text: String =
+        localized_plugin_view_title(nav_loc, &target_vid, view_spec.get_title());
+    let idle_surf: SurfaceColors =
+        lp.interaction_colors(InteractionRole::NavItem, is_active, false, false);
+    let hov_surf: SurfaceColors =
+        lp.interaction_colors(InteractionRole::NavItem, is_active, true, false);
+    let press_surf: SurfaceColors =
+        lp.interaction_colors(InteractionRole::NavItem, is_active, true, true);
+    let row_bg: Color = idle_surf.get_bg();
+    let txt_weight: FontWeight = if is_active {
+        FontWeight::SemiBold
+    } else {
+        FontWeight::Normal
+    };
+    let base_fg: Color = idle_surf.get_fg();
+    let row_h: f32 = if is_compact {
+        HIST_TOUCH_TARGET_PX
+    } else {
+        lg.get_control_sm().max(36.0)
+    };
+    let row_r: f32 = lg.get_radius_md();
+    let pill_bg: Color = if is_active {
+        idle_surf.get_border()
+    } else {
+        COLOR_TRANSPARENT
+    };
+    let pill_style: Style = style! {
+        Width::Size(Length::Number(3.5))
+        Height::Size(Length::Number(18.0))
+        Paint::Radius(Length::Number(RADIUS_PILL))
+        Paint::Background(pill_bg)
+        Flex::Shrink(FlexFactor::None)
+        Interact::PointerEvents(PointerEvents::None)
+    };
+    let row_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Height::Size(Length::Number(row_h))
+        Flex::Direction(FlexDirection::Row)
+        Flex::AlignItems(AlignItems::Center)
+        Space::Gap(Length::Number(SPACE_SM))
+        Space::Padding(Edges::new(0.0, SPACE_SM, 0.0, 4.0))
+        Paint::Radius(Length::Number(row_r))
+        Paint::Background(row_bg)
+        Flex::Shrink(FlexFactor::None)
+        Interact::Cursor(CursorIcon::Pointer)
+    };
+    let icon_style: Style = style! {
+        Width::Size(Length::Number(16.0))
+        Height::Size(Length::Number(16.0))
+        Flex::Shrink(FlexFactor::None)
+        Interact::PointerEvents(PointerEvents::None)
+    };
+    let paint_nav_icon = move |bounds: Rect, dl: &mut DisplayList| {
+        let cur_pal: ThemePalette = live_tokens_untracked(live_tok).get_palette();
+        let fg: Color = cur_pal
+            .interaction_colors(InteractionRole::NavItem, is_active, false, false)
+            .get_fg();
+        draw_exquisite_icon_by_key(&icon_key, bounds, dl, fg);
+    };
+    let txt_style: Style = style! {
+        Text::Size(Length::Number(13.5))
+        Text::Weight(txt_weight)
+        Text::Color(base_fg)
+        Flex::Grow(FlexFactor::One)
+        Flex::Shrink(FlexFactor::One)
+        Width::Min(Length::Number(0.0))
+        Layout::Overflow(Overflow::Hidden)
+        Text::Overflow(TextOverflow::Ellipsis)
+        Interact::PointerEvents(PointerEvents::None)
+    };
+    let st_click: AgentClientState = state.clone();
+    let on_click = move |_: &Event| {
+        st_click.exit_history_multi_select();
+        st_click.select_plugin_view(&target_vid);
+        st_click.close_overlay(OverlayLayer::TabletHistoryDrawer);
+    };
+    let nav_a11y: String = label_text.clone();
+    let item: NodeId = view! {
+        row {
+            style: row_style
+            role: A11yRole::Button
+            a11y_label: nav_a11y
+            on_click: on_click
+            view {
+                style: pill_style
+            }
+            canvas {
+                style: icon_style
+                painter: paint_nav_icon
+            }
+            text {
+                style: txt_style
+                { label_text }
+            }
+        }
+    };
+    attach_history_interactive_paint(
+        item,
+        row_bg,
+        hov_surf.get_bg(),
+        press_surf.get_bg(),
+        Border::new(0.0, COLOR_TRANSPARENT),
+        row_r,
+    );
+    item
+}
+
+/// Mounts a prominent `>= 44px` labeled sidebar footer button with vector icon, accessible label, and theme-aware hover feedback.
+///
+/// # Arguments
+///
+/// - `AppIconGlyph` - Leading vector icon glyph.
+/// - `&'static str` - Visible button label and accessibility label.
+/// - `bool` - When `true`, renders with subtle primary surface emphasis.
+/// - `ThemeTokens` - Active design tokens.
+/// - `F` - Click callback invoked when the footer button is activated.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted interactive footer button node handle.
+#[must_use]
+fn mount_sidebar_footer_btn<F>(
+    glyph: AppIconGlyph,
+    label: &'static str,
+    emphasized: bool,
+    live_tok: ThemeTokens,
+    on_click: F,
+) -> NodeId
+where
+    F: Fn(&Event) + 'static,
+{
+    let lp: ThemePalette = live_tok.get_palette();
+    let lg: ThemeGeometry = live_tok.get_geometry();
+    let idle_surf: SurfaceColors =
+        lp.interaction_colors(InteractionRole::NavItem, emphasized, false, false);
+    let hov_surf: SurfaceColors =
+        lp.interaction_colors(InteractionRole::NavItem, emphasized, true, false);
+    let press_surf: SurfaceColors =
+        lp.interaction_colors(InteractionRole::NavItem, emphasized, true, true);
+    let bg_idle: Color = if emphasized {
+        idle_surf.get_bg()
+    } else {
+        lp.get_secondary()
+    };
+    let fg_col: Color = idle_surf.get_fg();
+    let border: Border = Border::new(lg.get_border_width(), lp.get_border());
+    let radius: f32 = lg.get_radius_md();
+    let icon_style: Style = style! {
+        Width::Size(Length::Number(HIST_FOOTER_ICON_PX))
+        Height::Size(Length::Number(HIST_FOOTER_ICON_PX))
+        Flex::Shrink(FlexFactor::None)
+        Interact::PointerEvents(PointerEvents::None)
+    };
+    let paint_icon = move |bounds: Rect, dl: &mut DisplayList| {
+        draw_app_icon_glyph(glyph, bounds, dl, fg_col);
+    };
+    let lbl_style: Style = style! {
+        Text::Size(Length::Number(13.0))
+        Text::Weight(FontWeight::Medium)
+        Text::Color(fg_col)
+        Layout::Overflow(Overflow::Hidden)
+        Text::Overflow(TextOverflow::Ellipsis)
+        Interact::PointerEvents(PointerEvents::None)
+    };
+    let btn_style: Style = style! {
+        Flex::Grow(FlexFactor::One)
+        Flex::Shrink(FlexFactor::One)
+        Width::Min(Length::Number(0.0))
+        Height::Size(Length::Number(HIST_TOUCH_TARGET_PX))
+        Flex::Direction(FlexDirection::Row)
+        Flex::AlignItems(AlignItems::Center)
+        Flex::JustifyContent(JustifyContent::Center)
+        Space::Gap(Length::Number(SPACE_XS))
+        Space::Padding(Edges::new(0.0, SPACE_SM, 0.0, SPACE_SM))
+        Paint::Background(bg_idle)
+        Paint::Border(Border::new(border.get_width(), border.get_color()))
+        Paint::Radius(Length::Number(radius))
+        Interact::Cursor(CursorIcon::Pointer)
+    };
+    let btn: NodeId = view! {
+        row {
+            style: btn_style
+            role: A11yRole::Button
+            a11y_label: label.to_string()
+            on_click: on_click
+            canvas {
+                style: icon_style
+                painter: paint_icon
+            }
+            text {
+                style: lbl_style
+                { label }
+            }
+        }
+    };
+    attach_history_interactive_paint(
+        btn,
+        bg_idle,
+        hov_surf.get_bg(),
+        press_surf.get_bg(),
+        border,
+        radius,
+    );
+    btn
+}
+
+/// Mounts the left Codex Conversation History sidebar pane with a focused Threads list, collapsible Tools group, and clear Settings access.
 ///
 /// # Arguments
 ///
@@ -855,13 +1088,20 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
     let active_vid_sig: Signal<String> = state.get_active_plugin_view_id();
     let snaps_nav_sig: Signal<Vec<PluginStatusSnapshot>> = state.get_plugin_snapshots();
     let locale_nav_sig: Signal<AppLocale> = state.get_active_locale();
+    let vp_size_sig: Signal<Size> = current_context().get_viewport_size();
+    let vp_nav_sig: Signal<WorkspaceViewportMode> = Signal::new(
+        AgentClientState::classify_viewport(vp_size_sig.get_untracked().get_width()),
+    );
+    let tools_expanded_sig: Signal<bool> = Signal::new(false);
     let st_nav: AgentClientState = state.clone();
     let build_nav_rows = move || -> Vec<NodeId> {
         let nav_loc: AppLocale = locale_nav_sig.get();
         let live_tok: ThemeTokens = use_live_tokens(tokens);
         let lp: ThemePalette = live_tok.get_palette();
         let lg: ThemeGeometry = live_tok.get_geometry();
+        let is_compact: bool = vp_nav_sig.get() == WorkspaceViewportMode::Mobile;
         let active_vid: String = active_vid_sig.get();
+        let tools_open: bool = tools_expanded_sig.get();
         let snaps: Vec<PluginStatusSnapshot> = snaps_nav_sig.get();
         let mut nav_views: Vec<PluginViewSpec> = Vec::new();
         for snap in snaps.iter() {
@@ -879,153 +1119,135 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
                 .cmp(&b.get_order())
                 .then_with(|| a.get_id().cmp(b.get_id()))
         });
-        let mut workspace_views: Vec<PluginViewSpec> = Vec::new();
-        let mut capability_views: Vec<PluginViewSpec> = Vec::new();
+        let mut primary_views: Vec<PluginViewSpec> = Vec::new();
+        let mut tool_views: Vec<PluginViewSpec> = Vec::new();
         for view_spec in nav_views.into_iter() {
             let vid: &str = view_spec.get_id().as_str();
-            if vid == VIEW_ID_CORE_CHAT
-                || vid == VIEW_ID_ANALYTICS
-                || vid == VIEW_ID_BUILTIN_EXPLORER_PANE
-            {
-                workspace_views.push(view_spec);
+            if vid == VIEW_ID_CORE_CHAT || vid == VIEW_ID_BUILTIN_EXPLORER_PANE {
+                primary_views.push(view_spec);
             } else {
-                capability_views.push(view_spec);
+                tool_views.push(view_spec);
             }
         }
-        let mut nodes: Vec<NodeId> =
-            Vec::with_capacity(workspace_views.len() + capability_views.len() + 1);
-        let grouped_sets: [(Option<&str>, Vec<PluginViewSpec>); 2] = [
-            (None, workspace_views),
-            (
-                Some(t(nav_loc, I18N_KEY_SIDEBAR_GROUP_CAPABILITIES)),
-                capability_views,
-            ),
-        ];
-        for (group_heading_opt, group_views) in grouped_sets.into_iter() {
-            if group_views.is_empty() {
-                continue;
-            }
-            if let Some(group_heading) = group_heading_opt {
-                let grp_lbl_style: Style = style! {
-                    Text::Size(Length::Number(10.0))
-                    Text::Weight(FontWeight::SemiBold)
-                    Text::Color(lp.get_muted_foreground())
-                    Space::Padding(Edges::new(3.0, SPACE_SM, 1.0, SPACE_SM))
-                    Flex::Shrink(FlexFactor::None)
-                };
-                let grp_lbl: String = group_heading.to_string();
-                nodes.push(view! {
+        let mut nodes: Vec<NodeId> = Vec::with_capacity(primary_views.len() + tool_views.len() + 2);
+        for view_spec in primary_views.iter() {
+            let is_active: bool = active_vid.as_str() == view_spec.get_id().as_str();
+            nodes.push(mount_sidebar_nav_item(
+                view_spec, nav_loc, is_active, is_compact, live_tok, &st_nav,
+            ));
+        }
+        if !tool_views.is_empty() {
+            let tool_active: bool = tool_views
+                .iter()
+                .any(|v: &PluginViewSpec| v.get_id().as_str() == active_vid.as_str());
+            let idle_surf: SurfaceColors = lp.interaction_colors(
+                InteractionRole::NavItem,
+                tool_active && !tools_open,
+                false,
+                false,
+            );
+            let hov_surf: SurfaceColors = lp.interaction_colors(
+                InteractionRole::NavItem,
+                tool_active && !tools_open,
+                true,
+                false,
+            );
+            let press_surf: SurfaceColors = lp.interaction_colors(
+                InteractionRole::NavItem,
+                tool_active && !tools_open,
+                true,
+                true,
+            );
+            let toggle_h: f32 = if is_compact {
+                HIST_TOUCH_TARGET_PX
+            } else {
+                lg.get_control_sm().max(36.0)
+            };
+            let toggle_r: f32 = lg.get_radius_md();
+            let chevron_glyph: &str = if tools_open {
+                HIST_GLYPH_EXPANDED
+            } else {
+                HIST_GLYPH_COLLAPSED
+            };
+            let chevron_style: Style = style! {
+                Text::Size(Length::Number(12.0))
+                Text::Weight(FontWeight::SemiBold)
+                Text::Color(lp.get_muted_foreground())
+                Flex::Shrink(FlexFactor::None)
+                Interact::PointerEvents(PointerEvents::None)
+            };
+            let tools_lbl_style: Style = style! {
+                Text::Size(Length::Number(13.0))
+                Text::Weight(FontWeight::Medium)
+                Text::Color(idle_surf.get_fg())
+                Flex::Grow(FlexFactor::One)
+                Flex::Shrink(FlexFactor::One)
+                Width::Min(Length::Number(0.0))
+                Layout::Overflow(Overflow::Hidden)
+                Text::Overflow(TextOverflow::Ellipsis)
+                Interact::PointerEvents(PointerEvents::None)
+            };
+            let count_tone: EuvTone = if tool_active && !tools_open {
+                EuvTone::Primary
+            } else {
+                EuvTone::Neutral
+            };
+            let count_badge: NodeId = view! {
+                EuvBadge {
+                    label: tool_views.len().to_string()
+                    tone: count_tone
+                    tokens: live_tok
+                }
+            };
+            let toggle_row_style: Style = style! {
+                Width::Size(Length::Percent(100.0))
+                Height::Size(Length::Number(toggle_h))
+                Flex::Direction(FlexDirection::Row)
+                Flex::AlignItems(AlignItems::Center)
+                Space::Gap(Length::Number(SPACE_XS))
+                Space::Padding(Edges::new(0.0, SPACE_SM, 0.0, SPACE_SM))
+                Paint::Radius(Length::Number(toggle_r))
+                Paint::Background(idle_surf.get_bg())
+                Flex::Shrink(FlexFactor::None)
+                Interact::Cursor(CursorIcon::Pointer)
+            };
+            let on_toggle_tools = move |_: &Event| {
+                let next_open: bool = !tools_expanded_sig.get_untracked();
+                let _: bool = tools_expanded_sig.set(next_open);
+            };
+            let toggle_row: NodeId = view! {
+                row {
+                    style: toggle_row_style
+                    role: A11yRole::Button
+                    a11y_label: HIST_TOOLS_TOGGLE_A11Y.to_string()
+                    on_click: on_toggle_tools
                     text {
-                        style: grp_lbl_style
-                        { grp_lbl }
+                        style: chevron_style
+                        { chevron_glyph }
                     }
-                });
-            }
-            for view_spec in group_views.into_iter() {
-                let target_vid: String = view_spec.get_id().clone();
-                let icon_key: String = view_spec.get_icon().clone();
-                let label_text: String =
-                    localized_plugin_view_title(nav_loc, &target_vid, view_spec.get_title());
-                let is_active: bool = active_vid == target_vid;
-                let idle_surf: SurfaceColors =
-                    lp.interaction_colors(InteractionRole::NavItem, is_active, false, false);
-                let hov_surf: SurfaceColors =
-                    lp.interaction_colors(InteractionRole::NavItem, is_active, true, false);
-                let press_surf: SurfaceColors =
-                    lp.interaction_colors(InteractionRole::NavItem, is_active, true, true);
-                let row_bg: Color = idle_surf.get_bg();
-                let txt_weight: FontWeight = if is_active {
-                    FontWeight::SemiBold
-                } else {
-                    FontWeight::Normal
-                };
-                let base_fg: Color = idle_surf.get_fg();
-                let row_h: f32 = lg.get_control_sm().max(34.0);
-                let row_r: f32 = lg.get_radius_md();
-                let pill_bg: Color = if is_active {
-                    idle_surf.get_border()
-                } else {
-                    COLOR_TRANSPARENT
-                };
-                let pill_style: Style = style! {
-                    Width::Size(Length::Number(3.5))
-                    Height::Size(Length::Number(18.0))
-                    Paint::Radius(Length::Number(RADIUS_PILL))
-                    Paint::Background(pill_bg)
-                    Flex::Shrink(FlexFactor::None)
-                    Interact::PointerEvents(PointerEvents::None)
-                };
-                let row_style: Style = style! {
-                    Width::Size(Length::Percent(100.0))
-                    Height::Size(Length::Number(row_h))
-                    Flex::Direction(FlexDirection::Row)
-                    Flex::AlignItems(AlignItems::Center)
-                    Space::Gap(Length::Number(SPACE_SM))
-                    Space::Padding(Edges::new(0.0, SPACE_SM, 0.0, 4.0))
-                    Paint::Radius(Length::Number(row_r))
-                    Paint::Background(row_bg)
-                    Flex::Shrink(FlexFactor::None)
-                    Interact::Cursor(CursorIcon::Pointer)
-                };
-                let icon_style: Style = style! {
-                    Width::Size(Length::Number(16.0))
-                    Height::Size(Length::Number(16.0))
-                    Flex::Shrink(FlexFactor::None)
-                    Interact::PointerEvents(PointerEvents::None)
-                };
-                let paint_nav_icon = move |bounds: Rect, dl: &mut DisplayList| {
-                    let cur_pal: ThemePalette = live_tokens_untracked(live_tok).get_palette();
-                    let fg: Color = cur_pal
-                        .interaction_colors(InteractionRole::NavItem, is_active, false, false)
-                        .get_fg();
-                    draw_exquisite_icon_by_key(&icon_key, bounds, dl, fg);
-                };
-                let txt_style: Style = style! {
-                    Text::Size(Length::Number(13.5))
-                    Text::Weight(txt_weight)
-                    Text::Color(base_fg)
-                    Flex::Grow(FlexFactor::One)
-                    Flex::Shrink(FlexFactor::One)
-                    Width::Min(Length::Number(0.0))
-                    Layout::Overflow(Overflow::Hidden)
-                    Text::Overflow(TextOverflow::Ellipsis)
-                    Interact::PointerEvents(PointerEvents::None)
-                };
-                let st_click: AgentClientState = st_nav.clone();
-                let on_click = move |_: &Event| {
-                    st_click.exit_history_multi_select();
-                    st_click.select_plugin_view(&target_vid);
-                    st_click.close_overlay(OverlayLayer::TabletHistoryDrawer);
-                };
-                let nav_a11y: String = label_text.clone();
-                let item: NodeId = view! {
-                    row {
-                        style: row_style
-                        role: A11yRole::Button
-                        a11y_label: nav_a11y
-                        on_click: on_click
-                        view {
-                            style: pill_style
-                        }
-                        canvas {
-                            style: icon_style
-                            painter: paint_nav_icon
-                        }
-                        text {
-                            style: txt_style
-                            { label_text }
-                        }
+                    text {
+                        style: tools_lbl_style
+                        { HIST_TOOLS_GROUP_LABEL }
                     }
-                };
-                attach_history_interactive_paint(
-                    item,
-                    row_bg,
-                    hov_surf.get_bg(),
-                    press_surf.get_bg(),
-                    Border::new(0.0, COLOR_TRANSPARENT),
-                    row_r,
-                );
-                nodes.push(item);
+                    { count_badge }
+                }
+            };
+            attach_history_interactive_paint(
+                toggle_row,
+                idle_surf.get_bg(),
+                hov_surf.get_bg(),
+                press_surf.get_bg(),
+                Border::new(0.0, COLOR_TRANSPARENT),
+                toggle_r,
+            );
+            nodes.push(toggle_row);
+            if tools_open {
+                for view_spec in tool_views.iter() {
+                    let is_active: bool = active_vid.as_str() == view_spec.get_id().as_str();
+                    nodes.push(mount_sidebar_nav_item(
+                        view_spec, nav_loc, is_active, is_compact, live_tok, &st_nav,
+                    ));
+                }
             }
         }
         mark_history_nodes_theme_owned(&nodes);
@@ -1661,46 +1883,51 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
             tokens: init_tok
         }
     };
-    let st_models: AgentClientState = state.clone();
-    let on_models = move |_: &Event| {
-        st_models.exit_history_multi_select();
-        st_models.close_overlay(OverlayLayer::TabletHistoryDrawer);
-        st_models.push_overlay(OverlayLayer::ModelsModal);
+    let st_footer: AgentClientState = state.clone();
+    let build_footer_buttons = move || -> Vec<NodeId> {
+        let live_tok: ThemeTokens = use_live_tokens(tokens);
+        let st_settings: AgentClientState = st_footer.clone();
+        let on_settings = move |_: &Event| {
+            st_settings.exit_history_multi_select();
+            st_settings.close_overlay(OverlayLayer::TabletHistoryDrawer);
+            st_settings.push_overlay(OverlayLayer::SettingsModal);
+        };
+        let settings_btn: NodeId = mount_sidebar_footer_btn(
+            AppIconGlyph::Gear,
+            HIST_BTN_SETTINGS,
+            true,
+            live_tok,
+            on_settings,
+        );
+        let st_models: AgentClientState = st_footer.clone();
+        let on_models = move |_: &Event| {
+            st_models.exit_history_multi_select();
+            st_models.close_overlay(OverlayLayer::TabletHistoryDrawer);
+            st_models.push_overlay(OverlayLayer::ModelsModal);
+        };
+        let models_btn: NodeId = mount_sidebar_footer_btn(
+            AppIconGlyph::Cpu,
+            HIST_BTN_MODELS,
+            false,
+            live_tok,
+            on_models,
+        );
+        let footer_nodes: Vec<NodeId> = vec![settings_btn, models_btn];
+        mark_history_nodes_theme_owned(&footer_nodes);
+        footer_nodes
     };
-    let models_btn: NodeId = mount_icon_action_btn(
-        AppIconGlyph::Cpu,
-        HIST_BTN_MODELS,
-        SHELL_ICON_BTN_SIZE_PX,
-        init_tok,
-        on_models,
-    );
-    let st_settings: AgentClientState = state.clone();
-    let on_settings = move |_: &Event| {
-        st_settings.exit_history_multi_select();
-        st_settings.close_overlay(OverlayLayer::TabletHistoryDrawer);
-        st_settings.push_overlay(OverlayLayer::SettingsModal);
-    };
-    let settings_btn: NodeId = mount_icon_action_btn(
-        AppIconGlyph::Gear,
-        HIST_BTN_SETTINGS,
-        SHELL_ICON_BTN_SIZE_PX,
-        init_tok,
-        on_settings,
-    );
     let footer_row_style: Style = style! {
         Width::Size(Length::Percent(100.0))
         Flex::Direction(FlexDirection::Row)
         Flex::AlignItems(AlignItems::Center)
-        Flex::JustifyContent(JustifyContent::Start)
-        Space::Gap(Length::Number(6.0))
-        Space::Padding(Edges::new(6.0, SPACE_SM, 6.0, SPACE_SM))
+        Space::Gap(Length::Number(SPACE_XS))
+        Space::Padding(Edges::new(SPACE_XS, SPACE_SM, SPACE_XS, SPACE_SM))
         Flex::Shrink(FlexFactor::None)
     };
     let utility_footer: NodeId = view! {
         row {
             style: footer_row_style
-            { models_btn }
-            { settings_btn }
+            bind_children: build_footer_buttons
         }
     };
     let ctx: Context = current_context();
@@ -1745,6 +1972,11 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
     let st_gesture: AgentClientState = state.clone();
     let ctx_gesture: Context = ctx.clone();
     let (pane_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        let _: Effect = Effect::new(move || {
+            let next_vp: WorkspaceViewportMode =
+                AgentClientState::classify_viewport(vp_size_sig.get().get_width());
+            let _: bool = vp_nav_sig.set_if_changed(next_vp);
+        });
         let _: Effect = Effect::new(move || {
             let next_bottom: f32 = safe_hist_sig.get().get_bottom().max(0.0);
             let next_pad: Edges = Edges::new(0.0, 0.0, next_bottom, 0.0);

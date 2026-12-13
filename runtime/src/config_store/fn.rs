@@ -431,9 +431,24 @@ pub fn load_client_config_bundle(config_path: &Path) -> (ClientConfigBundle, Sec
         let mut bundle: ClientConfigBundle = from_str::<ClientConfigBundle>(&raw)
             .unwrap_or_default()
             .sanitized();
+        let mut needs_resave: bool = false;
+        if bundle.get_subagents().get_profiles().is_empty()
+            && let Some(parent_dir) = config_path
+                .parent()
+                .filter(|p: &&Path| !p.as_os_str().is_empty())
+        {
+            let legacy_subagents: PathBuf = parent_dir.join(SUBAGENTS_CONFIG_FILE_NAME);
+            if legacy_subagents.is_file() {
+                let imported: SubAgentConfigStore = load_subagent_config_store(&legacy_subagents);
+                if !imported.get_profiles().is_empty() {
+                    let _: &mut ClientConfigBundle = bundle.set_subagents(imported);
+                    needs_resave = true;
+                }
+            }
+        }
         let vault_path: PathBuf = resolve_secrets_vault_path(config_path, &bundle);
         let mut vault: SecretVaultStore = load_secret_vault(&vault_path);
-        if redact_bundle_secrets(&mut bundle, &mut vault) {
+        if redact_bundle_secrets(&mut bundle, &mut vault) || needs_resave {
             let _: Result<(ClientConfigBundle, SecretVaultStore), String> =
                 save_client_config_bundle_with_vault(config_path, &bundle, &vault);
         }

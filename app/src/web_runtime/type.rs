@@ -1,9 +1,17 @@
 use super::*;
 
+/// Real-time Web/WASM audio meter snapshot (`rms`, 8 bands, and active source `Silent`/`Mic`/`Tts`).
+pub type WebAudioMeterSample = VoiceAudioMeterSample;
+
+/// Active Web/WASM audio meter signal source (`Silent`, `Mic`, or `Tts`).
+pub type WebAudioMeterSource = VoiceAudioMeterSource;
+
 /// Concurrent per-thread map of in-flight WebAssembly streaming LLM turns keyed by thread ID (`ZERO std::sync::Mutex`).
+#[cfg(target_arch = "wasm32")]
 pub type WebActiveThreadRunMap = Rc<RefCell<BTreeMap<String, WebActiveThreadRun>>>;
 
 /// Snapshot tuple emitted by one WebAssembly incremental stream event (`text`, `reasoning`, `calls`, `blocks`, `timeline`, `tool_hint`, `elapsed_secs`).
+#[cfg(target_arch = "wasm32")]
 pub(crate) type WebStreamTickSnapshot = (
     String,
     String,

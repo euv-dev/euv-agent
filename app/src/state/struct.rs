@@ -266,6 +266,8 @@ pub struct PersistentStoragePaths {
     pub(crate) cold_start_recovery_path: PathBuf,
     /// When `true`, skips persisting `threads.json` and `paired_pcs.json` in isolated headless tests.
     pub(crate) headless_isolated: bool,
+    /// When `true`, a caller explicitly overrode `model_config_path` via `set_model_config_path` and expects legacy mirror writes.
+    pub(crate) custom_model_config_path_override: bool,
 }
 
 /// Shared reactive application state unifying the single-page Codex PC & Mobile workspace, multi-thread history, code tree/preview, progressive rules, permissions/YOLO, peer interop, and Antigravity Swarm.
@@ -385,6 +387,9 @@ pub struct AgentClientState {
     /// Currently active conversation thread identifier.
     #[get(type(copy))]
     pub(crate) active_thread_id: Signal<String>,
+    /// Granular display title of the currently active conversation thread (updated only when active thread or title changes).
+    #[get(type(copy))]
+    pub(crate) active_thread_title: Signal<String>,
     /// Reactive flag indicating whether conversation history multi-select mode is active.
     #[get(type(copy))]
     pub(crate) history_multi_select: Signal<bool>,
@@ -730,6 +735,9 @@ pub struct AgentClientState {
     /// Whether asynchronous TTS playback is currently active.
     #[get(type(copy))]
     pub(crate) voice_is_speaking: Signal<bool>,
+    /// Identifier of the specific assistant chat message currently being read aloud, if any.
+    #[get(type(copy))]
+    pub(crate) speaking_message_id: Signal<Option<String>>,
     /// Whether live microphone recording is currently active.
     #[get(type(copy))]
     pub(crate) voice_is_recording: Signal<bool>,
@@ -953,6 +961,35 @@ pub struct AgentClientState {
     #[debug(skip)]
     #[get(skip)]
     pub(crate) last_config_hot_reload: LastConfigHotReloadSlot,
+    /// Real-time normalized audio RMS amplitude (`0.0..=1.0`) driving the 60fps Voice Call orb.
+    #[get(type(copy))]
+    pub(crate) orb_audio_rms: Signal<f32>,
+    /// Real-time 8-band normalized audio energy spectrum (`0.0..=1.0`) driving the 60fps Voice Call orb.
+    #[get(type(copy))]
+    pub(crate) orb_audio_bands: Signal<[f32; 8]>,
+    /// Active audio source (`Silent`, `Mic`, `Tts`) driving the 60fps Voice Call orb color and cadence.
+    #[get(type(copy))]
+    pub(crate) orb_audio_source: Signal<OrbAudioSource>,
+    /// Monotonic frame counter incremented on every 60Hz `tick_voice_call_audio_frame` tick while a Voice Call is open.
+    #[get(type(copy))]
+    pub(crate) orb_frame_tick: Signal<u64>,
+    /// Latest clamped frame delta in seconds recorded by `tick_voice_call_audio_frame`.
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) orb_last_dt_secs: Rc<Cell<f32>>,
+    /// Whether pending thread mutations are awaiting a debounced `threads.json` flush.
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) threads_persist_dirty: Rc<Cell<bool>>,
+    /// Timestamp of the last completed `threads.json` flush enforcing the `>= 500ms` debounce window.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) threads_last_persisted_at: Rc<Cell<Option<Instant>>>,
+    /// Whether deferred post-Frame-1 startup scans (git statuses, progressive rules, analytics) have already run.
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) deferred_post_frame1_done: Rc<Cell<bool>>,
 }
 
 /// Reactive summary of a single active per-thread Voice Call session rendered in floating session-badged mini-pills.

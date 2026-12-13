@@ -242,3 +242,125 @@ pub(crate) const WEB_VISION_JPEG_QUALITY: f64 = 0.82;
 /// Guidance message emitted when a synchronous background schedule executor runs inside a Web browser tab.
 #[cfg(target_arch = "wasm32")]
 pub(crate) const MSG_WEB_SCHEDULE_DIRECT_HINT: &str = "Run scheduled prompts directly in Web Chat or pair with a local euv-agent PC for background execution";
+
+/// OpenAI-compatible audio speech endpoint path appended to the resolved base URL on WebAssembly.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_TTS_SPEECH_PATH: &str = "/audio/speech";
+
+/// HTTP header name carrying the bearer API token for cloud TTS requests.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_HEADER_AUTHORIZATION: &str = "Authorization";
+
+/// HTTP header name declaring JSON payloads for cloud TTS requests.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_HEADER_CONTENT_TYPE: &str = "Content-Type";
+
+/// MIME type header value for JSON cloud TTS request bodies.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_CONTENT_TYPE_JSON: &str = "application/json";
+
+/// FFT window size used by Web Audio `AnalyserNode` for low-latency 60fps orb metering.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_AUDIO_ANALYSER_FFT_SIZE: u32 = 256;
+
+/// Temporal smoothing constant applied to Web Audio `AnalyserNode` frequency bins.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_AUDIO_ANALYSER_SMOOTHING: f64 = 0.72;
+
+/// Minimum elapsed milliseconds before polling `speechSynthesis.speaking()` to auto-clear missed browser `onend` events.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_TTS_SYNTH_GRACE_MS: f64 = 1_500.0;
+
+/// Browser locale tag selected for CJK utterances when matching `SpeechSynthesisVoice`.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_TTS_LANG_ZH_CN: &str = "zh-CN";
+
+/// Browser locale tag selected for Latin/English utterances when matching `SpeechSynthesisVoice`.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_TTS_LANG_EN_US: &str = "en-US";
+
+/// Lowercase locale prefix matching Chinese browser speech voices.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_TTS_PREFIX_ZH: &str = "zh";
+
+/// Lowercase locale prefix matching English browser speech voices.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_TTS_PREFIX_EN: &str = "en";
+
+/// Notice shown while fetching audio from an OpenAI-compatible `/audio/speech` endpoint in the browser.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const MSG_WEB_TTS_CLOUD_LOADING: &str = "Synthesizing cloud speech…";
+
+/// Notice shown while playing decoded OpenAI-compatible TTS audio via Web Audio.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const MSG_WEB_TTS_CLOUD_SPEAKING: &str = "Speaking via OpenAI-compatible TTS.";
+
+/// Notice shown while speaking via browser Web Speech API (`window.speechSynthesis`).
+#[cfg(target_arch = "wasm32")]
+pub(crate) const MSG_WEB_TTS_BROWSER_SPEAKING: &str = "Speaking via Browser Speech.";
+
+/// Diagnostic shown when `web_tts_speak` receives empty or markdown-only text.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const ERR_WEB_TTS_EMPTY: &str = "Nothing to speak.";
+
+/// Diagnostic shown when browser `window.speechSynthesis` is unavailable.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const ERR_WEB_TTS_SYNTH_UNAVAILABLE: &str =
+    "Browser SpeechSynthesis API is unavailable in this browser.";
+
+/// Diagnostic shown when Web Audio `AudioContext` cannot be created.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const ERR_WEB_AUDIO_CONTEXT_UNAVAILABLE: &str =
+    "Browser Web Audio AudioContext is unavailable.";
+
+/// Diagnostic shown when browser microphone access is unavailable or denied.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const ERR_WEB_MIC_UNAVAILABLE: &str =
+    "Browser microphone access requires HTTPS or localhost and audio permission.";
+
+/// Notice shown when `api-openai-tts` is selected on Web without an API key and falls back to browser speech.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const MSG_WEB_TTS_NO_KEY_FALLBACK: &str =
+    "No TTS API key configured; using Browser Speech.";
+
+/// Diagnostic shown on native builds if Web-only TTS helper is invoked directly.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const ERR_WEB_TTS_NATIVE_NOOP: &str =
+    "Browser Web TTS is only active on WebAssembly targets.";
+
+/// Eight log-spaced frequency bin ranges `[start, end)` inside a 128-bin `AnalyserNode` spectrum.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_AUDIO_BAND_RANGES: [(usize, usize); 8] = [
+    (1, 2),
+    (2, 4),
+    (4, 7),
+    (7, 12),
+    (12, 20),
+    (20, 34),
+    (34, 58),
+    (58, 104),
+];
+
+/// Relative formant weights across 8 bands for smooth synthetic browser `speechSynthesis` cadence metering.
+pub(crate) const WEB_TTS_CADENCE_BAND_WEIGHTS: [f32; 8] =
+    [0.52, 0.88, 1.00, 0.94, 0.78, 0.62, 0.48, 0.34];
+
+/// JavaScript property name reading `SpeechSynthesisErrorEvent.error`.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_PROP_ERROR: &str = "error";
+
+/// Browser `SpeechSynthesisErrorEvent.error` value emitted on normal `cancel()`.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_TTS_ERR_CANCELED: &str = "canceled";
+
+/// Browser `SpeechSynthesisErrorEvent.error` value emitted on normal speech interruption.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_TTS_ERR_INTERRUPTED: &str = "interrupted";
+
+/// Sample rate in Hz for the 1-sample silent unlock `AudioBuffer` played on first user gesture.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_AUDIO_UNLOCK_SAMPLE_RATE: f32 = 22_050.0;
+
+/// DOM gesture event names that unlock browser Web Audio and Web Speech on first interaction.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_AUDIO_UNLOCK_EVENTS: [&str; 3] = ["pointerdown", "touchstart", "keydown"];

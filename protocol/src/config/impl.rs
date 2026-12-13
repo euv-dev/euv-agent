@@ -1,5 +1,6 @@
 use super::*;
 
+/// Default construction for [`PeerClientConfig`].
 impl Default for PeerClientConfig {
     /// Returns default local peer bridge bind and endpoint addresses with an empty token reference.
     ///
@@ -15,6 +16,7 @@ impl Default for PeerClientConfig {
     }
 }
 
+/// Default construction for [`ClientConfigBundle`].
 impl Default for ClientConfigBundle {
     /// Returns a schema-versioned default [`ClientConfigBundle`] pointing at `"secrets.json"`.
     ///
@@ -32,10 +34,12 @@ impl Default for ClientConfigBundle {
             schedules: Vec::new(),
             peer: PeerClientConfig::default(),
             subagents: SubAgentConfigStore::default(),
+            permission_mode: PermissionMode::default(),
         }
     }
 }
 
+/// Inherent implementation of [`ClientConfigBundle`].
 impl ClientConfigBundle {
     /// Returns a sanitized copy with valid version, non-empty `secrets_file`, and sanitized sub-configs.
     ///
@@ -76,10 +80,12 @@ impl ClientConfigBundle {
             schedules: self.get_schedules().clone(),
             peer,
             subagents: self.get_subagents().sanitized(),
+            permission_mode: self.get_permission_mode(),
         }
     }
 }
 
+/// Default construction for [`SecretVaultStore`].
 impl Default for SecretVaultStore {
     /// Returns an empty schema-versioned [`SecretVaultStore`].
     ///
@@ -94,6 +100,7 @@ impl Default for SecretVaultStore {
     }
 }
 
+/// Inherent implementation of [`SecretVaultStore`].
 impl SecretVaultStore {
     /// Looks up a stored secret value by `key_id`.
     ///
@@ -184,6 +191,13 @@ impl FullConfigTransferEnvelope {
             clean_cfg.get_schedules().clone()
         };
         let _: &mut ClientConfigBundle = clean_cfg.set_schedules(effective_schedules.clone());
+        let effective_perm: PermissionMode =
+            if self.get_permission_mode() != PermissionMode::default() {
+                self.get_permission_mode()
+            } else {
+                clean_cfg.get_permission_mode()
+            };
+        let _: &mut ClientConfigBundle = clean_cfg.set_permission_mode(effective_perm);
         Self {
             schema_version: if self.get_schema_version() == 0 {
                 CLIENT_CONFIG_SCHEMA_VERSION
@@ -196,7 +210,7 @@ impl FullConfigTransferEnvelope {
             secrets: self.get_secrets().clone(),
             schedules: effective_schedules,
             paired_pcs: self.get_paired_pcs().clone(),
-            permission_mode: self.get_permission_mode(),
+            permission_mode: effective_perm,
             a2a_peers: self.get_a2a_peers().clone(),
             mcp_servers: self.get_mcp_servers().clone(),
         }

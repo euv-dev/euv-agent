@@ -2,6 +2,7 @@
 """Resolve one package version for native, mobile and web builds via Cargo."""
 from __future__ import annotations
 
+import argparse
 import json
 import re
 import subprocess
@@ -27,7 +28,7 @@ def _require_declared_versions(metadata: dict) -> None:
 def read_workspace_version(manifest: Path, expected: str | None = None) -> str:
     """Reject mixed versions, missing declarations and stale build arguments."""
     result = subprocess.run(
-        ["cargo", "metadata", "--no-deps", "--format-version", "1", "--manifest-path", str(manifest)],
+        ["cargo", "metadata", "--locked", "--no-deps", "--format-version", "1", "--manifest-path", str(manifest)],
         capture_output=True, encoding="utf-8", check=False,
     )
     if result.returncode:
@@ -44,4 +45,14 @@ def read_workspace_version(manifest: Path, expected: str | None = None) -> str:
 
 
 if __name__ == "__main__":
-    print(read_workspace_version(Path(__file__).resolve().parents[1] / "Cargo.toml"))
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("--version", action="append", default=[], help="Require this exact project version")
+    versions = parser.parse_args().version
+    if len(versions) > 1:
+        parser.error("--version may only be specified once")
+    try:
+        print(read_workspace_version(
+            Path(__file__).resolve().parents[1] / "Cargo.toml", versions[0] if versions else None,
+        ))
+    except (OSError, ValueError) as error:
+        parser.error(str(error))

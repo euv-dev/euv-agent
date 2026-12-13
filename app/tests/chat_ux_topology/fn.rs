@@ -1470,7 +1470,7 @@ fn analytics_square_heatmap_no_bottom_cache_badge_and_fullscreen_all_four_charts
         "Model Distribution card must not render redundant per-model cache hit badge"
     );
     let fs_a11y_prefix: &str = t(loc, I18N_KEY_CHART_FULLSCREEN_A11Y);
-    let fs_btns: Vec<(NodeId, Rect)> = app.get_scene().with_read(
+    let mut fs_btns: Vec<(NodeId, Rect)> = app.get_scene().with_read(
         |tree: &SceneTree| find_visible_button_by_label(tree, fs_a11y_prefix),
         Vec::new(),
     );
@@ -1479,9 +1479,19 @@ fn analytics_square_heatmap_no_bottom_cache_badge_and_fullscreen_all_four_charts
         4,
         "All 4 analytics chart cards must provide a Fullscreen button"
     );
+    fs_btns.sort_by(|a: &(NodeId, Rect), b: &(NodeId, Rect)| {
+        a.1.get_y()
+            .partial_cmp(&b.1.get_y())
+            .unwrap_or(cmp::Ordering::Equal)
+    });
     assert_zero_ui_anomaly_errors(&mut app, "analytics-dashboard-square-heatmap");
     let wid: WindowId = app.get_window_state().get_id();
-    let first_fs_rect: Rect = fs_btns[0].1;
+    let vp_h: f32 = app.get_window_state().get_logical_height();
+    let first_fs_rect: Rect = fs_btns
+        .iter()
+        .find(|(_, r): &&(NodeId, Rect)| r.get_y() >= 0.0 && r.get_y() + r.get_height() <= vp_h)
+        .map(|(_, r): &(NodeId, Rect)| *r)
+        .unwrap_or(fs_btns[0].1);
     let fs_cx: f32 = first_fs_rect.get_x() + first_fs_rect.get_width() * 0.5;
     let fs_cy: f32 = first_fs_rect.get_y() + first_fs_rect.get_height() * 0.5;
     app.dispatch_window_event(WindowEvent::PointerDown(
@@ -2374,6 +2384,523 @@ fn background_stream_call_batches_stay_isolated_and_composer_focus_nonce_advance
             .iter()
             .any(|message: &ChatMessageData| { message.get_content() == "background final" })
     );
+    reset_reactive_runtime();
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
+
+fn scroll_chat_stream_to(app: &mut App, target_y: f32) {
+    let _: FrameStats = settle_app_animations(app);
+    let scroll_opt: Option<NodeId> = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            for (idx, node) in tree.get_nodes().iter().enumerate() {
+                if !node.get_alive() {
+                    continue;
+                }
+                if node
+                    .a11y_props_ref()
+                    .is_some_and(|a: &A11yProps| a.get_label() == CHAT_STREAM_SCROLL_A11Y)
+                {
+                    return Some(NodeId::new(idx as u32, node.get_generation()));
+                }
+            }
+            None
+        },
+        None,
+    );
+    if let Some(scroll_nid) = scroll_opt {
+        app.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                let clamped_y: f32 = if target_y < 0.0 {
+                    tree.get_node(scroll_nid)
+                        .map(|n: &SceneNode| {
+                            let lb: LayoutBox = n.get_layout_box();
+                            (lb.get_content_size().get_height() - lb.get_bounds().get_height())
+                                .max(0.0)
+                        })
+                        .unwrap_or(0.0)
+                } else {
+                    target_y
+                };
+                tree.set_scroll_offset(scroll_nid, Point::new(0.0, clamped_y));
+            },
+            (),
+        );
+        let _: FrameStats = settle_app_animations(app);
+    }
+}
+
+fn click_visible_chat_btn(app: &mut App, needle: &str) -> bool {
+    let _: FrameStats = settle_app_animations(app);
+    let hits: Vec<(NodeId, Rect)> = app.get_scene().with_read(
+        |tree: &SceneTree| find_visible_button_by_label(tree, needle),
+        Vec::new(),
+    );
+    let Some((nid, mut rect)) = hits.into_iter().next() else {
+        return false;
+    };
+    if rect.get_y() < 0.0 || rect.get_y() > 700.0 {
+        app.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                tree.request_scroll_into_view(nid);
+            },
+            (),
+        );
+        let _: FrameStats = settle_app_animations(app);
+        if let Some(updated) = app
+            .get_scene()
+            .with_read(|tree: &SceneTree| tree.node_screen_bounds(nid), None)
+        {
+            rect = updated;
+        }
+    }
+    let wid: WindowId = app.get_window_state().get_id();
+    let cx: f32 = rect.get_x() + rect.get_width() * 0.5;
+    let cy: f32 = rect.get_y() + rect.get_height() * 0.5;
+    app.dispatch_window_event(WindowEvent::PointerMove(wid, PointerEvent::mouse(cx, cy)));
+    app.dispatch_window_event(WindowEvent::PointerDown(wid, PointerEvent::mouse(cx, cy)));
+    app.dispatch_window_event(WindowEvent::PointerUp(wid, PointerEvent::mouse(cx, cy)));
+    let _: FrameStats = settle_app_animations(app);
+    true
+}
+
+#[test]
+fn chat_read_aloud_voice_notice_dismiss_and_windowed_load_earlier() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    reset_reactive_runtime();
+    let ws: PathBuf = make_app_temp_dir("chat-read-aloud-window");
+    seed_sample_workspace(&ws);
+    let (mut app, state): (App, AgentClientState) = create_isolated_topology_app(&ws, 860);
+    let mut prefs: UserPreferences = state.get_user_preferences().get_untracked();
+    let mut tele: TelemetryVisibility = prefs.get_telemetry();
+    let _: &mut TelemetryVisibility = tele.set_show_message_tokens(true);
+    let _: &mut UserPreferences = prefs
+        .set_output_level(ChatOutputLevel::FullProcess)
+        .set_telemetry(tele);
+    let _: bool = state.get_user_preferences().set(prefs);
+    let mut seeded: Vec<ChatMessageData> = Vec::new();
+    for idx in 0..34usize {
+        let role: ChatRole = if idx % 2 == 0 {
+            ChatRole::User
+        } else {
+            ChatRole::Assistant
+        };
+        let author: &str = if idx % 2 == 0 {
+            CHAT_AUTHOR_USER
+        } else {
+            CHAT_AUTHOR_CLIENT
+        };
+        let mut msg: ChatMessageData = ChatMessageData::new(
+            format!("win-msg-{idx}"),
+            role,
+            author.to_string(),
+            format!("Windowed message {idx} verifying read aloud and history windowing."),
+            "12:00".to_string(),
+        );
+        if idx == 33 {
+            let _: &mut ChatMessageData = msg.set_token_usage("120 tok".to_string());
+        }
+        seeded.push(msg);
+    }
+    let fallback_msg: ChatMessageData = ChatMessageData::new(
+        "win-msg-fallback".to_string(),
+        ChatRole::Assistant,
+        CHAT_AUTHOR_CLIENT.to_string(),
+        String::new(),
+        "12:01".to_string(),
+    );
+    seeded.push(fallback_msg);
+    let mut timelines: BTreeMap<String, Vec<ChatTimelineSegment>> = BTreeMap::new();
+    let _: Option<Vec<ChatTimelineSegment>> = timelines.insert(
+        "win-msg-fallback".to_string(),
+        vec![ChatTimelineSegment::Text {
+            markdown: "Fallback timeline prose for read aloud.".to_string(),
+        }],
+    );
+    let _: bool = state.get_message_timelines().set(timelines);
+    let _: bool = state.get_chat_messages().set(seeded);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let before_load_has_first: bool = app.get_scene().with_read(
+        |tree: &SceneTree| has_visible_text(tree, "Windowed message 0"),
+        false,
+    );
+    assert!(!before_load_has_first);
+    scroll_chat_stream_to(&mut app, 0.0);
+    assert!(click_visible_chat_btn(&mut app, CHAT_LOAD_EARLIER_A11Y));
+    let after_load_has_first: bool = app.get_scene().with_read(
+        |tree: &SceneTree| has_visible_text(tree, "Windowed message 0"),
+        false,
+    );
+    assert!(after_load_has_first);
+    scroll_chat_stream_to(&mut app, -1.0);
+    assert!(click_visible_chat_btn(&mut app, CHAT_MSG_READ_ALOUD_A11Y));
+    let _: bool = state
+        .get_speaking_message_id()
+        .set(Some("win-msg-33".to_string()));
+    let _: bool = state.get_voice_is_speaking().set(true);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let has_stop_btn: bool = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            !find_visible_button_by_label(tree, CHAT_MSG_STOP_READING_A11Y).is_empty()
+        },
+        false,
+    );
+    assert!(has_stop_btn);
+    let mut msgs_after: Vec<ChatMessageData> = state.get_chat_messages().get_untracked();
+    msgs_after.push(ChatMessageData::new(
+        "win-msg-35".to_string(),
+        ChatRole::User,
+        CHAT_AUTHOR_USER.to_string(),
+        "Trigger remount while win-msg-33 is actively speaking.".to_string(),
+        "12:02".to_string(),
+    ));
+    let _: bool = state.get_chat_messages().set(msgs_after);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(click_visible_chat_btn(&mut app, CHAT_MSG_STOP_READING_A11Y));
+    let _: bool = state.get_voice_is_speaking().set(false);
+    let _: bool = state.get_speaking_message_id().set(None);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(click_visible_chat_btn(&mut app, CHAT_CALL_BTN_COPY));
+    let _: bool = state
+        .get_voice_notice()
+        .set("TTS error: synthesis unavailable".to_string());
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(click_visible_chat_btn(
+        &mut app,
+        CHAT_VOICE_NOTICE_DISMISS_A11Y
+    ));
+    assert!(state.get_voice_notice().get_untracked().is_empty());
+    drop(app);
+    reset_reactive_runtime();
+    let mobile_home: PathBuf = ws.join("mobile-home");
+    fs::create_dir_all(&mobile_home).unwrap();
+    let mobile_spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::Ios,
+        RenderMode::Software,
+        390,
+        844,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (mut mobile_app, mobile_state): (App, AgentClientState) =
+        create_agent_app_for_platform_with_home(mobile_spec, Some(mobile_home)).unwrap();
+    let mut mobile_msgs: Vec<ChatMessageData> = Vec::new();
+    for idx in 0..33usize {
+        mobile_msgs.push(ChatMessageData::new(
+            format!("mob-msg-{idx}"),
+            if idx % 2 == 0 {
+                ChatRole::User
+            } else {
+                ChatRole::Assistant
+            },
+            CHAT_AUTHOR_CLIENT.to_string(),
+            format!("Mobile message {idx}"),
+            "12:00".to_string(),
+        ));
+    }
+    let mut mobile_charter: TaskCharter = TaskCharter::new("Mobile goal".to_string());
+    let _: &mut TaskCharter = mobile_charter.set_milestones(vec![CharterMilestone::new(
+        "m-1".to_string(),
+        "Ship mobile".to_string(),
+        MilestoneStatus::Done,
+    )]);
+    let _: bool = mobile_state.get_task_charter().set(mobile_charter);
+    let _: bool = mobile_state.get_chat_messages().set(mobile_msgs);
+    let _: bool = mobile_state
+        .get_voice_notice()
+        .set("TTS error: audio device unavailable".to_string());
+    let _: bool = mobile_state.get_chrome_hidden().set(true);
+    let _: bool = mobile_state.get_composer_streaming().set(true);
+    let _: bool = mobile_state
+        .get_active_plugin_view_id()
+        .set(VIEW_ID_ANALYTICS.to_string());
+    let _: FrameStats = settle_app_animations(&mut mobile_app);
+    let _: bool = mobile_state
+        .get_active_plugin_view_id()
+        .set(VIEW_ID_CORE_CHAT.to_string());
+    let _: FrameStats = settle_app_animations(&mut mobile_app);
+    let _: bool = mobile_state.get_composer_streaming().set(false);
+    mobile_state.reveal_chrome();
+    let _: FrameStats = settle_app_animations(&mut mobile_app);
+    scroll_chat_stream_to(&mut mobile_app, 0.0);
+    assert!(click_visible_chat_btn(
+        &mut mobile_app,
+        CHAT_LOAD_EARLIER_A11Y
+    ));
+    assert!(click_visible_chat_btn(
+        &mut mobile_app,
+        CHAT_VOICE_NOTICE_DISMISS_A11Y
+    ));
+    drop(mobile_app);
+    reset_reactive_runtime();
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn chat_plus_popover_actions_voice_call_plugin_toggle_and_inspector_chips() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    reset_reactive_runtime();
+    let ws: PathBuf = make_app_temp_dir("chat-plus-inspector-chips");
+    seed_sample_workspace(&ws);
+    let (mut app, state): (App, AgentClientState) = create_isolated_topology_app(&ws, 860);
+    let loc: AppLocale = state.active_locale_untracked();
+    let cam_label: &str = t(loc, I18N_KEY_VISION_CAMERA);
+    let scr_label: &str = t(loc, I18N_KEY_VISION_SCREEN_SHARE);
+    let topo_a11y: &str = t(loc, I18N_KEY_CHAT_INSPECTOR_TOPOLOGY_A11Y);
+    let return_local_lbl: &str = t(loc, I18N_KEY_CHAT_REMOTE_RETURN_LOCAL);
+    assert!(click_visible_chat_btn(&mut app, CHAT_ATTACH_A11Y_BTN));
+    assert!(click_visible_chat_btn(
+        &mut app,
+        CHAT_PLUS_ACTION_ATTACH_A11Y
+    ));
+    assert!(
+        state
+            .get_overlay_stack()
+            .get_untracked()
+            .contains(&OverlayLayer::AttachModal)
+    );
+    assert!(state.pop_top_overlay());
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(click_visible_chat_btn(&mut app, CHAT_ATTACH_A11Y_BTN));
+    assert!(click_visible_chat_btn(&mut app, cam_label));
+    let _: bool = state.get_camera_active().set(true);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(click_visible_chat_btn(&mut app, CHAT_ATTACH_A11Y_BTN));
+    assert!(click_visible_chat_btn(&mut app, scr_label));
+    let _: bool = state.get_screen_share_active().set(true);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(click_visible_chat_btn(&mut app, CHAT_ATTACH_A11Y_BTN));
+    assert!(click_visible_chat_btn(&mut app, CHAT_VOICE_CALL_A11Y_BTN));
+    state.end_voice_call();
+    let _: bool = state.get_camera_active().set(false);
+    let _: bool = state.get_screen_share_active().set(false);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let orig_snaps: Vec<PluginStatusSnapshot> = state.get_plugin_snapshots().get_untracked();
+    let disabled_snaps: Vec<PluginStatusSnapshot> = orig_snaps
+        .iter()
+        .map(|snap: &PluginStatusSnapshot| {
+            let mut copy: PluginStatusSnapshot = snap.clone();
+            if copy.get_manifest().get_id() == PLUGIN_ID_BUILTIN_VOICE {
+                let _: &mut PluginStatusSnapshot = copy.set_enabled(false);
+            }
+            copy
+        })
+        .collect();
+    let _: bool = state.get_plugin_snapshots().set(disabled_snaps);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let _: bool = state.get_plugin_snapshots().set(orig_snaps);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(click_visible_chat_btn(
+        &mut app,
+        CHAT_RUN_DETAILS_TOGGLE_A11Y
+    ));
+    assert!(click_visible_chat_btn(&mut app, CHAT_INSPECTOR_A11Y_MCP));
+    assert_eq!(
+        state.get_chat_inspector_tab().get_untracked(),
+        Some(ChatInspectorTab::Mcp)
+    );
+    assert!(click_visible_chat_btn(&mut app, CHAT_INSPECTOR_A11Y_CALLS));
+    assert_eq!(
+        state.get_chat_inspector_tab().get_untracked(),
+        Some(ChatInspectorTab::Calls)
+    );
+    assert!(click_visible_chat_btn(&mut app, topo_a11y));
+    assert_eq!(
+        state.get_chat_inspector_tab().get_untracked(),
+        Some(ChatInspectorTab::Topology)
+    );
+    assert!(click_visible_chat_btn(
+        &mut app,
+        CHAT_INSPECTOR_A11Y_CHARTER
+    ));
+    assert_eq!(
+        state.get_chat_inspector_tab().get_untracked(),
+        Some(ChatInspectorTab::Charter)
+    );
+    state.toggle_chat_inspector_tab(ChatInspectorTab::Charter);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let _: String = state.create_new_thread_with_target(ThreadExecutionTarget::RemotePc {
+        pc_id: "pc-test-1".to_string(),
+        pc_name: "Studio Mac".to_string(),
+    });
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(click_visible_chat_btn(&mut app, return_local_lbl));
+    assert_eq!(
+        state.get_active_thread_target().get_untracked(),
+        ThreadExecutionTarget::Local
+    );
+    drop(app);
+    reset_reactive_runtime();
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn chat_live_streaming_slot_reasoning_scroll_copy_and_failed_call_card() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    reset_reactive_runtime();
+    let ws: PathBuf = make_app_temp_dir("chat-stream-reasoning-failed");
+    seed_sample_workspace(&ws);
+    let (mut app, state): (App, AgentClientState) = create_isolated_topology_app(&ws, 860);
+    let mut full_prefs: UserPreferences = state.get_user_preferences().get_untracked();
+    let _: &mut UserPreferences = full_prefs.set_output_level(ChatOutputLevel::FullProcess);
+    let _: bool = state.get_user_preferences().set(full_prefs);
+    let failed_call: AgentCallRecord = make_test_call(
+        "failed-c1",
+        "persisted-m1",
+        AgentCallCategory::ToolCall,
+        "shell",
+        "run_check",
+        (AgentCallStatus::Failed, 42),
+        "stderr: exit code 1",
+    );
+    let persisted_msg: ChatMessageData = ChatMessageData::new(
+        "persisted-m1".to_string(),
+        ChatRole::Assistant,
+        CHAT_AUTHOR_CLIENT.to_string(),
+        "Persisted answer with failed call and reasoning.".to_string(),
+        "12:00".to_string(),
+    );
+    let mut reasonings: BTreeMap<String, String> = BTreeMap::new();
+    let _: Option<String> = reasonings.insert(
+        "persisted-m1".to_string(),
+        "Persisted reasoning trace line 1\nPersisted reasoning trace line 2".to_string(),
+    );
+    let _: bool = state.get_thread_call_records().set(vec![failed_call]);
+    let _: bool = state.get_message_reasonings().set(reasonings);
+    let _: bool = state.get_chat_messages().set(vec![persisted_msg]);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(click_visible_chat_btn(&mut app, "run_check"));
+    assert!(click_visible_chat_btn(&mut app, "run_check"));
+    assert!(click_visible_chat_btn(&mut app, CHAT_REASONING_TITLE));
+    assert!(click_visible_chat_btn(&mut app, CHAT_REASONING_A11Y_COPY));
+    assert!(click_visible_chat_btn(&mut app, CHAT_REASONING_TITLE));
+    let long_thought: String = (0..28usize)
+        .map(|idx: usize| format!("Step {idx}: inspecting streaming reasoning buffer line."))
+        .collect::<Vec<String>>()
+        .join("\n");
+    let live_call: AgentCallRecord = make_test_call(
+        "live-c1",
+        "",
+        AgentCallCategory::ToolCall,
+        "workspace",
+        "read_file",
+        (AgentCallStatus::Running, 15),
+        "reading...",
+    );
+    let live_callout: DynamicUiBlock = DynamicUiBlock::Callout {
+        title: "Live status".to_string(),
+        description: "Streaming callout block.".to_string(),
+        tone: DynamicTone::Primary,
+    };
+    let live_gate: DynamicUiBlock = DynamicUiBlock::ApprovalGate {
+        approval_id: "req-live-1".to_string(),
+        title: "Approve shell".to_string(),
+        command_or_path: "echo hi".to_string(),
+        risk_summary: "low risk".to_string(),
+        allow_yolo_shortcut: false,
+    };
+    let _: bool = state.get_streaming_call_records().set(vec![live_call]);
+    let _: bool = state
+        .get_streaming_dynamic_blocks()
+        .set(vec![live_callout.clone(), live_gate]);
+    let _: bool = state.get_streaming_timeline().set(vec![
+        ChatTimelineSegment::Text {
+            markdown: "   ".to_string(),
+        },
+        ChatTimelineSegment::Reasoning {
+            text: String::new(),
+        },
+        ChatTimelineSegment::Call {
+            call_id: "live-c1".to_string(),
+        },
+        ChatTimelineSegment::DynamicBlock { block_index: 0 },
+        ChatTimelineSegment::DynamicBlock { block_index: 1 },
+        ChatTimelineSegment::Text {
+            markdown: "Live alpha prose".to_string(),
+        },
+        ChatTimelineSegment::Reasoning {
+            text: long_thought.clone(),
+        },
+    ]);
+    let _: bool = state.get_composer_streaming().set(true);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let scroll_well_opt: Option<(NodeId, Rect)> = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            for (idx, node) in tree.get_nodes().iter().enumerate() {
+                if !node.get_alive() {
+                    continue;
+                }
+                let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                if !is_visible_in_scene(tree, nid) {
+                    continue;
+                }
+                if node.style_ref().get_layout().get_overflow() == Overflow::Scroll
+                    && let Some(bounds) = tree.node_screen_bounds(nid)
+                    && bounds.get_height() > 20.0
+                    && bounds.get_height() <= CHAT_REASONING_MAX_HEIGHT_PX + 8.0
+                {
+                    return Some((nid, bounds));
+                }
+            }
+            None
+        },
+        None,
+    );
+    if let Some((well_nid, well_rect)) = scroll_well_opt {
+        app.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                tree.set_scroll_offset(well_nid, Point::new(0.0, 24.0));
+            },
+            (),
+        );
+        let wid: WindowId = app.get_window_state().get_id();
+        let wx: f32 = well_rect.get_x() + well_rect.get_width() * 0.5;
+        let wy: f32 = well_rect.get_y() + well_rect.get_height() * 0.5;
+        app.dispatch_window_event(WindowEvent::PointerMove(wid, PointerEvent::mouse(wx, wy)));
+        app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 20.0)));
+        let _: FrameStats = settle_app_animations(&mut app);
+    }
+    let mut updated_tl: Vec<ChatTimelineSegment> = state.get_streaming_timeline().get_untracked();
+    if let Some(ChatTimelineSegment::Text { markdown }) = updated_tl.get_mut(5) {
+        markdown.push_str(" + delta");
+    }
+    if let Some(ChatTimelineSegment::Reasoning { text }) = updated_tl.get_mut(6) {
+        text.push_str("\nStep 28: final live reasoning delta.");
+    }
+    let _: bool = state.get_streaming_timeline().set(updated_tl.clone());
+    let _: FrameStats = settle_app_animations(&mut app);
+    updated_tl.push(ChatTimelineSegment::Text {
+        markdown: "Continuation tail segment.".to_string(),
+    });
+    let _: bool = state.get_streaming_timeline().set(updated_tl);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let reasoning_btns: Vec<(NodeId, Rect)> = app.get_scene().with_read(
+        |tree: &SceneTree| find_visible_button_by_label(tree, CHAT_REASONING_LIVE_BADGE),
+        Vec::new(),
+    );
+    if let Some((_, live_hdr_rect)) = reasoning_btns.last() {
+        let wid: WindowId = app.get_window_state().get_id();
+        let cx: f32 = live_hdr_rect.get_x() + live_hdr_rect.get_width() * 0.5;
+        let cy: f32 = live_hdr_rect.get_y() + live_hdr_rect.get_height() * 0.5;
+        app.dispatch_window_event(WindowEvent::PointerMove(wid, PointerEvent::mouse(cx, cy)));
+        app.dispatch_window_event(WindowEvent::PointerDown(wid, PointerEvent::mouse(cx, cy)));
+        app.dispatch_window_event(WindowEvent::PointerUp(wid, PointerEvent::mouse(cx, cy)));
+        let _: FrameStats = settle_app_animations(&mut app);
+        app.dispatch_window_event(WindowEvent::PointerDown(wid, PointerEvent::mouse(cx, cy)));
+        app.dispatch_window_event(WindowEvent::PointerUp(wid, PointerEvent::mouse(cx, cy)));
+        let _: FrameStats = settle_app_animations(&mut app);
+    }
+    let _: bool = state.get_streaming_timeline().set(Vec::new());
+    let _: bool = state.get_streaming_dynamic_blocks().set(vec![live_callout]);
+    let _: bool = state
+        .get_streaming_msg_content()
+        .set("Flat streaming prose.".to_string());
+    let _: bool = state
+        .get_streaming_reasoning_content()
+        .set("Flat reasoning trace.".to_string());
+    let _: FrameStats = settle_app_animations(&mut app);
+    let _: bool = state.get_composer_streaming().set(false);
+    let _: FrameStats = settle_app_animations(&mut app);
+    drop(app);
     reset_reactive_runtime();
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
 }

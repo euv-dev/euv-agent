@@ -180,3 +180,37 @@ fn load_client_config_bundle_auto_migrates_legacy_files_and_redacts_keys() {
     );
     let _: Result<(), io::Error> = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn load_client_config_bundle_imports_legacy_subagents_when_existing_config_is_empty() {
+    let dir: PathBuf = make_temp_dir("unified-config-legacy-subagents");
+    let config_path: PathBuf = dir.join(CLIENT_CONFIG_FILE_NAME);
+    let mut initial_bundle: ClientConfigBundle = ClientConfigBundle::default();
+    let _: &mut ClientConfigBundle = initial_bundle.set_permission_mode(PermissionMode::Yolo);
+    let _: (ClientConfigBundle, SecretVaultStore) =
+        save_client_config_bundle(&config_path, &initial_bundle).unwrap();
+    let mut legacy_subagents: SubAgentConfigStore = SubAgentConfigStore::default();
+    legacy_subagents.upsert_profile(starter_subagent_template(SUBAGENT_TEMPLATE_RESEARCHER));
+    save_subagent_config_store(&dir.join(SUBAGENTS_CONFIG_FILE_NAME), &legacy_subagents).unwrap();
+    let (loaded, _vault): (ClientConfigBundle, SecretVaultStore) =
+        load_client_config_bundle(&config_path);
+    assert_eq!(loaded.get_permission_mode(), PermissionMode::Yolo);
+    assert_eq!(loaded.get_subagents().get_profiles().len(), 1);
+    assert_eq!(
+        loaded.get_subagents().get_profiles()[0].get_name(),
+        SUBAGENT_TEMPLATE_RESEARCHER
+    );
+    let raw_saved: String = fs::read_to_string(&config_path).unwrap();
+    assert!(raw_saved.contains(SUBAGENT_TEMPLATE_RESEARCHER));
+    let mut extra_legacy: SubAgentConfigStore = SubAgentConfigStore::default();
+    extra_legacy.upsert_profile(starter_subagent_template(SUBAGENT_TEMPLATE_CODER));
+    save_subagent_config_store(&dir.join(SUBAGENTS_CONFIG_FILE_NAME), &extra_legacy).unwrap();
+    let (reloaded, _vault2): (ClientConfigBundle, SecretVaultStore) =
+        load_client_config_bundle(&config_path);
+    assert_eq!(reloaded.get_subagents().get_profiles().len(), 1);
+    assert_eq!(
+        reloaded.get_subagents().get_profiles()[0].get_name(),
+        SUBAGENT_TEMPLATE_RESEARCHER
+    );
+    let _: Result<(), io::Error> = fs::remove_dir_all(&dir);
+}

@@ -93,6 +93,138 @@ impl AudioOutputRoute {
     }
 }
 
+/// Lock-free atomic audio meter operations for real-time 60fps Voice Call orb telemetry.
+impl VoiceAudioMeterAtomic {
+    /// Creates a silent lock-free audio meter initialized to zero energy.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Silent atomic audio meter.
+    #[must_use]
+    pub(crate) fn new() -> Self {
+        Self {
+            rms_q: AtomicU8::new(0),
+            bands_q: [
+                AtomicU8::new(0),
+                AtomicU8::new(0),
+                AtomicU8::new(0),
+                AtomicU8::new(0),
+                AtomicU8::new(0),
+                AtomicU8::new(0),
+                AtomicU8::new(0),
+                AtomicU8::new(0),
+            ],
+            source_tag: AtomicU8::new(VOICE_METER_SOURCE_SILENT),
+        }
+    }
+
+    /// Encodes a unit float `0.0..=1.0` using sqrt companding into `0..=255` for fine quiet-range precision.
+    ///
+    /// # Arguments
+    ///
+    /// - `f32` - Normalized unit amplitude.
+    ///
+    /// # Returns
+    ///
+    /// - `u8` - Quantized byte value.
+    #[must_use]
+    fn encode_unit(value: f32) -> u8 {
+        let clamped: f32 = safe_clamp_f32(value, 0.0, 1.0);
+        let scaled: f32 = clamped.sqrt() * 255.0;
+        safe_clamp_f32(scaled.round(), 0.0, 255.0) as u8
+    }
+
+    /// Decodes a sqrt-companded `0..=255` byte back into a unit float `0.0..=1.0`.
+    ///
+    /// # Arguments
+    ///
+    /// - `u8` - Quantized byte value.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Reconstructed normalized unit amplitude.
+    #[must_use]
+    fn decode_unit(raw: u8) -> f32 {
+        let norm: f32 = f32::from(raw) / 255.0;
+        safe_clamp_f32(norm * norm, 0.0, 1.0)
+    }
+
+    /// Publishes a live [`VoiceAudioMeterSample`] atomically without acquiring any lock.
+    ///
+    /// # Arguments
+    ///
+    /// - `VoiceAudioMeterSample` - Real-time RMS, 8-band spectrum, and audio source sample.
+    pub(crate) fn publish(&self, sample: VoiceAudioMeterSample) {
+        let Self {
+            rms_q,
+            bands_q,
+            source_tag,
+        } = self;
+        let tag: u8 = match sample.get_source() {
+            VoiceAudioMeterSource::Silent => VOICE_METER_SOURCE_SILENT,
+            VoiceAudioMeterSource::Mic => VOICE_METER_SOURCE_MIC,
+            VoiceAudioMeterSource::Tts => VOICE_METER_SOURCE_TTS,
+        };
+        rms_q.store(Self::encode_unit(sample.get_rms()), Ordering::Release);
+        let bands: [f32; VOICE_AUDIO_METER_BANDS] = sample.get_bands();
+        for (slot, &val) in bands_q.iter().zip(bands.iter()) {
+            slot.store(Self::encode_unit(val), Ordering::Release);
+        }
+        source_tag.store(tag, Ordering::Release);
+    }
+
+    /// Reads the latest published [`VoiceAudioMeterSample`] atomically without acquiring any lock.
+    ///
+    /// # Returns
+    ///
+    /// - `VoiceAudioMeterSample` - Current live RMS, 8-band spectrum, and source snapshot.
+    #[must_use]
+    pub(crate) fn snapshot(&self) -> VoiceAudioMeterSample {
+        let Self {
+            rms_q,
+            bands_q,
+            source_tag,
+        } = self;
+        let source: VoiceAudioMeterSource = match source_tag.load(Ordering::Acquire) {
+            VOICE_METER_SOURCE_MIC => VoiceAudioMeterSource::Mic,
+            VOICE_METER_SOURCE_TTS => VoiceAudioMeterSource::Tts,
+            _ => VoiceAudioMeterSource::Silent,
+        };
+        if source == VoiceAudioMeterSource::Silent {
+            return VoiceAudioMeterSample::default();
+        }
+        let rms: f32 = Self::decode_unit(rms_q.load(Ordering::Acquire));
+        let mut bands: [f32; VOICE_AUDIO_METER_BANDS] = [0.0; VOICE_AUDIO_METER_BANDS];
+        for (idx, slot) in bands_q.iter().enumerate() {
+            bands[idx] = Self::decode_unit(slot.load(Ordering::Acquire));
+        }
+        VoiceAudioMeterSample::new(rms, bands, source)
+    }
+
+    /// Resets the atomic audio meter back to `Silent` with zero energy.
+    pub(crate) fn reset(&self) {
+        self.publish(VoiceAudioMeterSample::default());
+    }
+
+    /// Resets the atomic audio meter to `Silent` only when its currently published source matches `expected`.
+    ///
+    /// # Arguments
+    ///
+    /// - `VoiceAudioMeterSource` - Expected source tag to clear.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn reset_if_source(&self, expected: VoiceAudioMeterSource) {
+        let Self { source_tag, .. } = self;
+        let expected_tag: u8 = match expected {
+            VoiceAudioMeterSource::Silent => VOICE_METER_SOURCE_SILENT,
+            VoiceAudioMeterSource::Mic => VOICE_METER_SOURCE_MIC,
+            VoiceAudioMeterSource::Tts => VOICE_METER_SOURCE_TTS,
+        };
+        if source_tag.load(Ordering::Acquire) == expected_tag {
+            self.reset();
+        }
+    }
+}
+
 /// Default construction for [`VoicePhraseAudioCache`].
 impl Default for VoicePhraseAudioCache {
     /// Creates an in-memory LRU phrase synthesis cache with the default 64-entry capacity.
@@ -296,6 +428,8 @@ impl PersistentRawPcmPlayer {
             stdin: None,
             sample_rate_hz: VOICE_DEFAULT_RAW_PCM_RATE,
             #[cfg(not(target_arch = "wasm32"))]
+            generation: 0,
+            #[cfg(not(target_arch = "wasm32"))]
             playing_until: None,
         };
         Self {
@@ -365,51 +499,69 @@ impl PersistentRawPcmPlayer {
             return Ok(());
         }
         let target_sr: u32 = sample_rate_hz.max(8_000);
-        let mut guard: RwLockWriteGuard<'_, PersistentRawPcmSinkInner> = self.write_inner();
-        let alive_same_rate: bool = guard.sample_rate_hz == target_sr
-            && guard.stdin.is_some()
-            && guard
-                .child
-                .as_mut()
-                .is_some_and(|c: &mut Child| matches!(c.try_wait(), Ok(None)));
-        if !alive_same_rate {
-            Self::kill_locked(&mut guard);
-            let mut child: Child = spawn_persistent_ffplay_raw_pcm_sink(target_sr)?;
-            let stdin_pipe: Option<ChildStdin> = child.stdin.take();
-            guard.child = Some(child);
-            guard.stdin = stdin_pipe;
-            guard.sample_rate_hz = target_sr;
-        }
-        let write_ok: bool = if let Some(stdin_pipe) = guard.stdin.as_mut() {
-            stdin_pipe.write_all(pcm_le_bytes).is_ok() && stdin_pipe.flush().is_ok()
-        } else {
-            false
+        let (mut stdin_pipe, gen_id): (ChildStdin, u64) = {
+            let mut guard: RwLockWriteGuard<'_, PersistentRawPcmSinkInner> = self.write_inner();
+            let alive_same_rate: bool = guard.sample_rate_hz == target_sr
+                && guard.stdin.is_some()
+                && guard
+                    .child
+                    .as_mut()
+                    .is_some_and(|c: &mut Child| matches!(c.try_wait(), Ok(None)));
+            if !alive_same_rate {
+                Self::kill_locked(&mut guard);
+                let mut child: Child = spawn_persistent_ffplay_raw_pcm_sink(target_sr)?;
+                let pipe: Option<ChildStdin> = child.stdin.take();
+                guard.child = Some(child);
+                guard.stdin = pipe;
+                guard.sample_rate_hz = target_sr;
+            }
+            let Some(pipe) = guard.stdin.take() else {
+                return Err(ERR_VOICE_NO_PLAYER.to_string());
+            };
+            (pipe, guard.generation)
         };
+        let write_ok: bool =
+            stdin_pipe.write_all(pcm_le_bytes).is_ok() && stdin_pipe.flush().is_ok();
+        let mut active_pipe: Option<ChildStdin> = Some(stdin_pipe);
+        let mut active_gen: u64 = gen_id;
         if !write_ok {
-            Self::kill_locked(&mut guard);
-            let mut child: Child = spawn_persistent_ffplay_raw_pcm_sink(target_sr)?;
-            let mut stdin_pipe: Option<ChildStdin> = child.stdin.take();
-            if let Some(pipe) = stdin_pipe.as_mut() {
+            let _: Option<ChildStdin> = active_pipe.take();
+            let (respawn_pipe, next_gen): (Option<ChildStdin>, u64) = {
+                let mut guard: RwLockWriteGuard<'_, PersistentRawPcmSinkInner> = self.write_inner();
+                if guard.generation != gen_id {
+                    return Ok(());
+                }
+                Self::kill_locked(&mut guard);
+                let mut child: Child = spawn_persistent_ffplay_raw_pcm_sink(target_sr)?;
+                let pipe: Option<ChildStdin> = child.stdin.take();
+                guard.child = Some(child);
+                guard.sample_rate_hz = target_sr;
+                (pipe, guard.generation)
+            };
+            if let Some(mut pipe) = respawn_pipe {
                 pipe.write_all(pcm_le_bytes)
                     .map_err(|err: io::Error| format!("write raw pcm sink failed: {err}"))?;
                 pipe.flush()
                     .map_err(|err: io::Error| format!("flush raw pcm sink failed: {err}"))?;
+                active_pipe = Some(pipe);
+                active_gen = next_gen;
             }
-            guard.child = Some(child);
-            guard.stdin = stdin_pipe;
-            guard.sample_rate_hz = target_sr;
         }
         let sample_count: u64 = (pcm_le_bytes.len() / 2) as u64;
         let dur_ms: u64 = sample_count
             .saturating_mul(1_000)
             .checked_div(u64::from(target_sr))
             .unwrap_or(0);
-        let now: Instant = Instant::now();
-        let base: Instant = guard
-            .playing_until
-            .filter(|t: &Instant| *t > now)
-            .unwrap_or(now);
-        guard.playing_until = base.checked_add(Duration::from_millis(dur_ms));
+        let mut guard: RwLockWriteGuard<'_, PersistentRawPcmSinkInner> = self.write_inner();
+        if guard.generation == active_gen {
+            guard.stdin = active_pipe;
+            let now: Instant = Instant::now();
+            let base: Instant = guard
+                .playing_until
+                .filter(|t: &Instant| *t > now)
+                .unwrap_or(now);
+            guard.playing_until = base.checked_add(Duration::from_millis(dur_ms));
+        }
         Ok(())
     }
 
@@ -494,6 +646,7 @@ impl PersistentRawPcmPlayer {
     /// - `&mut PersistentRawPcmSinkInner` - Locked inner sink state.
     #[cfg(not(target_arch = "wasm32"))]
     fn kill_locked(guard: &mut PersistentRawPcmSinkInner) {
+        guard.generation = guard.generation.saturating_add(1);
         let _: Option<ChildStdin> = guard.stdin.take();
         if let Some(mut child) = guard.child.take() {
             let _: Result<(), io::Error> = child.kill();
@@ -566,6 +719,8 @@ impl PersistentPiperDaemon {
             #[cfg(not(target_arch = "wasm32"))]
             rate_bucket: tts_rate_to_speed_bucket(VOICE_TTS_RATE_DEFAULT),
             sample_rate_hz: VOICE_DEFAULT_RAW_PCM_RATE,
+            #[cfg(not(target_arch = "wasm32"))]
+            generation: 0,
             #[cfg(not(target_arch = "wasm32"))]
             pump_stop: None,
         };
@@ -715,14 +870,25 @@ impl PersistentPiperDaemon {
         if single_line.is_empty() {
             return Ok(());
         }
-        let mut guard: RwLockWriteGuard<'_, PersistentPiperDaemonInner> = self.write_inner();
-        let Some(stdin_pipe) = guard.stdin.as_mut() else {
-            return Err(ERR_VOICE_PIPER_UNAVAILABLE.to_string());
+        let (mut stdin_pipe, gen_id): (ChildStdin, u64) = {
+            let mut guard: RwLockWriteGuard<'_, PersistentPiperDaemonInner> = self.write_inner();
+            let Some(pipe) = guard.stdin.take() else {
+                return Err(ERR_VOICE_PIPER_UNAVAILABLE.to_string());
+            };
+            (pipe, guard.generation)
         };
         let payload: String = format!("{single_line}\n");
-        if stdin_pipe.write_all(payload.as_bytes()).is_err() || stdin_pipe.flush().is_err() {
-            Self::kill_locked(&mut guard);
+        let write_ok: bool =
+            stdin_pipe.write_all(payload.as_bytes()).is_ok() && stdin_pipe.flush().is_ok();
+        let mut guard: RwLockWriteGuard<'_, PersistentPiperDaemonInner> = self.write_inner();
+        if !write_ok {
+            if guard.generation == gen_id {
+                Self::kill_locked(&mut guard);
+            }
             return Err(ERR_VOICE_PIPER_UNAVAILABLE.to_string());
+        }
+        if guard.generation == gen_id {
+            guard.stdin = Some(stdin_pipe);
         }
         Ok(())
     }
@@ -743,6 +909,7 @@ impl PersistentPiperDaemon {
     /// - `&mut PersistentPiperDaemonInner` - Locked daemon state.
     #[cfg(not(target_arch = "wasm32"))]
     fn kill_locked(guard: &mut PersistentPiperDaemonInner) {
+        guard.generation = guard.generation.saturating_add(1);
         if let Some(flag) = guard.pump_stop.take() {
             flag.store(true, Ordering::Release);
         }
@@ -905,6 +1072,7 @@ impl VoiceEngineInner {
             playback_child,
             playback_temp_file,
             pcm_player,
+            speaking_async_active,
             ..
         } = self;
         let finished: bool = match playback_child.as_mut() {
@@ -920,7 +1088,9 @@ impl VoiceEngineInner {
                 let _: Result<(), io::Error> = fs::remove_file(tmp);
             }
         }
-        playback_child.is_some() || pcm_player.is_playing()
+        playback_child.is_some()
+            || pcm_player.is_playing()
+            || speaking_async_active.load(Ordering::Acquire)
     }
 
     /// WebAssembly playback state probe (always inactive).
@@ -977,8 +1147,14 @@ impl VoiceEngineInner {
             playback_temp_file,
             pcm_player,
             piper_daemon,
+            speaking_async_active,
+            meter_cancel,
             ..
         } = self;
+        speaking_async_active.store(false, Ordering::Release);
+        meter_cancel.store(true, Ordering::Release);
+        *meter_cancel = Arc::new(AtomicBool::new(false));
+        invoke_native_tts_stop_hook();
         if let Some(mut child) = playback_child.take() {
             let _: Result<(), io::Error> = child.kill();
             let _: Result<ExitStatus, io::Error> = child.wait();
@@ -1009,9 +1185,12 @@ impl VoiceEngineHandle {
     /// - `Self` - Thread-safe handle ready for UI and background worker calls.
     #[must_use]
     pub fn new(config: VoiceConfig, models_dir: PathBuf) -> Self {
+        let audio_meter: Arc<VoiceAudioMeterAtomic> = Arc::new(VoiceAudioMeterAtomic::new());
         let inner: VoiceEngineInner = VoiceEngineInner {
             config: config.sanitized(),
             models_dir,
+            fallback_api_base_url: String::new(),
+            fallback_api_key: String::new(),
             last_error: None,
             cached_runners: Vec::new(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -1028,13 +1207,120 @@ impl VoiceEngineHandle {
             record_started_at: None,
             #[cfg(not(target_arch = "wasm32"))]
             record_kind: VOICE_RECORDER_KIND_FFMPEG,
+            #[cfg(not(target_arch = "wasm32"))]
+            speaking_async_active: Arc::new(AtomicBool::new(false)),
+            #[cfg(not(target_arch = "wasm32"))]
+            meter_cancel: Arc::new(AtomicBool::new(false)),
             phrase_cache: VoicePhraseAudioCache::default(),
             pcm_player: PersistentRawPcmPlayer::new(),
             piper_daemon: PersistentPiperDaemon::new(),
         };
         Self {
             inner: Arc::new(RwLock::new(inner)),
+            audio_meter,
         }
+    }
+
+    /// Stores active LLM `ModelProviderProfile` credentials as fallback for OpenAI-compatible voice synthesis and transcription whenever `VoiceConfig` leaves its own credentials blank.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Active LLM provider OpenAI-compatible API base URL.
+    /// - `&str` - Active LLM provider API key or `{secret:...}` / `{env:...}` reference.
+    pub fn set_fallback_llm_credentials(&self, api_base_url: &str, api_key: &str) {
+        let mut guard: RwLockWriteGuard<'_, VoiceEngineInner> = self.write_inner();
+        guard.fallback_api_base_url = api_base_url.trim().to_string();
+        guard.fallback_api_key = api_key.trim().to_string();
+    }
+
+    /// Reads the latest lock-free real-time audio meter sample (`rms`, 8 frequency bands, and active source) without acquiring any lock.
+    ///
+    /// # Returns
+    ///
+    /// - `VoiceAudioMeterSample` - Live mic or TTS audio envelope sample.
+    #[must_use]
+    pub fn audio_meter_snapshot(&self) -> VoiceAudioMeterSample {
+        let Self { audio_meter, .. } = self;
+        audio_meter.snapshot()
+    }
+
+    /// Computes and publishes a real-time 16 kHz PCM audio meter sample atomically for 60fps Voice Call orb rendering.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[i16]` - Mono 16-bit PCM sample slice.
+    /// - `VoiceAudioMeterSource` - Source tag (`Silent`, `Mic`, or `Tts`).
+    pub fn publish_audio_meter_pcm(&self, pcm_i16: &[i16], source: VoiceAudioMeterSource) {
+        let Self { audio_meter, .. } = self;
+        let sample: VoiceAudioMeterSample = compute_pcm_meter_sample(pcm_i16, source);
+        audio_meter.publish(sample);
+    }
+
+    /// Computes and publishes a real-time PCM audio meter sample at `sample_rate_hz` atomically.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[i16]` - Mono 16-bit PCM sample slice.
+    /// - `u32` - PCM sample rate in Hz.
+    /// - `VoiceAudioMeterSource` - Source tag (`Silent`, `Mic`, or `Tts`).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn publish_audio_meter_pcm_at_rate(
+        &self,
+        pcm_i16: &[i16],
+        sample_rate_hz: u32,
+        source: VoiceAudioMeterSource,
+    ) {
+        let Self { audio_meter, .. } = self;
+        let sample: VoiceAudioMeterSample =
+            compute_pcm_meter_sample_at_rate(pcm_i16, sample_rate_hz, source);
+        audio_meter.publish(sample);
+    }
+
+    /// Resets the lock-free audio meter back to `Silent` with zero energy.
+    pub fn reset_audio_meter(&self) {
+        let Self { audio_meter, .. } = self;
+        audio_meter.reset();
+    }
+
+    /// Spawns a paced 20ms-slice audio meter publisher for a playing WAV file so TTS playback drives live orb animation cleanly and stops immediately when `cancel` flips.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Path` - Local WAV file being played.
+    /// - `Arc<AtomicBool>` - Cooperative cancellation flag flipped on `stop_speaking`.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn spawn_paced_wav_meter(&self, wav_path: &Path, cancel: Arc<AtomicBool>) {
+        let Self { audio_meter, .. } = self;
+        let Ok(wav_bytes) = fs::read(wav_path) else {
+            return;
+        };
+        let Some((sample_rate_hz, pcm_bytes)) = parse_wav_pcm_bytes(&wav_bytes) else {
+            return;
+        };
+        let meter: Arc<VoiceAudioMeterAtomic> = Arc::clone(audio_meter);
+        let _: JoinHandle<()> = spawn(move || {
+            let sr: u32 = sample_rate_hz.max(8_000);
+            let samples_per_slice: usize =
+                ((u64::from(sr).saturating_mul(VOICE_METER_SLICE_MS)) / 1_000).max(160) as usize;
+            let bytes_per_slice: usize = samples_per_slice.saturating_mul(2);
+            let mut offset: usize = 0;
+            let mut slice_i16: Vec<i16> = Vec::with_capacity(samples_per_slice);
+            while offset < pcm_bytes.len() && !cancel.load(Ordering::Acquire) {
+                let end: usize = (offset.saturating_add(bytes_per_slice)).min(pcm_bytes.len());
+                let chunk: &[u8] = &pcm_bytes[offset..end];
+                slice_i16.clear();
+                let (pairs, _): (&[[u8; 2]], &[u8]) = chunk.as_chunks::<2>();
+                for pair in pairs.iter() {
+                    slice_i16.push(i16::from_le_bytes(*pair));
+                }
+                let sample: VoiceAudioMeterSample =
+                    compute_pcm_meter_sample_at_rate(&slice_i16, sr, VoiceAudioMeterSource::Tts);
+                meter.publish(sample);
+                offset = end;
+                sleep(Duration::from_millis(VOICE_METER_SLICE_MS));
+            }
+            meter.reset_if_source(VoiceAudioMeterSource::Tts);
+        });
     }
 
     /// Creates a handle initialized from `~/.euv-agent/voice.json` and `~/.euv-agent/models/voice/`.
@@ -1200,12 +1486,20 @@ impl VoiceEngineHandle {
         if spoken.is_empty() {
             return Err(ERR_VOICE_EMPTY_TEXT.to_string());
         }
-        let (cfg, models_dir, cache): (VoiceConfig, PathBuf, VoicePhraseAudioCache) = {
+        let (cfg, models_dir, cache, fb_url, fb_key): (
+            VoiceConfig,
+            PathBuf,
+            VoicePhraseAudioCache,
+            String,
+            String,
+        ) = {
             let guard: RwLockReadGuard<'_, VoiceEngineInner> = self.read_inner();
             (
                 guard.config.clone(),
                 guard.models_dir.clone(),
                 guard.phrase_cache.clone(),
+                guard.fallback_api_base_url.clone(),
+                guard.fallback_api_key.clone(),
             )
         };
         let model_id: &str = cfg.get_active_tts_model_id().as_str();
@@ -1213,8 +1507,24 @@ impl VoiceEngineHandle {
         if let Some(cached) = cache.get(model_id, rate, &spoken) {
             return Ok((cached, 0, true));
         }
+        let fb_url_opt: Option<&str> = if fb_url.is_empty() {
+            None
+        } else {
+            Some(fb_url.as_str())
+        };
+        let fb_key_opt: Option<&str> = if fb_key.is_empty() {
+            None
+        } else {
+            Some(fb_key.as_str())
+        };
         let (sample_rate_hz, raw_pcm, synth_ms): (u32, Vec<u8>, u64) =
-            synthesize_to_pcm_in_dir(&spoken, &cfg, &models_dir)?;
+            synthesize_to_pcm_in_dir_with_fallback(
+                &spoken,
+                &cfg,
+                &models_dir,
+                fb_url_opt,
+                fb_key_opt,
+            )?;
         let audio: CachedPcmAudio = CachedPcmAudio::new(sample_rate_hz, Arc::new(raw_pcm));
         let _: bool = cache.insert(model_id, rate, &spoken, audio.clone());
         Ok((audio, synth_ms, false))
@@ -1348,6 +1658,7 @@ impl VoiceEngineHandle {
         };
         let installed: Vec<String> = list_installed_voice_models(&models_dir);
         let tts_ready: bool = cfg.get_active_tts_model_id().as_str() == VOICE_MODEL_ID_API_TTS
+            || cfg.get_active_tts_model_id().as_str() == VOICE_MODEL_ID_SYSTEM_NATIVE
             || installed
                 .iter()
                 .any(|id: &String| id.as_str() == cfg.get_active_tts_model_id().as_str());
@@ -1358,13 +1669,14 @@ impl VoiceEngineHandle {
         tts_ready && stt_ready
     }
 
-    /// Immediately stops any in-progress TTS playback child, persistent raw-PCM sink, and Piper daemon.
+    /// Immediately stops any in-progress TTS playback child, persistent raw-PCM sink, Piper daemon, and audio meter publisher.
     pub fn stop_speaking(&self) {
+        self.reset_audio_meter();
         let mut guard: RwLockWriteGuard<'_, VoiceEngineInner> = self.write_inner();
         guard.stop_playback_locked();
     }
 
-    /// Speaks `text` asynchronously using the active open-source local neural or OpenAI-compatible TTS backend (NEVER OS `say`).
+    /// Speaks `text` using the active TTS backend (local neural ONNX with automatic OS-native speech fallback, OpenAI-compatible API inheriting active LLM credentials when blank, or instant OS-native speech).
     ///
     /// # Arguments
     ///
@@ -1372,20 +1684,69 @@ impl VoiceEngineHandle {
     ///
     /// # Returns
     ///
-    /// - `Result<VoiceSynthesisResult, String>` - Active playback metadata or actionable open-source model error diagnostic.
+    /// - `Result<VoiceSynthesisResult, String>` - Active playback metadata or actionable error diagnostic.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn speak_text(&self, text: &str) -> Result<VoiceSynthesisResult, String> {
+        self.speak_text_with_fallback(text, None, None)
+    }
+
+    /// Speaks `text` using explicit optional fallback LLM credentials (`api_base_url`, `api_key`) when `VoiceConfig` leaves its own credentials blank.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - UTF-8 text to speak aloud.
+    /// - `Option<&str>` - Optional fallback OpenAI-compatible API base URL.
+    /// - `Option<&str>` - Optional fallback OpenAI-compatible API key.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<VoiceSynthesisResult, String>` - Active playback metadata or actionable error diagnostic.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn speak_text_with_fallback(
+        &self,
+        text: &str,
+        fallback_api_base_url: Option<&str>,
+        fallback_api_key: Option<&str>,
+    ) -> Result<VoiceSynthesisResult, String> {
         let spoken: String = prepare_spoken_response_text(text);
         if spoken.is_empty() {
             return Err(ERR_VOICE_EMPTY_TEXT.to_string());
         }
         let started: Instant = Instant::now();
-        let (config, models_dir): (VoiceConfig, PathBuf) = {
+        let (config, models_dir, stored_url, stored_key, meter_cancel): (
+            VoiceConfig,
+            PathBuf,
+            String,
+            String,
+            Arc<AtomicBool>,
+        ) = {
             let mut guard: RwLockWriteGuard<'_, VoiceEngineInner> = self.write_inner();
             guard.stop_playback_locked();
             guard.last_error = None;
-            (guard.config.clone(), guard.models_dir.clone())
+            (
+                guard.config.clone(),
+                guard.models_dir.clone(),
+                guard.fallback_api_base_url.clone(),
+                guard.fallback_api_key.clone(),
+                Arc::clone(&guard.meter_cancel),
+            )
         };
+        let stored_url_opt: Option<&str> = if stored_url.is_empty() {
+            None
+        } else {
+            Some(stored_url.as_str())
+        };
+        let stored_key_opt: Option<&str> = if stored_key.is_empty() {
+            None
+        } else {
+            Some(stored_key.as_str())
+        };
+        let eff_url: Option<&str> = fallback_api_base_url
+            .filter(|s: &&str| !s.trim().is_empty())
+            .or(stored_url_opt);
+        let eff_key: Option<&str> = fallback_api_key
+            .filter(|s: &&str| !s.trim().is_empty())
+            .or(stored_key_opt);
         let spec: Option<BuiltInVoiceModelSpec> =
             find_voice_model_spec(config.get_active_tts_model_id().as_str());
         let backend: TtsBackendKind = match spec
@@ -1395,51 +1756,190 @@ impl VoiceEngineHandle {
             Some(VoiceBackendKind::Tts(kind)) => kind,
             _ => TtsBackendKind::LocalNeuralModel,
         };
-        let outcome: Result<(VoiceSynthesisResult, Child, Option<PathBuf>), String> = match backend
-        {
-            TtsBackendKind::OpenAiCompatible => {
-                let prefer_wav: bool = resolve_voice_runner_binary(&[VOICE_CMD_FFPLAY]).is_none();
-                let ext: &str = if prefer_wav {
-                    VOICE_WAV_EXT
-                } else {
-                    VOICE_MP3_EXT
-                };
-                let tmp_audio: PathBuf = make_voice_temp_path(VOICE_STEM_API_TTS, ext);
-                match synthesize_openai_to_file(&spoken, &config, &tmp_audio, prefer_wav, started) {
-                    Ok(mut res) => match play_wav_file(&tmp_audio) {
-                        Ok(child) => {
-                            let _: &mut VoiceSynthesisResult = res.set_playing(true);
-                            Ok((res, child, Some(tmp_audio)))
+        let outcome: Result<(VoiceSynthesisResult, Option<Child>, Option<PathBuf>), String> =
+            match backend {
+                TtsBackendKind::OpenAiCompatible => {
+                    let prefer_wav: bool =
+                        resolve_voice_runner_binary(&[VOICE_CMD_FFPLAY]).is_none();
+                    let ext: &str = if prefer_wav {
+                        VOICE_WAV_EXT
+                    } else {
+                        VOICE_MP3_EXT
+                    };
+                    let tmp_audio: PathBuf = make_voice_temp_path(VOICE_STEM_API_TTS, ext);
+                    match synthesize_openai_to_file_with_fallback(
+                        &spoken, &config, &tmp_audio, prefer_wav, started, eff_url, eff_key,
+                    ) {
+                        Ok(mut res) => {
+                            if let Some(bridge_res) = invoke_native_playback_hook(&tmp_audio) {
+                                match bridge_res {
+                                    Ok(()) => {
+                                        let _: &mut VoiceSynthesisResult = res.set_playing(true);
+                                        Ok((res, None, Some(tmp_audio)))
+                                    }
+                                    Err(err) => {
+                                        let _: Result<(), io::Error> = fs::remove_file(&tmp_audio);
+                                        Err(err)
+                                    }
+                                }
+                            } else {
+                                match play_wav_file(&tmp_audio) {
+                                    Ok(child) => {
+                                        if prefer_wav {
+                                            self.spawn_paced_wav_meter(&tmp_audio, meter_cancel);
+                                        }
+                                        let _: &mut VoiceSynthesisResult = res.set_playing(true);
+                                        Ok((res, Some(child), Some(tmp_audio)))
+                                    }
+                                    Err(err) => {
+                                        let _: Result<(), io::Error> = fs::remove_file(&tmp_audio);
+                                        Err(err)
+                                    }
+                                }
+                            }
+                        }
+                        Err(err) => Err(err),
+                    }
+                }
+                TtsBackendKind::BuiltInOs => {
+                    if let Some(bridge_res) = invoke_native_tts_speak_hook(
+                        &spoken,
+                        config.get_tts_voice_name().as_str(),
+                        config.get_tts_rate(),
+                    ) {
+                        bridge_res.map(|()| {
+                            (
+                                VoiceSynthesisResult::new(
+                                    config.get_active_tts_model_id().clone(),
+                                    config.get_tts_voice_name().clone(),
+                                    String::new(),
+                                    started.elapsed().as_millis() as u64,
+                                    VOICE_BACKEND_MOBILE_BRIDGE_TTS.to_string(),
+                                    true,
+                                ),
+                                None,
+                                None,
+                            )
+                        })
+                    } else {
+                        let tmp_wav: PathBuf =
+                            make_voice_temp_path(VOICE_STEM_OS_TTS, VOICE_WAV_EXT);
+                        match synthesize_os_native_to_wav(
+                            &spoken, &config, &tmp_wav, false, started,
+                        ) {
+                            Ok(mut res) => {
+                                if let Some(bridge_res) = invoke_native_playback_hook(&tmp_wav) {
+                                    match bridge_res {
+                                        Ok(()) => {
+                                            let _: &mut VoiceSynthesisResult =
+                                                res.set_playing(true);
+                                            Ok((res, None, Some(tmp_wav)))
+                                        }
+                                        Err(err) => {
+                                            let _: Result<(), io::Error> =
+                                                fs::remove_file(&tmp_wav);
+                                            Err(err)
+                                        }
+                                    }
+                                } else {
+                                    match play_wav_file(&tmp_wav) {
+                                        Ok(child) => {
+                                            self.spawn_paced_wav_meter(&tmp_wav, meter_cancel);
+                                            let _: &mut VoiceSynthesisResult =
+                                                res.set_playing(true);
+                                            Ok((res, Some(child), Some(tmp_wav)))
+                                        }
+                                        Err(err) => {
+                                            let _: Result<(), io::Error> =
+                                                fs::remove_file(&tmp_wav);
+                                            Err(err)
+                                        }
+                                    }
+                                }
+                            }
+                            Err(wav_err) => {
+                                match spawn_os_native_direct_speech(
+                                    &spoken, &config, false, started,
+                                ) {
+                                    Ok((res, child)) => Ok((res, Some(child), None)),
+                                    Err(_) => Err(wav_err),
+                                }
+                            }
+                        }
+                    }
+                }
+                TtsBackendKind::LocalNeuralModel => {
+                    let tmp_wav: PathBuf =
+                        make_voice_temp_path(VOICE_STEM_NEURAL_TTS, VOICE_WAV_EXT);
+                    match synthesize_to_wav_in_dir_with_fallback(
+                        &spoken,
+                        &config,
+                        &models_dir,
+                        &tmp_wav,
+                        eff_url,
+                        eff_key,
+                    ) {
+                        Ok(mut res) => {
+                            if let Some(bridge_res) = invoke_native_playback_hook(&tmp_wav) {
+                                match bridge_res {
+                                    Ok(()) => {
+                                        let _: &mut VoiceSynthesisResult = res.set_playing(true);
+                                        Ok((res, None, Some(tmp_wav)))
+                                    }
+                                    Err(err) => {
+                                        let _: Result<(), io::Error> = fs::remove_file(&tmp_wav);
+                                        Err(err)
+                                    }
+                                }
+                            } else {
+                                match play_wav_file(&tmp_wav) {
+                                    Ok(child) => {
+                                        self.spawn_paced_wav_meter(&tmp_wav, meter_cancel);
+                                        let _: &mut VoiceSynthesisResult = res.set_playing(true);
+                                        Ok((res, Some(child), Some(tmp_wav)))
+                                    }
+                                    Err(err) => {
+                                        let _: Result<(), io::Error> = fs::remove_file(&tmp_wav);
+                                        Err(err)
+                                    }
+                                }
+                            }
                         }
                         Err(err) => {
-                            let _: Result<(), io::Error> = fs::remove_file(&tmp_audio);
-                            Err(err)
+                            if let Some(bridge_res) = invoke_native_tts_speak_hook(
+                                &spoken,
+                                config.get_tts_voice_name().as_str(),
+                                config.get_tts_rate(),
+                            ) {
+                                bridge_res.map(|()| {
+                                    (
+                                        VoiceSynthesisResult::new(
+                                            VOICE_MODEL_ID_SYSTEM_NATIVE.to_string(),
+                                            config.get_tts_voice_name().clone(),
+                                            String::new(),
+                                            started.elapsed().as_millis() as u64,
+                                            VOICE_BACKEND_MOBILE_BRIDGE_TTS.to_string(),
+                                            true,
+                                        ),
+                                        None,
+                                        None,
+                                    )
+                                })
+                            } else if let Ok((res, child)) =
+                                spawn_os_native_direct_speech(&spoken, &config, true, started)
+                            {
+                                Ok((res, Some(child), None))
+                            } else {
+                                Err(err)
+                            }
                         }
-                    },
-                    Err(err) => Err(err),
+                    }
                 }
-            }
-            TtsBackendKind::LocalNeuralModel | TtsBackendKind::BuiltInOs => {
-                let tmp_wav: PathBuf = make_voice_temp_path(VOICE_STEM_NEURAL_TTS, VOICE_WAV_EXT);
-                match synthesize_to_wav_in_dir(&spoken, &config, &models_dir, &tmp_wav) {
-                    Ok(mut res) => match play_wav_file(&tmp_wav) {
-                        Ok(child) => {
-                            let _: &mut VoiceSynthesisResult = res.set_playing(true);
-                            Ok((res, child, Some(tmp_wav)))
-                        }
-                        Err(err) => {
-                            let _: Result<(), io::Error> = fs::remove_file(&tmp_wav);
-                            Err(err)
-                        }
-                    },
-                    Err(err) => Err(err),
-                }
-            }
-        };
+            };
         let mut guard: RwLockWriteGuard<'_, VoiceEngineInner> = self.write_inner();
         match outcome {
             Ok((res, child, tmp_file)) => {
-                guard.playback_child = Some(child);
+                guard.playback_child = child;
                 guard.playback_temp_file = tmp_file;
                 guard.last_error = None;
                 Ok(res)
@@ -1449,6 +1949,50 @@ impl VoiceEngineHandle {
                 Err(err)
             }
         }
+    }
+
+    /// Dispatches Text-to-Speech synthesis and playback asynchronously on a background thread so slash commands (`/speak`, `/tts`) and UI callers NEVER block the UI thread.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - UTF-8 text to speak aloud.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<VoiceSynthesisResult, String>` - Immediate dispatch status (`playing = true`) or validation error when text is empty.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn speak_text_async(&self, text: &str) -> Result<VoiceSynthesisResult, String> {
+        let spoken: String = prepare_spoken_response_text(text);
+        if spoken.is_empty() {
+            return Err(ERR_VOICE_EMPTY_TEXT.to_string());
+        }
+        let (model_id, voice_name, async_flag): (String, String, Arc<AtomicBool>) = {
+            let mut guard: RwLockWriteGuard<'_, VoiceEngineInner> = self.write_inner();
+            guard.stop_playback_locked();
+            guard.last_error = None;
+            guard.speaking_async_active.store(true, Ordering::Release);
+            (
+                guard.config.get_active_tts_model_id().clone(),
+                guard.config.get_tts_voice_name().clone(),
+                Arc::clone(&guard.speaking_async_active),
+            )
+        };
+        let engine_bg: Self = self.clone();
+        let spoken_bg: String = spoken;
+        let _: JoinHandle<()> = spawn(move || {
+            let _: Result<(), Box<dyn Any + Send>> = catch_unwind(AssertUnwindSafe(|| {
+                let _: Result<VoiceSynthesisResult, String> = engine_bg.speak_text(&spoken_bg);
+            }));
+            async_flag.store(false, Ordering::Release);
+        });
+        Ok(VoiceSynthesisResult::new(
+            model_id,
+            voice_name,
+            String::new(),
+            0,
+            VOICE_BACKEND_ASYNC_DISPATCH.to_string(),
+            true,
+        ))
     }
 
     /// WebAssembly stub for `speak_text`.
@@ -1462,6 +2006,43 @@ impl VoiceEngineHandle {
     /// - `Result<VoiceSynthesisResult, String>` - Unsupported error diagnostic on WebAssembly.
     #[cfg(target_arch = "wasm32")]
     pub fn speak_text(&self, text: &str) -> Result<VoiceSynthesisResult, String> {
+        let _: &str = text;
+        Err(ERR_VOICE_WASM_UNSUPPORTED.to_string())
+    }
+
+    /// WebAssembly stub for `speak_text_with_fallback`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Ignored text on WebAssembly.
+    /// - `Option<&str>` - Ignored fallback API base URL on WebAssembly.
+    /// - `Option<&str>` - Ignored fallback API key on WebAssembly.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<VoiceSynthesisResult, String>` - Unsupported error diagnostic on WebAssembly.
+    #[cfg(target_arch = "wasm32")]
+    pub fn speak_text_with_fallback(
+        &self,
+        text: &str,
+        fallback_api_base_url: Option<&str>,
+        fallback_api_key: Option<&str>,
+    ) -> Result<VoiceSynthesisResult, String> {
+        let _: (&str, Option<&str>, Option<&str>) = (text, fallback_api_base_url, fallback_api_key);
+        Err(ERR_VOICE_WASM_UNSUPPORTED.to_string())
+    }
+
+    /// WebAssembly stub for `speak_text_async`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Ignored text on WebAssembly.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<VoiceSynthesisResult, String>` - Unsupported error diagnostic on WebAssembly.
+    #[cfg(target_arch = "wasm32")]
+    pub fn speak_text_async(&self, text: &str) -> Result<VoiceSynthesisResult, String> {
         let _: &str = text;
         Err(ERR_VOICE_WASM_UNSUPPORTED.to_string())
     }
@@ -1629,12 +2210,40 @@ impl VoiceEngineHandle {
         &self,
         audio_path: &Path,
     ) -> Result<VoiceTranscriptionResult, String> {
-        let (config, models_dir): (VoiceConfig, PathBuf) = {
+        let (config, models_dir, fb_url, fb_key): (VoiceConfig, PathBuf, String, String) = {
             let guard: RwLockReadGuard<'_, VoiceEngineInner> = self.read_inner();
-            (guard.config.clone(), guard.models_dir.clone())
+            (
+                guard.config.clone(),
+                guard.models_dir.clone(),
+                guard.fallback_api_base_url.clone(),
+                guard.fallback_api_key.clone(),
+            )
         };
-        let outcome: Result<VoiceTranscriptionResult, String> =
-            transcribe_audio_file(audio_path, &config, &models_dir);
+        #[cfg(not(target_arch = "wasm32"))]
+        let outcome: Result<VoiceTranscriptionResult, String> = {
+            let fb_url_opt: Option<&str> = if fb_url.is_empty() {
+                None
+            } else {
+                Some(fb_url.as_str())
+            };
+            let fb_key_opt: Option<&str> = if fb_key.is_empty() {
+                None
+            } else {
+                Some(fb_key.as_str())
+            };
+            transcribe_audio_file_with_fallback(
+                audio_path,
+                &config,
+                &models_dir,
+                fb_url_opt,
+                fb_key_opt,
+            )
+        };
+        #[cfg(target_arch = "wasm32")]
+        let outcome: Result<VoiceTranscriptionResult, String> = {
+            let _: (String, String) = (fb_url, fb_key);
+            transcribe_audio_file(audio_path, &config, &models_dir)
+        };
         match outcome {
             Ok(ok) => {
                 self.set_last_error(None);
@@ -1670,7 +2279,7 @@ impl VoiceEngineHandle {
             (guard.config.clone(), guard.models_dir.clone())
         };
         let active_id: &str = cfg.get_active_tts_model_id().as_str();
-        if active_id == VOICE_MODEL_ID_API_TTS {
+        if active_id == VOICE_MODEL_ID_API_TTS || active_id == VOICE_MODEL_ID_SYSTEM_NATIVE {
             return true;
         }
         let installed: Vec<String> = list_installed_voice_models(&models_dir);
@@ -1807,7 +2416,7 @@ impl VoiceEngineHandle {
     ///
     /// - `RwLockReadGuard<'_, VoiceEngineInner>` - Shared read guard over internal voice state.
     fn read_inner(&self) -> RwLockReadGuard<'_, VoiceEngineInner> {
-        let Self { inner } = self;
+        let Self { inner, .. } = self;
         safe_rwlock_read(inner)
     }
 
@@ -1817,7 +2426,7 @@ impl VoiceEngineHandle {
     ///
     /// - `RwLockWriteGuard<'_, VoiceEngineInner>` - Exclusive write guard over internal voice state.
     fn write_inner(&self) -> RwLockWriteGuard<'_, VoiceEngineInner> {
-        let Self { inner } = self;
+        let Self { inner, .. } = self;
         safe_rwlock_write(inner)
     }
 
@@ -1865,7 +2474,7 @@ impl VoiceActivityDetector {
     pub fn new(sample_rate_hz: u32, energy_threshold: f32, silence_timeout_ms: u64) -> Self {
         let safe_sr: u32 = sample_rate_hz.max(8_000);
         let safe_thresh: f32 = if energy_threshold.is_finite() {
-            energy_threshold.clamp(0.002, 0.9)
+            safe_clamp_f32(energy_threshold, 0.002, 0.9)
         } else {
             VOICE_VAD_DEFAULT_THRESHOLD
         };
@@ -2084,9 +2693,12 @@ impl VoiceActivityDetector {
             *silence_ms = 0;
             speech_onset = !was_in_speech;
         } else {
-            let next_floor: f32 = (*noise_floor_ema * (1.0 - VOICE_VAD_NOISE_FLOOR_ALPHA)
-                + rms * VOICE_VAD_NOISE_FLOOR_ALPHA)
-                .clamp(VOICE_VAD_NOISE_FLOOR_MIN, VOICE_VAD_NOISE_FLOOR_MAX);
+            let next_floor: f32 = safe_clamp_f32(
+                *noise_floor_ema * (1.0 - VOICE_VAD_NOISE_FLOOR_ALPHA)
+                    + rms * VOICE_VAD_NOISE_FLOOR_ALPHA,
+                VOICE_VAD_NOISE_FLOOR_MIN,
+                VOICE_VAD_NOISE_FLOOR_MAX,
+            );
             *noise_floor_ema = next_floor;
             if pre_roll_ring.len() >= VOICE_VAD_PRE_ROLL_FRAMES {
                 let _: Option<Vec<i16>> = pre_roll_ring.pop_front();
@@ -2133,13 +2745,21 @@ impl VoiceActivityDetector {
             }
             prev_pos = cur_pos;
         }
-        let rms: f32 = ((sq_sum / (samples.len().max(1) as f64)).sqrt() as f32).clamp(0.0, 1.0);
+        let rms: f32 = safe_clamp_f32(
+            (sq_sum / (samples.len().max(1) as f64)).sqrt() as f32,
+            0.0,
+            1.0,
+        );
         let zcr: f32 = if samples.len() > 1 {
             (crossings as f32) / ((samples.len() - 1) as f32)
         } else {
             0.0
         };
-        (rms, (peak as f32).clamp(0.0, 1.0), zcr.clamp(0.0, 1.0))
+        (
+            rms,
+            safe_clamp_f32(peak as f32, 0.0, 1.0),
+            safe_clamp_f32(zcr, 0.0, 1.0),
+        )
     }
 
     /// Computes the normalized 24-bar audio energy spectrum for GPU waveform rendering.
@@ -2167,8 +2787,8 @@ impl VoiceActivityDetector {
                 let norm: f64 = f64::from(*sample) * inv_max;
                 bin_sq += norm * norm;
             }
-            let bin_rms: f32 = ((bin_sq / (bin_len as f64)).sqrt() as f32).clamp(0.0, 1.0);
-            let visual_gain: f32 = (bin_rms * 2.4).clamp(0.0, 1.0);
+            let bin_rms: f32 = safe_clamp_f32((bin_sq / (bin_len as f64)).sqrt() as f32, 0.0, 1.0);
+            let visual_gain: f32 = safe_clamp_f32(bin_rms * 2.4, 0.0, 1.0);
             bars.push(visual_gain);
         }
         bars
@@ -2590,6 +3210,17 @@ impl VoiceCallController {
         }
     }
 
+    /// Reads the latest lock-free real-time audio meter sample (`rms`, 8 bands, and active source `Mic` vs `Tts`) for 60fps Voice Call orb rendering.
+    ///
+    /// # Returns
+    ///
+    /// - `VoiceAudioMeterSample` - Current live audio envelope sample.
+    #[must_use]
+    pub fn audio_meter_snapshot(&self) -> VoiceAudioMeterSample {
+        let Self { engine, .. } = self;
+        engine.audio_meter_snapshot()
+    }
+
     /// Captures a live [`VoiceCallSnapshot`] including real-time latency telemetry, pipeline mode, endpointing profile, barge-in toggle, earcon toggle, and interim transcript.
     ///
     /// # Returns
@@ -2974,8 +3605,9 @@ impl VoiceCallController {
             playback_notify,
             ..
         } = self;
-        let (outcome, triggered_barge, play_speech_end_chime, play_barge_chime): (
+        let (outcome, triggered_barge, play_speech_end_chime, play_barge_chime, publish_mic_meter): (
             VadFrameOutcome,
+            bool,
             bool,
             bool,
             bool,
@@ -3001,8 +3633,7 @@ impl VoiceCallController {
                 let (rms, _, _): (f32, f32, f32) =
                     VoiceActivityDetector::analyze_frame_metrics(pcm_i16);
                 let bars: Vec<f32> = VoiceActivityDetector::compute_spectrum_bars(pcm_i16);
-                guard.energy_level = rms;
-                guard.waveform_bars = bars.clone();
+                let is_speaking: bool = guard.state == VoiceCallState::Speaking;
                 let barged: bool =
                     guard.auto_barge_in && guard.vad.evaluate_barge_in_frame(pcm_i16);
                 let mut chime_barge: bool = false;
@@ -3018,7 +3649,12 @@ impl VoiceCallController {
                     guard.llm_stream_open = false;
                     guard.state = VoiceCallState::Listening;
                     guard.status_hint = VOICE_CALL_HINT_BARGE_IN.to_string();
+                    guard.energy_level = rms;
+                    guard.waveform_bars = bars.clone();
                     chime_barge = guard.earcon_enabled;
+                } else if !is_speaking {
+                    guard.energy_level = rms;
+                    guard.waveform_bars = bars.clone();
                 }
                 let out: VadFrameOutcome = VadFrameOutcome {
                     energy_level: rms,
@@ -3030,7 +3666,7 @@ impl VoiceCallController {
                     speech_duration_ms: 0,
                     barge_in_triggered: barged,
                 };
-                (out, barged, false, chime_barge)
+                (out, barged, false, chime_barge, barged)
             } else {
                 let out: VadFrameOutcome = guard.vad.process_pcm_i16(pcm_i16);
                 guard.energy_level = out.get_energy_level();
@@ -3043,7 +3679,7 @@ impl VoiceCallController {
                     }
                     chime_end = guard.earcon_enabled;
                 }
-                (out, false, chime_end, false)
+                (out, false, chime_end, false, true)
             }
         };
         if triggered_barge {
@@ -3059,6 +3695,9 @@ impl VoiceCallController {
             engine
                 .pcm_player()
                 .play_earcon_nonblocking(VoiceEarconKind::SpeechEnded);
+        }
+        if publish_mic_meter {
+            engine.publish_audio_meter_pcm(pcm_i16, VoiceAudioMeterSource::Mic);
         }
         outcome
     }
@@ -3506,8 +4145,8 @@ impl VoiceCallController {
                     pb_flag.store(false, Ordering::Release);
                     return;
                 };
-                let _: Result<(), Box<dyn Any + Send>> =
-                    catch_unwind(AssertUnwindSafe(move || {
+                let _: Result<(), Box<dyn Any + Send>> = catch_unwind(AssertUnwindSafe(
+                    move || {
                         rt.block_on(async move {
                             loop {
                                 let next_ready: Option<SynthesizedPcmChunk> = {
@@ -3545,9 +4184,66 @@ impl VoiceCallController {
                                     }
                                     let pcm_sink: PersistentRawPcmPlayer =
                                         controller.engine.pcm_player();
-                                    let sr: u32 = chunk.get_sample_rate_hz();
+                                    let sr: u32 = chunk.get_sample_rate_hz().max(8_000);
                                     let pcm_slice: &[u8] = chunk.get_pcm_bytes().as_slice();
-                                    if pcm_sink.write_pcm(sr, pcm_slice).is_err() {
+                                    let samples_per_slice: usize = ((u64::from(sr)
+                                        .saturating_mul(VOICE_METER_SLICE_MS))
+                                        / 1_000)
+                                        .max(160)
+                                        as usize;
+                                    let bytes_per_slice: usize = samples_per_slice.saturating_mul(2);
+                                    let streamed_ok: bool = pcm_sink.write_pcm(sr, pcm_slice).is_ok();
+                                    if streamed_ok {
+                                        let mut offset: usize = 0;
+                                        let mut slice_i16: Vec<i16> =
+                                            Vec::with_capacity(samples_per_slice);
+                                        while offset < pcm_slice.len() {
+                                            let keep_metering: bool = {
+                                                let guard: RwLockReadGuard<'_, VoiceCallInner> =
+                                                    controller.inner.read().await;
+                                                guard.generation_id == gen_id
+                                                    && guard.state != VoiceCallState::Inactive
+                                            };
+                                            if !keep_metering {
+                                                break;
+                                            }
+                                            let end: usize = (offset.saturating_add(bytes_per_slice))
+                                                .min(pcm_slice.len());
+                                            slice_i16.clear();
+                                            let (pairs, _): (&[[u8; 2]], &[u8]) =
+                                                pcm_slice[offset..end].as_chunks::<2>();
+                                            for pair in pairs.iter() {
+                                                slice_i16.push(i16::from_le_bytes(*pair));
+                                            }
+                                            controller.engine.publish_audio_meter_pcm_at_rate(
+                                                &slice_i16,
+                                                sr,
+                                                VoiceAudioMeterSource::Tts,
+                                            );
+                                            let bars: Vec<f32> =
+                                                VoiceActivityDetector::compute_spectrum_bars(
+                                                    &slice_i16,
+                                                );
+                                            let (rms, _, _): (f32, f32, f32) =
+                                                VoiceActivityDetector::analyze_frame_metrics(
+                                                    &slice_i16,
+                                                );
+                                            {
+                                                let mut guard: RwLockWriteGuard<
+                                                    '_,
+                                                    VoiceCallInner,
+                                                > = controller.inner.write().await;
+                                                if guard.generation_id == gen_id
+                                                    && guard.state == VoiceCallState::Speaking
+                                                {
+                                                    guard.energy_level = rms;
+                                                    guard.waveform_bars = bars;
+                                                }
+                                            }
+                                            offset = end;
+                                            sleep(Duration::from_millis(VOICE_METER_SLICE_MS));
+                                        }
+                                    } else {
                                         let wav_bytes: Vec<u8> =
                                             encode_pcm_le_to_wav_bytes(sr, pcm_slice);
                                         let tmp_wav: PathBuf = make_voice_temp_path(
@@ -3555,7 +4251,51 @@ impl VoiceCallController {
                                             VOICE_WAV_EXT,
                                         );
                                         if fs::write(&tmp_wav, &wav_bytes).is_ok() {
-                                            if let Ok(mut child) = play_wav_file(&tmp_wav) {
+                                            if let Some(Ok(())) =
+                                                invoke_native_playback_hook(&tmp_wav)
+                                            {
+                                                let mut offset: usize = 0;
+                                                let mut slice_i16: Vec<i16> =
+                                                    Vec::with_capacity(samples_per_slice);
+                                                while offset < pcm_slice.len() {
+                                                    let keep_playing: bool = {
+                                                        let guard: RwLockReadGuard<
+                                                            '_,
+                                                            VoiceCallInner,
+                                                        > = controller.inner.read().await;
+                                                        guard.generation_id == gen_id
+                                                            && guard.state
+                                                                != VoiceCallState::Inactive
+                                                    };
+                                                    if !keep_playing {
+                                                        invoke_native_tts_stop_hook();
+                                                        break;
+                                                    }
+                                                    let end: usize = (offset
+                                                        .saturating_add(bytes_per_slice))
+                                                    .min(pcm_slice.len());
+                                                    slice_i16.clear();
+                                                    let (pairs, _): (&[[u8; 2]], &[u8]) =
+                                                        pcm_slice[offset..end].as_chunks::<2>();
+                                                    for pair in pairs.iter() {
+                                                        slice_i16.push(i16::from_le_bytes(*pair));
+                                                    }
+                                                    controller
+                                                        .engine
+                                                        .publish_audio_meter_pcm_at_rate(
+                                                            &slice_i16,
+                                                            sr,
+                                                            VoiceAudioMeterSource::Tts,
+                                                        );
+                                                    offset = end;
+                                                    sleep(Duration::from_millis(
+                                                        VOICE_METER_SLICE_MS,
+                                                    ));
+                                                }
+                                            } else if let Ok(mut child) = play_wav_file(&tmp_wav) {
+                                                let mut offset: usize = 0;
+                                                let mut slice_i16: Vec<i16> =
+                                                    Vec::with_capacity(samples_per_slice);
                                                 loop {
                                                     let keep_playing: bool = {
                                                         let guard: RwLockReadGuard<
@@ -3572,6 +4312,42 @@ impl VoiceCallController {
                                                             child.wait();
                                                         break;
                                                     }
+                                                    if offset < pcm_slice.len() {
+                                                        let end: usize = (offset
+                                                            .saturating_add(bytes_per_slice))
+                                                        .min(pcm_slice.len());
+                                                        slice_i16.clear();
+                                                        let (pairs, _): (&[[u8; 2]], &[u8]) =
+                                                            pcm_slice[offset..end].as_chunks::<2>();
+                                                        for pair in pairs.iter() {
+                                                            slice_i16
+                                                                .push(i16::from_le_bytes(*pair));
+                                                        }
+                                                        controller
+                                                            .engine
+                                                            .publish_audio_meter_pcm_at_rate(
+                                                                &slice_i16,
+                                                                sr,
+                                                                VoiceAudioMeterSource::Tts,
+                                                            );
+                                                        let bars: Vec<f32> = VoiceActivityDetector::compute_spectrum_bars(&slice_i16);
+                                                        let (rms, _, _): (f32, f32, f32) =
+                                                            VoiceActivityDetector::analyze_frame_metrics(&slice_i16);
+                                                        {
+                                                            let mut guard: RwLockWriteGuard<
+                                                                '_,
+                                                                VoiceCallInner,
+                                                            > = controller.inner.write().await;
+                                                            if guard.generation_id == gen_id
+                                                                && guard.state
+                                                                    == VoiceCallState::Speaking
+                                                            {
+                                                                guard.energy_level = rms;
+                                                                guard.waveform_bars = bars;
+                                                            }
+                                                        }
+                                                        offset = end;
+                                                    }
                                                     if matches!(
                                                         child.try_wait(),
                                                         Ok(Some(_)) | Err(_)
@@ -3579,7 +4355,7 @@ impl VoiceCallController {
                                                         break;
                                                     }
                                                     sleep(Duration::from_millis(
-                                                        VOICE_CALL_WORKER_POLL_MS,
+                                                        VOICE_METER_SLICE_MS,
                                                     ));
                                                 }
                                             }
@@ -3599,6 +4375,10 @@ impl VoiceCallController {
                                         && !controller.engine.is_speaking()
                                 };
                                 if should_finish_speaking {
+                                    controller
+                                        .engine
+                                        .audio_meter
+                                        .reset_if_source(VoiceAudioMeterSource::Tts);
                                     let mut guard: RwLockWriteGuard<'_, VoiceCallInner> =
                                         controller.inner.write().await;
                                     if guard.state == VoiceCallState::Speaking
@@ -3622,7 +4402,8 @@ impl VoiceCallController {
                                 .await;
                             }
                         });
-                    }));
+                    },
+                ));
                 pb_flag.store(false, Ordering::Release);
             });
         }

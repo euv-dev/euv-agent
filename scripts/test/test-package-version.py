@@ -40,6 +40,39 @@ class PackageVersionTests(unittest.TestCase):
             encoding="utf-8",
         )
 
+    def test_version_cli_rejects_stale_ambiguous_or_empty_overrides_without_writes(self) -> None:
+        root = self.manifest.parent
+        script = root / "scripts" / "package_version.py"
+        script.parent.mkdir()
+        script.write_bytes((SCRIPTS / "package_version.py").read_bytes())
+        lock = root / "Cargo.lock"
+        version = "2.7.9"
+
+        def resolve(*options):
+            return subprocess.run(
+                [sys.executable, "-B", str(script), *options], cwd=root, timeout=20,
+                capture_output=True, text=True, env=dict(os.environ, CARGO_NET_OFFLINE="true"),
+            )
+
+        for options in ((), ("--version", version), (f"--version={version}",)):
+            result = resolve(*options)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.strip(), version)
+            self.assertFalse(lock.exists())
+        subprocess.run(["cargo", "generate-lockfile", "--offline"], cwd=root, timeout=20, check=True)
+        before = lock.read_bytes()
+        for options in (
+            ("--version", "9.9.9"), ("--version=",), ("--version", "  "), ("--version",),
+            ("--ver", version), ("--version", "9.9.9", "--version", version),
+        ):
+            with self.subTest(options=options):
+                result = resolve(*options)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(result.stdout, "")
+                self.assertTrue(result.stderr.strip())
+                self.assertEqual(lock.read_bytes(), before)
+        self.assertFalse((root / "dist").exists())
+
     def setup_job(self):
         workflow = RUST_WORKFLOW.read_text(encoding="utf-8")
         setup = workflow.split("\n  setup:\n", 1)[1]

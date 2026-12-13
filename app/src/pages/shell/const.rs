@@ -46,7 +46,7 @@ pub const SHELL_DRAWER_HISTORY_TITLE: &str = "Conversation History";
 pub const SHELL_DRAWER_FILES_TITLE: &str = "Files Explorer";
 
 /// Settings modal window title.
-pub const SHELL_MODAL_SETTINGS_TITLE: &str = "Peer Interop & Settings";
+pub const SHELL_MODAL_SETTINGS_TITLE: &str = "Settings";
 
 /// Center workbench tab label for Chat.
 pub const TAB_LABEL_CHAT: &str = "Chat";
@@ -291,6 +291,15 @@ pub const SHELL_BOTTOM_SHEET_HANDLE_H_PX: f32 = 4.0;
 /// Accessible label for the mobile bottom-sheet drag handle bar.
 pub const SHELL_BOTTOM_SHEET_HANDLE_A11Y: &str = "Drag handle for Files bottom sheet";
 
+/// Minimum mobile touch target edge dimension in logical pixels (`44px`, HIG/WCAG AA).
+pub const SHELL_MOBILE_TOUCH_TARGET_PX: f32 = 44.0;
+
+/// Viewport logical width threshold below which compact modals switch to a full-width mobile sheet (`640px`).
+pub const SHELL_MOBILE_SHEET_BREAKPOINT_PX: f32 = 640.0;
+
+/// Accessible label for the top header overflow actions menu button.
+pub const SHELL_BTN_MORE_ACTIONS: &str = "More Actions";
+
 /// Maximum logical width in pixels for the New Chat Target Picker dialog card.
 pub(crate) const SHELL_PICKER_MAX_W_PX: f32 = 340.0;
 
@@ -329,6 +338,30 @@ pub(crate) const SHELL_COMPACT_ICON_PX: f32 = 14.0;
 
 /// Z-index layer hosting the root double-back exit confirmation toast pill above workspace chrome.
 pub(crate) const SHELL_EXIT_TOAST_Z_INDEX: i32 = 980;
+
+/// Width percentage for compact configuration modals rendered as a mobile full-width sheet (`98%`).
+pub(crate) const SHELL_MOBILE_SHEET_WIDTH_PERCENT: f32 = 98.0;
+
+/// Maximum height percentage for compact configuration modals rendered as a mobile full-width sheet (`94%`).
+pub(crate) const SHELL_MOBILE_SHEET_MAX_H_PERCENT: f32 = 94.0;
+
+/// Logical width in pixels for the top header overflow actions popover menu (`212px`).
+pub(crate) const SHELL_OVERFLOW_MENU_WIDTH_PX: f32 = 212.0;
+
+/// Minimum logical row height in pixels for top header overflow menu items (`44px`).
+pub(crate) const SHELL_OVERFLOW_MENU_ITEM_H_PX: f32 = 44.0;
+
+/// Z-index layer hosting the top header overflow actions popover above workspace chrome.
+pub(crate) const SHELL_OVERFLOW_MENU_Z_INDEX: i32 = 940;
+
+/// Accessibility label for the top header overflow actions popover container.
+pub(crate) const SHELL_OVERFLOW_MENU_A11Y: &str = "Header Actions Menu";
+
+/// Overflow menu action label switching the workspace theme to Light mode.
+pub(crate) const SHELL_OVERFLOW_THEME_LIGHT: &str = "Light Mode";
+
+/// Overflow menu action label switching the workspace theme to Dark mode.
+pub(crate) const SHELL_OVERFLOW_THEME_DARK: &str = "Dark Mode";
 
 var! {
     pub(crate) const SHELL_WORKSPACE_BORDER_PX: f32 = 1.0;

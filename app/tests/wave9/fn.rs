@@ -340,8 +340,26 @@ fn wave9_voice_call_open_close_slide_animations_stable_60hz_clicks_and_unified_m
     assert_eq!(read_parent_display(&app, surface_nid), Some(Display::None));
     state.push_overlay(OverlayLayer::SettingsModal);
     let _: FrameStats = app.step_frame().unwrap();
-    let settings_dialog: NodeId =
-        find_node_by_a11y_label(&app, SHELL_MODAL_SETTINGS_TITLE).expect("settings dialog");
+    let settings_dialog: NodeId = app
+        .get_scene()
+        .with_read(
+            |tree: &SceneTree| {
+                for (idx, node) in tree.get_nodes().iter().enumerate() {
+                    if !node.get_alive() {
+                        continue;
+                    }
+                    if node.a11y_props_ref().is_some_and(|a: &A11yProps| {
+                        a.get_role() == A11yRole::Dialog
+                            && a.get_label() == SHELL_MODAL_SETTINGS_TITLE
+                    }) {
+                        return Some(NodeId::new(idx as u32, node.get_generation()));
+                    }
+                }
+                None
+            },
+            None,
+        )
+        .expect("settings dialog");
     let _: FrameStats = app.step_game_frame(0.06).unwrap();
     let (_, modal_open_ty): (Display, f32) =
         read_node_display_and_translate_y(&app, settings_dialog).expect("modal mid-open");
@@ -1259,23 +1277,56 @@ fn wave9_resize(app: &mut App, width: u32, height: u32, safe: SafeAreaInsets) {
     );
 }
 
+fn wave9_find_visible_dialog_node(app: &App, title: &str) -> Option<NodeId> {
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            for (idx, node) in tree.get_nodes().iter().enumerate() {
+                if !node.get_alive() {
+                    continue;
+                }
+                let matched: bool = node.a11y_props_ref().is_some_and(|a: &A11yProps| {
+                    a.get_role() == A11yRole::Dialog && a.get_label() == title
+                });
+                if !matched {
+                    continue;
+                }
+                let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                if !wave9_node_visible_in_tree(tree, nid) {
+                    continue;
+                }
+                if let Some(bounds) = tree.node_screen_bounds(nid)
+                    && bounds.get_width() > 0.0
+                    && bounds.get_height() > 0.0
+                {
+                    return Some(nid);
+                }
+            }
+            None
+        },
+        None,
+    )
+}
+
 fn wave9_assert_modal_bounds(app: &App, label: &str, title: &str, safe: SafeAreaInsets) {
-    let dialog: NodeId = wave9_find_visible_a11y_node(app, title)
+    let dialog: NodeId = wave9_find_visible_dialog_node(app, title)
         .unwrap_or_else(|| panic!("[wave9-interaction] {label}: missing dialog `{title}`"));
     let bounds: Rect = wave9_node_bounds(app, dialog)
         .unwrap_or_else(|| panic!("[wave9-interaction] {label}: missing dialog bounds"));
+    let vp_w: f32 = app.get_window_state().get_logical_width();
+    let pad_edge: f32 = if vp_w < SHELL_MOBILE_SHEET_BREAKPOINT_PX {
+        SPACE_XS
+    } else {
+        SPACE_MD
+    };
     assert!(
-        bounds.get_x() >= safe.get_left().max(0.0) + SPACE_MD - 0.5
-            && bounds.get_y() >= safe.get_top().max(0.0) + SPACE_MD - 0.5
+        bounds.get_x() >= safe.get_left().max(0.0) + pad_edge - 0.5
+            && bounds.get_y() >= safe.get_top().max(0.0) + pad_edge - 0.5
             && bounds.get_x() + bounds.get_width()
-                <= app.get_window_state().get_logical_width()
-                    - safe.get_right().max(0.0)
-                    - SPACE_MD
-                    + 0.5
+                <= vp_w - safe.get_right().max(0.0) - pad_edge + 0.5
             && bounds.get_y() + bounds.get_height()
                 <= app.get_window_state().get_logical_height()
                     - safe.get_bottom().max(0.0)
-                    - SPACE_MD
+                    - pad_edge
                     + 0.5,
         "[wave9-interaction] {label}: dialog {bounds:?} escapes safe-area padded viewport {safe:?}"
     );
@@ -1369,6 +1420,7 @@ fn wave9_navigation_settings_models_real_interaction_smoke() {
     state.set_ui_locale(AppLocale::En);
     let _: FrameStats = settle_app_animations(&mut app);
     let light_pixel: [u8; 4] = wave9_frame_pixel(&app, 4, 320);
+    wave9_click_or_tap_node(&mut app, SHELL_BTN_MORE_ACTIONS, true);
     wave9_click_or_tap_node(&mut app, SHELL_BTN_THEME, true);
     assert_eq!(
         state.get_theme().get_mode().get_untracked(),
@@ -1382,6 +1434,7 @@ fn wave9_navigation_settings_models_real_interaction_smoke() {
     wave9_assert_audit(&app, "mobile-320x640-dark-theme-tap");
     wave9_click_or_tap_node(&mut app, SHELL_BTN_HISTORY, true);
     assert!(state.get_tablet_history_drawer_open().get_untracked());
+    wave9_click_or_tap_node(&mut app, HIST_TOOLS_TOGGLE_A11Y, true);
     wave9_click_or_tap_node(&mut app, HIST_NAV_SCHEDULES, true);
     assert_eq!(
         state.get_active_plugin_view_id().get_untracked(),
@@ -1404,11 +1457,10 @@ fn wave9_navigation_settings_models_real_interaction_smoke() {
         state.get_theme().get_mode().get_untracked(),
         ThemeMode::Light
     );
-    let context_tab: NodeId =
-        wave9_find_visible_a11y_node(&app, t(AppLocale::En, I18N_KEY_SET_TAB_CONTEXT))
-            .expect("[wave9-interaction] context settings tab");
-    wave9_scroll_to_node(&mut app, context_tab);
-    wave9_click_or_tap_node(&mut app, t(AppLocale::En, I18N_KEY_SET_TAB_CONTEXT), true);
+    let agent_tab: NodeId = wave9_find_visible_a11y_node(&app, SET_TAB_AGENT)
+        .expect("[wave9-interaction] agent settings tab");
+    wave9_scroll_to_node(&mut app, agent_tab);
+    wave9_click_or_tap_node(&mut app, SET_TAB_AGENT, true);
     assert!(scene_visible_text_contains(&app, SET_FIELD_PERSONA_LABEL));
     let threshold_button: NodeId = wave9_find_visible_a11y_node(&app, SET_OPT_THRESHOLD_50)
         .expect("[wave9-interaction] compact threshold button");
@@ -1533,11 +1585,10 @@ fn wave9_navigation_settings_models_real_interaction_smoke() {
         SHELL_MODAL_SETTINGS_TITLE,
         mobile_safe,
     );
-    let theme_tab: NodeId =
-        wave9_find_visible_a11y_node(&app, t(AppLocale::En, I18N_KEY_SET_TAB_THEME))
-            .expect("[wave9-interaction] theme settings tab");
-    wave9_scroll_to_node(&mut app, theme_tab);
-    wave9_click_or_tap_node(&mut app, t(AppLocale::En, I18N_KEY_SET_TAB_THEME), true);
+    let general_tab: NodeId = wave9_find_visible_a11y_node(&app, SET_TAB_GENERAL)
+        .expect("[wave9-interaction] general settings tab");
+    wave9_scroll_to_node(&mut app, general_tab);
+    wave9_click_or_tap_node(&mut app, SET_TAB_GENERAL, true);
     let dark_mode_button: NodeId = wave9_find_visible_a11y_node(&app, SET_MODE_DARK_A11Y)
         .expect("[wave9-interaction] dark mode button");
     wave9_scroll_to_node(&mut app, dark_mode_button);

@@ -44,7 +44,7 @@ fn workspace_mode_from_idx(idx: usize) -> SwarmWorkspaceMode {
 /// - `&'static str` - Starter template kind identifier.
 /// - `Signal<SubAgentConfigStore>` - Reactive sub-agent profile store signal.
 /// - `AsyncSubAgentScheduler` - Live scheduler synchronized with saved profiles.
-/// - `PathBuf` - Persistent `subagents.json` file path.
+/// - `AgentClientState` - Shared reactive client state persisting sub-agents through `ClientConfigBundle`.
 /// - `Signal<String>` - Reactive status notice signal.
 /// - `ThemeTokens` - Active design tokens.
 ///
@@ -56,7 +56,7 @@ fn mount_template_button(
     kind: &'static str,
     profiles_sig: Signal<SubAgentConfigStore>,
     scheduler: AsyncSubAgentScheduler,
-    cfg_path: PathBuf,
+    state: AgentClientState,
     notice_sig: Signal<String>,
     tokens: ThemeTokens,
 ) -> NodeId {
@@ -66,7 +66,7 @@ fn mount_template_button(
         next.upsert_profile(tpl.clone());
         let clean: SubAgentConfigStore = next.sanitized();
         scheduler.define_dynamic_profile(tpl.clone());
-        let _: Result<(), String> = save_subagent_config_store(&cfg_path, &clean);
+        state.save_subagent_config_store(clean.clone());
         let _: bool = profiles_sig.set(clean);
         let _: bool = notice_sig.set(format!(
             "Added @{} ({}) profile.",
@@ -93,7 +93,6 @@ fn mount_template_button(
 /// - `Signal<SubAgentConfigStore>` - Reactive sub-agent configuration store signal.
 /// - `AsyncSubAgentScheduler` - Live async sub-agent scheduler handle.
 /// - `Signal<Vec<AsyncSubAgentTaskRecord>>` - Reactive async tasks snapshot signal.
-/// - `PathBuf` - Persistent `subagents.json` file path.
 /// - `Signal<String>` - Status notice signal.
 /// - `ThemeTokens` - Active design tokens.
 ///
@@ -105,7 +104,6 @@ fn mount_profiles_tab(
     profiles_sig: Signal<SubAgentConfigStore>,
     scheduler: AsyncSubAgentScheduler,
     tasks_sig: Signal<Vec<AsyncSubAgentTaskRecord>>,
-    cfg_path: PathBuf,
     notice_sig: Signal<String>,
     tokens: ThemeTokens,
 ) -> NodeId {
@@ -115,7 +113,7 @@ fn mount_profiles_tab(
         SUBAGENT_TEMPLATE_RESEARCHER,
         profiles_sig,
         scheduler.clone(),
-        cfg_path.clone(),
+        state.clone(),
         notice_sig,
         live_tok,
     );
@@ -124,7 +122,7 @@ fn mount_profiles_tab(
         SUBAGENT_TEMPLATE_CODER,
         profiles_sig,
         scheduler.clone(),
-        cfg_path.clone(),
+        state.clone(),
         notice_sig,
         live_tok,
     );
@@ -133,7 +131,7 @@ fn mount_profiles_tab(
         SUBAGENT_TEMPLATE_REVIEWER,
         profiles_sig,
         scheduler.clone(),
-        cfg_path.clone(),
+        state.clone(),
         notice_sig,
         live_tok,
     );
@@ -142,7 +140,7 @@ fn mount_profiles_tab(
         SUBAGENT_TEMPLATE_VERIFIER,
         profiles_sig,
         scheduler.clone(),
-        cfg_path.clone(),
+        state.clone(),
         notice_sig,
         live_tok,
     );
@@ -165,7 +163,6 @@ fn mount_profiles_tab(
     };
     let st_cards: AgentClientState = state.clone();
     let sched_cards: AsyncSubAgentScheduler = scheduler.clone();
-    let path_cards: PathBuf = cfg_path.clone();
     let build_profile_cards = move || -> Vec<NodeId> {
         let cur_tok: ThemeTokens = use_live_tokens(tokens);
         let pal: ThemePalette = cur_tok.get_palette();
@@ -266,12 +263,12 @@ fn mount_profiles_tab(
             };
             let del_name: String = prof.get_name().clone();
             let sched_del: AsyncSubAgentScheduler = sched_cards.clone();
-            let path_del: PathBuf = path_cards.clone();
+            let st_del: AgentClientState = st_cards.clone();
             let on_delete_prof = move |_: &Event| {
                 let mut next: SubAgentConfigStore = profiles_sig.get_untracked();
                 let _: bool = next.remove_profile(&del_name);
                 let _: bool = sched_del.remove_profile(&del_name);
-                let _: Result<(), String> = save_subagent_config_store(&path_del, &next);
+                st_del.save_subagent_config_store(next.clone());
                 let _: bool = profiles_sig.set(next);
                 let _: bool = notice_sig.set(format!("Removed @{del_name} profile."));
             };
@@ -483,6 +480,7 @@ fn mount_profiles_tab(
             style: ro_no_shrink
         }
     };
+    let st_save: AgentClientState = state.clone();
     let on_save_profile = move |_: &Event| {
         let raw_name: String = prof_name.get_untracked();
         if raw_name.trim().is_empty() {
@@ -514,7 +512,7 @@ fn mount_profiles_tab(
         next.upsert_profile(clean_prof.clone());
         let clean_store: SubAgentConfigStore = next.sanitized();
         scheduler.define_dynamic_profile(clean_prof.clone());
-        let _: Result<(), String> = save_subagent_config_store(&cfg_path, &clean_store);
+        st_save.save_subagent_config_store(clean_store.clone());
         let _: bool = profiles_sig.set(clean_store);
         let _: bool = prof_name.set_if_changed(String::new());
         let _: bool = prof_role.set_if_changed(String::new());
@@ -1310,8 +1308,7 @@ pub(crate) fn render_swarm_panel(state: &AgentClientState, tokens: ThemeTokens) 
     let live_tok: ThemeTokens = live_tokens_untracked(tokens);
     let pal: ThemePalette = live_tok.get_palette();
     let geo: ThemeGeometry = live_tok.get_geometry();
-    let cfg_path: PathBuf = default_subagents_config_path();
-    let init_store: SubAgentConfigStore = load_subagent_config_store(&cfg_path);
+    let init_store: SubAgentConfigStore = state.subagent_config_store_snapshot();
     let scheduler: AsyncSubAgentScheduler = AsyncSubAgentScheduler::with_store(init_store.clone());
     let active_tab: Signal<usize> = Signal::new(0);
     let profiles_sig: Signal<SubAgentConfigStore> = Signal::new(init_store);
@@ -1395,7 +1392,6 @@ pub(crate) fn render_swarm_panel(state: &AgentClientState, tokens: ThemeTokens) 
     };
     let st_tabs: AgentClientState = state.clone();
     let sched_tabs: AsyncSubAgentScheduler = scheduler.clone();
-    let path_tabs: PathBuf = cfg_path.clone();
     let build_active_tab = move || -> Vec<NodeId> {
         let cur_tok: ThemeTokens = use_live_tokens(tokens);
         let idx: usize = active_tab.get();
@@ -1414,7 +1410,6 @@ pub(crate) fn render_swarm_panel(state: &AgentClientState, tokens: ThemeTokens) 
                 profiles_sig,
                 sched_tabs.clone(),
                 tasks_sig,
-                path_tabs.clone(),
                 notice_sig,
                 cur_tok,
             ),

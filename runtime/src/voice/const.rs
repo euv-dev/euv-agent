@@ -43,6 +43,11 @@ pub const VOICE_EARCON_DURATION_MS: u32 = 55;
 /// Default PCM sample rate in Hz used for pure-Rust acoustic earcon chimes and raw PCM sinks (`22_050 Hz`).
 pub const VOICE_DEFAULT_RAW_PCM_RATE: u32 = 22_050;
 
+/// Center frequencies (Hz) for the 8 log-spaced voice formant bands driving real-time orb telemetry.
+pub const VOICE_METER_BAND_CENTERS_HZ: [f32; 8] = [
+    140.0, 260.0, 440.0, 740.0, 1_200.0, 2_000.0, 3_400.0, 5_600.0,
+];
+
 /// Number of parallel look-ahead TTS synthesis workers (`N+1` / `N+2` prefetch concurrency).
 pub const VOICE_PARALLEL_SYNTH_WORKERS: usize = 2;
 
@@ -93,6 +98,7 @@ pub(crate) const VOICE_HIDDEN_FENCE_LANGS: [&str; 4] =
 pub(crate) const VOICE_CODE_ONLY_FALLBACK_ZH: &str = "代码内容已展示在屏幕上。";
 pub(crate) const VOICE_CODE_ONLY_FALLBACK_EN: &str = "Code snippet displayed on screen.";
 pub(crate) const VOICE_SIZE_CLOUD_API: &str = "Cloud API";
+pub(crate) const VOICE_SIZE_SYSTEM_NATIVE: &str = "Built-in";
 pub(crate) const VOICE_SIZE_BREEZE2_TW: &str = "118 MB";
 pub(crate) const VOICE_SIZE_KOKORO_V1: &str = "326 MB";
 pub(crate) const VOICE_SIZE_PIPER_ZH: &str = "63 MB";
@@ -153,6 +159,8 @@ pub(crate) const VOICE_FILE_MATCHA_VOCODER: &str = "vocos-22khz-univ.onnx";
 pub(crate) const VOICE_FILE_MATCHA_ZH_EN: &str = "matcha-zh-en.onnx";
 pub(crate) const VOICE_NAME_API_TTS: &str = "OpenAI-Compatible Audio Speech";
 pub(crate) const VOICE_DESC_API_TTS: &str = "Optional OpenAI-compatible /v1/audio/speech endpoint (supports self-hosted Kokoro/OpenAI-Edge servers or cloud APIs).";
+pub(crate) const VOICE_NAME_SYSTEM_NATIVE: &str = "Browser / OS Native Speech (Instant)";
+pub(crate) const VOICE_DESC_SYSTEM_NATIVE: &str = "Zero-download instant speech synthesis using browser Web Speech API on Web, macOS say, Windows SAPI, Linux espeak-ng/spd-say, or mobile native bridge.";
 pub(crate) const VOICE_NAME_SENSEVOICE_SMALL: &str = "SenseVoice-Small int8 ONNX";
 pub(crate) const VOICE_DESC_SENSEVOICE_SMALL: &str = "Default open-source Apache-2.0 FunASR SenseVoice-Small int8 ONNX real-time bilingual ZH/EN/JA/YUE CPU STT via sherpa-onnx-offline.";
 pub(crate) const VOICE_URL_SENSEVOICE_SMALL: &str = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17.tar.bz2";
@@ -213,6 +221,18 @@ pub(crate) const VOICE_BACKEND_OPENAI_TTS: &str = "OpenAI-Compatible /v1/audio/s
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const VOICE_BACKEND_OPENAI_STT: &str = "OpenAI-Compatible /v1/audio/transcriptions";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_BACKEND_OS_NATIVE_TTS: &str = "OS Native Speech";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_BACKEND_OS_NATIVE_FALLBACK: &str = "OS Native Speech (Fallback)";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_BACKEND_MOBILE_BRIDGE_TTS: &str = "Mobile Native Speech Bridge";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_BACKEND_ASYNC_DISPATCH: &str = "Async Voice Synthesis";
 pub(crate) const VOICE_MACOS_BASE_WPM: f32 = 180.0;
 pub(crate) const VOICE_MACOS_MIN_WPM: u32 = 90;
 pub(crate) const VOICE_MACOS_MAX_WPM: u32 = 360;
@@ -249,6 +269,36 @@ pub(crate) const VOICE_CMD_FFPLAY: &str = "ffplay";
 
 #[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
 pub(crate) const VOICE_CMD_AFPLAY: &str = "afplay";
+
+#[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
+pub(crate) const VOICE_CMD_SAY: &str = "say";
+
+#[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
+pub(crate) const VOICE_SAY_ARG_FILE_FORMAT: &str = "--file-format=WAVE";
+
+#[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
+pub(crate) const VOICE_SAY_ARG_DATA_FORMAT: &str = "--data-format=LEI16@22050";
+
+#[cfg(all(not(target_arch = "wasm32"), target_os = "linux"))]
+pub(crate) const VOICE_CMD_ESPEAK_NG: &str = "espeak-ng";
+
+#[cfg(all(not(target_arch = "wasm32"), target_os = "linux"))]
+pub(crate) const VOICE_CMD_ESPEAK: &str = "espeak";
+
+#[cfg(all(not(target_arch = "wasm32"), target_os = "linux"))]
+pub(crate) const VOICE_CMD_SPD_SAY: &str = "spd-say";
+
+#[cfg(all(not(target_arch = "wasm32"), target_os = "linux"))]
+pub(crate) const VOICE_ESPEAK_VOICE_ZH: &str = "zh";
+
+#[cfg(all(not(target_arch = "wasm32"), target_os = "linux"))]
+pub(crate) const VOICE_ESPEAK_VOICE_EN: &str = "en";
+
+#[cfg(all(not(target_arch = "wasm32"), target_os = "windows"))]
+pub(crate) const VOICE_PS_ARG_NO_PROFILE: &str = "-NoProfile";
+
+#[cfg(all(not(target_arch = "wasm32"), target_os = "windows"))]
+pub(crate) const VOICE_PS_ARG_COMMAND: &str = "-Command";
 
 #[cfg(all(not(target_arch = "wasm32"), target_os = "linux"))]
 pub(crate) const VOICE_CMD_PAPLAY: &str = "paplay";
@@ -461,7 +511,7 @@ pub(crate) const ERR_VOICE_NOT_RECORDING: &str = "no active microphone recording
 pub(crate) const ERR_VOICE_API_KEY_MISSING: &str =
     "OpenAI-compatible voice backend requires a non-empty api_key";
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
 pub(crate) const ERR_VOICE_FFMPEG_MISSING: &str = "microphone capture requires `ffmpeg`, `sox`/`rec`, or `sherpa-onnx-microphone-offline` in ~/.euv-agent/bin/voice/, ~/.hermes/tools/, /opt/homebrew/bin, or PATH";
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -900,3 +950,34 @@ pub(crate) const VOICE_ARG_GET_DEFAULT_SINK: &str = "get-default-sink";
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const ERR_VOICE_EMPTY_AUDIO_FILE: &str =
     "audio playback skipped because target audio file is missing or empty";
+
+#[cfg(all(not(target_arch = "wasm32"), target_os = "ios"))]
+pub(crate) const ERR_VOICE_IOS_AUDIO_PLAYBACK: &str = "iOS audio playback requires AVAudioPlayer/AVSpeechSynthesizer native bridge hook; register via register_native_voice_bridge_hooks or use OpenAI-compatible API";
+
+#[cfg(all(not(target_arch = "wasm32"), target_os = "ios"))]
+pub(crate) const ERR_VOICE_IOS_MIC_UNAVAILABLE: &str = "iOS microphone capture requires AVAudioEngine native bridge hook and NSMicrophoneUsageDescription permission";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const ERR_VOICE_OS_TTS_UNAVAILABLE: &str = "OS native speech synthesis is unavailable on this platform; configure an OpenAI-compatible TTS API key or install local ONNX TTS weights";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const ERR_VOICE_SHERPA_TIMEOUT: &str = "warm sherpa-onnx TTS worker timed out";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const ERR_VOICE_SHERPA_PANIC: &str = "warm sherpa-onnx TTS worker panicked";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_SHERPA_MAX_SAMPLES: i32 = 48_000 * 60 * 5;
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_SHERPA_WORKER_TIMEOUT_SECS: u64 = 45;
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_METER_SLICE_MS: u64 = 20;
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_STEM_OS_TTS: &str = "os-tts";
+
+pub(crate) const VOICE_METER_SOURCE_SILENT: u8 = 0;
+pub(crate) const VOICE_METER_SOURCE_MIC: u8 = 1;
+pub(crate) const VOICE_METER_SOURCE_TTS: u8 = 2;

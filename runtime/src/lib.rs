@@ -65,7 +65,7 @@ use std::{
     str::Lines,
     sync::{
         atomic::AtomicU64,
-        mpsc::{Receiver, RecvError, Sender, channel},
+        mpsc::{Receiver, Sender, channel},
     },
     thread::{JoinHandle, Scope, available_parallelism, scope, sleep, spawn, yield_now},
     time::{Instant, SystemTime, UNIX_EPOCH},

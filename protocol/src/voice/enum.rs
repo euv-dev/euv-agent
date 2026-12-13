@@ -96,3 +96,16 @@ pub enum VoiceEarconKind {
     /// Subtle warm descending tap played on instant barge-in interruption.
     BargeIn,
 }
+
+/// Active audio source driving live Voice Call orb telemetry (`Silent`, `Mic`, or `Tts`).
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, Hash, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VoiceAudioMeterSource {
+    /// No active microphone or TTS audio signal.
+    #[default]
+    Silent,
+    /// Live user speech captured from the microphone.
+    Mic,
+    /// Live assistant speech played from Text-to-Speech output.
+    Tts,
+}

@@ -180,10 +180,12 @@ fn live_ai_config_mutation_and_filesystem_hot_reload_update_signals_without_echo
     let _: bool = state.poll_live_config_hot_reload_if_due();
     assert!(!state.poll_live_config_hot_reload_if_due());
     if let Some(data_dir) = cfg_path.parent() {
-        let mut legacy_prefs: UserPreferences = state.get_user_preferences().get_untracked();
-        let _: &mut UserPreferences = legacy_prefs.set_design_scheme("ant".to_string());
-        let legacy_path: PathBuf = data_dir.join("preferences.json");
-        fs::write(&legacy_path, to_string(&legacy_prefs).unwrap()).unwrap();
+        let raw_cfg: String = fs::read_to_string(&cfg_path).unwrap();
+        let mut ext_bundle: ClientConfigBundle = from_str(&raw_cfg).unwrap();
+        let _: &mut UserPreferences = ext_bundle
+            .get_mut_preferences()
+            .set_design_scheme("ant".to_string());
+        fs::write(&cfg_path, to_string(&ext_bundle).unwrap()).unwrap();
         let mcp_path: PathBuf = data_dir.join("mcp.json");
         fs::write(&mcp_path, r#"{"mcpServers":{}}"#).unwrap();
     }

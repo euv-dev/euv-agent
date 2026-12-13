@@ -21,6 +21,8 @@ thread_local! {
     pub(crate) static WEB_AGENT_RAF_LAST_TS: Cell<f64> = const { Cell::new(0.0) };
     /// Cached canvas geometry `(left, top, css_w, css_h, dpr)` maintained by resize and DPR listeners.
     pub(crate) static WEB_AGENT_CACHED_VIEWPORT: Cell<(f64, f64, f64, f64, f32)> = const { Cell::new((0.0, 0.0, 1280.0, 800.0, 1.0)) };
+    /// Last CSS rectangle `(left, top, css_w, css_h)` applied to the `<canvas>` element style.
+    pub(crate) static WEB_AGENT_APPLIED_VIEWPORT_RECT: Cell<(f64, f64, f64, f64)> = const { Cell::new((0.0, 0.0, 0.0, 0.0)) };
     /// Exact integer physical canvas dimensions `(phys_w, phys_h)` reported by `ResizeObserver`.
     pub(crate) static WEB_AGENT_OBSERVED_PHYS_SIZE: Cell<(u32, u32)> = const { Cell::new((0, 0)) };
     /// Dirty flag raised when `WEB_AGENT_CACHED_VIEWPORT` must be applied to the `<canvas>` and `App`.

@@ -220,6 +220,36 @@ fn app_header_export_button_triggers_sanitized_export_and_renders_confirmation_b
     )
     .unwrap();
     let _: FrameStats = settle_app_animations(&mut app);
+    let more_btn_pos: Option<(f32, f32)> = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            for (idx, node) in tree.get_nodes().iter().enumerate() {
+                if !node.get_alive() {
+                    continue;
+                }
+                let matched: bool = node.a11y_props_ref().is_some_and(|a: &A11yProps| {
+                    a.get_role() == A11yRole::Button && a.get_label() == SHELL_BTN_MORE_ACTIONS
+                });
+                if matched {
+                    let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                    if let Some(bounds) = tree.node_screen_bounds(nid) {
+                        return Some((
+                            bounds.get_x() + bounds.get_width() * 0.5,
+                            bounds.get_y() + bounds.get_height() * 0.5,
+                        ));
+                    }
+                }
+            }
+            None
+        },
+        None,
+    );
+    let (mx, my): (f32, f32) = more_btn_pos.expect("More Actions header button must be mounted");
+    let wid: WindowId = app.get_window_state().get_id();
+    let more_ev: PointerEvent = PointerEvent::mouse(mx, my);
+    app.dispatch_window_event(WindowEvent::PointerMove(wid, more_ev));
+    app.dispatch_window_event(WindowEvent::PointerDown(wid, more_ev));
+    app.dispatch_window_event(WindowEvent::PointerUp(wid, more_ev));
+    let _: FrameStats = settle_app_animations(&mut app);
     let export_btn_pos: Option<(f32, f32)> = app.get_scene().with_read(
         |tree: &SceneTree| {
             for (idx, node) in tree.get_nodes().iter().enumerate() {
@@ -243,8 +273,8 @@ fn app_header_export_button_triggers_sanitized_export_and_renders_confirmation_b
         },
         None,
     );
-    let (bx, by): (f32, f32) = export_btn_pos.expect("Export header icon button must be mounted");
-    let wid: WindowId = app.get_window_state().get_id();
+    let (bx, by): (f32, f32) =
+        export_btn_pos.expect("Export button must be visible inside header overflow menu");
     let ev: PointerEvent = PointerEvent::mouse(bx, by);
     app.dispatch_window_event(WindowEvent::PointerMove(wid, ev));
     app.dispatch_window_event(WindowEvent::PointerDown(wid, ev));

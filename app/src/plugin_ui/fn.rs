@@ -98,6 +98,9 @@ fn is_voice_error_notice(notice: &str) -> bool {
         || lower.contains(PUI_VOICE_ERR_DENIED)
         || lower.contains(PUI_VOICE_ERR_UNAVAILABLE)
         || lower.contains(PUI_VOICE_ERR_NOT_FOUND)
+        || lower.contains(PUI_VOICE_ERR_MISSING)
+        || lower.contains(PUI_VOICE_ERR_UNSUPPORTED)
+        || lower.contains(PUI_VOICE_ERR_INVALID)
 }
 
 /// Mounts a compact `FitContent` metadata chip used on model cards and external dynamic plugin views.
@@ -733,6 +736,7 @@ fn mount_minimal_voice_view(state: &AgentClientState, tokens: ThemeTokens) -> No
     let dl_id_sig: Signal<Option<String>> = state.get_voice_downloading_model_id();
     let dl_prog_sig: Signal<String> = state.get_voice_download_progress();
     let notice_sig: Signal<String> = state.get_voice_studio_notice();
+    let voice_notice_sig: Signal<String> = state.get_voice_notice();
     let init_cfg: VoiceConfig = cfg_sig.get_untracked();
     let title_style: Style = style! {
         Text::Size(Length::Number(geo.get_font_heading() + 1.0))
@@ -1037,10 +1041,21 @@ fn mount_minimal_voice_view(state: &AgentClientState, tokens: ThemeTokens) -> No
     };
     let build_notice = move || -> Vec<NodeId> {
         let cur_tok: ThemeTokens = use_live_tokens(tokens);
-        let msg: String = notice_sig.get();
-        if msg.trim().is_empty() {
+        let studio_msg: String = notice_sig.get();
+        let runtime_msg: String = voice_notice_sig.get();
+        let studio_trim: &str = studio_msg.trim();
+        let runtime_trim: &str = runtime_msg.trim();
+        let msg: String = if studio_trim.is_empty() && runtime_trim.is_empty() {
             return Vec::new();
-        }
+        } else if studio_trim.is_empty() {
+            runtime_trim.to_string()
+        } else if runtime_trim.is_empty() || studio_trim == runtime_trim {
+            studio_trim.to_string()
+        } else if is_voice_error_notice(runtime_trim) && !is_voice_error_notice(studio_trim) {
+            runtime_trim.to_string()
+        } else {
+            format!("{studio_trim} · {runtime_trim}")
+        };
         let tone: EuvTone = if is_voice_error_notice(&msg) {
             EuvTone::Destructive
         } else {
@@ -1056,6 +1071,7 @@ fn mount_minimal_voice_view(state: &AgentClientState, tokens: ThemeTokens) -> No
         };
         let on_dismiss = move |_: &Event| {
             let _: bool = notice_sig.set(String::new());
+            let _: bool = voice_notice_sig.set(String::new());
         };
         let dismiss_btn: NodeId = mount_icon_action_btn(
             AppIconGlyph::Close,

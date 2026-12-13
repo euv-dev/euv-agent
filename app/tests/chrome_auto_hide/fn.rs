@@ -370,3 +370,177 @@ fn explorer_file_preview_guards_binary_files_and_multibyte_escape_boundaries() {
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
     let _: Result<(), io::Error> = fs::remove_dir_all(&home);
 }
+
+fn click_a11y_target(app: &mut App, label: &str) -> Rect {
+    let (_, rect): (NodeId, Rect) =
+        find_rect_by_a11y_label(app, label).unwrap_or_else(|| panic!("missing target {label}"));
+    let wid: WindowId = app.get_window_state().get_id();
+    let cx: f32 = rect.get_x() + rect.get_width() * 0.5;
+    let cy: f32 = rect.get_y() + rect.get_height() * 0.5;
+    app.dispatch_window_event(WindowEvent::PointerMove(wid, PointerEvent::mouse(cx, cy)));
+    app.dispatch_window_event(WindowEvent::PointerDown(wid, PointerEvent::mouse(cx, cy)));
+    app.dispatch_window_event(WindowEvent::PointerUp(wid, PointerEvent::mouse(cx, cy)));
+    let _: FrameStats = settle_app_animations(app);
+    rect
+}
+
+#[test]
+fn web_keyboard_height_and_shell_overflow_modal_sheet_and_mobile_padding_branches() {
+    let _guard: MutexGuard<'_, ()> = lock_ui_runtime();
+    assert_eq!(resolve_web_keyboard_event_height(true, true, 334.0), 0.0);
+    assert_eq!(resolve_web_keyboard_event_height(false, false, 334.0), 0.0);
+    assert_eq!(
+        resolve_web_keyboard_event_height(false, true, f32::NAN),
+        0.0
+    );
+    assert_eq!(
+        resolve_web_keyboard_event_height(false, true, f32::INFINITY),
+        0.0
+    );
+    assert_eq!(resolve_web_keyboard_event_height(false, true, -24.0), 0.0);
+    assert!((resolve_web_keyboard_event_height(false, true, 280.0) - 280.0).abs() <= 0.01);
+    let home: PathBuf = make_app_temp_dir("shell-cov-home");
+    let ws: PathBuf = make_app_temp_dir("shell-cov-ws");
+    seed_sample_workspace(&ws);
+    reset_reactive_runtime();
+    let desk_spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1280,
+        800,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (mut desk_app, desk_state): (App, AgentClientState) =
+        create_agent_app_for_platform_with_home(desk_spec, Some(home.join("desk"))).unwrap();
+    let _: FrameStats = settle_app_animations(&mut desk_app);
+    let _: Rect = click_a11y_target(&mut desk_app, SHELL_BTN_NEW_CHAT);
+    desk_state.push_overlay(OverlayLayer::SettingsModal);
+    let _: FrameStats = settle_app_animations(&mut desk_app);
+    let desk_wid: WindowId = desk_app.get_window_state().get_id();
+    desk_app.dispatch_window_event(WindowEvent::Resized(desk_wid, 420, 760, 1.0));
+    let _: FrameStats = settle_app_animations(&mut desk_app);
+    desk_app.dispatch_window_event(WindowEvent::SafeAreaChanged(
+        desk_wid,
+        SafeAreaInsets::new(47.0, 0.0, 34.0, 0.0),
+    ));
+    let _: FrameStats = settle_app_animations(&mut desk_app);
+    desk_app.dispatch_window_event(WindowEvent::Resized(desk_wid, 1280, 800, 1.0));
+    let _: FrameStats = settle_app_animations(&mut desk_app);
+    desk_state.close_overlay(OverlayLayer::SettingsModal);
+    let _: FrameStats = settle_app_animations(&mut desk_app);
+    let _: bool = desk_state.get_left_pane_open().set_if_changed(false);
+    let _: bool = desk_state.get_right_pane_open().set_if_changed(true);
+    let _: FrameStats = settle_app_animations(&mut desk_app);
+    let _: bool = desk_state.get_left_pane_open().set_if_changed(true);
+    let _: FrameStats = settle_app_animations(&mut desk_app);
+    reset_reactive_runtime();
+    let tab_spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::IpadOs,
+        RenderMode::Software,
+        820,
+        1024,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (mut tab_app, tab_state): (App, AgentClientState) =
+        create_agent_app_for_platform_with_home(tab_spec, Some(home.join("tab"))).unwrap();
+    let _: FrameStats = settle_app_animations(&mut tab_app);
+    let _: Rect = click_a11y_target(&mut tab_app, SHELL_BTN_FILES);
+    assert!(tab_state.get_mobile_files_drawer_open().get_untracked());
+    tab_state.close_overlay(OverlayLayer::MobileFilesDrawer);
+    let _: FrameStats = settle_app_animations(&mut tab_app);
+    reset_reactive_runtime();
+    let mut mob_spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::Ios,
+        RenderMode::Software,
+        390,
+        844,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let _: &mut AgentBootSpec = mob_spec.set_safe_area(SafeAreaInsets::new(47.0, 0.0, 34.0, 0.0));
+    let (mut mob_app, mob_state): (App, AgentClientState) =
+        create_agent_app_for_platform_with_home(mob_spec, Some(home.join("mob"))).unwrap();
+    let _: FrameStats = settle_app_animations(&mut mob_app);
+    let _: Rect = click_a11y_target(&mut mob_app, SHELL_BTN_MORE_ACTIONS);
+    let _: Rect = click_a11y_target(&mut mob_app, SHELL_BTN_FILES);
+    assert!(mob_state.get_mobile_files_drawer_open().get_untracked());
+    mob_state.close_overlay(OverlayLayer::MobileFilesDrawer);
+    let _: FrameStats = settle_app_animations(&mut mob_app);
+    let _: Rect = click_a11y_target(&mut mob_app, SHELL_BTN_MORE_ACTIONS);
+    let _: Rect = click_a11y_target(&mut mob_app, SHELL_BTN_PALETTE);
+    assert!(mob_state.get_command_palette_open().get_untracked());
+    mob_state.close_overlay(OverlayLayer::CommandPalette);
+    let _: FrameStats = settle_app_animations(&mut mob_app);
+    let dark_before: bool = mob_state
+        .get_user_preferences()
+        .get_untracked()
+        .is_dark_mode();
+    let _: Rect = click_a11y_target(&mut mob_app, SHELL_BTN_MORE_ACTIONS);
+    let _: Rect = click_a11y_target(&mut mob_app, SHELL_BTN_THEME);
+    assert_ne!(
+        mob_state
+            .get_user_preferences()
+            .get_untracked()
+            .is_dark_mode(),
+        dark_before
+    );
+    let _: Rect = click_a11y_target(&mut mob_app, SHELL_BTN_MORE_ACTIONS);
+    let _: Rect = click_a11y_target(&mut mob_app, SHELL_BTN_THEME);
+    assert_eq!(
+        mob_state
+            .get_user_preferences()
+            .get_untracked()
+            .is_dark_mode(),
+        dark_before
+    );
+    let _: Rect = click_a11y_target(&mut mob_app, SHELL_BTN_MORE_ACTIONS);
+    let mob_wid: WindowId = mob_app.get_window_state().get_id();
+    mob_app.dispatch_window_event(WindowEvent::PointerDown(
+        mob_wid,
+        PointerEvent::mouse(12.0, 420.0),
+    ));
+    mob_app.dispatch_window_event(WindowEvent::PointerUp(
+        mob_wid,
+        PointerEvent::mouse(12.0, 420.0),
+    ));
+    let _: FrameStats = settle_app_animations(&mut mob_app);
+    assert!(find_rect_by_a11y_label(&mob_app, SHELL_BTN_EXPORT).is_none());
+    let _: Rect = click_a11y_target(&mut mob_app, SHELL_BTN_MORE_ACTIONS);
+    let (menu_nid, _): (NodeId, Rect) =
+        find_rect_by_a11y_label(&mob_app, "Header Actions Menu").expect("overflow menu card");
+    mob_app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            let _: Vec<(EventHandler, Event)> = tree.update_focus(Some(menu_nid));
+        },
+        (),
+    );
+    mob_app.dispatch_window_event(WindowEvent::KeyDown(
+        mob_wid,
+        KeyEvent::new(KeyCode::Escape, Modifiers::default(), false),
+    ));
+    let _: FrameStats = settle_app_animations(&mut mob_app);
+    assert!(find_rect_by_a11y_label(&mob_app, SHELL_BTN_EXPORT).is_none());
+    let _: bool = mob_state
+        .get_mobile_pane()
+        .set_if_changed(MobileWorkspacePane::History);
+    let _: FrameStats = settle_app_animations(&mut mob_app);
+    mob_app.dispatch_window_event(WindowEvent::SafeAreaChanged(
+        mob_wid,
+        SafeAreaInsets::new(59.0, 0.0, 34.0, 0.0),
+    ));
+    let _: FrameStats = settle_app_animations(&mut mob_app);
+    let _: bool = mob_state
+        .get_mobile_pane()
+        .set_if_changed(MobileWorkspacePane::Tools);
+    mob_state.select_plugin_view(VIEW_ID_BUILTIN_SCHEDULES);
+    let _: FrameStats = settle_app_animations(&mut mob_app);
+    mob_app.dispatch_window_event(WindowEvent::SafeAreaChanged(
+        mob_wid,
+        SafeAreaInsets::new(47.0, 0.0, 34.0, 0.0),
+    ));
+    let _: FrameStats = settle_app_animations(&mut mob_app);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&home);
+}

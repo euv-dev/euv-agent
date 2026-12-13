@@ -136,8 +136,16 @@ pub fn create_agent_app_with_viewport(
             resolve_persistent_home_dir()
         }
     };
-    let state: AgentClientState =
-        AgentClientState::initialize(workspace_root, user_home, dev_platform, permission_mode);
+    let state: AgentClientState = if headless {
+        AgentClientState::initialize(workspace_root, user_home, dev_platform, permission_mode)
+    } else {
+        AgentClientState::initialize_deferred(
+            workspace_root,
+            user_home,
+            dev_platform,
+            permission_mode,
+        )
+    };
     let mount_state: AgentClientState = state.clone();
     let _: NodeId = app.mount(move || {
         view! {
@@ -644,6 +652,135 @@ pub fn resolve_web_viewport_dims(
     )
 }
 
+/// Computes the soft-keyboard height reported in `SystemEvent::KeyboardVisibilityChanged` on Web targets so viewport-shrinking browsers never subtract keyboard height twice.
+///
+/// # Arguments
+///
+/// - `bool` - Whether the `<canvas>` height already tracks `window.visualViewport.height`.
+/// - `bool` - Whether the browser soft keyboard is currently open.
+/// - `f32` - Measured delta `innerHeight - visualViewport.height` in CSS pixels.
+///
+/// # Returns
+///
+/// - `f32` - Effective keyboard height padding (`0.0` when the canvas already tracks `visualViewport.height`).
+#[must_use]
+pub fn resolve_web_keyboard_event_height(
+    canvas_tracks_visual_viewport: bool,
+    visible: bool,
+    kb_delta: f32,
+) -> f32 {
+    if canvas_tracks_visual_viewport {
+        return 0.0;
+    }
+    if !visible || !kb_delta.is_finite() {
+        return 0.0;
+    }
+    kb_delta.max(0.0)
+}
+
+/// Reads the browser's live `visualViewport` scroll offset `(offsetLeft, offsetTop)` when not pinch-zoomed.
+///
+/// # Arguments
+///
+/// - `&Window` - Active browser window object.
+///
+/// # Returns
+///
+/// - `(f64, f64)` - Non-negative `(offset_left, offset_top)` in CSS pixels.
+#[cfg(target_arch = "wasm32")]
+fn web_agent_read_visual_viewport_offset(win: &Window) -> (f64, f64) {
+    if let Ok(vv) = Reflect::get(win.as_ref(), &JsValue::from_str(WEB_PROP_VISUAL_VIEWPORT))
+        && !vv.is_null()
+        && !vv.is_undefined()
+    {
+        let vv_scale: f64 = Reflect::get(&vv, &JsValue::from_str(WEB_PROP_SCALE))
+            .ok()
+            .and_then(|val: JsValue| val.as_f64())
+            .filter(|scale_val: &f64| scale_val.is_finite() && *scale_val > 0.0)
+            .unwrap_or(1.0);
+        if vv_scale <= WEB_PINCH_ZOOM_THRESHOLD {
+            let off_left: f64 = Reflect::get(&vv, &JsValue::from_str(WEB_PROP_OFFSET_LEFT))
+                .ok()
+                .and_then(|val: JsValue| val.as_f64())
+                .filter(|val: &f64| val.is_finite())
+                .map(|val: f64| val.max(0.0))
+                .unwrap_or(0.0);
+            let off_top: f64 = Reflect::get(&vv, &JsValue::from_str(WEB_PROP_OFFSET_TOP))
+                .ok()
+                .and_then(|val: JsValue| val.as_f64())
+                .filter(|val: &f64| val.is_finite())
+                .map(|val: f64| val.max(0.0))
+                .unwrap_or(0.0);
+            return (off_left, off_top);
+        }
+    }
+    (0.0, 0.0)
+}
+
+/// Pins the `<canvas>` CSS `left`, `top`, `width`, and `height` onto the live `visualViewport` rectangle so iOS Safari keyboard scroll shifts never clip the header or drift pointer coordinates.
+///
+/// # Arguments
+///
+/// - `&HtmlCanvasElement` - Active full-viewport canvas element.
+/// - `f64` - Visual viewport horizontal offset in CSS pixels.
+/// - `f64` - Visual viewport vertical offset in CSS pixels.
+/// - `f64` - Visual viewport width in CSS pixels.
+/// - `f64` - Visual viewport height in CSS pixels.
+///
+/// # Returns
+///
+/// - `bool` - `true` when any CSS box property changed.
+#[cfg(target_arch = "wasm32")]
+fn web_agent_sync_canvas_css_rect(
+    canvas: &HtmlCanvasElement,
+    left: f64,
+    top: f64,
+    css_w: f64,
+    css_h: f64,
+) -> bool {
+    let prev: (f64, f64, f64, f64) = WEB_AGENT_APPLIED_VIEWPORT_RECT.with(Cell::get);
+    let changed: bool = (prev.0 - left).abs() > 0.25
+        || (prev.1 - top).abs() > 0.25
+        || (prev.2 - css_w).abs() > 0.25
+        || (prev.3 - css_h).abs() > 0.25;
+    if !changed {
+        return false;
+    }
+    if let Ok(style_val) = Reflect::get(canvas.as_ref(), &JsValue::from_str(WEB_IME_ATTR_STYLE))
+        && !style_val.is_null()
+        && !style_val.is_undefined()
+    {
+        let left_css: String = format!("{left:.2}px");
+        let top_css: String = format!("{top:.2}px");
+        let w_css: String = format!("{css_w:.2}px");
+        let h_css: String = format!("{css_h:.2}px");
+        let _: Result<bool, JsValue> = Reflect::set(
+            &style_val,
+            &JsValue::from_str(WEB_CSS_PROP_LEFT),
+            &JsValue::from_str(&left_css),
+        );
+        let _: Result<bool, JsValue> = Reflect::set(
+            &style_val,
+            &JsValue::from_str(WEB_CSS_PROP_TOP),
+            &JsValue::from_str(&top_css),
+        );
+        let _: Result<bool, JsValue> = Reflect::set(
+            &style_val,
+            &JsValue::from_str(WEB_CSS_PROP_WIDTH),
+            &JsValue::from_str(&w_css),
+        );
+        let _: Result<bool, JsValue> = Reflect::set(
+            &style_val,
+            &JsValue::from_str(WEB_CSS_PROP_HEIGHT),
+            &JsValue::from_str(&h_css),
+        );
+    }
+    WEB_AGENT_APPLIED_VIEWPORT_RECT.with(|cell: &Cell<(f64, f64, f64, f64)>| {
+        cell.set((left, top, css_w, css_h));
+    });
+    true
+}
+
 /// Reads the browser's live CSS viewport `(width, height)`, preferring `visualViewport` (when not pinch-zoomed) and `documentElement` client dimensions before `innerWidth`/`innerHeight`.
 ///
 /// # Arguments
@@ -715,12 +852,13 @@ fn web_agent_read_window_css_viewport(win: &Window) -> (f64, f64) {
 #[cfg(target_arch = "wasm32")]
 fn web_agent_query_initial_viewport(win: &Window) -> (f64, f64, f64, f64, f32) {
     let (css_w, css_h): (f64, f64) = web_agent_read_window_css_viewport(win);
+    let (off_left, off_top): (f64, f64) = web_agent_read_visual_viewport_offset(win);
     let (_, _, _, _, dpr): (u32, u32, u32, u32, f32) =
         resolve_web_viewport_dims(css_w, css_h, win.device_pixel_ratio());
-    (0.0, 0.0, css_w, css_h, dpr)
+    (off_left, off_top, css_w, css_h, dpr)
 }
 
-/// Refreshes `WEB_AGENT_CACHED_VIEWPORT` from DOM resize or DPR changes and flags the viewport dirty when metrics change.
+/// Refreshes `WEB_AGENT_CACHED_VIEWPORT` from DOM resize, visualViewport scroll, or DPR changes and flags the viewport dirty when metrics change.
 ///
 /// # Arguments
 ///
@@ -733,12 +871,13 @@ fn web_agent_query_initial_viewport(win: &Window) -> (f64, f64, f64, f64, f32) {
 #[cfg(target_arch = "wasm32")]
 fn web_agent_refresh_cached_viewport(win: &Window, canvas: &HtmlCanvasElement) -> bool {
     let (win_w, win_h): (f64, f64) = web_agent_read_window_css_viewport(win);
+    let (vv_left, vv_top): (f64, f64) = web_agent_read_visual_viewport_offset(win);
     let (left, top, css_w, css_h): (f64, f64, f64, f64) = if win_w.is_finite()
         && win_w >= WEB_AGENT_MIN_CSS_DIM
         && win_h.is_finite()
         && win_h >= WEB_AGENT_MIN_CSS_DIM
     {
-        (0.0, 0.0, win_w, win_h)
+        (vv_left, vv_top, win_w, win_h)
     } else {
         let rect: DomRect = canvas.get_bounding_client_rect();
         let rect_w: f64 = if rect.width().is_finite() && rect.width() >= WEB_AGENT_MIN_CSS_DIM {
@@ -781,8 +920,9 @@ fn web_agent_refresh_cached_viewport(win: &Window, canvas: &HtmlCanvasElement) -
 /// - `bool` - `true` when physical canvas dimensions or DPI scale changed.
 #[cfg(target_arch = "wasm32")]
 fn web_agent_apply_cached_viewport(canvas: &HtmlCanvasElement) -> bool {
-    let (_, _, css_w, css_h, dpr): (f64, f64, f64, f64, f32) =
+    let (left, top, css_w, css_h, dpr): (f64, f64, f64, f64, f32) =
         WEB_AGENT_CACHED_VIEWPORT.with(Cell::get);
+    let css_changed: bool = web_agent_sync_canvas_css_rect(canvas, left, top, css_w, css_h);
     let safe_dpr: f32 = clamp_viewport_scale(dpr).clamp(WEB_AGENT_DPR_MIN, WEB_AGENT_DPR_MAX);
     let est_w: u32 = compute_lossless_physical_dim(css_w, safe_dpr);
     let est_h: u32 = compute_lossless_physical_dim(css_h, safe_dpr);
@@ -798,10 +938,10 @@ fn web_agent_apply_cached_viewport(canvas: &HtmlCanvasElement) -> bool {
         ViewportMetrics::from_exact(css_w, css_h, phys_w, phys_h, safe_dpr);
     WEB_AGENT_RUNTIME.with(|slot: &RefCell<Option<(App, AgentClientState)>>| {
         let Ok(mut borrow) = slot.try_borrow_mut() else {
-            return false;
+            return css_changed;
         };
         let Some((app, _)) = borrow.as_mut() else {
-            return false;
+            return css_changed;
         };
         let ws: WindowState = app.get_window_state();
         let prev_metrics: ViewportMetrics = ViewportMetrics::from_exact(
@@ -815,7 +955,7 @@ fn web_agent_apply_cached_viewport(canvas: &HtmlCanvasElement) -> bool {
             || canvas.width() != phys_w
             || canvas.height() != phys_h;
         if !size_diff {
-            return false;
+            return css_changed;
         }
         if canvas.width() != phys_w {
             canvas.set_width(phys_w);
@@ -1720,24 +1860,38 @@ fn web_agent_attach_system_listeners(win: &Window, doc: &Document, canvas: &Html
     {
         let win_vv: Window = win.clone();
         let vv_obj: JsValue = vv_val;
-        let on_vv_resize: Closure<dyn FnMut(JsValue)> = Closure::wrap(Box::new(move |_: JsValue| {
+        let on_vv_change: Closure<dyn FnMut(JsValue)> = Closure::wrap(Box::new(move |_: JsValue| {
             let inner_h: f32 = win_vv
                 .inner_height()
                 .ok()
                 .and_then(|val: JsValue| val.as_f64())
                 .unwrap_or(0.0) as f32;
+            let vv_scale: f64 = Reflect::get(&vv_obj, &JsValue::from_str(WEB_PROP_SCALE))
+                .ok()
+                .and_then(|val: JsValue| val.as_f64())
+                .filter(|val: &f64| val.is_finite() && *val > 0.0)
+                .unwrap_or(1.0);
             let h_key: JsValue = JsValue::from_str(WEB_PROP_HEIGHT);
             let vv_h: f32 = Reflect::get(&vv_obj, &h_key)
                 .ok()
                 .and_then(|val: JsValue| val.as_f64())
                 .unwrap_or(f64::from(inner_h)) as f32;
-            let kb_delta: f32 = (inner_h - vv_h).max(0.0);
+            let not_zoomed: bool = vv_scale <= WEB_PINCH_ZOOM_THRESHOLD;
+            let canvas_tracks_vv: bool = not_zoomed && f64::from(vv_h) >= WEB_AGENT_MIN_CSS_DIM;
+            let kb_delta: f32 = if not_zoomed {
+                (inner_h - vv_h).max(0.0)
+            } else {
+                0.0
+            };
             let visible: bool = kb_delta >= WEB_KEYBOARD_MIN_DELTA_PX;
-            let height: f32 = if visible { kb_delta } else { 0.0 };
+            let height: f32 =
+                resolve_web_keyboard_event_height(canvas_tracks_vv, visible, kb_delta);
             web_agent_dispatch_system_event(SystemEvent::KeyboardVisibilityChanged {
                 visible,
                 height,
             });
+            WEB_AGENT_OBSERVER_HAS_RECT.with(|flag: &Cell<bool>| flag.set(false));
+            web_agent_schedule_viewport_resize(&win_vv);
             if web_agent_sync_safe_area() {
                 web_agent_mark_needs_frame();
             }
@@ -1745,9 +1899,13 @@ fn web_agent_attach_system_listeners(win: &Window, doc: &Document, canvas: &Html
             as Box<dyn FnMut(JsValue)>);
         drop(vv_target.add_event_listener_with_callback(
             WEB_EVENT_RESIZE,
-            on_vv_resize.as_ref().unchecked_ref(),
+            on_vv_change.as_ref().unchecked_ref(),
         ));
-        on_vv_resize.forget();
+        drop(vv_target.add_event_listener_with_callback(
+            WEB_EVENT_SCROLL,
+            on_vv_change.as_ref().unchecked_ref(),
+        ));
+        on_vv_change.forget();
     }
 }
 
@@ -1772,13 +1930,21 @@ fn web_agent_tick_and_present(dt_secs: f32, force_present: bool) -> bool {
             return false;
         };
         let runtime_changed: bool = state.poll_mobile_runtime();
+        let voice_call_active: bool = state.get_voice_call_open().get_untracked()
+            && !state.get_voice_call_minimized().get_untracked();
+        let orb_ticked: bool = if voice_call_active {
+            state.tick_voice_call_audio_frame(dt_secs)
+        } else {
+            false
+        };
         let has_render_work: bool = app.has_active_animations()
             || app.has_active_scroll_motion()
             || app.has_dirty_scene()
             || app.get_idle_badge_paint_pending();
         let dirty: bool = WEB_AGENT_NEEDS_FRAME.with(|flag: &Cell<bool>| flag.replace(false))
             || is_frame_needed();
-        let needs_step: bool = (force_present || runtime_changed) || (has_render_work || dirty);
+        let needs_step: bool =
+            (force_present || runtime_changed) || (has_render_work || dirty) || orb_ticked;
         if needs_step {
             let _: Result<FrameStats, PlatformError> = app.step_game_frame(dt_secs);
         }
@@ -1788,6 +1954,7 @@ fn web_agent_tick_and_present(dt_secs: f32, force_present: bool) -> bool {
             || app.has_active_scroll_motion()
             || app.has_dirty_scene()
             || app.get_idle_badge_paint_pending()
+            || voice_call_active
             || state.has_pending_mobile_runtime_work()
             || WEB_AGENT_NEEDS_FRAME.with(Cell::get)
             || WEB_AGENT_PENDING_RESIZE.with(Cell::get)
@@ -1890,6 +2057,7 @@ pub fn mount_euv_agent_web() {
     let canvas_down: HtmlCanvasElement = canvas.clone();
     let on_down: Closure<dyn FnMut(web_sys::PointerEvent)> =
         Closure::wrap(Box::new(move |ev: web_sys::PointerEvent| {
+            web_tts_unlock_audio();
             if ev.pointer_type() == WEB_PTR_TYPE_TOUCH {
                 WEB_AGENT_LAST_TOUCH_TS_MS.with(|cell: &Cell<f64>| cell.set(ev.time_stamp()));
             }
@@ -1908,6 +2076,7 @@ pub fn mount_euv_agent_web() {
     let canvas_up: HtmlCanvasElement = canvas.clone();
     let on_up: Closure<dyn FnMut(web_sys::PointerEvent)> =
         Closure::wrap(Box::new(move |ev: web_sys::PointerEvent| {
+            web_tts_unlock_audio();
             ev.stop_propagation();
             if ev.pointer_type() == WEB_PTR_TYPE_TOUCH {
                 WEB_AGENT_LAST_TOUCH_TS_MS.with(|cell: &Cell<f64>| cell.set(ev.time_stamp()));
@@ -1957,6 +2126,19 @@ pub fn mount_euv_agent_web() {
         on_win_cancel.as_ref().unchecked_ref(),
     ));
     on_win_cancel.forget();
+    let on_touch_gesture: Closure<dyn FnMut(JsValue)> = Closure::wrap(Box::new(move |_: JsValue| {
+        web_tts_unlock_audio();
+    })
+        as Box<dyn FnMut(JsValue)>);
+    drop(win.add_event_listener_with_callback(
+        WEB_EVENT_TOUCH_START,
+        on_touch_gesture.as_ref().unchecked_ref(),
+    ));
+    drop(win.add_event_listener_with_callback(
+        WEB_EVENT_TOUCH_END,
+        on_touch_gesture.as_ref().unchecked_ref(),
+    ));
+    on_touch_gesture.forget();
     let on_touch_cancel: Closure<dyn FnMut(JsValue)> = Closure::wrap(Box::new(move |_: JsValue| {
         web_agent_queue_pointer_cancel(0);
     })
@@ -1997,6 +2179,7 @@ pub fn mount_euv_agent_web() {
     on_wheel.forget();
     let on_key: Closure<dyn FnMut(KeyboardEvent)> =
         Closure::wrap(Box::new(move |ev: KeyboardEvent| {
+            web_tts_unlock_audio();
             let key: String = ev.key();
             if WEB_AGENT_IME_COMPOSING.with(Cell::get)
                 || web_is_ime_composition_key(ev.is_composing(), &key, ev.key_code())
@@ -2072,6 +2255,10 @@ pub fn mount_euv_agent_web() {
     {
         drop(vv_target.add_event_listener_with_callback(
             WEB_EVENT_RESIZE,
+            on_resize.as_ref().unchecked_ref(),
+        ));
+        drop(vv_target.add_event_listener_with_callback(
+            WEB_EVENT_SCROLL,
             on_resize.as_ref().unchecked_ref(),
         ));
     }
