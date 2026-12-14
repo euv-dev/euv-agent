@@ -61,9 +61,14 @@ fn benchmark_desktop_and_mobile_frame_latency_and_streaming_placeholder() {
             "PERF {:?} {}x{} avg_view_frame_ms={avg_active_ms:.3} avg_static_idle_ms={avg_idle_ms:.3}",
             platform, w, h
         );
+        let max_avg_active_ms: f64 = if env::var_os("LLVM_PROFILE_FILE").is_some() {
+            400.0
+        } else {
+            100.0
+        };
         assert!(
-            avg_active_ms < 100.0,
-            "Frame latency too slow on {:?}: avg={avg_active_ms:.2}ms",
+            avg_active_ms < max_avg_active_ms,
+            "Frame latency too slow on {:?}: avg={avg_active_ms:.2}ms (limit={max_avg_active_ms:.1}ms)",
             platform
         );
     }
