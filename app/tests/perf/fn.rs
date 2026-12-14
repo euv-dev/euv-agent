@@ -694,3 +694,141 @@ fn streaming_call_events_publish_one_batched_snapshot_per_poll() {
     reset_reactive_runtime();
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
 }
+
+#[test]
+fn benchmark_chat_message_fingerprint_zero_alloc_across_200_rich_messages() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let theme_key: ThemeKey = ThemeTokens::default().key();
+    let mut messages: Vec<ChatMessageData> = Vec::with_capacity(200);
+    let mut blocks_map: Vec<Vec<DynamicUiBlock>> = Vec::with_capacity(200);
+    let mut reasonings: Vec<String> = Vec::with_capacity(200);
+    let mut timelines: Vec<Vec<ChatTimelineSegment>> = Vec::with_capacity(200);
+    let mut calls: Vec<AgentCallRecord> = Vec::with_capacity(400);
+    for idx in 0..200usize {
+        let msg_id: String = format!("fp-msg-{idx}");
+        messages.push(ChatMessageData::new(
+            msg_id.clone(),
+            ChatRole::Assistant,
+            "Agent".to_string(),
+            format!("Rendered message body #{idx} with markdown payload."),
+            "12:00:00".to_string(),
+        ));
+        blocks_map.push(vec![DynamicUiBlock::Callout {
+            title: format!("Notice {idx}"),
+            description: "Structured dynamic block payload".to_string(),
+            tone: DynamicTone::Primary,
+        }]);
+        reasonings.push(format!("Step-by-step reasoning trace for turn {idx}"));
+        timelines.push(vec![
+            ChatTimelineSegment::Reasoning {
+                text: format!("Reasoning step {idx}"),
+            },
+            ChatTimelineSegment::Call {
+                call_id: format!("fp-call-{idx}-0"),
+            },
+            ChatTimelineSegment::DynamicBlock { block_index: 0 },
+            ChatTimelineSegment::Text {
+                markdown: format!("Final prose answer #{idx}"),
+            },
+        ]);
+        for c in 0..2usize {
+            let mut rec: AgentCallRecord = AgentCallRecord::new(
+                format!("fp-call-{idx}-{c}"),
+                AgentCallCategory::ToolCall,
+                "builtin".to_string(),
+                "read_file".to_string(),
+                "{}".to_string(),
+                AgentCallStatus::Succeeded,
+            );
+            let _: &mut AgentCallRecord = rec.set_message_id(msg_id.clone());
+            calls.push(rec);
+        }
+    }
+    let mut grouped: Vec<Vec<&AgentCallRecord>> = Vec::with_capacity(200);
+    for idx in 0..200usize {
+        grouped.push(vec![&calls[idx * 2], &calls[idx * 2 + 1]]);
+    }
+    let started: Instant = Instant::now();
+    let mut xor_fp: u64 = 0;
+    begin_test_allocations();
+    for idx in 0..200usize {
+        let fp: u64 = compute_chat_message_render_fingerprint(
+            &messages[idx],
+            Some(&blocks_map[idx]),
+            Some(&reasonings[idx]),
+            Some(&timelines[idx]),
+            &grouped[idx],
+            (true, true, true, false),
+            theme_key,
+        );
+        xor_fp ^= fp;
+    }
+    let allocations: usize = end_test_allocations();
+    let elapsed_ms: f64 = started.elapsed().as_secs_f64() * 1000.0;
+    println!(
+        "PERF fingerprint_200_rich_allocations={allocations} elapsed_ms={elapsed_ms:.3} xor_fp={xor_fp:#x}"
+    );
+    assert_ne!(xor_fp, 0);
+    assert_eq!(
+        allocations, 0,
+        "message fingerprinting must allocate zero heap buffers across 200 rich messages: {allocations}"
+    );
+}
+
+#[test]
+fn benchmark_sse_streaming_500_deltas_incremental_allocations() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    reset_reactive_runtime();
+    let ws: PathBuf = make_app_temp_dir("perf-sse-500-deltas");
+    seed_sample_workspace(&ws);
+    let (mut app, state): (App, AgentClientState) = create_agent_app_with_viewport(
+        true,
+        RenderMode::Software,
+        1280,
+        900,
+        1.0,
+        ws.clone(),
+        PermissionMode::Yolo,
+    )
+    .unwrap();
+    let _: FrameStats = settle_app_animations(&mut app);
+    let (tx, rx): (Sender<LlmStreamEvent>, Receiver<LlmStreamEvent>) = channel();
+    let generation: u64 = state.get_active_llm_generation().get();
+    *state.pending_llm_rx.borrow_mut() = Some((generation, rx));
+    let _: bool = state.get_composer_streaming().set(true);
+    let _: Result<(), SendError<LlmStreamEvent>> = tx.send(LlmStreamEvent::ReasoningDelta(
+        "Completed multi-paragraph reasoning trace ".repeat(24),
+    ));
+    let _: bool = state.poll_pending_llm_turn();
+    let _: Result<(), SendError<LlmStreamEvent>> =
+        tx.send(LlmStreamEvent::Delta("Initial prose prefix ".repeat(12)));
+    let _: bool = state.poll_pending_llm_turn();
+    let _: FrameStats = app.step_frame().unwrap();
+
+    let started: Instant = Instant::now();
+    begin_test_allocations();
+    for step in 0..500usize {
+        let chunk: String = format!("tok{step:03} ");
+        let _: Result<(), SendError<LlmStreamEvent>> = tx.send(LlmStreamEvent::Delta(chunk));
+        let changed: bool = state.poll_pending_llm_turn();
+        assert!(changed);
+    }
+    let allocations: usize = end_test_allocations();
+    let elapsed_ms: f64 = started.elapsed().as_secs_f64() * 1000.0;
+    let final_len: usize = state.get_streaming_msg_content().get_untracked().len();
+    let timeline_len: usize = state.get_streaming_timeline().get_untracked().len();
+    println!(
+        "PERF sse_500_deltas_allocations={allocations} elapsed_ms={elapsed_ms:.3} final_len={final_len} timeline_len={timeline_len}"
+    );
+    assert!(final_len > 3_500);
+    assert_eq!(timeline_len, 2);
+    assert!(
+        allocations <= 35_000,
+        "500 incremental SSE deltas exceeded linear allocation budget: {allocations}"
+    );
+    drop(tx);
+    let _: bool = state.poll_pending_llm_turn();
+    drop(app);
+    reset_reactive_runtime();
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}

@@ -47,6 +47,7 @@ use std::{
     collections::{BTreeMap, BTreeSet, HashMap, hash_map::DefaultHasher},
     f32::consts::{PI, TAU},
     ffi::OsStr,
+    fmt::{self, Debug},
     fs,
     hash::{Hash, Hasher},
     io::Read,

@@ -127,3 +127,9 @@ pub struct TopologyFullscreenModal {
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
 }
+
+/// Zero-allocation [`fmt::Write`] sink forwarding formatted bytes directly into a [`DefaultHasher`].
+pub(crate) struct HasherFmtSink<'a> {
+    /// Target hasher receiving formatted byte slices without intermediate heap buffers.
+    pub(crate) hasher: &'a mut DefaultHasher,
+}
