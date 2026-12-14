@@ -3645,17 +3645,11 @@ impl AgentClientState {
                         }
                         if completed_outcome.is_none() {
                             let is_foreground: bool = tid.as_str() == active_id.as_str();
-                            let streaming_text_snap: String =
-                                if is_foreground && (has_delta || has_calls) {
-                                    run.get_streaming_text().clone()
-                                } else {
-                                    String::new()
-                                };
-                            let streaming_reasoning_snap: String = if is_foreground && has_reasoning
+                            let streaming_text_snap: Option<String> = if is_foreground && has_calls
                             {
-                                run.get_streaming_reasoning().clone()
+                                Some(run.get_streaming_text().clone())
                             } else {
-                                String::new()
+                                None
                             };
                             let live_calls_snap: Vec<AgentCallRecord> =
                                 if is_foreground && has_calls {
@@ -3669,11 +3663,16 @@ impl AgentClientState {
                                 } else {
                                     Vec::new()
                                 };
-                            let live_timeline_snap: Vec<ChatTimelineSegment> =
-                                if is_foreground && timeline_changed {
-                                    run.get_live_timeline().clone()
+                            let needs_full_timeline_snap: bool = if has_calls || has_blocks {
+                                true
+                            } else {
+                                has_delta && has_reasoning
+                            };
+                            let live_timeline_snap: Option<Vec<ChatTimelineSegment>> =
+                                if is_foreground && timeline_changed && needs_full_timeline_snap {
+                                    Some(run.get_live_timeline().clone())
                                 } else {
-                                    Vec::new()
+                                    None
                                 };
                             live_tick_opt = Some(LiveThreadTick {
                                 thread_id: tid.clone(),
@@ -3685,7 +3684,6 @@ impl AgentClientState {
                                 live_metrics_update: live_metrics_update.take(),
                                 newly_mounted_blocks: take(&mut newly_mounted_blocks),
                                 streaming_text_snap,
-                                streaming_reasoning_snap,
                                 live_calls_snap,
                                 streaming_dynamic_blocks_snap,
                                 live_timeline_snap,
@@ -3735,7 +3733,6 @@ impl AgentClientState {
                     live_metrics_update,
                     newly_mounted_blocks,
                     streaming_text_snap,
-                    streaming_reasoning_snap,
                     live_calls_snap,
                     streaming_dynamic_blocks_snap,
                     live_timeline_snap,
@@ -3820,19 +3817,22 @@ impl AgentClientState {
                         || !reasoning_chunk.is_empty()
                         || has_call_events
                         || has_new_dynamic_blocks;
-                    let text_for_cp: String = if has_call_events {
-                        streaming_text_snap.clone()
-                    } else {
-                        String::new()
-                    };
+                    let text_for_cp: String = streaming_text_snap.unwrap_or_default();
                     let calls_count_for_cp: usize = live_calls_snap.len();
                     if !delta_chunk.is_empty() {
-                        let _: bool = self.get_streaming_msg_content().set(streaming_text_snap);
+                        let _: bool =
+                            self.get_streaming_msg_content().update(|buf: &mut String| {
+                                buf.push_str(&delta_chunk);
+                                true
+                            });
                     }
                     if !reasoning_chunk.is_empty() {
-                        let _: bool = self
-                            .get_streaming_reasoning_content()
-                            .set(streaming_reasoning_snap);
+                        let _: bool =
+                            self.get_streaming_reasoning_content()
+                                .update(|buf: &mut String| {
+                                    buf.push_str(&reasoning_chunk);
+                                    true
+                                });
                     }
                     if has_call_events {
                         let _: bool = self.get_streaming_call_records().set(live_calls_snap);
@@ -3847,8 +3847,20 @@ impl AgentClientState {
                             }
                         }
                     }
-                    if timeline_changed {
-                        let _: bool = self.get_streaming_timeline().set(live_timeline_snap);
+                    if let Some(full_timeline) = live_timeline_snap {
+                        let _: bool = self.get_streaming_timeline().set(full_timeline);
+                    } else if timeline_changed {
+                        let _: bool = self.get_streaming_timeline().update(
+                            |tl: &mut Vec<ChatTimelineSegment>| {
+                                if !reasoning_chunk.is_empty() {
+                                    push_timeline_reasoning_delta(tl, &reasoning_chunk);
+                                }
+                                if !delta_chunk.is_empty() {
+                                    push_timeline_text_delta(tl, &delta_chunk);
+                                }
+                                true
+                            },
+                        );
                     }
                     if had_events {
                         self.refresh_composer_telemetry();

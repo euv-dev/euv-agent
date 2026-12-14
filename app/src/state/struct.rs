@@ -148,16 +148,14 @@ pub(crate) struct LiveThreadTick {
     pub(crate) live_metrics_update: Option<CoordinationMetrics>,
     /// Newly mounted live [`DynamicUiBlock`] instances emitted during this poll cycle.
     pub(crate) newly_mounted_blocks: Vec<DynamicUiBlock>,
-    /// Full accumulated reply Markdown snapshot for this thread after applying `delta_chunk`.
-    pub(crate) streaming_text_snap: String,
-    /// Full accumulated thinking/reasoning snapshot for this thread after applying `reasoning_chunk`.
-    pub(crate) streaming_reasoning_snap: String,
+    /// Full accumulated reply Markdown snapshot populated only when checkpointing call events.
+    pub(crate) streaming_text_snap: Option<String>,
     /// Full accumulated live call records snapshot for this thread.
     pub(crate) live_calls_snap: Vec<AgentCallRecord>,
     /// Full accumulated live dynamically mounted UI blocks snapshot for this thread.
     pub(crate) streaming_dynamic_blocks_snap: Vec<DynamicUiBlock>,
-    /// Full accumulated chronological timeline snapshot for this thread.
-    pub(crate) live_timeline_snap: Vec<ChatTimelineSegment>,
+    /// Full accumulated chronological timeline snapshot populated only on structural or mixed-delta ticks.
+    pub(crate) live_timeline_snap: Option<Vec<ChatTimelineSegment>>,
     /// Concise live stage or active tool hint for the sidebar badge.
     pub(crate) active_tool_hint: String,
     /// Live elapsed wall-clock seconds since this thread turn began.

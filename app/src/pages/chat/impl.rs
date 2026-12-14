@@ -117,3 +117,22 @@ impl TopologyFullscreenModal {
         render_topology_fullscreen_modal(state, self.get_tokens())
     }
 }
+
+/// Zero-allocation [`fmt::Write`] implementation for [`HasherFmtSink`].
+impl fmt::Write for HasherFmtSink<'_> {
+    /// Streams formatted UTF-8 slices directly into the inner [`DefaultHasher`].
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Sink instance holding the mutable hasher reference.
+    /// - `&str` - Formatted UTF-8 chunk emitted by `write!`.
+    ///
+    /// # Returns
+    ///
+    /// - `fmt::Result` - Always `Ok(())`.
+    fn write_str(&mut self, chunk: &str) -> fmt::Result {
+        let Self { hasher } = self;
+        hasher.write(chunk.as_bytes());
+        Ok(())
+    }
+}

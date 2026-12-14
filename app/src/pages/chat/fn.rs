@@ -7986,28 +7986,55 @@ fn mount_composer_plus_menu(
     }
 }
 
-/// Computes a deterministic render fingerprint for one persisted chat message so unchanged messages reuse their mounted `SceneTree` subtrees across message appends without remounting Markdown or code blocks.
+/// Hashes one [`ChatTimelineSegment`] directly into `hasher` without intermediate heap formatting.
+///
+/// # Arguments
+///
+/// - `&ChatTimelineSegment` - Timeline segment to hash.
+/// - `&mut DefaultHasher` - Destination fingerprint hasher.
+fn hash_chat_timeline_segment(seg: &ChatTimelineSegment, hasher: &mut DefaultHasher) {
+    match seg {
+        ChatTimelineSegment::Reasoning { text } => {
+            1u8.hash(hasher);
+            text.hash(hasher);
+        }
+        ChatTimelineSegment::Text { markdown } => {
+            2u8.hash(hasher);
+            markdown.hash(hasher);
+        }
+        ChatTimelineSegment::Call { call_id } => {
+            3u8.hash(hasher);
+            call_id.hash(hasher);
+        }
+        ChatTimelineSegment::DynamicBlock { block_index } => {
+            4u8.hash(hasher);
+            block_index.hash(hasher);
+        }
+    }
+}
+
+/// Computes a deterministic render fingerprint for one persisted chat message so unchanged rows keep their mounted `NodeId` subtrees across unrelated message appends without heap formatting allocations.
 ///
 /// # Arguments
 ///
 /// - `&ChatMessageData` - Persisted chat message payload.
-/// - `Option<&Vec<DynamicUiBlock>>` - Optional inline dynamic UI blocks bound to this message.
-/// - `Option<&String>` - Optional persisted reasoning prose bound to this message.
-/// - `Option<&Vec<ChatTimelineSegment>>` - Optional chronological timeline segments bound to this message.
-/// - `&[AgentCallRecord]` - Persisted thread call records to filter for this message.
-/// - `(bool, bool, bool, bool)` - Visibility flags `(show_reasoning, show_calls, show_msg_tokens, is_compact)`.
-/// - `ThemeKey` - Active resolved theme key.
+/// - `Option<&Vec<DynamicUiBlock>>` - Optional mounted dynamic UI blocks for this message.
+/// - `Option<&String>` - Optional persisted reasoning text for this message.
+/// - `Option<&Vec<ChatTimelineSegment>>` - Optional chronological timeline segments for this message.
+/// - `&[&AgentCallRecord]` - Pre-indexed call records belonging exclusively to this message.
+/// - `(bool, bool, bool, bool)` - Display posture `(show_reasoning, show_calls, show_msg_tokens, is_compact)`.
+/// - `ThemeKey` - Active `(DesignScheme, ThemeMode)` key.
 ///
 /// # Returns
 ///
 /// - `u64` - Stable 64-bit fingerprint capturing all inputs that affect this message's mounted subtree.
 #[must_use]
-fn compute_chat_message_render_fingerprint(
+pub(crate) fn compute_chat_message_render_fingerprint(
     msg: &ChatMessageData,
     blocks_opt: Option<&Vec<DynamicUiBlock>>,
     reasoning_opt: Option<&String>,
     timeline_opt: Option<&Vec<ChatTimelineSegment>>,
-    all_calls: &[AgentCallRecord],
+    msg_calls: &[&AgentCallRecord],
     flags: (bool, bool, bool, bool),
     theme_key: ThemeKey,
 ) -> u64 {
@@ -8034,26 +8061,29 @@ fn compute_chat_message_render_fingerprint(
     show_calls.hash(&mut hasher);
     show_msg_tokens.hash(&mut hasher);
     is_compact.hash(&mut hasher);
-    format!("{theme_key:?}").hash(&mut hasher);
+    theme_key.hash(&mut hasher);
     if let Some(blocks) = blocks_opt {
         blocks.len().hash(&mut hasher);
-        format!("{blocks:?}").hash(&mut hasher);
+        let mut sink: HasherFmtSink<'_> = HasherFmtSink {
+            hasher: &mut hasher,
+        };
+        let _: fmt::Result = fmt::Write::write_fmt(&mut sink, format_args!("{blocks:?}"));
     }
     if show_reasoning && let Some(reasoning) = reasoning_opt {
         reasoning.hash(&mut hasher);
     }
     if let Some(timeline) = timeline_opt {
         timeline.len().hash(&mut hasher);
-        format!("{timeline:?}").hash(&mut hasher);
+        for seg in timeline.iter() {
+            hash_chat_timeline_segment(seg, &mut hasher);
+        }
     }
     if show_calls {
-        for rec in all_calls.iter() {
-            if rec.get_message_id() == msg.get_id() {
-                rec.get_id().hash(&mut hasher);
-                rec.get_status().badge_label().hash(&mut hasher);
-                rec.get_duration_ms().hash(&mut hasher);
-                rec.get_output_text().len().hash(&mut hasher);
-            }
+        for rec in msg_calls.iter() {
+            rec.get_id().hash(&mut hasher);
+            rec.get_status().badge_label().hash(&mut hasher);
+            rec.get_duration_ms().hash(&mut hasher);
+            rec.get_output_text().len().hash(&mut hasher);
         }
     }
     hasher.finish()
@@ -8327,18 +8357,32 @@ pub(crate) fn render_chat_panel(
             nodes.push(earlier_node);
         }
         let theme_key_now: ThemeKey = live_tok.key();
+        let mut calls_by_msg: HashMap<&str, Vec<&AgentCallRecord>> =
+            HashMap::with_capacity(visible_slice.len());
+        if show_calls {
+            for rec in all_calls.iter() {
+                calls_by_msg
+                    .entry(rec.get_message_id().as_str())
+                    .or_default()
+                    .push(rec);
+            }
+        }
         let scene_cache_chk: SceneHandle = current_context().get_scene().clone();
         let mut prev_cache: HashMap<String, (u64, Vec<NodeId>)> =
             take(&mut *msg_subtree_cache.borrow_mut());
         let mut next_cache: HashMap<String, (u64, Vec<NodeId>)> =
             HashMap::with_capacity(visible_slice.len());
         for msg in visible_slice.iter() {
+            let msg_calls: &[&AgentCallRecord] = calls_by_msg
+                .get(msg.get_id().as_str())
+                .map(Vec::as_slice)
+                .unwrap_or(&[]);
             let msg_fp: u64 = compute_chat_message_render_fingerprint(
                 msg,
                 blocks_map.get(msg.get_id()),
                 reasonings_map.get(msg.get_id()),
                 timelines_map.get(msg.get_id()),
-                &all_calls,
+                msg_calls,
                 (show_reasoning, show_calls, show_msg_tokens, is_compact),
                 theme_key_now,
             );
@@ -8955,75 +8999,128 @@ pub(crate) fn render_chat_panel(
                 let _: bool = live_stream_struct_sig.set_if_changed(Vec::new());
                 return;
             }
-            let output_level: ChatOutputLevel = prefs_sig.get().get_output_level();
-            let timeline: Vec<ChatTimelineSegment> = stream_timeline_sig.get();
-            let flat_text: String = stream_content_sig.get();
-            let flat_reasoning: String = stream_reasoning_sig.get();
-            let streaming_calls: Vec<AgentCallRecord> = stream_calls_sig.get();
-            let all_calls: Vec<AgentCallRecord> = call_records_sig.get();
-            let dyn_blocks: Vec<DynamicUiBlock> = stream_dyn_blocks_sig.get();
-            let mut live_calls: Vec<&AgentCallRecord> =
-                Vec::with_capacity(streaming_calls.len() + 4);
-            let mut seen_ids: BTreeSet<&str> = BTreeSet::new();
-            for rec in streaming_calls.iter() {
-                if seen_ids.insert(rec.get_id().as_str()) {
-                    live_calls.push(rec);
-                }
-            }
-            for rec in all_calls.iter() {
-                if rec.get_message_id().is_empty() && seen_ids.insert(rec.get_id().as_str()) {
-                    live_calls.push(rec);
-                }
-            }
+            let output_level: ChatOutputLevel = prefs_sig
+                .with(|p: &UserPreferences| p.get_output_level())
+                .unwrap_or_default();
+            let has_flat_text: bool = stream_content_sig
+                .with(|txt: &String| !txt.trim().is_empty())
+                .unwrap_or(false);
+            let has_flat_reasoning: bool = stream_reasoning_sig
+                .with(|txt: &String| !txt.trim().is_empty())
+                .unwrap_or(false);
             let mut pending_text_updates: Vec<(Signal<String>, String)> = Vec::new();
             let mut pending_tail_updates: Vec<(Signal<bool>, bool)> = Vec::new();
-            if !timeline.is_empty() {
-                let total_segs: usize = timeline.len();
-                {
-                    let mut text_map: RefMut<'_, BTreeMap<usize, Signal<String>>> =
-                        seg_text_for_sync.borrow_mut();
-                    let mut tail_map: RefMut<'_, BTreeMap<usize, Signal<bool>>> =
-                        seg_tail_for_sync.borrow_mut();
-                    for (seg_idx, seg) in timeline.iter().enumerate() {
-                        let is_tail: bool = seg_idx + 1 == total_segs;
-                        match seg {
-                            ChatTimelineSegment::Text { markdown } => {
-                                let txt_sig: Signal<String> = *text_map
-                                    .entry(seg_idx)
-                                    .or_insert_with(|| Signal::new(markdown.clone()));
-                                let tail_sig: Signal<bool> = *tail_map
-                                    .entry(seg_idx)
-                                    .or_insert_with(|| Signal::new(is_tail));
-                                pending_text_updates.push((txt_sig, markdown.clone()));
-                                pending_tail_updates.push((tail_sig, is_tail));
+            let next_struct: Vec<String> = stream_timeline_sig
+                .with(|timeline: &Vec<ChatTimelineSegment>| -> Vec<String> {
+                    if !timeline.is_empty() {
+                        let total_segs: usize = timeline.len();
+                        let mut text_map: RefMut<'_, BTreeMap<usize, Signal<String>>> =
+                            seg_text_for_sync.borrow_mut();
+                        let mut tail_map: RefMut<'_, BTreeMap<usize, Signal<bool>>> =
+                            seg_tail_for_sync.borrow_mut();
+                        for (seg_idx, seg) in timeline.iter().enumerate() {
+                            let is_tail: bool = seg_idx + 1 == total_segs;
+                            match seg {
+                                ChatTimelineSegment::Text { markdown } => {
+                                    let txt_sig: Signal<String> = match text_map.get(&seg_idx) {
+                                        Some(existing) => *existing,
+                                        None => {
+                                            let created: Signal<String> =
+                                                Signal::new(markdown.clone());
+                                            let _: Option<Signal<String>> =
+                                                text_map.insert(seg_idx, created);
+                                            created
+                                        }
+                                    };
+                                    let text_changed: bool = txt_sig
+                                        .try_with_ref_untracked(|cur: &String| {
+                                            cur.as_str() != markdown.as_str()
+                                        })
+                                        .unwrap_or(true);
+                                    if text_changed {
+                                        pending_text_updates.push((txt_sig, markdown.clone()));
+                                    }
+                                    let tail_sig: Signal<bool> = match tail_map.get(&seg_idx) {
+                                        Some(existing) => *existing,
+                                        None => {
+                                            let created: Signal<bool> = Signal::new(is_tail);
+                                            let _: Option<Signal<bool>> =
+                                                tail_map.insert(seg_idx, created);
+                                            created
+                                        }
+                                    };
+                                    if tail_sig.get_untracked() != is_tail {
+                                        pending_tail_updates.push((tail_sig, is_tail));
+                                    }
+                                }
+                                ChatTimelineSegment::Reasoning { text } => {
+                                    let txt_sig: Signal<String> = match text_map.get(&seg_idx) {
+                                        Some(existing) => *existing,
+                                        None => {
+                                            let created: Signal<String> = Signal::new(text.clone());
+                                            let _: Option<Signal<String>> =
+                                                text_map.insert(seg_idx, created);
+                                            created
+                                        }
+                                    };
+                                    let text_changed: bool = txt_sig
+                                        .try_with_ref_untracked(|cur: &String| {
+                                            cur.as_str() != text.as_str()
+                                        })
+                                        .unwrap_or(true);
+                                    if text_changed {
+                                        pending_text_updates.push((txt_sig, text.clone()));
+                                    }
+                                }
+                                ChatTimelineSegment::Call { .. }
+                                | ChatTimelineSegment::DynamicBlock { .. } => {}
                             }
-                            ChatTimelineSegment::Reasoning { text } => {
-                                let txt_sig: Signal<String> = *text_map
-                                    .entry(seg_idx)
-                                    .or_insert_with(|| Signal::new(text.clone()));
-                                pending_text_updates.push((txt_sig, text.clone()));
-                            }
-                            ChatTimelineSegment::Call { .. }
-                            | ChatTimelineSegment::DynamicBlock { .. } => {}
                         }
                     }
-                }
-            }
+                    stream_calls_sig
+                        .with(|streaming_calls: &Vec<AgentCallRecord>| -> Vec<String> {
+                            call_records_sig
+                                .with(|all_calls: &Vec<AgentCallRecord>| -> Vec<String> {
+                                    stream_dyn_blocks_sig
+                                        .with(|dyn_blocks: &Vec<DynamicUiBlock>| -> Vec<String> {
+                                            let mut live_calls: Vec<&AgentCallRecord> =
+                                                Vec::with_capacity(streaming_calls.len() + 4);
+                                            let mut seen_ids: BTreeSet<&str> = BTreeSet::new();
+                                            for rec in streaming_calls.iter() {
+                                                if seen_ids.insert(rec.get_id().as_str()) {
+                                                    live_calls.push(rec);
+                                                }
+                                            }
+                                            for rec in all_calls.iter() {
+                                                if rec.get_message_id().is_empty()
+                                                    && seen_ids.insert(rec.get_id().as_str())
+                                                {
+                                                    live_calls.push(rec);
+                                                }
+                                            }
+                                            compute_streaming_slot_structure(
+                                                true,
+                                                output_level,
+                                                timeline,
+                                                has_flat_text,
+                                                has_flat_reasoning,
+                                                &live_calls,
+                                                dyn_blocks,
+                                            )
+                                        })
+                                        .unwrap_or_default()
+                                })
+                                .unwrap_or_default()
+                        })
+                        .unwrap_or_default()
+                })
+                .unwrap_or_default();
             for (sig, val) in pending_text_updates.into_iter() {
                 let _: bool = sig.set_if_changed(val);
             }
             for (sig, val) in pending_tail_updates.into_iter() {
                 let _: bool = sig.set_if_changed(val);
             }
-            let next_struct: Vec<String> = compute_streaming_slot_structure(
-                true,
-                output_level,
-                &timeline,
-                !flat_text.trim().is_empty(),
-                !flat_reasoning.trim().is_empty(),
-                &live_calls,
-                &dyn_blocks,
-            );
             let _: bool = live_stream_struct_sig.set_if_changed(next_struct);
         })
     });
