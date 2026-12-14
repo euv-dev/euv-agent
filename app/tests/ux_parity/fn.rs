@@ -531,14 +531,18 @@ fn chat_output_level_filters_timeline_and_streaming_while_preserving_approval_ga
     assert!(find_visible_text_bounds(&app, "LiveStreamReplyZeta").is_some());
     assert!(find_visible_text_bounds(&app, "ApproveCriticalGateDelta").is_some());
     let loc: AppLocale = state.active_locale_untracked();
-    let (_, toggle_rect): (NodeId, Rect) =
-        find_node_id_and_bounds_by_a11y(&app, CHAT_RUN_DETAILS_TOGGLE_A11Y)
-            .expect("Run Details toggle must be mounted in inspector strip");
-    click_rect_center(&mut app, toggle_rect);
+    assert!(
+        find_node_id_and_bounds_by_a11y(&app, CHAT_RUN_DETAILS_TOGGLE_A11Y).is_none(),
+        "Run Details toggle must be removed from the chat surface"
+    );
+    let (_, overflow_rect): (NodeId, Rect) =
+        find_node_id_and_bounds_by_a11y(&app, SHELL_BTN_MORE_ACTIONS)
+            .expect("More Actions button must be mounted in top-right header");
+    click_rect_center(&mut app, overflow_rect);
     let _: FrameStats = settle_app_animations(&mut app);
     let (_, chip_rect): (NodeId, Rect) =
         find_node_id_and_bounds_by_a11y(&app, t(loc, I18N_KEY_CHAT_OUTPUT_LEVEL_A11Y))
-            .expect("Output Display Level quick-cycle chip must be mounted in inspector strip");
+            .expect("Output Display Level quick-cycle item must mount in More Actions menu");
     click_rect_center(&mut app, chip_rect);
     let _: FrameStats = settle_app_animations(&mut app);
     assert_eq!(
@@ -1349,21 +1353,25 @@ fn chat_run_details_defaults_collapsed_and_toggles_all_six_inspector_controls() 
         CHAT_INSPECTOR_A11Y_CHARTER,
         t(loc, I18N_KEY_CHAT_OUTPUT_LEVEL_A11Y),
     ];
-    let (_, toggle_rect): (NodeId, Rect) =
-        find_node_id_and_bounds_by_a11y(&app, CHAT_RUN_DETAILS_TOGGLE_A11Y)
-            .expect("Run Details toggle must be visible when thread has zero calls");
+    assert!(
+        find_node_id_and_bounds_by_a11y(&app, CHAT_RUN_DETAILS_TOGGLE_A11Y).is_none(),
+        "Run Details toggle must not mount in the chat surface"
+    );
+    let (_, overflow_rect): (NodeId, Rect) =
+        find_node_id_and_bounds_by_a11y(&app, SHELL_BTN_MORE_ACTIONS)
+            .expect("More Actions overflow button must be visible in top-right header");
     for label in inspector_labels {
         assert!(
             find_node_id_and_bounds_by_a11y(&app, label).is_none(),
-            "inspector control {label} must default collapsed when idle"
+            "inspector control {label} must stay hidden while overflow menu is closed"
         );
     }
-    click_rect_center(&mut app, toggle_rect);
+    click_rect_center(&mut app, overflow_rect);
     let _: FrameStats = settle_app_animations(&mut app);
     for label in inspector_labels {
         assert!(
             find_node_id_and_bounds_by_a11y(&app, label).is_some(),
-            "inspector control {label} must be visible after expanding Run Details"
+            "inspector control {label} must be visible inside More Actions overflow menu"
         );
     }
     let (_, skills_rect): (NodeId, Rect) =
@@ -1408,11 +1416,11 @@ fn chat_run_details_toggle_shows_concise_active_call_summary() {
     );
     let _: bool = state.get_thread_call_records().set(vec![record]);
     let _: FrameStats = settle_app_animations(&mut app);
-    assert!(find_visible_text_bounds(&app, "Run Details · 1 call").is_some());
-    let (_, toggle_rect): (NodeId, Rect) =
-        find_node_id_and_bounds_by_a11y(&app, CHAT_RUN_DETAILS_TOGGLE_A11Y)
-            .expect("Run Details toggle must mount with concise call summary");
-    click_rect_center(&mut app, toggle_rect);
+    assert!(find_node_id_and_bounds_by_a11y(&app, CHAT_RUN_DETAILS_TOGGLE_A11Y).is_none());
+    let (_, overflow_rect): (NodeId, Rect) =
+        find_node_id_and_bounds_by_a11y(&app, SHELL_BTN_MORE_ACTIONS)
+            .expect("More Actions overflow button must mount in top-right header");
+    click_rect_center(&mut app, overflow_rect);
     let _: FrameStats = settle_app_animations(&mut app);
     assert!(find_visible_text_bounds(&app, "Calls 1").is_some());
     assert_eq!(chat_run_details_label(0, None), "Run Details");

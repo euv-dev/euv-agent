@@ -11291,16 +11291,19 @@ impl AgentClientState {
                     setup_warn = Some(format!("auto-setup {active_tts_id} failed: {setup_err}"));
                 }
             }
-            let fallback_url_opt: Option<&str> = if fallback_base_url.trim().is_empty() {
-                None
-            } else {
-                Some(fallback_base_url.as_str())
-            };
-            let fallback_key_opt: Option<&str> = if fallback_api_key.trim().is_empty() {
-                None
-            } else {
-                Some(fallback_api_key.as_str())
-            };
+            let use_remote_fallback: bool = active_tts_id.as_str() == VOICE_MODEL_ID_API_TTS;
+            let fallback_url_opt: Option<&str> =
+                if !use_remote_fallback || fallback_base_url.trim().is_empty() {
+                    None
+                } else {
+                    Some(fallback_base_url.as_str())
+                };
+            let fallback_key_opt: Option<&str> =
+                if !use_remote_fallback || fallback_api_key.trim().is_empty() {
+                    None
+                } else {
+                    Some(fallback_api_key.as_str())
+                };
             let outcome: Result<VoiceSynthesisResult, String> = engine
                 .speak_text_with_fallback(&spoken, fallback_url_opt, fallback_key_opt)
                 .map_err(|speak_err: String| {
@@ -14978,9 +14981,27 @@ impl AgentClientState {
         let _: bool = self.get_voice_call_snapshot().set(snap);
     }
 
-    /// Triggers background downloads of the active open-source local STT and TTS models via `http-request`.
+    /// Triggers background downloads for any missing active open-source local STT or TTS models via `http-request`, immediately reusing already installed models on disk.
     pub fn download_default_voice_call_models(&self) {
         let cfg: VoiceConfig = self.get_voice_config().get_untracked();
+        let status: VoiceEngineStatus = self.voice_engine().status();
+        let installed: &Vec<String> = status.get_installed_model_ids();
+        let stt_id: &str = cfg.get_active_stt_model_id().as_str();
+        let tts_id: &str = cfg.get_active_tts_model_id().as_str();
+        let stt_missing: bool =
+            !stt_id.trim().is_empty() && !installed.iter().any(|id: &String| id.as_str() == stt_id);
+        let tts_missing: bool = !tts_id.trim().is_empty()
+            && tts_id != stt_id
+            && !installed.iter().any(|id: &String| id.as_str() == tts_id);
+        if !stt_missing && !tts_missing {
+            let _: bool = self.get_voice_status().set(status);
+            let _: bool = self
+                .get_voice_download_progress()
+                .set_if_changed(String::new());
+            self.set_voice_notice_unified(MSG_VOICE_CALL_MODELS_REUSED.to_string());
+            self.sync_voice_call_snapshot();
+            return;
+        }
         let _: bool = self
             .get_voice_download_progress()
             .set_if_changed(MSG_VOICE_CALL_DOWNLOADING_MODELS.to_string());
@@ -14989,8 +15010,12 @@ impl AgentClientState {
         let _: &mut VoiceCallSnapshot =
             snap.set_status_hint(MSG_VOICE_CALL_DOWNLOADING_MODELS.to_string());
         let _: bool = self.get_voice_call_snapshot().set(snap);
-        self.download_voice_model_async(cfg.get_active_stt_model_id());
-        self.download_voice_model_async(cfg.get_active_tts_model_id());
+        if stt_missing {
+            self.download_voice_model_async(stt_id);
+        }
+        if tts_missing {
+            self.download_voice_model_async(tts_id);
+        }
     }
 
     /// Non-blockingly polls real-time Voice Call barge-in signals, transcripts, and live 60Hz orb/waveform/telemetry snapshots (`false` immediately when call overlay is closed for 0% idle CPU).

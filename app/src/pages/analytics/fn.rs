@@ -1573,6 +1573,9 @@ pub(crate) fn render_analytics_dashboard_view(
     let scroll_style: Style = style! {
         Width::Size(Length::Percent(100.0))
         Height::Size(Length::Percent(100.0))
+        Flex::Grow(FlexFactor::One)
+        Flex::Shrink(FlexFactor::One)
+        Height::Min(Length::Number(0.0))
         Flex::Direction(FlexDirection::Column)
         Layout::Overflow(Overflow::Scroll)
         Paint::Background(pal.get_background())

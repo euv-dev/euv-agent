@@ -1360,34 +1360,51 @@ fn wave9_frame_pixel(app: &App, x: u32, y: u32) -> [u8; 4] {
 }
 
 fn wave9_scroll_to_node(app: &mut App, node_id: NodeId) {
-    let scroll: Option<(NodeId, Rect)> = app.get_scene().with_read(
-        |tree: &SceneTree| {
+    let scroll_ancestors: Vec<NodeId> = app.get_scene().with_read(
+        |tree: &SceneTree| -> Vec<NodeId> {
+            let mut out: Vec<NodeId> = Vec::new();
             let mut current: Option<NodeId> = Some(node_id);
             while let Some(nid) = current {
-                let node: &SceneNode = tree.get_node(nid)?;
+                let Some(node) = tree.get_node(nid) else {
+                    break;
+                };
                 if matches!(node.get_kind(), NodeKind::ScrollView) {
-                    return tree
-                        .node_screen_bounds(nid)
-                        .map(|bounds: Rect| (nid, bounds));
+                    out.push(nid);
                 }
                 current = node.parent_id();
             }
-            None
+            out.reverse();
+            out
         },
-        None,
+        Vec::new(),
     );
-    let (scroll_id, bounds): (NodeId, Rect) =
-        scroll.expect("[wave9-interaction] node has no scrollable ancestor");
-    assert!(wave9_node_bounds(app, scroll_id).is_some());
+    assert!(
+        !scroll_ancestors.is_empty(),
+        "[wave9-interaction] node has no scrollable ancestor"
+    );
     let wid: WindowId = app.get_window_state().get_id();
-    let x: f32 = bounds.get_x() + bounds.get_width() * 0.5;
-    let y: f32 = bounds.get_y() + bounds.get_height() * 0.5;
-    let target: Rect =
-        wave9_node_bounds(app, node_id).expect("[wave9-interaction] scroll target bounds");
-    let delta_y: f32 = target.get_y() + target.get_height() * 0.5 - y;
-    app.dispatch_window_event(WindowEvent::PointerMove(wid, PointerEvent::mouse(x, y)));
-    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, delta_y)));
-    let _: FrameStats = settle_app_animations(app);
+    for scroll_id in scroll_ancestors.into_iter() {
+        let bounds: Rect =
+            wave9_node_bounds(app, scroll_id).expect("[wave9-interaction] scroll bounds");
+        let x: f32 = bounds.get_x() + bounds.get_width() * 0.5;
+        let y: f32 = bounds.get_y() + bounds.get_height() * 0.5;
+        let target: Rect =
+            wave9_node_bounds(app, node_id).expect("[wave9-interaction] scroll target bounds");
+        let delta_y: f32 = target.get_y() + target.get_height() * 0.5 - y;
+        if delta_y.abs() > 4.0 {
+            app.dispatch_window_event(WindowEvent::PointerMove(wid, PointerEvent::mouse(x, y)));
+            app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, delta_y)));
+            let _: FrameStats = settle_app_animations(app);
+        }
+        let target_after_y: Rect =
+            wave9_node_bounds(app, node_id).expect("[wave9-interaction] scroll target bounds");
+        let delta_x: f32 = target_after_y.get_x() + target_after_y.get_width() * 0.5 - x;
+        if delta_x.abs() > 4.0 {
+            app.dispatch_window_event(WindowEvent::PointerMove(wid, PointerEvent::mouse(x, y)));
+            app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(delta_x, 0.0)));
+            let _: FrameStats = settle_app_animations(app);
+        }
+    }
 }
 
 fn wave9_open_settings_via_history(app: &mut App, state: &AgentClientState, touch: bool) {

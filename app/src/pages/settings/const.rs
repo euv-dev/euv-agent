@@ -40,6 +40,9 @@ pub const SET_TAB_PERSONA: &str = "Context";
 /// Settings tab label for Peer Interop and Permission controls.
 pub const SET_TAB_PEER: &str = "Peer";
 
+/// Accessibility label for the horizontally scrollable Settings category tab bar.
+pub const SET_TAB_BAR_A11Y: &str = "Settings category tabs";
+
 /// Section title for hosting the local peer interop bridge.
 pub const SET_SEC_HOST_TITLE: &str = "Local Bridge";
 
@@ -761,7 +764,7 @@ pub(crate) const SET_BTN_WS_SWITCH: &str = "Switch";
 pub(crate) const SET_WS_SWITCH_A11Y: &str = "Switch Workspace Directory";
 
 /// Unified height in logical pixels for full-width evenly distributed A2A form action buttons.
-pub(crate) const SET_A2A_FORM_BTN_H: f32 = 32.0;
+pub(crate) const SET_A2A_FORM_BTN_H: f32 = 30.0;
 
 /// Logical edge dimension in pixels (`180x180`) for the GPU-drawn scannable QR code canvas.
 pub(crate) const SET_QR_CANVAS_PX: f32 = 180.0;
@@ -800,10 +803,13 @@ pub(crate) const SET_LOCALE_PILL_FONT_PX: f32 = 12.0;
 pub(crate) const SET_RAIL_WIDTH_PX: f32 = 148.0;
 
 /// Settings category navigation button height in logical pixels on desktop.
-pub(crate) const SET_NAV_PILL_H_PX: f32 = 38.0;
+pub(crate) const SET_NAV_PILL_H_PX: f32 = 32.0;
 
-/// Settings category navigation pill height in logical pixels on compact mobile.
-pub(crate) const SET_NAV_PILL_MOBILE_H_PX: f32 = 42.0;
+/// Settings category navigation tab height in logical pixels on compact mobile.
+pub(crate) const SET_NAV_PILL_MOBILE_H_PX: f32 = 34.0;
+
+/// Active underline indicator thickness in logical pixels inside the Settings tab bar.
+pub(crate) const SET_TAB_INDICATOR_H_PX: f32 = 2.0;
 
 /// Preset speech playback rate labels rendered in Voice & Audio settings.
 pub(crate) const SET_VOICE_RATE_OPTIONS: [&str; 4] = ["0.75x", "1.0x", "1.25x", "1.5x"];

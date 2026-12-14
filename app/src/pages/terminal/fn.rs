@@ -1262,6 +1262,7 @@ pub(crate) fn render_terminal_panel(state: &AgentClientState, tokens: ThemeToken
         Flex::Direction(FlexDirection::Column)
         Space::Gap(Length::Number(0.0))
         Space::Padding(Edges::new(0.0, 0.0, initial_safe.get_bottom().max(SPACE_SM), 0.0))
+        Flex::Shrink(FlexFactor::None)
     };
     let rows_host: NodeId = view! {
         column {
@@ -1442,20 +1443,33 @@ pub(crate) fn render_terminal_panel(state: &AgentClientState, tokens: ThemeToken
             bind_children: build_term_recovery_banner
         }
     };
-    let panel_style: Style = style! {
+    let panel_inner_style: Style = style! {
         Width::Size(Length::Percent(100.0))
-        Height::Size(Length::Percent(100.0))
+        Height::Min(Length::Percent(100.0))
         Flex::Direction(FlexDirection::Column)
         Space::Gap(Length::Number(SPACE_SM))
         Space::Padding(Edges::new(12.0, 14.0, SPACE_SM, 14.0))
+        Flex::Shrink(FlexFactor::None)
+    };
+    let panel_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Height::Size(Length::Percent(100.0))
+        Flex::Grow(FlexFactor::One)
+        Flex::Shrink(FlexFactor::One)
+        Height::Min(Length::Number(0.0))
+        Flex::Direction(FlexDirection::Column)
+        Layout::Overflow(Overflow::Scroll)
     };
     let panel_node: NodeId = view! {
-        column {
+        scroll {
             style: panel_style
-            { policy_bar }
-            { run_bar }
-            { term_recovery_host }
-            { stream_card }
+            column {
+                style: panel_inner_style
+                { policy_bar }
+                { run_bar }
+                { term_recovery_host }
+                { stream_card }
+            }
         }
     };
     let target_sig: Signal<ExecutionTarget> = state.get_execution_target();

@@ -968,6 +968,177 @@ fn web_agent_apply_cached_viewport(canvas: &HtmlCanvasElement) -> bool {
     })
 }
 
+/// Checks whether the browser document is in installed PWA standalone/fullscreen/minimal-ui mode or active DOM Fullscreen.
+///
+/// # Arguments
+///
+/// - `&Window` - Active browser window.
+/// - `&Document` - Active browser document.
+///
+/// # Returns
+///
+/// - `bool` - `true` when no browser top toolbar separates the canvas from the physical screen top.
+#[cfg(target_arch = "wasm32")]
+#[must_use]
+fn web_agent_is_standalone_or_fullscreen(win: &Window, doc: &Document) -> bool {
+    if doc.fullscreen_element().is_some() {
+        return true;
+    }
+    let webkit_fs: bool = Reflect::get(
+        doc.as_ref(),
+        &JsValue::from_str(WEB_PROP_WEBKIT_FULLSCREEN_ELEMENT),
+    )
+    .ok()
+    .is_some_and(|val: JsValue| !val.is_null() && !val.is_undefined());
+    if webkit_fs {
+        return true;
+    }
+    for query in [
+        WEB_MEDIA_DISPLAY_STANDALONE,
+        WEB_MEDIA_DISPLAY_FULLSCREEN,
+        WEB_MEDIA_DISPLAY_MINIMAL_UI,
+    ] {
+        if let Ok(Some(mql)) = win.match_media(query)
+            && mql.matches()
+        {
+            return true;
+        }
+    }
+    let nav: Navigator = win.navigator();
+    Reflect::get(nav.as_ref(), &JsValue::from_str(WEB_PROP_STANDALONE))
+        .ok()
+        .and_then(|val: JsValue| val.as_bool())
+        .unwrap_or(false)
+}
+
+/// Measures the browser's `100lvh` CSS height in logical pixels via a hidden zero-size DOM probe.
+///
+/// # Arguments
+///
+/// - `&Window` - Active browser window.
+/// - `&Document` - Active browser document.
+///
+/// # Returns
+///
+/// - `f32` - Resolved `100lvh` height in CSS pixels (`0.0` when unsupported).
+#[cfg(target_arch = "wasm32")]
+#[must_use]
+fn web_agent_query_lvh_px(win: &Window, doc: &Document) -> f32 {
+    let probe: Element = if let Some(existing) = doc.get_element_by_id(WEB_LVH_PROBE_ID) {
+        existing
+    } else {
+        let Ok(el) = doc.create_element(WEB_TAG_DIV) else {
+            return 0.0;
+        };
+        drop(el.set_attribute(WEB_IME_ATTR_ID, WEB_LVH_PROBE_ID));
+        drop(el.set_attribute(WEB_IME_ATTR_STYLE, WEB_LVH_PROBE_STYLE));
+        let Some(parent): Option<Element> = doc
+            .body()
+            .map(|body: HtmlElement| body.into())
+            .or_else(|| doc.document_element())
+        else {
+            return 0.0;
+        };
+        drop(parent.append_child(el.as_ref()));
+        el
+    };
+    let Ok(get_style_val) = Reflect::get(
+        win.as_ref(),
+        &JsValue::from_str(WEB_METHOD_GET_COMPUTED_STYLE),
+    ) else {
+        return 0.0;
+    };
+    let Ok(get_style_fn) = get_style_val.dyn_into::<Function>() else {
+        return 0.0;
+    };
+    let Ok(style_decl) = get_style_fn.call1(win.as_ref(), probe.as_ref()) else {
+        return 0.0;
+    };
+    let Ok(get_prop_val) = Reflect::get(
+        &style_decl,
+        &JsValue::from_str(WEB_METHOD_GET_PROPERTY_VALUE),
+    ) else {
+        return 0.0;
+    };
+    let Ok(get_prop_fn) = get_prop_val.dyn_into::<Function>() else {
+        return 0.0;
+    };
+    let Ok(raw_val) = get_prop_fn.call1(&style_decl, &JsValue::from_str(WEB_CSS_PROP_MAX_HEIGHT))
+    else {
+        return 0.0;
+    };
+    let Some(text) = raw_val.as_string() else {
+        return 0.0;
+    };
+    let trimmed: &str = text.trim();
+    let numeric: &str = trimmed
+        .strip_suffix(WEB_CSS_PX_SUFFIX)
+        .unwrap_or(trimmed)
+        .trim();
+    let parsed: f32 = numeric.parse::<f32>().unwrap_or(0.0);
+    if parsed.is_finite() && parsed >= 64.0 {
+        parsed
+    } else {
+        0.0
+    }
+}
+
+/// Queries browser CSS `env(safe-area-inset-*)` and sanitizes non-obstructing top insets in normal mobile browser tabs.
+///
+/// # Returns
+///
+/// - `SafeAreaInsets` - Effective safe-area insets for the active browser `<canvas>`.
+#[cfg(target_arch = "wasm32")]
+#[must_use]
+fn web_agent_query_effective_safe_area() -> SafeAreaInsets {
+    let raw: SafeAreaInsets = web_query_safe_area_insets();
+    let Some(win) = window() else {
+        return raw;
+    };
+    let Some(doc) = win.document() else {
+        return raw;
+    };
+    let (vp_w, vp_h): (f64, f64) = web_agent_read_window_css_viewport(&win);
+    let lvh_h: f32 = web_agent_query_lvh_px(&win, &doc);
+    let eff_vp_h: f32 = (vp_h as f32).max(lvh_h);
+    let screen_axis_h: f32 = Reflect::get(win.as_ref(), &JsValue::from_str(WEB_PROP_SCREEN))
+        .ok()
+        .filter(|val: &JsValue| !val.is_null() && !val.is_undefined())
+        .map_or(0.0, |scr: JsValue| {
+            let sw: f32 = Reflect::get(&scr, &JsValue::from_str(WEB_PROP_WIDTH))
+                .ok()
+                .and_then(|val: JsValue| val.as_f64())
+                .filter(|val: &f64| val.is_finite() && *val >= 64.0)
+                .map_or(0.0, |val: f64| val as f32);
+            let sh: f32 = Reflect::get(&scr, &JsValue::from_str(WEB_PROP_HEIGHT))
+                .ok()
+                .and_then(|val: JsValue| val.as_f64())
+                .filter(|val: &f64| val.is_finite() && *val >= 64.0)
+                .map_or(0.0, |val: f64| val as f32);
+            if sw <= 0.0 || sh <= 0.0 {
+                0.0
+            } else if (vp_w as f32) > eff_vp_h {
+                sw.min(sh)
+            } else {
+                sw.max(sh)
+            }
+        });
+    let canvas_top: f32 = doc
+        .query_selector(WEB_SELECTOR_CANVAS)
+        .ok()
+        .flatten()
+        .map_or(0.0, |el: Element| {
+            let top: f64 = el.get_bounding_client_rect().top();
+            if top.is_finite() && top > 0.0 {
+                top as f32
+            } else {
+                0.0
+            }
+        });
+    let standalone_or_fs: bool = web_agent_is_standalone_or_fullscreen(&win, &doc);
+    sanitize_web_safe_area_insets(raw, standalone_or_fs, eff_vp_h, screen_axis_h, canvas_top)
+}
+
 /// Re-queries browser CSS `env(safe-area-inset-*)` values and dispatches `WindowEvent::SafeAreaChanged` when changed.
 ///
 /// # Returns
@@ -975,7 +1146,7 @@ fn web_agent_apply_cached_viewport(canvas: &HtmlCanvasElement) -> bool {
 /// - `bool` - `true` when effective safe-area insets changed.
 #[cfg(target_arch = "wasm32")]
 fn web_agent_sync_safe_area() -> bool {
-    let measured: SafeAreaInsets = web_query_safe_area_insets();
+    let measured: SafeAreaInsets = web_agent_query_effective_safe_area();
     WEB_AGENT_RUNTIME.with(|slot: &RefCell<Option<(App, AgentClientState)>>| {
         let Ok(mut borrow) = slot.try_borrow_mut() else {
             return false;
@@ -2008,7 +2179,7 @@ pub fn mount_euv_agent_web() {
         return;
     };
     app.set_exact_physical_viewport(phys_w, phys_h, safe_dpr);
-    let safe_area: SafeAreaInsets = web_query_safe_area_insets();
+    let safe_area: SafeAreaInsets = web_agent_query_effective_safe_area();
     let wid: WindowId = app.get_window_state().get_id();
     app.dispatch_window_event(WindowEvent::SafeAreaChanged(wid, safe_area));
     let _: Result<FrameStats, PlatformError> = app.step_frame();

@@ -589,11 +589,11 @@ pub const CHAT_LOAD_EARLIER_LABEL: &str = "Load earlier messages";
 /// Accessibility label for the button revealing earlier historical messages in a windowed thread.
 pub const CHAT_LOAD_EARLIER_A11Y: &str = "Load earlier messages in this conversation";
 
-/// Minimum mobile touch target dimension in logical pixels for primary composer and chat controls.
-pub const CHAT_TOOLBAR_TOUCH_TARGET_MOBILE_PX: f32 = 44.0;
+/// Compact mobile button dimension in logical pixels for primary composer and chat controls (`30px`).
+pub const CHAT_TOOLBAR_TOUCH_TARGET_MOBILE_PX: f32 = 30.0;
 
-/// Vector icon edge size in logical pixels inside mobile 44px circular composer action buttons.
-pub const CHAT_TOOLBAR_ICON_MOBILE_PX: f32 = 18.0;
+/// Vector icon edge size in logical pixels inside mobile 30px circular composer action buttons (`15px`).
+pub const CHAT_TOOLBAR_ICON_MOBILE_PX: f32 = 15.0;
 
 /// Minimum context occupancy percentage (`> 50%`) required before displaying the compact context ring pill in the composer.
 pub const CHAT_CONTEXT_VISIBLE_THRESHOLD_PCT: u8 = 50;
@@ -618,6 +618,12 @@ pub const CHAT_MSG_READ_ALOUD_A11Y: &str = "Read assistant message aloud";
 
 /// Accessibility label for stopping active per-message assistant Read Aloud playback.
 pub const CHAT_MSG_STOP_READING_A11Y: &str = "Stop reading assistant message aloud";
+
+/// Visible button label on assistant message bubbles for regenerating the response.
+pub const CHAT_MSG_REGEN_LABEL: &str = "Regenerate";
+
+/// Accessibility label for the per-message assistant Regenerate action button.
+pub const CHAT_MSG_REGEN_A11Y: &str = "Regenerate assistant response";
 
 /// Accessibility label for dismissing the transient voice or TTS status/error notice banner.
 pub const CHAT_VOICE_NOTICE_DISMISS_A11Y: &str = "Dismiss voice status notice";
@@ -913,13 +919,19 @@ pub(crate) const CHAT_TOPOLOGY_FULLSCREEN_OVERLAY_NAME: &str = "TopologyFullscre
 pub(crate) const CHAT_TOPOLOGY_FULLSCREEN_DIALOG_A11Y: &str =
     "Fullscreen Agent Call Topology Viewer";
 
-/// Compact top padding in logical pixels for the floating bottom chat composer dock (`4.0..=6.0px`).
-pub(crate) const CHAT_COMPOSER_DOCK_PAD_TOP_PX: f32 = 5.0;
+/// Compact top padding in logical pixels for the floating bottom chat composer dock (`8.0px`).
+pub(crate) const CHAT_COMPOSER_DOCK_PAD_TOP_PX: f32 = 8.0;
 
-/// Estimated logical height of the floating top inspector chip strip for detached popover anchoring and top clearance.
-pub(crate) const CHAT_INSPECTOR_STRIP_CLEARANCE_PX: f32 = 42.0;
+/// Bottom padding in logical pixels between the composer card and the open software keyboard (`8.0px`).
+pub(crate) const CHAT_COMPOSER_DOCK_PAD_BOTTOM_KB_PX: f32 = 8.0;
 
-/// Minimum symmetric top/bottom safe-scroll clearance in logical pixels reserving room for floating top/bottom chrome.
+/// Bottom padding in logical pixels for the floating bottom chat composer dock on compact idle mobile (`8.0px`).
+pub(crate) const CHAT_COMPOSER_DOCK_PAD_BOTTOM_IDLE_MOBILE_PX: f32 = 8.0;
+
+/// Vertical breathing gap added beneath the floating top header bar in the chat reading lane (`8px`).
+pub(crate) const CHAT_TOP_CHROME_GAP_PX: f32 = 8.0;
+
+/// Minimum bottom safe-scroll clearance in logical pixels reserving room for the floating composer dock.
 pub(crate) const CHAT_SYMMETRIC_CHROME_MIN_PAD_PX: f32 = 136.0;
 
 /// Accessibility label for the full-height invariant chat message scroll viewport.
@@ -981,14 +993,11 @@ pub(crate) const CHAT_VOICE_ERROR_KEYWORDS: [&str; 7] = [
 /// Logical height in pixels for the per-message Read Aloud action pill on desktop viewports.
 pub(crate) const CHAT_MSG_ACTION_HEIGHT_DESKTOP_PX: f32 = 26.0;
 
-/// Logical height in pixels for the per-message Read Aloud action pill on compact mobile viewports.
-pub(crate) const CHAT_MSG_ACTION_HEIGHT_MOBILE_PX: f32 = 44.0;
+/// Logical height in pixels for the per-message Read Aloud action pill on compact mobile viewports (`28px`).
+pub(crate) const CHAT_MSG_ACTION_HEIGHT_MOBILE_PX: f32 = 28.0;
 
 /// Logical height in pixels for action rows inside the `+` composer popover on desktop viewports.
 pub(crate) const CHAT_PLUS_MENU_ROW_DESKTOP_PX: f32 = 34.0;
 
-/// Logical height in pixels for action rows inside the `+` composer popover on compact mobile viewports.
-pub(crate) const CHAT_PLUS_MENU_ROW_MOBILE_PX: f32 = 44.0;
-
-/// Logical height in pixels for the collapsible inspector status pill on compact mobile viewports.
-pub(crate) const CHAT_INSPECTOR_PILL_MOBILE_H_PX: f32 = 36.0;
+/// Logical height in pixels for action rows inside the `+` composer popover on compact mobile viewports (`36px`).
+pub(crate) const CHAT_PLUS_MENU_ROW_MOBILE_PX: f32 = 36.0;

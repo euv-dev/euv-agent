@@ -77,3 +77,15 @@ pub const MOTION_OVERLAY_FROM_OPACITY: f32 = 0.0;
 
 /// Entrance and exit scale factor for modal dialog cards (`0.94 -> 1.0`).
 pub const MOTION_MODAL_FROM_SCALE: f32 = 0.94;
+
+/// Scroll-driven chrome auto-hide exit duration in seconds (`220ms`, aligned with `euv-ui` `MOTION_MICRO_SECS`).
+pub const MOTION_CHROME_HIDE_SECS: f32 = MOTION_MICRO_SECS;
+
+/// Scroll-driven chrome auto-reveal entrance duration in seconds (`300ms`, aligned with `euv-ui` `MOTION_STANDARD_SECS`).
+pub const MOTION_CHROME_SHOW_SECS: f32 = MOTION_STANDARD_SECS;
+
+/// Fallback upward slide distance in logical pixels when top chrome layout height is unavailable (`64px`).
+pub const MOTION_CHROME_TOP_FALLBACK_Y_PX: f32 = 64.0;
+
+/// Fallback downward slide distance in logical pixels when bottom composer chrome layout height is unavailable (`128px`).
+pub const MOTION_CHROME_BOTTOM_FALLBACK_Y_PX: f32 = 128.0;

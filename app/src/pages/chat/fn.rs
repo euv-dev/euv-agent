@@ -796,7 +796,38 @@ fn mount_call_burst_drawer(
     card_node
 }
 
-/// Computes symmetric equal-height top and bottom safe-scroll clearance (`top_pad == bottom_pad`) for the floating chat top chrome and bottom composer dock.
+/// Computes the top safe-scroll clearance inside the chat reading lane so messages start directly beneath the floating workspace header without reserving Run Details strip height.
+///
+/// # Arguments
+///
+/// - `Size` - Active logical viewport size.
+/// - `SafeAreaInsets` - Active hardware safe-area insets.
+/// - `PlatformKind` - Active host platform kind.
+///
+/// # Returns
+///
+/// - `f32` - Finite top safe-scroll clearance in logical pixels.
+#[must_use]
+pub fn compute_chat_top_chrome_pad(
+    vp: Size,
+    safe: SafeAreaInsets,
+    host_platform: PlatformKind,
+) -> f32 {
+    let vp_mode: WorkspaceViewportMode = AgentClientState::classify_viewport(vp.get_width());
+    let (hdr_h, _, _, _): (f32, Edges, f32, f32) =
+        compute_workspace_header_geometry_for_platform(vp, safe, vp_mode, false, host_platform);
+    let safe_top: f32 = safe.get_top().max(0.0);
+    let visible_hdr: f32 = (hdr_h - safe_top).max(0.0);
+    let raw: f32 = visible_hdr + CHAT_TOP_CHROME_GAP_PX;
+    let max_reasonable: f32 = if vp.get_height().is_finite() && vp.get_height() > 240.0 {
+        (vp.get_height() * 0.25).max(36.0)
+    } else {
+        80.0
+    };
+    safe_clamp_f32(raw, 36.0, max_reasonable)
+}
+
+/// Computes the bottom safe-scroll clearance for the floating chat composer dock without reserving Run Details strip height.
 ///
 /// # Arguments
 ///
@@ -806,14 +837,14 @@ fn mount_call_burst_drawer(
 ///
 /// # Returns
 ///
-/// - `f32` - Finite equal-height top and bottom clearance in logical pixels.
+/// - `f32` - Finite bottom safe-scroll clearance in logical pixels.
 #[must_use]
 pub fn compute_chat_symmetric_chrome_pad(vp: Size, safe: SafeAreaInsets, is_compact: bool) -> f32 {
     let vp_mode: WorkspaceViewportMode = AgentClientState::classify_viewport(vp.get_width());
     let (hdr_h, _, _, _): (f32, Edges, f32, f32) =
         compute_workspace_header_geometry(vp, safe, vp_mode, false);
     let safe_bottom: f32 = safe.get_bottom().max(0.0);
-    let top_needed: f32 = hdr_h + CHAT_INSPECTOR_STRIP_CLEARANCE_PX + 8.0;
+    let top_needed: f32 = hdr_h + CHAT_TOP_CHROME_GAP_PX;
     let bottom_needed: f32 = safe_bottom
         + if is_compact {
             CHAT_SYMMETRIC_CHROME_MIN_PAD_PX
@@ -4124,20 +4155,33 @@ fn mount_assistant_read_aloud_bar(
             })
             .unwrap_or(false);
     let active_sig: Signal<bool> = Signal::new(init_active);
-    let init_tone: ComposerChipTone = if init_active {
-        ComposerChipTone::PrimaryActive
+    let init_surf_idle: SurfaceColors =
+        init_pal.interaction_colors(InteractionRole::GhostSurface, init_active, false, false);
+    let init_surf_hov: SurfaceColors =
+        init_pal.interaction_colors(InteractionRole::GhostSurface, init_active, true, false);
+    let init_bg: Color = if init_active {
+        blend_over(init_pal.get_primary().with_alpha(26), init_pal.get_card())
     } else {
-        ComposerChipTone::Neutral
+        init_surf_idle.get_bg()
     };
-    let (init_bg, init_fg, init_border, init_hov): (Color, Color, Color, Color) =
-        resolve_composer_chip_colors(init_tone, init_pal);
+    let init_fg: Color = if init_active {
+        init_pal.get_primary()
+    } else {
+        init_pal.get_muted_foreground()
+    };
+    let init_hov: Color = if init_active {
+        init_bg
+    } else {
+        init_surf_hov.get_bg()
+    };
     let btn_h: f32 = if is_compact {
         CHAT_MSG_ACTION_HEIGHT_MOBILE_PX
     } else {
         CHAT_MSG_ACTION_HEIGHT_DESKTOP_PX
     };
-    let icon_px: f32 = if is_compact { 16.0 } else { 13.0 };
-    let pad_x: f32 = if is_compact { 12.0 } else { 9.0 };
+    let icon_px: f32 = 13.0;
+    let pad_x: f32 = if is_compact { 8.0 } else { 7.0 };
+    let btn_radius: f32 = init_geo.get_radius_md();
     let icon_style: Style = style! {
         Width::Size(Length::Number(icon_px))
         Height::Size(Length::Number(icon_px))
@@ -4147,13 +4191,11 @@ fn mount_assistant_read_aloud_bar(
     let paint_icon = move |bounds: Rect, dl: &mut DisplayList| {
         let cur_pal: ThemePalette = live_tokens_untracked(tokens).get_palette();
         let is_act: bool = active_sig.get_untracked();
-        let tone: ComposerChipTone = if is_act {
-            ComposerChipTone::PrimaryActive
+        let fg: Color = if is_act {
+            cur_pal.get_primary()
         } else {
-            ComposerChipTone::Neutral
+            cur_pal.get_muted_foreground()
         };
-        let (_, fg, _, _): (Color, Color, Color, Color) =
-            resolve_composer_chip_colors(tone, cur_pal);
         let key: &'static str = if is_act {
             ICON_KEY_VOLUME_OFF
         } else {
@@ -4162,7 +4204,7 @@ fn mount_assistant_read_aloud_bar(
         draw_exquisite_icon_by_key(key, bounds, dl, fg);
     };
     let lbl_style: Style = style! {
-        Text::Size(Length::Number(if is_compact { 12.5 } else { 11.5 }))
+        Text::Size(Length::Number(11.5))
         Text::Weight(FontWeight::Medium)
         Text::Color(init_fg)
         Text::Overflow(TextOverflow::Clip)
@@ -4175,11 +4217,10 @@ fn mount_assistant_read_aloud_bar(
         Flex::Direction(FlexDirection::Row)
         Flex::AlignItems(AlignItems::Center)
         Flex::JustifyContent(JustifyContent::Center)
-        Space::Gap(Length::Number(5.0))
+        Space::Gap(Length::Number(4.0))
         Space::Padding(Edges::new(0.0, pad_x, 0.0, pad_x))
         Paint::Background(init_bg)
-        Paint::Border(Border::new(init_geo.get_border_width(), init_border))
-        Paint::Radius(Length::Number(RADIUS_PILL))
+        Paint::Radius(Length::Number(btn_radius))
         Flex::Shrink(FlexFactor::None)
         Interact::Cursor(CursorIcon::Pointer)
     };
@@ -4198,6 +4239,8 @@ fn mount_assistant_read_aloud_bar(
     let txt_click: String = spoken_text.clone();
     let st_copy_btn: AgentClientState = state.clone();
     let txt_copy_btn: String = spoken_text;
+    let st_regen_btn: AgentClientState = state.clone();
+    let mid_regen: String = message_id.clone();
     let mut icon_node: NodeId = NodeId::default();
     let mut lbl_node: NodeId = NodeId::default();
     let read_btn: NodeId = view! {
@@ -4220,8 +4263,13 @@ fn mount_assistant_read_aloud_bar(
             }
         }
     };
-    let (copy_bg, copy_fg, copy_border, copy_hov): (Color, Color, Color, Color) =
-        resolve_composer_chip_colors(ComposerChipTone::Neutral, init_pal);
+    let ghost_idle: SurfaceColors =
+        init_pal.interaction_colors(InteractionRole::GhostSurface, false, false, false);
+    let ghost_hov: SurfaceColors =
+        init_pal.interaction_colors(InteractionRole::GhostSurface, false, true, false);
+    let copy_bg: Color = ghost_idle.get_bg();
+    let copy_fg: Color = init_pal.get_muted_foreground();
+    let copy_hov: Color = ghost_hov.get_bg();
     let copy_icon_style: Style = style! {
         Width::Size(Length::Number(icon_px))
         Height::Size(Length::Number(icon_px))
@@ -4230,12 +4278,10 @@ fn mount_assistant_read_aloud_bar(
     };
     let paint_copy_icon = move |bounds: Rect, dl: &mut DisplayList| {
         let cur_pal: ThemePalette = live_tokens_untracked(tokens).get_palette();
-        let (_, fg, _, _): (Color, Color, Color, Color) =
-            resolve_composer_chip_colors(ComposerChipTone::Neutral, cur_pal);
-        draw_exquisite_icon_by_key(ICON_KEY_COPY, bounds, dl, fg);
+        draw_exquisite_icon_by_key(ICON_KEY_COPY, bounds, dl, cur_pal.get_muted_foreground());
     };
     let copy_lbl_style: Style = style! {
-        Text::Size(Length::Number(if is_compact { 12.5 } else { 11.5 }))
+        Text::Size(Length::Number(11.5))
         Text::Weight(FontWeight::Medium)
         Text::Color(copy_fg)
         Text::Overflow(TextOverflow::Clip)
@@ -4248,11 +4294,10 @@ fn mount_assistant_read_aloud_bar(
         Flex::Direction(FlexDirection::Row)
         Flex::AlignItems(AlignItems::Center)
         Flex::JustifyContent(JustifyContent::Center)
-        Space::Gap(Length::Number(5.0))
+        Space::Gap(Length::Number(4.0))
         Space::Padding(Edges::new(0.0, pad_x, 0.0, pad_x))
         Paint::Background(copy_bg)
-        Paint::Border(Border::new(init_geo.get_border_width(), copy_border))
-        Paint::Radius(Length::Number(RADIUS_PILL))
+        Paint::Radius(Length::Number(btn_radius))
         Flex::Shrink(FlexFactor::None)
         Interact::Cursor(CursorIcon::Pointer)
     };
@@ -4274,31 +4319,52 @@ fn mount_assistant_read_aloud_bar(
             }
         }
     };
+    let paint_regen_icon = move |bounds: Rect, dl: &mut DisplayList| {
+        let cur_pal: ThemePalette = live_tokens_untracked(tokens).get_palette();
+        draw_exquisite_icon_by_key(ICON_KEY_REFRESH, bounds, dl, cur_pal.get_muted_foreground());
+    };
+    let regen_btn: NodeId = view! {
+        row {
+            style: copy_btn_style
+            role: A11yRole::Button
+            a11y_label: CHAT_MSG_REGEN_A11Y.to_string()
+            on_click: move |_: &Event| {
+                let _: bool = st_regen_btn.regenerate_message(&mid_regen);
+            }
+            canvas {
+                style: copy_icon_style
+                painter: paint_regen_icon
+            }
+            text {
+                style: copy_lbl_style
+                { CHAT_MSG_REGEN_LABEL }
+            }
+        }
+    };
     let bar_style: Style = style! {
         Width::Size(Length::FitContent)
         Flex::Direction(FlexDirection::Row)
         Flex::AlignItems(AlignItems::Center)
-        Space::Gap(Length::Number(6.0))
-        Space::Padding(Edges::new(2.0, 0.0, 0.0, 0.0))
+        Space::Gap(Length::Number(4.0))
+        Space::Padding(Edges::new(0.0, 0.0, 0.0, 2.0))
         Flex::Shrink(FlexFactor::None)
     };
     let bar_node: NodeId = view! {
         row {
             style: bar_style
-            { read_btn }
             { copy_btn }
+            { read_btn }
+            { regen_btn }
         }
     };
     let read_hover: PaintStyle = style! {
         Paint::Background(init_hov)
-        Paint::Border(Border::new(init_geo.get_border_width(), init_border))
-        Paint::Radius(Length::Number(RADIUS_PILL))
+        Paint::Radius(Length::Number(btn_radius))
     }
     .get_paint();
     let copy_hover: PaintStyle = style! {
         Paint::Background(copy_hov)
-        Paint::Border(Border::new(init_geo.get_border_width(), copy_border))
-        Paint::Radius(Length::Number(RADIUS_PILL))
+        Paint::Radius(Length::Number(btn_radius))
     }
     .get_paint();
     let ctx: Context = current_context();
@@ -4314,13 +4380,25 @@ fn mount_assistant_read_aloud_bar(
             let _: bool = active_sig.set_if_changed(is_this_speaking);
             let lp: ThemePalette = live_tok.get_palette();
             let lg: ThemeGeometry = live_tok.get_geometry();
-            let tone: ComposerChipTone = if is_this_speaking {
-                ComposerChipTone::PrimaryActive
+            let g_idle: SurfaceColors = lp.interaction_colors(
+                InteractionRole::GhostSurface,
+                is_this_speaking,
+                false,
+                false,
+            );
+            let g_hov: SurfaceColors =
+                lp.interaction_colors(InteractionRole::GhostSurface, is_this_speaking, true, false);
+            let bg: Color = if is_this_speaking {
+                blend_over(lp.get_primary().with_alpha(26), lp.get_card())
             } else {
-                ComposerChipTone::Neutral
+                g_idle.get_bg()
             };
-            let (bg, fg, border, hov): (Color, Color, Color, Color) =
-                resolve_composer_chip_colors(tone, lp);
+            let fg: Color = if is_this_speaking {
+                lp.get_primary()
+            } else {
+                lp.get_muted_foreground()
+            };
+            let hov: Color = if is_this_speaking { bg } else { g_hov.get_bg() };
             let next_lbl: &str = if is_this_speaking {
                 CHAT_MSG_STOP_READING_LABEL
             } else {
@@ -4333,8 +4411,7 @@ fn mount_assistant_read_aloud_bar(
             };
             let next_hover: PaintStyle = style! {
                 Paint::Background(hov)
-                Paint::Border(Border::new(lg.get_border_width(), border))
-                Paint::Radius(Length::Number(RADIUS_PILL))
+                Paint::Radius(Length::Number(lg.get_radius_md()))
             }
             .get_paint();
             h_scene.with_write(
@@ -4343,8 +4420,7 @@ fn mount_assistant_read_aloud_bar(
                         let _: &mut PaintStyle = node
                             .get_mut_style()
                             .get_mut_paint()
-                            .set_background(Some(bg))
-                            .set_border(Border::new(lg.get_border_width(), border));
+                            .set_background(Some(bg));
                         let _: &mut SceneNode = node.set_hover_style(Some(next_hover));
                         if let Some(a11y) = node.get_mut_a11y().as_mut() {
                             let _: &mut A11yProps = a11y.set_label(next_a11y.to_string());
@@ -4371,6 +4447,10 @@ fn mount_assistant_read_aloud_bar(
                 let _: &mut InteractionState = node.get_mut_interaction().set_focusable(true);
             }
             if let Some(node) = tree.get_node_mut(copy_btn) {
+                let _: &mut SceneNode = node.set_hover_style(Some(copy_hover));
+                let _: &mut InteractionState = node.get_mut_interaction().set_focusable(true);
+            }
+            if let Some(node) = tree.get_node_mut(regen_btn) {
                 let _: &mut SceneNode = node.set_hover_style(Some(copy_hover));
                 let _: &mut InteractionState = node.get_mut_interaction().set_focusable(true);
             }
@@ -4413,6 +4493,7 @@ fn mount_primary_chat_message_bubble(
         String::new()
     };
     let msg_item_style: Style = style! {
+        Space::Gap(Length::Number(4.0))
         Flex::Shrink(FlexFactor::None)
     };
     let st_copy: AgentClientState = state.clone();
@@ -4479,7 +4560,42 @@ fn mount_primary_chat_message_bubble(
         let ctx: Context = current_context();
         ctx.get_scene().with_write(
             |tree: &mut SceneTree| {
+                let legacy_actions: Option<NodeId> = tree.children_iter(mounted_msg).nth(2);
+                if let Some(legacy_id) = legacy_actions
+                    && let Some(legacy_node) = tree.get_node_mut(legacy_id)
+                {
+                    let _: &mut LayoutStyle = legacy_node
+                        .get_mut_style()
+                        .get_mut_layout()
+                        .set_display(Display::None);
+                    let _: &mut PaintStyle = legacy_node
+                        .get_mut_style()
+                        .get_mut_paint()
+                        .set_pointer_events(PointerEvents::None);
+                    tree.mark_dirty(legacy_id, DIRTY_LAYOUT | DIRTY_PAINT);
+                }
                 tree.append_child(mounted_msg, action_bar);
+            },
+            (),
+        );
+    } else if is_compact && msg.get_role() == ChatRole::User {
+        let ctx: Context = current_context();
+        ctx.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                let legacy_actions: Option<NodeId> = tree.children_iter(mounted_msg).nth(2);
+                if let Some(legacy_id) = legacy_actions
+                    && let Some(legacy_node) = tree.get_node_mut(legacy_id)
+                {
+                    let _: &mut LayoutStyle = legacy_node
+                        .get_mut_style()
+                        .get_mut_layout()
+                        .set_display(Display::None);
+                    let _: &mut PaintStyle = legacy_node
+                        .get_mut_style()
+                        .get_mut_paint()
+                        .set_pointer_events(PointerEvents::None);
+                    tree.mark_dirty(legacy_id, DIRTY_LAYOUT | DIRTY_PAINT);
+                }
             },
             (),
         );
@@ -7296,176 +7412,6 @@ fn handle_chat_copy_snippet(state: &AgentClientState, raw: &str, log_msg: &str) 
     state.push_log(LogLevel::Info, CHAT_LOG_SRC_COPY, log_msg.to_string());
 }
 
-/// Mounts a persistent inspector pill chip whose label, tone, and hover paint update in place via granular `Effect`s without tearing down sibling strip nodes.
-///
-/// # Arguments
-///
-/// - `&'static str` - Vector icon lookup key painted inside the chip.
-/// - `&str` - Initial visible label text.
-/// - `&str` - Accessibility button label.
-/// - `ComposerChipTone` - Initial visual tone.
-/// - `(f32, f32)` - Logical `(pad_x, chip_height)` dimensions in pixels.
-/// - `ThemeTokens` - Base design tokens.
-/// - `ClickFn` - Click callback invoked on activation.
-///
-/// # Returns
-///
-/// - `InspectorChipNodes` - Mounted `(chip_node, icon_node, text_node, tone_signal)` handles.
-#[must_use]
-fn mount_reactive_inspector_chip<ClickFn>(
-    icon_key: &'static str,
-    init_label: &str,
-    a11y_label: &str,
-    init_tone: ComposerChipTone,
-    chip_dims: (f32, f32),
-    tokens: ThemeTokens,
-    on_click_fn: ClickFn,
-) -> InspectorChipNodes
-where
-    ClickFn: Fn(&Event) + 'static,
-{
-    let (pad_x, chip_h): (f32, f32) = chip_dims;
-    let live_tok: ThemeTokens = live_tokens_untracked(tokens);
-    let pal: ThemePalette = live_tok.get_palette();
-    let geo: ThemeGeometry = live_tok.get_geometry();
-    let (bg_color, fg_color, border_color, hover_bg): (Color, Color, Color, Color) =
-        resolve_composer_chip_colors(init_tone, pal);
-    let tone_sig: Signal<ComposerChipTone> = Signal::new(init_tone);
-    let icon_style: Style = style! {
-        Width::Size(Length::Number(CHAT_TOOLBAR_CHIP_ICON_PX))
-        Height::Size(Length::Number(CHAT_TOOLBAR_CHIP_ICON_PX))
-        Flex::Shrink(FlexFactor::None)
-        Interact::PointerEvents(PointerEvents::None)
-    };
-    let paint_icon = move |bounds: Rect, dl: &mut DisplayList| {
-        let cur_pal: ThemePalette = live_tokens_untracked(tokens).get_palette();
-        let (_, fg, _, _): (Color, Color, Color, Color) =
-            resolve_composer_chip_colors(tone_sig.get_untracked(), cur_pal);
-        draw_exquisite_icon_by_key(icon_key, bounds, dl, fg);
-    };
-    let lbl_style: Style = style! {
-        Text::Size(Length::Number(CHAT_TOOLBAR_CHIP_FONT_PX))
-        Text::Weight(FontWeight::Medium)
-        Text::Color(fg_color)
-        Text::Overflow(TextOverflow::Clip)
-        Flex::Shrink(FlexFactor::None)
-        Interact::PointerEvents(PointerEvents::None)
-    };
-    let chip_style: Style = style! {
-        Width::Size(Length::FitContent)
-        Height::Size(Length::Number(chip_h))
-        Flex::Direction(FlexDirection::Row)
-        Flex::AlignItems(AlignItems::Center)
-        Flex::JustifyContent(JustifyContent::Center)
-        Space::Gap(Length::Number(CHAT_TOOLBAR_CHIP_GAP_PX))
-        Space::Padding(Edges::new(0.0, pad_x, 0.0, pad_x))
-        Paint::Background(bg_color)
-        Paint::Border(Border::new(geo.get_border_width(), border_color))
-        Paint::Radius(Length::Number(RADIUS_PILL))
-        Layout::Overflow(Overflow::Hidden)
-        Flex::Shrink(FlexFactor::None)
-        Interact::Cursor(CursorIcon::Pointer)
-    };
-    let label_owned: String = init_label.to_string();
-    let a11y_owned: String = a11y_label.to_string();
-    let mut icon_node: NodeId = NodeId::default();
-    let mut text_node: NodeId = NodeId::default();
-    let chip_node: NodeId = view! {
-        row {
-            style: chip_style
-            role: A11yRole::Button
-            a11y_label: a11y_owned
-            on_click: on_click_fn
-            canvas {
-                node_ref: icon_node
-                style: icon_style
-                painter: paint_icon
-            }
-            text {
-                node_ref: text_node
-                style: lbl_style
-                { label_owned }
-            }
-        }
-    };
-    let hover_paint: PaintStyle = style! {
-        Paint::Background(hover_bg)
-        Paint::Border(Border::new(geo.get_border_width(), border_color))
-        Paint::Radius(Length::Number(RADIUS_PILL))
-    }
-    .get_paint();
-    let ctx: Context = current_context();
-    ctx.get_scene().with_write(
-        |tree: &mut SceneTree| {
-            if let Some(node) = tree.get_node_mut(chip_node) {
-                let _: &mut SceneNode = node.set_hover_style(Some(hover_paint));
-                let _: &mut InteractionState = node.get_mut_interaction().set_focusable(true);
-            }
-            mark_chat_subtree_theme_owned(tree, chip_node);
-        },
-        (),
-    );
-    (chip_node, icon_node, text_node, tone_sig)
-}
-
-/// Mutates an existing persistent inspector chip's label, accessibility label, and surface tone in place inside the retained scene tree.
-///
-/// # Arguments
-///
-/// - `&SceneHandle` - Active retained scene handle.
-/// - `InspectorChipNodes` - Target mounted `(chip_node, icon_node, text_node, tone_signal)` handles.
-/// - `String` - Updated visible label text.
-/// - `Option<String>` - Optional updated accessibility label.
-/// - `ComposerChipTone` - Updated surface emphasis tone.
-/// - `ThemeTokens` - Live theme tokens snapshot.
-fn update_reactive_inspector_chip(
-    scene: &SceneHandle,
-    chip: InspectorChipNodes,
-    next_label: String,
-    next_a11y: Option<String>,
-    next_tone: ComposerChipTone,
-    live_tok: ThemeTokens,
-) {
-    let (chip_node, icon_node, text_node, tone_sig): InspectorChipNodes = chip;
-    let _: bool = tone_sig.set_if_changed(next_tone);
-    let lp: ThemePalette = live_tok.get_palette();
-    let lg: ThemeGeometry = live_tok.get_geometry();
-    let (bg, fg, border, hov): (Color, Color, Color, Color) =
-        resolve_composer_chip_colors(next_tone, lp);
-    let next_hover: PaintStyle = style! {
-        Paint::Background(hov)
-        Paint::Border(Border::new(lg.get_border_width(), border))
-        Paint::Radius(Length::Number(RADIUS_PILL))
-    }
-    .get_paint();
-    scene.with_write(
-        |tree: &mut SceneTree| {
-            if let Some(node) = tree.get_node_mut(chip_node) {
-                let _: &mut PaintStyle = node
-                    .get_mut_style()
-                    .get_mut_paint()
-                    .set_background(Some(bg))
-                    .set_border(Border::new(lg.get_border_width(), border));
-                let _: &mut SceneNode = node.set_hover_style(Some(next_hover));
-                if let Some(a11y_val) = next_a11y
-                    && let Some(a11y) = node.get_mut_a11y().as_mut()
-                {
-                    let _: &mut A11yProps = a11y.set_label(a11y_val);
-                }
-                tree.mark_dirty(chip_node, DIRTY_PAINT);
-            }
-            if let Some(tnode) = tree.get_node_mut(text_node) {
-                let _: &mut SceneNode = tnode.set_kind(NodeKind::Text(next_label));
-                let _: &mut TextStyle = tnode.get_mut_style().get_mut_text().set_color(fg);
-                let dirty: u16 = DIRTY_TEXT | DIRTY_LAYOUT;
-                tree.mark_dirty(text_node, dirty | DIRTY_PAINT);
-            }
-            tree.mark_dirty(icon_node, DIRTY_PAINT);
-        },
-        (),
-    );
-}
-
 /// Mounts the centered "Load earlier messages" pill button prepended to windowed long chat threads.
 ///
 /// # Arguments
@@ -7913,7 +7859,6 @@ pub(crate) fn render_chat_panel(
     let live_reasoning_toggled_sig: Signal<BTreeSet<String>> = Signal::new(BTreeSet::new());
     let live_reasoning_scrolls: ReasoningScrollMap = Rc::new(RefCell::new(BTreeMap::new()));
     let visible_window_sig: Signal<usize> = Signal::new(CHAT_MESSAGE_WINDOW_INITIAL);
-    let inspector_expanded_sig: Signal<bool> = Signal::new(false);
     let prog_sig: Signal<ProgressiveContextState> = state.get_progressive_state();
     let active_target_sig: Signal<ThreadExecutionTarget> = state.get_active_thread_target();
     let paired_pcs_sig: Signal<Vec<PairedPcProfile>> = state.get_paired_pcs();
@@ -8213,102 +8158,6 @@ pub(crate) fn render_chat_panel(
     } else {
         CHAT_TOOLBAR_CHIP_PAD_X_PX
     };
-    let insp_row_gap: f32 = if is_compact {
-        CHAT_TOOLBAR_ROW_GAP_COMPACT_PX
-    } else {
-        CHAT_TOOLBAR_ROW_GAP_PX
-    };
-    let insp_chip_h: f32 = if is_compact {
-        CHAT_INSPECTOR_PILL_MOBILE_H_PX
-    } else {
-        CHAT_TOOLBAR_CHIP_HEIGHT_PX
-    };
-    let insp_chip_dims: (f32, f32) = (insp_chip_pad_x, insp_chip_h);
-    let init_insp_loc: AppLocale = state.active_locale_untracked();
-    let toggle_pill_chip: InspectorChipNodes = mount_reactive_inspector_chip(
-        ICON_KEY_SPARKLES,
-        CHAT_RUN_DETAILS_LABEL,
-        CHAT_RUN_DETAILS_TOGGLE_A11Y,
-        ComposerChipTone::Neutral,
-        insp_chip_dims,
-        tokens,
-        move |_: &Event| {
-            let next_exp: bool = !inspector_expanded_sig.get_untracked();
-            let _: bool = inspector_expanded_sig.set_if_changed(next_exp);
-        },
-    );
-    let st_sk: AgentClientState = state.clone();
-    let skills_chip: InspectorChipNodes = mount_reactive_inspector_chip(
-        ICON_KEY_RULES,
-        CHAT_RUN_DETAILS_SKILLS,
-        CHAT_INSPECTOR_A11Y_SKILLS,
-        ComposerChipTone::Neutral,
-        insp_chip_dims,
-        tokens,
-        move |_: &Event| {
-            st_sk.toggle_chat_inspector_tab(ChatInspectorTab::Skills);
-        },
-    );
-    let st_mc: AgentClientState = state.clone();
-    let mcp_chip: InspectorChipNodes = mount_reactive_inspector_chip(
-        ICON_KEY_PLUGINS,
-        CHAT_RUN_DETAILS_MCP,
-        CHAT_INSPECTOR_A11Y_MCP,
-        ComposerChipTone::Neutral,
-        insp_chip_dims,
-        tokens,
-        move |_: &Event| {
-            st_mc.toggle_chat_inspector_tab(ChatInspectorTab::Mcp);
-        },
-    );
-    let st_cl: AgentClientState = state.clone();
-    let calls_chip: InspectorChipNodes = mount_reactive_inspector_chip(
-        ICON_KEY_TERMINAL,
-        CHAT_CALLS_EMPTY_CHIP,
-        CHAT_INSPECTOR_A11Y_CALLS,
-        ComposerChipTone::Neutral,
-        insp_chip_dims,
-        tokens,
-        move |_: &Event| {
-            st_cl.toggle_chat_inspector_tab(ChatInspectorTab::Calls);
-        },
-    );
-    let st_topo: AgentClientState = state.clone();
-    let topology_chip: InspectorChipNodes = mount_reactive_inspector_chip(
-        ICON_KEY_ANALYTICS,
-        t(init_insp_loc, I18N_KEY_CHAT_INSPECTOR_TOPOLOGY_CHIP),
-        t(init_insp_loc, I18N_KEY_CHAT_INSPECTOR_TOPOLOGY_A11Y),
-        ComposerChipTone::Neutral,
-        insp_chip_dims,
-        tokens,
-        move |_: &Event| {
-            st_topo.toggle_chat_inspector_tab(ChatInspectorTab::Topology);
-        },
-    );
-    let st_ch: AgentClientState = state.clone();
-    let charter_chip: InspectorChipNodes = mount_reactive_inspector_chip(
-        ICON_KEY_CHECK,
-        CHAT_CHARTER_CHIP_DEFAULT,
-        CHAT_INSPECTOR_A11Y_CHARTER,
-        ComposerChipTone::Neutral,
-        insp_chip_dims,
-        tokens,
-        move |_: &Event| {
-            st_ch.toggle_chat_inspector_tab(ChatInspectorTab::Charter);
-        },
-    );
-    let st_out_lvl: AgentClientState = state.clone();
-    let output_level_chip: InspectorChipNodes = mount_reactive_inspector_chip(
-        ICON_KEY_SPARKLES,
-        t(init_insp_loc, I18N_KEY_SET_OUTPUT_FULL_PROCESS),
-        t(init_insp_loc, I18N_KEY_CHAT_OUTPUT_LEVEL_A11Y),
-        ComposerChipTone::Neutral,
-        insp_chip_dims,
-        tokens,
-        move |_: &Event| {
-            let _: ChatOutputLevel = st_out_lvl.cycle_chat_output_level();
-        },
-    );
     let st_remote_bar: AgentClientState = state.clone();
     let build_remote_target_chrome = move || -> Vec<NodeId> {
         let active_target: ThreadExecutionTarget = active_target_sig.get();
@@ -8438,270 +8287,6 @@ pub(crate) fn render_chat_panel(
             bind_children: build_remote_target_chrome
         }
     };
-    let expanded_chips_row_style: Style = style! {
-        Flex::Direction(FlexDirection::Row)
-        Flex::AlignItems(AlignItems::Center)
-        Flex::Wrap(FlexWrap::Wrap)
-        Space::Gap(Length::Number(insp_row_gap))
-        Flex::Shrink(FlexFactor::One)
-        Layout::Display(Display::None)
-    };
-    let expanded_chips_row: NodeId = view! {
-        row {
-            style: expanded_chips_row_style
-            role: A11yRole::Group
-            a11y_label: CHAT_RUN_DETAILS_CONTROLS_A11Y.to_string()
-            { skills_chip.0 }
-            { mcp_chip.0 }
-            { calls_chip.0 }
-            { topology_chip.0 }
-            { charter_chip.0 }
-            { output_level_chip.0 }
-        }
-    };
-    let strip_row_style: Style = style! {
-        Width::Size(Length::Percent(100.0))
-        Flex::Direction(FlexDirection::Row)
-        Flex::AlignItems(AlignItems::Center)
-        Flex::Wrap(FlexWrap::Wrap)
-        Space::Gap(Length::Number(insp_row_gap))
-        Flex::Shrink(FlexFactor::None)
-    };
-    let strip_row: NodeId = view! {
-        row {
-            style: strip_row_style
-            role: A11yRole::Group
-            a11y_label: CHAT_INSPECTOR_STRIP_A11Y.to_string()
-            { toggle_pill_chip.0 }
-            { expanded_chips_row }
-        }
-    };
-    let insp_ctx: Context = current_context();
-    let h_insp_vis: SceneHandle = insp_ctx.get_scene().clone();
-    let h_insp_sk: SceneHandle = insp_ctx.get_scene().clone();
-    let h_insp_mc: SceneHandle = insp_ctx.get_scene().clone();
-    let h_insp_cl: SceneHandle = insp_ctx.get_scene().clone();
-    let h_insp_tp: SceneHandle = insp_ctx.get_scene().clone();
-    let h_insp_ch: SceneHandle = insp_ctx.get_scene().clone();
-    let h_insp_ol: SceneHandle = insp_ctx.get_scene().clone();
-    let st_insp_sk: AgentClientState = state.clone();
-    let st_insp_mc: AgentClientState = state.clone();
-    let (inspector_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
-        let _: Effect = Effect::new(move || {
-            let live_tok: ThemeTokens = use_live_tokens(tokens);
-            let active_tab: Option<ChatInspectorTab> = inspector_tab_sig.get();
-            let manual_open: bool = inspector_expanded_sig.get();
-            let call_count: usize = call_records_sig
-                .with(|recs: &Vec<AgentCallRecord>| recs.len())
-                .unwrap_or(0);
-            let stream_call_count: usize = stream_calls_sig
-                .with(|recs: &Vec<AgentCallRecord>| recs.len())
-                .unwrap_or(0);
-            let is_live: bool = streaming_sig.get();
-            let has_swarm: bool = swarm_snap_sig
-                .with(|snap: &SwarmBoardSnapshot| !snap.get_workers().is_empty())
-                .unwrap_or(false);
-            let total_calls: usize = call_count.max(stream_call_count);
-            let show_strip: bool = manual_open || active_tab.is_some();
-            let pill_label: String = chat_run_details_label(total_calls, active_tab);
-            let pill_tone: ComposerChipTone = if active_tab.is_some() || manual_open {
-                ComposerChipTone::PrimaryActive
-            } else if (total_calls > 0 || is_live) || has_swarm {
-                ComposerChipTone::WarningActive
-            } else {
-                ComposerChipTone::Neutral
-            };
-            update_reactive_inspector_chip(
-                &h_insp_vis,
-                toggle_pill_chip,
-                pill_label,
-                Some(CHAT_RUN_DETAILS_TOGGLE_A11Y.to_string()),
-                pill_tone,
-                live_tok,
-            );
-            let next_disp: Display = if show_strip {
-                Display::Flex
-            } else {
-                Display::None
-            };
-            h_insp_vis.with_write(
-                |tree: &mut SceneTree| {
-                    if let Some(node) = tree.get_node_mut(expanded_chips_row) {
-                        let layout: &mut LayoutStyle = node.get_mut_style().get_mut_layout();
-                        if layout.get_display() != next_disp {
-                            let _: &mut LayoutStyle = layout.set_display(next_disp);
-                            let dirty_sub: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                            let dirty_all: u16 = dirty_sub | DIRTY_PAINT;
-                            tree.mark_dirty(expanded_chips_row, dirty_all);
-                            tree.mark_dirty(strip_row, dirty_all);
-                        }
-                    }
-                },
-                (),
-            );
-        });
-        let _: Effect = Effect::new(move || {
-            let live_tok: ThemeTokens = use_live_tokens(tokens);
-            let _prog: ProgressiveContextState = prog_sig.get();
-            let _snaps: Vec<PluginStatusSnapshot> = snaps_sig.get();
-            let active_tab: Option<ChatInspectorTab> = inspector_tab_sig.get();
-            let skills: Vec<LoadedSkillSummary> = st_insp_sk.loaded_skill_summaries();
-            let active_cnt: usize = skills
-                .iter()
-                .filter(|s: &&LoadedSkillSummary| s.get_active())
-                .count();
-            let label: String = if active_cnt > 0 {
-                format!("{CHAT_RUN_DETAILS_SKILLS} {active_cnt}/{}", skills.len())
-            } else {
-                format!("{CHAT_RUN_DETAILS_SKILLS} {}", skills.len())
-            };
-            let tone: ComposerChipTone = if active_tab == Some(ChatInspectorTab::Skills) {
-                ComposerChipTone::PrimaryActive
-            } else {
-                ComposerChipTone::Neutral
-            };
-            update_reactive_inspector_chip(&h_insp_sk, skills_chip, label, None, tone, live_tok);
-        });
-        let _: Effect = Effect::new(move || {
-            let live_tok: ThemeTokens = use_live_tokens(tokens);
-            let _prog: ProgressiveContextState = prog_sig.get();
-            let _snaps: Vec<PluginStatusSnapshot> = snaps_sig.get();
-            let active_tab: Option<ChatInspectorTab> = inspector_tab_sig.get();
-            let mcps: Vec<LoadedMcpSummary> = st_insp_mc.loaded_mcp_summaries();
-            let label: String = format!("{CHAT_RUN_DETAILS_MCP} {}", mcps.len());
-            let tone: ComposerChipTone = if active_tab == Some(ChatInspectorTab::Mcp) {
-                ComposerChipTone::PrimaryActive
-            } else {
-                ComposerChipTone::Neutral
-            };
-            update_reactive_inspector_chip(&h_insp_mc, mcp_chip, label, None, tone, live_tok);
-        });
-        let _: Effect = Effect::new(move || {
-            let live_tok: ThemeTokens = use_live_tokens(tokens);
-            let active_tab: Option<ChatInspectorTab> = inspector_tab_sig.get();
-            let (rec_len, has_live): (usize, bool) = call_records_sig
-                .with(|recs: &Vec<AgentCallRecord>| {
-                    let live: bool = recs.iter().any(|r: &AgentCallRecord| {
-                        matches!(
-                            r.get_status(),
-                            AgentCallStatus::Running | AgentCallStatus::AwaitingApproval
-                        )
-                    });
-                    (recs.len(), live)
-                })
-                .unwrap_or((0, false));
-            let label: String = if rec_len == 0 {
-                CHAT_CALLS_EMPTY_CHIP.to_string()
-            } else {
-                format!("{CHAT_RUN_DETAILS_CALLS} {rec_len}")
-            };
-            let tone: ComposerChipTone = if active_tab == Some(ChatInspectorTab::Calls) {
-                ComposerChipTone::PrimaryActive
-            } else if has_live {
-                ComposerChipTone::WarningActive
-            } else {
-                ComposerChipTone::Neutral
-            };
-            update_reactive_inspector_chip(&h_insp_cl, calls_chip, label, None, tone, live_tok);
-        });
-        let _: Effect = Effect::new(move || {
-            let live_tok: ThemeTokens = use_live_tokens(tokens);
-            let active_tab: Option<ChatInspectorTab> = inspector_tab_sig.get();
-            let cur_loc: AppLocale = locale_sig.get();
-            let is_live: bool = streaming_sig.get();
-            let worker_cnt: usize = swarm_snap_sig
-                .with(|snap: &SwarmBoardSnapshot| snap.get_workers().len())
-                .unwrap_or(0);
-            let call_cnt: usize = call_records_sig
-                .with(|recs: &Vec<AgentCallRecord>| recs.len())
-                .unwrap_or(0);
-            let prefix: &str = t(cur_loc, I18N_KEY_CHAT_INSPECTOR_TOPOLOGY_CHIP);
-            let label: String = if is_live || worker_cnt > 0 {
-                format!("{prefix} · {CHAT_INSPECTOR_LIVE_SUFFIX}")
-            } else {
-                prefix.to_string()
-            };
-            let tone: ComposerChipTone = if active_tab == Some(ChatInspectorTab::Topology) {
-                ComposerChipTone::PrimaryActive
-            } else if is_live || worker_cnt > 0 {
-                ComposerChipTone::WarningActive
-            } else if call_cnt > 0 {
-                ComposerChipTone::AccentQueue
-            } else {
-                ComposerChipTone::Neutral
-            };
-            let a11y: String = t(cur_loc, I18N_KEY_CHAT_INSPECTOR_TOPOLOGY_A11Y).to_string();
-            update_reactive_inspector_chip(
-                &h_insp_tp,
-                topology_chip,
-                label,
-                Some(a11y),
-                tone,
-                live_tok,
-            );
-        });
-        let _: Effect = Effect::new(move || {
-            let live_tok: ThemeTokens = use_live_tokens(tokens);
-            let active_tab: Option<ChatInspectorTab> = inspector_tab_sig.get();
-            let charter_snap: TaskCharter = charter_sig.get();
-            let metrics_snap: CoordinationMetrics = coord_metrics_sig.get();
-            let (ms_done, ms_total): (usize, usize) = charter_snap.milestone_progress();
-            let saved_tok: u64 = metrics_snap.total_tokens_saved();
-            let label: String = if is_compact {
-                if ms_total > 0 {
-                    format!("{CHAT_CHARTER_CHIP_DEFAULT} {ms_done}/{ms_total}")
-                } else {
-                    CHAT_CHARTER_CHIP_DEFAULT.to_string()
-                }
-            } else if ms_total > 0 && saved_tok > 0 {
-                format!(
-                    "{CHAT_CHARTER_CHIP_DEFAULT} {ms_done}/{ms_total} · -{}",
-                    AgentClientState::format_compact_tokens(saved_tok)
-                )
-            } else if ms_total > 0 {
-                format!("{CHAT_CHARTER_CHIP_DEFAULT} {ms_done}/{ms_total}")
-            } else if saved_tok > 0 {
-                format!(
-                    "{CHAT_CHARTER_CHIP_DEFAULT} -{}",
-                    AgentClientState::format_compact_tokens(saved_tok)
-                )
-            } else {
-                CHAT_CHARTER_CHIP_DEFAULT.to_string()
-            };
-            let tone: ComposerChipTone = if active_tab == Some(ChatInspectorTab::Charter) {
-                ComposerChipTone::PrimaryActive
-            } else if charter_snap.has_active_content() {
-                ComposerChipTone::AccentQueue
-            } else {
-                ComposerChipTone::Neutral
-            };
-            update_reactive_inspector_chip(&h_insp_ch, charter_chip, label, None, tone, live_tok);
-        });
-        Effect::new(move || {
-            let live_tok: ThemeTokens = use_live_tokens(tokens);
-            let cur_out_level: ChatOutputLevel = prefs_sig.get().get_output_level();
-            let cur_loc: AppLocale = locale_sig.get();
-            let label: &str = match cur_out_level {
-                ChatOutputLevel::AiOnly => t(cur_loc, I18N_KEY_SET_OUTPUT_AI_ONLY),
-                ChatOutputLevel::ToolCalls => t(cur_loc, I18N_KEY_SET_OUTPUT_TOOL_CALLS),
-                ChatOutputLevel::FullProcess => t(cur_loc, I18N_KEY_SET_OUTPUT_FULL_PROCESS),
-            };
-            let tone: ComposerChipTone = match cur_out_level {
-                ChatOutputLevel::FullProcess => ComposerChipTone::Neutral,
-                ChatOutputLevel::ToolCalls => ComposerChipTone::AccentQueue,
-                ChatOutputLevel::AiOnly => ComposerChipTone::PrimaryActive,
-            };
-            let a11y: String = t(cur_loc, I18N_KEY_CHAT_OUTPUT_LEVEL_A11Y).to_string();
-            update_reactive_inspector_chip(
-                &h_insp_ol,
-                output_level_chip,
-                label.to_string(),
-                Some(a11y),
-                tone,
-                live_tok,
-            );
-        })
-    });
     let vp_sig_chat: Signal<Size> = use_viewport_size();
     let init_vp_chat: Size = vp_sig_chat.get_untracked();
     let init_vp_mode_chat: WorkspaceViewportMode =
@@ -8709,12 +8294,15 @@ pub(crate) fn render_chat_panel(
     let init_hdr_hidden: bool = chrome_hidden_sig.get_untracked()
         && state.active_device_platform().is_mobile()
         && init_prefs.get_auto_hide_chrome_on_scroll();
-    let (init_hdr_h, _, _, _): (f32, Edges, f32, f32) = compute_workspace_header_geometry(
-        init_vp_chat,
-        init_safe,
-        init_vp_mode_chat,
-        init_hdr_hidden,
-    );
+    let chat_host_platform: PlatformKind = current_context().get_platform();
+    let (init_hdr_h, _, _, _): (f32, Edges, f32, f32) =
+        compute_workspace_header_geometry_for_platform(
+            init_vp_chat,
+            init_safe,
+            init_vp_mode_chat,
+            init_hdr_hidden,
+            chat_host_platform,
+        );
     let st_popover: AgentClientState = state.clone();
     let build_detached_inspector_popover = move || -> Vec<NodeId> {
         let Some(tab) = inspector_tab_sig.get() else {
@@ -8833,6 +8421,10 @@ pub(crate) fn render_chat_panel(
             bind_children: build_detached_inspector_popover
         }
     };
+    let init_has_remote_bar: bool = matches!(
+        active_target_sig.get_untracked(),
+        ThreadExecutionTarget::RemotePc { .. }
+    );
     let inspector_strip_style: Style = style! {
         Width::Size(Length::Percent(100.0))
         Flex::Direction(FlexDirection::Column)
@@ -8845,23 +8437,28 @@ pub(crate) fn render_chat_panel(
         ))
         Paint::Background(pal.get_background().with_alpha(238))
         Flex::Shrink(FlexFactor::None)
+        if init_has_remote_bar { Layout::Display(Display::Flex) } else { Layout::Display(Display::None) }
+        if init_has_remote_bar { Interact::PointerEvents(PointerEvents::Auto) } else { Interact::PointerEvents(PointerEvents::None) }
     };
     let inspector_strip_host: NodeId = view! {
         column {
             style: inspector_strip_style
             { remote_bar_host }
-            { strip_row }
         }
     };
+    let init_inspector_top: f32 =
+        (init_hdr_h - init_safe.get_top().max(0.0)).max(0.0) + 1.0 + CHAT_TOP_CHROME_GAP_PX;
     let inspector_host_style: Style = style! {
         Layout::Position(Position::Absolute)
-        Space::Inset(Inset::new(Some(init_hdr_h), Some(0.0), None, Some(0.0)))
+        Space::Inset(Inset::new(Some(init_inspector_top), Some(0.0), None, Some(0.0)))
         Width::Size(Length::Percent(100.0))
         Flex::Direction(FlexDirection::Column)
         Space::Gap(Length::Number(4.0))
         Paint::Background(COLOR_TRANSPARENT)
         Layout::ZIndex(ZIndex::Layer(Z_INDEX_CHROME + 1))
+        Layout::Display(Display::None)
         Flex::Shrink(FlexFactor::None)
+        Interact::PointerEvents(PointerEvents::None)
     };
     let inspector_host: NodeId = view! {
         portal {
@@ -8870,12 +8467,6 @@ pub(crate) fn render_chat_panel(
             { inspector_popover_host }
         }
     };
-    insp_ctx.get_scene().with_write(
-        |tree: &mut SceneTree| {
-            tree.attach_scope(inspector_host, inspector_scope);
-        },
-        (),
-    );
     let msg_list_style: Style = style! {
         Width::Size(Length::Percent(100.0))
         Flex::Direction(FlexDirection::Column)
@@ -9332,7 +8923,7 @@ pub(crate) fn render_chat_panel(
             bind_children: build_streaming_slot
         }
     };
-    insp_ctx.get_scene().with_write(
+    current_context().get_scene().with_write(
         |tree: &mut SceneTree| {
             tree.attach_scope(streaming_host, streaming_sync_scope);
         },
@@ -10149,9 +9740,11 @@ pub(crate) fn render_chat_panel(
         Space::Gap(Length::Number(tb_gap))
         Flex::Shrink(FlexFactor::None)
         Width::Min(Length::Number(0.0))
+        Layout::Overflow(Overflow::Scroll)
+        Interact::StopScroll(Toggle::On)
     };
     let composer_toolbar_host: NodeId = view! {
-        row {
+        scroll {
             style: composer_toolbar_host_style
             role: A11yRole::Group
             a11y_label: CHAT_COMPOSER_TOOLBAR_A11Y.to_string()
@@ -10315,17 +9908,23 @@ pub(crate) fn render_chat_panel(
             bind_children: build_composer_slot
         }
     };
-    let compute_dock_pad = move |safe: SafeAreaInsets, density: UiDensity| -> Edges {
-        let (lane_pad, _, _): (f32, f32, f32) = chat_density_metrics(density, is_compact);
-        let safe_bottom: f32 = safe.get_bottom().max(0.0);
-        let bottom_pad: f32 = safe_bottom + if is_compact { SPACE_SM } else { SPACE_MD };
-        Edges::new(
-            CHAT_COMPOSER_DOCK_PAD_TOP_PX,
-            lane_pad,
-            bottom_pad,
-            lane_pad,
-        )
-    };
+    let compute_dock_pad: fn(bool, UiDensity, bool) -> Edges =
+        |compact: bool, density: UiDensity, kb_open: bool| -> Edges {
+            let (lane_pad, _, _): (f32, f32, f32) = chat_density_metrics(density, compact);
+            let bottom_pad: f32 = if kb_open {
+                CHAT_COMPOSER_DOCK_PAD_BOTTOM_KB_PX
+            } else if compact {
+                CHAT_COMPOSER_DOCK_PAD_BOTTOM_IDLE_MOBILE_PX
+            } else {
+                SPACE_SM
+            };
+            Edges::new(
+                CHAT_COMPOSER_DOCK_PAD_TOP_PX,
+                lane_pad,
+                bottom_pad,
+                lane_pad,
+            )
+        };
     let bottom_chrome_portal_style: Style = style! {
         Layout::Position(Position::Absolute)
         Space::Inset(Inset::new(None, Some(0.0), Some(0.0), Some(0.0)))
@@ -10335,14 +9934,17 @@ pub(crate) fn render_chat_panel(
         Space::Gap(Length::Number(10.0))
         Paint::Background(COLOR_TRANSPARENT)
         Layout::ZIndex(ZIndex::Layer(Z_INDEX_CHROME))
+        Interact::PointerEvents(PointerEvents::Auto)
         Flex::Shrink(FlexFactor::None)
     };
+    let init_kb_open: bool = kb_vis_sig.get_untracked();
     let dock_style: Style = style! {
         Width::Size(Length::Percent(100.0))
         Flex::Direction(FlexDirection::Column)
         Space::Gap(Length::Number(SPACE_XS))
-        Space::Padding(compute_dock_pad(init_safe, init_prefs.get_density()))
-        Paint::Background(pal.get_background().with_alpha(244))
+        Space::Padding(compute_dock_pad(is_compact, init_prefs.get_density(), init_kb_open))
+        Paint::Background(pal.get_background().with_alpha(248))
+        Interact::PointerEvents(PointerEvents::Auto)
         Flex::Shrink(FlexFactor::None)
     };
     let mut reading_lane_node: NodeId = NodeId::default();
@@ -10445,6 +10047,8 @@ pub(crate) fn render_chat_panel(
         mark_chat_nodes_theme_owned(&[wrap]);
         vec![wrap]
     };
+    let init_top_pad: f32 =
+        compute_chat_top_chrome_pad(init_vp_chat, init_safe, chat_host_platform);
     let init_sym_pad: f32 = compute_chat_symmetric_chrome_pad(init_vp_chat, init_safe, is_compact);
     let jump_latest_host_style: Style = style! {
         Flex::AlignSelf(AlignSelf::Center)
@@ -10461,7 +10065,13 @@ pub(crate) fn render_chat_panel(
             bind_children: build_jump_latest_pill
         }
     };
-    let spacer_style: Style = style! {
+    let top_spacer_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Height::Size(Length::Number(init_top_pad))
+        Flex::Shrink(FlexFactor::None)
+        Interact::PointerEvents(PointerEvents::None)
+    };
+    let bottom_spacer_style: Style = style! {
         Width::Size(Length::Percent(100.0))
         Height::Size(Length::Number(init_sym_pad))
         Flex::Shrink(FlexFactor::None)
@@ -10710,7 +10320,7 @@ pub(crate) fn render_chat_panel(
                         style: stream_inner_style
                         view {
                             node_ref: top_safe_spacer
-                            style: spacer_style
+                            style: top_spacer_style
                             role: A11yRole::Group
                             a11y_label: CHAT_TOP_SPACER_A11Y.to_string()
                         }
@@ -10720,7 +10330,7 @@ pub(crate) fn render_chat_panel(
                         { streaming_host }
                         view {
                             node_ref: bottom_safe_spacer
-                            style: spacer_style
+                            style: bottom_spacer_style
                             role: A11yRole::Group
                             a11y_label: CHAT_BOTTOM_SPACER_A11Y.to_string()
                         }
@@ -10838,6 +10448,9 @@ pub(crate) fn render_chat_panel(
     let hold_rel_on_thread: Rc<Cell<bool>> = Rc::clone(&turn_hold_released);
     let stick_for_auto_scroll: Rc<Cell<bool>> = Rc::clone(&stick_to_bottom);
     let hold_rel_for_auto_scroll: Rc<Cell<bool>> = Rc::clone(&turn_hold_released);
+    let prev_chat_chrome_hidden: Cell<bool> = Cell::new(false);
+    let prev_inspector_hidden: Cell<bool> = Cell::new(true);
+    let prev_chat_overlay: Cell<bool> = Cell::new(false);
     let (panel_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         let _: Effect = Effect::new(move || {
             let _tid: String = active_thread_stick_sig.get();
@@ -10845,17 +10458,16 @@ pub(crate) fn render_chat_panel(
             hold_rel_on_thread.set(false);
             let _: bool = has_unread_below_sig.set_if_changed(false);
             let _: bool = visible_window_sig.set_if_changed(CHAT_MESSAGE_WINDOW_INITIAL);
-            let _: bool = inspector_expanded_sig.set_if_changed(false);
             let _: bool = plus_menu_open_sig.set_if_changed(false);
         });
         let _: Effect = Effect::new(move || {
             let has_overlay: bool = (!chat_overlay_sig.get().is_empty() || chat_webview_sig.get())
                 || chat_picker_sig.get();
             let show_jump: bool = has_unread_below_sig.get() && !has_overlay;
-            let safe: SafeAreaInsets = safe_sig.get();
+            let _safe: SafeAreaInsets = safe_sig.get();
             let hidden_now: bool = chrome_hidden_sig.get();
             let jump_pad: Edges = if hidden_now {
-                Edges::new(0.0, 0.0, safe.get_bottom().max(0.0) + 16.0, 0.0)
+                Edges::new(0.0, 0.0, 12.0, 0.0)
             } else {
                 Edges::all(0.0)
             };
@@ -10895,6 +10507,10 @@ pub(crate) fn render_chat_panel(
             let has_attachments: bool = !pending_attachments_sig.get().is_empty();
             let has_recovery: bool = !recovered_tasks_sig.get().is_empty();
             let has_popover: bool = inspector_tab_sig.get().is_some();
+            let has_remote_bar: bool = matches!(
+                active_target_sig.get(),
+                ThreadExecutionTarget::RemotePc { .. }
+            );
             handle_optional_hosts.with_write(
                 |tree: &mut SceneTree| {
                     let dirty_sub: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
@@ -10930,6 +10546,29 @@ pub(crate) fn render_chat_panel(
                     if stream_changed {
                         tree.mark_dirty(stream_inner_node, dirty_all);
                     }
+                    if let Some(node) = tree.get_node_mut(inspector_strip_host) {
+                        let strip_disp: Display = if has_remote_bar {
+                            Display::Flex
+                        } else {
+                            Display::None
+                        };
+                        let strip_pe: PointerEvents = if has_remote_bar {
+                            PointerEvents::Auto
+                        } else {
+                            PointerEvents::None
+                        };
+                        let st_mut: &mut Style = node.get_mut_style();
+                        if st_mut.get_layout().get_display() != strip_disp
+                            || st_mut.get_paint().get_pointer_events() != strip_pe
+                        {
+                            let _: &mut LayoutStyle =
+                                st_mut.get_mut_layout().set_display(strip_disp);
+                            let _: &mut PaintStyle =
+                                st_mut.get_mut_paint().set_pointer_events(strip_pe);
+                            tree.mark_dirty(inspector_strip_host, dirty_all);
+                            tree.mark_dirty(inspector_host, dirty_all);
+                        }
+                    }
                     if let Some(node) = tree.get_node_mut(inspector_popover_host) {
                         let disp: Display = if has_popover {
                             Display::Flex
@@ -10949,6 +10588,29 @@ pub(crate) fn render_chat_panel(
                             tree.mark_dirty(inspector_host, dirty_all);
                         }
                     }
+                    let has_inspector_content: bool = has_remote_bar || has_popover;
+                    if let Some(node) = tree.get_node_mut(inspector_host) {
+                        let host_disp: Display = if has_inspector_content {
+                            Display::Flex
+                        } else {
+                            Display::None
+                        };
+                        let host_pe: PointerEvents = if has_inspector_content {
+                            PointerEvents::Auto
+                        } else {
+                            PointerEvents::None
+                        };
+                        let st_mut: &mut Style = node.get_mut_style();
+                        if st_mut.get_layout().get_display() != host_disp
+                            || st_mut.get_paint().get_pointer_events() != host_pe
+                        {
+                            let _: &mut LayoutStyle =
+                                st_mut.get_mut_layout().set_display(host_disp);
+                            let _: &mut PaintStyle =
+                                st_mut.get_mut_paint().set_pointer_events(host_pe);
+                            tree.mark_dirty(inspector_host, dirty_all);
+                        }
+                    }
                 },
                 (),
             );
@@ -10964,6 +10626,10 @@ pub(crate) fn render_chat_panel(
                 .iter()
                 .any(|blk: &DynamicUiBlock| matches!(blk, DynamicUiBlock::ApprovalGate { .. }));
             let has_inspector_drawer: bool = inspector_tab_sig.get().is_some();
+            let has_remote_bar_vis: bool = matches!(
+                active_target_sig.get(),
+                ThreadExecutionTarget::RemotePc { .. }
+            );
             let has_plus_open: bool = plus_menu_open_sig.get();
             let allow_hide: bool = st_chrome_guard.active_device_platform().is_mobile()
                 && prefs_sig.get().get_auto_hide_chrome_on_scroll();
@@ -10989,26 +10655,39 @@ pub(crate) fn render_chat_panel(
                 let _: bool = plus_menu_open_sig.set_if_changed(false);
             }
             let hidden_now: bool = has_overlay || (chrome_hidden_sig.get() && !keep_visible);
-            let bar_disp: Display = if hidden_now {
-                Display::None
-            } else {
-                Display::Flex
-            };
+            let inspector_hidden_now: bool =
+                hidden_now || (!has_remote_bar_vis && !has_inspector_drawer);
             let popover_disp: Display = if has_overlay || !has_inspector_drawer {
                 Display::None
             } else {
                 Display::Flex
             };
+            let prev_overlay: bool = prev_chat_overlay.replace(has_overlay);
+            let prev_hidden: bool = prev_chat_chrome_hidden.replace(hidden_now);
+            let prev_insp_hidden: bool = prev_inspector_hidden.replace(inspector_hidden_now);
+            let overlay_edge: bool = has_overlay || prev_overlay;
+            let snap_now: bool = overlay_edge || is_app_reduced_motion(&st_chrome_guard);
             let dirty_sub: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
             let dirty_all: u16 = dirty_sub | DIRTY_PAINT;
             handle_chrome_vis.with_write(
                 |tree: &mut SceneTree| {
-                    if let Some(node) = tree.get_node_mut(inspector_host) {
-                        let layout: &mut LayoutStyle = node.get_mut_style().get_mut_layout();
-                        if layout.get_display() != bar_disp {
-                            let _: &mut LayoutStyle = layout.set_display(bar_disp);
-                            tree.mark_dirty(inspector_host, dirty_all);
-                        }
+                    if prev_insp_hidden != inspector_hidden_now {
+                        animate_chrome_bar_visibility(
+                            tree,
+                            inspector_host,
+                            inspector_hidden_now,
+                            -MOTION_CHROME_TOP_FALLBACK_Y_PX,
+                            snap_now,
+                        );
+                    }
+                    if prev_hidden != hidden_now {
+                        animate_chrome_bar_visibility(
+                            tree,
+                            composer_dock,
+                            hidden_now,
+                            MOTION_CHROME_BOTTOM_FALLBACK_Y_PX,
+                            snap_now,
+                        );
                     }
                     if let Some(node) = tree.get_node_mut(inspector_popover_host) {
                         let style_mut: &mut Style = node.get_mut_style();
@@ -11024,14 +10703,6 @@ pub(crate) fn render_chat_panel(
                             );
                             tree.mark_dirty(inspector_popover_host, dirty_all);
                             tree.mark_dirty(inspector_host, dirty_all);
-                        }
-                    }
-                    if let Some(node) = tree.get_node_mut(composer_dock) {
-                        let layout: &mut LayoutStyle = node.get_mut_style().get_mut_layout();
-                        if layout.get_display() != bar_disp {
-                            let _: &mut LayoutStyle = layout.set_display(bar_disp);
-                            tree.mark_dirty(composer_dock, dirty_all);
-                            tree.mark_dirty(bottom_chrome_portal, dirty_all);
                         }
                     }
                 },
@@ -11081,12 +10752,19 @@ pub(crate) fn render_chat_panel(
             let next_max_w: Length = chat_reading_lane_max_width(prefs.get_reading_lane_width());
             let (lane_pad, msg_gap, _): (f32, f32, f32) =
                 chat_density_metrics(prefs.get_density(), is_compact);
-            let next_dock_pad: Edges = compute_dock_pad(safe, prefs.get_density());
+            let next_dock_pad: Edges = compute_dock_pad(is_compact, prefs.get_density(), kb_vis);
             let next_inner_pad: Edges = Edges::new(0.0, lane_pad, 0.0, lane_pad);
             let vp_mode_now: WorkspaceViewportMode =
                 AgentClientState::classify_viewport(vp_now.get_width());
             let (next_hdr_h, _, _, _): (f32, Edges, f32, f32) =
-                compute_workspace_header_geometry(vp_now, safe, vp_mode_now, chrome_hidden_now);
+                compute_workspace_header_geometry_for_platform(
+                    vp_now,
+                    safe,
+                    vp_mode_now,
+                    chrome_hidden_now,
+                    chat_host_platform,
+                );
+            let next_top_pad: f32 = compute_chat_top_chrome_pad(vp_now, safe, chat_host_platform);
             let next_sym_pad: f32 = compute_chat_symmetric_chrome_pad(vp_now, safe, is_compact);
             let next_pop_max_h: f32 = safe_clamp_f32(vp_now.get_height() * 0.52, 180.0, 460.0);
             let next_inspector_pad: Edges = Edges::new(
@@ -11113,10 +10791,13 @@ pub(crate) fn render_chat_panel(
                         tree.mark_dirty(reading_lane_node, DIRTY_LAYOUT | DIRTY_PAINT);
                     }
                     if let Some(node) = tree.get_node_mut(inspector_host) {
+                        let inspector_top: f32 = (next_hdr_h - safe.get_top().max(0.0)).max(0.0)
+                            + 1.0
+                            + CHAT_TOP_CHROME_GAP_PX;
                         let _: &mut LayoutStyle = node
                             .get_mut_style()
                             .get_mut_layout()
-                            .set_top(Some(next_hdr_h));
+                            .set_top(Some(inspector_top));
                         tree.mark_dirty(inspector_host, DIRTY_LAYOUT | DIRTY_PAINT);
                     }
                     if let Some(node) = tree.get_node_mut(inspector_strip_host) {
@@ -11133,12 +10814,15 @@ pub(crate) fn render_chat_panel(
                             .set_max_height(Length::Number(next_pop_max_h));
                         tree.mark_dirty(inspector_popover_host, DIRTY_LAYOUT | DIRTY_PAINT);
                     }
-                    for &spacer_id in [top_safe_spacer, bottom_safe_spacer].iter() {
+                    for (spacer_id, target_h) in [
+                        (top_safe_spacer, next_top_pad),
+                        (bottom_safe_spacer, next_sym_pad),
+                    ] {
                         if let Some(node) = tree.get_node_mut(spacer_id) {
                             let layout: &mut LayoutStyle = node.get_mut_style().get_mut_layout();
-                            if layout.get_height() != Length::Number(next_sym_pad) {
+                            if layout.get_height() != Length::Number(target_h) {
                                 let _: &mut LayoutStyle =
-                                    layout.set_height(Length::Number(next_sym_pad));
+                                    layout.set_height(Length::Number(target_h));
                                 tree.mark_dirty(spacer_id, DIRTY_LAYOUT | DIRTY_PAINT);
                             }
                         }

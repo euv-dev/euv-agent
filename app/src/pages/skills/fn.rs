@@ -1409,6 +1409,7 @@ pub(crate) fn render_skills_manager_section(
         Width::Size(Length::Percent(100.0))
         Flex::Direction(FlexDirection::Column)
         Space::Gap(Length::Number(SPACE_SM))
+        Flex::Shrink(FlexFactor::None)
     };
     let conflict_host: NodeId = view! {
         column {
@@ -1452,6 +1453,7 @@ pub(crate) fn render_skills_manager_section(
         Width::Size(Length::Percent(100.0))
         Flex::Direction(FlexDirection::Column)
         Space::Gap(Length::Number(SPACE_SM))
+        Flex::Shrink(FlexFactor::None)
     };
     let list_host: NodeId = view! {
         column {
@@ -1490,11 +1492,13 @@ pub(crate) fn render_skills_manager_section(
         Paint::Background(pal.get_card())
         Paint::Border(Border::new(geo.get_border_width(), pal.get_border()))
         Paint::Radius(Length::Number(geo.get_radius_md()))
+        Flex::Shrink(FlexFactor::None)
     };
     let root_style: Style = style! {
         Width::Size(Length::Percent(100.0))
         Flex::Direction(FlexDirection::Column)
         Space::Gap(Length::Number(SPACE_SM))
+        Flex::Shrink(FlexFactor::None)
     };
     let skills_loc: AppLocale = state.active_locale_untracked();
     let skills_mgr_title: &str = t(skills_loc, I18N_KEY_SKILLS_MGR_TITLE);

@@ -1110,16 +1110,27 @@ where
     let model_subdir: PathBuf = models_dir.join(spec.get_id().as_str());
     fs::create_dir_all(&model_subdir)
         .map_err(|err: io::Error| format!("create voice model dir failed: {err}"))?;
+    let existing_weight: PathBuf = resolve_voice_model_path(models_dir, spec);
+    let existing_bytes: u64 = fs::metadata(&existing_weight)
+        .ok()
+        .filter(|m: &Metadata| m.is_file() && m.len() > 0)
+        .map(|m: Metadata| m.len())
+        .unwrap_or(0);
     if is_archive_url(url) {
-        let archive_name: String = filename_from_url(url);
-        let archive_path: PathBuf = model_subdir.join(&archive_name);
-        let _: u64 = download_url_to_file_with_progress(url, &archive_path, on_progress)?;
-        on_progress(0, None, VOICE_STAGE_EXTRACTING);
-        extract_archive_into_dir(&archive_path, &model_subdir)?;
-        let _: Result<(), io::Error> = fs::remove_file(&archive_path);
+        if existing_bytes == 0 {
+            let archive_name: String = filename_from_url(url);
+            let archive_path: PathBuf = model_subdir.join(&archive_name);
+            let _: u64 = download_url_to_file_with_progress(url, &archive_path, on_progress)?;
+            on_progress(0, None, VOICE_STAGE_EXTRACTING);
+            extract_archive_into_dir(&archive_path, &model_subdir)?;
+            let _: Result<(), io::Error> = fs::remove_file(&archive_path);
+        }
         if spec.get_id().as_str() == VOICE_MODEL_ID_MATCHA_ZH_EN {
             let vocoder_dest: PathBuf = model_subdir.join(VOICE_FILE_MATCHA_VOCODER);
-            if !vocoder_dest.is_file() {
+            let vocoder_ready: bool = fs::metadata(&vocoder_dest)
+                .map(|m: Metadata| m.is_file() && m.len() > 0)
+                .unwrap_or(false);
+            if !vocoder_ready {
                 on_progress(0, None, VOICE_STAGE_VOCODER);
                 let _: u64 = download_url_to_file_with_progress(
                     VOICE_URL_MATCHA_VOCODER,
@@ -1130,6 +1141,13 @@ where
         }
         let resolved: PathBuf = resolve_voice_model_path(models_dir, spec);
         if resolved.is_file() {
+            if existing_bytes > 0 {
+                on_progress(
+                    existing_bytes,
+                    Some(existing_bytes),
+                    VOICE_STAGE_REUSED_LOCAL,
+                );
+            }
             Ok(resolved)
         } else {
             Err(format!(
@@ -1139,8 +1157,13 @@ where
             ))
         }
     } else {
-        let dest_path: PathBuf = model_subdir.join(filename);
-        let _: u64 = download_url_to_file_with_progress(url, &dest_path, on_progress)?;
+        let dest_path: PathBuf = if existing_bytes > 0 {
+            existing_weight
+        } else {
+            let target_file: PathBuf = model_subdir.join(filename);
+            let _: u64 = download_url_to_file_with_progress(url, &target_file, on_progress)?;
+            target_file
+        };
         if spec.get_id().as_str() == VOICE_MODEL_ID_BREEZE2_TW {
             let lexicon_dest: PathBuf = model_subdir.join(VOICE_ASSET_LEXICON_TXT);
             let lexicon_ready: bool = fs::metadata(&lexicon_dest)
@@ -1181,6 +1204,13 @@ where
                         download_url_to_file_with_progress(&dict_url, &dict_file, on_progress)?;
                 }
             }
+        }
+        if existing_bytes > 0 {
+            on_progress(
+                existing_bytes,
+                Some(existing_bytes),
+                VOICE_STAGE_REUSED_LOCAL,
+            );
         }
         Ok(dest_path)
     }
@@ -2816,7 +2846,6 @@ pub fn synthesize_to_wav_in_dir_with_fallback(
             models_dir,
             output_path,
             started,
-            (fallback_base_url, fallback_api_key),
         ),
     }
 }
@@ -4487,7 +4516,6 @@ pub(crate) fn spawn_os_native_direct_speech(
 /// - `&Path` - Local voice models directory.
 /// - `&Path` - Destination `.wav` file path.
 /// - `Instant` - Start timestamp for latency reporting.
-/// - `(Option<&str>, Option<&str>)` - Optional fallback `(api_base_url, api_key)` inherited from the active LLM profile.
 ///
 /// # Returns
 ///
@@ -4500,9 +4528,7 @@ fn synthesize_local_neural_to_wav(
     models_dir: &Path,
     output_path: &Path,
     started: Instant,
-    fallback_creds: (Option<&str>, Option<&str>),
 ) -> Result<VoiceSynthesisResult, String> {
-    let (fallback_base_url, fallback_api_key): (Option<&str>, Option<&str>) = fallback_creds;
     let model_id: &str = config.get_active_tts_model_id().as_str();
     let weight_file: PathBuf = spec
         .map(|s: &BuiltInVoiceModelSpec| resolve_voice_model_path(models_dir, s))
@@ -4512,18 +4538,6 @@ fn synthesize_local_neural_to_wav(
                 .join(VOICE_FILE_BREEZE2_MODEL)
         });
     if !weight_file.is_file() {
-        #[cfg(target_os = "android")]
-        if !resolve_voice_api_key_with_fallback(config, fallback_api_key).is_empty() {
-            return synthesize_openai_to_file_with_fallback(
-                text,
-                config,
-                output_path,
-                true,
-                started,
-                fallback_base_url,
-                fallback_api_key,
-            );
-        }
         if let Ok(os_res) = synthesize_os_native_to_wav(text, config, output_path, true, started) {
             return Ok(os_res);
         }
@@ -4580,20 +4594,6 @@ fn synthesize_local_neural_to_wav(
         let output: Output = match cmd.output() {
             Ok(out) => out,
             Err(err) => {
-                #[cfg(target_os = "android")]
-                if (err.kind() == io::ErrorKind::PermissionDenied || err.raw_os_error() == Some(13))
-                    && !resolve_voice_api_key_with_fallback(config, fallback_api_key).is_empty()
-                {
-                    return synthesize_openai_to_file_with_fallback(
-                        text,
-                        config,
-                        output_path,
-                        true,
-                        started,
-                        fallback_base_url,
-                        fallback_api_key,
-                    );
-                }
                 return Err(format_runner_spawn_error(VOICE_CMD_SHERPA_TTS, &err));
             }
         };
@@ -4637,20 +4637,6 @@ fn synthesize_local_neural_to_wav(
         {
             Ok(out) => out,
             Err(err) => {
-                #[cfg(target_os = "android")]
-                if (err.kind() == io::ErrorKind::PermissionDenied || err.raw_os_error() == Some(13))
-                    && !resolve_voice_api_key_with_fallback(config, fallback_api_key).is_empty()
-                {
-                    return synthesize_openai_to_file_with_fallback(
-                        text,
-                        config,
-                        output_path,
-                        true,
-                        started,
-                        fallback_base_url,
-                        fallback_api_key,
-                    );
-                }
                 return Err(format_runner_spawn_error(VOICE_CMD_KOKORO_TTS, &err));
             }
         };
@@ -4685,20 +4671,6 @@ fn synthesize_local_neural_to_wav(
         {
             Ok(proc_handle) => proc_handle,
             Err(err) => {
-                #[cfg(target_os = "android")]
-                if (err.kind() == io::ErrorKind::PermissionDenied || err.raw_os_error() == Some(13))
-                    && !resolve_voice_api_key_with_fallback(config, fallback_api_key).is_empty()
-                {
-                    return synthesize_openai_to_file_with_fallback(
-                        text,
-                        config,
-                        output_path,
-                        true,
-                        started,
-                        fallback_base_url,
-                        fallback_api_key,
-                    );
-                }
                 return Err(format_runner_spawn_error(VOICE_CMD_PIPER, &err));
             }
         };
@@ -4721,20 +4693,6 @@ fn synthesize_local_neural_to_wav(
             false,
         ));
     }
-    #[cfg(target_os = "android")]
-    if !resolve_voice_api_key_with_fallback(config, fallback_api_key).is_empty() {
-        return synthesize_openai_to_file_with_fallback(
-            text,
-            config,
-            output_path,
-            true,
-            started,
-            fallback_base_url,
-            fallback_api_key,
-        );
-    }
-    #[cfg(not(target_os = "android"))]
-    let _: (Option<&str>, Option<&str>) = (fallback_base_url, fallback_api_key);
     if let Ok(os_res) = synthesize_os_native_to_wav(text, config, output_path, true, started) {
         return Ok(os_res);
     }

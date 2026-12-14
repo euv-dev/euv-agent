@@ -127,8 +127,8 @@ pub(crate) const HIST_GLYPH_COLLAPSED: &str = "▸";
 /// Expanded disclosure chevron rendered beside the collapsible Tools group heading.
 pub(crate) const HIST_GLYPH_EXPANDED: &str = "▾";
 
-/// Accessible minimum height in logical pixels (`44px`) for primary sidebar footer and touch targets.
-pub(crate) const HIST_TOUCH_TARGET_PX: f32 = 44.0;
+/// Balanced height in logical pixels (`34px`) for primary sidebar footer and navigation row targets.
+pub(crate) const HIST_TOUCH_TARGET_PX: f32 = 34.0;
 
 /// Vector icon size in logical pixels inside the prominent sidebar footer action buttons.
 pub(crate) const HIST_FOOTER_ICON_PX: f32 = 16.0;

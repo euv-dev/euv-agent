@@ -1,8 +1,6 @@
 name: Build Clients
 
 on:
-  push:
-    branches: [master]
   pull_request:
     branches: [master]
   merge_group:
@@ -21,6 +19,8 @@ defaults:
 
 env:
   CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_RELEASE_LTO: thin
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '4'
 
 jobs:
   build-native:

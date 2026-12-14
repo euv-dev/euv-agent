@@ -1876,8 +1876,8 @@ impl VoiceEngineHandle {
                         &config,
                         &models_dir,
                         &tmp_wav,
-                        eff_url,
-                        eff_key,
+                        None,
+                        None,
                     ) {
                         Ok(mut res) => {
                             if let Some(bridge_res) = invoke_native_playback_hook(&tmp_wav) {

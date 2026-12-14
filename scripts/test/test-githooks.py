@@ -267,7 +267,14 @@ class AgentGitHooksTests(unittest.TestCase):
 
     def test_distribution_jobs_bind_to_the_verified_commit(self) -> None:
         workflow = RUST_WORKFLOW.read_text(encoding="utf-8")
-        for name in ("package-android", "package-native", "package-web-wasm", "package-ios-sim", "release"):
+        for name in (
+            "package-android",
+            "package-native",
+            "package-web-wasm",
+            "package-ios-sim",
+            "package-ios-targets",
+            "release",
+        ):
             job = re.split(r"^  [a-z0-9-]+:$", workflow.split(f"\n  {name}:\n", 1)[1], maxsplit=1, flags=re.MULTILINE)[0]
             self.assertIn("ref: ${{ github.sha }}", job, name)
             self.assertNotIn("ref: ${{ github.ref }}", job, name)
@@ -279,10 +286,22 @@ class AgentGitHooksTests(unittest.TestCase):
         self.git("remote", "add", "origin", remote)
         head = self.git("rev-parse", "HEAD")
         assets = [
-            "EuvAgent-1.2.3-android-arm64.apk", "EuvAgent-1.2.3-ios-sim.tar.gz",
-            f"{repo}-1.2.3-macos-arm64.tar.gz", f"{repo}-1.2.3-windows-x86_64.zip",
-            f"{repo}-1.2.3-linux-x86_64.tar.gz", f"{repo}-1.2.3-web-wasm.tar.gz", f"{repo}-1.2.3.tar.gz",
+            "EuvAgent-1.2.3-android-arm64.apk",
+            "EuvAgent-1.2.3-android-armeabi-v7a.apk",
+            "EuvAgent-1.2.3-android-x86_64.apk",
+            "EuvAgent-1.2.3-ios-sim.tar.gz",
+            "EuvAgent-1.2.3-ios-arm64.tar.gz",
+            "EuvAgent-1.2.3-ios-sim-x86_64.tar.gz",
+            f"{repo}-1.2.3-macos-arm64.tar.gz",
+            f"{repo}-1.2.3-macos-x86_64.tar.gz",
+            f"{repo}-1.2.3-windows-x86_64.zip",
+            f"{repo}-1.2.3-windows-aarch64.zip",
+            f"{repo}-1.2.3-linux-x86_64.tar.gz",
+            f"{repo}-1.2.3-linux-aarch64.tar.gz",
+            f"{repo}-1.2.3-web-wasm.tar.gz",
+            f"{repo}-1.2.3.tar.gz",
         ]
+        uploaded_assets = [*assets, "SHA256SUMS.txt"]
         for asset in assets:
             self.write(f"release-assets/{asset}", "fixture")
         release = RUST_WORKFLOW.read_text(encoding="utf-8").split("\n  release:\n", 1)[1]
@@ -311,7 +330,7 @@ class AgentGitHooksTests(unittest.TestCase):
         self.assertTrue(commands[0].startswith("release create v1.2.3 "))
         self.assertIn("--verify-tag", commands[0].split())
         self.assertCountEqual([arg for arg in commands[0].split() if arg.startswith("release-assets/")],
-                              [f"release-assets/{asset}" for asset in assets])
+                              [f"release-assets/{asset}" for asset in uploaded_assets])
         self.commit_fixture()
         for sha in (head, self.git("rev-parse", "HEAD")):
             with self.subTest(sha=sha):

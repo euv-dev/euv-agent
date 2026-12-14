@@ -514,3 +514,55 @@ pub(crate) const WEB_JS_WATCH_FONTS_READY_BODY: &str =
 /// Browser DOM Event method name preventing default browser action.
 #[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_PROP_PREVENT_DEFAULT: &str = "preventDefault";
+
+/// JavaScript property name for `window.screen`.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_PROP_SCREEN: &str = "screen";
+
+/// Legacy iOS Safari `navigator.standalone` property name.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_PROP_STANDALONE: &str = "standalone";
+
+/// WebKit-prefixed `document.webkitFullscreenElement` property name.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_PROP_WEBKIT_FULLSCREEN_ELEMENT: &str = "webkitFullscreenElement";
+
+/// Media query matching installed PWA standalone mode.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_MEDIA_DISPLAY_STANDALONE: &str = "(display-mode: standalone)";
+
+/// Media query matching PWA fullscreen mode.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_MEDIA_DISPLAY_FULLSCREEN: &str = "(display-mode: fullscreen)";
+
+/// Media query matching PWA minimal-ui mode.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_MEDIA_DISPLAY_MINIMAL_UI: &str = "(display-mode: minimal-ui)";
+
+/// DOM element ID for the hidden `100lvh` viewport height probe.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_LVH_PROBE_ID: &str = "euv-agent-lvh-probe";
+
+/// HTML tag name for the hidden `100lvh` probe element.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_TAG_DIV: &str = "div";
+
+/// Inline CSS style exposing `100lvh` via computed `max-height` without triggering visual layout artifacts.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_LVH_PROBE_STYLE: &str = "position:fixed;top:0;left:0;width:0;height:0;max-height:100lvh;visibility:hidden;pointer-events:none;";
+
+/// CSS property name queried on the hidden `100lvh` probe element.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_CSS_PROP_MAX_HEIGHT: &str = "max-height";
+
+/// JavaScript method name for `window.getComputedStyle`.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_METHOD_GET_COMPUTED_STYLE: &str = "getComputedStyle";
+
+/// JavaScript method name for `CSSStyleDeclaration.getPropertyValue`.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_METHOD_GET_PROPERTY_VALUE: &str = "getPropertyValue";
+
+/// CSS pixel unit suffix parsed from computed `max-height`.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_CSS_PX_SUFFIX: &str = "px";

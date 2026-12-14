@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import os
 import platform
 import shutil
@@ -28,6 +29,8 @@ JAVA_BYTECODE_LEVEL = "11"
 DEFAULT_KEYSTORE_PASS = "android"
 DEFAULT_KEY_ALIAS = "androiddebugkey"
 DEBUG_DNAME = "CN=Android Debug,O=Android,C=US"
+RELEASE_KEYSTORE_FILENAME = "euv-agent-release.keystore"
+RELEASE_KEYSTORE_ENV_FILENAME = "euv-agent-release.env"
 
 ABI_SPECS = {
     "arm64-v8a": {
@@ -124,6 +127,8 @@ BACKUP_RULES_XML = """<?xml version="1.0" encoding="utf-8"?>
 <full-backup-content>
     <include domain="file" path="." />
     <exclude domain="file" path="exec-bin/" />
+    <exclude domain="file" path=".euv-agent/models/" />
+    <exclude domain="file" path=".euv-agent/cache/" />
 </full-backup-content>
 """
 
@@ -132,6 +137,8 @@ DATA_EXTRACTION_RULES_XML = """<?xml version="1.0" encoding="utf-8"?>
     <cloud-backup>
         <include domain="file" path="." />
         <exclude domain="file" path="exec-bin/" />
+        <exclude domain="file" path=".euv-agent/models/" />
+        <exclude domain="file" path=".euv-agent/cache/" />
     </cloud-backup>
     <device-transfer>
         <include domain="file" path="." />
@@ -1092,6 +1099,8 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnAttachmen
             "import android.hardware.camera2.CaptureRequest;\n"
             "import android.hardware.display.DisplayManager;\n"
             "import android.hardware.display.VirtualDisplay;\n"
+            "import android.app.AlertDialog;\n"
+            "import android.content.SharedPreferences;\n"
             "import android.media.AudioAttributes;\n"
             "import android.media.AudioDeviceCallback;\n"
             "import android.media.AudioDeviceInfo;\n"
@@ -1131,6 +1140,10 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnAttachmen
             "import java.util.concurrent.atomic.AtomicReference;"
         ),
         "activity window insets animation, picker and permission imports",
+    )
+    activity_java = activity_java.replace(
+        "import android.view.WindowInsetsAnimation;\nimport android.view.WindowInsetsAnimation;\n",
+        "import android.view.WindowInsetsAnimation;\n",
     )
     activity_java = replace_exact(
         activity_java,
@@ -1233,6 +1246,24 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnAttachmen
             "            }\n"
             "        }\n"
             "    }\n\n"
+            "    private boolean canWritePersistentDir(File dir) {\n"
+            "        try {\n"
+            "            if (dir == null) {\n"
+            "                return false;\n"
+            "            }\n"
+            "            if (!dir.isDirectory() && !dir.mkdirs()) {\n"
+            "                return false;\n"
+            "            }\n"
+            '            File probe = new File(dir, ".euv_probe.tmp");\n'
+            "            try (FileOutputStream out = new FileOutputStream(probe)) {\n"
+            "                out.write(1);\n"
+            "            }\n"
+            "            probe.delete();\n"
+            "            return true;\n"
+            "        } catch (Throwable ignored) {\n"
+            "            return false;\n"
+            "        }\n"
+            "    }\n\n"
             "    private String preparePersistentStorageEnvironment() {\n"
             "        File appFiles = getFilesDir();\n"
             "        String appFilesDir = appFiles.getAbsolutePath();\n"
@@ -1245,15 +1276,15 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnAttachmen
             '            android.system.Os.setenv("EUV_AGENT_EXEC_DIR", execBinDir.getAbsolutePath(), true);\n'
             '            android.system.Os.setenv("EUV_AGENT_LOCALE", java.util.Locale.getDefault().toLanguageTag(), true);\n'
             "        } catch (Throwable ignored) {}\n"
-            "        if (hasPersistentStorageAccess()) {\n"
+            "        File persistentRoot = canonicalPersistentRoot();\n"
+            '        File dataDir = new File(persistentRoot, ".euv-agent");\n'
+            '        File workspaceDir = new File(persistentRoot, "workspace");\n'
+            '        File agentsDir = new File(persistentRoot, ".agents");\n'
+            "        if (hasPersistentStorageAccess() || canWritePersistentDir(dataDir)) {\n"
             "            try {\n"
-            "                File persistentRoot = canonicalPersistentRoot();\n"
-            '                File dataDir = new File(persistentRoot, ".euv-agent");\n'
-            '                File workspaceDir = new File(persistentRoot, "workspace");\n'
-            '                File agentsDir = new File(persistentRoot, ".agents");\n'
             "                boolean dataReady = dataDir.isDirectory() || dataDir.mkdirs();\n"
             "                boolean wsReady = workspaceDir.isDirectory() || workspaceDir.mkdirs();\n"
-            "                if (dataReady && wsReady && dataDir.canWrite()) {\n"
+            "                if (dataReady && wsReady && canWritePersistentDir(dataDir)) {\n"
             '                    migrateDirectoryNonDestructive(new File(appFiles, ".euv-agent"), dataDir);\n'
             '                    migrateDirectoryNonDestructive(new File(appFiles, ".agents"), agentsDir);\n'
             "                    String rootPath = persistentRoot.getAbsolutePath();\n"
@@ -1274,6 +1305,31 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnAttachmen
             "        } catch (Throwable ignored) {}\n"
             "        persistentStorageActive = false;\n"
             "        return null;\n"
+            "    }\n\n"
+            "    private void maybePromptPersistentStorageOnce() {\n"
+            "        if (persistentStorageActive || Build.VERSION.SDK_INT < 30 || activityDestroyed || isDestroyed()) {\n"
+            "            return;\n"
+            "        }\n"
+            "        try {\n"
+            '            SharedPreferences prefs = getSharedPreferences("euv_agent_storage_prefs", MODE_PRIVATE);\n'
+            '            if (prefs.getBoolean("storage_prompt_shown_v1", false)) {\n'
+            "                return;\n"
+            "            }\n"
+            '            prefs.edit().putBoolean("storage_prompt_shown_v1", true).apply();\n'
+            "            runOnUiThread(() -> {\n"
+            "                if (activityDestroyed || isDestroyed() || persistentStorageActive) {\n"
+            "                    return;\n"
+            "                }\n"
+            "                try {\n"
+            "                    new AlertDialog.Builder(EuvActivity.this)\n"
+            '                        .setTitle("Preserve Models & Configs")\n'
+            '                        .setMessage("Allow access to Documents/EuvAgent so model configurations and downloaded voice models survive uninstall and are reused automatically on reinstall.")\n'
+            '                        .setPositiveButton("Enable", (dialog, which) -> requestPersistentStorageAccess())\n'
+            '                        .setNegativeButton("Later", null)\n'
+            "                        .show();\n"
+            "                } catch (Throwable ignored) {}\n"
+            "            });\n"
+            "        } catch (Throwable ignored) {}\n"
             "    }\n\n"
             "    public void requestPersistentStorageAccess() {\n"
             "        if (activityDestroyed || isDestroyed()) {\n"
@@ -2439,7 +2495,8 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnAttachmen
         "        super.onCreate(savedInstanceState);",
         (
             "        super.onCreate(savedInstanceState);\n"
-            "        preparePersistentStorageEnvironment();"
+            "        preparePersistentStorageEnvironment();\n"
+            "        maybePromptPersistentStorageOnce();"
         ),
         "activity workspace env init",
     )
@@ -2719,37 +2776,63 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnAttachmen
         ),
         "activity shutdown cleanup background runnables",
     )
-    activity_java = replace_exact(
-        activity_java,
-        (
-            "            setOnApplyWindowInsetsListener((v, insets) -> {\n"
-            "                applyWindowInsets(insets);\n"
-            "                return insets;\n"
-            "            });"
-        ),
-        (
-            "            setOnApplyWindowInsetsListener((v, insets) -> {\n"
-            "                applyWindowInsets(insets);\n"
-            "                return insets;\n"
-            "            });\n"
-            "            if (Build.VERSION.SDK_INT >= 30) {\n"
-            "                setWindowInsetsAnimationCallback(new WindowInsetsAnimation.Callback(\n"
-            "                    WindowInsetsAnimation.Callback.DISPATCH_MODE_CONTINUE_ON_SUBTREE\n"
-            "                ) {\n"
-            "                    @Override\n"
-            "                    public WindowInsets onProgress(WindowInsets insets, List<WindowInsetsAnimation> running) {\n"
-            "                        applyWindowInsets(insets);\n"
-            "                        return insets;\n"
-            "                    }\n"
-            "                    @Override\n"
-            "                    public void onEnd(WindowInsetsAnimation animation) {\n"
-            "                        requestSafeAreaRefresh();\n"
-            "                    }\n"
-            "                });\n"
-            "            }"
-        ),
-        "activity ime animation insets callback",
-    )
+    if "setWindowInsetsAnimationCallback" not in activity_java:
+        activity_java = replace_exact(
+            activity_java,
+            "        private boolean imeWasVisible = false;",
+            (
+                "        private boolean imeWasVisible = false;\n"
+                "        private volatile boolean imeAnimating = false;"
+            ),
+            "activity ime animating flag",
+        )
+        activity_java = replace_exact(
+            activity_java,
+            (
+                "            setOnApplyWindowInsetsListener((v, insets) -> {\n"
+                "                applyWindowInsets(insets);\n"
+                "                return insets;\n"
+                "            });"
+            ),
+            (
+                "            setOnApplyWindowInsetsListener((v, insets) -> {\n"
+                "                if (!imeAnimating) {\n"
+                "                    applyWindowInsets(insets);\n"
+                "                }\n"
+                "                return insets;\n"
+                "            });\n"
+                "            if (Build.VERSION.SDK_INT >= 30) {\n"
+                "                setWindowInsetsAnimationCallback(new WindowInsetsAnimation.Callback(\n"
+                "                    WindowInsetsAnimation.Callback.DISPATCH_MODE_CONTINUE_ON_SUBTREE\n"
+                "                ) {\n"
+                "                    @Override\n"
+                "                    public void onPrepare(WindowInsetsAnimation animation) {\n"
+                "                        if ((animation.getTypeMask() & WindowInsets.Type.ime()) != 0) {\n"
+                "                            imeAnimating = true;\n"
+                "                        }\n"
+                "                    }\n"
+                "                    @Override\n"
+                "                    public WindowInsets onProgress(WindowInsets insets, List<WindowInsetsAnimation> running) {\n"
+                "                        applyWindowInsets(insets);\n"
+                "                        return insets;\n"
+                "                    }\n"
+                "                    @Override\n"
+                "                    public void onEnd(WindowInsetsAnimation animation) {\n"
+                "                        if ((animation.getTypeMask() & WindowInsets.Type.ime()) != 0) {\n"
+                "                            imeAnimating = false;\n"
+                "                            if (hostWindow != null && hostWindow.getDecorView() != null) {\n"
+                "                                WindowInsets live = hostWindow.getDecorView().getRootWindowInsets();\n"
+                "                                if (live != null) {\n"
+                "                                    applyWindowInsets(live);\n"
+                "                                }\n"
+                "                            }\n"
+                "                        }\n"
+                "                    }\n"
+                "                });\n"
+                "            }"
+            ),
+            "activity ime animation insets callback",
+        )
     ime_hide_legacy = "                imm.hideSoftInputFromWindow(getWindowToken(), 0);\n            }\n        }"
     ime_hide_v64 = (
         "                    android.os.IBinder token = getWindowToken();\n"
@@ -2767,12 +2850,15 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnAttachmen
             ime_hide_legacy,
             (
                 "                imm.hideSoftInputFromWindow(getWindowToken(), 0);\n"
+                "                postDelayed(() -> {\n"
+                "                    if (!destroyed && !imeAnimating) {\n"
+                "                        requestSafeAreaRefresh();\n"
+                "                    }\n"
+                "                }, 240L);\n"
                 "            }\n"
-                "            postDelayed(this::requestSafeAreaRefresh, 80L);\n"
-                "            postDelayed(this::requestSafeAreaRefresh, 240L);\n"
                 "        }"
             ),
-            "activity ime post-toggle insets sync",
+            "activity ime post-hide insets sync",
         )
     else:
         activity_java = replace_exact(
@@ -2783,14 +2869,17 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnAttachmen
                 "                    if (token != null) {\n"
                 "                        imm.hideSoftInputFromWindow(token, 0);\n"
                 "                    }\n"
+                "                    postDelayed(() -> {\n"
+                "                        if (!destroyed && !imeAnimating) {\n"
+                "                            requestSafeAreaRefresh();\n"
+                "                        }\n"
+                "                    }, 240L);\n"
                 "                }\n"
                 "            } catch (Throwable ignored) {\n"
                 "            }\n"
-                "            postDelayed(this::requestSafeAreaRefresh, 80L);\n"
-                "            postDelayed(this::requestSafeAreaRefresh, 240L);\n"
                 "        }"
             ),
-            "activity ime post-toggle insets sync",
+            "activity ime post-hide insets sync",
         )
 
     rust_dir = build_dir / "rust"
@@ -2807,7 +2896,9 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnAttachmen
         f"pub const HOST_RENDER_MODE: RenderMode = {render_expr};\n"
         "pub const HOST_IS_WEAROS: bool = false;\n"
     )
-    euv_dep_line = f'euv = {{ path = "{str(euv_root.resolve()).replace(chr(92), "/")}" }}'
+    euv_root_toml = str(euv_root.resolve()).replace("\\", "/")
+    euv_dep_line = f'euv = {{ path = "{euv_root_toml}" }}'
+    euv_crates_io_ver = ""
     in_ws_deps = False
     for raw_line in (repo_root / "Cargo.toml").read_text(encoding="utf-8").splitlines():
         stripped = raw_line.strip()
@@ -2818,7 +2909,20 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnAttachmen
             dep_key, dep_val = stripped.split("=", 1)
             if dep_key.strip() == "euv" and "path" not in dep_val:
                 euv_dep_line = f"euv = {dep_val.strip()}"
+                euv_crates_io_ver = dep_val.strip().strip('"').strip("'")
                 break
+    sibling_euv_patch = ""
+    sibling_euv_manifest = euv_root / "Cargo.toml"
+    if euv_crates_io_ver and sibling_euv_manifest.is_file():
+        sibling_text = sibling_euv_manifest.read_text(encoding="utf-8")
+        if f'version = "{euv_crates_io_ver}"' in sibling_text:
+            sibling_euv_patch = (
+                "\n[patch.crates-io]\n"
+                f'euv = {{ path = "{euv_root_toml}" }}\n'
+                f'euv-core = {{ path = "{euv_root_toml}/core" }}\n'
+                f'euv-ui = {{ path = "{euv_root_toml}/ui" }}\n'
+                f'euv-automation = {{ path = "{euv_root_toml}/automation" }}\n'
+            )
     app_path_toml = str((repo_root / "app").resolve()).replace("\\", "/")
     cargo_toml = (
         "[workspace]\n\n"
@@ -2840,6 +2944,7 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnAttachmen
         "codegen-units = 1\n"
         'panic = "abort"\n'
         'strip = "symbols"\n'
+        f"{sibling_euv_patch}"
     )
 
     (rust_dir / "Cargo.toml").write_text(cargo_toml, encoding="utf-8")
@@ -2870,6 +2975,103 @@ def append_stored_entries(apk_path: Path, entries: list[tuple[str, bytes]]) -> N
             info = zipfile.ZipInfo(arcname)
             info.compress_type = zipfile.ZIP_STORED
             zf.writestr(info, payload, compress_type=zipfile.ZIP_STORED)
+
+
+def parse_signing_env_file(path: Path) -> dict[str, str]:
+    values: dict[str, str] = {}
+    if not path.is_file():
+        return values
+    for raw_line in path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, val = line.split("=", 1)
+        key = key.strip()
+        val = val.strip()
+        if len(val) >= 2 and val[0] == val[-1] and val[0] in ("'", '"'):
+            val = val[1:-1]
+        if key and val:
+            values[key] = val
+    return values
+
+
+def resolve_signing_spec(
+    staging_dir: Path,
+    cli_keystore: Path | None = None,
+    cli_keystore_pass: str | None = None,
+    cli_key_pass: str | None = None,
+    cli_key_alias: str | None = None,
+    require_release: bool = False,
+) -> tuple[Path, str, str, str, Path | None]:
+    env_require = os.environ.get("EUV_ANDROID_REQUIRE_RELEASE_KEYSTORE", "").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+    )
+    must_use_release = require_release or env_require
+    local_env: dict[str, str] = {}
+    temp_ks: Path | None = None
+    env_ks = (
+        os.environ.get("EUV_AGENT_ANDROID_KEYSTORE", "").strip()
+        or os.environ.get("EUV_ANDROID_KEYSTORE", "").strip()
+    )
+    env_b64 = (
+        os.environ.get("EUV_AGENT_ANDROID_KEYSTORE_BASE64", "").strip()
+        or os.environ.get("EUV_ANDROID_KEYSTORE_BASE64", "").strip()
+    )
+    if cli_keystore is not None:
+        ks_path = cli_keystore.expanduser().resolve()
+    elif env_ks:
+        ks_path = Path(env_ks).expanduser()
+    elif env_b64:
+        decoded = base64.b64decode("".join(env_b64.split()), validate=True)
+        if not decoded:
+            raise RuntimeError("EUV_ANDROID_KEYSTORE_BASE64 decoded to empty keystore bytes")
+        staging_dir.mkdir(parents=True, exist_ok=True)
+        temp_ks = staging_dir / "euv-agent-signing.keystore"
+        temp_ks.write_bytes(decoded)
+        try:
+            temp_ks.chmod(0o600)
+        except OSError:
+            pass
+        ks_path = temp_ks
+    else:
+        release_ks = Path.home() / ".android" / RELEASE_KEYSTORE_FILENAME
+        if release_ks.is_file():
+            local_env = parse_signing_env_file(Path.home() / ".android" / RELEASE_KEYSTORE_ENV_FILENAME)
+            ks_path = release_ks
+        elif must_use_release:
+            raise RuntimeError(
+                "Release Android signing keystore is required "
+                "(set EUV_AGENT_ANDROID_KEYSTORE_BASE64 or EUV_ANDROID_KEYSTORE_BASE64)"
+            )
+        else:
+            ks_path = Path.home() / ".android" / "euv-agent-debug.keystore"
+    ks_pass = (
+        (cli_keystore_pass or "").strip()
+        or os.environ.get("EUV_AGENT_ANDROID_KEYSTORE_PASS", "").strip()
+        or os.environ.get("EUV_ANDROID_KEYSTORE_PASS", "").strip()
+        or local_env.get("EUV_AGENT_ANDROID_KEYSTORE_PASS", "")
+        or local_env.get("EUV_ANDROID_KEYSTORE_PASS", "")
+        or DEFAULT_KEYSTORE_PASS
+    )
+    key_pass = (
+        (cli_key_pass or "").strip()
+        or os.environ.get("EUV_AGENT_ANDROID_KEY_PASS", "").strip()
+        or os.environ.get("EUV_ANDROID_KEY_PASS", "").strip()
+        or local_env.get("EUV_AGENT_ANDROID_KEY_PASS", "")
+        or local_env.get("EUV_ANDROID_KEY_PASS", "")
+        or ks_pass
+    )
+    key_alias = (
+        (cli_key_alias or "").strip()
+        or os.environ.get("EUV_AGENT_ANDROID_KEY_ALIAS", "").strip()
+        or os.environ.get("EUV_ANDROID_KEY_ALIAS", "").strip()
+        or local_env.get("EUV_AGENT_ANDROID_KEY_ALIAS", "")
+        or local_env.get("EUV_ANDROID_KEY_ALIAS", "")
+        or DEFAULT_KEY_ALIAS
+    )
+    return ks_path, ks_pass, key_pass, key_alias, temp_ks
 
 
 def ensure_keystore(keystore_path: Path, store_pass: str, key_pass: str, alias: str) -> None:
@@ -2921,6 +3123,16 @@ def main() -> int:
     parser.add_argument("--api-level", default=os.environ.get("ANDROID_API_LEVEL", DEFAULT_API_LEVEL))
     parser.add_argument("--build-tools", default=os.environ.get("ANDROID_BUILD_TOOLS", DEFAULT_BUILD_TOOLS))
     parser.add_argument("--version", help="Require this version to match the workspace.")
+    parser.add_argument("--version-code", type=int, help="Explicit monotonic Android versionCode override.")
+    parser.add_argument("--keystore", type=Path, help="Explicit Android signing keystore path.")
+    parser.add_argument("--keystore-pass", help="Explicit Android keystore password.")
+    parser.add_argument("--key-pass", help="Explicit Android signing key password.")
+    parser.add_argument("--key-alias", help="Explicit Android signing key alias.")
+    parser.add_argument(
+        "--require-release-keystore",
+        action="store_true",
+        help="Fail instead of falling back to an ephemeral debug keystore.",
+    )
     parser.add_argument(
         "--package-id",
         default=PACKAGE_ID,
@@ -2945,7 +3157,16 @@ def main() -> int:
         raise FileNotFoundError(f"Sibling euv checkout not found at {euv_root}")
 
     version = read_workspace_version(repo_root / "Cargo.toml", args.version)
-    version_code = compute_version_code(version)
+    env_vc = (
+        os.environ.get("EUV_AGENT_ANDROID_VERSION_CODE", "").strip()
+        or os.environ.get("EUV_ANDROID_VERSION_CODE", "").strip()
+    )
+    if args.version_code is not None:
+        version_code = max(1, int(args.version_code))
+    elif env_vc.isdigit():
+        version_code = max(1, int(env_vc))
+    else:
+        version_code = compute_version_code(version)
 
     sdk_root = detect_android_sdk()
     ndk_root = detect_android_ndk(sdk_root)
@@ -3066,34 +3287,46 @@ def main() -> int:
     run_checked([str(zipalign), "-f", "-P", "16", "4", str(unaligned_apk), str(aligned_apk)])
 
     print("[5/6] Signing and verifying APK...")
-    ks_default = str(Path.home() / ".android" / "euv-agent-debug.keystore")
-    ks_path = Path(
-        os.environ.get("EUV_AGENT_ANDROID_KEYSTORE")
-        or os.environ.get("EUV_ANDROID_KEYSTORE")
-        or ks_default
+    ks_path, ks_pass, key_pass, key_alias, temp_ks = resolve_signing_spec(
+        build_dir,
+        cli_keystore=args.keystore,
+        cli_keystore_pass=args.keystore_pass,
+        cli_key_pass=args.key_pass,
+        cli_key_alias=args.key_alias,
+        require_release=args.require_release_keystore,
     )
-    ks_pass = os.environ.get("EUV_ANDROID_KEYSTORE_PASS", DEFAULT_KEYSTORE_PASS)
-    key_pass = os.environ.get("EUV_ANDROID_KEY_PASS", ks_pass)
-    key_alias = os.environ.get("EUV_ANDROID_KEY_ALIAS", DEFAULT_KEY_ALIAS)
-    ensure_keystore(ks_path, ks_pass, key_pass, key_alias)
-    run_checked(
-        [
-            str(apksigner),
-            "sign",
-            "--ks",
-            str(ks_path),
-            "--ks-pass",
-            f"pass:{ks_pass}",
-            "--key-pass",
-            f"pass:{key_pass}",
-            "--ks-key-alias",
-            key_alias,
-            "--out",
-            str(apk_out),
-            str(aligned_apk),
-        ]
-    )
-    run_checked([str(apksigner), "verify", str(apk_out)])
+    try:
+        ensure_keystore(ks_path, ks_pass, key_pass, key_alias)
+        run_checked(
+            [
+                str(apksigner),
+                "sign",
+                "--v1-signing-enabled",
+                "true",
+                "--v2-signing-enabled",
+                "true",
+                "--v3-signing-enabled",
+                "true",
+                "--ks",
+                str(ks_path),
+                "--ks-pass",
+                f"pass:{ks_pass}",
+                "--key-pass",
+                f"pass:{key_pass}",
+                "--ks-key-alias",
+                key_alias,
+                "--out",
+                str(apk_out),
+                str(aligned_apk),
+            ]
+        )
+    finally:
+        if temp_ks is not None and temp_ks.exists():
+            temp_ks.unlink(missing_ok=True)
+    verify_out = run_checked([str(apksigner), "verify", "--print-certs", str(apk_out)]).stdout
+    for cert_line in verify_out.splitlines():
+        if "DN:" in cert_line or "SHA-256 digest:" in cert_line:
+            print(f"      {cert_line.strip()}")
     badging = run_checked([str(aapt2), "dump", "badging", str(apk_out)]).stdout
     expected_pkg_marker = f"package: name='{PACKAGE_ID}'"
     if expected_pkg_marker not in badging:
@@ -3113,6 +3346,12 @@ def main() -> int:
         for serial in serials:
             run_checked([str(adb), "-s", serial, "install", "-r", str(apk_out)])
             print(f"      Installed {PACKAGE_ID} onto {serial}")
+            subprocess.run(
+                [str(adb), "-s", serial, "shell", "appops", "set", PACKAGE_ID, "MANAGE_EXTERNAL_STORAGE", "allow"],
+                text=True,
+                capture_output=True,
+                check=False,
+            )
             if not args.no_launch:
                 run_checked([str(adb), "-s", serial, "shell", "am", "start", "-n", component])
                 print(f"      Launched {component} on {serial}")

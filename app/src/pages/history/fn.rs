@@ -756,7 +756,7 @@ fn mount_sidebar_nav_item(
     let row_h: f32 = if is_compact {
         HIST_TOUCH_TARGET_PX
     } else {
-        lg.get_control_sm().max(36.0)
+        lg.get_control_sm().max(32.0)
     };
     let row_r: f32 = lg.get_radius_md();
     let pill_bg: Color = if is_active {
@@ -1161,7 +1161,7 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
             let toggle_h: f32 = if is_compact {
                 HIST_TOUCH_TARGET_PX
             } else {
-                lg.get_control_sm().max(36.0)
+                lg.get_control_sm().max(32.0)
             };
             let toggle_r: f32 = lg.get_radius_md();
             let chevron_glyph: &str = if tools_open {

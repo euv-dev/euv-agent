@@ -2689,25 +2689,25 @@ fn chat_plus_popover_actions_voice_call_plugin_toggle_and_inspector_chips() {
     let _: FrameStats = settle_app_animations(&mut app);
     let _: bool = state.get_plugin_snapshots().set(orig_snaps);
     let _: FrameStats = settle_app_animations(&mut app);
-    assert!(click_visible_chat_btn(
-        &mut app,
-        CHAT_RUN_DETAILS_TOGGLE_A11Y
-    ));
+    assert!(click_visible_chat_btn(&mut app, SHELL_BTN_MORE_ACTIONS));
     assert!(click_visible_chat_btn(&mut app, CHAT_INSPECTOR_A11Y_MCP));
     assert_eq!(
         state.get_chat_inspector_tab().get_untracked(),
         Some(ChatInspectorTab::Mcp)
     );
+    assert!(click_visible_chat_btn(&mut app, SHELL_BTN_MORE_ACTIONS));
     assert!(click_visible_chat_btn(&mut app, CHAT_INSPECTOR_A11Y_CALLS));
     assert_eq!(
         state.get_chat_inspector_tab().get_untracked(),
         Some(ChatInspectorTab::Calls)
     );
+    assert!(click_visible_chat_btn(&mut app, SHELL_BTN_MORE_ACTIONS));
     assert!(click_visible_chat_btn(&mut app, topo_a11y));
     assert_eq!(
         state.get_chat_inspector_tab().get_untracked(),
         Some(ChatInspectorTab::Topology)
     );
+    assert!(click_visible_chat_btn(&mut app, SHELL_BTN_MORE_ACTIONS));
     assert!(click_visible_chat_btn(
         &mut app,
         CHAT_INSPECTOR_A11Y_CHARTER

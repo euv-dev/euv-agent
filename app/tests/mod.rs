@@ -20,6 +20,7 @@ mod theme_parity;
 mod tool_approval;
 mod ui_anomaly;
 mod ux_duo_voice_call;
+mod ux_mobile_polish;
 mod ux_parity;
 mod vision_live;
 mod voice_call;

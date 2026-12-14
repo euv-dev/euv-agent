@@ -312,6 +312,68 @@ class PackageVersionTests(unittest.TestCase):
                 ):
                     builder["read_workspace_version"](self.manifest, expected)
 
+    def test_android_signing_spec_supports_base64_release_env_and_fail_fast(self):
+        import base64
+
+        staging = self.manifest.parent / "signing-stage"
+        fake_home = self.manifest.parent / "fake-home"
+        fake_android = fake_home / ".android"
+        fake_android.mkdir(parents=True)
+
+        payload = b"dummy-pkcs12-keystore-bytes"
+        b64 = base64.b64encode(payload).decode("ascii")
+        clean_env = {
+            "EUV_AGENT_ANDROID_KEYSTORE": "",
+            "EUV_ANDROID_KEYSTORE": "",
+            "EUV_AGENT_ANDROID_KEYSTORE_BASE64": "",
+            "EUV_ANDROID_KEYSTORE_BASE64": b64,
+            "EUV_AGENT_ANDROID_KEYSTORE_PASS": "",
+            "EUV_ANDROID_KEYSTORE_PASS": "ci-pass",
+            "EUV_AGENT_ANDROID_KEY_PASS": "",
+            "EUV_ANDROID_KEY_PASS": "ci-key-pass",
+            "EUV_AGENT_ANDROID_KEY_ALIAS": "",
+            "EUV_ANDROID_KEY_ALIAS": "euv-agent",
+            "EUV_ANDROID_REQUIRE_RELEASE_KEYSTORE": "1",
+        }
+        with mock.patch.dict(os.environ, clean_env, clear=False):
+            ks_path, ks_pass, key_pass, alias, temp_ks = ANDROID["resolve_signing_spec"](staging)
+            self.assertEqual(ks_path, temp_ks)
+            self.assertEqual(ks_path.read_bytes(), payload)
+            self.assertEqual(ks_pass, "ci-pass")
+            self.assertEqual(key_pass, "ci-key-pass")
+            self.assertEqual(alias, "euv-agent")
+
+        missing_env = dict(clean_env, EUV_ANDROID_KEYSTORE_BASE64="")
+        with (
+            mock.patch.dict(os.environ, missing_env, clear=False),
+            mock.patch.object(Path, "home", return_value=fake_home),
+            self.assertRaisesRegex(RuntimeError, "Release Android signing keystore is required"),
+        ):
+            ANDROID["resolve_signing_spec"](staging)
+
+        release_ks = fake_android / "euv-agent-release.keystore"
+        release_ks.write_bytes(payload)
+        (fake_android / "euv-agent-release.env").write_text(
+            "EUV_ANDROID_KEYSTORE_PASS=local-pass\nEUV_ANDROID_KEY_ALIAS=euv-agent\n",
+            encoding="utf-8",
+        )
+        auto_env = dict(
+            missing_env,
+            EUV_ANDROID_KEYSTORE_PASS="",
+            EUV_ANDROID_KEY_PASS="",
+            EUV_ANDROID_KEY_ALIAS="",
+        )
+        with (
+            mock.patch.dict(os.environ, auto_env, clear=False),
+            mock.patch.object(Path, "home", return_value=fake_home),
+        ):
+            ks_path, ks_pass, key_pass, alias, temp_ks = ANDROID["resolve_signing_spec"](staging)
+            self.assertEqual(ks_path, release_ks)
+            self.assertIsNone(temp_ks)
+            self.assertEqual(ks_pass, "local-pass")
+            self.assertEqual(key_pass, "local-pass")
+            self.assertEqual(alias, "euv-agent")
+
 
 if __name__ == "__main__":
     unittest.main()

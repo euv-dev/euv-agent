@@ -807,6 +807,9 @@ pub(crate) const VOICE_STAGE_BREEZE2_TOKENS: &str = "Downloading Bopomofo tokens
 pub(crate) const VOICE_STAGE_BREEZE2_DICT: &str = "Downloading Chinese segmentation dict…";
 
 #[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_STAGE_REUSED_LOCAL: &str = "Reusing local voice model";
+
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const VOICE_SHERPA_ARG_SID: &str = "--sid";
 pub(crate) const VOICE_KOKORO_VOICE_XIAOBEI: &str = "zf_xiaobei";
 pub(crate) const VOICE_KOKORO_VOICE_XIAONI: &str = "zf_xiaoni";

@@ -75,11 +75,11 @@ pub(crate) const VCALL_LOGO_CARD_COMPACT_RADIUS_PX: f32 = 14.0;
 /// Maximum logical width of the borderless live caption text under the Voice Orb.
 pub(crate) const VCALL_CAPTION_MAX_WIDTH_PX: f32 = 420.0;
 
-/// Circular diameter in logical pixels for the top-left frosted Minimize button (`44px`).
-pub(crate) const VCALL_MINIMIZE_BTN_PX: f32 = 44.0;
+/// Circular diameter in logical pixels for the top-left frosted Minimize button (`36px`).
+pub(crate) const VCALL_MINIMIZE_BTN_PX: f32 = 36.0;
 
-/// Vector icon size inside the top-left frosted Minimize button (`18px`).
-pub(crate) const VCALL_MINIMIZE_ICON_PX: f32 = 18.0;
+/// Vector icon size inside the top-left frosted Minimize button (`16px`).
+pub(crate) const VCALL_MINIMIZE_ICON_PX: f32 = 16.0;
 
 /// Square logical dimension in pixels for the top-center HD app logo card (`70px`).
 pub(crate) const VCALL_LOGO_CARD_PX: f32 = 70.0;
@@ -87,11 +87,11 @@ pub(crate) const VCALL_LOGO_CARD_PX: f32 = 70.0;
 /// Corner radius in logical pixels for the top-center HD app logo rounded squircle (`18px`).
 pub(crate) const VCALL_LOGO_CARD_RADIUS_PX: f32 = 18.0;
 
-/// Circular diameter in logical pixels for all 3 bottom phone-call action buttons (`64px`).
-pub(crate) const VCALL_ACTION_BTN_PX: f32 = 64.0;
+/// Circular diameter in logical pixels for all 3 bottom phone-call action buttons (`54px`).
+pub(crate) const VCALL_ACTION_BTN_PX: f32 = 56.0;
 
-/// Vector icon size inside the 3 bottom phone-call action circular buttons (`25px`).
-pub(crate) const VCALL_ACTION_ICON_PX: f32 = 25.0;
+/// Vector icon size inside the 3 bottom phone-call action circular buttons (`22px`).
+pub(crate) const VCALL_ACTION_ICON_PX: f32 = 22.0;
 
 /// Maximum horizontal width in logical pixels of the 3-column bottom call action bar.
 pub(crate) const VCALL_BOTTOM_BAR_MAX_W_PX: f32 = 340.0;
