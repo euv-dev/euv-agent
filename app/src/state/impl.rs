@@ -760,6 +760,7 @@ impl AgentClientState {
             right_pane_open: Signal::new(initial_prefs.get_default_right_pane_open()),
             tablet_history_drawer_open: Signal::new(false),
             mobile_files_drawer_open: Signal::new(false),
+            composer_plus_menu_open: Signal::new(false),
             code_modal_open: Signal::new(false),
             overlay_stack: Signal::new(Vec::new()),
             center_view: Signal::new(WorkspaceCenterView::Chat),
@@ -1591,6 +1592,10 @@ impl AgentClientState {
         }
         if self.get_new_chat_target_picker_open().get_untracked() {
             let _: bool = self.get_new_chat_target_picker_open().set_if_changed(false);
+            return true;
+        }
+        if self.get_composer_plus_menu_open().get_untracked() {
+            let _: bool = self.get_composer_plus_menu_open().set_if_changed(false);
             return true;
         }
         if self.get_dynamic_webview_open().get_untracked() {

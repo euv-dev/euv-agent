@@ -361,6 +361,9 @@ pub struct AgentClientState {
     /// Mobile slide-over Code Directory Tree drawer open signal.
     #[get(type(copy))]
     pub(crate) mobile_files_drawer_open: Signal<bool>,
+    /// Floating composer attachment `+` menu portal open signal (participates in unified Back/Escape dismissal).
+    #[get(type(copy))]
+    pub(crate) composer_plus_menu_open: Signal<bool>,
     /// Read-only Code & Git Diff Viewer modal open signal.
     #[get(type(copy))]
     pub(crate) code_modal_open: Signal<bool>,

@@ -601,6 +601,9 @@ pub const CHAT_CONTEXT_VISIBLE_THRESHOLD_PCT: u8 = 50;
 /// Accessibility label for the `+` media and attachment popover menu above the chat composer.
 pub const CHAT_PLUS_MENU_A11Y: &str = "Add attachment or media menu";
 
+/// Accessibility label for the floating slash-command suggestions popover.
+pub const CHAT_SLASH_SUGGESTIONS_A11Y: &str = "Slash command suggestions";
+
 /// Visible label for the Attach File action inside the `+` composer popover menu.
 pub const CHAT_PLUS_ACTION_ATTACH: &str = "Attach File";
 
@@ -1001,3 +1004,6 @@ pub(crate) const CHAT_PLUS_MENU_ROW_DESKTOP_PX: f32 = 34.0;
 
 /// Logical height in pixels for action rows inside the `+` composer popover on compact mobile viewports (`36px`).
 pub(crate) const CHAT_PLUS_MENU_ROW_MOBILE_PX: f32 = 36.0;
+
+/// Vertical gap in logical pixels separating top-layer composer popovers from the composer dock top edge.
+pub(crate) const CHAT_FLOATING_PORTAL_GAP_PX: f32 = 6.0;
